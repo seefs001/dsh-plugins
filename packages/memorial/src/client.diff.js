@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Menu, SegmentedTabs, Tag, Tooltip, writeClipboard,
+      Button, Menu, Modal, SegmentedTabs, Tag, Tooltip, writeClipboard,
       IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
       IconCodeOutlineRegular, IconCompareSplitOutlineRegular,
       IconCopyOutlineRegular, IconEyeOutlineRegular, IconFilesDiffOutlineRegular,
@@ -76,6 +76,11 @@ window.__ModuleLoader__.load({
       minsAgo: '{n}m',
       hoursAgo: '{n}h',
       daysAgo: '{n}d',
+      restoreVersion: 'Restore v{v}',
+      restoreConfirmTitle: 'Restore v{v} as a new revision?',
+      restoreConfirmDesc: 'Creates v{next} using the document content from v{v}. Existing revisions remain in history.',
+      restoreConfirmBtn: 'Restore v{v}',
+      cancel: 'Cancel',
     }
 
     const ZH = {
@@ -141,6 +146,11 @@ window.__ModuleLoader__.load({
       minsAgo: '{n}分钟前',
       hoursAgo: '{n}小时前',
       daysAgo: '{n}天前',
+      restoreVersion: '恢复 v{v}',
+      restoreConfirmTitle: '将 v{v} 恢复为新版本？',
+      restoreConfirmDesc: '将以 v{v} 的正文创建新版本 v{next}，原有历史版本仍会保留。',
+      restoreConfirmBtn: '确认恢复 v{v}',
+      cancel: '取消',
     }
 
     const tf = (t, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
@@ -1228,6 +1238,7 @@ window.__ModuleLoader__.load({
         shellWidth,
         onChangePair,
         onExit,
+        onRestoreVersion,
         onJumpAnnotation,
         onToast,
       }) {
@@ -1246,6 +1257,8 @@ window.__ModuleLoader__.load({
         const [activeChangeIdx, setActiveChangeIdx] = React.useState(0)
         const [hasNavigated, setHasNavigated] = React.useState(false)
         const [copied, setCopied] = React.useState(false)
+        const [confirmRestore, setConfirmRestore] = React.useState(false)
+        const [restoring, setRestoring] = React.useState(false)
         const copyTimerRef = React.useRef(null)
 
         React.useEffect(() => {
@@ -1628,6 +1641,13 @@ window.__ModuleLoader__.load({
                 icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
                 onClick: () => void handleCopyDiff(),
               }, h('span', { className: 'mmd-hide-xs' }, copied ? t('copiedDiff') : t('copyDiff')))) : null,
+              !sameVersion && onRestoreVersion && !memorial.frozen && fromVersion < memorial.currentVersion ? h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                disabled: restoring,
+                icon: h(IconRefreshOutlineRegular, { size: 14 }),
+                onClick: () => setConfirmRestore(true),
+              }, h('span', { className: 'mmd-hide-xs' }, tf(t, 'restoreVersion', { v: fromVersion }))) : null,
               h(Button, {
                 size: 'sm',
                 variant: 'primary',
@@ -1784,7 +1804,31 @@ window.__ModuleLoader__.load({
                             h('div', { className: `mmd-split-cell is-right ${pair.right ? `is-${pair.right.kind}` : 'is-empty'}` },
                               h('span', { className: 'mmd-ln' }, pair.right?.no ?? ''),
                               h('span', { className: 'mmd-line-txt' }, pair.right ? renderLineSegments(pair.right.text, pair.right.segs, pair.right.kind) : '\u00a0')))))
-                        }))))))))
+                        }))))))),
+          confirmRestore && Modal ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: tf(t, 'restoreConfirmTitle', { v: fromVersion }),
+            description: tf(t, 'restoreConfirmDesc', { v: fromVersion, next: memorial.currentVersion + 1 }),
+            closeLabel: t('cancel'),
+            onClose: () => { if (!restoring) setConfirmRestore(false) },
+            footer: h(React.Fragment, null,
+              h(Button, { size: 'sm', variant: 'outline', disabled: restoring, onClick: () => setConfirmRestore(false) }, t('cancel')),
+              h(Button, {
+                size: 'sm',
+                variant: 'primary',
+                disabled: restoring,
+                onClick: async () => {
+                  setRestoring(true)
+                  try {
+                    await onRestoreVersion(fromVersion)
+                    setConfirmRestore(false)
+                  } finally {
+                    setRestoring(false)
+                  }
+                },
+              }, tf(t, 'restoreConfirmBtn', { v: fromVersion }))),
+          }) : null)
       }
 
       return {

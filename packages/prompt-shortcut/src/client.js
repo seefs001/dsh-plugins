@@ -7,8 +7,10 @@ window.__ModuleLoader__.load({
     const {
       Modal,
       Button,
+      DiffBlock,
       Input,
       Tooltip,
+      diffTotals,
       focusWithoutRing,
       IconSearchOutlineRegular,
       IconPlusOutlineRegular,
@@ -21,6 +23,7 @@ window.__ModuleLoader__.load({
       IconListPenOutlineRegular,
       IconUploadOutlineRegular,
       IconDownloadOutlineRegular,
+      IconWarningTriangleOutlineRegular,
     } = prim
     const { createElement: h, useState, useRef, useLayoutEffect, useEffect, useId } = React
     const NS = 'prompt-shortcut'
@@ -44,7 +47,16 @@ window.__ModuleLoader__.load({
         failed: '无法读写片段，请稍后重试。',
         changed: '草稿已变化或暂不可编辑。请关闭面板，重新定位光标后再试。', missing: '这条片段已被移除，请重新打开面板。',
         shortcutHint: '↑ ↓ 选择 · Enter 插入', replaceHint: '↑ ↓ 选择 · Enter 替换选中文字', saved: '已保存「{title}」。',
-        exportBtn: '导出', importBtn: '导入', imported: '已导入 {n} 条片段。', importFailed: '导入文件格式无效。',
+        exportBtn: '导出', importBtn: '导入', imported: '已导入 {n} 条片段。', importedPartial: '已导入 {added} 条片段，跳过 {skipped} 条重复项。', importedNone: '未导入新片段（跳过 {skipped} 条重复项）。', importFailed: '导入文件格式无效。',
+        diffShow: '改动对比', diffHide: '收起对比', diffCode: '差异', diffCopy: '复制', diffCopied: '已复制', diffWrap: '换行', diffUnwrap: '不换行',
+        diffCollapse: '收起', diffExpand: '展开其余 {n} 行', diffCollapseAria: '收起差异', diffExpandAria: '展开其余 {n} 行',
+        conflictBanner: '此片段在你编辑期间已在别处更新，保存将会覆盖最新内容。',
+        conflictDeleted: '此片段在你编辑期间已被删除，保存将重新创建。',
+        loadLatest: '载入最新',
+        overwriteTitle: '覆盖外部最新修改？',
+        overwriteDesc: '此片段在你开始编辑后已在别处更新。确认覆盖将会丢失外部修改。',
+        overwriteConfirm: '覆盖并保存',
+        diffLatestToDraft: '最新已保存 → 当前编辑',
         loading: '正在加载片段…',
         cmdDesc: '打开常用片段面板并插入到光标处',
       },
@@ -61,7 +73,16 @@ window.__ModuleLoader__.load({
         failed: 'Could not read or save snippets. Please try again.',
         changed: 'The draft changed or is busy. Close this panel, place the cursor, then try again.', missing: 'This snippet was removed. Reopen the panel to refresh.',
         shortcutHint: '↑ ↓ choose · Enter to insert', replaceHint: '↑ ↓ choose · Enter to replace selection', saved: 'Saved “{title}”.',
-        exportBtn: 'Export', importBtn: 'Import', imported: 'Imported {n} snippets.', importFailed: 'Invalid snippet JSON file.',
+        exportBtn: 'Export', importBtn: 'Import', imported: 'Imported {n} snippets.', importedPartial: 'Imported {added} snippets, skipped {skipped} duplicates.', importedNone: 'No new snippets imported ({skipped} duplicates skipped).', importFailed: 'Invalid snippet JSON file.',
+        diffShow: 'Diff', diffHide: 'Hide diff', diffCode: 'Diff', diffCopy: 'Copy', diffCopied: 'Copied', diffWrap: 'Wrap', diffUnwrap: 'Unwrap',
+        diffCollapse: 'Collapse', diffExpand: 'Show {n} more lines', diffCollapseAria: 'Collapse diff', diffExpandAria: 'Expand {n} more lines',
+        conflictBanner: 'This snippet changed elsewhere while you were editing. Saving will overwrite it.',
+        conflictDeleted: 'This snippet was deleted elsewhere while you were editing. Saving will recreate it.',
+        loadLatest: 'Load latest',
+        overwriteTitle: 'Overwrite newer changes?',
+        overwriteDesc: 'This snippet was modified elsewhere after you started editing. Overwriting will replace those changes.',
+        overwriteConfirm: 'Overwrite & save',
+        diffLatestToDraft: 'Latest saved → Your draft',
         loading: 'Loading snippets…',
         cmdDesc: 'Open Prompt shortcuts and insert at cursor',
       },
@@ -107,6 +128,24 @@ window.__ModuleLoader__.load({
 
     function normalizeText(value) {
       return String(value ?? '').replace(/\s+/g, ' ').trim()
+    }
+
+    function buildSnippetDiffs(oldTitle, oldBody, newTitle, newBody, snippetId) {
+      const diffs = []
+      const stem = snippetId || 'snippet'
+      if ((oldTitle ?? '') !== (newTitle ?? '')) {
+        diffs.push({ path: `${stem}.title`, oldText: oldTitle ?? '', newText: newTitle ?? '' })
+      }
+      if ((oldBody ?? '') !== (newBody ?? '')) {
+        diffs.push({ path: `${stem}.md`, oldText: oldBody ?? '', newText: newBody ?? '' })
+      }
+      return diffs
+    }
+
+    function calcDiffTotals(diffs) {
+      if (!diffs?.length || typeof diffTotals !== 'function') return null
+      const tot = diffTotals(diffs)
+      return { added: tot?.added ?? tot?.additions ?? 0, removed: tot?.removed ?? tot?.deletions ?? 0 }
     }
 
     function Tip({ label, side = 'top', disabled = false, children }) {
@@ -370,6 +409,7 @@ window.__ModuleLoader__.load({
       const [form, setForm] = useState(null)
       const [more, setMore] = useState(null)
       const [confirmRemove, setConfirmRemove] = useState(null)
+      const [confirmOverwrite, setConfirmOverwrite] = useState(false)
       const [deleted, setDeleted] = useState(null)
       const [sampleHidden, setSampleHidden] = useState(false)
       const [saved, setSaved] = useState('')
@@ -607,32 +647,79 @@ window.__ModuleLoader__.load({
           try {
             const next = await hostOp(payload)
             applySyncedState(next, true)
-            return true
+            return next
           } catch {
             if (aliveRef.current) setError('failed')
-            return false
+            return null
           }
         }
         try {
           const current = rows ?? readLocalLibrary()
           const next = localTransform(current, sampleHidden)
-          if (!next) { if (aliveRef.current) setError('missing'); return false }
+          if (!next) { if (aliveRef.current) setError('missing'); return null }
           writeLocalLibrary(next.items, next.sampleHidden)
           applySyncedState(next, true)
-          return true
+          return next
         } catch {
           if (aliveRef.current) setError('failed')
-          return false
+          return null
         }
       }
 
       function begin(row, text = '') {
-        setMore(null); setConfirmRemove(null); setSaved(''); setStatusMsg(''); setError('')
-        setForm({ id: row?.id, title: row?.title ?? null, body: row?.body ?? text })
+        setMore(null); setConfirmRemove(null); setConfirmOverwrite(false); setSaved(''); setStatusMsg(''); setError('')
+        setForm({
+          id: row?.id,
+          title: row?.title ?? null,
+          body: row?.body ?? text,
+          baseTitle: row?.id ? (row.title ?? '') : null,
+          baseBody: row?.id ? (row.body ?? '') : null,
+          baseUpdatedAt: row?.id ? (row.updatedAt ?? 0) : 0,
+          showDiff: false,
+        })
       }
 
-      async function save(e) {
-        e?.preventDefault?.()
+      const liveRow = editing && form.id ? (rows ?? []).find(r => r.id === form.id) ?? null : null
+      const externalChanged = Boolean(
+        editing && form.id && liveRow
+        && (liveRow.title !== form.baseTitle || liveRow.body !== form.baseBody || (liveRow.updatedAt ?? 0) !== (form.baseUpdatedAt ?? 0)),
+      )
+      const externalDeleted = Boolean(editing && form.id && ready && !liveRow)
+      const effectiveDraftTitle = editing ? (form.title?.trim() || suggestTitle(form.body)) : ''
+      const baseDiffs = editing && form.id
+        ? buildSnippetDiffs(form.baseTitle ?? '', form.baseBody ?? '', effectiveDraftTitle, form.body, form.id)
+        : []
+      const conflictDiffs = externalChanged && liveRow
+        ? buildSnippetDiffs(liveRow.title ?? '', liveRow.body ?? '', effectiveDraftTitle, form.body, form.id)
+        : []
+      const baseTotals = calcDiffTotals(baseDiffs)
+      const diffLabels = {
+        codeLabel: t('diffCode'),
+        wrapLabel: t('diffWrap'),
+        unwrapLabel: t('diffUnwrap'),
+        copy: t('diffCopy'),
+        copied: t('diffCopied'),
+        collapseAria: t('diffCollapseAria'),
+        expandAria: n => t('diffExpandAria', { n }),
+        collapse: t('diffCollapse'),
+        expand: n => t('diffExpand', { n }),
+      }
+
+      function loadLatestIntoForm() {
+        if (!liveRow) return
+        setConfirmOverwrite(false)
+        setForm({
+          id: liveRow.id,
+          title: liveRow.title,
+          body: liveRow.body,
+          baseTitle: liveRow.title,
+          baseBody: liveRow.body,
+          baseUpdatedAt: liveRow.updatedAt ?? 0,
+          showDiff: false,
+        })
+      }
+
+      async function persistSave() {
         const title = form.title?.trim() || suggestTitle(form.body)
         if (!title || !form.body.trim()) return
         const body = form.body
@@ -647,7 +734,18 @@ window.__ModuleLoader__.load({
             }
           },
         )
-        if (ok) { setForm(null); setQuery(''); setSaved(title) }
+        if (ok) { setConfirmOverwrite(false); setForm(null); setQuery(''); setSaved(title) }
+      }
+
+      async function save(e) {
+        e?.preventDefault?.()
+        const title = form.title?.trim() || suggestTitle(form.body)
+        if (!title || !form.body.trim()) return
+        if (externalChanged && !confirmOverwrite) {
+          setConfirmOverwrite(true)
+          return
+        }
+        await persistSave()
       }
 
       function insert(row) {
@@ -736,14 +834,27 @@ window.__ModuleLoader__.load({
               usedAt: Number.isSafeInteger(r.usedAt) ? r.usedAt : 0,
             }))
           if (incoming.length === 0) throw new Error('empty')
-          const ok = await mutate(
+          const res = await mutate(
             { action: 'import', items: incoming },
             (items, hidden) => {
               const seen = new Set(items.map(r => r.id))
-              return { items: [...items, ...incoming.filter(r => !seen.has(r.id))], sampleHidden: hidden }
+              const toAdd = []
+              let skipped = 0
+              for (const item of incoming) {
+                if (seen.has(item.id)) { skipped += 1; continue }
+                seen.add(item.id)
+                toAdd.push(item)
+              }
+              return { items: [...items, ...toAdd], sampleHidden: hidden, added: toAdd.length, skipped }
             },
           )
-          if (ok) setStatusMsg(t('imported', { n: incoming.length }))
+          if (res) {
+            const added = Number.isInteger(res.added) ? res.added : incoming.length
+            const skipped = Number.isInteger(res.skipped) ? res.skipped : 0
+            if (added > 0 && skipped > 0) setStatusMsg(t('importedPartial', { added, skipped }))
+            else if (added === 0 && skipped > 0) setStatusMsg(t('importedNone', { skipped }))
+            else setStatusMsg(t('imported', { n: added }))
+          }
         } catch {
           setError('importFailed')
         }
@@ -852,21 +963,49 @@ window.__ModuleLoader__.load({
             renderBtn({ variant: 'outline', size: 'sm', onClick: () => void undoDelete() }, t('undo'))))
 
       const editor = editing && h('form', { id: formId, className: 'ps-editor', onSubmit: e => void save(e) },
-        h('label', null, t('body'), h('textarea', {
-          ref: bodyField, rows: 4, value: form.body, required: true, placeholder: t('bodyHint'), 'data-modal-autofocus': '',
-          onChange: e => setForm({ ...form, body: e.target.value }),
-          onKeyDown: e => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
-              if (form.body.trim()) void save(e)
-            }
-          },
-        })),
+        externalChanged ? h('div', { className: 'ps-conflict', role: 'status' },
+          h('div', { className: 'ps-conflict-head' },
+            IconWarningTriangleOutlineRegular ? h(IconWarningTriangleOutlineRegular, { size: 14 }) : null,
+            h('span', { className: 'ps-conflict-text' }, t('conflictBanner')),
+            renderBtn({ variant: 'outline', size: 'sm', onClick: loadLatestIntoForm }, t('loadLatest'))),
+          conflictDiffs.length > 0 && DiffBlock ? h('div', { className: 'ps-diff-box' },
+            h('span', { className: 'ps-diff-cap' }, t('diffLatestToDraft')),
+            h(DiffBlock, { diffs: conflictDiffs, labels: diffLabels, maxLines: 8 })) : null) : null,
+        externalDeleted ? h('div', { className: 'ps-conflict', role: 'status' },
+          h('div', { className: 'ps-conflict-head' },
+            IconWarningTriangleOutlineRegular ? h(IconWarningTriangleOutlineRegular, { size: 14 }) : null,
+            h('span', { className: 'ps-conflict-text' }, t('conflictDeleted')))) : null,
+        h('label', null,
+          h('span', { className: 'ps-label-row' },
+            h('span', null, t('body')),
+            baseDiffs.length > 0 && DiffBlock ? renderBtn({
+              variant: form.showDiff ? 'outline' : 'ghost',
+              size: 'sm',
+              className: 'ps-diff-toggle',
+              'aria-expanded': Boolean(form.showDiff),
+              onClick: () => setForm(prev => (prev ? { ...prev, showDiff: !prev.showDiff } : prev)),
+            },
+            t(form.showDiff ? 'diffHide' : 'diffShow'),
+            baseTotals ? h('span', { className: 'ps-diff-stat' },
+              h('span', { className: 'ps-diff-add' }, `+${baseTotals.added}`), ' ',
+              h('span', { className: 'ps-diff-rem' }, `-${baseTotals.removed}`)) : null) : null),
+          h('textarea', {
+            ref: bodyField, rows: 4, value: form.body, required: true, placeholder: t('bodyHint'), 'data-modal-autofocus': '',
+            onChange: e => setForm({ ...form, body: e.target.value }),
+            onKeyDown: e => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+                if (form.body.trim()) void save(e)
+              }
+            },
+          })),
         h('label', null, t('name'), renderInput({
           className: 'ps-name-input',
           value: form.title ?? suggestTitle(form.body),
           placeholder: t('nameHint'),
           onChange: e => setForm({ ...form, title: e.target.value }),
         })),
+        form.showDiff && baseDiffs.length > 0 && DiffBlock ? h('div', { className: 'ps-diff-box' },
+          h(DiffBlock, { diffs: baseDiffs, labels: diffLabels, maxLines: 10 })) : null,
         h('small', null, t(hostSynced ? 'synced' : 'local')),
         error && h('p', { className: 'ps-error', role: 'alert' }, t(error)))
 
@@ -876,9 +1015,9 @@ window.__ModuleLoader__.load({
 
       const modalFooter = editing
         ? h(React.Fragment, null,
-          renderBtn({ variant: 'outline', size: 'sm', onClick: () => { setForm(null); setError('') } }, t('cancel')),
+          renderBtn({ variant: 'outline', size: 'sm', onClick: () => { setConfirmOverwrite(false); setForm(null); setError('') } }, t('cancel')),
           h(Tip, { label: '⌘↵ / Ctrl+↵', side: 'top' },
-            renderBtn({ type: 'submit', form: formId, variant: 'primary', size: 'sm', disabled: !form.body.trim() }, t('save'))))
+            renderBtn({ type: 'submit', form: formId, variant: 'primary', size: 'sm', className: externalChanged ? 'ps-danger-fill' : undefined, disabled: !form.body.trim() }, externalChanged ? t('overwriteConfirm') : t('save'))))
         : (ready
           ? h('div', { className: 'ps-footer' },
             h('span', { className: 'ps-foot-note' }, `${insertLabel} · ${t('noSend')}`),
@@ -892,11 +1031,16 @@ window.__ModuleLoader__.load({
 
       const confirmRow = confirmRemove ? (rows ?? []).find(r => r.id === confirmRemove) ?? null : null
       const handleClose = () => {
+        if (confirmOverwrite) {
+          setConfirmOverwrite(false)
+          return
+        }
         if (confirmRow) {
           closeConfirmRemove(confirmRow.id)
           return
         }
         if (editing) {
+          setConfirmOverwrite(false)
           setForm(null)
           setError('')
         } else {
@@ -908,13 +1052,14 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'ps-modal', role: 'dialog', 'aria-label': modalTitle }, editing ? editor : list, modalFooter)
       }
 
+      const wideModal = Boolean(editing && (form.showDiff || externalChanged))
       return h(React.Fragment, null,
         h(Modal, {
           open: modalOpen,
           onClose: handleClose,
           title: modalTitle,
           closeLabel: t('close'),
-          className: 'ps-modal',
+          className: wideModal ? 'ps-modal ps-modal-diff' : 'ps-modal',
           contentClassName: 'ps-modal-content',
           onKeyDownCapture: e => {
             if (e.key === 'Escape' && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
@@ -923,6 +1068,22 @@ window.__ModuleLoader__.load({
           },
           footer: modalFooter,
         }, editing ? editor : list),
+        confirmOverwrite && externalChanged ? h(Modal, {
+          open: true,
+          tone: 'warning',
+          backdropBlur: false,
+          className: 'ps-modal ps-modal-diff',
+          onClose: () => setConfirmOverwrite(false),
+          title: t('overwriteTitle'),
+          description: t('overwriteDesc'),
+          closeLabel: t('cancel'),
+          footer: h(React.Fragment, null,
+            renderBtn({ variant: 'outline', size: 'md', 'data-modal-autofocus': true, onClick: () => setConfirmOverwrite(false) }, t('cancel')),
+            renderBtn({ variant: 'outline', size: 'md', onClick: loadLatestIntoForm }, t('loadLatest')),
+            renderBtn({ variant: 'primary', size: 'md', className: 'ps-danger-fill', onClick: () => void persistSave() }, t('overwriteConfirm'))),
+        }, conflictDiffs.length > 0 && DiffBlock ? h('div', { className: 'ps-diff-box' },
+          h('span', { className: 'ps-diff-cap' }, t('diffLatestToDraft')),
+          h(DiffBlock, { diffs: conflictDiffs, labels: diffLabels, maxLines: 10 })) : null) : null,
         confirmRow ? h(Modal, {
           open: true,
           tone: 'warning',
@@ -1014,6 +1175,7 @@ window.__ModuleLoader__.load({
       .ps-trigger.ps-trigger[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
       [role="presentation"]:has(>.ps-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
       .ps-modal.ps-modal{width:min(560px,100%);max-height:100%}
+      .ps-modal.ps-modal-diff{width:min(680px,100%);max-height:100%}
       .ps-modal-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
       .ps-body{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1 1 auto}
       .ps-toolbar{display:flex;align-items:center;gap:8px;flex:none}
@@ -1047,6 +1209,17 @@ window.__ModuleLoader__.load({
       .ps-foot-tools{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
       .ps-editor{display:flex;flex-direction:column;gap:10px}
       .ps-editor label{display:flex;flex-direction:column;gap:4px;color:var(--dsw-alias-label-secondary);font-size:12px}
+      .ps-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+      .ps-diff-toggle{height:24px;padding:0 8px;font-size:11.5px}
+      .ps-diff-stat{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-variant-numeric:tabular-nums}
+      .ps-diff-add{color:var(--dsw-alias-state-success-primary)}
+      .ps-diff-rem{color:var(--dsw-alias-state-error-primary)}
+      .ps-diff-box{display:flex;flex-direction:column;gap:6px;min-width:0}
+      .ps-diff-cap{font-size:11.5px;color:var(--dsw-alias-label-secondary)}
+      .ps-conflict{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+      .ps-conflict-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .ps-conflict-head>svg{flex:none;color:var(--dsw-alias-state-warn-primary)}
+      .ps-conflict-text{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
       .ps-editor textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
       .ps-name-input{width:100%}
       .ps-editor small{color:var(--dsw-alias-label-tertiary);font-size:11px}

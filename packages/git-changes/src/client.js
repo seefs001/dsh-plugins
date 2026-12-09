@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
     const NS = 'gitChanges'
     const SLOT = 'conversation.composer.dock'
     const COMMIT_PUSH_PATH = 'git-changes/commit-push'
+    const STATUS_PATH = 'git-changes/status'
     const DEBOUNCE_MS = 1200
     const MAX_CACHE = 32
     const TAB_SLOT = 'sidebar.right.pane.tab'
@@ -53,6 +54,18 @@ window.__ModuleLoader__.load({
 .dgc-diff-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:3px}
 .dgc-confirm-inline{display:inline-flex;align-items:center;gap:4px;flex:none}
 .dgc-omitted-only{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dgc-files-box{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.dgc-untracked-note{margin:0;padding:6px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px}
+.dgc-file-list{display:flex;flex-direction:column;max-height:210px;overflow-y:auto;overscroll-behavior:contain;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-card-fill))}
+.dgc-file-row{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 10px;font-size:12px;line-height:18px;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
+.dgc-file-row+.dgc-file-row{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
+.dgc-file-st{flex:none;width:16px;text-align:center;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.dgc-file-st[data-st="?"]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.dgc-file-st[data-st="A"]{color:var(--dsw-alias-state-success-primary)}
+.dgc-file-st[data-st="D"],.dgc-file-st[data-st="U"]{color:var(--dsw-alias-state-error-primary)}
+.dgc-file-path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
+.dgc-file-stat{flex:none;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.dgc-file-more{padding:5px 10px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
 @media (hover:hover){.dgc-diff-link:hover{text-decoration:underline}}
 @media (max-width:600px){.dgc-anchor{flex:0 1 auto;max-width:100%}.dgc-pill{flex:0 1 auto;gap:3px;padding:1px 4px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
 @media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}.dgc-commit{min-width:36px;justify-content:center}.dgc-diff-link{min-height:28px;display:inline-flex;align-items:center}}
@@ -115,6 +128,11 @@ window.__ModuleLoader__.load({
         confirmChanges: 'Changes',
         confirmViewDiff: 'View diff',
         confirmAction: 'Commit & Push',
+        confirmLoadingFiles: 'Loading changed files…',
+        confirmUntrackedNote: 'Includes {n} untracked (?) files via git add -A.',
+        confirmUntrackedOne: 'Includes 1 untracked (?) file via git add -A.',
+        confirmUntrackedTag: 'untracked',
+        confirmMoreFiles: '+{n} more files',
         cancel: 'Cancel',
         close: 'Close',
       },
@@ -142,6 +160,11 @@ window.__ModuleLoader__.load({
         confirmChanges: '改动',
         confirmViewDiff: '查看差异',
         confirmAction: '确认提交并推送',
+        confirmLoadingFiles: '正在加载改动文件列表…',
+        confirmUntrackedNote: 'git add -A 将同时纳入 {n} 个未跟踪（?）文件。',
+        confirmUntrackedOne: 'git add -A 将同时纳入 1 个未跟踪（?）文件。',
+        confirmUntrackedTag: '未跟踪',
+        confirmMoreFiles: '另有 {n} 个文件',
         cancel: '取消',
         close: '关闭',
       },
@@ -293,12 +316,42 @@ window.__ModuleLoader__.load({
           const sum = useUncommitted(sessionId, trigger(panel))
           const [busy, setBusy] = React.useState(false)
           const [confirmOpen, setConfirmOpen] = React.useState(false)
+          const [preview, setPreview] = React.useState(null)
           const checkout = panel?.checkout?.state === 'ready' ? panel.checkout.checkout : null
           const hasChanges = sum != null && (sum.files > 0 || sum.omitted > 0)
           React.useEffect(() => {
             setBusy(inFlight.has(sessionId))
             setConfirmOpen(false)
+            setPreview(null)
           }, [sessionId])
+          React.useEffect(() => {
+            if (!confirmOpen || !sessionId) { setPreview(null); return undefined }
+            const controller = new AbortController()
+            setPreview({ loading: true, files: [], remainingCount: 0, untrackedCount: 0 })
+            fetch(`${STATUS_PATH}?sessionId=${encodeURIComponent(sessionId)}`, {
+              headers: { accept: 'application/json' },
+              cache: 'no-store',
+              signal: controller.signal,
+            })
+              .then(r => r.json().catch(() => null).then(data => ({ ok: r.ok, data })))
+              .then(({ ok, data }) => {
+                if (controller.signal.aborted) return
+                if (ok && data?.ok && Array.isArray(data.files)) {
+                  setPreview({
+                    loading: false,
+                    files: data.files,
+                    remainingCount: typeof data.remainingCount === 'number' ? data.remainingCount : 0,
+                    untrackedCount: typeof data.untrackedCount === 'number' ? data.untrackedCount : 0,
+                  })
+                } else {
+                  setPreview({ loading: false, files: [], remainingCount: 0, untrackedCount: 0 })
+                }
+              })
+              .catch(() => {
+                if (!controller.signal.aborted) setPreview({ loading: false, files: [], remainingCount: 0, untrackedCount: 0 })
+              })
+            return () => controller.abort()
+          }, [confirmOpen, sessionId])
           React.useEffect(() => {
             if (confirmOpen && (busy || !checkout?.branch || !hasChanges)) setConfirmOpen(false)
           }, [confirmOpen, busy, checkout?.branch, hasChanges])
@@ -428,7 +481,36 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'dgc-diff-link',
                     onClick: viewDiffFromModal,
-                  }, t('confirmViewDiff'))))))
+                  }, t('confirmViewDiff'))))),
+            preview?.loading
+              ? h('div', { className: 'dgc-files-box' },
+                h('span', { className: 'dgc-summary-omitted', role: 'status' }, t('confirmLoadingFiles')))
+              : preview?.files?.length > 0
+                ? h('div', { className: 'dgc-files-box' },
+                  preview.untrackedCount > 0
+                    ? h('p', { className: 'dgc-untracked-note', role: 'status' },
+                      preview.untrackedCount === 1
+                        ? t('confirmUntrackedOne')
+                        : t('confirmUntrackedNote').replace('{n}', () => String(preview.untrackedCount)))
+                    : null,
+                  h('div', { className: 'dgc-file-list' },
+                    preview.files.map(file => h('div', { key: `${file.status}:${file.path}`, className: 'dgc-file-row' },
+                      h('span', {
+                        className: 'dgc-file-st',
+                        'data-st': file.status,
+                        title: file.status === '?' ? t('confirmUntrackedTag') : file.status,
+                      }, file.status),
+                      h('span', { className: 'dgc-file-path', title: file.path }, file.path),
+                      h('span', { className: 'dgc-file-stat' },
+                        file.status === '?'
+                          ? t('confirmUntrackedTag')
+                          : h(React.Fragment, null,
+                            file.added > 0 ? h('span', { className: 'dgc-add' }, `+${file.added}`) : null,
+                            file.removed > 0 ? h('span', { className: 'dgc-del' }, `−${file.removed}`) : null)))),
+                    preview.remainingCount > 0
+                      ? h('div', { className: 'dgc-file-more' }, t('confirmMoreFiles').replace('{n}', () => String(preview.remainingCount)))
+                      : null))
+                : null)
             : null
 
           const pillLabel = `${branch} · ${t('open')} (${t('scope')})`

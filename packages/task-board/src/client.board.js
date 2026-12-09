@@ -11,9 +11,9 @@ window.__ModuleLoader__.load({
     let dockkitMod = null
     try { dockkitMod = require('@deepseek-ai/dsh-client-ui-dockkit') } catch {}
     const {
-      Button, Checkbox, CodeBlock, DetailDocument, FileTypeIcon, HoverCard, HoverCardGroup, ImageLightbox, Input, JsonTree,
+      Button, Checkbox, CodeBlock, DetailDocument, DiffBlock, FileTypeIcon, HoverCard, HoverCardGroup, ImageLightbox, Input, JsonTree,
       MarkdownText, Menu, Modal, PathLabel, Pill, RiskConfirmation, SegmentedControl, SegmentedTabs, ShortcutKeys, StateDot, Switch, Tag,
-      TextShimmer, Toast, Tooltip, fileSizeText, languageForPath, useDetailDocumentLabels, writeClipboard,
+      TextShimmer, Toast, Tooltip, diffTotals, fileSizeText, languageForPath, useDetailDocumentLabels, writeClipboard,
       IconAlarmClockOutlineRegular, IconBranchOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
       IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconCompactOutlineRegular, IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
@@ -952,6 +952,34 @@ window.__ModuleLoader__.load({
       peekBackPrev: 'Back to {id}',
       peekNotFound: 'Task not found or already deleted.',
       peekBoundToast: 'Bound to current chat',
+      diffCodeLabel: 'Diff',
+      diffWrapLabel: 'Wrap lines',
+      diffUnwrapLabel: 'No wrap',
+      diffCopy: 'Copy diff',
+      diffCopied: 'Copied',
+      diffCollapseAria: 'Collapse diff',
+      diffExpandAria: 'Expand {n} hidden lines',
+      diffCollapse: 'Show less',
+      diffExpand: 'Show {n} more lines',
+      genViewEdit: 'Edit',
+      genViewDiff: 'Diff',
+      genConflictDiffTitle: 'Board latest vs your draft',
+      genWasPrefix: 'Before:',
+      diffCompareBtn: 'Compare diff',
+      diffEmptyValue: '(empty)',
+      syncSpecModalTitle: 'Publish Spec v{rev} to linked sessions?',
+      syncSpecModalDesc: 'Review changes since the last published Spec revision before syncing to linked sessions.',
+      syncSpecModalConfirm: 'Publish Spec v{rev}',
+      asBuiltModalTitle: 'Preview As-built summary',
+      asBuiltModalDesc: 'Review the generated summary diff before updating this task’s Spec.',
+      asBuiltApplyBtn: 'Apply summary',
+      asBuiltSourceLlm: 'AI distilled',
+      asBuiltSourceFallback: 'Structured summary',
+      kickoffResetModalTitle: 'Revert to built-in default template?',
+      kickoffResetModalDesc: 'This will replace your custom kickoff prompt template with the built-in default.',
+      kickoffResetConfirm: 'Revert to default',
+      routineConflictDiffLabel: 'Latest saved vs your edits',
+      routineUseLatestBtn: 'Load latest',
     }
 
     const ZH = {
@@ -1759,6 +1787,34 @@ window.__ModuleLoader__.load({
       peekBackPrev: '返回 {id}',
       peekNotFound: '任务不存在或已被删除。',
       peekBoundToast: '已绑定到当前对话',
+      diffCodeLabel: '差异',
+      diffWrapLabel: '自动换行',
+      diffUnwrapLabel: '取消换行',
+      diffCopy: '复制差异',
+      diffCopied: '已复制',
+      diffCollapseAria: '收起差异',
+      diffExpandAria: '展开其余 {n} 行',
+      diffCollapse: '收起',
+      diffExpand: '展开其余 {n} 行',
+      genViewEdit: '编辑',
+      genViewDiff: '差异对比',
+      genConflictDiffTitle: '看板最新版本 vs 当前草稿',
+      genWasPrefix: '原值：',
+      diffCompareBtn: '对比差异',
+      diffEmptyValue: '（空）',
+      syncSpecModalTitle: '向关联会话发布 Spec v{rev}？',
+      syncSpecModalDesc: '请先确认自上次发布以来的 Spec 改动，再同步通知已关联会话。',
+      syncSpecModalConfirm: '发布 Spec v{rev}',
+      asBuiltModalTitle: '预览收尾摘要变更',
+      asBuiltModalDesc: '确认下方 Spec 变更差异后再写入任务说明。',
+      asBuiltApplyBtn: '应用摘要',
+      asBuiltSourceLlm: 'AI 总结',
+      asBuiltSourceFallback: '结构化摘要',
+      kickoffResetModalTitle: '恢复为内置默认模板？',
+      kickoffResetModalDesc: '将用内置默认模板覆盖你当前的自定义启动提示词模板。',
+      kickoffResetConfirm: '恢复默认',
+      routineConflictDiffLabel: '最新保存版本 vs 当前编辑',
+      routineUseLatestBtn: '加载最新',
     }
 
 
@@ -2909,13 +2965,20 @@ window.__ModuleLoader__.load({
         return json
       }
 
-      async function requestAsBuilt(taskId) {
+      async function requestAsBuilt(taskId, opts = {}) {
         const fn = getFetch()
         if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const payload = { taskId }
+        if (opts.dryRun) payload.dryRun = true
+        if (opts.applySection && typeof opts.section === 'string') {
+          payload.applySection = true
+          payload.section = opts.section
+          if (opts.source) payload.source = opts.source
+        }
         const res = await fn('task-board/as-built', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ taskId }),
+          body: JSON.stringify(payload),
         })
         const json = await res.json().catch(() => null)
         if (!res.ok || !json || json.ok === false) {
@@ -2924,6 +2987,39 @@ window.__ModuleLoader__.load({
           throw err
         }
         return json
+      }
+
+      function buildDiffLabels(tr = t, tff = tf) {
+        return {
+          codeLabel: tr('diffCodeLabel'),
+          wrapLabel: tr('diffWrapLabel'),
+          unwrapLabel: tr('diffUnwrapLabel'),
+          copy: tr('diffCopy'),
+          copied: tr('diffCopied'),
+          collapseAria: tr('diffCollapseAria'),
+          expandAria: n => tff('diffExpandAria', { n }),
+          collapse: tr('diffCollapse'),
+          expand: n => tff('diffExpand', { n }),
+        }
+      }
+
+      function safeDiffTotals(diffs) {
+        if (!Array.isArray(diffs) || diffs.length === 0 || typeof diffTotals !== 'function') return null
+        try {
+          const res = diffTotals(diffs)
+          return {
+            added: Number(res?.added ?? res?.additions ?? 0) || 0,
+            removed: Number(res?.removed ?? res?.deletions ?? 0) || 0,
+          }
+        } catch {
+          return null
+        }
+      }
+
+      function renderNativeDiff(diffs, maxLines = 18, tr = t, tff = tf) {
+        if (!DiffBlock || !Array.isArray(diffs) || diffs.length === 0) return null
+        return h('div', { className: 'tbp-diff-wrap' },
+          h(DiffBlock, { diffs, labels: buildDiffLabels(tr, tff), maxLines }))
       }
 
       let specEditorViews = null
@@ -4331,6 +4427,8 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const [confirmResetOpen, setConfirmResetOpen] = React.useState(false)
+
         const resetTemplate = async () => {
           if (isBusy) return
           if (!isCustom) {
@@ -4351,6 +4449,15 @@ window.__ModuleLoader__.load({
           } finally {
             setSaving(false)
           }
+        }
+
+        const requestResetTemplate = () => {
+          if (isBusy) return
+          if (draft !== fallbackTemplate) {
+            setConfirmResetOpen(true)
+            return
+          }
+          void resetTemplate()
         }
 
         const visibleVars = moreVars
@@ -4425,7 +4532,7 @@ window.__ModuleLoader__.load({
                 size: 'sm',
                 variant: 'outline',
                 disabled: isBusy,
-                onClick: () => void resetTemplate(),
+                onClick: requestResetTemplate,
               }, t('kickoffTplReset')) : null,
               onCancel ? h(Button, {
                 type: 'button',
@@ -4440,7 +4547,28 @@ window.__ModuleLoader__.load({
                 variant: 'primary',
                 disabled: isBusy || !isDirty,
                 onClick: () => void saveTemplate(),
-              }, compact ? t('kickoffTplSaveApply') : t('kickoffTplSave')))))
+              }, compact ? t('kickoffTplSaveApply') : t('kickoffTplSave')))),
+          confirmResetOpen ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: t('kickoffResetModalTitle'),
+            description: t('kickoffResetModalDesc'),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-lg',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!isBusy) setConfirmResetOpen(false) },
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: isBusy, onClick: () => setConfirmResetOpen(false) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                className: 'tbp-danger-fill',
+                disabled: isBusy,
+                onClick: async () => {
+                  setConfirmResetOpen(false)
+                  await resetTemplate()
+                },
+              }, t('kickoffResetConfirm'))),
+          }, renderNativeDiff([{ path: t('kickoffTplTitle'), oldText: draft, newText: fallbackTemplate }], 16)) : null)
       }
 
       function TaskComposerModal({
@@ -7436,6 +7564,8 @@ window.__ModuleLoader__.load({
         const [asBuiltFlash, setAsBuiltFlash] = React.useState(false)
         const [syncSpecBusy, setSyncSpecBusy] = React.useState(false)
         const [asBuiltBusy, setAsBuiltBusy] = React.useState(false)
+        const [confirmPublishSpec, setConfirmPublishSpec] = React.useState(null)
+        const [asBuiltPreview, setAsBuiltPreview] = React.useState(null)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
         const [busy, setBusy] = React.useState(false)
         const [hardBusy, setHardBusy] = React.useState(false)
@@ -7897,15 +8027,10 @@ window.__ModuleLoader__.load({
           )
         }, [busy, mutate, task.id, task.statusId])
 
-        const handlePublishSpec = React.useCallback(async () => {
+        const executePublishSpec = React.useCallback(async () => {
           if (syncSpecBusy || hardBusy) return false
           setSyncSpecBusy(true)
           try {
-            await saveTitle()
-            if (isSpecLayoutRef.current) {
-              const saved = await flushSpecSave()
-              if (!saved) return false
-            }
             const res = await execOp({ action: 'publish_spec', taskId: task.id })
             if (!res.ok) {
               showToast(`${t('opFailed')}: ${res.message}`, 'error')
@@ -7921,18 +8046,43 @@ window.__ModuleLoader__.load({
           } finally {
             setSyncSpecBusy(false)
           }
-        }, [syncSpecBusy, hardBusy, saveTitle, flushSpecSave, task.id, task.specRev, showToast])
+        }, [syncSpecBusy, hardBusy, task.id, task.specRev, showToast])
 
-        const handleGenerateAsBuilt = React.useCallback(async () => {
-          if (asBuiltBusy || hardBusy) return false
-          setAsBuiltBusy(true)
+        const handlePublishSpec = React.useCallback(async () => {
+          if (syncSpecBusy || hardBusy) return false
+          setSyncSpecBusy(true)
           try {
             await saveTitle()
             if (isSpecLayoutRef.current) {
               const saved = await flushSpecSave()
               if (!saved) return false
             }
-            const json = await requestAsBuilt(task.id)
+          } finally {
+            setSyncSpecBusy(false)
+          }
+          const latestTask = store.getSnapshot().state?.tasks?.find(tk => tk.id === task.id) ?? task
+          const curTitle = String(titleRef.current ?? latestTask.title ?? '')
+          const curDesc = String(editorApiRef.current?.getMarkdown?.() ?? draftDescRef.current ?? latestTask.description ?? '')
+          const diffs = []
+          if (typeof latestTask.publishedTitle === 'string' && latestTask.publishedTitle !== curTitle) {
+            diffs.push({ path: `${identifier} · ${t('fTitle')}`, oldText: latestTask.publishedTitle, newText: curTitle })
+          }
+          if (typeof latestTask.publishedDescription === 'string' && latestTask.publishedDescription !== curDesc) {
+            diffs.push({ path: `${identifier} · Spec`, oldText: latestTask.publishedDescription, newText: curDesc })
+          }
+          if (diffs.length > 0 && DiffBlock) {
+            const nextRev = Number.isInteger(latestTask.specRev) && latestTask.specRev >= 1 ? latestTask.specRev : 1
+            setConfirmPublishSpec({ rev: nextRev, diffs })
+            return true
+          }
+          return executePublishSpec()
+        }, [syncSpecBusy, hardBusy, saveTitle, flushSpecSave, task, identifier, executePublishSpec])
+
+        const applyAsBuiltPreview = React.useCallback(async preview => {
+          if (!preview || asBuiltBusy || hardBusy) return false
+          setAsBuiltBusy(true)
+          try {
+            const json = await requestAsBuilt(task.id, { applySection: true, section: preview.section, source: preview.source })
             await store.refresh?.({ force: true })
             const updated = json?.task ?? store.getSnapshot().state?.tasks?.find(tk => tk.id === task.id)
             if (updated) {
@@ -7975,7 +8125,32 @@ window.__ModuleLoader__.load({
           } finally {
             setAsBuiltBusy(false)
           }
-        }, [asBuiltBusy, hardBusy, saveTitle, flushSpecSave, task.id, onActiveSpecChange, showToast])
+        }, [asBuiltBusy, hardBusy, task.id, onActiveSpecChange, showToast])
+
+        const handleGenerateAsBuilt = React.useCallback(async () => {
+          if (asBuiltBusy || hardBusy) return false
+          setAsBuiltBusy(true)
+          try {
+            await saveTitle()
+            if (isSpecLayoutRef.current) {
+              const saved = await flushSpecSave()
+              if (!saved) return false
+            }
+            const json = await requestAsBuilt(task.id, { dryRun: true })
+            setAsBuiltPreview({
+              section: json.section,
+              source: json.source || 'fallback',
+              previousDescription: json.previousDescription ?? '',
+              proposedDescription: json.proposedDescription ?? '',
+            })
+            return true
+          } catch (error) {
+            showToast(`${t('asBuiltFailed')}: ${error?.message || String(error)}`, 'error')
+            return false
+          } finally {
+            setAsBuiltBusy(false)
+          }
+        }, [asBuiltBusy, hardBusy, saveTitle, flushSpecSave, task.id, showToast])
 
         React.useEffect(() => {
           if (!workspaceApiRef) return
@@ -8518,7 +8693,7 @@ window.__ModuleLoader__.load({
               disabled: hardBusy,
               onMouseDown: e => { if (titleDirty) e.preventDefault() },
               onClick: requestReload,
-            }, t('reload'))) : null,
+            }, t((specDirty || titleDirty) ? 'diffCompareBtn' : 'reload'))) : null,
           isSpecLayout && specSaveState === 'error' && !conflict ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
             h(IconWarningTriangleOutlineRegular, { size: 15 }),
             h('span', { style: { flex: 1 } }, t('specSaveError')),
@@ -9820,27 +9995,83 @@ window.__ModuleLoader__.load({
             onClose: () => setPreviewTarget(null),
             showToast,
           }) : null,
-          confirmReload ? h(Modal, {
+          confirmReload ? (() => {
+            const latestTask = store.getSnapshot().state?.tasks?.find(tk => tk.id === task.id) ?? task
+            const localTitle = String(titleRef.current ?? title ?? '')
+            const localDesc = String(editorApiRef.current?.getMarkdown?.() ?? draftDescRef.current ?? '')
+            const reloadDiffs = []
+            if (localTitle !== (latestTask.title ?? '')) {
+              reloadDiffs.push({ path: `${identifier} · ${t('fTitle')}`, oldText: localTitle, newText: latestTask.title ?? '' })
+            }
+            if (localDesc !== (latestTask.description ?? '')) {
+              reloadDiffs.push({ path: `${identifier} · Spec`, oldText: localDesc, newText: latestTask.description ?? '' })
+            }
+            return h(Modal, {
+              open: true,
+              tone: 'warning',
+              title: t('reloadDiscardTitle'),
+              description: t('reloadDiscardDesc'),
+              closeLabel: t('cancel'),
+              className: `tbp-modal ${reloadDiffs.length > 0 ? 'tbp-modal-lg' : 'tbp-modal-md'}`,
+              contentClassName: 'tbp-modal-content',
+              onClose: () => { if (!hardBusy) setConfirmReload(false) },
+              footer: h(React.Fragment, null,
+                h(Button, { variant: 'outline', disabled: hardBusy, 'data-modal-autofocus': true, onClick: () => setConfirmReload(false) }, t('cancel')),
+                h(Button, {
+                  variant: 'primary',
+                  className: 'tbp-danger-fill',
+                  disabled: hardBusy,
+                  onClick: async () => {
+                    setConfirmReload(false)
+                    await handleReload()
+                  },
+                }, t('reloadDiscardConfirm'))),
+            }, renderNativeDiff(reloadDiffs, 18))
+          })() : null,
+          confirmPublishSpec ? h(Modal, {
             open: true,
-            tone: 'warning',
-            title: t('reloadDiscardTitle'),
-            description: t('reloadDiscardDesc'),
+            title: tf('syncSpecModalTitle', { rev: confirmPublishSpec.rev }),
+            description: t('syncSpecModalDesc'),
             closeLabel: t('cancel'),
-            className: 'tbp-modal tbp-modal-md',
+            className: 'tbp-modal tbp-modal-lg',
             contentClassName: 'tbp-modal-content',
-            onClose: () => { if (!hardBusy) setConfirmReload(false) },
+            onClose: () => { if (!syncSpecBusy) setConfirmPublishSpec(null) },
             footer: h(React.Fragment, null,
-              h(Button, { variant: 'outline', disabled: hardBusy, 'data-modal-autofocus': true, onClick: () => setConfirmReload(false) }, t('cancel')),
+              h(Button, { variant: 'outline', disabled: syncSpecBusy, onClick: () => setConfirmPublishSpec(null) }, t('cancel')),
               h(Button, {
                 variant: 'primary',
-                className: 'tbp-danger-fill',
-                disabled: hardBusy,
+                disabled: syncSpecBusy,
                 onClick: async () => {
-                  setConfirmReload(false)
-                  await handleReload()
+                  setConfirmPublishSpec(null)
+                  await executePublishSpec()
                 },
-              }, t('reloadDiscardConfirm'))),
-          }) : null,
+              }, tf('syncSpecModalConfirm', { rev: confirmPublishSpec.rev }))),
+          }, renderNativeDiff(confirmPublishSpec.diffs, 20)) : null,
+          asBuiltPreview ? h(Modal, {
+            open: true,
+            title: t('asBuiltModalTitle'),
+            description: t('asBuiltModalDesc'),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-lg',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!asBuiltBusy) setAsBuiltPreview(null) },
+            footer: h(React.Fragment, null,
+              h(Tag, { tone: 'outline', style: { marginRight: 'auto' } }, t(asBuiltPreview.source === 'llm' ? 'asBuiltSourceLlm' : 'asBuiltSourceFallback')),
+              h(Button, { variant: 'outline', disabled: asBuiltBusy, onClick: () => setAsBuiltPreview(null) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                disabled: asBuiltBusy,
+                onClick: async () => {
+                  const preview = asBuiltPreview
+                  setAsBuiltPreview(null)
+                  await applyAsBuiltPreview(preview)
+                },
+              }, t('asBuiltApplyBtn'))),
+          }, renderNativeDiff([{
+            path: `${identifier} · Spec`,
+            oldText: asBuiltPreview.previousDescription,
+            newText: asBuiltPreview.proposedDescription,
+          }], 20)) : null,
           confirmUnlinkTarget ? h(Modal, {
             open: true,
             tone: 'warning',
@@ -10230,6 +10461,8 @@ window.__ModuleLoader__.load({
         const [activeSpecMd, setActiveSpecMd] = React.useState(task.description)
         const [syncSpecBusy, setSyncSpecBusy] = React.useState(false)
         const [asBuiltBusy, setAsBuiltBusy] = React.useState(false)
+        const [topbarPublishSpec, setTopbarPublishSpec] = React.useState(null)
+        const [topbarAsBuiltPreview, setTopbarAsBuiltPreview] = React.useState(null)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
         const saveStateRef = React.useRef('idle')
         const workspaceApiRef = React.useRef(null)
@@ -10375,13 +10608,7 @@ window.__ModuleLoader__.load({
           } else showToast(`${t('opFailed')}: ${res.message}`, 'error')
         }
 
-        const handleSyncSpecFromTopbar = async () => {
-          if (syncSpecBusy) return
-          if (workspaceApiRef.current?.publishSpec) {
-            setSyncSpecBusy(true)
-            try { await workspaceApiRef.current.publishSpec() } finally { setSyncSpecBusy(false) }
-            return
-          }
+        const executeTopbarPublishSpec = async () => {
           setSyncSpecBusy(true)
           try {
             const res = await execOp({ action: 'publish_spec', taskId: task.id })
@@ -10396,6 +10623,43 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const handleSyncSpecFromTopbar = async () => {
+          if (syncSpecBusy) return
+          if (workspaceApiRef.current?.publishSpec) {
+            setSyncSpecBusy(true)
+            try { await workspaceApiRef.current.publishSpec() } finally { setSyncSpecBusy(false) }
+            return
+          }
+          const diffs = []
+          if (typeof task.publishedTitle === 'string' && task.publishedTitle !== task.title) {
+            diffs.push({ path: `${identifier} · ${t('fTitle')}`, oldText: task.publishedTitle, newText: task.title })
+          }
+          if (typeof task.publishedDescription === 'string' && task.publishedDescription !== (task.description ?? '')) {
+            diffs.push({ path: `${identifier} · Spec`, oldText: task.publishedDescription, newText: task.description ?? '' })
+          }
+          if (diffs.length > 0 && DiffBlock) {
+            const nextRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
+            setTopbarPublishSpec({ rev: nextRev, diffs })
+            return
+          }
+          await executeTopbarPublishSpec()
+        }
+
+        const applyTopbarAsBuilt = async preview => {
+          if (!preview || asBuiltBusy) return
+          setAsBuiltBusy(true)
+          try {
+            const json = await requestAsBuilt(task.id, { applySection: true, section: preview.section, source: preview.source })
+            await store.refresh?.({ force: true })
+            if (json?.task?.description !== undefined) setActiveSpecMd(json.task.description)
+            showToast(t(json?.source === 'llm' ? 'asBuiltSavedLlm' : 'asBuiltSavedFallback'))
+          } catch (error) {
+            showToast(`${t('asBuiltFailed')}: ${error?.message || String(error)}`, 'error')
+          } finally {
+            setAsBuiltBusy(false)
+          }
+        }
+
         const handleAsBuiltFromTopbar = async () => {
           if (asBuiltBusy) return
           if (workspaceApiRef.current?.generateAsBuilt) {
@@ -10405,10 +10669,13 @@ window.__ModuleLoader__.load({
           }
           setAsBuiltBusy(true)
           try {
-            const json = await requestAsBuilt(task.id)
-            await store.refresh?.({ force: true })
-            if (json?.task?.description !== undefined) setActiveSpecMd(json.task.description)
-            showToast(t(json?.source === 'llm' ? 'asBuiltSavedLlm' : 'asBuiltSavedFallback'))
+            const json = await requestAsBuilt(task.id, { dryRun: true })
+            setTopbarAsBuiltPreview({
+              section: json.section,
+              source: json.source || 'fallback',
+              previousDescription: json.previousDescription ?? '',
+              proposedDescription: json.proposedDescription ?? '',
+            })
           } catch (error) {
             showToast(`${t('asBuiltFailed')}: ${error?.message || String(error)}`, 'error')
           } finally {
@@ -10729,6 +10996,50 @@ window.__ModuleLoader__.load({
                 },
               }, t('specDiscard'))),
           }) : null,
+          topbarPublishSpec ? h(Modal, {
+            open: true,
+            title: tf('syncSpecModalTitle', { rev: topbarPublishSpec.rev }),
+            description: t('syncSpecModalDesc'),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-lg',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!syncSpecBusy) setTopbarPublishSpec(null) },
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: syncSpecBusy, onClick: () => setTopbarPublishSpec(null) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                disabled: syncSpecBusy,
+                onClick: async () => {
+                  setTopbarPublishSpec(null)
+                  await executeTopbarPublishSpec()
+                },
+              }, tf('syncSpecModalConfirm', { rev: topbarPublishSpec.rev }))),
+          }, renderNativeDiff(topbarPublishSpec.diffs, 20)) : null,
+          topbarAsBuiltPreview ? h(Modal, {
+            open: true,
+            title: t('asBuiltModalTitle'),
+            description: t('asBuiltModalDesc'),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-lg',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!asBuiltBusy) setTopbarAsBuiltPreview(null) },
+            footer: h(React.Fragment, null,
+              h(Tag, { tone: 'outline', style: { marginRight: 'auto' } }, t(topbarAsBuiltPreview.source === 'llm' ? 'asBuiltSourceLlm' : 'asBuiltSourceFallback')),
+              h(Button, { variant: 'outline', disabled: asBuiltBusy, onClick: () => setTopbarAsBuiltPreview(null) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                disabled: asBuiltBusy,
+                onClick: async () => {
+                  const preview = topbarAsBuiltPreview
+                  setTopbarAsBuiltPreview(null)
+                  await applyTopbarAsBuilt(preview)
+                },
+              }, t('asBuiltApplyBtn'))),
+          }, renderNativeDiff([{
+            path: `${identifier} · Spec`,
+            oldText: topbarAsBuiltPreview.previousDescription,
+            newText: topbarAsBuiltPreview.proposedDescription,
+          }], 20)) : null,
           h(ForceCompleteModal, {
             pending: pendingForceComplete,
             busy: false,
@@ -11268,6 +11579,8 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const [conflictRemote, setConflictRemote] = React.useState(null)
+
         const submit = async e => {
           e?.preventDefault?.()
           if (busy) return
@@ -11277,6 +11590,7 @@ window.__ModuleLoader__.load({
           const validIds = labelIds.filter(id => availLabels.some(l => l.id === id))
           setBusy(true)
           setError(null)
+          setConflictRemote(null)
           const op = mode === 'edit' && routine
             ? {
                 action: 'update_routine',
@@ -11309,7 +11623,9 @@ window.__ModuleLoader__.load({
           if (!res.ok) {
             if (isConflictResult(res)) {
               setError(t('routineConflictBanner'))
-              void store.refresh?.({ force: true })
+              try { await store.refresh?.({ force: true }) } catch {}
+              const fresh = routine ? store.getSnapshot().state?.routines?.find(r => r.id === routine.id) ?? null : null
+              setConflictRemote(fresh)
             } else {
               setError(res.message)
             }
@@ -11321,6 +11637,10 @@ window.__ModuleLoader__.load({
         }
 
         const modalTitle = heading || t(mode === 'edit' ? 'routineEditTitle' : 'routineCreateTitle')
+        const routineConflictDiffs = conflictRemote ? [
+          ...(conflictRemote.title !== title ? [{ path: t('routineTitleLabel'), oldText: conflictRemote.title ?? '', newText: title }] : []),
+          ...((conflictRemote.description ?? '') !== description ? [{ path: t('routineConflictDiffLabel'), oldText: conflictRemote.description ?? '', newText: description }] : []),
+        ] : []
 
         return h(Modal, {
           open: true,
@@ -11333,7 +11653,27 @@ window.__ModuleLoader__.load({
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             h(Button, { variant: 'primary', disabled: busy || !title.trim(), onClick: submit }, busy ? t('saving') : t(mode === 'edit' ? 'save' : 'create'))),
         }, h('form', { className: 'tbp-form', onSubmit: submit },
-          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
+            h('span', { style: { flex: 1 } }, error),
+            conflictRemote ? h(Button, {
+              type: 'button',
+              size: 'sm',
+              variant: 'outline',
+              onClick: () => {
+                setTitle(conflictRemote.title ?? '')
+                setDescription(conflictRemote.description ?? '')
+                setProjectId(conflictRemote.projectId ?? '')
+                setPriority(conflictRemote.priority ?? 'none')
+                setLabelIds(Array.isArray(conflictRemote.labelIds) ? conflictRemote.labelIds : [])
+                setCadenceStr(conflictRemote.cadenceDays != null ? String(conflictRemote.cadenceDays) : '')
+                setUseWorktree(Boolean(conflictRemote.useWorktree))
+                setModelSelection(conflictRemote.modelSelection ?? null)
+                setPinned(Boolean(conflictRemote.pinned))
+                setConflictRemote(null)
+                setError(null)
+              },
+            }, t('routineUseLatestBtn')) : null) : null,
+          routineConflictDiffs.length > 0 ? renderNativeDiff(routineConflictDiffs, 14) : null,
           h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-rf-title' }, t('routineTitleLabel')),
             h(Input, {
@@ -15534,6 +15874,7 @@ window.__ModuleLoader__.load({
         const [createTasks, setCreateTasks] = React.useState(() => (draft?.kind === 'create' ? buildCreateTasks(draft) : []))
         const [activeIdx, setActiveIdx] = React.useState(0)
         const [updateDraft, setUpdateDraft] = React.useState(() => (draft?.kind === 'update' ? buildUpdateDraft(draft) : null))
+        const [specViewMode, setSpecViewMode] = React.useState('diff')
         const [submitting, setSubmitting] = React.useState(false)
         const [commitErr, setCommitErr] = React.useState('')
         const [isConflict, setIsConflict] = React.useState(false)
@@ -15581,6 +15922,7 @@ window.__ModuleLoader__.load({
             setUpdateDraft(null)
           } else if (draft.kind === 'update') {
             setUpdateDraft(buildUpdateDraft(draft))
+            setSpecViewMode('diff')
             setCreateTasks([])
           }
         }, [draft, genAt, state, sessionId, genState?.focus, genState?.includeSubtasks, defaultIncludeSubtasks])
@@ -16143,6 +16485,18 @@ window.__ModuleLoader__.load({
               isConflict && draft.kind === 'update' ? h(Button, {
                 size: 'sm', variant: 'outline', disabled: submitting, onClick: () => void handleConflictRegen(),
               }, t('genConflictRegen')) : null) : null,
+            isConflict && draft.kind === 'update' && updateDraft ? (() => {
+              const liveTask = tasksById.get(draft.taskId)
+              if (!liveTask) return null
+              const cDiffs = []
+              if (liveTask.title !== updateDraft.title) {
+                cDiffs.push({ path: `${draft.identifier || liveTask.id} · ${t('fTitle')}`, oldText: liveTask.title ?? '', newText: updateDraft.title })
+              }
+              if ((liveTask.description ?? '') !== (updateDraft.description ?? '')) {
+                cDiffs.push({ path: t('genConflictDiffTitle'), oldText: liveTask.description ?? '', newText: updateDraft.description ?? '' })
+              }
+              return cDiffs.length > 0 ? renderNativeDiff(cDiffs, 14) : null
+            })() : null,
 
             draft.kind === 'create' ? (
               createTasks.length === 0 ? h('div', { className: 'tbp-gen-empty' }, t('genEmptyDraft'))
@@ -16306,156 +16660,213 @@ window.__ModuleLoader__.load({
                       activeTask && curCreate.bindSession ? h('p', { className: 'tbp-gen-warn' }, tf('bindReplaceHint', { id: activeIdent })) : null) : null) : null)
             ) : null,
 
-            draft.kind === 'update' && updateDraft && updateDiff ? h('div', { className: 'tbp-form tbp-gen-editor' },
-              h('div', { className: 'tbp-gen-upd-head' },
-                draft.identifier ? h(Tag, { tone: 'info' }, draft.identifier) : null,
-                updateDiff.changedList.length > 0 ? h('div', { className: 'tbp-gen-chips' },
-                  h('span', { className: 'tbp-gen-chips-lbl' }, t('genChangedPrefix')),
-                  updateDiff.changedList.map(k => h(Tag, { key: k, tone: 'outline' }, t(`genField_${k}`)))) : h('span', { className: 'tbp-tpl-hint' }, t('genNoChanges'))),
-              h('div', { className: 'tbp-field' },
-                renderFieldHead(t('fTitle'), 'tbp-gu-title', updateDiff.title, () => patchUpdate(u => ({ ...u, title: draft.base?.title ?? '' }))),
-                h(Input, {
-                  id: 'tbp-gu-title',
-                  className: 'tbp-input',
-                  value: updateDraft.title,
-                  disabled: submitting,
-                  placeholder: t('titlePlaceholder'),
-                  onChange: e => patchUpdate(u => ({ ...u, title: e.target.value })),
-                })),
-              h('div', { className: 'tbp-form-grid' },
-                projects.length > 0 ? h('div', { className: 'tbp-field' },
-                  renderFieldHead(t('propProject'), 'tbp-gu-proj', updateDiff.projectId, () => patchUpdate(u => {
-                    const bPid = draft.base?.projectId ?? ''
-                    return {
-                      ...u,
-                      projectId: bPid,
-                      statusId: resolveStage(bPid, draft.base?.statusId),
-                      labelIds: validLabelIds(bPid, u.labelIds),
-                    }
-                  })),
-                  h(SelectField, {
-                    id: 'tbp-gu-proj',
-                    value: updateDraft.projectId,
-                    disabled: submitting,
-                    options: projects.map(p => ({
-                      value: p.id,
-                      label: `${p.name} (${p.key})`,
-                      icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
-                    })),
-                    onChange: changeUpdateProject,
-                  })) : null,
+            draft.kind === 'update' && updateDraft && updateDiff ? (() => {
+              const baseProj = projects.find(p => p.id === draft.base?.projectId)
+              const nextProj = projects.find(p => p.id === updateDraft.projectId)
+              const baseStage = stageById.get(draft.base?.statusId)
+              const nextStage = stageById.get(updateDraft.statusId)
+              const labelNameById = new Map((state?.labels ?? []).map(l => [l.id, l.name]))
+              const baseLblNames = validLabelIds(updateDraft.projectId, draft.base?.labelIds).map(id => labelNameById.get(id) || id)
+              const nextLblNames = [
+                ...updateDraft.labelIds.map(id => labelNameById.get(id) || id),
+                ...updateDraft.suggestedNewLabels.filter(l => l.selected).map(l => `+${l.name}`),
+              ]
+              const specDiffEntry = updateDiff.description
+                ? [{ path: `${draft.identifier || 'Task'} · Spec`, oldText: draft.base?.description ?? '', newText: updateDraft.description ?? '' }]
+                : []
+              const specTotals = safeDiffTotals(specDiffEntry)
+              const renderDelta = (beforeText, afterText) => h('div', { className: 'tbp-gen-delta' },
+                h('span', { className: 'tbp-gen-delta-old' }, `${t('genWasPrefix')} ${beforeText || t('diffEmptyValue')}`),
+                afterText !== undefined ? h('span', { className: 'tbp-gen-delta-arr', 'aria-hidden': true }, '→') : null,
+                afterText !== undefined ? h('span', { className: 'tbp-gen-delta-new' }, afterText || t('diffEmptyValue')) : null)
+              return h('div', { className: 'tbp-form tbp-gen-editor' },
+                h('div', { className: 'tbp-gen-upd-head' },
+                  draft.identifier ? h(Tag, { tone: 'info' }, draft.identifier) : null,
+                  updateDiff.changedList.length > 0 ? h('div', { className: 'tbp-gen-chips' },
+                    h('span', { className: 'tbp-gen-chips-lbl' }, t('genChangedPrefix')),
+                    updateDiff.changedList.map(k => h(Tag, { key: k, tone: 'outline' }, t(`genField_${k}`)))) : h('span', { className: 'tbp-tpl-hint' }, t('genNoChanges'))),
                 h('div', { className: 'tbp-field' },
-                  renderFieldHead(
-                    t('propStage'),
-                    'tbp-gu-stage',
-                    updateDiff.statusId,
-                    stagesForProject(state, updateDraft.projectId).some(s => s.id === draft.base?.statusId)
-                      ? () => patchUpdate(u => ({ ...u, statusId: draft.base?.statusId ?? u.statusId }))
-                      : null,
-                  ),
-                  h(SelectField, {
-                    id: 'tbp-gu-stage',
-                    value: updateDraft.statusId,
+                  renderFieldHead(t('fTitle'), 'tbp-gu-title', updateDiff.title, () => patchUpdate(u => ({ ...u, title: draft.base?.title ?? '' }))),
+                  updateDiff.title ? renderDelta(draft.base?.title ?? '') : null,
+                  h(Input, {
+                    id: 'tbp-gu-title',
+                    className: 'tbp-input',
+                    value: updateDraft.title,
                     disabled: submitting,
-                    options: stagesForProject(state, updateDraft.projectId).map(s => ({
-                      value: s.id,
-                      label: s.name,
-                      icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
-                    })),
-                    onChange: val => patchUpdate(u => ({ ...u, statusId: val })),
+                    placeholder: t('titlePlaceholder'),
+                    onChange: e => patchUpdate(u => ({ ...u, title: e.target.value })),
                   })),
-                h('div', { className: 'tbp-field' },
-                  renderFieldHead(t('propPriority'), 'tbp-gu-prio', updateDiff.priority, () => patchUpdate(u => ({ ...u, priority: draft.base?.priority ?? 'none' }))),
-                  h(SelectField, {
-                    id: 'tbp-gu-prio',
-                    value: updateDraft.priority,
-                    disabled: submitting,
-                    options: PRIORITY_ORDER.map(p => ({
-                      value: p,
-                      label: t(`prio_${p}`),
-                      icon: h(PriorityIcon, { priority: p, size: 12 }),
+                h('div', { className: 'tbp-form-grid' },
+                  projects.length > 0 ? h('div', { className: 'tbp-field' },
+                    renderFieldHead(t('propProject'), 'tbp-gu-proj', updateDiff.projectId, () => patchUpdate(u => {
+                      const bPid = draft.base?.projectId ?? ''
+                      return {
+                        ...u,
+                        projectId: bPid,
+                        statusId: resolveStage(bPid, draft.base?.statusId),
+                        labelIds: validLabelIds(bPid, u.labelIds),
+                      }
                     })),
-                    onChange: val => patchUpdate(u => ({ ...u, priority: val })),
-                  })),
-                h('div', { className: 'tbp-field' },
-                  renderFieldHead(t('propDue'), 'tbp-gu-due', updateDiff.dueAt, () => patchUpdate(u => ({ ...u, dueAt: draft.base?.dueAt ?? '' }))),
-                  h('div', { className: 'tbp-due-row' },
-                    h('input', {
-                      id: 'tbp-gu-due',
-                      type: 'date',
-                      className: 'tbp-date-input',
-                      value: updateDraft.dueAt,
+                    updateDiff.projectId ? renderDelta(baseProj ? `${baseProj.name} (${baseProj.key})` : '', nextProj ? `${nextProj.name} (${nextProj.key})` : '') : null,
+                    h(SelectField, {
+                      id: 'tbp-gu-proj',
+                      value: updateDraft.projectId,
                       disabled: submitting,
-                      onChange: e => patchUpdate(u => ({ ...u, dueAt: e.target.value })),
-                    }),
-                    updateDraft.dueAt ? wrapTip(t('clearDue'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: submitting, 'aria-label': t('clearDue'),
-                      onClick: () => patchUpdate(u => ({ ...u, dueAt: '' })),
-                    }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
-              renderLabelsPicker(
-                updateDraft.projectId,
-                updateDraft.labelIds,
-                updateDraft.suggestedNewLabels,
-                lblId => patchUpdate(u => ({
-                  ...u,
-                  labelIds: u.labelIds.includes(lblId) ? u.labelIds.filter(x => x !== lblId) : [...u.labelIds, lblId],
-                })),
-                nlIdx => patchUpdate(u => ({
-                  ...u,
-                  suggestedNewLabels: u.suggestedNewLabels.map((x, j) => (j === nlIdx ? { ...x, selected: !x.selected } : x)),
-                })),
-                renderFieldHead(t('propLabels'), null, updateDiff.labels, () => patchUpdate(u => ({
-                  ...u,
-                  labelIds: validLabelIds(u.projectId, draft.base?.labelIds),
-                  suggestedNewLabels: u.suggestedNewLabels.map(x => ({ ...x, selected: false })),
-                }))),
-              ),
-              h('div', { className: 'tbp-field' },
-                renderFieldHead(t('genSpecLabel'), 'tbp-gu-spec', updateDiff.description, () => patchUpdate(u => ({ ...u, description: draft.base?.description ?? '' }))),
-                h('textarea', {
-                  id: 'tbp-gu-spec',
-                  className: 'tbp-desc tbp-gen-spec',
-                  rows: 6,
-                  value: updateDraft.description,
-                  disabled: submitting,
-                  placeholder: t('genSpecPh'),
-                  onChange: e => patchUpdate(u => ({ ...u, description: e.target.value })),
-                })),
-              renderSubtasksEditor(
-                updateDraft.newSubtasks,
-                fn => patchUpdate(u => ({ ...u, newSubtasks: fn(u.newSubtasks) })),
-                t('genNewSubtasks'),
-              ),
-              renderLinksEditor(
-                updateDraft.newLinks,
-                fn => patchUpdate(u => ({ ...u, newLinks: fn(u.newLinks) })),
-                t('genNewLinks'),
-              ),
-              (draft.proposed?.note || updateDraft.note) ? h('div', { className: 'tbp-gen-sec' },
-                Checkbox
-                  ? h(Checkbox, {
-                    checked: updateDraft.includeNote,
-                    disabled: submitting,
-                    label: t('genAppendNote'),
-                    onChange: v => patchUpdate(u => ({ ...u, includeNote: v })),
-                  })
-                  : h('label', { className: 'tbp-gen-chk-lbl' },
-                    h('input', {
-                      type: 'checkbox',
+                      options: projects.map(p => ({
+                        value: p.id,
+                        label: `${p.name} (${p.key})`,
+                        icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                      })),
+                      onChange: changeUpdateProject,
+                    })) : null,
+                  h('div', { className: 'tbp-field' },
+                    renderFieldHead(
+                      t('propStage'),
+                      'tbp-gu-stage',
+                      updateDiff.statusId,
+                      stagesForProject(state, updateDraft.projectId).some(s => s.id === draft.base?.statusId)
+                        ? () => patchUpdate(u => ({ ...u, statusId: draft.base?.statusId ?? u.statusId }))
+                        : null,
+                    ),
+                    updateDiff.statusId ? renderDelta(baseStage?.name ?? '', nextStage?.name ?? '') : null,
+                    h(SelectField, {
+                      id: 'tbp-gu-stage',
+                      value: updateDraft.statusId,
+                      disabled: submitting,
+                      options: stagesForProject(state, updateDraft.projectId).map(s => ({
+                        value: s.id,
+                        label: s.name,
+                        icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                      })),
+                      onChange: val => patchUpdate(u => ({ ...u, statusId: val })),
+                    })),
+                  h('div', { className: 'tbp-field' },
+                    renderFieldHead(t('propPriority'), 'tbp-gu-prio', updateDiff.priority, () => patchUpdate(u => ({ ...u, priority: draft.base?.priority ?? 'none' }))),
+                    updateDiff.priority ? renderDelta(t(`prio_${draft.base?.priority ?? 'none'}`), t(`prio_${updateDraft.priority}`)) : null,
+                    h(SelectField, {
+                      id: 'tbp-gu-prio',
+                      value: updateDraft.priority,
+                      disabled: submitting,
+                      options: PRIORITY_ORDER.map(p => ({
+                        value: p,
+                        label: t(`prio_${p}`),
+                        icon: h(PriorityIcon, { priority: p, size: 12 }),
+                      })),
+                      onChange: val => patchUpdate(u => ({ ...u, priority: val })),
+                    })),
+                  h('div', { className: 'tbp-field' },
+                    renderFieldHead(t('propDue'), 'tbp-gu-due', updateDiff.dueAt, () => patchUpdate(u => ({ ...u, dueAt: draft.base?.dueAt ?? '' }))),
+                    updateDiff.dueAt ? renderDelta(draft.base?.dueAt || '', updateDraft.dueAt || '') : null,
+                    h('div', { className: 'tbp-due-row' },
+                      h('input', {
+                        id: 'tbp-gu-due',
+                        type: 'date',
+                        className: 'tbp-date-input',
+                        value: updateDraft.dueAt,
+                        disabled: submitting,
+                        onChange: e => patchUpdate(u => ({ ...u, dueAt: e.target.value })),
+                      }),
+                      updateDraft.dueAt ? wrapTip(t('clearDue'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: submitting, 'aria-label': t('clearDue'),
+                        onClick: () => patchUpdate(u => ({ ...u, dueAt: '' })),
+                      }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
+                renderLabelsPicker(
+                  updateDraft.projectId,
+                  updateDraft.labelIds,
+                  updateDraft.suggestedNewLabels,
+                  lblId => patchUpdate(u => ({
+                    ...u,
+                    labelIds: u.labelIds.includes(lblId) ? u.labelIds.filter(x => x !== lblId) : [...u.labelIds, lblId],
+                  })),
+                  nlIdx => patchUpdate(u => ({
+                    ...u,
+                    suggestedNewLabels: u.suggestedNewLabels.map((x, j) => (j === nlIdx ? { ...x, selected: !x.selected } : x)),
+                  })),
+                  h(React.Fragment, null,
+                    renderFieldHead(t('propLabels'), null, updateDiff.labels, () => patchUpdate(u => ({
+                      ...u,
+                      labelIds: validLabelIds(u.projectId, draft.base?.labelIds),
+                      suggestedNewLabels: u.suggestedNewLabels.map(x => ({ ...x, selected: false })),
+                    }))),
+                    updateDiff.labels ? renderDelta(baseLblNames.join(', '), nextLblNames.join(', ')) : null),
+                ),
+                h('div', { className: 'tbp-field' },
+                  h('div', { className: 'tbp-gen-fhead' },
+                    h('span', { className: 'tbp-gen-flbl' },
+                      h('label', { htmlFor: 'tbp-gu-spec' }, t('genSpecLabel')),
+                      updateDiff.description ? h('span', { className: 'tbp-gen-mod-dot', 'aria-hidden': true }) : null,
+                      specTotals ? h('span', { className: 'tbp-diff-stats' },
+                        specTotals.added > 0 ? h('span', { className: 'tbp-diff-add' }, `+${specTotals.added}`) : null,
+                        specTotals.removed > 0 ? h('span', { className: 'tbp-diff-del' }, `-${specTotals.removed}`) : null) : null),
+                    h('div', { className: 'tbp-gen-fhead-acts' },
+                      updateDiff.description && DiffBlock ? h('div', { className: 'tbp-gen-mode-tabs', role: 'tablist' },
+                        h('button', {
+                          type: 'button',
+                          role: 'tab',
+                          'aria-selected': specViewMode === 'diff',
+                          className: `tbp-gen-mode-btn${specViewMode === 'diff' ? ' is-active' : ''}`,
+                          onClick: () => setSpecViewMode('diff'),
+                        }, t('genViewDiff')),
+                        h('button', {
+                          type: 'button',
+                          role: 'tab',
+                          'aria-selected': specViewMode === 'edit',
+                          className: `tbp-gen-mode-btn${specViewMode === 'edit' ? ' is-active' : ''}`,
+                          onClick: () => setSpecViewMode('edit'),
+                        }, t('genViewEdit'))) : null,
+                      updateDiff.description ? h('button', {
+                        type: 'button',
+                        className: 'tbp-gen-revert',
+                        disabled: submitting,
+                        onClick: () => patchUpdate(u => ({ ...u, description: draft.base?.description ?? '' })),
+                      }, t('genRevert')) : null)),
+                  updateDiff.description && DiffBlock && specViewMode === 'diff'
+                    ? renderNativeDiff(specDiffEntry, 18)
+                    : h('textarea', {
+                      id: 'tbp-gu-spec',
+                      className: 'tbp-desc tbp-gen-spec',
+                      rows: 6,
+                      value: updateDraft.description,
+                      disabled: submitting,
+                      placeholder: t('genSpecPh'),
+                      onChange: e => patchUpdate(u => ({ ...u, description: e.target.value })),
+                    })),
+                renderSubtasksEditor(
+                  updateDraft.newSubtasks,
+                  fn => patchUpdate(u => ({ ...u, newSubtasks: fn(u.newSubtasks) })),
+                  t('genNewSubtasks'),
+                ),
+                renderLinksEditor(
+                  updateDraft.newLinks,
+                  fn => patchUpdate(u => ({ ...u, newLinks: fn(u.newLinks) })),
+                  t('genNewLinks'),
+                ),
+                (draft.proposed?.note || updateDraft.note) ? h('div', { className: 'tbp-gen-sec' },
+                  Checkbox
+                    ? h(Checkbox, {
                       checked: updateDraft.includeNote,
                       disabled: submitting,
-                      onChange: e => patchUpdate(u => ({ ...u, includeNote: e.target.checked })),
-                    }),
-                    t('genAppendNote')),
-                h('textarea', {
-                  className: 'tbp-desc',
-                  rows: 3,
-                  value: updateDraft.note,
-                  disabled: submitting || !updateDraft.includeNote,
-                  placeholder: t('genNotePh'),
-                  'aria-label': t('genAppendNote'),
-                  onChange: e => patchUpdate(u => ({ ...u, note: e.target.value })),
-                })) : null) : null) : null))
+                      label: t('genAppendNote'),
+                      onChange: v => patchUpdate(u => ({ ...u, includeNote: v })),
+                    })
+                    : h('label', { className: 'tbp-gen-chk-lbl' },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: updateDraft.includeNote,
+                        disabled: submitting,
+                        onChange: e => patchUpdate(u => ({ ...u, includeNote: e.target.checked })),
+                      }),
+                      t('genAppendNote')),
+                  h('textarea', {
+                    className: 'tbp-desc',
+                    rows: 3,
+                    value: updateDraft.note,
+                    disabled: submitting || !updateDraft.includeNote,
+                    placeholder: t('genNotePh'),
+                    'aria-label': t('genAppendNote'),
+                    onChange: e => patchUpdate(u => ({ ...u, note: e.target.value })),
+                  })) : null)
+            })() : null) : null))
       }
 
       function TaskActionModal({ sessionId = '', messageId = '', initialTitle = '', initialBody = '', allowNote = true, onClose, onNotice }) {
@@ -17276,8 +17687,20 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-gen-chips{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-gen-chips-lbl{font-size:11.5px;color:var(--tbp-t3)}
 .tbp-gen-fhead{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:18px}
+.tbp-gen-fhead-acts{display:inline-flex;align-items:center;gap:6px;flex:none}
 .tbp-gen-flbl{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--tbp-t2)}
 .tbp-gen-mod-dot{width:6px;height:6px;border-radius:50%;background:var(--tbp-ac);flex:none}
+.tbp-gen-delta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11px;line-height:1.4;color:var(--tbp-t3);min-width:0}
+.tbp-gen-delta-old{text-decoration:line-through;color:var(--dsw-alias-state-error-primary);opacity:.85;word-break:break-word}
+.tbp-gen-delta-arr{color:var(--tbp-t3);flex:none}
+.tbp-gen-delta-new{color:var(--dsw-alias-state-success-primary);font-weight:500;word-break:break-word}
+.tbp-gen-mode-tabs{display:inline-flex;align-items:center;padding:1px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-xs,5px);background:var(--tbp-col-bg)}
+.tbp-gen-mode-btn{padding:1px 7px;height:18px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11px;cursor:pointer;transition:background-color .12s,color .12s}
+.tbp-gen-mode-btn.is-active{background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font-weight:500}
+.tbp-diff-stats{display:inline-flex;align-items:center;gap:4px;font-family:var(--tbp-mono);font-size:11px;font-variant-numeric:tabular-nums}
+.tbp-diff-add{color:var(--dsw-alias-state-success-primary)}
+.tbp-diff-del{color:var(--dsw-alias-state-error-primary)}
+.tbp-diff-wrap{margin-top:4px;min-width:0;max-width:100%}
 .tbp-gen-revert{padding:0 5px;height:19px;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-ac);font:inherit;font-size:11px;cursor:pointer;transition:background-color .12s}
 .tbp-gen-revert:disabled{opacity:.45;cursor:default}
 .tbp-gen-discard{margin-right:auto}

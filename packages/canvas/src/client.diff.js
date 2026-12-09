@@ -605,7 +605,7 @@ window.__ModuleLoader__.load({
     function defaultPairFor(active, initialCompare, dirty) {
       if (!active) return null
       const revs = active.revisions ?? []
-      if (initialCompare) {
+      if (initialCompare && (!initialCompare.path || initialCompare.path === active.path)) {
         const validFrom = initialCompare.fromRev === 0 || revs.some(r => r.revision === initialCompare.fromRev)
         const validTo = (initialCompare.toRev === 'draft' && dirty) || revs.some(r => r.revision === initialCompare.toRev)
         if (validFrom && validTo) {
@@ -1466,14 +1466,16 @@ window.__ModuleLoader__.load({
           return
         }
         if (initialCompare) {
-          const next = defaultPairFor(active, initialCompare, dirty)
-          if (next) {
-            setPair(next)
+          if (initialCompare.path && initialCompare.path !== active.path) return
+          const validFrom = initialCompare.fromRev === 0 || revs.some(r => r.revision === initialCompare.fromRev)
+          const validTo = (initialCompare.toRev === 'draft' && dirty) || revs.some(r => r.revision === initialCompare.toRev)
+          if (validFrom && validTo) {
+            setPair({ path: active.path, fromRev: initialCompare.fromRev, toRev: initialCompare.toRev })
             setExpandedGaps(new Set())
             setActiveChangeIdx(0)
             setHasNavigated(false)
+            onClearInitialCompare?.()
           }
-          onClearInitialCompare?.()
           return
         }
         setPair(prev => {
@@ -1562,6 +1564,7 @@ window.__ModuleLoader__.load({
 
       const updatePair = (nextFrom, nextTo) => {
         if (!active) return
+        if (initialCompare) onClearInitialCompare?.()
         setPair({ path: active.path, fromRev: nextFrom, toRev: nextTo })
         setExpandedGaps(new Set())
         setActiveChangeIdx(0)
@@ -1618,6 +1621,8 @@ window.__ModuleLoader__.load({
       }
 
       const handleRestoreFromDiff = rev => {
+        const latestRev = active?.revision ?? revs[revs.length - 1]?.revision ?? 0
+        if (latestRev && rev !== latestRev) updatePair(latestRev, rev)
         setExpandedModal(false)
         onRestore(rev)
       }

@@ -7,8 +7,10 @@ const execFileAsync = promisify(execFile)
 
 export const name = 'git-changes'
 export const COMMIT_PUSH_PATH = '/git-changes/commit-push'
+export const STATUS_PATH = '/git-changes/status'
 
 const MAX_BODY_BYTES = 16 * 1024
+const MAX_STATUS_FILES = 30
 const GIT_MAX_BUFFER = 1024 * 1024
 const GIT_READ_TIMEOUT_MS = 10_000
 const GIT_WRITE_TIMEOUT_MS = 30_000
@@ -94,6 +96,40 @@ export function parsePorcelainEntries(porcelain) {
 
 export function hasConflictedEntries(entries) {
   return entries.some(entry => CONFLICT_CODES.has(entry.code))
+}
+
+function formatPorcelainStatus(code) {
+  if (code === '??') return '?'
+  if (CONFLICT_CODES.has(code)) return 'U'
+  if (code.includes('R')) return 'R'
+  if (code.includes('C')) return 'C'
+  if (code.includes('A')) return 'A'
+  if (code.includes('D')) return 'D'
+  if (code.includes('M')) return 'M'
+  return code.trim() || 'M'
+}
+
+function addNumstatZ(output, stats) {
+  const parts = String(output ?? '').split('\0')
+  for (let i = 0; i < parts.length; i++) {
+    const item = parts[i]
+    if (!item) continue
+    const tab1 = item.indexOf('\t')
+    const tab2 = tab1 >= 0 ? item.indexOf('\t', tab1 + 1) : -1
+    if (tab1 < 0 || tab2 < 0) continue
+    const added = Number.parseInt(item.slice(0, tab1), 10)
+    const removed = Number.parseInt(item.slice(tab1 + 1, tab2), 10)
+    let filePath = item.slice(tab2 + 1)
+    if (filePath === '') {
+      i += 2
+      filePath = parts[i] ?? ''
+    }
+    if (!filePath) continue
+    const prev = stats.get(filePath) ?? { added: 0, removed: 0 }
+    if (Number.isFinite(added)) prev.added += added
+    if (Number.isFinite(removed)) prev.removed += removed
+    stats.set(filePath, prev)
+  }
 }
 
 function trimSubject(text) {
@@ -474,7 +510,101 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  async function readStatusSnapshot(sessionId, callerSignal) {
+    const signal = callerSignal ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
+      throw new OpError(400, 'sessionId is required')
+    }
+    const cwd = await resolveSessionCwd(ctx, sessionId)
+    if (!path.isAbsolute(cwd)) throw new OpError(400, 'Session working directory must be an absolute path')
+    let cwdStat
+    try { cwdStat = await stat(cwd) } catch {
+      throw new OpError(404, 'Session working directory does not exist')
+    }
+    if (!cwdStat.isDirectory()) throw new OpError(400, 'Session working directory is not a directory')
+
+    const rev = await runGit(cwd, [
+      'rev-parse',
+      '--is-inside-work-tree',
+      '--is-bare-repository',
+      '--is-inside-git-dir',
+      '--absolute-git-dir',
+      '--show-toplevel',
+    ], { signal })
+    const revLines = rev.stdout.trimEnd().split(/\r?\n/)
+    const [insideWorkTree, isBare, insideGitDir, gitDir, repoRoot] = revLines
+    if (revLines.length < 5 || insideWorkTree !== 'true' || isBare !== 'false' || insideGitDir !== 'false' || !gitDir || !repoRoot) {
+      throw new OpError(409, 'Current session directory is not inside a Git work tree')
+    }
+
+    const [branchRes, statusRes, unstagedNumRes, stagedNumRes] = await Promise.all([
+      runGit(repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowedCodes: [0, 1], signal }),
+      runGit(repoRoot, ['status', '--porcelain=v1'], { signal }),
+      runGit(repoRoot, ['diff', '--numstat', '-z'], { signal }).catch(() => ({ stdout: '' })),
+      runGit(repoRoot, ['diff', '--cached', '--numstat', '-z'], { signal }).catch(() => ({ stdout: '' })),
+    ])
+    const branch = branchRes.exitCode === 0 ? branchRes.stdout.trim() : ''
+    const entries = parsePorcelainEntries(statusRes.stdout)
+    const stats = new Map()
+    addNumstatZ(unstagedNumRes.stdout, stats)
+    addNumstatZ(stagedNumRes.stdout, stats)
+    let untrackedCount = 0
+    for (const entry of entries) {
+      if (entry.code === '??') untrackedCount++
+    }
+    const files = entries.slice(0, MAX_STATUS_FILES).map(entry => {
+      const statEntry = stats.get(entry.path)
+      return {
+        path: entry.path,
+        status: formatPorcelainStatus(entry.code),
+        added: statEntry?.added ?? 0,
+        removed: statEntry?.removed ?? 0,
+      }
+    })
+    return {
+      ok: true,
+      branch,
+      totalFiles: entries.length,
+      untrackedCount,
+      remainingCount: Math.max(0, entries.length - MAX_STATUS_FILES),
+      files,
+    }
+  }
+
   ctx.inject(['webServer'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: STATUS_PATH,
+      handler: async (req, res, peer) => {
+        if (peer?.principal?.kind !== 'owner') {
+          res.writeHead(peer === undefined ? 401 : 403)
+          res.end()
+          return
+        }
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'GET only' }, { allow: 'GET' })
+          return
+        }
+        const requestAbort = new AbortController()
+        const onClose = () => { if (!res.writableEnded) requestAbort.abort() }
+        res.on?.('close', onClose)
+        const sessionId = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('sessionId') ?? ''
+        const task = readStatusSnapshot(sessionId, requestAbort.signal)
+        tasks.add(task)
+        try {
+          sendJson(res, 200, await task)
+        } catch (error) {
+          const status = error instanceof OpError ? error.status : 500
+          const extra = error instanceof OpError ? error.extra : {}
+          const detail = error instanceof Error ? error.message : String(error)
+          sendJson(res, status, { ok: false, ...extra, error: detail })
+        } finally {
+          tasks.delete(task)
+          res.off?.('close', onClose)
+        }
+      },
+    }), 'git-changes: status route')
+
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
       path: COMMIT_PUSH_PATH,

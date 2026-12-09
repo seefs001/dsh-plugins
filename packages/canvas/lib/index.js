@@ -18,6 +18,7 @@ import {
   isWithinOrEqual,
   parseDataUri,
   patchCanvasDataFile,
+  previewPatchCanvasDataFile,
   readCanvasDataFile,
   readGitHostData,
   staticPrefixOfGlob,
@@ -916,6 +917,18 @@ export function apply(ctx) {
           await saveSessionEntry(targetSid, { cwd, activePath: saved.path })
           broadcastSession(targetSid)
           emitBusChange(cwd, record.revision, record.relativePath)
+          const revs = record.revisions ?? []
+          const latestRev = revs.at(-1)
+          const prevRev = revs.length >= 2 ? revs.at(-2)?.revision : undefined
+          const updateDiff = record.revision > 1 && prevRev != null
+            ? {
+              prevRevision: prevRev,
+              diffStats: {
+                added: latestRev?.diff?.added ?? 0,
+                removed: latestRev?.diff?.removed ?? 0,
+              },
+            }
+            : {}
           return {
             ok: record.ok,
             path: record.path,
@@ -923,6 +936,7 @@ export function apply(ctx) {
             kind: record.kind,
             title: record.title,
             revision: record.revision,
+            ...updateDiff,
             errorCount: record.errorCount,
             diagnostics: record.diagnostics,
             summary: formatDiagnosticsSummary(record.diagnostics),
@@ -1177,6 +1191,13 @@ export function apply(ctx) {
     }
 
     if (!hasSession) throw new OpError('sessionId is required')
+
+    if (op.action === 'previewPatchData') {
+      await ready
+      const cwd = resolveSessionCwd(sessionId, op.cwd)
+      if (typeof op.uri !== 'string' || !op.uri.trim()) throw new OpError('uri is required')
+      return asOpError(() => previewPatchCanvasDataFile(op.uri, op, { cwd: cwd || op.cwd || '' }))
+    }
 
     if (op.action === 'compare') {
       await ready

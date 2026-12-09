@@ -137,6 +137,35 @@ const withoutSession = (groups, sessionId) => groups.map(g => g.kind !== 'smart'
   ? { ...g, sessionIds: g.sessionIds.filter(id => id !== sessionId), pinned: g.pinned.filter(id => id !== sessionId) }
   : g)
 
+function diffGroupChange(before, after) {
+  const changes = {}
+  if (before.name !== after.name) changes.name = { from: before.name, to: after.name }
+  if ((before.description ?? '') !== (after.description ?? '')) {
+    changes.description = { from: before.description ?? '', to: after.description ?? '' }
+  }
+  if (before.kind === 'smart') {
+    if (before.ruleMatch !== after.ruleMatch) {
+      changes.ruleMatch = { from: before.ruleMatch, to: after.ruleMatch }
+    }
+    const prevRules = before.rules ?? []
+    const nextRules = after.rules ?? []
+    const prevSet = new Set(prevRules)
+    const nextSet = new Set(nextRules)
+    const added = nextRules.filter(r => !prevSet.has(r))
+    const removed = prevRules.filter(r => !nextSet.has(r))
+    if (added.length > 0 || removed.length > 0 || prevRules.length !== nextRules.length) {
+      changes.rules = { beforeCount: prevRules.length, afterCount: nextRules.length, added, removed }
+    }
+  } else {
+    if (Boolean(before.autoAssign) !== Boolean(after.autoAssign)) {
+      changes.autoAssign = { from: Boolean(before.autoAssign), to: Boolean(after.autoAssign) }
+    }
+    const count = after.sessionIds?.length ?? 0
+    changes.members = { beforeCount: count, afterCount: count, delta: 0 }
+  }
+  return changes
+}
+
 export function applyOp(state, op) {
   const action = op?.action
   switch (action) {
@@ -223,7 +252,8 @@ export function applyOp(state, op) {
         if (op.autoAssign) next.autoAssign = true
         else delete next.autoAssign
       }
-      return { state: { ...state, groups: state.groups.map(g => g === group ? next : g) }, result: {} }
+      const changes = diffGroupChange(group, next)
+      return { state: { ...state, groups: state.groups.map(g => g === group ? next : g) }, result: { groupId: next.id, changes } }
     }
     case 'delete': {
       const group = requireGroup(state, op.groupId)
@@ -408,6 +438,30 @@ export function apply(ctx, config) {
       }
       smartRev += 1
       broadcast(state)
+    }
+    if (op?.action === 'update_group' && result?.changes) {
+      const beforeGroup = current.groups.find(g => g.id === op.groupId)
+      const afterGroup = state.groups.find(g => g.id === op.groupId)
+      if (beforeGroup?.kind === 'smart' && afterGroup?.kind === 'smart') {
+        try {
+          const facetData = await facetCollector.collect(false)
+          const groupedIds = new Set()
+          for (const g of state.groups) {
+            if (g.kind !== 'smart') for (const id of g.sessionIds) groupedIds.add(id)
+          }
+          const nowMs = Date.now()
+          const prevMatched = evaluateSmartGroup(beforeGroup, facetData.sessions, facetData.facetsBySession, groupedIds, nowMs)
+          const nextMatched = evaluateSmartGroup(afterGroup, facetData.sessions, facetData.facetsBySession, groupedIds, nowMs)
+          const prevSet = new Set(prevMatched)
+          const nextSet = new Set(nextMatched)
+          result.changes.members = {
+            beforeCount: prevMatched.length,
+            afterCount: nextMatched.length,
+            addedCount: nextMatched.filter(id => !prevSet.has(id)).length,
+            removedCount: prevMatched.filter(id => !nextSet.has(id)).length,
+          }
+        } catch {}
+      }
     }
     return { ...result, groups: state.groups }
   })
@@ -683,6 +737,49 @@ export function apply(ctx, config) {
             // external: cordis configEditor.edit reconciles this plugin; avoid awaiting in disposal tail
             sendJson(res, 200, await triage.saveSettings(op, ac.signal))
             break
+          case 'preview_smart_rules': {
+            const ruleMatch = op.ruleMatch === 'any' ? 'any' : 'all'
+            const checked = normalizeRulesList(Array.isArray(op.rules) ? op.rules : [])
+            if (!checked.ok) {
+              sendJson(res, 200, { ok: false, error: checked.error })
+              break
+            }
+            await tail
+            const domain = await ready
+            const groups = domain.global.get().groups
+            const facetData = await facetCollector.collect(false)
+            const groupedIds = new Set()
+            for (const g of groups) {
+              if (g.kind !== 'smart') for (const id of g.sessionIds) groupedIds.add(id)
+            }
+            const nowMs = Date.now()
+            const nextMatched = evaluateSmartGroup({ kind: 'smart', ruleMatch, rules: checked.exprs }, facetData.sessions, facetData.facetsBySession, groupedIds, nowMs)
+            const existing = typeof op.groupId === 'string' && op.groupId
+              ? groups.find(g => g.id === op.groupId && g.kind === 'smart')
+              : null
+            const prevMatched = existing
+              ? evaluateSmartGroup(existing, facetData.sessions, facetData.facetsBySession, groupedIds, nowMs)
+              : []
+            const prevSet = new Set(prevMatched)
+            const nextSet = new Set(nextMatched)
+            const sessionById = new Map(facetData.sessions.map(s => [s.id, s]))
+            const titleOf = id => {
+              const s = sessionById.get(id)
+              return { id, title: s?.displayTitle || s?.title || id }
+            }
+            const added = nextMatched.filter(id => !prevSet.has(id)).map(titleOf)
+            const removed = prevMatched.filter(id => !nextSet.has(id)).map(titleOf)
+            sendJson(res, 200, {
+              ok: true,
+              prevCount: prevMatched.length,
+              nextCount: nextMatched.length,
+              addedTotal: added.length,
+              removedTotal: removed.length,
+              added: added.slice(0, 8),
+              removed: removed.slice(0, 8),
+            })
+            break
+          }
           case 'create_preset': {
             const preset = SMART_PRESETS.find(p => p.id === op.presetId)
             if (!preset) throw new OpError(`unknown preset "${op.presetId}"`)

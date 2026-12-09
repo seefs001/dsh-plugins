@@ -33,6 +33,23 @@ export function createOperations(ctx, exec, cwd, config = {}) {
     return buf.toString('utf8')
   }
 
+  async function readTextForDiff(path, maxBytes) {
+    let target
+    let info
+    try {
+      ({ target, info } = await file(path))
+    } catch (error) {
+      if (error?.code === 'ENOENT') return { status: 'missing', text: null }
+      return { status: 'unreadable', text: null }
+    }
+    if (!Number.isSafeInteger(info.size) || info.size < 0 || info.size > maxBytes) {
+      return { status: 'too-large', text: null, size: info.size }
+    }
+    const buf = Buffer.from(await ctx.fs.readBytes(target, signal, info.size))
+    if (buf.includes(0)) return { status: 'binary', text: null, size: info.size }
+    return { status: 'ok', text: buf.toString('utf8'), size: info.size }
+  }
+
   async function writeFile(path, content) {
     await ctx.fs.writeText(await resolve(path), content, undefined, signal, policy)
   }
@@ -73,6 +90,7 @@ export function createOperations(ctx, exec, cwd, config = {}) {
     read: {
       readFile,
       readTextBounded,
+      readTextForDiff,
       access: async path => { await file(path) },
       detectImageMimeType: async path => detectImageMimeType(await ctx.fs.readByteRange(
         await resolve(path), { offset: 0, length: 4100 }, signal,

@@ -2688,6 +2688,16 @@ export function createBoardFsStore({
       notes: existing ? existing.notes : [],
       specRev: nextSpecRev,
       publishedSpecRev: nextPublishedSpecRev,
+      ...(nextPublishedSpecRev === nextSpecRev
+        ? { publishedTitle: title, publishedDescription: body }
+        : existing && (typeof existing.publishedTitle === 'string' || typeof existing.publishedDescription === 'string')
+          ? {
+              ...(typeof existing.publishedTitle === 'string' ? { publishedTitle: existing.publishedTitle } : {}),
+              ...(typeof existing.publishedDescription === 'string' ? { publishedDescription: existing.publishedDescription } : {}),
+            }
+          : existing && existing.publishedSpecRev === existing.specRev
+            ? { publishedTitle: existing.title, publishedDescription: existing.description }
+            : {}),
       version: nextVersion,
       createdAt,
       updatedAt: now,

@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { safePathSegment } from './dsh-fs.js'
-import { createPaseoFsStore } from './fs-store.js'
+import { createPaseoFsStore, formatTriggerYamlWithHeader, normalizeTriggerFilename } from './fs-store.js'
 import { normalizeHubOrigin } from './hub.js'
 import { resolveHostname } from './machine.js'
 
@@ -8,8 +9,58 @@ const CREDENTIAL_KEY = 'paseo-hub/api'
 const WRITE_ACTIONS = new Set(['install-trigger', 'install-configuration', 'dispatch', 'rotate-webhook-secret'])
 const SYNC_APPROVAL_ACTIONS = new Set(['apply', 'rotate-webhook-secret'])
 const LEGACY_APPROVAL_ACTIONS = new Set(['install-trigger', 'install-configuration', 'rotate-webhook-secret'])
-export const API_ACTIONS = ['status', 'check', 'projects', 'triggers', 'get-trigger', 'resources', 'setup-resources', 'validate-trigger', 'install-trigger', 'rotate-webhook-secret', 'validate-configuration', 'install-configuration', 'dispatch', 'run-journal']
+export const API_ACTIONS = ['status', 'check', 'projects', 'triggers', 'get-trigger', 'get-configuration', 'resources', 'setup-resources', 'validate-trigger', 'install-trigger', 'rotate-webhook-secret', 'validate-configuration', 'install-configuration', 'dispatch', 'run-journal']
 export const SYNC_ACTIONS = ['status', 'check', 'pull', 'validate', 'apply', 'dispatch', 'rotate-webhook-secret']
+const MAX_DIFF_FILES = 10
+const MAX_DIFF_CHARS = 32 * 1024
+
+function clipDiff(value) {
+  const s = typeof value === 'string' ? value : ''
+  return s.length <= MAX_DIFF_CHARS ? s : `${s.slice(0, MAX_DIFF_CHARS)}\n…[truncated]`
+}
+
+function makeDiffEntry(path, oldText, newText) {
+  if (oldText !== null && oldText === newText) return null
+  return {
+    path,
+    oldText: oldText === null ? null : clipDiff(oldText),
+    newText: clipDiff(newText),
+  }
+}
+
+function computeFileListDiffs(prevFiles, nextFiles) {
+  const diffs = []
+  const prevMap = new Map((Array.isArray(prevFiles) ? prevFiles : []).map(file => [file.path, file.content ?? '']))
+  const nextMap = new Map((Array.isArray(nextFiles) ? nextFiles : []).map(file => [file.path, file.content ?? '']))
+  for (const [path, newContent] of nextMap) {
+    if (diffs.length >= MAX_DIFF_FILES) break
+    const hasPrev = prevMap.has(path)
+    const entry = makeDiffEntry(path, hasPrev ? prevMap.get(path) : null, newContent)
+    if (entry) diffs.push(entry)
+  }
+  if (Array.isArray(prevFiles)) {
+    for (const [path, oldContent] of prevMap) {
+      if (diffs.length >= MAX_DIFF_FILES) break
+      if (!nextMap.has(path)) {
+        diffs.push({ path, oldText: clipDiff(oldContent), newText: '' })
+      }
+    }
+  }
+  return diffs
+}
+
+async function readExistingText(filePath) {
+  try {
+    return await readFile(filePath, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function extractTriggerNameFromYaml(yaml) {
+  const match = /^\s*name\s*:\s*['"]?([^'"\r\n#]+)['"]?\s*$/mu.exec(typeof yaml === 'string' ? yaml : '')
+  return match ? match[1].trim() : ''
+}
 const ENDPOINTS = {
   credential: ['GET', '/api/v1/credential', null],
   projects: ['GET', '/api/v1/projects', 'projects:read'],
@@ -267,6 +318,21 @@ export class HubApi {
       }
     }
     try {
+      if (action === 'get-configuration') {
+        const projectSlug = text(args.projectSlug, 'projectSlug', 100)
+        let files = null
+        try {
+          const listed = await this.run({ action: 'projects', query: projectSlug, pageSize: 100 }, { source, signal, skipSnapshot: true })
+          const project = listed.items?.find(item => item.slug === projectSlug || item.id === projectSlug)
+          if (Array.isArray(project?.files) && project.files.length > 0) files = project.files
+          else if (Array.isArray(project?.configuration?.files) && project.configuration.files.length > 0) files = project.configuration.files
+        } catch (error) {
+          if (error?.status !== 403 && error?.status !== 404) throw error
+        }
+        if (!files) files = await this.fetchConfiguration(saved, projectSlug, signal)
+        if (!files) throw new ApiError(`Configuration not available for project: ${projectSlug}`, 404)
+        return { origin: saved.origin, projectSlug, files }
+      }
       if (action === 'get-trigger') {
         const name = text(args.name, 'name')
         try {
@@ -314,7 +380,29 @@ export class HubApi {
         }
         return out
       }
+      let priorTriggerYaml = null
+      let priorTriggerName = ''
+      let priorBundleFiles = null
+      if (source === 'agent' && action === 'install-trigger') {
+        priorTriggerName = (typeof args.trigger === 'string' && args.trigger.trim()) || extractTriggerNameFromYaml(args.yaml)
+        if (priorTriggerName) {
+          try {
+            const prev = await this.request(saved, 'triggers', undefined, signal, { path: `/api/v1/triggers/${encodeURIComponent(priorTriggerName)}` })
+            if (typeof prev?.yaml === 'string') priorTriggerYaml = prev.yaml
+          } catch {}
+        }
+      } else if (source === 'agent' && action === 'install-configuration') {
+        priorBundleFiles = await this.fetchConfiguration(saved, body.projectSlug, signal).catch(() => null)
+      }
       const result = await this.request(saved, action, body, signal)
+      let diffs = null
+      if (source === 'agent' && action === 'install-trigger') {
+        const diffPath = `triggers/${normalizeTriggerFilename(result.name || priorTriggerName || 'trigger')}`
+        const entry = makeDiffEntry(diffPath, priorTriggerYaml, args.yaml)
+        diffs = entry ? [entry] : []
+      } else if (source === 'agent' && action === 'install-configuration') {
+        diffs = computeFileListDiffs(priorBundleFiles, body.files)
+      }
       if (action === 'projects') {
         const q = String(args.query ?? '').toLowerCase()
         const list = result.projects
@@ -337,7 +425,7 @@ export class HubApi {
         const label = result.name ?? result.configuredTriggerName ?? result.projectSlug ?? (action === 'rotate-webhook-secret' ? body.triggerId : '')
         this.journal.add({ kind: `api.${action}`, message: `${source}: ${action} ${label}`, detail: action === 'dispatch' ? { triggerRunId: result.triggerRunId, deliveryKey: body.deliveryKey } : null })
       }
-      return { origin: saved.origin, ...result }
+      return { origin: saved.origin, ...result, ...(diffs !== null ? { diffs } : {}) }
     } catch (error) {
       this.journal.add({ kind: `api.${action}`, level: 'error', message: `${source}: ${action} failed (HTTP ${error.status ?? 'unknown'})` })
       throw error
@@ -467,13 +555,18 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       const triggerKey = text(args.trigger, 'trigger', 200)
       const { origin, trigger } = await api.run({ action: 'get-trigger', name: triggerKey }, { source: 'agent', signal })
       if (typeof trigger?.yaml === 'string' && trigger.yaml.trim()) {
+        const fileName = normalizeTriggerFilename(trigger.name || triggerKey)
+        const priorText = await readExistingText(join(fsStore.triggersDir, fileName))
+        const nextText = formatTriggerYamlWithHeader(trigger.yaml, trigger.revisionId ?? null)
         const localPath = await fsStore.writeTriggerFile(trigger.name || triggerKey, trigger.yaml, trigger.revisionId ?? null)
+        const entry = makeDiffEntry(`triggers/${fileName}`, priorText, nextText)
         return {
           ok: true,
           action: 'pull',
           target: 'trigger',
           origin,
           path: localPath,
+          diffs: entry ? [entry] : [],
           trigger: {
             id: trigger.id ?? null,
             name: trigger.name ?? triggerKey,
@@ -486,6 +579,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       }
       if (Array.isArray(trigger?.files) && trigger.files.length > 0) {
         const slug = args.projectSlug || trigger.projectSlug || trigger.name || triggerKey
+        const priorBundle = await fsStore.readBundleDirectory(join(fsStore.projectsDir, safePathSegment(slug, 'project'), '.paseo')).catch(() => null)
         const written = await fsStore.writeBundleFiles(slug, trigger.files)
         return {
           ok: true,
@@ -496,6 +590,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
           root: written.root,
           paths: written.paths,
           fileCount: written.paths.length,
+          diffs: computeFileListDiffs(priorBundle?.files ?? null, trigger.files),
         }
       }
       throw new ApiError(`Trigger "${triggerKey}" did not return YAML content from Hub.`, 502)
@@ -518,6 +613,8 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         files = await api.fetchConfiguration(saved, projectSlug, signal)
       }
       if (Array.isArray(files) && files.length > 0) {
+        const expectedDir = join(fsStore.projectsDir, safePathSegment(projectSlug, 'project'), '.paseo')
+        const priorBundle = await fsStore.readBundleDirectory(expectedDir).catch(() => null)
         const written = await fsStore.writeBundleFiles(projectSlug, files)
         return {
           ok: true,
@@ -528,6 +625,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
           root: written.root,
           paths: written.paths,
           fileCount: written.paths.length,
+          diffs: computeFileListDiffs(priorBundle?.files ?? null, files),
         }
       }
       const expectedDir = join(fsStore.projectsDir, safePathSegment(projectSlug, 'project'), '.paseo')
@@ -553,6 +651,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
     const items = Array.isArray(listed.items) ? listed.items : []
     const pulled = []
     const skipped = []
+    const pullDiffs = []
     const concurrency = 4
     for (let i = 0; i < items.length; i += concurrency) {
       const batch = items.slice(i, i + concurrency)
@@ -562,13 +661,20 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         if (typeof trig?.yaml !== 'string' || !trig.yaml.trim()) {
           return { skipped: true, id: item.id ?? null, name: item.name ?? null, reason: 'no_yaml' }
         }
-        const localPath = await fsStore.writeTriggerFile(trig.name || item.name || item.id, trig.yaml, trig.revisionId ?? item.revisionId ?? null)
+        const triggerName = trig.name || item.name || item.id
+        const fileName = normalizeTriggerFilename(triggerName)
+        const revisionId = trig.revisionId ?? item.revisionId ?? null
+        const priorText = await readExistingText(join(fsStore.triggersDir, fileName))
+        const nextText = formatTriggerYamlWithHeader(trig.yaml, revisionId)
+        const localPath = await fsStore.writeTriggerFile(triggerName, trig.yaml, revisionId)
+        const diff = makeDiffEntry(`triggers/${fileName}`, priorText, nextText)
         return {
           skipped: false,
           id: trig.id ?? item.id ?? null,
           name: trig.name ?? item.name ?? null,
-          revisionId: trig.revisionId ?? item.revisionId ?? null,
+          revisionId,
           path: localPath,
+          diff,
         }
       }))
       for (let j = 0; j < results.length; j++) {
@@ -576,7 +682,10 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         const item = batch[j]
         if (res.status === 'fulfilled') {
           if (res.value.skipped) skipped.push(res.value)
-          else pulled.push({ id: res.value.id, name: res.value.name, revisionId: res.value.revisionId, path: res.value.path })
+          else {
+            pulled.push({ id: res.value.id, name: res.value.name, revisionId: res.value.revisionId, path: res.value.path })
+            if (res.value.diff && pullDiffs.length < MAX_DIFF_FILES) pullDiffs.push(res.value.diff)
+          }
         } else {
           skipped.push({ id: item.id ?? null, name: item.name ?? null, reason: res.reason?.message ?? String(res.reason) })
         }
@@ -596,6 +705,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       origin: listed.origin,
       paths: pulled.map(item => item.path),
       pulled,
+      diffs: pullDiffs,
       ...(skipped.length > 0 ? { skipped } : {}),
       total: listed.total ?? items.length,
       nextCursor: listed.nextCursor ?? null,
@@ -644,6 +754,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       const result = await api.run({
         action: 'install-trigger',
         yaml: local.yaml,
+        ...(args.trigger ? { trigger: args.trigger } : {}),
         ...(expectedRevisionId ? { expectedRevisionId } : {}),
       }, { source: 'agent', signal })
       if (typeof result?.revisionId === 'string' && result.revisionId.trim()) {

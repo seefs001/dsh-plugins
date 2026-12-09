@@ -85,6 +85,7 @@ export function createController(editor, onChange) {
     const entry = input.generator === undefined && candidates.length === 1
       ? candidates[0] : candidates.find(row => row.options.id === input.generator)
     if (entry === undefined) throw new Error('Choose an available generator id from title_model get')
+    const previous = routeOf(entry)
     await editor.edit(entry, current => {
       const next = { ...current }
       if (provider === '') {
@@ -103,7 +104,7 @@ export function createController(editor, onChange) {
       throw new Error('The title generator did not activate the requested model; reload its configuration')
     }
     onChange?.(saved)
-    return saved
+    return { ...saved, previous }
   }
   return { state, set }
 }
@@ -176,7 +177,14 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: {
-        schema: { type: 'object', properties: { generators: { type: 'array', items: { type: 'object' } } }, required: ['generators'] },
+        schema: {
+          type: 'object',
+          properties: {
+            generators: { type: 'array', items: { type: 'object' } },
+            previous: { type: 'object', properties: { provider: { type: 'string' }, model: { type: 'string' } } },
+          },
+          required: ['generators'],
+        },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
       isConcurrencySafe: args => args?.action === 'get',

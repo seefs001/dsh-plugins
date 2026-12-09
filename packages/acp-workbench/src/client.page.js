@@ -5,11 +5,55 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, Checkbox, DisclosureRow, Input, StateDot, Switch, Tag,
+      Button, Checkbox, DiffBlock, DisclosureRow, Input, StateDot, Switch, Tag,
       IconChevronDownOutlineRegular, IconPlusOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
 
-    function createPage({ ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers }) {
+    const PAGE_DICTS = {
+      en: {
+        dirtyBadge: 'Modified',
+        cmdChangedNote: 'Changing command or arguments will clear cached probe results until re-probed.',
+        templateApplied: 'Template "{label}" applied to command and arguments.',
+        revertTemplate: 'Revert template',
+        revertDraft: 'Revert changes',
+        diffHeading: 'Pending changes',
+        diffCmdPath: 'command & args',
+        diffPromptPath: 'systemPromptAppend',
+        modelDeltaShow: '+Show',
+        modelDeltaHide: '-Hide',
+        visibilityDelta: '+{shown} shown / -{hidden} hidden',
+        visibilityShownOnly: '+{shown} shown',
+        visibilityHiddenOnly: '-{hidden} hidden',
+      },
+      zh: {
+        dirtyBadge: '已修改',
+        cmdChangedNote: '修改命令或参数后会清除缓存的探测结果，需重新检测。',
+        templateApplied: '已将模板「{label}」应用到命令与参数。',
+        revertTemplate: '撤销模板覆盖',
+        revertDraft: '还原修改',
+        diffHeading: '待保存变更',
+        diffCmdPath: '命令与参数',
+        diffPromptPath: '系统提示追加',
+        modelDeltaShow: '+显示',
+        modelDeltaHide: '-隐藏',
+        visibilityDelta: '+{shown} 显示 / -{hidden} 隐藏',
+        visibilityShownOnly: '+{shown} 显示',
+        visibilityHiddenOnly: '-{hidden} 隐藏',
+      },
+    }
+
+    function createPage({ ctx, EMPTY, useT, useDiffLabels, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers }) {
+        const usePageT = () => {
+          const tt = useT()
+          const snap = ctx.locale?.getSnapshot?.()
+          const raw = typeof snap === 'string' ? snap : (snap?.active ?? snap?.locale ?? snap?.lang ?? '')
+          const lang = typeof raw === 'string' && raw.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+          return (key, params) => {
+            const tpl = PAGE_DICTS[lang]?.[key] ?? PAGE_DICTS.en[key] ?? tt(key, params)
+            if (!params) return tpl
+            return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m))
+          }
+        }
         function useWorkbench() {
           const [data, setData] = React.useState({ providers: EMPTY, providerTemplates: EMPTY, activeByProvider: {}, authByProvider: {}, probeByProvider: {}, localUsageByProvider: {}, defaultCwd: '', storageError: null })
           const [ready, setReady] = React.useState(false)
@@ -418,8 +462,10 @@ window.__ModuleLoader__.load({
             h(Json, { label: tt('rawResult'), payload: info }))
         }
 
-        function ProviderForm({ saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd, knownMcp = EMPTY, onToggleMcp, onApplyTemplate, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
+        function ProviderForm({ saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd, knownMcp = EMPTY, templateBackup, onToggleMcp, onApplyTemplate, onRevertTemplate, onRevertDraft, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
           const tt = useT()
+          const pt = usePageT()
+          const diffLabels = useDiffLabels?.()
           const [mcpName, setMcpName] = React.useState('')
           const [advancedOpen, setAdvancedOpen] = React.useState(false)
           const isBlank = !draft.id && !draft.label && !draft.command && draft.args === 'acp'
@@ -430,6 +476,47 @@ window.__ModuleLoader__.load({
             if (name && onToggleMcp?.(name, true)) setMcpName('')
           }
           const policy = normalizePolicyDraft(draft.contextPolicy, draft.id, draft.command)
+          const savedDraft = React.useMemo(() => (saved ? providerToDraft(saved) : null), [saved])
+          const savedPolicy = savedDraft ? normalizePolicyDraft(savedDraft.contextPolicy, savedDraft.id, savedDraft.command) : null
+          const dirtyFields = React.useMemo(() => {
+            if (!savedDraft) return {}
+            const savedArgs = parseArgsText(savedDraft.args) ?? []
+            const draftArgs = parseArgsText(draft.args)
+            const normLines = text => String(text ?? '').split(/\r?\n/u).map(l => l.trim()).filter(Boolean).join('\n')
+            return {
+              label: draft.label !== savedDraft.label,
+              command: draft.command.trim() !== savedDraft.command.trim(),
+              args: draftArgs === null || JSON.stringify(draftArgs) !== JSON.stringify(savedArgs),
+              extraDirs: normLines(draft.additionalDirectoriesText) !== normLines(savedDraft.additionalDirectoriesText),
+              excludedMcp: JSON.stringify([...excluded].toSorted()) !== JSON.stringify([...(savedDraft.excludedMcpServers ?? [])].toSorted()),
+              systemPromptAppend: String(draft.systemPromptAppend ?? '').trim() !== String(savedDraft.systemPromptAppend ?? '').trim(),
+              policy: Boolean(savedPolicy && ['agentInstructions', 'timeContext', 'nowledgeContext', 'systemPromptAppend'].some(k => policy[k] !== savedPolicy[k])),
+            }
+          }, [savedDraft, savedPolicy, draft, excluded, policy])
+          const cmdOrArgsDirty = Boolean(dirtyFields.command || dirtyFields.args)
+          const anyDirty = Boolean(savedDraft && Object.values(dirtyFields).some(Boolean))
+          const configDiffs = React.useMemo(() => {
+            if (!savedDraft) return EMPTY
+            const list = []
+            if (cmdOrArgsDirty) {
+              const savedArgs = parseArgsText(savedDraft.args) ?? []
+              const draftArgs = parseArgsText(draft.args)
+              const oldCmd = [savedDraft.command.trim(), ...savedArgs].filter(Boolean).join('\n')
+              const newCmd = [draft.command.trim(), ...(draftArgs ?? [String(draft.args ?? '').trim()])].filter(Boolean).join('\n')
+              if (oldCmd !== newCmd) list.push({ path: pt('diffCmdPath'), oldText: oldCmd, newText: newCmd })
+            }
+            if (dirtyFields.systemPromptAppend) {
+              list.push({
+                path: pt('diffPromptPath'),
+                oldText: savedDraft.systemPromptAppend ?? '',
+                newText: draft.systemPromptAppend ?? '',
+              })
+            }
+            return list
+          }, [savedDraft, cmdOrArgsDirty, dirtyFields.systemPromptAppend, draft.command, draft.args, draft.systemPromptAppend])
+          const fieldHead = (labelText, dirty) => h('span', { className: 'aw-field-head' },
+            h('span', null, labelText),
+            dirty ? h(Tag, { tone: 'warning', className: 'aw-dirty-tag' }, pt('dirtyBadge')) : null)
           return h('form', { className: 'aw-box', onSubmit: onSave },
             h('div', { className: 'aw-box-head' },
               h('h3', { className: 'aw-grow' }, saved ? tt('editProvider') : tt('newProviderTitle')),
@@ -455,14 +542,18 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'aw-strong aw-ellipsis aw-grow' }, template.label),
                     added ? h(Tag, { tone: 'quiet' }, tt('templateAdded')) : null),
                   h('span', { className: 'aw-template-cmd aw-mono aw-ellipsis' }, preview))
-                }))) : null,
+                })),
+              saved && templateBackup ? h('div', { className: 'aw-dirty', role: 'status' },
+                h('span', { className: 'aw-grow' }, pt('templateApplied', { label: templateBackup.templateLabel })),
+                h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: onRevertTemplate }, pt('revertTemplate'))) : null) : null,
             h('div', { className: 'aw-form' },
-              h('label', { className: 'aw-field' }, h('span', null, tt('fieldLabel')), h(Input, { className: 'aw-input', value: draft.label, required: true, onChange: onChange('label') })),
+              h('label', { className: 'aw-field', 'data-dirty': dirtyFields.label || undefined }, fieldHead(tt('fieldLabel'), dirtyFields.label), h(Input, { className: 'aw-input', value: draft.label, required: true, onChange: onChange('label') })),
               h('label', { className: 'aw-field' }, h('span', null, tt('fieldId')), h(Input, { className: 'aw-input aw-mono', value: draft.id, required: true, pattern: '[a-z][a-z0-9-]*', disabled: !!saved, onChange: onChange('id') })),
-              h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldCommand')), h(Input, { className: 'aw-input aw-mono', value: draft.command, required: true, onChange: onChange('command') }),
+              h('label', { className: 'aw-field aw-wide', 'data-dirty': dirtyFields.command || undefined }, fieldHead(tt('fieldCommand'), dirtyFields.command), h(Input, { className: 'aw-input aw-mono', value: draft.command, required: true, onChange: onChange('command') }),
                 h('span', { className: 'aw-note' }, tt('fieldCommandHint'))),
-              h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldArgs')), h('textarea', { className: 'aw-textarea aw-mono', value: draft.args, rows: 3, spellCheck: false, onChange: onChange('args') }),
+              h('label', { className: 'aw-field aw-wide', 'data-dirty': dirtyFields.args || undefined }, fieldHead(tt('fieldArgs'), dirtyFields.args), h('textarea', { className: 'aw-textarea aw-mono', value: draft.args, rows: 3, spellCheck: false, onChange: onChange('args') }),
                 h('span', { className: 'aw-note' }, tt('fieldArgsHint'))),
+              saved && cmdOrArgsDirty ? h('div', { className: 'aw-field aw-wide aw-cmd-warn', role: 'status' }, pt('cmdChangedNote')) : null,
               saved ? h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('probeDirLabel')),
                 h(Input, { className: 'aw-input aw-mono', value: probeCwd, disabled: busy, placeholder: defaultCwd || tt('cwdPlaceholder'), onChange: event => onProbeCwd(event.target.value) }),
                 h('span', { className: 'aw-note' }, tt('probeDirHint'))) : null),
@@ -477,10 +568,10 @@ window.__ModuleLoader__.load({
               onToggle: () => setAdvancedOpen(v => !v),
             },
             h('div', { className: 'aw-form aw-advanced-body' },
-              h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldExtraDirs')),
+              h('label', { className: 'aw-field aw-wide', 'data-dirty': dirtyFields.extraDirs || undefined }, fieldHead(tt('fieldExtraDirs'), dirtyFields.extraDirs),
                 h('textarea', { className: 'aw-textarea aw-mono', value: draft.additionalDirectoriesText ?? '', rows: 2, spellCheck: false, placeholder: tt('fieldExtraDirsPlaceholder'), disabled: busy, onChange: onChange('additionalDirectoriesText') }),
                 h('span', { className: 'aw-note' }, tt('fieldExtraDirsHint'))),
-              h('div', { className: 'aw-field aw-wide', role: 'group', 'aria-label': tt('fieldExcludedMcp') }, h('span', null, tt('fieldExcludedMcp')),
+              h('div', { className: 'aw-field aw-wide', role: 'group', 'aria-label': tt('fieldExcludedMcp'), 'data-dirty': dirtyFields.excludedMcp || undefined }, fieldHead(tt('fieldExcludedMcp'), dirtyFields.excludedMcp),
                 mcpChoices.length ? h('div', { className: 'aw-checklist' },
                   mcpChoices.map(name => Checkbox
                     ? h(Checkbox, {
@@ -498,11 +589,13 @@ window.__ModuleLoader__.load({
                   h(Input, { className: 'aw-input aw-mono', value: mcpName, spellCheck: false, placeholder: tt('fieldExcludedMcpPlaceholder'), 'aria-label': tt('fieldExcludedMcpPlaceholder'), disabled: busy, onChange: event => setMcpName(event.target.value), onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing && event.keyCode !== 229) { event.preventDefault(); addMcp() } } }),
                   h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !mcpName.trim(), onClick: addMcp }, tt('excludedMcpAdd'))),
                 h('span', { className: 'aw-note' }, tt('fieldExcludedMcpHint'))),
-              h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldSystemAppend')),
+              h('label', { className: 'aw-field aw-wide', 'data-dirty': dirtyFields.systemPromptAppend || undefined }, fieldHead(tt('fieldSystemAppend'), dirtyFields.systemPromptAppend),
                 h('textarea', { className: 'aw-textarea', value: draft.systemPromptAppend ?? '', rows: 2, placeholder: tt('fieldSystemAppendPlaceholder'), disabled: busy, onChange: onChange('systemPromptAppend') }),
                 h('span', { className: 'aw-note' }, tt('fieldSystemAppendHint'))))),
-            onPolicyChange ? h('div', { className: 'aw-ctx-scope' },
-              h('strong', null, tt('ctxScopeTitle')),
+            onPolicyChange ? h('div', { className: 'aw-ctx-scope', 'data-dirty': dirtyFields.policy || undefined },
+              h('div', { className: 'aw-field-head' },
+                h('strong', null, tt('ctxScopeTitle')),
+                dirtyFields.policy ? h(Tag, { tone: 'warning', className: 'aw-dirty-tag' }, pt('dirtyBadge')) : null),
               h('p', { className: 'aw-note' }, tt('ctxScopeOwned')),
               h('div', { className: 'aw-ctx-switches' },
                 h('div', { className: 'aw-ctx-switch-row' },
@@ -517,14 +610,19 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'aw-ctx-switch-row' },
                   h('span', null, tt('ctxPolicySystemPromptAppend')),
                   h(Switch, { checked: policy.systemPromptAppend, disabled: busy, label: tt('ctxPolicySystemPromptAppend'), onChange: checked => onPolicyChange('systemPromptAppend', checked) })))) : null,
+            saved && configDiffs.length > 0 && DiffBlock && diffLabels ? h('div', { className: 'aw-diff-preview' },
+              h('span', { className: 'aw-templates-title' }, pt('diffHeading')),
+              h(DiffBlock, { diffs: configDiffs, labels: diffLabels, maxLines: 10 })) : null,
             h('div', { className: 'aw-row' },
               h(Button, { type: 'submit', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy }, tt('save')),
+              saved && anyDirty && onRevertDraft ? h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: onRevertDraft }, pt('revertDraft')) : null,
               saved ? h(Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'aw-danger-text', disabled: busy, onClick: onRemove }, tt('remove')) : null,
               notice ? h('span', { className: notice === tt('saved') ? 'aw-note' : 'aw-error', role: notice === tt('saved') ? 'status' : 'alert' }, notice) : null))
         }
 
-        function ModelRow({ model, hidden, busy, onToggle }) {
+        function ModelRow({ model, hidden, delta, busy, onToggle }) {
           const tt = useT()
+          const pt = usePageT()
           const contextOpt = model.options?.find(opt => opt.id === 'context' && opt.choices?.length)
           const fastOpt = model.options?.find(opt => opt.id === 'fast')
           const ultracodeOpt = model.options?.find(opt => opt.id === 'ultracode')
@@ -535,10 +633,12 @@ window.__ModuleLoader__.load({
             : model.contextWindow ? formatTokenCount(model.contextWindow) : ''
           const outputLabel = model.maxTokens ? formatTokenCount(model.maxTokens) : ''
           const efforts = model.reasoning?.efforts ?? EMPTY
-          return h('div', { className: 'aw-model-row', 'data-hidden': hidden },
+          return h('div', { className: 'aw-model-row', 'data-hidden': hidden, 'data-delta': delta || undefined },
             h('div', { className: 'aw-model-body' },
               h('div', { className: 'aw-model-head' },
                 h('span', { className: 'aw-model-name' }, model.name ?? model.id),
+                delta === 'show' ? h(Tag, { tone: 'success', className: 'aw-delta-tag' }, pt('modelDeltaShow')) : null,
+                delta === 'hide' ? h(Tag, { tone: 'danger', className: 'aw-delta-tag' }, pt('modelDeltaHide')) : null,
                 model.name && model.name !== model.id ? h('span', { className: 'aw-model-id aw-mono' }, model.id) : null),
               model.description ? h('span', { className: 'aw-model-desc' }, model.description) : null,
               efforts.length || contextLabel || fastOpt || ultracodeOpt || extraOpts.length || hasImage || outputLabel ? h('div', { className: 'aw-pills' },
@@ -554,10 +654,12 @@ window.__ModuleLoader__.load({
 
         function ProviderWorkbench({ providers, providerTemplates, activeByProvider, authByProvider, probeByProvider, localUsageByProvider, defaultCwd, run, busy, creating, setCreating }) {
           const tt = useT()
+          const pt = usePageT()
           const templates = providerTemplates?.length ? providerTemplates : FALLBACK_PROVIDER_TEMPLATES
           const existingIds = React.useMemo(() => new Set(providers.map(provider => provider.id)), [providers])
           const [editing, setEditing] = React.useState(providers[0]?.id ?? '')
           const [draft, setDraft] = React.useState(() => providerToDraft(providers[0]))
+          const [templateBackup, setTemplateBackup] = React.useState(null)
           const [showConfig, setShowConfig] = React.useState(false)
           const [usageRefreshing, setUsageRefreshing] = React.useState(false)
           const [authBusy, setAuthBusy] = React.useState('')
@@ -576,6 +678,7 @@ window.__ModuleLoader__.load({
             setCreating(false)
             setEditing(provider?.id ?? '')
             setDraft(providerToDraft(provider))
+            setTemplateBackup(null)
             setShowConfig(false)
             setNotice(''); setStatusBanner(''); setReport(null)
             setHiddenModels(provider?.hiddenModels ?? [])
@@ -584,7 +687,7 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (creating) {
-              setDraft(blankProvider()); setNotice(''); setStatusBanner(''); setReport(null)
+              setDraft(blankProvider()); setTemplateBackup(null); setNotice(''); setStatusBanner(''); setReport(null)
             } else if (!editing && providers[0]) {
               selectProvider(providers[0])
             }
@@ -593,6 +696,7 @@ window.__ModuleLoader__.load({
           const allModels = React.useMemo(() => providerVisibleModels(saved ? { ...saved, hiddenModels: [] } : null), [saved])
           const hiddenSet = React.useMemo(() => new Set(hiddenModels), [hiddenModels])
           const savedHidden = saved?.hiddenModels ?? EMPTY
+          const savedHiddenSet = React.useMemo(() => new Set(savedHidden), [savedHidden])
           const visibleCount = allModels.filter(model => !hiddenSet.has(model.id)).length
           const hiddenCount = allModels.length - visibleCount
           const thinkingCount = allModels.filter(model => !!model.reasoning?.efforts?.length).length
@@ -600,15 +704,25 @@ window.__ModuleLoader__.load({
           const ultracodeCount = allModels.filter(model => model.options?.some(opt => opt.id === 'ultracode')).length
           const multiCtxCount = allModels.filter(model => model.options?.some(opt => opt.id === 'context' && opt.choices?.length > 1)).length
 
-          const changedCount = React.useMemo(() => {
-            const savedSet = new Set(savedHidden)
-            let diff = 0
+          const visibilityDelta = React.useMemo(() => {
+            let shown = 0
+            let hidden = 0
             for (const model of allModels) {
-              if (hiddenSet.has(model.id) !== savedSet.has(model.id)) diff += 1
+              const nowHidden = hiddenSet.has(model.id)
+              const wasHidden = savedHiddenSet.has(model.id)
+              if (nowHidden !== wasHidden) {
+                if (nowHidden) hidden += 1
+                else shown += 1
+              }
             }
-            return diff
-          }, [allModels, hiddenSet, savedHidden])
-          const isDirty = !!saved && changedCount > 0
+            return { shown, hidden, total: shown + hidden }
+          }, [allModels, hiddenSet, savedHiddenSet])
+          const isDirty = !!saved && visibilityDelta.total > 0
+          const deltaSummary = visibilityDelta.shown > 0 && visibilityDelta.hidden > 0
+            ? pt('visibilityDelta', { shown: visibilityDelta.shown, hidden: visibilityDelta.hidden })
+            : visibilityDelta.shown > 0
+              ? pt('visibilityShownOnly', { shown: visibilityDelta.shown })
+              : pt('visibilityHiddenOnly', { hidden: visibilityDelta.hidden })
 
           const needle = modelQuery.trim().toLowerCase()
           const filteredModels = allModels.filter(model => {
@@ -629,11 +743,29 @@ window.__ModuleLoader__.load({
           }
           const applyTemplate = template => {
             if (saved) {
-              setDraft(old => ({ ...old, command: template.command, args: argsToText(template.args) }))
+              const nextArgs = argsToText(template.args)
+              setTemplateBackup(prev => ({
+                command: prev ? prev.command : draft.command,
+                args: prev ? prev.args : draft.args,
+                templateLabel: template.label,
+              }))
+              setDraft(old => ({ ...old, command: template.command, args: nextArgs }))
             } else {
               const { id, label } = nextTemplateIdentity(template, existingIds)
               setDraft({ ...blankProvider(), id, label, command: template.command, args: argsToText(template.args), contextPolicy: normalizePolicyDraft(null, id, template.command) })
             }
+            setNotice('')
+          }
+          const revertTemplate = () => {
+            if (!templateBackup) return
+            setDraft(old => ({ ...old, command: templateBackup.command, args: templateBackup.args }))
+            setTemplateBackup(null)
+            setNotice('')
+          }
+          const revertDraft = () => {
+            if (!saved) return
+            setDraft(providerToDraft(saved))
+            setTemplateBackup(null)
             setNotice('')
           }
           const resetBlank = () => { setDraft(blankProvider()); setNotice('') }
@@ -682,6 +814,7 @@ window.__ModuleLoader__.load({
               setCreating(false)
               setEditing(value.id)
               setDraft(providerToDraft(value))
+              setTemplateBackup(null)
               setHiddenModels(value.hiddenModels ?? [])
               setNotice(tt('saved'))
               setStatusBanner(tt('saved'))
@@ -835,8 +968,8 @@ window.__ModuleLoader__.load({
                     onLogout: logoutProvider,
                   }),
                   showConfig ? h(ProviderForm, {
-                    saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd, knownMcp, onToggleMcp: toggleExcludedMcp,
-                    onApplyTemplate: applyTemplate, onResetBlank: resetBlank,
+                    saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd, knownMcp, templateBackup, onToggleMcp: toggleExcludedMcp,
+                    onApplyTemplate: applyTemplate, onRevertTemplate: revertTemplate, onRevertDraft: revertDraft, onResetBlank: resetBlank,
                     onChange: changeField, onPolicyChange: changePolicy, onProbeCwd: setProbeCwd, onSave: saveProvider, onRemove: removeProvider,
                     onCancel: () => setShowConfig(false),
                   }) : null,
@@ -857,7 +990,7 @@ window.__ModuleLoader__.load({
                             onClick: () => setModelFilter(key),
                           }, label, h('span', { className: 'aw-muted' }, String(count)))))) : null,
                       isDirty ? h('div', { className: 'aw-dirty', role: 'status' },
-                        h('span', { className: 'aw-grow' }, tt('unsavedChanges', { n: changedCount })),
+                        h('span', { className: 'aw-grow aw-delta-summary' }, deltaSummary),
                         h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy, onClick: () => setHiddenModels(savedHidden) }, tt('revertChanges')),
                         h(Button, { type: 'button', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy, onClick: saveVisibility }, tt('saveChanges'))) : null),
                     !allModels.length
@@ -870,9 +1003,14 @@ window.__ModuleLoader__.load({
                           h('p', null, tt('noMatchingModels')),
                           h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setModelQuery(''); setModelFilter('all') } }, tt('resetFilters')))
                         : h('div', { className: 'aw-catalog' },
-                          filteredModels.map(model => h(ModelRow, {
-                            key: model.id, model, hidden: hiddenSet.has(model.id), busy, onToggle: toggleModel,
-                          })))),
+                          filteredModels.map(model => {
+                            const nowHidden = hiddenSet.has(model.id)
+                            const wasHidden = savedHiddenSet.has(model.id)
+                            const delta = nowHidden === wasHidden ? null : (nowHidden ? 'hide' : 'show')
+                            return h(ModelRow, {
+                              key: model.id, model, hidden: nowHidden, delta, busy, onToggle: toggleModel,
+                            })
+                          }))),
                   h('p', { className: 'aw-note' }, tt('loginHint')))))
         }
 
@@ -1042,6 +1180,16 @@ window.__ModuleLoader__.load({
 .aw-facts dt{color:var(--dsw-alias-label-tertiary)}
 .aw-facts dd{min-width:0;overflow-wrap:anywhere}
 .aw-tags{display:flex;flex-wrap:wrap;gap:6px}
+.aw-field-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.aw-dirty-tag{font-size:11px}
+.aw-field[data-dirty=true]>.aw-input,.aw-field[data-dirty=true]>.aw-textarea{border-color:var(--dsw-alias-state-warn-primary)}
+.aw-ctx-scope[data-dirty=true]{padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}
+.aw-cmd-warn{padding:8px 10px;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-state-warn-tertiary);border:.5px solid var(--dsw-alias-state-warn-secondary);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px}
+.aw-diff-preview{display:flex;flex-direction:column;gap:6px;min-width:0}
+.aw-model-row[data-delta=show]{box-shadow:inset 3px 0 0 var(--dsw-alias-state-success-primary)}
+.aw-model-row[data-delta=hide]{box-shadow:inset 3px 0 0 var(--dsw-alias-state-error-primary)}
+.aw-delta-tag{font-size:11px;font-variant-numeric:tabular-nums}
+.aw-delta-summary{font-weight:500;font-variant-numeric:tabular-nums}
 ` },
     },
   }),

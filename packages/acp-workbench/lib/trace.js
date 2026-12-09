@@ -66,6 +66,7 @@ function taskProgress(trace, update, seq, parent) {
 }
 export const defined = value => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && item !== null))
 const isPlainObj = value => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isValidDiff = block => block?.type === 'diff' && typeof block.path === 'string' && block.path.trim() !== '' && typeof block.newText === 'string' && (block.oldText == null || typeof block.oldText === 'string')
 
 function mergeInputFields(prevInput, nextInput) {
   const hasPrev = isPlainObj(prevInput) && Object.keys(prevInput).length > 0
@@ -94,6 +95,12 @@ export function mergeToolUpdate(previous, update) {
   }
   if (Array.isArray(prev.locations) && prev.locations.length > 0 && Array.isArray(next.locations) && next.locations.length === 0) {
     merged.locations = prev.locations
+  }
+  if (Array.isArray(prev.content) && Array.isArray(next.content)) {
+    const prevDiffs = prev.content.filter(isValidDiff)
+    if (prevDiffs.length > 0 && !next.content.some(isValidDiff)) {
+      merged.content = [...prevDiffs, ...next.content]
+    }
   }
   if (isPlainObj(prev._meta) && isPlainObj(next._meta)) {
     merged._meta = { ...prev._meta, ...defined(next._meta) }

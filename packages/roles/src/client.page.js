@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     let ReactDOM = null
     try { ReactDOM = require('react-dom') } catch {}
     const {
-      Button, Checkbox, CodeBlock, Input, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Tag, Tooltip,
+      Button, Checkbox, CodeBlock, DiffBlock, Input, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Tag, Tooltip, diffTotals,
       IconChevronRightOutlineRegular, IconCloseOutlineRegular,
       IconEllipsisOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
       IconSearchOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
@@ -32,6 +32,90 @@ window.__ModuleLoader__.load({
           })),
         })
         const sameForm = (a, b) => JSON.stringify(payloadOf(a)) === JSON.stringify(payloadOf(b))
+        const formatSkillDoc = skill => {
+          const lines = [`name: ${skill.name ?? ''}`, `description: ${skill.description ?? ''}`]
+          if (skill.whenToUse) lines.push(`whenToUse: ${skill.whenToUse}`)
+          lines.push('---', skill.content ?? '')
+          return lines.join('\n')
+        }
+        const computeRoleDiff = (before, after, includeDescInDiff = false) => {
+          const scalars = []
+          const diffs = []
+          if ((before.icon ?? '') !== (after.icon ?? '')) scalars.push({ key: 'icon', label: t('fieldIcon'), oldVal: before.icon || '—', newVal: after.icon || '—' })
+          if ((before.name ?? '') !== (after.name ?? '')) scalars.push({ key: 'name', label: t('fieldName'), oldVal: before.name || '—', newVal: after.name || '—' })
+          if ((before.description ?? '') !== (after.description ?? '')) {
+            if (includeDescInDiff) diffs.push({ path: 'description.md', oldText: before.description ?? '', newText: after.description ?? '' })
+            else scalars.push({ key: 'description', label: t('fieldDescription'), oldVal: before.description || '—', newVal: after.description || '—' })
+          }
+          const prevLocal = new Set(before.localSkills ?? [])
+          const nextLocal = new Set(after.localSkills ?? [])
+          const addedLocal = [...nextLocal].filter(n => !prevLocal.has(n))
+          const removedLocal = [...prevLocal].filter(n => !nextLocal.has(n))
+          if (addedLocal.length > 0 || removedLocal.length > 0) {
+            scalars.push({ key: 'localSkills', label: t('fieldLocalSkills'), added: addedLocal, removed: removedLocal })
+          }
+          if ((before.prompt ?? '') !== (after.prompt ?? '')) {
+            diffs.push({ path: 'prompt.md', oldText: before.prompt ?? '', newText: after.prompt ?? '' })
+          }
+          const prevSkills = new Map((before.skills ?? []).map((s, i) => [s.name || `untitled-${i + 1}`, s]))
+          const nextSkills = new Map((after.skills ?? []).map((s, i) => [s.name || `untitled-${i + 1}`, s]))
+          for (const [skillName, nextSkill] of nextSkills) {
+            const prevSkill = prevSkills.get(skillName)
+            if (!prevSkill) {
+              diffs.push({ path: `skills/${skillName}/SKILL.md`, oldText: null, newText: formatSkillDoc(nextSkill) })
+            } else {
+              const oldDoc = formatSkillDoc(prevSkill)
+              const newDoc = formatSkillDoc(nextSkill)
+              if (oldDoc !== newDoc) diffs.push({ path: `skills/${skillName}/SKILL.md`, oldText: oldDoc, newText: newDoc })
+            }
+          }
+          for (const [skillName, prevSkill] of prevSkills) {
+            if (!nextSkills.has(skillName)) {
+              diffs.push({ path: `skills/${skillName}/SKILL.md`, oldText: formatSkillDoc(prevSkill), newText: '' })
+            }
+          }
+          return { scalars, diffs }
+        }
+        const diffLabels = () => ({
+          codeLabel: t('diffCode'),
+          wrapLabel: t('wrap'),
+          unwrapLabel: t('unwrap'),
+          copy: t('copy'),
+          copied: t('copied'),
+          collapseAria: t('diffCollapseAria'),
+          expandAria: n => t('diffExpandAria', { n }),
+          collapse: t('diffCollapse'),
+          expand: n => t('diffExpand', { n }),
+        })
+        function RoleDiffPanel({ before, after, caption, includeDescInDiff = false, maxLines = 12 }) {
+          const { scalars, diffs } = React.useMemo(
+            () => computeRoleDiff(before, after, includeDescInDiff),
+            [before, after, includeDescInDiff],
+          )
+          const totals = React.useMemo(() => {
+            if (!diffs.length) return null
+            const tot = diffTotals(diffs)
+            return { added: tot?.added ?? tot?.additions ?? 0, removed: tot?.removed ?? tot?.deletions ?? 0 }
+          }, [diffs])
+          if (!scalars.length && !diffs.length) return h('p', { className: 'rlp-note' }, t('changesEmpty'))
+          return h('div', { className: 'rlp-diff-wrap' },
+            caption || totals ? h('div', { className: 'rlp-diff-head' },
+              caption ? h('span', { className: 'rlp-diff-caption' }, caption) : null,
+              totals ? h('span', { className: 'rlp-diff-stat' },
+                h('span', { className: 'rlp-diff-add' }, `+${totals.added}`), ' ',
+                h('span', { className: 'rlp-diff-rem' }, `-${totals.removed}`)) : null) : null,
+            scalars.length ? h('div', { className: 'rlp-diff-fields' }, scalars.map(item => h('div', { key: item.key, className: 'rlp-diff-field' },
+              h('span', { className: 'rlp-diff-field-k' }, item.label),
+              item.added || item.removed
+                ? h('div', { className: 'rlp-ref-pills' },
+                  (item.added ?? []).map(name => h(Tag, { key: `+${name}`, tone: 'success' }, `+${name}`)),
+                  (item.removed ?? []).map(name => h(Tag, { key: `-${name}`, tone: 'danger' }, `-${name}`)))
+                : h('span', { className: 'rlp-diff-field-v' },
+                  h('span', { className: 'rlp-diff-old' }, item.oldVal),
+                  ' → ',
+                  h('span', { className: 'rlp-diff-new' }, item.newVal))))) : null,
+            diffs.length ? h(DiffBlock, { diffs, labels: diffLabels(), maxLines }) : null)
+        }
         let skillSeq = 0
         let newSeq = 0
 
@@ -398,7 +482,7 @@ window.__ModuleLoader__.load({
                 h('code', null, s.name), ': ', s.description, s.whenToUse ? ` (${s.whenToUse})` : '')))) : null)
         }
 
-        function RoleEditor({ roleKey, stored, roles, sessions, limits, builtinModified, onSaved, onDeleted }) {
+        function RoleEditor({ roleKey, stored, roles, sessions, limits, builtinModified, builtinDefaults, onSaved, onDeleted }) {
           const { drafts, tab } = useUi()
           const draft = drafts[roleKey]
           const isNew = isNewKey(roleKey)
@@ -406,6 +490,11 @@ window.__ModuleLoader__.load({
           const form = draft?.form ?? base
           const dirty = isNew || (draft !== undefined && !sameForm(draft.form, base))
           const conflict = !isNew && dirty && stored && draft.baseAt !== stored.updatedAt
+          const draftPayload = React.useMemo(() => payloadOf(form), [form])
+          const basePayload = React.useMemo(() => (base ? payloadOf(base) : null), [base])
+          const builtinDefault = stored?.builtin ? builtinDefaults?.[stored.builtin] ?? null : null
+          const showChangesTab = !isNew && dirty
+          const activeTab = tab === 'changes' && !showChangesTab ? 'prompt' : tab
           const [status, setStatus] = React.useState({ kind: 'idle' })
           const [busy, setBusy] = React.useState(false)
           const [showErrors, setShowErrors] = React.useState(false)
@@ -465,6 +554,8 @@ window.__ModuleLoader__.load({
                 description: t('overwriteConfirm', { name: stored?.name || form.name.trim() || t('newRoleName') }),
                 confirmLabel: t('overwriteAction'),
                 danger: true,
+                wide: true,
+                content: h(RoleDiffPanel, { before: stored, after: draftPayload, caption: t('diffSavedToDraft'), includeDescInDiff: true, maxLines: 10 }),
                 onConfirm: persistSave,
               })
               return
@@ -494,6 +585,8 @@ window.__ModuleLoader__.load({
               description: t('loadLatestConfirm', { name: label }),
               confirmLabel: t('loadLatest'),
               danger: true,
+              wide: Boolean(stored),
+              content: stored ? h(RoleDiffPanel, { before: draftPayload, after: stored, caption: t('diffDraftToSaved'), includeDescInDiff: true, maxLines: 10 }) : null,
               onConfirm: discard,
             })
           }
@@ -541,6 +634,8 @@ window.__ModuleLoader__.load({
                 description: t('resetConfirm', { name: stored.name }),
                 confirmLabel: t('reset'),
                 danger: false,
+                wide: Boolean(builtinDefault),
+                content: builtinDefault ? h(RoleDiffPanel, { before: draftPayload, after: builtinDefault, caption: t('diffCurrentToBuiltin'), includeDescInDiff: true, maxLines: 10 }) : null,
                 onConfirm: () => run({ action: 'reset', roleId: stored.id }, () => ui.setDraft(roleKey, undefined)),
               }) }] : []),
             '-',
@@ -574,6 +669,7 @@ window.__ModuleLoader__.load({
             { id: 'rlp-tab-prompt', panelId: 'rlp-panel', value: 'prompt', label: promptErr ? `${t('tabPrompt')} •` : t('tabPrompt') },
             { id: 'rlp-tab-skills', panelId: 'rlp-panel', value: 'skills', label: `${t('tabSkills')} (${totalSkills})${skillErrors ? ' •' : ''}` },
             { id: 'rlp-tab-preview', panelId: 'rlp-panel', value: 'preview', label: t('tabPreview') },
+            ...(showChangesTab ? [{ id: 'rlp-tab-changes', panelId: 'rlp-panel', value: 'changes', label: t('tabChanges') }] : []),
           ]
           const showName = errors.name && (showErrors || !errors.name.required)
 
@@ -601,10 +697,12 @@ window.__ModuleLoader__.load({
                       : h(Tag, { tone: used ? 'success' : 'quiet' }, used ? t('usedBy', { n: used }) : t('unused')))),
                 h(MoreMenu, { items: menu }))),
 
-            conflict ? h('div', { className: 'rlp-banner', 'data-tone': 'warn', role: 'status' },
-              h(IconWarningTriangleOutlineRegular, { size: 14 }),
-              h('span', { className: 'rlp-banner-text' }, t('conflict')),
-              h(Button, { size: 'sm', variant: 'outline', onClick: confirmLoadLatest }, t('loadLatest'))) : null,
+            conflict ? h('div', { className: 'rlp-conflict-box', role: 'status' },
+              h('div', { className: 'rlp-conflict-head' },
+                h(IconWarningTriangleOutlineRegular, { size: 14 }),
+                h('span', { className: 'rlp-banner-text' }, t('conflict')),
+                h(Button, { size: 'sm', variant: 'outline', onClick: confirmLoadLatest }, t('loadLatest'))),
+              h(RoleDiffPanel, { before: stored, after: draftPayload, caption: t('diffSavedToDraft'), includeDescInDiff: true, maxLines: 6 })) : null,
 
             dirty || status.kind !== 'idle' ? h('div', {
               className: 'rlp-dirty',
@@ -619,13 +717,13 @@ window.__ModuleLoader__.load({
             h(SegmentedTabs, {
               size: 'sm',
               label: t('roleSections'),
-              value: tab,
+              value: activeTab,
               onChange: next => ui.set({ tab: next }),
               items: tabItems,
             }),
 
             h('div', { id: 'rlp-panel', role: 'tabpanel', className: 'rlp-stack' },
-              tab === 'prompt' ? h('section', { className: 'rlp-box' },
+              activeTab === 'prompt' ? h('section', { className: 'rlp-box' },
                 h('textarea', {
                   className: 'rlp-prompt', value: form.prompt, onChange: set('prompt'), placeholder: t('promptPlaceholder'),
                   spellCheck: false, 'aria-label': t('tabPrompt'), 'aria-invalid': promptErr || undefined,
@@ -633,7 +731,7 @@ window.__ModuleLoader__.load({
                 h(FieldError, { error: errors.prompt, show: showErrors }),
                 h(Meter, { value: form.prompt.length, max: limits.prompt, hint: t('promptHint') })) : null,
 
-              tab === 'skills' ? h(React.Fragment, null,
+              activeTab === 'skills' ? h(React.Fragment, null,
                 h(LocalSkills, { selected: form.localSkills ?? [], inlineNames: form.skills.map(s => s.name.trim()), onChange: localSkills => update({ localSkills }) }),
                 h('section', { className: 'rlp-box', 'aria-label': t('inlineSkills') },
                   h('div', { className: 'rlp-box-head' },
@@ -656,11 +754,15 @@ window.__ModuleLoader__.load({
                       onRemove: () => confirmRemoveSkill(skill),
                     })))) : null,
 
-              tab === 'preview' ? h(Preview, { form, errors }) : null),
+              activeTab === 'preview' ? h(Preview, { form, errors }) : null,
+
+              activeTab === 'changes' && basePayload ? h('section', { className: 'rlp-box' },
+                h(RoleDiffPanel, { before: basePayload, after: draftPayload, caption: t('diffBaseToDraft'), includeDescInDiff: false, maxLines: 14 })) : null),
 
             confirmState ? h(Modal, {
               open: true,
               tone: 'warning',
+              className: confirmState.wide ? 'rlp-diff-modal' : undefined,
               onClose: () => setConfirmState(null),
               title: confirmState.title,
               closeLabel: t('cancel'),
@@ -672,12 +774,12 @@ window.__ModuleLoader__.load({
                   className: confirmState.danger ? 'rlp-danger-fill' : undefined,
                   onClick: () => { const fn = confirmState.onConfirm; setConfirmState(null); void fn() },
                 }, confirmState.confirmLabel)),
-            }) : null)
+            }, confirmState.content ?? null) : null)
         }
 
         function RolesPage() {
           useLocale()
-          const { status, roles, sessions, error, limits, builtinMissing, builtinModified } = useRoles()
+          const { status, roles, sessions, error, limits, builtinMissing, builtinModified, builtinDefaults } = useRoles()
           const { selected, drafts, query, filter } = useUi()
           const navSeq = React.useSyncExternalStore(navStore.subscribe, navStore.get)
           const [note, setNote] = React.useState(null)
@@ -814,7 +916,7 @@ window.__ModuleLoader__.load({
 
                     editable
                       ? h(RoleEditor, {
-                        key: selected, roleKey: selected, stored, roles, sessions, limits, builtinModified,
+                        key: selected, roleKey: selected, stored, roles, sessions, limits, builtinModified, builtinDefaults,
                         onSaved: (id, message) => { ui.set({ selected: id }); setNote(message ?? null) },
                         onDeleted: key => {
                           const keys = rows.map(r => r.key)
@@ -890,6 +992,22 @@ window.__ModuleLoader__.load({
 .rlp-banner[data-tone=error]{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 28%,transparent);background:var(--dsw-alias-interactive-bg-hover-danger)}
 .rlp-banner>svg{flex:none}
 .rlp-banner-text{flex:1;min-width:0;overflow-wrap:anywhere}
+.rlp-conflict-box{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.rlp-conflict-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rlp-conflict-head>svg{flex:none;color:var(--dsw-alias-state-warn-primary)}
+.rlp-diff-modal{width:min(720px,100%);max-height:100%}
+.rlp-diff-wrap{display:flex;flex-direction:column;gap:10px;min-width:0}
+.rlp-diff-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.rlp-diff-caption{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.rlp-diff-stat{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rlp-diff-add{color:var(--dsw-alias-state-success-primary)}
+.rlp-diff-rem{color:var(--dsw-alias-state-error-primary)}
+.rlp-diff-fields{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-base);font-size:12px;line-height:18px}
+.rlp-diff-field{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
+.rlp-diff-field-k{flex:none;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.rlp-diff-field-v{min-width:0;overflow-wrap:anywhere}
+.rlp-diff-old{color:var(--dsw-alias-state-error-primary);text-decoration:line-through;overflow-wrap:anywhere}
+.rlp-diff-new{color:var(--dsw-alias-state-success-primary);overflow-wrap:anywhere}
 .rlp-box{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
 .rlp-box-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .rlp-box-title{display:flex;align-items:center;gap:8px;min-width:0}

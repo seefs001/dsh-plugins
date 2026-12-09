@@ -116,7 +116,13 @@ window.__ModuleLoader__.load({
       hideDiff: 'Hide diff',
       diffTruncated: '…and {n} more changes',
       credMeta: 'Local {local} lines → Backup {backup} lines (contents hidden)',
-      credMergeMeta: 'Key merge: +{added} new · ~{updated} updated · keeps {preserved} local-only (contents hidden)',
+      credMergeMeta: 'Key merge: +{added} new · ~{updated} updated · keeps {preserved} local-only (values masked)',
+      credReplaceMeta: 'Key replace: +{added} new · ~{updated} updated · -{removed} removed (values masked)',
+      credPreservedKeys: 'Local-only keys kept ({n}): {keys}',
+      driftedBadge: 'Changed on disk',
+      confirmItemsTitle: 'Items to write ({n})',
+      confirmItemsMore: '…and {n} more items',
+      confirmSnapshotExcludesCreds: 'Automatic safety backup excludes credential files (.credentials.yaml / .env) and plugin secrets. Back them up separately before replacing.',
       applyBtn: 'Apply selected ({n})',
       applying: 'Applying…',
       confirmTitle: 'Apply backup to profile “{profile}”?',
@@ -242,7 +248,13 @@ window.__ModuleLoader__.load({
       hideDiff: '收起差异',
       diffTruncated: '…其余 {n} 项变更已折叠',
       credMeta: '本机 {local} 行 → 备份 {backup} 行（敏感内容不回显）',
-      credMergeMeta: '按键合并：新增 {added} · 更新 {updated} · 保留本机独有 {preserved}（敏感内容不回显）',
+      credMergeMeta: '按键合并：新增 {added} · 更新 {updated} · 保留本机独有 {preserved}（密钥值已脱敏）',
+      credReplaceMeta: '按键替换：新增 {added} · 更新 {updated} · 删除 {removed}（密钥值已脱敏）',
+      credPreservedKeys: '保留的本机独有键（{n}）：{keys}',
+      driftedBadge: '磁盘已变更',
+      confirmItemsTitle: '待写入项目（{n}）',
+      confirmItemsMore: '…其余 {n} 项未列出',
+      confirmSnapshotExcludesCreds: '注意：替换前自动下载的安全备份不包含凭据文件（.credentials.yaml / .env）与插件密钥，如需保留请另行备份。',
       applyBtn: '应用所选恢复 ({n})',
       applying: '正在恢复…',
       confirmTitle: '确认将备份恢复到 “{profile}”？',
@@ -378,6 +390,7 @@ window.__ModuleLoader__.load({
         const [confirmOpen, setConfirmOpen] = React.useState(false)
         const [applying, setApplying] = React.useState(false)
         const [applyResult, setApplyResult] = React.useState(null)
+        const [driftedKeys, setDriftedKeys] = React.useState(() => new Set())
 
         const loadInventory = React.useCallback(async () => {
           setLoadingInv(true)
@@ -487,7 +500,9 @@ window.__ModuleLoader__.load({
             setImpHomeFiles(new Set(data.homeFiles.filter(i => i.defaultSelected).map(i => i.id)))
             setImpDshFs(new Set((data.dshFs ?? []).filter(i => i.defaultSelected).map(i => i.relPath)))
             setImpCredentials(new Set())
-            setExpanded(new Set())
+            if (opts.expandKeys && opts.expandKeys.size > 0) setExpanded(new Set(opts.expandKeys))
+            else setExpanded(new Set())
+            if (!opts.keepApplyResult) setDriftedKeys(new Set())
           } catch (error) {
             if (error.code === 'PASSPHRASE_REQUIRED' || error.code === 'WRONG_PASSPHRASE') {
               setNeedsUnlock(true)
@@ -502,6 +517,7 @@ window.__ModuleLoader__.load({
           if (!file) return
           setImportError('')
           setApplyResult(null)
+          setDriftedKeys(new Set())
           setPreview(null)
           setUnlockPass('')
           setImportFilename(file.name)
@@ -597,9 +613,21 @@ window.__ModuleLoader__.load({
               }),
             })
             setApplyResult({ ...result, safetyFile })
+            const staleRows = (result.results ?? []).filter(r => r.status === 'stale')
+            const nextDrifted = new Set(staleRows.map(r => `${r.kind}:${r.id}`))
+            const expandDrifted = new Set(staleRows.map(r => (
+              r.kind === 'homeFile'
+                ? `file:${r.id}`
+                : r.kind === 'dshFs'
+                  ? `dshfs:${r.id}`
+                  : r.kind === 'credential'
+                    ? `cred:${r.id}`
+                    : ''
+            )).filter(Boolean))
+            setDriftedKeys(nextDrifted)
             await Promise.all([
               loadInventory(),
-              fetchPreview(rawBundle, unlockPass, tableMode, { keepApplyResult: true }),
+              fetchPreview(rawBundle, unlockPass, tableMode, { keepApplyResult: true, expandKeys: expandDrifted }),
             ])
           } catch (error) {
             setImportError(`${t('applyFailed')}: ${error.message}`)
@@ -634,10 +662,46 @@ window.__ModuleLoader__.load({
           truncated > 0 ? h('div', { className: 'cb-note' }, tf('diffTruncated', { n: truncated })) : null)
 
         const renderTextDiff = (lines, truncated) => h('div', { className: 'cb-diff-box' },
-          lines.map((entry, idx) => h('div', { key: idx, className: 'cb-diff-line', 'data-kind': entry.kind },
-            h('span', null, entry.kind === 'add' ? '+' : '-'),
-            h('span', null, entry.line))),
+          lines.map((entry, idx) => {
+            if (entry.kind === 'gap') {
+              return h('div', { key: idx, className: 'cb-diff-line cb-diff-gap', 'data-kind': 'gap' },
+                h('span', { className: 'cb-diff-num' }, ''),
+                h('span', { className: 'cb-diff-num' }, ''),
+                h('span', null, '⋯'),
+                h('span', null, entry.line))
+            }
+            const sign = entry.kind === 'add' ? '+' : entry.kind === 'remove' ? '-' : ' '
+            return h('div', { key: idx, className: 'cb-diff-line', 'data-kind': entry.kind },
+              h('span', { className: 'cb-diff-num' }, entry.oldLine ?? ''),
+              h('span', { className: 'cb-diff-num' }, entry.newLine ?? ''),
+              h('span', null, sign),
+              h('span', null, entry.line))
+          }),
           truncated > 0 ? h('div', { className: 'cb-note' }, tf('diffTruncated', { n: truncated })) : null)
+
+        const renderCredKeyDiff = keyDiff => {
+          if (!keyDiff) return null
+          const addedKeys = keyDiff.addedKeys ?? []
+          const updatedKeys = keyDiff.updatedKeys ?? []
+          const removedKeys = keyDiff.removedKeys ?? []
+          const preservedKeys = keyDiff.preservedKeys ?? []
+          const rows = [
+            ...addedKeys.map(key => ({ kind: 'add', sign: '+', key, value: '••••••' })),
+            ...updatedKeys.map(key => ({ kind: 'change', sign: '~', key, value: '•••••• → ••••••' })),
+            ...removedKeys.map(key => ({ kind: 'remove', sign: '-', key, value: '••••••' })),
+          ]
+          return h('div', { className: 'cb-diff-box' },
+            rows.map(row => h('div', { key: `${row.kind}:${row.key}`, className: 'cb-diff-line', 'data-kind': row.kind },
+              h('span', null, row.sign),
+              h('span', { className: 'cb-diff-path' }, row.key),
+              h('span', null, row.value))),
+            preservedKeys.length > 0
+              ? h('div', { className: 'cb-note cb-mono' }, tf('credPreservedKeys', {
+                n: preservedKeys.length,
+                keys: preservedKeys.slice(0, 12).join(', ') + (preservedKeys.length > 12 ? ` …(+${preservedKeys.length - 12})` : ''),
+              }))
+              : null)
+        }
 
         const renderExportTab = () => {
           if (loadingInv && !inventory) {
@@ -1198,13 +1262,15 @@ window.__ModuleLoader__.load({
                       const checked = impHomeFiles.has(item.id)
                       const expKey = `file:${item.id}`
                       const isOpen = expanded.has(expKey)
-                      return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined },
+                      const isDrifted = driftedKeys.has(`homeFile:${item.id}`)
+                      return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined, 'data-drifted': isDrifted || undefined },
                         h('div', { className: 'cb-row-main' },
                           h(Checkbox, { checked, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/${item.relPath}`), onChange: next => toggleSet(setImpHomeFiles, item.id, next) }),
                           h('div', { className: 'cb-row-copy' },
                             h('div', { className: 'cb-row-top' },
                               h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/${item.relPath}`),
                               h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
+                              isDrifted ? h(Tag, { tone: 'warning' }, t('driftedBadge')) : null,
                               item.added || item.removed ? h(Tag, { tone: 'quiet' }, `+${item.added} -${item.removed}`) : null)),
                           item.lines.length > 0
                             ? h('div', { className: 'cb-row-right' },
@@ -1227,13 +1293,15 @@ window.__ModuleLoader__.load({
                       const checked = !disabled && impDshFs.has(item.relPath)
                       const expKey = `dshfs:${item.relPath}`
                       const isOpen = expanded.has(expKey)
-                      return h('li', { key: item.relPath, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined },
+                      const isDrifted = driftedKeys.has(`dshFs:${item.relPath}`)
+                      return h('li', { key: item.relPath, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined, 'data-drifted': isDrifted || undefined },
                         h('div', { className: 'cb-row-main' },
                           h(Checkbox, { checked, disabled, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/fs/${item.relPath}`), onChange: next => toggleSet(setImpDshFs, item.relPath, next) }),
                           h('div', { className: 'cb-row-copy' },
                             h('div', { className: 'cb-row-top' },
                               h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/fs/${item.relPath}`),
                               h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
+                              isDrifted ? h(Tag, { tone: 'warning' }, t('driftedBadge')) : null,
                               item.plugin && item.plugin !== 'unknown' ? h(Tag, { tone: 'quiet' }, item.plugin) : null,
                               item.added || item.removed ? h(Tag, { tone: 'quiet' }, `+${item.added} -${item.removed}`) : null),
                             item.reason ? h('div', { className: 'cb-row-sub' }, item.reason) : null),
@@ -1254,19 +1322,49 @@ window.__ModuleLoader__.load({
                   ? h('section', { className: 'cb-card' },
                     h('h2', { className: 'cb-card-title' }, t('sectionCredentials')),
                     h('ul', { className: 'cb-list' }, filteredCredentials.map(item => {
-                      const checked = impCredentials.has(item.id)
-                      return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined },
+                      const disabled = item.status === 'incompatible'
+                      const checked = !disabled && impCredentials.has(item.id)
+                      const expKey = `cred:${item.id}`
+                      const isOpen = expanded.has(expKey)
+                      const isDrifted = driftedKeys.has(`credential:${item.id}`)
+                      const kd = item.keyDiff
+                      const keyChangesCount = kd
+                        ? (kd.addedKeys?.length ?? 0) + (kd.updatedKeys?.length ?? 0) + (kd.removedKeys?.length ?? 0)
+                        : 0
+                      const hasKeyDiff = Boolean(kd && (keyChangesCount > 0 || (kd.preservedKeys?.length ?? 0) > 0))
+                      const credSub = item.reason
+                        ? item.reason
+                        : item.mode === 'replace' && kd
+                          ? tf('credReplaceMeta', {
+                            added: kd.addedKeys?.length ?? 0,
+                            updated: kd.updatedKeys?.length ?? 0,
+                            removed: kd.removedKeys?.length ?? 0,
+                          })
+                          : item.mergeSummary
+                            ? tf('credMergeMeta', item.mergeSummary)
+                            : tf('credMeta', { local: item.currentLines, backup: item.backupLines })
+                      return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined, 'data-drifted': isDrifted || undefined },
                         h('div', { className: 'cb-row-main' },
-                          h(Checkbox, { checked, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/${item.relPath}`), onChange: next => toggleSet(setImpCredentials, item.id, next) }),
+                          h(Checkbox, { checked, disabled, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/${item.relPath}`), onChange: next => toggleSet(setImpCredentials, item.id, next) }),
                           h('div', { className: 'cb-row-copy' },
                             h('div', { className: 'cb-row-top' },
                               h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/${item.relPath}`),
-                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status))),
-                            h('div', { className: 'cb-row-sub' }, item.reason
-                              ? item.reason
-                              : item.mergeSummary
-                                ? tf('credMergeMeta', item.mergeSummary)
-                                : tf('credMeta', { local: item.currentLines, backup: item.backupLines })))))
+                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
+                              isDrifted ? h(Tag, { tone: 'warning' }, t('driftedBadge')) : null,
+                              kd && keyChangesCount > 0
+                                ? h(Tag, { tone: 'quiet' }, `+${kd.addedKeys?.length ?? 0} ~${kd.updatedKeys?.length ?? 0}${kd.removedKeys?.length ? ` -${kd.removedKeys.length}` : ''}`)
+                                : null),
+                            h('div', { className: 'cb-row-sub' }, credSub)),
+                          hasKeyDiff
+                            ? h('div', { className: 'cb-row-right' },
+                              h(Button, {
+                                size: 'sm',
+                                variant: 'ghost',
+                                icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
+                                onClick: () => toggleExpand(expKey),
+                              }, isOpen ? t('hideDiff') : `${t('showDiff')}${keyChangesCount > 0 ? ` (${keyChangesCount})` : ''}`))
+                            : null),
+                        isOpen && hasKeyDiff ? renderCredKeyDiff(kd) : null)
                     })))
                   : null,
 
@@ -1354,44 +1452,96 @@ window.__ModuleLoader__.load({
             }, tab === 'export' ? renderExportTab() : renderImportTab())),
 
           confirmOpen
-            ? h(Modal, {
-              open: true,
-              tone: 'warning',
-              onClose: () => setConfirmOpen(false),
-              title: tf('confirmTitle', { profile: inventory?.profile ?? 'current' }),
-              closeLabel: t('cancel'),
-              footer: h(React.Fragment, null,
-                h(Button, { variant: 'outline', className: 'cb-modal-cancel', 'data-modal-autofocus': true, onClick: () => setConfirmOpen(false) }, t('cancel')),
-                h(Button, { variant: 'primary', className: isReplace ? 'cb-confirm cb-danger-btn' : 'cb-confirm', onClick: () => void runApply() }, isReplace ? tf('confirmReplaceApply', { n: replaceCount }) : t('confirmApply'))),
-            },
-            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-              h('p', { style: { margin: 0 } }, tf('confirmBody', {
-                configs: impConfigs.size,
-                domains: impDomains.size,
-                files: impHomeFiles.size,
-                dshFs: impDshFs.size,
-                creds: impCredentials.size,
-              })),
-              tableMode === 'replace' && impDomains.size > 0
-                ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
-                  h(IconWarningTriangleOutlineRegular, { size: 15 }),
-                  h('span', { className: 'cb-banner-text' }, t('confirmReplaceWarn')))
-                : null,
-              isReplace
-                ? h('div', { className: 'cb-banner' },
-                  h(IconInfoOutlineRegular, { size: 15 }),
-                  h('span', { className: 'cb-banner-text' }, t('confirmSnapshotNote')))
-                : null,
-              impCredentials.size > 0 && isReplace
-                ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
-                  h(IconWarningTriangleOutlineRegular, { size: 15 }),
-                  h('span', { className: 'cb-banner-text' }, t('confirmCredWarn')))
-                : null,
-              impCredentials.size > 0 && !isReplace
-                ? h('div', { className: 'cb-banner' },
-                  h(IconInfoOutlineRegular, { size: 15 }),
-                  h('span', { className: 'cb-banner-text' }, t('confirmCredMergeWarn')))
-                : null))
+            ? (() => {
+              const confirmItems = []
+              for (const item of preview?.configs ?? []) {
+                if (!impConfigs.has(item.id)) continue
+                const totalChanges = (item.changes?.length ?? 0) + (item.truncated ?? 0)
+                confirmItems.push({ key: `cfg:${item.id}`, label: item.id, status: item.status, delta: totalChanges > 0 ? `~${totalChanges}` : '' })
+              }
+              for (const item of preview?.domains ?? []) {
+                if (!impDomains.has(item.name)) continue
+                const ts = item.tableSummary
+                const delta = ts && (ts.added || ts.modified || ts.removed)
+                  ? `+${ts.added} ~${ts.modified}${ts.removed ? ` -${ts.removed}` : ''}`
+                  : ''
+                confirmItems.push({ key: `dom:${item.name}`, label: item.name, status: item.status, delta })
+              }
+              for (const item of preview?.homeFiles ?? []) {
+                if (!impHomeFiles.has(item.id)) continue
+                confirmItems.push({ key: `file:${item.id}`, label: `~/.dsh/${item.relPath}`, status: item.status, delta: item.added || item.removed ? `+${item.added} -${item.removed}` : '' })
+              }
+              for (const item of preview?.dshFs ?? []) {
+                if (!impDshFs.has(item.relPath)) continue
+                confirmItems.push({ key: `dshfs:${item.relPath}`, label: `~/.dsh/fs/${item.relPath}`, status: item.status, delta: item.added || item.removed ? `+${item.added} -${item.removed}` : '' })
+              }
+              for (const item of preview?.credentials ?? []) {
+                if (!impCredentials.has(item.id)) continue
+                const kd = item.keyDiff
+                const delta = kd
+                  ? `+${kd.addedKeys?.length ?? 0} ~${kd.updatedKeys?.length ?? 0}${kd.removedKeys?.length ? ` -${kd.removedKeys.length}` : ''}`
+                  : ''
+                confirmItems.push({ key: `cred:${item.id}`, label: `~/.dsh/${item.relPath}`, status: item.status, delta })
+              }
+              const visibleConfirm = confirmItems.slice(0, 12)
+              const extraConfirm = Math.max(0, confirmItems.length - visibleConfirm.length)
+              return h(Modal, {
+                open: true,
+                tone: 'warning',
+                className: 'cb-confirm-modal',
+                contentClassName: 'cb-confirm-body',
+                onClose: () => setConfirmOpen(false),
+                title: tf('confirmTitle', { profile: inventory?.profile ?? 'current' }),
+                closeLabel: t('cancel'),
+                footer: h(React.Fragment, null,
+                  h(Button, { variant: 'outline', className: 'cb-modal-cancel', 'data-modal-autofocus': true, onClick: () => setConfirmOpen(false) }, t('cancel')),
+                  h(Button, { variant: 'primary', className: isReplace ? 'cb-confirm cb-danger-btn' : 'cb-confirm', onClick: () => void runApply() }, isReplace ? tf('confirmReplaceApply', { n: replaceCount }) : t('confirmApply'))),
+              },
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+                h('p', { style: { margin: 0 } }, tf('confirmBody', {
+                  configs: impConfigs.size,
+                  domains: impDomains.size,
+                  files: impHomeFiles.size,
+                  dshFs: impDshFs.size,
+                  creds: impCredentials.size,
+                })),
+                confirmItems.length > 0
+                  ? h('div', { className: 'cb-confirm-items' },
+                    h('div', { className: 'cb-confirm-items-head' }, tf('confirmItemsTitle', { n: confirmItems.length })),
+                    h('ul', { className: 'cb-confirm-list' },
+                      visibleConfirm.map(entry => h('li', { key: entry.key, className: 'cb-confirm-item' },
+                        h('span', { className: 'cb-confirm-name cb-mono' }, entry.label),
+                        h('span', { className: 'cb-confirm-tags' },
+                          entry.delta ? h('span', { className: 'cb-confirm-delta cb-mono' }, entry.delta) : null,
+                          h(Tag, { tone: statusTagTone(entry.status) }, statusLabel(entry.status)))))),
+                    extraConfirm > 0 ? h('div', { className: 'cb-note' }, tf('confirmItemsMore', { n: extraConfirm })) : null)
+                  : null,
+                tableMode === 'replace' && impDomains.size > 0
+                  ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
+                    h(IconWarningTriangleOutlineRegular, { size: 15 }),
+                    h('span', { className: 'cb-banner-text' }, t('confirmReplaceWarn')))
+                  : null,
+                isReplace
+                  ? h('div', { className: 'cb-banner' },
+                    h(IconInfoOutlineRegular, { size: 15 }),
+                    h('span', { className: 'cb-banner-text' }, t('confirmSnapshotNote')))
+                  : null,
+                impCredentials.size > 0 && isReplace
+                  ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
+                    h(IconWarningTriangleOutlineRegular, { size: 15 }),
+                    h('span', { className: 'cb-banner-text' }, t('confirmSnapshotExcludesCreds')))
+                  : null,
+                impCredentials.size > 0 && isReplace
+                  ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
+                    h(IconWarningTriangleOutlineRegular, { size: 15 }),
+                    h('span', { className: 'cb-banner-text' }, t('confirmCredWarn')))
+                  : null,
+                impCredentials.size > 0 && !isReplace
+                  ? h('div', { className: 'cb-banner' },
+                    h(IconInfoOutlineRegular, { size: 15 }),
+                    h('span', { className: 'cb-banner-text' }, t('confirmCredMergeWarn')))
+                  : null))
+            })()
             : null)
       }
 
@@ -1452,6 +1602,7 @@ window.__ModuleLoader__.load({
 .cb-row{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-base);transition:border-color .15s}
 .cb-row[data-selected=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 42%,var(--dsw-alias-border-l2))}
 .cb-row[data-disabled=true]{opacity:.68}
+.cb-row[data-drifted=true]{border-color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary) 45%,var(--dsw-alias-bg-base))}
 .cb-row-main{display:flex;align-items:flex-start;gap:10px}
 @media (max-width:600px){.cb-row-main{flex-wrap:wrap}.cb-row-copy{flex:1 1 180px}.cb-row-right{margin-left:auto}}
 .cb-row-copy{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
@@ -1481,7 +1632,19 @@ window.__ModuleLoader__.load({
 .cb-diff-line[data-kind=add]{color:var(--dsw-alias-state-success-primary)}
 .cb-diff-line[data-kind=remove]{color:var(--dsw-alias-state-error-primary)}
 .cb-diff-line[data-kind=change]{color:var(--dsw-alias-state-warn-primary)}
+.cb-diff-line[data-kind=context]{color:var(--dsw-alias-label-secondary)}
+.cb-diff-line[data-kind=gap]{color:var(--dsw-alias-label-tertiary);padding-block:2px;border-block:.5px dashed var(--dsw-alias-border-l1)}
+.cb-diff-num{flex:none;min-width:28px;text-align:right;color:var(--dsw-alias-label-tertiary);user-select:none;font-variant-numeric:tabular-nums}
 .cb-diff-path{font-weight:500;color:var(--dsw-alias-label-primary)}
+.cb-confirm-modal{width:min(580px,100%);max-height:100%}
+.cb-confirm-body{min-height:0;overflow-y:auto}
+.cb-confirm-items{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+.cb-confirm-items-head{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.cb-confirm-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:180px;overflow-y:auto;overscroll-behavior:contain}
+.cb-confirm-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.cb-confirm-name{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
+.cb-confirm-tags{display:inline-flex;align-items:center;gap:6px;flex:none}
+.cb-confirm-delta{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .cb-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 20px;text-align:center;color:var(--dsw-alias-label-tertiary)}
 .cb-unlock{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cb-unlock-input{flex:1 1 240px;min-width:0}

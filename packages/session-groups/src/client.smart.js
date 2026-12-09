@@ -137,6 +137,15 @@ window.__ModuleLoader__.load({
       resetFilters: 'Reset',
       errorEmptyName: 'Enter a name.',
       errorNeedRule: 'Add at least one complete rule.',
+      previewImpactEdit: 'Current {prev} → After {next}',
+      previewImpactNew: 'Matches {next} sessions',
+      previewNoChange: 'No change in matched sessions',
+      previewMore: '+{n} more',
+      previewChecking: 'Previewing matches…',
+      applyAllConfirmTitle: 'Apply all {n} suggestions?',
+      applyAllConfirmDesc: 'Review the group count changes below. You can undo this immediately after applying.',
+      applyAllConfirmAction: 'Apply all ({n})',
+      applyAllDelta: '+{n} sessions',
     }
 
     const ZH = {
@@ -262,6 +271,15 @@ window.__ModuleLoader__.load({
       resetFilters: '重置',
       errorEmptyName: '请输入名称。',
       errorNeedRule: '请至少保留一条完整的规则。',
+      previewImpactEdit: '当前 {prev} → 修改后 {next}',
+      previewImpactNew: '预计匹配 {next} 个会话',
+      previewNoChange: '命中会话无变化',
+      previewMore: '另有 {n} 项',
+      previewChecking: '正在预览命中变化…',
+      applyAllConfirmTitle: '应用全部 {n} 条归类建议？',
+      applyAllConfirmDesc: '确认下方各分组的数量变化，应用后支持一键撤销。',
+      applyAllConfirmAction: '全部应用（{n}）',
+      applyAllDelta: '+{n} 个会话',
     }
 
     const FIELD_LABEL_KEYS = {
@@ -398,11 +416,14 @@ window.__ModuleLoader__.load({
         const [rows, setRows] = React.useState([{ field: 'status.pending', op: '=', value: 'true' }])
         const [error, setError] = React.useState('')
         const [busy, setBusy] = React.useState(false)
+        const [preview, setPreview] = React.useState({ status: 'idle', data: null })
+        const previewSeq = React.useRef(0)
 
         React.useEffect(() => {
           if (!open) return
           setError('')
           setBusy(false)
+          setPreview({ status: 'idle', data: null })
           if (initialGroup) {
             setName(initialGroup.name || '')
             setDescription(initialGroup.description || '')
@@ -417,6 +438,40 @@ window.__ModuleLoader__.load({
             setRows([{ field: 'status.pending', op: '=', value: 'true' }])
           }
         }, [open, initialGroup])
+
+        const draftExprs = React.useMemo(() => rows
+          .filter(r => r.field && r.op && String(r.value ?? '').trim())
+          .map(r => `${r.field} ${r.op} ${String(r.value).trim()}`), [rows])
+        const previewKey = React.useMemo(() => JSON.stringify({
+          groupId: initialGroup?.id ?? '',
+          ruleMatch,
+          rules: draftExprs,
+        }), [initialGroup?.id, ruleMatch, draftExprs])
+
+        React.useEffect(() => {
+          if (!open) return undefined
+          if (draftExprs.length === 0) {
+            setPreview({ status: 'idle', data: null })
+            return undefined
+          }
+          const reqId = ++previewSeq.current
+          setPreview(prev => ({ status: 'loading', data: prev.data }))
+          const timer = setTimeout(() => {
+            postSmartOp({
+              action: 'preview_smart_rules',
+              ...(initialGroup?.id ? { groupId: initialGroup.id } : {}),
+              ruleMatch,
+              rules: draftExprs,
+            }).then(res => {
+              if (previewSeq.current !== reqId) return
+              if (res?.ok) setPreview({ status: 'ready', data: res })
+              else setPreview({ status: 'invalid', data: null, error: res?.error ?? '' })
+            }).catch(() => {
+              if (previewSeq.current === reqId) setPreview({ status: 'idle', data: null })
+            })
+          }, 220)
+          return () => clearTimeout(timer)
+        }, [open, previewKey])
 
         const visibleDefs = React.useMemo(() => {
           const usedFields = new Set(rows.map(r => r.field))
@@ -584,6 +639,35 @@ window.__ModuleLoader__.load({
             icon: h(IconPlusOutlineRegular, { size: 13 }),
             onClick: () => setRows(prev => [...prev, { field: 'repo', op: '=', value: (catalog.repo?.[0] ?? '') }]),
           }, t('addRule')) : null,
+          preview.status === 'invalid' && preview.error
+            ? h('p', { className: 'sgs-form-hint' }, preview.error)
+            : preview.data
+              ? h('div', { className: 'sgs-preview-box', role: 'status', 'aria-live': 'polite' },
+                h('div', { className: 'sgs-preview-head' },
+                  h('span', { className: 'sgs-preview-summary' }, isEdit
+                    ? tf('previewImpactEdit', { prev: preview.data.prevCount, next: preview.data.nextCount })
+                    : tf('previewImpactNew', { next: preview.data.nextCount })),
+                  preview.status === 'loading' ? h(StateDot, { state: 'ongoing', size: 10 }) : null,
+                  isEdit && preview.data.addedTotal === 0 && preview.data.removedTotal === 0
+                    ? h('span', { className: 'sgs-form-hint' }, t('previewNoChange'))
+                    : h('span', { className: 'sgs-preview-counts' },
+                      preview.data.addedTotal > 0 ? h('span', { className: 'sgs-delta-add' }, `+${preview.data.addedTotal}`) : null,
+                      preview.data.removedTotal > 0 ? h('span', { className: 'sgs-delta-rem' }, `-${preview.data.removedTotal}`) : null)),
+                (preview.data.added?.length > 0 || preview.data.removed?.length > 0) ? h('div', { className: 'sgs-preview-badges' },
+                  (preview.data.added ?? []).map(item => h(Tag, { key: `+${item.id}`, tone: 'success', title: item.title }, `+ ${item.title}`)),
+                  preview.data.addedTotal > (preview.data.added?.length ?? 0)
+                    ? h(Tag, { tone: 'quiet' }, tf('previewMore', { n: preview.data.addedTotal - preview.data.added.length }))
+                    : null,
+                  (preview.data.removed ?? []).map(item => h(Tag, { key: `-${item.id}`, tone: 'danger', title: item.title }, `- ${item.title}`)),
+                  preview.data.removedTotal > (preview.data.removed?.length ?? 0)
+                    ? h(Tag, { tone: 'quiet' }, tf('previewMore', { n: preview.data.removedTotal - preview.data.removed.length }))
+                    : null) : null)
+              : preview.status === 'loading'
+                ? h('div', { className: 'sgs-preview-box', role: 'status' },
+                  h('div', { className: 'sgs-preview-head' },
+                    h(StateDot, { state: 'ongoing', size: 10 }),
+                    h('span', { className: 'sgs-form-hint' }, t('previewChecking'))))
+                : null,
           error ? h('p', { className: 'sgs-error', role: 'alert' }, error) : null))
       }
 
@@ -789,38 +873,45 @@ window.__ModuleLoader__.load({
             : buckets.length === 0
               ? h('p', { className: 'sgs-form-hint' }, t('organizeEmpty'))
               : h('div', { className: 'sgs-org-buckets' },
-                buckets.map(bucket => h('div', { key: bucket.key, className: 'sgs-org-bucket' },
-                  h('div', { className: 'sgs-org-bhead' },
-                    h(Tag, { tone: bucket.isNew ? 'info' : 'neutral' },
-                      bucket.isNew ? t('organizeNewGroupBadge') : t('organizeExistingBadge')),
-                    bucket.isNew
-                      ? h(Input, {
-                        className: 'sgs-org-rename',
-                        value: bucket.label,
-                        maxLength: 80,
-                        'aria-label': t('organizeEditNewName'),
-                        onChange: e => setRenamedNew(prev => ({ ...prev, [bucket.proposedGroupName]: e.target.value })),
-                      })
-                      : h('strong', { className: 'sgs-org-bname' }, bucket.label),
-                    h('span', { className: 'sgs-org-bcount' }, bucket.entries.length)),
-                  h('div', { className: 'sgs-org-list' },
-                    bucket.entries.map(entry => {
-                      const s = list.byId[entry.sessionId]
-                      const title = s?.displayTitle || s?.title || entry.sessionId
-                      const checked = selected.has(entry.sessionId)
-                      return h('div', { key: entry.sessionId, className: 'sgs-org-item' },
-                        h(Checkbox, {
-                          checked,
-                          label: h('span', { className: 'sgs-org-ititle' }, title),
-                          onChange: next => setSelected(prev => {
-                            const copy = new Set(prev)
-                            if (next) copy.add(entry.sessionId); else copy.delete(entry.sessionId)
-                            return copy
+                buckets.map(bucket => {
+                  const selectedCount = bucket.entries.filter(it => selected.has(it.sessionId)).length
+                  const beforeCount = bucket.isNew ? 0 : (groupById.get(bucket.targetGroupId)?.sessionIds?.length ?? 0)
+                  const afterCount = beforeCount + selectedCount
+                  return h('div', { key: bucket.key, className: 'sgs-org-bucket' },
+                    h('div', { className: 'sgs-org-bhead' },
+                      h(Tag, { tone: bucket.isNew ? 'info' : 'neutral' },
+                        bucket.isNew ? t('organizeNewGroupBadge') : t('organizeExistingBadge')),
+                      bucket.isNew
+                        ? h(Input, {
+                          className: 'sgs-org-rename',
+                          value: bucket.label,
+                          maxLength: 80,
+                          'aria-label': t('organizeEditNewName'),
+                          onChange: e => setRenamedNew(prev => ({ ...prev, [bucket.proposedGroupName]: e.target.value })),
+                        })
+                        : h('strong', { className: 'sgs-org-bname' }, bucket.label),
+                      h('span', { className: 'sgs-org-bcount' },
+                        `${beforeCount} → ${afterCount}`,
+                        selectedCount > 0 ? h('span', { className: 'sgs-delta-add' }, ` (+${selectedCount})`) : null)),
+                    h('div', { className: 'sgs-org-list' },
+                      bucket.entries.map(entry => {
+                        const s = list.byId[entry.sessionId]
+                        const title = s?.displayTitle || s?.title || entry.sessionId
+                        const checked = selected.has(entry.sessionId)
+                        return h('div', { key: entry.sessionId, className: 'sgs-org-item' },
+                          h(Checkbox, {
+                            checked,
+                            label: h('span', { className: 'sgs-org-ititle' }, title),
+                            onChange: next => setSelected(prev => {
+                              const copy = new Set(prev)
+                              if (next) copy.add(entry.sessionId); else copy.delete(entry.sessionId)
+                              return copy
+                            }),
                           }),
-                        }),
-                        entry.reason ? h('span', { className: 'sgs-org-reason' }, entry.reason) : null,
-                        h(Tag, { tone: 'quiet' }, `${Math.round((entry.confidence ?? 0) * 100)}%`))
-                    })))))))
+                          entry.reason ? h('span', { className: 'sgs-org-reason' }, entry.reason) : null,
+                          h(Tag, { tone: 'quiet' }, `${Math.round((entry.confidence ?? 0) * 100)}%`))
+                      })))
+                }))))
       }
 
       function SmartSettingsModal({ open, onClose }) {
@@ -1103,8 +1194,73 @@ window.__ModuleLoader__.load({
           }, t('editGroupMeta')))
       }
 
-      function UngroupedSmartBar({ ungroupedCount, smart, onOrganize, onReviewSuggestions, onApplyAllSuggestions, onDismissAll }) {
-        const pending = (smart?.suggestions ?? []).filter(s => s.targetGroupId || s.proposedGroupName)
+      function UngroupedSmartBar({ ungroupedCount, smart, onOrganize, onReviewSuggestions, onDismissAll }) {
+        const pending = React.useMemo(
+          () => (smart?.suggestions ?? []).filter(s => s.targetGroupId || s.proposedGroupName),
+          [smart?.suggestions],
+        )
+        const [confirmOpen, setConfirmOpen] = React.useState(false)
+        const [applying, setApplying] = React.useState(false)
+        const [applyError, setApplyError] = React.useState('')
+
+        const deltaRows = React.useMemo(() => {
+          if (!confirmOpen) return []
+          const groups = store.getSnapshot().groups ?? []
+          const groupById = new Map(groups.map(g => [g.id, g]))
+          const buckets = new Map()
+          for (const item of pending) {
+            const key = item.targetGroupId ? `ex:${item.targetGroupId}` : `new:${item.proposedGroupName}`
+            if (!buckets.has(key)) {
+              const existing = item.targetGroupId ? groupById.get(item.targetGroupId) : null
+              buckets.set(key, {
+                key,
+                isNew: !item.targetGroupId,
+                label: item.targetGroupId ? (existing?.name ?? item.targetGroupId) : item.proposedGroupName,
+                before: existing?.sessionIds?.length ?? 0,
+                added: 0,
+              })
+            }
+            buckets.get(key).added += 1
+          }
+          return [...buckets.values()]
+        }, [confirmOpen, pending])
+
+        const confirmApplyAll = async () => {
+          if (pending.length === 0 || applying) return
+          setApplying(true)
+          setApplyError('')
+          try {
+            const payloadItems = pending.map(it => ({
+              sessionId: it.sessionId,
+              targetGroupId: it.targetGroupId || '',
+              proposedGroupName: it.targetGroupId ? '' : (it.proposedGroupName || '').trim(),
+              reason: it.reason,
+              confidence: it.confidence,
+            }))
+            const res = await postSmartOp({ action: 'apply_plan', items: payloadItems })
+            if (Array.isArray(res?.groups)) applyGroups(res.groups, true)
+            await refreshSmart(true)
+            const appliedIds = res?.appliedSessionIds ?? []
+            const createdGroupIds = res?.createdGroupIds ?? []
+            if (appliedIds.length > 0) {
+              notifyUndo(tf('organizeAppliedToast', { n: appliedIds.length }), async () => {
+                await removeWithUndo(appliedIds)
+                for (const gid of createdGroupIds) {
+                  if (store.getSnapshot().groups.some(g => g.id === gid)) {
+                    await op({ action: 'delete', groupId: gid }).catch(() => {})
+                  }
+                }
+                await refreshSmart(true)
+              })
+            }
+            setConfirmOpen(false)
+          } catch (err) {
+            setApplyError(err?.message ?? String(err))
+          } finally {
+            setApplying(false)
+          }
+        }
+
         if (ungroupedCount === 0 && pending.length === 0) return null
         return h('div', { className: 'sgs-ungrouped-bar' },
           pending.length > 0 ? h('div', { className: 'sgs-sug-banner', role: 'status' },
@@ -1112,14 +1268,38 @@ window.__ModuleLoader__.load({
             h('span', { className: 'sgs-sug-text' }, tf('bannerSuggestions', { n: pending.length })),
             h('div', { className: 'sgs-sug-actions' },
               h(Button, { size: 'sm', variant: 'outline', onClick: () => onReviewSuggestions(pending) }, t('bannerReview')),
-              h(Button, { size: 'sm', variant: 'primary', icon: h(IconCheckOutlineRegular, { size: 12 }), onClick: () => void onApplyAllSuggestions(pending) }, t('bannerApplyAll')),
+              h(Button, { size: 'sm', variant: 'primary', icon: h(IconCheckOutlineRegular, { size: 12 }), onClick: () => { setApplyError(''); setConfirmOpen(true) } }, t('bannerApplyAll')),
               h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), 'aria-label': t('bannerDismiss'), title: t('bannerDismiss'), onClick: () => void onDismissAll() }))) : null,
           ungroupedCount > 0 ? h('div', { className: 'sgs-org-trigger' },
             h(Button, {
               size: 'sm', variant: 'outline',
               icon: h(IconSparkleRegular, { size: 13 }),
               onClick: () => onOrganize(),
-            }, t('organizeBtn'))) : null)
+            }, t('organizeBtn'))) : null,
+          confirmOpen ? h(Modal, {
+            open: true,
+            className: 'sgs-modal',
+            onClose: () => { if (!applying) setConfirmOpen(false) },
+            title: tf('applyAllConfirmTitle', { n: pending.length }),
+            description: t('applyAllConfirmDesc'),
+            closeLabel: t('cancel'),
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: applying, onClick: () => setConfirmOpen(false) }, t('cancel')),
+              h(Button, { variant: 'primary', 'data-modal-autofocus': true, disabled: applying || pending.length === 0, onClick: () => void confirmApplyAll() }, tf('applyAllConfirmAction', { n: pending.length }))),
+          },
+          h('div', { className: 'sgs-form' },
+            h('div', { className: 'sgs-delta-list' },
+              deltaRows.map(row => h('div', { key: row.key, className: 'sgs-delta-row' },
+                h(Tag, { tone: row.isNew ? 'info' : 'neutral' },
+                  row.isNew ? t('organizeNewGroupBadge') : t('organizeExistingBadge')),
+                h('strong', { className: 'sgs-org-bname' }, row.label),
+                h('span', { className: 'sgs-org-bcount' },
+                  row.isNew
+                    ? h('span', { className: 'sgs-delta-add' }, tf('applyAllDelta', { n: row.added }))
+                    : h(React.Fragment, null,
+                      `${row.before} → ${row.before + row.added} `,
+                      h('span', { className: 'sgs-delta-add' }, `(+${row.added})`)))))),
+            applyError ? h('p', { className: 'sgs-error', role: 'alert' }, applyError) : null)) : null)
       }
 
       return {
@@ -1176,7 +1356,16 @@ window.__ModuleLoader__.load({
 .sgs-org-bhead{display:flex;align-items:center;gap:8px;min-width:0}
 .sgs-org-bname{font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sgs-org-rename{flex:1 1 140px;min-width:100px}
-.sgs-org-bcount{margin-left:auto;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.sgs-org-bcount{margin-left:auto;font-size:12px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sgs-delta-add{color:var(--dsw-alias-state-success-primary);font-weight:500}
+.sgs-delta-rem{color:var(--dsw-alias-state-error-primary);font-weight:500}
+.sgs-delta-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto}
+.sgs-delta-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);min-width:0}
+.sgs-preview-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform)}
+.sgs-preview-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;line-height:18px}
+.sgs-preview-summary{font-weight:500;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+.sgs-preview-counts{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-variant-numeric:tabular-nums}
+.sgs-preview-badges{display:flex;flex-wrap:wrap;gap:5px;max-height:110px;overflow-y:auto}
 .sgs-org-list{display:flex;flex-direction:column;gap:6px}
 .sgs-org-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .sgs-org-ititle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({
     const {
       Button,
       CodeBlock,
+      DiffBlock,
       IconChevronDownOutlineRegular,
       IconRefreshOutlineRegular,
       IconRightUpOutlineRegular,
@@ -13,6 +14,7 @@ window.__ModuleLoader__.load({
       MenuSurface,
       Modal,
       Tooltip,
+      diffTotals,
       isBehindModal,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -51,6 +53,23 @@ window.__ModuleLoader__.load({
       appendPlaceholder: 'For example:\n- Treat git push as medium risk unless I named the branch.\n- Deleting files under /tmp is low risk.',
       loadDefault: 'Load built-in prompt',
       defaultUnknown: 'Available after Auto review runs once.',
+      diffToggle: 'Diff',
+      diffHide: 'Hide diff',
+      diffSaved: 'Saved → Draft',
+      diffDefault: 'Built-in → Draft',
+      diffNoChanges: 'No differences.',
+      loadDefaultConfirmTitle: 'Load built-in prompt?',
+      loadDefaultConfirmDesc: 'Your current draft differs from the built-in prompt. Loading will replace the text in the editor.',
+      loadDefaultConfirmAction: 'Load built-in',
+      diffCode: 'Diff',
+      diffWrap: 'Wrap lines',
+      diffUnwrap: 'Unwrap lines',
+      diffCopy: 'Copy',
+      diffCopied: 'Copied',
+      diffCollapse: 'Show less',
+      diffExpand: 'Show {n} more lines',
+      diffCollapseAria: 'Collapse diff',
+      diffExpandAria: 'Expand {n} more lines',
       ruleTitle: 'Rule pre-check',
       ruleHint: 'Read-only operations inside the workspace (reading files, searching, and status checks) are treated as low risk.',
       ruleMode: 'Mode',
@@ -132,6 +151,23 @@ window.__ModuleLoader__.load({
       appendPlaceholder: '例如：\n- git push 一律视为中风险，除非我点名了分支。\n- 删除 /tmp 下的文件视为低风险。',
       loadDefault: '载入内置提示词',
       defaultUnknown: '自动审查运行过一次后即可载入。',
+      diffToggle: '查看差异',
+      diffHide: '收起差异',
+      diffSaved: '已保存 → 当前草稿',
+      diffDefault: '内置提示词 → 当前草稿',
+      diffNoChanges: '无差异。',
+      loadDefaultConfirmTitle: '载入内置提示词？',
+      loadDefaultConfirmDesc: '当前草稿与内置提示词不同，载入后将替换编辑器中的内容。',
+      loadDefaultConfirmAction: '确认载入',
+      diffCode: '差异',
+      diffWrap: '自动换行',
+      diffUnwrap: '取消换行',
+      diffCopy: '复制',
+      diffCopied: '已复制',
+      diffCollapse: '收起',
+      diffExpand: '展开其余 {n} 行',
+      diffCollapseAria: '收起差异',
+      diffExpandAria: '展开其余 {n} 行',
       ruleTitle: '规则预审',
       ruleHint: '工作区内的只读操作（读取文件、搜索与状态查询）在内置策略中视为低风险。',
       ruleMode: '模式',
@@ -597,6 +633,9 @@ window.__ModuleLoader__.load({
           const [saved, setSaved] = React.useState(null)
           const [draft, setDraft] = React.useState(null)
           const [status, setStatus] = React.useState({ kind: 'idle' })
+          const [showDiff, setShowDiff] = React.useState(false)
+          const [diffBase, setDiffBase] = React.useState('saved')
+          const [confirmLoadDefault, setConfirmLoadDefault] = React.useState(false)
 
           const loadCatalog = React.useCallback(async () => {
             setCatalog(c => ({ ...c, status: 'loading' }))
@@ -651,8 +690,39 @@ window.__ModuleLoader__.load({
             setStatus({ kind: 'idle' })
           }
           const loadDefault = () => {
-            if (saved?.defaultPrompt) setDraft({ ...value, prompt: saved.defaultPrompt })
+            if (!saved?.defaultPrompt) return
+            if (value.prompt.trim() !== '' && value.prompt !== saved.defaultPrompt) {
+              setConfirmLoadDefault(true)
+              return
+            }
+            setDraft({ ...value, prompt: saved.defaultPrompt })
+            setStatus({ kind: 'idle' })
           }
+          const applyLoadDefault = () => {
+            setConfirmLoadDefault(false)
+            if (!saved?.defaultPrompt) return
+            setDraft({ ...value, prompt: saved.defaultPrompt })
+            setStatus({ kind: 'idle' })
+          }
+          const diffLabels = {
+            codeLabel: t('diffCode'),
+            wrapLabel: t('diffWrap'),
+            unwrapLabel: t('diffUnwrap'),
+            copy: t('diffCopy'),
+            copied: t('diffCopied'),
+            collapse: t('diffCollapse'),
+            expand: n => t('diffExpand', { n }),
+            collapseAria: t('diffCollapseAria'),
+            expandAria: n => t('diffExpandAria', { n }),
+          }
+          const activeDiffBase = diffBase === 'default' && saved?.defaultPrompt ? 'default' : 'saved'
+          const diffOldText = activeDiffBase === 'default' ? (saved?.defaultPrompt ?? '') : (saved?.prompt ?? '')
+          const promptDiffs = showDiff && value.promptMode !== 'default' && diffOldText !== value.prompt
+            ? [{ path: activeDiffBase === 'default' ? t('diffDefault') : t('diffSaved'), oldText: diffOldText, newText: value.prompt }]
+            : null
+          const promptTot = promptDiffs && typeof diffTotals === 'function' ? diffTotals(promptDiffs) : null
+          const promptAdded = promptTot ? (promptTot.added ?? promptTot.additions ?? 0) : 0
+          const promptRemoved = promptTot ? (promptTot.removed ?? promptTot.deletions ?? 0) : 0
           const save = async () => {
             setStatus({ kind: 'saving' })
             try {
@@ -751,9 +821,53 @@ window.__ModuleLoader__.load({
                   placeholder: value.promptMode === 'append' ? t('appendPlaceholder') : '',
                   rows: value.promptMode === 'replace' ? 18 : 8,
                 }),
-                value.promptMode !== 'replace' ? null : h('div', { className: 'arm-actions' },
-                  h(Button, { variant: 'outline', size: 'sm', disabled: busy || !saved?.defaultPrompt, onClick: loadDefault }, t('loadDefault')),
-                  saved?.defaultPrompt ? null : h('span', { className: 'arm-note' }, t('defaultUnknown'))))))
+                value.promptMode === 'default' ? null : h('div', { className: 'arm-actions' },
+                  h(Button, {
+                    variant: 'outline',
+                    size: 'sm',
+                    disabled: busy,
+                    'aria-pressed': showDiff,
+                    onClick: () => setShowDiff(prev => !prev),
+                  }, showDiff ? t('diffHide') : t('diffToggle')),
+                  showDiff ? h(Button, {
+                    variant: activeDiffBase === 'saved' ? 'primary' : 'outline',
+                    size: 'sm',
+                    disabled: busy,
+                    onClick: () => setDiffBase('saved'),
+                  }, t('diffSaved')) : null,
+                  showDiff && saved?.defaultPrompt ? h(Button, {
+                    variant: activeDiffBase === 'default' ? 'primary' : 'outline',
+                    size: 'sm',
+                    disabled: busy,
+                    onClick: () => setDiffBase('default'),
+                  }, t('diffDefault')) : null,
+                  showDiff && promptTot ? h('span', { className: 'arm-diff-tot' },
+                    h('span', { className: 'arm-diff-add' }, `+${promptAdded}`),
+                    ' ',
+                    h('span', { className: 'arm-diff-del' }, `-${promptRemoved}`)) : null,
+                  value.promptMode === 'replace' ? h(Button, { variant: 'outline', size: 'sm', disabled: busy || !saved?.defaultPrompt, onClick: loadDefault }, t('loadDefault')) : null,
+                  value.promptMode === 'replace' && !saved?.defaultPrompt ? h('span', { className: 'arm-note' }, t('defaultUnknown')) : null),
+                value.promptMode !== 'default' && showDiff
+                  ? (promptDiffs && DiffBlock
+                    ? h(DiffBlock, { diffs: promptDiffs, labels: diffLabels, maxLines: 14, className: 'arm-diff' })
+                    : h('div', { className: 'arm-note' }, t('diffNoChanges')))
+                  : null)),
+            confirmLoadDefault && saved?.defaultPrompt ? h(Modal, {
+              open: true,
+              tone: 'warning',
+              onClose: () => setConfirmLoadDefault(false),
+              title: t('loadDefaultConfirmTitle'),
+              description: t('loadDefaultConfirmDesc'),
+              closeLabel: t('cancel'),
+              footer: h(React.Fragment, null,
+                h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: () => setConfirmLoadDefault(false) }, t('cancel')),
+                h(Button, { variant: 'primary', onClick: applyLoadDefault }, t('loadDefaultConfirmAction'))),
+            }, DiffBlock ? h(DiffBlock, {
+              diffs: [{ path: t('promptTitle'), oldText: value.prompt, newText: saved.defaultPrompt }],
+              labels: diffLabels,
+              maxLines: 16,
+              className: 'arm-diff',
+            }) : null) : null)
         }
 
         function SettingsIcon({ size = 16 }) {
@@ -801,6 +915,10 @@ window.__ModuleLoader__.load({
 .arm-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
 .arm-row+.arm-row{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:12px}
 .arm-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.arm-diff{min-width:0}
+.arm-diff-tot{font-size:12px;font-variant-numeric:tabular-nums;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
+.arm-diff-add{color:var(--dsw-alias-state-success-primary)}
+.arm-diff-del{color:var(--dsw-alias-state-error-primary)}
 .arm-tip-wrap{display:inline-flex;flex-shrink:0}
 .arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 @media (pointer:coarse){.arm textarea,.arm-select-btn.arm-select-btn{font-size:16px}.arm button{min-height:44px}button.arm-chip{min-height:36px}.arm-pop .arm-pop-btn.arm-pop-btn{min-height:36px;height:auto}.arm-pop .arm-log-head{min-height:36px}.arm-pop .arm-log-jump.arm-log-jump{width:36px;height:36px}}

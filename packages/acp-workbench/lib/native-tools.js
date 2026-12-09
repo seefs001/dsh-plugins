@@ -475,6 +475,106 @@ function diffsFromTool(tool) {
   return blocks.map(compactDiffEntry)
 }
 
+function parseUnifiedDiffPair(unified) {
+  const oldLines = []
+  const newLines = []
+  let sawChange = false
+  let inHunk = false
+  for (const line of String(unified ?? '').split(/\r?\n/u)) {
+    if (line.startsWith('@@')) { inHunk = true; continue }
+    if (!inHunk && (line.startsWith('---') || line.startsWith('+++') || line.startsWith('diff ') || line.startsWith('index '))) continue
+    if (line.startsWith('\\ No newline')) continue
+    if (line.startsWith('-')) { inHunk = true; sawChange = true; oldLines.push(line.slice(1)) }
+    else if (line.startsWith('+')) { inHunk = true; sawChange = true; newLines.push(line.slice(1)) }
+    else if (line.startsWith(' ')) { inHunk = true; oldLines.push(line.slice(1)); newLines.push(line.slice(1)) }
+  }
+  return sawChange ? { oldText: oldLines.join('\n'), newText: newLines.join('\n') } : null
+}
+
+function diffsFromChangesMap(changes) {
+  if (!isPlainObject(changes)) return []
+  const out = []
+  for (const [from, op] of Object.entries(changes)) {
+    if (!from || !isPlainObject(op)) continue
+    const type = op.type
+    if (type === 'add' && typeof op.content === 'string') {
+      out.push({ path: from, oldText: null, newText: op.content })
+    } else if (type === 'delete' && typeof op.content === 'string') {
+      out.push({ path: from, oldText: op.content, newText: '' })
+    } else if (type === 'update') {
+      const target = typeof op.move_path === 'string' && op.move_path.trim() ? op.move_path : from
+      if (typeof op.old_content === 'string' && typeof op.new_content === 'string') {
+        out.push({ path: target, oldText: op.old_content, newText: op.new_content })
+      } else if (typeof op.oldText === 'string' && typeof op.newText === 'string') {
+        out.push({ path: target, oldText: op.oldText, newText: op.newText })
+      } else if (typeof op.unified_diff === 'string') {
+        const pair = parseUnifiedDiffPair(op.unified_diff)
+        if (pair) out.push({ path: target, ...pair })
+      }
+    }
+  }
+  return out
+}
+
+function diffsFromPatchText(patchText) {
+  if (typeof patchText !== 'string' || !patchText.includes('*** ')) return []
+  const sections = []
+  let current = null
+  for (const line of patchText.split(/\r?\n/u)) {
+    const header = /^\*\*\* (Update|Add|Delete) File:\s*(.+)$/u.exec(line)
+    if (header) {
+      current = { kind: header[1], path: header[2].trim(), oldLines: [], newLines: [], sawChange: false }
+      sections.push(current)
+      continue
+    }
+    if (!current) continue
+    if (line === '*** End Patch' || line.startsWith('*** End of File')) { current = null; continue }
+    const move = /^\*\*\* Move to:\s*(.+)$/u.exec(line)
+    if (move) {
+      const nextPath = move[1].trim()
+      if (nextPath) current.path = nextPath
+      continue
+    }
+    if (line.startsWith('@@')) continue
+    if (current.kind === 'Add') {
+      if (line.startsWith('+')) { current.newLines.push(line.slice(1)); current.sawChange = true }
+    } else if (current.kind === 'Delete') {
+      if (line.startsWith('-')) { current.oldLines.push(line.slice(1)); current.sawChange = true }
+    } else if (line.startsWith('-')) {
+      current.oldLines.push(line.slice(1)); current.sawChange = true
+    } else if (line.startsWith('+')) {
+      current.newLines.push(line.slice(1)); current.sawChange = true
+    } else if (line.startsWith(' ')) {
+      current.oldLines.push(line.slice(1))
+      current.newLines.push(line.slice(1))
+    }
+  }
+  const out = []
+  for (const sec of sections) {
+    if (!sec.path || !sec.sawChange) continue
+    if (sec.kind === 'Add') out.push({ path: sec.path, oldText: null, newText: sec.newLines.join('\n') })
+    else if (sec.kind === 'Delete') out.push({ path: sec.path, oldText: sec.oldLines.join('\n'), newText: '' })
+    else out.push({ path: sec.path, oldText: sec.oldLines.join('\n'), newText: sec.newLines.join('\n') })
+  }
+  return out
+}
+
+function diffsFromApplyPatchFallback(tool, argumentsObj) {
+  const fromOutChanges = diffsFromChangesMap(tool?.rawOutput?.changes)
+  if (fromOutChanges.length > 0) return fromOutChanges
+  const fromInChanges = diffsFromChangesMap(tool?.rawInput?.changes)
+  if (fromInChanges.length > 0) return fromInChanges
+  const rawPatch = firstText(
+    typeof tool?.rawInput === 'string' ? tool.rawInput : undefined,
+    tool?.rawInput?.input,
+    tool?.rawInput?.patch,
+    argumentsObj?.input,
+  )
+  const fromPatch = diffsFromPatchText(rawPatch)
+  if (fromPatch.length > 0) return fromPatch
+  return []
+}
+
 const EXT_LANG = {
   js: 'javascript',
   mjs: 'javascript',
@@ -1520,6 +1620,9 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
 
   if ((name === 'write' || name === 'edit' || name === 'apply_patch') && !failed) {
     let diffs = diffsFromTool(tool ?? {})
+    if (!diffs.length && name === 'apply_patch') {
+      diffs = diffsFromApplyPatchFallback(tool ?? {}, argumentsObj)
+    }
     const filePath = argumentsObj.file_path ?? diffs[0]?.path
     if (!diffs.length && filePath) {
       if (name === 'edit') {
@@ -1528,14 +1631,31 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
           : extractEditEntries(tool?.rawInput)
         if (batchEdits.length > 0) {
           diffs = batchEdits
-            .filter(entry => typeof entry.new_string === 'string')
-            .map(entry => ({
-              path: filePath,
-              oldText: typeof entry.old_string === 'string' && entry.old_string ? entry.old_string : null,
-              newText: entry.new_string,
-            }))
-        } else if (typeof argumentsObj.new_string === 'string') {
-          diffs = [compactDiffEntry({ path: filePath, oldText: argumentsObj.old_string || null, newText: argumentsObj.new_string })]
+            .map(entry => {
+              const newText = typeof entry.new_string === 'string' ? entry.new_string : typeof entry.newText === 'string' ? entry.newText : typeof entry.new_str === 'string' ? entry.new_str : undefined
+              if (newText === undefined) return null
+              const oldText = typeof entry.old_string === 'string' ? entry.old_string : typeof entry.oldText === 'string' ? entry.oldText : typeof entry.old_str === 'string' ? entry.old_str : null
+              return { path: filePath, oldText, newText }
+            })
+            .filter(Boolean)
+        } else {
+          const newText = typeof argumentsObj.new_string === 'string'
+            ? argumentsObj.new_string
+            : typeof argumentsObj.newText === 'string'
+              ? argumentsObj.newText
+              : typeof argumentsObj.new_str === 'string'
+                ? argumentsObj.new_str
+                : undefined
+          if (newText !== undefined) {
+            const oldText = typeof argumentsObj.old_string === 'string'
+              ? argumentsObj.old_string
+              : typeof argumentsObj.oldText === 'string'
+                ? argumentsObj.oldText
+                : typeof argumentsObj.old_str === 'string'
+                  ? argumentsObj.old_str
+                  : null
+            diffs = [compactDiffEntry({ path: filePath, oldText, newText })]
+          }
         }
       } else if (name === 'write' && typeof argumentsObj.content === 'string') {
         diffs = [compactDiffEntry({ path: filePath, oldText: argumentsObj.append === true ? '' : null, newText: argumentsObj.content })]

@@ -7,10 +7,12 @@ window.__ModuleLoader__.load({
     const {
       Modal,
       Button,
+      DiffBlock,
       Tag: PrimTag,
       Tooltip,
       MenuItemButton: PrimMenuItemButton,
       QuotePreview,
+      diffTotals,
       IconChevronDownOutlineRegular,
       IconChevronUpOutlineRegular,
       IconCloseOutlineRegular,
@@ -20,6 +22,7 @@ window.__ModuleLoader__.load({
       IconPlusOutlineRegular,
       IconCheckOutlineRegular,
       IconListPenOutlineRegular,
+      IconWarningTriangleOutlineRegular,
     } = prim
     const h = React.createElement
 
@@ -89,6 +92,27 @@ window.__ModuleLoader__.load({
         back: '↩ Return',
         backHint: 'Return to where you were (Esc)',
         sideBtw: '/btw',
+        modalTitleEditSent: 'Edit sent annotation',
+        editSentHint: 'Edit or copy sent annotation',
+        editSentNotice: 'Already sent to the model. Saving overwrites the sent record without re-sending; copy as a new draft to send changes next turn.',
+        editSentTurnNotice: 'Already sent to the model in turn {n}. Saving overwrites the sent record without re-sending; copy as a new draft to send changes next turn.',
+        copyAsDraft: 'Save as new draft',
+        overwriteSent: 'Overwrite sent',
+        overwriteSentTitle: 'Overwrite sent annotation?',
+        overwriteSentDesc: 'This annotation was already sent to the model. Overwriting updates the stored history record and will not re-send it.',
+        overwriteSentTurnDesc: 'This annotation was already sent to the model in turn {n}. Overwriting updates the stored history record and will not re-send it.',
+        overwriteSentConfirm: 'Overwrite record',
+        sentNoteDiffLabel: 'Comparison with sent note',
+        sentNoteDiffPath: 'Sent annotation',
+        diffCodeLabel: 'Annotation diff',
+        diffWrap: 'Wrap lines',
+        diffUnwrap: 'Unwrap lines',
+        copy: 'Copy',
+        copied: 'Copied',
+        diffCollapseAria: 'Collapse diff',
+        diffExpandAria: 'Show {n} hidden lines',
+        diffCollapse: 'Collapse',
+        diffExpand: 'Show {n} more lines',
       },
       zh: {
         quoteAdd: '引用文本',
@@ -140,6 +164,27 @@ window.__ModuleLoader__.load({
         back: '↩ 回到刚才',
         backHint: '回到跳转前的位置（Esc）',
         sideBtw: '/btw',
+        modalTitleEditSent: '编辑已发送标注',
+        editSentHint: '编辑或复制已发送标注',
+        editSentNotice: '该标注已发给模型。直接保存会覆盖历史记录且不会重发；如需在下一轮发送修订，请另存为新待发标注。',
+        editSentTurnNotice: '该标注已在第 {n} 轮发给模型。直接保存会覆盖历史记录且不会重发；如需在下一轮发送修订，请另存为新待发标注。',
+        copyAsDraft: '另存为待发标注',
+        overwriteSent: '覆盖已发送记录',
+        overwriteSentTitle: '确认覆盖已发送标注？',
+        overwriteSentDesc: '该标注已发给模型。覆盖操作只会修改历史记录，不会再次发送给模型。',
+        overwriteSentTurnDesc: '该标注已在第 {n} 轮发给模型。覆盖操作只会修改历史记录，不会再次发送给模型。',
+        overwriteSentConfirm: '确认覆盖',
+        sentNoteDiffLabel: '与原已发批注的差异',
+        sentNoteDiffPath: '已发送标注',
+        diffCodeLabel: '标注差异',
+        diffWrap: '自动换行',
+        diffUnwrap: '取消换行',
+        copy: '复制',
+        copied: '已复制',
+        diffCollapseAria: '折叠差异',
+        diffExpandAria: '展开其余 {n} 行',
+        diffCollapse: '折叠',
+        diffExpand: '展开其余 {n} 行',
       },
     }
 
@@ -827,8 +872,40 @@ window.__ModuleLoader__.load({
         }
 
         const sentDeleteDesc = (t, turn) => (turn ? t('deleteSentTurnDesc', { n: turn }) : t('deleteSentDesc'))
+        const sentEditNotice = (t, turn) => (turn ? t('editSentTurnNotice', { n: turn }) : t('editSentNotice'))
+        const sentOverwriteDesc = (t, turn) => (turn ? t('overwriteSentTurnDesc', { n: turn }) : t('overwriteSentDesc'))
 
-        function ConfirmDialog({ title, description, confirmLabel, busy, error, nested, onConfirm, onClose, Portal }) {
+        const buildDiffLabels = t => ({
+          codeLabel: t('diffCodeLabel'),
+          wrapLabel: t('diffWrap'),
+          unwrapLabel: t('diffUnwrap'),
+          copy: t('copy'),
+          copied: t('copied'),
+          collapseAria: t('diffCollapseAria'),
+          expandAria: n => t('diffExpandAria', { n }),
+          collapse: t('diffCollapse'),
+          expand: n => t('diffExpand', { n }),
+        })
+
+        const renderSentDiff = (t, oldNote, newNote, maxLines = 8) => {
+          const diffs = [{ path: t('sentNoteDiffPath'), oldText: oldNote, newText: newNote }]
+          const tot = typeof diffTotals === 'function' ? diffTotals(diffs) : null
+          const added = tot ? (tot.added ?? tot.additions ?? 0) : 0
+          const removed = tot ? (tot.removed ?? tot.deletions ?? 0) : 0
+          return h('div', { className: 'dann-diff-wrap' },
+            h('div', { className: 'dann-diff-head' },
+              h('span', { className: 'dann-diff-title' }, t('sentNoteDiffLabel')),
+              tot && (added > 0 || removed > 0)
+                ? h('span', { className: 'dann-diff-stats', 'aria-label': `+${added} -${removed}` },
+                  h('span', { className: 'dann-stat-add' }, `+${added}`),
+                  h('span', { className: 'dann-stat-del' }, `−${removed}`))
+                : null),
+            DiffBlock
+              ? h(DiffBlock, { diffs, labels: buildDiffLabels(t), maxLines, className: 'dann-diff-block' })
+              : h('pre', { className: 'dann-diff-fallback' }, `- ${oldNote}\n+ ${newNote}`))
+        }
+
+        function ConfirmDialog({ title, description, confirmLabel, busy, error, nested, wide, children, onConfirm, onClose, Portal }) {
           const t = useLocaleT()
           const close = () => { if (!busy) onClose() }
           const footer = h(React.Fragment, null,
@@ -847,7 +924,11 @@ window.__ModuleLoader__.load({
               'aria-busy': busy || undefined,
               onClick: onConfirm,
             }, confirmLabel))
-          const body = error ? h('div', { className: 'dann-pop-err', role: 'alert' }, error) : undefined
+          const body = children || error
+            ? h('div', { className: 'dann-confirm-body' },
+              children,
+              error ? h('div', { className: 'dann-pop-err', role: 'alert' }, error) : null)
+            : undefined
           if (Modal) {
             return h(Modal, {
               open: true,
@@ -857,7 +938,8 @@ window.__ModuleLoader__.load({
               closeLabel: t('close'),
               tone: 'warning',
               backdropBlur: nested ? false : undefined,
-              className: 'dann-confirm-modal',
+              className: wide ? 'dann-confirm-modal dann-modal-wide' : 'dann-confirm-modal',
+              contentClassName: wide ? 'dann-modal-scroll' : undefined,
               footer,
             }, body)
           }
@@ -886,6 +968,7 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = React.useState(false)
           const [err, setErr] = React.useState('')
           const [confirmDelete, setConfirmDelete] = React.useState(false)
+          const [confirmOverwrite, setConfirmOverwrite] = React.useState(false)
           const inputRef = React.useRef(null)
           const popRef = React.useRef(null)
 
@@ -921,7 +1004,18 @@ window.__ModuleLoader__.load({
             onClose()
           }
 
-          const submit = async () => {
+          const liveItem = request.mode === 'edit' && request.itemId
+            ? store.get(request.sessionId).items.find(entry => entry.id === request.itemId)
+            : null
+          const isConsumed = request.status === 'consumed' || liveItem?.status === 'consumed'
+          const consumedTurn = liveItem?.consumedAtTurn ?? request.consumedAtTurn
+          const originalNote = liveItem?.note ?? request.initialNote ?? ''
+          const originalIntent = liveItem?.intent ?? request.initialIntent ?? 'note'
+          const cleanNote = note.trim()
+          const sentNoteChanged = Boolean(request.mode === 'edit' && isConsumed && cleanNote && cleanNote !== originalNote.trim())
+          const sentHasChanges = Boolean(sentNoteChanged || intent !== originalIntent)
+
+          const commitUpdate = async () => {
             const clean = note.trim()
             if (!clean || busy) return
             setBusy(true)
@@ -932,6 +1026,7 @@ window.__ModuleLoader__.load({
               } else {
                 await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: clean, intent })
               }
+              setConfirmOverwrite(false)
               uiBus.dropDraft(draftKey)
               onClose()
             } catch (error) {
@@ -940,11 +1035,33 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const liveItem = request.mode === 'edit' && request.itemId
-            ? store.get(request.sessionId).items.find(entry => entry.id === request.itemId)
-            : null
-          const isConsumed = request.status === 'consumed' || liveItem?.status === 'consumed'
-          const consumedTurn = liveItem?.consumedAtTurn ?? request.consumedAtTurn
+          const copyAsDraft = async () => {
+            const clean = note.trim()
+            if (!clean || busy) return
+            setBusy(true)
+            setErr('')
+            try {
+              await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: clean, intent })
+              uiBus.dropDraft(draftKey)
+              uiBus.revealDock(request.sessionId)
+              onClose()
+            } catch (error) {
+              setErr(error?.message || t('saveFailed'))
+              setBusy(false)
+            }
+          }
+
+          const submit = async () => {
+            const clean = note.trim()
+            if (!clean || busy) return
+            if (request.mode === 'edit' && isConsumed) {
+              if (!sentHasChanges) return
+              setErr('')
+              setConfirmOverwrite(true)
+              return
+            }
+            await commitUpdate()
+          }
 
           const removeItem = async () => {
             if (!request.itemId || busy) return
@@ -966,7 +1083,9 @@ window.__ModuleLoader__.load({
             : request.anchor.quote
           const pos = React.useMemo(() => computePopoverStyle(request.rect), [request.rect])
           const intentOptions = QUICK_INTENTS.includes(intent) ? QUICK_INTENTS : [...QUICK_INTENTS, intent]
-          const title = request.mode === 'edit' ? t('modalTitleEdit') : t('modalTitleNew')
+          const title = request.mode === 'edit'
+            ? (isConsumed ? t('modalTitleEditSent') : t('modalTitleEdit'))
+            : t('modalTitleNew')
 
           const quoteNode = QuotePreview
             ? h('div', { className: 'dann-quote-wrap' },
@@ -983,6 +1102,11 @@ window.__ModuleLoader__.load({
             : h('p', { className: 'dann-excerpt', 'data-code': request.anchor.kind === 'git-diff' ? 'true' : undefined }, excerpt)
 
           const body = h('div', { className: 'dann-modal-body', 'data-dann-ui': '' },
+            request.mode === 'edit' && isConsumed
+              ? h('div', { className: 'dann-sent-warn', role: 'status' },
+                IconWarningTriangleOutlineRegular ? h(IconWarningTriangleOutlineRegular, { size: 15, 'aria-hidden': true }) : null,
+                h('span', null, sentEditNotice(t, consumedTurn)))
+              : null,
             quoteNode,
             h('textarea', {
               ref: inputRef,
@@ -1002,6 +1126,7 @@ window.__ModuleLoader__.load({
               },
             }),
             h('p', { id: 'dann-enter-hint', className: 'dann-pop-hint' }, t('enterHint')),
+            sentNoteChanged ? renderSentDiff(t, originalNote, cleanNote, 8) : null,
             err ? h('div', { className: 'dann-pop-err', role: 'alert' }, err) : null,
             h('div', { className: 'dann-intent-group', role: 'group' },
               intentOptions.map(code => renderBtn({
@@ -1036,15 +1161,30 @@ window.__ModuleLoader__.load({
                   }, h(IconTrash, { size: 14 }))))
               : null,
             renderBtn({ size: 'sm', variant: 'ghost', disabled: busy, onClick: discard }, t('cancel')),
-            renderBtn({
-              size: 'sm',
-              variant: 'primary',
-              icon: request.mode === 'edit'
-                ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 14 }) : undefined)
-                : (IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined),
-              disabled: busy || !note.trim(),
-              onClick: () => void submit(),
-            }, request.mode === 'edit' ? t('save') : t('add')))
+            request.mode === 'edit' && isConsumed
+              ? h(React.Fragment, null,
+                renderBtn({
+                  size: 'sm',
+                  variant: 'outline',
+                  disabled: busy || !cleanNote || !sentHasChanges,
+                  onClick: () => void submit(),
+                }, t('overwriteSent')),
+                renderBtn({
+                  size: 'sm',
+                  variant: 'primary',
+                  icon: IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined,
+                  disabled: busy || !cleanNote,
+                  onClick: () => void copyAsDraft(),
+                }, t('copyAsDraft')))
+              : renderBtn({
+                size: 'sm',
+                variant: 'primary',
+                icon: request.mode === 'edit'
+                  ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 14 }) : undefined)
+                  : (IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined),
+                disabled: busy || !cleanNote,
+                onClick: () => void submit(),
+              }, request.mode === 'edit' ? t('save') : t('add')))
 
           const confirmEl = confirmDelete
             ? h(ConfirmDialog, {
@@ -1058,7 +1198,20 @@ window.__ModuleLoader__.load({
               onClose: () => { setConfirmDelete(false); setErr('') },
               Portal,
             })
-            : null
+            : confirmOverwrite
+              ? h(ConfirmDialog, {
+                title: t('overwriteSentTitle'),
+                description: sentOverwriteDesc(t, consumedTurn),
+                confirmLabel: t('overwriteSentConfirm'),
+                busy,
+                error: err,
+                nested: true,
+                wide: sentNoteChanged,
+                onConfirm: () => void commitUpdate(),
+                onClose: () => { setConfirmOverwrite(false); setErr('') },
+                Portal,
+              }, sentNoteChanged ? renderSentDiff(t, originalNote, cleanNote, 10) : undefined)
+              : null
 
           if (Modal) {
             const modalEl = h(Modal, {
@@ -1066,7 +1219,8 @@ window.__ModuleLoader__.load({
               onClose: dismiss,
               title,
               closeLabel: t('close'),
-              className: 'dann-modal',
+              className: sentNoteChanged ? 'dann-modal dann-modal-wide' : 'dann-modal',
+              contentClassName: sentNoteChanged ? 'dann-modal-scroll' : undefined,
               footer,
             }, body)
             return confirmEl ? h(React.Fragment, null, modalEl, confirmEl) : modalEl
@@ -1699,12 +1853,12 @@ window.__ModuleLoader__.load({
                 item.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, item.intent)) : null,
                 h(Tag, { tone: isDraft ? 'warning' : 'neutral' }, isDraft ? t('statusDraft') : (item.consumedAtTurn ? t('sentTurn', { n: item.consumedAtTurn }) : t('statusConsumed')))),
               h('div', { className: 'dann-forge-acts' },
-                h(Tip, { label: t('edit'), side: 'bottom', delayMs: 500 },
+                h(Tip, { label: isDraft ? t('edit') : t('editSentHint'), side: 'bottom', delayMs: 500 },
                   renderBtn({
                     variant: 'ghost',
                     size: 'sm',
                     className: 'dann-icon-btn',
-                    'aria-label': t('edit'),
+                    'aria-label': isDraft ? t('edit') : t('editSentHint'),
                     onClick: () => uiBus.open({
                       mode: 'edit',
                       sessionId: target.sessionId,
@@ -1896,8 +2050,21 @@ window.__ModuleLoader__.load({
 .dann-seldiv{width:.5px;height:14px;background:var(--dsw-alias-border-l2);flex:none}
 
 .dann-modal.dann-modal{width:min(440px,100%)}
+.dann-modal-wide.dann-modal-wide{width:min(540px,100%);max-height:100%}
+.dann-modal-scroll{min-height:0;overflow-y:auto}
 .dann-confirm-modal.dann-confirm-modal{width:min(420px,100%)}
+.dann-confirm-body{display:flex;flex-direction:column;gap:10px}
 .dann-confirm-desc{margin:0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}
+.dann-sent-warn{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);line-height:1.45}
+.dann-sent-warn>svg{flex:none;margin-top:1px;color:var(--dsw-alias-state-warn-primary)}
+.dann-diff-wrap{display:flex;flex-direction:column;gap:6px;min-width:0}
+.dann-diff-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font:var(--dsw-font-xxs-12)}
+.dann-diff-title{color:var(--dsw-alias-label-secondary);font-weight:500}
+.dann-diff-stats{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:500}
+.dann-stat-add{color:var(--dsw-alias-file-diff-added-marker)}
+.dann-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}
+.dann-diff-block{max-width:100%}
+.dann-diff-fallback{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-code-block);font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto}
 .dann-danger-fill.dann-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 .dann-modal-body{display:flex;flex-direction:column;gap:10px}
 .dann-modal-danger-slot{margin-right:auto}

@@ -3,6 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
+      DiffBlock,
       DisclosureRow,
       FileTypeIcon,
       IconApiOutlineRegular,
@@ -26,6 +27,7 @@ window.__ModuleLoader__.load({
       Tag,
       TextShimmer,
       Tooltip,
+      diffTotals,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'toolLens'
@@ -90,7 +92,55 @@ window.__ModuleLoader__.load({
       h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
       h('span', { className: 'dtl-err-text', title: text }, text))
 
-    function renderIoBody(inputText, outputBody, isError, inspect, t) {
+    function diffLabelsOf(ct) {
+      return {
+        codeLabel: ct('codeBlock.title'),
+        wrapLabel: ct('codeBlock.wrap'),
+        unwrapLabel: ct('codeBlock.unwrap'),
+        copy: ct('copy'),
+        copied: ct('copied'),
+        collapseAria: ct('diff.collapseAria'),
+        expandAria: count => ct('diff.expandAria', { count }),
+        collapse: ct('collapse'),
+        expand: count => ct('diff.expandRest', { count }),
+      }
+    }
+
+    function validDiffs(list) {
+      if (!Array.isArray(list)) return []
+      return list
+        .filter(d => d && typeof d === 'object' && typeof d.path === 'string' && typeof d.newText === 'string' && (d.oldText === null || typeof d.oldText === 'string'))
+        .map(d => ({ path: d.path, oldText: d.oldText ?? null, newText: d.newText }))
+    }
+
+    function proposedEditDiffs(toolName, args, cwd, home) {
+      if (toolName !== 'edit' || !args || Array.isArray(args)) return null
+      const rawPath = nonEmptyText(args.file_path, args.path, args.Path, args.filePath, args.target_file)
+      const path = rawPath ? (displayPath(rawPath, cwd, home) || rawPath) : 'edit'
+      const pairs = [['old_string', 'new_string'], ['oldText', 'newText'], ['old_str', 'new_str']]
+      for (const [o, n] of pairs) {
+        if (typeof args[o] === 'string' && typeof args[n] === 'string') return [{ path, oldText: args[o], newText: args[n] }]
+      }
+      if (Array.isArray(args.edits)) {
+        const list = args.edits
+          .map(e => {
+            if (!e || typeof e !== 'object') return null
+            const oldText = typeof e.old_string === 'string' ? e.old_string : typeof e.oldText === 'string' ? e.oldText : typeof e.old_str === 'string' ? e.old_str : null
+            const newText = typeof e.new_string === 'string' ? e.new_string : typeof e.newText === 'string' ? e.newText : typeof e.new_str === 'string' ? e.new_str : null
+            return oldText !== null && newText !== null ? { path, oldText, newText } : null
+          })
+          .filter(Boolean)
+        if (list.length > 0) return list
+      }
+      return null
+    }
+
+    function preparingCard(tool, icon, title) {
+      return h('div', { className: 'dtl-card', 'data-tool': tool, 'data-state': 'preparing' },
+        h(DisclosureRow, { rowClassName: 'dtl-row', icon, title, running: true, open: false, expandable: false }))
+    }
+
+    function renderIoBody(inputText, outputBody, isError, inspect, t, extra = null) {
       return h('div', { className: 'dtl-body' },
         inputText !== null || outputBody !== null ? h('div', { className: 'dtl-io' },
           inputText !== null ? h('div', { className: 'dtl-io-sec' },
@@ -100,6 +150,7 @@ window.__ModuleLoader__.load({
           outputBody !== null ? h('div', { className: 'dtl-io-sec' },
             h('span', { className: 'dtl-io-label' }, t('row.output')),
             h('span', { className: 'dtl-io-text', 'data-error': isError || undefined }, outputBody)) : null) : null,
+        extra,
         inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect }))
     }
 
@@ -114,17 +165,7 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [missing])
 
-      if (phase === 'preparing') {
-        return h('div', { className: 'dtl-card', 'data-tool': 'skill', 'data-state': 'preparing' },
-          h(DisclosureRow, {
-            rowClassName: 'dtl-row',
-            icon: h(IconSkillOutlineRegular, { size: 14 }),
-            title: t('skill.title'),
-            running: true,
-            open: false,
-            expandable: false,
-          }))
-      }
+      if (phase === 'preparing') return preparingCard('skill', h(IconSkillOutlineRegular, { size: 14 }), t('skill.title'))
 
       const state = callState(block)
       const { raw, args } = parseArgs(block)
@@ -287,19 +328,19 @@ window.__ModuleLoader__.load({
     }
 
     const PASEO_ACTION_KEYS = {
-      status: 'paseoSync.action.status',
-      check: 'paseoSync.action.check',
-      pull: 'paseoSync.action.pull',
-      validate: 'paseoSync.action.validate',
-      apply: 'paseoSync.action.apply',
-      dispatch: 'paseoSync.action.dispatch',
-      'rotate-webhook-secret': 'paseoSync.action.rotate',
+      status: 'status',
+      check: 'check',
+      pull: 'pull',
+      validate: 'validate',
+      apply: 'apply',
+      dispatch: 'dispatch',
+      'rotate-webhook-secret': 'rotate',
     }
 
     function paseoSyncSummary(args, payload, cwd, home, t) {
       const action = typeof payload?.action === 'string' ? payload.action
         : typeof args?.action === 'string' ? args.action : ''
-      const actionLabel = action && Object.hasOwn(PASEO_ACTION_KEYS, action) ? t(PASEO_ACTION_KEYS[action]) : action
+      const actionLabel = action && Object.hasOwn(PASEO_ACTION_KEYS, action) ? t(`paseoSync.action.${PASEO_ACTION_KEYS[action]}`) : action
       const trigger = typeof payload?.trigger === 'string' && payload.trigger.trim()
         ? payload.trigger.trim()
         : typeof payload?.trigger?.name === 'string' && payload.trigger.name.trim()
@@ -355,17 +396,7 @@ window.__ModuleLoader__.load({
       const { expanded, toggle } = useDisclosure()
       const { getTriggerProps } = useContextMenu()
 
-      if (phase === 'preparing') {
-        return h('div', { className: 'dtl-card', 'data-tool': 'github_fetch', 'data-state': 'preparing' },
-          h(DisclosureRow, {
-            rowClassName: 'dtl-row',
-            icon: h(IconBranchOutlineRegular, { size: 14 }),
-            title: t('githubFetch.title'),
-            running: true,
-            open: false,
-            expandable: false,
-          }))
-      }
+      if (phase === 'preparing') return preparingCard('github_fetch', h(IconBranchOutlineRegular, { size: 14 }), t('githubFetch.title'))
 
       const state = callState(block)
       const { raw, args } = parseArgs(block)
@@ -520,21 +551,11 @@ window.__ModuleLoader__.load({
     }
 
     function PaseoSyncRow(props) {
-      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, openPaseoHub, t, useDisclosure, useContextMenu } = props
+      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, openPaseoHub, t, ct, useDisclosure, useContextMenu } = props
       const { expanded, toggle } = useDisclosure()
       const { getTriggerProps } = useContextMenu()
 
-      if (phase === 'preparing') {
-        return h('div', { className: 'dtl-card', 'data-tool': 'paseo_sync', 'data-state': 'preparing' },
-          h(DisclosureRow, {
-            rowClassName: 'dtl-row',
-            icon: h(IconHubOutlineRegular, { size: 14 }),
-            title: t('paseoSync.title'),
-            running: true,
-            open: false,
-            expandable: false,
-          }))
-      }
+      if (phase === 'preparing') return preparingCard('paseo_sync', h(IconHubOutlineRegular, { size: 14 }), t('paseoSync.title'))
 
       const rawState = callState(block)
       const { raw, args } = parseArgs(block)
@@ -549,9 +570,14 @@ window.__ModuleLoader__.load({
       const summaryIsError = state === 'error' && summary === '' && errorLine !== ''
       const showErrorBadge = state === 'error' && summary !== '' && errorLine !== ''
       const filePath = state !== 'error' ? paseoOpenablePath(payload) : ''
+      const diffs = validDiffs(payload?.diffs)
+      const tot = diffs.length > 0 && typeof diffTotals === 'function' ? diffTotals(diffs) : null
+      const added = tot ? (tot.added ?? tot.additions ?? 0) : 0
+      const removed = tot ? (tot.removed ?? tot.deletions ?? 0) : 0
       const inputText = formatInputText(args, raw)
-      const outputBody = payload !== null ? JSON.stringify(payload, null, 2) : output
-      const expandable = inputText !== null || outputBody !== null
+      const outputObj = payload !== null && diffs.length > 0 ? (({ diffs: _d, ...rest }) => rest)(payload) : payload
+      const outputBody = outputObj !== null ? (Object.keys(outputObj).length > 0 ? JSON.stringify(outputObj, null, 2) : null) : output
+      const expandable = inputText !== null || outputBody !== null || diffs.length > 0
       const open = expanded && expandable
       const running = state === 'running'
       const openReturned = event => {
@@ -563,6 +589,9 @@ window.__ModuleLoader__.load({
       const contextProps = filePath
         ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: filePath } }))
         : undefined
+      const diffNode = diffs.length > 0 && DiffBlock
+        ? h(DiffBlock, { diffs, labels: diffLabelsOf(ct ?? t), maxLines: 12, className: 'dtl-diff' })
+        : null
 
       const card = h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': 'paseo_sync', 'data-state': state },
         h(DisclosureRow, {
@@ -575,15 +604,19 @@ window.__ModuleLoader__.load({
           expandOnRowClick: true,
           keepContentWhenOpen: true,
           onToggle: toggle,
-          collapsedContent: displaySummary ? h(React.Fragment, null,
-            h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-            h('span', {
-              className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
-              title: displaySummary,
-            }, h(TextShimmer, null, displaySummary)),
+          collapsedContent: (displaySummary || tot) ? h(React.Fragment, null,
+            displaySummary ? h(React.Fragment, null,
+              h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+              h('span', {
+                className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
+                title: displaySummary,
+              }, h(TextShimmer, null, displaySummary))) : null,
+            tot && state !== 'stopped' ? h(TextShimmer, { className: 'dtl-diff-stat' },
+              h('span', { className: 'dtl-diff-add' }, `+${added}`), ' ',
+              h('span', { className: 'dtl-diff-del' }, `-${removed}`)) : null,
             showErrorBadge ? errorTag(errorLine) : null) : null,
         },
-        open ? renderIoBody(inputText, outputBody, state === 'error', inspect, t) : null))
+        open ? renderIoBody(inputText, outputBody, state === 'error', inspect, t, diffNode) : null))
 
       const triggerName = nonEmptyText(args?.trigger, args?.name, payload?.trigger?.name, payload?.trigger)
       const hasHubBtn = typeof openPaseoHub === 'function'
@@ -615,104 +648,47 @@ window.__ModuleLoader__.load({
       { key: 'paseo_sync', component: PaseoSyncRow },
     ]
 
-    const FILE_INJECT_TOOLS = new Set([
-      'read', 'write', 'edit', 'apply_patch',
-      'document_render', 'document_convert', 'document_recalculate',
-      'office_render', 'office_convert', 'office_recalculate',
-    ])
-
-    const AUGMENTED = [
-      'read', 'write', 'edit', 'apply_patch',
-      'document_render', 'document_convert', 'document_recalculate',
-      'office_render', 'office_convert', 'office_recalculate',
-      'bash', 'pwsh', 'grep', 'glob', 'ls', 'find', 'web_search', 'web_fetch', 'grok_search', 'openai_search',
-      'subagent', 'subagent_fork', 'spawn_teammate', 'wait_agent', 'send_message', 'session_send_message', 'read_agent_result', 'interrupt_agent', 'list_agents', 'list_subagent_models',
-      'job_list', 'job_output', 'job_kill',
-      'terminal_open', 'terminal_read', 'terminal_list', 'terminal_signal', 'terminal_close',
-      'workflow', 'ralph', 'lsp',
-      'cordis_inspect', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self',
-      'session_event_read', 'session_event_search', 'session_event_trace', 'session_search', 'session_trace',
-      'create_goal', 'get_goal', 'update_goal',
-      'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit', 'schedule_delete', 'schedule_update',
-      'team_task_create', 'team_task_get', 'team_task_update', 'team_task_list',
-    ]
-
     const NATIVE_TITLE_KEYS = {
-      read: 'tool.title.read',
-      write: 'tool.title.write',
-      edit: 'tool.title.edit',
-      apply_patch: 'tool.title.applyPatch',
-      document_render: 'tool.title.officeRender',
-      document_convert: 'tool.title.officeConvert',
-      document_recalculate: 'tool.title.officeRecalculate',
-      office_render: 'tool.title.officeRender',
-      office_convert: 'tool.title.officeConvert',
-      office_recalculate: 'tool.title.officeRecalculate',
-      bash: 'tool.title.bash',
-      pwsh: 'tool.title.pwsh',
-      grep: 'tool.title.grep',
-      glob: 'tool.title.glob',
-      web_search: 'tool.title.webSearch',
-      web_fetch: 'tool.title.webFetch',
-      subagent: 'tool.title.subagent',
-      subagent_fork: 'tool.title.subagentFork',
-      spawn_teammate: 'tool.title.spawnTeammate',
-      wait_agent: 'tool.title.waitAgent',
-      send_message: 'tool.title.sendMessage',
-      session_send_message: 'tool.title.sendMessage',
-      interrupt_agent: 'tool.title.interruptAgent',
-      list_agents: 'tool.title.listAgents',
-      list_subagent_models: 'tool.title.listModels',
-      job_list: 'tool.title.listJobs',
-      job_output: 'tool.title.readJob',
-      job_kill: 'tool.title.killJob',
-      terminal_open: 'tool.title.openTerminal',
-      terminal_read: 'tool.title.readTerminal',
-      terminal_list: 'tool.title.listTerminals',
-      terminal_signal: 'tool.title.signalTerminal',
-      terminal_close: 'tool.title.closeTerminal',
-      workflow: 'tool.title.workflow',
-      ralph: 'tool.title.ralph',
-      lsp: 'tool.title.lsp',
-      cordis_inspect: 'tool.title.inspect',
-      cordis_inspect_list: 'tool.title.inspectProviders',
-      cordis_inspect_query: 'tool.title.queryRuntime',
-      cordis_inspect_self: 'tool.title.inspectPlugins',
-      session_event_read: 'tool.title.readEvent',
-      session_event_search: 'tool.title.searchEvents',
-      session_event_trace: 'tool.title.traceEvent',
-      session_search: 'tool.title.searchSessions',
-      session_trace: 'tool.title.traceSession',
-      create_goal: 'tool.title.createGoal',
-      get_goal: 'tool.title.getGoal',
-      update_goal: 'tool.title.updateGoal',
-      schedule_create: 'tool.title.createSchedule',
-      schedule_list: 'tool.title.listSchedules',
-      schedule_view: 'tool.title.viewSchedule',
-      schedule_edit: 'tool.title.editSchedule',
-      schedule_delete: 'tool.title.deleteSchedule',
-      schedule_update: 'tool.title.updateSchedule',
-      team_task_create: 'tool.title.createTeamTask',
-      team_task_get: 'tool.title.getTeamTask',
-      team_task_update: 'tool.title.updateTeamTask',
-      team_task_list: 'tool.title.listTeamTasks',
+      read: 'read', write: 'write', edit: 'edit', apply_patch: 'applyPatch',
+      document_render: 'officeRender', document_convert: 'officeConvert', document_recalculate: 'officeRecalculate',
+      office_render: 'officeRender', office_convert: 'officeConvert', office_recalculate: 'officeRecalculate',
+      bash: 'bash', pwsh: 'pwsh', grep: 'grep', glob: 'glob', web_search: 'webSearch', web_fetch: 'webFetch',
+      subagent: 'subagent', subagent_fork: 'subagentFork', spawn_teammate: 'spawnTeammate',
+      wait_agent: 'waitAgent', send_message: 'sendMessage', session_send_message: 'sendMessage',
+      interrupt_agent: 'interruptAgent', list_agents: 'listAgents', list_subagent_models: 'listModels',
+      job_list: 'listJobs', job_output: 'readJob', job_kill: 'killJob',
+      terminal_open: 'openTerminal', terminal_read: 'readTerminal', terminal_list: 'listTerminals',
+      terminal_signal: 'signalTerminal', terminal_close: 'closeTerminal',
+      workflow: 'workflow', ralph: 'ralph', lsp: 'lsp',
+      cordis_inspect: 'inspect', cordis_inspect_list: 'inspectProviders',
+      cordis_inspect_query: 'queryRuntime', cordis_inspect_self: 'inspectPlugins',
+      session_event_read: 'readEvent', session_event_search: 'searchEvents',
+      session_event_trace: 'traceEvent', session_search: 'searchSessions', session_trace: 'traceSession',
+      create_goal: 'createGoal', get_goal: 'getGoal', update_goal: 'updateGoal',
+      schedule_create: 'createSchedule', schedule_list: 'listSchedules', schedule_view: 'viewSchedule',
+      schedule_edit: 'editSchedule', schedule_delete: 'deleteSchedule', schedule_update: 'updateSchedule',
+      team_task_create: 'createTeamTask', team_task_get: 'getTeamTask',
+      team_task_update: 'updateTeamTask', team_task_list: 'listTeamTasks',
     }
+    const NATIVE_KEYS = Object.keys(NATIVE_TITLE_KEYS)
+    const FILE_INJECT_TOOLS = new Set(NATIVE_KEYS.slice(0, 10))
+    const AUGMENTED = [...NATIVE_KEYS, 'ls', 'find', 'grok_search', 'openai_search', 'read_agent_result']
 
     const LSP_TITLE_KEYS = {
-      goToDefinition: 'tool.title.findDefinition',
-      findReferences: 'tool.title.findReferences',
-      goToImplementation: 'tool.title.findImplementation',
-      hover: 'tool.title.hoverSymbol',
+      goToDefinition: 'findDefinition',
+      findReferences: 'findReferences',
+      goToImplementation: 'findImplementation',
+      hover: 'hoverSymbol',
     }
 
     const WEB_FETCH_FAILURE_KEYS = {
-      WEB_FETCH_DNS_FAILED: 'tool.webFetch.failure.dns',
-      WEB_FETCH_CONNECTION_REFUSED: 'tool.webFetch.failure.refused',
-      WEB_FETCH_CONNECTION_TIMEOUT: 'tool.webFetch.failure.connectionTimeout',
-      WEB_FETCH_CERTIFICATE_INVALID: 'tool.webFetch.failure.certificate',
-      WEB_FETCH_CONNECTION_INTERRUPTED: 'tool.webFetch.failure.interrupted',
-      WEB_FETCH_NETWORK_UNREACHABLE: 'tool.webFetch.failure.unreachable',
-      WEB_FETCH_NETWORK_ERROR: 'tool.webFetch.failure.network',
+      WEB_FETCH_DNS_FAILED: 'dns',
+      WEB_FETCH_CONNECTION_REFUSED: 'refused',
+      WEB_FETCH_CONNECTION_TIMEOUT: 'connectionTimeout',
+      WEB_FETCH_CERTIFICATE_INVALID: 'certificate',
+      WEB_FETCH_CONNECTION_INTERRUPTED: 'interrupted',
+      WEB_FETCH_NETWORK_UNREACHABLE: 'unreachable',
+      WEB_FETCH_NETWORK_ERROR: 'network',
     }
 
     const AGENT_TOOLS = new Set([
@@ -871,12 +847,12 @@ window.__ModuleLoader__.load({
 
     function nativeToolTitleKey(toolName, args) {
       if (toolName === 'lsp' && typeof args?.operation === 'string' && Object.hasOwn(LSP_TITLE_KEYS, args.operation)) {
-        return LSP_TITLE_KEYS[args.operation]
+        return `tool.title.${LSP_TITLE_KEYS[args.operation]}`
       }
       if (toolName === 'cordis_inspect') {
         return args?.query === undefined ? 'tool.title.inspectProviders' : 'tool.title.queryRuntime'
       }
-      return NATIVE_TITLE_KEYS[toolName] ?? 'tool.title.generic'
+      return `tool.title.${NATIVE_TITLE_KEYS[toolName] ?? 'generic'}`
     }
 
     const LIST_CAP = 50
@@ -1216,91 +1192,37 @@ window.__ModuleLoader__.load({
       return githubDshFsTarget(norm)
     }
 
+    const SB = 'sidebar.panellist'
+    const pSpec = (Icon, labelKey, payload, slot = SB, needLayout = true) => ({
+      Icon, slot, needLayout, labelKey: `lens.${labelKey}`, titleKey: `lens.${labelKey}Title`, payload,
+    })
     const PANEL_SPECS = {
-      board: {
-        Icon: IconChecklistOutlineRegular,
-        slot: 'sidebar.panellist',
-        needLayout: true,
-        labelKey: 'lens.openBoard',
-        titleKey: 'lens.openBoardTitle',
-        payload: (target, sid) => ({
-          ...(target.uid ? { uid: target.uid } : {}),
-          ...(target.taskId ? { taskId: target.taskId } : {}),
-          ...(sid ? { sessionId: sid } : {}),
-        }),
-      },
-      memorial: {
-        Icon: IconBrowseOutlineRegular,
-        slot: 'sidebar.panellist',
-        needLayout: true,
-        labelKey: 'lens.openMemorial',
-        titleKey: 'lens.openMemorialTitle',
-        payload: (target, sid) => ({
-          ...(target.memorialId ? { memorialId: target.memorialId } : {}),
-          ...(target.version ? { version: target.version } : {}),
-          ...(sid ? { sessionId: sid } : {}),
-        }),
-      },
-      roles: {
-        Icon: IconUsersOutlineRegular,
-        slot: 'sidebar.panellist',
-        needLayout: true,
-        labelKey: 'lens.openRole',
-        titleKey: 'lens.openRoleTitle',
-        payload: target => ({
-          ...(target.roleId ? { roleId: target.roleId } : {}),
-          ...(target.skill ? { skill: target.skill, tab: 'skills' } : {}),
-        }),
-      },
-      paseo: {
-        Icon: IconHubOutlineRegular,
-        slot: 'sidebar.panellist',
-        needLayout: true,
-        labelKey: 'lens.openPaseo',
-        titleKey: 'lens.openPaseoTitle',
-        payload: target => ({
-          tab: 'api',
-          ...(target.trigger ? { trigger: target.trigger } : {}),
-        }),
-      },
-      snippets: {
-        Icon: IconEditOutlineRegular,
-        slot: 'conversation.input.left',
-        needLayout: false,
-        labelKey: 'lens.openSnippet',
-        titleKey: 'lens.openSnippetTitle',
-        payload: (target, sid) => ({
-          ...(target.snippetId ? { snippetId: target.snippetId } : {}),
-          ...(sid ? { sessionId: sid } : {}),
-        }),
-      },
-      'session-groups': {
-        Icon: IconFolderOpenOutlineRegular,
-        slot: 'sidebar.panellist',
-        needLayout: true,
-        labelKey: 'lens.openGroups',
-        titleKey: 'lens.openGroupsTitle',
-        payload: () => null,
-      },
-      acp: {
-        Icon: IconCordisPluginOutlineRegular,
-        slot: 'sidebar.panellist',
-        needLayout: true,
-        labelKey: 'lens.openAcp',
-        titleKey: 'lens.openAcpTitle',
-        payload: () => null,
-      },
-      canvas: {
-        Icon: IconLayersOutlineRegular,
-        slot: 'sidebar.right.pane.tab',
-        labelKey: 'lens.openCanvas',
-        titleKey: 'lens.openCanvasTitle',
-      },
-      github: {
-        Icon: IconBranchOutlineRegular,
-        labelKey: 'lens.openGithub',
-        titleKey: 'lens.openGithubTitle',
-      },
+      board: pSpec(IconChecklistOutlineRegular, 'openBoard', (target, sid) => ({
+        ...(target.uid ? { uid: target.uid } : {}),
+        ...(target.taskId ? { taskId: target.taskId } : {}),
+        ...(sid ? { sessionId: sid } : {}),
+      })),
+      memorial: pSpec(IconBrowseOutlineRegular, 'openMemorial', (target, sid) => ({
+        ...(target.memorialId ? { memorialId: target.memorialId } : {}),
+        ...(target.version ? { version: target.version } : {}),
+        ...(sid ? { sessionId: sid } : {}),
+      })),
+      roles: pSpec(IconUsersOutlineRegular, 'openRole', target => ({
+        ...(target.roleId ? { roleId: target.roleId } : {}),
+        ...(target.skill ? { skill: target.skill, tab: 'skills' } : {}),
+      })),
+      paseo: pSpec(IconHubOutlineRegular, 'openPaseo', target => ({
+        tab: 'api',
+        ...(target.trigger ? { trigger: target.trigger } : {}),
+      })),
+      snippets: pSpec(IconEditOutlineRegular, 'openSnippet', (target, sid) => ({
+        ...(target.snippetId ? { snippetId: target.snippetId } : {}),
+        ...(sid ? { sessionId: sid } : {}),
+      }), 'conversation.input.left', false),
+      'session-groups': pSpec(IconFolderOpenOutlineRegular, 'openGroups', () => null),
+      acp: pSpec(IconCordisPluginOutlineRegular, 'openAcp', () => null),
+      canvas: { Icon: IconLayersOutlineRegular, slot: 'sidebar.right.pane.tab', labelKey: 'lens.openCanvas', titleKey: 'lens.openCanvasTitle' },
+      github: { Icon: IconBranchOutlineRegular, labelKey: 'lens.openGithub', titleKey: 'lens.openGithubTitle' },
     }
 
     function hasSlotKey(ctx, slotName, key) {
@@ -1600,15 +1522,21 @@ window.__ModuleLoader__.load({
         const output = resultText(block)
         const code = 'kind' in block ? block.error?.code : undefined
         const errorBadge = toolName === 'web_fetch' && typeof code === 'string' && Object.hasOwn(WEB_FETCH_FAILURE_KEYS, code)
-          ? t(WEB_FETCH_FAILURE_KEYS[code])
+          ? t(`tool.webFetch.failure.${WEB_FETCH_FAILURE_KEYS[code]}`)
           : output !== null ? firstNonEmptyLine(output) : ''
         const displaySummary = summary || errorBadge
         const summaryIsError = summary === '' && errorBadge !== ''
         const showErrorBadge = summary !== '' && errorBadge !== ''
-        const inputText = formatInputText(args, raw)
-        const expandable = inputText !== null || output !== null
+        const proposed = proposedEditDiffs(toolName, args, cwd, home)
+        const inputText = proposed && DiffBlock ? null : formatInputText(args, raw)
+        const expandable = inputText !== null || output !== null || (proposed !== null && Boolean(DiffBlock))
         const open = expanded && expandable
         const title = t(nativeToolTitleKey(toolName, args))
+        const proposedNode = proposed && DiffBlock
+          ? h('div', { className: 'dtl-diff-wrap' },
+            h('span', { className: 'dtl-diff-head' }, tt('row.proposedDiff')),
+            h(DiffBlock, { diffs: proposed, labels: diffLabelsOf(t), maxLines: 10, className: 'dtl-diff' }))
+          : null
 
         return h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': 'error' },
           h(DisclosureRow, {
@@ -1626,7 +1554,7 @@ window.__ModuleLoader__.load({
               h('span', { className: `dtl-summary${summaryIsError ? ' dtl-error' : ''}`, title: displaySummary }, h(TextShimmer, null, displaySummary)),
               showErrorBadge ? errorTag(errorBadge) : null) : null,
           },
-          open ? renderIoBody(inputText, output, true, inspect, t) : null))
+          open ? renderIoBody(inputText, output, true, inspect, t, proposedNode) : null))
       }
 
       function AugmentedRow(props) {
@@ -1900,6 +1828,7 @@ window.__ModuleLoader__.load({
         'row.input': 'IN',
         'row.output': 'OUT',
         'row.inspect': 'Inspect',
+        'row.proposedDiff': 'Proposed edit',
         'githubFetch.title': 'GitHub fetch',
         'githubFetch.overview': 'Overview',
         'githubFetch.checks': 'Checks',
@@ -1976,6 +1905,7 @@ window.__ModuleLoader__.load({
         'row.input': '输入',
         'row.output': '输出',
         'row.inspect': '查看',
+        'row.proposedDiff': '拟修改内容',
         'githubFetch.title': 'GitHub 拉取',
         'githubFetch.overview': '概览',
         'githubFetch.checks': '检查',
@@ -2015,6 +1945,11 @@ window.__ModuleLoader__.load({
 
         const resolver = createSkillResolver(ctx)
         const checkoutResolver = createCheckoutResolver(ctx)
+        const convT = ctx.locale.bind('conversation')
+        const PaseoSyncBound = props => {
+          React.useSyncExternalStore(subscribeLocale, localeSnapshot)
+          return h(PaseoSyncRow, { ...props, ct: convT })
+        }
         ctx.on('connection/reset', () => {
           resolver.clear()
           checkoutResolver.clear()
@@ -2085,7 +2020,7 @@ window.__ModuleLoader__.load({
             priority: PRIORITY,
             locale: NS,
             ...(sessionInject[lens.key] ? { inject: sessionInject[lens.key] } : {}),
-          }, lens.component))
+          }, lens.key === 'paseo_sync' ? PaseoSyncBound : lens.component))
         }
 
         const sessionDir = sessionId => {
@@ -2411,7 +2346,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.dtl-card{display:flex;flex-direction:column}.dtl-row{min-width:0}.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible,.dtl-line-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-err-badge{flex:0 1 auto;min-width:0;max-width:min(45%,300px);margin-left:8px;gap:5px}.dtl-err-dot{flex:none;width:4px;height:4px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-err-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.dtl-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.dtl-io-sec::-webkit-scrollbar-thumb,.dtl-pre::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}.dtl-io-sec::-webkit-scrollbar-track,.dtl-pre::-webkit-scrollbar-track{margin:6px 0}.dtl-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}.dtl-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.dtl-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}.dtl-io-text[data-error],.dtl-pre[data-error]{color:var(--dsw-alias-state-error-primary)}.dtl-link{gap:4px;flex:0 1 auto;min-width:0;border-radius:var(--dsw-radius-xs,4px)}.dtl-link .dtl-summary{text-decoration:underline dotted;text-decoration-color:currentColor;text-decoration-thickness:1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity .1s}.dtl-link-icon svg,.dtl-panel-action svg,.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-panel-action:hover,.dtl-chip:hover,.dtl-item-row:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-item-row:hover .dtl-item{color:var(--dsw-alias-label-primary)}.dtl-line-btn:hover{border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.dtl-doc-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}.dtl-batch-tag:is(button):hover{color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-interactive-bg-hover)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;margin-top:4px;flex-wrap:wrap}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-hint{flex:none;margin-left:8px;font-size:12px;color:var(--dsw-alias-state-error-primary);white-space:nowrap}.dtl-body{display:flex;flex-direction:column}.dtl-panel{display:flex;flex-direction:column;max-height:260px;margin:4px 0 4px 4px;overflow:hidden;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.dtl-panel-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-markdown-code-block-banner)}.dtl-panel-label{color:var(--dsw-alias-label-caption);font-size:11px;font-weight:500;line-height:16px;letter-spacing:.04em;text-transform:uppercase}.dtl-panel-action{gap:4px;padding:2px 6px;border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}.dtl-pre{min-height:0;margin:0;padding:10px 12px 12px;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-secondary)}.dtl-wrap{position:relative}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:8px;opacity:0;pointer-events:none;transition:opacity 100ms ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.dtl-chip svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-list{container-type:inline-size;display:flex;flex-direction:column;max-height:240px;margin:4px 0 4px 4px;padding:4px;overflow:auto;overscroll-behavior:contain;list-style:none;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.dtl-item-row{display:flex;align-items:center;gap:6px;width:100%;padding:2px 6px;border-radius:var(--dsw-radius-sm,6px)}.dtl-item{display:flex;flex:1 1 auto;align-items:center;gap:6px;min-width:0;padding:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.dtl-item-primary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-item-secondary{flex:none;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-caption);font-size:11px}.dtl-lines{display:inline-flex;flex:none;align-items:center;gap:3px;flex-wrap:nowrap}.dtl-line-btn{padding:0 5px;height:18px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--ds-font-family-code,monospace);cursor:pointer}.dtl-item-more{padding:3px 8px;color:var(--dsw-alias-label-caption);font-size:11px}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--dsw-radius-sm,6px);background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color .12s ease,color .12s ease}.dtl-doc-btn svg{flex:none}.dtl-doc-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,8px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;border-radius:var(--dsw-radius-xs,4px);color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;transition:background-color .12s ease,color .12s ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l2)}@container (max-width:460px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}@media (max-width:600px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}@media (max-width:768px){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;margin-top:4px;flex-wrap:wrap}.dtl-err-badge{max-width:min(60%,220px)}.dtl-item-secondary{max-width:35%}}@media (pointer:coarse){.dtl-chip{min-height:36px;padding:0 12px;font-size:12px}.dtl-panel-action{min-height:36px;padding:4px 10px}.dtl-item{min-height:36px;padding:6px 4px}.dtl-line-btn{min-height:36px;padding:0 10px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}.dtl-doc-btn-lg{min-height:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-doc-btn,.dtl-batch-tag{transition:none}}` },
+      'client.css': { text: () => `.dtl-card{display:flex;flex-direction:column}.dtl-row{min-width:0}.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible,.dtl-line-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-err-badge{flex:0 1 auto;min-width:0;max-width:min(45%,300px);margin-left:8px;gap:5px}.dtl-err-dot{flex:none;width:4px;height:4px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-err-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.dtl-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.dtl-io-sec::-webkit-scrollbar-thumb,.dtl-pre::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}.dtl-io-sec::-webkit-scrollbar-track,.dtl-pre::-webkit-scrollbar-track{margin:6px 0}.dtl-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}.dtl-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.dtl-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}.dtl-io-text[data-error],.dtl-pre[data-error]{color:var(--dsw-alias-state-error-primary)}.dtl-link{gap:4px;flex:0 1 auto;min-width:0;border-radius:var(--dsw-radius-xs,4px)}.dtl-link .dtl-summary{text-decoration:underline dotted;text-decoration-color:currentColor;text-decoration-thickness:1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity .1s}.dtl-link-icon svg,.dtl-panel-action svg,.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-panel-action:hover,.dtl-chip:hover,.dtl-item-row:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-item-row:hover .dtl-item{color:var(--dsw-alias-label-primary)}.dtl-line-btn:hover{border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.dtl-doc-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}.dtl-batch-tag:is(button):hover{color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-interactive-bg-hover)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;margin-top:4px;flex-wrap:wrap}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-hint{flex:none;margin-left:8px;font-size:12px;color:var(--dsw-alias-state-error-primary);white-space:nowrap}.dtl-body{display:flex;flex-direction:column}.dtl-diff.dtl-diff{margin:4px 0 4px 4px}.dtl-diff-wrap{display:flex;flex-direction:column;gap:2px;min-width:0}.dtl-diff-head{margin:2px 0 0 6px;font-size:11px;color:var(--dsw-alias-label-tertiary)}.dtl-diff-stat{flex:none;margin-left:8px;white-space:nowrap;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);font-variant-numeric:tabular-nums}.dtl-diff-add{color:var(--dsw-alias-state-success-primary)}.dtl-diff-del{color:var(--dsw-alias-state-error-primary)}.dtl-panel{display:flex;flex-direction:column;max-height:260px;margin:4px 0 4px 4px;overflow:hidden;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.dtl-panel-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-markdown-code-block-banner)}.dtl-panel-label{color:var(--dsw-alias-label-caption);font-size:11px;font-weight:500;line-height:16px;letter-spacing:.04em;text-transform:uppercase}.dtl-panel-action{gap:4px;padding:2px 6px;border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}.dtl-pre{min-height:0;margin:0;padding:10px 12px 12px;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-secondary)}.dtl-wrap{position:relative}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:8px;opacity:0;pointer-events:none;transition:opacity 100ms ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.dtl-chip svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-list{container-type:inline-size;display:flex;flex-direction:column;max-height:240px;margin:4px 0 4px 4px;padding:4px;overflow:auto;overscroll-behavior:contain;list-style:none;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.dtl-item-row{display:flex;align-items:center;gap:6px;width:100%;padding:2px 6px;border-radius:var(--dsw-radius-sm,6px)}.dtl-item{display:flex;flex:1 1 auto;align-items:center;gap:6px;min-width:0;padding:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.dtl-item-primary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-item-secondary{flex:none;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-caption);font-size:11px}.dtl-lines{display:inline-flex;flex:none;align-items:center;gap:3px;flex-wrap:nowrap}.dtl-line-btn{padding:0 5px;height:18px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--ds-font-family-code,monospace);cursor:pointer}.dtl-item-more{padding:3px 8px;color:var(--dsw-alias-label-caption);font-size:11px}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--dsw-radius-sm,6px);background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color .12s ease,color .12s ease}.dtl-doc-btn svg{flex:none}.dtl-doc-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,8px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;border-radius:var(--dsw-radius-xs,4px);color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;transition:background-color .12s ease,color .12s ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l2)}@container (max-width:460px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}@media (max-width:600px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}@media (max-width:768px){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;margin-top:4px;flex-wrap:wrap}.dtl-err-badge{max-width:min(60%,220px)}.dtl-item-secondary{max-width:35%}}@media (pointer:coarse){.dtl-chip{min-height:36px;padding:0 12px;font-size:12px}.dtl-panel-action{min-height:36px;padding:4px 10px}.dtl-item{min-height:36px;padding:6px 4px}.dtl-line-btn{min-height:36px;padding:0 10px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}.dtl-doc-btn-lg{min-height:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-doc-btn,.dtl-batch-tag{transition:none}}` },
     },
   }),
 })

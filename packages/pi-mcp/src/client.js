@@ -32,6 +32,8 @@ window.__ModuleLoader__.load({
         lockedEnv: 'Turned off by the DSH_PI_MCP_DISABLED_SERVERS environment variable. Remove it there to turn this server on.',
         lockedFile: 'Turned off by "enabled": false in mcp.json. Change it there to turn this server on.',
         skipped: 'Skipped',
+        reloadNoChange: 'Reloaded, no server changes.',
+        reloadSynced: 'Synced: {summary}',
       },
       zh: {
         title: 'Pi MCP 服务器',
@@ -51,6 +53,8 @@ window.__ModuleLoader__.load({
         lockedEnv: '已被环境变量 DSH_PI_MCP_DISABLED_SERVERS 关闭，需在该变量中移除后才能开启。',
         lockedFile: '已在 mcp.json 中设置 "enabled": false，需在该文件中修改后才能开启。',
         skipped: '已跳过',
+        reloadNoChange: '已重新加载，无服务器变更。',
+        reloadSynced: '已同步：{summary}',
       },
     }
 
@@ -73,19 +77,31 @@ window.__ModuleLoader__.load({
           const [state, setState] = React.useState(null)
           const [busy, setBusy] = React.useState(false)
           const [error, setError] = React.useState('')
+          const [syncNotice, setSyncNotice] = React.useState('')
+
+          const formatSyncDiff = React.useCallback(diff => {
+            if (!diff || typeof diff !== 'object') return ''
+            const parts = []
+            if (Array.isArray(diff.added) && diff.added.length > 0) parts.push(diff.added.map(n => `+${n}`).join(', '))
+            if (Array.isArray(diff.updated) && diff.updated.length > 0) parts.push(diff.updated.map(n => `~${n}`).join(', '))
+            if (Array.isArray(diff.removed) && diff.removed.length > 0) parts.push(diff.removed.map(n => `-${n}`).join(', '))
+            return parts.length > 0 ? t('reloadSynced').replace('{summary}', () => parts.join(' · ')) : t('reloadNoChange')
+          }, [t])
 
           const load = React.useCallback(async (reload = false) => {
             setBusy(true)
             setError('')
+            if (reload) setSyncNotice('')
             try {
               const next = await fetchJson(reload ? 'pi-mcp/state?reload=1' : 'pi-mcp/state')
               setState(next)
+              if (reload && !next?.error && next?.diff) setSyncNotice(formatSyncDiff(next.diff))
             } catch (err) {
               setError(t('loadFailed') + (err instanceof Error ? err.message : String(err)))
             } finally {
               setBusy(false)
             }
-          }, [t])
+          }, [t, formatSyncDiff])
 
           React.useEffect(() => { void load(false) }, [load])
 
@@ -96,6 +112,7 @@ window.__ModuleLoader__.load({
             else current.add(serverName)
             setBusy(true)
             setError('')
+            setSyncNotice('')
             try {
               const next = await fetchJson('pi-mcp/set', {
                 method: 'POST',
@@ -123,6 +140,7 @@ window.__ModuleLoader__.load({
                 onClick: () => void load(true),
               }, t('reload'))),
             state?.file && h('div', { className: 'pm-file' }, `${t('sourceFile')}: ${state.file}`),
+            syncNotice && h('div', { className: 'pm-sync', role: 'status' }, syncNotice),
             error && h('div', { className: 'pm-error', role: 'alert' }, error),
             state?.error && h('div', { className: 'pm-error', role: 'alert' }, state.error),
             !state && !error && h('div', { className: 'pm-hint' }, t('loading')),
@@ -205,6 +223,7 @@ window.__ModuleLoader__.load({
 .pm-reason{font-size:12px;color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .pm-reason.is-error{color:var(--dsw-alias-state-error-primary)}
 .pm-error{font-size:12px;color:var(--dsw-alias-state-error-primary)}
+.pm-sync{font-size:12px;line-height:18px;color:var(--dsw-alias-state-success-primary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);overflow-wrap:anywhere}
 .pm-switch-wrap{display:inline-flex;flex:none;margin-inline-start:auto}
 @media (max-width:767px){.pm-head{flex-wrap:wrap}.pm-row{gap:8px}.pm-row-main{overflow-wrap:anywhere}}
 @media (pointer:coarse){.pm-head button{min-height:44px}.pm-row{min-height:44px}.pm-switch-wrap button{position:relative}.pm-switch-wrap button::after{content:"";position:absolute;inset:50% auto auto 50%;width:max(100%,44px);height:44px;transform:translate(-50%,-50%)}}

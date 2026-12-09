@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button, DisclosureRow, InspectButton, ReferenceChip, TextShimmer, Tooltip,
-      IconEditOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
+      IconEditOutlineRegular, IconFilesDiffOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'memorial'
@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
       tvIn: 'IN',
       tvOut: 'OUT',
       tvOpen: 'Open Memorial',
+      tvViewDiff: 'View diff',
       tvVersion: 'v{v}',
       tvCount: '{n} memorials',
       chipPrefix: 'Memorial',
@@ -71,6 +72,7 @@ window.__ModuleLoader__.load({
       tvIn: '输入',
       tvOut: '输出',
       tvOpen: '打开奏折',
+      tvViewDiff: '查看差异',
       tvVersion: 'v{v}',
       tvCount: '{n} 份奏折',
       chipPrefix: '奏折',
@@ -647,10 +649,17 @@ window.__ModuleLoader__.load({
         if (view) switchConversationView(sessionId, view, '', null, viewLabel)
       }
 
-      function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '', convActions = null, viewLabel = '' }) {
+      function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '', convActions = null, viewLabel = '', diffFrom = null, diffTo = null }) {
         const existing = (snap.state?.memorials ?? []).find(m => m.id === memorialId)
         const targetSid = existing ? (existing.sessionId || '') : (sessionId || '')
-        const baseTarget = { memorialId, version, focusIds, navigate: true }
+        const baseTarget = {
+          memorialId,
+          version,
+          focusIds,
+          navigate: true,
+          ...(Number.isInteger(diffFrom) ? { diffFrom } : {}),
+          ...(Number.isInteger(diffTo) ? { diffTo } : {}),
+        }
         setFocusTarget({ ...baseTarget, ...(targetSid ? { sessionId: targetSid } : {}) })
         if (targetSid) {
           try {
@@ -664,7 +673,7 @@ window.__ModuleLoader__.load({
                 if (disposed || focusSeq !== capturedSeq || !memorialId) return
                 const found = (nextSnap?.state?.memorials ?? []).find(m => m.id === memorialId)
                 if (found && found.sessionId !== targetSid) {
-                  if (found.sessionId) jumpToMemorial({ memorialId, version, focusIds, sessionId: found.sessionId, viewLabel })
+                  if (found.sessionId) jumpToMemorial({ memorialId, version, focusIds, sessionId: found.sessionId, viewLabel, diffFrom, diffTo })
                   else openPanel(memorialId, baseTarget)
                 }
               }).catch(() => {})
@@ -1079,6 +1088,9 @@ window.__ModuleLoader__.load({
             const parts = []
             if (typeof args.title === 'string' && args.title) parts.push(args.title)
             if (typeof payload?.version === 'number') parts.push(tf(tr, 'tvVersion', { v: payload.version }))
+            if (payload?.diffStats && (payload.diffStats.added > 0 || payload.diffStats.removed > 0)) {
+              parts.push(`+${payload.diffStats.added} -${payload.diffStats.removed}`)
+            }
             if (!parts.length && typeof args.summary?.conclusion === 'string') parts.push(args.summary.conclusion.slice(0, 80))
             summary = parts.join(' · ')
           } else if (isBoard) {
@@ -1086,6 +1098,15 @@ window.__ModuleLoader__.load({
             if (typeof args.action === 'string' && args.action) parts.push(args.action)
             if (typeof args.title === 'string' && args.title) parts.push(args.title)
             else if (typeof payload?.title === 'string' && payload.title) parts.push(payload.title)
+            const bc = payload?.boardChanges
+            if (bc) {
+              const deltas = [
+                bc.addedCount > 0 ? `+${bc.addedCount}` : '',
+                bc.updatedCount > 0 ? `~${bc.updatedCount}` : '',
+                bc.removedCount > 0 ? `-${bc.removedCount}` : '',
+              ].filter(Boolean)
+              if (deltas.length) parts.push(deltas.join(' '))
+            }
             summary = parts.join(' · ')
           } else {
             const parts = []
@@ -1132,7 +1153,31 @@ window.__ModuleLoader__.load({
                       viewLabel: tr('view'),
                     })
                   },
-                }, tr('tvOpen'))) : null,
+                }, tr('tvOpen')),
+                isSubmit && typeof payload?.version === 'number' && payload.version > 1 ? h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: IconFilesDiffOutlineRegular ? h(IconFilesDiffOutlineRegular, { size: 13 }) : null,
+                  onClick: e => {
+                    e?.stopPropagation?.()
+                    store.jumpToMemorial({
+                      memorialId,
+                      version: payload.version,
+                      diffFrom: payload.prevVersion ?? (payload.version - 1),
+                      diffTo: payload.version,
+                      sessionId: sessionId ?? '',
+                      viewLabel: tr('view'),
+                    })
+                  },
+                }, tr('tvViewDiff')) : null) : null,
+              isBoard && payload?.boardChanges && (payload.boardChanges.added?.length || payload.boardChanges.updated?.length || payload.boardChanges.removed?.length)
+                ? h('div', { className: 'mmc-io' },
+                  h('span', { className: 'mmc-t' }, [
+                    ...(payload.boardChanges.added ?? []).map(n => `+ ${n}`),
+                    ...(payload.boardChanges.updated ?? []).map(n => `~ ${n}`),
+                    ...(payload.boardChanges.removed ?? []).map(n => `- ${n}`),
+                  ].join('\n')))
+                : null,
               h('div', { className: 'mmc-io' },
                 inText ? h('div', { className: 'mmc-is' }, h('span', { className: 'mmc-il' }, tr('tvIn')), h('span', { className: 'mmc-t' }, inText)) : null,
                 inText && outText ? h('span', { className: 'mmc-idv', 'aria-hidden': true }) : null,

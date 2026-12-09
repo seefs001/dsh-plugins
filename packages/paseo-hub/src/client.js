@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, TextShimmer,
+      Button, DiffBlock, DisclosureRow, TextShimmer, diffTotals,
       IconApiOutlineRegular, InspectButton, IconPlayOutlineRegular, IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -29,6 +29,15 @@ window.__ModuleLoader__.load({
       tvInvalid: 'invalid',
       tvConfigured: 'configured',
       tvUnconfigured: 'not configured',
+      diffCode: 'Diff',
+      diffCopy: 'Copy',
+      diffCopied: 'Copied',
+      diffWrap: 'Wrap',
+      diffUnwrap: 'Unwrap',
+      diffCollapse: 'Collapse',
+      diffExpand: 'Show {n} more lines',
+      diffCollapseAria: 'Collapse diff',
+      diffExpandAria: 'Expand {n} more lines',
     }
 
     const ZH = {
@@ -50,6 +59,15 @@ window.__ModuleLoader__.load({
       tvInvalid: '校验未通过',
       tvConfigured: '已配置',
       tvUnconfigured: '未配置',
+      diffCode: '差异',
+      diffCopy: '复制',
+      diffCopied: '已复制',
+      diffWrap: '换行',
+      diffUnwrap: '不换行',
+      diffCollapse: '收起',
+      diffExpand: '展开其余 {n} 行',
+      diffCollapseAria: '收起差异',
+      diffExpandAria: '展开其余 {n} 行',
     }
 
 
@@ -183,6 +201,18 @@ window.__ModuleLoader__.load({
           return parts.join(' · ')
         }
 
+        const buildDiffLabels = () => ({
+          codeLabel: t('diffCode'),
+          wrapLabel: t('diffWrap'),
+          unwrapLabel: t('diffUnwrap'),
+          copy: t('diffCopy'),
+          copied: t('diffCopied'),
+          collapseAria: t('diffCollapseAria'),
+          expandAria: n => t('diffExpandAria', { n }),
+          collapse: t('diffCollapse'),
+          expand: n => t('diffExpand', { n }),
+        })
+
         function HubToolRow({ toolName, phase, block, inspect, useDisclosure }) {
           const { expanded, toggle } = useDisclosure()
           const parsed = parseHubCall(phase, block)
@@ -190,6 +220,12 @@ window.__ModuleLoader__.load({
           const write = toolName === 'paseo_hub_write'
           const detail = parsed.state === 'stopped' ? t('tvStopped') : hubSummary(parsed)
           const summary = parsed.state === 'error' || parsed.state === 'stopped' ? detail : [parsed.action, detail].filter(Boolean).join(' · ')
+          const diffs = parsed.state === 'ok' && Array.isArray(parsed.payload?.diffs) && parsed.payload.diffs.length > 0 ? parsed.payload.diffs : null
+          const totals = React.useMemo(() => {
+            if (!diffs || typeof diffTotals !== 'function') return null
+            const tot = diffTotals(diffs)
+            return { added: tot?.added ?? tot?.additions ?? 0, removed: tot?.removed ?? tot?.deletions ?? 0 }
+          }, [diffs])
           const triggerName = typeof parsed.args.trigger === 'string' && parsed.args.trigger
             ? parsed.args.trigger
             : (typeof parsed.args.name === 'string' && parsed.args.name
@@ -197,7 +233,7 @@ window.__ModuleLoader__.load({
               : (typeof parsed.payload?.trigger?.name === 'string' ? parsed.payload.trigger.name : ''))
           const inputText = Object.keys(parsed.args).length > 0 ? JSON.stringify(parsed.args, null, 2) : ''
           const outputText = parsed.payload !== null ? JSON.stringify(parsed.payload, null, 2) : parsed.text
-          const expandable = parsed.state !== 'preparing' && Boolean(inputText || outputText)
+          const expandable = parsed.state !== 'preparing' && Boolean(diffs || inputText || outputText)
           const open = expanded && expandable
           return h('div', { className: 'ph-tv', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': parsed.state },
             h(DisclosureRow, {
@@ -210,10 +246,14 @@ window.__ModuleLoader__.load({
               expandOnRowClick: true,
               keepContentWhenOpen: true,
               onToggle: toggle,
-              collapsedContent: parsed.state === 'preparing' || !summary ? null : h(React.Fragment, null,
-                h('span', { className: 'ph-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `ph-tv-summary${parsed.state === 'error' ? ' is-err' : parsed.state === 'stopped' ? ' is-stop' : ''}` },
-                  h(TextShimmer, null, summary))),
+              collapsedContent: parsed.state === 'preparing' || (!summary && !totals) ? null : h(React.Fragment, null,
+                summary ? h(React.Fragment, null,
+                  h('span', { className: 'ph-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+                  h('span', { className: `ph-tv-summary${parsed.state === 'error' ? ' is-err' : parsed.state === 'stopped' ? ' is-stop' : ''}` },
+                    h(TextShimmer, null, summary))) : null,
+                totals ? h(TextShimmer, { className: 'ph-tv-stat' },
+                  h('span', { className: 'ph-tv-add' }, `+${totals.added}`), ' ',
+                  h('span', { className: 'ph-tv-rem' }, `-${totals.removed}`)) : null),
             },
             open ? h('div', { className: 'ph-tv-body' },
               triggerName ? h('div', { className: 'ph-tv-actions' },
@@ -226,14 +266,16 @@ window.__ModuleLoader__.load({
                     openHub({ tab: 'api', trigger: triggerName })
                   },
                 }, t('tvOpen'))) : null,
-              h('div', { className: 'ph-tv-io' },
-                inputText ? h('div', { className: 'ph-tv-io-sec' },
-                  h('span', { className: 'ph-tv-io-label' }, t('tvInput')),
-                  h('span', { className: 'ph-tv-io-text' }, inputText)) : null,
-                inputText && outputText ? h('span', { className: 'ph-tv-io-div', 'aria-hidden': true }) : null,
-                outputText ? h('div', { className: 'ph-tv-io-sec' },
-                  h('span', { className: 'ph-tv-io-label' }, t('tvOutput')),
-                  h('span', { className: 'ph-tv-io-text', 'data-error': parsed.state === 'error' || undefined }, outputText)) : null),
+              diffs && DiffBlock
+                ? h(DiffBlock, { diffs, labels: buildDiffLabels(), maxLines: 12, className: 'ph-tv-diff' })
+                : h('div', { className: 'ph-tv-io' },
+                  inputText ? h('div', { className: 'ph-tv-io-sec' },
+                    h('span', { className: 'ph-tv-io-label' }, t('tvInput')),
+                    h('span', { className: 'ph-tv-io-text' }, inputText)) : null,
+                  inputText && outputText ? h('span', { className: 'ph-tv-io-div', 'aria-hidden': true }) : null,
+                  outputText ? h('div', { className: 'ph-tv-io-sec' },
+                    h('span', { className: 'ph-tv-io-label' }, t('tvOutput')),
+                    h('span', { className: 'ph-tv-io-text', 'data-error': parsed.state === 'error' || undefined }, outputText)) : null),
               inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
@@ -305,6 +347,10 @@ window.__ModuleLoader__.load({
 .ph-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
 .ph-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .ph-tv-body{display:flex;flex-direction:column;min-width:0}
+.ph-tv-stat{flex:none;margin-left:8px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ph-tv-add{color:var(--dsw-alias-state-success-primary)}
+.ph-tv-rem{color:var(--dsw-alias-state-error-primary)}
+.ph-tv-diff{margin:4px 0 4px 4px}
 .ph-tv-actions{display:flex;align-items:center;gap:6px;margin:4px 0 2px 4px}
 .ph-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .ph-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}

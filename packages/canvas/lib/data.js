@@ -338,32 +338,46 @@ export function isWritableDataUri(uri, cwd = '') {
   }
 }
 
-export async function patchCanvasDataFile(uri, payload, options = {}) {
+async function computePatchCanvasData(uri, payload, options = {}) {
   const { cwd = '' } = options
   if (!isWritableDataUri(uri, cwd)) {
     throw new Error('Write denied: patchData only allows bots://<bot>/ledger/*.{json,md} or workspace://.dsh/canvas-data/*.{json,md}.')
   }
   const resolved = parseDataUri(uri, cwd)
-  const mode = payload?.mode ?? 'merge'
+  const relativePath = resolved.rel.replaceAll('\\', '/')
   await assertDataRealpathWithin(resolved.root, resolved.full, { allowMissingLeaf: true })
-  await mkdir(dirname(resolved.full), { recursive: true })
-  await assertDataRealpathWithin(resolved.root, dirname(resolved.full))
 
-  if (resolved.full.endsWith('.md')) {
-    const content = typeof payload?.content === 'string' ? payload.content : ''
-    if (Buffer.byteLength(content, 'utf8') > MAX_DATA_FILE_BYTES) {
-      throw new Error(`Payload exceeds ${MAX_DATA_FILE_BYTES} bytes.`)
+  let exists = false
+  let beforeText = null
+  try {
+    const info = await stat(resolved.full)
+    if (!info.isFile()) throw new Error('Target is not a file.')
+    if (info.size > MAX_DATA_FILE_BYTES) {
+      throw new Error(`File exceeds ${MAX_DATA_FILE_BYTES} bytes.`)
     }
-    await writeFile(resolved.full, content, 'utf8')
-    return readCanvasDataFile(uri, { cwd, parse: 'markdown' })
+    beforeText = await readFile(resolved.full, 'utf8')
+    exists = true
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
   }
 
+  if (resolved.full.endsWith('.md')) {
+    const mode = typeof payload?.mode === 'string' && payload.mode ? payload.mode : 'replace'
+    const afterText = typeof payload?.content === 'string' ? payload.content : ''
+    if (Buffer.byteLength(afterText, 'utf8') > MAX_DATA_FILE_BYTES) {
+      throw new Error(`Payload exceeds ${MAX_DATA_FILE_BYTES} bytes.`)
+    }
+    return { resolved, mode, uri, relativePath, exists, beforeText, afterText, parse: 'markdown' }
+  }
+
+  const mode = typeof payload?.mode === 'string' && payload.mode ? payload.mode : 'merge'
   let current = {}
-  try {
-    const raw = await readFile(resolved.full, 'utf8')
-    const parsed = JSON.parse(raw)
-    if (parsed && typeof parsed === 'object') current = parsed
-  } catch {}
+  if (typeof beforeText === 'string') {
+    try {
+      const parsed = JSON.parse(beforeText)
+      if (parsed && typeof parsed === 'object') current = parsed
+    } catch {}
+  }
 
   let next
   if (mode === 'replace') {
@@ -387,12 +401,25 @@ export async function patchCanvasDataFile(uri, payload, options = {}) {
     next = { ...current, ...patch, updatedAt: new Date().toISOString() }
   }
 
-  const serialized = `${JSON.stringify(next, null, 2)}\n`
-  if (Buffer.byteLength(serialized, 'utf8') > MAX_DATA_FILE_BYTES) {
+  const afterText = `${JSON.stringify(next, null, 2)}\n`
+  if (Buffer.byteLength(afterText, 'utf8') > MAX_DATA_FILE_BYTES) {
     throw new Error(`Resulting JSON exceeds ${MAX_DATA_FILE_BYTES} bytes.`)
   }
-  await writeFile(resolved.full, serialized, 'utf8')
-  return readCanvasDataFile(uri, { cwd, parse: 'json' })
+  return { resolved, mode, uri, relativePath, exists, beforeText, afterText, parse: 'json' }
+}
+
+export async function previewPatchCanvasDataFile(uri, payload, options = {}) {
+  const { mode, relativePath, exists, beforeText, afterText } = await computePatchCanvasData(uri, payload, options)
+  return { ok: true, mode, uri, relativePath, exists, beforeText, afterText }
+}
+
+export async function patchCanvasDataFile(uri, payload, options = {}) {
+  const { cwd = '' } = options
+  const { resolved, afterText, parse } = await computePatchCanvasData(uri, payload, options)
+  await mkdir(dirname(resolved.full), { recursive: true })
+  await assertDataRealpathWithin(resolved.root, dirname(resolved.full))
+  await writeFile(resolved.full, afterText, 'utf8')
+  return readCanvasDataFile(uri, { cwd, parse })
 }
 
 export async function readGitHostData(cwd) {

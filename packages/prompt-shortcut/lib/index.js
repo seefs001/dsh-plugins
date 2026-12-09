@@ -35,6 +35,25 @@ export const DOMAIN_SPEC = {
   tables: {},
 }
 
+function applyImportOp(state, op) {
+  const incoming = Array.isArray(op.items) ? op.items.map(normalizeItem).filter(Boolean) : []
+  const byId = new Map(state.items.map(r => [r.id, r]))
+  const merged = [...state.items]
+  let added = 0
+  let skipped = 0
+  for (const item of incoming) {
+    if (byId.has(item.id) || merged.length >= MAX_ITEMS) {
+      skipped += 1
+      continue
+    }
+    byId.set(item.id, item)
+    merged.push(item)
+    added += 1
+  }
+  const sampleHidden = typeof op.sampleHidden === 'boolean' ? op.sampleHidden : state.sampleHidden
+  return { state: { ...state, items: merged, sampleHidden }, summary: { added, skipped } }
+}
+
 function applyOp(state, op) {
   if (!isRecord(op) || typeof op.action !== 'string') throw new InputError('Invalid operation')
   if (op.action === 'upsert') {
@@ -78,17 +97,7 @@ function applyOp(state, op) {
     return { ...state, sampleHidden: op.hidden === true }
   }
   if (op.action === 'import') {
-    const incoming = Array.isArray(op.items) ? op.items.map(normalizeItem).filter(Boolean) : []
-    const byId = new Map(state.items.map(r => [r.id, r]))
-    const merged = [...state.items]
-    for (const item of incoming) {
-      if (byId.has(item.id)) continue
-      byId.set(item.id, item)
-      merged.push(item)
-      if (merged.length >= MAX_ITEMS) break
-    }
-    const sampleHidden = typeof op.sampleHidden === 'boolean' ? op.sampleHidden : state.sampleHidden
-    return { ...state, items: merged, sampleHidden }
+    return applyImportOp(state, op).state
   }
   throw new InputError(`Unsupported action: ${op.action}`)
 }
@@ -186,8 +195,16 @@ export function apply(ctx) {
         try {
           await ready
           const body = await readJsonBody(req)
-          const next = await store.mutate(state => applyOp(state, body))
-          sendJson(res, 200, next)
+          let summary = null
+          const next = await store.mutate(state => {
+            if (isRecord(body) && body.action === 'import') {
+              const result = applyImportOp(state, body)
+              summary = result.summary
+              return result.state
+            }
+            return applyOp(state, body)
+          })
+          sendJson(res, 200, summary ? { ...next, ...summary } : next)
         } catch (error) {
           sendJson(res, error instanceof InputError ? 400 : 500, { message: error instanceof Error ? error.message : String(error) })
         }

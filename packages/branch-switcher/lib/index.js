@@ -161,6 +161,25 @@ function hasStartedTurn(ctx, session, fallbackAgents) {
   return Array.isArray(events) && events.some(event => event.type === 'turn/start')
 }
 
+function parseWorktreeSummary(statusText) {
+  let dirtyCount = 0
+  let ahead = 0
+  let behind = 0
+  for (const line of String(statusText ?? '').split(/\r?\n/)) {
+    if (!line) continue
+    if (line.startsWith('# branch.ab ')) {
+      const match = /\+(\d+)\s+-(\d+)/.exec(line)
+      if (match) {
+        ahead = Number(match[1])
+        behind = Number(match[2])
+      }
+      continue
+    }
+    if (!line.startsWith('# ')) dirtyCount++
+  }
+  return { dirtyCount, ahead, behind }
+}
+
 export class BranchSwitcher {
   constructor(signal, agents) {
     this.signal = signal
@@ -169,7 +188,7 @@ export class BranchSwitcher {
 
   async run(agent, args, callerSignal) {
     if (!agent) throw new Error('A Session is required')
-    if (!args || !['list', 'switch'].includes(args.action)) throw new Error('Expected action: list or switch')
+    if (!args || !['list', 'check', 'switch'].includes(args.action)) throw new Error('Expected action: list, check, or switch')
     const operation = new AbortController()
     const signal = AbortSignal.any([this.signal, operation.signal, ...(callerSignal ? [callerSignal] : [])])
     const ctx = agent.ctx
@@ -237,12 +256,47 @@ export class BranchSwitcher {
       const ref = result.text.trim()
       return ref.startsWith(LOCAL_HEAD_PREFIX) ? ref.slice(LOCAL_HEAD_PREFIX.length) : null
     }
+    const readStatusSummary = async (targetBranch = null) => {
+      const statusRes = await git(['status', '--porcelain=v2', '--branch'], [0, 1])
+      if (statusRes.exitCode !== 0) return null
+      const summary = parseWorktreeSummary(statusRes.text)
+      if (typeof targetBranch === 'string' && targetBranch && !targetBranch.includes('\0')) {
+        const abRes = await git(['rev-list', '--left-right', '--count', `HEAD...refs/heads/${targetBranch}`], [0, 1, 128])
+        if (abRes.exitCode === 0) {
+          const match = /^(\d+)\s+(\d+)$/.exec(abRes.text.trim())
+          if (match) {
+            summary.ahead = Number(match[1])
+            summary.behind = Number(match[2])
+          }
+        }
+      }
+      return summary
+    }
     const root = await resolveWorktreeRoot(git)
     if (args.action === 'list') {
       const branch = await current()
       const refs = (await git(['for-each-ref', '--sort=-committerdate', '--format=%(refname:lstrip=2)', 'refs/heads/'])).text
       const branches = refs ? refs.split(/\r?\n/).filter(Boolean) : []
-      return { root, cwd, current: branch, branches: branch ? [branch, ...branches.filter(value => value !== branch)] : branches }
+      const summary = await readStatusSummary()
+      return {
+        root,
+        cwd,
+        current: branch,
+        branches: branch ? [branch, ...branches.filter(value => value !== branch)] : branches,
+        ...summary,
+      }
+    }
+    if (args.action === 'check') {
+      const branch = await current()
+      const target = typeof args.branch === 'string' && args.branch && !args.branch.includes('\0') ? args.branch : null
+      const summary = await readStatusSummary(target)
+      return {
+        root,
+        cwd,
+        current: branch,
+        branch: target,
+        ...(summary ?? { dirtyCount: 0, ahead: 0, behind: 0 }),
+      }
     }
     if (typeof args.branch !== 'string' || !args.branch || args.branch.includes('\0')) throw new Error('An existing local branch is required')
     if (typeof args.root !== 'string' || args.root !== root || !Object.hasOwn(args, 'current')) {

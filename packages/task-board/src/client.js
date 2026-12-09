@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, Menu, Pill, TextShimmer, Toast, Tooltip,
+      Button, Checkbox, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, Menu, Pill, TextShimmer, Toast, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
       IconRightUpOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
@@ -1012,7 +1012,9 @@ window.__ModuleLoader__.load({
               }
             }
           }
-          const expandable = st !== 'preparing' && Boolean(inText || outText)
+          const pDiffs = Array.isArray(payload?.diffs) ? payload.diffs.filter(d => d?.path && typeof d.newText === 'string') : []
+          const pChg = Array.isArray(payload?.changes) ? payload.changes.filter(c => c?.field) : []
+          const expandable = st !== 'preparing' && Boolean(inText || outText || pDiffs.length || pChg.length)
           const open = expanded && expandable
           const srStatus = st === 'running' || st === 'preparing' ? tr('tvRunning') : st === 'error' ? tr('tvError') : st === 'stopped' ? tr('tvStopped') : ''
           return h('div', { className: 'tbc-c', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': st },
@@ -1031,10 +1033,20 @@ window.__ModuleLoader__.load({
                 taskRefs.map(ref => h(Pill || 'button', {
                   key: ref.id, ...(Pill ? {} : { type: 'button' }), className: 'tbc-tv-pill', onClick: () => peekTask(ref.id, sessionId),
                 }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 })))) : null,
-              h('div', { className: 'tbc-io' },
+              pChg.length ? h('div', { className: 'tbc-io' },
+                h('span', { className: 'tbc-t' }, pChg.map(c => `${c.field}: ${c.before ?? ''} → ${c.after ?? ''}`).join('\n'))) : null,
+              pDiffs.length && DiffBlock ? h(DiffBlock, {
+                diffs: pDiffs, maxLines: 10,
+                labels: {
+                  codeLabel: 'Diff', wrapLabel: 'Wrap', unwrapLabel: 'Unwrap', copy: 'Copy', copied: 'Copied',
+                  collapseAria: tr('showLess'), collapse: tr('showLess'),
+                  expandAria: n => tf(tr, 'showMore', { n }), expand: n => tf(tr, 'showMore', { n }),
+                },
+              }) : null,
+              !pDiffs.length && !pChg.length ? h('div', { className: 'tbc-io' },
                 inText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvIn')), h('span', { className: 'tbc-t' }, inText)) : null,
                 inText && outText ? h('span', { className: 'tbc-idv', 'aria-hidden': true }) : null,
-                outText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvOut')), h('span', { className: 'tbc-t', 'data-error': st === 'error' || undefined }, outText)) : null),
+                outText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvOut')), h('span', { className: 'tbc-t', 'data-error': st === 'error' || undefined }, outText)) : null) : null,
               inspect
                 ? (InspectButton
                   ? h(InspectButton, { label: tr('tvInspect'), onClick: inspect })

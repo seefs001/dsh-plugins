@@ -567,6 +567,7 @@ window.__ModuleLoader__.load({
       }
       return Object.keys(extracted).length > 0 ? extracted : null
     }
+    const validDiff = b => b?.type === 'diff' && typeof b.path === 'string' && !!b.path.trim() && typeof b.newText === 'string' && (b.oldText == null || typeof b.oldText === 'string')
     function mergeToolUpdate(previous, update) {
       const prev = previous ?? {}, next = defined(update ?? {}), merged = { ...prev, ...next }
       if (typeof prev.title === 'string' && prev.title.trim() && typeof next.title === 'string' && !next.title.trim()) merged.title = prev.title
@@ -575,6 +576,10 @@ window.__ModuleLoader__.load({
         if (mergedRaw !== undefined) merged.rawInput = mergedRaw
       }
       if (Array.isArray(prev.locations) && prev.locations.length > 0 && Array.isArray(next.locations) && next.locations.length === 0) merged.locations = prev.locations
+      if (Array.isArray(prev.content) && Array.isArray(next.content)) {
+        const prevDiffs = prev.content.filter(validDiff)
+        if (prevDiffs.length > 0 && !next.content.some(validDiff)) merged.content = [...prevDiffs, ...next.content]
+      }
       if (isPlainObj(prev._meta) && isPlainObj(next._meta)) merged._meta = { ...prev._meta, ...defined(next._meta) }
       const prevCarried = isPlainObj(prev.carriedInput) && Object.keys(prev.carriedInput).length > 0 ? prev.carriedInput : (!TERMINAL_TOOL_STATUS.has(prev.status) ? extractToolStartInput(prev) : null)
       const nextIsStart = next.sessionUpdate === 'tool_call' || !TERMINAL_TOOL_STATUS.has(next.status)
@@ -856,7 +861,6 @@ window.__ModuleLoader__.load({
     const unwrap = block => block?.type === 'content' ? block.content : block
     const plainText = block => unwrap(block)?.type === 'text' && typeof unwrap(block).text === 'string'
     const unfence = text => /^(`{3,})[^\n`]*\r?\n([\s\S]*)\r?\n\1\s*$/u.exec(text)?.[2] ?? text
-    const validDiff = b => b?.type === 'diff' && typeof b.path === 'string' && !!b.path.trim() && typeof b.newText === 'string' && (b.oldText == null || typeof b.oldText === 'string')
     function mcpIdentity(call, approval) {
       const wireName = firstText(call.name), metaName = firstText(call._meta?.claudeCode?.toolName)
       const raw = isPlainObj(call.rawInput) && Object.keys(call.rawInput).length > 0 ? call.rawInput : isPlainObj(call.args) ? call.args : call.rawInput
@@ -918,9 +922,8 @@ window.__ModuleLoader__.load({
     }
     function writeIntent(tool, input) {
       const wire = tool.name, meta = tool._meta?.claudeCode?.toolName
-      const name = wire ?? meta
-      const isWriteName = name === 'Write' || name === 'write_file' || name === 'write_to_file'
-      if (tool.kind !== 'edit' || !isWriteName || (meta != null && meta !== 'Write' && meta !== 'write_file' && meta !== 'write_to_file')) return null
+      const isW = v => v === 'Write' || v === 'write' || v === 'write_file' || v === 'write_to_file'
+      if (tool.kind !== 'edit' || !isW(wire ?? meta) || (meta != null && !isW(meta))) return null
       const path = firstText(input.file_path, input.path, input.Path, input.target_file, input.TargetFile)
       if (!path) return null
       const content = input.content ?? input.Content ?? input.CodeContent ?? input.contents ?? input.file_text ?? input.file_content
@@ -2123,10 +2126,10 @@ window.__ModuleLoader__.load({
               const type = op?.type
               if (!from || !(type === 'update' ? typeof op.unified_diff === 'string' && (op.move_path == null || (typeof op.move_path === 'string' && op.move_path)) : ['add','delete'].includes(type) && typeof op.content === 'string')) continue
               const path = type === 'update' && op.move_path || from
-              if (!paths.has(path)) continue
+              if (paths.size && !paths.has(path)) continue
               const file = get(path)
               if (file.op !== undefined) { file.op = null; continue }
-              file.op = { kind: path !== from ? 'move' : type === 'update' ? 'updateFile' : type, from }
+              file.op = { kind: path !== from ? 'move' : type === 'update' ? 'updateFile' : type, from, ...(type === 'update' ? { diff: op.unified_diff } : { content: op.content }) }
             }
           }
           return { files, diffs }
@@ -2152,7 +2155,11 @@ window.__ModuleLoader__.load({
               })) : null,
               items.length > 1 ? h('span', { className: 'aw-note' }, t('patchParts', { n: items.length })) : null),
             !all && file.op ? h('div', { className: 'aw-row' }, h(Tag, { tone: 'quiet' }, t('patch.' + file.op.kind)), file.op.kind === 'move' ? h(React.Fragment, null, h(PathLabel, { path: file.op.from }), ' → ', h(PathLabel, { path: file.path })) : h(PathLabel, { path: file.path })) : null,
-            items.length ? h(DiffBlock, { key: all ? 'all:' : 'file:' + file.path, labels, maxLines: 10, diffs: items }) : h('p', { className: 'aw-note' }, t('patchNoParts')),
+            items.length ? h(DiffBlock, { key: all ? 'all:' : 'file:' + file.path, labels, maxLines: 10, diffs: items })
+              : !all && file.op?.diff ? h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: file.op.diff, lang: 'diff', diff: true, copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels }))
+              : !all && file.op?.content != null ? h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: file.op.content, lang: file.path.match(/\.([a-z0-9]+)$/iu)?.[1].toLowerCase() ?? 'text', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels }))
+              : all && [...files.values()].some(f => f.op?.diff) ? h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: [...files.values()].map(f => f.op?.diff).filter(Boolean).join('\n'), lang: 'diff', diff: true, copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels }))
+              : h('p', { className: 'aw-note' }, t('patchNoParts')),
             locations.length ? h('div', { className: 'aw-section' }, openFile ? h('span', { className: 'aw-note' }, t('patchCurrent')) : null, h(ToolTargets, { key: all ? 'all:' : 'file:' + file.path, targets: locations, cwd, openFile })) : null)
         }
 
@@ -2368,16 +2375,24 @@ window.__ModuleLoader__.load({
           if (!body && text) body = !approval && ['read', 'search', 'execute'].includes(kind) ? h('div', { className: 'aw-code-window' },
             h(CodeBlock, { code: text, lang: fileLang || 'text', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })) : h('div', { className: 'aw-output aw-text' }, text)
           if (patch.files.size > 1) locations = locations.filter(l => !patch.files.has(l.path))
-          const propOld = typeof input.old_string === 'string' ? input.old_string : typeof input.Target === 'string' ? input.Target : undefined
-          const propNew = typeof input.new_string === 'string' ? input.new_string : typeof input.Replacement === 'string' ? input.Replacement : undefined
-          const proposed = kind === 'edit' && !patch.files.size && targets.length === 1 && (!patchFrame || ['permission','launch'].includes(patchFrame.stage)) && typeof propOld === 'string' && typeof propNew === 'string'
+          const pickStr = (o, ks) => { for (const k of ks) if (typeof o?.[k] === 'string') return o[k] }
+          const oldKs = ['old_string', 'oldText', 'old_str', 'TargetContent', 'Target']
+          const newKs = ['new_string', 'newText', 'new_str', 'ReplacementContent', 'Replacement', 'new_source']
+          const propOld = pickStr(input, oldKs), propNew = pickStr(input, newKs)
+          const rawEdits = Array.isArray(input.edits) ? input.edits : Array.isArray(input.Edits) ? input.Edits : Array.isArray(input.ReplacementChunks) ? input.ReplacementChunks : null
+          const propDiffs = kind === 'edit' && !patch.files.size && targets.length === 1
+            ? (propOld !== undefined && propNew !== undefined
+              ? [{ path: targets[0].path, oldText: propOld, newText: propNew }]
+              : rawEdits ? rawEdits.map(e => { const o = pickStr(e, oldKs), n = pickStr(e, newKs); return o !== undefined && n !== undefined ? { path: targets[0].path, oldText: o, newText: n } : null }).filter(Boolean) : [])
+            : EMPTY
+          const proposed = propDiffs.length > 0
           return h('div', { className: 'aw-detail aw-call-detail' },
             !approval && isClaudeCompactTool(tool) ? h(CompactionFacts, { facts: compactionFacts(tool.rawOutput) }) : null,
             locations.length ? h(ToolTargets, { targets: locations, cwd: directory, openFile }) : null,
             !face.mcp && (kind === 'other' || approval) ? h(FieldList, { value: input, label: t('input'), omit: [command, ...(face.web ? [face.web.url, face.web.query, face.web.prompt, face.web.offset] : []), ...targets.map(l => l.path), face.write?.content, ...(proposed || extras.some(validDiff) ? [propOld, propNew] : [])] }) : null,
             !text && !extras.length && kind === 'other' ? h(FieldList, { value: tool.rawOutput, label: t('output') }) : null,
-            proposed ? h('div', { className: 'aw-section' }, h('span', { className: 'aw-note' }, t('proposed')),
-              h(DiffBlock, { labels, maxLines: 8, diffs: [{ path: targets[0].path, oldText: propOld, newText: propNew }] })) : null,
+            proposed ? h('div', { className: 'aw-section' }, h('span', { className: 'aw-note' }, state === 'failed' || state === 'completed' ? `${t('proposed')} · ${t('call.' + state)}` : t('proposed')),
+              h(DiffBlock, { labels, maxLines: 8, diffs: propDiffs })) : null,
             !face.mcp && reportNote ? h('p', { className: 'aw-note aw-output' }, reportNote) : null, body,
             face.write?.content !== undefined ? h(WritePreview, { write: face.write, inventory: patch, frame: evidence, targets, cwd: directory, openFile, labels }) :
               h(PatchPreview, { inventory: patch, frame: evidence, targets, cwd: directory, openFile }),
@@ -6598,7 +6613,7 @@ window.__ModuleLoader__.load({
         const initPage = mod => {
           if (!PageComp) {
             PageComp = mod.createPage({
-              ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers: () => [...seenMcpServers],
+              ctx, EMPTY, useT, useDiffLabels, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers: () => [...seenMcpServers],
             }).Page
           }
           return PageComp

@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, Menu, ReferenceChip, TextShimmer, Tooltip,
+      Button, DiffBlock, DisclosureRow, Menu, ReferenceChip, TextShimmer, Tooltip, diffTotals,
       IconCheckOutlineRegular, IconChevronRightOutlineRegular,
       InspectButton, IconRightUpOutlineRegular,
       IconUsersOutlineRegular,
@@ -281,6 +281,22 @@ window.__ModuleLoader__.load({
       tabPrompt: 'Prompt',
       tabSkills: 'Skills',
       tabPreview: 'Preview',
+      tabChanges: 'Changes',
+      changesEmpty: 'No content changes.',
+      changesFields: 'Metadata changes',
+      fieldName: 'Name',
+      fieldIcon: 'Icon',
+      fieldDescription: 'Description',
+      fieldLocalSkills: 'Local skills',
+      diffCode: 'Diff',
+      diffCollapse: 'Collapse',
+      diffExpand: 'Show {n} more lines',
+      diffCollapseAria: 'Collapse diff',
+      diffExpandAria: 'Expand {n} more lines',
+      diffSavedToDraft: 'Latest saved → Your edits',
+      diffDraftToSaved: 'Your edits → Latest saved',
+      diffCurrentToBuiltin: 'Current role → Built-in default',
+      diffBaseToDraft: 'Saved → Unsaved edits',
       promptHint: 'Role instructions in Markdown.',
       promptPlaceholder: 'You are acting as …\n\n## Working method\n1. \n\n## Output format\n- ',
       skillsHint: 'Loaded on demand through the skill tool in sessions using this role. Local skills with the same name take precedence.',
@@ -409,6 +425,22 @@ window.__ModuleLoader__.load({
       tabPrompt: '提示词',
       tabSkills: '技能',
       tabPreview: '预览',
+      tabChanges: '改动对比',
+      changesEmpty: '无内容变更。',
+      changesFields: '属性变更',
+      fieldName: '名称',
+      fieldIcon: '图标',
+      fieldDescription: '简介',
+      fieldLocalSkills: '本地技能',
+      diffCode: '差异',
+      diffCollapse: '收起',
+      diffExpand: '展开其余 {n} 行',
+      diffCollapseAria: '收起差异',
+      diffExpandAria: '展开其余 {n} 行',
+      diffSavedToDraft: '最新已保存 → 当前本地编辑',
+      diffDraftToSaved: '当前本地编辑 → 最新已保存',
+      diffCurrentToBuiltin: '当前角色 → 内置默认',
+      diffBaseToDraft: '已保存 → 未保存改动',
       promptHint: '支持 Markdown。',
       promptPlaceholder: '你现在担任……\n\n## 工作方式\n1. \n\n## 输出格式\n- ',
       skillsHint: '仅在使用该角色的会话中按需加载；同名本地技能优先。',
@@ -528,11 +560,13 @@ window.__ModuleLoader__.load({
 
     const readyState = data => ({
       status: 'ready', roles: data.roles ?? [], sessions: data.sessions ?? {}, error: null,
-      builtinMissing: data.builtinMissing ?? 0, builtinModified: data.builtinModified ?? [], limits: data.limits ?? store.state.limits,
+      builtinMissing: data.builtinMissing ?? 0, builtinModified: data.builtinModified ?? [],
+      builtinDefaults: data.builtinDefaults ?? store.state.builtinDefaults,
+      limits: data.limits ?? store.state.limits,
     })
     const store = {
       state: {
-        status: 'loading', roles: [], sessions: {}, error: null, builtinMissing: 0, builtinModified: [],
+        status: 'loading', roles: [], sessions: {}, error: null, builtinMissing: 0, builtinModified: [], builtinDefaults: {},
         limits: { name: 60, icon: 8, description: 300, prompt: 40_000, skillDescription: 500, whenToUse: 500, skillContent: 60_000, roles: 100, skills: 20 },
       },
       listeners: new Set(),
@@ -1167,6 +1201,18 @@ window.__ModuleLoader__.load({
             h(Button, { size: 'sm', variant: 'outline', onClick: () => openManager() }, t('openManager')))
         }
 
+        const buildDiffLabels = () => ({
+          codeLabel: t('diffCode'),
+          wrapLabel: t('wrap'),
+          unwrapLabel: t('unwrap'),
+          copy: t('copy'),
+          copied: t('copied'),
+          collapseAria: t('diffCollapseAria'),
+          expandAria: n => t('diffExpandAria', { n }),
+          collapse: t('diffCollapse'),
+          expand: n => t('diffExpand', { n }),
+        })
+
         function RolesToolRow({ phase, block, inspect, useDisclosure }) {
           const { expanded, toggle } = useDisclosure()
           const settled = phase === 'result' && block && 'kind' in block
@@ -1195,6 +1241,27 @@ window.__ModuleLoader__.load({
             else if (Array.isArray(payload?.roles)) detail = t('tvCount', { n: payload.roles.length })
           }
           const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
+          const diffs = state === 'ok' && Array.isArray(payload?.diffs) && payload.diffs.length > 0 ? payload.diffs : null
+          const totals = React.useMemo(() => {
+            if (!diffs) return null
+            const tot = diffTotals(diffs)
+            return { added: tot?.added ?? tot?.additions ?? 0, removed: tot?.removed ?? tot?.deletions ?? 0 }
+          }, [diffs])
+          const changeNotes = React.useMemo(() => {
+            const ch = payload?.changes
+            if (!ch || typeof ch !== 'object') return []
+            const out = []
+            if (Array.isArray(ch.name)) out.push(`${t('fieldName')}: ${ch.name[0]} → ${ch.name[1]}`)
+            if (Array.isArray(ch.icon)) out.push(`${t('fieldIcon')}: ${ch.icon[0] || '—'} → ${ch.icon[1] || '—'}`)
+            if (ch.localSkills) {
+              const parts = [
+                ...(ch.localSkills.added ?? []).map(n => `+${n}`),
+                ...(ch.localSkills.removed ?? []).map(n => `-${n}`),
+              ]
+              if (parts.length) out.push(`${t('fieldLocalSkills')}: ${parts.join(', ')}`)
+            }
+            return out
+          }, [payload])
           const targetRoleId = typeof args.roleId === 'string' && args.roleId
             ? args.roleId
             : (typeof payload?.role?.id === 'string' && payload.role.id
@@ -1202,7 +1269,7 @@ window.__ModuleLoader__.load({
               : (typeof payload?.roleId === 'string' && payload.roleId ? payload.roleId : ''))
           const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
-          const expandable = state !== 'preparing' && Boolean(inputText || outputText)
+          const expandable = state !== 'preparing' && Boolean(diffs || changeNotes.length || inputText || outputText)
           const open = expanded && expandable
           return h('div', { className: 'rl-tv', 'data-inspect-scope': '', 'data-tool': 'roles', 'data-state': state },
             h(DisclosureRow, {
@@ -1215,10 +1282,14 @@ window.__ModuleLoader__.load({
               expandOnRowClick: true,
               keepContentWhenOpen: true,
               onToggle: toggle,
-              collapsedContent: state === 'preparing' || !summary ? null : h(React.Fragment, null,
-                h('span', { className: 'rl-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `rl-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
-                  h(TextShimmer, null, summary))),
+              collapsedContent: state === 'preparing' || (!summary && !totals) ? null : h(React.Fragment, null,
+                summary ? h(React.Fragment, null,
+                  h('span', { className: 'rl-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+                  h('span', { className: `rl-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+                    h(TextShimmer, null, summary))) : null,
+                totals ? h(TextShimmer, { className: 'rl-tv-stat' },
+                  h('span', { className: 'rl-tv-add' }, `+${totals.added}`), ' ',
+                  h('span', { className: 'rl-tv-rem' }, `-${totals.removed}`)) : null),
             },
             open ? h('div', { className: 'rl-tv-body' },
               targetRoleId ? h('div', { className: 'rl-tv-actions' },
@@ -1231,14 +1302,17 @@ window.__ModuleLoader__.load({
                     openManager(targetRoleId)
                   },
                 }, t('tvOpen'))) : null,
-              h('div', { className: 'rl-tv-io' },
-                inputText ? h('div', { className: 'rl-tv-io-sec' },
-                  h('span', { className: 'rl-tv-io-label' }, t('tvInput')),
-                  h('span', { className: 'rl-tv-io-text' }, inputText)) : null,
-                inputText && outputText ? h('span', { className: 'rl-tv-io-div', 'aria-hidden': true }) : null,
-                outputText ? h('div', { className: 'rl-tv-io-sec' },
-                  h('span', { className: 'rl-tv-io-label' }, t('tvOutput')),
-                  h('span', { className: 'rl-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
+              changeNotes.length > 0 ? h('div', { className: 'rl-tv-notes' }, changeNotes.map((line, i) => h('span', { key: i, className: 'rl-tv-note' }, line))) : null,
+              diffs
+                ? h(DiffBlock, { diffs, labels: buildDiffLabels(), maxLines: 12, className: 'rl-tv-diff' })
+                : h('div', { className: 'rl-tv-io' },
+                  inputText ? h('div', { className: 'rl-tv-io-sec' },
+                    h('span', { className: 'rl-tv-io-label' }, t('tvInput')),
+                    h('span', { className: 'rl-tv-io-text' }, inputText)) : null,
+                  inputText && outputText ? h('span', { className: 'rl-tv-io-div', 'aria-hidden': true }) : null,
+                  outputText ? h('div', { className: 'rl-tv-io-sec' },
+                    h('span', { className: 'rl-tv-io-label' }, t('tvOutput')),
+                    h('span', { className: 'rl-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
               inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
@@ -1305,6 +1379,12 @@ body[data-ds-dark-theme] .mh-menu{--dsw-elevation-stroke-color:var(--dsw-alias-b
 .rl-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
 .rl-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .rl-tv-body{display:flex;flex-direction:column;min-width:0}
+.rl-tv-stat{flex:none;margin-left:8px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rl-tv-add{color:var(--dsw-alias-state-success-primary)}
+.rl-tv-rem{color:var(--dsw-alias-state-error-primary)}
+.rl-tv-notes{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px 4px}
+.rl-tv-note{padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-tile-fill);font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-secondary)}
+.rl-tv-diff{margin:4px 0 4px 4px}
 .rl-tv-actions{display:flex;align-items:center;gap:6px;margin:4px 0 2px 4px}
 .rl-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .rl-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}

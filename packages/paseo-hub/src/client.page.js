@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, CodeBlock, Input, JsonBlock, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Switch, Tag, Toast, writeClipboard,
+      Button, CodeBlock, DiffBlock, Input, JsonBlock, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Switch, Tag, Toast, diffTotals, writeClipboard,
       IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular,
       IconCloseOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
       IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular,
@@ -118,6 +118,18 @@ window.__ModuleLoader__.load({
       apiViewActivity: 'View activity',
       apiDiffTitle: 'Validation diff',
       apiDiffNone: 'No differences from active revision.',
+      apiDiffStale: 'Outdated — edit changed YAML; re-validate before installing',
+      apiShowDiff: 'Show diff',
+      apiHideDiff: 'Hide diff',
+      apiLocalDiff: 'Local YAML changes',
+      apiLegacyLoad: 'Load current',
+      apiLegacyLoaded: 'Loaded active configuration.',
+      apiLegacyDiff: 'Configuration diff',
+      diffCode: 'Diff',
+      diffCollapse: 'Collapse',
+      diffExpand: 'Show {n} more lines',
+      diffCollapseAria: 'Collapse diff',
+      diffExpandAria: 'Expand {n} more lines',
       apiRunJournal: 'Run journal',
       apiRunJournalId: 'Trigger run ID',
       apiRunJournalRead: 'Read journal',
@@ -361,6 +373,18 @@ window.__ModuleLoader__.load({
       apiViewActivity: '查看活动',
       apiDiffTitle: '校验变更预览',
       apiDiffNone: '与当前生效版本无差异。',
+      apiDiffStale: '已过期：YAML 已修改，请重新校验后再安装',
+      apiShowDiff: '查看差异',
+      apiHideDiff: '收起差异',
+      apiLocalDiff: '本地 YAML 变更',
+      apiLegacyLoad: '载入当前配置',
+      apiLegacyLoaded: '已载入当前生效配置。',
+      apiLegacyDiff: '配置变更对比',
+      diffCode: '差异',
+      diffCollapse: '收起',
+      diffExpand: '展开其余 {n} 行',
+      diffCollapseAria: '收起差异',
+      diffExpandAria: '展开其余 {n} 行',
       apiRunJournal: '运行日志',
       apiRunJournalId: '触发运行 ID',
       apiRunJournalRead: '查询日志',
@@ -688,7 +712,7 @@ window.__ModuleLoader__.load({
             children))
       }
 
-      function ConfirmModal({ title, text, confirmLabel, destructive, onConfirm, onClose }) {
+      function ConfirmModal({ title, text, confirmLabel, destructive, wide, content, onConfirm, onClose }) {
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
         const run = async () => {
@@ -699,7 +723,7 @@ window.__ModuleLoader__.load({
           onClose()
         }
         return h(Modal, {
-          className: 'ph-modal',
+          className: wide ? 'ph-modal ph-diff-modal' : 'ph-modal',
           open: true,
           onClose: () => { if (!busy) onClose() },
           title,
@@ -715,7 +739,9 @@ window.__ModuleLoader__.load({
               'data-modal-autofocus': !destructive || undefined,
               onClick: () => void run(),
             }, confirmLabel)),
-        }, error ? h('p', { className: 'ph-error', role: 'alert' }, `${t('opFailed')}: ${error}`) : null)
+        },
+        content ?? null,
+        error ? h('p', { className: 'ph-error', role: 'alert' }, `${t('opFailed')}: ${error}`) : null)
       }
 
       function ActionMenu({ items }) {
@@ -1229,6 +1255,8 @@ window.__ModuleLoader__.load({
         const [selectedTrigger, setSelectedTrigger] = React.useState(null)
         const [triggerRevisionId, setTriggerRevisionId] = React.useState(null)
         const [diffChanges, setDiffChanges] = React.useState(null)
+        const [baseYaml, setBaseYaml] = React.useState(null)
+        const [showYamlDiff, setShowYamlDiff] = React.useState(false)
         const [journalRunId, setJournalRunId] = React.useState('')
         const [editor, setEditor] = React.useState(false)
         const [yaml, setYaml] = React.useState('')
@@ -1251,7 +1279,66 @@ window.__ModuleLoader__.load({
           try { sessionStorage.setItem('paseo-hub:deliveryKey', deliveryKey) } catch {}
         }, [deliveryKey])
         const [bundle, setBundle] = React.useState('{\n  "projectSlug": "default",\n  "files": []\n}')
+        const [baseBundle, setBaseBundle] = React.useState(null)
+        const [showBundleDiff, setShowBundleDiff] = React.useState(false)
         const [validatedBundle, setValidatedBundle] = React.useState(null)
+        const diffLabels = React.useCallback(() => ({
+          codeLabel: t('diffCode'),
+          wrapLabel: t('wrap'),
+          unwrapLabel: t('unwrap'),
+          copy: t('copy'),
+          copied: t('copied'),
+          collapseAria: t('diffCollapseAria'),
+          expandAria: n => tf('diffExpandAria', { n }),
+          collapse: t('diffCollapse'),
+          expand: n => tf('diffExpand', { n }),
+        }), [])
+        const calcTotals = diffs => {
+          if (!diffs?.length || typeof diffTotals !== 'function') return null
+          const tot = diffTotals(diffs)
+          return { added: tot?.added ?? tot?.additions ?? 0, removed: tot?.removed ?? tot?.deletions ?? 0 }
+        }
+        const buildBundleDiffs = (prevRaw, nextRaw) => {
+          const parseFiles = raw => {
+            if (typeof raw !== 'string' || !raw.trim()) return null
+            try {
+              const obj = JSON.parse(raw)
+              if (obj && typeof obj === 'object' && Array.isArray(obj.files)) {
+                return obj.files.filter(f => f && typeof f.path === 'string' && typeof f.content === 'string')
+              }
+            } catch {}
+            return null
+          }
+          const prevFiles = parseFiles(prevRaw)
+          const nextFiles = parseFiles(nextRaw)
+          if (nextFiles && (prevRaw === null || prevFiles)) {
+            const prevMap = new Map((prevFiles ?? []).map(f => [f.path, f.content]))
+            const nextMap = new Map(nextFiles.map(f => [f.path, f.content]))
+            const diffs = []
+            for (const [path, content] of nextMap) {
+              if (!prevMap.has(path)) diffs.push({ path, oldText: null, newText: content })
+              else if (prevMap.get(path) !== content) diffs.push({ path, oldText: prevMap.get(path), newText: content })
+            }
+            if (prevFiles) {
+              for (const [path, content] of prevMap) {
+                if (!nextMap.has(path)) diffs.push({ path, oldText: content, newText: '' })
+              }
+            }
+            return diffs
+          }
+          if (prevRaw !== null && prevRaw === nextRaw) return []
+          return [{ path: 'configuration.json', oldText: prevRaw, newText: nextRaw }]
+        }
+        const triggerDiffPath = selectedTrigger?.name ? `triggers/${selectedTrigger.name}.yaml` : 'trigger.yaml'
+        const triggerDiffs = React.useMemo(() => {
+          if (!editor) return []
+          if (baseYaml === null) return yaml.trim() ? [{ path: triggerDiffPath, oldText: null, newText: yaml }] : []
+          return yaml !== baseYaml ? [{ path: triggerDiffPath, oldText: baseYaml, newText: yaml }] : []
+        }, [editor, baseYaml, yaml, triggerDiffPath])
+        const triggerTotals = React.useMemo(() => calcTotals(triggerDiffs), [triggerDiffs])
+        const bundleDiffs = React.useMemo(() => buildBundleDiffs(baseBundle, bundle), [baseBundle, bundle])
+        const bundleTotals = React.useMemo(() => calcTotals(bundleDiffs), [bundleDiffs])
+        const diffChangesStale = diffChanges !== null && validated !== yaml
         const inputRef = React.useRef(null)
         useSlashFocus(inputRef)
 
@@ -1278,15 +1365,20 @@ window.__ModuleLoader__.load({
           setSelectedTrigger(null)
           setTriggerRevisionId(null)
           setDiffChanges(null)
+          setBaseYaml(null)
+          setShowYamlDiff(false)
           setEditor(true); setValidated(null); setResult(null)
           setYaml(`name: manual-task\nenabled: true\non:\n  manual.run: {}\nrun:\n  target: { daemon: ${data.slug ?? 'my-daemon'}, cwd: /path/to/project }\n  agent:\n    provider: dsh\n    mode: ${data.defaultModeId ?? 'workspace-write'}\n  prompt: "Complete the task and call hub.finish_execution."\n  max_runtime: 1h\n  idle_timeout: 5m\n`)
         }
         const openTrigger = item => job(async () => {
           const value = await apiRequest({ action: 'get-trigger', name: item.id })
+          const loadedYaml = value.trigger.yaml ?? ''
           setSelectedTrigger(value.trigger ?? item)
           setTriggerRevisionId(value.trigger?.revisionId ?? item.revisionId ?? null)
           setDiffChanges(null)
-          setYaml(value.trigger.yaml)
+          setBaseYaml(loadedYaml)
+          setShowYamlDiff(false)
+          setYaml(loadedYaml)
           setValidated(null)
           setEditor(true)
           setResult(null)
@@ -1304,7 +1396,7 @@ window.__ModuleLoader__.load({
           e.preventDefault()
           void job(async () => {
             const value = await apiRequest({ action: 'configure', origin, apiKey, toolWrites })
-            setSaved(value); setApiKey(''); setResult(null); setResource(null); setProjects([]); setValidated(null); setDiffChanges(null); setValidatedBundle(null); setShowConfig(false); setNotice(t('apiSaved'))
+            setSaved(value); setApiKey(''); setResult(null); setResource(null); setProjects([]); setValidated(null); setDiffChanges(null); setBaseYaml(null); setShowYamlDiff(false); setBaseBundle(null); setShowBundleDiff(false); setValidatedBundle(null); setShowConfig(false); setNotice(t('apiSaved'))
           })
         }
         const validate = () => job(async () => {
@@ -1315,17 +1407,38 @@ window.__ModuleLoader__.load({
           if (Array.isArray(value.changes)) setDiffChanges(value.changes)
           setValidated(yaml); setResult(value); setNotice(t('apiValid'))
         })
-        const install = () => confirm({
-          title: t('apiInstallTitle'), text: `${saved.origin}\n${t('apiInstallText')}`, confirmLabel: t('apiInstall'),
-          onConfirm: () => job(async () => {
-            const payload = { action: 'install-trigger', yaml, ...(triggerRevisionId ? { expectedRevisionId: triggerRevisionId } : {}) }
-            const installed = await apiRequest(payload)
-            if (installed.revisionId) setTriggerRevisionId(installed.revisionId)
-            setDiffChanges(null)
-            setResult(installed)
-            setNotice(t('apiInstalled')); await reloadList()
-          }),
-        })
+        const install = () => {
+          const modalDiffs = triggerDiffs
+          const modalContent = (modalDiffs.length > 0 && DiffBlock) || diffChanges !== null
+            ? h('div', { className: 'ph-diff-wrap' },
+              modalDiffs.length > 0 && DiffBlock ? h(DiffBlock, { diffs: modalDiffs, labels: diffLabels(), maxLines: 12 }) : null,
+              diffChanges !== null ? h('div', { className: 'ph-diff-changes' },
+                h('div', { className: 'ph-diff-changes-head' },
+                  h('strong', null, t('apiDiffTitle')),
+                  diffChangesStale ? h(Tag, { tone: 'warning' }, t('apiDiffStale')) : null),
+                diffChanges.length === 0
+                  ? h('p', { className: 'ph-note' }, t('apiDiffNone'))
+                  : h('ul', { className: 'ph-trig-list' }, diffChanges.slice(0, 20).map(change => h('li', { key: `${change.kind}:${change.path}` },
+                    h('span', { className: 'ph-mono' }, `${change.kind === 'added' ? '+' : change.kind === 'removed' ? '-' : '~'} ${change.path}`))))) : null)
+            : null
+          confirm({
+            title: t('apiInstallTitle'),
+            text: `${saved.origin}\n${t('apiInstallText')}`,
+            confirmLabel: t('apiInstall'),
+            wide: Boolean(modalContent),
+            content: modalContent,
+            onConfirm: () => job(async () => {
+              const payload = { action: 'install-trigger', yaml, ...(triggerRevisionId ? { expectedRevisionId: triggerRevisionId } : {}) }
+              const installed = await apiRequest(payload)
+              if (installed.revisionId) setTriggerRevisionId(installed.revisionId)
+              setBaseYaml(yaml)
+              setShowYamlDiff(false)
+              setDiffChanges(null)
+              setResult(installed)
+              setNotice(t('apiInstalled')); await reloadList()
+            }),
+          })
+        }
         const rotateWebhookSecret = () => {
           if (!selectedTrigger) return
           confirm({
@@ -1487,11 +1600,27 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'ph-box-title' },
                       h('h3', null, selectedTrigger ? selectedTrigger.name : t('apiYaml')),
                       validated === yaml && yaml.trim() ? h(Tag, { tone: 'success' }, t('apiValidated')) : null),
-                    h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCopyOutlineRegular, { size: 13 }), disabled: busy, onClick: () => copy(yaml) }, t('copy'))),
-                  h('textarea', { className: 'ph-editor', 'aria-label': t('apiYaml'), value: yaml, spellCheck: false, disabled: busy, onChange: e => { setYaml(e.target.value); setValidated(null); setDiffChanges(null) } }),
+                    h('div', { className: 'ph-actions' },
+                      triggerDiffs.length > 0 && DiffBlock ? h(Button, {
+                        size: 'sm',
+                        variant: showYamlDiff ? 'outline' : 'ghost',
+                        'aria-expanded': showYamlDiff,
+                        onClick: () => setShowYamlDiff(v => !v),
+                      },
+                      t(showYamlDiff ? 'apiHideDiff' : 'apiShowDiff'),
+                      triggerTotals ? h('span', { className: 'ph-diff-stat' },
+                        h('span', { className: 'ph-diff-add' }, `+${triggerTotals.added}`), ' ',
+                        h('span', { className: 'ph-diff-rem' }, `-${triggerTotals.removed}`)) : null) : null,
+                      h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCopyOutlineRegular, { size: 13 }), disabled: busy, onClick: () => copy(yaml) }, t('copy')))),
+                  h('textarea', { className: 'ph-editor', 'aria-label': t('apiYaml'), value: yaml, spellCheck: false, disabled: busy, onChange: e => { setYaml(e.target.value); setValidated(null) } }),
                   h('p', { className: 'ph-note' }, t('apiYamlHint')),
+                  showYamlDiff && triggerDiffs.length > 0 && DiffBlock ? h('div', { className: 'ph-diff-wrap' },
+                    h('strong', null, t('apiLocalDiff')),
+                    h(DiffBlock, { diffs: triggerDiffs, labels: diffLabels(), maxLines: 14 })) : null,
                   diffChanges !== null ? h('div', { className: 'ph-box ph-box-pad', style: { gap: 6 } },
-                    h('strong', null, t('apiDiffTitle')),
+                    h('div', { className: 'ph-diff-changes-head' },
+                      h('strong', null, t('apiDiffTitle')),
+                      diffChangesStale ? h(Tag, { tone: 'warning' }, t('apiDiffStale')) : null),
                     diffChanges.length === 0
                       ? h('p', { className: 'ph-note' }, t('apiDiffNone'))
                       : h('ul', { className: 'ph-trig-list' }, diffChanges.slice(0, 20).map(change => h('li', { key: `${change.kind}:${change.path}` },
@@ -1569,9 +1698,78 @@ window.__ModuleLoader__.load({
               section === 'legacy' ? h('section', { className: 'ph-box ph-box-pad' },
                 h('p', { className: 'ph-note' }, t('apiLegacyHint')),
                 h('textarea', { className: 'ph-editor', 'aria-label': t('apiLegacyBundle'), spellCheck: false, value: bundle, disabled: busy, onChange: e => { setBundle(e.target.value); setValidatedBundle(null) } }),
+                showBundleDiff && bundleDiffs.length > 0 && DiffBlock ? h('div', { className: 'ph-diff-wrap' },
+                  h('strong', null, t('apiLegacyDiff')),
+                  h(DiffBlock, { diffs: bundleDiffs, labels: diffLabels(), maxLines: 14 })) : null,
                 h('div', { className: 'ph-actions' },
-                  h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void job(async () => { const args = JSON.parse(bundle); setValidatedBundle(null); setResult(await apiRequest({ ...args, action: 'validate-configuration' })); setValidatedBundle(bundle); setNotice(t('apiValid')) }) }, t('apiValidate')),
-                  h(Button, { size: 'sm', variant: 'primary', 'data-primary': true, disabled: busy || validatedBundle !== bundle, onClick: () => confirm({ title: t('apiInstallTitle'), text: `${saved.origin}\n${t('apiLegacyInstallText')}`, confirmLabel: t('apiInstall'), onConfirm: () => job(async () => { setResult(await apiRequest({ ...JSON.parse(bundle), action: 'install-configuration' })); setNotice(t('apiInstalled')) }) }) }, t('apiInstall')))) : null)) : null,
+                  h(Button, {
+                    size: 'sm', variant: 'outline', disabled: busy,
+                    onClick: () => void job(async () => {
+                      let slug = projectSlug || 'default'
+                      try {
+                        const parsed = JSON.parse(bundle)
+                        if (typeof parsed?.projectSlug === 'string' && parsed.projectSlug.trim()) slug = parsed.projectSlug.trim()
+                      } catch {}
+                      const loaded = await apiRequest({ action: 'get-configuration', projectSlug: slug })
+                      const formatted = JSON.stringify({ projectSlug: loaded.projectSlug ?? slug, files: loaded.files ?? [] }, null, 2)
+                      setBaseBundle(formatted)
+                      setBundle(formatted)
+                      setShowBundleDiff(false)
+                      setValidatedBundle(null)
+                      setResult(loaded)
+                      setNotice(t('apiLegacyLoaded'))
+                    }),
+                  }, t('apiLegacyLoad')),
+                  h(Button, {
+                    size: 'sm', variant: 'outline', disabled: busy,
+                    onClick: () => void job(async () => {
+                      const args = JSON.parse(bundle)
+                      setValidatedBundle(null)
+                      if (baseBundle === null && typeof args?.projectSlug === 'string' && args.projectSlug.trim()) {
+                        try {
+                          const existing = await apiRequest({ action: 'get-configuration', projectSlug: args.projectSlug.trim() })
+                          setBaseBundle(JSON.stringify({ projectSlug: existing.projectSlug ?? args.projectSlug.trim(), files: existing.files ?? [] }, null, 2))
+                        } catch {}
+                      }
+                      setResult(await apiRequest({ ...args, action: 'validate-configuration' }))
+                      setValidatedBundle(bundle)
+                      setNotice(t('apiValid'))
+                    }),
+                  }, t('apiValidate')),
+                  bundleDiffs.length > 0 && DiffBlock ? h(Button, {
+                    size: 'sm',
+                    variant: showBundleDiff ? 'outline' : 'ghost',
+                    'aria-expanded': showBundleDiff,
+                    onClick: () => setShowBundleDiff(v => !v),
+                  },
+                  t(showBundleDiff ? 'apiHideDiff' : 'apiShowDiff'),
+                  bundleTotals ? h('span', { className: 'ph-diff-stat' },
+                    h('span', { className: 'ph-diff-add' }, `+${bundleTotals.added}`), ' ',
+                    h('span', { className: 'ph-diff-rem' }, `-${bundleTotals.removed}`)) : null) : null,
+                  h(Button, {
+                    size: 'sm', variant: 'primary', 'data-primary': true,
+                    disabled: busy || validatedBundle !== bundle,
+                    onClick: () => {
+                      const diffs = buildBundleDiffs(baseBundle, bundle)
+                      const modalContent = diffs.length > 0 && DiffBlock
+                        ? h('div', { className: 'ph-diff-wrap' },
+                          h(DiffBlock, { diffs, labels: diffLabels(), maxLines: 12 }))
+                        : (baseBundle !== null ? h('p', { className: 'ph-note' }, t('apiDiffNone')) : null)
+                      confirm({
+                        title: t('apiInstallTitle'),
+                        text: `${saved.origin}\n${t('apiLegacyInstallText')}`,
+                        confirmLabel: t('apiInstall'),
+                        wide: Boolean(diffs.length > 0 && DiffBlock),
+                        content: modalContent,
+                        onConfirm: () => job(async () => {
+                          setResult(await apiRequest({ ...JSON.parse(bundle), action: 'install-configuration' }))
+                          setBaseBundle(bundle)
+                          setShowBundleDiff(false)
+                          setNotice(t('apiInstalled'))
+                        }),
+                      })
+                    },
+                  }, t('apiInstall')))) : null)) : null,
 
           result ? h('section', { className: 'ph-box ph-box-pad' },
             h('div', { className: 'ph-hero-top' },
@@ -1928,6 +2126,14 @@ window.__ModuleLoader__.load({
 .ph-tag-inner{display:inline-flex;align-items:center;gap:5px}
 .ph-danger-text{color:var(--dsw-alias-state-error-primary)}
 .ph-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
+.ph-diff-modal{width:min(720px,100%);max-height:100%}
+.ph-diff-wrap{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ph-diff-stat{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-size:11.5px;font-variant-numeric:tabular-nums}
+.ph-diff-add{color:var(--dsw-alias-state-success-primary)}
+.ph-diff-rem{color:var(--dsw-alias-state-error-primary)}
+.ph-diff-changes{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base)}
+.ph-diff-changes-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ph-mono{font-family:var(--ph-mono);font-size:12px;overflow-wrap:anywhere}
 .ph-mono-input input{font-family:var(--ph-mono);font-size:12.5px}
 @media (max-width:640px){.ph-rowmeta>span:not(:first-child),.ph-sep,.ph-kbd{display:none}}
 @media (max-width:600px){.ph-rowline{flex-wrap:wrap;row-gap:6px}.ph-rowmain{flex:1 1 200px}.ph-rowend{width:100%;justify-content:flex-end;flex-wrap:wrap}}

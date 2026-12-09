@@ -1195,6 +1195,51 @@ export function apply(ctx) {
           cwd,
           sessionTitle,
         })
+        let prevVersion = null
+        let diffStats = null
+        if (!result.created && result.version > 1 && Array.isArray(result.memorial?.revisions)) {
+          const revs = result.memorial.revisions
+          const curRev = revs.find(r => r.version === result.version) ?? revs[revs.length - 1]
+          const prevRev = revs.filter(r => r.version < result.version).at(-1) ?? null
+          if (curRev && prevRev) {
+            prevVersion = prevRev.version
+            const aLines = String(prevRev.body ?? '').split('\n')
+            const bLines = String(curRev.body ?? '').split('\n')
+            let p = 0
+            while (p < aLines.length && p < bLines.length && aLines[p] === bLines[p]) p++
+            let aEnd = aLines.length
+            let bEnd = bLines.length
+            while (aEnd > p && bEnd > p && aLines[aEnd - 1] === bLines[bEnd - 1]) { aEnd--; bEnd-- }
+            const aMid = aLines.slice(p, aEnd)
+            const bMid = bLines.slice(p, bEnd)
+            if (aMid.length * bMid.length <= 250000) {
+              const m = aMid.length
+              const n = bMid.length
+              const dp = new Uint32Array((m + 1) * (n + 1))
+              for (let i = m - 1; i >= 0; i--) {
+                for (let j = n - 1; j >= 0; j--) {
+                  dp[i * (n + 1) + j] = aMid[i] === bMid[j]
+                    ? 1 + dp[(i + 1) * (n + 1) + (j + 1)]
+                    : Math.max(dp[(i + 1) * (n + 1) + j], dp[i * (n + 1) + (j + 1)])
+                }
+              }
+              const lcs = dp[0]
+              diffStats = { added: n - lcs, removed: m - lcs }
+            } else {
+              const counts = new Map()
+              for (const line of aMid) counts.set(line, (counts.get(line) ?? 0) + 1)
+              let common = 0
+              for (const line of bMid) {
+                const c = counts.get(line) ?? 0
+                if (c > 0) {
+                  common++
+                  counts.set(line, c - 1)
+                }
+              }
+              diffStats = { added: bMid.length - common, removed: aMid.length - common }
+            }
+          }
+        }
         return {
           ok: true,
           rev: state.rev,
@@ -1202,6 +1247,8 @@ export function apply(ctx) {
           version: result.version,
           created: Boolean(result.created),
           reviewStatus: result.memorial.reviewStatus,
+          ...(prevVersion !== null ? { prevVersion } : {}),
+          ...(diffStats ? { diffStats } : {}),
         }
       },
     }), `memorial: ${SUBMIT_TOOL} tool`)
@@ -1380,13 +1427,39 @@ export function apply(ctx) {
                 ...(Array.isArray(args.removeIds) ? { removeIds: args.removeIds } : {}),
               },
             }
+        const beforeState = await readState()
+        const prevMemorial = (beforeState.memorials ?? []).find(m => m.id === memorialId)
+        const prevNodes = Array.isArray(prevMemorial?.board?.nodes) ? prevMemorial.board.nodes : []
+        const prevById = new Map(prevNodes.map(n => [n.id, n]))
         const { state, result } = await runOp(op, { author: 'agent', sessionId, cwd, sessionTitle })
+        const nextNodes = Array.isArray(result.memorial?.board?.nodes) ? result.memorial.board.nodes : []
+        const nextById = new Map(nextNodes.map(n => [n.id, n]))
+        const nodeLabel = n => String(n?.title || n?.text || n?.label || n?.kind || n?.id || '').slice(0, 60)
+        const added = []
+        const updated = []
+        const removed = []
+        for (const n of nextNodes) {
+          const prev = prevById.get(n.id)
+          if (!prev) added.push(nodeLabel(n))
+          else if (JSON.stringify(prev) !== JSON.stringify(n)) updated.push(nodeLabel(n))
+        }
+        for (const n of prevNodes) {
+          if (!nextById.has(n.id)) removed.push(nodeLabel(n))
+        }
         return {
           ok: true,
           rev: state.rev,
           memorialId: result.memorial.id,
           boardPath: result.memorial.boardPath || '',
-          nodeCount: result.memorial.board?.nodes?.length ?? 0,
+          nodeCount: nextNodes.length,
+          boardChanges: {
+            addedCount: added.length,
+            updatedCount: updated.length,
+            removedCount: removed.length,
+            added: added.slice(0, 10),
+            updated: updated.slice(0, 10),
+            removed: removed.slice(0, 10),
+          },
         }
       },
     }), `memorial: ${BOARD_TOOL} tool`)

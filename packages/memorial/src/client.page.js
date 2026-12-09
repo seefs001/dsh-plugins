@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     let ReactDOM = null
     try { ReactDOM = require('react-dom') } catch {}
     const {
-      Button, Checkbox, CodeBlock, DisclosureRow, ImageLightbox, Input, MarkdownText,
+      Button, Checkbox, CodeBlock, DiffBlock, DisclosureRow, ImageLightbox, Input, MarkdownText,
       Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip,
       writeClipboard,
       IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular,
@@ -319,6 +319,22 @@ window.__ModuleLoader__.load({
       settingsPromptNote: 'Applies to both background generation and chat-triggered generation.',
       settingsLoadDefault: 'Load Default',
       settingsClearPrompt: 'Reset to Built-In',
+      settingsDiffShow: 'Diff',
+      settingsDiffHide: 'Hide diff',
+      settingsLoadDefaultTitle: 'Replace custom prompt with built-in default?',
+      settingsLoadDefaultDesc: 'Review the differences below before replacing your draft prompt.',
+      settingsLoadDefaultConfirm: 'Load default',
+      viewChangesPair: 'View changes (v{from} → v{to})',
+      restoredVersionToast: 'Restored v{from} as v{to}',
+      diffCodeLabel: 'Diff',
+      diffWrapLabel: 'Wrap lines',
+      diffUnwrapLabel: 'No wrap',
+      diffCopy: 'Copy diff',
+      diffCopied: 'Copied',
+      diffCollapseAria: 'Collapse diff',
+      diffExpandAria: 'Expand {n} hidden lines',
+      diffCollapse: 'Show less',
+      diffExpand: 'Show {n} more lines',
       settingsSaved: 'Saved.',
       settingsSaving: 'Saving…',
       settingsLoading: 'Loading…',
@@ -683,6 +699,22 @@ window.__ModuleLoader__.load({
       settingsPromptNote: '留空时使用内置默认模板，保存后同时作用于后台生成与对话生成。',
       settingsLoadDefault: '填入默认',
       settingsClearPrompt: '恢复内置默认',
+      settingsDiffShow: '对比差异',
+      settingsDiffHide: '收起差异',
+      settingsLoadDefaultTitle: '用内置默认提示词覆盖当前草稿？',
+      settingsLoadDefaultDesc: '请先确认下方差异，再将自定义提示词替换为默认模板。',
+      settingsLoadDefaultConfirm: '加载默认',
+      viewChangesPair: '查看变更 (v{from} → v{to})',
+      restoredVersionToast: '已将 v{from} 恢复为 v{to}',
+      diffCodeLabel: '差异',
+      diffWrapLabel: '自动换行',
+      diffUnwrapLabel: '取消换行',
+      diffCopy: '复制差异',
+      diffCopied: '已复制',
+      diffCollapseAria: '收起差异',
+      diffExpandAria: '展开其余 {n} 行',
+      diffCollapse: '收起',
+      diffExpand: '展开其余 {n} 行',
       settingsSaved: '已保存。',
       settingsSaving: '保存中…',
       settingsLoading: '加载中…',
@@ -2847,7 +2879,7 @@ window.__ModuleLoader__.load({
             : h('div', { className: 'mmp-board-loading' }, err || t('boardLoading')))
       }
 
-      function DiffHost({ memorial, fromVersion, toVersion, paperMaxWidth, isConvView, shellWidth, onChangePair, onExit, onJumpAnnotation, onToast, t }) {
+      function DiffHost({ memorial, fromVersion, toVersion, paperMaxWidth, isConvView, shellWidth, onChangePair, onExit, onRestoreVersion, onJumpAnnotation, onToast, t }) {
         const [, setReady] = React.useState(0)
         const [err, setErr] = React.useState('')
         const synced = !diffViews && typeof require.syncChunk === 'function' ? initDiff(require.syncChunk('./client.diff.js')) : diffViews
@@ -2870,6 +2902,7 @@ window.__ModuleLoader__.load({
               shellWidth,
               onChangePair,
               onExit,
+              onRestoreVersion,
               onJumpAnnotation,
               onToast,
             })
@@ -3508,6 +3541,9 @@ window.__ModuleLoader__.load({
               h('span', null, loadErr || t('editorLoading')),
               h(Button, { size: 'sm', variant: 'ghost', onClick: onClose }, t('cancel'))))
         }
+        const liveSnap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+        const liveMem = target.memorialId ? (liveSnap.state?.memorials ?? []).find(m => m.id === target.memorialId) : null
+        const liveLatestRev = liveMem?.revisions?.[liveMem.revisions.length - 1] ?? null
         return h('div', { className: 'mmp-editor-host' },
           h(EditorComp, {
             key: `${target.memorialId || 'new'}:${target.expectedVersion || 0}:${target.openSeq || 0}`,
@@ -3515,6 +3551,8 @@ window.__ModuleLoader__.load({
             expectedVersion: target.expectedVersion || 1,
             initialTitle: target.title || '',
             initialBody: target.body || '',
+            latestTitle: liveMem?.title || '',
+            latestBody: liveLatestRev?.body || '',
             workspacePath: target.workspacePath || '',
             paperMaxWidth,
             isNew: !target.memorialId,
@@ -4190,7 +4228,16 @@ window.__ModuleLoader__.load({
           setRemoveAttTarget(null)
           setDragOver(false)
           dragDepthRef.current = 0
-          setDiffState(null)
+          if (
+            Number.isInteger(target?.diffFrom)
+            && Number.isInteger(target?.diffTo)
+            && memorial.kind !== 'board'
+            && revisions.length > 1
+          ) {
+            setDiffState({ memorialId: memorial.id, fromVersion: target.diffFrom, toVersion: target.diffTo })
+          } else {
+            setDiffState(null)
+          }
           setTool('read')
         }, [memorial.id, focusTarget?.seq])
 
@@ -4348,19 +4395,47 @@ window.__ModuleLoader__.load({
         }, [freezeBusy, memorial.id, t])
 
         const runGenerateBg = React.useCallback(payload => {
+          const prevVer = memorial.currentVersion
           void store.generate(payload).then(json => {
             const isCreated = Boolean(payload?.createNew || json?.created)
+            const nextVer = json?.memorial?.currentVersion ?? prevVer
             if (json?.memorial?.currentVersion) {
               setViewedVersionById(prev => ({ ...prev, [json.memorial.id]: json.memorial.currentVersion }))
             }
+            const diffAction = !isCreated && json?.memorial?.id === memorial.id && nextVer > prevVer && memorial.kind !== 'board'
+              ? {
+                  label: tf(t, 'viewChangesPair', { from: prevVer, to: nextVer }),
+                  onClick: () => setDiffState({ memorialId: memorial.id, fromVersion: prevVer, toVersion: nextVer }),
+                }
+              : null
             showToast(tf(t, isCreated ? 'createdToast' : 'generatedToast', {
-              v: json?.memorial?.currentVersion ?? memorial.currentVersion,
+              v: nextVer,
               model: json?.routeLabel || json?.route?.model || t('modelFollowSession'),
-            }), 'success')
+            }), 'success', diffAction)
           }, err => {
             if (err?.name !== 'AbortError') showToast(err?.message || String(err))
           })
-        }, [memorial.currentVersion, t])
+        }, [memorial.id, memorial.kind, memorial.currentVersion, t])
+
+        const handleRestoreVersion = React.useCallback(async fromV => {
+          const srcRev = revisions.find(r => r.version === fromV)
+          if (!srcRev) return
+          try {
+            const { result } = await store.operate({
+              action: 'edit_document',
+              memorialId: memorial.id,
+              expectedVersion: memorial.currentVersion,
+              body: srcRev.body,
+              title: srcRev.title || memorial.title,
+            })
+            const nextVer = result?.memorial?.currentVersion ?? (memorial.currentVersion + 1)
+            setDiffState(null)
+            setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextVer }))
+            showToast(tf(t, 'restoredVersionToast', { from: fromV, to: nextVer }), 'success')
+          } catch (err) {
+            showToast(err?.message || String(err))
+          }
+        }, [revisions, memorial.id, memorial.currentVersion, memorial.title, t])
 
         const tryEdit = React.useCallback(async op => {
           try {
@@ -5257,7 +5332,17 @@ window.__ModuleLoader__.load({
           } else if (id === 'attach') {
             setAttachModal(true)
           } else if (id === 'recollect' && memorial.sessionId) {
-            void store.collect(memorial.sessionId, { memorialId: memorial.id }).then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
+            const prevVer = memorial.currentVersion
+            void store.collect(memorial.sessionId, { memorialId: memorial.id }).then(json => {
+              const nextVer = json?.memorial?.currentVersion ?? prevVer
+              const diffAction = nextVer > prevVer && memorial.kind !== 'board'
+                ? {
+                    label: tf(t, 'viewChangesPair', { from: prevVer, to: nextVer }),
+                    onClick: () => setDiffState({ memorialId: memorial.id, fromVersion: prevVer, toVersion: nextVer }),
+                  }
+                : null
+              showToast(t('collectedToast'), 'success', diffAction)
+            }, err => showToast(err?.message || String(err)))
           } else if (id.startsWith('width:')) {
             const presetId = id.slice(6)
             const picked = WIDTH_PRESETS.find(p => p.id === presetId)
@@ -6114,6 +6199,7 @@ window.__ModuleLoader__.load({
             shellWidth,
             onChangePair: (fromV, toV) => setDiffState({ memorialId: memorial.id, fromVersion: fromV, toVersion: toV }),
             onExit: exitVersionDiff,
+            onRestoreVersion: handleRestoreVersion,
             onJumpAnnotation: jumpToAnnotation,
             onToast: showToast,
             t,
@@ -7818,12 +7904,31 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const [promptDiffOpen, setPromptDiffOpen] = React.useState(false)
+        const [confirmLoadDefault, setConfirmLoadDefault] = React.useState(false)
+
         const onPromptKeyDown = e => {
           if (isImeComposing(e)) return
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault()
             if (dirty && !saving) void save()
           }
+        }
+
+        const promptDiffBase = customPrompt !== savedSnap.customPrompt
+          ? (savedSnap.customPrompt || defaultPrompt)
+          : defaultPrompt
+        const hasPromptDiff = Boolean(DiffBlock && promptDiffBase && customPrompt !== promptDiffBase)
+        const settingsDiffLabels = {
+          codeLabel: t('diffCodeLabel'),
+          wrapLabel: t('diffWrapLabel'),
+          unwrapLabel: t('diffUnwrapLabel'),
+          copy: t('diffCopy'),
+          copied: t('diffCopied'),
+          collapseAria: t('diffCollapseAria'),
+          expandAria: n => tf(t, 'diffExpandAria', { n }),
+          collapse: t('diffCollapse'),
+          expand: n => tf(t, 'diffExpand', { n }),
         }
 
         return h('section', { className: 'mmp-set-root', 'aria-label': t('settingsTitle') },
@@ -7861,10 +7966,47 @@ window.__ModuleLoader__.load({
               h('div', { className: 'mmp-sec-head' },
                 h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-set-prompt' }, t('settingsPromptLabel')),
                 h('div', { className: 'mmp-row' },
-                  defaultPrompt ? h(Button, { size: 'sm', variant: 'ghost', disabled: saving, onClick: () => { setCustomPrompt(defaultPrompt); setStatusMsg('') } }, t('settingsLoadDefault')) : null,
+                  hasPromptDiff ? h(Button, { size: 'sm', variant: promptDiffOpen ? 'outline' : 'ghost', disabled: saving, onClick: () => setPromptDiffOpen(v => !v) }, t(promptDiffOpen ? 'settingsDiffHide' : 'settingsDiffShow')) : null,
+                  defaultPrompt ? h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    disabled: saving,
+                    onClick: () => {
+                      if (customPrompt.trim() && customPrompt !== defaultPrompt) setConfirmLoadDefault(true)
+                      else { setCustomPrompt(defaultPrompt); setStatusMsg('') }
+                    },
+                  }, t('settingsLoadDefault')) : null,
                   customPrompt ? h(Button, { size: 'sm', variant: 'ghost', disabled: saving, onClick: () => { setCustomPrompt(''); setStatusMsg('') } }, t('settingsClearPrompt')) : null)),
+              promptDiffOpen && hasPromptDiff ? h(DiffBlock, {
+                diffs: [{ path: t('settingsPromptLabel'), oldText: promptDiffBase, newText: customPrompt }],
+                maxLines: 16,
+                labels: settingsDiffLabels,
+              }) : null,
               h('textarea', { id: 'mmp-set-prompt', className: 'mmp-textarea', rows: 8, disabled: saving, value: customPrompt, placeholder: t('settingsPromptPh'), onChange: e => { setCustomPrompt(e.target.value); setStatusMsg('') }, onKeyDown: onPromptKeyDown }),
               h('p', { className: 'mmp-caption' }, t('settingsPromptNote'))),
+            confirmLoadDefault ? h(Modal, {
+              open: true,
+              tone: 'warning',
+              title: t('settingsLoadDefaultTitle'),
+              description: t('settingsLoadDefaultDesc'),
+              closeLabel: t('cancel'),
+              onClose: () => setConfirmLoadDefault(false),
+              footer: h(React.Fragment, null,
+                h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmLoadDefault(false) }, t('cancel')),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'primary',
+                  onClick: () => {
+                    setCustomPrompt(defaultPrompt)
+                    setStatusMsg('')
+                    setConfirmLoadDefault(false)
+                  },
+                }, t('settingsLoadDefaultConfirm'))),
+            }, DiffBlock ? h(DiffBlock, {
+              diffs: [{ path: t('settingsPromptLabel'), oldText: customPrompt, newText: defaultPrompt }],
+              maxLines: 16,
+              labels: settingsDiffLabels,
+            }) : null) : null,
             h('div', { className: 'mmp-set-foot mmp-row mmp-wrap' },
               statusMsg ? h('span', { className: 'mmp-caption' }, statusMsg) : null,
               err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null,

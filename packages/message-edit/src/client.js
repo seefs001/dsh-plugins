@@ -6,13 +6,17 @@ window.__ModuleLoader__.load({
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
       Button,
+      DiffBlock,
       Modal,
+      Tag: PrimTag,
       Tooltip,
+      diffTotals,
       writeClipboard,
       IconEditOutlineRegular,
       IconCloseOutlineRegular,
       IconCopyOutlineRegular,
       IconCheckOutlineRegular,
+      IconFilesDiffOutlineRegular,
       IconRefreshOutlineRegular,
       IconWarningOutlineRegular,
     } = prim
@@ -101,6 +105,24 @@ window.__ModuleLoader__.load({
       failureBanner: 'Response failed · Retry from last message',
       retryLast: 'Retry last',
       editAndRetry: 'Edit & retry',
+      diff: 'Diff',
+      diffShow: 'Preview diff',
+      diffHide: 'Hide diff',
+      diffCodeLabel: 'Message diff',
+      diffWrap: 'Wrap lines',
+      diffUnwrap: 'Unwrap lines',
+      diffCollapseAria: 'Collapse diff',
+      diffExpandAria: 'Show {n} hidden lines',
+      diffCollapse: 'Collapse',
+      diffExpand: 'Show {n} more lines',
+      diffPath: 'Message',
+      editedDiffTitle: 'Original vs edited message',
+      editedHint: 'Click to compare with original message',
+      clearedTurnsTitle: 'Later turns to be cleared ({n})',
+      clearedTurnsMore: '…and {n} more turns',
+      clearedTurnItem: 'Turn {n}',
+      clearedTurnEmpty: '(empty message)',
+      diffChangesLabel: 'Changes to this message',
     }
     const ZH = {
       edit: '编辑',
@@ -155,6 +177,24 @@ window.__ModuleLoader__.load({
       failureBanner: '模型响应失败 · 从上一条消息重试',
       retryLast: '重试上一条',
       editAndRetry: '编辑后重试',
+      diff: '差异',
+      diffShow: '预览改动',
+      diffHide: '收起改动',
+      diffCodeLabel: '消息差异',
+      diffWrap: '自动换行',
+      diffUnwrap: '取消换行',
+      diffCollapseAria: '折叠差异',
+      diffExpandAria: '展开其余 {n} 行',
+      diffCollapse: '折叠',
+      diffExpand: '展开其余 {n} 行',
+      diffPath: '消息正文',
+      editedDiffTitle: '原文与修改后对比',
+      editedHint: '点击查看与原文的差异',
+      clearedTurnsTitle: '将被清空的后续对话（{n} 轮）',
+      clearedTurnsMore: '…其余 {n} 轮未列出',
+      clearedTurnItem: '第 {n} 轮',
+      clearedTurnEmpty: '（空消息）',
+      diffChangesLabel: '本条消息改动',
     }
 
     async function op(body, signal) {
@@ -172,6 +212,7 @@ window.__ModuleLoader__.load({
       hiddenRanges: [],
       hiddenSeqs: [],
       inContextUserIds: [],
+      userSnippets: {},
       lastUserMessageId: null,
       latestFailure: null,
       loaded: false,
@@ -448,6 +489,7 @@ window.__ModuleLoader__.load({
             const hiddenRanges = Array.isArray(v.hiddenRanges) ? v.hiddenRanges : []
             const hiddenSeqs = Array.isArray(v.hiddenSeqs) ? v.hiddenSeqs : []
             const inContextUserIds = Array.isArray(v.inContextUserIds) ? v.inContextUserIds : []
+            const userSnippets = v.userSnippets && typeof v.userSnippets === 'object' ? v.userSnippets : {}
             const lastUserMessageId = typeof v.lastUserMessageId === 'string' ? v.lastUserMessageId : null
             const latestFailure = v.latestFailure && v.latestFailure.canRetry ? v.latestFailure : null
             if (latestFailure?.lastUserMessageId && typeof latestFailure.messageText === 'string') {
@@ -461,6 +503,7 @@ window.__ModuleLoader__.load({
               hiddenRanges,
               hiddenSeqs,
               inContextUserIds,
+              userSnippets,
               lastUserMessageId,
               latestFailure,
               loaded: true,
@@ -490,7 +533,15 @@ window.__ModuleLoader__.load({
       if (typeof targetId === 'string' && typeof text === 'string') {
         store.messageTexts.set(targetId, text)
         if (text !== originalText || edited[targetId] !== undefined) {
-          edited = { ...edited, [targetId]: { text, inContext: true } }
+          const prevOrig = edited[targetId]?.originalText ?? (typeof originalText === 'string' ? originalText : undefined)
+          edited = {
+            ...edited,
+            [targetId]: {
+              text,
+              ...(prevOrig !== undefined ? { originalText: prevOrig } : {}),
+              inContext: true,
+            },
+          }
         }
       }
       let inContextUserIds = store.value.inContextUserIds
@@ -624,6 +675,78 @@ window.__ModuleLoader__.load({
       return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('circle', { cx: 12, cy: 12, r: 9 }), h('path', { d: 'M12 8v4m0 4h.01' }))
     }
+    function DiffIcon({ size = 13 } = {}) {
+      if (IconFilesDiffOutlineRegular) return h(IconFilesDiffOutlineRegular, { size })
+      return h('svg', { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('path', { d: 'M3 5h10M8 2.5v5M3 11.5h10' }))
+    }
+    function buildDiffLabels(t) {
+      return {
+        codeLabel: t('diffCodeLabel'),
+        wrapLabel: t('diffWrap'),
+        unwrapLabel: t('diffUnwrap'),
+        copy: t('copy'),
+        copied: t('copied'),
+        collapseAria: t('diffCollapseAria'),
+        expandAria: n => t('diffExpandAria', { n }),
+        collapse: t('diffCollapse'),
+        expand: n => t('diffExpand', { n }),
+      }
+    }
+    function readDiffStats(diffs) {
+      if (typeof diffTotals !== 'function') return null
+      const tot = diffTotals(diffs)
+      if (!tot) return null
+      return {
+        added: tot.added ?? tot.additions ?? 0,
+        removed: tot.removed ?? tot.deletions ?? 0,
+      }
+    }
+    function getLaterTurns(sessionId, messageId) {
+      const store = lists.get(sessionId)
+      const state = store?.value
+      if (!state?.loaded) return []
+      const idx = state.inContextUserIds.indexOf(messageId)
+      if (idx < 0) return []
+      return state.inContextUserIds.slice(idx + 1).map((id, offset) => {
+        const raw = state.edited[id]?.text ?? store.messageTexts.get(id) ?? state.userSnippets?.[id] ?? ''
+        return {
+          id,
+          turnNumber: idx + offset + 2,
+          snippet: compactSnippet(raw),
+        }
+      })
+    }
+    function renderDiffView(oldText, newText, t, maxLines = 10) {
+      const diffs = [{ path: t('diffPath'), oldText: oldText ?? '', newText: newText ?? '' }]
+      const stats = readDiffStats(diffs)
+      const labels = buildDiffLabels(t)
+      return h('div', { className: 'dme-diff-wrap' },
+        stats && (stats.added > 0 || stats.removed > 0)
+          ? h('div', { className: 'dme-diff-head' },
+            h('span', { className: 'dme-diff-label' }, t('diffChangesLabel')),
+            h('span', { className: 'dme-diff-stats', 'aria-label': `+${stats.added} -${stats.removed}` },
+              h('span', { className: 'dme-stat-add' }, `+${stats.added}`),
+              h('span', { className: 'dme-stat-del' }, `−${stats.removed}`)))
+          : null,
+        DiffBlock
+          ? h(DiffBlock, { diffs, labels, maxLines, className: 'dme-diff-block' })
+          : h('pre', { className: 'dme-diff-fallback' }, `- ${oldText ?? ''}\n+ ${newText ?? ''}`))
+    }
+    function renderClearedTurns(turns, t) {
+      if (!turns || turns.length === 0) return null
+      const visible = turns.slice(0, 6)
+      const extra = turns.length - visible.length
+      return h('div', { className: 'dme-turns-box' },
+        h('div', { className: 'dme-turns-head' }, t('clearedTurnsTitle', { n: turns.length })),
+        h('ul', { className: 'dme-turns-list' },
+          visible.map(item => h('li', { key: item.id, className: 'dme-turns-item' },
+            PrimTag
+              ? h(PrimTag, { tone: 'quiet' }, t('clearedTurnItem', { n: item.turnNumber }))
+              : h('span', { className: 'dme-turn-num' }, t('clearedTurnItem', { n: item.turnNumber })),
+            h('span', { className: 'dme-turn-snippet' }, item.snippet || t('clearedTurnEmpty'))))),
+        extra > 0 ? h('div', { className: 'dme-turns-more' }, t('clearedTurnsMore', { n: extra })) : null)
+    }
 
     return {
       inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiConversation', 'conversation'],
@@ -694,6 +817,7 @@ window.__ModuleLoader__.load({
             info: null,
             mode: 'keep',
             clearLater: true,
+            showDiff: false,
             confirming: false,
             confirmCount: 0,
             busy: false,
@@ -1051,6 +1175,16 @@ window.__ModuleLoader__.load({
             const confirmDesc = confirmCount === 1
               ? t('editConfirmDescOne')
               : t('editConfirmDesc', { n: confirmCount })
+            const baseForComposer = info
+              ? (draft !== info.text ? info.text : info.originalText)
+              : ''
+            const hasComposerDiff = Boolean(info && draft !== baseForComposer)
+            const composerDiffs = hasComposerDiff
+              ? [{ path: t('diffPath'), oldText: baseForComposer ?? '', newText: draft }]
+              : []
+            const composerStats = hasComposerDiff ? readDiffStats(composerDiffs) : null
+            const confirmTextChanged = Boolean(info && draft !== info.text)
+            const confirmTurns = editState.confirming ? getLaterTurns(sessionId, editState.messageId) : []
             const modalBtn = (props, label) => (Button
               ? h(Button, props, label)
               : h('button', { type: 'button', className: props.className, disabled: props.disabled, onClick: props.onClick }, label))
@@ -1058,6 +1192,8 @@ window.__ModuleLoader__.load({
               ? h(Modal, {
                 open: true,
                 tone: 'warning',
+                className: 'dme-confirm-modal',
+                contentClassName: 'dme-confirm-body',
                 onClose: closeConfirm,
                 title: t('editConfirmTitle'),
                 closeLabel: t('cancel'),
@@ -1065,7 +1201,12 @@ window.__ModuleLoader__.load({
                 footer: h(React.Fragment, null,
                   modalBtn({ variant: 'outline', 'data-modal-autofocus': true, disabled: editState.busy, onClick: closeConfirm }, t('cancel')),
                   modalBtn({ variant: 'primary', className: 'dme-danger', disabled: editState.busy || running, onClick: confirmEditSubmit }, editState.busy ? t('working') : t('editConfirmBtn'))),
-              })
+              },
+              (confirmTextChanged || confirmTurns.length > 0)
+                ? h('div', { className: 'dme-modal-stack' },
+                  confirmTextChanged ? renderDiffView(info.text, draft, t, 10) : null,
+                  renderClearedTurns(confirmTurns, t))
+                : undefined)
               : null
             const confirmFallback = editState.confirming && !Modal
               ? h('div', { className: 'dme-confirm-fallback', role: 'dialog', 'aria-label': t('editConfirmTitle') },
@@ -1160,8 +1301,31 @@ window.__ModuleLoader__.load({
                                 }, t('textOnly'))))
                             : !canKeep
                               ? h('span', { className: 'dme-status-note' }, t('keepUnavailable'))
-                              : null)
+                              : null,
+                          hasComposerDiff
+                            ? h(Tip, { label: t(editState.showDiff ? 'diffHide' : 'diffShow'), side: 'top' },
+                              h('button', {
+                                type: 'button',
+                                className: editState.showDiff ? 'dme-diff-toggle is-active' : 'dme-diff-toggle',
+                                'aria-pressed': Boolean(editState.showDiff),
+                                onMouseDown: keepFocus,
+                                onClick: () => patchEdit(sessionId, { showDiff: !editState.showDiff }),
+                              },
+                              h(DiffIcon, { size: 12 }),
+                              h('span', null, t('diff')),
+                              composerStats && (composerStats.added > 0 || composerStats.removed > 0)
+                                ? h('span', { className: 'dme-diff-stats' },
+                                  h('span', { className: 'dme-stat-add' }, `+${composerStats.added}`),
+                                  h('span', { className: 'dme-stat-del' }, `−${composerStats.removed}`))
+                                : null))
+                            : null)
                         : null),
+                  editState.showDiff && hasComposerDiff
+                    ? h('div', { className: 'dme-composer-diff' },
+                      DiffBlock
+                        ? h(DiffBlock, { diffs: composerDiffs, labels: buildDiffLabels(t), maxLines: 8, className: 'dme-diff-block' })
+                        : h('pre', { className: 'dme-diff-fallback' }, `- ${baseForComposer ?? ''}\n+ ${draft}`))
+                    : null,
                   confirmFallback,
                   editState.error
                     ? h('p', { className: 'dme-error dme-dock-error', role: 'alert' }, editState.error)
@@ -1362,17 +1526,22 @@ window.__ModuleLoader__.load({
                 },
               }, h(RefreshIcon))),
             confirming && Modal
-              ? h(Modal, {
-                open: true,
-                tone: 'warning',
-                onClose: closeRetryConfirm,
-                title: promptText,
-                closeLabel: t('cancel'),
-                description: confirmDesc,
-                footer: h(React.Fragment, null,
-                  retryModalBtn({ variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: closeRetryConfirm }, t('cancel')),
-                  retryModalBtn({ variant: 'primary', className: 'dme-danger', disabled: busy || running, 'aria-busy': busy, onClick: () => void runRetry() }, busy ? t('retrying') : t('retryConfirmBtn'))),
-              })
+              ? (() => {
+                const retryTurns = getLaterTurns(sessionId, messageId)
+                return h(Modal, {
+                  open: true,
+                  tone: 'warning',
+                  className: retryTurns.length > 0 ? 'dme-confirm-modal' : undefined,
+                  contentClassName: retryTurns.length > 0 ? 'dme-confirm-body' : undefined,
+                  onClose: closeRetryConfirm,
+                  title: promptText,
+                  closeLabel: t('cancel'),
+                  description: confirmDesc,
+                  footer: h(React.Fragment, null,
+                    retryModalBtn({ variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: closeRetryConfirm }, t('cancel')),
+                    retryModalBtn({ variant: 'primary', className: 'dme-danger', disabled: busy || running, 'aria-busy': busy, onClick: () => void runRetry() }, busy ? t('retrying') : t('retryConfirmBtn'))),
+                }, retryTurns.length > 0 ? renderClearedTurns(retryTurns, t) : undefined)
+              })()
               : null)
         }
 
@@ -1393,6 +1562,8 @@ window.__ModuleLoader__.load({
           }, [sessionId])
           const [copied, setCopied] = React.useState(false)
           const [copyError, setCopyError] = React.useState(false)
+          const [diffModalOpen, setDiffModalOpen] = React.useState(false)
+          const [diffHistory, setDiffHistory] = React.useState({ loading: false, originalText: null, error: '' })
           const content = React.useMemo(() => {
             const texts = [], attachments = [], extraBlocks = []
             for (const block of data.content) {
@@ -1436,6 +1607,37 @@ window.__ModuleLoader__.load({
           const clock = date.toDateString() === new Date().toDateString()
             ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             : date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+          React.useEffect(() => {
+            if (!diffModalOpen || !edited) return undefined
+            if (typeof edited.originalText === 'string') {
+              setDiffHistory({ loading: false, originalText: edited.originalText, error: '' })
+              return undefined
+            }
+            let alive = true
+            setDiffHistory({ loading: true, originalText: null, error: '' })
+            op({ action: 'inspect', sessionId, messageId })
+              .then(info => { if (alive) setDiffHistory({ loading: false, originalText: info.originalText ?? '', error: '' }) })
+              .catch(error => { if (alive) setDiffHistory({ loading: false, originalText: null, error: error?.message || 'Error' }) })
+            return () => { alive = false }
+          }, [diffModalOpen, sessionId, messageId, edited?.originalText])
+
+          const editedDiffModal = diffModalOpen && edited && Modal
+            ? h(Modal, {
+              open: true,
+              className: 'dme-confirm-modal',
+              contentClassName: 'dme-confirm-body',
+              onClose: () => setDiffModalOpen(false),
+              title: t('editedDiffTitle'),
+              closeLabel: t('close'),
+              footer: renderBtn({ variant: 'primary', size: 'sm', 'data-modal-autofocus': true, onClick: () => setDiffModalOpen(false) }, t('close')),
+            },
+            diffHistory.loading
+              ? h('p', { className: 'dme-status-note', role: 'status' }, t('loading'))
+              : diffHistory.error
+                ? h('p', { className: 'dme-error', role: 'alert' }, diffHistory.error)
+                : renderDiffView(diffHistory.originalText ?? '', edited.text ?? content.text, t, 14))
+            : null
+
           return h('div', {
             ref: rowRef,
             className: 'dme-row',
@@ -1446,14 +1648,22 @@ window.__ModuleLoader__.load({
           renderFactorySlot('conversation.chat.user.content', { content, facts, interactive: true, loadImage }),
           h('div', { className: 'dme-actions' },
             isEditingThis ? h('span', { className: 'dme-badge dme-badge-editing' }, t('editing')) : null,
-            edited ? h('span', { className: 'dme-badge' }, t('edited'), edited.inContext ? '' : ` ${t('compacted')}`) : null,
+            edited
+              ? h(Tip, { label: t('editedHint'), side: 'top' },
+                h('button', {
+                  type: 'button',
+                  className: 'dme-badge dme-badge-btn',
+                  onClick: () => setDiffModalOpen(true),
+                }, t('edited'), edited.inContext ? '' : ` ${t('compacted')}`))
+              : null,
             laterHidden ? h(Tip, { label: t('laterHiddenHint'), side: 'top' }, h('span', { className: 'dme-badge dme-badge-tip' }, t('laterHidden'))) : null,
             h(Tip, { label: date.toLocaleString(), side: 'top' }, h('time', { className: 'dme-time', dateTime: date.toISOString() }, clock)),
             h(Tip, { label: t(copied ? 'copied' : 'copy'), side: 'top' },
               renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', onClick: copy, 'aria-label': t(copied ? 'copied' : 'copy') },
                 copied ? h(CheckIcon) : h(CopyIcon))),
             messageId !== undefined ? renderSlot('message-edit.user-actions', { messageId }) : null),
-          copyError ? h('p', { className: 'dme-error', role: 'alert' }, t('copyFailed')) : null)
+          copyError ? h('p', { className: 'dme-error', role: 'alert' }, t('copyFailed')) : null,
+          editedDiffModal)
         }
 
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
@@ -1537,8 +1747,30 @@ window.__ModuleLoader__.load({
 .dme-confirm-fallback-text{flex:1 1 auto;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .dme-danger.dme-danger{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
 .dme-badge-tip{cursor:help}
-.dme-action:focus-visible,.dme-head-jump:focus-visible,.dme-seg-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media(hover:hover){.dme-head-jump:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dme-badge-btn{padding:0 6px;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:inherit;font:inherit;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}
+.dme-diff-toggle{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer;margin-left:auto}
+.dme-diff-toggle.is-active{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
+.dme-composer-diff{max-height:220px;overflow:auto;overscroll-behavior:contain}
+.dme-confirm-modal{width:min(560px,100%);max-height:100%}
+.dme-confirm-body{min-height:0;overflow-y:auto}
+.dme-modal-stack{display:flex;flex-direction:column;gap:10px}
+.dme-diff-wrap{display:flex;flex-direction:column;gap:6px;min-width:0}
+.dme-diff-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.dme-diff-label{color:var(--dsw-alias-label-secondary);font-weight:500}
+.dme-diff-stats{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums}
+.dme-stat-add{color:var(--dsw-alias-file-diff-added-marker)}
+.dme-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}
+.dme-diff-block{max-width:100%}
+.dme-diff-fallback{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto}
+.dme-turns-box{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1)}
+.dme-turns-head{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.dme-turns-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;max-height:160px;overflow-y:auto;overscroll-behavior:contain}
+.dme-turns-item{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px}
+.dme-turn-num{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.dme-turn-snippet{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
+.dme-turns-more{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dme-action:focus-visible,.dme-head-jump:focus-visible,.dme-seg-btn:focus-visible,.dme-badge-btn:focus-visible,.dme-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media(hover:hover){.dme-head-jump:hover,.dme-badge-btn:hover,.dme-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dme-seg-btn:hover:not(:disabled):not(.is-active){color:var(--dsw-alias-label-primary)}
 .dme-danger.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
 @media(hover:none){.dme-kbd{display:none}}

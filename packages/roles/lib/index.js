@@ -192,6 +192,80 @@ const schemaOf = parse => ({
 })
 
 const builtinRole = (b, now = 0) => normalizeRole({ ...b, id: b.builtin, updatedAt: now })
+const BUILTIN_DEFAULTS = Object.fromEntries(BUILTIN_ROLES.map(b => [b.builtin, builtinRole(b)]))
+const MAX_DIFF_FILES = 10
+const MAX_DIFF_TEXT = 32 * 1024
+
+function clipDiffText(text) {
+  const s = typeof text === 'string' ? text : ''
+  return s.length <= MAX_DIFF_TEXT ? s : `${s.slice(0, MAX_DIFF_TEXT)}\n…[truncated]`
+}
+
+function formatRoleSkillText(skill) {
+  const lines = [`name: ${skill.name}`, `description: ${skill.description}`]
+  if (skill.whenToUse) lines.push(`whenToUse: ${skill.whenToUse}`)
+  lines.push('---', skill.content ?? '')
+  return lines.join('\n')
+}
+
+function diffRoles(before, after) {
+  const diffs = []
+  const changes = {}
+  const pushDiff = (path, oldText, newText) => {
+    if (diffs.length >= MAX_DIFF_FILES) return
+    diffs.push({
+      path,
+      oldText: oldText === null ? null : clipDiffText(oldText),
+      newText: clipDiffText(newText),
+    })
+  }
+  if ((before.name ?? '') !== (after.name ?? '')) changes.name = [before.name ?? '', after.name ?? '']
+  if ((before.icon ?? '') !== (after.icon ?? '')) changes.icon = [before.icon ?? '', after.icon ?? '']
+  if ((before.description ?? '') !== (after.description ?? '')) {
+    changes.description = [before.description ?? '', after.description ?? '']
+    pushDiff('description.md', before.description ?? '', after.description ?? '')
+  }
+  if ((before.prompt ?? '') !== (after.prompt ?? '')) {
+    changes.prompt = true
+    pushDiff('prompt.md', before.prompt ?? '', after.prompt ?? '')
+  }
+  const prevLocal = new Set(before.localSkills ?? [])
+  const nextLocal = new Set(after.localSkills ?? [])
+  const addedLocal = [...nextLocal].filter(n => !prevLocal.has(n))
+  const removedLocal = [...prevLocal].filter(n => !nextLocal.has(n))
+  if (addedLocal.length > 0 || removedLocal.length > 0) {
+    changes.localSkills = { added: addedLocal, removed: removedLocal }
+  }
+  const prevSkills = new Map((before.skills ?? []).map(s => [s.name, s]))
+  const nextSkills = new Map((after.skills ?? []).map(s => [s.name, s]))
+  const addedSkills = []
+  const removedSkills = []
+  const modifiedSkills = []
+  for (const [skillName, nextSkill] of nextSkills) {
+    const prevSkill = prevSkills.get(skillName)
+    if (!prevSkill) {
+      addedSkills.push(skillName)
+      pushDiff(`skills/${skillName}/SKILL.md`, null, formatRoleSkillText(nextSkill))
+    } else {
+      const oldDoc = formatRoleSkillText(prevSkill)
+      const newDoc = formatRoleSkillText(nextSkill)
+      if (oldDoc !== newDoc) {
+        modifiedSkills.push(skillName)
+        pushDiff(`skills/${skillName}/SKILL.md`, oldDoc, newDoc)
+      }
+    }
+  }
+  for (const [skillName, prevSkill] of prevSkills) {
+    if (!nextSkills.has(skillName)) {
+      removedSkills.push(skillName)
+      pushDiff(`skills/${skillName}/SKILL.md`, formatRoleSkillText(prevSkill), '')
+    }
+  }
+  if (addedSkills.length > 0 || removedSkills.length > 0 || modifiedSkills.length > 0) {
+    changes.skills = { added: addedSkills, removed: removedSkills, modified: modifiedSkills }
+  }
+  return { diffs, changes }
+}
 
 export const DOMAIN_SPEC = {
   name: 'roles',
@@ -257,7 +331,8 @@ export function applyOp(library, op, now = Date.now()) {
     case 'update': {
       const current = requireRole(library, op.roleId)
       const role = normalizeRole({ ...current, ...parseDraft(op.role, current), updatedAt: now })
-      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id } }
+      const { diffs, changes } = diffRoles(current, role)
+      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id, diffs, changes } }
     }
     case 'duplicate': {
       if (library.roles.length >= MAX_ROLES) throw new OpError(`at most ${MAX_ROLES} roles`)
@@ -293,7 +368,8 @@ export function applyOp(library, op, now = Date.now()) {
       const source = BUILTIN_ROLES.find(b => b.builtin === current.builtin)
       if (!source) throw new OpError(`role "${current.id}" is not a built-in role`)
       const role = { ...builtinRole(source, now), id: current.id }
-      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id } }
+      const { diffs, changes } = diffRoles(current, role)
+      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id, diffs, changes } }
     }
     case 'restore_builtins': {
       const present = new Set(library.roles.flatMap(r => [r.id, r.builtin]))
@@ -773,7 +849,7 @@ export function apply(ctx) {
       if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
       try {
         await ready
-        sendJson(res, 200, snapshot())
+        sendJson(res, 200, { ...snapshot(), builtinDefaults: BUILTIN_DEFAULTS })
       } catch (error) {
         sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
       }

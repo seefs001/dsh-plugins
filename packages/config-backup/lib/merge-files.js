@@ -132,12 +132,22 @@ export function mergeDotenv(localText, backupText) {
     const insertAt = lastEntryIndex === -1 ? out.length : lastEntryIndex
     out.splice(insertAt, 0, ...appended)
   }
-  const preserved = [...localKeys].filter(key => !backupEntries.has(key)).length
-  const added = [...backupEntries.keys()].filter(key => !localKeys.has(key)).length
+  const preservedKeys = [...localKeys].filter(key => !backupEntries.has(key)).toSorted()
+  const addedKeys = [...backupEntries.keys()].filter(key => !localKeys.has(key)).toSorted()
+  const updatedList = [...updatedKeys].toSorted()
   const trailing = local.items.length === 0 ? backup.trailing : local.trailing || appended.length > 0
   return {
     content: joinLines(out, local.items.length === 0 ? backup.eol : local.eol, trailing),
-    summary: { added, updated: updatedKeys.size, preserved },
+    summary: {
+      added: addedKeys.length,
+      updated: updatedList.length,
+      removed: 0,
+      preserved: preservedKeys.length,
+      addedKeys,
+      updatedKeys: updatedList,
+      removedKeys: [],
+      preservedKeys,
+    },
   }
 }
 
@@ -260,7 +270,7 @@ function reindent(lines, from, to) {
   return lines.map(line => line.replace(strip, ''))
 }
 
-function mergeSection(localSection, backupSection) {
+function mergeSection(sectionName, localSection, backupSection) {
   const backupIndent = backupSection?.indent ?? 2
   const indent = localSection?.indent ?? backupIndent
   const backupEntries = new Map()
@@ -270,8 +280,8 @@ function mergeSection(localSection, backupSection) {
   const localKeys = new Set((localSection?.entries ?? []).map(entry => entry.key))
   const out = []
   let lastEntryIndex = -1
-  let updated = 0
-  let preserved = 0
+  const updatedKeys = []
+  const preservedKeys = []
   for (const item of localSection?.items ?? []) {
     if (!item.key) {
       out.push(item.raw)
@@ -279,12 +289,12 @@ function mergeSection(localSection, backupSection) {
     }
     const next = backupEntries.get(item.key)
     if (!next) {
-      preserved++
+      preservedKeys.push(`${sectionName}.${item.key}`)
       out.push(...item.lines)
     } else if (sameLines(next, item.lines)) {
       out.push(...item.lines)
     } else {
-      updated++
+      updatedKeys.push(`${sectionName}.${item.key}`)
       out.push(...next)
     }
     lastEntryIndex = out.length
@@ -294,30 +304,67 @@ function mergeSection(localSection, backupSection) {
     if (!localKeys.has(key)) appended.push(...lines)
   }
   out.splice(lastEntryIndex === -1 ? out.length : lastEntryIndex, 0, ...appended)
-  const added = [...backupEntries.keys()].filter(key => !localKeys.has(key)).length
-  return { lines: out, added, updated, preserved, hasEntries: localKeys.size + added > 0 }
+  const addedKeys = [...backupEntries.keys()].filter(key => !localKeys.has(key)).map(key => `${sectionName}.${key}`)
+  return {
+    lines: out,
+    added: addedKeys.length,
+    updated: updatedKeys.length,
+    preserved: preservedKeys.length,
+    addedKeys,
+    updatedKeys,
+    preservedKeys,
+    hasEntries: localKeys.size + addedKeys.length > 0,
+  }
 }
 
 export function mergeCredentialsYaml(localText, backupText, file = '.credentials.yaml') {
   const local = parseCredentialsYaml(localText, `local ${file}`)
   const backup = parseCredentialsYaml(backupText, `backup ${file}`)
-  const backupTotal = [...backup.sections.values()].reduce((n, section) => n + section.entries.length, 0)
   if (local.blocks.length === 0) {
-    return { content: backupText, summary: { added: backupTotal, updated: 0, preserved: 0 } }
+    const addedKeys = []
+    for (const [secName, section] of backup.sections) {
+      for (const entry of section.entries) addedKeys.push(`${secName}.${entry.key}`)
+    }
+    addedKeys.sort()
+    return {
+      content: backupText,
+      summary: {
+        added: addedKeys.length,
+        updated: 0,
+        removed: 0,
+        preserved: 0,
+        addedKeys,
+        updatedKeys: [],
+        removedKeys: [],
+        preservedKeys: [],
+      },
+    }
   }
-  const summary = { added: 0, updated: 0, preserved: 0 }
+  const summary = {
+    added: 0,
+    updated: 0,
+    removed: 0,
+    preserved: 0,
+    addedKeys: [],
+    updatedKeys: [],
+    removedKeys: [],
+    preservedKeys: [],
+  }
   const out = [...local.preamble]
   const tally = merged => {
     summary.added += merged.added
     summary.updated += merged.updated
     summary.preserved += merged.preserved
+    summary.addedKeys.push(...merged.addedKeys)
+    summary.updatedKeys.push(...merged.updatedKeys)
+    summary.preservedKeys.push(...merged.preservedKeys)
   }
   for (const block of local.blocks) {
     if (!CREDENTIAL_SECTIONS.includes(block.key)) {
       out.push(block.header, ...block.body)
       continue
     }
-    const merged = mergeSection(local.sections.get(block.key), backup.sections.get(block.key))
+    const merged = mergeSection(block.key, local.sections.get(block.key), backup.sections.get(block.key))
     tally(merged)
     const header = block.value === '' || !merged.hasEntries ? block.header : `${block.header.slice(0, block.header.indexOf(':'))}:`
     out.push(header, ...merged.lines)
@@ -327,7 +374,7 @@ export function mergeCredentialsYaml(localText, backupText, file = '.credentials
   for (const block of backup.blocks) {
     if (localKeys.has(block.key)) continue
     if (CREDENTIAL_SECTIONS.includes(block.key)) {
-      const merged = mergeSection(null, backup.sections.get(block.key))
+      const merged = mergeSection(block.key, null, backup.sections.get(block.key))
       if (!merged.hasEntries) continue
       tally(merged)
       additions.push(`${block.key}:`, ...merged.lines)
@@ -336,10 +383,95 @@ export function mergeCredentialsYaml(localText, backupText, file = '.credentials
     }
   }
   out.push(...additions)
+  summary.addedKeys.sort()
+  summary.updatedKeys.sort()
+  summary.preservedKeys.sort()
   return {
     content: joinLines(out, local.eol, local.trailing || additions.length > 0),
     summary,
   }
+}
+
+export function diffCredentialKeys(specId, localText, backupText, mode = 'merge', file = '') {
+  const localStr = typeof localText === 'string' ? localText : ''
+  const backupStr = typeof backupText === 'string' ? backupText : ''
+  const isReplace = mode === 'replace'
+  if (specId === 'dotenv') {
+    const local = parseDotenv(localStr)
+    const backup = parseDotenv(backupStr)
+    const localMap = new Map()
+    for (const item of local.items) {
+      if (item.key) localMap.set(item.key, dotenvValue(item))
+    }
+    const backupMap = new Map()
+    for (const item of backup.items) {
+      if (item.key) backupMap.set(item.key, dotenvValue(item))
+    }
+    const addedKeys = []
+    const updatedKeys = []
+    const removedKeys = []
+    const preservedKeys = []
+    for (const [key, val] of backupMap) {
+      if (!localMap.has(key)) addedKeys.push(key)
+      else if (localMap.get(key) !== val) updatedKeys.push(key)
+    }
+    for (const key of localMap.keys()) {
+      if (!backupMap.has(key)) {
+        if (isReplace) removedKeys.push(key)
+        else preservedKeys.push(key)
+      }
+    }
+    addedKeys.sort()
+    updatedKeys.sort()
+    removedKeys.sort()
+    preservedKeys.sort()
+    return { addedKeys, updatedKeys, removedKeys, preservedKeys }
+  }
+  if (specId === 'credentials-yaml') {
+    try {
+      const local = localStr.trim() ? parseCredentialsYaml(localStr, `local ${file || '.credentials.yaml'}`) : { sections: new Map() }
+      const backup = backupStr.trim() ? parseCredentialsYaml(backupStr, `backup ${file || '.credentials.yaml'}`) : { sections: new Map() }
+      const addedKeys = []
+      const updatedKeys = []
+      const removedKeys = []
+      const preservedKeys = []
+      for (const secName of CREDENTIAL_SECTIONS) {
+        const localSec = local.sections.get(secName)
+        const backupSec = backup.sections.get(secName)
+        const baseIndent = localSec?.indent ?? backupSec?.indent ?? 2
+        const localIndent = localSec?.indent ?? baseIndent
+        const backupIndent = backupSec?.indent ?? baseIndent
+        const localMap = new Map()
+        for (const entry of localSec?.entries ?? []) {
+          localMap.set(entry.key, reindent(entry.lines, localIndent, baseIndent))
+        }
+        const backupMap = new Map()
+        for (const entry of backupSec?.entries ?? []) {
+          backupMap.set(entry.key, reindent(entry.lines, backupIndent, baseIndent))
+        }
+        for (const [key, lines] of backupMap) {
+          const full = `${secName}.${key}`
+          if (!localMap.has(key)) addedKeys.push(full)
+          else if (!sameLines(localMap.get(key), lines)) updatedKeys.push(full)
+        }
+        for (const key of localMap.keys()) {
+          if (!backupMap.has(key)) {
+            const full = `${secName}.${key}`
+            if (isReplace) removedKeys.push(full)
+            else preservedKeys.push(full)
+          }
+        }
+      }
+      addedKeys.sort()
+      updatedKeys.sort()
+      removedKeys.sort()
+      preservedKeys.sort()
+      return { addedKeys, updatedKeys, removedKeys, preservedKeys }
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 export function mergeCredentialFile(specId, localText, backupText, file) {

@@ -13,6 +13,7 @@ import { markdownToProseMirrorDoc, proseMirrorDocToMarkdown } from './editor-mar
 
 const {
   Button,
+  DiffBlock,
   Menu,
   Modal,
   Tooltip,
@@ -20,6 +21,7 @@ const {
   IconChevronDownOutlineRegular,
   IconChevronLeftOutlineRegular,
   IconCloseOutlineRegular,
+  IconFilesDiffOutlineRegular,
   IconTrashOutlineRegular,
 } = primitives
 
@@ -130,6 +132,19 @@ const EN = {
   srcLink: 'Link',
   srcTable: 'Table',
   srcCallout: 'Callout',
+  diffBtn: 'Diff',
+  diffBackEdit: 'Back to edit',
+  diffCodeLabel: 'Diff',
+  diffWrapLabel: 'Wrap lines',
+  diffUnwrapLabel: 'No wrap',
+  diffCopy: 'Copy diff',
+  diffCopied: 'Copied',
+  diffCollapseAria: 'Collapse diff',
+  diffExpandAria: 'Expand {n} hidden lines',
+  diffCollapse: 'Show less',
+  diffExpand: 'Show {n} more lines',
+  diffBaseLabel: 'v{v} → Draft',
+  conflictDiffLabel: 'Latest saved vs your draft',
 }
 
 const ZH = {
@@ -233,6 +248,19 @@ const ZH = {
   srcLink: '链接',
   srcTable: '表格',
   srcCallout: '提示框',
+  diffBtn: '对比改动',
+  diffBackEdit: '返回编辑',
+  diffCodeLabel: '差异',
+  diffWrapLabel: '自动换行',
+  diffUnwrapLabel: '取消换行',
+  diffCopy: '复制差异',
+  diffCopied: '已复制',
+  diffCollapseAria: '收起差异',
+  diffExpandAria: '展开其余 {n} 行',
+  diffCollapse: '收起',
+  diffExpand: '展开其余 {n} 行',
+  diffBaseLabel: 'v{v} → 当前草稿',
+  conflictDiffLabel: '远端最新版 vs 当前草稿',
 }
 
 const tf = (t, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
@@ -697,6 +725,8 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
     expectedVersion = 1,
     initialTitle = '',
     initialBody = '',
+    latestTitle = '',
+    latestBody = '',
     workspacePath = '',
     paperMaxWidth = 920,
     isNew = false,
@@ -717,6 +747,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
     const [codeCopyStatus, setCodeCopyStatus] = React.useState(false)
     const [sourceCopyStatus, setSourceCopyStatus] = React.useState(false)
     const [confirmDiscard, setConfirmDiscard] = React.useState(false)
+    const [showDiff, setShowDiff] = React.useState(false)
     const [, setEditorTick] = React.useState(0)
 
     const [slashState, setSlashState] = React.useState(null)
@@ -1066,11 +1097,11 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
     const triggerSave = () => {
       if (!canSave) return
       const editor = editorRef.current
-      const latestBody = mode === 'rich' && editor && !editor.isDestroyed
+      const nextBody = mode === 'rich' && editor && !editor.isDestroyed
         ? proseMirrorDocToMarkdown(editor.getJSON())
         : markdownRef.current
-      if (!latestBody.trim() || utf8ByteLength(latestBody) > MAX_DOC_BYTES) return
-      void onSave?.({ title: title.trim(), body: latestBody })
+      if (!nextBody.trim() || utf8ByteLength(nextBody) > MAX_DOC_BYTES) return
+      void onSave?.({ title: title.trim(), body: nextBody })
     }
 
     const requestCancel = () => {
@@ -1471,6 +1502,17 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
               onClick: () => switchMode('markdown'),
             }, h(IconEditorGlyph, { kind: 'source', size: 13 }), t('modeSource'))),
             h('span', { className: statCls }, statLabel),
+            !isNew && dirty && DiffBlock ? h(Button, {
+              size: 'sm',
+              variant: showDiff ? 'outline' : 'ghost',
+              icon: IconFilesDiffOutlineRegular ? h(IconFilesDiffOutlineRegular, { size: 13 }) : null,
+              onClick: () => {
+                if (!showDiff && mode === 'rich' && editor && !editor.isDestroyed) {
+                  setMarkdownBody(proseMirrorDocToMarkdown(editor.getJSON()))
+                }
+                setShowDiff(v => !v)
+              },
+            }, showDiff ? t('diffBackEdit') : t('diffBtn')) : null,
             wrapTip(tf(t, 'saveShortcut', { key: saveShortcutKey }), h(Button, {
               size: 'sm',
               variant: 'primary',
@@ -1543,16 +1585,60 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
             size: 'sm',
             variant: 'outline',
             onClick: async () => {
-              const latestBody = mode === 'rich' && editor && !editor.isDestroyed
+              const latestDraft = mode === 'rich' && editor && !editor.isDestroyed
                 ? proseMirrorDocToMarkdown(editor.getJSON())
                 : markdownRef.current
-              const ok = await copyToClipboard?.(latestBody)
+              const ok = await copyToClipboard?.(latestDraft)
               setCopyStatus(ok ? 'copied' : 'copyFailed')
             },
           }, t('copyDraft')),
           copyStatus ? h('span', { role: 'status' }, t(copyStatus)) : null) : null) : null,
 
-      h('div', { className: 'mme-scroll' },
+      conflict && DiffBlock && (latestBody || latestTitle) ? (() => {
+        const curDraftBody = mode === 'rich' && editor && !editor.isDestroyed
+          ? proseMirrorDocToMarkdown(editor.getJSON())
+          : markdownBody
+        const cDiffs = []
+        if (latestTitle && latestTitle !== title) cDiffs.push({ path: t('titleAria'), oldText: latestTitle, newText: title })
+        if (latestBody !== curDraftBody) cDiffs.push({ path: t('conflictDiffLabel'), oldText: latestBody, newText: curDraftBody })
+        return cDiffs.length > 0 ? h('div', { style: { padding: '8px 20px 0' } },
+          h(DiffBlock, {
+            diffs: cDiffs,
+            maxLines: 14,
+            labels: {
+              codeLabel: t('diffCodeLabel'),
+              wrapLabel: t('diffWrapLabel'),
+              unwrapLabel: t('diffUnwrapLabel'),
+              copy: t('diffCopy'),
+              copied: t('diffCopied'),
+              collapseAria: t('diffCollapseAria'),
+              expandAria: n => tf(t, 'diffExpandAria', { n }),
+              collapse: t('diffCollapse'),
+              expand: n => tf(t, 'diffExpand', { n }),
+            },
+          })) : null
+      })() : null,
+
+      showDiff && !isNew && DiffBlock ? h('div', { className: 'mme-scroll' },
+        h('article', { className: 'mme-paper' },
+          h(DiffBlock, {
+            diffs: [
+              ...(titleDirty ? [{ path: t('titleAria'), oldText: initialTitle, newText: title }] : []),
+              ...(bodyDirty ? [{ path: tf(t, 'diffBaseLabel', { v: expectedVersion }), oldText: initialBody, newText: markdownBody }] : []),
+            ],
+            maxLines: 32,
+            labels: {
+              codeLabel: t('diffCodeLabel'),
+              wrapLabel: t('diffWrapLabel'),
+              unwrapLabel: t('diffUnwrapLabel'),
+              copy: t('diffCopy'),
+              copied: t('diffCopied'),
+              collapseAria: t('diffCollapseAria'),
+              expandAria: n => tf(t, 'diffExpandAria', { n }),
+              collapse: t('diffCollapse'),
+              expand: n => tf(t, 'diffExpand', { n }),
+            },
+          }))) : h('div', { className: 'mme-scroll' },
         h('article', { className: 'mme-paper' },
           h('div', { className: 'mme-title-wrap' },
             h('textarea', {

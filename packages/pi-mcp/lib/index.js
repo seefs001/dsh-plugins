@@ -204,9 +204,10 @@ export async function apply(ctx, config = {}) {
     return entries
   }
 
+  const emptyDiff = () => ({ added: [], removed: [], updated: [] })
   let reconciling = false
   const reconcile = async () => {
-    if (disposed) return
+    if (disposed) return emptyDiff()
     reconciling = true
     try {
       let entries
@@ -214,21 +215,22 @@ export async function apply(ctx, config = {}) {
         entries = await read()
       } catch (error) {
         logger.warn(`pi-mcp: cannot read ${file}; keeping current servers: ${errorMessage(error)}`)
-        return
+        return emptyDiff()
       }
-      if (disposed) return
-      await reconcileServers(active, entries, {
+      if (disposed) return emptyDiff()
+      const res = await reconcileServers(active, entries, {
         register: (server, entry) => ctx.mcpManager.register(server, entry),
         logger,
         isDisposed: () => disposed,
       })
+      return { added: res.added, removed: res.removed, updated: res.updated }
     } finally {
       reconciling = false
     }
   }
 
   const enqueue = () => {
-    running = running.then(reconcile, reconcile)
+    running = running.then(() => reconcile(), () => reconcile())
     return running
   }
 
@@ -321,7 +323,9 @@ export async function apply(ctx, config = {}) {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
         if (url.searchParams.get('reload') === '1') {
           clearTimeout(timer)
-          enqueue()
+          const diff = await enqueue()
+          sendJson(res, 200, { ...statePayload(), diff })
+          return
         }
         await running
         sendJson(res, 200, statePayload())

@@ -41,7 +41,7 @@ import {
   resolveDshHome,
   scanAllowlistedDshFs,
 } from './dsh-fs.js'
-import { mergeCredentialFile, sha256Hex } from './merge-files.js'
+import { diffCredentialKeys, mergeCredentialFile, sha256Hex } from './merge-files.js'
 
 const SELF_ENTRY_ID = 'config-backup'
 const STALE_MESSAGE = 'Changed on disk since preview; re-preview before applying'
@@ -167,8 +167,25 @@ function resolveCredentialMode(request, tableMode) {
 }
 
 function resolveCredentialTarget(spec, current, backupContent, mode) {
-  if (mode === 'replace' || current === null) return { content: backupContent, summary: null }
-  return mergeCredentialFile(spec.id, current, backupContent, spec.relPath)
+  if (mode === 'replace' || current === null) {
+    return {
+      content: backupContent,
+      summary: null,
+      keyDiff: diffCredentialKeys(spec.id, current, backupContent, mode, spec.relPath),
+    }
+  }
+  const merged = mergeCredentialFile(spec.id, current, backupContent, spec.relPath)
+  return {
+    ...merged,
+    keyDiff: merged.summary
+      ? {
+        addedKeys: merged.summary.addedKeys ?? [],
+        updatedKeys: merged.summary.updatedKeys ?? [],
+        removedKeys: merged.summary.removedKeys ?? [],
+        preservedKeys: merged.summary.preservedKeys ?? [],
+      }
+      : diffCredentialKeys(spec.id, current, backupContent, mode, spec.relPath),
+  }
 }
 
 function expectedHashOf(expectedHashes, group, id) {
@@ -725,6 +742,7 @@ export async function previewImport(ctx, request = {}) {
         ...base,
         status: unchanged ? 'unchanged' : current === null ? 'new' : 'modified',
         mergeSummary: target.summary,
+        keyDiff: target.keyDiff ?? null,
       })
     } catch (error) {
       credentials.push({
@@ -732,6 +750,7 @@ export async function previewImport(ctx, request = {}) {
         status: 'incompatible',
         reason: error?.message ?? String(error),
         mergeSummary: null,
+        keyDiff: null,
       })
     }
   }

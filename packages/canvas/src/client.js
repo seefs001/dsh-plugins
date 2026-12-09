@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
         discardBody: 'Your edits have not been saved.',
         discardGo: 'Discard & Continue',
         diskChanged: 'File changed on disk.',
+        compareDisk: 'Compare with disk',
         reload: 'Reload',
         stateReset: 'State reset',
         refresh: 'Refresh',
@@ -168,6 +169,7 @@ window.__ModuleLoader__.load({
         discardBody: '改动尚未保存。',
         discardGo: '放弃并继续',
         diskChanged: '文件已在磁盘上变更',
+        compareDisk: '对比磁盘最新版',
         reload: '重新加载',
         stateReset: '状态已重置',
         refresh: '刷新',
@@ -275,27 +277,15 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M8.75 11.25h1.75' }))
     }
 
-    const DIR = '.dsh/canvases'
-    const EXT = { react: '.canvas.tsx', html: '.canvas.html', svg: '.canvas.svg' }
     const KIND = { react: 'TSX', html: 'HTML', svg: 'SVG' }
     const TEMPLATES = [
-      { id: 'starter', kind: 'react', slug: 'overview', key: 'tplStarter' },
-      { id: 'repo-radar', kind: 'react', slug: 'repo-radar', key: 'tplRadar' },
-      { id: 'html-prototype', kind: 'html', slug: 'prototype', key: 'tplHtml' },
-      { id: 'svg-starter', kind: 'svg', slug: 'diagram', key: 'tplSvg' },
+      { id: 'starter', key: 'tplStarter' },
+      { id: 'repo-radar', key: 'tplRadar' },
+      { id: 'html-prototype', key: 'tplHtml' },
+      { id: 'svg-starter', key: 'tplSvg' },
     ]
-    const EXT_RE = /\.canvas\.(?:tsx|html|svg)$/i
-    const stripExt = name => String(name ?? '').trim().replace(EXT_RE, '')
+    const stripExt = name => String(name ?? '').trim().replace(/\.canvas\.(?:tsx|html|svg)$/i, '')
     const kindLabel = c => KIND[c.kind] ?? KIND.react
-    const relOf = c => String(c.relativePath ?? '').replace(/\\/g, '/').toLowerCase()
-    const isTaken = (canvases, rel) => canvases.some(c => relOf(c) === rel.toLowerCase())
-    function pickAvailableName(base, kind, canvases) {
-      for (let i = 1; ; i++) {
-        const slug = i > 1 ? `${base}-${i}` : base
-        if (!isTaken(canvases, `${DIR}/${slug}${EXT[kind] ?? EXT.react}`)) return slug
-      }
-    }
-    const pickName = (tp, canvases) => pickAvailableName(tp.slug, tp.kind, canvases)
     const ic = (name, fallback, size = 14) => {
       const C = primitives?.[`Icon${name}OutlineRegular`]
       return C ? h(C, { size, 'aria-hidden': 'true' }) : h('span', { 'aria-hidden': 'true' }, fallback)
@@ -464,30 +454,6 @@ window.__ModuleLoader__.load({
     function buildSrcDoc(nonce) {
       const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'`
       return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${SANDBOX_UTILITY_CSS}</style></head><body><div id="dsh-canvas-root"></div><script nonce="${nonce}">(${sandboxBootstrap.toString()})();</script></body></html>`
-    }
-
-    function triggerDownload(filename, content, mime) {
-      const blob = new Blob([content], { type: mime })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.append(a)
-      a.click()
-      a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-    }
-
-    function buildStandaloneExport(canvas, runtime, theme, liveData) {
-      if (canvas.kind === 'html' || canvas.kind === 'svg') return canvas.source
-      const payload = JSON.stringify({
-        theme,
-        state: canvas.state ?? {},
-        data: liveData ?? { files: {}, globs: {}, host: {} },
-        code: canvas.compiled ?? '',
-      }).replace(/</g, '\\u003c')
-      const safeRuntime = String(runtime ?? '').replace(/<\/script/gi, '<\\/script')
-      return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${canvas.title}</title><style>${SANDBOX_UTILITY_CSS}</style></head><body><div id="dsh-canvas-root"></div><script>${safeRuntime}</script><script>(function(){var p=${payload};var noopPort={localOnly:true,postMessage:function(){}};window.__DSH_CANVAS_RUNTIME__.init(noopPort,p.theme,p.state,p.data);var fn=new Function('require','module','exports','React',p.code);window.__DSH_CANVAS_RUNTIME__.mountCanvas(fn,'export');})();</script></body></html>`
     }
 
     let runtimePromise = null
@@ -1095,9 +1061,18 @@ window.__ModuleLoader__.load({
           const expandable = state !== 'preparing' && Boolean(formattedOutput)
           const open = expanded && expandable
 
+          const hasDiff = !running && payload?.revision > 1 && payload?.prevRevision != null
+          const ds = payload?.diffStats
           const openCard = event => {
             event?.stopPropagation?.()
             openSidebar(payload?.path ? { path: payload.path } : undefined)
+          }
+          const openDiffCard = event => {
+            event?.stopPropagation?.()
+            openSidebar({
+              ...(payload?.path ? { path: payload.path } : {}),
+              compare: { fromRev: payload.prevRevision, toRev: payload.revision },
+            })
           }
 
           const DisclosureRow = primitives?.DisclosureRow
@@ -1105,7 +1080,8 @@ window.__ModuleLoader__.load({
           const InspectButton = primitives?.InspectButton
           const shimmer = (content, props) => (TextShimmer ? h(TextShimmer, props ?? null, content) : h('span', props ?? null, content))
           const openBtn = !running && h('div', { className: DisclosureRow ? 'cv-toolcard-actions is-acc' : 'cv-toolcard-actions' },
-            h('button', { type: 'button', className: 'cv-tv-open', onClick: openCard }, t('openInCanvas')))
+            h('button', { type: 'button', className: 'cv-tv-open', onClick: openCard }, t('openInCanvas')),
+            hasDiff && h('button', { type: 'button', className: 'cv-tv-open', onClick: openDiffCard }, t('diff')))
 
           const row = DisclosureRow
             ? h(DisclosureRow, {
@@ -1124,7 +1100,10 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'cv-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
                   h('span', { className: `cv-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
                     shimmer(summary))) : null,
-                suffix ? shimmer(`· ${suffix}`, { className: 'cv-tv-suffix' }) : null),
+                suffix ? shimmer(`· ${suffix}`, { className: 'cv-tv-suffix' }) : null,
+                hasDiff && ds && h('span', { className: 'cv-tv-diff', 'aria-label': `+${ds.added ?? 0} -${ds.removed ?? 0}` },
+                  h('span', { className: 'cv-stat-add' }, `+${ds.added ?? 0}`),
+                  h('span', { className: 'cv-stat-del' }, `−${ds.removed ?? 0}`))),
             },
             open ? h('div', { className: 'cv-tv-body' },
               h('div', { className: 'cv-tv-io' },
@@ -1155,6 +1134,7 @@ window.__ModuleLoader__.load({
           const [runtimeErr, setRuntimeErr] = React.useState('')
           const [toast, setToast] = React.useState(null)
           const [initialCompare, setInitialCompare] = React.useState(null)
+          const [focusHistorySeq, setFocusHistorySeq] = React.useState(0)
           const [fullscreen, setFullscreen] = React.useState(false)
           const [dockMode, setDockMode] = React.useState(false)
           const [lightbox, setLightbox] = React.useState(null)
@@ -1230,19 +1210,31 @@ window.__ModuleLoader__.load({
             })
           }, [canvases])
 
+          const openDiff = (fromRev, toRev, targetPath = active?.path) => {
+            const seq = ++toastSeqRef.current
+            setInitialCompare({ path: targetPath, fromRev, toRev, seq })
+            if (dockMode) setFocusHistorySeq(seq)
+            else setView('history')
+          }
+
           const select = path => {
             setRuntimeErr('')
             op({ action: 'select', path }).catch(err => flash(err.message))
           }
-          const switchTo = path => {
-            if (!path) return
+          const switchTo = (path, after) => {
+            if (!path) {
+              after?.()
+              return
+            }
             if (path === active?.path) {
               setManaging(false)
+              after?.()
               return
             }
             guard(() => {
               setManaging(false)
               select(path)
+              after?.()
             })
           }
 
@@ -1250,7 +1242,9 @@ window.__ModuleLoader__.load({
             const navigation = tab?.navigation
             if (!visible || !navigation || handledNavigation.current === navigation.revision) return
             handledNavigation.current = navigation.revision
-            switchTo(navigation.params?.path)
+            const cmp = navigation.params?.compare
+            const targetPath = navigation.params?.path
+            switchTo(targetPath, cmp ? () => openDiff(cmp.fromRev, cmp.toRev, targetPath) : undefined)
           }, [visible, tab?.navigation?.revision])
 
           React.useEffect(() => {
@@ -1260,7 +1254,7 @@ window.__ModuleLoader__.load({
               setDraft('')
               setDirty(false)
               setDiskChanged(false)
-              setInitialCompare(null)
+              setInitialCompare(prev => (prev?.path ? prev : null))
               setRuntimeErr('')
               setActionQueue([])
               return
@@ -1269,7 +1263,7 @@ window.__ModuleLoader__.load({
               setDraft(active.source)
               setDirty(false)
               setDiskChanged(false)
-              setInitialCompare(null)
+              setInitialCompare(prev => (prev?.path === active.path ? prev : null))
               setActionQueue([])
             } else if (!dirty) {
               setDraft(active.source)
@@ -1301,7 +1295,7 @@ window.__ModuleLoader__.load({
             await op({ action: 'create', template, unique: true })
             setView('preview')
           })
-          const openCreate = () => guard(() => setDialog({ type: 'create', templateId: TEMPLATES[0].id, name: pickName(TEMPLATES[0], canvases), touched: false }))
+          const openCreate = () => guard(() => setDialog({ type: 'create', templateId: TEMPLATES[0].id, name: null, touched: false }))
           const openRename = c => {
             const go = () => setDialog({ type: 'rename', target: c, name: stripExt(c.name) })
             if (c.path === active?.path) guard(go)
@@ -1359,14 +1353,11 @@ window.__ModuleLoader__.load({
           const handleExport = async () => {
             if (!active) return
             try {
-              const runtime = active.kind === 'react' ? await loadRuntime() : ''
-              const content = buildStandaloneExport(active, runtime, readHostTheme(scheme), liveDataRef.current)
-              const ext = active.kind === 'svg' ? 'svg' : 'html'
-              triggerDownload(
-                `${stripExt(active.name)}.${ext}`,
-                content,
-                active.kind === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/html;charset=utf-8',
-              )
+              const [dockMod, runtime] = await Promise.all([
+                dockChunk.load(),
+                active.kind === 'react' ? loadRuntime() : Promise.resolve(''),
+              ])
+              dockMod.exportCanvas(active, runtime, readHostTheme(scheme), liveDataRef.current, SANDBOX_UTILITY_CSS)
               flash(t('exported'))
             } catch (err) {
               flash(err.message)
@@ -1744,7 +1735,9 @@ window.__ModuleLoader__.load({
           const renderSourcePane = () => h('div', { className: 'cv-scroll' },
             diskChanged && h('div', { className: 'cv-notice cv-inline', role: 'status' },
               h('span', null, t('diskChanged')),
-              textBtn(t('reload'), () => guard(discardEdits), { icon: ic('Refresh', '') })),
+              h('div', { className: 'cv-row-wrap' },
+                textBtn(t('compareDisk'), () => openDiff(active.revision, 'draft'), { variant: 'ghost', icon: ic('FilesDiff', '') }),
+                textBtn(t('reload'), () => guard(discardEdits), { icon: ic('Refresh', '') }))),
             h('div', { className: 'cv-editor-bar' },
               h('span', { className: 'cv-row' },
                 FileTypeIconComp && active.relativePath ? h(FileTypeIconComp, { path: active.relativePath, size: 15, className: 'cv-ft-icon' }) : null,
@@ -1753,10 +1746,7 @@ window.__ModuleLoader__.load({
                   : h('span', { className: 'cv-editor-path cv-ellipsis' }, active.relativePath)),
               h('div', { className: 'cv-row-wrap' },
                 dirty && (TagComp ? h(TagComp, { tone: 'warning' }, t('unsaved')) : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('unsaved'))),
-                dirty && textBtn(t('diff'), () => {
-                  setInitialCompare({ fromRev: active.revision, toRev: 'draft', seq: Date.now() })
-                  if (!dockMode) setView('history')
-                }, { variant: 'ghost', icon: ic('FilesDiff', '') }),
+                dirty && textBtn(t('diff'), () => openDiff(active.revision, 'draft'), { variant: 'ghost', icon: ic('FilesDiff', '') }),
                 dirty && textBtn(t('discard'), () => guard(discardEdits), { variant: 'ghost' }),
                 textBtn(t('copy'), () => handleAction({ type: 'copyText', text: draft }), { icon: ic('Copy', '') }),
                 textBtn(saving ? t('saving') : t('save'), handleSave, { primary: true, icon: ic('Save', ''), disabled: saving || !dirty }))),
@@ -1804,6 +1794,7 @@ window.__ModuleLoader__.load({
                   ? h(loadedDock.CanvasDockWorkspace, {
                     active,
                     canvases,
+                    focusHistorySeq,
                     renderPreview: renderPreviewPane,
                     renderSource: renderSourcePane,
                     renderHistory: renderHistoryPane,
@@ -1968,7 +1959,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.cv-anchor-wrap,.cv-anchor,.cv,.cv-tv{--cv-l1:var(--dsw-alias-label-primary);--cv-l2:var(--dsw-alias-label-secondary);--cv-l3:var(--dsw-alias-label-tertiary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-cb:var(--dsw-alias-markdown-code-block);--cv-rx:var(--dsw-radius-xs);--cv-r:var(--dsw-radius-sm);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);--cv-ac:var(--dsw-alias-state-business-primary)}.cv-panel,.cv-mgr,.cv-list,.cv-item-text,.cv-form,.cv-chip,.cv-body,.cv-frame-wrap,.cv-scroll,.cv-empty,.cv-diag-list,.cv-tv,.cv-tv-body{display:flex;flex-direction:column}.cv-head,.cv-row,.cv-row-wrap,.cv-sw,.cv-mgr-bar,.cv-item,.cv-item-main,.cv-inline,.cv-banner,.cv-iterate,.cv-editor-bar,.cv-diag-meta,.cv-dialog-head{display:flex;align-items:center}.cv-anchor-wrap,.cv-anchor,.cv-trigger,.cv-pill,.cv-tools,.cv-ai-toggle,.cv-toolcard-actions,.cv-tv-open,.cv-fallback-btn{display:inline-flex;align-items:center}.cv-trigger svg,.cv-tab-icon,.cv-ft-icon,.cv-meta-item,.cv-pill,.cv-head,.cv-chev,.cv-err-dot,.cv-tools,.cv-ai-toggle,.cv-icon.cv-icon,.cv-mgr-bar,.cv-search,.cv-batch-check,.cv-acts,.cv-tabs-bar,.cv-banner,.cv-notice,.cv-iterate,.cv-dialog-head,.cv-toolcard-actions,.cv-tv-sep,.cv-tv-suffix{flex:none}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-item-main,.cv-item-text,.cv-sw,.cv-frame,.cv-iterate-input,.cv-empty{flex:1 1 0}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-panel{min-height:0}.cv-anchor-wrap,.cv-anchor,.cv,.cv-frame-wrap,.cv-ellipsis,.cv-row,.cv-row-wrap,.cv-sw,.cv-item-main,.cv-item-text,.cv-meta,.cv-iterate-input,.cv-tv,.cv-tv-row,.cv-tv-body,.cv-tv-summary,.cv-tv-io-text{min-width:0}.cv-list,.cv-scroll,.cv-tv-io-sec{overscroll-behavior:contain}.cv-anchor,.cv-trigger,.cv-sw,.cv-item,.cv-chip,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-pre,.cv-fallback-btn{border-radius:var(--cv-r)}.cv-pill,.cv-tv-open{border-radius:999px}.cv-tv-io{border-radius:var(--dsw-radius-lg)}.cv-hint,.cv-editor-path,.cv-textarea,.cv-diag-meta,.cv-pre{font-family:var(--cv-m)}.cv-pre,.cv-tv-io{border:var(--cv-b1)}.cv-textarea,.cv-diag,.cv-fallback-btn{border:var(--cv-b2)}.cv-panel,.cv-frame,.cv-tv-open{background:var(--cv-bg)}.cv-iterate,.cv-diag,.cv-dialog-head,.cv-fallback-btn,.cv-notice{background:var(--cv-cf)}.cv-textarea,.cv-pre,.cv-tv-io{background:var(--cv-cb)}.cv-pre,.cv-tv-io-text{white-space:pre-wrap;word-break:break-word}.cv-grow,.cv-chip,.cv-warn,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-fallback-btn{font-size:12px}.cv-count,.cv-pill,.cv-meta,.cv-diag-meta,.cv-tv-open{font-size:11px}.cv-ai-label,.cv-chip span,.cv-hint,.cv-editor-path,.cv-pre{font-size:11.5px}.cv-tabs-bar{margin:8px 14px}.cv-banner,.cv-notice{margin:0 14px 8px}.cv-trigger,.cv{box-sizing:border-box}.cv-anchor,.cv-trigger,.cv-sw,.cv-ellipsis,.cv-meta,.cv-body,.cv-frame-wrap,.cv-tv-summary{overflow:hidden}.cv-inline,.cv-banner,.cv-editor-bar,.cv-dialog-head{justify-content:space-between}.cv-list,.cv-form :is(p,ul),.cv-diag-list{list-style:none;margin:0;padding:0}.cv-pill,.cv-sw,.cv-ai-label,.cv-item-text,.cv-empty h2{font-weight:500}.cv-trigger[aria-pressed=true],.cv,.cv-textarea,.cv-empty h2,.cv-fallback-btn{color:var(--cv-l1)}.cv-mode,.cv-pill[data-tone=neutral],.cv-ai-label,.cv-icon.cv-icon,.cv-grow,.cv-muted,.cv-notice,.cv-tv-io-text,.cv-tv-open{color:var(--cv-l2)}.cv-trigger,.cv-count,.cv-tab-icon,.cv-chev,.cv-meta,.cv-chip span,.cv-hint,.cv-editor-path,.cv-empty{color:var(--cv-l3)}.cv-icon.cv-icon[data-danger],.cv-err,.cv-warn,.cv-btn-danger.cv-btn-danger,.cv-banner,.cv-diag-meta,.cv-tv-summary.is-err,.cv-tv-io-text[data-error]{color:var(--cv-e)}.cv-diag-meta[data-severity=warning]{color:var(--dsw-alias-state-warn-label)}.cv-trigger,:where(.cv) button,.cv-tv-open{cursor:pointer}.cv-anchor-wrap{gap:6px;max-width:100%}.cv-anchor{max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{gap:6px;max-width:100%;margin:0;padding:1px 8px;border:0;background:0 0;font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}.cv-trigger[data-compact]{padding:1px 4px}.cv-trigger:not(:last-child){border-radius:var(--cv-r) 0 0 var(--cv-r)}.cv-trigger svg{width:14px;height:14px}.cv-open-panel{min-width:26px;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2);border-radius:0 var(--cv-r) var(--cv-r) 0;padding:1px 5px}.cv-mode{font-size:.92em}.cv-trigger[aria-pressed=true]{background:var(--dsw-alias-button-ghost-active-fill)}.cv-count{font-weight:400;font-variant-numeric:tabular-nums}.cv{font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{background:0 0;border:0;padding:0;text-align:left}.cv-trigger:focus-visible,.cv :focus-visible,.cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--cv-ac));outline-offset:-2px}.cv-tv-open:focus-visible{outline-offset:1px}.cv-ellipsis{white-space:nowrap;text-overflow:ellipsis}.cv-pill{gap:4px;height:20px;padding:0 7px}.cv-pill[data-tone=neutral]{background:var(--cv-mp)}.cv-panel{height:100%;container-type:inline-size}.cv-head{gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row,.cv-inline,.cv-banner,.cv-editor-bar,.cv-diag-meta,.cv-form,.cv-foot,.cv-item-main{gap:8px}.cv-row-wrap,.cv-mgr-bar,.cv-chips,.cv-diag-list,.cv-iterate,.cv-sw,.cv-ai-toggle,.cv-meta{gap:6px}.cv-row-wrap,.cv-mgr-bar,.cv-editor-bar,.cv-dialog-head{flex-wrap:wrap}.cv-sw{height:28px;padding:0 8px}.cv-sw:disabled{cursor:default}.cv-chev{display:inline-flex}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools,.cv-list,.cv-toolcard-actions{gap:4px}.cv-ai-label,.cv-text-btn{white-space:nowrap}.cv-icon.cv-icon{width:28px;height:28px;padding:0}.cv-icon.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--cv-l1)}.cv-fallback-btn{height:28px;padding:0 10px;gap:5px;white-space:nowrap}.cv-iter-btn.cv-iter-btn{height:32px}.cv-tabs-bar [role=tab]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cv-tabs-fallback{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;padding:2px;border-radius:var(--dsw-radius-md);background:var(--cv-h)}.cv-tabs-fallback button{height:30px;padding:0 8px;border-radius:var(--cv-r);text-align:center;font-size:12.5px;color:var(--cv-l2)}.cv-tabs-fallback button[aria-selected=true]{background:var(--dsw-alias-bg-layer-1);color:var(--cv-l1);font-weight:500}.cv-path-lbl{flex:1 1 0;min-width:0;font-size:11px;color:var(--cv-l3)}.cv-path-lbl span{color:inherit}.cv-mgr-bar{padding:8px 10px}.cv-grow{flex:1 1 auto}.cv-search{margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{overflow-y:auto;padding:0 10px calc(16px + env(safe-area-inset-bottom))}.cv-item{border:.5px solid transparent}.cv-item[data-active]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{padding-left:8px}.cv-batch-check label{gap:0}.cv-batch-check label>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{padding:6px 8px}.cv-meta{display:flex;align-items:center;white-space:nowrap;font-weight:400}.cv-acts{display:inline-flex;gap:2px;padding-right:4px}.cv-tv:focus-within>.cv-toolcard-actions{opacity:1}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.cv-chip{padding:8px 10px;border:var(--cv-b3)}.cv-chip[aria-checked=true]{border-color:var(--cv-ac)}.cv-hint{word-break:break-all}.cv-muted{margin:0}.cv-scroll>.cv-notice{margin:0}.cv-foot{display:flex;justify-content:flex-end}.cv-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cv-banner{padding:7px 10px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent)}.cv-notice{padding:6px 10px}.cv-frame-wrap,.cv-tv{position:relative}.cv-frame{width:1px;min-width:100%;max-width:100%;height:100%;border:0}.cv-scroll{overflow-y:auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom));gap:12px}.cv-iterate{padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:var(--cv-b1)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;line-height:18px;resize:none;tab-size:2}.cv-empty{align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center}.cv-empty h2{margin:0;font-size:15px}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag{padding:8px 10px}.cv-diag-meta{margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;line-height:17px;overflow-x:auto}.cv-dialog-head{gap:10px;padding:10px 14px;border-bottom:var(--cv-b1)}.cv-tv{--cv-c:var(--dsw-alias-label-caption);--cv-th:calc(24px + var(--dsh-content-font-delta,0px))}.cv-tv-sep{width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cv-c)}.cv-tv-summary,.cv-tv-suffix{font-size:var(--dsh-content-font-size-secondary,13px);line-height:var(--cv-th);white-space:nowrap}.cv-tv-summary{flex:0 1 auto;text-overflow:ellipsis}.cv-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label)}.cv-tv-suffix{margin-left:4px}.cv-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;font:var(--dsw-font-markdown-code-block-small)}.cv-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.cv-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--cv-r)}.cv-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.cv-tv-io-label{position:sticky;top:0;align-self:start;color:var(--cv-c)}.cv-toolcard-actions{position:absolute;top:0;right:0;height:var(--cv-th);padding-left:20px;background:linear-gradient(to right,transparent,var(--cv-bg) 18px);opacity:0;transition:opacity 100ms ease}.cv-toolcard-actions.is-acc{position:static;height:auto;padding-left:4px;background:none;opacity:1}.cv-tv-open{height:20px;padding:0 8px;border:var(--cv-b3);corner-shape:round;font-family:inherit;line-height:16px;white-space:nowrap}@media (hover:hover){.cv-trigger:hover{background:var(--cv-h);color:var(--cv-l2)}:is(.cv-sw,.cv-chip,.cv-item,.cv-fallback-btn):hover:not(:disabled){background:var(--cv-h)}.cv-acts{opacity:0}.cv-item:hover .cv-acts,.cv-acts:focus-within,.cv-tv:hover>.cv-toolcard-actions{opacity:1}.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--cv-l1)}}@media (hover:none){.cv-toolcard-actions:not(.is-acc){position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}@container (max-width:460px){.cv-ai-label,.cv-head-opt{display:none}.cv-tabs-bar{margin:8px 10px}.cv-tabs-bar [role=tab]{padding:0 6px;font-size:12.5px}}@media (max-width:600px){.cv-anchor-wrap,.cv-anchor{flex:none}.cv-trigger{min-height:26px;gap:4px;padding:1px 5px}.cv-trigger[data-compact]{padding:1px 4px}.cv-open-panel{padding:1px 5px}.cv-trigger-label,.cv-mode,.cv-ai-label,.cv-head-opt{display:none}.cv-tabs-bar{margin:8px 10px}.cv-tabs-bar [role=tab]{padding:0 6px;font-size:12.5px}}@media (pointer:coarse){.cv-textarea,.cv .cv-iterate-input,.cv input,.cv select{font-size:16px}.cv-icon.cv-icon{width:36px;height:36px}.cv-iter-btn.cv-iter-btn{height:36px}.cv-sw{min-height:36px}.cv-item-main{min-height:40px}.cv-trigger{min-height:30px}.cv-tv-open{min-height:28px;padding:0 10px}}@media (prefers-reduced-motion:reduce){.cv-toolcard-actions,.cv-trigger,.cv-chev{transition:none}}` },
+      'client.css': { text: () => `.cv-anchor-wrap,.cv-anchor,.cv,.cv-tv{--cv-l1:var(--dsw-alias-label-primary);--cv-l2:var(--dsw-alias-label-secondary);--cv-l3:var(--dsw-alias-label-tertiary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-cb:var(--dsw-alias-markdown-code-block);--cv-rx:var(--dsw-radius-xs);--cv-r:var(--dsw-radius-sm);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);--cv-ac:var(--dsw-alias-state-business-primary)}.cv-panel,.cv-mgr,.cv-list,.cv-item-text,.cv-form,.cv-chip,.cv-body,.cv-frame-wrap,.cv-scroll,.cv-empty,.cv-diag-list,.cv-tv,.cv-tv-body{display:flex;flex-direction:column}.cv-head,.cv-row,.cv-row-wrap,.cv-sw,.cv-mgr-bar,.cv-item,.cv-item-main,.cv-inline,.cv-banner,.cv-iterate,.cv-editor-bar,.cv-diag-meta,.cv-dialog-head{display:flex;align-items:center}.cv-anchor-wrap,.cv-anchor,.cv-trigger,.cv-pill,.cv-tools,.cv-ai-toggle,.cv-toolcard-actions,.cv-tv-open,.cv-fallback-btn{display:inline-flex;align-items:center}.cv-trigger svg,.cv-tab-icon,.cv-ft-icon,.cv-meta-item,.cv-pill,.cv-head,.cv-chev,.cv-err-dot,.cv-tools,.cv-ai-toggle,.cv-icon.cv-icon,.cv-mgr-bar,.cv-search,.cv-batch-check,.cv-acts,.cv-tabs-bar,.cv-banner,.cv-notice,.cv-iterate,.cv-dialog-head,.cv-toolcard-actions,.cv-tv-sep,.cv-tv-suffix{flex:none}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-item-main,.cv-item-text,.cv-sw,.cv-frame,.cv-iterate-input,.cv-empty{flex:1 1 0}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-panel{min-height:0}.cv-anchor-wrap,.cv-anchor,.cv,.cv-frame-wrap,.cv-ellipsis,.cv-row,.cv-row-wrap,.cv-sw,.cv-item-main,.cv-item-text,.cv-meta,.cv-iterate-input,.cv-tv,.cv-tv-row,.cv-tv-body,.cv-tv-summary,.cv-tv-io-text{min-width:0}.cv-list,.cv-scroll,.cv-tv-io-sec{overscroll-behavior:contain}.cv-anchor,.cv-trigger,.cv-sw,.cv-item,.cv-chip,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-pre,.cv-fallback-btn{border-radius:var(--cv-r)}.cv-pill,.cv-tv-open{border-radius:999px}.cv-tv-io{border-radius:var(--dsw-radius-lg)}.cv-hint,.cv-editor-path,.cv-textarea,.cv-diag-meta,.cv-pre{font-family:var(--cv-m)}.cv-pre,.cv-tv-io{border:var(--cv-b1)}.cv-textarea,.cv-diag,.cv-fallback-btn{border:var(--cv-b2)}.cv-panel,.cv-frame,.cv-tv-open{background:var(--cv-bg)}.cv-iterate,.cv-diag,.cv-dialog-head,.cv-fallback-btn,.cv-notice{background:var(--cv-cf)}.cv-textarea,.cv-pre,.cv-tv-io{background:var(--cv-cb)}.cv-pre,.cv-tv-io-text{white-space:pre-wrap;word-break:break-word}.cv-grow,.cv-chip,.cv-warn,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-fallback-btn{font-size:12px}.cv-count,.cv-pill,.cv-meta,.cv-diag-meta,.cv-tv-open{font-size:11px}.cv-ai-label,.cv-chip span,.cv-hint,.cv-editor-path,.cv-pre{font-size:11.5px}.cv-tabs-bar{margin:8px 14px}.cv-banner,.cv-notice{margin:0 14px 8px}.cv-trigger,.cv{box-sizing:border-box}.cv-anchor,.cv-trigger,.cv-sw,.cv-ellipsis,.cv-meta,.cv-body,.cv-frame-wrap,.cv-tv-summary{overflow:hidden}.cv-inline,.cv-banner,.cv-editor-bar,.cv-dialog-head{justify-content:space-between}.cv-list,.cv-form :is(p,ul),.cv-diag-list{list-style:none;margin:0;padding:0}.cv-pill,.cv-sw,.cv-ai-label,.cv-item-text,.cv-empty h2{font-weight:500}.cv-trigger[aria-pressed=true],.cv,.cv-textarea,.cv-empty h2,.cv-fallback-btn{color:var(--cv-l1)}.cv-mode,.cv-pill[data-tone=neutral],.cv-ai-label,.cv-icon.cv-icon,.cv-grow,.cv-muted,.cv-notice,.cv-tv-io-text,.cv-tv-open{color:var(--cv-l2)}.cv-trigger,.cv-count,.cv-tab-icon,.cv-chev,.cv-meta,.cv-chip span,.cv-hint,.cv-editor-path,.cv-empty{color:var(--cv-l3)}.cv-icon.cv-icon[data-danger],.cv-err,.cv-warn,.cv-btn-danger.cv-btn-danger,.cv-banner,.cv-diag-meta,.cv-tv-summary.is-err,.cv-tv-io-text[data-error]{color:var(--cv-e)}.cv-diag-meta[data-severity=warning]{color:var(--dsw-alias-state-warn-label)}.cv-trigger,:where(.cv) button,.cv-tv-open{cursor:pointer}.cv-anchor-wrap{gap:6px;max-width:100%}.cv-anchor{max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{gap:6px;max-width:100%;margin:0;padding:1px 8px;border:0;background:0 0;font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}.cv-trigger[data-compact]{padding:1px 4px}.cv-trigger:not(:last-child){border-radius:var(--cv-r) 0 0 var(--cv-r)}.cv-trigger svg{width:14px;height:14px}.cv-open-panel{min-width:26px;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2);border-radius:0 var(--cv-r) var(--cv-r) 0;padding:1px 5px}.cv-mode{font-size:.92em}.cv-trigger[aria-pressed=true]{background:var(--dsw-alias-button-ghost-active-fill)}.cv-count{font-weight:400;font-variant-numeric:tabular-nums}.cv{font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{background:0 0;border:0;padding:0;text-align:left}.cv-trigger:focus-visible,.cv :focus-visible,.cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--cv-ac));outline-offset:-2px}.cv-tv-open:focus-visible{outline-offset:1px}.cv-ellipsis{white-space:nowrap;text-overflow:ellipsis}.cv-pill{gap:4px;height:20px;padding:0 7px}.cv-pill[data-tone=neutral]{background:var(--cv-mp)}.cv-panel{height:100%;container-type:inline-size}.cv-head{gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row,.cv-inline,.cv-banner,.cv-editor-bar,.cv-diag-meta,.cv-form,.cv-foot,.cv-item-main{gap:8px}.cv-row-wrap,.cv-mgr-bar,.cv-chips,.cv-diag-list,.cv-iterate,.cv-sw,.cv-ai-toggle,.cv-meta{gap:6px}.cv-row-wrap,.cv-mgr-bar,.cv-editor-bar,.cv-dialog-head{flex-wrap:wrap}.cv-sw{height:28px;padding:0 8px}.cv-sw:disabled{cursor:default}.cv-chev{display:inline-flex}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools,.cv-list,.cv-toolcard-actions{gap:4px}.cv-ai-label,.cv-text-btn{white-space:nowrap}.cv-icon.cv-icon{width:28px;height:28px;padding:0}.cv-icon.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--cv-l1)}.cv-fallback-btn{height:28px;padding:0 10px;gap:5px;white-space:nowrap}.cv-iter-btn.cv-iter-btn{height:32px}.cv-tabs-bar [role=tab]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cv-tabs-fallback{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;padding:2px;border-radius:var(--dsw-radius-md);background:var(--cv-h)}.cv-tabs-fallback button{height:30px;padding:0 8px;border-radius:var(--cv-r);text-align:center;font-size:12.5px;color:var(--cv-l2)}.cv-tabs-fallback button[aria-selected=true]{background:var(--dsw-alias-bg-layer-1);color:var(--cv-l1);font-weight:500}.cv-path-lbl{flex:1 1 0;min-width:0;font-size:11px;color:var(--cv-l3)}.cv-path-lbl span{color:inherit}.cv-mgr-bar{padding:8px 10px}.cv-grow{flex:1 1 auto}.cv-search{margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{overflow-y:auto;padding:0 10px calc(16px + env(safe-area-inset-bottom))}.cv-item{border:.5px solid transparent}.cv-item[data-active]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{padding-left:8px}.cv-batch-check label{gap:0}.cv-batch-check label>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{padding:6px 8px}.cv-meta{display:flex;align-items:center;white-space:nowrap;font-weight:400}.cv-acts{display:inline-flex;gap:2px;padding-right:4px}.cv-tv:focus-within>.cv-toolcard-actions{opacity:1}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.cv-chip{padding:8px 10px;border:var(--cv-b3)}.cv-chip[aria-checked=true]{border-color:var(--cv-ac)}.cv-hint{word-break:break-all}.cv-muted{margin:0}.cv-scroll>.cv-notice{margin:0}.cv-foot{display:flex;justify-content:flex-end}.cv-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cv-banner{padding:7px 10px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent)}.cv-notice{padding:6px 10px}.cv-frame-wrap,.cv-tv{position:relative}.cv-frame{width:1px;min-width:100%;max-width:100%;height:100%;border:0}.cv-scroll{overflow-y:auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom));gap:12px}.cv-iterate{padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:var(--cv-b1)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;line-height:18px;resize:none;tab-size:2}.cv-empty{align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center}.cv-empty h2{margin:0;font-size:15px}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag{padding:8px 10px}.cv-diag-meta{margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;line-height:17px;overflow-x:auto}.cv-dialog-head{gap:10px;padding:10px 14px;border-bottom:var(--cv-b1)}.cv-tv{--cv-c:var(--dsw-alias-label-caption);--cv-th:calc(24px + var(--dsh-content-font-delta,0px))}.cv-tv-sep{width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cv-c)}.cv-tv-summary,.cv-tv-suffix{font-size:var(--dsh-content-font-size-secondary,13px);line-height:var(--cv-th);white-space:nowrap}.cv-tv-summary{flex:0 1 auto;text-overflow:ellipsis}.cv-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label)}.cv-tv-suffix{margin-left:4px}.cv-tv-diff{display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;flex:none}.cv-stat-add{color:var(--dsw-alias-file-diff-added-marker)}.cv-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}.cv-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;font:var(--dsw-font-markdown-code-block-small)}.cv-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.cv-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--cv-r)}.cv-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.cv-tv-io-label{position:sticky;top:0;align-self:start;color:var(--cv-c)}.cv-toolcard-actions{position:absolute;top:0;right:0;height:var(--cv-th);padding-left:20px;background:linear-gradient(to right,transparent,var(--cv-bg) 18px);opacity:0;transition:opacity 100ms ease}.cv-toolcard-actions.is-acc{position:static;height:auto;padding-left:4px;background:none;opacity:1}.cv-tv-open{height:20px;padding:0 8px;border:var(--cv-b3);corner-shape:round;font-family:inherit;line-height:16px;white-space:nowrap}@media (hover:hover){.cv-trigger:hover{background:var(--cv-h);color:var(--cv-l2)}:is(.cv-sw,.cv-chip,.cv-item,.cv-fallback-btn):hover:not(:disabled){background:var(--cv-h)}.cv-acts{opacity:0}.cv-item:hover .cv-acts,.cv-acts:focus-within,.cv-tv:hover>.cv-toolcard-actions{opacity:1}.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--cv-l1)}}@media (hover:none){.cv-toolcard-actions:not(.is-acc){position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}@container (max-width:460px){.cv-ai-label,.cv-head-opt{display:none}.cv-tabs-bar{margin:8px 10px}.cv-tabs-bar [role=tab]{padding:0 6px;font-size:12.5px}}@media (max-width:600px){.cv-anchor-wrap,.cv-anchor{flex:none}.cv-trigger{min-height:26px;gap:4px;padding:1px 5px}.cv-trigger[data-compact]{padding:1px 4px}.cv-open-panel{padding:1px 5px}.cv-trigger-label,.cv-mode,.cv-ai-label,.cv-head-opt{display:none}.cv-tabs-bar{margin:8px 10px}.cv-tabs-bar [role=tab]{padding:0 6px;font-size:12.5px}}@media (pointer:coarse){.cv-textarea,.cv .cv-iterate-input,.cv input,.cv select{font-size:16px}.cv-icon.cv-icon{width:36px;height:36px}.cv-iter-btn.cv-iter-btn{height:36px}.cv-sw{min-height:36px}.cv-item-main{min-height:40px}.cv-trigger{min-height:30px}.cv-tv-open{min-height:28px;padding:0 10px}}@media (prefers-reduced-motion:reduce){.cv-toolcard-actions,.cv-trigger,.cv-chev{transition:none}}` },
     },
   }),
 })

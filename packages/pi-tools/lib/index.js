@@ -105,12 +105,17 @@ const MAX_DIFF_CAPTURE_BYTES = 256 * 1024
 const MAX_EDIT_DIFF_BYTES = 2 * 1024 * 1024
 const MAX_DIFF_SNAPSHOT_CHARS = 32 * 1024
 const DIFF_CONTEXT_LINES = 8
+const DIFF_TRUNCATED_MARKER = '\n… [truncated]'
+
+function clipDiffSide(text) {
+  if (text.length <= MAX_DIFF_SNAPSHOT_CHARS) return text
+  return `${text.slice(0, MAX_DIFF_SNAPSHOT_CHARS - DIFF_TRUNCATED_MARKER.length)}${DIFF_TRUNCATED_MARKER}`
+}
 
 function compactDiffEntry(path, oldText, newText) {
   if (typeof newText !== 'string') return null
   if (typeof oldText !== 'string') {
-    if (newText.length <= MAX_DIFF_SNAPSHOT_CHARS) return { path, oldText: null, newText }
-    return { path, oldText: null, newText: newText.slice(0, MAX_DIFF_SNAPSHOT_CHARS) }
+    return { path, oldText: null, newText: clipDiffSide(newText) }
   }
   if (oldText.length <= MAX_DIFF_SNAPSHOT_CHARS && newText.length <= MAX_DIFF_SNAPSHOT_CHARS) {
     return { path, oldText, newText }
@@ -130,8 +135,8 @@ function compactDiffEntry(path, oldText, newText) {
   const start = Math.max(0, prefix - DIFF_CONTEXT_LINES)
   const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + DIFF_CONTEXT_LINES)
   const newEnd = Math.min(newLines.length, newLines.length - suffix + DIFF_CONTEXT_LINES)
-  const compactOld = oldLines.slice(start, oldEnd).join('\n').slice(0, MAX_DIFF_SNAPSHOT_CHARS)
-  const compactNew = newLines.slice(start, newEnd).join('\n').slice(0, MAX_DIFF_SNAPSHOT_CHARS)
+  const compactOld = clipDiffSide(oldLines.slice(start, oldEnd).join('\n'))
+  const compactNew = clipDiffSide(newLines.slice(start, newEnd).join('\n'))
   return { path, oldText: compactOld, newText: compactNew }
 }
 
@@ -187,6 +192,8 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           : ctx.workingDirectory.defaultDirectory
         const operations = createOperations(ctx, exec, cwd, config)
         let capturedBefore = null
+        let capturedBeforeStatus = 'missing'
+        let capturedBeforeBytes = null
         let capturedAfter = null
         let capturedPaths = null
         let interceptedError = null
@@ -274,7 +281,15 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           const tool = definition.name === 'grep' ? definition : createDefinitions(cwd, operations, [definition.name])[0]
           const input = prepareArguments(tool, args, exec)
           if (definition.name === 'write' && typeof input.path === 'string') {
-            try { capturedBefore = await operations.read.readTextBounded(input.path, MAX_DIFF_CAPTURE_BYTES) } catch { capturedBefore = null }
+            try {
+              const before = await operations.read.readTextForDiff(input.path, MAX_DIFF_CAPTURE_BYTES)
+              capturedBeforeStatus = before.status
+              capturedBeforeBytes = typeof before.size === 'number' ? before.size : null
+              capturedBefore = before.status === 'ok' ? before.text : null
+            } catch {
+              capturedBeforeStatus = 'unreadable'
+              capturedBefore = null
+            }
           }
           result = definition.name === 'grep'
             ? await runGrep(input, operations.grep)
@@ -314,10 +329,15 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
             }
             file = { path: target, line: 1 }
-            const diff = compactDiffEntry(target, capturedBefore, capturedAfter ?? input.content)
+            const canDiffWrite = capturedBeforeStatus === 'ok' || capturedBeforeStatus === 'missing'
+            const diff = canDiffWrite ? compactDiffEntry(target, capturedBefore, capturedAfter ?? input.content) : null
             meta = {
               path: target,
               ...(diff ? { diffs: [diff] } : {}),
+              ...(!canDiffWrite ? {
+                diffOmitted: capturedBeforeStatus === 'too-large' ? 'tooLarge' : capturedBeforeStatus,
+                ...(capturedBeforeBytes !== null ? { beforeBytes: capturedBeforeBytes } : {}),
+              } : {}),
             }
           } else if (definition.name === 'read' && typeof input.path === 'string' && !result.content.some(block => block.type === 'image')) {
             const target = resolveToCwd(input.path, cwd)

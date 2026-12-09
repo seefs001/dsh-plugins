@@ -29,6 +29,9 @@ window.__ModuleLoader__.load({
       saveDefaults: 'Set as default', resetDefaults: 'Use preset defaults', customDefaults: 'Custom defaults',
       saveDefaultsTitle: 'Set as preset default?',
       saveDefaultsDesc: 'Immediately overwrites the global default toolset for this preset with the current selection ({selected} of {total} tools), even if you later cancel this dialog.',
+      saveDefaultsNoDiff: 'Matches the current preset defaults.',
+      saveDefaultsAdded: 'Added (+{count})',
+      saveDefaultsRemoved: 'Removed (-{count})',
       resetDefaultsTitle: 'Use preset defaults?',
       resetDefaultsDesc: 'Permanently removes the saved custom default toolset for this preset globally. Cancelling this dialog will not undo it.',
       defaultsSaved: 'Saved as the default for new conversations of this preset.', defaultsReset: 'Defaults reset to the preset configuration.',
@@ -41,7 +44,11 @@ window.__ModuleLoader__.load({
       sectionInteraction: 'Skills and questions', sectionPlugins: 'Plugins', sectionOther: 'Other DSH tools',
       sectionMcpResources: 'MCP resources', sectionMcpServer: 'Server {server}',
       codemode: 'Script', tool_search: 'Tool search', edit: 'Edit', write: 'Write', read: 'Read', grep: 'Search', find: 'Find files', ls: 'List directory', bash: 'Shell',
-      input: 'IN', output: 'OUT', editDiff: 'Edit', diff: 'Applied diff', loaded: 'Loaded tools',
+      input: 'IN', output: 'OUT', editDiff: 'Edit', diff: 'Applied diff', proposedDiff: 'Proposed edit', loaded: 'Loaded tools',
+      diffFilesOne: '1 file', diffFiles: '{count} files',
+      writeTooLarge: 'Overwrote existing file larger than 256 KB; inline diff omitted.',
+      writeBinary: 'Overwrote existing binary file; inline diff omitted.',
+      writeDiffOmitted: 'Overwrote existing file; inline diff omitted.',
       inspect: 'Inspect', open: 'Open file', noCalls: 'No tool calls',
       stepProgress: '{done}/{total} steps', stepsFailed: '{count} failed',
       streamingKb: '{kb} KB',
@@ -77,6 +84,9 @@ window.__ModuleLoader__.load({
       saveDefaults: '设为默认', resetDefaults: '恢复预设默认', customDefaults: '自定义默认',
       saveDefaultsTitle: '设为预设默认工具？',
       saveDefaultsDesc: '将立即用当前选择（{selected}/{total} 个工具）覆盖此预设的全局默认工具集，即使稍后取消本弹窗也会生效。',
+      saveDefaultsNoDiff: '与当前预设默认工具集一致。',
+      saveDefaultsAdded: '新增（+{count}）',
+      saveDefaultsRemoved: '移除（-{count}）',
       resetDefaultsTitle: '恢复预设默认工具？',
       resetDefaultsDesc: '将永久移除此预设在全局保存的自定义默认工具集，取消本弹窗无法撤销。',
       defaultsSaved: '已设为此预设新对话的默认工具。', defaultsReset: '默认工具已恢复为预设配置。',
@@ -89,7 +99,11 @@ window.__ModuleLoader__.load({
       sectionInteraction: '技能与提问', sectionPlugins: '插件', sectionOther: '其他 DSH 工具',
       sectionMcpResources: 'MCP 资源', sectionMcpServer: '服务 {server}',
       codemode: '脚本', tool_search: '工具搜索', edit: '编辑', write: '写入', read: '读取', grep: '搜索', find: '查找文件', ls: '列出目录', bash: '终端',
-      input: '输入', output: '输出', editDiff: '编辑', diff: '实际差异', loaded: '已加载工具',
+      input: '输入', output: '输出', editDiff: '编辑', diff: '实际差异', proposedDiff: '拟修改内容', loaded: '已加载工具',
+      diffFilesOne: '1 个文件', diffFiles: '{count} 个文件',
+      writeTooLarge: '已覆写超过 256 KB 的现有文件，省略内联差异。',
+      writeBinary: '已覆写现有二进制文件，省略内联差异。',
+      writeDiffOmitted: '已覆写现有文件，省略内联差异。',
       inspect: '查看', open: '打开文件', noCalls: '未调用工具',
       stepProgress: '{done}/{total} 步', stepsFailed: '{count} 步失败',
       streamingKb: '{kb} KB',
@@ -533,8 +547,30 @@ window.__ModuleLoader__.load({
             h('span', { className: 'pi-tools-io-text', 'data-error': item.isError || undefined }, item.text)))))
     }
 
+    function proposedEditDiffs(args, path) {
+      if (!args || typeof args !== 'object') return null
+      const target = path || 'edit'
+      const pairs = [['oldText', 'newText'], ['old_string', 'new_string'], ['old_str', 'new_str']]
+      for (const [o, n] of pairs) {
+        if (typeof args[o] === 'string' && typeof args[n] === 'string') return [{ path: target, oldText: args[o], newText: args[n] }]
+      }
+      if (Array.isArray(args.edits)) {
+        const list = args.edits
+          .map(e => {
+            if (!e || typeof e !== 'object') return null
+            const oldText = typeof e.oldText === 'string' ? e.oldText : typeof e.old_string === 'string' ? e.old_string : typeof e.old_str === 'string' ? e.old_str : null
+            const newText = typeof e.newText === 'string' ? e.newText : typeof e.new_string === 'string' ? e.new_string : typeof e.new_str === 'string' ? e.new_str : null
+            return oldText !== null && newText !== null ? { path: target, oldText, newText } : null
+          })
+          .filter(Boolean)
+        if (list.length > 0) return list
+      }
+      return null
+    }
+
     function PiRow({ toolName, phase, block, cwd, home, sessionId, openFile, inspect, expanded, toggle, useContextMenu, t, ct, lang }) {
       const { getTriggerProps } = useContextMenu()
+      const [proposedOpen, setProposedOpen] = React.useState(true)
       const settled = phase === 'result' && block && 'kind' in block
       const state = rowState(phase, block)
       const running = state === 'preparing' || state === 'running'
@@ -568,7 +604,39 @@ window.__ModuleLoader__.load({
       const requestedLine = file?.line ?? details.firstChangedLine ?? (typeof args.offset === 'number' ? args.offset : undefined)
       const line = Number.isInteger(requestedLine) && requestedLine > 0 ? requestedLine : undefined
       const diffs = Array.isArray(meta.diffs) && meta.diffs.length > 0 ? meta.diffs : null
-      const totals = React.useMemo(() => (diffs ? diffTotals(diffs) : null), [diffs])
+      const totals = React.useMemo(() => {
+        if (!diffs) return null
+        const tot = diffTotals(diffs)
+        return tot ? { added: tot.added ?? tot.additions ?? 0, removed: tot.removed ?? tot.deletions ?? 0 } : null
+      }, [diffs])
+      const codemodeDiffStat = React.useMemo(() => {
+        if (toolName !== 'codemode' || !Array.isArray(block?.subCalls) || block.subCalls.length === 0) return null
+        const subDiffs = []
+        const paths = new Set()
+        for (const sub of block.subCalls) {
+          if (!sub || sub.isError) continue
+          const list = sub.meta?.diffs
+          if (!Array.isArray(list)) continue
+          for (const d of list) {
+            if (!d || typeof d.newText !== 'string') continue
+            subDiffs.push(d)
+            if (typeof d.path === 'string' && d.path) paths.add(d.path)
+          }
+        }
+        if (!subDiffs.length) return null
+        const tot = diffTotals(subDiffs)
+        return {
+          added: tot?.added ?? tot?.additions ?? 0,
+          removed: tot?.removed ?? tot?.deletions ?? 0,
+          files: paths.size || subDiffs.length,
+        }
+      }, [toolName, block?.subCalls])
+      const proposedDiffs = toolName === 'edit' && state === 'error' && !diffs
+        ? proposedEditDiffs(args, displayPathLabel(path || 'edit', cwd, home, resolvedLang))
+        : null
+      const diffOmittedNote = toolName === 'write' && typeof meta.diffOmitted === 'string'
+        ? t(meta.diffOmitted === 'tooLarge' ? 'writeTooLarge' : meta.diffOmitted === 'binary' ? 'writeBinary' : 'writeDiffOmitted')
+        : ''
       const readLines = Array.isArray(meta.lines) && typeof meta.totalLines === 'number' ? meta.lines : null
       const searchMatches = meta.shape === 'matches' && Array.isArray(meta.files) ? meta.files : null
       const searchPaths = meta.shape === 'paths' && Array.isArray(meta.paths) ? meta.paths : null
@@ -624,7 +692,7 @@ window.__ModuleLoader__.load({
       const settledWithCue = state === 'error' || state === 'stopped'
       const isFileTool = (toolName === 'edit' || toolName === 'write' || toolName === 'read') && Boolean(path) && !settledWithCue
       const hasBody = state !== 'preparing' && Boolean(
-        diffs || readLines || searchMatches || searchPaths || (toolName === 'bash' && (commandInput || text))
+        diffs || proposedDiffs || diffOmittedNote || readLines || searchMatches || searchPaths || (toolName === 'bash' && (commandInput || text))
         || codeInput || queryInput || loaded.length || typeof details.diff === 'string' || visibleText,
       )
       const open = expanded && hasBody
@@ -661,6 +729,10 @@ window.__ModuleLoader__.load({
         !settledWithCue && totals && state === 'ok' ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
           h('span', { className: 'pi-tools-diff-added' }, `+${totals.added}`), ' ',
           h('span', { className: 'pi-tools-diff-removed' }, `-${totals.removed}`)) : null,
+        !settledWithCue && codemodeDiffStat ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
+          h('span', { className: 'pi-tools-diff-added' }, `+${codemodeDiffStat.added}`), ' ',
+          h('span', { className: 'pi-tools-diff-removed' }, `-${codemodeDiffStat.removed}`),
+          ` · ${codemodeDiffStat.files === 1 ? t('diffFilesOne') : t('diffFiles', { count: codemodeDiffStat.files })}`) : null,
         !settledWithCue && toolName === 'codemode' ? stepSuffix(block?.subCalls, running, t) : null,
         !settledWithCue && elapsed ? h(TextShimmer, { className: 'pi-tools-suffix' }, `· ${elapsed}`) : null)
 
@@ -707,6 +779,23 @@ window.__ModuleLoader__.load({
               queryInput ? { label: t('input'), text: queryInput, isError: false } : null,
               visibleText ? { label: t('output'), text: visibleText, isError: state === 'error' } : null,
             ]))
+        } else if (proposedDiffs) {
+          body = h(React.Fragment, null,
+            visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: true }]) : null,
+            h('div', { className: 'pi-tools-proposed' },
+              h('button', {
+                type: 'button',
+                className: 'pi-tools-proposed-toggle',
+                'aria-expanded': proposedOpen,
+                onClick: () => setProposedOpen(prev => !prev),
+              },
+              h(IconChevronRightOutlineRegular, { size: 12, className: `pi-tools-proposed-chev${proposedOpen ? ' is-open' : ''}`, 'aria-hidden': true }),
+              h('span', null, t('proposedDiff'))),
+              proposedOpen ? h(DiffBlock, { diffs: proposedDiffs, labels: labels.diff, maxLines: 10, className: 'pi-tools-block' }) : null))
+        } else if (diffOmittedNote) {
+          body = h(React.Fragment, null,
+            h('div', { className: 'pi-tools-note' }, diffOmittedNote),
+            visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }]) : null)
         } else if (visibleText) {
           body = ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }])
         }
@@ -1038,6 +1127,12 @@ window.__ModuleLoader__.load({
         setDraft(undefined); setQuery(''); setSelectedOnly(false); setError(undefined); setNotice(undefined); setConfirmAction(null); setOpen(true); void reload()
       } }, t('tools'), customized
         ? h('span', { className: 'pi-tools-trigger-count', 'aria-hidden': true }, `${activeCount}/${tools.length}`) : null)
+      const defaultAdded = open && confirmAction === 'saveDefaults' && ready
+        ? tools.filter(tool => selectedSet.has(tool.name) && !defaults.has(tool.name)).map(tool => tool.name)
+        : []
+      const defaultRemoved = open && confirmAction === 'saveDefaults' && ready
+        ? tools.filter(tool => !selectedSet.has(tool.name) && defaults.has(tool.name)).map(tool => tool.name)
+        : []
       const confirmSpec = open && confirmAction === 'saveDefaults'
         ? { title: t('saveDefaultsTitle'), description: t('saveDefaultsDesc', { selected: selectedCount, total: tools.length }), confirmLabel: t('saveDefaults'), destructive: false }
         : open && confirmAction === 'resetDefaults'
@@ -1106,7 +1201,21 @@ window.__ModuleLoader__.load({
               'aria-busy': locked || undefined,
               onClick: () => void runConfirmed(),
             }, confirmSpec.confirmLabel)),
-        }) : null)
+        },
+        confirmAction === 'saveDefaults'
+          ? h('div', { className: 'pi-tools-default-diff' },
+            defaultAdded.length === 0 && defaultRemoved.length === 0
+              ? h('p', { className: 'pi-tools-default-same' }, t('saveDefaultsNoDiff'))
+              : h(React.Fragment, null,
+                defaultAdded.length > 0 ? h('div', { className: 'pi-tools-default-group' },
+                  h('span', { className: 'pi-tools-default-head is-add' }, t('saveDefaultsAdded', { count: defaultAdded.length })),
+                  h('div', { className: 'pi-tools-default-chips' },
+                    defaultAdded.map(name => h('span', { key: name, className: 'pi-tools-default-chip is-add' }, `+${name}`)))) : null,
+                defaultRemoved.length > 0 ? h('div', { className: 'pi-tools-default-group' },
+                  h('span', { className: 'pi-tools-default-head is-del' }, t('saveDefaultsRemoved', { count: defaultRemoved.length })),
+                  h('div', { className: 'pi-tools-default-chips' },
+                    defaultRemoved.map(name => h('span', { key: name, className: 'pi-tools-default-chip is-del' }, `-${name}`)))) : null))
+          : null) : null)
     }
 
     return {
@@ -1239,6 +1348,21 @@ window.__ModuleLoader__.load({
 .pi-tools-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
 .pi-tools-loaded{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 4px 4px;padding:0;list-style:none}
 .pi-tools-note{margin:4px 0 4px 4px;font:var(--dsw-font-xs-13);overflow-wrap:anywhere;color:var(--dsw-alias-label-tertiary)}
+.pi-tools-proposed{display:flex;flex-direction:column;min-width:0}
+.pi-tools-proposed-toggle{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;margin:4px 0 0 4px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.pi-tools-proposed-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.pi-tools-proposed-chev{flex:none;transition:transform 120ms ease}
+.pi-tools-proposed-chev.is-open{transform:rotate(90deg)}
+.pi-tools-default-diff{display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;overscroll-behavior:contain;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-card-fill))}
+.pi-tools-default-same{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.pi-tools-default-group{display:flex;flex-direction:column;gap:5px}
+.pi-tools-default-head{font-size:11px;font-weight:600;line-height:16px}
+.pi-tools-default-head.is-add{color:var(--dsw-alias-state-success-primary)}
+.pi-tools-default-head.is-del{color:var(--dsw-alias-state-error-primary)}
+.pi-tools-default-chips{display:flex;flex-wrap:wrap;gap:4px}
+.pi-tools-default-chip{padding:1px 6px;border-radius:var(--dsw-radius-xs,4px);border:.5px solid var(--dsw-alias-border-l2);font:11px/16px var(--ds-font-family-code,monospace);overflow-wrap:anywhere}
+.pi-tools-default-chip.is-add{color:var(--dsw-alias-state-success-primary)}
+.pi-tools-default-chip.is-del{color:var(--dsw-alias-state-error-primary)}
 .pi-tools-trigger-count{margin-left:6px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 [role="presentation"]:has(>.pi-tools-picker){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .pi-tools-picker.pi-tools-picker{width:min(720px,100%);max-height:100%}
@@ -1280,8 +1404,8 @@ window.__ModuleLoader__.load({
 .pi-tools-option-name{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--dsw-alias-label-primary);font:13px/20px var(--ds-font-family-code,monospace);overflow-wrap:anywhere}
 .pi-tools-option-tag{padding:0 5px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs,4px);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--dsw-font-family,inherit)}
 .pi-tools-option-description{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-@media(hover:hover){.pi-tools-simple-row:hover,.pi-tools-option-label:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-@media(prefers-reduced-motion:reduce){.pi-tools-section-chevron{transition:none}}
+@media(hover:hover){.pi-tools-simple-row:hover,.pi-tools-option-label:hover,.pi-tools-proposed-toggle:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media(prefers-reduced-motion:reduce){.pi-tools-section-chevron,.pi-tools-proposed-chev{transition:none}}
 @media(max-width:560px){.pi-tools-options-count{margin-left:0;flex-basis:100%}.pi-tools-option-label.pi-tools-option-label{padding-left:12px}.pi-tools-section-family{display:none}.pi-tools-options-list{max-height:min(46dvh,520px)}}
 @media(pointer:coarse){.pi-tools-check-wrap{min-width:44px;min-height:44px;margin:-4px 0 -4px -10px}.pi-tools-check{width:20px;height:20px}.pi-tools-section-toggle,.pi-tools-simple-row{min-height:44px}.pi-tools-option-label.pi-tools-option-label{min-height:44px;padding-top:8px;padding-bottom:8px}.pi-tools-options-filter input{font-size:16px}}
 ` },

@@ -227,7 +227,11 @@ window.__ModuleLoader__.load({
           if (state === 'stopped') detail = t('tvStopped')
           else if (state === 'error') detail = text.split('\n')[0] || ''
           else if (action === 'set') {
-            detail = args.provider && args.model ? `${args.provider}/${args.model}` : t('same')
+            const fmtRoute = r => (r?.provider && r?.model ? `${r.provider}/${r.model}` : t('same'))
+            const nextLabel = fmtRoute(args)
+            detail = payload?.previous && typeof payload.previous === 'object'
+              ? `${fmtRoute(payload.previous)} → ${nextLabel}`
+              : nextLabel
           } else if (Array.isArray(payload?.generators)) {
             detail = t('tvCount', { n: payload.generators.length })
           }

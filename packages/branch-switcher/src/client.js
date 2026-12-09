@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
       DisclosureRow, TextShimmer,
-      Menu, Modal, Button, Tooltip,
+      Menu, Modal, Button, Tag, Tooltip,
       IconBranchOutlineRegular,
       IconCheckOutlineRegular,
       IconPlusOutlineRegular,
@@ -23,6 +23,11 @@ window.__ModuleLoader__.load({
       confirmTitle: 'Switch branch?',
       confirmDesc: 'Switching changes the shared working directory for all sessions using it. Git blocks switches with conflicting uncommitted changes.',
       confirmAction: 'Switch branch',
+      dirtyWarn: '{n} uncommitted changes in this working tree. Conflicting changes will block switching.',
+      dirtyWarnOne: '1 uncommitted change in this working tree. Conflicting changes will block switching.',
+      ahead: '↑{n} ahead',
+      behind: '↓{n} behind',
+      branchSynced: 'Up to date with target',
       hint: 'Switches the branch in this working directory (other sessions sharing it also change). Git blocks switches with conflicting uncommitted changes.',
       local: 'Existing local branches only.',
       worktree: 'New worktree', worktreeBusy: 'Creating worktree…', worktreeHint: 'Create an isolated checkout when the first message is sent.',
@@ -36,6 +41,11 @@ window.__ModuleLoader__.load({
       confirmTitle: '切换分支？',
       confirmDesc: '切换会修改当前工作目录，共用同一目录的其他会话也会同步变更。若未提交改动存在冲突，Git 会阻止切换。',
       confirmAction: '确认切换',
+      dirtyWarn: '当前工作区有 {n} 项未提交改动，若与目标分支冲突会阻止切换。',
+      dirtyWarnOne: '当前工作区有 1 项未提交改动，若与目标分支冲突会阻止切换。',
+      ahead: '领先 ↑{n}',
+      behind: '落后 ↓{n}',
+      branchSynced: '与目标分支提交一致',
       hint: '会切换当前目录的分支，共用同一目录的其他会话也会同步变更。未提交改动有冲突时 Git 会阻止切换。',
       local: '仅切换已有本地分支。',
       worktree: '新建工作树', worktreeBusy: '正在创建工作树…', worktreeHint: '发送首条消息时创建独立工作目录。',
@@ -102,12 +112,14 @@ window.__ModuleLoader__.load({
           const button = React.useRef(null)
           const latestList = React.useRef(0)
           const listAbort = React.useRef(null)
+          const checkAbort = React.useRef(null)
           const mounted = React.useRef(true)
           React.useEffect(() => {
             mounted.current = true
             return () => {
               mounted.current = false
               listAbort.current?.abort()
+              checkAbort.current?.abort()
             }
           }, [])
           const readonly = panel?.worktree.blocker === 'read-only'
@@ -144,6 +156,7 @@ window.__ModuleLoader__.load({
           }
           function cancelConfirm() {
             if (pending) return
+            checkAbort.current?.abort()
             setConfirmTarget(null)
             setError(null)
           }
@@ -152,8 +165,32 @@ window.__ModuleLoader__.load({
             if (target === listed.current) { close(); return }
             setError(null)
             setWorktreeError(null)
-            setConfirmTarget({ target, root: listed.root, current: listed.current })
+            const initial = {
+              target,
+              root: listed.root,
+              current: listed.current,
+              dirtyCount: typeof listed.dirtyCount === 'number' ? listed.dirtyCount : 0,
+              ahead: typeof listed.ahead === 'number' ? listed.ahead : 0,
+              behind: typeof listed.behind === 'number' ? listed.behind : 0,
+              checked: false,
+            }
+            setConfirmTarget(initial)
             close()
+            checkAbort.current?.abort()
+            const controller = new AbortController()
+            checkAbort.current = controller
+            void request(props.sessionId, { action: 'check', branch: target }, controller.signal)
+              .then(info => {
+                if (!mounted.current || controller.signal.aborted) return
+                setConfirmTarget(prev => (prev && prev.target === target ? {
+                  ...prev,
+                  dirtyCount: typeof info.dirtyCount === 'number' ? info.dirtyCount : prev.dirtyCount,
+                  ahead: typeof info.ahead === 'number' ? info.ahead : prev.ahead,
+                  behind: typeof info.behind === 'number' ? info.behind : prev.behind,
+                  checked: true,
+                } : prev))
+              })
+              .catch(() => {})
           }
           async function switchBranch(target, snapshot = listed) {
             if (!target || !snapshot || pending || readonly) return
@@ -219,6 +256,12 @@ window.__ModuleLoader__.load({
             h('p', { className: 'dbs-hint' }, readonly ? t('readonly') : t('hint')),
             h('p', { className: 'dbs-hint dbs-small' }, t('local')))
           const fromBranch = confirmTarget ? (confirmTarget.current ?? branch ?? t('detached')) : ''
+          const renderTag = (tone, text) => (Tag
+            ? h(Tag, { tone }, text)
+            : h('span', { className: `dbs-badge is-${tone}` }, text))
+          const dirtyCount = confirmTarget?.dirtyCount ?? 0
+          const aheadCount = confirmTarget?.ahead ?? 0
+          const behindCount = confirmTarget?.behind ?? 0
           const confirmModal = confirmTarget && Modal
             ? h(Modal, {
               open: true,
@@ -234,7 +277,17 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dbs-confirm-route' },
                 h('span', { className: 'dbs-confirm-branch', title: fromBranch }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, fromBranch)),
                 h('span', { className: 'dbs-confirm-arrow', 'aria-hidden': true }, '→'),
-                h('span', { className: 'dbs-confirm-branch is-target', title: confirmTarget.target }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, confirmTarget.target))),
+                h('span', { className: 'dbs-confirm-branch is-target', title: confirmTarget.target }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, confirmTarget.target)),
+                (aheadCount > 0 || behindCount > 0 || confirmTarget.checked)
+                  ? h('span', { className: 'dbs-confirm-badges' },
+                    aheadCount > 0 ? renderTag('info', t('ahead').replace('{n}', () => String(aheadCount))) : null,
+                    behindCount > 0 ? renderTag('warning', t('behind').replace('{n}', () => String(behindCount))) : null,
+                    aheadCount === 0 && behindCount === 0 && confirmTarget.checked ? renderTag('quiet', t('branchSynced')) : null)
+                  : null),
+              dirtyCount > 0
+                ? h('p', { className: 'dbs-confirm-warn', role: 'status' },
+                  dirtyCount === 1 ? t('dirtyWarnOne') : t('dirtyWarn').replace('{n}', () => String(dirtyCount)))
+                : null,
               error ? h('p', { className: 'dbs-error', role: 'alert' }, error) : null))
             : null
           const inlineConfirm = confirmTarget && !Modal
@@ -398,6 +451,9 @@ window.__ModuleLoader__.load({
 .dbs-confirm-branch.is-target{font-weight:600;color:var(--dsw-alias-label-primary)}
 .dbs-confirm-text{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .dbs-confirm-arrow{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}
+.dbs-confirm-badges{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin-inline-start:auto}
+.dbs-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--dsw-radius-xs,6px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+.dbs-confirm-warn{margin:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill,var(--dsw-alias-markdown-code-block));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px;overflow-wrap:anywhere}
 .dbs-confirm-inline{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .dbs-confirm-inline-label{max-width:200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;color:var(--dsw-alias-label-primary)}
 @media(max-width:600px){.dbs-root{flex-wrap:wrap;align-items:center;gap:2px 6px}.dbs-chip{max-width:120px}}

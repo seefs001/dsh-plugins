@@ -126,7 +126,7 @@ function scanSession(events) {
           const updatedMeta = { ...meta, currentSeq: e.seq, text: nextText }
           surfaceToMeta.set(e.seq, updatedMeta)
           if (nextText !== meta.originalText || edited[meta.messageId] !== undefined) {
-            edited[meta.messageId] = { text: nextText, inContext: true, time: e.time }
+            edited[meta.messageId] = { text: nextText, originalText: meta.originalText, inContext: true, time: e.time }
           }
           editMeta = updatedMeta
         } else if (edited[meta.messageId]) edited[meta.messageId].inContext = false
@@ -149,6 +149,11 @@ function scanSession(events) {
     if (meta !== undefined) inContextUsers.push(meta)
   }
   const inContextUserIds = inContextUsers.map(meta => meta.messageId)
+  const userSnippets = Object.create(null)
+  for (const meta of inContextUsers) {
+    const clean = String(meta.text ?? '').replace(/\s+/g, ' ').trim()
+    userSnippets[meta.messageId] = clean.length > 120 ? `${clean.slice(0, 120)}…` : clean
+  }
   const lastUser = inContextUsers.at(-1) ?? null
   let latestFailure = null
   if (latestTurnError !== null && !isSeqInRanges(latestTurnError.errorSeq, hiddenRanges)) {
@@ -171,6 +176,7 @@ function scanSession(events) {
     hiddenRanges,
     hiddenSeqs,
     inContextUserIds,
+    userSnippets,
     lastUserMessageId: lastUser?.messageId ?? null,
     latestFailure,
   }

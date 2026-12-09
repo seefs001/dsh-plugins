@@ -3,7 +3,9 @@ import { isDeepStrictEqual } from 'node:util'
 export const HOME_TOKEN = '{{$HOME}}'
 const MASKED = '••••••'
 const MAX_DIFF_ENTRIES = 80
-const MAX_TEXT_DIFF_LINES = 80
+const MAX_TEXT_DIFF_LINES = 200
+const MAX_LCS_CELLS = 250000
+const TEXT_DIFF_CONTEXT = 3
 
 export function isPlainObject(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -314,30 +316,37 @@ export function diffTables(beforeTables, afterTables, mode = 'merge') {
   let added = 0
   let modified = 0
   let removed = 0
+  let truncated = 0
+  const pushDetail = entry => {
+    if (details.length < MAX_DIFF_ENTRIES) details.push(entry)
+    else truncated++
+  }
   for (const table of tableNames) {
     const left = beforeTables?.[table] ?? {}
     const right = afterTables?.[table] ?? {}
     const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].toSorted()
-    const tableChanges = []
     for (const key of keys) {
       const hasLeft = Object.hasOwn(left, key)
       const hasRight = Object.hasOwn(right, key)
       if (!hasLeft && hasRight) {
         added++
-        if (tableChanges.length < MAX_DIFF_ENTRIES) {
-          tableChanges.push({ path: `${table}.${key}`, kind: 'add', after: summarizeLeaf(right[key], false) })
-        }
+        pushDetail({ path: `${table}.${key}`, kind: 'add', after: summarizeLeaf(right[key], false) })
       } else if (hasLeft && !hasRight) {
         if (mode === 'replace') {
           removed++
-          if (tableChanges.length < MAX_DIFF_ENTRIES) {
-            tableChanges.push({ path: `${table}.${key}`, kind: 'remove', before: summarizeLeaf(left[key], false) })
-          }
+          pushDetail({ path: `${table}.${key}`, kind: 'remove', before: summarizeLeaf(left[key], false) })
         }
       } else if (!deepEqual(left[key], right[key])) {
         modified++
-        if (tableChanges.length < MAX_DIFF_ENTRIES) {
-          tableChanges.push({
+        if (isPlainObject(left[key]) && isPlainObject(right[key])) {
+          const nested = diffValues(left[key], right[key])
+          for (const entry of nested.changes) {
+            const suffix = entry.path === '$' ? '' : `.${entry.path}`
+            pushDetail({ ...entry, path: `${table}.${key}${suffix}` })
+          }
+          truncated += nested.truncated
+        } else {
+          pushDetail({
             path: `${table}.${key}`,
             kind: 'change',
             before: summarizeLeaf(left[key], false),
@@ -346,57 +355,154 @@ export function diffTables(beforeTables, afterTables, mode = 'merge') {
         }
       }
     }
-    if (tableChanges.length > 0) details.push(...tableChanges)
   }
-  return { added, modified, removed, changes: details.slice(0, MAX_DIFF_ENTRIES), truncated: Math.max(0, details.length - MAX_DIFF_ENTRIES) }
+  return { added, modified, removed, changes: details, truncated }
+}
+
+function splitDiffLines(before, after) {
+  const rawLeft = before === '' || before == null ? [] : String(before).replace(/\r\n?/g, '\n').split('\n')
+  const rawRight = after === '' || after == null ? [] : String(after).replace(/\r\n?/g, '\n').split('\n')
+  const leftTrailing = rawLeft.length > 0 && rawLeft.at(-1) === ''
+  const rightTrailing = rawRight.length > 0 && rawRight.at(-1) === ''
+  if (leftTrailing && rightTrailing) {
+    rawLeft.pop()
+    rawRight.pop()
+  } else if (leftTrailing && rawRight.length === 0) {
+    rawLeft.pop()
+  } else if (rightTrailing && rawLeft.length === 0) {
+    rawRight.pop()
+  }
+  return { left: rawLeft, right: rawRight }
 }
 
 export function diffText(before, after) {
-  const left = (before ?? '').split('\n')
-  const right = (after ?? '').split('\n')
   if (before === after) return { added: 0, removed: 0, lines: [], truncated: 0 }
+  const { left, right } = splitDiffLines(before, after)
+
+  let start = 0
+  const prefixLimit = Math.min(left.length, right.length)
+  while (start < prefixLimit && left[start] === right[start]) start++
+  let hiL = left.length
+  let hiR = right.length
+  while (hiL > start && hiR > start && left[hiL - 1] === right[hiR - 1]) {
+    hiL--
+    hiR--
+  }
+
+  const ops = []
+  for (let i = 0; i < start; i++) {
+    ops.push({ kind: 'context', line: left[i], oldLine: i + 1, newLine: i + 1 })
+  }
+
+  const m = hiL - start
+  const n = hiR - start
   let added = 0
   let removed = 0
-  const lines = []
-  let i = 0
-  let j = 0
-  while (i < left.length || j < right.length) {
-    if (i < left.length && j < right.length && left[i] === right[j]) {
-      i++
-      j++
-      continue
+
+  if (m === 0 && n > 0) {
+    for (let j = 0; j < n; j++) {
+      ops.push({ kind: 'add', line: right[start + j], oldLine: null, newLine: start + j + 1 })
+      added++
     }
-    const lookRight = i < left.length ? right.indexOf(left[i], j + 1) : -1
-    const lookLeft = j < right.length ? left.indexOf(right[j], i + 1) : -1
-    if (lookRight !== -1 && (lookLeft === -1 || lookRight - j <= lookLeft - i) && lookRight - j <= 8) {
-      while (j < lookRight) {
-        added++
-        lines.push({ kind: 'add', line: right[j] })
-        j++
+  } else if (n === 0 && m > 0) {
+    for (let i = 0; i < m; i++) {
+      ops.push({ kind: 'remove', line: left[start + i], oldLine: start + i + 1, newLine: null })
+      removed++
+    }
+  } else if (m > 0 && n > 0) {
+    if (m * n <= MAX_LCS_CELLS) {
+      const stride = n + 1
+      const dp = new Uint32Array((m + 1) * stride)
+      for (let i = m - 1; i >= 0; i--) {
+        const lineL = left[start + i]
+        const rowOff = i * stride
+        const nextRow = (i + 1) * stride
+        for (let j = n - 1; j >= 0; j--) {
+          dp[rowOff + j] = lineL === right[start + j]
+            ? dp[nextRow + j + 1] + 1
+            : Math.max(dp[nextRow + j], dp[rowOff + j + 1])
+        }
       }
-    } else if (lookLeft !== -1 && lookLeft - i <= 8) {
-      while (i < lookLeft) {
+      let i = 0
+      let j = 0
+      while (i < m && j < n) {
+        if (left[start + i] === right[start + j]) {
+          ops.push({ kind: 'context', line: left[start + i], oldLine: start + i + 1, newLine: start + j + 1 })
+          i++
+          j++
+        } else if (dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]) {
+          ops.push({ kind: 'remove', line: left[start + i], oldLine: start + i + 1, newLine: null })
+          removed++
+          i++
+        } else {
+          ops.push({ kind: 'add', line: right[start + j], oldLine: null, newLine: start + j + 1 })
+          added++
+          j++
+        }
+      }
+      while (i < m) {
+        ops.push({ kind: 'remove', line: left[start + i], oldLine: start + i + 1, newLine: null })
         removed++
-        lines.push({ kind: 'remove', line: left[i] })
         i++
+      }
+      while (j < n) {
+        ops.push({ kind: 'add', line: right[start + j], oldLine: null, newLine: start + j + 1 })
+        added++
+        j++
       }
     } else {
-      if (i < left.length) {
+      for (let i = 0; i < m; i++) {
+        ops.push({ kind: 'remove', line: left[start + i], oldLine: start + i + 1, newLine: null })
         removed++
-        lines.push({ kind: 'remove', line: left[i] })
-        i++
       }
-      if (j < right.length) {
+      for (let j = 0; j < n; j++) {
+        ops.push({ kind: 'add', line: right[start + j], oldLine: null, newLine: start + j + 1 })
         added++
-        lines.push({ kind: 'add', line: right[j] })
-        j++
       }
     }
   }
+
+  for (let i = hiL; i < left.length; i++) {
+    ops.push({ kind: 'context', line: left[i], oldLine: i + 1, newLine: hiR + (i - hiL) + 1 })
+  }
+
+  const clusters = []
+  let idx = 0
+  while (idx < ops.length) {
+    if (ops[idx].kind === 'context') {
+      idx++
+      continue
+    }
+    const cStart = idx
+    while (idx < ops.length && ops[idx].kind !== 'context') idx++
+    clusters.push({ start: cStart, end: idx })
+  }
+
+  const windows = []
+  for (const cluster of clusters) {
+    const winStart = Math.max(0, cluster.start - TEXT_DIFF_CONTEXT)
+    const winEnd = Math.min(ops.length, cluster.end + TEXT_DIFF_CONTEXT)
+    const prev = windows.at(-1)
+    if (prev && winStart <= prev.end + 1) prev.end = Math.max(prev.end, winEnd)
+    else windows.push({ start: winStart, end: winEnd })
+  }
+
+  const hunkLines = []
+  for (let w = 0; w < windows.length; w++) {
+    const win = windows[w]
+    if ((w === 0 && win.start > 0) || w > 0) {
+      hunkLines.push({ kind: 'gap', line: '...', oldLine: null, newLine: null })
+    }
+    for (let k = win.start; k < win.end; k++) hunkLines.push(ops[k])
+  }
+  if (windows.length > 0 && windows.at(-1).end < ops.length) {
+    hunkLines.push({ kind: 'gap', line: '...', oldLine: null, newLine: null })
+  }
+
   return {
     added,
     removed,
-    lines: lines.slice(0, MAX_TEXT_DIFF_LINES),
-    truncated: Math.max(0, lines.length - MAX_TEXT_DIFF_LINES),
+    lines: hunkLines.slice(0, MAX_TEXT_DIFF_LINES),
+    truncated: Math.max(0, hunkLines.length - MAX_TEXT_DIFF_LINES),
   }
 }

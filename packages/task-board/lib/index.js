@@ -2317,34 +2317,57 @@ export function apply(ctx) {
 
         let section = null
         let source = 'fallback'
-        try {
-          section = await distillAsBuiltWithLlm(ctx, {
-            task,
-            identifier,
-            project,
-            stage,
-            git,
-            evidences,
-            notes,
-            assistantText,
-            sessionRoute,
-            configuredRoute,
-            preferZh,
-          })
-          if (section) source = 'llm'
-        } catch (error) {
-          ctx.logger?.warn?.(`task-board: as-built LLM distillation failed, using fallback: ${error?.message ?? error}`)
+        const providedSection = body.applySection === true && typeof body.section === 'string' && body.section.trim()
+          ? body.section
+          : null
+        if (providedSection) {
+          section = providedSection
+          source = typeof body.source === 'string' && body.source ? body.source : 'llm'
+        } else {
+          try {
+            section = await distillAsBuiltWithLlm(ctx, {
+              task,
+              identifier,
+              project,
+              stage,
+              git,
+              evidences,
+              notes,
+              assistantText,
+              sessionRoute,
+              configuredRoute,
+              preferZh,
+            })
+            if (section) source = 'llm'
+          } catch (error) {
+            ctx.logger?.warn?.(`task-board: as-built LLM distillation failed, using fallback: ${error?.message ?? error}`)
+          }
+          if (!section) {
+            section = buildFallbackAsBuilt({
+              stage,
+              git,
+              evidences,
+              notes,
+              assistantText,
+              preferZh,
+            })
+            source = 'fallback'
+          }
         }
-        if (!section) {
-          section = buildFallbackAsBuilt({
-            stage,
-            git,
-            evidences,
-            notes,
-            assistantText,
-            preferZh,
+
+        if (body.dryRun === true) {
+          const previousDescription = task.description ?? ''
+          const proposedDescription = upsertAsBuiltSection(previousDescription, section)
+          return sendJson(res, 200, {
+            ok: true,
+            dryRun: true,
+            taskId: task.id,
+            identifier,
+            previousDescription,
+            proposedDescription,
+            section,
+            source,
           })
-          source = 'fallback'
         }
 
         const { state: nextState, result } = await mutate(current => {

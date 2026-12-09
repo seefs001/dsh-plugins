@@ -1154,6 +1154,8 @@ export function normalizeState(raw) {
       notes,
       specRev,
       publishedSpecRev,
+      ...(typeof item.publishedTitle === 'string' ? { publishedTitle: item.publishedTitle } : {}),
+      ...(typeof item.publishedDescription === 'string' ? { publishedDescription: clampBytes(item.publishedDescription, MAX_DESC_BYTES) } : {}),
       version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
       createdAt,
       updatedAt,
@@ -1685,6 +1687,8 @@ function createSingleTask(state, op, ctx = {}) {
     notes: [],
     specRev: 1,
     publishedSpecRev: 1,
+    publishedTitle: title,
+    publishedDescription: description,
     version: 1,
     createdAt: now,
     updatedAt: now,
@@ -1831,6 +1835,21 @@ function updateSingleTask(state, op, ctx = {}) {
     actorSessionId,
   })
 
+  const existingSpecRev = Number.isInteger(existing.specRev) && existing.specRev >= 1 ? existing.specRev : 1
+  const existingPubRev = Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1
+    ? Math.min(existingSpecRev, existing.publishedSpecRev)
+    : 1
+  const nextPublishedTitle = publishedSpecRev === specRev
+    ? title
+    : typeof existing.publishedTitle === 'string'
+      ? existing.publishedTitle
+      : (existingPubRev === existingSpecRev ? existing.title : undefined)
+  const nextPublishedDescription = publishedSpecRev === specRev
+    ? description
+    : typeof existing.publishedDescription === 'string'
+      ? existing.publishedDescription
+      : (existingPubRev === existingSpecRev ? existing.description : undefined)
+
   const updated = {
     ...existing,
     projectId,
@@ -1845,6 +1864,8 @@ function updateSingleTask(state, op, ctx = {}) {
     evidences,
     specRev,
     publishedSpecRev,
+    ...(nextPublishedTitle !== undefined ? { publishedTitle: nextPublishedTitle } : {}),
+    ...(nextPublishedDescription !== undefined ? { publishedDescription: nextPublishedDescription } : {}),
     version: existing.version + 1,
     updatedAt: now,
     completedAt,
@@ -1878,7 +1899,33 @@ function updateSingleTask(state, op, ctx = {}) {
 
   const finalTask = tasks.find(t => t.id === existing.id)
   const next = { ...working, projects, tasks, sessionLinks }
-  return { state: next, task: finalTask, identifier: taskIdentifier(next, finalTask) }
+  const identifier = taskIdentifier(next, finalTask)
+  const changes = []
+  if (existing.title !== finalTask.title) changes.push({ field: 'title', before: existing.title, after: finalTask.title })
+  if (existing.projectId !== finalTask.projectId) {
+    const oldProj = working.projects.find(p => p.id === existing.projectId)
+    const newProj = projects.find(p => p.id === finalTask.projectId)
+    changes.push({ field: 'project', before: oldProj?.key ?? existing.projectId, after: newProj?.key ?? finalTask.projectId })
+  }
+  if (existing.statusId !== finalTask.statusId) {
+    const oldStg = working.stages.find(s => s.id === existing.statusId)
+    const newStg = working.stages.find(s => s.id === finalTask.statusId)
+    changes.push({ field: 'stage', before: oldStg?.name ?? existing.statusId, after: newStg?.name ?? finalTask.statusId })
+  }
+  if (existing.priority !== finalTask.priority) changes.push({ field: 'priority', before: existing.priority, after: finalTask.priority })
+  if ((existing.dueAt ?? null) !== (finalTask.dueAt ?? null)) changes.push({ field: 'dueAt', before: existing.dueAt ?? '', after: finalTask.dueAt ?? '' })
+  const oldLbls = [...(existing.labelIds ?? [])].toSorted().join(',')
+  const newLbls = [...(finalTask.labelIds ?? [])].toSorted().join(',')
+  if (oldLbls !== newLbls) {
+    const lblName = id => working.labels.find(l => l.id === id)?.name ?? id
+    changes.push({ field: 'labels', before: (existing.labelIds ?? []).map(lblName).join(', '), after: (finalTask.labelIds ?? []).map(lblName).join(', ') })
+  }
+  const diffs = []
+  if (existing.description !== finalTask.description) {
+    changes.push({ field: 'description', before: `${(existing.description ?? '').length} chars`, after: `${(finalTask.description ?? '').length} chars` })
+    diffs.push({ path: `${identifier} Spec`, oldText: existing.description ?? '', newText: finalTask.description ?? '' })
+  }
+  return { state: next, task: finalTask, identifier, changes, diffs }
 }
 
 export function applyOp(state, op, ctx = {}) {
@@ -2185,7 +2232,12 @@ export function applyOp(state, op, ctx = {}) {
     case 'move_task':
     case 'move': {
       const updated = updateSingleTask(state, op, ctx)
-      return finalize(state, updated.state, { task: updated.task, identifier: updated.identifier })
+      return finalize(state, updated.state, {
+        task: updated.task,
+        identifier: updated.identifier,
+        ...(updated.changes.length > 0 ? { changes: updated.changes } : {}),
+        ...(updated.diffs.length > 0 ? { diffs: updated.diffs } : {}),
+      })
     }
     case 'bulk_update': {
       const items = Array.isArray(op.items) ? op.items : []
@@ -2194,12 +2246,22 @@ export function applyOp(state, op, ctx = {}) {
       }
       let working = state
       const updated = []
+      const allDiffs = []
       for (const item of items) {
         const res = updateSingleTask(working, item, ctx)
         working = res.state
-        updated.push({ id: res.task.id, identifier: res.identifier, version: res.task.version })
+        updated.push({
+          id: res.task.id,
+          identifier: res.identifier,
+          version: res.task.version,
+          ...(res.changes.length > 0 ? { changes: res.changes } : {}),
+        })
+        if (res.diffs.length > 0 && allDiffs.length < 10) allDiffs.push(...res.diffs)
       }
-      return finalize(state, working, { updated })
+      return finalize(state, working, {
+        updated,
+        ...(allDiffs.length > 0 ? { diffs: allDiffs } : {}),
+      })
     }
     case 'delete_task':
     case 'delete': {
@@ -2342,7 +2404,22 @@ export function applyOp(state, op, ctx = {}) {
         routines = reindexRoutines(routines, existing.id, op.position)
       }
       const finalRoutine = routines.find(r => r.id === existing.id)
-      return finalize(state, { ...working, routines }, { routine: finalRoutine })
+      const rChanges = []
+      if (existing.title !== finalRoutine.title) rChanges.push({ field: 'title', before: existing.title, after: finalRoutine.title })
+      if (existing.priority !== finalRoutine.priority) rChanges.push({ field: 'priority', before: existing.priority, after: finalRoutine.priority })
+      if ((existing.cadenceDays ?? null) !== (finalRoutine.cadenceDays ?? null)) {
+        rChanges.push({ field: 'cadenceDays', before: String(existing.cadenceDays ?? ''), after: String(finalRoutine.cadenceDays ?? '') })
+      }
+      const rDiffs = []
+      if (existing.description !== finalRoutine.description) {
+        rChanges.push({ field: 'description', before: `${(existing.description ?? '').length} chars`, after: `${(finalRoutine.description ?? '').length} chars` })
+        rDiffs.push({ path: `Routine · ${finalRoutine.title}`, oldText: existing.description ?? '', newText: finalRoutine.description ?? '' })
+      }
+      return finalize(state, { ...working, routines }, {
+        routine: finalRoutine,
+        ...(rChanges.length > 0 ? { changes: rChanges } : {}),
+        ...(rDiffs.length > 0 ? { diffs: rDiffs } : {}),
+      })
     }
     case 'delete_routine': {
       const ref = op.routineId ?? op.id
@@ -2526,6 +2603,8 @@ export function applyOp(state, op, ctx = {}) {
         ...existing,
         specRev,
         publishedSpecRev: specRev,
+        publishedTitle: existing.title,
+        publishedDescription: existing.description,
         version: existing.version + 1,
         updatedAt: now,
       }
