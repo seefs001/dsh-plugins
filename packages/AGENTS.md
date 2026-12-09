@@ -31,6 +31,10 @@
 - 只读接口用 `sessionQuery.readSession()`；`sessionController.resolveAgent()` 会唤醒冷会话。按目录创建会话时，把 `workspaceController.create({ path })` 返回的 `workspaceId` 交给 `sessionController.create()`。工作树由实际使用它的会话创建；创建会切换该会话的 `cwd`，归档临时创建者可能回收工作树。
 - 处理会话流时核对 `facets`。日志只追加，`surfaceOp: 'replace'` 不会隐藏旧节点，也不会触发续写。主题从 `getTheme().active.colorScheme` 读取并监听 `theme/change`；切主面板用 `ctx.layout.selectPanel(id)`。
 - 跨插件共享总线要在只安装任一参与插件时仍可用。
+- 全局总线抢占单例 `*Owner` 锁时，立即在 `ctx.effect` 注册释放回调，确保插件在 `ctx.inject` 服务就绪前卸载也会释放锁。
+- 异步连接、配置、缓存写回与权限对账（如 `connect`/`configure`、`reconcileSession`、`TtlCache`、socket 引导）在 `await` 后修改共享状态或落盘前，复核当前代次（`isCurrent`/`epoch`/`generation`/`connToken`）与存活态，拆连或清空时立即递增代次。
+- DSH-FS `commitWrite` 在串行锁内复核 `validateWrite` 捕获的 `baseRev` 再落盘；watcher 校验前先比对归一化宿主序列化文本，冲突回写放入同一串行队列；跨重连去重表（如 `pendingCreates`/`pendingMessages`）挂在连接器而非单次连接实例上。
+- 运行时跟踪器的审批/提问 `attention` 只作快照优先级覆盖层，保留并暂存期间到达的 `turn/end`、`agent/error` 与子代理完成回调，并在 `agent/disposed` 及 `next()` 同步抛错时清理。
 - 插件注册到 `ctx.tools` 的工具在原生 `pi` 预设走 `globalExposure: codemode`，在 ACP 会话由 `acp-workbench` 自动挂进 `dsh_mcp`（`server: "dsh_tools"`）；两边都在运行时自动从各工具 `description` 首句生成发现目录。新增或修改工具时，把触发场景和核心能力写在 `description` 首句；仅高频全局工具才加入 `packages/pi-tools/cordis.patch.yml` 的 `globalTools`。
 
 ## 性能（人工判断要点）
