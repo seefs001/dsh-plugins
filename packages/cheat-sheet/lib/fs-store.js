@@ -8,7 +8,16 @@ import {
   hasNulByte,
   writeFileAtomic,
 } from './dsh-fs.js'
-import { MAX_TRACKED_SKILLS, isSkillName } from './state.js'
+import {
+  MAX_RECIPES,
+  MAX_RECIPE_PROMPT,
+  MAX_RECIPE_SKILLS,
+  MAX_RECIPE_TITLE,
+  MAX_TRACKED_SKILLS,
+  VALID_STAGES,
+  isRecipeId,
+  isSkillName,
+} from './state.js'
 
 export const MOUNT_ID = 'prefs-cheat-sheet'
 export const PLUGIN_NAME = 'dsh-cheat-sheet'
@@ -20,8 +29,9 @@ export const USAGE_MIRROR_NAME = 'cheat-sheet-usage.json'
 
 const WATCH_DEBOUNCE_MS = 120
 const MAX_FILE_BYTES = 64 * 1024
-const TOP_ALLOWED_KEYS = ['pinned']
-const READONLY_USAGE_KEYS = new Set(['counts', 'manualCounts', 'manualBackfilled'])
+const TOP_ALLOWED_KEYS = ['pinned', 'sticky', 'muted', 'recipes']
+const RECIPE_ALLOWED_KEYS = ['id', 'title', 'stage', 'skills', 'prompt']
+const READONLY_USAGE_KEYS = new Set(['counts', 'manualCounts', 'manualBackfilled', 'lastUsedAt'])
 
 export const PREFS_SCHEMA_MD = [
   '# prefs/_SCHEMA.md (read-only)',
@@ -29,26 +39,56 @@ export const PREFS_SCHEMA_MD = [
   'One plugin per file (never shared across plugins):',
   '- `model-favorites.yaml` [rw, owner: dsh-model-favorites] - `{ favorites: [{ provider, model }] }` (max 200)',
   '- `session-groups.yaml` [rw, owner: dsh-session-groups] - `{ groups: [{ id, name (<=80), sessionIds, pinned }] }` (max 200 groups)',
-  '- `cheat-sheet.yaml` [rw, owner: dsh-cheat-sheet] - `{ pinned: ["skill-a", "skill-b"] }`',
+  '- `cheat-sheet.yaml` [rw, owner: dsh-cheat-sheet] - `{ pinned: ["skill-a"], sticky?: ["poteto-mode"], muted?: [...], recipes?: [{ id, title, stage, skills, prompt? }] }`',
   '',
   'Read-only mirrors (managed via Web UI / profile configEditor / dedicated tools, never edit on disk):',
-  '- `~/.dsh/ro/prefs/cheat-sheet-usage.json` - `{ counts, manualCounts, manualBackfilled }`',
+  '- `~/.dsh/ro/prefs/cheat-sheet-usage.json` - `{ counts, manualCounts, manualBackfilled, lastUsedAt }`',
   '- `~/.dsh/ro/config/{service-tiers,model-efforts,title-model,memorial,bark-notify}.yaml`, `auto-review/*`, `pi-tools-defaults.json`',
   '',
 ].join('\n')
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-export function serializeCheatSheetYaml(pinned) {
-  const list = Array.isArray(pinned) ? pinned : []
-  if (list.length === 0) return 'pinned: []\n'
-  return `pinned:\n${list.map(name => `  - ${name}`).join('\n')}\n`
+function yamlString(value) {
+  return JSON.stringify(String(value ?? ''))
+}
+
+function serializeSkillListBlock(key, list) {
+  if (!Array.isArray(list) || list.length === 0) return `${key}: []`
+  return `${key}:\n${list.map(name => `  - ${name}`).join('\n')}`
+}
+
+export function serializeCheatSheetYaml(prefsOrPinned) {
+  const prefs = Array.isArray(prefsOrPinned)
+    ? { pinned: prefsOrPinned, sticky: [], muted: [], recipes: [] }
+    : {
+      pinned: Array.isArray(prefsOrPinned?.pinned) ? prefsOrPinned.pinned : [],
+      sticky: Array.isArray(prefsOrPinned?.sticky) ? prefsOrPinned.sticky : [],
+      muted: Array.isArray(prefsOrPinned?.muted) ? prefsOrPinned.muted : [],
+      recipes: Array.isArray(prefsOrPinned?.recipes) ? prefsOrPinned.recipes : [],
+    }
+  const blocks = [serializeSkillListBlock('pinned', prefs.pinned)]
+  if (prefs.sticky.length > 0) blocks.push(serializeSkillListBlock('sticky', prefs.sticky))
+  if (prefs.muted.length > 0) blocks.push(serializeSkillListBlock('muted', prefs.muted))
+  if (prefs.recipes.length > 0) {
+    const lines = ['recipes:']
+    for (const recipe of prefs.recipes) {
+      lines.push(`  - id: ${recipe.id}`)
+      lines.push(`    title: ${yamlString(recipe.title)}`)
+      lines.push(`    stage: ${recipe.stage}`)
+      lines.push(`    skills: [${recipe.skills.join(', ')}]`)
+      if (recipe.prompt) lines.push(`    prompt: ${yamlString(recipe.prompt)}`)
+    }
+    blocks.push(lines.join('\n'))
+  }
+  return `${blocks.join('\n')}\n`
 }
 
 export function serializeUsageMirrorJson(state) {
   const payload = {
     counts: isRecord(state?.counts) ? state.counts : {},
     manualCounts: isRecord(state?.manualCounts) ? state.manualCounts : {},
+    lastUsedAt: isRecord(state?.lastUsedAt) ? state.lastUsedAt : {},
     manualBackfilled: state?.manualBackfilled === true,
   }
   return `${JSON.stringify(payload, null, 2)}\n`
@@ -60,6 +100,26 @@ export function pinnedEqual(a, b) {
     if (a[i] !== b[i]) return false
   }
   return true
+}
+
+function recipesEqual(a, b) {
+  const listA = Array.isArray(a) ? a : []
+  const listB = Array.isArray(b) ? b : []
+  if (listA.length !== listB.length) return false
+  for (let i = 0; i < listA.length; i += 1) {
+    const x = listA[i]
+    const y = listB[i]
+    if (x.id !== y.id || x.title !== y.title || x.stage !== y.stage || (x.prompt ?? '') !== (y.prompt ?? '')) return false
+    if (!pinnedEqual(x.skills, y.skills)) return false
+  }
+  return true
+}
+
+export function prefsEqual(a, b) {
+  return pinnedEqual(a?.pinned ?? [], b?.pinned ?? [])
+    && pinnedEqual(a?.sticky ?? [], b?.sticky ?? [])
+    && pinnedEqual(a?.muted ?? [], b?.muted ?? [])
+    && recipesEqual(a?.recipes ?? [], b?.recipes ?? [])
 }
 
 function stripInlineComment(raw) {
@@ -292,7 +352,7 @@ function parseCheatSheetYaml(rawText) {
   const clean = rawText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const trimmed = clean.trim()
   if (!trimmed) {
-    return { ok: true, data: {}, lineByKey: new Map(), itemLines: [] }
+    return { ok: true, data: {}, lineByKey: new Map(), itemLinesByKey: new Map() }
   }
   if (trimmed.startsWith('{')) {
     try {
@@ -302,7 +362,7 @@ function parseCheatSheetYaml(rawText) {
       }
       const lineByKey = new Map()
       for (const k of Object.keys(parsed)) lineByKey.set(k, 1)
-      return { ok: true, data: parsed, lineByKey, itemLines: [] }
+      return { ok: true, data: parsed, lineByKey, itemLinesByKey: new Map() }
     } catch (error) {
       return { ok: false, line: 1, message: error instanceof Error ? error.message : 'Invalid YAML mapping.' }
     }
@@ -311,7 +371,7 @@ function parseCheatSheetYaml(rawText) {
   const lines = clean.split('\n')
   const data = {}
   const lineByKey = new Map()
-  const itemLines = []
+  const itemLinesByKey = new Map()
 
   const isBlankOrComment = idx => {
     const line = lines[idx]
@@ -379,6 +439,7 @@ function parseCheatSheetYaml(rawText) {
 
     const listIndent = nextIndent
     const arr = []
+    const itemLines = []
     i = nextIdx
     while (i < lines.length) {
       if (isBlankOrComment(i)) {
@@ -399,6 +460,83 @@ function parseCheatSheetYaml(rawText) {
         return { ok: false, line: seqLineNo, message: 'Inconsistent indentation in YAML sequence.' }
       }
       const rawVal = stripInlineComment(seqContent.slice(1)).trim()
+      const kvMatch = /^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:(.*)$/.exec(rawVal)
+      if (kvMatch && !rawVal.startsWith('{') && !rawVal.startsWith('"') && !rawVal.startsWith("'")) {
+        const obj = {}
+        const firstKey = kvMatch[1]
+        const firstInline = stripInlineComment(kvMatch[2]).trim()
+        if (firstInline) {
+          try {
+            obj[firstKey] = parseYamlValue(firstInline)
+          } catch (error) {
+            return { ok: false, line: seqLineNo, message: error instanceof Error ? error.message : 'Invalid YAML mapping value.' }
+          }
+        } else {
+          obj[firstKey] = null
+        }
+        i += 1
+        while (i < lines.length) {
+          if (isBlankOrComment(i)) {
+            i += 1
+            continue
+          }
+          const subLine = lines[i]
+          const subLineNo = i + 1
+          if (/^\.\.\.[ \t]*$/.test(subLine)) break
+          if (subLine.startsWith('\t')) {
+            return { ok: false, line: subLineNo, message: 'Tabs are not allowed for YAML indentation.' }
+          }
+          const subIndent = subLine.length - subLine.trimStart().length
+          if (subIndent <= listIndent) break
+          const subTrim = subLine.slice(subIndent)
+          const subKv = /^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:(.*)$/.exec(subTrim)
+          if (!subKv) {
+            return { ok: false, line: subLineNo, message: 'Invalid YAML object field; expected "key: value".' }
+          }
+          const subKey = subKv[1]
+          const subInline = stripInlineComment(subKv[2]).trim()
+          i += 1
+          if (subInline) {
+            try {
+              obj[subKey] = parseYamlValue(subInline)
+            } catch (error) {
+              return { ok: false, line: subLineNo, message: error instanceof Error ? error.message : `Invalid YAML value for "${subKey}".` }
+            }
+          } else {
+            let subNext = i
+            while (subNext < lines.length && isBlankOrComment(subNext)) subNext += 1
+            if (subNext < lines.length) {
+              const cand = lines[subNext]
+              const candIndent = cand.length - cand.trimStart().length
+              const candContent = cand.slice(candIndent)
+              if (candIndent > subIndent && (candContent === '-' || candContent.startsWith('- '))) {
+                const subArr = []
+                i = subNext
+                while (i < lines.length) {
+                  if (isBlankOrComment(i)) { i += 1; continue }
+                  const itLine = lines[i]
+                  const itIndent = itLine.length - itLine.trimStart().length
+                  const itContent = itLine.slice(itIndent)
+                  if (itIndent !== candIndent || (itContent !== '-' && !itContent.startsWith('- '))) break
+                  const itRaw = stripInlineComment(itContent.slice(1)).trim()
+                  try {
+                    subArr.push(itRaw ? parseYamlValue(itRaw) : null)
+                  } catch (error) {
+                    return { ok: false, line: i + 1, message: error instanceof Error ? error.message : 'Invalid YAML sequence item.' }
+                  }
+                  i += 1
+                }
+                obj[subKey] = subArr
+                continue
+              }
+            }
+            obj[subKey] = null
+          }
+        }
+        arr.push(obj)
+        itemLines.push(seqLineNo)
+        continue
+      }
       if (!rawVal) {
         arr.push(null)
       } else {
@@ -412,13 +550,171 @@ function parseCheatSheetYaml(rawText) {
       i += 1
     }
     data[key] = arr
+    itemLinesByKey.set(key, itemLines)
   }
 
-  return { ok: true, data, lineByKey, itemLines }
+  return { ok: true, data, lineByKey, itemLinesByKey }
 }
 
 function makeError(path, code, extra = {}) {
   return { ok: false, error: { code, path, ...extra } }
+}
+
+function validateSkillArrayField(targetPath, field, raw, line, itemLines) {
+  if (!Array.isArray(raw)) {
+    return makeError(targetPath, 'invalid_field', {
+      line,
+      field,
+      got: raw,
+      allowed: ['YAML list of kebab-case skill names (or [])'],
+      hint: `${field} must be a YAML list (use "${field}: []" for an empty list).`,
+    })
+  }
+  const seen = new Set()
+  const out = []
+  for (let idx = 0; idx < raw.length; idx += 1) {
+    const entry = raw[idx]
+    const itemLine = itemLines?.[idx] ?? line
+    if (!isSkillName(entry)) {
+      return makeError(targetPath, 'invalid_id', {
+        line: itemLine,
+        field: `${field}[${idx}]`,
+        got: entry,
+        allowed: ['^[a-z0-9]+(?:-[a-z0-9]+)*$'],
+        hint: `Each ${field} entry must be a kebab-case skill name without a leading slash.`,
+      })
+    }
+    if (seen.has(entry)) continue
+    seen.add(entry)
+    out.push(entry)
+    if (out.length > MAX_TRACKED_SKILLS) {
+      return makeError(targetPath, 'size_limit_exceeded', {
+        line: itemLine,
+        field,
+        got: out.length,
+        allowed: `0..${MAX_TRACKED_SKILLS}`,
+        hint: `At most ${MAX_TRACKED_SKILLS} skills are allowed in ${field}.`,
+      })
+    }
+  }
+  return { ok: true, value: out }
+}
+
+function validateRecipesField(targetPath, raw, line, itemLines) {
+  if (!Array.isArray(raw)) {
+    return makeError(targetPath, 'invalid_field', {
+      line,
+      field: 'recipes',
+      got: raw,
+      allowed: ['YAML list of recipe objects { id, title, stage, skills, prompt? }'],
+      hint: 'recipes must be a YAML list.',
+    })
+  }
+  if (raw.length > MAX_RECIPES) {
+    return makeError(targetPath, 'size_limit_exceeded', {
+      line,
+      field: 'recipes',
+      got: raw.length,
+      allowed: `0..${MAX_RECIPES}`,
+      hint: `At most ${MAX_RECIPES} recipes are allowed.`,
+    })
+  }
+  const out = []
+  const seen = new Set()
+  for (let idx = 0; idx < raw.length; idx += 1) {
+    const item = raw[idx]
+    const itemLine = itemLines?.[idx] ?? line
+    if (!isRecord(item)) {
+      return makeError(targetPath, 'invalid_field', {
+        line: itemLine,
+        field: `recipes[${idx}]`,
+        got: item,
+        allowed: RECIPE_ALLOWED_KEYS,
+        hint: 'Each recipe must be a mapping with id, title, stage, skills, and optional prompt.',
+      })
+    }
+    for (const key of Object.keys(item)) {
+      if (!RECIPE_ALLOWED_KEYS.includes(key)) {
+        return makeError(targetPath, 'invalid_field', {
+          line: itemLine,
+          field: `recipes[${idx}].${key}`,
+          got: item[key],
+          allowed: RECIPE_ALLOWED_KEYS,
+          hint: `Unknown recipe field "${key}".`,
+        })
+      }
+    }
+    const id = typeof item.id === 'string' ? item.id.trim().toLowerCase() : ''
+    if (!isRecipeId(id)) {
+      return makeError(targetPath, 'invalid_id', {
+        line: itemLine,
+        field: `recipes[${idx}].id`,
+        got: item.id,
+        allowed: ['^[a-z0-9][a-z0-9_-]{0,47}$'],
+        hint: 'Recipe id must be lowercase alphanumeric with hyphens or underscores.',
+      })
+    }
+    const title = typeof item.title === 'string' ? item.title.trim() : ''
+    if (!title || title.length > MAX_RECIPE_TITLE) {
+      return makeError(targetPath, 'invalid_field', {
+        line: itemLine,
+        field: `recipes[${idx}].title`,
+        got: item.title,
+        allowed: `1..${MAX_RECIPE_TITLE} chars`,
+        hint: `Recipe title must be 1..${MAX_RECIPE_TITLE} characters.`,
+      })
+    }
+    const stage = typeof item.stage === 'string' ? item.stage : 'custom'
+    if (!VALID_STAGES.has(stage)) {
+      return makeError(targetPath, 'invalid_field', {
+        line: itemLine,
+        field: `recipes[${idx}].stage`,
+        got: item.stage,
+        allowed: [...VALID_STAGES],
+        hint: 'Recipe stage must be one of plan, build, debug, docs, ship, custom.',
+      })
+    }
+    if (!Array.isArray(item.skills) || item.skills.length === 0 || item.skills.length > MAX_RECIPE_SKILLS) {
+      return makeError(targetPath, 'invalid_field', {
+        line: itemLine,
+        field: `recipes[${idx}].skills`,
+        got: item.skills,
+        allowed: `1..${MAX_RECIPE_SKILLS} kebab-case skill names`,
+        hint: `Recipe skills must contain 1..${MAX_RECIPE_SKILLS} skill names.`,
+      })
+    }
+    const skills = []
+    const skillSeen = new Set()
+    for (const sk of item.skills) {
+      if (!isSkillName(sk)) {
+        return makeError(targetPath, 'invalid_id', {
+          line: itemLine,
+          field: `recipes[${idx}].skills`,
+          got: sk,
+          allowed: ['^[a-z0-9]+(?:-[a-z0-9]+)*$'],
+          hint: 'Each recipe skill must be a kebab-case skill name.',
+        })
+      }
+      if (!skillSeen.has(sk)) {
+        skillSeen.add(sk)
+        skills.push(sk)
+      }
+    }
+    const prompt = item.prompt === undefined || item.prompt === null ? '' : String(item.prompt).trim()
+    if (prompt.length > MAX_RECIPE_PROMPT) {
+      return makeError(targetPath, 'size_limit_exceeded', {
+        line: itemLine,
+        field: `recipes[${idx}].prompt`,
+        got: prompt.length,
+        allowed: `<= ${MAX_RECIPE_PROMPT} chars`,
+        hint: `Recipe prompt exceeds ${MAX_RECIPE_PROMPT} characters.`,
+      })
+    }
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(prompt ? { id, title, stage, skills, prompt } : { id, title, stage, skills })
+  }
+  return { ok: true, value: out }
 }
 
 export function validateCheatSheetText(targetPath, rawText) {
@@ -450,12 +746,12 @@ export function validateCheatSheetText(targetPath, rawText) {
       hint: `Fix YAML syntax in ${FILE_NAME} (see prefs/_SCHEMA.md).`,
     })
   }
-  const { data, lineByKey, itemLines } = parsed
+  const { data, lineByKey, itemLinesByKey } = parsed
   for (const key of Object.keys(data)) {
     if (!TOP_ALLOWED_KEYS.includes(key)) {
       const hint = READONLY_USAGE_KEYS.has(key)
-        ? `Only "pinned" is writable in ${FILE_NAME}. Usage counts are read-only at ~/.dsh/ro/prefs/${USAGE_MIRROR_NAME}.`
-        : `Only "pinned" is allowed in ${FILE_NAME}.`
+        ? `Usage counts are read-only at ~/.dsh/ro/prefs/${USAGE_MIRROR_NAME}. Writable keys in ${FILE_NAME}: ${TOP_ALLOWED_KEYS.join(', ')}.`
+        : `Only ${TOP_ALLOWED_KEYS.join(', ')} are allowed in ${FILE_NAME}.`
       return makeError(targetPath, 'invalid_field', {
         line: lineByKey.get(key),
         field: key,
@@ -474,51 +770,38 @@ export function validateCheatSheetText(targetPath, rawText) {
       hint: 'Set "pinned" to a YAML list of skill names (or "pinned: []" when empty).',
     })
   }
-  if (!Array.isArray(data.pinned)) {
-    return makeError(targetPath, 'invalid_field', {
-      line: lineByKey.get('pinned'),
-      field: 'pinned',
-      got: data.pinned,
-      allowed: ['YAML list of kebab-case skill names (or [])'],
-      hint: 'pinned must be a YAML list (use "pinned: []" for an empty list).',
-    })
+  const pinnedCheck = validateSkillArrayField(targetPath, 'pinned', data.pinned, lineByKey.get('pinned'), itemLinesByKey.get('pinned'))
+  if (!pinnedCheck.ok) return pinnedCheck
+
+  let sticky = []
+  if (Object.hasOwn(data, 'sticky') && data.sticky !== null) {
+    const stickyCheck = validateSkillArrayField(targetPath, 'sticky', data.sticky, lineByKey.get('sticky'), itemLinesByKey.get('sticky'))
+    if (!stickyCheck.ok) return stickyCheck
+    sticky = stickyCheck.value
   }
 
-  const seen = new Set()
-  const pinned = []
-  for (let idx = 0; idx < data.pinned.length; idx += 1) {
-    const entry = data.pinned[idx]
-    const itemLine = itemLines[idx] ?? lineByKey.get('pinned')
-    if (!isSkillName(entry)) {
-      return makeError(targetPath, 'invalid_id', {
-        line: itemLine,
-        field: `pinned[${idx}]`,
-        got: entry,
-        allowed: ['^[a-z0-9]+(?:-[a-z0-9]+)*$'],
-        hint: 'Each pinned entry must be a kebab-case skill name without a leading slash.',
-      })
-    }
-    if (seen.has(entry)) continue
-    seen.add(entry)
-    pinned.push(entry)
-    if (pinned.length > MAX_TRACKED_SKILLS) {
-      return makeError(targetPath, 'size_limit_exceeded', {
-        line: itemLine,
-        field: 'pinned',
-        got: pinned.length,
-        allowed: `0..${MAX_TRACKED_SKILLS}`,
-        hint: `At most ${MAX_TRACKED_SKILLS} pinned skills are allowed.`,
-      })
-    }
+  let muted = []
+  if (Object.hasOwn(data, 'muted') && data.muted !== null) {
+    const mutedCheck = validateSkillArrayField(targetPath, 'muted', data.muted, lineByKey.get('muted'), itemLinesByKey.get('muted'))
+    if (!mutedCheck.ok) return mutedCheck
+    muted = mutedCheck.value.filter(name => !sticky.includes(name))
   }
 
-  const normalizedText = serializeCheatSheetYaml(pinned)
+  let recipes = []
+  if (Object.hasOwn(data, 'recipes') && data.recipes !== null) {
+    const recipesCheck = validateRecipesField(targetPath, data.recipes, lineByKey.get('recipes'), itemLinesByKey.get('recipes'))
+    if (!recipesCheck.ok) return recipesCheck
+    recipes = recipesCheck.value
+  }
+
+  const prefs = { pinned: pinnedCheck.value, sticky, muted, recipes }
+  const normalizedText = serializeCheatSheetYaml(prefs)
   return {
     ok: true,
     canonicalPath: targetPath,
     normalizedText,
-    meta: { pinned },
-    receipt: { count: pinned.length },
+    meta: prefs,
+    receipt: { count: prefs.pinned.length, sticky: prefs.sticky.length, muted: prefs.muted.length, recipes: prefs.recipes.length },
   }
 }
 
@@ -528,6 +811,7 @@ export function createCheatSheetFsStore({
   prefsDir,
   roPrefsDir,
   getState,
+  applyExternalPrefs,
   applyExternalPinned,
   enqueue,
 } = {}) {
@@ -545,6 +829,21 @@ export function createCheatSheetFsStore({
   let watchTimer = null
   let unregisterMount = null
 
+  const extractPrefs = state => ({
+    pinned: Array.isArray(state?.pinned) ? state.pinned : [],
+    sticky: Array.isArray(state?.sticky) ? state.sticky : [],
+    muted: Array.isArray(state?.muted) ? state.muted : [],
+    recipes: Array.isArray(state?.recipes) ? state.recipes : [],
+  })
+
+  const notifyExternal = async (nextPrefs, meta) => {
+    if (typeof applyExternalPrefs === 'function') {
+      await applyExternalPrefs(nextPrefs, meta)
+    } else if (typeof applyExternalPinned === 'function') {
+      await applyExternalPinned(nextPrefs.pinned, meta)
+    }
+  }
+
   const errorSidecarPath = () => join(canonicalPrefsDir, ERROR_FILE_NAME)
 
   const writeErrorSidecar = async error => {
@@ -558,8 +857,8 @@ export function createCheatSheetFsStore({
     await unlink(target).catch(() => {})
   }
 
-  const writePinnedYaml = async pinned => {
-    const text = serializeCheatSheetYaml(pinned)
+  const writePrefsYaml = async stateOrPrefs => {
+    const text = serializeCheatSheetYaml(stateOrPrefs)
     await writeFileAtomic(canonicalFilePath, text, { echoSuppressor, skipIfUnchanged: true })
     return text
   }
@@ -577,15 +876,15 @@ export function createCheatSheetFsStore({
       text = await readFile(canonicalFilePath, 'utf8')
     } catch (error) {
       if (error?.code === 'ENOENT') {
-        const current = getState?.() ?? { pinned: [] }
-        await writeFileAtomic(canonicalFilePath, serializeCheatSheetYaml(current.pinned), { echoSuppressor })
+        const current = extractPrefs(getState?.())
+        await writeFileAtomic(canonicalFilePath, serializeCheatSheetYaml(current), { echoSuppressor })
         await clearErrorSidecar()
       }
       return
     }
     if (echoSuppressor.isEcho(canonicalFilePath, text)) return
-    const current = getState?.() ?? { pinned: [] }
-    if (text === serializeCheatSheetYaml(current.pinned)) {
+    const current = extractPrefs(getState?.())
+    if (text === serializeCheatSheetYaml(current)) {
       await clearErrorSidecar()
       return
     }
@@ -595,10 +894,10 @@ export function createCheatSheetFsStore({
       return
     }
     await clearErrorSidecar()
-    const nextPinned = validation.meta.pinned
+    const nextPrefs = validation.meta
     await writeFileAtomic(canonicalFilePath, validation.normalizedText, { echoSuppressor, skipIfUnchanged: true })
-    if (!pinnedEqual(current.pinned, nextPinned)) {
-      await applyExternalPinned?.(nextPinned, {
+    if (!prefsEqual(current, nextPrefs)) {
+      await notifyExternal(nextPrefs, {
         rev: ++mountRev,
         path: canonicalFilePath,
       })
@@ -686,9 +985,9 @@ export function createCheatSheetFsStore({
       echoSuppressor.record(canonicalFilePath, input.afterText)
     }
     await clearErrorSidecar()
-    const current = getState?.() ?? { pinned: [] }
-    if (!pinnedEqual(current.pinned, meta.pinned)) {
-      await applyExternalPinned?.(meta.pinned, {
+    const current = extractPrefs(getState?.())
+    if (!prefsEqual(current, meta)) {
+      await notifyExternal(meta, {
         rev: ++mountRev,
         path: canonicalFilePath,
       })
@@ -697,15 +996,16 @@ export function createCheatSheetFsStore({
   })
 
   const init = async domainState => {
+    const domainPrefs = extractPrefs(domainState)
     await mkdir(configuredPrefsDir, { recursive: true })
-    if (closed) return domainState.pinned
+    if (closed) return domainPrefs
     canonicalPrefsDir = await realpath(configuredPrefsDir)
     canonicalFilePath = join(canonicalPrefsDir, FILE_NAME)
     await mkdir(configuredRoPrefsDir, { recursive: true })
-    if (closed) return domainState.pinned
+    if (closed) return domainPrefs
     const canonicalRoPrefsDir = await realpath(configuredRoPrefsDir)
     usageMirrorPath = join(canonicalRoPrefsDir, USAGE_MIRROR_NAME)
-    if (closed) return domainState.pinned
+    if (closed) return domainPrefs
 
     const schemaPath = await assertRealpathWithin(canonicalPrefsDir, join(canonicalPrefsDir, SCHEMA_FILE_NAME))
     await writeFileAtomic(schemaPath, PREFS_SCHEMA_MD, {
@@ -713,7 +1013,7 @@ export function createCheatSheetFsStore({
       skipIfUnchanged: true,
       echoSuppressor,
     })
-    if (closed) return domainState.pinned
+    if (closed) return domainPrefs
 
     const migratedPath = await assertRealpathWithin(canonicalPrefsDir, join(canonicalPrefsDir, MIGRATED_FILE_NAME))
     let hasMigratedMarker = false
@@ -731,30 +1031,37 @@ export function createCheatSheetFsStore({
       }
     }
 
-    const domainPinned = Array.isArray(domainState?.pinned) ? domainState.pinned : []
-    let resolvedPinned = domainPinned
+    let resolvedPrefs = domainPrefs
 
-    if (!hasMigratedMarker && domainPinned.length > 0) {
-      const merged = []
+    if (!hasMigratedMarker && domainPrefs.pinned.length > 0) {
+      const mergedPinned = []
       const seen = new Set()
+      let diskPrefs = { pinned: [], sticky: [], muted: [], recipes: [] }
       if (diskText !== null) {
         const diskCheck = validateCheatSheetText(canonicalFilePath, diskText)
         if (diskCheck.ok) {
+          diskPrefs = diskCheck.meta
           for (const skill of diskCheck.meta.pinned) {
-            if (!seen.has(skill) && merged.length < MAX_TRACKED_SKILLS) {
+            if (!seen.has(skill) && mergedPinned.length < MAX_TRACKED_SKILLS) {
               seen.add(skill)
-              merged.push(skill)
+              mergedPinned.push(skill)
             }
           }
         }
       }
-      for (const skill of domainPinned) {
-        if (!seen.has(skill) && merged.length < MAX_TRACKED_SKILLS) {
+      for (const skill of domainPrefs.pinned) {
+        if (!seen.has(skill) && mergedPinned.length < MAX_TRACKED_SKILLS) {
           seen.add(skill)
-          merged.push(skill)
+          mergedPinned.push(skill)
         }
       }
-      await writeFileAtomic(canonicalFilePath, serializeCheatSheetYaml(merged), { echoSuppressor })
+      const mergedPrefs = {
+        pinned: mergedPinned,
+        sticky: diskPrefs.sticky.length > 0 ? diskPrefs.sticky : domainPrefs.sticky,
+        muted: diskPrefs.muted.length > 0 ? diskPrefs.muted : domainPrefs.muted,
+        recipes: diskPrefs.recipes.length > 0 ? diskPrefs.recipes : domainPrefs.recipes,
+      }
+      await writeFileAtomic(canonicalFilePath, serializeCheatSheetYaml(mergedPrefs), { echoSuppressor })
       const verifyText = await readFile(canonicalFilePath, 'utf8')
       const verify = validateCheatSheetText(canonicalFilePath, verifyText)
       if (!verify.ok) {
@@ -768,7 +1075,7 @@ export function createCheatSheetFsStore({
       }, null, 2)}\n`
       await writeFileAtomic(migratedPath, marker, { readOnly: true, echoSuppressor })
       await clearErrorSidecar()
-      resolvedPinned = verify.meta.pinned
+      resolvedPrefs = verify.meta
     } else if (diskText !== null) {
       const diskCheck = validateCheatSheetText(canonicalFilePath, diskText)
       if (diskCheck.ok) {
@@ -777,19 +1084,19 @@ export function createCheatSheetFsStore({
           echoSuppressor,
           skipIfUnchanged: true,
         })
-        resolvedPinned = diskCheck.meta.pinned
+        resolvedPrefs = diskCheck.meta
       } else {
         await writeErrorSidecar(diskCheck.error)
-        resolvedPinned = domainPinned
+        resolvedPrefs = domainPrefs
       }
     } else {
-      resolvedPinned = hasMigratedMarker ? [] : domainPinned
-      await writeFileAtomic(canonicalFilePath, serializeCheatSheetYaml(resolvedPinned), { echoSuppressor })
+      resolvedPrefs = hasMigratedMarker ? { pinned: [], sticky: [], muted: [], recipes: [] } : domainPrefs
+      await writeFileAtomic(canonicalFilePath, serializeCheatSheetYaml(resolvedPrefs), { echoSuppressor })
       await clearErrorSidecar()
     }
 
     await syncUsageMirror(domainState)
-    if (closed) return resolvedPinned
+    if (closed) return resolvedPrefs
     initialized = true
     mountRev += 1
 
@@ -799,36 +1106,23 @@ export function createCheatSheetFsStore({
         plugin: PLUGIN_NAME,
         scope: 'global-rw',
         root: canonicalFilePath,
-        mode: 'rw',
-        schemaFile: schemaPath,
-        summary: 'Pinned skills in the Skill cheat sheet (pinned: ["skill-a", ...])',
+        schema: join(canonicalPrefsDir, SCHEMA_FILE_NAME),
+        summary: 'Skill hub preferences (pinned, sticky, muted, workflow recipes) in cheat-sheet.yaml',
+        writable: true,
         validateWrite,
         commitWrite,
-        restore: async files => {
-          if (closed || !Array.isArray(files) || files.length === 0) return
-          for (const file of files) {
-            if (!file || typeof file.targetPath !== 'string' || typeof file.content !== 'string') continue
-            await writeFileAtomic(canonicalFilePath, file.content, { echoSuppressor })
-            const check = validateCheatSheetText(canonicalFilePath, file.content)
-            if (check.ok) {
-              await clearErrorSidecar()
-              mountRev += 1
-              await enqueue(() => applyExternalPinned(check.meta.pinned, { rev: mountRev, path: canonicalFilePath }))
-            }
-          }
-        },
       })
     }
-
     startWatcher()
-    return resolvedPinned
+    return resolvedPrefs
   }
 
-  const syncPinnedToDisk = async pinned => {
+  const syncPrefsToDisk = async prefs => {
     if (closed || !initialized) return
-    await writePinnedYaml(pinned)
+    await writePrefsYaml(prefs)
     await clearErrorSidecar()
-    bus?.emitChange?.({ mount: MOUNT_ID, rev: ++mountRev, path: canonicalFilePath })
+    mountRev += 1
+    bus?.emitChange?.({ mount: MOUNT_ID, rev: mountRev, path: canonicalFilePath })
   }
 
   const dispose = () => {
@@ -845,17 +1139,16 @@ export function createCheatSheetFsStore({
       try { unregisterMount() } catch {}
       unregisterMount = null
     }
-    echoSuppressor.clear()
   }
 
   return {
     init,
-    syncPinnedToDisk,
+    syncPrefsToDisk,
+    syncPinnedToDisk: pinned => syncPrefsToDisk({ ...extractPrefs(getState?.()), pinned }),
     syncUsageMirror,
     validateWrite,
     commitWrite,
     dispose,
-    getPrefsDir: () => canonicalPrefsDir,
     getFilePath: () => canonicalFilePath,
     getUsageMirrorPath: () => usageMirrorPath,
   }

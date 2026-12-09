@@ -47,9 +47,7 @@ const ALLOWED_IMPERATIVE_STYLE_FILES = new Set([
   'packages/model-favorites/src/client.js',
   'packages/session-groups/src/client.js',
 ])
-const ALLOWED_NATIVE_DIALOG_FILES = new Set([
-  'packages/cheat-sheet/src/client.page.js',
-])
+const ALLOWED_NATIVE_DIALOG_FILES = new Set([])
 
 export const LINT_ALLOWLISTS = {
   eventSource: ALLOWED_EVENTSOURCE_FILES,

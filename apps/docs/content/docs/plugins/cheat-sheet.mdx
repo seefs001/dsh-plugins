@@ -1,11 +1,11 @@
 ---
-title: 技能速查
-description: 在输入框旁搜索当前会话可用技能、置顶常用项、按实际使用次数排序，采用读写分离的 DSH-FS 存储并直接把 /命令 写入输入框开头。
+title: 技能中心
+description: 输入框常驻技能芯片条、双语增强 / 菜单、工作流配方、草稿意图建议、本会话技能实时观测与 SKILL.md 资产管理。
 ---
 
 <PluginFacts slug="cheat-sheet" />
 
-技能装多了记不住名字时，点击输入框左侧的**技能速查**按钮，即可搜索名称与说明、置顶常用项、按实际加载次数排序，并直接将 `/skill-name ` 写入输入框开头。
+将技能管理从重弹窗查字典重构为四位一体的**技能中心（Skill Hub）**：输入框上方提供常驻模式开关与快捷芯片条，原生 `/` 菜单升级双语排序与中文短说明，侧栏与会话面板提供工作流配方、本会话加载观测和完整 `SKILL.md` 体检阅读器。
 
 ## 安装
 
@@ -15,14 +15,14 @@ description: 在输入框旁搜索当前会话可用技能、置顶常用项、�
 
 ## 使用方法
 
-- **搜索与筛选**：列出当前会话的技能目录，默认聚焦仅手动触发的技能，可按需开启「包含 Agent 可自动调用的技能」。本机存在 `~/.agents/skills/short-descriptions.zh.json` 时，会优先展示其中的中文简述。
-- **置顶与真实计数**：点击置顶图标将常用技能固定在顶部，其余技能按实际使用次数降序排列。Host 实时统计生效的 `/skill` 手动调用与成功的 `skill` 工具调用（含 `codemode` 嵌套调用）。
-- **`/` 菜单频次排序**：输入 `/` 时，保持原生「添加 / 指令」在上方，在「技能」分组内按手动 `/skill` 调用次数从多到少排列（不计模型自动调用；首次启用自动从历史会话回填手动调用计数并记录 `manualBackfilled`）。
-- **写入输入框**：点击或按 `Enter` 会把 `/skill-name ` 插到输入框开头，保留你已写的内容，不会直接发送。
-- **DSH-FS 文件与软退役工具**：推荐通过读写 `~/.dsh/fs/prefs/cheat-sheet.yaml` 管理置顶列表，并从只读文件 `~/.dsh/ro/prefs/cheat-sheet-usage.json` 查看使用计数。原 `cheat_sheet` 工具（`state`、`pin`）仍保留作回退，但在 `pi` 预设中已移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选并在 `codemode` 内调用）。
+- **常驻模式与快捷芯片条**：在输入框上方的轻芯片条中一键暂停或恢复本会话常驻技能（如 `/poteto-mode`），发消息时自动幂等附带缺失的 `/skill`；点击置顶或高频手动芯片可为下条消息单次附带；输入草稿命中任务关键词时会静默浮现 1 到 2 个已装技能建议芯片。
+- **双语增强 `/` 技能菜单**：键入 `/` 时保持原生「添加 / 指令」在上方，在「技能」分组内按「常驻 / 置顶 > 手动 `/skill` 调用次数」排序，默认隐藏已静默技能，直接展示中文短说明与手动次数，并支持输入中文关键词搜索。
+- **工作流阶段与自定义配方**：从左侧栏进入**技能中心**，按规划、编码、排障、文档、验证 5 个阶段浏览当前会话可用技能，或一键应用内置与自定义配方（可绑定多个技能与可选起手提示词，不自动发送）。
+- **本会话观测与 `SKILL.md` 资产体检**：在会话侧栏实时查看本会话已触发的手动与自动技能，点击即可在右侧栏或技能中心阅读完整 `SKILL.md` 正文、来源路径、手动/自动拆分计数与最近使用时间，并快速筛选并静默 0 次沉默技能。
+- **DSH-FS 文件与工具接口**：推荐通过读写 `~/.dsh/fs/prefs/cheat-sheet.yaml` 管理 `pinned`、`sticky`、`muted`、`recipes`，并从只读文件 `~/.dsh/ro/prefs/cheat-sheet-usage.json` 查看计数与最近使用时间。`cheat_sheet` 工具支持 `state`、`pin`、`sticky`、`mute`。
 
 ## DSH-FS v2 读写分离存储
 
-- **可写置顶列表**：`~/.dsh/fs/prefs/cheat-sheet.yaml`（单文件单属主，`{ pinned: ["skill-a", ...] }`，写前可查阅只读受护的 `~/.dsh/fs/prefs/_SCHEMA.md`）。仅 `pinned` 字段可写，同步校验会拒绝在其中写入用量统计。
-- **只读用量镜像**：`~/.dsh/ro/prefs/cheat-sheet-usage.json`（单向只读导出 `{ counts, manualCounts, manualBackfilled }`，绝不注册可写根，Host 永不反向加载）。
-- **迁移与回滚保留**：首次启动自动从旧 `cheat_sheet` storage domain 无损迁移，同时**完整保留 `~/.dsh/storages` 中的旧 `cheat_sheet` 域**作回滚备份，由同一 Host 上的所有会话共享。
+- **可写偏好文件**：`~/.dsh/fs/prefs/cheat-sheet.yaml`（单文件单属主，`{ pinned: [...], sticky?: [...], muted?: [...], recipes?: [...] }`，完全兼容仅含 `pinned` 的旧配置，写前可查阅只读受护的 `~/.dsh/fs/prefs/_SCHEMA.md`）。同步校验会拒绝在其中写入用量统计。
+- **只读用量镜像**：`~/.dsh/ro/prefs/cheat-sheet-usage.json`（单向只读导出 `{ counts, manualCounts, lastUsedAt, manualBackfilled }`，绝不注册可写根，Host 永不反向加载）。
+- **迁移与回滚保留**：保留 `~/.dsh/storages` 中的 `cheat_sheet` 域（version 1 向后兼容），由同一 Host 上的所有会话共享。

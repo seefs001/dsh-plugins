@@ -51,7 +51,7 @@ const entries: Entry[] = [
   { slug: 'acp-workbench', category: 'conversation', surface: 'Host + Web', summary: '在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Code 等本机 ACP CLI，或委派可续聊子代理。', requires: ['已安装并登录的本机 ACP CLI'] },
   { slug: 'mobile-boost', category: 'conversation', surface: 'Web', summary: '在窄屏与触屏设备上用离屏跳过、模糊降级与抽屉过渡止损，缓解切页和点击输入框卡顿。' },
   { slug: 'prompt-shortcut', category: 'tools', surface: 'Host + Web', summary: '在 DSH Host 跨浏览器收藏常用话术，支持导入导出与 /snippets，搜索后插入输入框光标处。' },
-  { slug: 'cheat-sheet', category: 'tools', surface: 'Host + Web', summary: '搜索会话技能、置顶常用项、按实际使用次数排序并直接插入 /命令，同时将 / 菜单中的技能按手动调用次数从多到少排列。', requires: ['@deepseek-ai/dsh-storage-domain'] },
+  { slug: 'cheat-sheet', category: 'tools', surface: 'Host + Web', summary: '输入框常驻技能芯片条、双语增强 / 菜单、工作流配方与草稿建议、本会话技能实时观测及 SKILL.md 资产管理。', requires: ['@deepseek-ai/dsh-storage-domain'] },
   { slug: 'web-access', category: 'tools', surface: 'Host + Web', summary: '提供 grok_search 和 openai_search，复用已有 Responses provider 的托管搜索。', requires: ['支持托管搜索的 Responses provider'] },
   { slug: 'image-gen', category: 'tools', surface: 'Host + Web', summary: '提供 openai_image 和 grok_image，复用已有 Responses provider 生成并保存图片。', requires: ['支持托管 image_generation 的 Responses provider'] },
   { slug: 'pi-tools', category: 'tools', surface: 'Host + Web', summary: '独立的 pi 预设：Pi 原版工具、MoeJS codemode、DSH-FS 写前校验与沙箱可写根授权、会话工具选择器与 MCP 刷新。', requires: ['rg 与 fd'] },

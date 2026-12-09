@@ -1,13 +1,14 @@
 {
   "name": "dsh-cheat-sheet",
-  "version": "0.2.0",
-  "description": "Searchable skill cheat sheet with pins, usage sorting, and direct /command insertion.",
+  "version": "0.3.0",
+  "description": "Skill Hub with sticky mode bar, enhanced bilingual / menu, workflow recipes, live draft suggestions, session skill observability, and SKILL.md reader.",
   "keywords": [
     "dsh-plugin",
     "dsh",
     "deepseek-harness",
     "skills",
-    "cheat-sheet"
+    "cheat-sheet",
+    "skill-hub"
   ],
   "license": "MIT",
   "author": "seefs001",
@@ -27,7 +28,7 @@
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg",
+    "./icon.svg": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
@@ -53,6 +54,11 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-session-panel",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-input-trigger",
         "@deepseek-ai/dsh-client-ui-skill",

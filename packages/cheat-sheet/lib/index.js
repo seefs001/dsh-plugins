@@ -2,15 +2,31 @@ import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { attachDshFsHostRuntime } from './dsh-fs.js'
-import { MOUNT_ID, createCheatSheetFsStore, pinnedEqual } from './fs-store.js'
+import { MOUNT_ID, createCheatSheetFsStore, prefsEqual } from './fs-store.js'
 import {
-  DOMAIN_SPEC, InputError, applyManualBackfill, explicitSkill, isSkillName, loadedSkill, recordUse, setPinned,
+  DOMAIN_SPEC,
+  InputError,
+  applyManualBackfill,
+  deleteRecipe,
+  effectiveStickyForSession,
+  explicitSkill,
+  isSkillName,
+  loadedSkill,
+  recordUse,
+  scanSessionSkillEvents,
+  setMuted,
+  setPinned,
+  setSessionSticky,
+  setSticky,
+  upsertRecipe,
 } from './state.js'
 
 const DESCRIPTIONS_PATH = join(homedir(), '.agents', 'skills', 'short-descriptions.zh.json')
 const OBSERVE_FLUSH_DEBOUNCE_MS = 500
 const BACKFILL_MAX_SESSIONS = 200
 const BACKFILL_CONCURRENCY = 4
+const MAX_SESSION_ACTIVITY = 200
+const MAX_BODY_BYTES = 64 * 1024
 let descriptionsCache = null
 
 async function readDescriptions() {
@@ -69,8 +85,22 @@ async function scanManualHistory(sessionQuery, signal) {
 function publicState(state) {
   return {
     pinned: state.pinned,
+    sticky: state.sticky ?? [],
+    muted: state.muted ?? [],
+    recipes: state.recipes ?? [],
+    sessionSticky: state.sessionSticky ?? {},
     counts: state.counts,
     manualCounts: state.manualCounts,
+    lastUsedAt: state.lastUsedAt ?? {},
+  }
+}
+
+function parseQuery(req) {
+  try {
+    const url = new URL(req.url || '/', 'http://127.0.0.1')
+    return url.searchParams
+  } catch {
+    return new URLSearchParams()
   }
 }
 
@@ -90,7 +120,7 @@ async function readOp(req) {
   let size = 0
   for await (const chunk of req) {
     size += chunk.byteLength
-    if (size > 8192) throw new InputError('Request body is too large')
+    if (size > MAX_BODY_BYTES) throw new InputError('Request body is too large')
     chunks.push(chunk)
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new InputError('Invalid JSON') }
@@ -111,6 +141,7 @@ export async function apply(ctx) {
   const domain = await openDomain(ctx)
   let closed = false
   let tail = Promise.resolve()
+  let sessionRev = 0
 
   const enqueue = fn => {
     const result = tail.then(fn)
@@ -123,11 +154,17 @@ export async function apply(ctx) {
     bus,
     logger: ctx.logger,
     getState: () => domain.global.get(),
-    applyExternalPinned: async (nextPinned, meta = {}) => {
+    applyExternalPrefs: async (nextPrefs, meta = {}) => {
       if (closed) return
       const current = domain.global.get()
-      if (!pinnedEqual(current.pinned, nextPinned)) {
-        await domain.global.set({ ...current, pinned: nextPinned })
+      if (!prefsEqual(current, nextPrefs)) {
+        await domain.global.set({
+          ...current,
+          pinned: nextPrefs.pinned,
+          sticky: nextPrefs.sticky,
+          muted: nextPrefs.muted,
+          recipes: nextPrefs.recipes,
+        })
       }
       bus.emitChange({ mount: MOUNT_ID, rev: meta.rev, ...(meta.path ? { path: meta.path } : {}) })
     },
@@ -141,15 +178,19 @@ export async function apply(ctx) {
     if (next !== current) {
       await domain.global.set(next)
       if (!closed) {
-        if (!pinnedEqual(current.pinned, next.pinned)) {
+        if (!prefsEqual(current, next)) {
           try {
-            await fsStore.syncPinnedToDisk(next.pinned)
+            await fsStore.syncPrefsToDisk(next)
           } catch (error) {
             ctx.logger?.warn?.(`cheat-sheet: DSH-FS sync failed: ${error?.message ?? error}`)
           }
+        } else if (next.sessionSticky !== current.sessionSticky) {
+          sessionRev += 1
+          bus.emitChange({ mount: MOUNT_ID, rev: sessionRev })
         }
         if (next.counts !== current.counts
           || next.manualCounts !== current.manualCounts
+          || next.lastUsedAt !== current.lastUsedAt
           || next.manualBackfilled !== current.manualBackfilled) {
           try {
             await fsStore.syncUsageMirror(next)
@@ -161,6 +202,144 @@ export async function apply(ctx) {
     }
     return domain.global.get()
   })
+
+  const sessionActivity = new Map()
+  const recordSessionActivity = (sessionId, skillName, mode, ts = Date.now()) => {
+    if (typeof sessionId !== 'string' || !sessionId || !isSkillName(skillName)) return
+    let entry = sessionActivity.get(sessionId)
+    if (entry) {
+      sessionActivity.delete(sessionId)
+    } else {
+      entry = { hydrated: false, items: new Map() }
+    }
+    const key = `${skillName}:${mode}`
+    const prev = entry.items.get(key)
+    if (prev) {
+      prev.count += 1
+      if (ts > prev.lastAt) prev.lastAt = ts
+    } else {
+      entry.items.set(key, { name: skillName, mode, count: 1, lastAt: ts })
+    }
+    sessionActivity.set(sessionId, entry)
+    if (sessionActivity.size > MAX_SESSION_ACTIVITY) {
+      const oldest = sessionActivity.keys().next().value
+      if (oldest !== undefined) sessionActivity.delete(oldest)
+    }
+  }
+
+  const getSessionSkills = async sessionId => {
+    if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 160) {
+      throw new InputError('sessionId must be a non-empty string')
+    }
+    const sid = sessionId.trim()
+    let entry = sessionActivity.get(sid)
+    if (!entry || !entry.hydrated) {
+      const query = ctx.get('sessionQuery')
+      const items = new Map(entry?.items ?? [])
+      if (query && typeof query.readSession === 'function') {
+        try {
+          const snapshot = await query.readSession(sid)
+          const scanned = scanSessionSkillEvents(snapshot?.events, snapshot?.inheritedEventCount)
+          for (const row of scanned) {
+            const key = `${row.name}:${row.mode}`
+            const existing = items.get(key)
+            if (!existing) {
+              items.set(key, { ...row })
+            } else {
+              items.set(key, {
+                name: row.name,
+                mode: row.mode,
+                count: Math.max(existing.count, row.count),
+                lastAt: Math.max(existing.lastAt, row.lastAt),
+              })
+            }
+          }
+        } catch {}
+      }
+      entry = { hydrated: true, items }
+      sessionActivity.delete(sid)
+      sessionActivity.set(sid, entry)
+      if (sessionActivity.size > MAX_SESSION_ACTIVITY) {
+        const oldest = sessionActivity.keys().next().value
+        if (oldest !== undefined) sessionActivity.delete(oldest)
+      }
+    }
+    const state = domain.global.get()
+    const events = [...entry.items.values()]
+      .toSorted((a, b) => b.lastAt - a.lastAt || b.count - a.count || a.name.localeCompare(b.name))
+    const override = state.sessionSticky?.[sid] ?? { on: [], off: [] }
+    return {
+      sessionId: sid,
+      events,
+      sticky: effectiveStickyForSession(state, sid),
+      globalSticky: state.sticky ?? [],
+      sessionOverride: { on: override.on ?? [], off: override.off ?? [] },
+    }
+  }
+
+  const readSkillDetail = async (skillName, sessionId) => {
+    if (!isSkillName(skillName)) throw new InputError('name must be a valid skill name')
+    const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : undefined
+    const live = sid ? ctx.get('agents')?.get?.(sid) : undefined
+    const presets = ctx.get('agentPresets')
+    const scopedRegistry = live ? presets?.serviceFor?.(live, 'skills') : undefined
+    const registry = scopedRegistry ?? ctx.get('skills')
+    if (!registry || typeof registry.get !== 'function') {
+      throw new InputError('skill registry unavailable')
+    }
+    let cwd
+    let environment
+    const wd = ctx.get('workingDirectory')
+    if (live?.session && wd && typeof wd.environment === 'function') {
+      const env = wd.environment(live.session)
+      if (env) {
+        cwd = env.cwd
+        environment = env.id
+      }
+    }
+    if (!cwd && sid) {
+      const query = ctx.get('sessionQuery')
+      if (query && typeof query.observeSession === 'function') {
+        try {
+          const obs = await query.observeSession(sid)
+          if (typeof obs?.header?.cwd === 'string' && obs.header.cwd) cwd = obs.header.cwd
+        } catch {}
+      }
+    }
+    let lease = null
+    if (!live && typeof presets?.acquireScope === 'function') {
+      try { lease = await presets.acquireScope() } catch { lease = null }
+    }
+    let skill
+    try {
+      const scope = live ?? lease?.key
+      skill = await registry.get(skillName, {
+        ...(cwd ? { cwd } : {}),
+        ...(environment ? { environment } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+        signal: AbortSignal.timeout(10_000),
+      })
+    } finally {
+      await lease?.[Symbol.asyncDispose]?.()
+    }
+    if (!skill) return { found: false, name: skillName }
+    const { descriptions } = await readDescriptions()
+    return {
+      found: true,
+      name: skill.name,
+      description: skill.description ?? '',
+      whenToUse: skill.whenToUse ?? '',
+      summary: Object.hasOwn(descriptions, skill.name) ? descriptions[skill.name] : null,
+      content: skill.content ?? '',
+      path: skill.path ?? null,
+      source: skill.source ?? null,
+      provider: skill.provider ?? null,
+      resourceBase: skill.resourceBase ?? null,
+      modelInvocable: skill.invocation?.modelInvocable !== false,
+      userInvocable: skill.invocation?.userInvocable !== false,
+    }
+  }
+
   const pendingUses = []
   let observeTimer = null
   const flushUses = () => {
@@ -170,7 +349,7 @@ export async function apply(ctx) {
     }
     if (pendingUses.length === 0) return tail
     const batch = pendingUses.splice(0, pendingUses.length)
-    return write(state => batch.reduce((acc, item) => recordUse(acc, item.name, item.mode), state))
+    return write(state => batch.reduce((acc, item) => recordUse(acc, item.name, item.mode, item.ts), state))
   }
   ctx.effect(() => async () => {
     await flushUses().catch(() => {})
@@ -182,9 +361,15 @@ export async function apply(ctx) {
 
   try {
     const current = domain.global.get()
-    const syncedPinned = await fsStore.init(current)
-    if (!closed && Array.isArray(syncedPinned) && !pinnedEqual(current.pinned, syncedPinned)) {
-      await domain.global.set({ ...domain.global.get(), pinned: syncedPinned })
+    const syncedPrefs = await fsStore.init(current)
+    if (!closed && syncedPrefs && !prefsEqual(current, syncedPrefs)) {
+      await domain.global.set({
+        ...domain.global.get(),
+        pinned: syncedPrefs.pinned,
+        sticky: syncedPrefs.sticky,
+        muted: syncedPrefs.muted,
+        recipes: syncedPrefs.recipes,
+      })
     }
   } catch (error) {
     ctx.logger?.warn?.(`cheat-sheet: DSH-FS init failed: ${error?.message ?? error}`)
@@ -199,11 +384,34 @@ export async function apply(ctx) {
       await flushUses()
       return publicState(await write(state => setPinned(state, op.name, op.pinned)))
     }
-    throw new InputError('action must be state or pin')
+    if (op?.action === 'sticky') {
+      await flushUses()
+      return publicState(await write(state => setSticky(state, op.name, op.sticky)))
+    }
+    if (op?.action === 'mute') {
+      await flushUses()
+      return publicState(await write(state => setMuted(state, op.name, op.muted)))
+    }
+    if (op?.action === 'session_sticky') {
+      await flushUses()
+      return publicState(await write(state => setSessionSticky(state, op.sessionId, op.name, op.active)))
+    }
+    if (op?.action === 'upsert_recipe') {
+      await flushUses()
+      return publicState(await write(state => upsertRecipe(state, op.recipe)))
+    }
+    if (op?.action === 'delete_recipe') {
+      await flushUses()
+      return publicState(await write(state => deleteRecipe(state, op.id)))
+    }
+    throw new InputError('action must be state, pin, sticky, mute, session_sticky, upsert_recipe, or delete_recipe')
   }
-  const observe = (skillName, mode) => {
+
+  const observe = (skillName, mode, sessionId) => {
     if (skillName === undefined || closed) return
-    pendingUses.push({ name: skillName, mode })
+    const ts = Date.now()
+    if (sessionId) recordSessionActivity(sessionId, skillName, mode, ts)
+    pendingUses.push({ name: skillName, mode, ts })
     if (observeTimer === null) {
       observeTimer = setTimeout(() => {
         observeTimer = null
@@ -214,8 +422,14 @@ export async function apply(ctx) {
       observeTimer.unref?.()
     }
   }
-  ctx.on('session/event', (_session, event) => { observe(explicitSkill(event), 'manual') })
-  ctx.on('tools/result', (exec, result) => { observe(loadedSkill(exec, result), 'auto') })
+  ctx.on('session/event', (session, event) => {
+    const sid = session?.id ?? session?.header?.id ?? null
+    observe(explicitSkill(event), 'manual', sid)
+  })
+  ctx.on('tools/result', (exec, result) => {
+    const sid = exec?.agent?.id ?? exec?.agent?.session?.id ?? exec?.sessionId ?? null
+    observe(loadedSkill(exec, result), 'auto', sid)
+  })
 
   let backfillStarted = false
   ctx.inject(['sessionQuery'], queryCtx => {
@@ -248,7 +462,7 @@ export async function apply(ctx) {
           return
         }
         try {
-          const payload = await respond(await read(req))
+          const payload = await respond(await read(req), req)
           sendJson(res, 200, payload)
         } catch (error) {
           sendJson(res, error instanceof InputError ? 400 : 500, { message: error.message })
@@ -261,18 +475,36 @@ export async function apply(ctx) {
   register('/cheat-sheet/op', 'POST', readOp, respondWithDescriptions)
   register('/cheat-sheet/manual-counts', 'GET', () => null, async () => {
     await flushUses()
-    return { manualCounts: domain.global.get().manualCounts }
+    const state = domain.global.get()
+    const desc = await readDescriptions()
+    return {
+      manualCounts: state.manualCounts,
+      pinned: state.pinned,
+      sticky: state.sticky ?? [],
+      muted: state.muted ?? [],
+      ...desc,
+    }
   })
+  register('/cheat-sheet/session-skills', 'GET', req => parseQuery(req).get('sessionId') ?? '', async sessionId => {
+    await flushUses()
+    return getSessionSkills(sessionId)
+  })
+  register('/cheat-sheet/skill', 'GET', req => {
+    const q = parseQuery(req)
+    return { name: q.get('name') ?? '', sessionId: q.get('sessionId') ?? '' }
+  }, async ({ name: skillName, sessionId }) => readSkillDetail(skillName, sessionId))
 
   ctx.tools.register({
     name: 'cheat_sheet',
-    description: 'Read Skill cheat sheet pins and usage counts (including manual /name counts), or pin/unpin a skill by name. Shared across sessions on this Host. Counts are read-only and track live /name and native skill tool loads.',
+    description: 'Read Skill Hub pins, sticky modes, muted skills, workflow recipes, and usage counts, or toggle pin/sticky/mute for a skill. Shared across sessions on this Host.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['state', 'pin'], description: 'state reads pins and counts; pin toggles a skill.' },
-        name: { type: 'string', description: 'Skill name without leading slash (required for pin).' },
-        pinned: { type: 'boolean', description: 'true to pin, false to unpin (required for pin).' },
+        action: { type: 'string', enum: ['state', 'pin', 'sticky', 'mute'], description: 'state reads all preferences and counts; pin/sticky/mute toggles a skill.' },
+        name: { type: 'string', description: 'Skill name without leading slash (required for pin/sticky/mute).' },
+        pinned: { type: 'boolean', description: 'true to pin, false to unpin (for pin).' },
+        sticky: { type: 'boolean', description: 'true to enable global sticky, false to disable (for sticky).' },
+        muted: { type: 'boolean', description: 'true to mute, false to unmute (for mute).' },
       },
       required: ['action'],
     },
@@ -281,8 +513,13 @@ export async function apply(ctx) {
         type: 'object', additionalProperties: false,
         properties: {
           pinned: { type: 'array', items: { type: 'string' } },
+          sticky: { type: 'array', items: { type: 'string' } },
+          muted: { type: 'array', items: { type: 'string' } },
+          recipes: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          sessionSticky: { type: 'object', additionalProperties: true },
           counts: { type: 'object', additionalProperties: true },
           manualCounts: { type: 'object', additionalProperties: true },
+          lastUsedAt: { type: 'object', additionalProperties: true },
         },
         required: ['pinned', 'counts', 'manualCounts'],
       },
