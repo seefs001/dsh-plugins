@@ -1,0 +1,24 @@
+---
+title: Herdr 终端
+description: 通过本机 herdr-core framed socket 与鉴权二进制 WebSocket，将持久化终端、OSC 7501 智能体状态树、跨机 SSH、右侧栏停靠与 Peek 浮窗深度融合进 DSH Web。
+---
+
+<PluginFacts slug="herdr" />
+
+直接对接本机 [`herdr-core`](https://github.com/herdrdev/herdr-core)（`hc`）守护进程的 OpenRPC 与二进制分帧流，在 DSH Web 中提供统一的终端控制面与轻量终端工作台，电脑与手机浏览器共享同一套界面。
+
+<Callout type="info" title="前置要求">
+需要本机已安装 `herdr-core`（`hc`）。左侧栏按工作区融合行与顶部待处理/远端区配合 DSH `sidebar.workspace.extra.rows` 与 `sidebar.sections` 槽位生效；未启用这两个槽位时仍可通过独立面板、右侧栏停靠与全局 Peek 使用。
+</Callout>
+
+## 安装
+
+<InstallCommand slug="herdr" />
+
+## 主要能力
+
+- **左侧对话列表原生融合**：按工作目录自动将本机 `herdr-core` 终端及缩进子代理树列在对应 DSH 工作区下方，并将 `blocked` 待处理与 SSH 远端终端集中展示在顶部折叠区（空态自动隐藏）。
+- **全宽终端画布与右侧栏并排停靠**：基于 `@xterm/xterm` 6.0（桌面 WebGL、触屏 DOM/Canvas 降级，含中文 IME 修复与背压 `CREDIT` 流控），支持 1~2 栏分屏，并可一键停靠到任意 DSH 对话右侧栏。
+- **全局阻塞提醒与 Peek 浮窗**：后台 Agent 进入 `blocked` 或 `done` 时在右下角轻提示，点击直接弹浮窗查看并经 `terminal.send` 快速回复，不离开当前对话。
+- **移动端专用交互**：底部 `16px` 原生输入框（兼容中文输入法与语音，走 `terminal.send`）、横向快捷按键条（`Esc`、`Tab`、`Ctrl+C`、方向键、中断）与一键切换可划词 `terminal.read` 纯文本模式。
+- **原生终端逃生舱**：一键复制 `hc attach <addr>`，在 Ghostty / iTerm2 / WezTerm 中通过 `SIZE_CONTROL` 无缝接管同一个活态终端。

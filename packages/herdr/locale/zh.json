@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Herdr 终端",
+    "description": "将 herdr-core 持久化终端、OSC 7501 智能体状态树、跨机 SSH 与 Peek 浮窗深度集成到 DSH Web。"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Herdr Terminals",
+    "description": "Connect herdr-core persistent terminals, OSC 7501 agent status trees, SSH machines, and Peek overlays directly into DSH Web."
+  }
+}

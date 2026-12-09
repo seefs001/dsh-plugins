@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-39 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
+40 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [Documentation (中文)](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -77,6 +77,7 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 | [`dsh-pi-tools`](packages/pi-tools) | Standalone `pi` preset with Pi coding tools, MoeJS `codemode`, DSH-FS write-validation & sandbox grants, per-session tool selection, saved defaults, and MCP refresh. | Host + Web |
 | [`dsh-pi-mcp`](packages/pi-mcp) | Share Pi's `~/.pi/agent/mcp.json` with DSH, hot-reload changes, and toggle servers in Settings. | Host + Web |
 | [`dsh-paseo-hub`](packages/paseo-hub) | Enroll DSH Host as a Paseo Hub daemon and manage triggers/configs via local GitOps working copies (`~/.dsh/fs/paseo/`) and approval-gated `paseo_sync`. | Host + Web |
+| [`dsh-herdr`](packages/herdr) | Integrate `herdr-core` persistent terminals, OSC 7501 agent status trees, SSH machines, right-sidebar docking, mobile command dock, and Peek overlays directly into DSH Web. Requires `herdr-core` (`hc`). | Host + Web |
 | [`dsh-bark-notify`](packages/bark-notify) | Send Bark push notifications for agent questions, plan reviews, and tool approvals, with redacted push audit logs. | Host + Web |
 | [`dsh-config-backup`](packages/config-backup) | Export conversation-independent Host, plugin, and allowlisted DSH-FS (`~/.dsh/fs/`) configs into one portable file (optional AES-256-GCM encryption) and restore with diff preview onto installed plugins. | Host + Web |
 
