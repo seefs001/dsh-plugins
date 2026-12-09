@@ -2167,6 +2167,9 @@ const validDswTokens = {
 
     const TOKEN_RE = /var\(\s*(--dsw-[a-z0-9-]+)\b/g
     const CSS_BLOCK_RE = /\{([^{}]+)\}/g
+    const DECL_RE = /(?:^|[;\s])(--[a-z][a-z0-9-]*)\s*:\s*([^;{}]+)/gi
+    const BUTTON_PRIMARY_TOKEN_RE = /^--dsw-alias-(?:button-primary-(?:fill|hover)|label-primary-foreground)$/
+    const LOCAL_VAR_REF_RE = /var\(\s*(--(?!dsw-|dsh-|ds-)[a-z][a-z0-9-]*)\b/i
     const ERROR_FILL_RE = /(?:background(?:-color)?|--dsw-alias-button-primary-fill)\s*:\s*[^;{}]*--dsw-alias-state-error-primary\b/
     const PRIMARY_FG_COLOR_RE = /(?:^|[;\s])color\s*:\s*var\(\s*--dsw-alias-label-primary-foreground\b/
     const PRIMARY_FG_OVERRIDE_RE = /--dsw-alias-label-primary-foreground\s*:\s*var\(\s*--dsw-alias-label-on-color\b/
@@ -2186,11 +2189,34 @@ const validDswTokens = {
           return
         }
       }
-      if (text.includes('--dsw-alias-state-error-primary') && text.includes('{')) {
+      if (text.includes('{')) {
         CSS_BLOCK_RE.lastIndex = 0
         let block
         while ((block = CSS_BLOCK_RE.exec(text)) !== null) {
           const body = block[1]
+          DECL_RE.lastIndex = 0
+          let decl
+          while ((decl = DECL_RE.exec(body)) !== null) {
+            const prop = decl[1]
+            const val = decl[2]
+            if (new RegExp(`var\\(\\s*${prop}(?=[\\s,)])`).test(val)) {
+              context.report({
+                node,
+                message: `CSS custom property "${prop}" references itself (dependency cycle makes it guaranteed-invalid).`,
+              })
+              return
+            }
+            if (BUTTON_PRIMARY_TOKEN_RE.test(prop)) {
+              const localRef = val.match(LOCAL_VAR_REF_RE)
+              if (localRef) {
+                context.report({
+                  node,
+                  message: `Host Button override "${prop}" must reference host --dsw-* tokens directly, not scoped "${localRef[1]}" (portaled Modals render outside page scopes).`,
+                })
+                return
+              }
+            }
+          }
           if (!ERROR_FILL_RE.test(body)) continue
           const setsPrimaryFill = /--dsw-alias-button-primary-fill\s*:/.test(body)
           if (PRIMARY_FG_COLOR_RE.test(body) || (setsPrimaryFill && !PRIMARY_FG_OVERRIDE_RE.test(body))) {
