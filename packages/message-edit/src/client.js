@@ -7,11 +7,14 @@ window.__ModuleLoader__.load({
     const {
       Button,
       DiffBlock,
+      Menu,
       Modal,
       Tag: PrimTag,
       Tooltip,
       diffTotals,
       writeClipboard,
+      IconBranchOutlineRegular,
+      IconChevronDownOutlineRegular,
       IconEditOutlineRegular,
       IconCloseOutlineRegular,
       IconCopyOutlineRegular,
@@ -67,16 +70,13 @@ window.__ModuleLoader__.load({
       loading: 'Loading…',
       working: 'Working…',
       retrying: 'Retrying…',
-      keep: 'Edit in session',
-      keepHint: 'Update this message in the current session without switching sessions.',
-      clear: 'Fork and resend',
       clearHint: 'Create a new session from just before this message and resend the edited text.',
-      clearLater: 'Clear later & resend',
       clearLaterHint: 'Hide later messages, clear later model context, and generate a new reply immediately.',
-      textOnly: 'Replace text only',
       textOnlyHint: 'Only replace this message text while keeping later messages and history.',
       keepUnavailable: 'This message is no longer in model context and cannot be edited in place.',
       forkUnavailable: 'There is no earlier history to branch from.',
+      submitOptions: 'Submit mode',
+      submitOptionsHint: 'Choose how to submit this edit',
       submitClear: 'Fork & send',
       submitKeep: 'Save text',
       submitTrim: 'Save & resend',
@@ -139,19 +139,16 @@ window.__ModuleLoader__.load({
       loading: '正在加载…',
       working: '正在提交…',
       retrying: '正在重试…',
-      keep: '当前会话修改',
-      keepHint: '在当前会话直接改写这条消息，不切换会话。',
-      clear: '分叉并重发',
       clearHint: '另开一个新会话，从这条消息之前重新发送修改后的内容，原会话保持不变。',
-      clearLater: '清空后续并重新回答',
       clearLaterHint: '隐藏后续消息、清空后续模型上下文并立即重新生成回复。',
-      textOnly: '仅替换文本',
       textOnlyHint: '仅改写这条消息正文，保留后续界面消息与对话历史。',
       keepUnavailable: '这条消息已被压缩或移出上下文，无法在当前会话原处改写。',
       forkUnavailable: '这条消息之前没有可分支的历史。',
+      submitOptions: '提交方式',
+      submitOptionsHint: '选择提交修改的方式',
       submitClear: '分叉并发送',
-      submitKeep: '保存文本',
-      submitTrim: '提交修改',
+      submitKeep: '仅保存文本',
+      submitTrim: '提交并重发',
       edited: '已编辑',
       compacted: '（已不在上下文中）',
       empty: '消息不能为空。',
@@ -680,6 +677,40 @@ window.__ModuleLoader__.load({
       return h('svg', { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: 'M3 5h10M8 2.5v5M3 11.5h10' }))
     }
+    function BranchIcon({ size = 14 } = {}) {
+      if (IconBranchOutlineRegular) return h(IconBranchOutlineRegular, { size })
+      return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('circle', { cx: 6, cy: 6, r: 2.5 }), h('circle', { cx: 18, cy: 6, r: 2.5 }), h('circle', { cx: 6, cy: 18, r: 2.5 }),
+        h('path', { d: 'M6 8.5v7M18 8.5a6 6 0 0 1-6 6H6' }))
+    }
+    function ChevronDownIcon({ size = 13 } = {}) {
+      if (IconChevronDownOutlineRegular) return h(IconChevronDownOutlineRegular, { size })
+      return h('svg', { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('path', { d: 'm4 6 4 4 4-4' }))
+    }
+    function getSubmitMeta(editState, draft, running, t) {
+      if (!editState) return { canSubmit: false, disabledReason: '', label: '', hint: '', activeId: 'trim' }
+      const activeId = editState.mode === 'clear' ? 'fork' : editState.clearLater ? 'trim' : 'text'
+      const hint = t(activeId === 'fork' ? 'clearHint' : activeId === 'trim' ? 'clearLaterHint' : 'textOnlyHint')
+      if (editState.busy) return { canSubmit: false, disabledReason: '', label: t('working'), hint, activeId }
+      if (editState.loading || !editState.info) return { canSubmit: false, disabledReason: '', label: t('loading'), hint, activeId }
+      const info = editState.info
+      const canKeep = Boolean(info.inContext)
+      const canClear = info.forkAt !== null && info.forkAt !== undefined
+      const label = t(activeId === 'fork' ? 'submitClear' : activeId === 'trim' ? 'submitTrim' : 'submitKeep')
+      if (!draft.trim()) return { canSubmit: false, disabledReason: t('empty'), label, hint, activeId }
+      if (editState.mode === 'clear') {
+        return canClear
+          ? { canSubmit: true, disabledReason: '', label, hint, activeId }
+          : { canSubmit: false, disabledReason: t('forkUnavailable'), label, hint, activeId }
+      }
+      if (!canKeep) return { canSubmit: false, disabledReason: t('keepUnavailable'), label, hint, activeId }
+      if (running) return { canSubmit: false, disabledReason: t('agentBusy'), label, hint, activeId }
+      if (!editState.clearLater && draft === info.text) {
+        return { canSubmit: false, disabledReason: t('unchanged'), label, hint, activeId }
+      }
+      return { canSubmit: true, disabledReason: '', label, hint, activeId }
+    }
     function buildDiffLabels(t) {
       return {
         codeLabel: t('diffCodeLabel'),
@@ -986,6 +1017,7 @@ window.__ModuleLoader__.load({
         function ComposerDock({ sessionId, useSession, useInput }) {
           useLocale()
           const dockRef = React.useRef(null)
+          const splitRef = React.useRef(null)
           const editState = useEditState(sessionId)
           const latestFailure = useEditsSelector(sessionId, state => state.latestFailure)
           const running = useSession(s => s.running) ?? false
@@ -995,12 +1027,18 @@ window.__ModuleLoader__.load({
           const [dismissedSeq, setDismissedSeq] = React.useState(null)
           const [retryBusy, setRetryBusy] = React.useState(false)
           const [retryError, setRetryError] = React.useState('')
+          const [menuOpen, setMenuOpen] = React.useState(false)
 
           React.useEffect(() => {
             setDismissedSeq(null)
             setRetryBusy(false)
             setRetryError('')
+            setMenuOpen(false)
           }, [sessionId])
+
+          React.useEffect(() => {
+            setMenuOpen(false)
+          }, [editState?.messageId, editState?.busy, editState === null])
 
           React.useEffect(() => {
             setRetryError('')
@@ -1079,12 +1117,12 @@ window.__ModuleLoader__.load({
                 if (e.ctrlKey && e.metaKey) return
                 if (document.querySelector('[role="dialog"], [role="menu"]')) return
                 const triggers = getTriggers()
-                const menuOpen = Boolean(triggers?.menu?.getSnapshot?.()?.open)
+                const menuOpenNow = Boolean(triggers?.menu?.getSnapshot?.()?.open)
                 e.preventDefault()
                 e.stopPropagation()
                 e.stopImmediatePropagation()
                 if (triggers && triggers.arbitrate('enter', false) !== 'pass') return
-                if (menuOpen
+                if (menuOpenNow
                   || document.querySelector('[role="listbox"]')
                   || card.querySelector('[data-composer-input][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) return
                 if (!e.repeat) void submitRef.current()
@@ -1098,28 +1136,14 @@ window.__ModuleLoader__.load({
                 cancelRef.current()
               }
             }
-            const onClick = e => {
-              const target = e.target
-              if (!(target instanceof Element)) return
-              const btn = target.closest('button[aria-busy]')
-              if (!btn || !card.contains(btn) || btn.disabled) return
-              const isStopBtn = Boolean(btn.querySelector('rect')) && !btn.querySelector('path')
-              if (isStopBtn) return
-              e.preventDefault()
-              e.stopPropagation()
-              e.stopImmediatePropagation()
-              void submitRef.current()
-            }
             card.addEventListener('compositionstart', onCompStart, true)
             card.addEventListener('compositionend', onCompEnd, true)
             card.addEventListener('keydown', onKeyDown, true)
-            card.addEventListener('click', onClick, true)
             return () => {
               card.removeAttribute('data-dme-editing')
               card.removeEventListener('compositionstart', onCompStart, true)
               card.removeEventListener('compositionend', onCompEnd, true)
               card.removeEventListener('keydown', onKeyDown, true)
-              card.removeEventListener('click', onClick, true)
             }
           }, [sessionId, editing])
 
@@ -1141,12 +1165,59 @@ window.__ModuleLoader__.load({
             const info = editState.info
             const canKeep = Boolean(info?.inContext)
             const canClear = info?.forkAt !== null && info?.forkAt !== undefined
-            const canSubmit = !editState.busy && !editState.loading && Boolean(info)
-              && Boolean(draft.trim())
-              && (editState.mode === 'clear' ? canClear : canKeep)
-            const submitLabel = editState.busy
-              ? t('working')
-              : t(editState.mode === 'clear' ? 'submitClear' : editState.clearLater ? 'submitTrim' : 'submitKeep')
+            const submitMeta = getSubmitMeta(editState, draft, running, t)
+            const menuReady = !editState.busy && !editState.loading && Boolean(info)
+            const menuItems = info
+              ? [
+                { type: 'label', id: 'header', text: t('submitOptions') },
+                {
+                  id: 'trim',
+                  icon: h(RefreshIcon, { size: 14 }),
+                  disabled: !canKeep,
+                  label: h('span', { className: 'dme-menu-opt' },
+                    h('span', { className: 'dme-menu-title' }, t('submitTrim')),
+                    h('span', { className: 'dme-menu-desc' }, canKeep ? t('clearLaterHint') : t('keepUnavailable'))),
+                },
+                {
+                  id: 'text',
+                  icon: h(CheckIcon),
+                  disabled: !canKeep,
+                  label: h('span', { className: 'dme-menu-opt' },
+                    h('span', { className: 'dme-menu-title' }, t('submitKeep')),
+                    h('span', { className: 'dme-menu-desc' }, canKeep ? t('textOnlyHint') : t('keepUnavailable'))),
+                },
+                { type: 'separator', id: 'sep-fork' },
+                {
+                  id: 'fork',
+                  icon: h(BranchIcon, { size: 14 }),
+                  disabled: !canClear,
+                  label: h('span', { className: 'dme-menu-opt' },
+                    h('span', { className: 'dme-menu-title' }, t('submitClear')),
+                    h('span', { className: 'dme-menu-desc' }, canClear ? t('clearHint') : t('forkUnavailable'))),
+                },
+              ]
+              : []
+            const selectSubmitMode = id => {
+              setMenuOpen(false)
+              if (id === 'trim' && canKeep) patchEdit(sessionId, { mode: 'keep', clearLater: true, error: '' })
+              else if (id === 'text' && canKeep) patchEdit(sessionId, { mode: 'keep', clearLater: false, error: '' })
+              else if (id === 'fork' && canClear) patchEdit(sessionId, { mode: 'clear', error: '' })
+              focusComposer(getSessionInput(ctx, sessionId))
+            }
+            const toggleSubmitMenu = () => {
+              if (!menuReady) return
+              if (Menu) {
+                setMenuOpen(v => !v)
+                return
+              }
+              const available = [
+                ...(canKeep ? ['trim', 'text'] : []),
+                ...(canClear ? ['fork'] : []),
+              ]
+              if (available.length < 2) return
+              const nextIdx = (available.indexOf(submitMeta.activeId) + 1) % available.length
+              selectSubmitMode(available[nextIdx])
+            }
 
             const onDockKeyDown = e => {
               if (e.defaultPrevented || e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return
@@ -1215,6 +1286,7 @@ window.__ModuleLoader__.load({
                   renderBtn({ variant: 'outline', size: 'sm', disabled: editState.busy, onClick: closeConfirm }, t('cancel')),
                   renderBtn({ variant: 'primary', size: 'sm', className: 'dme-danger', disabled: editState.busy || running, onClick: confirmEditSubmit }, editState.busy ? t('working') : t('editConfirmBtn'))))
               : null
+            const mainTip = submitMeta.disabledReason || submitMeta.hint
 
             return h(React.Fragment, null,
               h('div', { ref: dockRef, className: 'dme-dock', 'data-dme-edit-bar': '', onKeyDown: onDockKeyDown },
@@ -1233,14 +1305,65 @@ window.__ModuleLoader__.load({
                         ? h('span', { className: 'dme-head-snippet' }, editState.snippet)
                         : null)),
                     h('div', { className: 'dme-bar-actions' },
-                      renderBtn({
-                        variant: 'primary',
-                        size: 'sm',
-                        className: 'dme-submit-btn',
-                        disabled: !canSubmit,
-                        onMouseDown: keepFocus,
-                        onClick: () => void submitEdit(sessionId, running),
-                      }, submitLabel),
+                      hasComposerDiff
+                        ? h(Tip, { label: t(editState.showDiff ? 'diffHide' : 'diffShow'), side: 'top' },
+                          h('button', {
+                            type: 'button',
+                            className: editState.showDiff ? 'dme-diff-toggle is-active' : 'dme-diff-toggle',
+                            'aria-pressed': Boolean(editState.showDiff),
+                            onMouseDown: keepFocus,
+                            onClick: () => patchEdit(sessionId, { showDiff: !editState.showDiff }),
+                          },
+                          h(DiffIcon, { size: 12 }),
+                          h('span', null, t('diff')),
+                          composerStats && (composerStats.added > 0 || composerStats.removed > 0)
+                            ? h('span', { className: 'dme-diff-stats' },
+                              h('span', { className: 'dme-stat-add' }, `+${composerStats.added}`),
+                              h('span', { className: 'dme-stat-del' }, `−${composerStats.removed}`))
+                            : null))
+                        : null,
+                      h('div', { ref: splitRef, className: 'dme-split' },
+                        h(Tip, { label: mainTip, side: 'top', disabled: menuOpen || !mainTip },
+                          h('span', { className: 'dme-tip-wrap' },
+                            renderBtn({
+                              variant: 'primary',
+                              size: 'sm',
+                              className: 'dme-split-main',
+                              disabled: !submitMeta.canSubmit,
+                              'aria-busy': editState.busy || undefined,
+                              onMouseDown: keepFocus,
+                              onClick: () => {
+                                setMenuOpen(false)
+                                void submitEdit(sessionId, running)
+                              },
+                            }, submitMeta.label))),
+                        h(Tip, { label: t('submitOptionsHint'), side: 'top', disabled: menuOpen || !menuReady },
+                          renderBtn({
+                            variant: 'primary',
+                            size: 'sm',
+                            className: 'dme-split-toggle',
+                            disabled: !menuReady,
+                            'aria-label': t('submitOptions'),
+                            'aria-haspopup': Menu ? 'menu' : undefined,
+                            'aria-expanded': Menu ? menuOpen : undefined,
+                            onMouseDown: keepFocus,
+                            onClick: toggleSubmitMenu,
+                          }, h(ChevronDownIcon, { size: 13 }))),
+                        Menu
+                          ? h(Menu, {
+                            open: menuOpen && menuReady,
+                            portal: true,
+                            anchorRef: splitRef,
+                            side: 'top',
+                            align: 'end',
+                            autoFocus: true,
+                            selectedId: submitMeta.activeId,
+                            listClassName: 'dme-submit-menu',
+                            items: menuItems,
+                            onSelect: selectSubmitMode,
+                            onClose: () => setMenuOpen(false),
+                          })
+                          : null),
                       renderBtn({
                         variant: 'ghost',
                         size: 'sm',
@@ -1251,75 +1374,9 @@ window.__ModuleLoader__.load({
                       },
                       h('span', null, t('cancel')),
                       h('kbd', { className: 'dme-kbd', 'aria-hidden': true }, 'Esc')))),
-                  h('div', { className: 'dme-bar-controls' },
-                    editState.loading
-                      ? h('span', { className: 'dme-status-note', role: 'status' }, t('loading'))
-                      : info
-                        ? h(React.Fragment, null,
-                          h('div', { className: 'dme-seg', role: 'radiogroup', 'aria-label': t('editingTitle') },
-                            h(Tip, { label: canKeep ? t('keepHint') : t('keepUnavailable'), side: 'top' },
-                              h('button', {
-                                type: 'button',
-                                role: 'radio',
-                                'aria-checked': editState.mode === 'keep',
-                                className: editState.mode === 'keep' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                                disabled: editState.busy || !canKeep,
-                                onMouseDown: keepFocus,
-                                onClick: () => patchEdit(sessionId, { mode: 'keep', error: '' }),
-                              }, t('keep'))),
-                            h(Tip, { label: canClear ? t('clearHint') : t('forkUnavailable'), side: 'top' },
-                              h('button', {
-                                type: 'button',
-                                role: 'radio',
-                                'aria-checked': editState.mode === 'clear',
-                                className: editState.mode === 'clear' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                                disabled: editState.busy || !canClear,
-                                onMouseDown: keepFocus,
-                                onClick: () => patchEdit(sessionId, { mode: 'clear', error: '' }),
-                              }, t('clear')))),
-                          editState.mode === 'keep' && canKeep
-                            ? h('div', { className: 'dme-seg dme-seg-sub', role: 'radiogroup', 'aria-label': t('clearLater') },
-                              h(Tip, { label: t('clearLaterHint'), side: 'top' },
-                                h('button', {
-                                  type: 'button',
-                                  role: 'radio',
-                                  'aria-checked': editState.clearLater,
-                                  className: editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                                  disabled: editState.busy,
-                                  onMouseDown: keepFocus,
-                                  onClick: () => patchEdit(sessionId, { clearLater: true, error: '' }),
-                                }, t('clearLater'))),
-                              h(Tip, { label: t('textOnlyHint'), side: 'top' },
-                                h('button', {
-                                  type: 'button',
-                                  role: 'radio',
-                                  'aria-checked': !editState.clearLater,
-                                  className: !editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                                  disabled: editState.busy,
-                                  onMouseDown: keepFocus,
-                                  onClick: () => patchEdit(sessionId, { clearLater: false, error: '' }),
-                                }, t('textOnly'))))
-                            : !canKeep
-                              ? h('span', { className: 'dme-status-note' }, t('keepUnavailable'))
-                              : null,
-                          hasComposerDiff
-                            ? h(Tip, { label: t(editState.showDiff ? 'diffHide' : 'diffShow'), side: 'top' },
-                              h('button', {
-                                type: 'button',
-                                className: editState.showDiff ? 'dme-diff-toggle is-active' : 'dme-diff-toggle',
-                                'aria-pressed': Boolean(editState.showDiff),
-                                onMouseDown: keepFocus,
-                                onClick: () => patchEdit(sessionId, { showDiff: !editState.showDiff }),
-                              },
-                              h(DiffIcon, { size: 12 }),
-                              h('span', null, t('diff')),
-                              composerStats && (composerStats.added > 0 || composerStats.removed > 0)
-                                ? h('span', { className: 'dme-diff-stats' },
-                                  h('span', { className: 'dme-stat-add' }, `+${composerStats.added}`),
-                                  h('span', { className: 'dme-stat-del' }, `−${composerStats.removed}`))
-                                : null))
-                            : null)
-                        : null),
+                  !editState.loading && info && !canKeep
+                    ? h('p', { className: 'dme-status-note' }, t('keepUnavailable'))
+                    : null,
                   editState.showDiff && hasComposerDiff
                     ? h('div', { className: 'dme-composer-diff' },
                       DiffBlock
@@ -1656,7 +1713,13 @@ window.__ModuleLoader__.load({
                   onClick: () => setDiffModalOpen(true),
                 }, t('edited'), edited.inContext ? '' : ` ${t('compacted')}`))
               : null,
-            laterHidden ? h(Tip, { label: t('laterHiddenHint'), side: 'top' }, h('span', { className: 'dme-badge dme-badge-tip' }, t('laterHidden'))) : null,
+            laterHidden
+              ? h(Tip, { label: t('laterHiddenHint'), side: 'top' },
+                h('span', { className: 'dme-badge-tip' },
+                  PrimTag
+                    ? h(PrimTag, { tone: 'neutral' }, t('laterHidden'))
+                    : h('span', { className: 'dme-badge dme-badge-hidden' }, t('laterHidden'))))
+              : null,
             h(Tip, { label: date.toLocaleString(), side: 'top' }, h('time', { className: 'dme-time', dateTime: date.toISOString() }, clock)),
             h(Tip, { label: t(copied ? 'copied' : 'copy'), side: 'top' },
               renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', onClick: copy, 'aria-label': t(copied ? 'copied' : 'copy') },
@@ -1701,7 +1764,7 @@ window.__ModuleLoader__.load({
 @keyframes dme-flash{0%{background:var(--dsw-alias-interactive-bg-active)}100%{background:transparent}}
 .dme-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;min-height:calc(28px + var(--dsh-content-font-delta,0px));color:var(--dsw-alias-label-tertiary)}
 .dme-time,.dme-badge{font-size:var(--dsh-content-font-size-secondary,13px);line-height:24px;white-space:nowrap}
-.dme-badge-editing{padding:0 7px;border-radius:999px;background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-size:12px;font-weight:500;line-height:20px}
+.dme-badge-editing{padding:0 7px;border-radius:999px;background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-label-primary-bluish);font-size:12px;font-weight:500;line-height:20px}
 .dme-time{padding-right:8px}
 .dme-action.dme-action{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer}
 .dme-action.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary)}
@@ -1712,6 +1775,7 @@ window.__ModuleLoader__.load({
 [data-actions-reveal='hover']:is(:hover,:focus-within) .dme-actions,[data-dme-not-last]:is(:hover,:focus-within) .dme-actions,.dme-row[data-dme-editing-msg] .dme-actions,.dme-actions:has(.dme-retry-confirm){opacity:1}}
 [data-dme-hidden]{display:none!important}
 [data-composer-card][data-dme-editing]{--dsw-elevation-stroke-color:var(--dsw-alias-state-business-primary)}
+[data-composer-card][data-dme-editing] > div > div:not([data-slot]) > button[aria-busy]:not(:has(rect)){display:none!important}
 .dme-dock{box-sizing:border-box;flex:none;width:calc(100% - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));max-width:calc(var(--dsh-composer-card-max-width,820px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));margin:0 auto calc(0px - var(--dsh-composer-stack-gap,8px) - 3px);padding:0 var(--dsh-composer-dock-inset,12px)}
 .dme-panel{position:relative;isolation:isolate;overflow:hidden;box-sizing:border-box;width:100%;padding:8px 10px 9px;border-radius:var(--dsw-radius-lg,14px) var(--dsw-radius-lg,14px) 0 0;display:flex;flex-direction:column;gap:7px;color:var(--dsw-alias-label-primary)}
 .dme-panel::before{position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill));content:'';pointer-events:none}
@@ -1724,16 +1788,22 @@ window.__ModuleLoader__.load({
 .dme-head-title{flex:none;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}
 .dme-head-snippet{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
 .dme-bar-actions{display:flex;align-items:center;flex:none;gap:6px}
-.dme-submit-btn.dme-submit-btn,.dme-retry-primary.dme-retry-primary,.dme-retry-edit.dme-retry-edit{height:26px;padding:0 10px;font-size:12px}
+.dme-tip-wrap{display:inline-flex;align-items:center}
+.dme-split{display:inline-flex;align-items:stretch;flex:none}
+.dme-split-main.dme-split-main{height:26px;padding:0 10px;font-size:12px;border-top-right-radius:0;border-bottom-right-radius:0}
+.dme-split-toggle.dme-split-toggle{width:24px;height:26px;padding:0;border-top-left-radius:0;border-bottom-left-radius:0;border-left:1px solid color-mix(in srgb,var(--dsw-alias-label-primary-foreground) 22%,transparent)}
+.dme-split-main:focus-visible,.dme-split-toggle:focus-visible{position:relative;z-index:1}
+.dme-submit-menu{width:min(300px,calc(100vw - 24px))}
+.dme-submit-menu [role="menuitem"]{align-items:flex-start}
+.dme-submit-menu [role="menuitem"] > span:first-child,.dme-submit-menu [role="menuitem"] > svg{margin-top:2px}
+.dme-submit-menu .dme-menu-opt{display:flex;flex-direction:column;gap:2px;min-width:0;white-space:normal}
+.dme-submit-menu .dme-menu-title{font-size:13px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-primary)}
+.dme-submit-menu .dme-menu-desc{font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.dme-retry-primary.dme-retry-primary,.dme-retry-edit.dme-retry-edit{height:26px;padding:0 10px;font-size:12px}
 .dme-cancel-btn.dme-cancel-btn{height:26px;padding:0 8px;gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .dme-dismiss-btn.dme-dismiss-btn{width:26px;height:26px;padding:0;color:var(--dsw-alias-label-tertiary)}
 .dme-kbd{display:inline-flex;align-items:center;padding:0 4px;border:.5px solid var(--dsw-alias-border-l2);border-radius:4px;font-family:inherit;font-size:10px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
-.dme-bar-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
-.dme-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover);max-width:100%;flex-wrap:wrap}
-.dme-seg-btn{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:.5px solid transparent;border-radius:calc(var(--dsw-radius-sm,8px) - 2px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;line-height:20px;cursor:pointer;transition:background 100ms ease,color 100ms ease}
-.dme-seg-btn.is-active{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}
-.dme-seg-btn:disabled{opacity:.45;cursor:not-allowed}
-.dme-status-note{font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+.dme-status-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .dme-failure-lead{display:flex;align-items:center;gap:7px;flex:1 1 auto;min-width:0}
 .dme-failure-icon{display:inline-flex;flex:none;color:var(--dsw-alias-state-error-primary)}
 .dme-failure-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}
@@ -1746,10 +1816,11 @@ window.__ModuleLoader__.load({
 .dme-confirm-fallback{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:7px 10px;border:.5px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-state-warn-tertiary)}
 .dme-confirm-fallback-text{flex:1 1 auto;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .dme-danger.dme-danger{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
-.dme-badge-tip{cursor:help}
+.dme-badge-tip{display:inline-flex;align-items:center;cursor:help}
+.dme-badge-hidden{padding:1px 8px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:500;line-height:17px}
 .dme-badge-btn{padding:0 6px;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:inherit;font:inherit;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}
-.dme-diff-toggle{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer;margin-left:auto}
-.dme-diff-toggle.is-active{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
+.dme-diff-toggle{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.dme-diff-toggle.is-active{background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-base));border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
 .dme-composer-diff{max-height:220px;overflow:auto;overscroll-behavior:contain}
 .dme-confirm-modal{width:min(560px,100%);max-height:100%}
 .dme-confirm-body{min-height:0;overflow-y:auto}
@@ -1769,18 +1840,16 @@ window.__ModuleLoader__.load({
 .dme-turn-num{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .dme-turn-snippet{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
 .dme-turns-more{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
-.dme-action:focus-visible,.dme-head-jump:focus-visible,.dme-seg-btn:focus-visible,.dme-badge-btn:focus-visible,.dme-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.dme-action:focus-visible,.dme-head-jump:focus-visible,.dme-badge-btn:focus-visible,.dme-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dme-head-jump:hover,.dme-badge-btn:hover,.dme-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dme-seg-btn:hover:not(:disabled):not(.is-active){color:var(--dsw-alias-label-primary)}
 .dme-danger.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
 @media(hover:none){.dme-kbd{display:none}}
-@media(prefers-reduced-motion:reduce){.dme-row,.dme-actions,.dme-seg-btn{transition:none}.dme-row[data-dme-flash]{animation:none}}
-@media(pointer:coarse){.dme-action.dme-action{min-width:36px;min-height:36px}.dme-seg-btn{min-height:36px}.dme-submit-btn.dme-submit-btn,.dme-cancel-btn.dme-cancel-btn,.dme-retry-primary.dme-retry-primary,.dme-retry-edit.dme-retry-edit,.dme-retry-confirm-btn.dme-retry-confirm-btn,.dme-retry-cancel-btn.dme-retry-cancel-btn,.dme-head-jump{min-height:36px;height:auto}.dme-dismiss-btn.dme-dismiss-btn{width:36px;height:36px}}
+@media(prefers-reduced-motion:reduce){.dme-row,.dme-actions{transition:none}.dme-row[data-dme-flash]{animation:none}}
+@media(pointer:coarse){.dme-action.dme-action{min-width:36px;min-height:36px}.dme-split-main.dme-split-main,.dme-cancel-btn.dme-cancel-btn,.dme-retry-primary.dme-retry-primary,.dme-retry-edit.dme-retry-edit,.dme-retry-confirm-btn.dme-retry-confirm-btn,.dme-retry-cancel-btn.dme-retry-cancel-btn,.dme-head-jump{min-height:36px;height:auto}.dme-split-toggle.dme-split-toggle{min-width:34px;min-height:36px;height:auto}.dme-dismiss-btn.dme-dismiss-btn{width:36px;height:36px}}
 @media(max-width:600px){.dme-dock{width:calc(100% - var(--dsh-composer-side-clearance,12px) - var(--dsh-composer-side-clearance,12px));padding:0}
 .dme-bar-head{flex-wrap:wrap;gap:6px}
 .dme-bar-actions{margin-left:auto}
-.dme-failure-text{white-space:normal}
-.dme-seg-btn{height:26px;padding:0 9px}}
+.dme-failure-text{white-space:normal}}
 ` },
     },
   }),
