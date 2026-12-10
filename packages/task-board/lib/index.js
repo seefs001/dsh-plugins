@@ -1127,7 +1127,7 @@ export function apply(ctx) {
       const stage = stageById.get(task.statusId)
       if (!stage || stage.category !== 'started') continue
       const rt = selectTaskRuntime(task, runtimeSnap)
-      if (rt?.state !== 'running' && rt?.state !== 'needs_attention') {
+      if (rt?.state !== 'running' && rt?.state !== 'needs_attention' && rt?.state !== 'ready') {
         idle.push({
           taskId: task.id,
           identifier: taskIdentifier(state, task),
@@ -2481,6 +2481,9 @@ export function apply(ctx) {
     },
     steerTaskSession(opts) {
       return steerTaskSession(opts)
+    },
+    acknowledgeSession(sid) {
+      if (typeof sid === 'string' && sid.trim()) runtime.acknowledge(sid.trim())
     },
     getDispatchMeta(sid) {
       return sid ? (dispatchedMeta.get(sid) ?? null) : null

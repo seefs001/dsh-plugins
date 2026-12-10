@@ -15,6 +15,7 @@ export const PRIMITIVE_META_PROPS = new Set(['__esModule', 'default', 'then', 'p
 export const DEFAULT_CLIENT_MAX_BYTES = 64 * 1024
 export const CLIENT_SIZE_BUDGETS = {
   'acp-workbench': 360 * 1024,
+  'chief-of-staff': 76 * 1024,
   'github-panel': 68 * 1024,
   'session-groups': 72 * 1024,
   'tool-lens': 72 * 1024,

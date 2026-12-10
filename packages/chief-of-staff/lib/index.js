@@ -48,6 +48,7 @@ export const RETRO_PATH = '/chief-of-staff/retro'
 export const SCHEDULE_PATH = '/chief-of-staff/schedule'
 export const SETTINGS_PATH = '/chief-of-staff/settings'
 export const MEMORIAL_PATH = '/chief-of-staff/memorial'
+export const TASK_ACTION_PATH = '/chief-of-staff/task-action'
 
 const SOURCE_KIND = 'chief-of-staff'
 const AUTO_RELAY_SOURCE_KIND = 'chief-of-staff-auto-relay'
@@ -411,6 +412,14 @@ export function apply(ctx) {
       cwd: p.cwd ?? null,
       color: p.color ?? null,
     }))
+    const allBoardStages = (boardState?.stages ?? []).map(s => ({
+      id: s.id,
+      projectId: s.projectId ?? null,
+      name: s.name,
+      category: s.category,
+      color: s.color ?? null,
+      position: Number(s.position) || 0,
+    }))
     const projectClaimMap = {}
     for (const d of registry.desks) {
       if (d.scope === 'projects') {
@@ -431,6 +440,7 @@ export function apply(ctx) {
       desks: deskViews,
       totalOwnerAlertCount,
       allBoardProjects,
+      allBoardStages,
       projectClaimMap,
       sharedRulesPath: store.sharedRulesPath,
       ...picked,
@@ -1994,6 +2004,112 @@ export function apply(ctx) {
       }
     },
   }), `chief-of-staff: POST ${MEMORIAL_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: TASK_ACTION_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        await ensureReady()
+        const tb = getTaskBoard()
+        if (!tb) throw new CosHttpError('Task Board is unavailable', 503, 'board_unavailable')
+        const targetDesk = resolveTargetDesk(body, null, { strictDeskId: Boolean(body.deskId) })
+        const action = typeof body.action === 'string' ? body.action.trim() : ''
+        const dismissRelatedInbox = async (taskId, sessionId, includeRetro = false) => {
+          const inbox = await store.getInbox(targetDesk.id)
+          const ids = inbox
+            .filter(e => !e.dismissedAt
+              && (includeRetro || e.kind !== 'retro_candidate')
+              && ((taskId && e.taskId === taskId) || (sessionId && e.sessionId === sessionId)))
+            .map(e => e.id)
+          if (ids.length > 0) await store.markInboxConsumed(targetDesk.id, ids, { dismiss: true })
+        }
+
+        if (action === 'mark_done' || action === 'cancel_task' || action === 'set_stage') {
+          const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
+          if (!taskId) throw new CosHttpError('taskId is required', 400, 'invalid_task_id')
+          const boardState = await tb.getState()
+          const task = (boardState?.tasks ?? []).find(t => t.id === taskId)
+          if (!task) throw new CosHttpError(`Task "${taskId}" not found`, 404, 'task_not_found')
+          const stages = boardState?.stages ?? []
+          const ownStages = stages.filter(s => s.projectId === task.projectId)
+          const scopedStages = ownStages.length > 0 ? ownStages : stages.filter(s => s.projectId === null)
+          let targetStage = null
+          if (action === 'mark_done') targetStage = scopedStages.find(s => s.category === 'completed') ?? null
+          else if (action === 'cancel_task') targetStage = scopedStages.find(s => s.category === 'cancelled') ?? null
+          else {
+            const statusId = typeof body.statusId === 'string' ? body.statusId.trim() : ''
+            targetStage = scopedStages.find(s => s.id === statusId) ?? null
+          }
+          if (!targetStage) throw new CosHttpError('Target stage not found for project', 400, 'stage_not_found')
+          if (task.statusId !== targetStage.id) {
+            await tb.runOp({ action: 'update_task', taskId: task.id, statusId: targetStage.id }, { actor: 'chief-of-staff-ui' })
+          }
+          if (targetStage.category === 'completed' || targetStage.category === 'cancelled') {
+            for (const sid of Array.isArray(task.sessionIds) ? task.sessionIds : []) {
+              tb.acknowledgeSession?.(sid)
+              await store.markDispatchSettled(targetDesk.id, sid)
+            }
+            await dismissRelatedInbox(task.id, null, false)
+          }
+          bumpRuntimeMetaRev()
+          cachedFullState = null
+          return sendJson(res, 200, {
+            ok: true,
+            deskId: targetDesk.id,
+            taskId: task.id,
+            statusId: targetStage.id,
+            stage: targetStage.name,
+            category: targetStage.category,
+          })
+        }
+
+        if (action === 'acknowledge') {
+          const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+          const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
+          if (!sessionId && !taskId) throw new CosHttpError('sessionId or taskId is required', 400, 'invalid_target')
+          if (sessionId) tb.acknowledgeSession?.(sessionId)
+          await dismissRelatedInbox(taskId || null, sessionId || null, false)
+          bumpRuntimeMetaRev()
+          cachedFullState = null
+          return sendJson(res, 200, { ok: true, deskId: targetDesk.id, sessionId: sessionId || null, taskId: taskId || null })
+        }
+
+        if (action === 'delete_task') {
+          const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
+          if (!taskId) throw new CosHttpError('taskId is required', 400, 'invalid_task_id')
+          await tb.runOp({ action: 'delete_task', taskId }, { actor: 'chief-of-staff-ui' })
+          await dismissRelatedInbox(taskId, null, true)
+          bumpRuntimeMetaRev()
+          cachedFullState = null
+          return sendJson(res, 200, { ok: true, deskId: targetDesk.id, taskId })
+        }
+
+        if (action === 'run_routine') {
+          const routineId = typeof body.routineId === 'string' ? body.routineId.trim() : ''
+          if (!routineId) throw new CosHttpError('routineId is required', 400, 'invalid_routine_id')
+          const opRes = await tb.runOp({ action: 'run_routine', routineId }, { actor: 'chief-of-staff-ui' })
+          bumpRuntimeMetaRev()
+          cachedFullState = null
+          return sendJson(res, 200, {
+            ok: true,
+            deskId: targetDesk.id,
+            routineId,
+            taskId: opRes?.task?.id ?? null,
+            identifier: opRes?.identifier ?? null,
+          })
+        }
+
+        throw new CosHttpError(`Unsupported task action "${action}"`, 400, 'unsupported_action')
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: POST ${TASK_ACTION_PATH}`)
 
   ctx.effect(() => () => {
     closed = true

@@ -433,14 +433,19 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
   const stages = boardState?.stages ?? []
   const tasks = boardState?.tasks ?? []
   const sessions = runtimeSnapshot?.sessions ?? {}
-  const allIdleTasks = runtimeSnapshot?.idleTasks ?? []
   const allDueRoutines = runtimeSnapshot?.dueRoutines ?? []
   const projectById = new Map(projects.map(p => [p.id, p]))
   const stageById = new Map(stages.map(s => [s.id, s]))
 
   const sessionDeskMap = new Map()
+  const dispatchBySession = new Map()
   for (const d of allDispatches) {
-    if (d?.sessionId && d?.deskId) sessionDeskMap.set(d.sessionId, d.deskId)
+    if (!d?.sessionId) continue
+    if (d.deskId) sessionDeskMap.set(d.sessionId, d.deskId)
+    const prev = dispatchBySession.get(d.sessionId)
+    if (!prev || (d.settledAt ?? d.createdAt ?? 0) >= (prev.settledAt ?? prev.createdAt ?? 0)) {
+      dispatchBySession.set(d.sessionId, d)
+    }
   }
   for (const [sid, rt] of Object.entries(sessions)) {
     if (rt?.deskId) sessionDeskMap.set(sid, rt.deskId)
@@ -449,39 +454,59 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
   const needsAttention = []
   const running = []
   const ready = []
+  const awaitingReview = []
+  const idleTasks = []
   const settledDispatched = []
-  const matchingTaskIds = new Set()
 
   for (const task of tasks) {
     if (!taskBelongsToDesk(desk, registry, task, sessionDeskMap)) continue
-    matchingTaskIds.add(task.id)
     const stage = stageById.get(task.statusId)
     const project = projectById.get(task.projectId)
     const key = project?.key || 'TASK'
     const identifier = `${key}-${task.number}`
     const linked = Array.isArray(task.sessionIds) ? task.sessionIds : []
     const isClosed = stage?.category === 'completed' || stage?.category === 'cancelled'
-    for (const sid of linked) {
-      const rt = sessions[sid]
-      const ownerDesk = rt?.deskId ?? sessionDeskMap.get(sid) ?? null
-      const isCosDispatched = rt?.dispatchedBy === 'chief-of-staff' || ownerDesk === desk.id
-      if (isCosDispatched && (ownerDesk === desk.id || !ownerDesk) && (isClosed || !rt || rt.state === 'idle')) {
+    const fallbackSid = typeof task.primarySessionId === 'string' && task.primarySessionId && linked.includes(task.primarySessionId)
+      ? task.primarySessionId
+      : (linked[linked.length - 1] ?? null)
+
+    if (isClosed) {
+      let latestCos = null
+      for (const sid of linked) {
+        const rt = sessions[sid]
+        const rec = dispatchBySession.get(sid)
+        const ownerDesk = rt?.deskId ?? rec?.deskId ?? sessionDeskMap.get(sid) ?? null
+        const isCosDispatched = rt?.dispatchedBy === 'chief-of-staff' || rec?.dispatchedBy === 'chief-of-staff' || ownerDesk === desk.id
+        if (!isCosDispatched || (ownerDesk && ownerDesk !== desk.id)) continue
+        const ts = Number(rec?.settledAt ?? rt?.updatedAt ?? rec?.createdAt ?? task.updatedAt) || 0
+        if (!latestCos || ts >= latestCos.ts) {
+          latestCos = { sid, rt, rec, ts }
+        }
+      }
+      if (latestCos) {
         settledDispatched.push({
           taskId: task.id,
           identifier,
           title: task.title,
           projectId: task.projectId,
           projectKey: key,
-          sessionId: sid,
+          statusId: task.statusId,
           stage: stage?.name ?? '',
-          state: rt?.state ?? 'idle',
-          updatedAt: rt?.updatedAt ?? task.updatedAt,
+          stageColor: stage?.color ?? null,
+          category: stage?.category ?? 'completed',
+          version: task.version ?? 1,
+          sessionId: latestCos.sid,
+          state: latestCos.rt?.state ?? 'idle',
+          settledAt: latestCos.rec?.settledAt ?? null,
+          updatedAt: Math.max(Number(task.updatedAt) || 0, latestCos.ts),
         })
       }
+      continue
     }
-    if (isClosed) continue
+
     const best = selectTaskRuntime(task, sessions)
-    if (!best) continue
+    const activeSid = best?.sid ?? fallbackSid
+    const dispatchRec = activeSid ? dispatchBySession.get(activeSid) : null
     const row = {
       taskId: task.id,
       identifier,
@@ -491,25 +516,44 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
       projectKey: key,
       projectName: project?.name ?? key,
       cwd: project?.cwd ?? null,
+      statusId: task.statusId,
       stage: stage?.name ?? '',
+      stageColor: stage?.color ?? null,
       category: stage?.category ?? 'unstarted',
-      sessionId: best.sid,
-      state: best.rt.state,
-      reason: best.rt.reason ?? null,
-      detail: best.rt.detail ?? null,
-      audience: best.rt.audience ?? 'owner',
-      dispatchedBy: best.rt.dispatchedBy ?? null,
-      deskId: best.rt.deskId ?? sessionDeskMap.get(best.sid) ?? null,
-      dispatchDepth: best.rt.dispatchDepth ?? 0,
-      watch: best.rt.watch ?? 'inbox',
-      updatedAt: best.rt.updatedAt ?? task.updatedAt,
+      version: task.version ?? 1,
+      sessionId: activeSid,
+      state: best?.rt?.state ?? 'idle',
+      reason: best?.rt?.reason ?? null,
+      detail: best?.rt?.detail ?? null,
+      audience: best?.rt?.audience ?? 'owner',
+      dispatchedBy: best?.rt?.dispatchedBy ?? dispatchRec?.dispatchedBy ?? null,
+      deskId: best?.rt?.deskId ?? dispatchRec?.deskId ?? (activeSid ? sessionDeskMap.get(activeSid) : null) ?? null,
+      dispatchDepth: best?.rt?.dispatchDepth ?? dispatchRec?.dispatchDepth ?? 0,
+      watch: best?.rt?.watch ?? dispatchRec?.watch ?? 'inbox',
+      settledAt: dispatchRec?.settledAt ?? null,
+      updatedAt: Number(best?.rt?.updatedAt ?? dispatchRec?.settledAt ?? task.updatedAt) || 0,
     }
-    if (row.state === 'needs_attention') needsAttention.push(row)
-    else if (row.state === 'running') running.push(row)
-    else if (row.state === 'ready') ready.push(row)
+
+    if (row.state === 'needs_attention') {
+      needsAttention.push(row)
+    } else if (row.state === 'running') {
+      running.push(row)
+    } else if (row.state === 'ready') {
+      ready.push(row)
+    } else if (stage?.category === 'started') {
+      if (linked.length > 0) awaitingReview.push(row)
+      else idleTasks.push(row)
+    }
   }
 
-  const idleTasks = allIdleTasks.filter(t => matchingTaskIds.has(t.taskId))
+  const byUpdatedDesc = (a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
+  needsAttention.sort(byUpdatedDesc)
+  running.sort(byUpdatedDesc)
+  ready.sort(byUpdatedDesc)
+  awaitingReview.sort(byUpdatedDesc)
+  idleTasks.sort(byUpdatedDesc)
+  settledDispatched.sort(byUpdatedDesc)
+
   const claimedOtherProjects = projectClaimOwners(registry, desk.id)
   const dueRoutines = allDueRoutines.filter(r => {
     if (desk.scope === 'projects') return Boolean(r.projectId && desk.projectIds.includes(r.projectId))
@@ -530,6 +574,7 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
     needsAttention,
     running,
     ready,
+    awaitingReview,
     idleTasks,
     dueRoutines,
     settledDispatched,
@@ -553,9 +598,15 @@ export function computeWorkFingerprint(buckets) {
   return parts.length ? parts.toSorted().join('|') : '[]'
 }
 
-export function computeIdleFingerprint(idleTasks) {
-  if (!Array.isArray(idleTasks) || idleTasks.length === 0) return '[]'
-  return idleTasks.map(t => `${t.identifier}:${t.stage}`).toSorted().join('|')
+export function computeIdleFingerprint(idleTasks, awaitingReview = []) {
+  const parts = []
+  for (const t of Array.isArray(awaitingReview) ? awaitingReview : []) {
+    parts.push(`W:${t.identifier}:${t.stage}`)
+  }
+  for (const t of Array.isArray(idleTasks) ? idleTasks : []) {
+    parts.push(`N:${t.identifier}:${t.stage}`)
+  }
+  return parts.length ? parts.toSorted().join('|') : '[]'
 }
 
 export function formatActiveWorkDigest(buckets, limits = ACTIVE_WORK_LIMITS) {
@@ -581,11 +632,14 @@ export function formatActiveWorkDigest(buckets, limits = ACTIVE_WORK_LIMITS) {
   return raw.length > limits.chars ? `${raw.slice(0, limits.chars - 1)}…` : raw
 }
 
-export function formatIdleTasksDigest(idleTasks, limits = ACTIVE_WORK_LIMITS) {
-  if (!Array.isArray(idleTasks) || idleTasks.length === 0) return ''
-  const lines = idleTasks.slice(0, 6).map(t =>
-    `- [IDLE_STARTED] ${t.identifier} "${cleanSingleLine(t.title, limits.titleChars)}" stage=${t.stage} (started with no live session)`,
-  )
+export function formatIdleTasksDigest(idleTasks, limits = ACTIVE_WORK_LIMITS, awaitingReview = []) {
+  const lines = []
+  for (const t of (Array.isArray(awaitingReview) ? awaitingReview : []).slice(0, 6)) {
+    lines.push(`- [AWAITING_REVIEW] ${t.identifier} "${cleanSingleLine(t.title, limits.titleChars)}" stage=${t.stage} (worker settled/idle, awaiting owner sign-off)`)
+  }
+  for (const t of (Array.isArray(idleTasks) ? idleTasks : []).slice(0, Math.max(0, 6 - lines.length))) {
+    lines.push(`- [NO_SESSION] ${t.identifier} "${cleanSingleLine(t.title, limits.titleChars)}" stage=${t.stage} (started with no linked session)`)
+  }
   return lines.join('\n')
 }
 
@@ -642,7 +696,7 @@ export function buildShiftHandoffPrompt({ desk, buckets, wikiIndexPreview, wikiR
   }
   const activeText = formatActiveWorkDigest(buckets, { rows: 8, chars: 680, titleChars: 48 })
   if (activeText) sections.push(fenceQuotedText(activeText, 'active-work'))
-  const idleText = formatIdleTasksDigest(buckets.idleTasks, { rows: 4, chars: 300, titleChars: 48 })
+  const idleText = formatIdleTasksDigest(buckets.idleTasks, { rows: 4, chars: 300, titleChars: 48 }, buckets.awaitingReview)
   if (idleText) sections.push(fenceQuotedText(idleText, 'idle-started-tasks'))
   if (unconsumedInbox?.length) {
     const inboxLines = unconsumedInbox.slice(-6).map(e => `- [${e.kind}/${e.audience}] ${e.identifier ?? e.taskId ?? d.id}: ${cleanSingleLine(e.summary, 80)}`).join('\n')
@@ -662,7 +716,7 @@ export function buildShiftHandoffPrompt({ desk, buckets, wikiIndexPreview, wikiR
 
 export function buildTurnContextDelta({ desk, buckets, inbox, prevWorkKey, prevIdleKey }) {
   const workKey = computeWorkFingerprint(buckets)
-  const idleKey = computeIdleFingerprint(buckets.idleTasks)
+  const idleKey = computeIdleFingerprint(buckets.idleTasks, buckets.awaitingReview)
   const unconsumed = (inbox ?? []).filter(e => !e.consumedAt && !e.dismissedAt)
   const parts = []
 
@@ -676,7 +730,7 @@ export function buildTurnContextDelta({ desk, buckets, inbox, prevWorkKey, prevI
   }
 
   if (idleKey !== prevIdleKey) {
-    const idleText = formatIdleTasksDigest(buckets.idleTasks)
+    const idleText = formatIdleTasksDigest(buckets.idleTasks, ACTIVE_WORK_LIMITS, buckets.awaitingReview)
     if (idleText) {
       parts.push(fenceQuotedText(idleText, `cos-${desk?.id ?? 'default'}-idle-started`))
     }
