@@ -2,11 +2,19 @@ window.__ModuleLoader__.load({
   id: 'dsh-session-jump',
   factory(require) {
     const React = require('react')
-    const { ReferenceChip, Menu, Toast } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, HoverCard, Menu, ReferenceChip, StateDot, Toast } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'sessionJump'
     const STORAGE_KEY = 'dsh:session-jump:default'
     const CHAT_PREFIX = 'dsh-resource://subagentchat/session/'
+    const SESSION_INLINE_RE = /\b(session-[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)\b/gi
+    const STATUS_LABEL_KEY = {
+      ongoing: 'stRunning',
+      warning: 'stAttention',
+      error: 'stError',
+      done: 'stDone',
+      idle: 'stIdle',
+    }
     const G = globalThis
 
     const COPY = {
@@ -21,6 +29,13 @@ window.__ModuleLoader__.load({
         notFound: 'Session no longer exists',
         noSidebar: 'Right sidebar unavailable',
         hint: 'Click to open (right-click for options)',
+        inlineOpen: 'Switch session',
+        inlineSplit: 'Open in split',
+        stRunning: 'Running',
+        stAttention: 'Needs attention',
+        stError: 'Error',
+        stDone: 'Done',
+        stIdle: 'Idle',
       },
       zh: {
         menu: '打开会话',
@@ -33,6 +48,13 @@ window.__ModuleLoader__.load({
         notFound: '引用的会话已不存在',
         noSidebar: '右侧栏不可用',
         hint: '点击打开会话（右键选方式）',
+        inlineOpen: '切换会话',
+        inlineSplit: '右侧分屏',
+        stRunning: '运行中',
+        stAttention: '待处理',
+        stError: '出错',
+        stDone: '已完成',
+        stIdle: '空闲',
       },
     }
 
@@ -142,6 +164,80 @@ window.__ModuleLoader__.load({
       if (sessions?.subagentAddress?.(sid)) return true
       const byId = sessions?.list?.getSnapshot?.()?.byId
       return !(byId && Object.keys(byId).length > 0 && !byId[sid])
+    }
+
+    function inlineBoundaryOk(text, start, end) {
+      const prev = start > 0 ? text[start - 1] : ''
+      const next = end < text.length ? text[end] : ''
+      if (prev === '/' || prev === '-' || prev === '_' || prev === '\\') return false
+      if (next === '-' || next === '_' || next === '/') return false
+      let i = start - 1
+      while (i >= 0 && !/[\s()[\]{}<>"'`]/.test(text[i])) i -= 1
+      return !text.slice(i + 1, start).includes('://')
+    }
+
+    const sessionInlineRule = {
+      id: 'session-jump-inline',
+      order: 30,
+      sources: ['text', 'inlineCode'],
+      match(text) {
+        if (typeof text !== 'string' || !text) return []
+        const out = []
+        SESSION_INLINE_RE.lastIndex = 0
+        for (let m; (m = SESSION_INLINE_RE.exec(text));) {
+          const start = m.index
+          const end = start + m[0].length
+          if (!inlineBoundaryOk(text, start, end)) continue
+          out.push({ start, end, kind: 'session', data: { rawId: m[1] } })
+        }
+        return out
+      },
+    }
+
+    function resolveLiveSession(rawId, byId) {
+      if (typeof rawId !== 'string' || !rawId || !byId || typeof byId !== 'object') return null
+      if (Object.hasOwn(byId, rawId)) return byId[rawId]
+      const needle = rawId.toLowerCase()
+      const entries = Object.values(byId)
+      for (const r of entries) {
+        if (typeof r?.id === 'string' && r.id.toLowerCase() === needle) return r
+      }
+      if (needle.length === 16) {
+        const prefix = `${needle}-`
+        let hit = null
+        for (const r of entries) {
+          if (typeof r?.id !== 'string') continue
+          if (r.id.toLowerCase().startsWith(prefix)) {
+            if (hit) return null
+            hit = r
+          }
+        }
+        return hit
+      }
+      return null
+    }
+
+    function sessionStatusOf(sid, record, statuses) {
+      const st = statuses?.get?.(sid)
+      if (st?.error || st?.failed || st?.state === 'error' || record?.status === 'error') return 'error'
+      if (st?.pendingApproval || st?.pendingQuestion || st?.pendingPlanReview || st?.attention || st?.pending?.kind) return 'warning'
+      if (st?.running || record?.running || st?.state === 'running' || st?.state === 'working') return 'ongoing'
+      if (st?.done || st?.completed || st?.state === 'done') return 'done'
+      return 'idle'
+    }
+
+    function truncateLabel(text, max) {
+      const s = String(text ?? '').trim()
+      if (s.length <= max) return s
+      return `${s.slice(0, max - 1).trimEnd()}…`
+    }
+
+    function pathBase(raw) {
+      if (typeof raw !== 'string') return ''
+      const clean = raw.trim().replace(/[\\/]+$/, '')
+      if (!clean) return ''
+      const parts = clean.split(/[\\/]/)
+      return parts[parts.length - 1] || clean
     }
 
     const DestIcon = ({ d, size = 14 }) => h('svg', {
@@ -279,6 +375,118 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, SessionJumpChip))
 
+        const subscribeSessionSources = onChange => {
+          const offList = ctx.sessions?.list?.subscribe?.(onChange)
+          const offStatus = ctx.get?.('uiSession')?.sessionStatus?.subscribe?.(onChange)
+          return () => {
+            if (typeof offList === 'function') offList()
+            if (typeof offStatus === 'function') offStatus()
+          }
+        }
+
+        function SessionInlinePill({ text, token, fallback, t }) {
+          const anchorRef = React.useRef(null)
+          const snapCacheRef = React.useRef({ rawId: null, list: null, statuses: null, snap: null })
+          const rawId = token?.data?.rawId || text || ''
+          const readLive = () => {
+            const list = ctx.sessions?.list?.getSnapshot?.() ?? null
+            const statuses = ctx.get?.('uiSession')?.sessionStatus?.getSnapshot?.() ?? null
+            const cache = snapCacheRef.current
+            if (cache.snap !== null && cache.rawId === rawId && cache.list === list && cache.statuses === statuses) {
+              return cache.snap
+            }
+            const record = resolveLiveSession(rawId, list?.byId)
+            const status = record ? sessionStatusOf(record.id, record, statuses) : 'idle'
+            const next = { record, status }
+            cache.rawId = rawId
+            cache.list = list
+            cache.statuses = statuses
+            cache.snap = next
+            return next
+          }
+          const live = typeof React.useSyncExternalStore === 'function'
+            ? React.useSyncExternalStore(subscribeSessionSources, readLive)
+            : readLive()
+          const record = live.record
+          if (!record) return fallback
+          const tr = typeof t === 'function' ? t : boundT
+          const sid = record.id
+          const fullTitle = record.displayTitle || record.projectionValues?.subagent?.label || record.title || sid
+          const shortTitle = truncateLabel(fullTitle, 28)
+          const shortId = sid.length > 16 ? sid.slice(0, 16) : sid
+          const cwdBase = pathBase(record.cwd || record.workspacePath || record.workspace?.path)
+          const status = live.status
+          const statusLabel = tr(STATUS_LABEL_KEY[status] || 'stIdle')
+          const canSplit = typeof ctx.get?.('sidebarRight')?.openResource === 'function'
+
+          const dotEl = status === 'ongoing' && StateDot
+            ? h('span', { className: 'dsj-inl-dot-s', 'aria-hidden': true }, h(StateDot, { state: 'ongoing', size: 8 }))
+            : h('span', { className: 'dsj-inl-dot', 'data-state': status, 'aria-hidden': true })
+
+          const anchor = h('button', {
+            ref: anchorRef,
+            type: 'button',
+            className: 'dsj-inl',
+            'aria-label': `${fullTitle} (${sid})`,
+            onPointerDown: e => { chipMod = Boolean(e?.altKey || e?.shiftKey || e?.pointerType === 'touch'); chipAt = Date.now() },
+            onClick: e => {
+              e.stopPropagation()
+              const force = Boolean(e?.altKey || e?.shiftKey || (chipMod && Date.now() - chipAt < 1500))
+              chipMod = false
+              activate(sid, fullTitle, anchorRef.current, force, tr)
+            },
+            onContextMenu: e => {
+              e.preventDefault()
+              e.stopPropagation()
+              activate(sid, fullTitle, anchorRef.current, true, tr)
+            },
+          }, dotEl, shortTitle)
+
+          if (!HoverCard) return anchor
+          const actionBtn = (label, variant, onClick) => (Button
+            ? h(Button, { size: 'sm', variant, onClick }, label)
+            : h('button', { type: 'button', className: 'dsj-hc-btn', onClick }, label))
+
+          const hcDot = StateDot
+            ? h(StateDot, { state: status, size: status === 'ongoing' ? 10 : 8 })
+            : h('span', { className: 'dsj-inl-dot', 'data-state': status, 'aria-hidden': true })
+
+          const content = h('div', { className: 'dsj-hc' },
+            h('div', { className: 'dsj-hc-hd' },
+              h('span', { className: 'dsj-hc-ttl' }, fullTitle),
+              h('span', { className: 'dsj-hc-st' }, hcDot, h('span', null, statusLabel))),
+            h('div', { className: 'dsj-hc-meta' },
+              h('span', { className: 'dsj-hc-id' }, shortId),
+              cwdBase ? h('span', { className: 'dsj-hc-sep', 'aria-hidden': true }, '·') : null,
+              cwdBase ? h('span', { className: 'dsj-hc-cwd' }, cwdBase) : null),
+            h('div', { className: 'dsj-hc-acts' },
+              actionBtn(tr('inlineOpen'), 'outline', e => {
+                e.stopPropagation()
+                openDestination('main', sid, ctx, tr)
+              }),
+              canSplit ? actionBtn(tr('inlineSplit'), 'ghost', e => {
+                e.stopPropagation()
+                openDestination('sidebar', sid, ctx, tr)
+              }) : null))
+
+          return h(HoverCard, { inline: true, fitContent: true, openDelayMs: 260, anchor, content })
+        }
+
+        const registerInline = convCtx => {
+          if (typeof convCtx?.uiConversation?.markdownInline?.register !== 'function') return
+          convCtx.effect(() => convCtx.uiConversation.markdownInline.register(sessionInlineRule), 'session-jump: markdown inline rule')
+          ctx.slots.inject('conversation.chat.markdown.inline', () => ctx.slots.register({
+            name: 'conversation.chat.markdown.inline',
+            key: 'session',
+            locale: NS,
+          }, SessionInlinePill))
+        }
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['uiConversation'], registerInline)
+        } else {
+          registerInline(ctx)
+        }
+
         if ((Menu || Toast) && typeof React.useSyncExternalStore === 'function') {
           function SessionJumpOverlay() {
             const view = React.useSyncExternalStore(overlayStore.subscribe, overlayStore.getSnapshot)
@@ -399,12 +607,12 @@ window.__ModuleLoader__.load({
           }
         }, 'session-jump: composer reference')
       },
-      _internal: { COPY, DESTINATIONS, STORAGE_KEY, buildChatAddress, decodeSessionUri, resolveSessionId, readDefault, writeDefault, clearDefault, sessionExists, openDestination, openMenu, closeMenu },
+      _internal: { COPY, DESTINATIONS, STORAGE_KEY, buildChatAddress, decodeSessionUri, resolveSessionId, readDefault, writeDefault, clearDefault, sessionExists, openDestination, openMenu, closeMenu, sessionInlineRule, resolveLiveSession },
     }
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.dsj-chip{display:inline}[data-composer-chip="reference"]{cursor:pointer}` },
+      'client.css': { text: () => `.dsj-chip{display:inline}[data-composer-chip="reference"]{cursor:pointer}.dsj-inl{display:inline;-webkit-box-decoration-break:clone;box-decoration-break:clone;box-sizing:border-box;margin:0;padding:1px 5px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background-color:var(--dsw-alias-markdown-inline-code);color:var(--dsw-alias-label-primary);font:inherit;font-size:0.875em;font-weight:500;line-height:inherit;text-decoration:none;cursor:pointer;vertical-align:baseline;transition:background-color 120ms,border-color 120ms}.dsj-inl:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}.dsj-inl-dot{display:inline-block;width:6px;height:6px;border-radius:50%;vertical-align:0.08em;margin-right:4px;background:var(--dsw-alias-label-tertiary)}.dsj-inl-dot[data-state="done"]{background:var(--dsw-alias-state-success-primary)}.dsj-inl-dot[data-state="warning"]{background:var(--dsw-alias-state-warn-primary)}.dsj-inl-dot[data-state="error"]{background:var(--dsw-alias-state-error-primary)}.dsj-inl-dot[data-state="ongoing"]{background:var(--dsw-alias-state-business-primary)}.dsj-inl-dot-s{display:inline-flex;align-items:center;vertical-align:-0.05em;margin-right:4px}.dsj-hc{display:flex;flex-direction:column;gap:6px;width:264px;max-width:100%;padding:2px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-primary)}.dsj-hc-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}.dsj-hc-ttl{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}.dsj-hc-st{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap}.dsj-hc-meta{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;color:var(--dsw-alias-label-tertiary)}.dsj-hc-id{flex:0 0 auto;font-family:var(--ds-font-family-code);white-space:nowrap}.dsj-hc-sep{flex:0 0 auto}.dsj-hc-cwd{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dsj-hc-acts{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}.dsj-hc-btn{height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer}@media (hover:hover){.dsj-inl:hover{background-color:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.dsj-hc-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}@media (prefers-reduced-motion:reduce){.dsj-inl{transition:none}}` },
     },
   }),
 })

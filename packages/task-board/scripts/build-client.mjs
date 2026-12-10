@@ -49,9 +49,10 @@ function validateChunkOutput(fileName, code) {
   }
 }
 
-const [clientJs, boardJs, editorResult] = await Promise.all([
+const [clientJs, boardJs, inlineJs, editorResult] = await Promise.all([
   minifyClientSource('src/client.js'),
   minifyClientSource('src/client.board.js'),
+  minifyClientSource('src/client.inline.js'),
   build({ ...sharedBundleOpts, legalComments: 'eof', entryPoints: ['src/client.editor.js'] }),
 ])
 
@@ -104,6 +105,7 @@ const licenseText = `${[...licenses].toSorted(([a], [b]) => a.localeCompare(b)).
 const chunkOutputs = [
   ['client.js', clientJs],
   ['client.board.js', boardJs],
+  ['client.inline.js', inlineJs],
   ['client.editor.js', editorChunk],
 ]
 

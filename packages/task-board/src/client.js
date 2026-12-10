@@ -18,6 +18,31 @@ window.__ModuleLoader__.load({
     const PRIO_DISPLAY = ['urgent', 'high', 'medium', 'low', 'none']
     const BOARD_FS_MARKER = '/.dsh/fs/board/'
     const FS_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
+    const TASK_INLINE_RE = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/g
+    const inlineBoundaryOk = (text, start, end) => {
+      const prev = start > 0 ? text[start - 1] : ''
+      const next = end < text.length ? text[end] : ''
+      if (prev === '/' || prev === '-' || prev === '_' || prev === '\\' || next === '-' || next === '_' || next === '/') return false
+      let i = start - 1
+      while (i >= 0 && !/[\s()[\]{}<>"'`]/.test(text[i])) i -= 1
+      return !text.slice(i + 1, start).includes('://')
+    }
+    const taskInlineRule = {
+      id: 'task-board-inline',
+      order: 20,
+      sources: ['text', 'inlineCode'],
+      match(text) {
+        if (!isStr(text) || !text) return []
+        const out = []
+        TASK_INLINE_RE.lastIndex = 0
+        for (let m; (m = TASK_INLINE_RE.exec(text));) {
+          const start = m.index
+          const end = start + m[0].length
+          if (inlineBoundaryOk(text, start, end)) out.push({ start, end, kind: 'task', data: { identifier: m[1] } })
+        }
+        return out
+      },
+    }
     const isFn = v => typeof v === 'function'
     const isStr = v => typeof v === 'string'
     const hBtn = (p, ...c) => h('button', { type: 'button', ...p }, ...c)
@@ -1777,6 +1802,7 @@ window.__ModuleLoader__.load({
         const api = {
           ctx, store, openSession: store.openSession, IconBoard, sessionEntryOf,
           t, tf, cwdOf, resolveSession, openTasksOf, taskIdent, useSlice,
+          peekTask, stagesFor, taskRtOf, isClosed, isErrReason, stageLbl, getLang, ATTN,
           formatOpError: (err, tr) => formatOpError(err, tr ?? t),
           convSlot: CONV_SLOT,
           navigatePanel: (panelId, target) => {
@@ -1833,6 +1859,45 @@ window.__ModuleLoader__.load({
         const LazyEmbeddedConversation = createLazyView('EmbeddedConversation', true)
         const LazyOverlayModal = createLazyView('OverlayModal', true)
         const LazySettingsSection = createLazyView('SettingsSection')
+
+        let inlineComp = null
+        let inlinePromise = null
+        const inlineListeners = new Set()
+        const initInline = mod => {
+          if (!inlineComp) {
+            const fn = isFn(mod) ? mod : (mod?.createInlinePill ?? mod?.default)
+            inlineComp = isFn(fn) ? fn(api) : null
+          }
+          return inlineComp
+        }
+        const loadInline = () => {
+          if (inlineComp) return Promise.resolve(inlineComp)
+          if (!inlinePromise && isFn(require.async)) {
+            inlinePromise = require.async('./client.inline.js').then(mod => {
+              const built = initInline(mod)
+              for (const fn of inlineListeners) fn()
+              return built
+            }, () => { inlinePromise = null; return null })
+          }
+          return inlinePromise
+        }
+        function TaskInlineLoader(props) {
+          const [, setTick] = React.useState(0)
+          React.useEffect(() => {
+            const onReady = () => setTick(n => n + 1)
+            inlineListeners.add(onReady)
+            if (!inlineComp) void loadInline()
+            return () => { inlineListeners.delete(onReady) }
+          }, [])
+          return inlineComp ? h(inlineComp, props) : props.fallback
+        }
+        function LazyTaskInline(props) {
+          if (isFn(require.syncChunk)) {
+            const Comp = initInline(require.syncChunk('./client.inline.js'))
+            return Comp ? h(Comp, props) : props.fallback
+          }
+          return inlineComp ? h(inlineComp, props) : h(TaskInlineLoader, props)
+        }
 
         const bus = hashMenuBus()
         if (bus) {
@@ -1938,7 +2003,14 @@ window.__ModuleLoader__.load({
           }), 'task-board: /task')
         })
 
+        ctx.inject?.(['uiConversation'], convCtx => {
+          if (typeof convCtx.uiConversation?.markdownInline?.register === 'function') {
+            convCtx.effect(() => convCtx.uiConversation.markdownInline.register(taskInlineRule), 'task-board: markdown inline rule')
+          }
+        })
+
         const regSlot = (name, opts, comp) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, comp))
+        regSlot('conversation.chat.markdown.inline', { key: 'task', locale: NS }, LazyTaskInline)
         for (const key of ['board_read', 'board_write']) regSlot('tool.call.toolview', { key, locale: NS, priority: -10 }, BoardToolRow)
         for (const key of ['write', 'edit']) regSlot('tool.call.toolview', { key, locale: NS, priority: -30 }, BoardFsWriteObserver)
         regSlot('sidebar.panellist', { id: PANEL_ID, order: 35, locale: NS, label: () => t('panel') }, ({ size }) => h(IconBoard, { size: size ?? 16 }))
@@ -1956,7 +2028,7 @@ window.__ModuleLoader__.load({
         regSlot('settings.section.icon', { id: PANEL_ID }, ({ size = 16 }) => h(IconBoard, { size }))
         regSlot('shell.overlay', { id: `${PANEL_ID}-quick-create`, order: 1030, locale: NS }, QuickCreateOverlay)
       },
-      _internal: { createBoardStore, taskIdent, stagesFor, openTasksOf, countAttn, countAttnBreakdown, hashMenuBus },
+      _internal: { createBoardStore, taskIdent, stagesFor, openTasksOf, countAttn, countAttnBreakdown, hashMenuBus, taskInlineRule },
     }
   },
   meta: () => ({

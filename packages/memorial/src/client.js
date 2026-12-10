@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
       Button, DisclosureRow, InspectButton, ReferenceChip, TextShimmer, Tooltip,
       IconEditOutlineRegular, IconFilesDiffOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
     } = primitives
+    const HoverCard = primitives.HoverCard ?? null
     const Tag = primitives.Tag ?? null
     const IconEyeOutlineRegular = primitives.IconEyeOutlineRegular ?? null
     const IconEyeOffOutlineRegular = primitives.IconEyeOffOutlineRegular ?? null
@@ -27,6 +28,7 @@ window.__ModuleLoader__.load({
     const FS_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'codemode'])
 
     const MEMORIAL_REF_RE = /\[\[memorial:([A-Za-z0-9_-]+)@v(\d+)(?:#([A-Za-z0-9_,.-]+))?\|([^\]\r\n]+?)\]\]/gu
+    const MEMORIAL_INLINE_RE = /\b(mem_[a-zA-Z0-9][a-zA-Z0-9_-]{3,})\b/g
 
     const EN = {
       panel: 'Memorials',
@@ -66,6 +68,14 @@ window.__ModuleLoader__.load({
       cardFrozen: 'Frozen',
       cardDecision: 'Needs decision',
       cardNotFound: 'Board not loaded yet. Click to open.',
+      inlUnread: 'Unread',
+      inlDecision: 'Needs decision',
+      inlDone: 'Reviewed',
+      inlOpen: 'Open brief',
+      inlJustNow: 'Just now',
+      inlMinsAgo: '{n}m ago',
+      inlHoursAgo: '{n}h ago',
+      inlDaysAgo: '{n}d ago',
     }
 
     const ZH = {
@@ -106,6 +116,14 @@ window.__ModuleLoader__.load({
       cardFrozen: '已定稿',
       cardDecision: '待决策',
       cardNotFound: '画布尚未同步，点击打开查看。',
+      inlUnread: '未阅',
+      inlDecision: '待决策',
+      inlDone: '已阅',
+      inlOpen: '打开批复',
+      inlJustNow: '刚刚',
+      inlMinsAgo: '{n} 分钟前',
+      inlHoursAgo: '{n} 小时前',
+      inlDaysAgo: '{n} 天前',
     }
 
     const errMsg = err => (err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err || 'Error'))
@@ -113,6 +131,55 @@ window.__ModuleLoader__.load({
     const shallowEq = (a, b) => Object.is(a, b) || (Boolean(a && b) && typeof a === 'object' && typeof b === 'object' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.is(a[k], b[k])))
 
     const BOARD_ID_RE = /^[A-Za-z0-9_-]{2,80}$/
+
+    function inlineBoundaryOk(text, start, end) {
+      const prev = start > 0 ? text[start - 1] : ''
+      const next = end < text.length ? text[end] : ''
+      if (prev === '/' || prev === '-' || prev === '_' || prev === '\\') return false
+      if (next === '-' || next === '_' || next === '/') return false
+      let i = start - 1
+      while (i >= 0 && !/[\s()[\]{}<>"'`]/.test(text[i])) i -= 1
+      return !text.slice(i + 1, start).includes('://')
+    }
+
+    const memorialInlineRule = {
+      id: 'memorial-inline',
+      order: 25,
+      sources: ['text', 'inlineCode'],
+      match(text) {
+        if (typeof text !== 'string' || !text) return []
+        const out = []
+        MEMORIAL_INLINE_RE.lastIndex = 0
+        for (let m; (m = MEMORIAL_INLINE_RE.exec(text));) {
+          const start = m.index
+          const end = start + m[0].length
+          if (!inlineBoundaryOk(text, start, end)) continue
+          out.push({ start, end, kind: 'memorial', data: { memorialId: m[1] } })
+        }
+        return out
+      },
+    }
+
+    function truncateInlineLabel(text, max) {
+      const s = String(text ?? '').trim()
+      if (s.length <= max) return s
+      return `${s.slice(0, max - 1).trimEnd()}…`
+    }
+
+    function formatInlineTime(raw, tr) {
+      if (raw == null || raw === '') return ''
+      const ms = typeof raw === 'number' ? raw : Date.parse(String(raw))
+      if (!Number.isFinite(ms) || ms <= 0) return ''
+      const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+      if (diffSec < 60) return tr('inlJustNow')
+      const diffMin = Math.floor(diffSec / 60)
+      if (diffMin < 60) return tf(tr, 'inlMinsAgo', { n: diffMin })
+      const diffHr = Math.floor(diffMin / 60)
+      if (diffHr < 24) return tf(tr, 'inlHoursAgo', { n: diffHr })
+      const diffDay = Math.floor(diffHr / 24)
+      if (diffDay < 30) return tf(tr, 'inlDaysAgo', { n: diffDay })
+      try { return new Date(ms).toISOString().slice(0, 10) } catch { return '' }
+    }
     const REMOTE_ASSET_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
     const BOARD_CARD_COLORS = {
       vermilion: { stroke: '#e03e3e', fill: 'rgba(224,62,62,.10)', sticky: 'rgba(224,62,62,.11)' },
@@ -1541,9 +1608,88 @@ window.__ModuleLoader__.load({
           },
         }
 
+        function InlineMemorialPill({ text, token, fallback, sessionId, t: slotT }) {
+          const memorialId = token?.data?.memorialId || text || ''
+          const selector = React.useMemo(() => {
+            let last = null
+            return () => {
+              const s = store.getSnapshot()
+              const mem = (s.state?.memorials ?? []).find(m => m.id === memorialId) ?? null
+              const loaded = Boolean(s.loaded)
+              if (last && last.memorial === mem && last.loaded === loaded) return last
+              last = { memorial: mem, loaded }
+              return last
+            }
+          }, [memorialId])
+          const { memorial, loaded } = React.useSyncExternalStore(store.subscribe, selector)
+
+          React.useEffect(() => {
+            if (!loaded && !(typeof document !== 'undefined' && document.hidden)) void store.refresh()
+          }, [loaded])
+
+          if (!memorial) return fallback
+          const tr = typeof slotT === 'function' ? slotT : t
+          const latestRev = Array.isArray(memorial.revisions) && memorial.revisions.length > 0
+            ? memorial.revisions[memorial.revisions.length - 1]
+            : null
+          const version = latestRev?.version || memorial.currentVersion || 1
+          const fullTitle = memorial.title || memorial.id
+          const shortTitle = truncateInlineLabel(fullTitle, 32)
+          const summary = String(latestRev?.summary?.conclusion || latestRev?.summary?.tldr || memorial.summary || '').replace(/\s+/g, ' ').trim()
+          const updatedText = formatInlineTime(memorial.updatedAt || latestRev?.createdAt || memorial.createdAt, tr)
+          const statusInfo = memorial.frozen
+            ? { tone: 'done', label: tr('cardFrozen') }
+            : memorial.reviewStatus === 'needs-decision'
+              ? { tone: 'decision', label: tr('inlDecision') }
+              : memorial.reviewStatus === 'unread'
+                ? { tone: 'unread', label: tr('inlUnread') }
+                : { tone: 'done', label: tr('inlDone') }
+
+          const openMemorial = e => {
+            e?.stopPropagation?.()
+            store.jumpToMemorial({
+              memorialId: memorial.id,
+              version,
+              sessionId: memorial.sessionId || sessionId || '',
+              viewLabel: tr('view'),
+            })
+          }
+
+          const anchor = h('button', {
+            type: 'button',
+            className: 'mmc-inl',
+            'aria-label': `${fullTitle} (${memorial.id})`,
+            onClick: openMemorial,
+          }, h('span', { className: 'mmc-inl-dot', 'data-tone': statusInfo.tone, 'aria-hidden': true }), shortTitle)
+
+          if (!HoverCard) return anchor
+          const content = h('div', { className: 'mmc-hc' },
+            h('div', { className: 'mmc-hc-hd' },
+              h('span', { className: 'mmc-hc-ttl' }, fullTitle),
+              h('span', { className: 'mmc-hc-st' },
+                h('span', { className: 'mmc-inl-dot', 'data-tone': statusInfo.tone, 'aria-hidden': true }),
+                h('span', null, statusInfo.label))),
+            summary ? h('div', { className: 'mmc-hc-sum' }, summary) : null,
+            h('div', { className: 'mmc-hc-meta' },
+              h('span', { className: 'mmc-hc-id' }, memorial.id),
+              h('span', { 'aria-hidden': true }, '·'),
+              h('span', null, tf(tr, 'tvVersion', { v: version })),
+              updatedText ? h('span', { 'aria-hidden': true }, '·') : null,
+              updatedText ? h('span', { className: 'mmc-hc-time' }, updatedText) : null),
+            h('div', { className: 'mmc-hc-acts' },
+              Button
+                ? h(Button, { size: 'sm', variant: 'outline', onClick: openMemorial }, tr('inlOpen'))
+                : h('button', { type: 'button', className: 'mmc-hc-btn', onClick: openMemorial }, tr('inlOpen'))))
+
+          return h(HoverCard, { inline: true, fitContent: true, openDelayMs: 260, anchor, content })
+        }
+
         ctx.inject?.(['uiConversation'], convCtx => {
           if (typeof convCtx.uiConversation?.userText?.register === 'function') {
             convCtx.effect(() => convCtx.uiConversation.userText.register(memorialSentRule), 'memorial: userText rule')
+          }
+          if (typeof convCtx.uiConversation?.markdownInline?.register === 'function') {
+            convCtx.effect(() => convCtx.uiConversation.markdownInline.register(memorialInlineRule), 'memorial: markdown inline rule')
           }
           if (typeof convCtx.uiConversation?.events?.register === 'function') {
             convCtx.effect(() => convCtx.uiConversation.events.register(memorialFsEventDef), 'memorial: fs tool refresh')
@@ -1557,6 +1703,12 @@ window.__ModuleLoader__.load({
           locale: NS,
           inject: sessionId => ({ sessionId }),
         }, SentMemorialChip))
+
+        ctx.slots.inject('conversation.chat.markdown.inline', () => ctx.slots.register({
+          name: 'conversation.chat.markdown.inline',
+          key: 'memorial',
+          locale: NS,
+        }, InlineMemorialPill))
 
         function MemorialToolRow({ toolName, phase, block, inspect, sessionId, useDisclosure, t: stT }) {
           const tr = stT ?? t
@@ -1924,7 +2076,7 @@ window.__ModuleLoader__.load({
           id: PANEL_ID,
         }, ({ size = 16 }) => h(IconMemorial, { size })))
       },
-      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial, memorialSentRule, extractToolTouchesMemorial, getDshFsEventsBus },
+      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial, memorialSentRule, memorialInlineRule, extractToolTouchesMemorial, getDshFsEventsBus },
     }
   },
   meta: () => ({
@@ -1977,8 +2129,25 @@ window.__ModuleLoader__.load({
 .mmc-card-code .md-code-block{margin:0!important;border-radius:0!important}.mmc-card-code [data-code-block-banner],.mmc-card-code .md-code-block>div:has(>[data-code-block-banner]){display:none!important}
 @container (max-width:500px){.mmc-card-info{flex:1 0 100%}.mmc-card-actions{margin-left:auto}}
 @container (max-width:480px){.mmc-card-code-lbl{display:none}}
-@media (prefers-reduced-motion:reduce){.mmc-card-stage,.mmc-card-float{transition:none}}
-@media (hover:hover){.mmc-card-stage:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.mmc-card.is-frameless:hover>.mmc-card-float{opacity:1;pointer-events:auto}}
+.mmc-inl{display:inline;-webkit-box-decoration-break:clone;box-decoration-break:clone;box-sizing:border-box;margin:0;padding:1px 5px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background-color:var(--dsw-alias-markdown-inline-code);color:var(--dsw-alias-label-primary);font:inherit;font-size:0.875em;font-weight:500;line-height:inherit;text-decoration:none;cursor:pointer;vertical-align:baseline;transition:background-color 120ms,border-color 120ms}
+.mmc-inl:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.mmc-inl-dot{display:inline-block;width:6px;height:6px;border-radius:50%;vertical-align:0.08em;margin-right:4px;background:var(--dsw-alias-label-tertiary)}
+.mmc-inl-dot[data-tone="unread"]{background:var(--dsw-alias-state-business-primary)}
+.mmc-inl-dot[data-tone="decision"]{background:var(--dsw-alias-state-warn-primary)}
+.mmc-inl-dot[data-tone="done"]{background:var(--dsw-alias-state-success-primary)}
+.mmc-hc{display:flex;flex-direction:column;gap:6px;width:272px;max-width:100%;padding:2px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-primary)}
+.mmc-hc-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+.mmc-hc-ttl{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.mmc-hc-st{display:inline-flex;align-items:center;flex:0 0 auto;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.mmc-hc-st .mmc-inl-dot{vertical-align:middle}
+.mmc-hc-sum{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.mmc-hc-meta{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.mmc-hc-id{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:var(--ds-font-family-code)}
+.mmc-hc-time{flex:0 0 auto;white-space:nowrap}
+.mmc-hc-acts{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}
+.mmc-hc-btn{height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer}
+@media (prefers-reduced-motion:reduce){.mmc-card-stage,.mmc-card-float,.mmc-inl{transition:none}}
+@media (hover:hover){.mmc-card-stage:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.mmc-card.is-frameless:hover>.mmc-card-float{opacity:1;pointer-events:auto}.mmc-inl:hover{background-color:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.mmc-hc-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}
 @media (hover:none){.mmc-card-float{opacity:.78;pointer-events:auto}}
 @media (pointer:coarse){.mmc-card-actions button{min-height:34px}}
 ` },
