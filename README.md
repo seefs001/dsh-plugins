@@ -72,7 +72,7 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 | Package | What it does | Runs in |
 |---|---|---|
 | [`dsh-prompt-shortcut`](packages/prompt-shortcut) | Save reusable text snippets on DSH Host (synced across browsers), search, import/export, and insert at cursor. | Host + Web |
-| [`dsh-cheat-sheet`](packages/cheat-sheet) | Search session skills, pin favorites, sort by observed usage, insert `/commands`, and rank `/` menu skills by manual invocation frequency. | Host + Web |
+| [`dsh-cheat-sheet`](packages/cheat-sheet) | Unified Skill Hub with composer sticky/quick skill chips, bilingual `/` menu, workflow stage routing & custom recipes, live session usage tracking, and `SKILL.md` asset management. | Host + Web |
 | [`dsh-web-access`](packages/web-access) | Provide `grok_search` (web + X) and `openai_search` backed by existing Responses providers. | Host + Web |
 | [`dsh-image-gen`](packages/image-gen) | Provide `openai_image` and `grok_image` backed by existing Responses providers. | Host + Web |
 | [`dsh-pi-tools`](packages/pi-tools) | Standalone `pi` preset with Pi coding tools, MoeJS `codemode`, DSH-FS write-validation & sandbox grants, per-session tool selection, saved defaults, and MCP refresh. | Host + Web |
