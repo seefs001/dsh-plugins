@@ -18,7 +18,12 @@ export const CODEMODE_STRING_GUIDANCE = [
 ].join('\n')
 
 const NODE_GLOBAL_REFERENCE_RE = /^Script error:\nReferenceError:\s*(?:require|module|exports|process|Buffer|__dirname|__filename|setTimeout|setInterval|clearTimeout|clearInterval|fetch|fs|path|os)\s+is not defined/m
-const MISSING_TOOL_PROXY_RE = /^Script error:\nTypeError:\s*tools\.\S+\s+does not exist/m
+const TDZ_GLOBAL_SHADOW_RE = /^Script error:\nReferenceError:\s*(?:Cannot access '([A-Za-z_$][A-Za-z0-9_$]*)' before initialization|([A-Za-z_$][A-Za-z0-9_$]*) is not initialized)/m
+const CODEMODE_GLOBALS = new Set([
+  'api', 'tools', 'console', 'store', 'load', 'text', 'image', 'exit',
+  'ALL_TOOLS', 'searchTools', 'describeTool', 'describeNamespace',
+])
+const MISSING_TOOL_PROXY_RE = /^Script error:\nTypeError:\s*tools\.\S+\s+(?:does not exist|is a namespace, not a tool)/m
 const RUNTIME_SHAPE_TYPEERROR_RE = /^Script error:\nTypeError:\s*(?:.+ is not a function|Cannot read properties of undefined)/m
 
 export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code = '') {
@@ -37,6 +42,19 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
             + 'Use await tools.read, tools.ls, tools.find, tools.grep, tools.edit, tools.write, or tools.bash for all I/O '
             + '(read/ls/find/grep/edit/write resolve to strings; bash resolves to { output, exit_code, truncated, full_output_path? }, not .stdout). '
             + 'Correct the cause before resubmitting codemode; do not repeat unchanged code, enable tools, or change permissions.',
+        }],
+      }
+    }
+    const tdzMatch = TDZ_GLOBAL_SHADOW_RE.exec(error.text)
+    const shadowedName = tdzMatch?.[1] ?? tdzMatch?.[2]
+    if (shadowedName && CODEMODE_GLOBALS.has(shadowedName)) {
+      return {
+        ...result,
+        content: [...result.content, {
+          type: 'text',
+          text: 'Codemode global shadowing recovery\n'
+            + `No nested tool calls were made. Your script declared its own const/let \`${shadowedName}\`, which shadows the top-level global \`${shadowedName}\` from the start of the block. `
+            + `Rename the local variable (for example \`const ${shadowedName}Result = await ${shadowedName}(...)\`) and resubmit.`,
         }],
       }
     }
@@ -64,9 +82,9 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
       content: [...result.content, {
         type: 'text',
         text: 'Codemode tool lookup recovery\n'
-          + 'Reading a missing property on tools throws TypeError even with optional chaining (?.). '
-          + 'Use "name" in tools or await searchTools(query) / ALL_TOOLS to check availability first. '
-          + 'searchTools, describeTool, describeNamespace, ALL_TOOLS, store, load, text, image, and exit are top-level globals (not properties on tools).',
+          + 'Reading a missing property on tools throws TypeError even with optional chaining (?.), and a namespace such as tools.mcp__<server> cannot be called directly as a function. '
+          + 'Use await api("<name>") or await api({ query }) (or "name" in tools / ALL_TOOLS) to inspect callable tools and namespaces first. '
+          + 'api, ALL_TOOLS, searchTools, describeTool, describeNamespace, store, load, text, image, and exit are top-level globals (not properties on tools).',
       }],
     }
   }

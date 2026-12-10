@@ -1,4 +1,4 @@
-import { createCodemodeToolDefinition as createNativeTool, sliceHead, sliceTail, writeOutputFile } from './pi.js'
+import { CODEMODE_DESCRIPTION, createCodemodeToolDefinition as createNativeTool, sliceHead, sliceTail, writeOutputFile } from './pi.js'
 import { borrowRunnerPool } from './moe-runner.js'
 
 const DEFAULT_TOKENS = 2000
@@ -8,31 +8,11 @@ const MIN_ITEM_BUDGET = 48
 const ITEM_HEAD_RATIO = 0.65
 const ITEM_HEADER = /^(?:==> text \d+\/\d+ <==|<console_output>|Script error:)\n/
 
-function describe(description) {
-  return description
-    .replace('QuickJS sandbox', 'MoeJS sandbox')
-    .replace(
-      'No Node, file system, network, or timers.',
-      'No Node, file system, network, or timers (no `require`, `import`, `fs`, `path`, `os`, `process`, `Buffer`, or `fetch`).',
-    )
-    .replace(
-      'Calls still running when the script ends are cancelled.',
-      'Calls still running when the script ends are cancelled. Built-ins: `read` (text), `ls`, `find`, `grep`, `edit`, `write` resolve to strings (split `ls`/`find`/`grep` by `"\\n"`); `bash` resolves to `{ output, exit_code, truncated, full_output_path? }` (not `.stdout`). Accessing a missing `tools.<name>` throws `TypeError` even with `?.`; check `"name" in tools` first.',
-    )
-    .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`)
-    .replace(
-      '- Optional first line:',
-      `- Batch text defaults to ~${TEXT_BUDGET} characters; multi-item batches split budget across every item so middle outputs stay visible, and oversized results link to the full output. Override on the first line:`,
-    )
-    .replace(
-      '- `store(key, value)` and `load(key)` keep JSON values across codemode calls.',
-      '- `store(key, value)` and `load(key)` keep small JSON values across codemode calls (<=16 KB per key persists across turns; 256 KB max in-run); reuse them instead of re-reading unchanged files.',
-    )
-    .replace(
-      '- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find unlisted tools, such as MCP tools.',
-      '- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: top-level globals (NOT on `tools.*`) to find unlisted tools, such as MCP tools.',
-    )
-}
+const HOST_DESCRIPTION = [
+  CODEMODE_DESCRIPTION.replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`),
+  `Runtime: pure MoeJS sandbox with no Node or Web APIs (no \`require\`, \`import\`, \`fs\`, \`path\`, \`os\`, \`process\`, \`Buffer\`, \`fetch\`, or timers). Calls still running when the script ends are cancelled. Batch text defaults to ~${TEXT_BUDGET} characters with fair multi-item splitting so middle outputs stay visible, and oversized results link to the full output file.`,
+  'Globals: `api(...)`, `ALL_TOOLS`, `searchTools()`, `describeTool()`, `describeNamespace()`, `text()`, `image()`, `console.*`, `exit()`, `store(key, value)` / `load(key)` (<=16 KB per key persists across turns; 256 KB max in-run) are top-level globals (NOT on `tools.*`). Reading a missing `tools.<name>` throws `TypeError` even with `?.`; check `"name" in tools` or call `await api(...)` first.',
+].join('\n')
 
 function joinTextParts(parts) {
   const out = []
@@ -141,10 +121,15 @@ export function createCodemodeToolDefinition(options = {}) {
   const tool = createNativeTool(options)
   return {
     ...tool,
-    description: describe(tool.description),
+    description: HOST_DESCRIPTION,
     prepareLoadout(loadout) {
       const prepared = tool.prepareLoadout(loadout)
-      prepared.descriptions.codemode = describe(prepared.descriptions.codemode)
+      if (prepared.descriptions && Object.hasOwn(prepared.descriptions, 'codemode')) {
+        return {
+          ...prepared,
+          descriptions: { ...prepared.descriptions, codemode: HOST_DESCRIPTION },
+        }
+      }
       return prepared
     },
     async execute(id, args, signal, onUpdate, ctx) {

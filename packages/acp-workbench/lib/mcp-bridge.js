@@ -7,7 +7,7 @@ export const HOST_TOOLS_SERVER_NAME = 'dsh_tools'
 export const CODEMODE_SERVER_NAME = 'dsh_codemode'
 export const CODEMODE_TOOL_NAME = 'codemode'
 const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
-const CODEMODE_SERVER_INSTRUCTIONS = 'DSH MoeJS codemode sandbox (no Node/Web APIs: no require, import, fs, path, os, process, Buffer, fetch, or timers). Call codemode({ code }) to run JavaScript that batches Pi file/shell tools (read, edit, write, grep, find, ls return strings; bash returns { output, exit_code, truncated }) together with DSH host tools and DSH MCP tools in one turn. Use top-level await searchTools(query) or await describeTool(name) (not on tools.*) to discover tool parameters, and store(key, value)/load(key) (<=16 KB persisted per key) to reuse state across calls.'
+const CODEMODE_SERVER_INSTRUCTIONS = 'DSH MoeJS codemode sandbox (no Node/Web APIs: no require, import, fs, path, os, process, Buffer, fetch, or timers). Call codemode({ code }) to run JavaScript that batches Pi file/shell tools (read, edit, write, grep, find, ls return strings; bash returns { output, exit_code, truncated, full_output_path? }) together with DSH host tools and DSH MCP tools (tools.mcp.<server>.<tool>(args) or tools.mcp__<server>__<tool>(args)) in one turn. Use top-level await api(...) (e.g. api("dsh_tools"), api("<server>"), or api({ query })) (not on tools.*) to inspect compact TypeScript signatures, and store(key, value)/load(key) (<=16 KB persisted per key) to reuse state across calls.'
 export const MCP_MODERN_PROTOCOL_VERSION = '2026-07-28'
 export const MCP_LEGACY_PROTOCOL_VERSION = '2025-03-26'
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
@@ -680,18 +680,30 @@ function parseProxyArguments(raw) {
 
 function collectCodemodeExternalTools(ctx, caller, excludedNames = new Set()) {
   const servers = discoverDshMcpServers(ctx, caller, excludedNames)
+  const definitionsByName = new Map(
+    visibleDefinitions(ctx, caller)
+      .filter(definition => typeof definition?.name === 'string')
+      .map(definition => [definition.name, definition]),
+  )
   const collected = []
   for (const server of servers) {
+    const isHostServer = server === HOST_TOOLS_SERVER_NAME
     for (const item of listForwardedMcpTools(ctx, server, caller)) {
-      const name = server === HOST_TOOLS_SERVER_NAME
+      const name = isHostServer
         ? item.name
         : `${MCP_TOOL_PREFIX}${server}__${item.name}`
+      const definition = definitionsByName.get(name)
+      const outputSchema = isHostServer && isPlainObject(definition?.output?.schema)
+        ? definition.output.schema
+        : undefined
       collected.push({
         name,
         server,
         toolName: item.name,
         description: item.description,
         parameters: item.inputSchema,
+        ...(outputSchema ? { outputSchema } : {}),
+        ...(isHostServer ? { serverDescription: 'DSH host plugin tools' } : {}),
       })
     }
   }

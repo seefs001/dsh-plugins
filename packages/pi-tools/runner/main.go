@@ -87,7 +87,7 @@ func execute(ctx context.Context, prelude *js.Script, data startData, results <-
 	if err != nil {
 		return nil, err
 	}
-	script, err := js.CompileScriptWith("codemode.js", "(async (tools, console) => {"+data.Code+"\n})", js.CompileOptions{Context: ctx})
+	script, err := js.CompileScriptWith("codemode.js", "(async () => {"+data.Code+"\n})", js.CompileOptions{Context: ctx})
 	if err != nil {
 		var syntax *js.SyntaxError
 		if errors.As(err, &syntax) {

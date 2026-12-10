@@ -18,7 +18,7 @@ const lib = import.meta.resolve('@earendil-works/pi-codemode')
 const { PRELUDE_SOURCE } = await import(new URL('./runtime/prelude-source.js', lib))
 const src = new URL('extensions/codemode/execute.js', pi)
 const version = JSON.parse(await readFile(new URL('../package.json', pi))).version
-if (version !== '1.7.0') throw new Error(`Review the executor adapter for Pi ${version}`)
+if (version !== '1.9.0') throw new Error(`Review the executor adapter for Pi ${version}`)
 let body = await readFile(src, 'utf8')
 function replace(from, to) {
   if (body.split(from).length !== 2) throw new Error(`Pi executor changed: ${from}`)
@@ -33,8 +33,11 @@ replace(
   'const truncated = await truncateOutput(joinAdjacentText(items), sourceOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS);',
   'const truncated = options.truncateOutput ? await options.truncateOutput(items, sourceOptions.maxOutputTokens, truncateOutput, joinAdjacentText) : await truncateOutput(joinAdjacentText(items), sourceOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS);',
 )
-body = body.replace(/^import \{ (.+?) \} from "(.+?)";$/gm, (_, names, spec) =>
-  `const { ${names} } = await import(${spec.startsWith('.') ? `new URL(${JSON.stringify(spec)}, upstream)` : 'codemode'});`)
+body = body.replace(/^import \{ (.+?) \} from "(.+?)";$/gm, (_, names, spec) => {
+  if (spec.startsWith('.')) return `const { ${names} } = await import(new URL(${JSON.stringify(spec)}, upstream));`
+  if (spec === '@earendil-works/pi-codemode') return `const { ${names} } = await import(codemode);`
+  return `const { ${names} } = await import(import.meta.resolve(${JSON.stringify(spec)}));`
+})
 body = body.replace('//# sourceMappingURL=execute.js.map', '')
 const header = `// Generated from Pi ${version} (MIT), see bin/NOTICE. Do not edit.\nconst pi = import.meta.resolve('@earendil-works/pi-coding-agent');\nconst upstream = new URL('extensions/codemode/execute.js', pi);\nconst codemode = import.meta.resolve('@earendil-works/pi-codemode');\nconst { CodemodeSandboxBase } = await import(new URL('./portable.js',codemode));\n`
 await mkdir(new URL('lib/generated/',root),{recursive:true})

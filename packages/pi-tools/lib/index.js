@@ -1,5 +1,5 @@
 import { createCodemodeToolDefinition } from './codemode-budget.js'
-import { createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
+import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
 import { createOperations } from './operations.js'
 import { compactBashFailure } from './bash-diagnostic.js'
 import { formatDirectRepeatNote } from './read-tracker.js'
@@ -51,7 +51,7 @@ export function piDefinitions(cwd, config) {
     } })
     : null
   if (searchTool && config.codemode && (config.mcpExposure === 'codemode' || config.globalExposure === 'codemode' || config.codemodeTools.length > 0)) {
-    searchTool.description = '# Tool discovery\n\nSearches over unlisted tool metadata (such as MCP server tools and deferred plugin tools) with BM25 and returns matching tool names, descriptions, and parameters for use inside `codemode` (`await tools.<name>(args)`). Does not mutate top-level tool declarations.'
+    searchTool.description = '# Tool discovery\n\nSearches over unlisted tool metadata (such as MCP server tools and deferred plugin tools) with BM25 and returns matching tool names, descriptions, and parameters for use inside `codemode` (`await tools.<name>(args)`). Inside `codemode`, prefer `await api(...)` for compact TypeScript signatures. Does not mutate top-level tool declarations.'
     searchTool.promptSnippet = 'Search unlisted tools and inspect parameters for codemode calls'
   }
   return [
@@ -95,7 +95,7 @@ export function formatCodemodeToolsContext(tools) {
     return summary ? `- ${tool.name}: ${summary}` : `- ${tool.name}`
   })
   return [
-    'Enabled tools callable inside codemode (omitted from top-level tool declarations to keep context small). To use one, inspect its parameters with tool_search or await describeTool("<name>"), then call await tools.<name>(args) inside codemode:',
+    'Enabled tools callable inside codemode (omitted from top-level tool declarations to keep context small). Before first use, call await api("<name>") or await api({ query }) inside codemode for compact TypeScript signatures, then call await tools.<name>(args):',
     ...lines,
   ].join('\n')
 }
@@ -540,6 +540,10 @@ export async function apply(ctx, rawConfig = {}) {
     order: 215,
     interpolate: false,
     text: ({ scope }) => {
+      if (config.codemode && loadout.enabled('codemode', scope)) {
+        const namespaces = loadout.codemodeNamespaces(scope)
+        return codemodeSection({ tools: [], namespaces }, 0) ?? ''
+      }
       const servers = [...new Set(loadout.callableDefinitions(scope)
         .map(tool => loadout.serverOf(tool.name))
         .filter(server => server !== undefined))].toSorted()
@@ -552,7 +556,7 @@ export async function apply(ctx, rawConfig = {}) {
     interpolate: false,
     text: ({ scope }) => {
       const deferred = loadout.callableDefinitions(scope)
-        .filter(tool => !loadout.isMcp(tool.name) && loadout.isCodemodeOnly(tool.name, scope))
+        .filter(tool => !loadout.isMcp(tool.name) && loadout.isCodemodeOnly(tool.name, scope, tool))
         .toSorted((a, b) => a.name.localeCompare(b.name))
       return formatCodemodeToolsContext(deferred)
     },

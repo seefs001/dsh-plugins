@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { borrowRunnerPool } from './moe-runner.js'
-import { invoke, prepareArguments } from './pi.js'
+import { codemodeSection, createDefinitions, invoke, offeredToolsLine, prepareArguments } from './pi.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 
 export const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
@@ -339,11 +339,12 @@ class AcpNestedCalls {
   }
 }
 
-function toScriptTool(tool) {
+function toScriptTool(tool, outputSchema = tool.outputSchema) {
   return {
     name: tool.name,
     description: typeof tool.description === 'string' ? tool.description : '',
     parameters: tool.parameters ?? { type: 'object', properties: {} },
+    ...(isPlainObject(outputSchema) ? { outputSchema } : {}),
   }
 }
 
@@ -364,9 +365,13 @@ function buildRuntime(ctx, config, createDirectTools) {
       structuredErrors.set(exec.token, record)
     },
   }
+  const nativeOutputs = new Map(
+    createDefinitions(ctx.workingDirectory.defaultDirectory, undefined, toolConfig.tools)
+      .map(tool => [tool.name, tool.outputSchema]),
+  )
   const piToolList = createDirectTools(toolConfig, directHelper)
   const piTools = new Map(piToolList.map(tool => [tool.name, tool]))
-  const piScriptTools = piToolList.map(toScriptTool)
+  const piScriptTools = piToolList.map(tool => toScriptTool(tool, nativeOutputs.get(tool.name)))
   let runnerPool = null
   let disposed = false
 
@@ -374,6 +379,7 @@ function buildRuntime(ctx, config, createDirectTools) {
     const externalMap = new Map()
     const callable = [...piScriptTools]
     const namespaces = new Map()
+    const uniqueNamespaces = new Map()
     for (const item of Array.isArray(externalTools) ? externalTools : []) {
       if (!item || typeof item.name !== 'string' || !item.name || piTools.has(item.name) || externalMap.has(item.name)) {
         continue
@@ -382,14 +388,29 @@ function buildRuntime(ctx, config, createDirectTools) {
       externalMap.set(item.name, { ...item, scriptTool })
       callable.push(scriptTool)
       if (typeof item.server === 'string' && item.server) {
-        namespaces.set(item.name, { name: item.server })
+        const nsName = item.server === 'dsh_tools' ? 'dsh_tools' : `mcp__${item.server}`
+        let ns = uniqueNamespaces.get(nsName)
+        if (!ns) {
+          ns = {
+            name: nsName,
+            aliases: item.server === 'dsh_tools' ? ['dsh', 'host'] : [item.server],
+            description: typeof item.serverDescription === 'string' && item.serverDescription
+              ? item.serverDescription
+              : item.server === 'dsh_tools' ? 'DSH host plugin tools' : `MCP server ${item.server}`,
+            ...(typeof item.serverInstructions === 'string' && item.serverInstructions
+              ? { instructions: item.serverInstructions }
+              : {}),
+          }
+          uniqueNamespaces.set(nsName, ns)
+        }
+        namespaces.set(item.name, ns)
       }
     }
-    return { callable, externalMap, namespaces }
+    return { callable, externalMap, namespaces, uniqueNamespaces: [...uniqueNamespaces.values()] }
   }
 
   const describe = ({ externalTools = [] } = {}) => {
-    const { callable, namespaces } = buildCallable(externalTools)
+    const { callable, namespaces, uniqueNamespaces } = buildCallable(externalTools)
     const base = createCodemodeToolDefinition({ models: false })
     const prepared = base.prepareLoadout({
       callable,
@@ -398,9 +419,14 @@ function buildRuntime(ctx, config, createDirectTools) {
       getNamespace: name => namespaces.get(name),
       getPromptGuidelines: () => [],
     })
+    const baseDescription = prepared.descriptions?.codemode ?? base.description
+    const offered = offeredToolsLine(piScriptTools)
+    const section = uniqueNamespaces.length > 0
+      ? codemodeSection({ tools: [], namespaces: uniqueNamespaces }, 0)
+      : undefined
     return {
       name: 'codemode',
-      description: prepared.descriptions.codemode ?? base.description,
+      description: [baseDescription, offered, section].filter(Boolean).join('\n\n'),
       inputSchema: structuredClone(base.parameters),
     }
   }

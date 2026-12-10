@@ -1,4 +1,4 @@
-// Generated from Pi 1.7.0 (MIT), see bin/NOTICE. Do not edit.
+// Generated from Pi 1.9.0 (MIT), see bin/NOTICE. Do not edit.
 const pi = import.meta.resolve('@earendil-works/pi-coding-agent');
 const upstream = new URL('extensions/codemode/execute.js', pi);
 const codemode = import.meta.resolve('@earendil-works/pi-codemode');
@@ -7,11 +7,11 @@ const { CodemodeSandboxBase } = await import(new URL('./portable.js',codemode));
  * Runs one codemode script in the sandbox. Split from tool.ts and loaded through
  * execute.lazy.ts so the sandbox runtime only loads when a script runs.
  */
-const { parseCodemodeSource, renderToolSample, toCodemodeIdentifier, } = await import(codemode);
+const { parseCodemodeSource, renderToolSample, } = await import(codemode);
+const { DISCOVERY_GLOBALS, discover } = await import(import.meta.resolve("@earendil-works/pi-codemode/discovery"));
 const { formatSize, sliceHead, sliceTail } = await import(new URL("../../core/tools/truncate.js", upstream));
 const { combineUsage } = await import(new URL("../../core/usage-totals.js", upstream));
 const { writeOutputFile } = await import(new URL("../../utils/output-files.js", upstream));
-const { Bm25Ranker, createToolSearchDocument, DEFAULT_TOOL_SEARCH_LIMIT } = await import(new URL("../tool-search/tool.js", upstream));
 const { CODEMODE_DOCS_PATH, CODEMODE_STORE_ENTRY_TYPE, getCodemodeCallableTools, toCodemodeDeclaration, } = await import(new URL("./tool.js", upstream));
 const ARGS_PREVIEW_CHARS = 200;
 const ERROR_PREVIEW_CHARS = 500;
@@ -542,9 +542,9 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx, 
         sandbox = new CodemodeSandboxBase({
             tools: sandboxTools,
             globals: [
-                ...createDiscoveryGlobals(callable, samples, options),
+                ...createDiscoveryGlobals(callable, options),
                 ...(options.models && ctx
-                    ? createModelGlobals(ctx.modelRegistry, toolCallId, calls, publish, addModelUsage, addGeneratedImages)
+                    ? createModelGlobals(ctx.modelRegistry, toolCallId, ctx.sessionManager.getSessionId(), calls, publish, addModelUsage, addGeneratedImages)
                     : []),
             ],
             timeoutMs: Math.max(1, Math.round(deadline - waitedMs)),
@@ -607,90 +607,38 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx, 
     };
 }
 /**
- * Whether `query` names the namespace: its name or one of its aliases, as written or as the same
- * script identifier (`dev-radius` and `dev_radius` are both `dev_radius`).
+ * `api()`, `searchTools()`, `describeTool()`, and `describeNamespace()`: lookup and ranked search over the script's
+ * nested tools and their namespaces. The catalog is built on the first call, so scripts that look nothing up do not
+ * pay for it.
  */
-function isNamespaceName(namespace, query) {
-    const queryId = toCodemodeIdentifier(query);
-    return [namespace.name, ...(namespace.aliases ?? [])].some((name) => name === query || toCodemodeIdentifier(name) === queryId);
-}
-/**
- * `searchTools()`, `describeTool()`, and `describeNamespace()`: ranked search and lookup over the
- * script's nested tools and their namespaces.
- */
-function createDiscoveryGlobals(tools, samples, options) {
-    const ranker = new Bm25Ranker();
-    const entry = (name) => ({ name: toCodemodeIdentifier(name), description: samples.get(name) ?? "" });
-    return [
-        {
-            name: "searchTools",
-            spread: true,
-            execute: (args) => {
-                const [query, searchOptions] = args;
-                if (typeof query !== "string")
-                    throw new Error("searchTools() expects a query string");
-                const limit = searchOptions?.limit ?? DEFAULT_TOOL_SEARCH_LIMIT;
-                if (typeof limit !== "number" || !Number.isInteger(limit) || limit <= 0) {
-                    throw new Error("searchTools() limit must be a positive integer");
-                }
-                const namespace = searchOptions?.namespace;
-                if (namespace !== undefined && namespace !== null && typeof namespace !== "string") {
-                    throw new Error("searchTools() namespace must be a string");
-                }
-                const documents = tools.flatMap((tool) => {
-                    const toolNamespace = options.getToolNamespace?.(tool.name);
-                    if (namespace && (!toolNamespace || !isNamespaceName(toolNamespace, namespace)))
-                        return [];
-                    return [createToolSearchDocument(tool, toolNamespace)];
-                });
-                return ranker.rank(query, documents, limit).map((match) => entry(match.name));
-            },
+function createDiscoveryGlobals(tools, options) {
+    let catalog;
+    const buildCatalog = () => {
+        const guidelines = options.getToolGuidelines?.();
+        const namespaces = new Map();
+        const catalogTools = tools.map((tool) => {
+            const namespace = options.getToolNamespace?.(tool.name);
+            if (namespace && !namespaces.has(namespace.name))
+                namespaces.set(namespace.name, namespace);
+            return { ...toCodemodeDeclaration(tool, guidelines?.get(tool.name)), namespace: namespace?.name };
+        });
+        return { tools: catalogTools, namespaces: [...namespaces.values()] };
+    };
+    return DISCOVERY_GLOBALS.map((name) => ({
+        name,
+        spread: true,
+        execute: (args) => {
+            catalog ??= buildCatalog();
+            return discover(catalog, name, args);
         },
-        {
-            name: "describeTool",
-            spread: true,
-            execute: (args) => {
-                const [name] = args;
-                if (typeof name !== "string")
-                    throw new Error("describeTool() expects a tool name");
-                const tool = tools.find((candidate) => candidate.name === name || toCodemodeIdentifier(candidate.name) === name);
-                return tool ? samples.get(tool.name) : undefined;
-            },
-        },
-        {
-            name: "describeNamespace",
-            spread: true,
-            execute: (args) => {
-                const [name] = args;
-                if (typeof name !== "string")
-                    throw new Error("describeNamespace() expects a namespace name");
-                let namespace;
-                const names = [];
-                for (const tool of tools) {
-                    const toolNamespace = options.getToolNamespace?.(tool.name);
-                    if (!toolNamespace || !isNamespaceName(toolNamespace, name))
-                        continue;
-                    namespace ??= toolNamespace;
-                    names.push(toCodemodeIdentifier(tool.name));
-                }
-                if (!namespace)
-                    return undefined;
-                return {
-                    name: namespace.name,
-                    ...(namespace.description ? { description: namespace.description } : {}),
-                    ...(namespace.instructions ? { instructions: namespace.instructions } : {}),
-                    tools: names,
-                };
-            },
-        },
-    ];
+    }));
 }
 /**
  * `models.*` for scripts: the model registry methods documented in docs/codemode.md.
  * Classifier and image calls appear as nested call rows so the renderer shows them, and their usage
  * goes to `addUsage`. Rows show only the model, never prompts or image data.
  */
-function createModelGlobals(models, toolCallId, calls, publish, addUsage, addGeneratedImages) {
+function createModelGlobals(models, toolCallId, sessionId, calls, publish, addUsage, addGeneratedImages) {
     const limit = createLimiter(MAX_CONCURRENT_MODEL_CALLS);
     let callCount = 0;
     /**
@@ -757,11 +705,15 @@ function createModelGlobals(models, toolCallId, calls, publish, addUsage, addGen
             const model = models.getModelOfType(toModelType(type), provider, id);
             return model === undefined ? undefined : toModelInfo(model);
         },
-        "models.classify": (args, { signal }) => runModelCall("models.classify", "classifier", args, checkClassifierContext, (resolved, context) => models.classify(resolved, context, { signal })),
+        "models.classify": (args, { signal }) => runModelCall("models.classify", "classifier", args, checkClassifierContext, (resolved, context) => models.classify(resolved, context, { signal, ...(sessionId ? { sessionId } : {}) })),
         "models.generateImages": (args, { signal }) => {
             const [, , rawOptions] = args;
             return runModelCall("models.generateImages", "image", args, (context) => ({ context: checkImagesContext(context), options: checkImagesOptions(rawOptions) }), async (resolved, { context, options }) => {
-                const result = await models.generateImages(resolved, context, { ...options, signal });
+                const result = await models.generateImages(resolved, context, {
+                    ...options,
+                    signal,
+                    ...(sessionId ? { sessionId } : {}),
+                });
                 addGeneratedImages(result.output.filter((block) => block.type === "image").length);
                 return result;
             });

@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { validateToolArguments } from '@earendil-works/pi-ai/utils/validation'
+import { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog } from '@earendil-works/pi-codemode/discovery'
+import { isMcpInputSchemaDeclarable, mcpServerSummary } from '@earendil-works/pi-mcp'
 
-export const PI_VERSION = '1.7.0'
+export const PI_VERSION = '1.9.0'
 const entry = import.meta.resolve('@earendil-works/pi-coding-agent')
 const manifest = JSON.parse(await readFile(new URL('../package.json', entry), 'utf8'))
 if (manifest.version !== PI_VERSION) {
@@ -38,9 +40,10 @@ const factories = {
   find: find.createFindToolDefinition,
   ls: ls.createLsToolDefinition,
 }
-export const { createCodemodeToolDefinition } = codemode
+export const { createCodemodeSection, createCodemodeToolDefinition } = codemode
 export const { createToolSearchToolDefinition } = search
 export const { toToolExposure } = mcp
+export { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog, isMcpInputSchemaDeclarable, mcpServerSummary }
 export const { relativizeFindResultPath } = find
 export const { resolveToCwd } = paths
 export const { writeOutputFile } = outputFiles
@@ -52,7 +55,7 @@ export function mcpServersContext(mcpServers = [], mcpExposure = 'codemode') {
   if (!Array.isArray(mcpServers) || mcpServers.length === 0) return ''
   return mcpPrompt.renderServersSection(mcpServers.map(name => ({
     entry: { name, config: { exposure: mcpExposure } },
-  })))
+  }))) ?? ''
 }
 
 export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposure = 'codemode', includeDynamicContext = false } = {}) {

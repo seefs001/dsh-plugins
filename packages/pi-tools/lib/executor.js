@@ -18,7 +18,7 @@ function formatCodemodeSearchResults(callable, names) {
     const compactSchema = schema.length > 600 ? `${schema.slice(0, 597)}...` : schema
     return `- ${name}: ${summary}\n  codemode: await tools.${name}(args)${compactSchema ? `\n  parameters: ${compactSchema}` : ''}`
   })
-  return `Found ${names.length} tool${names.length === 1 ? '' : 's'} (callable inside codemode without changing top-level tool declarations; use await describeTool("<name>") inside codemode for full schemas):\n${lines.join('\n')}`
+  return `Found ${names.length} tool${names.length === 1 ? '' : 's'} (callable inside codemode without changing top-level tool declarations; use await api("<name>") inside codemode for compact TypeScript signatures):\n${lines.join('\n')}`
 }
 
 function appendTextNote(content, note) {
