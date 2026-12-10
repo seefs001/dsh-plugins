@@ -1114,6 +1114,56 @@ export function apply(ctx) {
     return store.boardRoot
   }
 
+  const resolveScheduleTimeZone = raw => {
+    const candidate = typeof raw === 'string' && raw.trim()
+      ? raw.trim()
+      : (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+    return candidate === 'UTC' || candidate.includes('/') ? candidate : 'UTC'
+  }
+
+  const listHostSchedules = async sched => {
+    if (!sched) return []
+    if (typeof sched.catalog === 'function') {
+      const items = await Promise.resolve(sched.catalog()).catch(() => [])
+      return Array.isArray(items) ? items : []
+    }
+    if (typeof sched.list === 'function') {
+      const res = await Promise.resolve(sched.list({ limit: 500, offset: 0 })).catch(() => null)
+      return Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
+    }
+    return []
+  }
+
+  const findDeskSchedule = (items, deskId, kind) => {
+    const deskMarker = `(${deskId})`
+    const toolMarker = kind === 'wiki_lint' ? 'cos_wiki' : 'cos_overview'
+    return items.find(item => {
+      const prompt = typeof item?.prompt === 'string' ? item.prompt : ''
+      return prompt.includes(deskMarker) && prompt.includes(toolMarker)
+    }) ?? null
+  }
+
+  const retargetDeskSchedules = async (deskId, prevSid, nextSid) => {
+    if (!deskId || !prevSid || !nextSid || prevSid === nextSid) return
+    const sched = ctx.get?.('schedule')
+    if (!sched || typeof sched.edit !== 'function') return
+    const items = await listHostSchedules(sched)
+    const deskMarker = `(${deskId})`
+    const matches = items.filter(item =>
+      item?.status === 'active'
+      && item?.target?.kind === 'session'
+      && item?.target?.sessionId === prevSid
+      && typeof item?.prompt === 'string'
+      && item.prompt.includes(deskMarker))
+    for (const item of matches) {
+      await Promise.resolve(sched.edit({
+        id: item.id,
+        action: 'update',
+        patch: { target: { kind: 'session', sessionId: nextSid } },
+      })).catch(err => logAsyncError('retarget-schedule', err))
+    }
+  }
+
   const applyDeskSessionDefaults = async (sessionId, desk) => {
     if (desk.defaultRoleId) {
       const rolesBridge = globalThis[ROLES_BRIDGE_KEY]
@@ -1142,7 +1192,106 @@ export function apply(ctx) {
     }
   }
 
-  const createFreshCosSession = async (desk, { titleSuffix = '' } = {}) => {
+  const buildCosSessionTitle = desk => {
+    const label = cleanSingleLine(desk?.name || DEFAULT_DESK_ID, 48) || DEFAULT_DESK_ID
+    return `总控 · ${label}`
+  }
+
+  const hasCosTitlePrefix = title => typeof title === 'string' && title.trim().startsWith('总控 ·')
+
+  const readCurrentSessionTitle = async sessionId => {
+    if (!sessionId) return null
+    const liveSession = ctx.get?.('agents')?.get?.(sessionId)?.session ?? ctx.get?.('sessions')?.get?.(sessionId) ?? null
+    if (liveSession) {
+      const fromSvc = ctx.get?.('sessionTitle')?.get?.(liveSession)
+      if (fromSvc && typeof fromSvc.title === 'string') {
+        return { title: fromSvc.title, source: fromSvc.source ?? null }
+      }
+      const events = typeof liveSession.snapshotEvents === 'function' ? liveSession.snapshotEvents() : null
+      if (Array.isArray(events)) {
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          if (events[i]?.type === 'session/title') {
+            return { title: events[i].data?.title ?? '', source: events[i].data?.source ?? null }
+          }
+        }
+        return null
+      }
+    }
+    const sq = ctx.get?.('sessionQuery')
+    if (typeof sq?.readSession === 'function') {
+      const snap = await sq.readSession(sessionId).catch(() => null)
+      const events = Array.isArray(snap?.events) ? snap.events : null
+      if (events) {
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          if (events[i]?.type === 'session/title') {
+            return { title: events[i].data?.title ?? '', source: events[i].data?.source ?? null }
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  const ensureDeskSessionTitle = async (sessionId, desk, { force = false, onlyIfPrefixMatches = '' } = {}) => {
+    if (!sessionId || !desk) return false
+    const desired = buildCosSessionTitle(desk)
+    if (!force) {
+      const cur = await readCurrentSessionTitle(sessionId)
+      if (onlyIfPrefixMatches) {
+        if (!cur?.title || !String(cur.title).trim().startsWith(onlyIfPrefixMatches)) return false
+      } else if (cur && cur.source?.kind === 'user' && hasCosTitlePrefix(cur.title)) {
+        return true
+      }
+    }
+    if (typeof ctx.sessionController?.rename === 'function') {
+      try {
+        await ctx.sessionController.rename({ sessionId, title: desired })
+        return true
+      } catch (err) {
+        ctx.logger?.warn?.(`chief-of-staff: sessionController.rename failed for ${sessionId}: ${err?.message ?? err}`)
+      }
+    }
+    const liveSession = ctx.get?.('agents')?.get?.(sessionId)?.session ?? ctx.get?.('sessions')?.get?.(sessionId) ?? null
+    const titleSvc = ctx.get?.('sessionTitle')
+    if (liveSession && typeof titleSvc?.rename === 'function') {
+      try {
+        titleSvc.rename(liveSession, desired)
+        return true
+      } catch (err) {
+        ctx.logger?.warn?.(`chief-of-staff: sessionTitle.rename failed for ${sessionId}: ${err?.message ?? err}`)
+      }
+    }
+    return false
+  }
+
+  const syncDeskSessionPin = async (nextSid, prevSid = null) => {
+    const wsCtrl = ctx.get?.('workspaceController')
+    const wsReg = ctx.get?.('workspaceRegistry')
+    if (nextSid) {
+      if (typeof wsCtrl?.pinSession === 'function') {
+        await Promise.resolve(wsCtrl.pinSession({ sessionId: nextSid })).catch(err => {
+          ctx.logger?.warn?.(`chief-of-staff: pinSession failed for ${nextSid}: ${err?.message ?? err}`)
+        })
+      } else if (typeof wsReg?.pinSession === 'function') {
+        await Promise.resolve(wsReg.pinSession(nextSid)).catch(err => {
+          ctx.logger?.warn?.(`chief-of-staff: workspaceRegistry.pinSession failed for ${nextSid}: ${err?.message ?? err}`)
+        })
+      }
+    }
+    if (prevSid && prevSid !== nextSid && !findDeskByActiveSession(registry, prevSid)) {
+      if (typeof wsCtrl?.unpinSession === 'function') {
+        await Promise.resolve(wsCtrl.unpinSession({ sessionId: prevSid })).catch(err => {
+          ctx.logger?.warn?.(`chief-of-staff: unpinSession failed for ${prevSid}: ${err?.message ?? err}`)
+        })
+      } else if (typeof wsReg?.unpinSession === 'function') {
+        await Promise.resolve(wsReg.unpinSession(prevSid)).catch(err => {
+          ctx.logger?.warn?.(`chief-of-staff: workspaceRegistry.unpinSession failed for ${prevSid}: ${err?.message ?? err}`)
+        })
+      }
+    }
+  }
+
+  const createFreshCosSession = async desk => {
     const cwd = await resolveDeskCwd(desk)
     const wsCtrl = ctx.get?.('workspaceController')
     const wsCreated = await Promise.resolve(wsCtrl?.create?.({ path: cwd })).catch(() => null)
@@ -1152,11 +1301,7 @@ export function apply(ctx) {
       workspaceId ? { workspaceId, sessionId: requestedSessionId } : { cwd, sessionId: requestedSessionId },
     )
     const sessionId = created?.sessionId || requestedSessionId
-    const stamp = new Date().toISOString().slice(0, 10)
-    const title = titleSuffix
-      ? `总控 · ${desk.name} · ${titleSuffix}`
-      : `总控 · ${desk.name} · ${stamp}`
-    await Promise.resolve(ctx.sessionController.rename?.({ sessionId, title })).catch(() => {})
+    await ensureDeskSessionTitle(sessionId, desk, { force: true })
     await applyDeskSessionDefaults(sessionId, desk)
     return { sessionId, cwd }
   }
@@ -1215,9 +1360,18 @@ export function apply(ctx) {
       if (otherOwner && otherOwner.id !== targetDesk.id) {
         clearDeskAutoRelayTimer(otherOwner.id)
       }
+      if (prevSid && prevSid !== targetSid) {
+        await retargetDeskSchedules(targetDesk.id, prevSid, targetSid)
+      }
     }
 
     const updatedDesk = findDeskById(registry, targetDesk.id)
+    if (!created) {
+      await ensureDeskSessionTitle(targetSid, updatedDesk, { force: prevSid !== targetSid })
+    }
+    if (created || prevSid !== targetSid) {
+      await syncDeskSessionPin(targetSid, prevSid)
+    }
     if (sendInitialBrief || selfHealed) {
       const ov = await buildOverviewForDesk(updatedDesk.id)
       const handoff = buildShiftHandoffPrompt({
@@ -1258,9 +1412,7 @@ export function apply(ctx) {
       }
     }
 
-    const fresh = await createFreshCosSession(targetDesk, {
-      titleSuffix: `Shift ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
-    })
+    const fresh = await createFreshCosSession(targetDesk)
     const newSid = fresh.sessionId
     registry = await store.updateRegistry(cur => ({
       ...cur,
@@ -1273,6 +1425,7 @@ export function apply(ctx) {
       }),
     }))
     const updatedDesk = findDeskById(registry, targetDesk.id)
+    await syncDeskSessionPin(newSid, prevSid)
     consecutiveAutoRelaysByDesk.set(updatedDesk.id, 0)
     bumpRuntimeMetaRev()
     clearDeskAutoRelayTimer(updatedDesk.id)
@@ -1281,6 +1434,7 @@ export function apply(ctx) {
       activeTurnMode.delete(prevSid)
       workKeyBySession.delete(prevSid)
       idleKeyBySession.delete(prevSid)
+      await retargetDeskSchedules(updatedDesk.id, prevSid, newSid)
     }
 
     const ov = await buildOverviewForDesk(updatedDesk.id)
@@ -1677,9 +1831,11 @@ export function apply(ctx) {
       }
 
       let mergedDesk = null
+      let prevDeskName = ''
       registry = await store.updateRegistry(cur => {
         const existing = cur.desks.find(d => d.id === targetId)
         if (!existing) throw new CosHttpError(`Desk "${targetId}" not found`, 404, 'desk_not_found')
+        prevDeskName = existing.name
 
         const nextScope = body.scope !== undefined && DESK_SCOPES.includes(body.scope) ? body.scope : existing.scope
         const nextProjects = nextScope === 'projects'
@@ -1741,6 +1897,10 @@ export function apply(ctx) {
         }
       })
       if (mergedDesk?.paused) clearDeskAutoRelayTimer(mergedDesk.id)
+      if (mergedDesk && prevDeskName && mergedDesk.name !== prevDeskName && mergedDesk.activeSessionId) {
+        const prevPrefix = `总控 · ${cleanSingleLine(prevDeskName, 48) || mergedDesk.id}`
+        await ensureDeskSessionTitle(mergedDesk.activeSessionId, mergedDesk, { onlyIfPrefixMatches: prevPrefix })
+      }
       cachedFullState = null
       return { ok: true, desk: findDeskById(registry, mergedDesk.id), registry }
     }
@@ -1786,6 +1946,9 @@ export function apply(ctx) {
         return { ...cur, defaultDeskId: nextDefault, desks: remaining }
       })
       const archived = await store.archiveDeskDir(existing.id)
+      if (existing.activeSessionId) {
+        await syncDeskSessionPin(null, existing.activeSessionId)
+      }
       cachedFullState = null
       bumpRuntimeMetaRev()
       return { ok: true, deletedId: existing.id, archived, registry }
@@ -2162,6 +2325,21 @@ export function apply(ctx) {
     const sid = session?.id ?? ''
     if (!sid) return
     const type = event?.type
+    if (type === 'session/title') {
+      const ownerDesk = findDeskByActiveSession(registry, sid)
+      if (!ownerDesk) return
+      if (event?.data?.source?.kind === 'user') return
+      const desired = buildCosSessionTitle(ownerDesk)
+      const titleSvc = ctx.get?.('sessionTitle')
+      if (typeof titleSvc?.rename === 'function') {
+        try {
+          titleSvc.rename(session, desired)
+          return
+        } catch {}
+      }
+      void ensureDeskSessionTitle(sid, ownerDesk, { force: true })
+      return
+    }
     if (type === 'turn/start') {
       activeTurnMode.delete(sid)
       const sourceKind = event?.data?.source?.kind ?? ''
@@ -2930,11 +3108,11 @@ export function apply(ctx) {
         const targetDesk = resolveTargetDesk(body, null, { strictDeskId: Boolean(body.deskId) })
         const sched = ctx.get?.('schedule')
         if (body.action === 'list') {
-          if (!sched || typeof sched.list !== 'function') {
+          if (!sched || (typeof sched.catalog !== 'function' && typeof sched.list !== 'function')) {
             return sendJson(res, 200, { ok: true, available: false, items: [] })
           }
-          const items = await Promise.resolve(sched.list()).catch(() => [])
-          return sendJson(res, 200, { ok: true, available: true, items: Array.isArray(items) ? items : (items?.items ?? []) })
+          const items = await listHostSchedules(sched)
+          return sendJson(res, 200, { ok: true, available: true, items })
         }
         if (body.action === 'register_wiki_lint' || body.action === 'register_patrol') {
           if (!sched || typeof sched.create !== 'function') {
@@ -2945,18 +3123,47 @@ export function apply(ctx) {
             ? (targetDesk.nightlyTidyUp?.cron ?? staggeredNightlyCron(targetDesk.id))
             : staggeredNightlyCron(targetDesk.id, 9, '*')
           const cron = typeof body.cron === 'string' && body.cron.trim() ? body.cron.trim() : defaultCron
-          const cwd = await resolveDeskCwd(targetDesk)
-          const created = await sched.create({
-            name: isLint
-              ? `CoS [${targetDesk.name}] Weekly Wiki Tidy-up`
-              : `CoS [${targetDesk.name}] Desk Patrol`,
-            cron,
-            cwd,
-            prompt: isLint
-              ? `Run Chief of Staff Wiki Tidy-up for desk "${targetDesk.name}" (${targetDesk.id}) using cos_wiki (action: "lint_preview") and apply safe structured updates via cos_wiki (action: "apply_tidy_up"). Reply ${BOT_QUIET_MARKER} if no owner action is needed.`
-              : `Run cos_overview for desk "${targetDesk.name}" (${targetDesk.id}) to inspect blocked tasks, idle-started tasks, and due routines. If nothing requires owner action, reply exact ${BOT_QUIET_MARKER}.`,
-          })
-          return sendJson(res, 200, { ok: true, deskId: targetDesk.id, cron, created })
+          const timeZone = resolveScheduleTimeZone(body.timeZone ?? body.time_zone)
+          const activated = await activateDesk({ deskId: targetDesk.id, sendInitialBrief: false })
+          const activeSid = activated.sessionId
+          const liveDesk = activated.desk ?? targetDesk
+          const title = (isLint
+            ? `CoS [${liveDesk.name}] Weekly Wiki Tidy-up`
+            : `CoS [${liveDesk.name}] Desk Patrol`).slice(0, 120).trim()
+          const prompt = isLint
+            ? `Run Chief of Staff Wiki Tidy-up for desk "${liveDesk.name}" (${liveDesk.id}) using cos_wiki (action: "lint_preview") and apply safe structured updates via cos_wiki (action: "apply_tidy_up"). Reply ${BOT_QUIET_MARKER} if no owner action is needed.`
+            : `Run cos_overview for desk "${liveDesk.name}" (${liveDesk.id}) to inspect blocked tasks, idle-started tasks, and due routines. If nothing requires owner action, reply exact ${BOT_QUIET_MARKER}.`
+          const timing = { kind: 'cron', cron: { expression: cron, time_zone: timeZone } }
+          const target = { kind: 'session', sessionId: activeSid }
+          const existingItems = await listHostSchedules(sched)
+          const existing = findDeskSchedule(existingItems, liveDesk.id, isLint ? 'wiki_lint' : 'patrol')
+          let result = null
+          let updated = false
+          if (existing && typeof sched.edit === 'function') {
+            const edited = await sched.edit({
+              id: existing.id,
+              action: 'update',
+              patch: { title, prompt, timing, target, active: true },
+            })
+            if (edited && edited.code !== 'schedule_not_found') {
+              result = edited
+              updated = true
+            }
+          }
+          if (!result) {
+            result = await sched.create({ title, prompt, timing, target })
+          }
+          if (isLint) {
+            registry = await store.updateRegistry(cur => ({
+              ...cur,
+              desks: cur.desks.map(d => (d.id === liveDesk.id
+                ? { ...d, nightlyTidyUp: { ...d.nightlyTidyUp, enabled: true, cron } }
+                : d)),
+            }))
+            cachedFullState = null
+            bumpRuntimeMetaRev()
+          }
+          return sendJson(res, 200, { ok: true, deskId: liveDesk.id, cron, timeZone, sessionId: activeSid, updated, created: result })
         }
         throw new CosHttpError(`Unsupported schedule action "${body.action ?? ''}"`, 400, 'unsupported_action')
       } catch (err) {

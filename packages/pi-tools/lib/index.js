@@ -619,7 +619,6 @@ export async function apply(ctx, rawConfig = {}) {
   ctx.systemPrompt.section({
     name: 'pi-tools:persona',
     order: 0,
-    complete: true,
     text: ({ scope }) => {
       const selected = definitions.filter(tool => loadout.enabled(tool.name, scope))
       return toolPrompt(selected)

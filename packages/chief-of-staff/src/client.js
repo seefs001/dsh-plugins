@@ -148,6 +148,16 @@ window.__ModuleLoader__.load({
         err: 'Failed: {msg}',
         alTip: '{n} item(s) need attention',
         unTip: '{n} unread update(s)',
+        rowTag: 'CoS',
+        rowHdAct: 'Chief of Staff · {name} (Active Shift)',
+        rowHdHis: 'Chief of Staff · {name} (Past Shift)',
+        hvRun: '{n} running',
+        hvBlk: '{n} blocked',
+        hvIdle: 'Idle',
+        sbSec: 'Chief of Staff',
+        sbGo: 'Open active Chief of Staff chat: {name}',
+        sbAl: '{n} alerts',
+        sbTgl: 'Toggle Chief of Staff desks',
       },
       zh: {
         panel: '总控 AI',
@@ -276,6 +286,16 @@ window.__ModuleLoader__.load({
         err: '操作失败：{msg}',
         alTip: '总控席位有 {n} 项待处理',
         unTip: '总控席位有 {n} 条未读动态',
+        rowTag: '总控',
+        rowHdAct: '总控席位 · {name}（活跃班次）',
+        rowHdHis: '总控席位 · {name}（历史班次）',
+        hvRun: '运行 {n}',
+        hvBlk: '阻塞 {n}',
+        hvIdle: '当前空闲',
+        sbSec: '总控席位',
+        sbGo: '直达活跃总控对话：{name}',
+        sbAl: '告警 {n}',
+        sbTgl: '展开或折叠总控席位',
       },
     }
 
@@ -567,6 +587,8 @@ window.__ModuleLoader__.load({
           boardConnected: false,
           defaultDeskId: 'default',
           desks: [],
+          sessionMap: new Map(),
+          sidebarDesks: [],
           totalOwnerAlertCount: 0,
           allBoardProjects: [],
           allBoardStages: [],
@@ -593,7 +615,78 @@ window.__ModuleLoader__.load({
           if (typeof window !== 'undefined') { try { window.dispatchEvent(new CustomEvent('dsh:cos')) } catch {} }
         }
 
-        const setSnap = patch => { snap = { ...snap, ...patch }; notify() }
+        const sameSessionFact = (a, b) => Boolean(a && b)
+          && a.deskId === b.deskId
+          && a.deskName === b.deskName
+          && a.color === b.color
+          && a.paused === b.paused
+          && a.role === b.role
+          && a.runningCount === b.runningCount
+          && a.blockedCount === b.blockedCount
+          && a.alertCount === b.alertCount
+
+        const sameSidebarDesk = (a, b) => Boolean(a && b)
+          && a.id === b.id
+          && a.name === b.name
+          && a.color === b.color
+          && a.paused === b.paused
+          && a.activeSessionId === b.activeSessionId
+          && a.runningCount === b.runningCount
+          && a.alertCount === b.alertCount
+
+        const buildDeskIndexes = (desks, prevMap, prevSidebar) => {
+          const list = Array.isArray(desks) ? desks : []
+          const nextMap = new Map()
+          const nextSidebar = []
+          for (const view of list) {
+            const d = view?.desk
+            if (!d) continue
+            const runningCount = Array.isArray(view.buckets?.running) ? view.buckets.running.length : 0
+            const blockedCount = Array.isArray(view.buckets?.needsAttention) ? view.buckets.needsAttention.length : 0
+            const alertCount = d.paused ? 0 : (Number(view.ownerAlertCount) || 0)
+            const color = d.color || '#6366f1'
+            const deskName = d.name || d.id
+            const paused = Boolean(d.paused)
+            const hist = Array.isArray(d.historySessionIds) ? d.historySessionIds : []
+            for (const hid of hist) {
+              if (!hid || nextMap.has(hid)) continue
+              const cand = { deskId: d.id, deskName, color, paused, role: 'history', runningCount, blockedCount, alertCount }
+              const prev = prevMap?.get(hid)
+              nextMap.set(hid, sameSessionFact(prev, cand) ? prev : cand)
+            }
+            if (d.activeSessionId) {
+              const cand = { deskId: d.id, deskName, color, paused, role: 'active', runningCount, blockedCount, alertCount }
+              const prev = prevMap?.get(d.activeSessionId)
+              nextMap.set(d.activeSessionId, sameSessionFact(prev, cand) ? prev : cand)
+            }
+            if (d.activeSessionId || runningCount > 0 || alertCount > 0) {
+              nextSidebar.push({
+                id: d.id,
+                name: deskName,
+                color,
+                paused,
+                activeSessionId: d.activeSessionId || '',
+                runningCount,
+                alertCount,
+              })
+            }
+          }
+          const reuseSidebar = Array.isArray(prevSidebar)
+            && prevSidebar.length === nextSidebar.length
+            && prevSidebar.every((it, i) => sameSidebarDesk(it, nextSidebar[i]))
+          return { sessionMap: nextMap, sidebarDesks: reuseSidebar ? prevSidebar : nextSidebar }
+        }
+
+        const setSnap = patch => {
+          const next = { ...snap, ...patch }
+          if (patch && Object.prototype.hasOwnProperty.call(patch, 'desks')) {
+            const idx = buildDeskIndexes(next.desks, snap.sessionMap, snap.sidebarDesks)
+            next.sessionMap = idx.sessionMap
+            next.sidebarDesks = idx.sidebarDesks
+          }
+          snap = next
+          notify()
+        }
 
         const pushToast = (text, tone = 'info') => {
           if (!text) return
@@ -961,6 +1054,101 @@ window.__ModuleLoader__.load({
           const tip = isWarn ? tf(tr, 'alTip', { n: blocked }) : tf(tr, 'unTip', { n: unread || n })
           const el = h('span', { className: `cos-bd${isWarn ? ' is-w' : ''}`, 'data-wide': wide ? '' : undefined, 'aria-label': tip }, n > 99 ? '99+' : String(n))
           return wrapTip(tip, el, 'right')
+        }
+
+        function SessionRowLeading({ sessionId }) {
+          const fact = useSlice(s => s.sessionMap.get(sessionId) ?? null)
+          if (!fact) return null
+          const cls = fact.role === 'active' && !fact.paused ? 'cos-rl' : 'cos-rl is-dim'
+          return h('span', { className: cls, style: { '--cos-c': fact.color }, 'aria-hidden': true }, h(IconCompass, { size: 14 }))
+        }
+
+        function SessionRowTrailing({ sessionId, t: stT }) {
+          const tr = stT ?? t
+          const fact = useSlice(s => {
+            const f = s.sessionMap.get(sessionId)
+            return f && f.role === 'active' ? f : null
+          })
+          if (!fact) return null
+          return h('span', {
+            className: fact.paused ? 'cos-rt is-ps' : 'cos-rt',
+            style: { '--cos-c': fact.color },
+          }, tr('rowTag'))
+        }
+
+        function SessionRowHover({ sessionId, t: stT }) {
+          const tr = stT ?? t
+          const fact = useSlice(s => s.sessionMap.get(sessionId) ?? null)
+          if (!fact) return null
+          const parts = []
+          if (fact.runningCount > 0) parts.push(tf(tr, 'hvRun', { n: fact.runningCount }))
+          if (fact.blockedCount > 0) parts.push(tf(tr, 'hvBlk', { n: fact.blockedCount }))
+          if (fact.paused) parts.push(tr('paused'))
+          if (parts.length === 0) parts.push(tr('hvIdle'))
+          return h('div', { className: 'cos-rh' },
+            h('span', { className: 'cos-rh-ic', style: { '--cos-c': fact.color }, 'aria-hidden': true }, h(IconCompass, { size: 14 })),
+            h('div', { className: 'cos-rh-bd' },
+              h('div', { className: 'cos-rh-t' }, tf(tr, fact.role === 'active' ? 'rowHdAct' : 'rowHdHis', { name: fact.deskName })),
+              h('div', { className: 'cos-rh-m' }, parts.join(' · '))))
+        }
+
+        function DeskDirectRow({ item, tr, single }) {
+          const showTag = single && item.runningCount === 0 && item.alertCount === 0 && !item.paused
+          return h('button', {
+            type: 'button',
+            className: item.paused ? 'cos-sb-r is-ps' : 'cos-sb-r',
+            'aria-label': tf(tr, 'sbGo', { name: item.name }),
+            onClick: () => { void openDeskChat(item.id) },
+          },
+          h('span', { className: 'cos-sb-ic', style: { '--cos-c': item.color }, 'aria-hidden': true }, h(IconCompass, { size: 14 })),
+          h('span', { className: 'cos-sb-n' }, item.name),
+          h('span', { className: 'cos-sb-m' },
+            item.runningCount > 0
+              ? h('span', { className: 'cos-sb-c is-run' }, h(StateDot, { state: 'ongoing', size: 6 }), h('span', null, String(item.runningCount)))
+              : null,
+            item.alertCount > 0
+              ? h('span', { className: 'cos-sb-c is-al' }, h(StateDot, { state: 'warning', size: 6 }), h('span', null, String(item.alertCount)))
+              : null,
+            item.paused && item.runningCount === 0 && item.alertCount === 0
+              ? h('span', { className: 'cos-sb-p' }, tr('paused'))
+              : null,
+            showTag ? h('span', { className: 'cos-rt', style: { '--cos-c': item.color } }, tr('rowTag')) : null))
+        }
+
+        function SidebarDesksSection({ wide, t: stT }) {
+          const tr = stT ?? t
+          const items = useSlice(s => s.sidebarDesks)
+          const [collapsed, setCollapsed] = React.useState(false)
+          if (!wide || !Array.isArray(items) || items.length === 0) return null
+          if (items.length === 1) {
+            return h('div', { className: 'cos-sb' }, h(DeskDirectRow, { item: items[0], tr, single: true }))
+          }
+          let totalRun = 0
+          let totalAl = 0
+          for (const it of items) {
+            totalRun += it.runningCount
+            totalAl += it.alertCount
+          }
+          return h('div', { className: 'cos-sb' },
+            h('button', {
+              type: 'button',
+              className: 'cos-sb-h',
+              'aria-expanded': !collapsed,
+              'aria-label': tr('sbTgl'),
+              onClick: () => setCollapsed(v => !v),
+            },
+            h(collapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 12 }),
+            h('span', { className: 'cos-sb-ht' }, tr('sbSec')),
+            collapsed && totalRun > 0
+              ? h('span', { className: 'cos-sb-c is-run' }, h(StateDot, { state: 'ongoing', size: 6 }), h('span', null, String(totalRun)))
+              : null,
+            collapsed && totalAl > 0
+              ? h('span', { className: 'cos-sb-c is-al' }, h(StateDot, { state: 'warning', size: 6 }), h('span', null, String(totalAl)))
+              : null,
+            h('span', { className: 'cos-sb-cnt' }, String(items.length))),
+            !collapsed
+              ? h('div', { className: 'cos-sb-l' }, items.map(item => h(DeskDirectRow, { key: item.id, item, tr, single: false })))
+              : null)
         }
 
         function HeaderActions({ sessionId, t: stT }) {
@@ -1671,6 +1859,10 @@ window.__ModuleLoader__.load({
         const regSlot = (slotName, opts, comp) => ctx.slots.inject(slotName, () => ctx.slots.register({ name: slotName, ...opts }, comp))
         regSlot('sidebar.panellist', { id: PANEL_ID, order: 34, locale: NS, label: () => t('panel') }, ({ size }) => h(IconCompass, { size: size ?? 16 }))
         regSlot('sidebar.panellist.trailing', { id: PANEL_ID, locale: NS }, SidebarBadge)
+        regSlot('sidebar.sections', { id: 'chief-of-staff-desks', order: 5, locale: NS }, SidebarDesksSection)
+        regSlot('sidebar.session.row.leading', { id: 'chief-of-staff-row-leading', order: 5, locale: NS }, SessionRowLeading)
+        regSlot('sidebar.session.row.trailing', { id: 'chief-of-staff-row-trailing', order: 20, locale: NS }, SessionRowTrailing)
+        regSlot('sidebar.session.row.hover', { id: 'chief-of-staff-row-hover', order: 20, locale: NS }, SessionRowHover)
         regSlot('main', { key: PANEL_ID, locale: NS }, LazyDeskMainPage)
         ctx.slots.inject('conversation.session.panel.section', function* () {
           yield ctx.slots.register({ name: 'conversation.session.panel.section', id: PANEL_ID, order: 138, locale: NS, label: () => t('radar') }, RadarPanelSection)
@@ -1778,7 +1970,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.cos-bd,.cos-ha,.cos-dk,.cos-rd,.cos-spm,.cos-tv,.cos-md-dlg,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd,.cos-hc,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl{font-variant-numeric:tabular-nums}.cos-bd,.cos-hc,.cos-dk-x,.cos-rb{display:inline-flex;align-items:center;justify-content:center}.cos-ha,.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-bd,.cos-hc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-hc{padding:0 4px}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-dt{display:inline-block;border-radius:999px;flex:none;width:8px;height:8px}.cos-ha{gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn,.cos-dk-p,.cos-dk-it-t,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-hn{max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l,.cos-dk-ib{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:5px 8px}.cos-dk-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--c3)}.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:none;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-dk-p{flex:1 1 auto;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-ch{flex:none;color:var(--c3)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}.cos-dk-x,.cos-rb{padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-dk-x{width:24px;height:24px}.cos-rb{width:22px;height:22px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-ls{list-style:none;margin:0;padding:4px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:2px;max-height:184px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:30px;border-radius:var(--rs);padding-right:4px}.cos-dk-it.is-w{background:color-mix(in srgb,var(--wn) 9%,transparent)}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}@container (max-width:460px){.cos-dk-p{display:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}.cos-md-dlg{width:min(520px,100%);max-height:100%}.cos-del-dlg{width:min(420px,100%)}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-rb:hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-rb:hover{color:var(--c1)}}@media (max-width:600px){.cos-hi{display:none}.cos-hn{max-width:96px}}`,
+        text: () => `.cos-bd,.cos-ha,.cos-dk,.cos-rd,.cos-spm,.cos-tv,.cos-md-dlg,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd,.cos-hc,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl{font-variant-numeric:tabular-nums}.cos-bd,.cos-hc,.cos-dk-x,.cos-rb{display:inline-flex;align-items:center;justify-content:center}.cos-ha,.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-bd,.cos-hc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-hc{padding:0 4px}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-dt{display:inline-block;border-radius:999px;flex:none;width:8px;height:8px}.cos-ha{gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn,.cos-dk-p,.cos-dk-it-t,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-hn{max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l,.cos-dk-ib{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:5px 8px}.cos-dk-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--c3)}.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:none;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-dk-p{flex:1 1 auto;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-ch{flex:none;color:var(--c3)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}.cos-dk-x,.cos-rb{padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-dk-x{width:24px;height:24px}.cos-rb{width:22px;height:22px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-ls{list-style:none;margin:0;padding:4px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:2px;max-height:184px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:30px;border-radius:var(--rs);padding-right:4px}.cos-dk-it.is-w{background:color-mix(in srgb,var(--wn) 9%,transparent)}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}@container (max-width:460px){.cos-dk-p{display:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}.cos-md-dlg{width:min(520px,100%);max-height:100%}.cos-del-dlg{width:min(420px,100%)}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-rb:hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-rb:hover{color:var(--c1)}}.cos-rl{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-rl.is-dim{opacity:.52}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}.cos-sb-h,.cos-sb-r{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box}.cos-sb-h{height:26px;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-r{height:32px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}.cos-sb-r.is-ps{opacity:.72}.cos-sb-h:focus-visible,.cos-sb-r:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht,.cos-sb-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-sb-m{flex:none;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.cos-sb-c{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-secondary)}.cos-sb-c.is-al{color:var(--dsw-alias-state-warn-primary)}.cos-sb-p,.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.cos-sb-l{display:flex;flex-direction:column;gap:1px}@media (hover:hover){.cos-sb-h:hover,.cos-sb-r:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:32px}.cos-sb-r{min-height:36px}}@media (max-width:600px){.cos-hi{display:none}.cos-hn{max-width:96px}}`,
       },
     },
   }),

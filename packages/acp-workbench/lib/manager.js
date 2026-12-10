@@ -1592,7 +1592,7 @@ export class Workbench {
 
   isCurrent(session, runtime) { return !this.closed && this.runtimes.get(session.id) === runtime && !runtime.closing }
 
-  async connect(session, { initialConfigOptions, systemPromptAppend, additionalDirectories, yoloMode } = {}) {
+  async connect(session, { initialConfigOptions, systemPromptAppend, systemPromptMeta, additionalDirectories, yoloMode } = {}) {
     if (this.closed) throw new Error('ACP Workbench is unloading')
     this.store.assertWritable()
     if (session.native?.retired) throw new Error('This external context was retired; its history is read-only')
@@ -1679,11 +1679,17 @@ export class Workbench {
           ? this.hostBridgePromptFor(session, runtime.adapter)
           : ''
       const hostBridgePrompt = typeof rawHostBridge === 'string' ? rawHostBridge.trim() : ''
-      const dshSystemAppend = typeof systemPromptAppend === 'string' ? systemPromptAppend.trim() : ''
+      const providerAppend = typeof provider.systemPromptAppend === 'string' ? provider.systemPromptAppend.trim() : ''
+      const rawDshSystemAppend = isResuming
+        ? (typeof session.frozenSystemPromptAppend === 'string' ? session.frozenSystemPromptAppend : '')
+        : (typeof systemPromptAppend === 'string' ? systemPromptAppend : '')
+      const dshSystemAppend = rawDshSystemAppend.trim()
+      const prefixText = [hostBridgePrompt, providerAppend].filter(Boolean).join('\n\n')
+      const availableForDsh = Math.max(0, MAX_SYSTEM_PROMPT_APPEND - prefixText.length - (prefixText ? 2 : 0))
+      const includeDshSystemAppend = Boolean(dshSystemAppend && dshSystemAppend.length <= availableForDsh)
       const appendParts = [
-        hostBridgePrompt,
-        typeof provider.systemPromptAppend === 'string' ? provider.systemPromptAppend.trim() : '',
-        dshSystemAppend,
+        prefixText,
+        includeDshSystemAppend ? dshSystemAppend : '',
       ].filter(Boolean)
       const combinedAppend = appendParts.length
         ? appendParts.join('\n\n').slice(0, MAX_SYSTEM_PROMPT_APPEND)
@@ -1765,6 +1771,15 @@ export class Workbench {
         if (extensionsAccepted && useSystemPromptAppend && hostBridgePrompt) {
           session.frozenHostBridgePrompt = hostBridgePrompt
         }
+        if (extensionsAccepted && useSystemPromptAppend && includeDshSystemAppend) {
+          session.frozenSystemPromptAppend = dshSystemAppend
+          if (systemPromptMeta?.delivered && typeof systemPromptMeta.delivered === 'object') {
+            session.deliveredSystemSections = { ...systemPromptMeta.delivered }
+          }
+          if (Array.isArray(systemPromptMeta?.sections)) {
+            session.connectSystemSections = systemPromptMeta.sections.map(entry => ({ ...entry }))
+          }
+        }
         if (!runtime.adapter?.compactMcpBridge) {
           session.frozenForwardedMcpServers = acceptedMcp
             .map(entry => entry.name)
@@ -1774,7 +1789,8 @@ export class Workbench {
       session.additionalDirectories = extensionsAccepted ? validExtraDirs : []
       session.hostBridgePromptApplied = Boolean(extensionsAccepted && useSystemPromptAppend && hostBridgePrompt)
       session.hostBridgePromptChars = session.hostBridgePromptApplied ? hostBridgePrompt.length : 0
-      session.systemPromptAppendApplied = Boolean(extensionsAccepted && useSystemPromptAppend && dshSystemAppend)
+      session.systemPromptAppendApplied = Boolean(extensionsAccepted && useSystemPromptAppend && includeDshSystemAppend)
+      session.systemPromptAppendChars = session.systemPromptAppendApplied ? dshSystemAppend.length : 0
       session.historyLoaded = true
       if (captureImport) session.native.replayRange = { from, to: session.eventSeq }
       if (!session.remoteId) {

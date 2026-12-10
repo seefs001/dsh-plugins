@@ -503,6 +503,7 @@ window.__ModuleLoader__.load({
 
         const registerSchedule = action => runSaving(async () => {
           await fetchJson('/chief-of-staff/schedule', { method: 'POST', body: { deskId: activeDeskId, action } })
+          await refresh()
           toastOk(t('okSc'))
         })
 

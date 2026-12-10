@@ -472,17 +472,184 @@ function looksLikeTextAttachment(attachment) {
   return TEXT_FILE_EXTS.has(ext)
 }
 
-function extractSystemPromptText(messages) {
-  const parts = []
-  for (const message of messages ?? []) {
+const CLI_OWNED_SYSTEM_SECTION_EXACT = new Set([
+  'harness:identity',
+  'harness:source',
+  'web:surface',
+  'deployment:persona-prefix',
+  'deployment:persona-suffix',
+  'mcp-resource-servers',
+  'context:file-reference',
+  'ui:deliverable-file-references',
+])
+
+const CLI_OWNED_SYSTEM_SECTION_PREFIXES = [
+  'harness:',
+  'deployment:',
+  'pi-tools:',
+  'tool:',
+  'tools:',
+  'mcp:',
+  'plan:',
+  'team:',
+  'context:',
+  'ui:',
+  'web:',
+  'computer-use:',
+  'browser-use:',
+  'cua:',
+  'timeline:',
+]
+
+const PLUGIN_PASSTHROUGH_SECTIONS = new Set([
+  'tool:structured_output',
+])
+
+function isPluginModeSystemSection(name) {
+  if (typeof name !== 'string' || !name) return false
+  if (PLUGIN_PASSTHROUGH_SECTIONS.has(name)) return true
+  if (CLI_OWNED_SYSTEM_SECTION_EXACT.has(name)) return false
+  return !CLI_OWNED_SYSTEM_SECTION_PREFIXES.some(prefix => name.startsWith(prefix))
+}
+
+function comparePromptSections(a, b) {
+  return (a.order - b.order) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+}
+
+function textBlockAt(message, index) {
+  if (!Number.isInteger(index) || index < 0) return ''
+  const block = message?.content?.[index]
+  return block?.type === 'text' && typeof block.text === 'string' ? block.text.trim() : ''
+}
+
+function noticeTextOf(message, section) {
+  if (!Array.isArray(section?.noticeIndex)) return ''
+  return section.noticeIndex
+    .map(idx => textBlockAt(message, idx))
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+function extractMessageText(message) {
+  return (message?.content ?? [])
+    .filter(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim())
+    .map(block => block.text.trim())
+    .join('\n\n')
+}
+
+function foldSystemPromptMessages(messages, maxIndex = Infinity) {
+  const activeSections = new Map()
+  const replacementNotices = new Map()
+  const retiredNotices = new Map()
+  const unstructuredParts = []
+  let hasStructured = false
+  let hasSystemMessage = false
+
+  const limit = Math.min(Array.isArray(messages) ? messages.length : 0, maxIndex + 1)
+  for (let i = 0; i < limit; i++) {
+    const message = messages[i]
     if (message?.role !== 'system') continue
-    const text = (message.content ?? [])
-      .filter(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim())
-      .map(block => block.text.trim())
-      .join('\n\n')
-    if (text) parts.push(text)
+    hasSystemMessage = true
+    const sections = message.source?.sections
+    if (!Array.isArray(sections)) {
+      const text = extractMessageText(message)
+      if (text) unstructuredParts.push(text)
+      continue
+    }
+    hasStructured = true
+    if (message.source?.reset === true) {
+      for (const prevName of activeSections.keys()) {
+        if (!retiredNotices.has(prevName)) {
+          retiredNotices.set(prevName, `The earlier instructions from ${prevName} no longer apply.`)
+        }
+      }
+      activeSections.clear()
+    }
+    for (const entry of sections) {
+      const name = typeof entry?.name === 'string' ? entry.name : ''
+      if (!name) continue
+      const notice = noticeTextOf(message, entry)
+      if (entry.state === 'retired') {
+        activeSections.delete(name)
+        retiredNotices.set(name, notice || `The earlier instructions from ${name} no longer apply.`)
+        replacementNotices.delete(name)
+        continue
+      }
+      const text = textBlockAt(message, entry.contentIndex)
+      const order = typeof entry.order === 'number' && Number.isFinite(entry.order) ? entry.order : 0
+      if (text) {
+        activeSections.set(name, {
+          name,
+          order,
+          text,
+          hash: sha256(text),
+          pluginMode: isPluginModeSystemSection(name),
+        })
+        if (notice) replacementNotices.set(name, notice)
+        else replacementNotices.delete(name)
+        retiredNotices.delete(name)
+      } else {
+        activeSections.delete(name)
+        const withdrawnNotice = notice && !/\bbelow\.?$/iu.test(notice)
+          ? notice
+          : `The earlier instructions from ${name} no longer apply.`
+        retiredNotices.set(name, withdrawnNotice)
+        replacementNotices.delete(name)
+      }
+    }
   }
-  return parts.join('\n\n')
+
+  const orderedActive = [...activeSections.values()].toSorted(comparePromptSections)
+  const rawText = unstructuredParts.join('\n\n')
+  return {
+    hasSystemMessage,
+    hasStructured,
+    activeSections,
+    orderedActive,
+    replacementNotices,
+    retiredNotices,
+    rawText,
+    rawHash: rawText ? sha256(rawText) : '',
+  }
+}
+
+function planConnectSystemPrompt(messages, policy) {
+  const folded = foldSystemPromptMessages(messages)
+  if (!folded.hasSystemMessage) return { text: '', meta: null }
+  if (!folded.hasStructured) {
+    if (!policy.systemPromptAppend || !folded.rawText) return { text: '', meta: null }
+    return {
+      text: folded.rawText,
+      meta: {
+        delivered: { '*': folded.rawHash },
+        sections: [{ name: '*', chars: folded.rawText.length, hash: folded.rawHash, pluginMode: false }],
+      },
+    }
+  }
+  const selected = folded.orderedActive.filter(sec => policy.systemPromptAppend || sec.pluginMode)
+  if (!selected.length) return { text: '', meta: null }
+  const delivered = {}
+  const sections = []
+  for (const sec of selected) {
+    delivered[sec.name] = sec.hash
+    sections.push({ name: sec.name, chars: sec.text.length, hash: sec.hash, pluginMode: sec.pluginMode })
+  }
+  return {
+    text: selected.map(sec => sec.text).join('\n\n'),
+    meta: { delivered, sections },
+  }
+}
+
+function applyDeliveredEntry(target, entry) {
+  if (Array.isArray(entry.keys)) {
+    for (const item of entry.keys) {
+      if (item.hash === null) delete target[item.key]
+      else target[item.key] = item.hash
+    }
+    return
+  }
+  if (entry.hash === null) delete target[entry.key]
+  else target[entry.key] = entry.hash
 }
 
 function messageTextChars(message) {
@@ -1578,12 +1745,14 @@ class AcpTurn {
       if (!this.native.manager.runtimes.has(this.session.id)) {
         const prefs = this.native.preferencesOf(this.session.native?.sessionId, this.session.native?.route, this.session, this.model)
         const initialConfigOptions = this.native.initialConfigOptionsFor(this.session, this.model, this.effort)
-        const systemPromptAppend = policy.systemPromptAppend ? extractSystemPromptText(options.messages) : ''
+        const wasResuming = Boolean(this.session.remoteId)
+        const connectPlan = wasResuming ? null : planConnectSystemPrompt(options.messages, policy)
+        const systemPromptAppend = connectPlan?.text ?? ''
         const additionalDirectories = await this.native.dshFsAdditionalDirectoriesFor(this.session)
         signal.throwIfAborted()
         const connectOptions = {
           ...(initialConfigOptions.length ? { initialConfigOptions } : {}),
-          ...(systemPromptAppend ? { systemPromptAppend } : {}),
+          ...(systemPromptAppend ? { systemPromptAppend, systemPromptMeta: connectPlan.meta } : {}),
           ...(additionalDirectories.length ? { additionalDirectories } : {}),
           yoloMode: this.native.isBypassPreferences(prefs),
         }
@@ -1606,12 +1775,13 @@ class AcpTurn {
         suppressed,
         mcp,
         systemPromptAppendApplied: Boolean(this.session.systemPromptAppendApplied),
+        connectSystemSections: this.session.connectSystemSections,
         hostBridgePromptApplied: Boolean(this.session.hostBridgePromptApplied),
         hostBridgePromptChars: this.session.hostBridgePromptChars ?? 0,
       })
       signal.throwIfAborted()
       this.session.native.lastMessageId = input.lastMessageId
-      if (input.appliedSystemPromptFallback) this.session.systemPromptAppendApplied = true
+      if (input.deliveredSystemSections) this.session.deliveredSystemSections = input.deliveredSystemSections
       this.run.handoff = input.handoff
       this.run.context = input.context
       this.run.state = 'running'
@@ -3899,19 +4069,147 @@ export class NativeAcp {
       pushItem({ kind: 'host-bridge', action: 'sent', reason: 'system-prompt-append', chars: meta.hostBridgePromptChars })
     }
     const adopting = session.native.imported && !last
-    const systemMessage = messages.findLast(message => message.role === 'system')
-    const rawSystemFallback = fresh && !adopting && policy.systemPromptAppend && !meta.systemPromptAppendApplied
-      ? extractSystemPromptText(messages)
-      : ''
-    if (systemMessage) {
-      const chars = messageTextChars(systemMessage)
-      if (chars > 0) {
-        if (meta.systemPromptAppendApplied && policy.systemPromptAppend) {
-          pushItem({ kind: 'system-prompt', action: 'sent', reason: 'system-prompt-append', chars })
-        } else if (!rawSystemFallback) {
-          pushItem({ kind: 'system-prompt', action: 'ignored', reason: 'cli-owned', chars })
+    const foldedSystem = foldSystemPromptMessages(messages)
+    let prevDelivered
+    if (session.deliveredSystemSections && typeof session.deliveredSystemSections === 'object') {
+      prevDelivered = { ...session.deliveredSystemSections }
+    } else if (meta.systemPromptAppendApplied && !fresh && previousIndex >= 0) {
+      prevDelivered = {}
+      const priorFolded = foldSystemPromptMessages(messages, previousIndex)
+      if (priorFolded.hasStructured) {
+        for (const sec of priorFolded.orderedActive) {
+          if (policy.systemPromptAppend || sec.pluginMode) prevDelivered[sec.name] = sec.hash
+        }
+      } else if (policy.systemPromptAppend && priorFolded.rawHash) {
+        prevDelivered['*'] = priorFolded.rawHash
+      }
+    } else {
+      prevDelivered = {}
+    }
+
+    const connectSections = meta.systemPromptAppendApplied && Array.isArray(meta.connectSystemSections)
+      ? meta.connectSystemSections
+      : []
+    const connectByName = new Map(connectSections.map(entry => [entry.name, entry]))
+    if (foldedSystem.hasSystemMessage) {
+      if (foldedSystem.hasStructured) {
+        let connectBaseChars = 0
+        let ignoredBaseChars = 0
+        for (const sec of foldedSystem.orderedActive) {
+          if (!policy.systemPromptAppend && !sec.pluginMode) {
+            ignoredBaseChars += sec.text.length
+            continue
+          }
+          const connectEntry = connectByName.get(sec.name)
+          const matchesConnect = Boolean(
+            meta.systemPromptAppendApplied
+            && prevDelivered[sec.name] === sec.hash
+            && (connectEntry ? connectEntry.hash === sec.hash : (policy.systemPromptAppend && connectSections.length === 0)),
+          )
+          if (matchesConnect) {
+            if (sec.pluginMode) {
+              pushItem({ kind: 'system-prompt', label: sec.name, action: 'sent', reason: 'system-prompt-append', chars: sec.text.length })
+            } else {
+              connectBaseChars += sec.text.length
+            }
+          }
+        }
+        if (connectBaseChars > 0) {
+          pushItem({ kind: 'system-prompt', action: 'sent', reason: 'system-prompt-append', chars: connectBaseChars })
+        }
+        if (ignoredBaseChars > 0) {
+          pushItem({ kind: 'system-prompt', action: 'ignored', reason: 'cli-owned', chars: ignoredBaseChars })
+        }
+      } else if (foldedSystem.rawText) {
+        const matchesConnect = Boolean(
+          meta.systemPromptAppendApplied
+          && policy.systemPromptAppend
+          && prevDelivered['*'] === foldedSystem.rawHash
+          && (connectSections.length === 0 || connectByName.get('*')?.hash === foldedSystem.rawHash),
+        )
+        if (matchesConnect) {
+          pushItem({ kind: 'system-prompt', action: 'sent', reason: 'system-prompt-append', chars: foldedSystem.rawText.length })
+        } else if (!policy.systemPromptAppend) {
+          pushItem({ kind: 'system-prompt', action: 'ignored', reason: 'cli-owned', chars: foldedSystem.rawText.length })
         }
       }
+    }
+
+    const systemDeltaEntries = []
+    if (foldedSystem.hasStructured) {
+      const pendingBaseAdditions = []
+      for (const sec of foldedSystem.orderedActive) {
+        if (!policy.systemPromptAppend && !sec.pluginMode) continue
+        if (adopting && !sec.pluginMode) continue
+        const prevHash = prevDelivered[sec.name]
+        if (prevHash === sec.hash) continue
+        const isUpdate = typeof prevHash === 'string' && prevHash.length > 0
+        const notice = isUpdate
+          ? (foldedSystem.replacementNotices.get(sec.name) || `The following replaces the earlier instructions from ${sec.name}.`)
+          : ''
+        const text = notice ? `${notice}\n\n${sec.text}` : sec.text
+        const reason = isUpdate || !fresh ? 'delta' : 'handoff'
+        if (sec.pluginMode) {
+          systemDeltaEntries.push({
+            key: sec.name,
+            label: sec.name,
+            text,
+            reason,
+            hash: sec.hash,
+          })
+        } else {
+          pendingBaseAdditions.push({
+            key: sec.name,
+            text,
+            reason,
+            hash: sec.hash,
+          })
+        }
+      }
+      if (pendingBaseAdditions.length > 0) {
+        const anyDelta = pendingBaseAdditions.some(entry => entry.reason === 'delta')
+        systemDeltaEntries.unshift({
+          keys: pendingBaseAdditions.map(entry => ({ key: entry.key, hash: entry.hash })),
+          label: '',
+          text: pendingBaseAdditions.map(entry => entry.text).join('\n\n'),
+          reason: anyDelta ? 'delta' : 'handoff',
+        })
+      }
+      const pendingBaseRetirements = []
+      for (const prevName of Object.keys(prevDelivered)) {
+        if (prevName === '*') continue
+        if (foldedSystem.activeSections.has(prevName)) continue
+        const isPlugin = isPluginModeSystemSection(prevName)
+        if (!policy.systemPromptAppend && !isPlugin) continue
+        const notice = foldedSystem.retiredNotices.get(prevName) || `The earlier instructions from ${prevName} no longer apply.`
+        if (isPlugin) {
+          systemDeltaEntries.push({
+            key: prevName,
+            label: prevName,
+            text: notice,
+            reason: 'delta',
+            hash: null,
+          })
+        } else {
+          pendingBaseRetirements.push({ key: prevName, text: notice })
+        }
+      }
+      if (pendingBaseRetirements.length > 0) {
+        systemDeltaEntries.push({
+          keys: pendingBaseRetirements.map(entry => ({ key: entry.key, hash: null })),
+          label: '',
+          text: pendingBaseRetirements.map(entry => entry.text).join('\n\n'),
+          reason: 'delta',
+        })
+      }
+    } else if (policy.systemPromptAppend && !adopting && foldedSystem.rawText && prevDelivered['*'] !== foldedSystem.rawHash) {
+      systemDeltaEntries.push({
+        key: '*',
+        label: '',
+        text: foldedSystem.rawText,
+        reason: prevDelivered['*'] || !fresh ? 'delta' : 'handoff',
+        hash: foldedSystem.rawHash,
+      })
     }
     for (const entry of meta.suppressed ?? []) pushItem(entry)
 
@@ -4070,24 +4368,66 @@ export class NativeAcp {
     const systemPrefix = 'DSH session instructions:\n<dsh-system-instructions>\n'
     const systemSuffix = '\n</dsh-system-instructions>'
     let systemBlock = ''
-    let appliedSystemPromptFallback = false
-    if (rawSystemFallback) {
-      const maxSystemChars = Math.max(0, MAX_HANDOFF - currentTextChars - (currentTextChars > 0 ? 2 : 0) - systemPrefix.length - systemSuffix.length)
-      const trimmedSystem = maxSystemChars > 0 ? rawSystemFallback.slice(0, maxSystemChars).trim() : ''
-      if (trimmedSystem) {
-        systemBlock = `${systemPrefix}${trimmedSystem}${systemSuffix}`
-        appliedSystemPromptFallback = true
-        pushItem({
-          kind: 'system-prompt',
-          action: trimmedSystem.length < rawSystemFallback.length ? 'compacted' : 'sent',
-          reason: 'handoff-fallback',
-          ...(trimmedSystem.length < rawSystemFallback.length ? { beforeChars: rawSystemFallback.length } : {}),
-          chars: trimmedSystem.length,
-        })
-      } else {
-        pushItem({ kind: 'system-prompt', action: 'dropped', reason: 'budget-trim', beforeChars: rawSystemFallback.length, chars: 0 })
+    const nextDelivered = { ...prevDelivered }
+    if (systemDeltaEntries.length > 0) {
+      let remaining = Math.max(0, MAX_HANDOFF - currentTextChars - (currentTextChars > 0 ? 2 : 0) - systemPrefix.length - systemSuffix.length)
+      const chosenChunks = []
+      for (const entry of systemDeltaEntries) {
+        const chunkSep = chosenChunks.length > 0 ? 2 : 0
+        const budget = remaining - chunkSep
+        if (budget <= 0) {
+          pushItem({
+            kind: 'system-prompt',
+            ...(entry.label ? { label: entry.label } : {}),
+            action: 'dropped',
+            reason: 'budget-trim',
+            beforeChars: entry.text.length,
+            chars: 0,
+          })
+          continue
+        }
+        if (entry.text.length <= budget) {
+          chosenChunks.push(entry.text)
+          remaining -= chunkSep + entry.text.length
+          applyDeliveredEntry(nextDelivered, entry)
+          pushItem({
+            kind: 'system-prompt',
+            ...(entry.label ? { label: entry.label } : {}),
+            action: 'sent',
+            reason: entry.reason,
+            chars: entry.text.length,
+          })
+          continue
+        }
+        const trimmed = entry.text.slice(0, budget).trim()
+        if (trimmed) {
+          chosenChunks.push(trimmed)
+          remaining -= chunkSep + trimmed.length
+          applyDeliveredEntry(nextDelivered, entry)
+          pushItem({
+            kind: 'system-prompt',
+            ...(entry.label ? { label: entry.label } : {}),
+            action: 'compacted',
+            reason: 'budget-trim',
+            beforeChars: entry.text.length,
+            chars: trimmed.length,
+          })
+        } else {
+          pushItem({
+            kind: 'system-prompt',
+            ...(entry.label ? { label: entry.label } : {}),
+            action: 'dropped',
+            reason: 'budget-trim',
+            beforeChars: entry.text.length,
+            chars: 0,
+          })
+        }
+      }
+      if (chosenChunks.length > 0) {
+        systemBlock = `${systemPrefix}${chosenChunks.join('\n\n')}${systemSuffix}`
       }
     }
+    const hasDeliveredTracking = Boolean(session.deliveredSystemSections) || Object.keys(nextDelivered).length > 0
     const systemOverhead = systemBlock ? systemBlock.length + (currentTextChars > 0 ? 2 : 0) : 0
     const historySep = (currentTextChars > 0 || systemBlock) ? 2 : 0
     const historyBudget = Math.max(0, MAX_HANDOFF - currentTextChars - systemOverhead - historySep - wrapperOverhead)
@@ -4148,7 +4488,14 @@ export class NativeAcp {
       mcp: meta.mcp ?? { servers: (session.injectedMcp ?? []).map(item => item.name), forwardedServers: [] },
       items,
     }
-    return { prompt, text: text || '[Attached input]', lastMessageId: messages.at(-1)?.id, handoff: fresh && !adopting, context, appliedSystemPromptFallback }
+    return {
+      prompt,
+      text: text || '[Attached input]',
+      lastMessageId: messages.at(-1)?.id,
+      handoff: fresh && !adopting,
+      context,
+      ...(hasDeliveredTracking ? { deliveredSystemSections: nextDelivered } : {}),
+    }
   }
 
   positionOf(agent) {

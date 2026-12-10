@@ -23,6 +23,44 @@ function isAcpProvider(provider) {
   return typeof provider === 'string' && provider.startsWith('acp-')
 }
 
+const PI_SUPPRESSED_SECTION_EXACT = new Set([
+  'harness:identity',
+  'harness:source',
+  'web:surface',
+  'deployment:persona-prefix',
+  'deployment:persona-suffix',
+  'mcp-resource-servers',
+  'context:file-reference',
+  'ui:deliverable-file-references',
+])
+
+const PI_SUPPRESSED_SECTION_PREFIXES = [
+  'harness:',
+  'deployment:',
+  'tool:',
+  'tools:',
+  'mcp:',
+  'context:',
+  'ui:',
+  'web:',
+  'computer-use:',
+  'browser-use:',
+  'cua:',
+  'timeline:',
+  'team:',
+]
+
+const PI_PRESERVED_SECTIONS = new Set([
+  'tool:structured_output',
+])
+
+function isPiSuppressedSection(name) {
+  if (typeof name !== 'string' || !name) return false
+  if (PI_PRESERVED_SECTIONS.has(name)) return false
+  if (PI_SUPPRESSED_SECTION_EXACT.has(name)) return true
+  return PI_SUPPRESSED_SECTION_PREFIXES.some(prefix => name.startsWith(prefix))
+}
+
 export class PiLoadout {
   constructor(ctx, config, state, definitions, selection) {
     this.ctx = ctx
@@ -65,6 +103,7 @@ export class PiLoadout {
       const presentation = await next()
       if (context.scope && !context.signal?.aborted && !this.disposed) {
         this.captureNamespaces(context.scope, presentation.sections)
+        presentation.sections = presentation.sections.filter(section => section.retire || !isPiSuppressedSection(section.name))
       }
       return presentation
     })
