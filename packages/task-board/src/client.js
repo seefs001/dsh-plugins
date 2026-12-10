@@ -257,6 +257,22 @@ window.__ModuleLoader__.load({
       }
       return { activeTask, mentionedTasks }
     }
+    const ATTN = 'needs_attention'
+    const isErrReason = r => r === 'error' || r === 'interrupted'
+    const taskRtOf = (tk, map) => {
+      const ids = tk?.sessionIds ?? []
+      const pid = tk?.primarySessionId && ids.includes(tk.primarySessionId) ? tk.primarySessionId : ''
+      let best = null
+      let rank = -1
+      for (const sid of ids) {
+        const rt = map?.[sid]
+        const st = rt?.state
+        if (!st || (pid && sid !== pid && st !== 'running' && !(st === ATTN && (rt.reason === 'approval' || rt.reason === 'question')))) continue
+        const r = st === ATTN ? (isErrReason(rt.reason) ? 5 : 4) : st === 'running' ? 3 : st === 'ready' ? (rt.audience !== 'coordinator_only' ? 2 : 1) : 0
+        if (r > rank || (r === rank && sid === pid)) { best = rt; rank = r }
+      }
+      return best
+    }
     const countAttnBreakdown = snap => {
       const state = snap.state
       if (!state) return { total: 0, attention: 0, ready: 0 }
@@ -265,16 +281,9 @@ window.__ModuleLoader__.load({
       let ready = 0
       for (const tk of state.tasks ?? []) {
         if (isClosed(stageById.get(tk.statusId)?.category)) continue
-        let hasAttn = false
-        let hasReady = false
-        for (const sid of tk.sessionIds ?? []) {
-          const rt = snap.runtime?.[sid]
-          const st = rt?.state
-          if (st === 'needs_attention') hasAttn = true
-          else if (st === 'ready' && rt?.audience !== 'coordinator_only') hasReady = true
-        }
-        if (hasAttn) attention += 1
-        else if (hasReady) ready += 1
+        const rt = taskRtOf(tk, snap.runtime)
+        if (rt?.state === ATTN) attention += 1
+        else if (rt?.state === 'ready' && rt.audience !== 'coordinator_only') ready += 1
       }
       return { total: attention + ready, attention, ready }
     }
@@ -1259,15 +1268,12 @@ window.__ModuleLoader__.load({
           const renderTaskDetails = (tk, extraLine = '') => {
             if (!isFn(renderFactorySlot)) return null
             const stage = stageById.get(tk.statusId) ?? null
-            let stateDot = stage?.category === 'completed' ? 'done' : 'idle'
-            for (const sid of tk.sessionIds ?? []) {
-              const rt = snap.runtime?.[sid]
-              const st = rt?.state
-              if (st === 'needs_attention') {
-                if (rt.reason === 'error' || rt.reason === 'interrupted') { stateDot = 'error'; break }
-                stateDot = 'warning'
-              } else if (st === 'running' && stateDot !== 'warning') stateDot = 'ongoing'
-            }
+            const taskRt = taskRtOf(tk, snap.runtime)
+            const stateDot = taskRt?.state === ATTN
+              ? (isErrReason(taskRt.reason) ? 'error' : 'warning')
+              : taskRt?.state === 'running'
+                ? 'ongoing'
+                : (stage?.category === 'completed' ? 'done' : 'idle')
             const metaLine = [taskIdent(state, tk), projectLabelOf(tk), tk.priority && tk.priority !== 'none' ? tr(`p_${tk.priority}`) : ''].filter(Boolean).join(' · ')
             const descLine = isStr(tk.description) ? tk.description.replace(/\s+/g, ' ').trim().slice(0, 280) : ''
             return renderFactorySlot('conversation.session.panel.details', {

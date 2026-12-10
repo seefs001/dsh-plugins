@@ -128,6 +128,7 @@ window.__ModuleLoader__.load({
     const RUNTIME_RANK = { needs_attention: 3, running: 2, ready: 1, idle: 0 }
     const TRIAGE_RANK = { needs_attention: 3, ready: 2, running: 1, idle: 0 }
     const isErrorRuntime = rt => Boolean(rt && rt.state === 'needs_attention' && (rt.reason === 'error' || rt.reason === 'interrupted'))
+    const isLiveAttentionRuntime = rt => Boolean(rt && rt.state === 'needs_attention' && (rt.reason === 'approval' || rt.reason === 'question'))
     const runtimeRankOf = rt => (isErrorRuntime(rt) ? 4 : (RUNTIME_RANK[rt?.state] ?? 0))
     const triageRankOf = rt => (isErrorRuntime(rt) ? 4 : (TRIAGE_RANK[rt?.state] ?? 0))
 
@@ -1883,16 +1884,34 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    function getTaskRuntime(task, runtime) {
+    function pickTaskRuntime(task, runtime, rankOf = runtimeRankOf) {
+      const ids = Array.isArray(task?.sessionIds) ? task.sessionIds : []
+      const primaryId = typeof task?.primarySessionId === 'string' && task.primarySessionId && ids.includes(task.primarySessionId)
+        ? task.primarySessionId
+        : null
       let best = null
-      for (const sid of task.sessionIds ?? []) {
+      const consider = sid => {
         const entry = runtime?.[sid]
-        if (!entry) continue
-        if (!best || runtimeRankOf(entry) > runtimeRankOf(best)) {
+        if (!entry) return
+        if (!best || rankOf(entry) > rankOf(best)) {
           best = { ...entry, sessionId: sid }
         }
       }
-      return best ?? { state: 'idle', sessionId: task.primarySessionId ?? null }
+      if (primaryId) {
+        consider(primaryId)
+        for (const sid of ids) {
+          if (sid === primaryId) continue
+          const entry = runtime?.[sid]
+          if (isLiveAttentionRuntime(entry) || entry?.state === 'running') consider(sid)
+        }
+      } else {
+        for (const sid of ids) consider(sid)
+      }
+      return best
+    }
+
+    function getTaskRuntime(task, runtime) {
+      return pickTaskRuntime(task, runtime, runtimeRankOf) ?? { state: 'idle', sessionId: task.primarySessionId ?? null }
     }
 
     function resolveTaskSessionId(task, runtime, rememberedId = null) {
@@ -13512,11 +13531,7 @@ window.__ModuleLoader__.load({
         }
 
         const triageUrgencyOf = React.useCallback(tk => {
-          let rtRank = 0
-          for (const sid of tk.sessionIds ?? []) {
-            const rank = triageRankOf(runtime?.[sid])
-            if (rank > rtRank) rtRank = rank
-          }
+          const rtRank = triageRankOf(pickTaskRuntime(tk, runtime, triageRankOf))
           if (rtRank >= 3) return 5
           const st = stageById.get(tk.statusId)
           if (isWaitingStage(st)) return 4

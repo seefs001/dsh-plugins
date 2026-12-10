@@ -375,6 +375,7 @@ export class Workbench {
     this.archivedChunkRetentionDays = Number.isFinite(archivedChunkRetentionDays) && archivedChunkRetentionDays >= 0 ? archivedChunkRetentionDays : undefined
     this.maxChunkBytes = Number.isFinite(maxChunkBytes) && maxChunkBytes >= 0 ? maxChunkBytes : undefined
     this.runtimes = new Map()
+    this.idleLeases = new Map()
     this.listeners = new Map()
     this.probes = new Set()
     this.authByProvider = new Map()
@@ -670,8 +671,29 @@ export class Workbench {
     runtime.idleSince = 0
   }
 
+  acquireIdleLease(session) {
+    const id = typeof session === 'string' ? session : session?.id
+    if (!id) return () => {}
+    this.idleLeases.set(id, (this.idleLeases.get(id) ?? 0) + 1)
+    const runtime = this.runtimes.get(id)
+    if (runtime) this.clearIdleTimer(runtime)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const current = this.idleLeases.get(id) ?? 0
+      if (current <= 1) this.idleLeases.delete(id)
+      else this.idleLeases.set(id, current - 1)
+      if (current <= 1 && !this.closed) {
+        const target = this.store.sessions.get(id)
+        if (target) this.scheduleIdleReap(target)
+      }
+    }
+  }
+
   canAutoReap(session, runtime) {
     if (!session || !runtime || runtime.closing || runtime.shutdown) return false
+    if ((this.idleLeases.get(session.id) ?? 0) > 0) return false
     if (session.state !== 'idle' || runtime.turnId || runtime.interactions.size > 0) return false
     if (!session.remoteId) return false
     return Boolean(session.capabilities?.sessionCapabilities?.resume || session.capabilities?.loadSession)
@@ -2574,6 +2596,7 @@ export class Workbench {
     const priorContext = session.lastContext
     const priorModel = session.configOptions?.find(o => o.category === 'model')?.currentValue ?? session.models?.currentModelId
     session.state = 'starting'
+    this.clearIdleTimer(runtime)
     this.changed(session.id)
     let activeMethod = method
     let activeParams = params
@@ -2752,6 +2775,7 @@ export class Workbench {
 
   async close() {
     this.closed = true
+    this.idleLeases.clear()
     clearInterval(this.chunkPruneTimer)
     this.chunkPruneTimer = null
     for (const timer of this.streamNotifyTimers.values()) clearTimeout(timer)

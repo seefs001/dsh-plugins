@@ -42,6 +42,7 @@ import {
   resolveTask,
   resolveTurnEndMove,
   reviewStageForProject,
+  selectTaskRuntime,
   taskContextFingerprint,
   taskIdentifier,
   upsertAsBuiltSection,
@@ -1125,14 +1126,8 @@ export function apply(ctx) {
     for (const task of state.tasks ?? []) {
       const stage = stageById.get(task.statusId)
       if (!stage || stage.category !== 'started') continue
-      let hasRunning = false
-      let hasAttention = false
-      for (const sid of task.sessionIds ?? []) {
-        const st = runtimeSnap?.[sid]?.state
-        if (st === 'running') hasRunning = true
-        if (st === 'needs_attention') hasAttention = true
-      }
-      if (!hasRunning && !hasAttention) {
+      const rt = selectTaskRuntime(task, runtimeSnap)
+      if (rt?.state !== 'running' && rt?.state !== 'needs_attention') {
         idle.push({
           taskId: task.id,
           identifier: taskIdentifier(state, task),
@@ -1529,6 +1524,7 @@ export function apply(ctx) {
         const activeTaskId = current.sessionLinks?.[sessionId]?.activeTaskId ?? null
         for (const task of current.tasks) {
           if (!task.sessionIds.includes(sessionId) && activeTaskId !== task.id) continue
+          if (task.primarySessionId && task.primarySessionId !== sessionId && task.sessionIds.includes(task.primarySessionId)) continue
           const currentStage = current.stages.find(s => s.id === task.statusId)
           if (!currentStage || isClosedCategory(currentStage.category)) continue
           const started = firstStartedStage(current, task.projectId)
@@ -1558,6 +1554,7 @@ export function apply(ctx) {
         const activeTaskId = current.sessionLinks?.[sessionId]?.activeTaskId ?? null
         for (const task of current.tasks) {
           if (!task.sessionIds.includes(sessionId) && activeTaskId !== task.id) continue
+          if (task.primarySessionId && task.primarySessionId !== sessionId && task.sessionIds.includes(task.primarySessionId)) continue
           const currentStage = current.stages.find(s => s.id === task.statusId)
           if (!currentStage || isClosedCategory(currentStage.category)) continue
           const started = firstStartedStage(current, task.projectId)

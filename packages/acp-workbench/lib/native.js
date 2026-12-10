@@ -1542,92 +1542,99 @@ class AcpTurn {
     signal.throwIfAborted()
     this.session = await this.native.binding(this.agent, this.provider)
     this.externalId = this.session.id
-    this.run = {
-      id: this.turnId,
-      turn: position.turn,
-      step: position.step,
-      nativeVersion: 2,
-      traceVersion: 0,
-      state: 'preparing',
-      reviewedAt: null,
-      startedAt: timestamp(),
-      from: (this.session.eventSeq ?? 0) + 1,
-      ...(this.model && this.model !== DEFAULT_MODEL ? { model: this.model } : {}),
-      ...(this.effort ? { reasoningEffort: this.effort } : {}),
-    }
-    this.session.native.runs.push(this.run)
-    if (this.session.native.runs.length > MAX_NATIVE_RUNS) {
-      this.session.native.runs.splice(0, this.session.native.runs.length - MAX_NATIVE_RUNS)
-    }
-    await this.native.manager.store.saveSession(this.session)
-    this.native.manager.changed(this.session.id)
-    const cancel = () => {
-      void this.native.manager.cancel(this.session).catch(error => this.native.manager.log?.(error.message))
-    }
-    signal.addEventListener('abort', cancel, { once: true })
-    this.removeCancel = () => {
-      signal.removeEventListener('abort', cancel)
-      options.signal?.removeEventListener('abort', abort)
-    }
-    await this.native.manager.runtimes.get(this.session.id)?.shutdown
-    signal.throwIfAborted()
-    const policy = this.native.contextPolicyFor(this.provider)
-    if (!this.native.manager.runtimes.has(this.session.id)) {
-      const prefs = this.native.preferencesOf(this.session.native?.sessionId, this.session.native?.route, this.session, this.model)
-      const initialConfigOptions = this.native.initialConfigOptionsFor(this.session, this.model, this.effort)
-      const systemPromptAppend = policy.systemPromptAppend ? extractSystemPromptText(options.messages) : ''
-      const additionalDirectories = await this.native.dshFsAdditionalDirectoriesFor(this.session)
-      const connectOptions = {
-        ...(initialConfigOptions.length ? { initialConfigOptions } : {}),
-        ...(systemPromptAppend ? { systemPromptAppend } : {}),
-        ...(additionalDirectories.length ? { additionalDirectories } : {}),
-        yoloMode: this.native.isBypassPreferences(prefs),
+    const releaseLease = this.native.manager.acquireIdleLease?.(this.session)
+    try {
+      this.run = {
+        id: this.turnId,
+        turn: position.turn,
+        step: position.step,
+        nativeVersion: 2,
+        traceVersion: 0,
+        state: 'preparing',
+        reviewedAt: null,
+        startedAt: timestamp(),
+        from: (this.session.eventSeq ?? 0) + 1,
+        ...(this.model && this.model !== DEFAULT_MODEL ? { model: this.model } : {}),
+        ...(this.effort ? { reasoningEffort: this.effort } : {}),
       }
-      await this.native.manager.connect(this.session, connectOptions)
+      this.session.native.runs.push(this.run)
+      if (this.session.native.runs.length > MAX_NATIVE_RUNS) {
+        this.session.native.runs.splice(0, this.session.native.runs.length - MAX_NATIVE_RUNS)
+      }
+      await this.native.manager.store.saveSession(this.session)
+      this.native.manager.changed(this.session.id)
+      const cancel = () => {
+        void this.native.manager.cancel(this.session).catch(error => this.native.manager.log?.(error.message))
+      }
+      signal.addEventListener('abort', cancel, { once: true })
+      this.removeCancel = () => {
+        signal.removeEventListener('abort', cancel)
+        options.signal?.removeEventListener('abort', abort)
+      }
+      const pendingShutdown = this.native.manager.runtimes.get(this.session.id)?.shutdown
+      if (pendingShutdown) await pendingShutdown
+      signal.throwIfAborted()
+      const policy = this.native.contextPolicyFor(this.provider)
+      if (!this.native.manager.runtimes.has(this.session.id)) {
+        const prefs = this.native.preferencesOf(this.session.native?.sessionId, this.session.native?.route, this.session, this.model)
+        const initialConfigOptions = this.native.initialConfigOptionsFor(this.session, this.model, this.effort)
+        const systemPromptAppend = policy.systemPromptAppend ? extractSystemPromptText(options.messages) : ''
+        const additionalDirectories = await this.native.dshFsAdditionalDirectoriesFor(this.session)
+        signal.throwIfAborted()
+        const connectOptions = {
+          ...(initialConfigOptions.length ? { initialConfigOptions } : {}),
+          ...(systemPromptAppend ? { systemPromptAppend } : {}),
+          ...(additionalDirectories.length ? { additionalDirectories } : {}),
+          yoloMode: this.native.isBypassPreferences(prefs),
+        }
+        await this.native.manager.connect(this.session, connectOptions)
+      }
+      signal.throwIfAborted()
+      await this.native.applyModel(this.session, this.model, this.effort)
+      signal.throwIfAborted()
+      const appliedMeta = this.native.sessionModelMeta(this.session, this.model, this.effort)
+      if (appliedMeta.model && !this.run.model) this.run.model = appliedMeta.model
+      if (appliedMeta.reasoningEffort) this.run.reasoningEffort = appliedMeta.reasoningEffort
+      if (appliedMeta.modeId) this.run.mode = appliedMeta.modeId
+      const suppressed = this.native.consumeSuppressedContext(this.agent.id, this.turn)
+      const mcp = {
+        servers: (this.session.injectedMcp ?? []).map(item => item.name),
+        forwardedServers: this.native.forwardedMcpServerNames(this.agent, this.provider),
+      }
+      const input = await this.native.input(this.session, options.messages, signal, position.messageIds, {
+        policy,
+        suppressed,
+        mcp,
+        systemPromptAppendApplied: Boolean(this.session.systemPromptAppendApplied),
+        hostBridgePromptApplied: Boolean(this.session.hostBridgePromptApplied),
+        hostBridgePromptChars: this.session.hostBridgePromptChars ?? 0,
+      })
+      signal.throwIfAborted()
+      this.session.native.lastMessageId = input.lastMessageId
+      if (input.appliedSystemPromptFallback) this.session.systemPromptAppendApplied = true
+      this.run.handoff = input.handoff
+      this.run.context = input.context
+      this.run.state = 'running'
+      await this.native.manager.store.saveSession(this.session)
+      signal.throwIfAborted()
+      this.installExecutor()
+      const prevCtx = this.session.lastContext?.remoteId === this.session.remoteId ? this.session.lastContext : null
+      this.prevStepPrompt = prevCtx?.window?.used ?? 0
+      this.prevStepAt = prevCtx?.at ? Date.parse(prevCtx.at) || 0 : 0
+      this.unsubscribe = this.native.manager.subscribe(this.session.id, event => this.onEvent(event))
+      await this.native.manager.prompt(this.session, input.text, { content: input.prompt, turnId: this.turnId })
+      const runtime = this.native.manager.runtimes.get(this.session.id)
+      const completion = runtime?.completion
+      if (!completion) throw new Error('External prompt did not establish a completion handle')
+      this.started = true
+      this.readyDeferred.resolve(true)
+      void completion.then(
+        completed => { this.result = completed; this.settled = true; this.wake() },
+        error => { this.failure = error; this.settled = true; this.wake() },
+      )
+    } finally {
+      releaseLease?.()
     }
-    signal.throwIfAborted()
-    await this.native.applyModel(this.session, this.model, this.effort)
-    signal.throwIfAborted()
-    const appliedMeta = this.native.sessionModelMeta(this.session, this.model, this.effort)
-    if (appliedMeta.model && !this.run.model) this.run.model = appliedMeta.model
-    if (appliedMeta.reasoningEffort) this.run.reasoningEffort = appliedMeta.reasoningEffort
-    if (appliedMeta.modeId) this.run.mode = appliedMeta.modeId
-    const suppressed = this.native.consumeSuppressedContext(this.agent.id, this.turn)
-    const mcp = {
-      servers: (this.session.injectedMcp ?? []).map(item => item.name),
-      forwardedServers: this.native.forwardedMcpServerNames(this.agent, this.provider),
-    }
-    const input = await this.native.input(this.session, options.messages, signal, position.messageIds, {
-      policy,
-      suppressed,
-      mcp,
-      systemPromptAppendApplied: Boolean(this.session.systemPromptAppendApplied),
-      hostBridgePromptApplied: Boolean(this.session.hostBridgePromptApplied),
-      hostBridgePromptChars: this.session.hostBridgePromptChars ?? 0,
-    })
-    signal.throwIfAborted()
-    this.session.native.lastMessageId = input.lastMessageId
-    if (input.appliedSystemPromptFallback) this.session.systemPromptAppendApplied = true
-    this.run.handoff = input.handoff
-    this.run.context = input.context
-    this.run.state = 'running'
-    await this.native.manager.store.saveSession(this.session)
-    signal.throwIfAborted()
-    this.installExecutor()
-    const prevCtx = this.session.lastContext?.remoteId === this.session.remoteId ? this.session.lastContext : null
-    this.prevStepPrompt = prevCtx?.window?.used ?? 0
-    this.prevStepAt = prevCtx?.at ? Date.parse(prevCtx.at) || 0 : 0
-    this.unsubscribe = this.native.manager.subscribe(this.session.id, event => this.onEvent(event))
-    await this.native.manager.prompt(this.session, input.text, { content: input.prompt, turnId: this.turnId })
-    const runtime = this.native.manager.runtimes.get(this.session.id)
-    const completion = runtime?.completion
-    if (!completion) throw new Error('External prompt did not establish a completion handle')
-    this.started = true
-    this.readyDeferred.resolve(true)
-    void completion.then(
-      completed => { this.result = completed; this.settled = true; this.wake() },
-      error => { this.failure = error; this.settled = true; this.wake() },
-    )
   }
 
   acpCheckpoint() {
@@ -3583,57 +3590,66 @@ export class NativeAcp {
   }
 
   async maintainConnection(sessionId, { configuration, externalId, adoption, fork, route: expectedRoute } = {}) {
-    const agent = await this.openAgent(sessionId)
-    if (this.closing || !agent || agent.status !== 'idle') throw new Error('The DSH session must be open and idle')
     const bindingId = configuration?.sessionId ?? externalId
-    const bound = bindingId ? this.manager.session(bindingId) : null
-    if (bound?.native?.retired) throw new Error('This external context was retired; its history is read-only')
-    if (bound && bound.native?.sessionId !== sessionId) throw new Error('This record belongs to another DSH conversation')
-    const route = fork?.route ?? adoption?.route ?? bound?.native.route ?? agent.model.current()?.provider
-    this.provider(route)
-    const controller = new AbortController()
-    const done = Promise.withResolvers()
-    const operation = { controller, done: done.promise }
-    this.maintenance.add(operation)
+    const releaseLease = configuration && bindingId && this.manager.runtimes?.has(bindingId)
+      ? this.manager.acquireIdleLease?.(bindingId)
+      : null
     try {
-      const result = await agent.runMaintenance(async ownerSignal => {
-        const signal = AbortSignal.any([ownerSignal, controller.signal])
-        signal.throwIfAborted()
-        if (expectedRoute && expectedRoute !== agent.model.current()?.provider) throw new Error('The selected provider changed. Reopen CLI settings.')
-        if (fork) return this.forkInto(agent, route, fork, signal)
-        const session = bound ?? (adoption ? await this.adopt(agent, route, adoption, signal) : await this.binding(agent, route))
-        if (bound) await this.checkDirectory(agent, bound)
-        const cancel = () => { void this.manager.disconnect(session, 'native-maintenance-canceled').catch(error => this.manager.log?.(error.message)) }
-        signal.addEventListener('abort', cancel, { once: true })
-        try {
-          await this.manager.runtimes.get(session.id)?.shutdown
+      const agent = await this.openAgent(sessionId)
+      if (this.closing || !agent || agent.status !== 'idle') throw new Error('The DSH session must be open and idle')
+      const bound = bindingId ? this.manager.session(bindingId) : null
+      if (bound?.native?.retired) throw new Error('This external context was retired; its history is read-only')
+      if (bound && bound.native?.sessionId !== sessionId) throw new Error('This record belongs to another DSH conversation')
+      const route = fork?.route ?? adoption?.route ?? bound?.native.route ?? agent.model.current()?.provider
+      this.provider(route)
+      const controller = new AbortController()
+      const done = Promise.withResolvers()
+      const operation = { controller, done: done.promise }
+      this.maintenance.add(operation)
+      try {
+        const result = await agent.runMaintenance(async ownerSignal => {
+          const signal = AbortSignal.any([ownerSignal, controller.signal])
           signal.throwIfAborted()
-          if (configuration) {
-            const configured = !configuration.action && typeof this.manager.configure === 'function'
-              ? await this.manager.configure(session, configuration)
-              : await this.manager.operate(configuration)
+          if (expectedRoute && expectedRoute !== agent.model.current()?.provider) throw new Error('The selected provider changed. Reopen CLI settings.')
+          if (fork) return this.forkInto(agent, route, fork, signal)
+          const session = bound ?? (adoption ? await this.adopt(agent, route, adoption, signal) : await this.binding(agent, route))
+          if (bound) await this.checkDirectory(agent, bound)
+          const cancel = () => { void this.manager.disconnect(session, 'native-maintenance-canceled').catch(error => this.manager.log?.(error.message)) }
+          signal.addEventListener('abort', cancel, { once: true })
+          try {
+            const pendingShutdown = this.manager.runtimes.get(session.id)?.shutdown
+            if (pendingShutdown) await pendingShutdown
             signal.throwIfAborted()
-            return configured
+            if (configuration) {
+              const configured = !configuration.action && typeof this.manager.configure === 'function'
+                ? await this.manager.configure(session, configuration)
+                : await this.manager.operate(configuration)
+              signal.throwIfAborted()
+              return configured
+            }
+            if (!this.manager.runtimes.has(session.id)) {
+              const prefs = this.preferencesOf(sessionId, route, session, agent.model.current()?.model)
+              const additionalDirectories = await this.dshFsAdditionalDirectoriesFor(session)
+              signal.throwIfAborted()
+              await this.manager.connect(session, {
+                ...(additionalDirectories.length ? { additionalDirectories } : {}),
+                yoloMode: this.isBypassPreferences(prefs),
+              })
+            }
+            else if (session.state !== 'idle') throw new Error('The external connection is busy')
+            signal.throwIfAborted()
+          } finally {
+            signal.removeEventListener('abort', cancel)
+            if (signal.aborted) await this.manager.disconnect(session, 'native-maintenance-canceled')
           }
-          if (!this.manager.runtimes.has(session.id)) {
-            const prefs = this.preferencesOf(sessionId, route, session, agent.model.current()?.model)
-            const additionalDirectories = await this.dshFsAdditionalDirectoriesFor(session)
-            await this.manager.connect(session, {
-              ...(additionalDirectories.length ? { additionalDirectories } : {}),
-              yoloMode: this.isBypassPreferences(prefs),
-            })
-          }
-          else if (session.state !== 'idle') throw new Error('The external connection is busy')
-          signal.throwIfAborted()
-        } finally {
-          signal.removeEventListener('abort', cancel)
-          if (signal.aborted) await this.manager.disconnect(session, 'native-maintenance-canceled')
-        }
-      })
-      return configuration ? result : this.snapshot(sessionId)
+        })
+        return configuration ? result : this.snapshot(sessionId)
+      } finally {
+        this.maintenance.delete(operation)
+        done.resolve()
+      }
     } finally {
-      this.maintenance.delete(operation)
-      done.resolve()
+      releaseLease?.()
     }
   }
 
@@ -3728,77 +3744,82 @@ export class NativeAcp {
   }
 
   async applyModel(session, model, effort) {
-    const provider = this.manager.provider(session.providerId)
-    const prefs = this.preferencesOf(session.native?.sessionId, session.native?.route, session, model)
-    const legacy = model && model !== DEFAULT_MODEL ? extractLegacyOverrides(model, provider) : { baseId: '', effort: undefined, options: {} }
-    const effectiveEffort = effort ?? legacy.effort
-    const mergedOptions = { ...legacy.options, ...prefs.options }
+    const releaseLease = this.manager.acquireIdleLease?.(session)
+    try {
+      const provider = this.manager.provider(session.providerId)
+      const prefs = this.preferencesOf(session.native?.sessionId, session.native?.route, session, model)
+      const legacy = model && model !== DEFAULT_MODEL ? extractLegacyOverrides(model, provider) : { baseId: '', effort: undefined, options: {} }
+      const effectiveEffort = effort ?? legacy.effort
+      const mergedOptions = { ...legacy.options, ...prefs.options }
 
-    if (prefs.mode || prefs.bypass) {
-      const modeOp = this.modeConfigurationFor(session, prefs.mode, this.isBypassPreferences(prefs))
-      if (modeOp) {
-        const wireOp = { ...modeOp }
-        delete wireOp.sessionId
-        await this.manager.configure(session, wireOp)
-      }
-    }
-
-    let facts = null
-    if (model && model !== DEFAULT_MODEL) {
-      facts = modelDetails(provider, model)
-      try {
-        const selection = reasoningSelection(facts, effectiveEffort)
-        const option = session.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')
-        const current = option ? option.currentValue : session.models?.currentModelId
-        if (current !== selection.modelId) {
-          await this.manager.configure(session, option ? { configId: option.id, value: selection.modelId } : { modelId: selection.modelId }, { chosen: true })
+      if (prefs.mode || prefs.bypass) {
+        const modeOp = this.modeConfigurationFor(session, prefs.mode, this.isBypassPreferences(prefs))
+        if (modeOp) {
+          const wireOp = { ...modeOp }
+          delete wireOp.sessionId
+          await this.manager.configure(session, wireOp)
         }
-        if (effectiveEffort !== undefined) {
-          const updates = resolveLiveThinkingUpdates(session.configOptions, effectiveEffort, facts)
-          for (const update of updates) {
-            const liveOpt = session.configOptions?.find(item => item?.id === update.configId && item.category === 'thought_level' && item.type === 'select')
-            if (!liveOpt) throw new Error('The connected CLI did not advertise the selected reasoning option')
-            const list = (liveOpt.options ?? []).flatMap(group => group.options ?? [group])
-            if (!list.some(item => item.value === update.value)) throw new Error(`Unsupported reasoning value "${update.value}" for ${liveOpt.id}`)
-            if (liveOpt.currentValue !== update.value) await this.manager.configure(session, { configId: liveOpt.id, value: update.value })
+      }
+
+      let facts = null
+      if (model && model !== DEFAULT_MODEL) {
+        facts = modelDetails(provider, model)
+        try {
+          const selection = reasoningSelection(facts, effectiveEffort)
+          const option = session.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')
+          const current = option ? option.currentValue : session.models?.currentModelId
+          if (current !== selection.modelId) {
+            await this.manager.configure(session, option ? { configId: option.id, value: selection.modelId } : { modelId: selection.modelId }, { chosen: true })
           }
-        }
-      } catch (error) {
-        throw new Error(`${provider.label} did not switch to model "${model}"${effectiveEffort === undefined ? '' : ` with reasoning effort "${effectiveEffort}"`}: ${error.message}. Refresh models in ACP Workbench → Providers, or choose CLI default. No prompt was sent.`, { cause: error })
-      }
-    } else if (effort !== undefined) {
-      throw new Error('Choose an explicit ACP model to set reasoning effort. No prompt was sent.')
-    }
-
-    for (const [configId, rawValue] of Object.entries(mergedOptions)) {
-      const liveOpt = session.configOptions?.find(item => item?.id === configId && item.category !== 'model' && item.category !== 'mode' && item.category !== 'thought_level')
-      if (!liveOpt) {
-        if (configId === 'context') {
-          const liveModelId = session.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')?.currentValue
-            ?? session.models?.currentModelId
-          const liveModel = liveModelId
-            ? session.models?.availableModels?.find(item => item?.modelId === liveModelId)
-            : null
-          const ctxOpt = contextOptionFromMeta(liveModel?._meta)
-          const coerced = coerceOptionValue(ctxOpt, rawValue)
-          const currentContext = coerceOptionValue(ctxOpt, liveContextValueFromMeta(liveModel?._meta)) ?? ctxOpt?.defaultValue
-          if (coerced !== undefined && currentContext !== coerced) {
-            await this.manager.configure(session, { configId: 'context', value: coerced })
+          if (effectiveEffort !== undefined) {
+            const updates = resolveLiveThinkingUpdates(session.configOptions, effectiveEffort, facts)
+            for (const update of updates) {
+              const liveOpt = session.configOptions?.find(item => item?.id === update.configId && item.category === 'thought_level' && item.type === 'select')
+              if (!liveOpt) throw new Error('The connected CLI did not advertise the selected reasoning option')
+              const list = (liveOpt.options ?? []).flatMap(group => group.options ?? [group])
+              if (!list.some(item => item.value === update.value)) throw new Error(`Unsupported reasoning value "${update.value}" for ${liveOpt.id}`)
+              if (liveOpt.currentValue !== update.value) await this.manager.configure(session, { configId: liveOpt.id, value: update.value })
+            }
           }
+        } catch (error) {
+          throw new Error(`${provider.label} did not switch to model "${model}"${effectiveEffort === undefined ? '' : ` with reasoning effort "${effectiveEffort}"`}: ${error.message}. Refresh models in ACP Workbench → Providers, or choose CLI default. No prompt was sent.`, { cause: error })
         }
-        continue
+      } else if (effort !== undefined) {
+        throw new Error('Choose an explicit ACP model to set reasoning effort. No prompt was sent.')
       }
-      const coerced = coerceOptionValue(liveOpt, rawValue)
-      if (coerced === undefined) continue
-      if (liveOpt.type === 'boolean') {
-        if (Boolean(liveOpt.currentValue) !== coerced) {
+
+      for (const [configId, rawValue] of Object.entries(mergedOptions)) {
+        const liveOpt = session.configOptions?.find(item => item?.id === configId && item.category !== 'model' && item.category !== 'mode' && item.category !== 'thought_level')
+        if (!liveOpt) {
+          if (configId === 'context') {
+            const liveModelId = session.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')?.currentValue
+              ?? session.models?.currentModelId
+            const liveModel = liveModelId
+              ? session.models?.availableModels?.find(item => item?.modelId === liveModelId)
+              : null
+            const ctxOpt = contextOptionFromMeta(liveModel?._meta)
+            const coerced = coerceOptionValue(ctxOpt, rawValue)
+            const currentContext = coerceOptionValue(ctxOpt, liveContextValueFromMeta(liveModel?._meta)) ?? ctxOpt?.defaultValue
+            if (coerced !== undefined && currentContext !== coerced) {
+              await this.manager.configure(session, { configId: 'context', value: coerced })
+            }
+          }
+          continue
+        }
+        const coerced = coerceOptionValue(liveOpt, rawValue)
+        if (coerced === undefined) continue
+        if (liveOpt.type === 'boolean') {
+          if (Boolean(liveOpt.currentValue) !== coerced) {
+            await this.manager.configure(session, { configId: liveOpt.id, value: coerced })
+          }
+          continue
+        }
+        if (liveOpt.currentValue !== coerced) {
           await this.manager.configure(session, { configId: liveOpt.id, value: coerced })
         }
-        continue
       }
-      if (liveOpt.currentValue !== coerced) {
-        await this.manager.configure(session, { configId: liveOpt.id, value: coerced })
-      }
+    } finally {
+      releaseLease?.()
     }
   }
 

@@ -389,6 +389,45 @@ export function taskBelongsToDesk(desk, registry, task, sessionDeskMap) {
   return !standaloneClaimed
 }
 
+const LIVE_ATTENTION_REASONS = new Set(['approval', 'question'])
+
+function isLiveAttention(rt) {
+  return Boolean(rt && rt.state === 'needs_attention' && LIVE_ATTENTION_REASONS.has(rt.reason))
+}
+
+function runtimeStateRank(state) {
+  if (state === 'needs_attention') return 3
+  if (state === 'running') return 2
+  if (state === 'ready') return 1
+  return 0
+}
+
+export function selectTaskRuntime(task, sessions) {
+  const linked = Array.isArray(task?.sessionIds) ? task.sessionIds : []
+  const primaryId = typeof task?.primarySessionId === 'string' && task.primarySessionId && linked.includes(task.primarySessionId)
+    ? task.primarySessionId
+    : null
+  let best = null
+  const consider = sid => {
+    const rt = sessions?.[sid]
+    if (!rt) return
+    if (!best || runtimeStateRank(rt.state) > runtimeStateRank(best.rt.state)) {
+      best = { sid, rt }
+    }
+  }
+  if (primaryId) {
+    consider(primaryId)
+    for (const sid of linked) {
+      if (sid === primaryId) continue
+      const rt = sessions?.[sid]
+      if (isLiveAttention(rt) || rt?.state === 'running') consider(sid)
+    }
+  } else {
+    for (const sid of linked) consider(sid)
+  }
+  return best
+}
+
 export function collectOverviewBucketsForDesk(desk, registry, boardState, runtimeSnapshot, allDispatches = []) {
   const projects = boardState?.projects ?? []
   const stages = boardState?.stages ?? []
@@ -422,7 +461,6 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
     const identifier = `${key}-${task.number}`
     const linked = Array.isArray(task.sessionIds) ? task.sessionIds : []
     const isClosed = stage?.category === 'completed' || stage?.category === 'cancelled'
-    let best = null
     for (const sid of linked) {
       const rt = sessions[sid]
       const ownerDesk = rt?.deskId ?? sessionDeskMap.get(sid) ?? null
@@ -440,14 +478,10 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
           updatedAt: rt?.updatedAt ?? task.updatedAt,
         })
       }
-      if (!rt) continue
-      if (!best) best = { sid, rt }
-      else {
-        const rank = s => (s === 'needs_attention' ? 3 : s === 'running' ? 2 : s === 'ready' ? 1 : 0)
-        if (rank(rt.state) > rank(best.rt.state)) best = { sid, rt }
-      }
     }
-    if (isClosed || !best) continue
+    if (isClosed) continue
+    const best = selectTaskRuntime(task, sessions)
+    if (!best) continue
     const row = {
       taskId: task.id,
       identifier,

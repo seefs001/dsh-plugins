@@ -3020,6 +3020,45 @@ export function applyOp(state, op, ctx = {}) {
   }
 }
 
+const LIVE_ATTENTION_REASONS = new Set(['approval', 'question'])
+
+function isLiveAttention(rt) {
+  return Boolean(rt && rt.state === 'needs_attention' && LIVE_ATTENTION_REASONS.has(rt.reason))
+}
+
+function runtimeStateRank(state) {
+  if (state === 'needs_attention') return 3
+  if (state === 'running') return 2
+  if (state === 'ready') return 1
+  return 0
+}
+
+export function selectTaskRuntime(task, runtimeMap) {
+  const linked = Array.isArray(task?.sessionIds) ? task.sessionIds : []
+  const primaryId = typeof task?.primarySessionId === 'string' && task.primarySessionId && linked.includes(task.primarySessionId)
+    ? task.primarySessionId
+    : null
+  let best = null
+  const consider = sid => {
+    const rt = runtimeMap?.[sid]
+    if (!rt) return
+    if (!best || runtimeStateRank(rt.state) > runtimeStateRank(best.state)) {
+      best = { ...rt, sessionId: sid }
+    }
+  }
+  if (primaryId) {
+    consider(primaryId)
+    for (const sid of linked) {
+      if (sid === primaryId) continue
+      const rt = runtimeMap?.[sid]
+      if (isLiveAttention(rt) || rt?.state === 'running') consider(sid)
+    }
+  } else {
+    for (const sid of linked) consider(sid)
+  }
+  return best
+}
+
 export function queryTasks(state, filters = {}, runtimeMap = {}) {
   const stageById = new Map(state.stages.map(s => [s.id, s]))
   const projectRef = filters.projectId ?? filters.project
@@ -3058,8 +3097,8 @@ export function queryTasks(state, filters = {}, runtimeMap = {}) {
       if (filters.sessionId && !task.sessionIds.includes(filters.sessionId)) return false
       if (filters.parentTaskId !== undefined && task.parentTaskId !== filters.parentTaskId) return false
       if (filters.runtime) {
-        const hasMatch = task.sessionIds.some(sid => runtimeMap[sid]?.state === filters.runtime)
-        if (!hasMatch) return false
+        const effective = selectTaskRuntime(task, runtimeMap)
+        if (effective?.state !== filters.runtime) return false
       }
       if (query) {
         const idText = taskIdentifier(state, task).toLowerCase()
