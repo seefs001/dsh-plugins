@@ -1,3 +1,5 @@
+import { Script } from 'node:vm'
+
 export const CODEMODE_STRING_GUIDANCE = [
   'These JavaScript rules apply inside codemode to every string argument: shell commands, file contents, edit text, paths, regex/glob patterns, and MCP fields. Ordinary quoted strings cannot contain literal line breaks or unescaped matching quotes.',
   'Use String.raw template literals for literal backslashes or nested quotes when the text contains neither backticks nor ${...}. Ordinary JS strings interpret escapes: \\n becomes a newline, \\t a tab, and \\d loses its backslash. Use ordinary escapes only when that conversion is intended.',
@@ -24,81 +26,204 @@ const CODEMODE_GLOBALS = new Set([
   'ALL_TOOLS', 'searchTools', 'describeTool', 'describeNamespace',
 ])
 const MISSING_TOOL_PROXY_RE = /^Script error:\nTypeError:\s*tools\.\S+\s+(?:does not exist|is a namespace, not a tool)/m
-const RUNTIME_SHAPE_TYPEERROR_RE = /^Script error:\nTypeError:\s*(?:.+ is not a function|Cannot read properties of undefined)/m
+const RUNTIME_SHAPE_TYPEERROR_RE = /^Script error:\nTypeError:\s*(?:.+ is not a function|Cannot read properties of undefined|.+ is not iterable)/m
+const JSON_PARSE_SYNTAX_RE = /^Script error:\nSyntaxError:[^\n]*\bJSON\b|at JSON\.parse\b/m
+const NESTED_ESCAPE_ERROR_RE = /^Script error:\nError:\s*(?:rg: regex parse error:|failed to parse jq expression\b)/m
+const UNTERMINATED_TEMPLATE_RE = /^Script error:\nSyntaxError:\s*Unterminated template literal\b/m
+const UNEXPECTED_CLOSE_BRACE_RE = /^Script error:\nSyntaxError:\s*Unexpected token '\}'/m
+const STACK_LOC_RE = /\bat codemode\.js:(\d+):(\d+)\b/
+const STRING_METHOD_TYPEERROR_RE = /\b(?:includes|startsWith|endsWith|match|toLowerCase|toUpperCase|indexOf|slice|trim|split) is not a function\b/
+const WRAPPER_PREFIX_LEN = '(async () => {'.length
+const MAX_PARSE_CHECK_CHARS = 200_000
+const EXCERPT_HALF_WINDOW = 80
+
+function appendGuidance(result, text) {
+  return {
+    ...result,
+    content: [...result.content, { type: 'text', text }],
+  }
+}
+
+function compileAsyncBody(source) {
+  return new Script(`(async () => {\n${source}\n})`)
+}
+
+function parseAsyncBodyError(source) {
+  if (typeof source !== 'string' || source.length > MAX_PARSE_CHECK_CHARS) return null
+  try {
+    compileAsyncBody(source)
+    return null
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+function formatSourceExcerpt(code, lineNo, colNo) {
+  if (typeof code !== 'string' || !code || !Number.isInteger(lineNo) || lineNo < 1) return ''
+  const lines = code.split(/\r?\n/)
+  if (lineNo > lines.length) return ''
+  const rawLine = lines[lineNo - 1]
+  if (!rawLine) return ''
+  const hasOptionsHeader = lines[0]?.trimStart().startsWith('// @options:')
+  const adjustedCol = lineNo === 1 && !hasOptionsHeader ? Math.max(1, colNo - WRAPPER_PREFIX_LEN) : Math.max(1, colNo)
+  const index = Math.min(rawLine.length, Math.max(0, adjustedCol - 1))
+  const start = Math.max(0, index - EXCERPT_HALF_WINDOW)
+  const end = Math.min(rawLine.length, index + EXCERPT_HALF_WINDOW)
+  const prefix = start > 0 ? '…' : ''
+  const suffix = end < rawLine.length ? '…' : ''
+  const snippet = `${prefix}${rawLine.slice(start, end)}${suffix}`
+  return `Near line ${lineNo}, col ${adjustedCol}: ${JSON.stringify(snippet)}. `
+}
+
+function diagnoseWrapperEofBrace(code, lineNo) {
+  if (typeof code !== 'string' || !code) return ''
+  const lines = code.split(/\r?\n/)
+  const hitsSyntheticClose = Number.isInteger(lineNo)
+    && (lineNo > lines.length || (lineNo === lines.length && lines[lineNo - 1].trim() === ''))
+  if (!hitsSyntheticClose) return ''
+  const trimmed = code.trimEnd()
+  if (trimmed.endsWith('}') && parseAsyncBodyError(trimmed.slice(0, -1)) === null) {
+    return 'The error landed on the sandbox wrapper closing `}` because your script ends with an extra stray `}`. Remove the extra trailing `}` and resubmit. '
+  }
+  const detail = parseAsyncBodyError(trimmed)
+  if (detail && detail !== "Unexpected token '}'") {
+    return `The error landed on the sandbox wrapper closing \`}\` after your script (${detail}). Close every open \`(\`, \`[\`, and \`{\` before resubmitting. `
+  }
+  return 'The error landed on the sandbox wrapper closing `}` after your script (unbalanced `{`/`}`, `(`, or `[`). Check matching delimiters at the end of your script. '
+}
+
+function isLikelyTruncatedTemplate(code, errorText) {
+  if (typeof code !== 'string' || !code || !UNTERMINATED_TEMPLATE_RE.test(errorText)) return false
+  const trimmed = code.trimEnd()
+  return !/[;})\]]$/.test(trimmed)
+}
+
+function templateBacktickHint(code, errorLine) {
+  if (typeof code !== 'string' || !code.includes('`')) return ''
+  if (code.includes('String.raw`')) {
+    return 'Inner backticks (`) terminate String.raw`...` early and ${...} is still evaluated. Prefer tools.read/grep/find + pure JS over bash node -e, or avoid backticks inside embedded scripts and build multiline commands with [...].join("\\n"). '
+  }
+  const unescapedBackticks = code.match(/(?<!\\)`/g)?.length ?? 0
+  if (errorLine.includes('`') || unescapedBackticks % 2 === 1) {
+    return 'An unescaped backtick (`) inside a template literal terminates it early (note that `\\\\`` escapes the backslash and leaves the backtick unescaped). Escape inner backticks as `\\``, use ordinary quotes, or join lines with [...].join("\\n"). '
+  }
+  return ''
+}
 
 export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code = '') {
   if (!result.isError || signal?.aborted) return result
   const error = result.content.find(block => block.type === 'text' && /^Script error:\n/m.test(block.text))
   if (!error) return result
+
+  if (JSON_PARSE_SYNTAX_RE.test(error.text)) {
+    return appendGuidance(
+      result,
+      'Codemode JSON parse recovery\n'
+        + 'JSON.parse() failed on runtime data rather than JavaScript source syntax. '
+        + 'Tool results may be plain text, truncated with a header/footer, or partially sliced via offset/limit. '
+        + 'Inspect the actual prefix (for example text(raw.slice(0, 300))) or read the complete file/output before calling JSON.parse().',
+    )
+  }
+
+  if (NESTED_ESCAPE_ERROR_RE.test(error.text)) {
+    const isJq = error.text.includes('failed to parse jq expression')
+    return appendGuidance(
+      result,
+      'Codemode nested-tool escape recovery\n'
+        + 'Ordinary JavaScript strings and template literals consume one level of backslashes before passing arguments to nested tools (for example "\\(" becomes "(" and "\\\\." becomes "\\."). '
+        + (isJq
+          ? 'Inside jq filters, use String.raw`...` (without inner backticks or ${...}) or double-escape regex backslashes (such as "\\\\\\\\.") so jq receives valid JSON string escapes.'
+          : 'For tools.grep regex patterns, use String.raw`...` (without inner backticks or ${...}), double-escape regex metacharacters ("\\\\(", "\\\\{"), or pass literal: true when searching literal text.'),
+    )
+  }
+
   const zeroCalls = attemptedCalls === 0 && result.details?.calls?.length === 0
   if (zeroCalls && /^Script error:\n(?:SyntaxError|ReferenceError):/m.test(error.text)) {
     if (NODE_GLOBAL_REFERENCE_RE.test(error.text)) {
-      return {
-        ...result,
-        content: [...result.content, {
-          type: 'text',
-          text: 'Codemode sandbox environment recovery\n'
-            + 'No nested tool calls were made. MoeJS codemode is a pure JavaScript sandbox with no Node or Web APIs (no require, import, fs, path, os, process, Buffer, fetch, or timers). '
-            + 'Use await tools.read, tools.ls, tools.find, tools.grep, tools.edit, tools.write, or tools.bash for all I/O '
-            + '(read/ls/find/grep/edit/write resolve to strings; bash resolves to { output, exit_code, truncated, full_output_path? }, not .stdout). '
-            + 'Correct the cause before resubmitting codemode; do not repeat unchanged code, enable tools, or change permissions.',
-        }],
-      }
+      return appendGuidance(
+        result,
+        'Codemode sandbox environment recovery\n'
+          + 'No nested tool calls were made. MoeJS codemode is a pure JavaScript sandbox with no Node or Web APIs (no require, import, fs, path, os, process, Buffer, fetch, or timers). '
+          + 'Use await tools.read, tools.ls, tools.find, tools.grep, tools.edit, tools.write, or tools.bash for all I/O '
+          + '(read/ls/find/grep/edit/write resolve to strings; bash resolves to { output, exit_code, truncated, full_output_path? }, not .stdout). '
+          + 'Correct the cause before resubmitting codemode; do not repeat unchanged code, enable tools, or change permissions.',
+      )
     }
     const tdzMatch = TDZ_GLOBAL_SHADOW_RE.exec(error.text)
     const shadowedName = tdzMatch?.[1] ?? tdzMatch?.[2]
     if (shadowedName && CODEMODE_GLOBALS.has(shadowedName)) {
-      return {
-        ...result,
-        content: [...result.content, {
-          type: 'text',
-          text: 'Codemode global shadowing recovery\n'
-            + `No nested tool calls were made. Your script declared its own const/let \`${shadowedName}\`, which shadows the top-level global \`${shadowedName}\` from the start of the block. `
-            + `Rename the local variable (for example \`const ${shadowedName}Result = await ${shadowedName}(...)\`) and resubmit.`,
-        }],
-      }
+      return appendGuidance(
+        result,
+        'Codemode global shadowing recovery\n'
+          + `No nested tool calls were made. Your script declared its own const/let \`${shadowedName}\`, which shadows the top-level global \`${shadowedName}\` from the start of the block. `
+          + `Rename the local variable (for example \`const ${shadowedName}Result = await ${shadowedName}(...)\`) and resubmit.`,
+      )
     }
     const reference = /^Script error:\nReferenceError:/m.test(error.text)
-    const rawBacktickHint = !reference && typeof code === 'string' && code.includes('String.raw`')
-      ? 'Inner backticks (`) terminate String.raw`...` early and ${...} is still evaluated. Prefer tools.read/grep/find + pure JS over bash node -e, or avoid backticks inside embedded scripts and build multiline commands with [...].join("\\n"). '
-      : ''
-    return {
-      ...result,
-      content: [...result.content, {
-        type: 'text',
-        text: (reference ? 'Codemode JavaScript reference recovery\n' : 'Codemode JavaScript syntax recovery\n')
-          + 'No nested tool calls were made. '
-          + (reference
-            ? 'Check undeclared JavaScript names. If ${...} was intended as literal tool input, prevent JavaScript interpolation; String.raw still evaluates it. '
-            : `Use the reported location to correct the JavaScript source, or the input to JSON.parse/eval if the error arose there. ${rawBacktickHint}`)
-          + 'Correct the cause before resubmitting codemode with its existing input; do not repeat unchanged code, enable tools, or change permissions.\n\n'
-          + CODEMODE_STRING_GUIDANCE,
-      }],
+    if (!reference && isLikelyTruncatedTemplate(code, error.text)) {
+      const tail = JSON.stringify(code.slice(-120))
+      return appendGuidance(
+        result,
+        'Codemode JavaScript syntax recovery\n'
+          + `No nested tool calls were made. Your \`code\` argument appears truncated mid-template-literal (ending with ${tail}). `
+          + 'Under JSON tool-call transport, an unescaped `"` inside `code` can terminate the JSON string early and drop the rest of the script. '
+          + 'Re-emit the complete script cleanly, keep nested shell commands concise, and prefer tools.grep/find/read over complex shell quoting.',
+      )
     }
+    const locMatch = STACK_LOC_RE.exec(error.text)
+    const lineNo = locMatch ? Number(locMatch[1]) : null
+    const colNo = locMatch ? Number(locMatch[2]) : null
+    const lines = typeof code === 'string' ? code.split(/\r?\n/) : []
+    const errorLine = lineNo && lineNo >= 1 && lineNo <= lines.length ? lines[lineNo - 1] : ''
+    const wrapperHint = !reference && UNEXPECTED_CLOSE_BRACE_RE.test(error.text)
+      ? diagnoseWrapperEofBrace(code, lineNo)
+      : ''
+    if (wrapperHint) {
+      return appendGuidance(
+        result,
+        'Codemode JavaScript syntax recovery\n'
+          + `No nested tool calls were made. ${wrapperHint}`
+          + 'Do not repeat unchanged code, enable tools, or change permissions.',
+      )
+    }
+    const excerpt = !reference && lineNo !== null && colNo !== null
+      ? formatSourceExcerpt(code, lineNo, colNo)
+      : ''
+    const backtickHint = !reference ? templateBacktickHint(code, errorLine) : ''
+    return appendGuidance(
+      result,
+      (reference ? 'Codemode JavaScript reference recovery\n' : 'Codemode JavaScript syntax recovery\n')
+        + 'No nested tool calls were made. '
+        + (reference
+          ? 'Check undeclared JavaScript names. If ${...} was intended as literal tool input, prevent JavaScript interpolation; String.raw still evaluates it. '
+          : `${excerpt}${backtickHint}Use the reported location to correct the JavaScript source. `)
+        + 'Correct the cause before resubmitting codemode with its existing input; do not repeat unchanged code, enable tools, or change permissions.\n\n'
+        + CODEMODE_STRING_GUIDANCE,
+    )
   }
   if (MISSING_TOOL_PROXY_RE.test(error.text)) {
-    return {
-      ...result,
-      content: [...result.content, {
-        type: 'text',
-        text: 'Codemode tool lookup recovery\n'
-          + 'Reading a missing property on tools throws TypeError even with optional chaining (?.), and a namespace such as tools.mcp__<server> cannot be called directly as a function. '
-          + 'Use await api("<name>") or await api({ query }) (or "name" in tools / ALL_TOOLS) to inspect callable tools and namespaces first. '
-          + 'api, ALL_TOOLS, searchTools, describeTool, describeNamespace, store, load, text, image, and exit are top-level globals (not properties on tools).',
-      }],
-    }
+    return appendGuidance(
+      result,
+      'Codemode tool lookup recovery\n'
+        + 'Reading a missing property on tools throws TypeError even with optional chaining (?.), and a namespace such as tools.mcp__<server> cannot be called directly as a function. '
+        + 'Use await api("<name>") or await api({ query }) (or "name" in tools / ALL_TOOLS) to inspect callable tools and namespaces first. '
+        + 'api, ALL_TOOLS, searchTools, describeTool, describeNamespace, store, load, text, image, and exit are top-level globals (not properties on tools).',
+    )
   }
   if (RUNTIME_SHAPE_TYPEERROR_RE.test(error.text)) {
-    return {
-      ...result,
-      content: [...result.content, {
-        type: 'text',
-        text: 'Codemode return-shape recovery\n'
-          + 'Built-in return shapes: tools.read (text), tools.ls, tools.find, tools.grep, tools.edit, and tools.write resolve to strings (split ls/find/grep by "\\n"); '
-          + 'tools.bash resolves to { output, exit_code, truncated, full_output_path? } (not .stdout); '
-          + 'text() returns undefined. Use Promise.allSettled for speculative reads or paths.',
-      }],
-    }
+    const allToolsHint = typeof code === 'string' && code.includes('ALL_TOOLS') && STRING_METHOD_TYPEERROR_RE.test(error.text)
+      ? ' ALL_TOOLS entries are { name, description } objects (not strings): filter on t.name (e.g. ALL_TOOLS.filter(t => t.name.includes(...))) or use await api({ query }).'
+      : ''
+    const allSettledHint = typeof code === 'string' && code.includes('allSettled')
+      ? ' For Promise.allSettled(), verify item.status === "fulfilled" before reading item.value (rejected items have .reason and undefined .value).'
+      : ''
+    return appendGuidance(
+      result,
+      'Codemode return-shape recovery\n'
+        + 'Built-in return shapes: tools.read (text), tools.ls, tools.find, tools.grep, tools.edit, and tools.write resolve to strings (split ls/find/grep by "\\n"); '
+        + 'tools.bash resolves to { output, exit_code, truncated, full_output_path? } (not .stdout); '
+        + `text() returns undefined.${allToolsHint}${allSettledHint} Use Promise.allSettled for speculative reads or paths.`,
+    )
   }
   return result
 }
