@@ -56,7 +56,21 @@ window.__ModuleLoader__.load({
         envCwd: 'Working Directory',
         envCwdIso: 'Isolated desk folder',
         envMod: 'Default Worker Model',
+        envModH: 'Default model for tasks dispatched from this desk.',
         envModDef: 'Workspace default',
+        envModDefNamed: 'Workspace default ({name})',
+        modT: 'Models',
+        deskMod: 'Desk / Shift Model',
+        deskModH: 'Model for new and shifted desk chats. Leave auto to inherit the current shift.',
+        deskModDef: 'Auto (previous shift / default)',
+        deskModDefNamed: 'Auto (previous shift / {name})',
+        modLoad: 'Loading models…',
+        modNone: 'Default (model list unavailable)',
+        effL: 'Reasoning Effort',
+        effDef: 'Default effort',
+        effDefNamed: 'Default ({name})',
+        chipDesk: 'Desk',
+        chipWrk: 'Worker',
         envSk: 'Preferred Skills',
         fpL: 'Focus Prompt',
         fpP: 'Domain persona, rules, and review bar...',
@@ -153,7 +167,21 @@ window.__ModuleLoader__.load({
         envCwd: '工作目录',
         envCwdIso: '席位独立隔离目录',
         envMod: '默认 Worker 模型',
+        envModH: '本席位派发 Worker 任务时默认使用的模型。',
         envModDef: '跟随全局默认',
+        envModDefNamed: '跟随全局默认（{name}）',
+        modT: '模型配置',
+        deskMod: '总控值班模型',
+        deskModH: '新开或交接总控对话时使用的模型；留空则自动沿用当前班次或全局默认。',
+        deskModDef: '自动（沿用上一班次 / 默认）',
+        deskModDefNamed: '自动（沿用上一班次 / {name}）',
+        modLoad: '加载模型列表中…',
+        modNone: '默认（暂无法读取模型列表）',
+        effL: '思考强度',
+        effDef: '默认强度',
+        effDefNamed: '默认（{name}）',
+        chipDesk: '总控',
+        chipWrk: 'Worker',
         envSk: '偏好技能',
         fpL: '专属领域提示词',
         fpP: '填写该席位的领域规范、风格或验收标准…',
@@ -222,10 +250,39 @@ window.__ModuleLoader__.load({
       return parts.length <= 3 ? str : `…/${parts.slice(-3).join('/')}`
     }
 
-    const formatModelSel = sel => {
+    const formatModelSel = (sel, catalog = null) => {
       if (!sel || !sel.model) return ''
-      const eff = sel.reasoningEffort ? ` (${sel.reasoningEffort})` : ''
-      return `${sel.model}${eff}`
+      const key = sel.provider ? JSON.stringify({ provider: sel.provider, model: sel.model }) : ''
+      const info = key ? catalog?.modelMap?.get(key) ?? null : null
+      const name = info?.name || sel.model
+      const effortName = sel.reasoningEffort
+        ? (info?.reasoning?.efforts?.find(e => e.id === sel.reasoningEffort)?.name ?? sel.reasoningEffort)
+        : ''
+      return effortName ? `${name} (${effortName})` : name
+    }
+
+    const parseModelCatalog = value => {
+      const fallback = value?.default ?? null
+      const groups = Array.isArray(value?.groups) ? value.groups : []
+      let defaultName = fallback?.model ? `${fallback.model} · ${fallback.provider}` : ''
+      const modelMap = new Map()
+      const parsedGroups = []
+      for (const group of groups) {
+        if (!group?.id || !Array.isArray(group.models) || group.models.length === 0) continue
+        const groupName = group.name || group.id
+        const items = []
+        for (const model of group.models) {
+          if (!model?.id) continue
+          const key = JSON.stringify({ provider: group.id, model: model.id })
+          const name = model.name || model.id
+          const fullLabel = `${name} · ${groupName}`
+          if (fallback && group.id === fallback.provider && model.id === fallback.model) defaultName = fullLabel
+          modelMap.set(key, { ...model, name, providerName: groupName, fullLabel })
+          items.push({ key, id: model.id, name, fullLabel })
+        }
+        if (items.length > 0) parsedGroups.push({ id: group.id, name: groupName, items })
+      }
+      return { defaultName, fallback, modelMap, groups: parsedGroups }
     }
 
     const formatCronHuman = (tr, tf, cron) => {
@@ -289,7 +346,7 @@ window.__ModuleLoader__.load({
         IconChevronRightOutlineRegular, IconChevronUpOutlineRegular,
         IconCopyOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular,
         useLocaleRev, useSlice, useRowContextMenu, CosToastHost, findViewById, deskBoardTarget,
-        setSnap, refresh, fetchJson, enterActivePanel, toastOk, toastErr,
+        setSnap, refresh, fetchJson, loadModelCatalog, enterActivePanel, toastOk, toastErr,
         openSession, openBoard, openBoardTask, openBoardRoutine, openItemTarget,
         openDeskChat, triggerShift, syncInbox, triggerRetro, togglePauseDesk,
       } = api
@@ -298,8 +355,156 @@ window.__ModuleLoader__.load({
         return v === key ? tCore(key) : v
       }
       const btn = (p, ...c) => h(Button, { size: 'sm', ...p }, ...c)
+      let cachedCatalog = null
 
-      function DeskEditorModal({ mode, desk, state, onClose, onSaved }) {
+      function useModelCatalog() {
+        const [catalog, setCatalog] = React.useState(cachedCatalog)
+        React.useEffect(() => {
+          if (typeof loadModelCatalog !== 'function') {
+            setCatalog({ defaultName: '', fallback: null, modelMap: new Map(), groups: [] })
+            return undefined
+          }
+          let alive = true
+          void loadModelCatalog().then(val => {
+            if (!alive) return
+            const parsed = val ? parseModelCatalog(val) : { defaultName: '', fallback: null, modelMap: new Map(), groups: [] }
+            cachedCatalog = parsed
+            setCatalog(parsed)
+          }).catch(() => {
+            if (!alive) return
+            setCatalog(prev => prev ?? { defaultName: '', fallback: null, modelMap: new Map(), groups: [] })
+          })
+          return () => { alive = false }
+        }, [])
+        return catalog
+      }
+
+      function ModelPicker({
+        selection,
+        onChange,
+        catalog,
+        defaultEmptyLabel,
+        defaultNamedKey,
+        disabled = false,
+        align = 'start',
+        compact = false,
+        ariaLabel,
+      }) {
+        const [modelOpen, setModelOpen] = React.useState(false)
+        const [effortOpen, setEffortOpen] = React.useState(false)
+        const selectedKey = selection?.provider && selection?.model
+          ? JSON.stringify({ provider: selection.provider, model: selection.model })
+          : ''
+        const activeModel = selectedKey ? (catalog?.modelMap?.get(selectedKey) ?? null) : null
+        const efforts = Array.isArray(activeModel?.reasoning?.efforts) ? activeModel.reasoning.efforts : []
+        const savedEffort = selection?.reasoningEffort || ''
+        const showEffort = Boolean(selectedKey) && (efforts.length > 0 || Boolean(savedEffort))
+        const groups = catalog?.groups ?? []
+        const hasCatalogGroups = groups.length > 0
+        const defaultMenuLabel = catalog === null
+          ? t('modLoad')
+          : (catalog.defaultName
+            ? tf(t, defaultNamedKey, { name: catalog.defaultName })
+            : (hasCatalogGroups ? defaultEmptyLabel : t('modNone')))
+        const modelBtnLabel = selectedKey
+          ? (activeModel ? activeModel.fullLabel : `${selection.model} · ${selection.provider}`)
+          : (compact ? defaultEmptyLabel : defaultMenuLabel)
+
+        const modelItems = [{ id: '__default__', label: defaultMenuLabel }]
+        if (selectedKey && !activeModel) {
+          modelItems.push({ id: selectedKey, label: `${selection.model} · ${selection.provider}` })
+        }
+        for (const group of groups) {
+          modelItems.push({ type: 'separator', id: `sep:${group.id}` })
+          modelItems.push({ type: 'label', id: `lbl:${group.id}`, text: group.name })
+          for (const item of group.items) {
+            modelItems.push({ id: item.key, label: item.name })
+          }
+        }
+
+        const defEffortId = activeModel?.reasoning?.defaultEffort
+        const defEffortName = defEffortId ? (efforts.find(e => e.id === defEffortId)?.name ?? defEffortId) : ''
+        const defEffortLabel = defEffortName ? tf(t, 'effDefNamed', { name: defEffortName }) : t('effDef')
+        const effortBtnLabel = savedEffort
+          ? (efforts.find(e => e.id === savedEffort)?.name ?? savedEffort)
+          : defEffortLabel
+        const effortItems = [
+          { id: '__default__', label: defEffortLabel },
+          ...(savedEffort && !efforts.some(e => e.id === savedEffort) ? [{ id: savedEffort, label: savedEffort }] : []),
+          ...efforts.map(e => ({ id: e.id, label: e.name || e.id })),
+        ]
+
+        const modelDisabled = disabled || (!hasCatalogGroups && !selectedKey)
+
+        return h('div', { className: `cos-mp${compact ? ' is-c' : ''}` },
+          h(Menu, {
+            open: modelOpen && !modelDisabled,
+            onClose: () => setModelOpen(false),
+            portal: true,
+            dense: true,
+            align,
+            minWidthFromAnchor: true,
+            className: 'cos-mod-menu',
+            selectedId: selectedKey || '__default__',
+            anchor: btn({
+              variant: 'outline',
+              className: compact ? 'cos-mp-b' : 'cos-mp-f',
+              disabled: modelDisabled,
+              'aria-label': ariaLabel,
+              'aria-haspopup': 'menu',
+              'aria-expanded': modelOpen && !modelDisabled,
+              title: selectedKey ? `${selection.provider}/${selection.model}` : defaultMenuLabel,
+              onClick: () => setModelOpen(v => !v),
+            }, h('span', { className: 'cos-stxt' }, modelBtnLabel), h(IconChevronDownOutlineRegular, { size: 13 })),
+            items: modelItems,
+            onSelect: id => {
+              setModelOpen(false)
+              if (id === '__default__') {
+                if (selection) onChange(null)
+                return
+              }
+              const next = JSON.parse(id)
+              const nextModel = catalog?.modelMap?.get(id)
+              const nextEfforts = Array.isArray(nextModel?.reasoning?.efforts) ? nextModel.reasoning.efforts : []
+              const keepEffort = savedEffort && nextEfforts.some(e => e.id === savedEffort)
+              const nextSel = keepEffort ? { ...next, reasoningEffort: savedEffort } : next
+              if (selection && selection.provider === nextSel.provider && selection.model === nextSel.model && (selection.reasoningEffort || '') === (nextSel.reasoningEffort || '')) {
+                return
+              }
+              onChange(nextSel)
+            },
+          }),
+          showEffort ? h(Menu, {
+            open: effortOpen && !disabled,
+            onClose: () => setEffortOpen(false),
+            portal: true,
+            dense: true,
+            align,
+            minWidthFromAnchor: true,
+            selectedId: savedEffort || '__default__',
+            anchor: btn({
+              variant: 'outline',
+              className: 'cos-mp-e',
+              disabled,
+              'aria-label': t('effL'),
+              'aria-haspopup': 'menu',
+              'aria-expanded': effortOpen && !disabled,
+              title: `${t('effL')}: ${effortBtnLabel}`,
+              onClick: () => setEffortOpen(v => !v),
+            }, h('span', { className: 'cos-stxt' }, effortBtnLabel), h(IconChevronDownOutlineRegular, { size: 13 })),
+            items: effortItems,
+            onSelect: id => {
+              setEffortOpen(false)
+              const nextEffort = id === '__default__' ? '' : id
+              if (nextEffort === savedEffort) return
+              onChange(nextEffort
+                ? { provider: selection.provider, model: selection.model, reasoningEffort: nextEffort }
+                : { provider: selection.provider, model: selection.model })
+            },
+          }) : null)
+      }
+
+      function DeskEditorModal({ mode, desk, state, catalog, onClose, onSaved }) {
         const isEdit = mode === 'edit' && Boolean(desk)
         const [name, setName] = React.useState(isEdit ? desk.name : '')
         const [color, setColor] = React.useState(isEdit ? desk.color : DESK_COLORS[state.desks.length % DESK_COLORS.length])
@@ -308,6 +513,8 @@ window.__ModuleLoader__.load({
         const [projectIds, setProjectIds] = React.useState(isEdit ? [...(desk.projectIds ?? [])] : [])
         const [autoCreateProject, setAutoCreateProject] = React.useState(!isEdit)
         const [cwd, setCwd] = React.useState(isEdit ? (desk.cwd ?? '') : '')
+        const [defaultModelSelection, setDefaultModelSelection] = React.useState(isEdit ? (desk.defaultModelSelection ?? null) : null)
+        const [defaultWorkerModelSelection, setDefaultWorkerModelSelection] = React.useState(isEdit ? (desk.defaultWorkerModelSelection ?? null) : null)
         const [focusPrompt, setFocusPrompt] = React.useState(isEdit ? (desk.focusPrompt ?? '') : '')
         const [skillsRaw, setSkillsRaw] = React.useState(isEdit ? (desk.skillsHint ?? []).join(', ') : '')
         const [confirmDel, setConfirmDel] = React.useState(false)
@@ -334,7 +541,10 @@ window.__ModuleLoader__.load({
               projectIds: scope === 'projects' ? projectIds : [],
               transferOwnership: hasTransfer,
               ...(!isEdit && scope === 'standalone' ? { autoCreateProject } : {}),
-              cwd: cwd.trim() || null, focusPrompt: focusPrompt.trim(), skillsHint,
+              cwd: cwd.trim() || null,
+              defaultModelSelection,
+              defaultWorkerModelSelection,
+              focusPrompt: focusPrompt.trim(), skillsHint,
             }
             const res = await fetchJson('/chief-of-staff/desks', { method: 'POST', body })
             await refresh()
@@ -409,6 +619,30 @@ window.__ModuleLoader__.load({
             h('label', { className: 'cos-lb', htmlFor: 'cos-ed-cwd' }, t('dwL')),
             h(Input, { id: 'cos-ed-cwd', value: cwd, placeholder: t('dwP'), onChange: e => setCwd(e.target.value) })),
           h('div', { className: 'cos-fd' },
+            h('span', { className: 'cos-lb' }, t('deskMod')),
+            h(ModelPicker, {
+              selection: defaultModelSelection,
+              onChange: setDefaultModelSelection,
+              catalog,
+              defaultEmptyLabel: t('deskModDef'),
+              defaultNamedKey: 'deskModDefNamed',
+              disabled: busy,
+              ariaLabel: t('deskMod'),
+            }),
+            h('span', { className: 'cos-ht2' }, t('deskModH'))),
+          h('div', { className: 'cos-fd' },
+            h('span', { className: 'cos-lb' }, t('envMod')),
+            h(ModelPicker, {
+              selection: defaultWorkerModelSelection,
+              onChange: setDefaultWorkerModelSelection,
+              catalog,
+              defaultEmptyLabel: t('envModDef'),
+              defaultNamedKey: 'envModDefNamed',
+              disabled: busy,
+              ariaLabel: t('envMod'),
+            }),
+            h('span', { className: 'cos-ht2' }, t('envModH'))),
+          h('div', { className: 'cos-fd' },
             h('label', { className: 'cos-lb', htmlFor: 'cos-ed-focus' }, t('fpL')),
             h('textarea', { id: 'cos-ed-focus', className: 'cos-ta', rows: 4, value: focusPrompt, placeholder: t('fpP'), onChange: e => setFocusPrompt(e.target.value) })),
           h('div', { className: 'cos-fd' },
@@ -443,6 +677,7 @@ window.__ModuleLoader__.load({
         const [depthOpen, setDepthOpen] = React.useState(false)
         const [modalMode, setModalMode] = React.useState(null)
         const [saving, setSaving] = React.useState(false)
+        const modelCatalog = useModelCatalog()
         const mdLabels = React.useMemo(() => markdownLabels(t), [localeRev])
         const rowCtx = useRowContextMenu({
           tr: t,
@@ -520,7 +755,8 @@ window.__ModuleLoader__.load({
         const reviewRows = [...buckets.ready, ...awaitingReview]
         const settledRows = buckets.settledDispatched ?? []
         const boundProjects = state.allBoardProjects.filter(p => (desk.scope === 'projects' && desk.projectIds.includes(p.id)) || (desk.scope === 'standalone' && desk.defaultProjectId === p.id))
-        const workerModelLabel = formatModelSel(desk.defaultWorkerModelSelection)
+        const deskModelLabel = formatModelSel(desk.defaultModelSelection, modelCatalog)
+        const workerModelLabel = formatModelSel(desk.defaultWorkerModelSelection, modelCatalog)
         const wikiPagesRaw = Array.isArray(wiki?.pages) && wiki.pages.length > 0 ? wiki.pages : ['index.md']
         const wikiTree = groupWikiPages(t, wikiPagesRaw)
         const wikiCount = Array.isArray(wiki?.pages) ? wiki.pages.length : 0
@@ -634,11 +870,14 @@ window.__ModuleLoader__.load({
                   h(Tag, { tone: 'neutral' }, t(`sc_${desk.scope}`)),
                   desk.paused ? h(Tag, { tone: 'warning' }, t('paused')) : (desk.activeSessionId ? h(Tag, { tone: 'success' }, t('active')) : null)),
                 h('p', { className: 'cos-ps' }, desk.focusPrompt || t('sub')),
-                (boundProjects.length > 0 || workerModelLabel) ? h('div', { className: 'cos-meta' },
+                (boundProjects.length > 0 || deskModelLabel || workerModelLabel) ? h('div', { className: 'cos-meta' },
                   boundProjects.map(p => h('button', { key: p.id, type: 'button', className: 'cos-mchip is-lk', onClick: () => openBoard({ projectId: p.id }) },
                     colorDot(p.color || desk.color, 'cos-mdt'), h('span', null, `${p.key} · ${p.name}`))),
-                  workerModelLabel ? h('span', { className: 'cos-mchip', title: `${desk.defaultWorkerModelSelection.provider}/${workerModelLabel}` },
-                    h('span', { className: 'cos-mlbl' }, 'Worker'),
+                  deskModelLabel ? h('span', { className: 'cos-mchip', title: `${desk.defaultModelSelection.provider}/${desk.defaultModelSelection.model}${desk.defaultModelSelection.reasoningEffort ? ` (${desk.defaultModelSelection.reasoningEffort})` : ''}` },
+                    h('span', { className: 'cos-mlbl' }, t('chipDesk')),
+                    h('span', { className: 'cos-mval' }, deskModelLabel)) : null,
+                  workerModelLabel ? h('span', { className: 'cos-mchip', title: `${desk.defaultWorkerModelSelection.provider}/${desk.defaultWorkerModelSelection.model}${desk.defaultWorkerModelSelection.reasoningEffort ? ` (${desk.defaultWorkerModelSelection.reasoningEffort})` : ''}` },
+                    h('span', { className: 'cos-mlbl' }, t('chipWrk')),
                     h('span', { className: 'cos-mval' }, workerModelLabel)) : null) : null),
               h('div', { className: 'cos-pa' },
                 desk.paused
@@ -841,10 +1080,6 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'cos-env-item' },
                     h('span', { className: 'cos-env-k' }, t('envCwd')),
                     h('span', { className: `cos-env-v${desk.cwd ? ' cos-mn' : ''}`, title: desk.cwd || undefined }, desk.cwd ? shortPath(desk.cwd) : t('envCwdIso'))),
-                  h('div', { className: 'cos-env-item' },
-                    h('span', { className: 'cos-env-k' }, t('envMod')),
-                    h('span', { className: `cos-env-v${workerModelLabel ? ' cos-mn' : ''}`, title: workerModelLabel ? `${desk.defaultWorkerModelSelection.provider}/${workerModelLabel}` : undefined },
-                      workerModelLabel || t('envModDef'))),
                   desk.skillsHint?.length > 0 ? h('div', { className: 'cos-env-item' },
                     h('span', { className: 'cos-env-k' }, t('envSk')),
                     h('div', { className: 'cos-tgs' }, desk.skillsHint.map(s => h(Tag, { key: s, tone: 'outline' }, s)))) : null),
@@ -852,6 +1087,33 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'cos-env-k' }, t('fpL')),
                   h('p', { className: 'cos-fb' }, desk.focusPrompt || t('noFoc')))),
               btn({ variant: 'outline', onClick: () => setModalMode('edit') }, t('editD'))),
+              card(t('modT'), h('div', { className: 'cos-srl' },
+                h('div', { className: 'cos-sr' },
+                  h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('deskMod')), h('span', { className: 'cos-srh' }, t('deskModH'))),
+                  h(ModelPicker, {
+                    selection: desk.defaultModelSelection ?? null,
+                    onChange: next => void updateSettings({ defaultModelSelection: next }),
+                    catalog: modelCatalog,
+                    defaultEmptyLabel: t('deskModDef'),
+                    defaultNamedKey: 'deskModDefNamed',
+                    disabled: saving,
+                    align: 'end',
+                    compact: true,
+                    ariaLabel: t('deskMod'),
+                  })),
+                h('div', { className: 'cos-sr' },
+                  h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('envMod')), h('span', { className: 'cos-srh' }, t('envModH'))),
+                  h(ModelPicker, {
+                    selection: desk.defaultWorkerModelSelection ?? null,
+                    onChange: next => void updateSettings({ defaultWorkerModelSelection: next }),
+                    catalog: modelCatalog,
+                    defaultEmptyLabel: t('envModDef'),
+                    defaultNamedKey: 'envModDefNamed',
+                    disabled: saving,
+                    align: 'end',
+                    compact: true,
+                    ariaLabel: t('envMod'),
+                  })))),
               card(t('dutT'), h('div', { className: 'cos-srl' },
                 h('div', { className: 'cos-sr' },
                   h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('dutL')), h('span', { className: 'cos-srh' }, t('dutH'))),
@@ -889,7 +1151,7 @@ window.__ModuleLoader__.load({
                   onClick: () => openSession(sid),
                   action: IconRightUpOutlineRegular ? h('span', { className: 'cos-go-ic', 'aria-hidden': true }, h(IconRightUpOutlineRegular, { size: 14 })) : null,
                 })))), null, '', null, desk.historySessionIds.length) : null) : null),
-          modalMode ? h(DeskEditorModal, { mode: modalMode, desk: modalMode === 'edit' ? desk : null, state, onClose: () => setModalMode(null), onSaved: nextId => { if (nextId) setSnap({ selectedDeskId: nextId }) } }) : null,
+          modalMode ? h(DeskEditorModal, { mode: modalMode, desk: modalMode === 'edit' ? desk : null, state, catalog: modelCatalog, onClose: () => setModalMode(null), onSaved: nextId => { if (nextId) setSnap({ selectedDeskId: nextId }) } }) : null,
           rowCtx.overlay)
       }
     }
@@ -899,7 +1161,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.page.css': {
-        text: () => `.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,10px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-tc,.cos-kv,.cos-cnt{font-variant-numeric:tabular-nums}.cos-pr-i,.cos-pr-btn,.cos-st-ic,.cos-ec-ic,.cos-go-ic{display:inline-flex;align-items:center;justify-content:center}.cos-dtab,.cos-pr-a,.cos-ftabs,.cos-ptg,.cos-mchip,.cos-cht,.cos-st-tg,.cos-wk-it{display:inline-flex;align-items:center}.cos-dt-l{display:inline-block;border-radius:999px;flex:none;width:10px;height:10px}.cos-mdt{display:inline-block;border-radius:999px;flex:none;width:6px;height:6px}.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-stxt,.cos-wk-it-l,.cos-wk-bc,.cos-env-v,.cos-mval{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}.cos-ptg:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible,.cos-dtab:focus-visible,.cos-k.is-lk:focus-visible,.cos-mchip.is-lk:focus-visible,.cos-pr-btn:focus-visible,.cos-st-tg:focus-visible,.cos-wk-it:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ptg{padding:0;border:0;background:transparent;border-radius:var(--rx);cursor:pointer}.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fd,.cos-pl,.cos-wk-nav,.cos-wk-grp,.cos-wk-main,.cos-env-wrap,.cos-env-item,.cos-foc-box{display:flex;flex-direction:column;min-width:0}.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}.cos-in{max-width:960px;margin:0 auto;padding:20px 28px 44px;gap:16px}.cos-db-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:.5px solid var(--b2)}.cos-dts{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}.cos-dts::-webkit-scrollbar{display:none}.cos-new-btn{flex:none}.cos-cdh,.cos-phd,.cos-sr,.cos-pban,.cos-wk-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-phd{align-items:flex-start;gap:16px}.cos-ptr,.cos-pa,.cos-cda,.cos-tgs,.cos-fr,.cos-ea,.cos-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-cda{gap:6px;flex:none}.cos-cht{gap:8px;min-width:0}.cos-cnt{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--hv);color:var(--c3);font-size:11.5px;font-weight:500;line-height:1}.cos-cnt.is-w{background:color-mix(in srgb,var(--wn) 14%,transparent);color:var(--wn)}.cos-dtab{flex:none;gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px;transition:background .15s,color .15s}.cos-dtab.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}.cos-tc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:16px;text-align:center}.cos-tc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}.cos-pid{gap:6px;flex:1 1 300px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}.cos-ps{margin:0;color:var(--c2);max-width:640px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-meta{gap:6px;margin-top:2px}.cos-mchip{gap:6px;max-width:280px;height:24px;padding:0 8px;border-radius:var(--rx);border:.5px solid var(--b2);background:var(--bg1);color:var(--c2);font:inherit;font-size:12px;line-height:1}.cos-mchip.is-lk{cursor:pointer}.cos-mlbl{color:var(--c3);flex:none}.cos-pa{flex:none}.cos-tw{display:flex;align-items:center}.cos-seg{width:min(380px,100%)}.cos-ftabs{gap:4px}.cos-stk{gap:14px}.cos-pban{padding:10px 14px;border-radius:var(--rm);border:.5px solid color-mix(in srgb,var(--wn) 32%,var(--b2));background:color-mix(in srgb,var(--wn) 7%,var(--bg1))}.cos-pban-t{font-size:12.5px;color:var(--c2)}.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden}.cos-k{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left}.cos-k+.cos-k{border-left:.5px solid var(--b2)}.cos-k.is-lk{cursor:pointer;transition:background .15s}.cos-kv{font-size:20px;line-height:26px;font-weight:600;color:var(--c1)}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}.cos-k.is-z .cos-kv{color:var(--c3);font-weight:500}.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}.cos-cd{gap:12px;padding:16px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1)}.cos-icd{border-color:color-mix(in srgb,var(--pr) 26%,var(--b2))}.cos-icd.is-w{border-color:color-mix(in srgb,var(--wn) 36%,var(--b2))}.cos-cdhc{gap:2px}.cos-ch{margin:0;font-size:14px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}.cos-pls{gap:3px}.cos-pr{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 10px;border-radius:var(--rs);transition:background .15s}.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 8%,transparent);box-shadow:inset 2.5px 0 0 var(--wn)}.cos-pr-i{width:18px;height:18px;flex:none;color:var(--c3)}.cos-pr-m{gap:2px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}.cos-pr-a{gap:4px;flex:none}.cos-pr-btn{width:28px;height:28px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-pr-btn:disabled{opacity:.45;cursor:default}.cos-go-ic{width:24px;height:24px;color:var(--c3);opacity:.7}.cos-ec{display:flex;flex-direction:column;align-items:center;gap:8px;padding:44px 24px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);text-align:center}.cos-ec.is-p{border-color:color-mix(in srgb,var(--wn) 28%,var(--b2))}.cos-ec-ic{width:44px;height:44px;border-radius:999px;background:var(--bg2);border:.5px solid var(--b2);color:var(--c2);margin-bottom:4px}.cos-ec.is-p .cos-ec-ic{color:var(--wn);background:color-mix(in srgb,var(--wn) 10%,var(--bg2))}.cos-et{margin:0;font-size:15px;line-height:22px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:8px;justify-content:center}.cos-st-box{border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden}.cos-st-tg{width:100%;justify-content:flex-start;gap:8px;padding:11px 16px;border:0;background:transparent;color:var(--c2);font:inherit;font-size:13px;font-weight:500;cursor:pointer}.cos-st-ic{width:16px;height:16px;color:var(--c3);flex:none}.cos-st-lb{color:var(--c2)}.cos-st-ls{padding:0 12px 12px;border-top:.5px solid var(--b2);padding-top:8px}.cos-wk-shell{display:grid;grid-template-columns:240px minmax(0,1fr);border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden;min-height:420px}.cos-wk-nav{gap:10px;padding:12px;border-right:.5px solid var(--b2);background:var(--bg0)}.cos-wk-grp{gap:2px}.cos-wk-gl{padding:4px 8px 2px;font-size:11px;font-weight:600;color:var(--c3);text-transform:uppercase;letter-spacing:.03em}.cos-wk-it{width:100%;justify-content:flex-start;height:30px;padding:0 8px;border:0;border-radius:var(--rx);background:transparent;color:var(--c2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background .15s,color .15s}.cos-wk-it.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-wk-main{min-width:0}.cos-wk-hd{padding:10px 16px;border-bottom:.5px solid var(--b2);gap:10px;flex-wrap:nowrap}.cos-wk-hl{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}.cos-wk-mob{display:none;flex:none}.cos-wk-pk{max-width:200px;justify-content:space-between;gap:6px}.cos-wk-bc{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-wk-bd{padding:18px 22px 24px;min-width:0}.cos-md{max-width:72ch;font-size:13.5px;line-height:1.7}.cos-wk-pre{max-height:540px}.cos-wk-emp{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--c3)}.cos-pre{margin:0;padding:14px;border-radius:var(--rs);background:var(--bg0);border:.5px solid var(--b2);font-size:12px;line-height:1.55;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}.cos-mt{margin:0;color:var(--c3)}.cos-env-wrap{gap:14px}.cos-env-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px}.cos-env-item{gap:4px}.cos-env-k{font-size:11.5px;font-weight:500;color:var(--c3)}.cos-env-v{font-size:13px;color:var(--c1)}.cos-foc-box{gap:4px;padding-top:12px;border-top:.5px solid var(--b2)}.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b2)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}.cos-sb{justify-content:space-between;gap:8px;max-width:280px}.cos-sb.is-s{min-width:72px}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-sws{display:flex;align-items:center;gap:8px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;border:0;cursor:pointer;padding:0;transition:transform .12s}.cos-swc[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg1),0 0 0 4px var(--c1);transform:scale(1.06)}.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);max-height:160px;overflow:auto}.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b3);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}.cos-dg{color:var(--er)}.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}@media (hover:hover){.cos-dtab:hover,.cos-wk-it:hover,.cos-pr:has(button.cos-pr-b):hover,.cos-k.is-lk:hover,.cos-mchip.is-lk:hover,.cos-pr-btn:hover:not(:disabled),.cos-st-tg:hover{background:var(--hv)}.cos-dtab:hover,.cos-wk-it:hover,.cos-pr-btn:hover:not(:disabled),.cos-mchip.is-lk:hover,.cos-st-tg:hover{color:var(--c1)}.cos-pr.is-w:has(button.cos-pr-b):hover{background:color-mix(in srgb,var(--wn) 13%,transparent)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@container (max-width:680px){.cos-wk-shell{grid-template-columns:minmax(0,1fr);min-height:320px}.cos-wk-nav,.cos-wk-bc{display:none}.cos-wk-mob{display:flex}.cos-wk-bd{padding:14px 16px 20px}}@media (max-width:600px){.cos-in{padding:14px 16px 32px;gap:14px}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}.cos-k+.cos-k{border-left:0}.cos-k:nth-child(even){border-left:.5px solid var(--b2)}.cos-k:nth-child(n+3){border-top:.5px solid var(--b2)}.cos-pr{padding:6px 8px}}@media (pointer:coarse){.cos-ta{font-size:16px}}`,
+        text: () => `.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,10px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-tc,.cos-kv,.cos-cnt{font-variant-numeric:tabular-nums}.cos-pr-i,.cos-pr-btn,.cos-st-ic,.cos-ec-ic,.cos-go-ic{display:inline-flex;align-items:center;justify-content:center}.cos-dtab,.cos-pr-a,.cos-ftabs,.cos-ptg,.cos-mchip,.cos-cht,.cos-st-tg,.cos-wk-it{display:inline-flex;align-items:center}.cos-dt-l{display:inline-block;border-radius:999px;flex:none;width:10px;height:10px}.cos-mdt{display:inline-block;border-radius:999px;flex:none;width:6px;height:6px}.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-stxt,.cos-wk-it-l,.cos-wk-bc,.cos-env-v,.cos-mval{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}.cos-ptg:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible,.cos-dtab:focus-visible,.cos-k.is-lk:focus-visible,.cos-mchip.is-lk:focus-visible,.cos-pr-btn:focus-visible,.cos-st-tg:focus-visible,.cos-wk-it:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ptg{padding:0;border:0;background:transparent;border-radius:var(--rx);cursor:pointer}.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fd,.cos-pl,.cos-wk-nav,.cos-wk-grp,.cos-wk-main,.cos-env-wrap,.cos-env-item,.cos-foc-box{display:flex;flex-direction:column;min-width:0}.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}.cos-in{max-width:960px;margin:0 auto;padding:20px 28px 44px;gap:16px}.cos-db-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:.5px solid var(--b2)}.cos-dts{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}.cos-dts::-webkit-scrollbar{display:none}.cos-new-btn{flex:none}.cos-cdh,.cos-phd,.cos-sr,.cos-pban,.cos-wk-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-phd{align-items:flex-start;gap:16px}.cos-ptr,.cos-pa,.cos-cda,.cos-tgs,.cos-fr,.cos-ea,.cos-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-cda{gap:6px;flex:none}.cos-cht{gap:8px;min-width:0}.cos-cnt{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--hv);color:var(--c3);font-size:11.5px;font-weight:500;line-height:1}.cos-cnt.is-w{background:color-mix(in srgb,var(--wn) 14%,transparent);color:var(--wn)}.cos-dtab{flex:none;gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px;transition:background .15s,color .15s}.cos-dtab.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}.cos-tc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:16px;text-align:center}.cos-tc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}.cos-pid{gap:6px;flex:1 1 300px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}.cos-ps{margin:0;color:var(--c2);max-width:640px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-meta{gap:6px;margin-top:2px}.cos-mchip{gap:6px;max-width:280px;height:24px;padding:0 8px;border-radius:var(--rx);border:.5px solid var(--b2);background:var(--bg1);color:var(--c2);font:inherit;font-size:12px;line-height:1}.cos-mchip.is-lk{cursor:pointer}.cos-mlbl{color:var(--c3);flex:none}.cos-pa{flex:none}.cos-tw{display:flex;align-items:center}.cos-seg{width:min(380px,100%)}.cos-ftabs{gap:4px}.cos-stk{gap:14px}.cos-pban{padding:10px 14px;border-radius:var(--rm);border:.5px solid color-mix(in srgb,var(--wn) 32%,var(--b2));background:color-mix(in srgb,var(--wn) 7%,var(--bg1))}.cos-pban-t{font-size:12.5px;color:var(--c2)}.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden}.cos-k{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left}.cos-k+.cos-k{border-left:.5px solid var(--b2)}.cos-k.is-lk{cursor:pointer;transition:background .15s}.cos-kv{font-size:20px;line-height:26px;font-weight:600;color:var(--c1)}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}.cos-k.is-z .cos-kv{color:var(--c3);font-weight:500}.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}.cos-cd{gap:12px;padding:16px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1)}.cos-icd{border-color:color-mix(in srgb,var(--pr) 26%,var(--b2))}.cos-icd.is-w{border-color:color-mix(in srgb,var(--wn) 36%,var(--b2))}.cos-cdhc{gap:2px}.cos-ch{margin:0;font-size:14px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}.cos-pls{gap:3px}.cos-pr{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 10px;border-radius:var(--rs);transition:background .15s}.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 8%,transparent);box-shadow:inset 2.5px 0 0 var(--wn)}.cos-pr-i{width:18px;height:18px;flex:none;color:var(--c3)}.cos-pr-m{gap:2px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}.cos-pr-a{gap:4px;flex:none}.cos-pr-btn{width:28px;height:28px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-pr-btn:disabled{opacity:.45;cursor:default}.cos-go-ic{width:24px;height:24px;color:var(--c3);opacity:.7}.cos-ec{display:flex;flex-direction:column;align-items:center;gap:8px;padding:44px 24px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);text-align:center}.cos-ec.is-p{border-color:color-mix(in srgb,var(--wn) 28%,var(--b2))}.cos-ec-ic{width:44px;height:44px;border-radius:999px;background:var(--bg2);border:.5px solid var(--b2);color:var(--c2);margin-bottom:4px}.cos-ec.is-p .cos-ec-ic{color:var(--wn);background:color-mix(in srgb,var(--wn) 10%,var(--bg2))}.cos-et{margin:0;font-size:15px;line-height:22px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:8px;justify-content:center}.cos-st-box{border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden}.cos-st-tg{width:100%;justify-content:flex-start;gap:8px;padding:11px 16px;border:0;background:transparent;color:var(--c2);font:inherit;font-size:13px;font-weight:500;cursor:pointer}.cos-st-ic{width:16px;height:16px;color:var(--c3);flex:none}.cos-st-lb{color:var(--c2)}.cos-st-ls{padding:0 12px 12px;border-top:.5px solid var(--b2);padding-top:8px}.cos-wk-shell{display:grid;grid-template-columns:240px minmax(0,1fr);border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden;min-height:420px}.cos-wk-nav{gap:10px;padding:12px;border-right:.5px solid var(--b2);background:var(--bg0)}.cos-wk-grp{gap:2px}.cos-wk-gl{padding:4px 8px 2px;font-size:11px;font-weight:600;color:var(--c3);text-transform:uppercase;letter-spacing:.03em}.cos-wk-it{width:100%;justify-content:flex-start;height:30px;padding:0 8px;border:0;border-radius:var(--rx);background:transparent;color:var(--c2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background .15s,color .15s}.cos-wk-it.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-wk-main{min-width:0}.cos-wk-hd{padding:10px 16px;border-bottom:.5px solid var(--b2);gap:10px;flex-wrap:nowrap}.cos-wk-hl{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}.cos-wk-mob{display:none;flex:none}.cos-wk-pk{max-width:200px;justify-content:space-between;gap:6px}.cos-wk-bc{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-wk-bd{padding:18px 22px 24px;min-width:0}.cos-md{max-width:72ch;font-size:13.5px;line-height:1.7}.cos-wk-pre{max-height:540px}.cos-wk-emp{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--c3)}.cos-pre{margin:0;padding:14px;border-radius:var(--rs);background:var(--bg0);border:.5px solid var(--b2);font-size:12px;line-height:1.55;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}.cos-mt{margin:0;color:var(--c3)}.cos-env-wrap{gap:14px}.cos-env-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px}.cos-env-item{gap:4px}.cos-env-k{font-size:11.5px;font-weight:500;color:var(--c3)}.cos-env-v{font-size:13px;color:var(--c1)}.cos-foc-box{gap:4px;padding-top:12px;border-top:.5px solid var(--b2)}.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b2)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}.cos-sb{justify-content:space-between;gap:8px;max-width:280px}.cos-sb.is-s{min-width:72px}.cos-mp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.cos-mp.is-c{justify-content:flex-end}.cos-mp-b{justify-content:space-between;gap:8px;max-width:260px}.cos-mp-e{justify-content:space-between;gap:6px;min-width:108px;max-width:170px}.cos-mp-f{flex:1 1 200px;max-width:100%;justify-content:space-between;gap:8px}.cos-mod-menu{max-height:min(340px,60dvh);overflow-y:auto}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-sws{display:flex;align-items:center;gap:8px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;border:0;cursor:pointer;padding:0;transition:transform .12s}.cos-swc[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg1),0 0 0 4px var(--c1);transform:scale(1.06)}.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);max-height:160px;overflow:auto}.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b3);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}.cos-dg{color:var(--er)}.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}@media (hover:hover){.cos-dtab:hover,.cos-wk-it:hover,.cos-pr:has(button.cos-pr-b):hover,.cos-k.is-lk:hover,.cos-mchip.is-lk:hover,.cos-pr-btn:hover:not(:disabled),.cos-st-tg:hover{background:var(--hv)}.cos-dtab:hover,.cos-wk-it:hover,.cos-pr-btn:hover:not(:disabled),.cos-mchip.is-lk:hover,.cos-st-tg:hover{color:var(--c1)}.cos-pr.is-w:has(button.cos-pr-b):hover{background:color-mix(in srgb,var(--wn) 13%,transparent)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@container (max-width:680px){.cos-wk-shell{grid-template-columns:minmax(0,1fr);min-height:320px}.cos-wk-nav,.cos-wk-bc{display:none}.cos-wk-mob{display:flex}.cos-wk-bd{padding:14px 16px 20px}}@media (max-width:600px){.cos-in{padding:14px 16px 32px;gap:14px}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}.cos-k+.cos-k{border-left:0}.cos-k:nth-child(even){border-left:.5px solid var(--b2)}.cos-k:nth-child(n+3){border-top:.5px solid var(--b2)}.cos-pr{padding:6px 8px}}@media (pointer:coarse){.cos-ta{font-size:16px}}`,
       },
     },
   }),

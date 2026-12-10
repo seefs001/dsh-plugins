@@ -67,7 +67,7 @@ export function staggeredNightlyCron(deskId, baseHour = 3, dayOfWeek = 0, spread
   return `${offset} ${hour} * * ${dow}`
 }
 
-function normalizeModelSelection(raw) {
+export function normalizeModelSelection(raw) {
   if (!raw || typeof raw !== 'object') return null
   const provider = typeof raw.provider === 'string' ? raw.provider.trim() : ''
   const model = typeof raw.model === 'string' ? raw.model.trim() : ''

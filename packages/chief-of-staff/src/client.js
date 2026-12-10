@@ -550,11 +550,18 @@ window.__ModuleLoader__.load({
 
     return {
       name: NS,
-      inject: ['locale', 'slots', 'remote', 'sessions', 'uiWorkspace'],
+      inject: ['locale', 'slots', 'remote', 'remote.models', 'sessions', 'uiWorkspace'],
       apply(ctx) {
         const offLocale = ctx.locale.register(NS, COPY)
         const t = ctx.locale.bind(NS)
         const getFetch = () => (isFn(globalThis.fetch) ? globalThis.fetch.bind(globalThis) : (ctx.get('remote')?.fetch?.bind(ctx.get('remote')) ?? null))
+        const loadModelCatalog = async () => {
+          const models = ctx.remote?.models ?? ctx.get('remote')?.models
+          if (!isFn(models?.catalog)) return null
+          const res = await models.catalog()
+          if (!res?.ok) throw new Error(res?.error?.message || 'Model catalog unavailable')
+          return res.value
+        }
 
         let mutationSeq = 0
         let toastSeq = 0
@@ -906,9 +913,29 @@ window.__ModuleLoader__.load({
           return res
         })
 
-        const triggerShift = (deskId, handoffNote = '') => runBusy(async () => {
+        const triggerShift = (deskId, opts = '') => runBusy(async () => {
           const view = findViewById(snap, deskId)
-          const res = await fetchJson('/chief-of-staff/shift', { method: 'POST', body: { deskId: view?.desk?.id, handoffNote, sendKickoff: true } })
+          const extra = isStr(opts) ? { handoffNote: opts } : (opts || {})
+          const handoffNote = isStr(extra.handoffNote) ? extra.handoffNote : ''
+          const rawSel = extra.modelSelection
+          const modelSelection = rawSel && isStr(rawSel.provider) && rawSel.provider.trim() && isStr(rawSel.model) && rawSel.model.trim()
+            ? {
+                provider: rawSel.provider.trim(),
+                model: rawSel.model.trim(),
+                ...(isStr(rawSel.reasoningEffort) && rawSel.reasoningEffort.trim()
+                  ? { reasoningEffort: rawSel.reasoningEffort.trim() }
+                  : {}),
+              }
+            : undefined
+          const res = await fetchJson('/chief-of-staff/shift', {
+            method: 'POST',
+            body: {
+              deskId: view?.desk?.id,
+              handoffNote,
+              sendKickoff: extra.sendKickoff !== false,
+              ...(modelSelection ? { modelSelection } : {}),
+            },
+          })
           await refresh()
           if (res.sessionId) openSession(res.sessionId)
           toastOk(tf(t, 'okSh', { name: res.desk?.name || view?.desk?.name || '' }))
@@ -1796,7 +1823,7 @@ window.__ModuleLoader__.load({
           IconCopyOutlineRegular, IconFolderOpenOutlineRegular, IconPauseOutlineRegular,
           IconPlayOutlineRegular, IconRightUpOutlineRegular,
           useLocaleRev, useSlice, useRowContextMenu, CosToastHost, findViewById, deskBoardTarget,
-          setSnap, refresh, fetchJson, enterActivePanel, toastOk, toastErr,
+          setSnap, refresh, fetchJson, loadModelCatalog, enterActivePanel, toastOk, toastErr,
           openSession, openBoard, openBoardTask, openBoardRoutine, openItemTarget,
           openDeskChat, triggerShift, syncInbox, triggerRetro, togglePauseDesk,
           registerPageLocale(ns, copy) {

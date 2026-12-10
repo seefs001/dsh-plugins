@@ -24,6 +24,7 @@ import {
   findDeskById,
   isQuietBotResult,
   normalizeDesk,
+  normalizeModelSelection,
   projectClaimOwners,
   resolveDeskForEvent,
   resolveDeskForProject,
@@ -216,7 +217,12 @@ function parseCosActionDetails(raw) {
       actions.push({ ...base, sessionId, message })
     } else if (op === 'shift') {
       const handoffNote = cleanOptStr(item.handoffNote, 400)
-      actions.push({ ...base, ...(handoffNote ? { handoffNote } : {}) })
+      const modelSelection = normalizeModelSelection(item.modelSelection)
+      actions.push({
+        ...base,
+        ...(handoffNote ? { handoffNote } : {}),
+        ...(modelSelection ? { modelSelection } : {}),
+      })
     } else if (op === 'run_routine') {
       const routineId = cleanOptStr(item.routineId, 128)
       if (!routineId) {
@@ -241,6 +247,61 @@ function parseCosActionDetails(raw) {
 }
 
 const cosActionDetailsSchema = { safeParse: parseCosActionDetails }
+
+function parseModelSelectionInput(raw, fieldName = 'modelSelection') {
+  if (raw === undefined) return undefined
+  if (raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new CosHttpError(`${fieldName} must be an object or null`, 400, 'invalid_model_selection')
+  }
+  const provider = typeof raw.provider === 'string' ? raw.provider.trim() : ''
+  const model = typeof raw.model === 'string' ? raw.model.trim() : ''
+  if (!provider || !model) {
+    throw new CosHttpError(`${fieldName} must include a non-empty provider and model`, 400, 'invalid_model_selection')
+  }
+  if (raw.reasoningEffort !== undefined && raw.reasoningEffort !== null && typeof raw.reasoningEffort !== 'string') {
+    throw new CosHttpError(`${fieldName}.reasoningEffort must be a string`, 400, 'invalid_model_selection')
+  }
+  const effort = typeof raw.reasoningEffort === 'string' ? raw.reasoningEffort.trim() : ''
+  return { provider, model, ...(effort ? { reasoningEffort: effort } : {}) }
+}
+
+function isAcpProvider(provider) {
+  return typeof provider === 'string' && provider.startsWith('acp-')
+}
+
+function sameModelSelection(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.provider === b.provider
+    && a.model === b.model
+    && (a.reasoningEffort ?? '') === (b.reasoningEffort ?? '')
+}
+
+function extractSelectionFromEvents(events) {
+  if (!Array.isArray(events) || events.length === 0) return null
+  let lastUsed = null
+  let pending = null
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue
+    if (ev.type === 'model/selection') {
+      const sel = normalizeModelSelection(ev.data)
+      if (sel) pending = sel
+    } else if (ev.type === 'request/header') {
+      const header = ev.data?.header
+      const cfg = header?.config
+      const effort = header?.adapterDefaults?.reasoningEffort === true ? undefined : cfg?.reasoningEffort
+      const used = normalizeModelSelection(
+        cfg ? { provider: cfg.provider, model: cfg.model, ...(effort ? { reasoningEffort: effort } : {}) } : null,
+      )
+      if (used) {
+        lastUsed = used
+        if (sameModelSelection(pending, used)) pending = null
+      }
+    }
+  }
+  return pending ?? lastUsed
+}
 
 function sendJson(res, status, payload, extraHeaders = {}) {
   if (res.writableEnded || res.destroyed) return
@@ -1164,7 +1225,79 @@ export function apply(ctx) {
     }
   }
 
-  const applyDeskSessionDefaults = async (sessionId, desk) => {
+  const readSessionModelSelection = async sessionId => {
+    if (!sessionId) return null
+    const liveAgent = ctx.get?.('agents')?.get?.(sessionId) ?? null
+    const liveSel = normalizeModelSelection(liveAgent?.model?.current?.())
+    if (liveSel) return liveSel
+    const liveSess = ctx.get?.('sessions')?.get?.(sessionId)
+    if (typeof liveSess?.snapshotEvents === 'function') {
+      const folded = extractSelectionFromEvents(liveSess.snapshotEvents())
+      if (folded) return folded
+    }
+    const sq = ctx.get?.('sessionQuery')
+    if (typeof sq?.readSession === 'function') {
+      const snap = await sq.readSession(sessionId).catch(() => null)
+      const folded = extractSelectionFromEvents(snap?.events)
+      if (folded) return folded
+    }
+    return null
+  }
+
+  const resolveModelForApply = async (rawSel, { strict = false } = {}) => {
+    const selection = normalizeModelSelection(rawSel)
+    if (!selection) return { selection: null, warning: null }
+    const llm = ctx.get?.('llm')
+    if (typeof llm?.resolveCallConfig !== 'function') {
+      return { selection, warning: null }
+    }
+    try {
+      await llm.resolveCallConfig(selection)
+      return { selection, warning: null }
+    } catch (err) {
+      const isAcp = isAcpProvider(selection.provider)
+      const isEffortErr = err?.code === 'UNSUPPORTED_REASONING_EFFORT'
+      const isNoAdapter = err?.code === 'NO_ADAPTER'
+      const knownProviders = typeof llm?.listProviders === 'function' ? llm.listProviders() : null
+      const providerRegistered = Array.isArray(knownProviders)
+        ? knownProviders.some(p => p?.id === selection.provider)
+        : !isNoAdapter
+
+      if (isAcp && !providerRegistered) {
+        ctx.logger?.warn?.(`chief-of-staff: ACP provider "${selection.provider}" is not registered on llm; applying model selection directly`)
+        return { selection, warning: err?.message ?? String(err) }
+      }
+
+      if (selection.reasoningEffort && (isEffortErr || isAcp)) {
+        if (strict && !isAcp && isEffortErr) {
+          throw new CosHttpError(err?.message || 'Unsupported reasoning effort for model', 400, 'invalid_model_selection')
+        }
+        const withoutEffort = { provider: selection.provider, model: selection.model }
+        try {
+          await llm.resolveCallConfig(withoutEffort)
+          ctx.logger?.warn?.(`chief-of-staff: dropped unsupported reasoningEffort "${selection.reasoningEffort}" for ${selection.provider}/${selection.model}`)
+          return { selection: withoutEffort, warning: err?.message ?? String(err) }
+        } catch {}
+      }
+
+      if (isAcp && !strict && selection.model !== 'default') {
+        const acpDefault = { provider: selection.provider, model: 'default' }
+        try {
+          await llm.resolveCallConfig(acpDefault)
+          ctx.logger?.warn?.(`chief-of-staff: ACP model ${selection.provider}/${selection.model} unavailable; falling back to CLI default`)
+          return { selection: acpDefault, warning: err?.message ?? String(err) }
+        } catch {}
+      }
+
+      if (strict) {
+        throw new CosHttpError(err?.message || 'Model selection unavailable', 400, 'invalid_model_selection')
+      }
+      ctx.logger?.warn?.(`chief-of-staff: failed to validate model selection ${selection.provider}/${selection.model}: ${err?.message ?? err}`)
+      return { selection: null, warning: err?.message ?? String(err) }
+    }
+  }
+
+  const applyDeskSessionDefaults = async (sessionId, desk, { modelSelection = null, explicitModel = false } = {}) => {
     if (desk.defaultRoleId) {
       const rolesBridge = globalThis[ROLES_BRIDGE_KEY]
       if (typeof rolesBridge?.assignSessionRole === 'function') {
@@ -1175,20 +1308,27 @@ export function apply(ctx) {
         }
       }
     }
-    if (desk.defaultModelSelection) {
-      try {
-        let agent = ctx.get?.('agents')?.get?.(sessionId) ?? null
-        if (!agent && typeof ctx.sessionController.resolveAgent === 'function') {
-          const resolved = await ctx.sessionController.resolveAgent(sessionId)
-          if (resolved && !('error' in resolved)) agent = resolved.agent
-        }
-        if (agent?.model?.select) {
-          await ctx.get?.('llm')?.resolveCallConfig?.(desk.defaultModelSelection)
-          agent.model.select(desk.defaultModelSelection)
-        }
-      } catch (err) {
-        ctx.logger?.warn?.(`chief-of-staff: failed to apply desk model selection: ${err?.message ?? err}`)
+    const targetModel = normalizeModelSelection(modelSelection) ?? desk.defaultModelSelection ?? null
+    if (!targetModel) return null
+    try {
+      let agent = ctx.get?.('agents')?.get?.(sessionId) ?? null
+      if (!agent && typeof ctx.sessionController.resolveAgent === 'function') {
+        const resolved = await ctx.sessionController.resolveAgent(sessionId)
+        if (resolved && !('error' in resolved)) agent = resolved.agent ?? resolved
       }
+      if (!agent?.model?.select) {
+        if (explicitModel) throw new CosHttpError('Unable to resolve agent for model selection', 500, 'model_apply_failed')
+        return null
+      }
+      const { selection: effective } = await resolveModelForApply(targetModel, { strict: explicitModel })
+      if (!effective) return null
+      agent.model.select(effective)
+      await Promise.resolve(ctx.get?.('sessions')?.flush?.(agent.session)).catch(() => {})
+      return effective
+    } catch (err) {
+      if (explicitModel) throw err
+      ctx.logger?.warn?.(`chief-of-staff: failed to apply desk model selection: ${err?.message ?? err}`)
+      return null
     }
   }
 
@@ -1291,7 +1431,7 @@ export function apply(ctx) {
     }
   }
 
-  const createFreshCosSession = async desk => {
+  const createFreshCosSession = async (desk, { modelSelection = null, explicitModel = false } = {}) => {
     const cwd = await resolveDeskCwd(desk)
     const wsCtrl = ctx.get?.('workspaceController')
     const wsCreated = await Promise.resolve(wsCtrl?.create?.({ path: cwd })).catch(() => null)
@@ -1302,16 +1442,18 @@ export function apply(ctx) {
     )
     const sessionId = created?.sessionId || requestedSessionId
     await ensureDeskSessionTitle(sessionId, desk, { force: true })
-    await applyDeskSessionDefaults(sessionId, desk)
-    return { sessionId, cwd }
+    const appliedModel = await applyDeskSessionDefaults(sessionId, desk, { modelSelection, explicitModel })
+    return { sessionId, cwd, modelSelection: appliedModel }
   }
 
-  const activateDesk = async ({ deskId, projectId, sessionId: explicitSid, createNew = false, sendInitialBrief = false } = {}) => {
+  const activateDesk = async ({ deskId, projectId, sessionId: explicitSid, createNew = false, sendInitialBrief = false, modelSelection } = {}) => {
     await ensureReady()
+    const explicitModel = parseModelSelectionInput(modelSelection, 'modelSelection')
     const targetDesk = resolveTargetDesk({ deskId, projectId }, null, { strictDeskId: Boolean(deskId) })
     let targetSid = typeof explicitSid === 'string' && explicitSid.trim() ? explicitSid.trim() : ''
     let created = false
     let selfHealed = false
+    let appliedModel = null
 
     if (createNew || !targetSid) {
       if (!createNew && targetDesk.activeSessionId) {
@@ -1319,14 +1461,30 @@ export function apply(ctx) {
         if (alive) {
           targetSid = targetDesk.activeSessionId
         } else {
-          const fresh = await createFreshCosSession(targetDesk)
+          if (explicitModel) await resolveModelForApply(explicitModel, { strict: true })
+          const inheritedModel = !explicitModel && !targetDesk.defaultModelSelection
+            ? await readSessionModelSelection(targetDesk.activeSessionId)
+            : null
+          const fresh = await createFreshCosSession(targetDesk, {
+            modelSelection: explicitModel ?? targetDesk.defaultModelSelection ?? inheritedModel,
+            explicitModel: Boolean(explicitModel),
+          })
           targetSid = fresh.sessionId
+          appliedModel = fresh.modelSelection
           created = true
           selfHealed = true
         }
       } else {
-        const fresh = await createFreshCosSession(targetDesk)
+        if (explicitModel) await resolveModelForApply(explicitModel, { strict: true })
+        const inheritedModel = !explicitModel && !targetDesk.defaultModelSelection && targetDesk.activeSessionId
+          ? await readSessionModelSelection(targetDesk.activeSessionId)
+          : null
+        const fresh = await createFreshCosSession(targetDesk, {
+          modelSelection: explicitModel ?? targetDesk.defaultModelSelection ?? inheritedModel,
+          explicitModel: Boolean(explicitModel),
+        })
         targetSid = fresh.sessionId
+        appliedModel = fresh.modelSelection
         created = true
       }
     }
@@ -1389,14 +1547,21 @@ export function apply(ctx) {
       ).catch(() => {})
     }
 
-    return { ok: true, deskId: updatedDesk.id, sessionId: targetSid, previousSessionId: prevSid, created, selfHealed, desk: updatedDesk }
+    return { ok: true, deskId: updatedDesk.id, sessionId: targetSid, previousSessionId: prevSid, created, selfHealed, ...(created ? { modelSelection: appliedModel } : {}), desk: updatedDesk }
   }
 
-  const shiftDesk = async ({ deskId, handoffNote = '', sendKickoff = true } = {}, callerSessionId = null) => {
+  const shiftDesk = async ({ deskId, handoffNote = '', sendKickoff = true, modelSelection } = {}, callerSessionId = null) => {
     await ensureReady()
+    const explicitModel = parseModelSelectionInput(modelSelection, 'modelSelection')
+    if (explicitModel) await resolveModelForApply(explicitModel, { strict: true })
     const targetDesk = resolveTargetDesk({ deskId }, callerSessionId, { strictDeskId: Boolean(deskId) })
     const prevSid = targetDesk.activeSessionId
     let carriedQueued = 0
+
+    const inheritedModel = !explicitModel && !targetDesk.defaultModelSelection && prevSid
+      ? await readSessionModelSelection(prevSid)
+      : null
+    const targetModel = explicitModel ?? targetDesk.defaultModelSelection ?? inheritedModel ?? null
 
     const queuedUserTexts = []
     if (prevSid) {
@@ -1412,7 +1577,10 @@ export function apply(ctx) {
       }
     }
 
-    const fresh = await createFreshCosSession(targetDesk)
+    const fresh = await createFreshCosSession(targetDesk, {
+      modelSelection: targetModel,
+      explicitModel: Boolean(explicitModel),
+    })
     const newSid = fresh.sessionId
     registry = await store.updateRegistry(cur => ({
       ...cur,
@@ -1480,6 +1648,7 @@ export function apply(ctx) {
       deskId: updatedDesk.id,
       sessionId: newSid,
       previousSessionId: prevSid,
+      modelSelection: fresh.modelSelection ?? null,
       handedOverWorkers: inFlightDispatched,
       carriedQueuedMessages: carriedQueued,
       desk: updatedDesk,
@@ -1787,6 +1956,9 @@ export function apply(ctx) {
         }
       }
 
+      const defaultModelSelection = parseModelSelectionInput(body.defaultModelSelection, 'defaultModelSelection')
+      const defaultWorkerModelSelection = parseModelSelectionInput(body.defaultWorkerModelSelection, 'defaultWorkerModelSelection')
+
       const newDesk = normalizeDesk({
         ...body,
         id,
@@ -1796,6 +1968,8 @@ export function apply(ctx) {
         projectIds: finalProjectIds,
         defaultProjectId,
         cwd: customCwd,
+        ...(defaultModelSelection !== undefined ? { defaultModelSelection } : {}),
+        ...(defaultWorkerModelSelection !== undefined ? { defaultWorkerModelSelection } : {}),
       }, id)
 
       const transferSet = new Set(conflicts.map(c => c.projectId))
@@ -1829,6 +2003,8 @@ export function apply(ctx) {
           throw new CosHttpError(`maxDispatchDepth must be between 1 and ${MAX_DISPATCH_DEPTH_CAP}`, 400, 'invalid_depth')
         }
       }
+      const nextDefaultModel = parseModelSelectionInput(body.defaultModelSelection, 'defaultModelSelection')
+      const nextDefaultWorkerModel = parseModelSelectionInput(body.defaultWorkerModelSelection, 'defaultWorkerModelSelection')
 
       let mergedDesk = null
       let prevDeskName = ''
@@ -1870,8 +2046,8 @@ export function apply(ctx) {
           ...(body.focusPrompt !== undefined ? { focusPrompt: body.focusPrompt } : {}),
           ...(body.skillsHint !== undefined ? { skillsHint: body.skillsHint } : {}),
           ...(body.defaultRoleId !== undefined ? { defaultRoleId: body.defaultRoleId } : {}),
-          ...(body.defaultModelSelection !== undefined ? { defaultModelSelection: body.defaultModelSelection } : {}),
-          ...(body.defaultWorkerModelSelection !== undefined ? { defaultWorkerModelSelection: body.defaultWorkerModelSelection } : {}),
+          ...(nextDefaultModel !== undefined ? { defaultModelSelection: nextDefaultModel } : {}),
+          ...(nextDefaultWorkerModel !== undefined ? { defaultWorkerModelSelection: nextDefaultWorkerModel } : {}),
           ...(body.autoWakePolicy !== undefined ? { autoWakePolicy: body.autoWakePolicy } : {}),
           ...(body.maxDispatchDepth !== undefined ? { maxDispatchDepth: Number(body.maxDispatchDepth) } : {}),
           ...(typeof body.foldSettledDispatched === 'boolean' ? { foldSettledDispatched: body.foldSettledDispatched } : {}),
@@ -2523,6 +2699,17 @@ export function apply(ctx) {
         type: 'object',
         properties: {
           handoffNote: { type: 'string', description: 'Short handoff note for the incoming shift.' },
+          modelSelection: {
+            type: 'object',
+            description: 'Optional model override for the incoming shift session (overrides desk default and previous shift model).',
+            properties: {
+              provider: { type: 'string' },
+              model: { type: 'string' },
+              reasoningEffort: { type: 'string' },
+            },
+            required: ['provider', 'model'],
+            additionalProperties: false,
+          },
         },
         additionalProperties: false,
       },
@@ -2532,7 +2719,11 @@ export function apply(ctx) {
       },
       async execute(args, exec) {
         const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
-        return shiftDesk({ handoffNote: args?.handoffNote ?? '', sendKickoff: true }, sid)
+        return shiftDesk({
+          handoffNote: args?.handoffNote ?? '',
+          sendKickoff: true,
+          ...(args?.modelSelection !== undefined ? { modelSelection: args.modelSelection } : {}),
+        }, sid)
       },
     }), 'chief-of-staff: cos_shift tool')
 
@@ -2696,6 +2887,7 @@ export function apply(ctx) {
           ...(deskId ? { deskId } : {}),
           handoffNote: item.handoffNote || '',
           sendKickoff: true,
+          ...(item.modelSelection ? { modelSelection: item.modelSelection } : {}),
         }, callerSessionId)
         return toJsonClean({
           ok: true,
@@ -2897,6 +3089,7 @@ export function apply(ctx) {
           deskId: body.deskId,
           handoffNote: typeof body.handoffNote === 'string' ? body.handoffNote : '',
           sendKickoff: body.sendKickoff !== false,
+          ...(body.modelSelection !== undefined ? { modelSelection: body.modelSelection } : {}),
         })
         sendJson(res, 200, result)
       } catch (err) {
