@@ -59,6 +59,20 @@ const DSH_FS_CANONICAL_FNS = [
   'attachDshFsHostRuntime',
 ]
 
+const SESSION_LIFECYCLE_FNS = [
+  'setBoundedMap',
+  'addBoundedSet',
+  'normalizeArchivedSessionIds',
+  'isReapingToCold',
+  'classifyAbnormalTurnEnd',
+  'classifyColdSessionEvents',
+  'hasPendingInbox',
+  'hasActiveSubagents',
+  'createBus',
+  'getSessionLifecycleBus',
+  'attachSessionLifecycleBus',
+]
+
 const SHARED_SYMBOL_PARITY = [
   {
     scope: 'packages/task-board',
@@ -67,22 +81,16 @@ const SHARED_SYMBOL_PARITY = [
     functions: ['replaceKickoffVars', 'renderKickoffTemplate'],
   },
   {
-    scope: 'panel-nav bus',
+    scope: 'session-lifecycle.v1 bus',
     files: [
-      'packages/acp-workbench/src/client.js',
-      'packages/cheat-sheet/src/client.js',
-      'packages/chief-of-staff/src/client.js',
-      'packages/config-backup/src/client.js',
-      'packages/memorial/src/client.js',
-      'packages/paseo-hub/src/client.js',
-      'packages/prompt-shortcut/src/client.js',
-      'packages/roles/src/client.js',
-      'packages/session-groups/src/client.js',
-      'packages/task-board/src/client.js',
-      'packages/tool-lens/src/client.js',
-      'packages/workspace-manager/src/client.js',
+      'packages/bark-notify/lib/session-lifecycle.js',
+      'packages/chief-of-staff/lib/session-lifecycle.js',
+      'packages/memorial/lib/session-lifecycle.js',
+      'packages/paseo-hub/lib/session-lifecycle.js',
+      'packages/session-groups/lib/session-lifecycle.js',
+      'packages/task-board/lib/session-lifecycle.js',
     ],
-    functions: ['getPanelNavBus'],
+    functions: SESSION_LIFECYCLE_FNS,
   },
   {
     scope: 'dsh-fs client-events bus',
@@ -400,7 +408,90 @@ for (const [pkgName, entries] of slotsByPkg) {
   }
 }
 
-for (const group of SHARED_SYMBOL_PARITY) {
+const ownPanelIdsByDir = new Map()
+for (const entry of runtimeSlots) {
+  if (entry.name === 'sidebar.panellist' && typeof entry.id === 'string' && entry.id) {
+    if (!ownPanelIdsByDir.has(entry.dir)) ownPanelIdsByDir.set(entry.dir, new Set())
+    ownPanelIdsByDir.get(entry.dir).add(entry.id)
+  }
+}
+
+const panelNavFiles = []
+for (const dir of packageDirs) {
+  const srcDir = join(PACKAGES, dir, 'src')
+  const ownPanelIds = ownPanelIdsByDir.get(dir) ?? new Set()
+  const clientSrcFiles = collectSourceFiles(srcDir)
+  let pkgHasPanelNav = false
+
+  for (const file of clientSrcFiles) {
+    const rel = file.slice(ROOT.length)
+    const src = readFileSync(file, 'utf8')
+    const definesPanelNav = /(?:^|\n)[ \t]*(?:export\s+)?function\s+getPanelNavBus\b/.test(src)
+    if (definesPanelNav) {
+      panelNavFiles.push(rel)
+      if (src.includes('dsh-plugins.panel-nav.v1')) pkgHasPanelNav = true
+    }
+
+    const constStrings = new Map()
+    for (const m of src.matchAll(/\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*['"]([^'"]+)['"]/g)) {
+      constStrings.set(m[1], m[2])
+    }
+
+    for (const m of src.matchAll(/\.selectPanel\s*(?:\?\.)?\s*\(/g)) {
+      const callBlock = extractBalancedBlock(src, m.index, '(', ')')
+      if (!callBlock) continue
+      const openIdx = callBlock.indexOf('(')
+      const argText = callBlock.slice(openIdx + 1, -1).trim()
+      if (!argText || argText === 'undefined') {
+        fail(rel, 'selectPanel() must not be called without an argument; pass null to return to conversation, own panel ID, or route cross-panel jumps via getPanelNavBus()?.navigate(panelId, target)')
+        continue
+      }
+      if (argText === 'null') continue
+      const strMatch = /^['"]([^'"]+)['"]$/.exec(argText)
+      if (strMatch) {
+        const literalId = strMatch[1]
+        if (literalId === 'conversation') {
+          fail(rel, 'use selectPanel(null) to return to conversation instead of selectPanel("conversation")')
+          continue
+        }
+        if (ownPanelIds.has(literalId)) continue
+      } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(argText)) {
+        const resolved = constStrings.get(argText)
+        if (resolved && ownPanelIds.has(resolved)) continue
+      }
+
+      const preceding = src.slice(Math.max(0, m.index - 280), m.index)
+      const hasNavFallback = /\bgetPanelNavBus\s*\(\s*\)\??\.navigate\s*\(/.test(preceding)
+        && /!\s*[A-Za-z_$][A-Za-z0-9_$]*\??\.handled\b/.test(preceding)
+      if (!hasNavFallback) {
+        fail(rel, `cross-panel selectPanel(${argText}) must route through getPanelNavBus()?.navigate(panelId, target) and only call selectPanel() as a !res?.handled fallback`)
+      }
+    }
+  }
+
+  if (ownPanelIds.size > 0 && !pkgHasPanelNav) {
+    fail(`packages/${dir}`, 'registers sidebar.panellist without integrating panel-nav.v1 (getPanelNavBus)')
+  }
+}
+
+const discoveredSessionLifecycleFiles = packageDirs
+  .map(dir => `packages/${dir}/lib/session-lifecycle.js`)
+  .filter(rel => existsSync(join(ROOT, rel)))
+
+const parityGroups = [
+  ...SHARED_SYMBOL_PARITY.map(group => {
+    if (group.scope !== 'session-lifecycle.v1 bus') return group
+    const files = [...new Set([...group.files, ...discoveredSessionLifecycleFiles])].toSorted()
+    return { ...group, files }
+  }),
+  {
+    scope: 'panel-nav bus',
+    files: [...new Set(panelNavFiles)].toSorted(),
+    functions: ['getPanelNavBus'],
+  },
+]
+
+for (const group of parityGroups) {
   const loaded = group.files.map(rel => ({ rel, src: readFileSync(join(ROOT, rel), 'utf8') }))
   for (const constName of group.consts ?? []) {
     const variants = new Map()
@@ -432,6 +523,47 @@ for (const group of SHARED_SYMBOL_PARITY) {
     if (variants.size > 1) {
       const desc = [...variants.values()].map(list => `[${list.join(', ')}]`).join(' vs ')
       fail(group.scope, `shared function "${fnName}" drifted across files: ${desc}; keep mirrored definitions identical`)
+    }
+  }
+}
+
+const LIFECYCLE_DUPLICATE_RE = /\b(?:waitForTreeWork|capacityOf|hasPendingInbox|hasActiveSubagents|waitingSubagents|erroredTurns|turnEpochs|needs_attention|classifyAbnormalTurnEnd)\b/
+const LIFECYCLE_RAW_TURN_END_RE = /\breason\??\.kind\b|['"](?:interrupted|blocked|max-tokens|completed|needs_attention)['"]|\b(?:inbox|subagent|attention|errored|notify)\b/i
+
+for (const dir of packageDirs) {
+  const libDir = join(PACKAGES, dir, 'lib')
+  const serverFiles = collectSourceFiles(libDir).filter(file => !/\/client(?:\.[^/]+)?\.js$/.test(file))
+  for (const file of serverFiles) {
+    const rel = file.slice(ROOT.length)
+    const src = readFileSync(file, 'utf8')
+
+    if (!file.endsWith('/session-lifecycle.js')) {
+      const usesLifecycleBus = /\b(?:attachSessionLifecycleBus|getSessionLifecycleBus)\b/.test(src)
+      for (const m of src.matchAll(/\.on\s*(?:\?\.)?\s*\(\s*['"]session\/event['"]\s*,/g)) {
+        const listener = extractBalancedBlock(src, m.index, '(', ')')
+        if (!listener || !/['"]turn\/end['"]/.test(listener)) continue
+        if (LIFECYCLE_DUPLICATE_RE.test(listener) || (!usesLifecycleBus && LIFECYCLE_RAW_TURN_END_RE.test(listener))) {
+          fail(rel, 'do not hand-roll turn/end lifecycle state tracking in session/event listeners; subscribe via lib/session-lifecycle.js (attachSessionLifecycleBus)')
+        }
+      }
+    }
+
+    for (const m of src.matchAll(/\.([A-Za-z_$][A-Za-z0-9_$]*Owner)\s*(?<![=!<>])=(?!=)\s*([^;\n]+)/g)) {
+      const ownerField = m[1]
+      if (/^(?:null|undefined)\b/.test(m[2].trim())) continue
+      const tail = src.slice(m.index, Math.min(src.length, m.index + 1800))
+      const injectMatch = /\b(?:ctx|scope)\.inject\s*(?:\?\.)?\s*\(/.exec(tail)
+      if (!injectMatch) continue
+      const between = tail.slice(0, injectMatch.index)
+      const beforeReleaseRe = new RegExp(`\\.effect\\s*(?:\\?\\.)?\\s*\\([\\s\\S]*?\\.${ownerField}\\s*(?<![=!<>])=(?!=)\\s*null\\b`)
+      if (beforeReleaseRe.test(between)) continue
+      const injectStart = m.index + injectMatch.index
+      const injectCall = extractBalancedBlock(src, injectStart, '(', ')') ?? ''
+      const afterInject = src.slice(injectStart + injectCall.length, Math.min(src.length, injectStart + injectCall.length + 500))
+      const releaseRe = new RegExp(`\\.${ownerField}\\s*(?<![=!<>])=(?!=)\\s*null\\b`)
+      if (releaseRe.test(injectCall) || (beforeReleaseRe.test(afterInject))) {
+        fail(rel, `singleton lock "${ownerField}" registers its release inside or after ctx.inject(); register ctx.effect() lock cleanup BEFORE ctx.inject() so early plugin unload cannot leak the lock`)
+      }
     }
   }
 }

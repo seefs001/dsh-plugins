@@ -1978,6 +1978,71 @@ const validUiPrimitives = {
               message: 'DSH ImageLightbox has no "open" prop; mount it conditionally instead.',
             })
           }
+        } else if (canonical === 'HoverCard') {
+          if (node.arguments.length > 2) {
+            context.report({
+              node: node.arguments[2],
+              message: 'DSH HoverCard does not accept positional children; pass the hover target via the "anchor" prop.',
+            })
+          }
+          const childrenProp = findObjectProperty(propsArg, 'children')
+          if (childrenProp) {
+            context.report({
+              node: childrenProp,
+              message: 'DSH HoverCard does not accept a "children" prop; pass the hover target via the "anchor" prop.',
+            })
+          }
+          const sideProp = findObjectProperty(propsArg, 'side')
+          if (sideProp) {
+            context.report({
+              node: sideProp,
+              message: 'DSH HoverCard has no "side" prop; placement is managed automatically (or via "variant").',
+            })
+          }
+          const titleProp = findObjectProperty(propsArg, 'title')
+          if (titleProp) {
+            context.report({
+              node: titleProp,
+              message: 'DSH HoverCard has no "title" prop and must not stack a native HTML title tooltip.',
+            })
+          }
+          const anchorProp = findObjectProperty(propsArg, 'anchor')
+          if (!hasSpread && !anchorProp) {
+            context.report({
+              node: propsArg,
+              message: 'DSH HoverCard requires an "anchor" prop.',
+            })
+          }
+          if (!hasSpread && !findObjectProperty(propsArg, 'content')) {
+            context.report({
+              node: propsArg,
+              message: 'DSH HoverCard requires a "content" prop.',
+            })
+          }
+          if (anchorProp) {
+            const anchorExpr = definedValue(context.sourceCode, unwrapChain(anchorProp.value))
+            if (anchorExpr?.type === 'CallExpression' && isCreateElementCall(anchorExpr)) {
+              const anchorProps = anchorExpr.arguments?.[1]
+              if (anchorProps?.type === 'ObjectExpression') {
+                const anchorTitle = findObjectProperty(anchorProps, 'title')
+                if (anchorTitle) {
+                  const v = anchorTitle.value
+                  const isSuppressed = (v?.type === 'Identifier' && v.name === 'undefined')
+                    || (v?.type === 'Literal' && (v.value === null || v.value === ''))
+                    || (v?.type === 'ConditionalExpression' && (
+                      (v.consequent?.type === 'Identifier' && v.consequent.name === 'undefined')
+                      || (v.alternate?.type === 'Identifier' && v.alternate.name === 'undefined')
+                    ))
+                  if (!isSuppressed) {
+                    context.report({
+                      node: anchorTitle,
+                      message: 'Do not stack a native HTML "title" attribute on a HoverCard anchor; it collides with the portaled HoverCard preview.',
+                    })
+                  }
+                }
+              }
+            }
+          }
         }
       },
     }
@@ -2185,6 +2250,17 @@ const validDswTokens = {
             message: `Unknown host theme token "${token}". Use a token defined in @deepseek-ai/dsh-client-ui-theme (scripts/dsh-theme-tokens.mjs).`,
           })
           return
+        }
+        if (token === '--dsw-alias-bg-module-platform') {
+          const prefix = text.slice(Math.max(0, match.index - 80), match.index)
+          const isHostFallback = /var\(\s*--dsw-alias-(?!bg-module-platform)[a-z0-9-]+\s*,\s*$/.test(prefix)
+          if (!isHostFallback) {
+            context.report({
+              node,
+              message: 'Do not use --dsw-alias-bg-module-platform directly (it is lighter than --dsw-alias-card-fill in dark mode and inverts inset surfaces). Use --dsw-alias-card-fill or --dsw-alias-bg-layer-1 (optionally keeping --dsw-alias-bg-module-platform only as a var() fallback).',
+            })
+            return
+          }
         }
       }
       if (text.includes('{')) {
@@ -2851,6 +2927,401 @@ const safeSidebarRowIcon = {
   },
 }
 
+const BAD_LOCALE_SNAPSHOT_PROPS = new Set(['lang', 'locale', 'language', 'current', 'code', 'id'])
+const USER_TEXT_FLAT_KEYS = ['id', 'start', 'end', 'data']
+
+function isLocaleSnapshotCall(node) {
+  const expr = unwrapChain(node)
+  if (expr?.type !== 'CallExpression') return false
+  const callee = unwrapChain(expr.callee)
+  if (callee?.type !== 'MemberExpression' || callee.computed || propName(callee.property) !== 'getSnapshot') return false
+  const obj = unwrapChain(callee.object)
+  return (obj?.type === 'Identifier' && obj.name === 'locale')
+    || (obj?.type === 'MemberExpression' && !obj.computed && propName(obj.property) === 'locale')
+}
+
+function isUseTabInfoCall(node) {
+  const expr = unwrapChain(node)
+  if (expr?.type !== 'CallExpression') return false
+  const callee = unwrapChain(expr.callee)
+  return (callee?.type === 'Identifier' && callee.name === 'useTabInfo')
+    || (callee?.type === 'MemberExpression' && !callee.computed && propName(callee.property) === 'useTabInfo')
+}
+
+function isUseTabInfoTabExpr(node) {
+  const expr = unwrapChain(node)
+  if (!expr) return false
+  if (expr.type === 'ConditionalExpression') {
+    return isUseTabInfoTabExpr(expr.consequent) || isUseTabInfoTabExpr(expr.alternate)
+  }
+  return expr.type === 'MemberExpression'
+    && !expr.computed
+    && propName(expr.property) === 'tab'
+    && isUseTabInfoCall(expr.object)
+}
+
+function enclosingLogicalText(node, source) {
+  let cur = node
+  while (cur?.parent && (
+    cur.parent.type === 'LogicalExpression'
+    || cur.parent.type === 'ChainExpression'
+    || cur.parent.type === 'ConditionalExpression'
+    || cur.parent.type === 'MemberExpression'
+  )) {
+    cur = cur.parent
+  }
+  return source.getText(cur)
+}
+
+const validClientHostContracts = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Enforce DSH client host contracts for userText.register() match return values, locale.getSnapshot().active, and useTabInfo().tab.navigation.params.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientFile(rel)) return {}
+
+    const source = context.sourceCode
+    const localeScopeStack = [new Set()]
+    const tabInfoScopeStack = [new Set()]
+    const tabObjScopeStack = [new Set()]
+
+    const hasScoped = (stack, name) => {
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (stack[i].has(name)) return true
+      }
+      return false
+    }
+    const enter = () => {
+      localeScopeStack.push(new Set())
+      tabInfoScopeStack.push(new Set())
+      tabObjScopeStack.push(new Set())
+    }
+    const exit = () => {
+      localeScopeStack.pop()
+      tabInfoScopeStack.pop()
+      tabObjScopeStack.pop()
+    }
+
+    function checkUserTextReturnExpr(expr, reportFallback) {
+      if (!expr) return
+      if (expr.type === 'Literal' && expr.value === null) {
+        context.report({
+          node: expr,
+          message: 'uiConversation.userText.register() match() must return undefined (not null) on miss; DSH host checks "node !== undefined" and crashes on null.',
+        })
+        return
+      }
+      if (expr.type === 'ConditionalExpression') {
+        checkUserTextReturnExpr(expr.consequent, expr)
+        checkUserTextReturnExpr(expr.alternate, expr)
+        return
+      }
+      if (expr.type === 'ArrayExpression') {
+        context.report({
+          node: expr,
+          message: 'uiConversation.userText.register() match() must return a single flat { id, start, end, data } object or undefined, not an array.',
+        })
+        return
+      }
+      if (expr.type === 'ObjectExpression') {
+        const hasSpread = expr.properties.some(p => p.type === 'SpreadElement')
+        if (hasSpread) return
+        const nodeProp = findObjectProperty(expr, 'node')
+        const missing = USER_TEXT_FLAT_KEYS.filter(k => !findObjectProperty(expr, k))
+        if (nodeProp && missing.length > 0) {
+          context.report({
+            node: nodeProp,
+            message: 'uiConversation.userText.register() match() must return a flat { id, start, end, data } object, not a nested { node: ... } wrapper.',
+          })
+          return
+        }
+        if (missing.length > 0) {
+          context.report({
+            node: expr ?? reportFallback,
+            message: `uiConversation.userText.register() match() candidate object is missing required field(s): ${missing.join(', ')}.`,
+          })
+        }
+      }
+    }
+
+    function checkUserTextRule(arg) {
+      const ruleObj = definedValue(source, unwrapChain(arg))
+      if (ruleObj?.type !== 'ObjectExpression') return
+      const matchProp = findObjectProperty(ruleObj, 'match')
+      if (!matchProp) return
+      const fn = definedValue(source, matchProp.value)
+      if (!fn || !SKIP_NESTED_FUNCTIONS.has(fn.type)) return
+      if (fn.type === 'ArrowFunctionExpression' && fn.body.type !== 'BlockStatement') {
+        checkUserTextReturnExpr(fn.body, fn)
+        return
+      }
+      visitFunctionScope(fn.body, true, inner => {
+        if (inner.type !== 'ReturnStatement') return
+        checkUserTextReturnExpr(inner.argument, inner)
+      })
+    }
+
+    return {
+      FunctionDeclaration: enter,
+      'FunctionDeclaration:exit': exit,
+      FunctionExpression: enter,
+      'FunctionExpression:exit': exit,
+      ArrowFunctionExpression: enter,
+      'ArrowFunctionExpression:exit': exit,
+      VariableDeclarator(node) {
+        if (!node.init) return
+        if (node.id?.type === 'Identifier') {
+          if (isLocaleSnapshotCall(node.init)) localeScopeStack[localeScopeStack.length - 1].add(node.id.name)
+          if (isUseTabInfoCall(node.init)) tabInfoScopeStack[tabInfoScopeStack.length - 1].add(node.id.name)
+          if (isUseTabInfoTabExpr(node.init)) tabObjScopeStack[tabObjScopeStack.length - 1].add(node.id.name)
+          return
+        }
+        if (node.id?.type === 'ObjectPattern') {
+          if (isLocaleSnapshotCall(node.init)) {
+            const hasActive = node.id.properties.some(p => p.type === 'Property' && !p.computed && propName(p.key) === 'active')
+            if (!hasActive) {
+              for (const prop of node.id.properties) {
+                if (prop.type === 'Property' && !prop.computed && BAD_LOCALE_SNAPSHOT_PROPS.has(propName(prop.key))) {
+                  context.report({
+                    node: prop,
+                    message: `DSH locale.getSnapshot() exposes { active, locales, revision }, not "${propName(prop.key)}". Read .active instead.`,
+                  })
+                }
+              }
+            }
+          }
+          if (isUseTabInfoCall(node.init)) {
+            for (const prop of node.id.properties) {
+              if (prop.type !== 'Property' || prop.computed) continue
+              const key = propName(prop.key)
+              if (key === 'navigation' || key === 'params') {
+                context.report({
+                  node: prop,
+                  message: `useTabInfo() returns { sidebar, panel, tab }, not top-level "${key}". Read useTabInfo().tab.navigation.params instead.`,
+                })
+              } else if (key === 'tab') {
+                const local = prop.value?.type === 'Identifier'
+                  ? prop.value.name
+                  : (prop.value?.type === 'AssignmentPattern' && prop.value.left?.type === 'Identifier' ? prop.value.left.name : null)
+                if (local) tabObjScopeStack[tabObjScopeStack.length - 1].add(local)
+              }
+            }
+          }
+        }
+      },
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type !== 'MemberExpression' || callee.computed || propName(callee.property) !== 'register') return
+        const target = unwrapChain(callee.object)
+        const isUserText = (target?.type === 'Identifier' && target.name === 'userText')
+          || (target?.type === 'MemberExpression' && !target.computed && propName(target.property) === 'userText')
+        if (isUserText && node.arguments?.[0]) {
+          checkUserTextRule(node.arguments[0])
+        }
+      },
+      MemberExpression(node) {
+        if (node.computed) return
+        const prop = propName(node.property)
+        const obj = unwrapChain(node.object)
+
+        if (BAD_LOCALE_SNAPSHOT_PROPS.has(prop)) {
+          const directLocale = isLocaleSnapshotCall(obj)
+          const trackedLocale = obj?.type === 'Identifier' && hasScoped(localeScopeStack, obj.name)
+          if (directLocale || trackedLocale) {
+            const chainText = enclosingLogicalText(node, source)
+            const readsActive = trackedLocale
+              ? new RegExp(`\\b${obj.name}\\??\\.active\\b`).test(chainText)
+              : /getSnapshot\s*\(\s*\)\??\.active\b/.test(chainText)
+            if (!readsActive) {
+              context.report({
+                node,
+                message: `DSH locale.getSnapshot() exposes ".active" (plus ".locales" and ".revision"), not ".${prop}". Read locale.getSnapshot().active instead.`,
+              })
+              return
+            }
+          }
+        }
+
+        if (prop === 'navigation' || prop === 'params') {
+          const directTabInfo = isUseTabInfoCall(obj)
+          const trackedTabInfo = obj?.type === 'Identifier' && hasScoped(tabInfoScopeStack, obj.name)
+          if (directTabInfo || trackedTabInfo) {
+            context.report({
+              node,
+              message: `useTabInfo() returns { sidebar, panel, tab }, not top-level ".${prop}". Read useTabInfo().tab.navigation.params instead.`,
+            })
+            return
+          }
+        }
+
+        if (prop === 'params') {
+          const directTab = isUseTabInfoTabExpr(obj)
+          const trackedTab = obj?.type === 'Identifier' && hasScoped(tabObjScopeStack, obj.name)
+          if (directTab || trackedTab) {
+            const chainText = enclosingLogicalText(node, source)
+            const readsNavParams = trackedTab
+              ? new RegExp(`\\b${obj.name}\\??\\.navigation\\??\\.params\\b`).test(chainText)
+              : /navigation\??\.params\b/.test(chainText)
+            if (!readsNavParams) {
+              context.report({
+                node,
+                message: 'Tab navigation params live at tab.navigation.params (from useTabInfo()), not tab.params.',
+              })
+            }
+          }
+        }
+      },
+    }
+  },
+}
+
+const ALLOCATING_ARRAY_METHODS = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flatMap'])
+const ALLOCATING_OBJECT_METHODS = new Set(['keys', 'values', 'entries'])
+
+function isFreshAllocationExpr(node) {
+  const expr = unwrapChain(node)
+  if (!expr) return false
+  if (expr.type === 'ObjectExpression' || expr.type === 'ArrayExpression') return true
+  if (expr.type === 'CallExpression') {
+    const callee = unwrapChain(expr.callee)
+    if (callee?.type === 'MemberExpression' && !callee.computed) {
+      const m = propName(callee.property)
+      if (ALLOCATING_ARRAY_METHODS.has(m)) return true
+      const receiver = unwrapChain(callee.object)
+      if (receiver?.type === 'Identifier' && receiver.name === 'Object' && ALLOCATING_OBJECT_METHODS.has(m)) return true
+      if (receiver?.type === 'Identifier' && receiver.name === 'Array' && m === 'from') return true
+    }
+  }
+  return false
+}
+
+const noInlineStoreSnapshot = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Forbid useSyncExternalStore getSnapshot callbacks that unconditionally allocate a fresh object or array on every call.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientFile(rel)) return {}
+
+    function inspectSnapshotFn(fnNode) {
+      if (!fnNode || (fnNode.type !== 'ArrowFunctionExpression' && fnNode.type !== 'FunctionExpression')) return
+      if (fnNode.type === 'ArrowFunctionExpression' && fnNode.body.type !== 'BlockStatement') {
+        if (isFreshAllocationExpr(fnNode.body)) {
+          context.report({
+            node: fnNode.body,
+            message: 'useSyncExternalStore getSnapshot must return a cached reference or primitive, not a fresh inline object/array (causes React Error #185 infinite re-render loops).',
+          })
+        }
+        return
+      }
+      if (fnNode.body?.type !== 'BlockStatement') return
+      const returns = []
+      visitFunctionScope(fnNode.body, true, inner => {
+        if (inner.type === 'ReturnStatement') returns.push(inner)
+      })
+      if (returns.length === 0) return
+      const freshReturns = returns.filter(r => isFreshAllocationExpr(r.argument))
+      if (freshReturns.length === 0) return
+      const hasCachedReturn = returns.some(r => r.argument && !isFreshAllocationExpr(r.argument) && r.argument.type !== 'Literal')
+      if (!hasCachedReturn) {
+        context.report({
+          node: freshReturns[0].argument,
+          message: 'useSyncExternalStore getSnapshot allocates a fresh object/array without caching a previous snapshot reference (causes React Error #185 infinite re-render loops).',
+        })
+      }
+    }
+
+    return {
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        const name = callee?.type === 'Identifier'
+          ? callee.name
+          : (callee?.type === 'MemberExpression' && !callee.computed ? propName(callee.property) : null)
+        if (name !== 'useSyncExternalStore') return
+        if (node.arguments?.[1]) inspectSnapshotFn(node.arguments[1])
+        if (node.arguments?.[2]) inspectSnapshotFn(node.arguments[2])
+      },
+    }
+  },
+}
+
+const noNullableNumberCoercion = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Disallow unguarded Number.isFinite(Number(nullable)) because Number(null), Number(""), and Number(false) coerce to finite 0.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isPackageFile(rel) || isTestFile(rel)) return {}
+
+    const source = context.sourceCode
+
+    function hasNullAndEmptyGuard(exprText, condText) {
+      const escaped = exprText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const baseIdent = exprText.replace(/^\s*|\s*$/g, '')
+      const isCheckedString = new RegExp(`typeof\\s+${escaped}\\s*===\\s*['"]string['"]`).test(condText)
+        && new RegExp(`${escaped}(?:\\.trim\\(\\))?\\s*!==\\s*['"]['"]|${escaped}\\.trim\\(\\)`).test(condText)
+      if (isCheckedString) return true
+      const isCheckedNumber = new RegExp(`typeof\\s+${escaped}\\s*===\\s*['"]number['"]`).test(condText)
+      if (isCheckedNumber) return true
+      const hasNullGuard = new RegExp(`${escaped}\\s*(?:!=|!==)\\s*null\\b`).test(condText)
+      const hasEmptyGuard = new RegExp(`${escaped}\\s*!==\\s*['"]['"]`).test(condText)
+      if (hasNullGuard && hasEmptyGuard) return true
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(baseIdent)) {
+        const earlyReject = new RegExp(`\\b${baseIdent}\\s*===\\s*null\\b[\\s\\S]{0,80}\\b${baseIdent}\\s*===\\s*['"]['"]`).test(condText)
+        if (earlyReject) return true
+      }
+      return false
+    }
+
+    return {
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        const isNumberIsFinite =
+          (callee?.type === 'MemberExpression'
+            && !callee.computed
+            && callee.object?.type === 'Identifier'
+            && callee.object.name === 'Number'
+            && propName(callee.property) === 'isFinite')
+          || (callee?.type === 'Identifier' && callee.name === 'isFinite')
+        if (!isNumberIsFinite) return
+        const arg = unwrapChain(node.arguments?.[0])
+        if (arg?.type !== 'CallExpression') return
+        const innerCallee = unwrapChain(arg.callee)
+        if (innerCallee?.type !== 'Identifier' || innerCallee.name !== 'Number') return
+        const rawArg = arg.arguments?.[0]
+        if (!rawArg || rawArg.type === 'Literal') return
+        const rawText = source.getText(rawArg)
+
+        let guardContext = ''
+        let cur = node
+        while (cur?.parent && !SKIP_NESTED_FUNCTIONS.has(cur.parent.type)) {
+          const p = cur.parent
+          if (p.type === 'LogicalExpression' && p.operator === '&&' && p.right === cur) {
+            guardContext += ` ${source.getText(p.left)}`
+          } else if (p.type === 'ConditionalExpression' && (p.consequent === cur || p.alternate === cur)) {
+            guardContext += ` ${source.getText(p.test)}`
+          } else if (p.type === 'IfStatement' && p.consequent === cur) {
+            guardContext += ` ${source.getText(p.test)}`
+          }
+          cur = p
+        }
+        const enclosingFn = enclosingFunction(node)
+        const fnPrefix = enclosingFn ? source.getText(enclosingFn).slice(0, Math.max(0, node.range[0] - enclosingFn.range[0])) : ''
+        if (hasNullAndEmptyGuard(rawText, `${guardContext} ${fnPrefix}`)) return
+
+        context.report({
+          node,
+          message: `Do not call Number.isFinite(Number(${rawText})) without guarding null/empty-string/boolean; Number(null), Number(""), and Number(false) all return finite 0. Check typeof === "number" or guard null and empty string first.`,
+        })
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'dsh' },
   rules: {
@@ -2887,5 +3358,8 @@ export default {
     'no-native-dialog': noNativeDialog,
     'no-hover-only-hidden': noHoverOnlyHidden,
     'safe-sidebar-row-icon': safeSidebarRowIcon,
+    'valid-client-host-contracts': validClientHostContracts,
+    'no-inline-store-snapshot': noInlineStoreSnapshot,
+    'no-nullable-number-coercion': noNullableNumberCoercion,
   },
 }

@@ -14,7 +14,7 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
-    "check": "pnpm run build:clients:check && pnpm run lint && pnpm run validate && pnpm run test",
+    "check": "pnpm run build:clients:check && pnpm run lint && pnpm run validate && pnpm run audit:ui-collab && pnpm run test",
     "check:changed": "node scripts/check-changed.mjs",
     "build:clients": "node scripts/build-clients.mjs",
     "build:clients:check": "node scripts/build-clients.mjs --check",

@@ -520,8 +520,12 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
         if (!targetGroupId && !proposedGroupName) continue
         const prev = triageTable.get(sid)
         if (targetGroupId && prev?.rejectedGroupIds?.includes(targetGroupId)) continue
-        const confidence = Number.isFinite(Number(item.confidence))
-          ? Math.max(0, Math.min(1, Number(item.confidence)))
+        const rawConf = item.confidence
+        const parsedConf = typeof rawConf === 'number'
+          ? (Number.isFinite(rawConf) ? rawConf : null)
+          : (typeof rawConf === 'string' && rawConf.trim() !== '' && Number.isFinite(Number(rawConf)) ? Number(rawConf) : null)
+        const confidence = parsedConf !== null
+          ? Math.max(0, Math.min(1, parsedConf))
           : 0.7
         if (confidence < SUGGEST_MIN_CONFIDENCE) continue
         const reason = typeof item.reason === 'string' ? item.reason.trim().slice(0, MAX_REASON_LEN) : ''
@@ -681,7 +685,11 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
     if (closed) return
     const best = decisions.find(d => d?.sessionId === sessionId)
     const targetGroupId = typeof best?.targetGroupId === 'string' ? best.targetGroupId.trim() : ''
-    const confidence = Number.isFinite(Number(best?.confidence)) ? Math.max(0, Math.min(1, Number(best.confidence))) : 0
+    const rawBestConf = best?.confidence
+    const parsedBestConf = typeof rawBestConf === 'number'
+      ? (Number.isFinite(rawBestConf) ? rawBestConf : null)
+      : (typeof rawBestConf === 'string' && rawBestConf.trim() !== '' && Number.isFinite(Number(rawBestConf)) ? Number(rawBestConf) : null)
+    const confidence = parsedBestConf !== null ? Math.max(0, Math.min(1, parsedBestConf)) : 0
     const reason = typeof best?.reason === 'string' ? best.reason.trim().slice(0, MAX_REASON_LEN) : ''
 
     const latestGroups = getGroups()

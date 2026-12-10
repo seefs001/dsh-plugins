@@ -32,9 +32,17 @@ export const MAX_BOARD_BYTES = 384 * 1024
 const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const round2 = n => Math.round(n * 100) / 100
 const round3 = n => Math.round(n * 1000) / 1000
+const finiteNum = v => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+  return null
+}
 const clampNum = (v, min, max, fallback = 0) => {
-  const n = Number(v)
-  if (!Number.isFinite(n)) return fallback
+  const n = finiteNum(v)
+  if (n === null) return fallback
   return round2(Math.min(max, Math.max(min, n)))
 }
 const normalizeNewlines = value => value.includes('\r') ? value.replace(/\r\n?/g, '\n') : value
@@ -66,7 +74,7 @@ export function normalizeViewport(raw) {
   return {
     x: clampNum(raw.x, -100_000, 100_000, 0),
     y: clampNum(raw.y, -100_000, 100_000, 0),
-    zoom: round3(Math.min(4, Math.max(0.15, Number.isFinite(Number(raw.zoom)) ? Number(raw.zoom) : 1))),
+    zoom: round3(Math.min(4, Math.max(0.15, finiteNum(raw.zoom) ?? 1))),
   }
 }
 
@@ -127,7 +135,8 @@ export function normalizeBoardNode(raw, index = 0) {
   let w = clampNum(raw.w, 8, 20_000, def.w)
   let h = clampNum(raw.h, 8, 20_000, def.h)
   const rotation = clampNum(raw.rotation, -360, 360, 0)
-  const zIndex = Number.isFinite(Number(raw.zIndex)) ? Math.round(Number(raw.zIndex)) : (index + 1)
+  const rawZ = finiteNum(raw.zIndex)
+  const zIndex = rawZ !== null ? Math.round(rawZ) : (index + 1)
   const locked = raw.locked === true
   const parentId = clampText(raw.parentId, 80) || undefined
   const color = BOARD_COLORS.includes(raw.color)
@@ -161,8 +170,10 @@ export function normalizeBoardNode(raw, index = 0) {
     if (!path || /^data:/i.test(path)) return null
     const alt = clampText(raw.alt, 200)
     const caption = clampText(raw.caption, 200)
-    const naturalWidth = Number.isFinite(Number(raw.naturalWidth)) && Number(raw.naturalWidth) > 0 ? Math.round(Number(raw.naturalWidth)) : undefined
-    const naturalHeight = Number.isFinite(Number(raw.naturalHeight)) && Number(raw.naturalHeight) > 0 ? Math.round(Number(raw.naturalHeight)) : undefined
+    const rawNatW = finiteNum(raw.naturalWidth)
+    const rawNatH = finiteNum(raw.naturalHeight)
+    const naturalWidth = rawNatW !== null && rawNatW > 0 ? Math.round(rawNatW) : undefined
+    const naturalHeight = rawNatH !== null && rawNatH > 0 ? Math.round(rawNatH) : undefined
     return {
       ...base,
       path,
@@ -205,7 +216,7 @@ export function normalizeBoardNode(raw, index = 0) {
 
   if (type === 'rect' || type === 'ellipse') {
     const strokeWidth = clampNum(raw.strokeWidth, 1, 10, 2.5)
-    const fillOpacity = round3(Math.min(0.4, Math.max(0, Number.isFinite(Number(raw.fillOpacity)) ? Number(raw.fillOpacity) : 0.08)))
+    const fillOpacity = round3(Math.min(0.4, Math.max(0, finiteNum(raw.fillOpacity) ?? 0.08)))
     const dashed = raw.dashed === true ? true : undefined
     const label = clampText(raw.label, 200)
     return {
@@ -505,23 +516,23 @@ export function applyBoardPatch(board, patch = {}, updatedAt = Date.now()) {
       if (!isRecord(rawAdd)) continue
       const spec = { ...rawAdd }
       const def = defaultSizeForType(spec.type)
-      const w = Number.isFinite(Number(spec.w)) ? Number(spec.w) : def.w
-      const h = Number.isFinite(Number(spec.h)) ? Number(spec.h) : def.h
+      const w = finiteNum(spec.w) ?? def.w
+      const h = finiteNum(spec.h) ?? def.h
       if (typeof spec.placeRightOf === 'string' && map.has(spec.placeRightOf)) {
         const ref = map.get(spec.placeRightOf)
-        spec.x = round2(ref.x + ref.w + (Number.isFinite(Number(spec.gap)) ? Number(spec.gap) : 64))
+        spec.x = round2(ref.x + ref.w + (finiteNum(spec.gap) ?? 64))
         spec.y = round2(ref.y)
       } else if (typeof spec.placeBelow === 'string' && map.has(spec.placeBelow)) {
         const ref = map.get(spec.placeBelow)
         spec.x = round2(ref.x)
-        spec.y = round2(ref.y + ref.h + (Number.isFinite(Number(spec.gap)) ? Number(spec.gap) : 48))
-      } else if (!Number.isFinite(Number(spec.x)) || !Number.isFinite(Number(spec.y))) {
+        spec.y = round2(ref.y + ref.h + (finiteNum(spec.gap) ?? 48))
+      } else if (finiteNum(spec.x) === null || finiteNum(spec.y) === null) {
         spec.x = round2(rightMostX + 64)
         spec.y = 80
       }
-      if (!Number.isFinite(Number(spec.w))) spec.w = w
-      if (!Number.isFinite(Number(spec.h))) spec.h = h
-      if (!Number.isFinite(Number(spec.zIndex))) spec.zIndex = ++maxZ
+      if (finiteNum(spec.w) === null) spec.w = w
+      if (finiteNum(spec.h) === null) spec.h = h
+      if (finiteNum(spec.zIndex) === null) spec.zIndex = ++maxZ
       if (['rect', 'ellipse', 'arrow', 'line', 'freehand', 'sticky'].includes(spec.type) && spec.note && !spec.shortId) {
         spec.shortId = nextBoardShortId([...nodes, ...addedNodes])
       }

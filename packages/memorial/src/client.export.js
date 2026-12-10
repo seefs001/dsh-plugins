@@ -1127,7 +1127,7 @@ function renderChartSvg(code, palette) {
   let spec = null
   try { spec = JSON.parse(code) } catch { return '' }
   const items = Array.isArray(spec?.items)
-    ? spec.items.filter(it => it && typeof it.label === 'string' && Number.isFinite(Number(it.value)))
+    ? spec.items.filter(it => it && typeof it.label === 'string' && (typeof it.value === 'number' ? Number.isFinite(it.value) : (typeof it.value === 'string' && it.value.trim() !== '' && Number.isFinite(Number(it.value)))))
     : []
   if (items.length === 0) return ''
   const kind = ['hbar', 'bar', 'line', 'donut'].includes(spec?.type) ? spec.type : 'hbar'

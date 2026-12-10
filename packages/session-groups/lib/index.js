@@ -569,9 +569,13 @@ export function apply(ctx, config) {
       } else {
         continue
       }
+      const rawConf = raw?.confidence
+      const conf = typeof rawConf === 'number'
+        ? (Number.isFinite(rawConf) ? rawConf : 0)
+        : (typeof rawConf === 'string' && rawConf.trim() !== '' && Number.isFinite(Number(rawConf)) ? Number(rawConf) : 0)
       metaBySid.set(sid, {
         reason: typeof raw?.reason === 'string' ? raw.reason : '',
-        confidence: Number.isFinite(Number(raw?.confidence)) ? Number(raw.confidence) : 0,
+        confidence: conf,
       })
     }
 

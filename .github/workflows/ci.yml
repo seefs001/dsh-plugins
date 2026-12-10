@@ -28,5 +28,7 @@ jobs:
         run: pnpm run lint
       - name: Validate manifests and docs
         run: pnpm run validate
+      - name: Audit UI/UX and cross-plugin collaboration
+        run: pnpm run audit:ui-collab
       - name: Test
         run: pnpm run test

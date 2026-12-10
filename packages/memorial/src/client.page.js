@@ -1926,7 +1926,7 @@ window.__ModuleLoader__.load({
         parseErr = e?.message || t('chartParseErr')
       }
       const items = Array.isArray(spec?.items)
-        ? spec.items.filter(it => it && typeof it.label === 'string' && Number.isFinite(Number(it.value)))
+        ? spec.items.filter(it => it && typeof it.label === 'string' && (typeof it.value === 'number' ? Number.isFinite(it.value) : (typeof it.value === 'string' && it.value.trim() !== '' && Number.isFinite(Number(it.value)))))
         : []
       const kind = ['hbar', 'bar', 'line', 'donut'].includes(spec?.type) ? spec.type : 'hbar'
       const unit = typeof spec?.unit === 'string' ? spec.unit : ''

@@ -25,6 +25,7 @@
     "no-var": "error",
     "prefer-const": "error",
     "no-debugger": "error",
+    "no-undef": "error",
     "no-underscore-dangle": "off",
     "unicorn/consistent-function-scoping": "off",
     "dsh/no-comments": "error",
@@ -59,6 +60,9 @@
     "dsh/require-ime-guard": "error",
     "dsh/no-native-dialog": "error",
     "dsh/no-hover-only-hidden": "error",
-    "dsh/safe-sidebar-row-icon": "error"
+    "dsh/safe-sidebar-row-icon": "error",
+    "dsh/valid-client-host-contracts": "error",
+    "dsh/no-inline-store-snapshot": "error",
+    "dsh/no-nullable-number-coercion": "error"
   }
 }

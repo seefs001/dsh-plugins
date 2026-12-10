@@ -262,7 +262,10 @@ async function findCreatedMemorialEntry(createdLogPath, draftDir, draftBriefPath
 function summarizeSessionEvent(ev, fallbackSeq) {
   const type = typeof ev?.type === 'string' ? ev.type : 'unknown'
   const seq = Number.isInteger(ev?.seq) ? ev.seq : fallbackSeq
-  const ts = Number.isFinite(Number(ev?.ts)) ? Number(ev.ts) : null
+  const rawTs = ev?.ts
+  const ts = typeof rawTs === 'number'
+    ? (Number.isFinite(rawTs) ? rawTs : null)
+    : (typeof rawTs === 'string' && rawTs.trim() !== '' && Number.isFinite(Number(rawTs)) ? Number(rawTs) : null)
   const data = ev?.data && typeof ev.data === 'object' ? ev.data : {}
   let summary = ''
   if (type === 'tool/call') {
