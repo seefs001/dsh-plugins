@@ -4,6 +4,9 @@ export const BOT_QUIET_MARKER = 'NO_REPLY'
 export const DEFAULT_DESK_ID = 'default'
 export const DESK_SCOPES = ['all', 'projects', 'standalone']
 export const DESK_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
+export const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+export const MAX_SKILL_NAME_LEN = 64
+export const MAX_DISPATCH_SKILLS = 16
 export const MAX_DESKS = 24
 export const DEFAULT_MAX_DISPATCH_DEPTH = 1
 export const MAX_DISPATCH_DEPTH_CAP = 4
@@ -41,6 +44,8 @@ export const AUTO_RELAY_DENIED_TOOLS = new Set([
 
 const QUIET_MARKER_RE = new RegExp(`^[\`*_]*${BOT_QUIET_MARKER}(?:[\`*_.!]*|[^\\s_]\\S{0,12})$`, 'u')
 const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/
+const SKILL_GESTURE_RE = /(^|\s)\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|$)/g
+const SLASH_ONLY_LINE_RE = /^\s*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\s+|$))+$/
 
 export function shortHash(text) {
   return createHash('sha256').update(String(text ?? '')).digest('hex').slice(0, 4)
@@ -86,6 +91,75 @@ function parseOptionalTimestamp(value) {
 
 function parseTimestamp(value, fallback = Date.now()) {
   return parseOptionalTimestamp(value) ?? fallback
+}
+
+export function normalizeSkillName(raw) {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const name = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed
+  if (!name || name.length > MAX_SKILL_NAME_LEN || !SKILL_NAME_RE.test(name)) return ''
+  return name
+}
+
+export function normalizeSkillList(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    const name = normalizeSkillName(item)
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    out.push(name)
+    if (out.length >= MAX_DISPATCH_SKILLS) break
+  }
+  return out
+}
+
+export function parseDispatchSkills(raw) {
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: 'skills must be an array of kebab-case skill names' }
+  }
+  const skills = []
+  const seen = new Set()
+  for (const item of raw) {
+    const name = normalizeSkillName(item)
+    if (!name) {
+      return { ok: false, error: `invalid skill name "${String(item ?? '')}" (expected kebab-case, e.g. poteto-mode)` }
+    }
+    if (seen.has(name)) continue
+    seen.add(name)
+    if (skills.length < MAX_DISPATCH_SKILLS) skills.push(name)
+  }
+  return { ok: true, skills }
+}
+
+export function extractLineSkillNames(line) {
+  const names = new Set()
+  if (typeof line !== 'string' || !line) return names
+  for (const match of line.matchAll(SKILL_GESTURE_RE)) {
+    const name = match[2]
+    if (name) names.add(name)
+  }
+  return names
+}
+
+export function prependSkillsToPrompt(prompt, skills) {
+  const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : ''
+  if (!cleanPrompt) return undefined
+  const list = normalizeSkillList(skills)
+  if (list.length === 0) return cleanPrompt
+  const nlIdx = cleanPrompt.indexOf('\n')
+  const firstLine = (nlIdx === -1 ? cleanPrompt : cleanPrompt.slice(0, nlIdx)).replace(/\r$/, '')
+  const existing = extractLineSkillNames(firstLine)
+  const missing = list.filter(name => !existing.has(name))
+  if (missing.length === 0) return cleanPrompt
+  const tokens = missing.map(name => `/${name}`).join(' ')
+  if (SLASH_ONLY_LINE_RE.test(firstLine)) {
+    const rest = nlIdx === -1 ? '' : cleanPrompt.slice(nlIdx)
+    return `${tokens} ${firstLine.trim()}${rest}`
+  }
+  return `${tokens}\n${cleanPrompt}`
 }
 
 export function normalizeDesk(raw = {}, fallbackId = DEFAULT_DESK_ID) {
@@ -682,7 +756,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
   if (d.focusPrompt || (d.skillsHint && d.skillsHint.length > 0)) {
     parts.push('', `## Desk Focus & Persona (${d.name})`)
     if (d.focusPrompt) parts.push(d.focusPrompt)
-    if (d.skillsHint?.length) parts.push(`Preferred skills/tools for this desk: ${d.skillsHint.join(', ')}`)
+    if (d.skillsHint?.length) parts.push(`Preferred skills/tools for this desk (auto-prepended on cos_dispatch unless skills is overridden): ${d.skillsHint.join(', ')}`)
   }
 
   if (sharedRules && sharedRules.trim()) {
@@ -703,7 +777,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
       '',
       '## Owner Sign-off Action Cards (L3)',
       '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, or opening a Memorial), you may append at most ONE fenced `action-card` JSON block at the end of your reply so the owner gets native 1-click approval buttons below the message.',
-      `- JSON shape: \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial",...}]}}\` (1 to 8 items with unique \`id\`). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`description\`/\`projectId\`/\`brief\`), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` + \`message\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`).`,
+      `- JSON shape: \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial",...}]}}\` (1 to 8 items with unique \`id\`). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`description\`/\`projectId\`/\`brief\`/\`skills\`), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` + \`message\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`).`,
       '- Only emit an `action-card` when asking the owner to approve concrete actions; never emit one on pure status updates or quiet turns.',
     )
   }

@@ -25,6 +25,9 @@ import {
   isQuietBotResult,
   normalizeDesk,
   normalizeModelSelection,
+  normalizeSkillList,
+  parseDispatchSkills,
+  prependSkillsToPrompt,
   projectClaimOwners,
   resolveDeskForEvent,
   resolveDeskForProject,
@@ -169,6 +172,14 @@ function parseCosActionDetails(raw) {
       const priority = cleanOptStr(item.priority, 16)
       const watch = item.watch === 'notify' ? 'notify' : (item.watch === 'inbox' ? 'inbox' : '')
       const branchName = cleanOptStr(item.branchName, 128)
+      let skills
+      if (item.skills !== undefined) {
+        const parsedSkills = parseDispatchSkills(item.skills)
+        if (!parsedSkills.ok) {
+          return { success: false, error: new Error(parsedSkills.error) }
+        }
+        skills = parsedSkills.skills
+      }
       actions.push({
         ...base,
         ...(taskId ? { taskId } : {}),
@@ -181,6 +192,7 @@ function parseCosActionDetails(raw) {
         ...(watch ? { watch } : {}),
         ...(item.useWorktree === true ? { useWorktree: true } : {}),
         ...(branchName ? { branchName } : {}),
+        ...(skills !== undefined ? { skills } : {}),
       })
     } else if (op === 'mark_done') {
       const taskId = cleanOptStr(item.taskId, 128)
@@ -1690,6 +1702,14 @@ export function apply(ctx) {
       )
     }
     const nextDepth = callerDepth + 1
+    let dispatchSkills
+    if (opts.skills === undefined) {
+      dispatchSkills = normalizeSkillList(targetDesk.skillsHint)
+    } else {
+      const parsedSkills = parseDispatchSkills(opts.skills)
+      if (!parsedSkills.ok) throw new CosHttpError(parsedSkills.error, 400, 'invalid_skills')
+      dispatchSkills = parsedSkills.skills
+    }
     const isExistingTask = Boolean(opts.taskId ?? opts.task)
     let taskId = opts.taskId ?? opts.task ?? null
     let resolvedProjectId = opts.projectId ?? opts.project ?? targetDesk.defaultProjectId ?? null
@@ -1724,9 +1744,13 @@ export function apply(ctx) {
       }
     }
 
+    const mode = opts.mode === 'blank' ? 'blank' : 'brief'
     const pointerBrief = typeof opts.brief === 'string' && opts.brief.trim()
       ? opts.brief.trim()
       : (typeof opts.prompt === 'string' && opts.prompt.trim() ? opts.prompt.trim() : undefined)
+    const finalPrompt = mode !== 'blank' && pointerBrief
+      ? prependSkillsToPrompt(pointerBrief, dispatchSkills)
+      : undefined
     const modelSel = opts.modelSelection ?? targetDesk.defaultWorkerModelSelection ?? undefined
     const roleId = opts.roleId ?? targetDesk.defaultRoleId ?? undefined
 
@@ -1734,8 +1758,8 @@ export function apply(ctx) {
 
     const started = await tb.startTaskSession({
       taskId,
-      mode: opts.mode === 'blank' ? 'blank' : 'brief',
-      ...(pointerBrief ? { prompt: pointerBrief } : {}),
+      mode,
+      ...(finalPrompt ? { prompt: finalPrompt } : {}),
       ...(explicitCwd ? { cwd: explicitCwd } : {}),
       ...(modelSel ? { modelSelection: modelSel } : {}),
       ...(roleId ? { roleId } : {}),
@@ -1777,6 +1801,7 @@ export function apply(ctx) {
       watch: started.watch,
       dispatchDepth: started.dispatchDepth,
       dispatchedBy: started.dispatchedBy,
+      ...(finalPrompt ? { skills: dispatchSkills } : {}),
     }
   }
 
@@ -2641,6 +2666,11 @@ export function apply(ctx) {
           project: { type: 'string', description: 'Project id, key, or name (defaults to desk defaultProjectId).' },
           priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low', 'none'] },
           brief: { type: 'string', description: 'Concise kickoff prompt with context pointers (wiki paths, files, goal, ruled-out items).' },
+          skills: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Optional kebab-case skill names to prepend as /<name> on line 1 of brief (omit to inherit desk skillsHint; pass [] to skip skill injection).',
+          },
           watch: { type: 'string', enum: ['inbox', 'notify'], description: 'Default inbox (coordinator-only on normal finish); notify allows single-turn relay.' },
           roleId: { type: 'string', description: 'Optional role id to assign to the worker session.' },
           useWorktree: { type: 'boolean', description: 'Launch worker in an isolated git worktree.' },
@@ -2834,6 +2864,7 @@ export function apply(ctx) {
           ...(item.watch ? { watch: item.watch } : {}),
           ...(item.useWorktree === true ? { useWorktree: true } : {}),
           ...(item.branchName ? { branchName: item.branchName } : {}),
+          ...(item.skills !== undefined ? { skills: item.skills } : {}),
         }, callerSessionId)
         return toJsonClean({
           ok: true,
