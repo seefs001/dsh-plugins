@@ -1569,6 +1569,23 @@ const requireDeclaredInject = {
       },
       CallExpression(node) {
         const callee = unwrapChain(node.callee)
+        const isUseSessionStatusCall = clientMode && (
+          (callee?.type === 'Identifier' && callee.name === 'useSessionStatus')
+          || (callee?.type === 'MemberExpression' && !callee.computed && propName(callee.property) === 'useSessionStatus')
+        )
+        if (isUseSessionStatusCall) {
+          const firstArg = node.arguments?.[0]
+          const invalidSelector = !firstArg
+            || firstArg.type === 'Literal'
+            || firstArg.type === 'TemplateLiteral'
+            || (firstArg.type === 'Identifier' && /(?:sessionId|sid|^id)$/i.test(firstArg.name))
+          if (invalidSelector) {
+            context.report({
+              node,
+              message: 'useSessionStatus(selector, isEqual?) requires a selector function over the status Map, not a sessionId or empty call.',
+            })
+          }
+        }
         if (
           clientMode
           && callee?.type === 'Identifier'

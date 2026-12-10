@@ -690,7 +690,12 @@ function createSmokeContext() {
       input: { for: () => null },
     },
     uiSession: {
-      sessionStatus: { useSessionStatus: () => ({ running: false }) },
+      sessionStatus: {
+        useSessionStatus: selector => {
+          if (typeof selector !== 'function') throw new TypeError('selector is not a function')
+          return selector(new Map())
+        },
+      },
     },
     inputTriggers: {
       registerSource: () => () => {},

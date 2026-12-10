@@ -1219,8 +1219,10 @@ window.__ModuleLoader__.load({
           useStoreTick()
           const sessionId = props.sessionId
           const [expanded, setExpanded] = React.useState(false)
-          const status = props.useSessionStatus?.(sessionId)
-          const prevRunning = React.useRef(Boolean(status?.running))
+          const running = typeof props.useSessionStatus === 'function'
+            ? props.useSessionStatus(statuses => Boolean(statuses?.get?.(sessionId)?.running))
+            : false
+          const prevRunning = React.useRef(running)
 
           React.useEffect(() => {
             if (!sessionId) return
@@ -1230,13 +1232,12 @@ window.__ModuleLoader__.load({
           }, [sessionId])
 
           React.useEffect(() => {
-            const running = Boolean(status?.running)
             if (prevRunning.current && !running && sessionId) {
               store.markSessionDirty(sessionId)
               void store.loadSessionActivity(sessionId, true)
             }
             prevRunning.current = running
-          }, [status?.running, sessionId])
+          }, [running, sessionId])
 
           if (!sessionId) return null
           const state = store.getState()
