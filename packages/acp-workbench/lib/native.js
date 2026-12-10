@@ -475,7 +475,8 @@ function looksLikeTextAttachment(attachment) {
 const CLI_OWNED_SYSTEM_SECTION_EXACT = new Set([
   'harness:identity',
   'harness:source',
-  'web:surface',
+  // external: DSH harness-dev-context registers app:web-surface; forwarding it in Antigravity systemPrompt.append triggers upstream HTTP 429 loops
+  'app:web-surface',
   'deployment:persona-prefix',
   'deployment:persona-suffix',
   'mcp-resource-servers',
@@ -494,6 +495,7 @@ const CLI_OWNED_SYSTEM_SECTION_PREFIXES = [
   'team:',
   'context:',
   'ui:',
+  'app:',
   'web:',
   'computer-use:',
   'browser-use:',

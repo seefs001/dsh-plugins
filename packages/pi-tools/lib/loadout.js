@@ -26,7 +26,8 @@ function isAcpProvider(provider) {
 const PI_SUPPRESSED_SECTION_EXACT = new Set([
   'harness:identity',
   'harness:source',
-  'web:surface',
+  // external: DSH harness-dev-context registers the Web GUI surface guidance under app:web-surface
+  'app:web-surface',
   'deployment:persona-prefix',
   'deployment:persona-suffix',
   'mcp-resource-servers',
@@ -42,6 +43,7 @@ const PI_SUPPRESSED_SECTION_PREFIXES = [
   'mcp:',
   'context:',
   'ui:',
+  'app:',
   'web:',
   'computer-use:',
   'browser-use:',

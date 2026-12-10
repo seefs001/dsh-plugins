@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { realpath, stat } from 'node:fs/promises'
+import { mkdir, open as openFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, isAbsolute } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 import { AcpConnection, RpcError } from './transport.js'
@@ -286,6 +286,97 @@ const DEFAULT_IDLE_DISCONNECT_MS = 2 * 60_000
 const DEFAULT_MAX_IDLE_RUNTIMES = 4
 const LOCAL_USAGE_CACHE_TTL_MS = 60_000
 const STREAM_NOTIFY_MS = 400
+const RETRY_POLL_MS = 1000
+const RETRY_READ_CHUNK_BYTES = 65_536
+const MAX_RETRY_DELAY_MS = 600_000
+const AGY_RETRY_LINE_RE = /Run:\s+attempt\s+(\d+)\s+failed\s+\((.+)\),\s+retrying\s+in\s+([0-9.a-z]+)\s*$/u
+const STDERR_RETRY_RE = /(?:429|resource[_ ]exhausted|rate[_ -]?limit|too many requests).{0,160}(?:retry(?:ing)?(?:\s+in\s+([0-9.a-z]+))?|backoff)/iu
+
+function hasCliFlag(args, flags) {
+  if (!Array.isArray(args)) return false
+  for (const arg of args) {
+    if (typeof arg !== 'string') continue
+    for (const flag of flags) {
+      if (arg === flag || arg.startsWith(`${flag}=`)) return true
+    }
+  }
+  return false
+}
+
+function parseGoDurationMs(raw) {
+  if (typeof raw !== 'string' || !raw) return 0
+  let total = 0
+  let matched = false
+  for (const match of raw.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/gu)) {
+    const value = Number.parseFloat(match[1])
+    if (!Number.isFinite(value) || value < 0) continue
+    matched = true
+    const unit = match[2]
+    if (unit === 'ms') total += value
+    else if (unit === 's') total += value * 1000
+    else if (unit === 'm') total += value * 60_000
+    else if (unit === 'h') total += value * 3_600_000
+  }
+  if (!matched) return 0
+  return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Math.round(total)))
+}
+
+function summarizeRetryDetail(detail, status) {
+  if (typeof detail !== 'string') return status ? `HTTP ${status}` : ''
+  const clean = detail.replace(/\s+/gu, ' ').trim()
+  if (!clean) return status ? `HTTP ${status}` : ''
+  const colonIdx = clean.indexOf('): ')
+  const body = colonIdx >= 0 ? clean.slice(colonIdx + 3).trim() : clean
+  const concise = body.length > 140 ? `${body.slice(0, 139)}…` : body
+  return concise || (status ? `HTTP ${status}` : '')
+}
+
+function parseAgyRetryLine(line) {
+  if (typeof line !== 'string' || !line.includes('retrying in ')) return null
+  const match = AGY_RETRY_LINE_RE.exec(line)
+  if (!match) return null
+  const attempt = Number.parseInt(match[1], 10)
+  if (!Number.isFinite(attempt) || attempt < 1) return null
+  const rawDetail = match[2]
+  const codeMatch = /(?:HTTP|\bcode)\s+(\d{3})\b/u.exec(rawDetail)
+  const status = codeMatch ? Number.parseInt(codeMatch[1], 10) : null
+  const isRateLimit = status === 429 || /ResourceExhausted|RESOURCE_EXHAUSTED|rate[_ -]?limit|quota/iu.test(rawDetail)
+  return {
+    attempt,
+    status: Number.isFinite(status) ? status : null,
+    kind: isRateLimit ? 'rate-limit' : 'transport',
+    detail: summarizeRetryDetail(rawDetail, status),
+    delayMs: parseGoDurationMs(match[3]),
+  }
+}
+
+function parseStderrRetryText(text, prevAttempt = 0) {
+  if (typeof text !== 'string' || !text.trim()) return null
+  let found = null
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const agyParsed = parseAgyRetryLine(line)
+    if (agyParsed) {
+      found = agyParsed
+      continue
+    }
+    const match = STDERR_RETRY_RE.exec(line)
+    if (!match) continue
+    const attemptMatch = /attempt\s+(\d+)/iu.exec(line)
+    const attempt = attemptMatch ? Number.parseInt(attemptMatch[1], 10) : (prevAttempt + 1)
+    const codeMatch = /\b(429|500|502|503|504)\b/u.exec(line)
+    const status = codeMatch ? Number.parseInt(codeMatch[1], 10) : null
+    found = {
+      attempt: Number.isFinite(attempt) && attempt >= 1 ? attempt : 1,
+      status: Number.isFinite(status) ? status : 429,
+      kind: 'rate-limit',
+      detail: line.length > 140 ? `${line.slice(0, 139)}…` : line,
+      delayMs: match[1] ? parseGoDurationMs(match[1]) : 0,
+    }
+  }
+  return found
+}
 const TRACE_DIRECT_TYPES = new Set(['turn-result', 'stderr', 'interaction', 'interaction-result', 'interaction-expired', 'turn-error', 'configuration-error'])
 const TERMINAL_UPDATE_STATUS = new Set(['completed', 'failed', 'cancelled', 'canceled'])
 const REPLAY_STATE_UPDATES = new Set(['notice', 'config_option_update', 'current_mode_update', 'available_commands_update'])
@@ -596,7 +687,8 @@ export class Workbench {
             ? { ...item.public, urlInfo: item.urlInfo }
             : item.public)
       : []
-    return { ...summary(session, runtime), interactions, backgroundTasks: this.backgroundTasksOf(session) }
+    const retryStatus = runtime && !runtime.closing && runtime.turnId ? (runtime.retryStatus ?? null) : null
+    return { ...summary(session, runtime), interactions, backgroundTasks: this.backgroundTasksOf(session), retryStatus }
   }
 
   pendingInteractionsSnapshot() {
@@ -1138,6 +1230,16 @@ export class Workbench {
       } else {
         spawnArgs.push('-e', PI_BRIDGE_EXTENSION_PATH)
       }
+    } else if (
+      adapter.id === 'antigravity'
+      && options.ephemeral !== true
+      && typeof options.logFile === 'string'
+      && options.logFile
+      && spawnArgs[0] === 'acp'
+      && !hasCliFlag(spawnArgs, ['--log-file', '--cli_log_file'])
+    ) {
+      // external: agy acp logs HTTP 429/transport backoff retries only to its log file and emits no ACP update during backoff
+      spawnArgs.push('--log-file', options.logFile)
     }
     const child = this.subprocess.spawn({ argv: [command, ...spawnArgs], cwd,
       ...(extraEnv ? { env: extraEnv } : {}),
@@ -1603,7 +1705,8 @@ export class Workbench {
     }
     this.lastCloseReasons.delete(session.id)
     const provider = structuredClone(this.provider(session.providerId))
-    const runtime = { generation: randomUUID(), connection: null, interactions: new Map(), closing: false, closeReason: null, replaying: !!session.remoteId, turnId: null, adapter: null }
+    const preAdapter = resolveAdapter({ providerId: provider.id, command: provider.command })
+    const runtime = { generation: randomUUID(), connection: null, interactions: new Map(), closing: false, closeReason: null, replaying: !!session.remoteId, turnId: null, adapter: null, retryStatus: null, retryPollTimer: null, retryPollBusy: false, agyLogPath: null, agyLogOffset: 0, agyLogRemainder: '' }
     runtime.spawnReady = new Promise(resolve => { runtime.releaseSpawn = resolve })
     this.runtimes.set(session.id, runtime)
     session.lastError = null
@@ -1611,6 +1714,16 @@ export class Workbench {
     let initialized = false
     try {
       await this.transition(session, 'starting')
+      if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled before startup')
+      let agyLogFile = null
+      if (preAdapter.id === 'antigravity' && provider.args?.[0] === 'acp' && !hasCliFlag(provider.args, ['--log-file', '--cli_log_file'])) {
+        const candidate = join(homedir(), '.gemini', 'antigravity-cli', 'log', `acp-server-dsh-${runtime.generation.slice(0, 8)}.log`)
+        try {
+          await mkdir(dirname(candidate), { recursive: true })
+          agyLogFile = candidate
+          runtime.agyLogPath = candidate
+        } catch {}
+      }
       if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled before startup')
       const connection = await this.spawn(provider, session.cwd, {
         onNotification: (method, params) => this.notification(session, runtime, method, params),
@@ -1621,10 +1734,15 @@ export class Workbench {
           }
         },
         onStderr: text => {
-          if (this.isCurrent(session, runtime) && text) this.record(session, 'stderr', { text }, { notify: 'stream' })
+          if (!this.isCurrent(session, runtime) || !text) return
+          this.record(session, 'stderr', { text }, { notify: 'stream' })
+          if (runtime.turnId) {
+            const parsed = parseStderrRetryText(text, runtime.retryStatus?.attempt ?? 0)
+            if (parsed) this.noteRetryStatus(session, runtime, { turnId: runtime.turnId, ...parsed })
+          }
         },
         onExit: error => { void this.failed(session, runtime, error).catch(e => this.log?.(e.message)) },
-      })
+      }, agyLogFile ? { logFile: agyLogFile } : undefined)
       runtime.connection = connection
       runtime.releaseSpawn()
       if (!this.isCurrent(session, runtime)) { await connection.stop(); throw new Error('Connection was canceled during startup') }
@@ -1904,6 +2022,23 @@ export class Workbench {
       ) {
         runtime.pendingInlineError = null
       }
+    }
+    if (
+      !runtime.replaying
+      && runtime.turnId
+      && runtime.retryStatus
+      && topLevel
+      && (
+        update.sessionUpdate === 'agent_message_chunk'
+        || update.sessionUpdate === 'agent_thought_chunk'
+        || update.sessionUpdate === 'tool_call'
+        || update.sessionUpdate === 'tool_call_update'
+        || update.sessionUpdate === 'plan'
+        || update.sessionUpdate === 'plan_update'
+      )
+    ) {
+      runtime.retryStatus = null
+      this.changed(session.id, undefined, { immediate: true })
     }
     if (!runtime.replaying && runtime.turnId && runtime.adapter?.asyncToolWakeup && topLevel) {
       this.trackAsyncWakeup(session, runtime, update)
@@ -2352,6 +2487,90 @@ export class Workbench {
     }
   }
 
+  noteRetryStatus(session, runtime, next) {
+    if (!this.isCurrent(session, runtime) || !runtime.turnId || runtime.turnId !== next.turnId) return
+    const ts = Date.now()
+    const delayMs = Number.isFinite(next.delayMs) && next.delayMs > 0 ? next.delayMs : 0
+    runtime.retryStatus = {
+      turnId: next.turnId,
+      attempt: next.attempt,
+      status: next.status ?? null,
+      kind: next.kind === 'rate-limit' ? 'rate-limit' : 'transport',
+      detail: next.detail || '',
+      delayMs,
+      retryAt: delayMs > 0 ? ts + delayMs : ts,
+      updatedAt: ts,
+    }
+    this.changed(session.id, undefined, { immediate: true })
+  }
+
+  async syncAgyLogOffset(runtime) {
+    if (!runtime?.agyLogPath) return
+    runtime.agyLogRemainder = ''
+    try {
+      const info = await stat(runtime.agyLogPath)
+      if (Number.isFinite(info?.size) && info.size >= 0) runtime.agyLogOffset = info.size
+    } catch {
+      runtime.agyLogOffset = 0
+    }
+  }
+
+  async pollAgyRetryLog(session, runtime, turnId) {
+    if (!runtime?.agyLogPath || runtime.retryPollBusy) return
+    if (!this.isCurrent(session, runtime) || runtime.turnId !== turnId) return
+    runtime.retryPollBusy = true
+    let handle = null
+    try {
+      handle = await openFile(runtime.agyLogPath, 'r')
+      const info = await handle.stat()
+      const size = info?.size ?? 0
+      if (size < runtime.agyLogOffset) {
+        runtime.agyLogOffset = 0
+        runtime.agyLogRemainder = ''
+      }
+      if (size <= runtime.agyLogOffset) return
+      const toRead = Math.min(RETRY_READ_CHUNK_BYTES, size - runtime.agyLogOffset)
+      const buf = Buffer.allocUnsafe(toRead)
+      const { bytesRead } = await handle.read(buf, 0, toRead, runtime.agyLogOffset)
+      if (bytesRead <= 0) return
+      runtime.agyLogOffset += bytesRead
+      const chunk = runtime.agyLogRemainder + buf.toString('utf8', 0, bytesRead)
+      const lines = chunk.split(/\r?\n/u)
+      runtime.agyLogRemainder = lines.pop() ?? ''
+      let latest = null
+      for (const line of lines) {
+        const parsed = parseAgyRetryLine(line)
+        if (parsed) latest = parsed
+      }
+      if (latest && this.isCurrent(session, runtime) && runtime.turnId === turnId) {
+        this.noteRetryStatus(session, runtime, { turnId, ...latest })
+      }
+    } catch {} finally {
+      runtime.retryPollBusy = false
+      if (handle) try { await handle.close() } catch {}
+    }
+  }
+
+  startRetryWatch(session, runtime, turnId) {
+    this.clearRetryWatch(runtime)
+    if (!runtime?.agyLogPath || !this.isCurrent(session, runtime) || runtime.turnId !== turnId) return
+    runtime.retryPollTimer = setInterval(() => {
+      void this.pollAgyRetryLog(session, runtime, turnId)
+    }, RETRY_POLL_MS)
+    runtime.retryPollTimer.unref?.()
+  }
+
+  clearRetryWatch(runtime) {
+    if (!runtime) return
+    if (runtime.retryPollTimer) {
+      clearInterval(runtime.retryPollTimer)
+      runtime.retryPollTimer = null
+    }
+    runtime.retryPollBusy = false
+    runtime.agyLogRemainder = ''
+    runtime.retryStatus = null
+  }
+
   requireIdle(session) {
     this.store.assertWritable()
     const runtime = this.runtimes.get(session.id)
@@ -2381,10 +2600,15 @@ export class Workbench {
         attachments: options.content?.filter(p => p.type !== 'text').map(p => ({ type: p.type, mimeType: p.mimeType ?? null, name: p.name ?? null, uri: p.uri ?? null })) ?? [] })
       await this.transition(session, 'running')
     } catch (error) { await this.failed(session, runtime, error); throw error }
-    if (!this.isCurrent(session, runtime)) throw new Error('Prompt canceled before sending')
+    await this.syncAgyLogOffset(runtime)
+    if (!this.isCurrent(session, runtime)) {
+      this.clearRetryWatch(runtime)
+      throw new Error('Prompt canceled before sending')
+    }
     if (runtime.canceling) {
       clearTimeout(runtime.cancelTimer)
       runtime.cancelTimer = null
+      this.clearRetryWatch(runtime)
       this.clearDeferredEnd(runtime)
       this.expire(session, runtime, 'user-cancel')
       this.settleTurnBackgroundTasks(runtime, turnId, 'cancelled')
@@ -2398,6 +2622,7 @@ export class Workbench {
       try { await this.transition(session, 'idle') } catch (failure) { await this.failed(session, runtime, failure) }
       throw new Error('Prompt canceled before sending')
     }
+    this.startRetryWatch(session, runtime, turnId)
     const rpc = runtime.connection.request('session/prompt', { sessionId: session.remoteId, prompt: options.content ?? [{ type: 'text', text }] }, 0)
     const deferred = Promise.withResolvers()
     runtime.completion = deferred.promise
@@ -2406,6 +2631,7 @@ export class Workbench {
       if (finished || !this.isCurrent(session, runtime) || runtime.turnId !== turnId) return result
       finished = true
       clearTimeout(runtime.cancelTimer)
+      this.clearRetryWatch(runtime)
       this.clearDeferredEnd(runtime)
       const inlineError = !runtime.canceling && result?.stopReason !== 'cancelled' && result?.stopReason !== 'refusal'
         ? runtime.pendingInlineError
@@ -2510,6 +2736,7 @@ export class Workbench {
       if (this.agentRejected(session, runtime, error) && runtime.turnId === turnId) {
         finished = true
         clearTimeout(runtime.cancelTimer)
+        this.clearRetryWatch(runtime)
         this.clearDeferredEnd(runtime)
         this.expire(session, runtime, 'turn-error')
         this.settleTurnBackgroundTasks(runtime, turnId, 'failed')
@@ -2742,6 +2969,7 @@ export class Workbench {
     this.noteCloseReason(session.id, 'connection-failed')
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
+    this.clearRetryWatch(runtime)
     this.clearDeferredEnd(runtime)
     this.expire(session, runtime, 'connection-failed')
     this.clearBackgroundTaskTimers(runtime)
@@ -2776,6 +3004,7 @@ export class Workbench {
     this.noteCloseReason(session.id, reason)
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
+    this.clearRetryWatch(runtime)
     this.clearDeferredEnd(runtime)
     this.expire(session, runtime, reason)
     this.clearBackgroundTaskTimers(runtime)
