@@ -2244,6 +2244,7 @@ export class NativeAcp {
 
   markDshFsInjected(sessionId) {
     if (!sessionId) return
+    this.dshFsInjectedSessions.delete(sessionId)
     this.dshFsInjectedSessions.add(sessionId)
     if (this.dshFsInjectedSessions.size > 512) {
       this.dshFsInjectedSessions.delete(this.dshFsInjectedSessions.values().next().value)
@@ -2473,6 +2474,7 @@ export class NativeAcp {
 
   noteFinishedTurn(sessionId, turn, provider, steeredIds, acpSessionId) {
     if (!sessionId || !Number.isInteger(turn) || !provider) return
+    this.finishedTurns.delete(sessionId)
     this.finishedTurns.set(sessionId, {
       turn,
       provider,
@@ -2565,6 +2567,7 @@ export class NativeAcp {
     const key = `${sessionId}:${turn}`
     const existing = this.suppressedContext.get(key) ?? []
     const next = [...existing, ...items].slice(-MAX_CONTEXT_ITEMS)
+    this.suppressedContext.delete(key)
     this.suppressedContext.set(key, next)
     if (this.suppressedContext.size > 128) this.suppressedContext.delete(this.suppressedContext.keys().next().value)
   }
@@ -2883,7 +2886,14 @@ export class NativeAcp {
       ...(next.bypass === true && !isBypassModeId(next.mode) ? { bypass: true } : {}),
       options: { ...next.options },
     }
-    this.sessionOptions.set(this.preferenceKey(sessionId, route), clean)
+    const key = this.preferenceKey(sessionId, route)
+    this.sessionOptions.delete(key)
+    this.sessionOptions.set(key, clean)
+    while (this.sessionOptions.size > 256) {
+      const oldest = this.sessionOptions.keys().next().value
+      if (oldest === undefined) break
+      this.sessionOptions.delete(oldest)
+    }
     if (binding?.native) {
       binding.native.preferences = structuredClone(clean)
       await this.manager.store.saveSession(binding)
@@ -2998,22 +3008,15 @@ export class NativeAcp {
       this.manager.changed()
     }))
     this.disposers.push(this.ctx.on('agent/disposed', ({ agent }) => {
-      this.delegation.revokeSession(agent.id)
-      this.clearSessionOptions(agent.id)
-      this.clearSuppressedContext(agent.id)
-      this.clearFinishedTurn(agent.id)
-      this.dshFsInjectedSessions.delete(agent.id)
-      const rootId = this.rootSessionIdFor(agent)
-      this.clearAgentViewState(agent.id)
-      if (rootId && rootId !== agent.id) this.scheduleAgentView(rootId)
+      if (!agent?.id) return
+      if (this.ctx.get?.('sessionController')?.isReapingToCold?.(agent.id)) return
       const current = this.active.get(agent.id)
-      if (current) {
+      if (current && current.agent === agent) {
         current.controller.abort(new Error('Native DSH agent disposed'))
         void current.cleanup()
       }
-      for (const session of this.sessions(agent.id, false)) {
-        void this.manager.disconnect(session, 'native-agent-disposed').catch(error => this.manager.log?.(error.message))
-      }
+      const rootId = this.rootSessionIdFor(agent)
+      if (rootId && rootId !== agent.id) this.scheduleAgentView(rootId)
     }))
     for (const session of this.manager.store.sessions.values()) {
       if (!session.native) continue
@@ -4232,6 +4235,11 @@ export class NativeAcp {
     this.children.clear()
     this.traces.clear()
     this.finishedTurns.clear()
+    this.sessionOptions.clear()
+    this.suppressedContext.clear()
+    this.dshFsInjectedSessions.clear()
+    this.agentViewDigests.clear()
+    this.agentTraceSeqs.clear()
     await this.registration?.()
   }
 }

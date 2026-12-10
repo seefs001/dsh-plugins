@@ -112,6 +112,7 @@ export const DOMAIN_SPEC = {
   name: 'canvas',
   version: 2,
   layout: 'per-record',
+  compact: true,
   tables: {
     sessions: { valueSchema: schemaOf(normalizeSessionEntry) },
     states: { valueSchema: schemaOf(normalizeStateEntry) },

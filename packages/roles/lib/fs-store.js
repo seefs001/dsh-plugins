@@ -2172,6 +2172,7 @@ export function createRolesFsStore({
       }
     } catch {}
 
+    if (disposed || recursiveWatcher) return
     for (const [dirPath, watcher] of watchers) {
       if (!desired.has(dirPath)) {
         watchers.delete(dirPath)
@@ -2186,6 +2187,7 @@ export function createRolesFsStore({
   const startWatching = async () => {
     if (disposed) return
     await ensureSchema()
+    if (disposed) return
     try {
       recursiveWatcher = watch(rolesRoot, { recursive: true, persistent: false }, (_eventType, filename) => {
         scheduleWatchEvent(filename ? String(filename) : null)

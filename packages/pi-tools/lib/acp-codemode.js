@@ -526,8 +526,8 @@ function buildRuntime(ctx, config, createDirectTools) {
     }
   }
 
-  ctx.on('session/disposed', session => {
-    stores.delete(session?.id)
+  ctx.on('workspace/session-archived', ({ sessionId }) => {
+    stores.delete(sessionId)
   })
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'sandbox/mode') return

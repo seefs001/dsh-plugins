@@ -543,6 +543,40 @@ export function apply(ctx, config = {}) {
       return { cwd: '', session: null }
     }
     try {
+      const liveAgent = ctx.get?.('agents')?.get?.(sessionId)
+      if (liveAgent?.session) {
+        const session = liveAgent.session
+        const cwd = ctx.workingDirectory.get(session) ?? session?.header?.cwd ?? ''
+        return { cwd, session }
+      }
+      const liveSession = ctx.get?.('sessions')?.get?.(sessionId)
+      if (liveSession) {
+        const cwd = ctx.workingDirectory.get(liveSession) ?? liveSession?.header?.cwd ?? ''
+        return { cwd, session: liveSession }
+      }
+      const sessionQuery = ctx.get?.('sessionQuery')
+      if (typeof sessionQuery?.readSession === 'function') {
+        const snapshot = await sessionQuery.readSession(sessionId)
+        if (!snapshot?.session) return { cwd: '', session: null }
+        const events = Array.isArray(snapshot.events) ? snapshot.events : []
+        let cwd = ''
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          const ev = events[i]
+          if (ev?.type === 'workspace-root/change' && typeof ev.data?.cwd === 'string' && ev.data.cwd) {
+            cwd = ev.data.cwd
+            break
+          }
+        }
+        if (!cwd) cwd = snapshot.session.cwd ?? ''
+        return {
+          cwd,
+          session: {
+            id: snapshot.session.id ?? sessionId,
+            header: snapshot.session,
+            snapshotEvents: () => events,
+          },
+        }
+      }
       const resolved = await ctx.sessionController.resolveAgent(sessionId)
       if (!resolved || 'error' in resolved || !resolved.agent) return { cwd: '', session: null }
       const session = resolved.agent.session

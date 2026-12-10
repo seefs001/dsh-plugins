@@ -13,21 +13,40 @@ function expandTilde(input) {
   return trimmed
 }
 
+const STAT_TTL_MS = 5_000
+const configSocketCache = new Map()
+const dirCache = new Map()
+const execCache = new Map()
+
 function isDirectory(dirPath) {
+  const now = Date.now()
+  const cached = dirCache.get(dirPath)
+  if (cached && now - cached.at < STAT_TTL_MS) return cached.ok
+  let ok = false
   try {
-    return statSync(dirPath).isDirectory()
+    ok = statSync(dirPath).isDirectory()
   } catch {
-    return false
+    ok = false
   }
+  if (dirCache.size > 32) dirCache.clear()
+  dirCache.set(dirPath, { ok, at: now })
+  return ok
 }
 
 function isExecutableFile(filePath) {
+  const now = Date.now()
+  const cached = execCache.get(filePath)
+  if (cached && now - cached.at < STAT_TTL_MS) return cached.ok
+  let ok = false
   try {
     accessSync(filePath, constants.X_OK)
-    return statSync(filePath).isFile()
+    ok = statSync(filePath).isFile()
   } catch {
-    return false
+    ok = false
   }
+  if (execCache.size > 32) execCache.clear()
+  execCache.set(filePath, { ok, at: now })
+  return ok
 }
 
 function resolveConfigHome() {
@@ -75,9 +94,29 @@ export function parseConfigSocket(tomlText) {
 
 function readSocketFromConfig(configFile) {
   try {
-    const text = readFileSync(configFile, 'utf8')
-    return parseConfigSocket(text)
+    const st = statSync(configFile)
+    const cached = configSocketCache.get(configFile)
+    if (
+      cached
+      && cached.mtimeMs === st.mtimeMs
+      && cached.ctimeMs === st.ctimeMs
+      && cached.size === st.size
+      && cached.ino === st.ino
+    ) {
+      return cached.value
+    }
+    const value = parseConfigSocket(readFileSync(configFile, 'utf8'))
+    if (configSocketCache.size > 16) configSocketCache.clear()
+    configSocketCache.set(configFile, {
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      size: st.size,
+      ino: st.ino,
+      value,
+    })
+    return value
   } catch {
+    configSocketCache.delete(configFile)
     return null
   }
 }

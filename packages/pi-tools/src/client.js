@@ -806,7 +806,6 @@ window.__ModuleLoader__.load({
         'data-inspect-scope': '',
         'data-pi-tool': toolName,
         'data-state': state,
-        'data-pi-fold-steps': toolName === 'codemode' ? (open ? 'open' : 'closed') : undefined,
       },
       h(DisclosureRow, {
         rowClassName: 'pi-tools-row',
@@ -1324,7 +1323,6 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .pi-tools-card{display:flex;flex-direction:column;min-width:0}
-[data-chat-call-id] > :not([data-subcalls]):has([data-pi-fold-steps="closed"]) ~ [data-subcalls]{display:none}
 .pi-tools-row{min-width:0}
 .pi-tools-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
 .pi-tools-file{flex:0 1 auto;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));cursor:pointer;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-decoration:underline dotted;text-decoration-color:currentColor;text-decoration-thickness:1px;text-underline-offset:3px}

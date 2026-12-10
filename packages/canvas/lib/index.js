@@ -165,7 +165,7 @@ function isSessionId(v) {
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.storageDomain.open(DOMAIN_SPEC)
+      return await ctx.storageDomain.open(DOMAIN_SPEC, { maxCachedRecords: 64 })
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(done => setTimeout(done, 250))

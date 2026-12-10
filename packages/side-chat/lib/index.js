@@ -39,26 +39,14 @@ export function apply(ctx) {
         return isSideChatSession(session?.id, session?.header) ? SIDE_CHAT_GUIDANCE : ''
       },
     }), 'side-chat: tail context guidance')
-  } else if (typeof prompt?.section === 'function') {
-    ctx.effect(() => prompt.section({
-      name: 'side-chat:scope',
-      order: 70,
-      interpolate: false,
-      replacement: '',
-      retirement: 'This session is no longer constrained by side-chat rules.',
-      text: ({ agent, scope }) => {
-        const session = (agent ?? scope)?.session
-        return isSideChatSession(session?.id, session?.header) ? SIDE_CHAT_GUIDANCE : ''
-      },
-    }), 'side-chat: section guidance fallback')
   }
 
   const runtime = new BtwRuntime(ctx)
   const lifetime = new AbortController()
   const active = new Set()
 
-  ctx.on('session/disposed', session => {
-    runtime.disposeSession(session?.id)
+  ctx.on('workspace/session-archived', ({ sessionId }) => {
+    runtime.disposeSession(sessionId)
   })
 
   ctx.effect(() => async () => {

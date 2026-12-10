@@ -4,6 +4,7 @@ const COALESCE_QUIET_MS = 300
 const COALESCE_MAX_MS = 1_200
 const FOLLOW_LIMIT_MS = 30 * 60_000
 const FOLLOW_REPLY_MAX_CHARS = 1_600
+const MAX_FOLLOWING = 64
 
 function latestAssistantReply(session) {
   if (!session || typeof session.snapshotEvents !== 'function') return ''
@@ -427,7 +428,13 @@ export function installContinuations(native, isRoute) {
       )
     }, FOLLOW_LIMIT_MS)
     timer.unref?.()
+    following.delete(childId)
     following.set(childId, { childId, parentId, childName, sawRunning: false, timer })
+    while (following.size > MAX_FOLLOWING) {
+      const oldest = following.keys().next().value
+      if (oldest === undefined) break
+      stopFollowing(oldest)
+    }
   }))
 
   disposers.push(ctx.on('agent/status', ({ agent, status }) => {
@@ -451,11 +458,11 @@ export function installContinuations(native, isRoute) {
     deliverFollowNotice(entry.parentId, `Subagent ${entry.childName} finished background work`, body)
   }))
 
-  disposers.push(ctx.on('agent/disposed', ({ agent }) => {
-    if (!agent?.id) return
-    stopFollowing(agent.id)
+  disposers.push(ctx.on('workspace/session-archived', ({ sessionId }) => {
+    if (!sessionId) return
+    stopFollowing(sessionId)
     for (const [childId, entry] of following) {
-      if (entry.parentId === agent.id) stopFollowing(childId)
+      if (entry.parentId === sessionId) stopFollowing(childId)
     }
   }))
 

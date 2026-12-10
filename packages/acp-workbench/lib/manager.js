@@ -283,7 +283,7 @@ export function summary(session, runtime) {
 
 const CLIENT_INFO = { name: 'dsh-acp-workbench', version: '0.2.0' }
 const DEFAULT_IDLE_DISCONNECT_MS = 2 * 60_000
-const DEFAULT_MAX_IDLE_RUNTIMES = 1
+const DEFAULT_MAX_IDLE_RUNTIMES = 4
 const LOCAL_USAGE_CACHE_TTL_MS = 60_000
 const STREAM_NOTIFY_MS = 400
 const TRACE_DIRECT_TYPES = new Set(['turn-result', 'stderr', 'interaction', 'interaction-result', 'interaction-expired', 'turn-error', 'configuration-error'])
@@ -375,6 +375,7 @@ export class Workbench {
     this.archivedChunkRetentionDays = Number.isFinite(archivedChunkRetentionDays) && archivedChunkRetentionDays >= 0 ? archivedChunkRetentionDays : undefined
     this.maxChunkBytes = Number.isFinite(maxChunkBytes) && maxChunkBytes >= 0 ? maxChunkBytes : undefined
     this.runtimes = new Map()
+    this.lastCloseReasons = new Map()
     this.idleLeases = new Map()
     this.listeners = new Map()
     this.probes = new Set()
@@ -1600,8 +1601,9 @@ export class Workbench {
     if (session.remoteId && [...this.store.sessions.values()].some(other => other.id !== session.id && other.providerId === session.providerId && other.remoteId === session.remoteId && this.runtimes.has(other.id))) {
       throw new Error('This CLI session is already in use by another record. Open its original DSH conversation.')
     }
+    this.lastCloseReasons.delete(session.id)
     const provider = structuredClone(this.provider(session.providerId))
-    const runtime = { generation: randomUUID(), connection: null, interactions: new Map(), closing: false, replaying: !!session.remoteId, turnId: null, adapter: null }
+    const runtime = { generation: randomUUID(), connection: null, interactions: new Map(), closing: false, closeReason: null, replaying: !!session.remoteId, turnId: null, adapter: null }
     runtime.spawnReady = new Promise(resolve => { runtime.releaseSpawn = resolve })
     this.runtimes.set(session.id, runtime)
     session.lastError = null
@@ -2323,10 +2325,24 @@ export class Workbench {
     runtime.callStarts = null
   }
 
+  noteCloseReason(sessionId, reason) {
+    if (!sessionId || !reason) return
+    this.lastCloseReasons.delete(sessionId)
+    this.lastCloseReasons.set(sessionId, reason)
+    while (this.lastCloseReasons.size > 64) {
+      const oldest = this.lastCloseReasons.keys().next().value
+      if (oldest === undefined) break
+      this.lastCloseReasons.delete(oldest)
+    }
+  }
+
   requireIdle(session) {
     this.store.assertWritable()
     const runtime = this.runtimes.get(session.id)
-    if (!runtime || runtime.closing || session.state !== 'idle') throw new Error('Session must be connected and idle')
+    if (!runtime || runtime.closing || session.state !== 'idle') {
+      const reason = runtime?.closeReason ?? this.lastCloseReasons.get(session.id)
+      throw new Error(reason ? `Session must be connected and idle (${reason})` : 'Session must be connected and idle')
+    }
     return runtime
   }
 
@@ -2706,6 +2722,8 @@ export class Workbench {
     if (!this.isCurrent(session, runtime)) return
     const deferred = runtime.deferredEnd
     runtime.closing = true
+    runtime.closeReason = 'connection-failed'
+    this.noteCloseReason(session.id, 'connection-failed')
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
     this.clearDeferredEnd(runtime)
@@ -2738,6 +2756,8 @@ export class Workbench {
     if (runtime.shutdown) return runtime.shutdown
     const deferred = runtime.deferredEnd
     runtime.closing = true
+    runtime.closeReason = reason
+    this.noteCloseReason(session.id, reason)
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
     this.clearDeferredEnd(runtime)

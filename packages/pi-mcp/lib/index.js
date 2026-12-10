@@ -267,6 +267,7 @@ export async function apply(ctx, config = {}) {
     timer = setTimeout(() => {
       void enqueue()
     }, RELOAD_DELAY_MS)
+    timer.unref?.()
   }
 
   const disposeActive = async () => {
@@ -287,7 +288,7 @@ export async function apply(ctx, config = {}) {
     // external: fs.watch on a single file misses atomic rename saves
     let watcher
     try {
-      watcher = watch(dirname(file), (_event, changed) => {
+      watcher = watch(dirname(file), { persistent: false }, (_event, changed) => {
         if (!changed || changed === basename(file)) schedule()
       })
       watcher.on('error', error => logger.warn(`pi-mcp: stopped watching ${file}: ${error.message}`))

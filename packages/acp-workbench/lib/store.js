@@ -404,7 +404,7 @@ const schema = check => ({
 })
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 export const DOMAIN_SPEC = {
-  name: 'acp_workbench', version: 1, layout: 'per-record',
+  name: 'acp_workbench', version: 1, layout: 'per-record', compact: true,
   global: { schema: schema(v => object(v) && typeof v.initialized === 'boolean'), initial: { initialized: false } },
   tables: {
     checkout_links: { valueSchema: schema(v => object(v) && ['workspaceId', 'sessionId', 'ownerId', 'path', 'branch', 'baseCommit', 'repositoryRoot', 'marker'].every(k => typeof v[k] === 'string') && typeof v.ready === 'boolean') },
@@ -557,7 +557,10 @@ export class WorkbenchStore {
     this.sessions.set(session.id, session)
     this.indexNativeSession(session)
     this.dirtySessions.add(session.id)
-    if (!this.timer) this.timer = setTimeout(() => { this.flush().catch(() => {}) }, FLUSH_DEBOUNCE_MS)
+    if (!this.timer) {
+      this.timer = setTimeout(() => { this.flush().catch(() => {}) }, FLUSH_DEBOUNCE_MS)
+      this.timer.unref?.()
+    }
   }
 
   append(session, type, data) {
@@ -596,7 +599,10 @@ export class WorkbenchStore {
     chunk.events.push(persistedEvent)
     session.eventSeq = seq
     session.updatedAt = at
-    if (!this.timer) this.timer = setTimeout(() => { this.flush().catch(() => {}) }, FLUSH_DEBOUNCE_MS)
+    if (!this.timer) {
+      this.timer = setTimeout(() => { this.flush().catch(() => {}) }, FLUSH_DEBOUNCE_MS)
+      this.timer.unref?.()
+    }
     return liveEvent
   }
 

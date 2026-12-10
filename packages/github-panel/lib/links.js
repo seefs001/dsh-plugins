@@ -106,6 +106,7 @@ export const STATE_SCHEMA = {
 export const DOMAIN_SPEC = {
   name: 'github_panel',
   version: 1,
+  compact: true,
   global: { schema: STATE_SCHEMA, initial: { version: 1, sessions: {} } },
   tables: {},
 }

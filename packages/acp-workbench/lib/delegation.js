@@ -481,10 +481,21 @@ export class DelegationHub {
   issueToken(sessionId, providerId = '') {
     const key = `${sessionId}:${providerId}`
     const existing = this.sessionTokens.get(key)
-    if (existing && this.tokens.has(existing)) return existing
+    if (existing && this.tokens.has(existing)) {
+      this.sessionTokens.delete(key)
+      this.sessionTokens.set(key, existing)
+      return existing
+    }
     const token = randomBytes(32).toString('hex')
     this.tokens.set(token, { sessionId, providerId, issuedAt: Date.now() })
     this.sessionTokens.set(key, token)
+    while (this.sessionTokens.size > 256) {
+      const oldestKey = this.sessionTokens.keys().next().value
+      if (oldestKey === undefined) break
+      const oldestToken = this.sessionTokens.get(oldestKey)
+      this.sessionTokens.delete(oldestKey)
+      if (oldestToken) this.tokens.delete(oldestToken)
+    }
     return token
   }
 

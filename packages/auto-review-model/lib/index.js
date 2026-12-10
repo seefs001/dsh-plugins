@@ -125,6 +125,7 @@ export const LOG_DOMAIN_SPEC = {
   name: 'auto_review_log',
   version: 1,
   layout: 'per-record',
+  compact: true,
   invalidRecords: 'backup-and-skip',
   tables: { sessions: { valueSchema: SESSION_LOG_SCHEMA } },
 }
@@ -386,7 +387,7 @@ async function readBody(req) {
 async function openLogDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.storageDomain.open(LOG_DOMAIN_SPEC)
+      return await ctx.storageDomain.open(LOG_DOMAIN_SPEC, { maxCachedRecords: 64 })
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(resolve => setTimeout(resolve, 250))
