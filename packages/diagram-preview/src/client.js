@@ -1304,6 +1304,18 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'theme'],
       apply(ctx) {
+        ctx.effect(() => {
+          if (typeof document === 'undefined') return undefined
+          const syncHidden = () => {
+            if (document.hidden) document.documentElement?.setAttribute?.('data-dsh-diagram-hidden', ''); else document.documentElement?.removeAttribute?.('data-dsh-diagram-hidden')
+          }
+          syncHidden()
+          document.addEventListener('visibilitychange', syncHidden)
+          return () => {
+            document.removeEventListener('visibilitychange', syncHidden)
+            document.documentElement?.removeAttribute('data-dsh-diagram-hidden')
+          }
+        }, 'diagram-preview: visibility')
         ctx.effect(() => ctx.locale.register(ns, {
           en: {
             preview: 'Preview',
@@ -2407,6 +2419,9 @@ window.__ModuleLoader__.load({
   .dsh-diagram-seg-btn { transition: none; }
   .dsh-diagram-spin { animation: none; }
   .dsh-json-bare-float { transition: none; }
+}
+html[data-dsh-diagram-hidden] .dsh-diagram-spin {
+  animation-play-state: paused;
 }
 ` },
     },

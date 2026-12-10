@@ -368,14 +368,24 @@ window.__ModuleLoader__.load({
     }
 
     function createHerdrStore(ctx) {
+      const PROBE_THROTTLE_MS = 15000
+      const IDLE_CLOSE_MS = 15000
       let ws = null
       let reconnectTimer = null
+      let idleCloseTimer = null
       let reconnectDelay = 500
+      let reconnectDeferred = false
+      let wsWanted = false
+      let uiHoldCount = 0
+      let intentionalClose = false
+      let statusProbeInflight = null
+      let lastProbeAt = 0
       let disposed = false
       let nextRpcId = 1
       let nextLocalId = 1
       let toastSeq = 0
       const pendingRpc = new Map()
+      const queuedRpc = []
       const streams = new Map()
       const listeners = new Set()
       const seenStatus = new Map()
@@ -384,9 +394,9 @@ window.__ModuleLoader__.load({
       let pendingCite = null
 
       let state = {
-        bridgeStatus: 'connecting',
+        bridgeStatus: 'idle',
         coreStatus: 'disconnected',
-        status: 'connecting',
+        status: 'idle',
         isReady: false,
         readyEpoch: 0,
         restartSeqByAddr: {},
@@ -558,6 +568,11 @@ window.__ModuleLoader__.load({
           entry.reject(new Error(message))
         }
         pendingRpc.clear()
+        while (queuedRpc.length > 0) {
+          const entry = queuedRpc.shift()
+          window.clearTimeout(entry.timer)
+          entry.reject(new Error(message))
+        }
       }
 
       function failAllStreams(reason) {
@@ -569,19 +584,86 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function shouldKeepWs() {
+        return uiHoldCount > 0
+          || streams.size > 0
+          || pendingRpc.size > 0
+          || queuedRpc.length > 0
+          || state.terminals.length > 0
+      }
+
+      function clearIdleCloseTimer() {
+        if (idleCloseTimer !== null && typeof window !== 'undefined') {
+          window.clearTimeout(idleCloseTimer)
+          idleCloseTimer = null
+        }
+      }
+
+      function maybeScheduleIdleClose() {
+        clearIdleCloseTimer()
+        if (disposed || !ws || shouldKeepWs() || typeof window === 'undefined') return
+        idleCloseTimer = window.setTimeout(() => {
+          idleCloseTimer = null
+          if (disposed || !ws || shouldKeepWs()) return
+          wsWanted = false
+          intentionalClose = true
+          const sock = ws
+          ws = null
+          try { sock.close(1000, 'idle') } catch {}
+          state = recompute(null, state, 'idle')
+          emit()
+        }, IDLE_CLOSE_MS)
+      }
+
+      function flushQueuedRpc() {
+        if (!ws || ws.readyState !== 1) return
+        while (queuedRpc.length > 0) {
+          const entry = queuedRpc.shift()
+          if (sendJson({ type: 'rpc', id: entry.id, method: entry.method, params: entry.params })) {
+            pendingRpc.set(entry.id, { resolve: entry.resolve, reject: entry.reject, timer: entry.timer })
+          } else {
+            window.clearTimeout(entry.timer)
+            entry.reject(new Error('Herdr bridge is not connected'))
+          }
+        }
+      }
+
       function scheduleReconnect() {
-        if (disposed || reconnectTimer !== null) return
+        if (disposed || reconnectTimer !== null || typeof window === 'undefined') return
+        if (!wsWanted && !shouldKeepWs()) {
+          state = recompute(null, state, 'idle')
+          emit()
+          return
+        }
+        if (typeof document !== 'undefined' && document.hidden) {
+          reconnectDeferred = true
+          return
+        }
         const wait = reconnectDelay
         reconnectDelay = Math.min(5000, Math.round(reconnectDelay * 1.6))
         reconnectTimer = window.setTimeout(() => {
           reconnectTimer = null
+          if (typeof document !== 'undefined' && document.hidden) {
+            reconnectDeferred = true
+            return
+          }
           connect()
         }, wait)
       }
 
       function connect() {
+        clearIdleCloseTimer()
+        reconnectDeferred = false
         if (disposed || typeof window === 'undefined' || typeof WebSocket !== 'function') return
         if (ws && (ws.readyState === 0 || ws.readyState === 1)) return
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer)
+          reconnectTimer = null
+        }
+        if (state.bridgeStatus === 'idle') {
+          state = recompute(null, state, 'connecting')
+          emit()
+        }
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
         const url = `${proto}//${window.location.host}/api/herdr/ws`
         let sock
@@ -597,8 +679,10 @@ window.__ModuleLoader__.load({
         sock.addEventListener('open', () => {
           if (ws !== sock) return
           reconnectDelay = 500
+          reconnectDeferred = false
           state = recompute(null, state, 'open')
           emit()
+          flushQueuedRpc()
           flushPendingAttaches()
         })
         sock.addEventListener('message', event => {
@@ -622,6 +706,7 @@ window.__ModuleLoader__.load({
             state = recompute(msg.state, state, 'open', msg.type === 'event' ? msg.event : null)
             emit()
             flushPendingAttaches()
+            maybeScheduleIdleClose()
           } else if (msg.type === 'attention.seen' && typeof msg.addr === 'string' && typeof msg.stamp === 'string') {
             seenStatus.set(msg.addr, msg.stamp)
             if (state.unseenAttention.some(x => x.addr === msg.addr)) {
@@ -634,6 +719,7 @@ window.__ModuleLoader__.load({
               pendingRpc.delete(msg.id)
               window.clearTimeout(entry.timer)
               entry.resolve(msg.result)
+              maybeScheduleIdleClose()
             }
           } else if (msg.type === 'rpc.error') {
             const entry = pendingRpc.get(msg.id)
@@ -644,6 +730,7 @@ window.__ModuleLoader__.load({
               err.kind = msg.error?.kind ?? null
               err.hint = msg.error?.hint ?? null
               entry.reject(err)
+              maybeScheduleIdleClose()
             }
           } else if (msg.type === 'attach.ok') {
             const stream = streams.get(msg.localId)
@@ -658,12 +745,14 @@ window.__ModuleLoader__.load({
               const err = new Error(msg.error?.message || 'Attach failed')
               err.kind = msg.error?.kind ?? null
               stream.handlers.onError?.(err)
+              maybeScheduleIdleClose()
             }
           } else if (msg.type === 'attach.closed') {
             const stream = streams.get(msg.localId)
             if (stream) {
               streams.delete(msg.localId)
               stream.handlers.onClosed?.(msg.reason)
+              maybeScheduleIdleClose()
             }
           } else if (msg.type === 'size_control') {
             streams.get(msg.localId)?.handlers.onSizeControl?.(msg)
@@ -673,29 +762,94 @@ window.__ModuleLoader__.load({
         })
         sock.addEventListener('close', () => {
           if (ws === sock) ws = null
+          const wasIntentional = intentionalClose
+          intentionalClose = false
           rejectAllPending('Connection closed')
           failAllStreams('bridge_disconnected')
           if (!disposed) {
-            state = recompute(null, state, 'reconnecting')
-            emit()
-            scheduleReconnect()
+            if (wasIntentional || (!wsWanted && !shouldKeepWs())) {
+              state = recompute(null, state, 'idle')
+              emit()
+            } else {
+              state = recompute(null, state, 'reconnecting')
+              emit()
+              scheduleReconnect()
+            }
           }
         })
         sock.addEventListener('error', () => {})
       }
 
+      function ensureConnected() {
+        if (disposed) return
+        wsWanted = true
+        clearIdleCloseTimer()
+        connect()
+      }
+
+      function retainConnection() {
+        uiHoldCount += 1
+        ensureConnected()
+        return () => {
+          uiHoldCount = Math.max(0, uiHoldCount - 1)
+          maybeScheduleIdleClose()
+        }
+      }
+
+      function fetchHerdrStatus() {
+        if (typeof window !== 'undefined' && typeof fetch === 'function') {
+          return fetch('/api/herdr/status', { method: 'GET', cache: 'no-store' })
+        }
+        return null
+      }
+
+      function probeStatus(force = false) {
+        if (disposed || ws) return Promise.resolve()
+        if (typeof document !== 'undefined' && document.hidden && !force) return Promise.resolve()
+        const now = Date.now()
+        if (!force && now - lastProbeAt < PROBE_THROTTLE_MS) return Promise.resolve()
+        if (statusProbeInflight) return statusProbeInflight
+        const req = fetchHerdrStatus()
+        if (!req) return Promise.resolve()
+        lastProbeAt = now
+        statusProbeInflight = Promise.resolve(req)
+          .then(res => (res && res.ok ? res.json().catch(() => null) : null))
+          .then(data => {
+            if (disposed || !data?.ok || !data.state) return
+            if (ws && ws.readyState === 1) return
+            state = recompute(data.state, state, ws ? state.bridgeStatus : 'idle')
+            emit()
+            if (shouldKeepWs() || wsWanted) connect()
+          })
+          .catch(() => {})
+          .finally(() => { statusProbeInflight = null })
+        return statusProbeInflight
+      }
+
       function rpc(method, params = {}) {
         return new Promise((resolve, reject) => {
           const id = nextRpcId++
-          if (!sendJson({ type: 'rpc', id, method, params })) {
-            reject(new Error('Herdr bridge is not connected'))
+          ensureConnected()
+          if (sendJson({ type: 'rpc', id, method, params })) {
+            const timer = window.setTimeout(() => {
+              pendingRpc.delete(id)
+              reject(new Error(`Herdr RPC timed out: ${method}`))
+              maybeScheduleIdleClose()
+            }, 20000)
+            pendingRpc.set(id, { resolve, reject, timer })
             return
           }
-          const timer = window.setTimeout(() => {
-            pendingRpc.delete(id)
-            reject(new Error(`Herdr RPC timed out: ${method}`))
-          }, 20000)
-          pendingRpc.set(id, { resolve, reject, timer })
+          if (ws && ws.readyState === 0 && typeof window !== 'undefined') {
+            const timer = window.setTimeout(() => {
+              const idx = queuedRpc.findIndex(item => item.id === id)
+              if (idx >= 0) queuedRpc.splice(idx, 1)
+              reject(new Error(`Herdr RPC timed out: ${method}`))
+              maybeScheduleIdleClose()
+            }, 20000)
+            queuedRpc.push({ id, method, params, resolve, reject, timer })
+            return
+          }
+          reject(new Error('Herdr bridge is not connected'))
         })
       }
 
@@ -704,6 +858,7 @@ window.__ModuleLoader__.load({
         const reqId = `a${localId}`
         const entry = { localId, reqId, params, handlers, attached: false, sent: false }
         streams.set(localId, entry)
+        ensureConnected()
         if (ws && ws.readyState === 1 && state.isReady) {
           entry.sent = true
           sendJson({ type: 'attach', reqId, localId, ...params })
@@ -733,6 +888,7 @@ window.__ModuleLoader__.load({
             streams.delete(localId)
             entry.attached = false
             if (wasSent) sendJson({ type: 'detach', localId })
+            maybeScheduleIdleClose()
           },
         }
       }
@@ -792,6 +948,7 @@ window.__ModuleLoader__.load({
 
       function openInSplit(addr) {
         if (!addr) return
+        ensureConnected()
         if (!state.activeAddr || state.activeAddr === addr) {
           openInStage(addr)
           return
@@ -847,11 +1004,13 @@ window.__ModuleLoader__.load({
       }
 
       function openInStage(addr) {
+        ensureConnected()
         if (addr) selectTerminal(addr)
         ctx.layout?.selectPanel?.(PANEL_ID)
       }
 
       function dockInRightSidebar(addr) {
+        ensureConnected()
         const right = ctx.get?.('sidebarRight') ?? ctx.sidebarRight
         if (!right || !addr) {
           openInStage(addr)
@@ -909,12 +1068,14 @@ window.__ModuleLoader__.load({
       }
 
       function openPeek(addr) {
+        if (addr) ensureConnected()
         state = { ...state, peekAddr: addr }
         if (addr) markSeen(addr)
         emit()
       }
 
       function openModal(modal) {
+        if (modal) ensureConnected()
         state = { ...state, modal }
         emit()
       }
@@ -1063,11 +1224,68 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const syncHiddenAttr = () => {
+        if (typeof document !== 'undefined' && document.documentElement) {
+          if (document.hidden) document.documentElement?.setAttribute?.('data-hrd-hidden', ''); else document.documentElement?.removeAttribute?.('data-hrd-hidden')
+        }
+      }
+
+      const onVisibilityChange = () => {
+        if (disposed) return
+        syncHiddenAttr()
+        if (typeof document !== 'undefined' && document.hidden) {
+          if (reconnectTimer !== null && typeof window !== 'undefined') {
+            window.clearTimeout(reconnectTimer)
+            reconnectTimer = null
+            reconnectDeferred = true
+          }
+          return
+        }
+        if (reconnectDeferred || (shouldKeepWs() && !ws) || (wsWanted && !ws)) {
+          reconnectDeferred = false
+          reconnectDelay = 500
+          connect()
+          return
+        }
+        if (!ws) void probeStatus(false)
+      }
+
+      const onWindowFocus = () => {
+        if (disposed || (typeof document !== 'undefined' && document.hidden)) return
+        if (!ws && (reconnectDeferred || shouldKeepWs() || wsWanted)) {
+          reconnectDeferred = false
+          reconnectDelay = 500
+          connect()
+        } else if (!ws) {
+          void probeStatus(false)
+        }
+      }
+
+      syncHiddenAttr()
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onVisibilityChange)
+      }
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('focus', onWindowFocus)
+      }
+
       function dispose() {
         disposed = true
-        if (reconnectTimer !== null) {
+        wsWanted = false
+        intentionalClose = true
+        if (reconnectTimer !== null && typeof window !== 'undefined') {
           window.clearTimeout(reconnectTimer)
           reconnectTimer = null
+        }
+        clearIdleCloseTimer()
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisibilityChange)
+        }
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('focus', onWindowFocus)
+        }
+        if (typeof document !== 'undefined' && document.documentElement) {
+          document.documentElement.removeAttribute('data-hrd-hidden')
         }
         rejectAllPending('Plugin disposed')
         failAllStreams('disposed')
@@ -1079,7 +1297,7 @@ window.__ModuleLoader__.load({
         listeners.clear()
       }
 
-      connect()
+      void probeStatus(true)
 
       return {
         subscribe(fn) {
@@ -1087,6 +1305,9 @@ window.__ModuleLoader__.load({
           return () => listeners.delete(fn)
         },
         getSnapshot() { return state },
+        ensureConnected,
+        retainConnection,
+        probeIfIdle() { if (!ws) void probeStatus(false) },
         rpc,
         attach,
         markSeen,
@@ -1668,9 +1889,11 @@ window.__ModuleLoader__.load({
           const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
           if (!wide) return children
 
+          const canLaunch = snap.isReady || (snap.bridgeStatus === 'idle' && snap.coreStatus === 'ready')
+
           const launch = tpl => {
             setOpen(false)
-            if (!snap.isReady) {
+            if (!canLaunch) {
               store.openInStage(null)
               return
             }
@@ -1695,10 +1918,10 @@ window.__ModuleLoader__.load({
           }
 
           const quickItems = []
-          if (!snap.isReady) {
+          if (!canLaunch) {
             quickItems.push({
               id: 'core',
-              label: snap.bridgeStatus === 'open' ? t('startCore') : t('bridgeReconnecting'),
+              label: snap.bridgeStatus === 'open' || snap.bridgeStatus === 'idle' ? t('startCore') : t('bridgeReconnecting'),
               icon: h(IconWarningTriangleOutlineRegular, { size: 15 }),
             })
           } else {
@@ -1734,7 +1957,7 @@ window.__ModuleLoader__.load({
           const onQuickSelect = id => {
             setOpen(false)
             if (id === 'core') {
-              if (snap.bridgeStatus === 'open') startCoreFromMenu()
+              if (snap.bridgeStatus === 'open' || snap.bridgeStatus === 'idle') startCoreFromMenu()
               else store.openInStage(null)
             } else if (id === 'shell') {
               launch(null)
@@ -1765,13 +1988,17 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'hrd-quick-btn',
                   'aria-label': t('newTerminal'),
-                  onClick: () => setOpen(v => !v),
+                  onClick: () => setOpen(v => {
+                    if (!v) store.ensureConnected()
+                    return !v
+                  }),
                 }, h(HerdrGlyph, { size: 16 }))),
             }))
         }
 
         function MainStageMount() {
           const t = useT()
+          React.useEffect(() => store.retainConnection(), [])
           const { views, error, retry } = useStageViews(true)
           if (error) {
             return h('div', { className: 'hrd-loading hrd-loading-err', role: 'alert' },
@@ -1797,6 +2024,7 @@ window.__ModuleLoader__.load({
 
         function RightTabMount(props) {
           const t = useT()
+          React.useEffect(() => store.retainConnection(), [])
           const { views, error, retry } = useStageViews(true)
           const tab = props?.useTabInfo ? props.useTabInfo()?.tab : props?.tab
           if (error) {
@@ -1813,6 +2041,7 @@ window.__ModuleLoader__.load({
           const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
           const isActivePanel = usePanelActive()
           const needsStageViews = Boolean(snap.peekAddr || snap.modal)
+          React.useEffect(() => (needsStageViews ? store.retainConnection() : undefined), [needsStageViews])
           const { views, error } = useStageViews(needsStageViews)
           const alertItem = !isActivePanel && !snap.peekAddr ? snap.unseenAttention[0] ?? null : null
           const extraAlertCount = Math.max(0, snap.unseenAttention.length - 1)
@@ -1909,6 +2138,11 @@ window.__ModuleLoader__.load({
           const addr = typeof payload?.terminal === 'string' && payload.terminal
             ? payload.terminal
             : (typeof args.terminal === 'string' ? args.terminal : '')
+          React.useEffect(() => {
+            if (settled && (action === 'run' || action === 'start' || action === 'restart' || Boolean(addr))) {
+              store.probeIfIdle()
+            }
+          }, [settled, action, addr])
           const liveTerm = addr ? snap.terminalsByAddr.get(addr) : null
           const targetLabel = liveTerm ? terminalTitle(liveTerm) : (args.name || addr || args.machine || '')
           const parts = [action, targetLabel, payload?.machine || args.machine || ''].filter(Boolean)
@@ -1996,8 +2230,10 @@ window.__ModuleLoader__.load({
             }
           }
 
+          const canLaunch = snap.isReady || (snap.bridgeStatus === 'idle' && snap.coreStatus === 'ready')
+
           const startBound = () => {
-            if (!snap.isReady) { store.openInStage(null); return }
+            if (!canLaunch) { store.openInStage(null); return }
             const params = {
               ...(normCwd ? { cwd: normCwd } : {}),
               ...(sessionId ? { labels: { 'dsh.session': sessionId } } : {}),
@@ -2066,7 +2302,7 @@ window.__ModuleLoader__.load({
             h('div', {
               'data-session-panel-row': '',
               'data-hrd-row': 'action',
-              className: snap.isReady ? 'hrd-sp-act-row' : 'hrd-sp-act-row hrd-sp-act-offline',
+              className: canLaunch ? 'hrd-sp-act-row' : 'hrd-sp-act-row hrd-sp-act-offline',
             },
             h('button', {
               type: 'button',
@@ -2074,11 +2310,11 @@ window.__ModuleLoader__.load({
               onClick: startBound,
             },
             h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
-              snap.isReady ? h(IconPlusOutlineRegular, { size: 14 }) : h(IconWarningTriangleOutlineRegular, { size: 14 })),
+              canLaunch ? h(IconPlusOutlineRegular, { size: 14 }) : h(IconWarningTriangleOutlineRegular, { size: 14 })),
             h('span', { 'data-row-part': 'content' },
-              snap.isReady
+              canLaunch
                 ? t('newBoundShell')
-                : (snap.bridgeStatus === 'open' ? t('sessionPanelOfflineStart') : t('sessionPanelOfflineOpen'))))))
+                : (snap.bridgeStatus === 'open' || snap.bridgeStatus === 'idle' ? t('sessionPanelOfflineStart') : t('sessionPanelOfflineOpen'))))))
         }
 
         const regSlot = (name, opts, comp) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, comp))
@@ -2215,6 +2451,7 @@ window.__ModuleLoader__.load({
             const peekParam = sp.get('peek') || ''
             const termParam = sp.get('terminal') || ''
             if (sp.get('panel') === PANEL_ID && (peekParam || termParam)) {
+              store.ensureConnected()
               const target = peekParam || termParam
               const mode = peekParam ? 'peek' : 'stage'
               const cleanUrl = () => {
@@ -2383,7 +2620,8 @@ window.__ModuleLoader__.load({
 .hrd-sp [data-session-panel-row] [data-row-part=body]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px;border-radius:var(--dsw-radius-sm)}
 @media (hover: hover){.hrd-sb-actions,.hrd-sp-acts{display:none}.hrd-sb-row:hover .hrd-sb-actions,.hrd-sb-row:focus-within .hrd-sb-actions,.hrd-sb-row-open .hrd-sb-actions,[data-hrd-row=item]:hover .hrd-sp-acts,[data-hrd-row=item]:focus-within .hrd-sp-acts{display:inline-flex}.hrd-sb-row:hover .hrd-sb-resting,.hrd-sb-row:focus-within .hrd-sb-resting,.hrd-sb-row-open .hrd-sb-resting{display:none}.hrd-quick-btn:hover{background:var(--dsw-alias-button-floating-hover)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn:hover{background:var(--dsw-specific-sidebar-glass-hover)}.hrd-sb-row:hover,.hrd-sb-sec-hdr:hover,.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-tv-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-sp-act-row:hover{color:var(--dsw-alias-label-primary)}.hrd-sp-act-row:hover [data-row-part=icon]{color:var(--dsw-alias-label-secondary)}.hrd-sp-act-offline:hover [data-row-part=icon]{color:var(--dsw-alias-state-warn-primary)}}
 @media (pointer: coarse){.hrd-sb-act{width:32px;height:32px}}
-@media (prefers-reduced-motion: reduce){.hrd-dot-working{animation:none}.hrd-quick-btn{transition:none}}`,
+@media (prefers-reduced-motion: reduce){.hrd-dot-working{animation:none}.hrd-quick-btn{transition:none}}
+html[data-hrd-hidden] .hrd-dot-working{animation-play-state:paused}`,
       },
     },
   }),

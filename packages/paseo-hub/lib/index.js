@@ -293,6 +293,7 @@ export function apply(ctx, config) {
     store = new RunStore(domain, secrets)
     await store.scrubLegacySecrets(ctx.workspaceRegistry?.archivedSessionIds ?? [])
     journal = new Journal(domain, log)
+    await journal.trim().catch(error => log('warn', `journal trim failed: ${formatError(error)}`))
     connector = new Connector(ctx, config, domain, store, journal, {
       secrets,
       onFacetsChange: emitFacetsChange,
@@ -349,6 +350,7 @@ export function apply(ctx, config) {
     unregisterMount = null
     await connector?.stop()
     await Promise.allSettled(outcomeWrites.values())
+    await journal?.writeChain?.catch(() => {})
     await ready.then(domain => domain.close())
   }, 'paseo-hub: connector')
 

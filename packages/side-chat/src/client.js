@@ -567,6 +567,18 @@ window.__ModuleLoader__.load({
         const btw = createBtwStore()
         ctx.effect(() => () => btw.disposeAll(), 'side-chat: btw store')
         ctx.effect(() => ctx.locale.register(NS, { en: EN, zh: ZH }), 'side-chat: locale')
+        ctx.effect(() => {
+          if (typeof document === 'undefined') return undefined
+          const syncHidden = () => {
+            if (document.hidden) document.documentElement?.setAttribute?.('data-sc-hidden', ''); else document.documentElement?.removeAttribute?.('data-sc-hidden')
+          }
+          syncHidden()
+          document.addEventListener('visibilitychange', syncHidden)
+          return () => {
+            document.removeEventListener('visibilitychange', syncHidden)
+            document.documentElement?.removeAttribute('data-sc-hidden')
+          }
+        }, 'side-chat: visibility')
 
         const translate = ctx.locale.bind(NS)
         const canOpen = id => Boolean(id)
@@ -1456,6 +1468,7 @@ window.__ModuleLoader__.load({
 .sc-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-business-primary);animation:sc-pulse 1.4s ease-in-out infinite}
 @keyframes sc-pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.sc-dot{animation:none}.sc-compose{transition:none}}
+html[data-sc-hidden] .sc-dot{animation-play-state:paused}
 .sc-count{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
 
 .sc-page{container-type:inline-size;box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;

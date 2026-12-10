@@ -402,6 +402,18 @@ window.__ModuleLoader__.load({
         const tf = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, () => String(v)), t(key))
         const seenDoneAt = new Map()
         ctx.effect(() => () => seenDoneAt.clear(), `${NS}: seen cache`)
+        ctx.effect(() => {
+          if (typeof document === 'undefined') return undefined
+          const syncHidden = () => {
+            if (document.hidden) document.documentElement?.setAttribute?.('data-sp-hidden', ''); else document.documentElement?.removeAttribute?.('data-sp-hidden')
+          }
+          syncHidden()
+          document.addEventListener('visibilitychange', syncHidden)
+          return () => {
+            document.removeEventListener('visibilitychange', syncHidden)
+            document.documentElement?.removeAttribute('data-sp-hidden')
+          }
+        }, `${NS}: visibility`)
         const markSeenDone = (id, ts) => {
           seenDoneAt.delete(id)
           seenDoneAt.set(id, ts)
@@ -528,11 +540,34 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (!menuOpen || runningCount === 0) return undefined
-            const timer = setInterval(() => {
-              if (typeof document !== 'undefined' && document.hidden) return
-              bump()
-            }, 1000)
-            return () => clearInterval(timer)
+            let timer = null
+            const stop = () => {
+              if (timer !== null) {
+                clearInterval(timer)
+                timer = null
+              }
+            }
+            const start = () => {
+              if (timer !== null || (typeof document !== 'undefined' && document.hidden)) return
+              timer = setInterval(() => {
+                if (typeof document !== 'undefined' && document.hidden) return
+                bump()
+              }, 1000)
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.hidden) {
+                stop()
+              } else {
+                bump()
+                start()
+              }
+            }
+            start()
+            if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+            return () => {
+              stop()
+              if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+            }
           }, [menuOpen, runningCount])
 
           const useSheet = narrow && Boolean(Modal)
@@ -870,11 +905,34 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (!hasClock) return undefined
-            const timer = setInterval(() => {
-              if (typeof document !== 'undefined' && document.hidden) return
-              bump()
-            }, 1000)
-            return () => clearInterval(timer)
+            let timer = null
+            const stop = () => {
+              if (timer !== null) {
+                clearInterval(timer)
+                timer = null
+              }
+            }
+            const start = () => {
+              if (timer !== null || (typeof document !== 'undefined' && document.hidden)) return
+              timer = setInterval(() => {
+                if (typeof document !== 'undefined' && document.hidden) return
+                bump()
+              }, 1000)
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.hidden) {
+                stop()
+              } else {
+                bump()
+                start()
+              }
+            }
+            start()
+            if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+            return () => {
+              stop()
+              if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+            }
           }, [hasClock])
 
           if (!visible) return null
@@ -934,6 +992,7 @@ window.__ModuleLoader__.load({
             h('div', {
               className: 'sp-wait-card',
               'data-tone': waitState.tone,
+              'data-running': waitState.running.length > 0 ? 'true' : undefined,
               'data-layout': 'single',
               'data-expanded': expanded || undefined,
             },
@@ -990,6 +1049,7 @@ window.__ModuleLoader__.load({
           h('div', {
             className: 'sp-wait-card',
             'data-tone': waitState.tone,
+            'data-running': waitState.running.length > 0 ? 'true' : undefined,
             'data-layout': 'multi',
             'data-expanded': expanded || undefined,
           },
@@ -1141,7 +1201,8 @@ window.__ModuleLoader__.load({
 .sp-dock{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}
 .sp-wait-card{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--dsw-radius-lg,12px);--dsw-elevation-stroke-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 34%,var(--dsw-alias-border-l1));box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
 .sp-wait-card::before{content:'';position:absolute;z-index:-1;inset:0;border-radius:inherit;pointer-events:none;background:color-mix(in srgb,var(--dsw-alias-state-business-tertiary) 42%,var(--dsw-specific-menu,var(--dsw-alias-bg-base)));backdrop-filter:var(--dsw-menu-backdrop-filter)}
-.sp-wait-card::after{content:'';position:absolute;top:0;left:0;right:0;height:2px;pointer-events:none;background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--dsw-alias-state-business-primary) 78%,transparent) 50%,transparent 100%);background-size:200% 100%;animation:sp-wait-sweep 2.4s ease-in-out infinite}
+.sp-wait-card::after{content:'';position:absolute;top:0;left:0;right:0;height:2px;pointer-events:none;background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--dsw-alias-state-business-primary) 78%,transparent) 50%,transparent 100%);background-size:200% 100%;animation:none}
+.sp-wait-card[data-running=true]::after{animation:sp-wait-sweep 2.4s ease-in-out infinite}
 @keyframes sp-wait-sweep{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .sp-wait-card[data-tone=warn]{--dsw-elevation-stroke-color:var(--dsw-alias-state-warn-secondary)}
 .sp-wait-card[data-tone=warn]::before{background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary) 52%,var(--dsw-specific-menu,var(--dsw-alias-bg-base)))}
@@ -1206,7 +1267,8 @@ window.__ModuleLoader__.load({
 @media (max-width:768px),(pointer:coarse){.sp-wait-card::before{background:color-mix(in srgb,var(--dsw-alias-state-business-tertiary) 32%,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base)));backdrop-filter:none;-webkit-backdrop-filter:none}.sp-wait-card[data-tone=warn]::before{background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary) 45%,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base)))}}
 @media (max-width:768px){.sp-menu-list.sp-menu-list{width:min(336px,calc(100vw - 16px))}.sp-sheet-head{padding:6px 10px 8px 14px}.sp-search-wrap{margin:0 12px 8px}.sp-filters{padding:0 12px 8px}}
 @media (pointer:coarse){.sp-pill{height:28px;min-height:28px;padding:0 8px;gap:4px;font-size:12px}.sp-pill::after{content:'';position:absolute;inset:-4px 0}.sp-chip{min-height:36px}.sp-row-aside,.sp-search-clear{width:36px;height:36px}.sp-empty-reset{min-height:36px}.sp-search-input,.sp-search-wrap input{font-size:16px}.sp-wait-chip{height:30px;padding:0 10px}.sp-wait-aside{width:32px;height:32px}.sp-wait-row-main{min-height:38px}}
-@media (prefers-reduced-motion:reduce){.sp-dot-run,.sp-sheet.sp-sheet{animation:none}.sp-wait-card::after{animation:none;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent)}.sp-row-aside,.sp-wait-single-main,.sp-wait-aside,.sp-wait-head,.sp-wait-chip{transition:none}}
+@media (prefers-reduced-motion:reduce){.sp-dot-run,.sp-sheet.sp-sheet{animation:none}.sp-wait-card::after,.sp-wait-card[data-running=true]::after{animation:none;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent)}.sp-row-aside,.sp-wait-single-main,.sp-wait-aside,.sp-wait-head,.sp-wait-chip{transition:none}}
+html[data-sp-hidden] .sp-dot-run,html[data-sp-hidden] .sp-wait-card[data-running=true]::after{animation-play-state:paused}
 ` },
     },
   }),

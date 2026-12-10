@@ -8,6 +8,7 @@ import { getDshFsBus, getDshHomeDir } from './dsh-fs.js'
 export const name = 'acp-workbench'
 export const inject = ['storageDomain', 'subprocess', 'webServer', 'connection', 'llm', 'agents', 'sessions', 'subagents', 'attachments']
 const BASE = '/acp-workbench'
+const SSE_COALESCE_MS = 250
 const USER_ONLY = new Set(['provider-save', 'provider-remove', 'diagnose', 'models', 'discover', 'usage', 'auth-login', 'auth-logout', 'respond', 'configure', 'native-stop', 'native-steer', 'native-reset', 'native-connect', 'native-discover', 'native-adopt', 'native-fork', 'native-command', 'native-set-option', 'native-set-context-policy'])
 
 function send(res, status, value) {
@@ -40,17 +41,61 @@ async function openDomain(ctx) {
 export async function apply(ctx, config = {}) {
   let revision = 0
   let changeTimer
+  let immediateScheduled = false
   let closed = false
   let lastPendingSig = ''
-  const streams = new Set()
+  const streams = new Map()
   const changedRecords = new Set()
   let globalChange = false
   let workbenchChange = false
+  let urgentChange = false
   const changedConversations = new Set()
   const pendingStateOf = () => {
     const state = manager.pendingInteractionsSnapshot()
     const sig = `${state.activeCount}|${state.pendingInteractions.map(item => `${item.dshSessionId}:${item.id}:${item.kind}`).join(',')}`
     return { state, sig }
+  }
+  const flushChange = () => {
+    clearTimeout(changeTimer)
+    changeTimer = undefined
+    immediateScheduled = false
+    if (closed) return
+    const conversations = new Set(changedConversations)
+    changedConversations.clear()
+    for (const id of changedRecords) {
+      const binding = manager.store.sessions.get(id)?.native
+      if (binding) { conversations.add(binding.sessionId); if (binding.rootSessionId) conversations.add(binding.rootSessionId) }
+    }
+    const payload = {
+      revision,
+      ...(globalChange ? { global: true, activityChanged: true } : { conversations: [...conversations], activityChanged: workbenchChange }),
+      ...(urgentChange ? { urgent: true } : {}),
+    }
+    let pendingChanged = false
+    if (streams.size > 0) {
+      const { state, sig } = pendingStateOf()
+      if (sig !== lastPendingSig) {
+        lastPendingSig = sig
+        pendingChanged = true
+        payload.pendingInteractions = state.pendingInteractions
+        payload.activeCount = state.activeCount
+      }
+    }
+    const frame = `data: ${JSON.stringify(payload)}\n\n`
+    const pendingFrame = pendingChanged
+      ? `data: ${JSON.stringify({ revision, pendingInteractions: payload.pendingInteractions, activeCount: payload.activeCount, urgent: true })}\n\n`
+      : null
+    globalChange = false
+    workbenchChange = false
+    urgentChange = false
+    changedRecords.clear()
+    for (const [res, meta] of streams) {
+      if (res.destroyed || res.writableEnded) { streams.delete(res); continue }
+      const out = meta.pendingOnly ? pendingFrame : frame
+      if (!out) continue
+      if (res.writableLength > 1024 * 1024) res.end()
+      else res.write(out)
+    }
   }
   const changed = (recordId, conversationId, options) => {
     if (closed) return
@@ -64,33 +109,20 @@ export async function apply(ctx, config = {}) {
       workbenchChange = true
     }
     revision++
-    if (!changeTimer) changeTimer = setTimeout(() => {
-      changeTimer = undefined
-      const conversations = new Set(changedConversations)
-      changedConversations.clear()
-      for (const id of changedRecords) {
-        const binding = manager.store.sessions.get(id)?.native
-        if (binding) { conversations.add(binding.sessionId); if (binding.rootSessionId) conversations.add(binding.rootSessionId) }
+    const pendingShifted = streams.size > 0 && pendingStateOf().sig !== lastPendingSig
+    if (options?.immediate || pendingShifted) {
+      urgentChange = true
+      if (changeTimer) {
+        clearTimeout(changeTimer)
+        changeTimer = undefined
       }
-      const payload = { revision, ...(globalChange ? { global: true, activityChanged: true } : { conversations: [...conversations], activityChanged: workbenchChange }) }
-      if (streams.size > 0) {
-        const { state, sig } = pendingStateOf()
-        if (sig !== lastPendingSig) {
-          lastPendingSig = sig
-          payload.pendingInteractions = state.pendingInteractions
-          payload.activeCount = state.activeCount
-        }
+      if (!immediateScheduled) {
+        immediateScheduled = true
+        queueMicrotask(flushChange)
       }
-      const frame = `data: ${JSON.stringify(payload)}\n\n`
-      globalChange = false
-      workbenchChange = false
-      changedRecords.clear()
-      for (const res of streams) {
-        if (res.destroyed || res.writableEnded) { streams.delete(res); continue }
-        if (res.writableLength > 1024 * 1024) res.end()
-        else res.write(frame)
-      }
-    }, 80)
+      return
+    }
+    if (!changeTimer && !immediateScheduled) changeTimer = setTimeout(flushChange, SSE_COALESCE_MS)
   }
   const domain = await openDomain(ctx)
   const bridge = { native: null }
@@ -104,10 +136,12 @@ export async function apply(ctx, config = {}) {
     onInteractionOpen: payload => {
       ctx.emit('acp-workbench/interaction-open', payload)
       bridge.native?.scheduleAgentViewForSessionId(payload?.dshSessionId)
+      changed(payload?.session?.id, payload?.dshSessionId, { workbench: true, immediate: true })
     },
     onInteractionClose: payload => {
       ctx.emit('acp-workbench/interaction-close', payload)
       bridge.native?.scheduleAgentViewForSessionId(payload?.dshSessionId)
+      changed(payload?.session?.id, payload?.dshSessionId, { workbench: true, immediate: true })
     },
     chunkRetentionDays: config.chunkRetentionDays,
     archivedChunkRetentionDays: config.archivedChunkRetentionDays,
@@ -183,11 +217,13 @@ export async function apply(ctx, config = {}) {
   register('/events', (req, res, peer) => {
     if (!admit(res, peer)) return
     if (req.method !== 'GET') return send(res, 405, { message: 'GET only' })
+    const url = new URL(req.url ?? BASE + '/events', 'http://localhost')
+    const pendingOnly = url.searchParams.get('scope') === 'pending'
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
     const { state, sig } = pendingStateOf()
     lastPendingSig = sig
     res.write(`retry: 2000\ndata: ${JSON.stringify({ revision, pendingInteractions: state.pendingInteractions, activeCount: state.activeCount })}\n\n`)
-    streams.add(res)
+    streams.set(res, { pendingOnly })
     const heartbeat = setInterval(() => {
       if (res.destroyed || res.writableEnded) { clearInterval(heartbeat); streams.delete(res); return }
       res.write(': heartbeat\n\n')
@@ -200,7 +236,7 @@ export async function apply(ctx, config = {}) {
     if (closed) return
     closed = true
     clearTimeout(changeTimer)
-    for (const res of streams) res.end()
+    for (const res of streams.keys()) res.end()
     streams.clear()
     await native.close()
     await manager.close()

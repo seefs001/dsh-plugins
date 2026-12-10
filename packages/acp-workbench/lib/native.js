@@ -47,6 +47,7 @@ import {
 } from './dsh-fs.js'
 
 const MAX_FILE_LINK_BUFFER = 2048
+const MAX_NATIVE_RUNS = 64
 
 function hasControlChar(text) {
   for (let i = 0; i < text.length; i++) {
@@ -1555,6 +1556,9 @@ class AcpTurn {
       ...(this.effort ? { reasoningEffort: this.effort } : {}),
     }
     this.session.native.runs.push(this.run)
+    if (this.session.native.runs.length > MAX_NATIVE_RUNS) {
+      this.session.native.runs.splice(0, this.session.native.runs.length - MAX_NATIVE_RUNS)
+    }
     await this.native.manager.store.saveSession(this.session)
     this.native.manager.changed(this.session.id)
     const cancel = () => {
@@ -2261,6 +2265,7 @@ export class NativeAcp {
     if (bus.listMounts().length === 0) return null
     const cwd = this.cwd(agent)
     const mainRepoRoot = cwd ? await resolveMainRepoRoot(cwd) : ''
+    if (this.dshFsInjectedSessions.has(agent.id)) return null
     const text = formatDshFsIndex({
       sessionId: agent.id,
       cwd,
@@ -3007,6 +3012,10 @@ export class NativeAcp {
       if (!session.native) continue
       let changed = false
       const runs = session.native.runs ?? []
+      if (runs.length > MAX_NATIVE_RUNS) {
+        runs.splice(0, runs.length - MAX_NATIVE_RUNS)
+        changed = true
+      }
       for (const [index, run] of runs.entries()) {
         if (ACTIVE_RUN.has(run.state)) {
           run.state = 'interrupted'
@@ -3282,7 +3291,7 @@ export class NativeAcp {
           modeId: meta.modeId,
           modeName: meta.modeName,
           usage: s.lastContext?.window ? { used: s.lastContext.window.used, size: s.lastContext.window.size } : null,
-          native: { ...s.native, runs: s.native.runs.slice(-128) },
+          native: { ...s.native, runs: s.native.runs.slice(-MAX_NATIVE_RUNS) },
         }
       }),
       selected,

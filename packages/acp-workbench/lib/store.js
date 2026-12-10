@@ -1,17 +1,24 @@
 const CHUNK_SIZE = 64
-const FLUSH_DEBOUNCE_MS = 1000
+const FLUSH_DEBOUNCE_MS = 2500
 const MAX_DIFF_PAIR_CHARS = 32 * 1024
 const MAX_DIFF_SIDE_CHARS = 32 * 1024
 const MAX_NEW_TEXT_CHARS = 64 * 1024
 const MAX_TOOL_TEXT_CHARS = 8 * 1024
 const MAX_TOOL_FIELD_CHARS = 4 * 1024
+const MAX_TOOL_TITLE_CHARS = 512
 const MAX_DUP_RAW_OUTPUT_CHARS = 1024
+const MAX_EVENT_BYTES = 16 * 1024
+const MAX_EVENT_DATA_BYTES = MAX_EVENT_BYTES - 160
 const MAX_COMPACT_DEPTH = 6
 const DIFF_CONTEXT_LINES = 5
 const DEFAULT_CHUNK_RETENTION_DAYS = 14
 const DEFAULT_ARCHIVED_CHUNK_RETENTION_DAYS = 7
+const DEFAULT_SESSION_RETENTION_DAYS = 30
 const DEFAULT_MAX_CHUNK_BYTES = 16 * 1024 * 1024
 const DAY_MS = 24 * 60 * 60 * 1000
+const TERMINAL_TOOL_STATUS = new Set(['completed', 'failed', 'cancelled', 'canceled'])
+const TURN_BOUNDARY_TYPES = new Set(['user-message', 'turn-result', 'turn-error', 'lifecycle'])
+const ACTIVE_SESSION_STATES = new Set(['starting', 'idle', 'running', 'waiting', 'canceling'])
 
 function truncateText(text, limit) {
   if (typeof text !== 'string' || text.length <= limit) return text
@@ -19,13 +26,15 @@ function truncateText(text, limit) {
   return `${text.slice(0, limit)}\n… [truncated ${omitted} chars]`
 }
 
-function compactValue(value, limit, depth = 0) {
+function compactValue(value, limit, depth = 0, maxArrayItems = Infinity) {
   if (typeof value === 'string') return truncateText(value, limit)
   if (!value || typeof value !== 'object' || depth >= MAX_COMPACT_DEPTH) return value
   if (Array.isArray(value)) {
-    let changed = false
-    const next = value.map(item => {
-      const compacted = compactValue(item, limit, depth + 1)
+    const truncated = value.length > maxArrayItems
+    const source = truncated ? value.slice(0, maxArrayItems) : value
+    let changed = truncated
+    const next = source.map(item => {
+      const compacted = compactValue(item, limit, depth + 1, maxArrayItems)
       if (compacted !== item) changed = true
       return compacted
     })
@@ -34,7 +43,7 @@ function compactValue(value, limit, depth = 0) {
   let changed = false
   const next = {}
   for (const [k, v] of Object.entries(value)) {
-    const compacted = compactValue(v, limit, depth + 1)
+    const compacted = compactValue(v, limit, depth + 1, maxArrayItems)
     if (compacted !== v) changed = true
     next[k] = compacted
   }
@@ -112,55 +121,254 @@ function isStructuredOutput(update, rawOutput) {
   return false
 }
 
-function compactEventData(type, clonedData) {
-  if (type !== 'notification' || clonedData?.method !== 'session/update') return clonedData
-  const update = clonedData.params?.update
-  if (!update) return clonedData
-  if (update.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
-    const slim = update.availableCommands.map(cmd => (cmd && typeof cmd === 'object' ? { name: cmd.name } : cmd))
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function shouldKeepRawInput(update) {
+  const raw = update?.rawInput
+  if (!isPlainObject(raw)) return false
+  return raw.call_id === update.toolCallId && (Boolean(raw.changes) || Array.isArray(raw.parsed_cmd))
+}
+
+function shrinkUpdateForBudget(update, textLimit) {
+  const next = {}
+  for (const key of ['sessionUpdate', 'toolCallId', 'status', 'name', 'kind', 'compactionId', 'planId', 'used', 'size']) {
+    if (update[key] !== undefined) next[key] = update[key]
+  }
+  if (typeof update.title === 'string') next.title = truncateText(update.title, Math.min(MAX_TOOL_TITLE_CHARS, textLimit))
+  if (Array.isArray(update.locations)) next.locations = compactValue(update.locations.slice(0, 16), Math.min(512, textLimit))
+  if (Array.isArray(update.content)) {
+    next.content = update.content.slice(0, 12).map(item => {
+      if (!isPlainObject(item)) return compactValue(item, textLimit)
+      if (item.type === 'diff') {
+        return {
+          ...item,
+          ...(typeof item.oldText === 'string' ? { oldText: truncateText(item.oldText, textLimit) } : {}),
+          ...(typeof item.newText === 'string' ? { newText: truncateText(item.newText, textLimit) } : {}),
+          compacted: true,
+        }
+      }
+      if (item.type === 'content' && typeof item.content?.text === 'string') {
+        return { ...item, content: { ...item.content, text: truncateText(item.content.text, textLimit) }, compacted: true }
+      }
+      if (typeof item.text === 'string') {
+        return { ...item, text: truncateText(item.text, textLimit), compacted: true }
+      }
+      return compactValue(item, textLimit, 0, 16)
+    })
+  } else if (update.content !== undefined) {
+    next.content = compactValue(update.content, textLimit, 0, 16)
+  }
+  for (const field of ['args', 'rawInput', 'rawOutput', 'result', 'plan', 'summary', 'error']) {
+    if (update[field] !== undefined) next[field] = compactValue(update[field], Math.min(1024, textLimit), 0, 16)
+  }
+  if (isPlainObject(update._meta)) {
+    const meta = {}
+    for (const [k, v] of Object.entries(update._meta)) {
+      if (k === 'terminal_output' || k === 'terminal_output_delta') continue
+      meta[k] = compactValue(v, Math.min(512, textLimit), 0, 8)
+    }
+    if (Object.keys(meta).length > 0) next._meta = meta
+  }
+  next.compacted = true
+  return next
+}
+
+function minimalFallbackData(type, data) {
+  if (type === 'notification' && data?.method === 'session/update' && isPlainObject(data.params?.update)) {
+    const update = data.params.update
+    const slim = { compacted: true }
+    for (const key of ['sessionUpdate', 'toolCallId', 'status', 'name', 'kind', 'compactionId', 'planId']) {
+      if (typeof update[key] === 'string' && update[key]) slim[key] = update[key].slice(0, 256)
+    }
+    if (typeof update.title === 'string') slim.title = truncateText(update.title, 256)
     return {
-      ...clonedData,
+      method: data.method,
       params: {
-        ...clonedData.params,
-        update: { ...update, availableCommands: slim },
+        ...(typeof data.params.sessionId === 'string' ? { sessionId: data.params.sessionId } : {}),
+        update: slim,
       },
     }
   }
-  if (update.sessionUpdate !== 'tool_call_update' && update.sessionUpdate !== 'tool_call') return clonedData
-  let nextUpdate = update
-  let changed = false
-  if (Array.isArray(update.content)) {
-    let contentChanged = false
-    const nextContent = update.content.map(item => {
-      const compacted = compactContentItem(item)
-      if (compacted !== item) contentChanged = true
-      return compacted
-    })
-    if (contentChanged) {
-      nextUpdate = { ...nextUpdate, content: nextContent }
-      changed = true
+  if (!isPlainObject(data)) return truncateText(String(data ?? ''), 2048)
+  const slim = { compacted: true }
+  for (const key of ['turnId', 'id', 'kind', 'state', 'reason', 'stopReason', 'code', 'method']) {
+    if (typeof data[key] === 'string' || typeof data[key] === 'number' || typeof data[key] === 'boolean') {
+      slim[key] = typeof data[key] === 'string' ? data[key].slice(0, 256) : data[key]
     }
   }
-  const hasContentText = hasToolTextContent(nextUpdate.content)
-  for (const field of ['args', 'rawInput', 'rawOutput', 'result']) {
-    if (update[field] === undefined) continue
-    const limit = field === 'rawOutput' && hasContentText && !isStructuredOutput(update, update.rawOutput)
-      ? MAX_DUP_RAW_OUTPUT_CHARS
-      : MAX_TOOL_FIELD_CHARS
-    const compacted = compactValue(update[field], limit)
-    if (compacted !== update[field]) {
-      nextUpdate = { ...nextUpdate, [field]: compacted }
-      changed = true
+  for (const key of ['text', 'message']) {
+    if (typeof data[key] === 'string') slim[key] = truncateText(data[key], 2048)
+  }
+  return slim
+}
+
+function enforceEventByteCap(type, data) {
+  const rawJson = JSON.stringify(data)
+  if (rawJson === undefined || Buffer.byteLength(rawJson, 'utf8') <= MAX_EVENT_DATA_BYTES) return data
+  let candidate = data
+  if (type === 'notification' && data?.method === 'session/update' && isPlainObject(data.params?.update)) {
+    for (const textLimit of [2048, 512]) {
+      candidate = {
+        ...data,
+        params: {
+          ...data.params,
+          update: shrinkUpdateForBudget(data.params.update, textLimit),
+        },
+      }
+      if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= MAX_EVENT_DATA_BYTES) return candidate
     }
   }
-  if (!changed) return clonedData
+  for (const [strLimit, arrayLimit] of [[2048, 32], [512, 16], [128, 8]]) {
+    const next = compactValue(candidate, strLimit, 0, arrayLimit)
+    if (Buffer.byteLength(JSON.stringify(next), 'utf8') <= MAX_EVENT_DATA_BYTES) return next
+    candidate = next
+  }
+  return minimalFallbackData(type, data)
+}
+
+function compactEventData(type, clonedData) {
+  let result = clonedData
+  if (type === 'notification' && clonedData?.method === 'session/update') {
+    const update = clonedData.params?.update
+    if (update) {
+      if (update.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+        const slim = update.availableCommands.map(cmd => (cmd && typeof cmd === 'object' ? { name: cmd.name } : cmd))
+        result = {
+          ...clonedData,
+          params: {
+            ...clonedData.params,
+            update: { ...update, availableCommands: slim },
+          },
+        }
+      } else if (update.sessionUpdate === 'tool_call_update' || update.sessionUpdate === 'tool_call') {
+        let nextUpdate = update
+        let changed = false
+        if (typeof update.title === 'string' && update.title.length > MAX_TOOL_TITLE_CHARS) {
+          nextUpdate = { ...nextUpdate, title: truncateText(update.title, MAX_TOOL_TITLE_CHARS) }
+          changed = true
+        }
+        if (Array.isArray(update.content)) {
+          let contentChanged = false
+          const nextContent = update.content.map(item => {
+            const compacted = compactContentItem(item)
+            if (compacted !== item) contentChanged = true
+            return compacted
+          })
+          if (contentChanged) {
+            nextUpdate = { ...nextUpdate, content: nextContent }
+            changed = true
+          }
+        }
+        const hasStructuredArgs = isPlainObject(nextUpdate.args) && Object.keys(nextUpdate.args).length > 0
+        const dropRawInput = hasStructuredArgs && Object.hasOwn(nextUpdate, 'rawInput') && !shouldKeepRawInput(nextUpdate)
+        if (dropRawInput) {
+          const { rawInput: _omitted, ...rest } = nextUpdate
+          nextUpdate = rest
+          changed = true
+        }
+        const hasContentText = hasToolTextContent(nextUpdate.content)
+        for (const field of ['args', 'rawInput', 'rawOutput', 'result']) {
+          if (field === 'rawInput' && dropRawInput) continue
+          if (nextUpdate[field] === undefined) continue
+          const limit = field === 'rawOutput' && hasContentText && !isStructuredOutput(nextUpdate, nextUpdate.rawOutput)
+            ? MAX_DUP_RAW_OUTPUT_CHARS
+            : MAX_TOOL_FIELD_CHARS
+          const compacted = compactValue(nextUpdate[field], limit)
+          if (compacted !== nextUpdate[field]) {
+            nextUpdate = { ...nextUpdate, [field]: compacted }
+            changed = true
+          }
+        }
+        if (changed) {
+          result = {
+            ...clonedData,
+            params: {
+              ...clonedData.params,
+              update: nextUpdate,
+            },
+          }
+        }
+      }
+    }
+  }
+  return enforceEventByteCap(type, result)
+}
+
+function toolCallUpdateInfo(event) {
+  if (event?.type !== 'notification' || event.data?.method !== 'session/update') return null
+  const update = event.data.params?.update
+  if (update?.sessionUpdate !== 'tool_call_update' || typeof update.toolCallId !== 'string' || !update.toolCallId) return null
   return {
-    ...clonedData,
-    params: {
-      ...clonedData.params,
-      update: nextUpdate,
-    },
+    callId: update.toolCallId,
+    update,
+    terminal: TERMINAL_TOOL_STATUS.has(update.status),
   }
+}
+
+function hasDiffBlock(content) {
+  return Array.isArray(content) && content.some(item => item?.type === 'diff' && (typeof item.newText === 'string' || typeof item.oldText === 'string'))
+}
+
+function mergeSupersededToolEvent(olderEvent, newerEvent) {
+  const prev = olderEvent.data.params.update
+  const next = newerEvent.data.params.update
+  const merged = { ...prev }
+  for (const [key, value] of Object.entries(next)) {
+    if (value !== undefined && value !== null) merged[key] = value
+  }
+  if (typeof prev.title === 'string' && prev.title.trim() && (typeof next.title !== 'string' || !next.title.trim())) {
+    merged.title = prev.title
+  }
+  if (Array.isArray(prev.locations) && prev.locations.length > 0 && (!Array.isArray(next.locations) || next.locations.length === 0)) {
+    merged.locations = prev.locations
+  }
+  if (isPlainObject(prev._meta) && isPlainObject(next._meta)) {
+    merged._meta = { ...prev._meta, ...next._meta }
+  }
+  if (Array.isArray(prev.content) && prev.content.length > 0) {
+    if (!Array.isArray(next.content) || next.content.length === 0) {
+      merged.content = prev.content
+    } else if (hasDiffBlock(prev.content) && !hasDiffBlock(next.content)) {
+      const prevDiffs = prev.content.filter(item => item?.type === 'diff' && (typeof item.newText === 'string' || typeof item.oldText === 'string'))
+      merged.content = [...prevDiffs, ...next.content]
+    }
+  }
+  if (isPlainObject(merged.args) && Object.keys(merged.args).length > 0 && Object.hasOwn(merged, 'rawInput') && !shouldKeepRawInput(merged)) {
+    delete merged.rawInput
+  }
+  const mergedData = enforceEventByteCap('notification', {
+    ...newerEvent.data,
+    params: {
+      ...newerEvent.data.params,
+      update: merged,
+    },
+  })
+  return { ...newerEvent, data: mergedData }
+}
+
+function unpackChunkEvents(chunk) {
+  if (!chunk || typeof chunk !== 'object') return []
+  if (typeof chunk.packed === 'string') {
+    try {
+      const parsed = JSON.parse(chunk.packed)
+      if (Array.isArray(parsed)) return parsed
+    } catch {}
+  }
+  return Array.isArray(chunk.events) ? chunk.events : []
+}
+
+function chunkLastSeq(chunk) {
+  if (!chunk || typeof chunk !== 'object') return 0
+  if (Number.isInteger(chunk.lastSeq) && chunk.lastSeq >= 0) return chunk.lastSeq
+  const events = unpackChunkEvents(chunk)
+  return events.at(-1)?.seq ?? 0
+}
+
+function chunkStoredBytes(chunk) {
+  if (typeof chunk?.packed === 'string') return Buffer.byteLength(chunk.packed, 'utf8') + 64
+  return Buffer.byteLength(JSON.stringify(chunk), 'utf8')
 }
 
 function diffUpdateCallId(event) {
@@ -234,7 +442,7 @@ export class WorkbenchStore {
     if (needsFullScan) {
       for (const [, chunk] of chunksTable.entries()) {
         const session = this.sessions.get(chunk.sessionId)
-        if (session) session.eventSeq = Math.max(session.eventSeq ?? 0, chunk.events.at(-1)?.seq ?? 0)
+        if (session) session.eventSeq = Math.max(session.eventSeq ?? 0, chunkLastSeq(chunk))
       }
     } else {
       for (const session of this.sessions.values()) {
@@ -242,9 +450,9 @@ export class WorkbenchStore {
         for (let probe = 0; probe < 8; probe++) {
           const chunk = chunksTable.get(`${session.id}_${index}`)
           if (!chunk) break
-          const lastSeq = chunk.events.at(-1)?.seq ?? 0
+          const lastSeq = chunkLastSeq(chunk)
           if (lastSeq > (session.eventSeq ?? 0)) session.eventSeq = lastSeq
-          if (chunk.events.length < CHUNK_SIZE) break
+          if (lastSeq < (index + 1) * CHUNK_SIZE && !chunksTable.get(`${session.id}_${index + 1}`)) break
           index += 1
         }
       }
@@ -296,6 +504,25 @@ export class WorkbenchStore {
     }
   }
 
+  unindexNativeSession(session) {
+    const native = session?.native
+    if (!native) return
+    if (typeof native.sessionId === 'string' && native.sessionId) {
+      const bucket = this.nativeBySession.get(native.sessionId)
+      if (bucket) {
+        bucket.delete(session.id)
+        if (bucket.size === 0) this.nativeBySession.delete(native.sessionId)
+      }
+    }
+    if (typeof native.rootSessionId === 'string' && native.rootSessionId) {
+      const bucket = this.nativeByRoot.get(native.rootSessionId)
+      if (bucket) {
+        bucket.delete(session.id)
+        if (bucket.size === 0) this.nativeByRoot.delete(native.rootSessionId)
+      }
+    }
+  }
+
   nativeSessions(sessionId, includeChildren = true) {
     const own = this.nativeBySession.get(sessionId)
     const rooted = includeChildren ? this.nativeByRoot.get(sessionId) : null
@@ -340,7 +567,7 @@ export class WorkbenchStore {
     let chunk = this.chunks.get(key)
     if (!chunk) {
       const stored = this.domain.table('chunks').get(key)
-      chunk = stored ? structuredClone(stored) : { sessionId: session.id, events: [] }
+      chunk = stored ? { sessionId: stored.sessionId, events: structuredClone(unpackChunkEvents(stored)) } : { sessionId: session.id, events: [] }
       this.chunks.set(key, chunk)
     }
     this.dirty.set(key, chunk)
@@ -348,12 +575,21 @@ export class WorkbenchStore {
     const cloned = structuredClone(data)
     const liveEvent = { seq, at, type, data: cloned }
     const compactedData = compactEventData(type, cloned)
-    const persistedEvent = compactedData === cloned ? liveEvent : { seq, at, type, data: compactedData }
-    const callId = diffUpdateCallId(persistedEvent)
-    if (callId !== null) {
+    let persistedEvent = compactedData === cloned ? liveEvent : { seq, at, type, data: compactedData }
+    const nextInfo = toolCallUpdateInfo(persistedEvent)
+    const hasDiff = diffUpdateCallId(persistedEvent) !== null
+    if (nextInfo) {
+      let crossedBoundary = false
       for (let i = chunk.events.length - 1; i >= 0; i--) {
-        if (diffUpdateCallId(chunk.events[i]) === callId) {
-          chunk.events[i] = elideSupersededDiff(chunk.events[i])
+        const existing = chunk.events[i]
+        if (TURN_BOUNDARY_TYPES.has(existing?.type)) crossedBoundary = true
+        const prevInfo = toolCallUpdateInfo(existing)
+        if (!prevInfo || prevInfo.callId !== nextInfo.callId) continue
+        if (!crossedBoundary && !prevInfo.terminal) {
+          persistedEvent = mergeSupersededToolEvent(existing, persistedEvent)
+          chunk.events.splice(i, 1)
+        } else if (hasDiff && diffUpdateCallId(existing) === nextInfo.callId) {
+          chunk.events[i] = elideSupersededDiff(existing)
         }
       }
     }
@@ -370,16 +606,22 @@ export class WorkbenchStore {
     if (this.dirty.size === 0 && this.dirtySessions.size === 0) return this.tail
     const pendingDirty = [...this.dirty]
     const pendingSessionIds = [...this.dirtySessions]
-    const chunks = pendingDirty.map(([key, chunk]) => [key, { sessionId: chunk.sessionId, events: chunk.events.slice() }])
+    const chunks = pendingDirty.map(([key, chunk]) => {
+      const events = chunk.events.slice()
+      const packed = JSON.stringify(events)
+      const bytes = Buffer.byteLength(packed, 'utf8') + 64
+      const lastSeq = events.at(-1)?.seq ?? 0
+      return [key, { sessionId: chunk.sessionId, events: [], lastSeq, packed }, bytes]
+    })
     this.dirty.clear()
     this.dirtySessions.clear()
     const sessionIds = new Set([...chunks.map(([, c]) => c.sessionId), ...pendingSessionIds])
     const sessions = [...sessionIds].map(id => structuredClone(this.sessions.get(id))).filter(Boolean)
     return this.enqueue(async () => {
       try {
-        for (const [key, chunk] of chunks) {
+        for (const [key, chunk, bytes] of chunks) {
           await this.domain.table('chunks').put(key, chunk)
-          this.chunkBytes.set(key, Buffer.byteLength(JSON.stringify(chunk), 'utf8'))
+          this.chunkBytes.set(key, bytes)
         }
         for (const session of sessions) {
           await this.domain.table('sessions').put(session.id, session)
@@ -414,8 +656,9 @@ export class WorkbenchStore {
     const result = []
     for (let index = Math.floor(from / CHUNK_SIZE); index <= Math.floor(((session.eventSeq ?? 0) - 1) / CHUNK_SIZE); index++) {
       const key = `${session.id}_${index}`
-      const chunk = this.chunks.get(key) ?? this.domain.table('chunks').get(key)
-      if (chunk) for (const event of chunk.events) {
+      const cached = this.chunks.get(key)
+      const list = cached ? cached.events : unpackChunkEvents(this.domain.table('chunks').get(key))
+      for (const event of list) {
         if (event.seq > from) result.push(event)
         if (result.length >= count) return { events: result, next: result.at(-1).seq, total: session.eventSeq, more: result.at(-1).seq < session.eventSeq }
       }
@@ -472,7 +715,7 @@ export class WorkbenchStore {
       group.keys.push(key)
       let bytes = this.chunkBytes.get(key)
       if (bytes === undefined) {
-        bytes = Buffer.byteLength(JSON.stringify(chunk), 'utf8')
+        bytes = chunkStoredBytes(chunk)
         this.chunkBytes.set(key, bytes)
       }
       group.bytes += bytes
@@ -519,6 +762,57 @@ export class WorkbenchStore {
     }
     const deletedChunks = await this.deleteChunkKeys(keysToDelete)
     return { deletedChunks, deletedSessions, freedBytes }
+  }
+
+  async deleteSessionRecords(sessionIds) {
+    const ids = [...new Set((Array.isArray(sessionIds) ? sessionIds : []).filter(id => typeof id === 'string' && id))]
+    if (!ids.length) return { deletedSessions: 0, deletedChunks: 0 }
+    const idSet = new Set(ids)
+    const chunkKeySet = new Set()
+    for (const [key, chunk] of this.domain.table('chunks').entries()) {
+      if (idSet.has(chunk?.sessionId)) chunkKeySet.add(key)
+    }
+    for (const [key, chunk] of this.chunks.entries()) {
+      if (idSet.has(chunk?.sessionId)) chunkKeySet.add(key)
+    }
+    const deletedChunks = await this.deleteChunkKeys([...chunkKeySet])
+    for (const id of ids) {
+      const session = this.sessions.get(id)
+      if (session) this.unindexNativeSession(session)
+      this.sessions.delete(id)
+      this.dirtySessions.delete(id)
+    }
+    const table = this.domain.table('sessions')
+    await this.enqueue(async () => {
+      if (typeof table.deleteMany === 'function') {
+        await table.deleteMany(ids)
+        return
+      }
+      for (const id of ids) await table.delete(id)
+    })
+    return { deletedSessions: ids.length, deletedChunks }
+  }
+
+  async pruneSessions({
+    maxAgeDays = DEFAULT_SESSION_RETENTION_DAYS,
+    activeSessionIds = new Set(),
+    nowMs = Date.now(),
+  } = {}) {
+    if (maxAgeDays <= 0) return { deletedSessions: 0, deletedChunks: 0 }
+    const staleIds = []
+    for (const session of this.sessions.values()) {
+      if (!session?.id) continue
+      if (activeSessionIds.has(session.id) || this.dirtySessions.has(session.id)) continue
+      if (ACTIVE_SESSION_STATES.has(session.state)) continue
+      const archived = session.archived === true
+      const stamp = Date.parse(archived ? (session.archivedAt ?? session.updatedAt ?? session.createdAt ?? '') : (session.updatedAt ?? session.createdAt ?? ''))
+      if (!Number.isFinite(stamp)) continue
+      if (Math.max(0, nowMs - stamp) >= maxAgeDays * DAY_MS) {
+        staleIds.push(session.id)
+      }
+    }
+    if (!staleIds.length) return { deletedSessions: 0, deletedChunks: 0 }
+    return this.deleteSessionRecords(staleIds)
   }
 
   async close() {

@@ -1,3 +1,5 @@
+import { lstat, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
 import { createOperations } from './operations.js'
@@ -22,6 +24,8 @@ import {
   formatDshFsIndex,
   formatValidationError,
   getDshFsBus,
+  getDshHomeDir,
+  isWithinDir,
   peekMainRepoRoot,
   resolveMainRepoRoot,
 } from './dsh-fs.js'
@@ -449,10 +453,116 @@ async function installRequestTransforms(ctx) {
   }
 }
 
+const RUN_DIR_TTL_MS = 48 * 60 * 60 * 1000
+const RUN_DIR_PRUNE_DELAY_MS = 30_000
+const RUN_DIR_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000
+const RUN_DIR_LOCK_RE = /(?:^|\.)(?:lock|pid)$/iu
+
+function isSessionActive(ctx, sessionId) {
+  const sessions = ctx.get?.('sessions')
+  if (typeof sessions?.get === 'function' && sessions.get(sessionId)) return true
+  const agents = ctx.get?.('agents')
+  if (typeof agents?.get === 'function' && agents.get(sessionId)) return true
+  return false
+}
+
+async function inspectRunDir(dirPath, depth = 0) {
+  let rootStat
+  try {
+    rootStat = await lstat(dirPath)
+  } catch {
+    return null
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null
+  let newestMtimeMs = rootStat.mtimeMs
+  let entries
+  try {
+    entries = await readdir(dirPath, { withFileTypes: true })
+  } catch {
+    return { locked: false, newestMtimeMs }
+  }
+  for (const entry of entries) {
+    if (RUN_DIR_LOCK_RE.test(entry.name)) return { locked: true, newestMtimeMs }
+    const childPath = join(dirPath, entry.name)
+    let childStat
+    try {
+      childStat = await lstat(childPath)
+    } catch {
+      continue
+    }
+    if (childStat.mtimeMs > newestMtimeMs) newestMtimeMs = childStat.mtimeMs
+    if (depth < 2 && childStat.isDirectory() && !childStat.isSymbolicLink()) {
+      const nested = await inspectRunDir(childPath, depth + 1)
+      if (nested?.locked) return { locked: true, newestMtimeMs }
+      if (nested && nested.newestMtimeMs > newestMtimeMs) newestMtimeMs = nested.newestMtimeMs
+    }
+  }
+  return { locked: false, newestMtimeMs }
+}
+
+async function pruneStaleSessionRunDirs(ctx, isDisposed) {
+  if (isDisposed()) return
+  const runRoot = join(getDshHomeDir(), 'run')
+  let entries
+  try {
+    entries = await readdir(runRoot, { withFileTypes: true })
+  } catch {
+    return
+  }
+  const nowMs = Date.now()
+  for (const entry of entries) {
+    if (isDisposed()) return
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+    if (!entry.name.startsWith('session-')) continue
+    const sessionId = entry.name
+    if (isSessionActive(ctx, sessionId)) continue
+    const targetPath = join(runRoot, entry.name)
+    if (!isWithinDir(runRoot, targetPath) || targetPath === runRoot) continue
+    const info = await inspectRunDir(targetPath)
+    if (!info || info.locked) continue
+    if (nowMs - info.newestMtimeMs < RUN_DIR_TTL_MS) continue
+    if (isDisposed() || isSessionActive(ctx, sessionId)) continue
+    await rm(targetPath, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+function scheduleStaleRunDirCleanup(ctx) {
+  const bus = getDshFsBus()
+  if (bus.hostRuntime.runPruneOwner) return
+  const ownerToken = Symbol('pi-tools-run-prune')
+  bus.hostRuntime.runPruneOwner = ownerToken
+  let disposed = false
+  let running = false
+  const runOnce = () => {
+    if (disposed || running) return
+    running = true
+    void pruneStaleSessionRunDirs(ctx, () => disposed).catch(() => {}).finally(() => { running = false })
+  }
+  const startupTimer = setTimeout(runOnce, RUN_DIR_PRUNE_DELAY_MS)
+  startupTimer.unref?.()
+  const intervalTimer = setInterval(runOnce, RUN_DIR_PRUNE_INTERVAL_MS)
+  intervalTimer.unref?.()
+  ctx.effect(() => () => {
+    disposed = true
+    clearTimeout(startupTimer)
+    clearInterval(intervalTimer)
+    if (bus.hostRuntime.runPruneOwner === ownerToken) bus.hostRuntime.runPruneOwner = null
+  }, 'pi-tools: stale run dir cleanup')
+}
+
+function isAcpContext(session, scope, loadout) {
+  if (loadout.isAcpExecution(scope)) return true
+  const current = typeof scope?.model?.current === 'function' ? scope.model.current()?.provider : undefined
+  if (typeof current === 'string' && current) return current.startsWith('acp-')
+  const headerProvider = session?.requestHeader?.()?.config?.provider ?? session?.header?.config?.provider
+  return typeof headerProvider === 'string' && headerProvider.startsWith('acp-')
+}
+
 export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig)
   const createDirectTools = (toolConfig, directHelper) => createTools(ctx, toolConfig, directHelper, { rawContent: true })
   registerAcpCodemodeBridge(ctx, config, createDirectTools)
+  scheduleStaleRunDirCleanup(ctx)
   if (config.presentationOnly) {
     attachDshFsHostRuntime(ctx)
     registerOptionsRoute(ctx)
@@ -525,6 +635,7 @@ export async function apply(ctx, rawConfig = {}) {
     order: 214,
     interpolate: false,
     text: ({ session, scope }) => {
+      if (isAcpContext(session, scope, loadout)) return ''
       const cwd = session ? ctx.workingDirectory.get(session) : ctx.workingDirectory.defaultDirectory
       const mainRepoRoot = peekMainRepoRoot(cwd)
       return formatDshFsIndex({

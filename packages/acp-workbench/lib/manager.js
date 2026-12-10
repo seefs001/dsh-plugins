@@ -282,8 +282,8 @@ export function summary(session, runtime) {
 }
 
 const CLIENT_INFO = { name: 'dsh-acp-workbench', version: '0.2.0' }
-const DEFAULT_IDLE_DISCONNECT_MS = 5 * 60_000
-const DEFAULT_MAX_IDLE_RUNTIMES = 3
+const DEFAULT_IDLE_DISCONNECT_MS = 2 * 60_000
+const DEFAULT_MAX_IDLE_RUNTIMES = 1
 const LOCAL_USAGE_CACHE_TTL_MS = 60_000
 const STREAM_NOTIFY_MS = 400
 const TRACE_DIRECT_TYPES = new Set(['turn-result', 'stderr', 'interaction', 'interaction-result', 'interaction-expired', 'turn-error', 'configuration-error'])
@@ -477,16 +477,22 @@ export class Workbench {
     if (this.closed || this.pruningChunks) return null
     this.pruningChunks = true
     try {
+      const activeSessionIds = new Set(this.runtimes.keys())
       const pruned = await this.store.pruneChunks({
         ...(this.chunkRetentionDays !== undefined ? { maxAgeDays: this.chunkRetentionDays } : {}),
         ...(this.archivedChunkRetentionDays !== undefined ? { archivedMaxAgeDays: this.archivedChunkRetentionDays } : {}),
         ...(this.maxChunkBytes !== undefined ? { maxTotalBytes: this.maxChunkBytes } : {}),
-        activeSessionIds: new Set(this.runtimes.keys()),
+        activeSessionIds,
       })
-      if (pruned.deletedChunks > 0) {
-        this.log?.(`ACP storage pruned ${pruned.deletedChunks} chunk(s) across ${pruned.deletedSessions} session(s) (${Math.round(pruned.freedBytes / 1024)} KiB)`)
+      const sessionMaxAgeDays = this.chunkRetentionDays === 0 ? 0 : Math.max(30, this.chunkRetentionDays ?? 30)
+      const prunedSessions = typeof this.store.pruneSessions === 'function'
+        ? await this.store.pruneSessions({ maxAgeDays: sessionMaxAgeDays, activeSessionIds })
+        : { deletedSessions: 0, deletedChunks: 0 }
+      if (prunedSessions.deletedSessions > 0) this.invalidateLocalUsageCache()
+      if (pruned.deletedChunks > 0 || prunedSessions.deletedSessions > 0) {
+        this.log?.(`ACP storage pruned ${pruned.deletedChunks + prunedSessions.deletedChunks} chunk(s) across ${pruned.deletedSessions} session(s) and removed ${prunedSessions.deletedSessions} inactive session(s) (${Math.round(pruned.freedBytes / 1024)} KiB)`)
       }
-      return pruned
+      return { ...pruned, prunedSessions: prunedSessions.deletedSessions }
     } finally {
       this.pruningChunks = false
       this.lastChunkPruneAt = Date.now()

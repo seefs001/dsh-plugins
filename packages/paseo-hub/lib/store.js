@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { formatError, sanitizeEnv, sanitizeHeaders } from './shared.js'
 
 const RUNS_KEPT = 300
-const EVENTS_KEPT = 1000
+const EVENTS_KEPT = 150
 export const RUN_SECRETS_CREDENTIAL_KEY = 'paseo-hub/run-secrets'
 
 const validator = parse => ({
@@ -101,8 +101,15 @@ export class Journal {
   }
 
   async trimLocked() {
-    if (this.table.size <= EVENTS_KEPT + 100) return
-    await this.table.deleteMany(this.list().slice(EVENTS_KEPT).map(event => event.id))
+    const size = typeof this.table.size === 'number' ? this.table.size : [...this.table.entries()].length
+    if (size <= EVENTS_KEPT) return
+    const stale = this.list().slice(EVENTS_KEPT).map(event => event.id)
+    if (!stale.length) return
+    if (typeof this.table.deleteMany === 'function') {
+      await this.table.deleteMany(stale)
+      return
+    }
+    for (const id of stale) await this.table.delete(id)
   }
 
   async trim() {
