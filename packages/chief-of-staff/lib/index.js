@@ -89,11 +89,158 @@ class CosHttpError extends Error {
   }
 }
 
+const COS_ACTION_OPS = new Set([
+  'dispatch',
+  'mark_done',
+  'set_stage',
+  'steer',
+  'shift',
+  'run_routine',
+  'open_memorial',
+])
+const MAX_ACTION_CARD_ITEMS = 8
+
 function deepFreeze(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value
   for (const v of Object.values(value)) deepFreeze(v)
   return Object.freeze(value)
 }
+
+function toJsonClean(value) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (Array.isArray(value)) return value.map(item => toJsonClean(item === undefined ? null : item))
+  if (typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) out[k] = toJsonClean(v)
+    }
+    return out
+  }
+  return null
+}
+
+function cleanOptStr(value, maxLen = 240) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, maxLen) : ''
+}
+
+function parseCosActionDetails(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { success: false, error: new Error('details must be a plain object') }
+  }
+  let deskId
+  if (raw.deskId !== undefined) {
+    deskId = cleanOptStr(raw.deskId, 64)
+    if (!deskId) return { success: false, error: new Error('deskId must be a non-empty string') }
+  }
+  if (!Array.isArray(raw.actions) || raw.actions.length < 1 || raw.actions.length > MAX_ACTION_CARD_ITEMS) {
+    return { success: false, error: new Error(`actions must have 1 to ${MAX_ACTION_CARD_ITEMS} items`) }
+  }
+  const seenIds = new Set()
+  const actions = []
+  for (const item of raw.actions) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { success: false, error: new Error('each action item must be an object') }
+    }
+    const id = cleanOptStr(item.id, 64)
+    if (!id || seenIds.has(id)) {
+      return { success: false, error: new Error('each action item requires a unique non-empty id') }
+    }
+    seenIds.add(id)
+    const op = cleanOptStr(item.op, 32)
+    if (!COS_ACTION_OPS.has(op)) {
+      return { success: false, error: new Error(`unsupported action op "${op}"`) }
+    }
+    const label = cleanOptStr(item.label, 120)
+    const base = { id, op, ...(label ? { label } : {}) }
+    if (op === 'dispatch') {
+      const taskId = cleanOptStr(item.taskId, 128)
+      const identifier = cleanOptStr(item.identifier, 64)
+      const title = cleanOptStr(item.title, 200)
+      if (!taskId && !identifier && !title) {
+        return { success: false, error: new Error('dispatch requires taskId, identifier, or title') }
+      }
+      const description = cleanOptStr(item.description, 4000)
+      const projectId = cleanOptStr(item.projectId ?? item.project, 128)
+      const brief = cleanOptStr(item.brief ?? item.prompt, 4000)
+      const priority = cleanOptStr(item.priority, 16)
+      const watch = item.watch === 'notify' ? 'notify' : (item.watch === 'inbox' ? 'inbox' : '')
+      const branchName = cleanOptStr(item.branchName, 128)
+      actions.push({
+        ...base,
+        ...(taskId ? { taskId } : {}),
+        ...(identifier ? { identifier } : {}),
+        ...(title ? { title } : {}),
+        ...(description ? { description } : {}),
+        ...(projectId ? { projectId } : {}),
+        ...(brief ? { brief } : {}),
+        ...(priority ? { priority } : {}),
+        ...(watch ? { watch } : {}),
+        ...(item.useWorktree === true ? { useWorktree: true } : {}),
+        ...(branchName ? { branchName } : {}),
+      })
+    } else if (op === 'mark_done') {
+      const taskId = cleanOptStr(item.taskId, 128)
+      const identifier = cleanOptStr(item.identifier, 64)
+      if (!taskId && !identifier) {
+        return { success: false, error: new Error('mark_done requires taskId or identifier') }
+      }
+      actions.push({
+        ...base,
+        ...(taskId ? { taskId } : {}),
+        ...(identifier ? { identifier } : {}),
+      })
+    } else if (op === 'set_stage') {
+      const taskId = cleanOptStr(item.taskId, 128)
+      const identifier = cleanOptStr(item.identifier, 64)
+      const statusId = cleanOptStr(item.statusId, 128)
+      const stage = cleanOptStr(item.stage, 64)
+      if ((!taskId && !identifier) || (!statusId && !stage)) {
+        return { success: false, error: new Error('set_stage requires taskId/identifier and statusId/stage') }
+      }
+      actions.push({
+        ...base,
+        ...(taskId ? { taskId } : {}),
+        ...(identifier ? { identifier } : {}),
+        ...(statusId ? { statusId } : {}),
+        ...(stage ? { stage } : {}),
+      })
+    } else if (op === 'steer') {
+      const sessionId = cleanOptStr(item.sessionId, 128)
+      const message = cleanOptStr(item.message, 2000)
+      if (!sessionId || !message) {
+        return { success: false, error: new Error('steer requires sessionId and message') }
+      }
+      actions.push({ ...base, sessionId, message })
+    } else if (op === 'shift') {
+      const handoffNote = cleanOptStr(item.handoffNote, 400)
+      actions.push({ ...base, ...(handoffNote ? { handoffNote } : {}) })
+    } else if (op === 'run_routine') {
+      const routineId = cleanOptStr(item.routineId, 128)
+      if (!routineId) {
+        return { success: false, error: new Error('run_routine requires routineId') }
+      }
+      actions.push({ ...base, routineId })
+    } else if (op === 'open_memorial') {
+      const memId = cleanOptStr(item.memId, 128)
+      if (!memId) {
+        return { success: false, error: new Error('open_memorial requires memId') }
+      }
+      actions.push({ ...base, memId })
+    }
+  }
+  return {
+    success: true,
+    data: {
+      ...(deskId ? { deskId } : {}),
+      actions,
+    },
+  }
+}
+
+const cosActionDetailsSchema = { safeParse: parseCosActionDetails }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
   if (res.writableEnded || res.destroyed) return
@@ -413,6 +560,7 @@ export function apply(ctx) {
   let hydratedBoardRef = null
   let runtimeMetaRev = 0
   let cachedFullState = null
+  let actionCardsAvailable = false
 
   const bumpRuntimeMetaRev = () => {
     runtimeMetaRev += 1
@@ -706,6 +854,32 @@ export function apply(ctx) {
     }
   }
 
+  const enqueueNoticeMessage = async (sessionId, text, source, { requestId = randomUUID() } = {}) => {
+    let agent = ctx.get?.('agents')?.get?.(sessionId) ?? null
+    if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
+      const resolved = await ctx.sessionController.resolveAgent(sessionId).catch(() => null)
+      if (resolved && !('error' in resolved)) agent = resolved.agent ?? resolved
+    }
+    if (agent && typeof agent.followup === 'function') {
+      const message = deepFreeze({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text }],
+        source: { ...source, rpcId: requestId },
+      })
+      agent.followup(message)
+      await Promise.resolve(ctx.get?.('sessions')?.flush?.(agent.session)).catch(() => {})
+      return { accepted: true }
+    }
+    return ctx.sessionController.prompt({
+      requestId,
+      sessionId,
+      mode: 'queue',
+      content: [{ type: 'text', text }],
+      source,
+    }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+  }
+
   const runAutoRelay = async (deskId, reasons) => {
     if (closed) return
     await ensureReady()
@@ -729,13 +903,12 @@ export function apply(ctx) {
     lastAutoRelayAtByDesk.set(desk.id, Date.now())
     bumpRuntimeMetaRev()
     try {
-      await ctx.sessionController.prompt({
-        requestId,
-        sessionId: sid,
-        mode: 'queue',
-        content: [{ type: 'text', text: promptText }],
-        source: { kind: AUTO_RELAY_SOURCE_KIND, form: 'notice', summary: `Background relay (${desk.name})` },
-      }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+      await enqueueNoticeMessage(
+        sid,
+        promptText,
+        { kind: AUTO_RELAY_SOURCE_KIND, form: 'notice', summary: `Background relay (${desk.name})` },
+        { requestId },
+      )
     } catch (err) {
       pendingTurnModesByRpcId.delete(requestId)
       ctx.logger?.warn?.(`chief-of-staff: auto-relay prompt failed (${desk.id}): ${err?.message ?? err}`)
@@ -1055,13 +1228,11 @@ export function apply(ctx) {
         unconsumedInbox: ov.unconsumedInbox,
         retroCandidates: ov.retroQueue,
       })
-      await ctx.sessionController.prompt({
-        requestId: randomUUID(),
-        sessionId: targetSid,
-        mode: 'queue',
-        content: [{ type: 'text', text: handoff }],
-        source: { kind: SOURCE_KIND, form: 'notice', summary: `${updatedDesk.name} shift kickoff` },
-      }, AbortSignal.timeout(PROMPT_TIMEOUT_MS)).catch(() => {})
+      await enqueueNoticeMessage(
+        targetSid,
+        handoff,
+        { kind: SOURCE_KIND, form: 'notice', summary: `${updatedDesk.name} shift kickoff` },
+      ).catch(() => {})
     }
 
     return { ok: true, deskId: updatedDesk.id, sessionId: targetSid, previousSessionId: prevSid, created, selfHealed, desk: updatedDesk }
@@ -1127,13 +1298,11 @@ export function apply(ctx) {
       const fullHandoff = handoffNote.trim()
         ? `${handoff}\n\nShift handoff note: ${cleanSingleLine(handoffNote, 240)}`
         : handoff
-      await ctx.sessionController.prompt({
-        requestId: randomUUID(),
-        sessionId: newSid,
-        mode: 'queue',
-        content: [{ type: 'text', text: fullHandoff }],
-        source: { kind: SOURCE_KIND, form: 'notice', summary: `${updatedDesk.name} shift handoff` },
-      }, AbortSignal.timeout(PROMPT_TIMEOUT_MS)).catch(() => {})
+      await enqueueNoticeMessage(
+        newSid,
+        fullHandoff,
+        { kind: SOURCE_KIND, form: 'notice', summary: `${updatedDesk.name} shift handoff` },
+      ).catch(() => {})
     }
 
     if (queuedUserTexts.length > 0 && prevSid) {
@@ -1779,6 +1948,115 @@ export function apply(ctx) {
     }
   }
 
+  const executeTaskAction = async (body, callerSessionId = null) => {
+    await ensureReady()
+    const tb = getTaskBoard()
+    if (!tb) throw new CosHttpError('Task Board is unavailable', 503, 'board_unavailable')
+    const targetDesk = resolveTargetDesk(body, callerSessionId, { strictDeskId: Boolean(body.deskId) })
+    const action = typeof body.action === 'string' ? body.action.trim() : ''
+    const dismissRelatedInbox = async (taskId, sessionId, includeRetro = false) => {
+      const inbox = await store.getInbox(targetDesk.id)
+      const ids = inbox
+        .filter(e => !e.dismissedAt
+          && (includeRetro || e.kind !== 'retro_candidate')
+          && ((taskId && e.taskId === taskId) || (sessionId && e.sessionId === sessionId)))
+        .map(e => e.id)
+      if (ids.length > 0) await store.markInboxConsumed(targetDesk.id, ids, { dismiss: true })
+    }
+
+    if (action === 'mark_done' || action === 'cancel_task' || action === 'set_stage') {
+      const taskRef = typeof body.taskId === 'string' && body.taskId.trim()
+        ? body.taskId.trim()
+        : (typeof body.identifier === 'string' ? body.identifier.trim() : '')
+      if (!taskRef) throw new CosHttpError('taskId is required', 400, 'invalid_task_id')
+      const boardState = await tb.getState()
+      const projectKeyById = new Map((boardState?.projects ?? []).map(p => [p.id, p.key || 'TASK']))
+      const lowerRef = taskRef.toLowerCase()
+      const task = (boardState?.tasks ?? []).find(t => {
+        if (t.id === taskRef) return true
+        const ident = `${projectKeyById.get(t.projectId) || 'TASK'}-${t.number}`
+        return ident === taskRef || ident.toLowerCase() === lowerRef
+      })
+      if (!task) throw new CosHttpError(`Task "${taskRef}" not found`, 404, 'task_not_found')
+      const identifier = `${projectKeyById.get(task.projectId) || 'TASK'}-${task.number}`
+      const stages = boardState?.stages ?? []
+      const ownStages = stages.filter(s => s.projectId === task.projectId)
+      const scopedStages = ownStages.length > 0 ? ownStages : stages.filter(s => s.projectId === null)
+      let targetStage = null
+      if (action === 'mark_done') targetStage = scopedStages.find(s => s.category === 'completed') ?? null
+      else if (action === 'cancel_task') targetStage = scopedStages.find(s => s.category === 'cancelled') ?? null
+      else {
+        const statusId = typeof body.statusId === 'string' ? body.statusId.trim() : ''
+        const stageName = typeof body.stage === 'string' ? body.stage.trim() : ''
+        if (statusId) targetStage = scopedStages.find(s => s.id === statusId) ?? null
+        if (!targetStage && stageName) {
+          const lowerStage = stageName.toLowerCase()
+          targetStage = scopedStages.find(s => s.name?.toLowerCase() === lowerStage || s.category?.toLowerCase() === lowerStage) ?? null
+        }
+      }
+      if (!targetStage) throw new CosHttpError('Target stage not found for project', 400, 'stage_not_found')
+      if (task.statusId !== targetStage.id) {
+        await tb.runOp({ action: 'update_task', taskId: task.id, statusId: targetStage.id }, { actor: 'chief-of-staff-ui' })
+      }
+      if (targetStage.category === 'completed' || targetStage.category === 'cancelled') {
+        for (const sid of Array.isArray(task.sessionIds) ? task.sessionIds : []) {
+          tb.acknowledgeSession?.(sid)
+          await store.markDispatchSettled(targetDesk.id, sid)
+        }
+        await dismissRelatedInbox(task.id, null, false)
+      }
+      bumpRuntimeMetaRev()
+      cachedFullState = null
+      return {
+        ok: true,
+        deskId: targetDesk.id,
+        taskId: task.id,
+        identifier,
+        statusId: targetStage.id,
+        stage: targetStage.name,
+        category: targetStage.category,
+      }
+    }
+
+    if (action === 'acknowledge') {
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+      const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
+      if (!sessionId && !taskId) throw new CosHttpError('sessionId or taskId is required', 400, 'invalid_target')
+      if (sessionId) tb.acknowledgeSession?.(sessionId)
+      await dismissRelatedInbox(taskId || null, sessionId || null, false)
+      bumpRuntimeMetaRev()
+      cachedFullState = null
+      return { ok: true, deskId: targetDesk.id, sessionId: sessionId || null, taskId: taskId || null }
+    }
+
+    if (action === 'delete_task') {
+      const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
+      if (!taskId) throw new CosHttpError('taskId is required', 400, 'invalid_task_id')
+      await tb.runOp({ action: 'delete_task', taskId }, { actor: 'chief-of-staff-ui' })
+      await dismissRelatedInbox(taskId, null, true)
+      bumpRuntimeMetaRev()
+      cachedFullState = null
+      return { ok: true, deskId: targetDesk.id, taskId }
+    }
+
+    if (action === 'run_routine') {
+      const routineId = typeof body.routineId === 'string' ? body.routineId.trim() : ''
+      if (!routineId) throw new CosHttpError('routineId is required', 400, 'invalid_routine_id')
+      const opRes = await tb.runOp({ action: 'run_routine', routineId }, { actor: 'chief-of-staff-ui' })
+      bumpRuntimeMetaRev()
+      cachedFullState = null
+      return {
+        ok: true,
+        deskId: targetDesk.id,
+        routineId,
+        taskId: opRes?.task?.id ?? null,
+        identifier: opRes?.identifier ?? null,
+      }
+    }
+
+    throw new CosHttpError(`Unsupported task action "${action}"`, 400, 'unsupported_action')
+  }
+
   ctx.systemPrompt.section({
     name: 'chief-of-staff:active-desk',
     order: 4,
@@ -1794,6 +2072,7 @@ export function apply(ctx) {
         desk: ownerDesk,
         wikiRoot: store.deskWikiDirOf(ownerDesk.id),
         sharedRules: sharedRulesCache,
+        actionCardsAvailable,
       })
     },
   })
@@ -2172,6 +2451,193 @@ export function apply(ctx) {
     }), 'chief-of-staff: cos_memorial tool')
   })
 
+  ctx.inject(['actionCards'], acCtx => {
+    const runSingleActionItem = async (item, deskId, callerSessionId) => {
+      if (item.op === 'dispatch') {
+        const res = await dispatchTask({
+          ...(deskId ? { deskId } : {}),
+          ...(item.taskId || item.identifier ? { taskId: item.taskId || item.identifier } : {}),
+          ...(item.title ? { title: item.title } : {}),
+          ...(item.description ? { description: item.description } : {}),
+          ...(item.projectId ? { projectId: item.projectId } : {}),
+          ...(item.brief ? { brief: item.brief } : {}),
+          ...(item.priority ? { priority: item.priority } : {}),
+          ...(item.watch ? { watch: item.watch } : {}),
+          ...(item.useWorktree === true ? { useWorktree: true } : {}),
+          ...(item.branchName ? { branchName: item.branchName } : {}),
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: res.identifier || res.taskId || item.title || 'dispatched',
+          sessionId: res.sessionId || null,
+          taskId: res.taskId || null,
+          identifier: res.identifier || null,
+        })
+      }
+      if (item.op === 'mark_done') {
+        const res = await executeTaskAction({
+          action: 'mark_done',
+          ...(deskId ? { deskId } : {}),
+          taskId: item.taskId || item.identifier,
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: res.stage || 'Done',
+          taskId: res.taskId || null,
+          identifier: res.identifier || item.identifier || null,
+        })
+      }
+      if (item.op === 'set_stage') {
+        const res = await executeTaskAction({
+          action: 'set_stage',
+          ...(deskId ? { deskId } : {}),
+          taskId: item.taskId || item.identifier,
+          ...(item.statusId ? { statusId: item.statusId } : {}),
+          ...(item.stage ? { stage: item.stage } : {}),
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: res.stage || item.stage || item.statusId,
+          taskId: res.taskId || null,
+          identifier: res.identifier || item.identifier || null,
+        })
+      }
+      if (item.op === 'steer') {
+        const tb = getTaskBoard()
+        if (!tb) throw new CosHttpError('dsh-task-board service is not active', 503, 'board_unavailable')
+        const res = await tb.steerTaskSession({ sessionId: item.sessionId, message: item.message })
+        return toJsonClean({
+          ok: true,
+          summary: cleanSingleLine(item.message, 80),
+          sessionId: res?.sessionId || item.sessionId,
+          taskId: res?.taskId || null,
+        })
+      }
+      if (item.op === 'shift') {
+        const res = await shiftDesk({
+          ...(deskId ? { deskId } : {}),
+          handoffNote: item.handoffNote || '',
+          sendKickoff: true,
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: res.desk?.name || res.deskId,
+          sessionId: res.sessionId || null,
+        })
+      }
+      if (item.op === 'run_routine') {
+        const res = await executeTaskAction({
+          action: 'run_routine',
+          ...(deskId ? { deskId } : {}),
+          routineId: item.routineId,
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: res.identifier || item.routineId,
+          taskId: res.taskId || null,
+          identifier: res.identifier || null,
+        })
+      }
+      if (item.op === 'open_memorial') {
+        return toJsonClean({
+          ok: true,
+          summary: item.memId,
+          memId: item.memId,
+        })
+      }
+      throw new CosHttpError(`Unsupported action op "${item.op}"`, 400, 'unsupported_op')
+    }
+
+    acCtx.effect(() => {
+      actionCardsAvailable = true
+      const offKind = acCtx.actionCards.register({
+        action: 'cos_action',
+        details: cosActionDetailsSchema,
+        verbs: {
+          execute: {},
+          execute_item: {},
+        },
+        openPhases: ['partial', 'failed'],
+        statusGuidance: 'These Chief of Staff action card receipts reflect direct owner-approved executions. Use these receipts as truth and do not re-run items that already succeeded.',
+        statusFields: ['deskId', 'results', 'completedCount', 'failedCount', 'totalCount'],
+        async act(agent, proposal, verb, payload) {
+          await ensureReady()
+          const callerSid = agent?.session?.id ?? null
+          const details = proposal.details
+          const resolvedDesk = resolveTargetDesk({ deskId: details.deskId }, callerSid)
+          const targetDeskId = resolvedDesk?.id ?? details.deskId ?? registry.defaultDeskId
+          const view = acCtx.actionCards.view?.(agent.session)
+          const prevDecision = view?.decisions && Object.hasOwn(view.decisions, proposal.cardId)
+            ? view.decisions[proposal.cardId]
+            : undefined
+          const prevResults = prevDecision?.data?.results && typeof prevDecision.data.results === 'object' && !Array.isArray(prevDecision.data.results)
+            ? prevDecision.data.results
+            : {}
+          const results = {}
+          for (const [k, v] of Object.entries(prevResults)) {
+            if (v && typeof v === 'object' && !Array.isArray(v)) results[k] = toJsonClean(v)
+          }
+          let targets = details.actions
+          if (verb === 'execute_item') {
+            const itemId = typeof payload?.itemId === 'string' ? payload.itemId.trim() : ''
+            const found = itemId ? details.actions.find(a => a.id === itemId) : null
+            if (!found) return { status: 'refused', reason: 'unavailable' }
+            targets = [found]
+          } else if (verb !== 'execute') {
+            return { status: 'refused', reason: 'unavailable' }
+          }
+
+          let executedAny = false
+          for (const item of targets) {
+            if (results[item.id]?.ok === true) continue
+            executedAny = true
+            try {
+              results[item.id] = await runSingleActionItem(item, targetDeskId, callerSid)
+            } catch (err) {
+              results[item.id] = {
+                ok: false,
+                error: cleanSingleLine(err?.message ?? String(err), 200),
+              }
+            }
+          }
+
+          if (!executedAny && prevDecision) {
+            return { status: 'settled', decision: prevDecision }
+          }
+
+          const totalCount = details.actions.length
+          let completedCount = 0
+          let failedCount = 0
+          for (const item of details.actions) {
+            if (results[item.id]?.ok === true) completedCount += 1
+            else if (results[item.id]?.ok === false) failedCount += 1
+          }
+          const phase = completedCount === totalCount
+            ? 'done'
+            : (completedCount > 0 ? 'partial' : (failedCount > 0 ? 'failed' : 'partial'))
+          const decision = {
+            cardId: proposal.cardId,
+            action: 'cos_action',
+            phase,
+            data: toJsonClean({
+              deskId: targetDeskId,
+              results,
+              completedCount,
+              failedCount,
+              totalCount,
+            }),
+          }
+          acCtx.actionCards.record(agent, decision)
+          return { status: 'settled', decision }
+        },
+      })
+      return () => {
+        actionCardsAvailable = false
+        offKind?.()
+      }
+    }, 'chief-of-staff: actionCards cos_action')
+  })
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: STATE_PATH,
@@ -2544,97 +3010,8 @@ export function apply(ctx) {
       const body = await readJsonBody(req, res)
       if (!body) return
       try {
-        await ensureReady()
-        const tb = getTaskBoard()
-        if (!tb) throw new CosHttpError('Task Board is unavailable', 503, 'board_unavailable')
-        const targetDesk = resolveTargetDesk(body, null, { strictDeskId: Boolean(body.deskId) })
-        const action = typeof body.action === 'string' ? body.action.trim() : ''
-        const dismissRelatedInbox = async (taskId, sessionId, includeRetro = false) => {
-          const inbox = await store.getInbox(targetDesk.id)
-          const ids = inbox
-            .filter(e => !e.dismissedAt
-              && (includeRetro || e.kind !== 'retro_candidate')
-              && ((taskId && e.taskId === taskId) || (sessionId && e.sessionId === sessionId)))
-            .map(e => e.id)
-          if (ids.length > 0) await store.markInboxConsumed(targetDesk.id, ids, { dismiss: true })
-        }
-
-        if (action === 'mark_done' || action === 'cancel_task' || action === 'set_stage') {
-          const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
-          if (!taskId) throw new CosHttpError('taskId is required', 400, 'invalid_task_id')
-          const boardState = await tb.getState()
-          const task = (boardState?.tasks ?? []).find(t => t.id === taskId)
-          if (!task) throw new CosHttpError(`Task "${taskId}" not found`, 404, 'task_not_found')
-          const stages = boardState?.stages ?? []
-          const ownStages = stages.filter(s => s.projectId === task.projectId)
-          const scopedStages = ownStages.length > 0 ? ownStages : stages.filter(s => s.projectId === null)
-          let targetStage = null
-          if (action === 'mark_done') targetStage = scopedStages.find(s => s.category === 'completed') ?? null
-          else if (action === 'cancel_task') targetStage = scopedStages.find(s => s.category === 'cancelled') ?? null
-          else {
-            const statusId = typeof body.statusId === 'string' ? body.statusId.trim() : ''
-            targetStage = scopedStages.find(s => s.id === statusId) ?? null
-          }
-          if (!targetStage) throw new CosHttpError('Target stage not found for project', 400, 'stage_not_found')
-          if (task.statusId !== targetStage.id) {
-            await tb.runOp({ action: 'update_task', taskId: task.id, statusId: targetStage.id }, { actor: 'chief-of-staff-ui' })
-          }
-          if (targetStage.category === 'completed' || targetStage.category === 'cancelled') {
-            for (const sid of Array.isArray(task.sessionIds) ? task.sessionIds : []) {
-              tb.acknowledgeSession?.(sid)
-              await store.markDispatchSettled(targetDesk.id, sid)
-            }
-            await dismissRelatedInbox(task.id, null, false)
-          }
-          bumpRuntimeMetaRev()
-          cachedFullState = null
-          return sendJson(res, 200, {
-            ok: true,
-            deskId: targetDesk.id,
-            taskId: task.id,
-            statusId: targetStage.id,
-            stage: targetStage.name,
-            category: targetStage.category,
-          })
-        }
-
-        if (action === 'acknowledge') {
-          const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
-          const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
-          if (!sessionId && !taskId) throw new CosHttpError('sessionId or taskId is required', 400, 'invalid_target')
-          if (sessionId) tb.acknowledgeSession?.(sessionId)
-          await dismissRelatedInbox(taskId || null, sessionId || null, false)
-          bumpRuntimeMetaRev()
-          cachedFullState = null
-          return sendJson(res, 200, { ok: true, deskId: targetDesk.id, sessionId: sessionId || null, taskId: taskId || null })
-        }
-
-        if (action === 'delete_task') {
-          const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : ''
-          if (!taskId) throw new CosHttpError('taskId is required', 400, 'invalid_task_id')
-          await tb.runOp({ action: 'delete_task', taskId }, { actor: 'chief-of-staff-ui' })
-          await dismissRelatedInbox(taskId, null, true)
-          bumpRuntimeMetaRev()
-          cachedFullState = null
-          return sendJson(res, 200, { ok: true, deskId: targetDesk.id, taskId })
-        }
-
-        if (action === 'run_routine') {
-          const routineId = typeof body.routineId === 'string' ? body.routineId.trim() : ''
-          if (!routineId) throw new CosHttpError('routineId is required', 400, 'invalid_routine_id')
-          const opRes = await tb.runOp({ action: 'run_routine', routineId }, { actor: 'chief-of-staff-ui' })
-          bumpRuntimeMetaRev()
-          cachedFullState = null
-          return sendJson(res, 200, {
-            ok: true,
-            deskId: targetDesk.id,
-            routineId,
-            taskId: opRes?.task?.id ?? null,
-            identifier: opRes?.identifier ?? null,
-          })
-        }
-
-        throw new CosHttpError(`Unsupported task action "${action}"`, 400, 'unsupported_action')
+        const result = await executeTaskAction(body)
+        sendJson(res, 200, result)
       } catch (err) {
         sendError(res, err, 400)
       }

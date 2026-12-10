@@ -5,11 +5,12 @@ window.__ModuleLoader__.load({
     const {
       Button, DisclosureRow, InspectButton,
       Menu, Modal, StateDot, Toast, Tooltip, writeClipboard,
-      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
-      IconClockOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
-      IconEllipsisOutlineRegular, IconNewChatOutlineRegular,
-      IconPlayOutlineRegular, IconPlusOutlineRegular, IconRightUpOutlineRegular,
-      IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
+      IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
+      IconCopyOutlineRegular, IconEllipsisOutlineRegular, IconFolderOpenOutlineRegular,
+      IconNewChatOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
+      IconPlusOutlineRegular, IconRightUpOutlineRegular, IconSparkleRegular,
+      IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'chief-of-staff'
@@ -56,6 +57,8 @@ window.__ModuleLoader__.load({
         syCmdD: 'Send unread updates to this desk chat',
         dkN: '{n} task updates',
         dkU: '{n} need attention',
+        dkUM: '{u} need attention · {n} updates',
+        unShort: '{n} unread',
         dkSy: 'Send to Desk',
         dkSyT: 'Send updates to this desk chat and clear reminder',
         dkDm: 'Mark read',
@@ -182,6 +185,8 @@ window.__ModuleLoader__.load({
         syCmdD: '把待读动态发给总控汇总并清空提醒',
         dkN: '{n} 条任务动态',
         dkU: '{n} 项待处理',
+        dkUM: '{u} 项待处理 · 共 {n} 条动态',
+        unShort: '{n} 待读',
         dkSy: '发给总控',
         dkSyT: '将动态发给当前总控对话汇总，并清空提醒',
         dkDm: '标为已读',
@@ -368,6 +373,40 @@ window.__ModuleLoader__.load({
 
     const retroDetail = (tr, q) => [q.identifier, trLookup(tr, 'rr_', q.attentionReason) || tr('rTag'), relTime(tr, q.ts)].filter(Boolean).join(' · ')
 
+    const COS_NOTICE_KINDS = new Set(['chief-of-staff', 'chief-of-staff-auto-relay', 'chief-of-staff-reply-only'])
+    const COS_RECEIPT_TOOLS = new Set(['cos_dispatch', 'cos_steer', 'cos_memorial', 'cos_shift', 'board_write'])
+    const isCosNoticeData = data => Boolean(data && typeof data === 'object' && COS_NOTICE_KINDS.has(data.source?.kind))
+    const matchCosReceiptTool = (raw, includeBoard) => {
+      if (typeof raw !== 'string' || !raw) return false
+      const name = COS_RECEIPT_TOOLS.has(raw) ? raw : (raw.split(/[.:/]|__/).pop() || '')
+      return COS_RECEIPT_TOOLS.has(name) && (includeBoard || name !== 'board_write')
+    }
+    const turnHasCosTool = (snapshot, turnNum, includeBoard) => {
+      if (!snapshot || typeof turnNum !== 'number') return false
+      const keys = snapshot.locations?.getTurn?.(turnNum)
+      if (!Array.isArray(keys) || keys.length === 0) return false
+      const seen = new Set()
+      const scan = (block, depth) => {
+        if (!block || typeof block !== 'object' || depth > 16) return false
+        if (block.callId) {
+          if (seen.has(block.callId)) return false
+          seen.add(block.callId)
+        }
+        if (matchCosReceiptTool(block.name || block.call?.name || '', includeBoard)) return true
+        if (Array.isArray(block.subCalls)) {
+          for (const child of block.subCalls) {
+            if (scan(child, depth + 1)) return true
+          }
+        }
+        return false
+      }
+      for (const k of keys) {
+        const node = snapshot.nodes?.get?.(k)
+        if (node?.kind === 'tool-call' && node.data?.root && scan(node.data.root, 0)) return true
+      }
+      return false
+    }
+
     const extractToolText = block => {
       const list = Array.isArray(block?.content) ? block.content : (Array.isArray(block?.result?.content) ? block.result.content : null)
       if (list) return list.filter(c => c?.type === 'text' && isStr(c.text)).map(c => c.text).join('\n')
@@ -375,9 +414,41 @@ window.__ModuleLoader__.load({
     }
 
     const isFn = v => typeof v === 'function'
+    const isComp = v => isFn(v) || (Boolean(v) && typeof v === 'object' && '$$typeof' in v)
     const isStr = v => typeof v === 'string'
     const btn = (p, ...c) => h(Button, { size: 'sm', ...p }, ...c)
     const part = (p, o, ...c) => h('span', { 'data-row-part': p, ...o }, ...c)
+
+    const sortInboxItems = items => (Array.isArray(items) ? items.toSorted((a, b) => {
+      const au = a?.kind === 'needs_attention' ? 1 : 0
+      const bu = b?.kind === 'needs_attention' ? 1 : 0
+      if (au !== bu) return bu - au
+      return (Number(b?.ts) || 0) - (Number(a?.ts) || 0)
+    }) : [])
+
+    const inboxIcon = (it, dotSize = 10) => {
+      if (it?.kind === 'needs_attention') return h(StateDot, { state: it.attentionReason === 'error' ? 'error' : 'warning', size: dotSize })
+      if (it?.kind === 'retro_candidate' && IconSparkleRegular) return h(IconSparkleRegular, { size: dotSize + 4 })
+      if (it?.kind === 'routine_due' && IconClockOutlineRegular) return h(IconClockOutlineRegular, { size: dotSize + 4 })
+      return h(StateDot, { state: 'done', size: dotSize })
+    }
+
+    const deskAlertStats = view => {
+      if (!view) return { blocked: 0, unread: 0, urgentInbox: 0, hasWarning: false }
+      const keys = new Set()
+      for (const r of (view.buckets?.needsAttention ?? [])) keys.add(r.taskId || r.sessionId || r.identifier || '')
+      let urgentInbox = 0
+      const unreadList = view.unconsumedInbox ?? []
+      for (const e of unreadList) {
+        if (e?.kind === 'needs_attention') {
+          urgentInbox += 1
+          keys.add(e.taskId || e.sessionId || e.id || '')
+        }
+      }
+      keys.delete('')
+      const blocked = Math.max(keys.size, (view.buckets?.needsAttention?.length ?? 0), urgentInbox)
+      return { blocked, unread: unreadList.length, urgentInbox, hasWarning: blocked > 0 }
+    }
 
     function getPanelNavBus() {
       const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
@@ -526,7 +597,7 @@ window.__ModuleLoader__.load({
 
         const pushToast = (text, tone = 'info') => {
           if (!text) return
-          if (isFn(Toast)) {
+          if (isComp(Toast)) {
             toastSeq += 1
             setSnap({ toast: { id: toastSeq, text, tone } })
           } else if (tone === 'success') {
@@ -644,8 +715,14 @@ window.__ModuleLoader__.load({
           return () => { listeners.delete(fn); syncPolling() }
         }
 
+        const useLocaleRev = () => React.useSyncExternalStore(
+          fn => ctx.locale.subscribe(fn),
+          () => ctx.locale.getSnapshot().revision,
+          () => 0,
+        )
+
         const useSlice = selector => {
-          React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot().revision, () => 0)
+          useLocaleRev()
           const cacheRef = React.useRef({ has: false, snap: null, val: undefined })
           const getSelection = () => {
             const cur = snap
@@ -853,7 +930,7 @@ window.__ModuleLoader__.load({
               if (wasOwner && toastHosts.size > 0 && snap.toast) notify()
             }
           }, [])
-          if (!isFn(Toast) || !toast) return null
+          if (!isComp(Toast) || !toast) return null
           const ownerId = toastHosts.values().next().value
           if (ownerId && ownerId !== idRef.current) return null
           return h(Toast, {
@@ -873,8 +950,9 @@ window.__ModuleLoader__.load({
             let u = 0
             for (const v of s.desks) {
               if (v?.desk?.paused) continue
-              b += v.buckets?.needsAttention?.length ?? 0
-              u += v.unconsumedInbox?.length ?? 0
+              const st = deskAlertStats(v)
+              b += st.blocked
+              u += st.unread
             }
             return { total: s.totalOwnerAlertCount, blocked: b, unread: u }
           })
@@ -896,28 +974,36 @@ window.__ModuleLoader__.load({
           if (!slice) return null
           const { view, desks, busy } = slice
           const { desk, buckets } = view
-          const blocked = buckets.needsAttention.length
+          const alert = deskAlertStats(view)
           const run = buckets.running.length
-          const unread = view.unconsumedInbox.length
+          const pauseIcon = desk.paused
+            ? (IconPlayOutlineRegular ? h(IconPlayOutlineRegular, { size: 14 }) : h(StateDot, { state: 'done', size: 10 }))
+            : (IconPauseOutlineRegular ? h(IconPauseOutlineRegular, { size: 14 }) : h(StateDot, { state: 'idle', size: 10 }))
 
-          const gSw = { name: 'switch', label: tr('gSw') }
-          const gCur = { name: 'current', label: tr('gCur') }
-          const gMng = { name: 'manage', label: tr('gMng') }
-          const items = [
-            ...(desks.length > 1 ? desks.map(v => {
-              const b = v.buckets?.needsAttention?.length ?? 0
-              const sfx = v.desk.paused ? ` · ${tr('paused')}` : (b > 0 ? ` · ${b}` : '')
-              return { id: `desk:${v.desk.id}`, label: `${v.desk.name}${sfx}`, icon: colorDot(v.desk.color), group: gSw }
-            }) : []),
-            { id: '__shift__', label: tr('shift'), icon: h(IconShift, { size: 14 }), group: gCur },
-            { id: '__pause__', label: desk.paused ? tr('resume') : tr('pause'), icon: h(StateDot, { state: desk.paused ? 'done' : 'idle', size: 10 }), group: gCur },
-            { id: '__board__', label: tr('board'), icon: h(IconBoardMini, { size: 14 }), group: gCur },
-            { id: '__panel__', label: tr('desk'), icon: h(IconCompass, { size: 14 }), group: gMng },
-            { id: '__create__', label: tr('newD'), icon: h(IconPlusOutlineRegular, { size: 14 }), group: gMng },
-          ]
+          const items = []
+          if (desks.length > 1) {
+            items.push({ type: 'label', id: 'lbl-sw', text: tr('gSw') })
+            for (const v of desks) {
+              const st = deskAlertStats(v)
+              const sfx = v.desk.paused ? ` · ${tr('paused')}` : (st.blocked > 0 ? ` · ${st.blocked}` : (st.unread > 0 ? ` · ${st.unread}` : ''))
+              items.push({ id: `desk:${v.desk.id}`, label: `${v.desk.name}${sfx}`, icon: colorDot(v.desk.color) })
+            }
+            items.push({ type: 'separator', id: 'sep-sw' })
+          }
+          items.push(
+            { type: 'label', id: 'lbl-cur', text: tr('gCur') },
+            { id: '__shift__', label: tr('shift'), icon: h(IconShift, { size: 14 }) },
+            { id: '__pause__', label: desk.paused ? tr('resume') : tr('pause'), icon: pauseIcon },
+            { id: '__board__', label: tr('board'), icon: h(IconBoardMini, { size: 14 }) },
+            { type: 'separator', id: 'sep-mng' },
+            { type: 'label', id: 'lbl-mng', text: tr('gMng') },
+            { id: '__panel__', label: tr('desk'), icon: h(IconCompass, { size: 14 }) },
+            { id: '__create__', label: tr('newD'), icon: h(IconPlusOutlineRegular, { size: 14 }) },
+          )
 
-          const cnt = !desk.paused && (blocked > 0 || run > 0 || unread > 0)
-            ? h('span', { className: `cos-hc${blocked > 0 ? ' is-w' : ''}` }, String(blocked > 0 ? blocked : (run > 0 ? run : unread)))
+          const badgeVal = alert.blocked > 0 ? alert.blocked : (run > 0 ? run : alert.unread)
+          const cnt = !desk.paused && badgeVal > 0
+            ? h('span', { className: `cos-hc${alert.hasWarning ? ' is-w' : ''}` }, String(badgeVal))
             : null
 
           return h('div', { className: 'cos-ha', 'data-cos-header': desk.id },
@@ -963,12 +1049,16 @@ window.__ModuleLoader__.load({
           const count = items.length
           if (count <= 0) return null
 
-          const hasBlocked = items.some(e => e.kind === 'needs_attention')
-          const single = count === 1 ? items[0] : null
-          const primary = single ? (single.identifier || trLookup(tr, 'kd_', single.kind)) : tf(tr, hasBlocked ? 'dkU' : 'dkN', { n: count })
+          const sorted = sortInboxItems(items)
+          const urgentCount = sorted.filter(e => e.kind === 'needs_attention').length
+          const hasBlocked = urgentCount > 0
+          const single = count === 1 ? sorted[0] : null
+          const primary = single
+            ? (single.identifier || trLookup(tr, 'kd_', single.kind))
+            : (urgentCount === count ? tf(tr, 'dkU', { n: count }) : (urgentCount > 0 ? tf(tr, 'dkUM', { u: urgentCount, n: count }) : tf(tr, 'dkN', { n: count })))
           const preview = single
             ? `${single.title ? `${single.title} · ` : ''}${inboxDetail(tr, single)}`
-            : items.slice(-3).toReversed().map(e => e.identifier || e.title || trLookup(tr, 'kd_', e.kind)).filter(Boolean).join('、')
+            : sorted.slice(0, 3).map(e => e.identifier || e.title || trLookup(tr, 'kd_', e.kind)).filter(Boolean).join('、')
 
           return h('section', {
             className: 'cos-dk', 'data-urgent': hasBlocked ? '' : undefined, 'data-cos-dock': deskId,
@@ -983,7 +1073,7 @@ window.__ModuleLoader__.load({
                   else setExpanded(v => !v)
                 },
               },
-              h(StateDot, { state: hasBlocked ? 'warning' : 'done', size: 10 }),
+              single ? h('span', { className: 'cos-dk-ic', 'aria-hidden': true }, inboxIcon(single, 9)) : h(StateDot, { state: hasBlocked ? 'warning' : 'done', size: 10 }),
               h('span', { className: 'cos-dk-t' }, primary),
               preview ? h('span', { className: 'cos-dk-p' }, preview) : null,
               !single ? h('span', { className: 'cos-dk-ch', 'aria-hidden': true },
@@ -997,13 +1087,13 @@ window.__ModuleLoader__.load({
                   type: 'button', className: 'cos-dk-x', disabled: busy,
                   'aria-label': tr('dkDm'), onClick: () => void syncInbox(deskId, { dismiss: true }),
                 }, h(IconCloseOutlineRegular, { size: 14 })), 'top'))),
-            !single && expanded ? h('ul', { className: 'cos-dk-ls' }, items.toReversed().map(it =>
-              h('li', { key: it.id, className: 'cos-dk-it' },
+            !single && expanded ? h('ul', { className: 'cos-dk-ls' }, sorted.map(it =>
+              h('li', { key: it.id, className: `cos-dk-it${it.kind === 'needs_attention' ? ' is-w' : ''}` },
                 h('button', {
                   type: 'button', className: 'cos-dk-ib',
                   onClick: () => openItemTarget(it, deskId, sessionId),
                 },
-                h(StateDot, { state: it.kind === 'needs_attention' ? 'warning' : 'done', size: 8 }),
+                h('span', { className: 'cos-dk-ic', 'aria-hidden': true }, inboxIcon(it, 8)),
                 h('span', { className: 'cos-dk-it-t' }, inboxTitle(tr, it)),
                 h('span', { className: 'cos-dk-it-m' }, inboxDetail(tr, it))),
                 wrapTip(tr('dkDmI'), h('button', {
@@ -1012,7 +1102,7 @@ window.__ModuleLoader__.load({
                 }, h(IconCloseOutlineRegular, { size: 12 })), 'left')))) : null))
         }
 
-        function useRowContextMenu({ tr, desk, busy = false, defaultDeskId = 'default', allBoardStages = [], sessionId = '', dismissOverlay }) {
+        function useRowContextMenu({ tr, desk, busy = false, defaultDeskId = 'default', allBoardStages = [], sessionId = '', dismissOverlay, btnCls = 'cos-rb' }) {
           const [ctxMenu, setCtxMenu] = React.useState(null)
           const [confirmDel, setConfirmDel] = React.useState(null)
           const seqRef = React.useRef(0)
@@ -1107,13 +1197,13 @@ window.__ModuleLoader__.load({
           }
 
           const menuBtn = (kind, item) => wrapTip(tr('more'), h('button', {
-            type: 'button', className: 'cos-rb', disabled: busy,
+            type: 'button', className: btnCls, disabled: busy,
             'aria-label': tr('more'), 'aria-haspopup': 'menu',
             onClick: e => openFromBtn(e, kind, item),
           }, IconEllipsisOutlineRegular ? h(IconEllipsisOutlineRegular, { size: 14 }) : h('span', null, '···')), 'left')
 
           const doneBtn = item => wrapTip(tr('mDone'), h('button', {
-            type: 'button', className: 'cos-rb', disabled: busy,
+            type: 'button', className: btnCls, disabled: busy,
             'aria-label': tr('mDone'),
             onClick: e => {
               e.stopPropagation()
@@ -1156,11 +1246,13 @@ window.__ModuleLoader__.load({
           const slice = useSlice(s => {
             const view = findViewBySession(s, sessionId)
             if (!view) return null
+            const alert = deskAlertStats(view)
             return {
               paused: Boolean(view.desk?.paused),
-              attn: view.buckets.needsAttention.length,
+              attn: alert.blocked,
               run: view.buckets.running.length,
               rev: view.buckets.ready.length + (view.buckets.awaitingReview?.length ?? 0),
+              unread: alert.unread,
             }
           })
           if (!slice) return null
@@ -1168,6 +1260,7 @@ window.__ModuleLoader__.load({
           if (slice.attn > 0) return h('span', { className: 'cos-spm is-w' }, `${slice.attn} ${tr('attn')}`)
           if (slice.run > 0) return h('span', { className: 'cos-spm' }, `${slice.run} ${tr('run')}`)
           if (slice.rev > 0) return h('span', { className: 'cos-spm' }, `${slice.rev} ${tr('ready')}`)
+          if (slice.unread > 0) return h('span', { className: 'cos-spm' }, tf(tr, 'unShort', { n: slice.unread }))
           return null
         }
 
@@ -1272,7 +1365,7 @@ window.__ModuleLoader__.load({
               cls: 'cos-sm',
               icon: colorDot(r.stageColor || '#6b7280'),
               title: r.title,
-              detail: [r.identifier, stageLabel(tr, r.stage), tr('idleD')].filter(Boolean).join(' · '),
+              detail: [r.identifier, stageLabel(tr, r.stage)].filter(Boolean).join(' · '),
               onClick: () => { dismissOverlay?.(); openBoardTask(r, sessionId) },
               onContextMenu: e => rowCtx.openAt(e, 'task', r),
               menu: rowCtx.menuBtn('task', r),
@@ -1332,6 +1425,7 @@ window.__ModuleLoader__.load({
           const outText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = st !== 'preparing' && Boolean(inText || outText)
           const isOpen = disc.expanded && expandable
+          const chatViewsState = useChatViews(isOpen)
           const mkLk = (lbl, fn) => h('button', { type: 'button', className: 'cos-tv-lk', onClick: e => { e.stopPropagation(); fn() } }, lbl, h(IconRightUpOutlineRegular, { size: 12 }))
           let accessory = null
           if (st === 'ok') {
@@ -1343,7 +1437,7 @@ window.__ModuleLoader__.load({
           }
           const collapsed = summary ? h(React.Fragment, null, h('span', { className: 'cos-tv-sp', 'aria-hidden': true, 'data-shimmer-decoration': '' }), h('span', { className: `cos-tv-sm${st === 'error' ? ' is-e' : ''}` }, summary)) : null
 
-          if (!isFn(DisclosureRow)) return h('div', { className: 'cos-tv' }, h('span', { className: 'cos-tv-t' }, title), collapsed, accessory)
+          if (!isComp(DisclosureRow)) return h('div', { className: 'cos-tv' }, h('span', { className: 'cos-tv-t' }, title), collapsed, accessory)
           return h('div', { className: 'cos-tv' },
             h(DisclosureRow, {
               icon: h(IconCompass, { size: 16 }), title, open: isOpen, expandable, onToggle: disc.toggle,
@@ -1351,10 +1445,154 @@ window.__ModuleLoader__.load({
               collapsedContent: collapsed, headerAccessory: accessory, rowClassName: 'cos-tv-r',
             },
             isOpen ? h('div', { className: 'cos-tv-b' },
-              h('div', { className: 'cos-tv-io' },
-                inText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvIn')), h('pre', { className: 'cos-tv-p' }, inText)) : null,
-                outText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvOut')), h('pre', { className: `cos-tv-p${st === 'error' ? ' is-e' : ''}` }, outText)) : null),
-              inspect && isFn(InspectButton) ? h(InspectButton, { label: tr('tvIns'), onClick: inspect }) : null) : null))
+              chatViewsState?.CosToolExpandedBody
+                ? h(chatViewsState.CosToolExpandedBody, { toolName, st, args, payload, text, inText, outText, inspect, sessionId, t: tr })
+                : h(React.Fragment, null,
+                  h('div', { className: 'cos-tv-io' },
+                    inText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvIn')), h('pre', { className: 'cos-tv-p' }, inText)) : null,
+                    outText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvOut')), h('pre', { className: `cos-tv-p${st === 'error' ? ' is-e' : ''}` }, outText)) : null),
+                  inspect && isComp(InspectButton) ? h(InspectButton, { label: tr('tvIns'), onClick: inspect }) : null)) : null))
+        }
+
+        let chatViews = null
+        let chatPromise = null
+        let offChatLocale = null
+        const chatListeners = new Set()
+
+        const chatApi = {
+          t, tf, trLookup, stageLabel, reviewDetail,
+          extractToolText, wrapTip, isFn, isComp, isStr,
+          IconCompass, IconShift, IconBoardMini,
+          useLocaleRev, useSlice, useRowContextMenu,
+          findViewBySession, findViewById,
+          refresh, openSession, navigatePanel, openBoardTask, openBoardRoutine, openDeskPanel,
+          runTaskAction,
+          registerChatLocale(ns, copy) {
+            offChatLocale?.()
+            offChatLocale = ctx.locale.register(ns, copy)
+            return offChatLocale
+          },
+          bindChatLocale(ns) {
+            return ctx.locale.bind(ns)
+          },
+        }
+
+        const initChat = mod => {
+          if (!chatViews && typeof mod?.createChatViews === 'function') {
+            chatViews = mod.createChatViews(chatApi)
+          }
+          return chatViews
+        }
+
+        const loadChat = () => {
+          if (chatViews) return Promise.resolve(chatViews)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const built = initChat(require.syncChunk('./client.chat.js'))
+              if (built) return Promise.resolve(built)
+            } catch {}
+          }
+          if (!chatPromise && typeof require.async === 'function') {
+            chatPromise = require.async('./client.chat.js').then(mod => {
+              const built = initChat(mod)
+              for (const fn of chatListeners) fn()
+              return built
+            }, err => {
+              chatPromise = null
+              throw err
+            })
+          }
+          return chatPromise ?? Promise.resolve(null)
+        }
+
+        const useChatViews = needed => {
+          const [views, setViews] = React.useState(() => {
+            if (chatViews) return chatViews
+            if (needed && typeof require.syncChunk === 'function') {
+              try { initChat(require.syncChunk('./client.chat.js')) } catch {}
+            }
+            return chatViews
+          })
+          React.useEffect(() => {
+            if (!needed || views) return undefined
+            if (chatViews) { setViews(chatViews); return undefined }
+            let alive = true
+            const onReady = () => { if (alive && chatViews) setViews(chatViews) }
+            chatListeners.add(onReady)
+            void loadChat().then(v => { if (alive && v) setViews(v) }, () => {})
+            return () => { alive = false; chatListeners.delete(onReady) }
+          }, [needed, views])
+          return chatViews || views
+        }
+
+        const findNextChatNodeEntry = (slotKey, selfComp) => {
+          const list = (ctx.slots.entries?.('conversation.chat.node') ?? [])
+            .filter(entry => entry.options?.key === slotKey && (entry.options?.priority ?? 0) > -15 && entry.component !== selfComp)
+          if (list.length === 0) return null
+          list.sort((a, b) => (a.options?.priority ?? 0) - (b.options?.priority ?? 0))
+          return list[0]
+        }
+
+        const createNoticeRouter = slotKey => {
+          function NoticeRouter(props) {
+            const matched = isCosNoticeData(props.node?.data)
+            const views = useChatViews(matched)
+            const localeRev = useLocaleRev()
+            const delegated = React.useMemo(() => {
+              if (matched && views?.ContextNoticeRow) return null
+              const base = props.nativeBase
+              if (!base) {
+                const entry = findNextChatNodeEntry(slotKey, NoticeRouter)
+                if (!entry) return null
+                const injectFn = entry.inject ?? entry.options?.inject
+                const injected = typeof injectFn === 'function' ? injectFn(props.sessionId) : undefined
+                const baseLocale = entry.locale ?? entry.options?.locale ?? 'chat'
+                const boundT = ctx.locale.bind(baseLocale)
+                return {
+                  comp: entry.component,
+                  extra: {
+                    ...(injected && typeof injected === 'object' ? injected : undefined),
+                    t: (key, params) => boundT(key, params),
+                  },
+                }
+              }
+              const baseLocale = props.nativeBaseLocale ?? 'chat'
+              const boundT = ctx.locale.bind(baseLocale)
+              return {
+                comp: base,
+                extra: {
+                  ...props.nativeProps,
+                  t: (key, params) => boundT(key, params),
+                },
+              }
+            }, [matched, views, props.nativeBase, props.nativeBaseLocale, props.nativeProps, props.sessionId, localeRev])
+
+            const rest = { ...props }
+            delete rest.nativeBase
+            delete rest.nativeBaseLocale
+            delete rest.nativeProps
+            if (matched && views?.ContextNoticeRow) return h(views.ContextNoticeRow, rest)
+            if (!delegated) return null
+            return h(delegated.comp, { ...rest, ...delegated.extra })
+          }
+          return NoticeRouter
+        }
+
+        function TurnReceiptSlot(props) {
+          const isCos = useSlice(s => Boolean(findViewBySession(s, props.sessionId)))
+          const turnNum = typeof props.turn === 'number' ? props.turn : props.turn?.turn
+          const hasReceipt = isFn(props.useChat)
+            ? props.useChat(snapshot => turnHasCosTool(snapshot, turnNum, isCos))
+            : false
+          const views = useChatViews(hasReceipt)
+          if (!hasReceipt || !views?.TurnReceiptCard) return null
+          return h(views.TurnReceiptCard, props)
+        }
+
+        function LazyCosActionCardBody(props) {
+          const views = useChatViews(true)
+          if (views?.CosActionCardBody) return h(views.CosActionCardBody, props)
+          return h('div', { className: 'cos-tv-b' }, props.summary ?? null)
         }
 
         let pageComp = null
@@ -1363,9 +1601,13 @@ window.__ModuleLoader__.load({
         const pageListeners = new Set()
 
         const pageApi = {
-          t, tf, trLookup, stageLabel, inboxTitle, inboxDetail, reviewDetail, retroDetail,
-          wrapTip, colorDot, isFn, isStr, IconCompass, IconShift, IconBoardMini,
-          useSlice, useRowContextMenu, CosToastHost, findViewById, deskBoardTarget,
+          t, tf, trLookup, stageLabel, inboxTitle, inboxDetail, reviewDetail, retroDetail, relTime,
+          sortInboxItems, inboxIcon, deskAlertStats, copyIdText,
+          wrapTip, colorDot, isFn, isComp, isStr, IconCompass, IconShift, IconBoardMini,
+          IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular,
+          IconCopyOutlineRegular, IconFolderOpenOutlineRegular, IconPauseOutlineRegular,
+          IconPlayOutlineRegular, IconRightUpOutlineRegular,
+          useLocaleRev, useSlice, useRowContextMenu, CosToastHost, findViewById, deskBoardTarget,
           setSnap, refresh, fetchJson, enterActivePanel, toastOk, toastErr,
           openSession, openBoard, openBoardTask, openBoardRoutine, openItemTarget,
           openDeskChat, triggerShift, syncInbox, triggerRetro, togglePauseDesk,
@@ -1439,6 +1681,41 @@ window.__ModuleLoader__.load({
         for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_memorial', 'cos_worker_inspect']) {
           regSlot('tool.call.toolview', { key: toolKey, locale: NS, priority: -10 }, CosToolRow)
         }
+        const registerNoticeSlot = slotKey => {
+          const Router = createNoticeRouter(slotKey)
+          regSlot('conversation.chat.node', {
+            key: slotKey,
+            priority: -15,
+            locale: NS,
+            inject: sessionId => {
+              const base = findNextChatNodeEntry(slotKey, Router)
+              if (!base) return {}
+              const injectFn = base.inject ?? base.options?.inject
+              return {
+                nativeBase: base.component,
+                nativeBaseLocale: base.locale ?? base.options?.locale ?? 'chat',
+                nativeProps: typeof injectFn === 'function' ? { ...injectFn(sessionId) } : {},
+              }
+            },
+          }, Router)
+        }
+        registerNoticeSlot('context')
+        registerNoticeSlot('turn-trigger')
+        regSlot('conversation.chat.turnTail', {
+          id: 'chief-of-staff-receipt',
+          order: 20,
+          locale: NS,
+          inject: sessionId => ({ sessionId }),
+        }, TurnReceiptSlot)
+
+        ctx.inject(['actionCards'], scope => {
+          const off = scope.actionCards?.register?.({
+            action: 'cos_action',
+            locale: NS,
+            Body: LazyCosActionCardBody,
+          })
+          scope.effect(() => () => { off?.() })
+        })
 
         ctx.inject(['commandUi'], scope => {
           const spec = {
@@ -1487,9 +1764,11 @@ window.__ModuleLoader__.load({
           if (typeof window !== 'undefined') window.removeEventListener?.('focus', onWakeRefresh)
           listeners.clear()
           pageListeners.clear()
+          chatListeners.clear()
           toastHosts.clear()
           if (typeof window !== 'undefined' && window.__DSH_COS__ === bus) delete window.__DSH_COS__
           offNav?.()
+          offChatLocale?.()
           offPageLocale?.()
           offLocale?.()
         })
@@ -1499,7 +1778,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.cos-bd,.cos-ha,.cos-dk,.cos-rd,.cos-tv,.cos-md-dlg,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd,.cos-hc,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl{font-variant-numeric:tabular-nums}.cos-bd,.cos-hc,.cos-dk-x,.cos-rb{display:inline-flex;align-items:center;justify-content:center}.cos-ha,.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-bd,.cos-hc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-hc{padding:0 4px}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-dt{display:inline-block;border-radius:999px;flex:none;width:8px;height:8px}.cos-ha{gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn,.cos-dk-p,.cos-dk-it-t,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-hn{max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l,.cos-dk-ib{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:4px 6px}.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:none;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-dk-p{flex:1 1 auto;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-ch{flex:none;color:var(--c3)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}.cos-dk-x,.cos-rb{padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-dk-x{width:24px;height:24px}.cos-rb{width:22px;height:22px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-ls{list-style:none;margin:0;padding:2px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:1px;max-height:168px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:28px;border-radius:var(--rs);padding-right:2px}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}@container (max-width:460px){.cos-dk-p{display:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}.cos-md-dlg{width:min(520px,100%);max-height:100%}.cos-del-dlg{width:min(420px,100%)}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-rb:hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-rb:hover{color:var(--c1)}}@media (max-width:600px){.cos-hi{display:none}.cos-hn{max-width:96px}}`,
+        text: () => `.cos-bd,.cos-ha,.cos-dk,.cos-rd,.cos-spm,.cos-tv,.cos-md-dlg,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd,.cos-hc,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl{font-variant-numeric:tabular-nums}.cos-bd,.cos-hc,.cos-dk-x,.cos-rb{display:inline-flex;align-items:center;justify-content:center}.cos-ha,.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-bd,.cos-hc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-hc{padding:0 4px}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-dt{display:inline-block;border-radius:999px;flex:none;width:8px;height:8px}.cos-ha{gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn,.cos-dk-p,.cos-dk-it-t,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-hn{max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l,.cos-dk-ib{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:5px 8px}.cos-dk-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--c3)}.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:none;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-dk-p{flex:1 1 auto;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-ch{flex:none;color:var(--c3)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}.cos-dk-x,.cos-rb{padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-dk-x{width:24px;height:24px}.cos-rb{width:22px;height:22px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-ls{list-style:none;margin:0;padding:4px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:2px;max-height:184px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:30px;border-radius:var(--rs);padding-right:4px}.cos-dk-it.is-w{background:color-mix(in srgb,var(--wn) 9%,transparent)}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}@container (max-width:460px){.cos-dk-p{display:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}.cos-md-dlg{width:min(520px,100%);max-height:100%}.cos-del-dlg{width:min(420px,100%)}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-rb:hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-rb:hover{color:var(--c1)}}@media (max-width:600px){.cos-hi{display:none}.cos-hn{max-width:96px}}`,
       },
     },
   }),

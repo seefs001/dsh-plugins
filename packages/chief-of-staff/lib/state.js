@@ -657,7 +657,7 @@ export function formatIdleTasksDigest(idleTasks, limits = ACTIVE_WORK_LIMITS, aw
   return lines.join('\n')
 }
 
-export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '' } = {}) {
+export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionCardsAvailable = false } = {}) {
   const d = desk ?? normalizeDesk({})
   const parts = [
     `## Chief of Staff Mode: ${d.name} (deskId=${d.id}, scope=${d.scope})`,
@@ -693,6 +693,15 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '' } = {}) 
     '- Built-in Retro procedure: on failed/frictional or sampled (1-in-5) tasks, first inspect the worker with `cos_worker_inspect` (spawn a read-only subagent with `session_event_read` if full transcript review is needed), ingest lessons into `wiki/retros/` via `cos_wiki` (pass `dismissRetroSessionId` to close the retro candidate), and propose concrete environment improvements.',
     '- Built-in Spec Breakdown procedure: for large work, write structured spec + acceptance checklist on the parent card or Memorial, split independent subtasks, then dispatch with context pointers.',
   )
+  if (actionCardsAvailable) {
+    parts.push(
+      '',
+      '## Owner Sign-off Action Cards (L3)',
+      '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, or opening a Memorial), you may append at most ONE fenced `action-card` JSON block at the end of your reply so the owner gets native 1-click approval buttons below the message.',
+      `- JSON shape: \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial",...}]}}\` (1 to 8 items with unique \`id\`). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`description\`/\`projectId\`/\`brief\`), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` + \`message\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`).`,
+      '- Only emit an `action-card` when asking the owner to approve concrete actions; never emit one on pure status updates or quiet turns.',
+    )
+  }
   return parts.join('\n')
 }
 
