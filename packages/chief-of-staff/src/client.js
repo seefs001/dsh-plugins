@@ -154,6 +154,10 @@ window.__ModuleLoader__.load({
         tvStp: 'Stopped',
         tvRun: 'Running…',
         opWrk: 'Open session',
+        opBd: 'Open in Task Board',
+        opMm: 'Open Memorial',
+        opWk: 'Open Wiki',
+        opDk: 'Open Desk',
         mdCp: 'Copy',
         mdCpd: 'Copied',
         mdFn: 'Footnotes',
@@ -310,6 +314,10 @@ window.__ModuleLoader__.load({
         tvStp: '已中止',
         tvRun: '执行中…',
         opWrk: '打开会话',
+        opBd: '在看板中打开',
+        opMm: '打开奏折',
+        opWk: '打开 Wiki',
+        opDk: '打开席位',
         mdCp: '复制',
         mdCpd: '已复制',
         mdFn: '脚注',
@@ -405,11 +413,58 @@ window.__ModuleLoader__.load({
 
     const extractToolText = block => {
       const list = Array.isArray(block?.content) ? block.content : (Array.isArray(block?.result?.content) ? block.result.content : null)
-      if (list) return list.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
-      return typeof block?.result?.text === 'string' ? block.result.text : ''
+      if (list) return list.filter(c => c?.type === 'text' && isStr(c.text)).map(c => c.text).join('\n')
+      return isStr(block?.result?.text) ? block.result.text : ''
     }
 
+    const isFn = v => typeof v === 'function'
+    const isStr = v => typeof v === 'string'
+    const btn = (p, ...c) => h(Button, { size: 'sm', ...p }, ...c)
     const part = (p, o, ...c) => h('span', { 'data-row-part': p, ...o }, ...c)
+
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
 
     const panelRow = ({ cls, icon, title, detail, onClick, trail, menu }) => {
       const body = [
@@ -428,7 +483,7 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const offLocale = ctx.locale.register(NS, COPY)
         const t = ctx.locale.bind(NS)
-        const getFetch = () => (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : (ctx.get('remote')?.fetch?.bind(ctx.get('remote')) ?? null))
+        const getFetch = () => (isFn(globalThis.fetch) ? globalThis.fetch.bind(globalThis) : (ctx.get('remote')?.fetch?.bind(ctx.get('remote')) ?? null))
 
         let mutationSeq = 0
         let toastSeq = 0
@@ -467,6 +522,7 @@ window.__ModuleLoader__.load({
           selectedDeskId: 'default',
           pendingOpenModal: null,
           pendingOpenTab: null,
+          pendingWikiPage: null,
           toast: null,
         }
         const listeners = new Set()
@@ -489,7 +545,7 @@ window.__ModuleLoader__.load({
 
         const pushToast = (text, tone = 'info') => {
           if (!text) return
-          if (typeof Toast === 'function') {
+          if (isFn(Toast)) {
             toastSeq += 1
             setSnap({ toast: { id: toastSeq, text, tone } })
           } else if (tone === 'success') {
@@ -596,8 +652,8 @@ window.__ModuleLoader__.load({
           void refresh()
         }
 
-        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onWakeRefresh)
-        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('focus', onWakeRefresh)
+        if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onWakeRefresh)
+        if (typeof window !== 'undefined') window.addEventListener?.('focus', onWakeRefresh)
 
         const subscribe = fn => {
           listeners.add(fn)
@@ -618,15 +674,57 @@ window.__ModuleLoader__.load({
           void Promise.resolve(ctx.get('sessions')?.refresh?.()).catch(() => {})
         }
 
-        const openBoard = () => { ctx.get('layout')?.selectPanel?.('task-board') }
+        const navigatePanel = (panelId, target = null) => {
+          const res = getPanelNavBus()?.navigate(panelId, target)
+          if (!res?.handled) ctx.get('layout')?.selectPanel?.(panelId)
+          return Boolean(res?.handled)
+        }
 
-        const openDeskPanel = (deskId = null, modalMode = null, tab = null) => {
-          const patch = {}
-          if (deskId) patch.selectedDeskId = deskId
-          if (modalMode) patch.pendingOpenModal = modalMode
-          if (tab) patch.pendingOpenTab = tab
+        const openBoard = (target = null) => navigatePanel('task-board', target && typeof target === 'object' ? target : (target ? { taskId: target } : null))
+
+        const deskBoardTarget = desk => (desk?.scope === 'standalone' && desk.defaultProjectId
+          ? { projectId: desk.defaultProjectId }
+          : (desk?.scope === 'projects' && desk.projectIds?.length === 1 ? { projectId: desk.projectIds[0] } : null))
+
+        const openBoardTask = (r, sid = '') => openBoard({
+          ...(r?.taskId || r?.identifier ? { taskId: r.taskId || r.identifier } : {}),
+          ...(r?.projectId ? { projectId: r.projectId } : {}),
+          ...(sid ? { sessionId: sid } : {}),
+        })
+
+        const openBoardRoutine = (r, sid = '') => openBoard({
+          layout: 'routines',
+          ...(r?.routineId || r?.identifier ? { routineId: r.routineId || r.identifier } : {}),
+          ...(r?.projectId ? { projectId: r.projectId } : {}),
+          ...(sid ? { sessionId: sid } : {}),
+        })
+
+        const openDeskPanel = (deskId = null, modalMode = null, tab = null, wikiPage = null, switchPanel = true) => {
+          const patch = { ...(deskId ? { selectedDeskId: deskId } : {}), ...(modalMode ? { pendingOpenModal: modalMode } : {}), ...(tab ? { pendingOpenTab: tab } : {}), ...(wikiPage ? { pendingWikiPage: wikiPage } : {}) }
           if (Object.keys(patch).length > 0) setSnap(patch)
-          ctx.get('layout')?.selectPanel?.(PANEL_ID)
+          if (switchPanel) ctx.get('layout')?.selectPanel?.(PANEL_ID)
+        }
+
+        const openItemTarget = (it, deskId, sid = '') => {
+          if (it?.sessionId) openSession(it.sessionId)
+          else if (it?.kind === 'routine_due' && (it.routineId || it.identifier)) openBoardRoutine(it, sid)
+          else if (it?.taskId || it?.identifier) openBoardTask(it, sid)
+          else openDeskPanel(deskId)
+        }
+
+        const navBus = getPanelNavBus()
+        const applyNav = (entry, switchPanel) => {
+          const tg = entry?.target ?? {}
+          const str = v => (isStr(v) && v ? v : null)
+          const deskId = str(tg.deskId) || (str(tg.projectId) ? resolveDeskIdForProject(snap, tg.projectId) : null)
+          const wikiPage = str(tg.wikiPage)
+          openDeskPanel(deskId, str(tg.modal), str(tg.tab) || (wikiPage ? 'wiki' : null), wikiPage, switchPanel)
+          return true
+        }
+        const offNav = navBus ? navBus.subscribe(PANEL_ID, entry => applyNav(entry, true)) : null
+        if (navBus) {
+          const pendingNav = navBus.peek(PANEL_ID)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) applyNav(pendingNav, false)
         }
 
         const runBusy = async fn => {
@@ -691,7 +789,7 @@ window.__ModuleLoader__.load({
         })
 
         const openDeskChat = async (opts = {}) => {
-          const norm = typeof opts === 'string' ? { deskId: opts } : (opts || {})
+          const norm = isStr(opts) ? { deskId: opts } : (opts || {})
           if (!snap.loaded) await refresh()
           const targetId = norm.deskId || (norm.projectId ? resolveDeskIdForProject(snap, norm.projectId) : snap.defaultDeskId)
           const view = findViewById(snap, targetId)
@@ -733,7 +831,7 @@ window.__ModuleLoader__.load({
           isActiveSession: sid => Boolean(findViewBySession(snap, sid)),
           getActiveSessionId: deskId => findViewById(snap, deskId)?.desk?.activeSessionId ?? null,
           openDesk: opts => void openDeskChat(opts),
-          openDeskPanel: deskId => openDeskPanel(deskId),
+          openDeskPanel: (deskId, modalMode, tab, wikiPage) => openDeskPanel(deskId, modalMode, tab, wikiPage),
           handTaskToCoS: info => void handTaskToCoS(info),
         }
         if (typeof window !== 'undefined') { window.__DSH_COS__ = bus; notify() }
@@ -751,7 +849,7 @@ window.__ModuleLoader__.load({
               if (wasOwner && toastHosts.size > 0 && snap.toast) notify()
             }
           }, [])
-          if (typeof Toast !== 'function' || !state.toast) return null
+          if (!isFn(Toast) || !state.toast) return null
           const ownerId = toastHosts.values().next().value
           if (ownerId && ownerId !== idRef.current) return null
           const cur = state.toast
@@ -834,7 +932,7 @@ window.__ModuleLoader__.load({
                 else if (id === '__create__') openDeskPanel(desk.id, 'create')
                 else if (id === '__shift__') void triggerShift(desk.id)
                 else if (id === '__pause__') void togglePauseDesk(desk)
-                else if (id === '__board__') openBoard()
+                else if (id === '__board__') openBoard(deskBoardTarget(desk))
                 else if (id.startsWith('desk:')) void openDeskChat(id.slice(5))
               },
             }),
@@ -870,7 +968,7 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button', className: 'cos-dk-l', 'aria-expanded': single ? undefined : expanded,
                 onClick: () => {
-                  if (single) { if (single.sessionId) openSession(single.sessionId); else openDeskPanel(view.desk.id) }
+                  if (single) openItemTarget(single, view.desk.id, sessionId)
                   else setExpanded(v => !v)
                 },
               },
@@ -892,7 +990,7 @@ window.__ModuleLoader__.load({
               h('li', { key: it.id, className: 'cos-dk-it' },
                 h('button', {
                   type: 'button', className: 'cos-dk-ib',
-                  onClick: () => { if (it.sessionId) openSession(it.sessionId); else openDeskPanel(view.desk.id) },
+                  onClick: () => openItemTarget(it, view.desk.id, sessionId),
                 },
                 h(StateDot, { state: it.kind === 'needs_attention' ? 'warning' : 'done', size: 8 }),
                 h('span', { className: 'cos-dk-it-t' }, inboxTitle(tr, it)),
@@ -926,7 +1024,17 @@ window.__ModuleLoader__.load({
 
           const { desk, buckets, retroQueue, wiki } = view
           const { needsAttention, running, ready, idleTasks, dueRoutines, settledDispatched } = buckets
-          const jump = sid => { if (!sid) return; dismissOverlay?.(); openSession(sid) }
+          const jump = (sid, fallbackTask = null) => {
+            dismissOverlay?.()
+            if (sid) openSession(sid)
+            else if (fallbackTask) openBoardTask(fallbackTask, sessionId)
+          }
+          const taskTrail = r => (r?.taskId || r?.identifier
+            ? wrapTip(tr('opBd'), h('button', {
+              type: 'button', className: 'cos-rb', 'aria-label': tr('opBd'),
+              onClick: ev => { ev.stopPropagation(); dismissOverlay?.(); openBoardTask(r, sessionId) },
+            }, h(IconBoardMini, { size: 13 })), 'left')
+            : null)
 
           const foldRow = (label, open, onClick) => h('div', { 'data-session-panel-row': 'fold', className: 'cos-fl' },
             h('button', { type: 'button', 'data-row-part': 'body', onClick },
@@ -953,20 +1061,22 @@ window.__ModuleLoader__.load({
               icon: h(StateDot, { state: r.reason === 'error' ? 'error' : 'warning', size: 10 }),
               title: r.title,
               detail: [r.identifier, r.projectKey, trLookup(tr, 'rs_', r.reason)].filter(Boolean).join(' · '),
-              onClick: () => jump(r.sessionId),
+              onClick: () => jump(r.sessionId, r),
+              trail: taskTrail(r),
             }))),
             group('run', tr('run'), running, r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
               icon: h(StateDot, { state: 'ongoing', size: 12 }),
               title: r.title,
               detail: [r.identifier, r.projectKey, r.dispatchedBy ? tr('coord') : ''].filter(Boolean).join(' · '),
-              onClick: () => jump(r.sessionId),
+              onClick: () => jump(r.sessionId, r),
+              trail: taskTrail(r),
             }))),
             group('idle', tr('idle'), idleTasks, r => h('div', { key: r.taskId }, panelRow({
               cls: 'cos-sm',
               icon: h(IconWarningTriangleOutlineRegular, { size: 14 }),
               title: r.title,
               detail: [r.identifier, tr('idleD')].filter(Boolean).join(' · '),
-              onClick: () => { dismissOverlay?.(); openBoard() },
+              onClick: () => { dismissOverlay?.(); openBoardTask(r, sessionId) },
             }))),
             group('ready', tr('ready'), [
               ...ready.map(r => ({ kind: 'ready', key: `r:${r.taskId}:${r.sessionId}`, data: r })),
@@ -976,13 +1086,15 @@ window.__ModuleLoader__.load({
                 icon: h(StateDot, { state: 'done', size: 10 }),
                 title: e.data.title,
                 detail: [e.data.identifier, e.data.projectKey].filter(Boolean).join(' · '),
-                onClick: () => jump(e.data.sessionId),
+                onClick: () => jump(e.data.sessionId, e.data),
+                trail: taskTrail(e.data),
               }))
               : h('div', { key: e.key }, panelRow({
                 icon: h(IconSparkleRegular, { size: 14 }),
                 title: e.data.identifier || e.data.title || tr('rTag'),
                 detail: e.data.summary,
                 onClick: () => void triggerRetro(desk.id, e.data),
+                trail: taskTrail(e.data),
                 menu: wrapTip(tr('rDm'), h('button', {
                   type: 'button', 'aria-label': tr('rDm'), disabled: state.busy,
                   onClick: ev => { ev.stopPropagation(); void dismissRetro(desk.id, e.data.id) },
@@ -992,7 +1104,7 @@ window.__ModuleLoader__.load({
               icon: IconClockOutlineRegular ? h(IconClockOutlineRegular, { size: 14 }) : h(StateDot, { state: 'warning', size: 8 }),
               title: r.title,
               detail: r.cadenceDays ? tf(tr, 'cadD', { n: r.cadenceDays }) : tr('kd_routine_due'),
-              onClick: () => { dismissOverlay?.(); openBoard() },
+              onClick: () => { dismissOverlay?.(); openBoardRoutine(r, sessionId) },
             }))),
             settledDispatched.length > 0 ? h('div', { className: 'cos-sg' },
               foldRow(`${tr('settled')} (${settledDispatched.length})`, showSettled, () => setShowSettled(v => !v)),
@@ -1001,7 +1113,8 @@ window.__ModuleLoader__.load({
                 icon: h(StateDot, { state: 'idle', size: 8 }),
                 title: r.title,
                 detail: r.identifier || '',
-                onClick: () => jump(r.sessionId),
+                onClick: () => jump(r.sessionId, r),
+                trail: taskTrail(r),
               })))) : null) : null,
             h('div', { className: 'cos-sf' }, panelRow({
               icon: h(IconCompass, { size: 15 }),
@@ -1011,10 +1124,10 @@ window.__ModuleLoader__.load({
             })))
         }
 
-        function CosToolRow({ toolName, phase, block, inspect, useDisclosure, t: stT }) {
+        function CosToolRow({ toolName, phase, block, inspect, sessionId, useDisclosure, t: stT }) {
           const tr = stT ?? t
           const [localOpen, setLocalOpen] = React.useState(false)
-          const disc = typeof useDisclosure === 'function' ? useDisclosure() : { expanded: localOpen, toggle: () => setLocalOpen(v => !v) }
+          const disc = isFn(useDisclosure) ? useDisclosure() : { expanded: localOpen, toggle: () => setLocalOpen(v => !v) }
           const settled = phase === 'result' || phase === 'settled'
           const call = settled && block && 'call' in block ? block.call : block
           let args = {}
@@ -1038,12 +1151,18 @@ window.__ModuleLoader__.load({
           const outText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = st !== 'preparing' && Boolean(inText || outText)
           const isOpen = disc.expanded && expandable
-          const accessory = st === 'ok' && targetSid
-            ? h('button', { type: 'button', className: 'cos-tv-lk', onClick: e => { e.stopPropagation(); openSession(targetSid) } }, tr('opWrk'), h(IconRightUpOutlineRegular, { size: 12 }))
-            : null
+          const mkLk = (lbl, fn) => h('button', { type: 'button', className: 'cos-tv-lk', onClick: e => { e.stopPropagation(); fn() } }, lbl, h(IconRightUpOutlineRegular, { size: 12 }))
+          let accessory = null
+          if (st === 'ok') {
+            if (targetSid) accessory = mkLk(tr('opWrk'), () => openSession(targetSid))
+            else if (toolName === 'cos_memorial' && payload?.memId) accessory = mkLk(tr('opMm'), () => navigatePanel('memorial', { memorialId: payload.memId, ...(sessionId ? { sessionId } : {}) }))
+            else if (toolName === 'cos_wiki' && (payload?.deskId || payload?.path || args?.page)) accessory = mkLk(tr('opWk'), () => openDeskPanel(payload?.deskId || null, null, 'wiki', payload?.path || args?.page || 'index.md'))
+            else if (payload?.taskId || payload?.identifier) accessory = mkLk(tr('opBd'), () => openBoardTask(payload, sessionId))
+            else if (toolName === 'cos_overview' && payload?.desk?.id) accessory = mkLk(tr('opDk'), () => openDeskPanel(payload.desk.id))
+          }
           const collapsed = summary ? h(React.Fragment, null, h('span', { className: 'cos-tv-sp', 'aria-hidden': true, 'data-shimmer-decoration': '' }), h('span', { className: `cos-tv-sm${st === 'error' ? ' is-e' : ''}` }, summary)) : null
 
-          if (typeof DisclosureRow !== 'function') return h('div', { className: 'cos-tv' }, h('span', { className: 'cos-tv-t' }, title), collapsed, accessory)
+          if (!isFn(DisclosureRow)) return h('div', { className: 'cos-tv' }, h('span', { className: 'cos-tv-t' }, title), collapsed, accessory)
           return h('div', { className: 'cos-tv' },
             h(DisclosureRow, {
               icon: h(IconCompass, { size: 16 }), title, open: isOpen, expandable, onToggle: disc.toggle,
@@ -1054,7 +1173,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'cos-tv-io' },
                 inText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvIn')), h('pre', { className: 'cos-tv-p' }, inText)) : null,
                 outText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvOut')), h('pre', { className: `cos-tv-p${st === 'error' ? ' is-e' : ''}` }, outText)) : null),
-              inspect && typeof InspectButton === 'function' ? h(InspectButton, { label: tr('tvIns'), onClick: inspect }) : null) : null))
+              inspect && isFn(InspectButton) ? h(InspectButton, { label: tr('tvIns'), onClick: inspect }) : null) : null))
         }
 
         function DeskEditorModal({ mode, desk, state, onClose, onSaved }) {
@@ -1129,12 +1248,12 @@ window.__ModuleLoader__.load({
             closeLabel: t('cancel'), className: 'cos-md-dlg',
             footer: h('div', { className: 'cos-mf' },
               isEdit && state.desks.length > 1
-                ? h(Button, { size: 'sm', variant: confirmDel ? 'primary' : 'ghost', className: confirmDel ? 'cos-db' : 'cos-dg', disabled: busy, onClick: () => void removeDesk() },
+                ? btn({ variant: confirmDel ? 'primary' : 'ghost', className: confirmDel ? 'cos-db' : 'cos-dg', disabled: busy, onClick: () => void removeDesk() },
                   h(IconTrashOutlineRegular, { size: 14 }), confirmDel ? t('delOk') : t('delD'))
                 : h('span', null),
               h('div', { className: 'cos-mfr' },
-                h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
-                h(Button, { size: 'sm', variant: 'primary', disabled: busy || !name.trim(), onClick: () => void submit() }, isEdit ? t('save') : t('create')))),
+                btn({ variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+                btn({ variant: 'primary', disabled: busy || !name.trim(), onClick: () => void submit() }, isEdit ? t('save') : t('create')))),
           },
           h('form', { className: 'cos-fm', onSubmit: submit },
             errMsg ? h('div', { className: 'cos-er', role: 'alert' }, errMsg) : null,
@@ -1146,7 +1265,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'cos-lb' }, t('dsL')),
                 h(Menu, {
                   open: scopeOpen, onClose: () => setScopeOpen(false), portal: true, dense: true, selectedId: scope,
-                  anchor: h(Button, { size: 'sm', variant: 'outline', className: 'cos-sb', onClick: () => setScopeOpen(v => !v) }, h('span', null, t(`sc_${scope}`)), h(IconChevronDownOutlineRegular, { size: 13 })),
+                  anchor: btn({ variant: 'outline', className: 'cos-sb', onClick: () => setScopeOpen(v => !v) }, h('span', null, t(`sc_${scope}`)), h(IconChevronDownOutlineRegular, { size: 13 })),
                   items: ['standalone', 'projects', 'all'].map(sc => ({ id: sc, label: t(`sc_${sc}`) })),
                   onSelect: id => { setScopeOpen(false); setScope(id) },
                 }),
@@ -1188,17 +1307,26 @@ window.__ModuleLoader__.load({
           const [modalMode, setModalMode] = React.useState(null)
           const [saving, setSaving] = React.useState(false)
 
+          const prevDeskIdRef = React.useRef(activeDeskId)
+
           React.useEffect(() => { const leave = enterActivePanel(); void refresh(); return leave }, [])
 
           React.useEffect(() => {
-            if (!state.pendingOpenModal && !state.pendingOpenTab) return
+            if (prevDeskIdRef.current !== activeDeskId) {
+              prevDeskIdRef.current = activeDeskId
+              setWikiLintPreview('')
+              if (!state.pendingWikiPage) setWikiPage('index.md')
+            }
+          }, [activeDeskId, state.pendingWikiPage])
+
+          React.useEffect(() => {
+            if (!state.pendingOpenModal && !state.pendingOpenTab && !state.pendingWikiPage) return
             const patch = {}
             if (state.pendingOpenModal) { setModalMode(state.pendingOpenModal); patch.pendingOpenModal = null }
             if (state.pendingOpenTab) { setActiveTab(state.pendingOpenTab); patch.pendingOpenTab = null }
+            if (state.pendingWikiPage) { setWikiPage(state.pendingWikiPage); setWikiLintPreview(''); patch.pendingWikiPage = null }
             setSnap(patch)
-          }, [state.pendingOpenModal, state.pendingOpenTab])
-
-          React.useEffect(() => { setWikiPage('index.md'); setWikiLintPreview('') }, [activeDeskId])
+          }, [state.pendingOpenModal, state.pendingOpenTab, state.pendingWikiPage])
 
           React.useEffect(() => {
             if (!activeDeskId) return
@@ -1253,9 +1381,13 @@ window.__ModuleLoader__.load({
             action ? h('div', { className: 'cos-pr-a' }, action) : null)
 
           const card = (title, body, right = null, cls = '') => h('div', { className: `cos-cd${cls ? ` ${cls}` : ''}` },
-            h('div', { className: 'cos-cdh' }, typeof title === 'string' ? h('h2', { className: 'cos-ch' }, title) : title, right),
+            h('div', { className: 'cos-cdh' }, isStr(title) ? h('h2', { className: 'cos-ch' }, title) : title, right),
             body)
 
+          const deskTarget = deskBoardTarget(desk)
+          const boardActBtn = r => (r?.taskId || r?.identifier
+            ? wrapTip(t('opBd'), btn({ variant: 'ghost', className: 'cos-ib', 'aria-label': t('opBd'), onClick: () => openBoardTask(r) }, h(IconBoardMini, { size: 14 })), 'left')
+            : null)
           const moreItems = [
             { id: 'pause', label: desk.paused ? t('resume') : t('pause'), icon: h(StateDot, { state: desk.paused ? 'done' : 'idle', size: 10 }) },
             { id: 'board', label: t('board'), icon: h(IconBoardMini, { size: 14 }) },
@@ -1279,7 +1411,7 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'cos-dtab-l' }, v.desk.name),
                   v.desk.paused ? h('span', { className: 'cos-tm' }, t('paused')) : (b > 0 ? h('span', { className: 'cos-tc' }, String(b)) : null))
                 })),
-                h(Button, { size: 'sm', variant: 'ghost', 'data-cos-create-btn': '', onClick: () => setModalMode('create') }, h(IconPlusOutlineRegular, { size: 14 }), t('newD'))) : null,
+                btn({ variant: 'ghost', 'data-cos-create-btn': '', onClick: () => setModalMode('create') }, h(IconPlusOutlineRegular, { size: 14 }), t('newD'))) : null,
               h('header', { className: 'cos-phd' },
                 h('div', { className: 'cos-pid' },
                   h('div', { className: 'cos-ptr' },
@@ -1289,23 +1421,23 @@ window.__ModuleLoader__.load({
                     desk.paused ? h(Tag, { tone: 'warning' }, t('paused')) : (desk.activeSessionId ? h(Tag, { tone: 'success' }, t('active')) : null)),
                   h('p', { className: 'cos-ps' }, desk.focusPrompt ? desk.focusPrompt.slice(0, 140) : t('sub'))),
                 h('div', { className: 'cos-pa' },
-                  h(Button, { size: 'sm', variant: 'primary', disabled: state.busy, onClick: () => void openDeskChat(desk.id) }, desk.activeSessionId ? t('chat') : t('start')),
-                  h(Button, { size: 'sm', variant: 'outline', disabled: state.busy, onClick: () => void triggerShift(desk.id) }, h(IconShift, { size: 14 }), t('shift')),
-                  h(Button, { size: 'sm', variant: 'outline', disabled: state.busy, onClick: () => setModalMode('edit') }, h(IconEditOutlineRegular, { size: 14 }), t('editD')),
+                  btn({ variant: 'primary', disabled: state.busy, onClick: () => void openDeskChat(desk.id) }, desk.activeSessionId ? t('chat') : t('start')),
+                  btn({ variant: 'outline', disabled: state.busy, onClick: () => void triggerShift(desk.id) }, h(IconShift, { size: 14 }), t('shift')),
+                  btn({ variant: 'outline', disabled: state.busy, onClick: () => setModalMode('edit') }, h(IconEditOutlineRegular, { size: 14 }), t('editD')),
                   h(Menu, {
                     open: moreOpen, onClose: () => setMoreOpen(false), portal: true, dense: true, align: 'end',
-                    anchor: h(Button, { size: 'sm', variant: 'ghost', className: 'cos-ib', 'aria-label': t('more'), 'aria-haspopup': 'menu', 'aria-expanded': moreOpen, onClick: () => setMoreOpen(v => !v) },
+                    anchor: btn({ variant: 'ghost', className: 'cos-ib', 'aria-label': t('more'), 'aria-haspopup': 'menu', 'aria-expanded': moreOpen, onClick: () => setMoreOpen(v => !v) },
                       IconEllipsisOutlineRegular ? h(IconEllipsisOutlineRegular, { size: 16 }) : h('span', null, '···')),
                     items: moreItems,
                     onSelect: id => {
                       setMoreOpen(false)
                       if (id === 'pause') void togglePauseDesk(desk)
-                      else if (id === 'board') openBoard()
+                      else if (id === 'board') openBoard(deskTarget)
                       else if (id === 'create') setModalMode('create')
                     },
                   }))),
               h('div', { className: 'cos-tw' },
-                typeof SegmentedTabs === 'function'
+                isFn(SegmentedTabs)
                   ? h(SegmentedTabs, { size: 'sm', items: tabs, value: activeTab, onChange: setActiveTab, label: t('tLbl'), className: 'cos-seg' })
                   : h('div', { className: 'cos-ftabs', role: 'tablist' }, tabs.map(tb => h('button', { key: tb.value, type: 'button', role: 'tab', 'aria-selected': activeTab === tb.value, onClick: () => setActiveTab(tb.value) }, tb.label)))),
               activeTab === 'overview' ? h('section', { id: 'cos-p-ov', role: 'tabpanel', className: 'cos-stk' },
@@ -1322,12 +1454,14 @@ window.__ModuleLoader__.load({
                     warn: it.kind === 'needs_attention',
                     icon: h(StateDot, { state: it.kind === 'needs_attention' ? 'warning' : 'done', size: 10 }),
                     title: inboxTitle(t, it), sub: inboxDetail(t, it),
-                    onClick: it.sessionId ? () => openSession(it.sessionId) : null,
-                    action: wrapTip(t('dkDmI'), h(Button, { size: 'sm', variant: 'ghost', className: 'cos-ib', disabled: state.busy, 'aria-label': t('dkDmI'), onClick: () => void syncInbox(desk.id, { dismiss: true, ids: [it.id] }) }, h(IconCloseOutlineRegular, { size: 13 })), 'left'),
+                    onClick: () => openItemTarget(it, desk.id),
+                    action: h('div', { className: 'cos-cda' },
+                      it.sessionId ? boardActBtn(it) : null,
+                      wrapTip(t('dkDmI'), btn({ variant: 'ghost', className: 'cos-ib', disabled: state.busy, 'aria-label': t('dkDmI'), onClick: () => void syncInbox(desk.id, { dismiss: true, ids: [it.id] }) }, h(IconCloseOutlineRegular, { size: 13 })), 'left')),
                   })))),
                   h('div', { className: 'cos-cda' },
-                    h(Button, { size: 'sm', variant: 'primary', disabled: state.busy, onClick: () => void syncInbox(desk.id, { dismiss: false }) }, t('dkSy')),
-                    h(Button, { size: 'sm', variant: 'outline', disabled: state.busy, onClick: () => void syncInbox(desk.id, { dismiss: true }) }, t('dkDmA'))),
+                    btn({ variant: 'primary', disabled: state.busy, onClick: () => void syncInbox(desk.id, { dismiss: false }) }, t('dkSy')),
+                    btn({ variant: 'outline', disabled: state.busy, onClick: () => void syncInbox(desk.id, { dismiss: true }) }, t('dkDmA'))),
                   'cos-icd',
                 ) : null,
                 !hasLive && unconsumedInbox.length === 0 ? h('div', { className: 'cos-ec' },
@@ -1335,42 +1469,48 @@ window.__ModuleLoader__.load({
                   h('h2', { className: 'cos-et' }, t('empT')),
                   h('p', { className: 'cos-eh' }, t('empH')),
                   h('div', { className: 'cos-ea' },
-                    h(Button, { size: 'sm', variant: 'primary', disabled: state.busy, onClick: () => void openDeskChat(desk.id) }, desk.activeSessionId ? t('chat') : t('start')),
-                    h(Button, { size: 'sm', variant: 'outline', onClick: openBoard }, t('board')))) : null,
+                    btn({ variant: 'primary', disabled: state.busy, onClick: () => void openDeskChat(desk.id) }, desk.activeSessionId ? t('chat') : t('start')),
+                    btn({ variant: 'outline', onClick: () => openBoard(deskTarget) }, t('board')))) : null,
                 buckets.needsAttention.length > 0 ? card(`${t('attn')} (${buckets.needsAttention.length})`,
                   h('div', { className: 'cos-pls' }, buckets.needsAttention.map(r => h('div', { key: `${r.taskId}:${r.sessionId}` }, pageRow({
                     warn: true, icon: h(StateDot, { state: r.reason === 'error' ? 'error' : 'warning', size: 10 }),
                     title: `${r.identifier} · ${r.title}`, sub: [r.projectKey, trLookup(t, 'rs_', r.reason)].filter(Boolean).join(' · '),
-                    onClick: () => openSession(r.sessionId),
+                    onClick: () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)),
+                    action: boardActBtn(r),
                   }))))) : null,
                 (buckets.running.length > 0 || buckets.idleTasks.length > 0) ? card(`${t('run')} (${buckets.running.length + buckets.idleTasks.length})`,
                   h('div', { className: 'cos-pls' }, [
                     ...buckets.running.map(r => h('div', { key: `r:${r.taskId}:${r.sessionId}` }, pageRow({
                       icon: h(StateDot, { state: 'ongoing', size: 12 }), title: `${r.identifier} · ${r.title}`,
-                      sub: [r.projectKey, r.dispatchedBy ? t('coord') : ''].filter(Boolean).join(' · '), onClick: () => openSession(r.sessionId),
+                      sub: [r.projectKey, r.dispatchedBy ? t('coord') : ''].filter(Boolean).join(' · '),
+                      onClick: () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)),
+                      action: boardActBtn(r),
                     }))),
                     ...buckets.idleTasks.map(r => h('div', { key: `i:${r.taskId}` }, pageRow({
-                      icon: h(IconWarningTriangleOutlineRegular, { size: 15 }), title: `${r.identifier} · ${r.title}`, sub: t('idleD'), onClick: openBoard,
+                      icon: h(IconWarningTriangleOutlineRegular, { size: 15 }), title: `${r.identifier} · ${r.title}`, sub: t('idleD'), onClick: () => openBoardTask(r),
                     }))),
                   ])) : null,
                 (buckets.ready.length > 0 || retroQueue.length > 0) ? card(`${t('ready')} (${buckets.ready.length + retroQueue.length})`,
                   h('div', { className: 'cos-pls' }, [
                     ...buckets.ready.map(r => h('div', { key: `rd:${r.taskId}:${r.sessionId}` }, pageRow({
-                      icon: h(StateDot, { state: 'done', size: 10 }), title: `${r.identifier} · ${r.title}`, sub: r.projectKey, onClick: () => openSession(r.sessionId),
+                      icon: h(StateDot, { state: 'done', size: 10 }), title: `${r.identifier} · ${r.title}`, sub: r.projectKey,
+                      onClick: () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)),
+                      action: boardActBtn(r),
                     }))),
                     ...retroQueue.map(q => h('div', { key: `rq:${q.id}` }, pageRow({
                       icon: h(IconSparkleRegular, { size: 15 }), title: q.identifier || q.title || t('rTag'), sub: q.summary,
                       action: h('div', { className: 'cos-cda' },
-                        h(Button, { size: 'sm', variant: 'outline', disabled: state.busy, onClick: () => void triggerRetro(desk.id, q) }, t('rRun')),
-                        wrapTip(t('rDm'), h(Button, { size: 'sm', variant: 'ghost', className: 'cos-ib', disabled: state.busy, 'aria-label': t('rDm'), onClick: () => void dismissRetro(desk.id, q.id) }, h(IconCloseOutlineRegular, { size: 13 })), 'left')),
+                        boardActBtn(q),
+                        btn({ variant: 'outline', disabled: state.busy, onClick: () => void triggerRetro(desk.id, q) }, t('rRun')),
+                        wrapTip(t('rDm'), btn({ variant: 'ghost', className: 'cos-ib', disabled: state.busy, 'aria-label': t('rDm'), onClick: () => void dismissRetro(desk.id, q.id) }, h(IconCloseOutlineRegular, { size: 13 })), 'left')),
                     }))),
                   ])) : null,
                 buckets.dueRoutines.length > 0 ? card(`${t('due')} (${buckets.dueRoutines.length})`,
                   h('div', { className: 'cos-pls' }, buckets.dueRoutines.map(r => h('div', { key: `rt:${r.routineId}` }, pageRow({
                     icon: IconClockOutlineRegular ? h(IconClockOutlineRegular, { size: 15 }) : h(StateDot, { state: 'warning', size: 10 }),
-                    title: r.title, sub: r.cadenceDays ? tf(t, 'cadD', { n: r.cadenceDays }) : t('kd_routine_due'), onClick: openBoard,
+                    title: r.title, sub: r.cadenceDays ? tf(t, 'cadD', { n: r.cadenceDays }) : t('kd_routine_due'), onClick: () => openBoardRoutine(r),
                   })))),
-                  h(Button, { size: 'sm', variant: 'ghost', onClick: openBoard }, t('board'))) : null) : null,
+                  btn({ variant: 'ghost', onClick: () => openBoard({ layout: 'routines', ...deskTarget }) }, t('board'))) : null) : null,
               activeTab === 'wiki' ? h('section', { id: 'cos-p-wk', role: 'tabpanel', className: 'cos-stk' },
                 card(
                   h('div', { className: 'cos-wps' }, wikiPages.map(pg => h('button', {
@@ -1379,27 +1519,27 @@ window.__ModuleLoader__.load({
                   }, pg === 'index.md' ? t('wkIdx') : pg.replace(/\.md$/, '')))),
                   h(React.Fragment, null,
                     wikiLintPreview ? h('pre', { className: 'cos-pre' }, wikiLintPreview)
-                      : (mdText ? (typeof MarkdownText === 'function' ? h('div', { className: 'cos-md' }, h(MarkdownText, { text: mdText, labels: markdownLabels(t), variant: 'body' })) : h('pre', { className: 'cos-pre' }, mdText))
+                      : (mdText ? (isFn(MarkdownText) ? h('div', { className: 'cos-md' }, h(MarkdownText, { text: mdText, labels: markdownLabels(t), variant: 'body' })) : h('pre', { className: 'cos-pre' }, mdText))
                         : h('p', { className: 'cos-mt' }, t('wkEmp'))),
                     wiki?.root ? h('p', { className: 'cos-wf cos-mn' }, `${wiki.root}/${wikiPage}`) : null),
-                  h(Button, { size: 'sm', variant: 'outline', disabled: saving, onClick: previewLint }, wikiLintPreview ? t('wkBk') : t('wkLt')))) : null,
+                  btn({ variant: 'outline', disabled: saving, onClick: previewLint }, wikiLintPreview ? t('wkBk') : t('wkLt')))) : null,
               activeTab === 'settings' ? h('section', { id: 'cos-p-st', role: 'tabpanel', className: 'cos-stk' },
                 card(t('focT'), h(React.Fragment, null,
-                  boundProjects.length > 0 ? h('div', { className: 'cos-tgs' }, boundProjects.map(p => h(Tag, { key: p.id, tone: 'neutral' }, `${p.key} · ${p.name}`))) : null,
+                  boundProjects.length > 0 ? h('div', { className: 'cos-tgs' }, boundProjects.map(p => h('button', { key: p.id, type: 'button', className: 'cos-ptg', onClick: () => openBoard({ projectId: p.id }) }, h(Tag, { tone: 'neutral' }, `${p.key} · ${p.name}`)))) : null,
                   desk.skillsHint?.length > 0 ? h('div', { className: 'cos-tgs' }, desk.skillsHint.map(s => h(Tag, { key: s, tone: 'outline' }, s))) : null,
                   h('p', { className: 'cos-fb' }, desk.focusPrompt || t('noFoc'))),
-                h(Button, { size: 'sm', variant: 'outline', onClick: () => setModalMode('edit') }, t('editD'))),
+                btn({ variant: 'outline', onClick: () => setModalMode('edit') }, t('editD'))),
                 card(t('dutT'), h('div', { className: 'cos-srl' },
                   h('div', { className: 'cos-sr' },
                     h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('dutL')), h('span', { className: 'cos-srh' }, t('dutH'))),
-                    typeof Switch === 'function'
+                    isFn(Switch)
                       ? h(Switch, { checked: !desk.paused, disabled: state.busy, label: t('dutL'), onChange: () => void togglePauseDesk(desk) })
-                      : h(Button, { size: 'sm', variant: 'outline', disabled: state.busy, onClick: () => void togglePauseDesk(desk) }, desk.paused ? t('resume') : t('pause'))),
+                      : btn({ variant: 'outline', disabled: state.busy, onClick: () => void togglePauseDesk(desk) }, desk.paused ? t('resume') : t('pause'))),
                   h('div', { className: 'cos-sr' },
                     h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('polL')), h('span', { className: 'cos-srh' }, t('polH'))),
                     h(Menu, {
                       open: policyOpen, onClose: () => setPolicyOpen(false), portal: true, dense: true, align: 'end', selectedId: desk.autoWakePolicy,
-                      anchor: h(Button, { size: 'sm', variant: 'outline', className: 'cos-sb', disabled: saving, onClick: () => setPolicyOpen(v => !v) }, h('span', { className: 'cos-stxt' }, t(`pol_${desk.autoWakePolicy}`)), h(IconChevronDownOutlineRegular, { size: 13 })),
+                      anchor: btn({ variant: 'outline', className: 'cos-sb', disabled: saving, onClick: () => setPolicyOpen(v => !v) }, h('span', { className: 'cos-stxt' }, t(`pol_${desk.autoWakePolicy}`)), h(IconChevronDownOutlineRegular, { size: 13 })),
                       items: ['passive_plus_urgent', 'passive_only', 'active_relay'].map(p => ({ id: p, label: t(`pol_${p}`) })),
                       onSelect: id => { setPolicyOpen(false); if (id !== desk.autoWakePolicy) void updateSettings({ autoWakePolicy: id }) },
                     })),
@@ -1407,15 +1547,15 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('depL')), h('span', { className: 'cos-srh' }, t('depH'))),
                     h(Menu, {
                       open: depthOpen, onClose: () => setDepthOpen(false), portal: true, dense: true, align: 'end', selectedId: String(desk.maxDispatchDepth),
-                      anchor: h(Button, { size: 'sm', variant: 'outline', className: 'cos-sb is-s', disabled: saving, onClick: () => setDepthOpen(v => !v) }, h('span', null, String(desk.maxDispatchDepth)), h(IconChevronDownOutlineRegular, { size: 13 })),
+                      anchor: btn({ variant: 'outline', className: 'cos-sb is-s', disabled: saving, onClick: () => setDepthOpen(v => !v) }, h('span', null, String(desk.maxDispatchDepth)), h(IconChevronDownOutlineRegular, { size: 13 })),
                       items: [1, 2, 3, 4].map(n => ({ id: String(n), label: String(n) })),
                       onSelect: id => { setDepthOpen(false); const d = Number(id); if (d !== desk.maxDispatchDepth) void updateSettings({ maxDispatchDepth: d }) },
                     })),
                   h('div', { className: 'cos-sr' },
                     h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('schL')), h('span', { className: 'cos-srh' }, tf(t, 'schH', { cron: desk.nightlyTidyUp?.cron || '0 3 * * 0' }))),
                     h('div', { className: 'cos-cda' },
-                      h(Button, { size: 'sm', variant: 'outline', disabled: saving, onClick: () => void registerSchedule('register_wiki_lint') }, t('rLint')),
-                      h(Button, { size: 'sm', variant: 'outline', disabled: saving, onClick: () => void registerSchedule('register_patrol') }, t('rPat')))))),
+                      btn({ variant: 'outline', disabled: saving, onClick: () => void registerSchedule('register_wiki_lint') }, t('rLint')),
+                      btn({ variant: 'outline', disabled: saving, onClick: () => void registerSchedule('register_patrol') }, t('rPat')))))),
                 desk.historySessionIds.length > 0 ? card(`${t('hist')} (${desk.historySessionIds.length})`,
                   h('div', { className: 'cos-pls' }, desk.historySessionIds.slice(0, 8).map((sid, idx) => h('div', { key: sid }, pageRow({
                     icon: h(IconShift, { size: 14 }), title: idx === 0 ? t('shLat') : tf(t, 'shOld', { n: idx + 1 }), sub: shortSid(sid), onClick: () => openSession(sid),
@@ -1480,11 +1620,12 @@ window.__ModuleLoader__.load({
         ctx.effect(() => () => {
           disposed = true
           stopPolling()
-          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onWakeRefresh)
-          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onWakeRefresh)
+          if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onWakeRefresh)
+          if (typeof window !== 'undefined') window.removeEventListener?.('focus', onWakeRefresh)
           listeners.clear()
           toastHosts.clear()
           if (typeof window !== 'undefined' && window.__DSH_COS__ === bus) delete window.__DSH_COS__
+          offNav?.()
           offLocale?.()
         })
       },
@@ -1493,91 +1634,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.cos-bd,.cos-ha,.cos-dk,.cos-rd,.cos-tv,.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,10px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-.cos-bd,.cos-hc,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl,.cos-tc,.cos-kv{font-variant-numeric:tabular-nums}
-.cos-bd,.cos-hc{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}
-.cos-bd.is-w{background:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-label-on-color)}
-.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
-.cos-hc{padding:0 4px}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}
-.cos-dt,.cos-dt-l{display:inline-block;border-radius:999px;flex:none}.cos-dt{width:8px;height:8px}.cos-dt-l{width:10px;height:10px}
-.cos-ha{display:inline-flex;align-items:center;gap:2px;flex:none}
-.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}
-.cos-hn,.cos-dk-p,.cos-dk-it-t,.cos-tv-sm,.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-wf,.cos-stxt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cos-hn{max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}
-.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}
-.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}
-.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}
-.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}
-.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}
-.cos-dk-l,.cos-dk-ib,.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:4px 6px}.cos-pr-b{gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}
-.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}
-.cos-dk-t{flex:none;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}
-.cos-dk-p{flex:1 1 auto;font-size:13px;line-height:20px;color:var(--c2)}
-.cos-dk-ch{display:inline-flex;align-items:center;flex:none;color:var(--c3)}
-.cos-dk-a{display:inline-flex;align-items:center;gap:2px;flex:none}
-.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}
-.cos-dk-x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}
-.cos-dk-x:disabled{opacity:.45;cursor:default}
-.cos-dk-ls{list-style:none;margin:0;padding:2px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:1px;max-height:168px;overflow-y:auto;overscroll-behavior:contain}
-.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:28px;border-radius:var(--rs);padding-right:2px}
-.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}
-@container (max-width:460px){.cos-dk-p{display:none}}
-.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}
-.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fm,.cos-fd,.cos-pl{display:flex;flex-direction:column;min-width:0}
-.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}
-.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}
-.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}
-.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
-.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}
-.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
-.cos-tv-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}
-.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}
-.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.cos-tv-c{gap:4px}
-.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p,.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
-.cos-tv-p{margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}
-.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}
-.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}
-.cos-in{max-width:940px;margin:0 auto;padding:24px 28px 40px;gap:16px}
-.cos-db-bar,.cos-cdh,.cos-phd,.cos-sr,.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.cos-phd{align-items:flex-start;gap:16px}.cos-dts,.cos-ptr,.cos-pa,.cos-cda,.cos-wps,.cos-tgs,.cos-fr,.cos-mfr,.cos-ea{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cos-dts,.cos-wps{gap:4px}.cos-cda{gap:6px;flex:none}
-.cos-dtab,.cos-wp{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px}
-.cos-wp{height:28px;font-size:12.5px}.cos-dtab.is-a,.cos-wp.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}
-.cos-tc{font-size:11px;font-weight:600;color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}
-.cos-pid{gap:4px;flex:1 1 280px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600}.cos-ps{margin:0;color:var(--c2);max-width:620px}
-.cos-pa{flex:none}.cos-tw{display:flex;align-items:center}.cos-seg{width:min(360px,100%)}.cos-ftabs{display:inline-flex;gap:4px}.cos-stk{gap:14px}
-.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.cos-k{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:var(--rm);border:.5px solid var(--b2);background:var(--bg1)}
-.cos-kv{font-size:20px;line-height:26px;font-weight:600}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}
-.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}
-.cos-cd{gap:10px;padding:16px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1)}
-.cos-icd{border-color:color-mix(in srgb,var(--pr) 28%,var(--b2))}.cos-cdhc{gap:2px}
-.cos-ch{margin:0;font-size:14px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}
-.cos-pls{gap:2px}.cos-pr{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 8px;margin:0 -8px;border-radius:var(--rs)}
-.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 7%,transparent)}
-.cos-pr-i{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex:none;color:var(--c3)}
-.cos-pr-m{gap:1px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}
-.cos-pr-a{display:inline-flex;align-items:center;gap:4px;flex:none}
-.cos-ec{display:flex;flex-direction:column;align-items:center;gap:8px;padding:36px 20px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);text-align:center;color:var(--c3)}
-.cos-et{margin:4px 0 0;font-size:15px;line-height:22px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:6px;justify-content:center}
-.cos-md{padding:4px 2px;font-size:13.5px;line-height:1.65}.cos-wf{margin:0;padding-top:8px;border-top:.5px solid var(--b2);font-size:11.5px;color:var(--c3)}
-.cos-pre{margin:0;padding:12px;border-radius:var(--rs);background:var(--bg0);border:.5px solid var(--b2);font-size:12px;line-height:1.5;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-mt{margin:0;color:var(--c3)}
-.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b2)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}
-.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-srh,.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}
-.cos-sb{justify-content:space-between;gap:8px;max-width:280px}.cos-sb.is-s{min-width:72px}
-.cos-md-dlg{width:min(520px,100%);max-height:100%}.cos-fm{gap:14px}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}
-.cos-sws{display:flex;align-items:center;gap:6px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;border:2px solid transparent;cursor:pointer;padding:0}
-.cos-swc[aria-pressed=true]{border-color:var(--c1);transform:scale(1.1)}
-.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);max-height:160px;overflow:auto}
-.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b3);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
-.cos-mf{width:100%}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}
-.cos-dg{color:var(--dsw-alias-state-error-primary)}
-.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}
-@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-dtab:hover,.cos-wp:hover,.cos-pr:has(button.cos-pr-b):hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-dtab:hover,.cos-wp:hover{color:var(--c1)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}}
-@media (max-width:600px){.cos-hi{display:none}.cos-hn{max-width:96px}.cos-in{padding:16px 16px 32px}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (pointer:coarse){.cos-ta{font-size:16px}}`,
+        text: () => `.cos-bd,.cos-ha,.cos-dk,.cos-rd,.cos-tv,.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,10px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd,.cos-hc,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl,.cos-tc,.cos-kv{font-variant-numeric:tabular-nums}.cos-bd,.cos-hc,.cos-dk-x,.cos-rb,.cos-pr-i{display:inline-flex;align-items:center;justify-content:center}.cos-ha,.cos-dk-ch,.cos-dk-a,.cos-tv-lk,.cos-dtab,.cos-wp,.cos-pr-a,.cos-ftabs,.cos-ptg{display:inline-flex;align-items:center}.cos-bd,.cos-hc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-hc{padding:0 4px}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-dt,.cos-dt-l{display:inline-block;border-radius:999px;flex:none}.cos-dt{width:8px;height:8px}.cos-dt-l{width:10px;height:10px}.cos-ha{gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn,.cos-dk-p,.cos-dk-it-t,.cos-tv-sm,.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-wf,.cos-stxt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-hn{max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l,.cos-dk-ib,.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:4px 6px}.cos-pr-b{gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-rb:focus-visible,.cos-ptg:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:none;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-dk-p{flex:1 1 auto;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-ch{flex:none;color:var(--c3)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}.cos-dk-x,.cos-rb{padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-dk-x{width:24px;height:24px}.cos-rb{width:22px;height:22px}.cos-ptg{padding:0;border:0;background:transparent;border-radius:var(--rx);cursor:pointer}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-ls{list-style:none;margin:0;padding:2px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:1px;max-height:168px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:28px;border-radius:var(--rs);padding-right:2px}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}@container (max-width:460px){.cos-dk-p{display:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fm,.cos-fd,.cos-pl{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sw,.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p,.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}.cos-tv-p{margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}.cos-in{max-width:940px;margin:0 auto;padding:24px 28px 40px;gap:16px}.cos-db-bar,.cos-cdh,.cos-phd,.cos-sr,.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.cos-phd{align-items:flex-start;gap:16px}.cos-dts,.cos-ptr,.cos-pa,.cos-cda,.cos-wps,.cos-tgs,.cos-fr,.cos-mfr,.cos-ea{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-dts,.cos-wps{gap:4px}.cos-cda{gap:6px;flex:none}.cos-dtab,.cos-wp{gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px}.cos-wp{height:28px;font-size:12.5px}.cos-dtab.is-a,.cos-wp.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}.cos-tc{font-size:11px;font-weight:600;color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}.cos-pid{gap:4px;flex:1 1 280px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600}.cos-ps{margin:0;color:var(--c2);max-width:620px}.cos-pa{flex:none}.cos-tw{display:flex;align-items:center}.cos-seg{width:min(360px,100%)}.cos-ftabs{gap:4px}.cos-stk{gap:14px}.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.cos-k{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:var(--rm);border:.5px solid var(--b2);background:var(--bg1)}.cos-kv{font-size:20px;line-height:26px;font-weight:600}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}.cos-cd{gap:10px;padding:16px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1)}.cos-icd{border-color:color-mix(in srgb,var(--pr) 28%,var(--b2))}.cos-cdhc{gap:2px}.cos-ch{margin:0;font-size:14px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}.cos-pls{gap:2px}.cos-pr{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 8px;margin:0 -8px;border-radius:var(--rs)}.cos-pr-i{width:18px;height:18px;flex:none;color:var(--c3)}.cos-pr-m{gap:1px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}.cos-pr-a{gap:4px;flex:none}.cos-ec{display:flex;flex-direction:column;align-items:center;gap:8px;padding:36px 20px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);text-align:center;color:var(--c3)}.cos-et{margin:4px 0 0;font-size:15px;line-height:22px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:6px;justify-content:center}.cos-md{padding:4px 2px;font-size:13.5px;line-height:1.65}.cos-wf{margin:0;padding-top:8px;border-top:.5px solid var(--b2);font-size:11.5px;color:var(--c3)}.cos-pre{margin:0;padding:12px;border-radius:var(--rs);background:var(--bg0);border:.5px solid var(--b2);font-size:12px;line-height:1.5;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-mt{margin:0;color:var(--c3)}.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b2)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-srh,.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}.cos-sb{justify-content:space-between;gap:8px;max-width:280px}.cos-sb.is-s{min-width:72px}.cos-md-dlg{width:min(520px,100%);max-height:100%}.cos-fm{gap:14px}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-sws{display:flex;align-items:center;gap:6px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;border:2px solid transparent;cursor:pointer;padding:0}.cos-swc[aria-pressed=true]{border-color:var(--c1);transform:scale(1.1)}.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);max-height:160px;overflow:auto}.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b3);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}.cos-mf{width:100%}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-dg{color:var(--er)}.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-dtab:hover,.cos-wp:hover,.cos-rb:hover,.cos-pr:has(button.cos-pr-b):hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-dtab:hover,.cos-wp:hover,.cos-rb:hover{color:var(--c1)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@media (max-width:600px){.cos-hi{display:none}.cos-hn{max-width:96px}.cos-in{padding:16px 16px 32px}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (pointer:coarse){.cos-ta{font-size:16px}}`,
       },
     },
   }),

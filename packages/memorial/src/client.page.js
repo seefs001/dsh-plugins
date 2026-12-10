@@ -5007,14 +5007,15 @@ window.__ModuleLoader__.load({
 
         const openLinkedTask = React.useCallback(taskId => {
           if (!taskId) return
+          const sid = memorial?.sessionId || ''
           const host = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
           const nav = host?.[Symbol.for('dsh-plugins.panel-nav.v1')]
           if (typeof nav?.navigate === 'function') {
-            nav.navigate('task-board', { taskId })
-            return
+            const res = nav.navigate('task-board', { taskId, ...(sid ? { sessionId: sid } : {}) })
+            if (res?.handled) return
           }
-          getTaskBoardBridge()?.openBoard?.(taskId, true)
-        }, [])
+          getTaskBoardBridge()?.openBoard?.(taskId, true, sid)
+        }, [memorial?.sessionId])
 
         const isGenerating = Boolean(generatingInfo && generatingInfo.startedAt > 0)
         const isCreatingNew = Boolean(newGeneratingInfo && newGeneratingInfo.startedAt > 0)

@@ -12764,6 +12764,7 @@ window.__ModuleLoader__.load({
         const capabilities = snap?.capabilities ?? {}
         const selectedTaskId = snap?.selectedTaskId ?? null
         const pendingTaskRef = snap?.pendingTaskRef ?? null
+        const navTarget = snap?.navTarget ?? null
         const navSeq = snap?.navSeq ?? 0
         const lastHandledNavSeqRef = React.useRef(0)
 
@@ -13540,88 +13541,138 @@ window.__ModuleLoader__.load({
         }, [layout, sortBy, visibleTasks, stageById, triageUrgencyOf])
 
         React.useEffect(() => {
-          if (!state || !selectedTaskId || !(navSeq > lastHandledNavSeqRef.current)) return
-          const tk = tasksById.get(selectedTaskId)
-          if (!tk) return
-          let relaxed = false
-          setSelectedRoutineId(null)
-          if (layout === 'routines') { setLayout('board'); relaxed = true }
-          if (projectFilter !== 'all' && tk.projectId !== projectFilter) { setProjectFilter('all'); relaxed = true }
-          const st = stageById.get(tk.statusId)
-          if (!showClosed && st && isClosedCategory(st.category)) { setShowClosed(true); relaxed = true }
-          if (tk.parentTaskId && tasksById.has(tk.parentTaskId)) {
-            const ancestors = []
-            const seen = new Set([tk.id])
-            let cur = tasksById.get(tk.parentTaskId)
-            while (cur && !seen.has(cur.id)) {
-              seen.add(cur.id)
-              ancestors.push(cur)
-              const aSt = stageById.get(cur.statusId)
-              if (!showClosed && aSt && isClosedCategory(aSt.category)) { setShowClosed(true); relaxed = true }
-              cur = cur.parentTaskId ? tasksById.get(cur.parentTaskId) ?? null : null
-            }
-            if (ancestors.length > 0) {
-              const needExpand = ancestors.some(a => !isParentExpanded(a.id))
-              if (needExpand) {
-                setExpandedParents(prev => {
-                  const next = new Set(prev)
-                  for (const a of ancestors) next.add(a.id)
-                  return next
-                })
-                setCollapsedParents(prev => {
-                  let changed = false
-                  const next = new Set(prev)
-                  for (const a of ancestors) {
-                    if (next.delete(a.id)) changed = true
-                  }
-                  return changed ? next : prev
-                })
-                relaxed = true
+          if (!state || !(navSeq > lastHandledNavSeqRef.current)) return
+          if (selectedTaskId) {
+            const tk = tasksById.get(selectedTaskId)
+            if (!tk) return
+            let relaxed = false
+            setSelectedRoutineId(null)
+            if (layout === 'routines') { setLayout('board'); relaxed = true }
+            if (projectFilter !== 'all' && tk.projectId !== projectFilter) { setProjectFilter('all'); relaxed = true }
+            const st = stageById.get(tk.statusId)
+            if (!showClosed && st && isClosedCategory(st.category)) { setShowClosed(true); relaxed = true }
+            if (tk.parentTaskId && tasksById.has(tk.parentTaskId)) {
+              const ancestors = []
+              const seen = new Set([tk.id])
+              let cur = tasksById.get(tk.parentTaskId)
+              while (cur && !seen.has(cur.id)) {
+                seen.add(cur.id)
+                ancestors.push(cur)
+                const aSt = stageById.get(cur.statusId)
+                if (!showClosed && aSt && isClosedCategory(aSt.category)) { setShowClosed(true); relaxed = true }
+                cur = cur.parentTaskId ? tasksById.get(cur.parentTaskId) ?? null : null
+              }
+              if (ancestors.length > 0) {
+                const needExpand = ancestors.some(a => !isParentExpanded(a.id))
+                if (needExpand) {
+                  setExpandedParents(prev => {
+                    const next = new Set(prev)
+                    for (const a of ancestors) next.add(a.id)
+                    return next
+                  })
+                  setCollapsedParents(prev => {
+                    let changed = false
+                    const next = new Set(prev)
+                    for (const a of ancestors) {
+                      if (next.delete(a.id)) changed = true
+                    }
+                    return changed ? next : prev
+                  })
+                  relaxed = true
+                }
               }
             }
-          }
-          if (stageFilters.length > 0 && (!st || !stageFilters.includes(stageKeyOf(st)))) { setStageFilters([]); relaxed = true }
-          if (priorityFilter !== 'all' && tk.priority !== priorityFilter) { setPriorityFilter('all'); relaxed = true }
-          if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) { setLabelFilters([]); relaxed = true }
-          if (attentionOnly) {
-            const rt = getTaskRuntime(tk, runtime)
-            if (rt.state !== 'needs_attention' && rt.state !== 'ready') { setAttentionOnly(false); relaxed = true }
-          }
-          if (search.trim()) {
-            const q = search.trim().toLowerCase()
-            const proj = projectById.get(tk.projectId)
-            const ident = `${proj?.key ?? 'TASK'}-${tk.number}`.toLowerCase()
-            const hit = ident.includes(q) || tk.title.toLowerCase().includes(q) || (tk.description || '').toLowerCase().includes(q)
-            if (!hit) { setSearch(''); relaxed = true }
-          }
-          setFocusedTaskId(tk.id)
-          setFocusQueueMobileMode(false)
-          if (layout !== 'focus' && detailSurface === 'full') {
-            specNonceRef.current += 1
-            setSpecView(prev => prev ?? { edit: false, nonce: specNonceRef.current, chatTriggerNonce: 0 })
-          }
-          if (relaxed) return
-          if (revealTaskInView(tk.id)) {
-            pendingScrollIdRef.current = tk.id
+            if (stageFilters.length > 0 && (!st || !stageFilters.includes(stageKeyOf(st)))) { setStageFilters([]); relaxed = true }
+            if (priorityFilter !== 'all' && tk.priority !== priorityFilter) { setPriorityFilter('all'); relaxed = true }
+            if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) { setLabelFilters([]); relaxed = true }
+            if (attentionOnly) {
+              const rt = getTaskRuntime(tk, runtime)
+              if (rt.state !== 'needs_attention' && rt.state !== 'ready') { setAttentionOnly(false); relaxed = true }
+            }
+            if (search.trim()) {
+              const q = search.trim().toLowerCase()
+              const proj = projectById.get(tk.projectId)
+              const ident = `${proj?.key ?? 'TASK'}-${tk.number}`.toLowerCase()
+              const hit = ident.includes(q) || tk.title.toLowerCase().includes(q) || (tk.description || '').toLowerCase().includes(q)
+              if (!hit) { setSearch(''); relaxed = true }
+            }
+            setFocusedTaskId(tk.id)
+            setFocusQueueMobileMode(false)
+            if (layout !== 'focus' && detailSurface === 'full') {
+              specNonceRef.current += 1
+              setSpecView(prev => prev ?? { edit: false, nonce: specNonceRef.current, chatTriggerNonce: 0 })
+            }
+            if (relaxed) return
+            if (revealTaskInView(tk.id)) {
+              pendingScrollIdRef.current = tk.id
+              return
+            }
+            lastHandledNavSeqRef.current = navSeq
+            const el = rootRef.current?.querySelector?.(`[data-task-id="${tk.id}"]`)
+            el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
             return
           }
+          if (!navTarget) return
+          if (navTarget.routineId) {
+            const rt = routinesById.get(navTarget.routineId)
+            if (!rt) {
+              if (snap?.loading) return
+              if (layout !== 'routines') setLayout('routines')
+              setSpecView(null)
+              lastHandledNavSeqRef.current = navSeq
+              return
+            }
+            let relaxed = false
+            setSpecView(null)
+            if (layout !== 'routines') { setLayout('routines'); relaxed = true }
+            if (projectFilter !== 'all') {
+              if (rt.projectId === null && projectOnlyRoutines) { setProjectOnlyRoutines(false); relaxed = true }
+              else if (rt.projectId !== null && rt.projectId !== projectFilter) { setProjectFilter(rt.projectId); relaxed = true }
+            }
+            if (routineFilter !== 'all' && !filteredRoutines.some(item => item.id === rt.id)) { setRoutineFilter('all'); relaxed = true }
+            if (search.trim() && !filteredRoutines.some(item => item.id === rt.id)) { setSearch(''); relaxed = true }
+            setSelectedRoutineId(rt.id)
+            if (relaxed) return
+            lastHandledNavSeqRef.current = navSeq
+            const el = rootRef.current?.querySelector?.(`[data-routine-id="${rt.id}"]`)
+            el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+            return
+          }
+          if (navTarget.projectId && state.projects.some(p => p.id === navTarget.projectId)) {
+            setProjectFilter(navTarget.projectId)
+          }
+          if (navTarget.layout && VALID_LAYOUTS.includes(navTarget.layout)) {
+            if (navTarget.layout === 'routines') {
+              setSpecView(null)
+              store.selectTask(null)
+            }
+            setLayout(navTarget.layout)
+          }
           lastHandledNavSeqRef.current = navSeq
-          const el = rootRef.current?.querySelector?.(`[data-task-id="${tk.id}"]`)
-          el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, stageFilters, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
+        }, [navSeq, selectedTaskId, navTarget, snap?.loading, state, tasksById, routinesById, filteredRoutines, routineFilter, projectOnlyRoutines, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, stageFilters, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
 
         React.useEffect(() => {
           if (layout !== 'focus' || !state) return
-          if (pendingTaskRef || (selectedTaskId && navSeq > lastHandledNavSeqRef.current)) return
+          if (pendingTaskRef || ((selectedTaskId || navTarget) && navSeq > lastHandledNavSeqRef.current)) return
           if (triageTasks.length === 0) return
           if (focusQueueMobileMode && isMobileFocus) return
-          const hasValid = Boolean(selectedTaskId && triageTasks.some(tk => tk.id === selectedTaskId))
+          let rootId = selectedTaskId
+          if (rootId && tasksById.has(rootId)) {
+            const seen = new Set([rootId])
+            let cur = tasksById.get(rootId)
+            while (cur?.parentTaskId && tasksById.has(cur.parentTaskId) && !seen.has(cur.parentTaskId)) {
+              seen.add(cur.parentTaskId)
+              cur = tasksById.get(cur.parentTaskId)
+            }
+            if (cur) rootId = cur.id
+          }
+          const hasValid = Boolean(selectedTaskId && triageTasks.some(tk => tk.id === selectedTaskId || tk.id === rootId))
           if (!hasValid) {
             const firstId = triageTasks[0].id
             setFocusedTaskId(firstId)
             store.selectTask(firstId)
           }
-        }, [layout, state, triageTasks, selectedTaskId, pendingTaskRef, navSeq, focusQueueMobileMode, isMobileFocus])
+        }, [layout, state, triageTasks, tasksById, selectedTaskId, pendingTaskRef, navTarget, navSeq, focusQueueMobileMode, isMobileFocus])
 
         const handleOpenSession = React.useCallback(sid => {
           if (!sid) return

@@ -459,9 +459,13 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           const focus = store.consumePendingFocus()
           if (!focus) return
+          const skillName = focus.skillName || focus.skill || focus.id || ''
           if (focus.tab) setTab(focus.tab)
-          if (focus.skillName) {
-            setSelected(focus.skillName)
+          else if (skillName) setTab('library')
+          if (skillName) {
+            setQuery('')
+            setFilter('all')
+            setSelected(skillName)
             setMobileView('detail')
           }
         }, [tick])

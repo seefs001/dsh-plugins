@@ -1105,90 +1105,56 @@ window.__ModuleLoader__.load({
     function dshPanelTarget(rawPath, commits = []) {
       if (typeof rawPath !== 'string' || !rawPath) return null
       const norm = rawPath.replace(/\\/g, '/')
-      if (/(?:^|\/)\.dsh\/fs\/board(?:\/|$)/.test(norm)) {
-        const tm = /(?:^|\/)\.dsh\/fs\/board\/tasks\/([^/]+?)(?:\.notes\.jsonl|\.md)$/.exec(norm)
-        const rawStem = tm?.[1] ?? ''
-        const pathTaskId = rawStem && !rawStem.startsWith('_') && !rawStem.startsWith('new-') && !rawStem.endsWith('.conflict') ? rawStem : ''
-        const commit = lastMatchingCommit(commits, c => (typeof c?.uid === 'string' && c.uid) || (typeof c?.id === 'string' && c.id))
-        const uid = typeof commit?.uid === 'string' && commit.uid ? commit.uid : ''
-        const taskId = (typeof commit?.id === 'string' && commit.id ? commit.id : '') || pathTaskId
-        return {
-          kind: 'board',
-          panelId: 'task-board',
-          ...(taskId ? { taskId } : {}),
-          ...(uid ? { uid } : {}),
-        }
+      const str = v => (typeof v === 'string' && v ? v : '')
+      const cleanId = (s, noNew = true) => (s && !s.startsWith('_') && (!noNew || !s.startsWith('new-')) && !s.endsWith('.conflict') && !s.endsWith('.conflict.md') && !s.endsWith('.error.json') ? s : '')
+      const rel = /(?:^|\/)\.dsh\/(.+)$/.exec(norm)?.[1] ?? ''
+      if (/^fs\/board\/chief-of-staff(?:\/|$)/.test(rel)) {
+        const cm = /^fs\/board\/chief-of-staff\/desks\/([^/]+)(?:\/wiki\/(.+\.md))?/.exec(rel)
+        const deskId = cleanId(cm?.[1] ?? '', false)
+        const wikiPage = cm?.[2] ?? ''
+        return { kind: 'cos', panelId: 'chief-of-staff', ...(deskId ? { deskId } : {}), ...(wikiPage ? { tab: 'wiki', wikiPage } : {}) }
       }
-      if (/(?:^|\/)\.dsh\/ro\/board(?:\/|$)/.test(norm)) {
-        return { kind: 'board', panelId: 'task-board' }
+      if (/^fs\/board(?:\/|$)/.test(rel)) {
+        const routineId = cleanId(/^fs\/board\/routines\/([^/]+?)\.md$/.exec(rel)?.[1] ?? '')
+        const pathTaskId = cleanId(/^fs\/board\/tasks\/([^/]+?)(?:\.notes\.jsonl|\.md)$/.exec(rel)?.[1] ?? '')
+        const commit = lastMatchingCommit(commits, c => str(c?.uid) || str(c?.id))
+        const uid = str(commit?.uid)
+        const taskId = str(commit?.id) || pathTaskId
+        return { kind: 'board', panelId: 'task-board', ...(taskId ? { taskId } : {}), ...(uid ? { uid } : {}), ...(routineId ? { routineId } : {}) }
       }
-      if (/(?:^|\/)\.dsh\/fs\/memorials(?:\/|$)/.test(norm)) {
-        const mm = /(?:^|\/)\.dsh\/fs\/memorials\/([^/]+)(?:\/(.*))?$/.exec(norm)
-        const seg = mm?.[1] ?? ''
-        const sub = mm?.[2] ?? ''
-        const pathMemId = seg && !seg.startsWith('_') && !seg.startsWith('new-') && !seg.endsWith('.error.json') && !seg.endsWith('.conflict.md') ? seg : ''
-        const revMatch = /^revisions\/v(\d+)\.md$/.exec(sub)
-        const pathVersion = revMatch ? Number(revMatch[1]) : 0
-        const commit = lastMatchingCommit(commits, c => typeof c?.id === 'string' && c.id)
-        const memorialId = (typeof commit?.id === 'string' && commit.id ? commit.id : '') || pathMemId
+      if (/^ro\/board(?:\/|$)/.test(rel)) return { kind: 'board', panelId: 'task-board' }
+      if (/^fs\/memorials(?:\/|$)/.test(rel)) {
+        const mm = /^fs\/memorials\/([^/]+)(?:\/(.*))?$/.exec(rel)
+        const pathMemId = cleanId(mm?.[1] ?? '')
+        const pathVersion = Number(/^revisions\/v(\d+)\.md$/.exec(mm?.[2] ?? '')?.[1] ?? 0)
+        const commit = lastMatchingCommit(commits, c => str(c?.id))
+        const memorialId = str(commit?.id) || pathMemId
         const version = Number.isInteger(commit?.version) && commit.version > 0 ? commit.version : (pathVersion > 0 ? pathVersion : 0)
-        return {
-          kind: 'memorial',
-          panelId: 'memorial',
-          ...(memorialId ? { memorialId } : {}),
-          ...(version > 0 ? { version } : {}),
-        }
+        return { kind: 'memorial', panelId: 'memorial', ...(memorialId ? { memorialId } : {}), ...(version > 0 ? { version } : {}) }
       }
-      if (/(?:^|\/)\.dsh\/ro\/config\/memorial\.ya?ml$/.test(norm) || /(?:^|\/)\.dsh\/boards\/[^/]+\.board\.json$/.test(norm)) {
-        return { kind: 'memorial', panelId: 'memorial' }
-      }
-      if (/(?:^|\/)\.dsh\/canvases(?:\/|$)/.test(norm) || /\.canvas\.(?:tsx|html|svg)$/i.test(norm)) {
-        return { kind: 'canvas', tabId: 'dsh-canvas', path: rawPath }
-      }
-      if (/(?:^|\/)\.dsh\/fs\/roles(?:\/|$)/.test(norm)) {
-        const rm = /(?:^|\/)\.dsh\/fs\/roles\/([^/]+)(?:\/(?:ROLE\.md|skills\/([^/]+)\/SKILL\.md))?$/.exec(norm)
+      if (/^(?:ro\/config\/memorial\.ya?ml|boards\/[^/]+\.board\.json)$/.test(rel)) return { kind: 'memorial', panelId: 'memorial' }
+      if (/^canvases(?:\/|$)/.test(rel) || /\.canvas\.(?:tsx|html|svg)$/i.test(norm)) return { kind: 'canvas', tabId: 'dsh-canvas', path: rawPath }
+      if (/^fs\/roles(?:\/|$)/.test(rel)) {
+        const rm = /^fs\/roles\/([^/]+)(?:\/(?:ROLE\.md|skills\/([^/]+)\/SKILL\.md))?$/.exec(rel)
         const seg = rm?.[1] ?? ''
-        const pathRoleId = seg && seg !== 'sessions' && !seg.startsWith('_') && !seg.endsWith('.error.json') && !seg.endsWith('.conflict.md') ? seg : ''
-        const pathSkill = rm?.[2] ?? ''
-        const commit = lastMatchingCommit(commits, c => typeof c?.roleId === 'string' && c.roleId)
-        const roleId = (typeof commit?.roleId === 'string' && commit.roleId ? commit.roleId : '') || pathRoleId
-        const skill = (typeof commit?.skill === 'string' && commit.skill ? commit.skill : '') || pathSkill
-        return {
-          kind: 'roles',
-          panelId: 'roles',
-          ...(roleId ? { roleId } : {}),
-          ...(skill ? { skill } : {}),
-        }
+        const pathRoleId = seg === 'sessions' ? '' : cleanId(seg, false)
+        const commit = lastMatchingCommit(commits, c => str(c?.roleId))
+        const roleId = str(commit?.roleId) || pathRoleId
+        const skill = str(commit?.skill) || (rm?.[2] ?? '')
+        return { kind: 'roles', panelId: 'roles', ...(roleId ? { roleId } : {}), ...(skill ? { skill } : {}) }
       }
-      if (/(?:^|\/)\.dsh\/fs\/snippets(?:\/|$)/.test(norm)) {
-        const sm = /(?:^|\/)\.dsh\/fs\/snippets\/([^/]+)\.md$/.exec(norm)
-        const rawStem = sm?.[1] ?? ''
-        const pathSnippetId = rawStem && !rawStem.startsWith('_') && !rawStem.endsWith('.conflict') ? rawStem : ''
-        const commit = lastMatchingCommit(commits, c => (typeof c?.id === 'string' && c.id) || (typeof c?.safeId === 'string' && c.safeId))
-        const snippetId = (typeof commit?.id === 'string' && commit.id ? commit.id : '')
-          || (typeof commit?.safeId === 'string' && commit.safeId ? commit.safeId : '')
-          || pathSnippetId
-        return {
-          kind: 'snippets',
-          panelId: 'prompt-shortcut',
-          ...(snippetId ? { snippetId } : {}),
-        }
+      if (/^fs\/snippets(?:\/|$)/.test(rel)) {
+        const pathSnippetId = cleanId(/^fs\/snippets\/([^/]+)\.md$/.exec(rel)?.[1] ?? '', false)
+        const commit = lastMatchingCommit(commits, c => str(c?.id) || str(c?.safeId))
+        const snippetId = str(commit?.id) || str(commit?.safeId) || pathSnippetId
+        return { kind: 'snippets', panelId: 'prompt-shortcut', ...(snippetId ? { snippetId } : {}) }
       }
-      if (/(?:^|\/)\.dsh\/(?:fs|ro)\/paseo(?:\/|$)/.test(norm)) {
-        const pm = /(?:^|\/)\.dsh\/fs\/paseo\/triggers\/([^/]+)\.ya?ml$/.exec(norm)
-        const trigger = pm?.[1] ?? ''
-        return {
-          kind: 'paseo',
-          panelId: 'paseo-hub',
-          ...(trigger ? { trigger } : {}),
-        }
+      if (/^(?:fs|ro)\/paseo(?:\/|$)/.test(rel)) {
+        const trigger = /^fs\/paseo\/triggers\/([^/]+)\.ya?ml$/.exec(rel)?.[1] ?? ''
+        return { kind: 'paseo', panelId: 'paseo-hub', ...(trigger ? { trigger } : {}) }
       }
-      if (/(?:^|\/)\.dsh\/fs\/prefs\/session-groups\.ya?ml$/.test(norm)) {
-        return { kind: 'session-groups', panelId: 'session-groups' }
-      }
-      if (/(?:^|\/)\.dsh\/ro\/acp(?:\/|$)/.test(norm) || /(?:^|\/)\.dsh\/run\/[^/]+\/view\/agents(?:\/|$)/.test(norm)) {
-        return { kind: 'acp', panelId: 'acp-workbench' }
-      }
+      if (/^fs\/prefs\/session-groups\.ya?ml$/.test(rel)) return { kind: 'session-groups', panelId: 'session-groups' }
+      if (/^(?:ro\/acp|run\/[^/]+\/view\/agents)(?:\/|$)/.test(rel)) return { kind: 'acp', panelId: 'acp-workbench' }
       return githubDshFsTarget(norm)
     }
 
@@ -1200,7 +1166,13 @@ window.__ModuleLoader__.load({
       board: pSpec(IconChecklistOutlineRegular, 'openBoard', (target, sid) => ({
         ...(target.uid ? { uid: target.uid } : {}),
         ...(target.taskId ? { taskId: target.taskId } : {}),
+        ...(target.routineId ? { routineId: target.routineId, layout: 'routines' } : {}),
         ...(sid ? { sessionId: sid } : {}),
+      })),
+      cos: pSpec(IconGoalOutlineRegular, 'openCos', target => ({
+        ...(target.deskId ? { deskId: target.deskId } : {}),
+        ...(target.tab ? { tab: target.tab } : {}),
+        ...(target.wikiPage ? { wikiPage: target.wikiPage } : {}),
       })),
       memorial: pSpec(IconBrowseOutlineRegular, 'openMemorial', (target, sid) => ({
         ...(target.memorialId ? { memorialId: target.memorialId } : {}),
@@ -1299,7 +1271,10 @@ window.__ModuleLoader__.load({
         if (scope === 'session') {
           const [id, ...segments] = rest
           if (!id || segments.length === 0) return null
-          return { sessionId: decodeURIComponent(id), path: segments.map(decodeURIComponent).join('/') }
+          const decoded = segments.map(decodeURIComponent)
+          const joined = decoded.join('/')
+          const path = /^[A-Za-z]:/.test(decoded[0]) || joined.startsWith('/') ? joined : `/${joined}`
+          return { sessionId: decodeURIComponent(id), path }
         }
         if (scope === 'absolute') {
           const unc = rest[0] === '' && rest.length > 1
@@ -1809,6 +1784,8 @@ window.__ModuleLoader__.load({
         'lens.openFile': 'Open file',
         'lens.openBoard': 'Board',
         'lens.openBoardTitle': 'Switch to the Task Board panel',
+        'lens.openCos': 'Chief of Staff',
+        'lens.openCosTitle': 'Switch to the Chief of Staff panel',
         'lens.openMemorial': 'Memorial',
         'lens.openMemorialTitle': 'Switch to the Memorials panel',
         'lens.openCanvas': 'Canvas',
@@ -1886,6 +1863,8 @@ window.__ModuleLoader__.load({
         'lens.openFile': '打开文件',
         'lens.openBoard': '打开看板',
         'lens.openBoardTitle': '切换到任务看板面板',
+        'lens.openCos': '打开总控',
+        'lens.openCosTitle': '切换到总控 AI 面板',
         'lens.openMemorial': '打开奏折',
         'lens.openMemorialTitle': '切换到奏折面板',
         'lens.openCanvas': '打开画布',

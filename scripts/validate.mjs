@@ -71,6 +71,7 @@ const SHARED_SYMBOL_PARITY = [
     files: [
       'packages/acp-workbench/src/client.js',
       'packages/cheat-sheet/src/client.js',
+      'packages/chief-of-staff/src/client.js',
       'packages/config-backup/src/client.js',
       'packages/memorial/src/client.js',
       'packages/paseo-hub/src/client.js',

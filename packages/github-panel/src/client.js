@@ -1142,20 +1142,24 @@ window.__ModuleLoader__.load({
           return null
         }
 
-        const openBoardTask = taskId => {
+        const openBoardTask = (taskId, sessionId = '', dismissOverlay = null) => {
           if (!taskId) return
+          dismissOverlay?.()
           const host = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
           const nav = host?.[Symbol.for('dsh-plugins.panel-nav.v1')]
-          if (typeof nav?.navigate === 'function') { nav.navigate('task-board', { taskId }); return }
-          getTaskBoardBridge()?.openBoard?.(taskId, true)
+          if (typeof nav?.navigate === 'function') {
+            const res = nav.navigate('task-board', { taskId, ...(sessionId ? { sessionId } : {}) })
+            if (res?.handled) return
+          }
+          getTaskBoardBridge()?.openBoard?.(taskId, true, sessionId)
         }
 
-        async function createBoardTaskFromItem(sessionId, item, kind, repoName, cwdHint, t) {
+        async function createBoardTaskFromItem(sessionId, item, kind, repoName, cwdHint, t, dismissOverlay = null) {
           const bridge = getTaskBoardBridge()
           if (!bridge || !item?.url) return
           const existing = findBoardTaskForUrl(item.url)
           if (existing) {
-            openBoardTask(existing.id)
+            openBoardTask(existing.id, sessionId, dismissOverlay)
             return
           }
           const isPr = kind === 'pr'
@@ -1855,7 +1859,7 @@ window.__ModuleLoader__.load({
             const boardBtn = canBoardTask && h(TipIconBtn, {
               label: boardLabel,
               icon: h(IconChecklistOutlineRegular, { size: 14 }),
-              onClick: () => void createBoardTaskFromItem(sessionId, item, kind, boardRepo, cwd, t),
+              onClick: () => void createBoardTaskFromItem(sessionId, item, kind, boardRepo, cwd, t, dismissOverlay),
             })
 
             const actionsEl = (ciKey || locateBtn || boardBtn || unlinkBtn || askBtn)
@@ -1868,7 +1872,7 @@ window.__ModuleLoader__.load({
 
             const commonEntries = [
               ...(ciKey ? [checksMenuEntry(ciKey)] : []),
-              ...(canBoardTask ? [mi('board-task', boardLabel, IconChecklistOutlineRegular, () => void createBoardTaskFromItem(sessionId, item, kind, boardRepo, cwd, t))] : []),
+              ...(canBoardTask ? [mi('board-task', boardLabel, IconChecklistOutlineRegular, () => void createBoardTaskFromItem(sessionId, item, kind, boardRepo, cwd, t, dismissOverlay))] : []),
               ...(prompt && inputActions ? [mi('ask', prompt.label, IconSparkleRegular, () => insertReference(inputActions, prompt.text, t))] : []),
               ...(inputActions ? [mi('cite', t('cite'), IconLinkOutlineRegular, () => insertReference(inputActions, citeText, t))] : []),
               ...(item.url ? [mi('copy', t('copyUrl'), IconCopyOutlineRegular, () => void copyText(item.url, t))] : []),

@@ -1042,7 +1042,8 @@ window.__ModuleLoader__.load({
 
         const openLinkedTask = taskId => {
           if (!taskId) return
-          getPanelNavBus()?.navigate('task-board', { taskId })
+          const res = getPanelNavBus()?.navigate('task-board', { taskId })
+          if (!res?.handled) ctx.layout?.selectPanel?.('task-board')
         }
 
         function MemberRow({ id, summary, status, group, groups, pinned, locale, task, triage, smartMod }) {

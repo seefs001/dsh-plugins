@@ -19,6 +19,8 @@ window.__ModuleLoader__.load({
     const BOARD_FS_MARKER = '/.dsh/fs/board/'
     const FS_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
     const isFn = v => typeof v === 'function'
+    const isStr = v => typeof v === 'string'
+    const hBtn = (p, ...c) => h('button', { type: 'button', ...p }, ...c)
 
     const EN = {
       panel: 'Task Board',
@@ -506,7 +508,7 @@ window.__ModuleLoader__.load({
     }
 
     function createBoardStore(ctx) {
-      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, returnSessionId: '', navSeq: 0, sessionContexts: {}, genBySession: {} }
+      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, navTarget: null, returnSessionId: '', navSeq: 0, sessionContexts: {}, genBySession: {} }
       const listeners = new Set()
       const genControllers = new Map()
       let channel = null
@@ -585,7 +587,7 @@ window.__ModuleLoader__.load({
 
       async function post(url, body, signal) {
         const fn = getFetch()
-        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        if (!isFn(fn)) throw new Error('fetch unavailable')
         const res = await fn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), ...(signal ? { signal } : {}) })
         const json = await res.json().catch(() => null)
         if (!res.ok || json?.ok === false) throw toHttpErr(res, json)
@@ -594,10 +596,9 @@ window.__ModuleLoader__.load({
 
       async function refresh({ force = false, sessionId = '' } = {}) {
         const fn = getFetch()
-        if (typeof fn !== 'function') return snap
+        if (!isFn(fn)) return snap
         const targetSid = sessionId || activeSessionId
-        const key = `${force ? 1 : 0}:${targetSid}`
-        if (inFlight && inFlightKey === key && !force) return inFlight
+        if (inFlight && !force && inFlightKey === targetSid) return inFlight
         const seq = ++reqSeq
         lastAt = Date.now()
         dirty = false
@@ -621,7 +622,7 @@ window.__ModuleLoader__.load({
           }
         })()
         inFlight = run
-        inFlightKey = key
+        inFlightKey = targetSid
         return run
       }
 
@@ -654,7 +655,7 @@ window.__ModuleLoader__.load({
 
       async function fetchMessageText(sessionId, messageId) {
         const fn = getFetch()
-        if (typeof fn !== 'function' || !sessionId || !messageId) return ''
+        if (!isFn(fn) || !sessionId || !messageId) return ''
         try {
           const qs = new URLSearchParams({ sessionId, messageId }).toString()
           const res = await fn(`task-board/message?${qs}`, { cache: 'no-store' })
@@ -706,21 +707,26 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function openBoard(taskRef, switchPanel = true, fromSessionId = '') {
-        const returnSessionId = fromSessionId || activeSessionId || ctx.get('sessions')?.activeSessionId?.getSnapshot?.() || snap.returnSessionId || ''
+      function openBoard(targetOrRef, switchPanel = true, fromSessionId = '') {
+        const obj = targetOrRef && typeof targetOrRef === 'object' ? targetOrRef : null
+        const taskRef = obj ? (obj.uid || obj.taskId || obj.id || null) : (targetOrRef || null)
+        const routineId = (isStr(obj?.routineId) && obj.routineId) || null
+        const layout = (isStr(obj?.layout) && obj.layout) || (routineId ? 'routines' : null)
+        const projectId = (isStr(obj?.projectId) && obj.projectId) || null
+        const navTarget = routineId || layout || projectId ? { routineId, layout, projectId } : null
+        const returnSessionId = fromSessionId || obj?.sessionId || activeSessionId || ctx.get('sessions')?.activeSessionId?.getSnapshot?.() || snap.returnSessionId || ''
+        let needFetch = false
         if (taskRef) {
           const resolved = resolveTaskId(snap.state, taskRef)
-          emit({
-            ...snap,
-            selectedTaskId: resolved ?? taskRef,
-            pendingTaskRef: resolved ? null : taskRef,
-            returnSessionId,
-            navSeq: snap.navSeq + 1,
-          })
-          if (!resolved || !snap.loaded) void refresh({ force: true, sessionId: activeSessionId })
+          emit({ ...snap, selectedTaskId: resolved ?? taskRef, pendingTaskRef: resolved ? null : taskRef, navTarget: null, returnSessionId, navSeq: snap.navSeq + 1 })
+          needFetch = !resolved || !snap.loaded
+        } else if (navTarget) {
+          emit({ ...snap, selectedTaskId: routineId ? null : snap.selectedTaskId, pendingTaskRef: null, navTarget, returnSessionId, navSeq: snap.navSeq + 1 })
+          needFetch = !snap.loaded || (routineId && !snap.state?.routines?.some(r => r.id === routineId))
         } else if (returnSessionId && snap.returnSessionId !== returnSessionId) {
           emit({ ...snap, returnSessionId })
         }
+        if (needFetch) void refresh({ force: true, sessionId: activeSessionId })
         if (switchPanel) ctx.get('layout')?.selectPanel?.(PANEL_ID)
       }
 
@@ -753,16 +759,10 @@ window.__ModuleLoader__.load({
         if (prev) { genControllers.delete(sessionId); try { prev.abort() } catch {} }
         const ac = new AbortController()
         genControllers.set(sessionId, ac)
-        const cleanFocus = typeof focus === 'string' ? focus.trim().slice(0, 600) : ''
+        const cleanFocus = isStr(focus) ? focus.trim().slice(0, 600) : ''
         const hasSubOverride = typeof includeSubtasks === 'boolean'
-        setGen(sessionId, {
-          status: 'running',
-          mode,
-          targetTaskId,
-          focus: cleanFocus,
-          ...(hasSubOverride ? { includeSubtasks } : {}),
-          startedAt: Date.now(),
-        })
+        const genBase = { mode, targetTaskId, focus: cleanFocus, ...(hasSubOverride ? { includeSubtasks } : {}) }
+        setGen(sessionId, { ...genBase, status: 'running', startedAt: Date.now() })
         try {
           const json = await post('task-board/generate-from-session', {
             sessionId,
@@ -775,14 +775,12 @@ window.__ModuleLoader__.load({
           }, ac.signal)
           if (disposed || genControllers.get(sessionId) !== ac) return null
           genControllers.delete(sessionId)
-          const resolvedSubtasks = typeof json.includeSubtasks === 'boolean'
-            ? json.includeSubtasks
-            : (hasSubOverride ? includeSubtasks : undefined)
+          const resolvedSubtasks = typeof json.includeSubtasks === 'boolean' ? json.includeSubtasks : (hasSubOverride ? includeSubtasks : undefined)
           setGen(sessionId, {
+            ...genBase,
             status: 'ready',
             mode: json.mode || mode,
             targetTaskId: json.draft?.taskId || targetTaskId,
-            focus: cleanFocus,
             ...(typeof resolvedSubtasks === 'boolean' ? { includeSubtasks: resolvedSubtasks } : {}),
             result: json,
             generatedAt: json.generatedAt || Date.now(),
@@ -792,14 +790,7 @@ window.__ModuleLoader__.load({
           if (ac.signal.aborted || err?.name === 'AbortError') return null
           if (disposed || genControllers.get(sessionId) !== ac) return null
           genControllers.delete(sessionId)
-          setGen(sessionId, {
-            status: 'error',
-            mode,
-            targetTaskId,
-            focus: cleanFocus,
-            ...(hasSubOverride ? { includeSubtasks } : {}),
-            error: errMsg(err),
-          })
+          setGen(sessionId, { ...genBase, status: 'error', error: errMsg(err) })
           return null
         }
       }
@@ -884,9 +875,7 @@ window.__ModuleLoader__.load({
         }
         const navBus = getPanelNavBus()
         const applyNavEntry = (entry, switchPanel) => {
-          const target = entry?.target ?? {}
-          const ref = target.uid || target.taskId || target.id || null
-          store.openBoard(ref, switchPanel)
+          store.openBoard(entry?.target ?? null, switchPanel)
           return true
         }
         if (navBus) {
@@ -934,12 +923,12 @@ window.__ModuleLoader__.load({
         const cwdOf = sid => {
           const entry = sessionEntryOf(sid)
           const raw = entry?.cwd || store.getSnapshot().sessionContexts?.[sid]?.cwd || ''
-          return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined
+          return isStr(raw) && raw.trim() ? raw.trim() : undefined
         }
         const sessionTitleOf = sid => {
           const entry = sessionEntryOf(sid)
           const title = entry?.displayTitle || entry?.title
-          return typeof title === 'string' && title.trim() ? title.trim() : null
+          return isStr(title) && title.trim() ? title.trim() : null
         }
         const listRecentSessions = () => {
           try {
@@ -982,7 +971,7 @@ window.__ModuleLoader__.load({
           const { settled, call, args, text } = parseCall(phase, block, {})
           let payload = null
           if (text) { try { payload = JSON.parse(text) } catch {} }
-          const action = typeof args.action === 'string' ? args.action : block?.args?.text?.('action') ?? ''
+          const action = isStr(args.action) ? args.action : block?.args?.text?.('action') ?? ''
           const st = phase === 'preparing' ? 'preparing' : !settled ? 'running' : block.error?.code === 'interrupted' ? 'stopped' : (block.isError || payload?.ok === false) ? 'error' : 'ok'
           const write = toolName === 'board_write'
           const triggerRefresh = write || isBoardFsTouch(toolName, args, block, text)
@@ -996,15 +985,15 @@ window.__ModuleLoader__.load({
           if (!detail && st !== 'stopped' && st !== 'error') {
             const parts = []
             const target = payload?.identifier || payload?.activeTask?.identifier || args.taskId || args.task || args.id || args.title || args.project || args.query
-            if (typeof target === 'string' && target) parts.push(target)
+            if (isStr(target) && target) parts.push(target)
             if (payload && typeof payload === 'object') {
               if (typeof payload.total === 'number') parts.push(tf(tr, 'tvTasks', { n: payload.total }))
               else if (Array.isArray(payload.tasks)) parts.push(tf(tr, 'tvTasks', { n: payload.tasks.length }))
               else if (Array.isArray(payload.created)) parts.push(tf(tr, 'tvNew', { n: payload.created.length }))
               else if (Array.isArray(payload.updated)) parts.push(tf(tr, 'tvUpd', { n: payload.updated.length }))
               else if (Array.isArray(payload.projects)) parts.push(tf(tr, 'tvPrj', { n: payload.projects.length }))
-              else if (typeof payload.stage?.name === 'string') parts.push(stageLbl(payload.stage.name))
-              else if (typeof payload.task?.title === 'string' && !parts.includes(payload.task.title)) parts.push(payload.task.title)
+              else if (isStr(payload.stage?.name)) parts.push(stageLbl(payload.stage.name))
+              else if (isStr(payload.task?.title) && !parts.includes(payload.task.title)) parts.push(payload.task.title)
             }
             detail = parts.join(' · ')
           }
@@ -1022,7 +1011,7 @@ window.__ModuleLoader__.load({
               }
             }
           }
-          const pDiffs = Array.isArray(payload?.diffs) ? payload.diffs.filter(d => d?.path && typeof d.newText === 'string') : []
+          const pDiffs = Array.isArray(payload?.diffs) ? payload.diffs.filter(d => d?.path && isStr(d.newText)) : []
           const pChg = Array.isArray(payload?.changes) ? payload.changes.filter(c => c?.field) : []
           const expandable = st !== 'preparing' && Boolean(inText || outText || pDiffs.length || pChg.length)
           const open = expanded && expandable
@@ -1060,7 +1049,7 @@ window.__ModuleLoader__.load({
               inspect
                 ? (InspectButton
                   ? h(InspectButton, { label: tr('tvInspect'), onClick: inspect })
-                  : h('button', { type: 'button', className: 'tbc-ins', onClick: inspect },
+                  : hBtn({ className: 'tbc-ins', onClick: inspect },
                     h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')))
                 : null) : null))
         }
@@ -1253,7 +1242,7 @@ window.__ModuleLoader__.load({
             ...(cls ? { className: cls } : {}),
           },
           lead ?? null,
-          h('button', { type: 'button', 'data-row-part': 'body', onClick, ...bodyProps },
+          hBtn({ 'data-row-part': 'body', onClick, ...bodyProps },
             icon ? part('icon', { 'aria-hidden': true }, icon) : null,
             detail
               ? part('lines', null, part('content', titleCls ? { className: titleCls } : null, title), part('detail', null, detail))
@@ -1268,7 +1257,7 @@ window.__ModuleLoader__.load({
           }
 
           const renderTaskDetails = (tk, extraLine = '') => {
-            if (typeof renderFactorySlot !== 'function') return null
+            if (!isFn(renderFactorySlot)) return null
             const stage = stageById.get(tk.statusId) ?? null
             let stateDot = stage?.category === 'completed' ? 'done' : 'idle'
             for (const sid of tk.sessionIds ?? []) {
@@ -1280,7 +1269,7 @@ window.__ModuleLoader__.load({
               } else if (st === 'running' && stateDot !== 'warning') stateDot = 'ongoing'
             }
             const metaLine = [taskIdent(state, tk), projectLabelOf(tk), tk.priority && tk.priority !== 'none' ? tr(`p_${tk.priority}`) : ''].filter(Boolean).join(' · ')
-            const descLine = typeof tk.description === 'string' ? tk.description.replace(/\s+/g, ' ').trim().slice(0, 280) : ''
+            const descLine = isStr(tk.description) ? tk.description.replace(/\s+/g, ' ').trim().slice(0, 280) : ''
             return renderFactorySlot('conversation.session.panel.details', {
               title: tk.title,
               lines: [metaLine, extraLine, descLine].filter(Boolean),
@@ -1293,13 +1282,18 @@ window.__ModuleLoader__.load({
             : anchor)
 
           const renderFold = (key, group, expanded, hidden, onToggle) => {
-            if (typeof renderFactorySlot !== 'function') return null
+            if (!isFn(renderFactorySlot)) return null
             const label = expanded ? tr('showLess') : tf(tr, 'showMore', { n: hidden })
             return h('li', { key }, renderFactorySlot('conversation.session.panel.fold', {
               expanded, label, name: tf(tr, 'foldName', { label, group }), onToggle,
             }))
           }
 
+          const hoverTrail = (id, openCls = false) => ({
+            className: openCls ? 'tbc-ra is-open' : 'tbc-ra',
+            onPointerEnter: () => setHoverBusyId(id),
+            onPointerLeave: () => setHoverBusyId(cur => (cur === id ? '' : cur)),
+          })
           const activeStage = activeTask ? stageById.get(activeTask.statusId) ?? null : null
           const activeStageColor = activeStage?.color || MUTED_DOT
           const activeIdent = activeTask ? taskIdent(state, activeTask) : ''
@@ -1317,8 +1311,8 @@ window.__ModuleLoader__.load({
             onClick: () => peek(activeTask.id),
             menu: h(Menu, {
               open: actMenuOpen, onClose: () => setActMenuOpen(false), portal: true, dense: true, align: 'end',
-              anchor: h('button', {
-                type: 'button', 'aria-label': tr('moreActs'), 'aria-haspopup': 'menu', 'aria-expanded': actMenuOpen,
+              anchor: hBtn({
+                'aria-label': tr('moreActs'), 'aria-haspopup': 'menu', 'aria-expanded': actMenuOpen,
                 onClick: e => { e.stopPropagation(); setActMenuOpen(v => !v) },
               }, h(IconEllipsisOutlineRegular, { size: 16 })),
               items: taskMenuItems(tr, busy, canGen),
@@ -1333,8 +1327,8 @@ window.__ModuleLoader__.load({
           }) : null
 
           const sparkle = IconSparkleRegular ? h(IconSparkleRegular, { size: 16 }) : null
-          const dismissBtn = stop => h('button', {
-            type: 'button', className: 'tbc-dx', 'aria-label': tr('dismiss'),
+          const dismissBtn = stop => hBtn({
+            className: 'tbc-dx', 'aria-label': tr('dismiss'),
             onClick: e => { if (stop) e.stopPropagation(); store.clearGenerate(sessionId) },
           }, h(IconCloseOutlineRegular, { size: 12 }))
           const genDraft = genState?.result?.draft
@@ -1345,8 +1339,8 @@ window.__ModuleLoader__.load({
               icon: sparkle,
               title: h(TextShimmer, null, tr('genWorking')),
               onClick: () => setModal({ kind: 'generate', sessionId }),
-              trail: h('button', {
-                type: 'button', className: 'tbc-bb',
+              trail: hBtn({
+                className: 'tbc-bb',
                 onClick: e => { e.stopPropagation(); store.cancelGenerate(sessionId) },
               }, tr('cancel')),
             })
@@ -1363,8 +1357,8 @@ window.__ModuleLoader__.load({
               })
                 : genState.status === 'error' ? h('div', { className: 'tbc-gen-err', role: 'alert' },
                   h('span', { className: 'tbc-er tbc-e', style: { flex: 1 } }, genState.error),
-                  h('button', {
-                    type: 'button', className: 'tbc-bb',
+                  hBtn({
+                    className: 'tbc-bb',
                     onClick: () => startGen(genState.mode || 'create', genState.targetTaskId || '', genState.focus || '', genState.includeSubtasks),
                   }, tr('genRetry')),
                   dismissBtn(false))
@@ -1384,8 +1378,8 @@ window.__ModuleLoader__.load({
                 h(Menu, {
                   open: stageOpen, onClose: () => setStageOpen(false), portal: true, dense: true, align: 'start',
                   selectedId: activeTask.statusId,
-                  anchor: h('button', {
-                    type: 'button', className: 'tbc-pill-sel', disabled: busy,
+                  anchor: hBtn({
+                    className: 'tbc-pill-sel', disabled: busy,
                     'aria-label': tr('stage'), 'aria-haspopup': 'menu', 'aria-expanded': stageOpen,
                     onClick: () => setStageOpen(v => !v),
                   }, dot(activeStageColor), h('span', { className: 'tbc-e' }, activeStage?.name || tr('stage')), h(IconChevronDownOutlineRegular, { size: 12 })),
@@ -1398,8 +1392,8 @@ window.__ModuleLoader__.load({
                 h(Menu, {
                   open: prioOpen, onClose: () => setPrioOpen(false), portal: true, dense: true, align: 'start',
                   selectedId: activeTask.priority,
-                  anchor: h('button', {
-                    type: 'button', className: `tbc-pill-sel${activeTask.priority === 'none' ? ' is-muted' : ''}`, disabled: busy,
+                  anchor: hBtn({
+                    className: `tbc-pill-sel${activeTask.priority === 'none' ? ' is-muted' : ''}`, disabled: busy,
                     'aria-label': tr('priority'), 'aria-haspopup': 'menu', 'aria-expanded': prioOpen,
                     onClick: () => setPrioOpen(v => !v),
                   }, h('span', { className: 'tbc-e' }, tr(`p_${activeTask.priority}`)), h(IconChevronDownOutlineRegular, { size: 12 })),
@@ -1424,23 +1418,19 @@ window.__ModuleLoader__.load({
                       title: sub.title,
                       titleCls: done ? 'tbc-dn' : undefined,
                       onClick: () => peek(sub.id),
-                      trailProps: {
-                        className: isDel ? 'tbc-ra is-open' : 'tbc-ra',
-                        onPointerEnter: () => setHoverBusyId(sub.id),
-                        onPointerLeave: () => setHoverBusyId(cur => (cur === sub.id ? '' : cur)),
-                      },
+                      trailProps: hoverTrail(sub.id, isDel),
                       trail: isDel
                         ? h(React.Fragment, null,
-                          h('button', {
-                            type: 'button', className: 'tbc-bb tbc-bb-d', disabled: busy,
+                          hBtn({
+                            className: 'tbc-bb tbc-bb-d', disabled: busy,
                             onClick: e => { e.stopPropagation(); setHoverBusyId(''); void runOp({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version }, () => setDelSubId('')) },
                           }, tr('del')),
-                          h('button', {
-                            type: 'button', className: 'tbc-dx', 'aria-label': tr('cancel'),
+                          hBtn({
+                            className: 'tbc-dx', 'aria-label': tr('cancel'),
                             onClick: e => { e.stopPropagation(); setDelSubId('') },
                           }, h(IconCloseOutlineRegular, { size: 12 })))
-                        : wrapTip(tr('delSub'), h('button', {
-                          type: 'button', className: 'tbc-dx tbc-dx-d', disabled: busy, 'aria-label': `${tr('delSub')} ${sub.title}`,
+                        : wrapTip(tr('delSub'), hBtn({
+                          className: 'tbc-dx tbc-dx-d', disabled: busy, 'aria-label': `${tr('delSub')} ${sub.title}`,
                           onClick: e => { e.stopPropagation(); setHoverBusyId(''); setDelSubId(sub.id) },
                         }, h(IconTrashOutlineRegular, { size: 13 })), 'top'),
                     })
@@ -1455,8 +1445,8 @@ window.__ModuleLoader__.load({
                   title: tr('genFromChat'),
                   onClick: () => startGen('create'),
                   trailProps: { className: 'tbc-ra' },
-                  trail: wrapTip(tr('genWithFocus'), h('button', {
-                    type: 'button', className: 'tbc-dx', 'aria-label': tr('genWithFocus'),
+                  trail: wrapTip(tr('genWithFocus'), hBtn({
+                    className: 'tbc-dx', 'aria-label': tr('genWithFocus'),
                     onClick: e => { e.stopPropagation(); setModal({ kind: 'generate', sessionId, mode: 'create', promptFirst: true }) },
                   }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
                 }) : null,
@@ -1514,13 +1504,9 @@ window.__ModuleLoader__.load({
                     titleCls: isClosed(mtStage?.category) ? 'tbc-dn' : undefined,
                     detail: mtDetail,
                     onClick: () => peek(mt.id),
-                    trailProps: {
-                      className: 'tbc-ra',
-                      onPointerEnter: () => setHoverBusyId(mt.id),
-                      onPointerLeave: () => setHoverBusyId(cur => (cur === mt.id ? '' : cur)),
-                    },
-                    trail: wrapTip(bindTip, h('button', {
-                      type: 'button', className: 'tbc-bb', disabled: busy, 'aria-label': `${tr('bindChat')} ${mtIdent}`,
+                    trailProps: hoverTrail(mt.id),
+                    trail: wrapTip(bindTip, hBtn({
+                      className: 'tbc-bb', disabled: busy, 'aria-label': `${tr('bindChat')} ${mtIdent}`,
                       onClick: e => { e.stopPropagation(); setHoverBusyId(''); void runOp({ action: 'set_session_active_task', sessionId, taskId: mt.id }) },
                     }, tr('bindChat')), 'top'),
                   })
@@ -1533,13 +1519,14 @@ window.__ModuleLoader__.load({
 
         const taskMenuItems = (tr, disabled = false, canGen = false) => {
           const sp = IconSparkleRegular ? h(IconSparkleRegular, { size: 14 }) : null
+          const dis = disabled ? { disabled: true } : {}
           return [
             { id: 'open', label: tr('openBoard'), icon: h(IconRightUpOutlineRegular, { size: 14 }) },
             ...(canGen ? [
-              { id: 'gen_update', label: tr('genUpdate'), icon: sp, ...(disabled ? { disabled: true } : {}) },
-              { id: 'gen_create', label: tr('genNew'), icon: sp, ...(disabled ? { disabled: true } : {}) },
+              { id: 'gen_update', label: tr('genUpdate'), icon: sp, ...dis },
+              { id: 'gen_create', label: tr('genNew'), icon: sp, ...dis },
             ] : []),
-            { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true, ...(disabled ? { disabled: true } : {}) },
+            { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true, ...dis },
           ]
         }
 
@@ -1565,8 +1552,8 @@ window.__ModuleLoader__.load({
           }, shallowEq)
           if (!bound) return null
           return h('span', { className: 'tbc-dk', 'data-task-board-dock': bound.ident },
-            wrapTip(`${bound.ident} · ${bound.title}`, h('button', {
-              type: 'button', className: 'tbc-dp',
+            wrapTip(`${bound.ident} · ${bound.title}`, hBtn({
+              className: 'tbc-dp',
               onClick: () => peekTask(bound.id, sessionId),
             },
             h('span', { className: 'tbc-dt', style: { background: bound.color }, 'aria-hidden': true }),
@@ -1580,8 +1567,8 @@ window.__ModuleLoader__.load({
               portal: true,
               dense: true,
               align: 'end',
-              anchor: h('button', {
-                type: 'button', className: 'tbc-dx', 'aria-label': tr('moreActs'),
+              anchor: hBtn({
+                className: 'tbc-dx', 'aria-label': tr('moreActs'),
                 'aria-haspopup': 'menu', 'aria-expanded': menuOpen,
                 onClick: e => { e.stopPropagation(); setMenuOpen(v => !v) },
               }, h(IconEllipsisOutlineRegular, { size: 12 })),
@@ -1598,8 +1585,8 @@ window.__ModuleLoader__.load({
           const tr = stT ?? t
           const [open, setOpen] = React.useState(false)
           const [seed, setSeed] = React.useState({ title: '', body: '' })
-          const btn = h('button', {
-            type: 'button', className: 'tbc-ac', 'aria-label': tr('toBoard'),
+          const btn = hBtn({
+            className: 'tbc-ac', 'aria-label': tr('toBoard'),
             onClick: () => {
               let body = ''
               try {
@@ -1818,7 +1805,7 @@ window.__ModuleLoader__.load({
 
         const retainSession = (sessionId, signal) => {
           const sessions = ctx.get('sessions')
-          return typeof sessions?.retain === 'function'
+          return isFn(sessions?.retain)
             ? sessions.retain(sessionId, { source: PANEL_ID, facets: { conversation: true }, signal })
             : null
         }
@@ -1828,7 +1815,7 @@ window.__ModuleLoader__.load({
           for (const entry of ctx.slots.entries?.('conversation.view') ?? []) {
             const id = entry?.options?.id
             if (!id || (id === 'trajectory' && devEnabled === false)) continue
-            const raw = typeof entry.options.label === 'function' ? entry.options.label() : entry.options.label
+            const raw = isFn(entry.options.label) ? entry.options.label() : entry.options.label
             out.push({ id, label: raw || id })
           }
           return out
@@ -1838,7 +1825,7 @@ window.__ModuleLoader__.load({
             ctx.slots.subscribe?.('conversation.view', fn),
             ctx.locale.subscribe(fn),
             ctx.get('configForms')?.developerTools?.enabled?.subscribe?.(fn),
-          ].filter(f => typeof f === 'function')
+          ].filter(isFn)
           return () => { for (const off of offs) off() }
         }
 
@@ -1928,8 +1915,8 @@ window.__ModuleLoader__.load({
             pick(task, { span, inputActions } = {}) {
               if (!task?.identifier) return
               const text = `${task.identifier} `
-              if (typeof inputActions?.insertText === 'function') inputActions.insertText(text, span ?? inputActions.captureInsertion?.())
-              else if (typeof inputActions?.setDraft === 'function') inputActions.setDraft(text)
+              if (isFn(inputActions?.insertText)) inputActions.insertText(text, span ?? inputActions.captureInsertion?.())
+              else if (isFn(inputActions?.setDraft)) inputActions.setDraft(text)
             },
           }), 'task-board: hash menu')
         }
@@ -2031,7 +2018,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-hm-menu,.tbc-modal{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover);--er:var(--dsw-alias-state-error-primary);--pr:var(--dsw-alias-state-business-primary);--fg:var(--dsw-alias-label-on-color);--rs:var(--dsw-radius-sm);--rm:var(--dsw-radius-md);--rx:var(--dsw-radius-xs);--f12:var(--dsw-font-xxs-12)}.tbc-bd,.tbc-pg,[data-tbc-row] [data-row-part=detail],.tbc-sh{font-variant-numeric:tabular-nums}.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick,.tbc-hm-menu{display:flex;flex-direction:column}.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick{min-width:0}.tbc-r,.tbc-tv-pills,.tbc-props,.tbc-quick-acts,.tbc-gen-err,.tbc-hm-item{display:flex;align-items:center;gap:6px}.tbc-r,.tbc-gen-err{min-width:0}.tbc-e,.tbc-hm-name,.tbc-hm-desc{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-meta,.tbc-hm-fast{display:inline-flex;align-items:center}.tbc-bd,.tbc-ckw,.tbc-bb,.tbc-dx,.tbc-ac{justify-content:center}.tbc-sr,.tbc-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.tbc-sep,.tbc-dt,.tbc-scn,.tbc-ckw,.tbc-di,.tbc-sp,.tbc-ds,.tbc-dx,.tbc-hm-hash,.tbc-hm-name,.tbc-hm-meta{flex:none}.tbc-sep{width:2px;height:2px;margin:0 8px;border-radius:50%;background:var(--dsw-alias-label-caption)}.tbc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.tbc-sum.is-e,.tbc-er,.tbc-t[data-error]{color:var(--er)}.tbc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.tbc-tv-body{gap:6px;margin:4px 0 4px 4px}.tbc-tv-pills{flex-wrap:wrap}.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-item{cursor:pointer}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-di{white-space:nowrap}.tbc-tv-pill,.tbc-ins,.tbc-gen.is-ready,.tbc-gen-err,.tbc-dp,.tbc-ac{border-radius:var(--rs)}.tbc-pg,.tbc-pill-sel.is-muted,.tbc-sh,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-title,.tbc-hm-meta,.tbc-hm-desc{color:var(--c3)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-quick{background:var(--bg1)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb{border:.5px solid var(--b2)}.tbc-tv-pill{gap:4px;height:22px;padding:0 8px;color:var(--c1);font:inherit;font-size:11.5px}.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.tbc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.tbc-is::-webkit-scrollbar{width:6px;height:6px}.tbc-is::-webkit-scrollbar-track{margin:6px 0;background:0 0}.tbc-is::-webkit-scrollbar-thumb{border-radius:999px;background:var(--b2)}.tbc-idv{grid-column:1/-1;height:.5px;background:var(--b2)}.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.tbc-t{white-space:pre-wrap;word-break:break-word;color:var(--c2)}.tbc-ins{gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);background:0 0;color:var(--c2);font:inherit;font-size:12px;transition:opacity 120ms,background-color 120ms,color 120ms}.tbc-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-weight:600;font-size:11px;line-height:1}.tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--f12)}.tbc-pg.is-ready{color:var(--pr)}.tbc-dt{width:7px;height:7px;border-radius:50%}.tbc-dt-row{width:8px;height:8px}[data-task-board-section] .tbc-tr{color:var(--c2)}[data-task-board-section] .tbc-tr [data-row-part=icon]{color:var(--c3)}[data-task-board-section] :is(.tbc-gen-act,.tbc-gen) [data-row-part=icon]{color:var(--pr)}[data-task-board-section] .tbc-gen.is-ready{background:var(--dsw-alias-state-business-tertiary)}.tbc-gen-err{padding:4px 6px;margin-bottom:2px;background:var(--dsw-alias-interactive-bg-hover-danger)}[data-task-board-section] .tbc-dn{color:var(--c3);text-decoration:line-through}.tbc-pill-sel,.tbc-dk,.tbc-dp{overflow:hidden}.tbc-pill-sel,.tbc-t,.tbc-dp{min-width:0}.tbc-pill-sel{gap:5px;height:24px;padding:0 7px;border-radius:var(--rx);color:var(--c1);font:var(--f12);max-width:100%}.tbc-props{flex-wrap:wrap;padding:0 6px 4px 30px}.tbc-gr{margin-top:4px;padding-top:4px;border-top:.5px solid var(--b1)}.tbc-ls{margin:0;padding:0;list-style:none}.tbc-sh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;padding:0 6px 2px;font:var(--f12)}.tbc-scn{opacity:.85}.tbc-ckw{position:relative;z-index:1;width:16px;height:16px}.tbc-ck{gap:0;line-height:0}.tbc-ra{gap:4px}.tbc-bb{height:22px;padding:0 8px;border-radius:var(--rx);color:var(--c2);font:var(--f12);font-weight:500;line-height:1;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}.tbc-bb-d{border-color:transparent;background:var(--er);color:var(--fg)}.tbc-quick,.tbc-hm-menu,.tbc-hm-item{border-radius:var(--rm)}[role=dialog].tbc-modal,.tbc-modal *,.tbc-modal *::before,.tbc-modal *::after,.tbc-hm-menu{box-sizing:border-box}.tbc-quick{gap:6px;margin:2px 0 4px;padding:6px;border:.5px solid var(--b1)}.tbc-quick-acts{flex-wrap:wrap}[role=presentation]:has(>.tbc-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}[role=dialog].tbc-modal{width:min(500px,100%);max-height:100%}[role=dialog].tbc-modal.tbc-modal-sm{width:min(420px,100%)}.tbc-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}.tbc-modal-content,.tbc-hm-menu{overflow-y:auto;overscroll-behavior:contain}.tbc-modal-content{min-height:0}.tbc-input.tbc-input{display:flex;width:100%;min-width:0}.tbc-quick .tbc-input{flex:1 1 0;width:auto}.tbc-dk{flex:0 1 auto;min-width:84px;max-width:280px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-item{border:0;background:0 0}.tbc-dp{gap:5px;max-width:100%;padding:0 7px;font:inherit;line-height:inherit}.tbc-di{font-weight:500;color:var(--c2)}.tbc-sp{color:var(--b2)}.tbc-dx,.tbc-ac{padding:0}.tbc-dx{width:20px;height:20px;border-radius:var(--rx)}.tbc-ac{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px))}.tbc-er{margin:0;font-size:12px}.tbc-hm-anchor{display:none}.tbc-hm-menu{position:absolute;inset:auto 0 calc(100% + 4px) 0;z-index:68;max-height:min(320px,45dvh);padding:4px;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--b1)}.tbc-hm-title{padding:5px 8px 2px;font-size:11px;line-height:15px}.tbc-hm-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--b1)}.tbc-hm-item{width:100%;min-height:34px;padding:6px 8px;color:var(--c1);font:inherit;font-size:13px;line-height:20px;text-align:left}.tbc-hm-item[aria-selected=true]{background:var(--hv)}.tbc-hm-hash{width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--c3))}.tbc-hm-name{max-width:55%}.tbc-hm-meta{gap:4px;font-size:12px}.tbc-hm-fast{color:var(--dsw-alias-state-warn-primary)}.tbc-hm-desc{flex:1;text-align:right;font-size:12px}@media (hover:hover){.tbc-ins{opacity:0}[data-inspect-scope]:hover .tbc-ins,[data-inspect-scope]:focus-within .tbc-ins,.tbc-ins:focus-visible{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act]) .tbc-ra,[data-tbc-row=subtask] .tbc-ra:not(.is-open){display:none}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act],[data-tbc-row=subtask]):is(:hover,:focus-within) .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-bb-d:hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--er) 86%,var(--c1));color:var(--fg)}:is(.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):hover{background:var(--hv);color:var(--c1)}.tbc-dx-d:hover{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@media (pointer:coarse){.tbc-ins{opacity:1}.tbc-bb{height:26px;padding:0 10px}.tbc-dx{width:28px;height:28px}.tbc-pill-sel{height:30px}}@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input{font-size:16px}}@media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@container (max-width:460px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@media (prefers-reduced-motion:reduce){.tbc-ins,.tbc-bb{transition:none}}:is(.tbc-ins,.tbc-bb,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--pr));outline-offset:1px}` },
+      'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-hm-menu,.tbc-modal{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover);--er:var(--dsw-alias-state-error-primary);--pr:var(--dsw-alias-state-business-primary);--fg:var(--dsw-alias-label-on-color);--rs:var(--dsw-radius-sm);--rm:var(--dsw-radius-md);--rx:var(--dsw-radius-xs);--f12:var(--dsw-font-xxs-12)}.tbc-bd,.tbc-pg,[data-tbc-row] [data-row-part=detail],.tbc-sh{font-variant-numeric:tabular-nums}.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick,.tbc-hm-menu{display:flex;flex-direction:column}.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick{min-width:0}.tbc-r,.tbc-tv-pills,.tbc-props,.tbc-quick-acts,.tbc-gen-err,.tbc-hm-item{display:flex;align-items:center;gap:6px}.tbc-r,.tbc-gen-err{min-width:0}.tbc-e,.tbc-hm-name,.tbc-hm-desc{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-meta,.tbc-hm-fast{display:inline-flex;align-items:center}.tbc-bd,.tbc-ckw,.tbc-bb,.tbc-dx,.tbc-ac{justify-content:center}.tbc-sr,.tbc-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.tbc-sep,.tbc-dt,.tbc-scn,.tbc-ckw,.tbc-di,.tbc-sp,.tbc-ds,.tbc-dx,.tbc-hm-hash,.tbc-hm-name,.tbc-hm-meta{flex:none}.tbc-sep{width:2px;height:2px;margin:0 8px;border-radius:50%;background:var(--dsw-alias-label-caption)}.tbc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.tbc-sum.is-e,.tbc-er,.tbc-t[data-error]{color:var(--er)}.tbc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.tbc-tv-body{gap:6px;margin:4px 0 4px 4px}.tbc-tv-pills{flex-wrap:wrap}.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-item{cursor:pointer}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-di{white-space:nowrap}.tbc-tv-pill,.tbc-ins,.tbc-gen.is-ready,.tbc-gen-err,.tbc-dp,.tbc-ac{border-radius:var(--rs)}.tbc-pg,.tbc-pill-sel.is-muted,.tbc-sh,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-title,.tbc-hm-meta,.tbc-hm-desc{color:var(--c3)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-quick{background:var(--bg1)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb{border:.5px solid var(--b2)}.tbc-tv-pill{gap:4px;height:22px;padding:0 8px;color:var(--c1);font:inherit;font-size:11.5px}.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.tbc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.tbc-is::-webkit-scrollbar{width:6px;height:6px}.tbc-is::-webkit-scrollbar-track{margin:6px 0;background:0 0}.tbc-is::-webkit-scrollbar-thumb{border-radius:999px;background:var(--b2)}.tbc-idv{grid-column:1/-1;height:.5px;background:var(--b2)}.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.tbc-t{white-space:pre-wrap;word-break:break-word;color:var(--c2)}.tbc-ins{gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);background:0 0;color:var(--c2);font:inherit;font-size:12px;transition:opacity 120ms,background-color 120ms,color 120ms}.tbc-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-weight:600;font-size:11px;line-height:1}.tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--f12)}.tbc-pg.is-ready{color:var(--pr)}.tbc-dt{width:7px;height:7px;border-radius:50%}.tbc-dt-row{width:8px;height:8px}.tbc-sc .tbc-tr{color:var(--c2)}.tbc-sc .tbc-tr [data-row-part=icon]{color:var(--c3)}.tbc-sc :is(.tbc-gen-act,.tbc-gen) [data-row-part=icon]{color:var(--pr)}.tbc-sc .tbc-gen.is-ready{background:var(--dsw-alias-state-business-tertiary)}.tbc-gen-err{padding:4px 6px;margin-bottom:2px;background:var(--dsw-alias-interactive-bg-hover-danger)}.tbc-sc .tbc-dn{color:var(--c3);text-decoration:line-through}.tbc-pill-sel,.tbc-dk,.tbc-dp{overflow:hidden}.tbc-pill-sel,.tbc-t,.tbc-dp{min-width:0}.tbc-pill-sel{gap:5px;height:24px;padding:0 7px;border-radius:var(--rx);color:var(--c1);font:var(--f12);max-width:100%}.tbc-props{flex-wrap:wrap;padding:0 6px 4px 30px}.tbc-gr{margin-top:4px;padding-top:4px;border-top:.5px solid var(--b1)}.tbc-ls{margin:0;padding:0;list-style:none}.tbc-sh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;padding:0 6px 2px;font:var(--f12)}.tbc-scn{opacity:.85}.tbc-ckw{position:relative;z-index:1;width:16px;height:16px}.tbc-ck{gap:0;line-height:0}.tbc-ra{gap:4px}.tbc-bb{height:22px;padding:0 8px;border-radius:var(--rx);color:var(--c2);font:var(--f12);font-weight:500;line-height:1;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}.tbc-bb-d{border-color:transparent;background:var(--er);color:var(--fg)}.tbc-quick,.tbc-hm-menu,.tbc-hm-item{border-radius:var(--rm)}[role=dialog].tbc-modal,.tbc-modal :is(*,*::before,*::after),.tbc-hm-menu{box-sizing:border-box}.tbc-quick{gap:6px;margin:2px 0 4px;padding:6px;border:.5px solid var(--b1)}.tbc-quick-acts{flex-wrap:wrap}[role=presentation]:has(>.tbc-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}[role=dialog].tbc-modal{width:min(500px,100%);max-height:100%}[role=dialog].tbc-modal.tbc-modal-sm{width:min(420px,100%)}.tbc-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}.tbc-modal-content,.tbc-hm-menu{overflow-y:auto;overscroll-behavior:contain}.tbc-modal-content{min-height:0}.tbc-input.tbc-input{display:flex;width:100%;min-width:0}.tbc-quick .tbc-input{flex:1 1 0;width:auto}.tbc-dk{flex:0 1 auto;min-width:84px;max-width:280px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-item{border:0;background:0 0}.tbc-dp{gap:5px;max-width:100%;padding:0 7px;font:inherit;line-height:inherit}.tbc-di{font-weight:500;color:var(--c2)}.tbc-sp{color:var(--b2)}.tbc-dx,.tbc-ac{padding:0}.tbc-dx{width:20px;height:20px;border-radius:var(--rx)}.tbc-ac{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px))}.tbc-er{margin:0;font-size:12px}.tbc-hm-anchor{display:none}.tbc-hm-menu{position:absolute;inset:auto 0 calc(100% + 4px) 0;z-index:68;max-height:min(320px,45dvh);padding:4px;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--b1)}.tbc-hm-title{padding:5px 8px 2px;font-size:11px;line-height:15px}.tbc-hm-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--b1)}.tbc-hm-item{width:100%;min-height:34px;padding:6px 8px;color:var(--c1);font:inherit;font-size:13px;line-height:20px;text-align:left}.tbc-hm-item[aria-selected=true]{background:var(--hv)}.tbc-hm-hash{width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--c3))}.tbc-hm-name{max-width:55%}.tbc-hm-meta{gap:4px;font-size:12px}.tbc-hm-fast{color:var(--dsw-alias-state-warn-primary)}.tbc-hm-desc{flex:1;text-align:right;font-size:12px}@media (hover:hover){.tbc-ins{opacity:0}[data-inspect-scope]:hover .tbc-ins,[data-inspect-scope]:focus-within .tbc-ins,.tbc-ins:focus-visible{opacity:1}.tbc-sc .tbc-tr:hover{color:var(--c1)}.tbc-sc .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act]) .tbc-ra,[data-tbc-row=subtask] .tbc-ra:not(.is-open){display:none}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act],[data-tbc-row=subtask]):is(:hover,:focus-within) .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-bb-d:hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--er) 86%,var(--c1));color:var(--fg)}:is(.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):hover{background:var(--hv);color:var(--c1)}.tbc-dx-d:hover{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@media (pointer:coarse){.tbc-ins{opacity:1}.tbc-bb{height:26px;padding:0 10px}.tbc-dx{width:28px;height:28px}.tbc-pill-sel{height:30px}}@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input{font-size:16px}}@media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@container (max-width:460px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@media (prefers-reduced-motion:reduce){.tbc-ins,.tbc-bb{transition:none}}:is(.tbc-ins,.tbc-bb,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--pr));outline-offset:1px}` },
     },
   }),
 })

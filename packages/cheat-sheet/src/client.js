@@ -790,7 +790,7 @@ window.__ModuleLoader__.load({
 
       const focusSession = sessionId => {
         try {
-          ctx.get('layout')?.selectPanel?.('conversation')
+          ctx.get('layout')?.selectPanel?.(null)
           const actx = sessionId ? ctx.get('sessions')?.scope?.(sessionId) : null
           const input = actx ? ctx.get('conversation')?.input?.for?.(actx) : null
           input?.focus?.()
@@ -808,12 +808,14 @@ window.__ModuleLoader__.load({
         return true
       }
 
-      const openHub = opts => {
+      const openHub = (opts, switchPanel = true) => {
         pendingFocus = opts ? { ...opts, seq: Date.now() } : { seq: Date.now() }
         emit()
-        try {
-          ctx.get('layout')?.selectPanel?.(PANEL_ID)
-        } catch {}
+        if (switchPanel) {
+          try {
+            ctx.get('layout')?.selectPanel?.(PANEL_ID)
+          } catch {}
+        }
       }
 
       const consumePendingFocus = () => {
@@ -902,7 +904,7 @@ window.__ModuleLoader__.load({
           }))
           const pendingNav = navBus.peek(PANEL_ID)
           if (pendingNav && Date.now() - pendingNav.ts < 15000) {
-            store.openHub(pendingNav.target ?? null)
+            store.openHub(pendingNav.target ?? null, false)
           }
         }
 
