@@ -119,6 +119,12 @@ export class Connector {
     this.onFacetsChange?.()
   }
 
+  clearLiveSessionState(sessionId) {
+    if (typeof sessionId !== 'string') return
+    this.pendingAttention.delete(sessionId)
+    this.mountedSessions.delete(sessionId)
+  }
+
   clearSessionState(sessionId) {
     if (typeof sessionId !== 'string') return
     this.pendingAttention.delete(sessionId)

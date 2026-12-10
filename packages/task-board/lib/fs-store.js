@@ -4001,8 +4001,10 @@ export function createBoardFsStore({
   const startWatching = async () => {
     if (disposed || watchers.length > 0) return
     for (const subdir of ['schema', 'tasks', 'sessions', 'routines']) {
+      if (disposed) return
       const dirPath = canonicalSubdir(subdir)
       await mkdir(dirPath, { recursive: true })
+      if (disposed) return
       try {
         const watcher = watch(dirPath, { persistent: false }, (_eventType, filename) => {
           if (typeof filename === 'string' && filename) {

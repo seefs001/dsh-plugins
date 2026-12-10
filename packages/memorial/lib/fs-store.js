@@ -2602,8 +2602,9 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     const subPath = join(canonicalRoot, subdirName)
     try {
       const info = await stat(subPath)
+      if (disposed || dirWatchers.has(subdirName)) return
       if (!info.isDirectory()) return
-      const w = watch(subPath, (_eventType, filename) => {
+      const w = watch(subPath, { persistent: false }, (_eventType, filename) => {
         if (typeof filename === 'string' && filename) {
           scheduleWatchedPath(join(subdirName, filename))
         }
@@ -2619,16 +2620,19 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
   const startWatching = async () => {
     if (disposed || rootWatcher) return
     await mkdir(root, { recursive: true })
+    if (disposed || rootWatcher) return
     canonicalRoot = await canonicalizeNearest(root)
+    if (disposed || rootWatcher) return
     try {
-      rootWatcher = watch(canonicalRoot, { recursive: true }, (_eventType, filename) => {
+      rootWatcher = watch(canonicalRoot, { recursive: true, persistent: false }, (_eventType, filename) => {
         if (typeof filename === 'string' && filename) scheduleWatchedPath(filename)
       })
       rootWatcher.on('error', error => {
         logger?.warn?.(`memorial: fs.watch error: ${error?.message ?? error}`)
       })
     } catch {
-      rootWatcher = watch(canonicalRoot, (_eventType, filename) => {
+      if (disposed || rootWatcher) return
+      rootWatcher = watch(canonicalRoot, { persistent: false }, (_eventType, filename) => {
         if (typeof filename !== 'string' || !filename) return
         if (filename === '_index.yaml') {
           scheduleWatchedPath(filename)
@@ -2641,9 +2645,12 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
       rootWatcher.on('error', () => {})
       try {
         const entries = await readdir(canonicalRoot, { withFileTypes: true })
+        if (disposed) return
         for (const entry of entries) {
+          if (disposed) return
           if (entry.isDirectory() && (VALID_ID_RE.test(entry.name) || DRAFT_DIR_RE.test(entry.name))) {
             await attachFallbackDirWatcher(entry.name)
+            if (disposed) return
           }
         }
       } catch {}

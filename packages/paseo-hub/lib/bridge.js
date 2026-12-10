@@ -589,6 +589,16 @@ export class HubBridge {
   }
 
   async sessionExists(sessionId) {
+    if (this.ctx.agents?.get?.(sessionId) !== undefined) return true
+    const sessionQuery = this.ctx.get?.('sessionQuery')
+    if (typeof sessionQuery?.readSession === 'function') {
+      try {
+        const record = await sessionQuery.readSession(sessionId)
+        return Boolean(record && (record.header || record.session || Array.isArray(record.events)))
+      } catch {
+        return false
+      }
+    }
     try {
       const found = await this.ctx.sessionController.resolveAgent(sessionId)
       return !('error' in found)
@@ -629,9 +639,17 @@ export class HubBridge {
 
   recordMessageId(sessionId, messageId, responsePayload) {
     let seen = this.recentMessageIds.get(sessionId)
-    if (!seen) {
+    if (seen) {
+      this.recentMessageIds.delete(sessionId)
+      this.recentMessageIds.set(sessionId, seen)
+    } else {
       seen = new Map()
       this.recentMessageIds.set(sessionId, seen)
+      while (this.recentMessageIds.size > 300) {
+        const oldestSession = this.recentMessageIds.keys().next().value
+        if (oldestSession === undefined) break
+        this.recentMessageIds.delete(oldestSession)
+      }
     }
     seen.delete(messageId)
     seen.set(messageId, responsePayload)

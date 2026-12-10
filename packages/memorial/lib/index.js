@@ -19,6 +19,7 @@ import { attachDshFsHostRuntime } from './dsh-fs.js'
 import { createMemorialFsStore, getMemorialDirPath } from './fs-store.js'
 import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession, resolveBackgroundRoute, resolveRouteLabel, resolveSessionRoute } from './generator.js'
 import { createRuntimeTracker } from './runtime.js'
+import { attachSessionLifecycleBus, setBoundedMap } from './session-lifecycle.js'
 import { SKILL_CONTENT, SKILL_DESCRIPTION, SKILL_NAME, SKILL_WHEN_TO_USE } from './skill.js'
 import {
   ATTACHMENT_KINDS,
@@ -62,6 +63,9 @@ export const READ_TOOL = 'memorial_read'
 export const BOARD_TOOL = 'memorial_board'
 export const SOURCE_KIND = 'memorial'
 export const PROVIDER_NAME = 'dsh-memorial'
+export const MEMORIAL_BRIDGE_KEY = Symbol.for('dsh-plugins.memorial.v1')
+
+const MAX_PENDING_DISPATCH_SESSIONS = 200
 
 const MAX_BODY_BYTES = 256 * 1024
 const MAX_OP_BODY_BYTES = 1024 * 1024
@@ -234,8 +238,12 @@ export function apply(ctx) {
   const pendingDispatches = new Map()
   const enqueuePendingDispatch = (sessionId, entry) => {
     const queue = pendingDispatches.get(sessionId)
-    if (queue) queue.push(entry)
-    else pendingDispatches.set(sessionId, [entry])
+    if (queue) {
+      queue.push(entry)
+      setBoundedMap(pendingDispatches, sessionId, queue, MAX_PENDING_DISPATCH_SESSIONS)
+    } else {
+      setBoundedMap(pendingDispatches, sessionId, [entry], MAX_PENDING_DISPATCH_SESSIONS)
+    }
   }
   const shiftPendingDispatch = sessionId => {
     const queue = pendingDispatches.get(sessionId)
@@ -340,11 +348,116 @@ export function apply(ctx) {
   registerMount(fsStore.root)
 
   const runtime = createRuntimeTracker(ctx)
+  const lifecycle = attachSessionLifecycleBus(ctx)
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    for (const sid of sessionIds) pendingDispatches.delete(sid)
+  })
 
   const runOp = (op, opCtx = {}) => mutate(current => applyNormalizedOp(current, op, opCtx))
 
+  const memorialService = {
+    version: 1,
+    async createMemorial(input = {}, opCtx = {}) {
+      await ready
+      const title = typeof input.title === 'string' ? input.title.trim() : ''
+      if (!title) throw new OpError('title is required')
+      const rawOptions = Array.isArray(input.options)
+        ? input.options
+            .map(item => (typeof item === 'string'
+              ? { title: item.trim(), description: '' }
+              : (item && typeof item === 'object' && typeof item.title === 'string'
+                ? {
+                    title: item.title.trim(),
+                    description: typeof item.description === 'string' ? item.description.trim() : '',
+                    recommended: Boolean(item.recommended),
+                  }
+                : null)))
+            .filter(item => item && item.title)
+        : []
+      const sections = Array.isArray(input.sections) && input.sections.length > 0
+        ? input.sections
+        : (rawOptions.length > 0
+            ? [{
+                id: 'sec_decision',
+                type: 'decision',
+                title: 'Options',
+                prompt: typeof input.decisionPrompt === 'string' && input.decisionPrompt.trim()
+                  ? input.decisionPrompt.trim()
+                  : 'Choose the preferred option',
+                multiSelect: Boolean(input.multiSelect),
+                options: rawOptions.map((opt, idx) => ({
+                  id: `opt_${idx + 1}`,
+                  title: opt.title,
+                  description: opt.description ?? '',
+                  recommended: opt.recommended ?? idx === 0,
+                })),
+              }]
+            : [])
+      const conclusion = typeof input.conclusion === 'string' && input.conclusion.trim()
+        ? input.conclusion.trim()
+        : (typeof input.summary === 'string' && input.summary.trim() ? input.summary.trim().slice(0, 240) : title)
+      const body = typeof input.body === 'string' && input.body.trim()
+        ? input.body.trim()
+        : (typeof input.summary === 'string' && input.summary.trim() ? input.summary.trim() : 'Decision brief awaiting owner review.')
+      const { state, result } = await runOp({
+        action: 'submit',
+        createNew: true,
+        title,
+        body,
+        conclusion,
+        summary: {
+          conclusion,
+          ...(typeof input.impact === 'string' && input.impact.trim() ? { impact: input.impact.trim() } : {}),
+          ...(typeof input.unverified === 'string' && input.unverified.trim() ? { unverified: input.unverified.trim() } : {}),
+          ...(sections.length > 0 ? { decisionPrompt: sections[0].prompt ?? 'Choose the preferred option' } : {}),
+        },
+        sections,
+        author: input.author ?? opCtx.author ?? 'agent',
+        ...(typeof input.sessionId === 'string' && input.sessionId.trim() ? { sessionId: input.sessionId.trim() } : {}),
+        ...(typeof input.sessionTitle === 'string' && input.sessionTitle.trim() ? { sessionTitle: input.sessionTitle.trim() } : {}),
+        ...(typeof input.workspacePath === 'string' && input.workspacePath.trim() ? { workspacePath: input.workspacePath.trim() } : {}),
+        ...(typeof input.reviewStatus === 'string' ? { reviewStatus: input.reviewStatus } : {}),
+      }, {
+        author: opCtx.author ?? 'agent',
+        sessionId: opCtx.sessionId ?? input.sessionId ?? '',
+        cwd: opCtx.cwd ?? input.workspacePath ?? '',
+      })
+      const memorial = result?.memorial
+      if (!memorial?.id) throw new OpError('Failed to create memorial')
+      const briefPath = join(getMemorialDirPath(memorial.id), 'brief.md')
+      return {
+        ok: true,
+        id: memorial.id,
+        memId: memorial.id,
+        rev: memorial.rev ?? 1,
+        version: memorial.currentVersion ?? 1,
+        reviewStatus: memorial.reviewStatus,
+        briefPath,
+        memorial,
+        stateRev: state.rev,
+      }
+    },
+    async getState() {
+      return readState()
+    },
+    getMemorialDir(memorialId) {
+      return getMemorialDirPath(memorialId)
+    },
+  }
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('memorial', memorialService)
+  }
+  globalThis[MEMORIAL_BRIDGE_KEY] = memorialService
+  ctx.effect(() => () => {
+    if (globalThis[MEMORIAL_BRIDGE_KEY] === memorialService) {
+      delete globalThis[MEMORIAL_BRIDGE_KEY]
+    }
+  }, 'memorial: bridge service')
+
   ctx.effect(() => async () => {
     closed = true
+    lifecycle.dispose()
+    runtime.dispose()
     disposeMount()
     fsStore.dispose()
     pendingDispatches.clear()

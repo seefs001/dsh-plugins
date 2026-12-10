@@ -1150,9 +1150,7 @@ window.__ModuleLoader__.load({
       function openSession(sessionId, view = 'chat', viewLabel = '') {
         if (!sessionId) return
         const uiWorkspace = ctx.get?.('uiWorkspace')
-        const sessions = ctx.get?.('sessions')
         if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(sessionId)
-        else if (typeof sessions?.open === 'function') sessions.open(sessionId)
         ctx.layout?.selectPanel?.(null)
         if (view) switchConversationView(sessionId, view, '', null, viewLabel)
       }

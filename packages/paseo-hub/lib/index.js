@@ -16,11 +16,10 @@ import {
 } from './http.js'
 import { primeHostMachineKind } from './machine.js'
 import { Schema } from './runtime.js'
+import { attachSessionLifecycleBus } from './session-lifecycle.js'
 import {
   HUB_SERVER,
   formatError,
-  hasActiveSubagents,
-  hasPendingInbox,
   resolveHubRunSessionId,
 } from './shared.js'
 import { DOMAIN_SPEC, Journal, RunSecretStore, RunStore, openDomain } from './store.js'
@@ -172,9 +171,8 @@ export function apply(ctx, config) {
   })
   const toolCalls = new WeakMap()
   const outcomeWrites = new Map()
-  const turnEpochs = new Map()
-  const waitingSubagents = new Map()
   const facetsBus = getSessionFacetsBus()
+  const lifecycle = attachSessionLifecycleBus(ctx)
   let closing = false
 
   const emitFacetsChange = () => {
@@ -183,15 +181,7 @@ export function apply(ctx, config) {
   }
 
   const clearTurnTracking = sessionId => {
-    turnEpochs.delete(sessionId)
-    waitingSubagents.delete(sessionId)
-  }
-
-  const nextEpoch = sessionId => {
-    const next = (turnEpochs.get(sessionId) ?? 0) + 1
-    turnEpochs.delete(sessionId)
-    turnEpochs.set(sessionId, next)
-    return next
+    connector?.clearSessionState(sessionId)
   }
 
   const enqueueOutcome = (sessionId, event) => {
@@ -200,50 +190,10 @@ export function apply(ctx, config) {
     void next.then(() => { if (outcomeWrites.get(sessionId) === next) outcomeWrites.delete(sessionId) })
   }
 
-  const deferTurnComplete = (sessionId, agent, event, epoch) => {
-    const subagents = ctx.get?.('subagents')
-    if (typeof subagents?.waitForTreeWork !== 'function') return false
-    waitingSubagents.delete(sessionId)
-    waitingSubagents.set(sessionId, epoch)
-    let waitPromise
-    try {
-      const waits = [Promise.resolve(subagents.waitForTreeWork(agent))]
-      if (typeof agent.whenIdle === 'function') waits.push(Promise.resolve(agent.whenIdle()))
-      waitPromise = Promise.all(waits)
-    } catch {
-      if (waitingSubagents.get(sessionId) === epoch) waitingSubagents.delete(sessionId)
-      return false
-    }
-    void waitPromise.then(() => {
-      if (closing) return
-      if (waitingSubagents.get(sessionId) === epoch) waitingSubagents.delete(sessionId)
-      if (turnEpochs.get(sessionId) !== epoch) return
-      const live = ctx.agents?.get?.(sessionId)
-      if (live === agent && (live.status === 'running' || hasPendingInbox(live))) return
-      turnEpochs.delete(sessionId)
-      connector?.bridge?.onSessionEvent(sessionId, event)
-      enqueueOutcome(sessionId, event)
-      connector?.bridge?.onStatus(sessionId)
-    }, error => {
-      if (closing) return
-      if (waitingSubagents.get(sessionId) === epoch) waitingSubagents.delete(sessionId)
-      if (turnEpochs.get(sessionId) !== epoch) return
-      turnEpochs.delete(sessionId)
-      const failedEvent = {
-        type: 'turn/end',
-        data: { reason: { kind: 'error', error: { message: formatError(error) || 'Subagent wait failed' } } },
-      }
-      connector?.bridge?.onSessionEvent(sessionId, failedEvent)
-      enqueueOutcome(sessionId, failedEvent)
-      connector?.bridge?.onStatus(sessionId)
-    })
-    return true
-  }
-
   const liveOf = run => {
     const live = ctx.agents.get(run.sessionId)
     return {
-      running: live?.status === 'running' || waitingSubagents.has(run.sessionId) || hasPendingInbox(live) || hasActiveSubagents(ctx, live),
+      running: lifecycle.bus.isRunning(run.sessionId, live, ctx),
       archived: ctx.workspaceRegistry?.archivedSessionIds?.includes(run.sessionId) === true,
     }
   }
@@ -342,8 +292,7 @@ export function apply(ctx, config) {
 
   ctx.effect(() => async () => {
     closing = true
-    turnEpochs.clear()
-    waitingSubagents.clear()
+    lifecycle.dispose()
     unregisterPaseoFacets?.()
     unregisterPaseoFacets = null
     unregisterMount?.()
@@ -365,17 +314,58 @@ export function apply(ctx, config) {
     if (store?.bySession(agent.id) !== undefined) connector?.bridge?.onStatus(agent.id)
   })
 
-  ctx.on('session/disposed', session => {
-    const sessionId = session?.header?.id ?? session?.id
-    if (typeof sessionId !== 'string') return
-    clearTurnTracking(sessionId)
-    connector?.clearSessionState(sessionId)
+  lifecycle.on('lifecycle/session-disposed', ({ sessionId }) => {
+    if (!sessionId) return
+    connector?.clearLiveSessionState(sessionId)
     emitFacetsChange()
+  })
+
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    for (const sessionId of sessionIds) {
+      connector?.clearSessionState(sessionId)
+    }
+    emitFacetsChange()
+  })
+
+  lifecycle.on('turn/start', ({ sessionId, event }) => {
+    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+    emitFacetsChange()
+    if (event) {
+      connector?.bridge?.onSessionEvent(sessionId, event)
+      enqueueOutcome(sessionId, event)
+    }
+  })
+
+  lifecycle.on('turn/end', ({ sessionId, event, outcome }) => {
+    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+    if (outcome === 'completed' || outcome === 'pending_inbox' || outcome === 'waiting_subagents') return
+    if (event) {
+      connector?.bridge?.onSessionEvent(sessionId, event)
+      enqueueOutcome(sessionId, event)
+    }
+  })
+
+  lifecycle.on('turn/ready', ({ sessionId, event, deferredFromSubagents }) => {
+    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+    const synthetic = event ?? { type: 'turn/end', data: { reason: { kind: 'completed' } } }
+    connector?.bridge?.onSessionEvent(sessionId, synthetic)
+    enqueueOutcome(sessionId, synthetic)
+    if (deferredFromSubagents) connector?.bridge?.onStatus(sessionId)
+  })
+
+  lifecycle.on('subagents/detached', ({ sessionId }) => {
+    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+    connector?.bridge?.onStatus(sessionId)
   })
 
   ctx.on('session/event', (session, event) => {
     const sessionId = session?.header?.id
     if (closing || sessionId === undefined || store?.bySession(sessionId) === undefined) return
+    if (event.type === 'turn/start') return
+    if (event.type === 'turn/end') {
+      toolCalls.delete(session)
+      return
+    }
     let toolName
     if (event.type === 'tool/call') {
       const calls = toolCalls.get(session) ?? new Map()
@@ -385,26 +375,10 @@ export function apply(ctx, config) {
       const calls = toolCalls.get(session)
       toolName = calls?.get(event.data.message.toolCallId)
       calls?.delete(event.data.message.toolCallId)
-    } else if (event.type === 'turn/start') {
-      nextEpoch(sessionId)
-      waitingSubagents.delete(sessionId)
-      emitFacetsChange()
-    } else if (event.type === 'turn/end') {
-      toolCalls.delete(session)
-      const reason = event.data?.reason
-      const isNormal = reason?.kind !== 'error' && reason?.kind !== 'aborted'
-      const epoch = nextEpoch(sessionId)
-      waitingSubagents.delete(sessionId)
-      if (isNormal) {
-        const live = ctx.agents?.get?.(sessionId)
-        if (hasPendingInbox(live)) return
-        if (hasActiveSubagents(ctx, live) && deferTurnComplete(sessionId, live, event, epoch)) return
-      }
-      turnEpochs.delete(sessionId)
     }
     connector?.bridge?.onSessionEvent(sessionId, event, toolName)
     const finished = event.type === 'tool/result' && toolName === `mcp__${HUB_SERVER}__finish_execution` && event.data.message.isError !== true
-    if (!finished && event.type !== 'turn/start' && event.type !== 'turn/end') return
+    if (!finished) return
     enqueueOutcome(sessionId, event)
   })
 

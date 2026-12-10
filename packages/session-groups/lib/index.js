@@ -1,6 +1,7 @@
 import { attachDshFsHostRuntime } from './dsh-fs.js'
 import { createFacetCollector } from './facets.js'
 import { MOUNT_ID, createSessionGroupsFsStore, groupsEqual } from './fs-store.js'
+import { attachSessionLifecycleBus } from './session-lifecycle.js'
 import {
   MAX_DESCRIPTION,
   RULE_FIELD_DEFS,
@@ -607,26 +608,22 @@ export function apply(ctx, config) {
     }
   }
 
-  if (typeof ctx.on === 'function') {
-    ctx.on('session/event', (session, event) => {
-      const sid = session?.id ?? session?.header?.id
-      if (event?.type === 'turn/end' && typeof sid === 'string' && sid) {
-        triage.scheduleSessionTriage(sid)
-      }
-    })
-    ctx.on('workspace/session-archived', request => {
-      const ids = Array.isArray(request?.sessionIds)
-        ? request.sessionIds
-        : (typeof request?.sessionId === 'string' ? [request.sessionId] : [])
-      if (ids.length > 0) {
-        facetCollector.invalidate()
-        void triage.cleanupArchivedSessions(ids).catch(() => {})
-      }
-    })
-  }
+  const lifecycle = attachSessionLifecycleBus(ctx)
+  lifecycle.on('turn/end', ({ sessionId }) => {
+    if (typeof sessionId === 'string' && sessionId) {
+      triage.scheduleSessionTriage(sessionId)
+    }
+  })
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    if (sessionIds.length > 0) {
+      facetCollector.invalidate()
+      void triage.cleanupArchivedSessions(sessionIds).catch(() => {})
+    }
+  })
 
   ctx.effect(() => async () => {
     closed = true
+    lifecycle.dispose()
     facetCollector.dispose()
     fsStore?.dispose()
     await triage.dispose()

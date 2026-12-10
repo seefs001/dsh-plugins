@@ -8,6 +8,7 @@ import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './ds
 import { createBoardFsStore } from './fs-store.js'
 import { generateTaskTitle, generateTasksFromSession } from './generator.js'
 import { ABNORMAL_ATTENTION_REASONS, createRuntimeTracker, hasPendingInbox } from './runtime.js'
+import { attachSessionLifecycleBus } from './session-lifecycle.js'
 import {
   ASSET_MEDIA_TYPES,
   CANVAS_EXTENSIONS,
@@ -1619,6 +1620,7 @@ export function apply(ctx) {
         attentionReason: next.reason ?? null,
         detail: next.detail ?? null,
         frictionSignals: friction,
+        diagnostics: runtime.diagnosticsOf(sid),
         dispatchedBy: meta?.dispatchedBy ?? null,
         deskId: meta?.deskId ?? null,
         dispatchDepth: meta?.dispatchDepth ?? 0,
@@ -1646,17 +1648,25 @@ export function apply(ctx) {
       scheduleRuntimeNotify(sid)
     },
   })
+  const lifecycle = attachSessionLifecycleBus(ctx)
+  lifecycle.on('agent/disposed', ({ sessionId, reapingToCold }) => {
+    if (sessionId && !reapingToCold) pendingMidTurnSync.delete(sessionId)
+  })
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    for (const sid of sessionIds) {
+      pendingMidTurnSync.delete(sid)
+      injectedBySession.delete(sid)
+      dispatchedMeta.delete(sid)
+    }
+  })
   ctx.effect(() => () => {
     if (runtimeNotifyTimer) {
       clearTimeout(runtimeNotifyTimer)
       runtimeNotifyTimer = null
     }
+    lifecycle.dispose()
     runtime.dispose()
   }, 'task-board: runtime tracker')
-  ctx.on?.('agent/disposed', ({ agent }) => {
-    const sid = agent?.session?.id ?? agent?.id ?? ''
-    if (sid) pendingMidTurnSync.delete(sid)
-  })
 
   ctx.effect(() => {
     const timer = setInterval(() => {
@@ -1672,14 +1682,14 @@ export function apply(ctx) {
 
   async function resolveSessionInfo(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
-      return { cwd: '', session: null, events: null }
+      return { cwd: '', session: null, events: null, queriedDisk: false }
     }
     const agents = ctx.get?.('agents')
     const session = agents?.get?.(sessionId)?.session ?? ctx.get?.('sessions')?.get?.(sessionId) ?? null
     if (session) {
       const cwd = ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? ''
       const events = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : null
-      return { cwd, session, events }
+      return { cwd, session, events, queriedDisk: false }
     }
     const sessionQuery = ctx.get?.('sessionQuery')
     if (sessionQuery && typeof sessionQuery.readSession === 'function') {
@@ -1687,10 +1697,12 @@ export function apply(ctx) {
         const record = await sessionQuery.readSession(sessionId)
         const events = Array.isArray(record?.events) ? record.events : null
         const cwd = events?.findLast(event => event.type === 'workspace-root/change')?.data.cwd ?? record?.session?.cwd ?? ''
-        return { cwd, session: null, events }
-      } catch {}
+        return { cwd, session: null, events, queriedDisk: true }
+      } catch {
+        return { cwd: '', session: null, events: null, queriedDisk: true }
+      }
     }
-    return { cwd: '', session: null, events: null }
+    return { cwd: '', session: null, events: null, queriedDisk: false }
   }
 
   function extractMentionedTaskIds(state, sessionId, events) {
@@ -2776,7 +2788,7 @@ export function apply(ctx) {
         const sessionInfo = await resolveSessionInfo(sessionId)
         let events = Array.isArray(sessionInfo.events) ? sessionInfo.events : null
         let sessionCwd = sessionInfo.cwd || ''
-        if (events === null) {
+        if (events === null && !sessionInfo.queriedDisk) {
           const sq = ctx.get?.('sessionQuery')
           if (typeof sq?.readSession === 'function') {
             try {

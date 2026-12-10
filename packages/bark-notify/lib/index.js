@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve as resolvePath } from 'node:path'
+import { attachSessionLifecycleBus } from './session-lifecycle.js'
 
 export const name = 'bark-notify'
 export const inject = ['credentials', 'webServer', 'connection']
@@ -436,46 +437,16 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-function hasPendingInbox(agent) {
-  const inbox = agent?.inbox
-  if (!inbox) return false
-  if (inbox.hasPending === true) return true
-  return (inbox.nextTurn?.length ?? 0) > 0 || (inbox.nextStep?.length ?? 0) > 0
-}
-
-function hasActiveSubagents(ctx, agent) {
-  if (!agent || agent.session?.header?.origin === 'subagent') return false
-  const subagents = ctx.get?.('subagents')
-  if (typeof subagents?.capacityOf !== 'function') return false
-  try {
-    return (subagents.capacityOf(agent)?.running ?? 0) > 0
-  } catch {
-    return false
-  }
-}
-
 export async function apply(ctx, config) {
   const settings = settingsOf(config)
   const life = new AbortController()
   const activeTimers = new Set()
+  const attentionPending = new Map()
   const acpPending = new Map()
   const herdrPending = new Map()
-  const erroredTurns = new Map()
-  const turnEpochs = new Map()
   const recent = new Map()
   let closed = false
-
-  const nextEpoch = sid => {
-    const next = (turnEpochs.get(sid) ?? 0) + 1
-    turnEpochs.delete(sid)
-    turnEpochs.set(sid, next)
-    while (turnEpochs.size > DEDUPE_MAX) {
-      const oldest = turnEpochs.keys().next().value
-      if (oldest === undefined) break
-      turnEpochs.delete(oldest)
-    }
-    return next
-  }
+  const lifecycle = attachSessionLifecycleBus(ctx)
   let configMirrorTail = Promise.resolve()
   let auditTail = Promise.resolve()
 
@@ -586,10 +557,9 @@ export async function apply(ctx, config) {
     return false
   }
 
-  const scheduleNotification = (dedupeKey, buildPayload, signal, next, meta = {}) => {
-    const outcomePromise = next()
-    if (closed || !settings.enabled) return outcomePromise
-    if (signal?.aborted || shouldDedupe(dedupeKey)) return outcomePromise
+  const scheduleAttentionNotification = (key, sid, dedupeKey, buildPayload, signal, meta = {}) => {
+    if (closed || !settings.enabled) return
+    if (signal?.aborted || shouldDedupe(dedupeKey)) return
 
     const fire = () => {
       if (closed || signal?.aborted) return
@@ -607,16 +577,20 @@ export async function apply(ctx, config) {
     const cancel = () => {
       if (settled) return
       settled = true
+      if (key && attentionPending.get(key)?.cancel === cancel) attentionPending.delete(key)
       if (timer !== null) {
         clearTimeout(timer)
         activeTimers.delete(timer)
         timer = null
       }
-      signal?.removeEventListener('abort', cancel)
+      signal?.removeEventListener?.('abort', cancel)
     }
 
-    signal?.addEventListener('abort', cancel, { once: true })
-    void Promise.resolve(outcomePromise).then(cancel, cancel)
+    if (key) {
+      attentionPending.get(key)?.cancel?.()
+      attentionPending.set(key, { sid, cancel })
+    }
+    signal?.addEventListener?.('abort', cancel, { once: true })
 
     timer = setTimeout(() => {
       if (settled) return
@@ -625,36 +599,17 @@ export async function apply(ctx, config) {
     }, Math.max(0, settings.delayMs))
     timer.unref?.()
     activeTimers.add(timer)
-    return outcomePromise
   }
 
-  ctx.on('user-questions/request', (request, next) => {
-    if (!settings.enabled || !settings.notifyQuestions) return next()
-    const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const callId = request?.wait?.callId ?? ''
-    const dedupeKey = sid && callId ? `q:${sid}:${callId}` : ''
-    return scheduleNotification(
-      dedupeKey,
-      () => formatQuestionNotification(ctx, request, settings.includeContent),
-      request?.signal,
-      next,
-      { event: 'question', sessionId: sid },
-    )
-  }, { prepend: true })
-
-  ctx.on('approval/request', (request, next) => {
-    if (!settings.enabled || !settings.notifyApprovals) return next()
-    const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const callId = request?.callId ?? ''
-    const dedupeKey = sid && callId ? `a:${sid}:${callId}` : ''
-    return scheduleNotification(
-      dedupeKey,
-      () => formatApprovalNotification(ctx, request, settings.includeContent),
-      request?.signal,
-      next,
-      { event: 'approval', sessionId: sid },
-    )
-  }, { prepend: true })
+  const cancelPendingForSession = sid => {
+    if (!sid) return
+    for (const [key, entry] of Array.from(attentionPending.entries())) {
+      if (entry.sid === sid) {
+        attentionPending.delete(key)
+        entry.cancel()
+      }
+    }
+  }
 
   const fireStandalone = (dedupeKey, buildPayload, meta = {}) => {
     if (closed || !settings.enabled || shouldDedupe(dedupeKey)) return
@@ -667,18 +622,48 @@ export async function apply(ctx, config) {
     })
   }
 
-  ctx.on('agent/error', payload => {
-    const sid = payload?.agent?.session?.id ?? payload?.agent?.id ?? ''
-    if (sid) nextEpoch(sid)
-    if (sid && typeof payload?.turn === 'number') {
-      erroredTurns.set(sid, payload.turn)
-      if (erroredTurns.size > DEDUPE_MAX) {
-        const oldest = erroredTurns.keys().next().value
-        if (oldest !== undefined) erroredTurns.delete(oldest)
-      }
+  lifecycle.on('attention/open', ({ sessionId, key, kind, request, signal }) => {
+    const sid = sessionId || ''
+    if (kind === 'question') {
+      if (!settings.enabled || !settings.notifyQuestions) return
+      const callId = request?.wait?.callId ?? ''
+      const dedupeKey = sid && callId ? `q:${sid}:${callId}` : ''
+      scheduleAttentionNotification(
+        key,
+        sid,
+        dedupeKey,
+        () => formatQuestionNotification(ctx, request, settings.includeContent),
+        signal,
+        { event: 'question', sessionId: sid },
+      )
+      return
     }
+    if (kind === 'approval') {
+      if (!settings.enabled || !settings.notifyApprovals) return
+      const callId = request?.callId ?? ''
+      const dedupeKey = sid && callId ? `a:${sid}:${callId}` : ''
+      scheduleAttentionNotification(
+        key,
+        sid,
+        dedupeKey,
+        () => formatApprovalNotification(ctx, request, settings.includeContent),
+        signal,
+        { event: 'approval', sessionId: sid },
+      )
+    }
+  })
+
+  lifecycle.on('attention/close', ({ key }) => {
+    const entry = key ? attentionPending.get(key) : undefined
+    if (!entry) return
+    attentionPending.delete(key)
+    entry.cancel()
+  })
+
+  lifecycle.on('turn/error', ({ sessionId, turn, step, payload }) => {
     if (!settings.enabled || !settings.notifyErrors) return
-    const dedupeKey = sid ? `e:${sid}:${payload?.turn ?? ''}:${payload?.step ?? ''}` : ''
+    const sid = sessionId || ''
+    const dedupeKey = sid ? `e:${sid}:${turn ?? ''}:${step ?? ''}` : ''
     fireStandalone(
       dedupeKey,
       () => formatErrorNotification(ctx, payload, settings.includeContent),
@@ -686,60 +671,24 @@ export async function apply(ctx, config) {
     )
   })
 
-  ctx.on('agent/disposed', ({ agent }) => {
-    const sid = agent?.session?.id ?? agent?.id ?? ''
-    if (sid) nextEpoch(sid)
+  lifecycle.on('turn/ready', ({ sessionId, session, event }) => {
+    if (!settings.enabled || !settings.notifyFinished) return
+    const sid = sessionId || ''
+    const turn = event?.turn ?? event?.data?.turn
+    const dedupeKey = sid ? `f:${sid}:${event?.seq ?? turn ?? ''}` : ''
+    fireStandalone(
+      dedupeKey,
+      () => formatFinishedNotification(ctx, session, settings.includeContent),
+      { event: 'finished', sessionId: sid },
+    )
   })
 
-  ctx.on('session/event', (session, event) => {
-    if (session?.header?.origin === 'subagent') return
-    const sid = session?.id ?? ''
-    if (event?.type === 'turn/start') {
-      if (sid) nextEpoch(sid)
-      return
-    }
-    if (event?.type !== 'turn/end') return
-    const epoch = sid ? nextEpoch(sid) : 0
-    if (!settings.enabled || !settings.notifyFinished) return
-    const reasonKind = event?.data?.reason?.kind
-    if (reasonKind === 'aborted' || reasonKind === 'error') return
-    const turn = event?.turn ?? event?.data?.turn
-    if (sid && turn !== undefined && erroredTurns.get(sid) === turn) {
-      erroredTurns.delete(sid)
-      return
-    }
-    const dedupeKey = sid ? `f:${sid}:${event?.seq ?? turn ?? ''}` : ''
-    const sendFinished = () => {
-      fireStandalone(
-        dedupeKey,
-        () => formatFinishedNotification(ctx, session, settings.includeContent),
-        { event: 'finished', sessionId: sid },
-      )
-    }
-    const live = sid ? ctx.get?.('agents')?.get?.(sid) : null
-    if (hasPendingInbox(live)) return
-    if (hasActiveSubagents(ctx, live)) {
-      const subagents = ctx.get?.('subagents')
-      if (typeof subagents?.waitForTreeWork !== 'function') return
-      let waitPromise
-      try {
-        const waits = [Promise.resolve(subagents.waitForTreeWork(live))]
-        if (typeof live.whenIdle === 'function') waits.push(Promise.resolve(live.whenIdle()))
-        waitPromise = Promise.all(waits)
-      } catch {
-        return
-      }
-      void waitPromise.then(() => {
-        if (closed || !settings.enabled || !settings.notifyFinished) return
-        if (turnEpochs.get(sid) !== epoch) return
-        const current = ctx.get?.('agents')?.get?.(sid)
-        if (current !== live) return
-        if (current.status === 'running' || hasPendingInbox(current)) return
-        sendFinished()
-      }, () => {})
-      return
-    }
-    sendFinished()
+  lifecycle.on('agent/disposed', ({ sessionId }) => {
+    cancelPendingForSession(sessionId)
+  })
+
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    for (const sid of sessionIds) cancelPendingForSession(sid)
   })
 
   ctx.on('acp-workbench/interaction-open', payload => {
@@ -830,13 +779,13 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => () => {
     closed = true
+    lifecycle.dispose()
     life.abort(new Error('bark-notify unloading'))
     for (const timer of activeTimers) clearTimeout(timer)
     activeTimers.clear()
+    attentionPending.clear()
     acpPending.clear()
     herdrPending.clear()
-    erroredTurns.clear()
-    turnEpochs.clear()
   }, 'bark-notify: lifetime')
 
   ctx.effect(() => ctx.webServer.register({

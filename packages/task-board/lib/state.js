@@ -1222,6 +1222,7 @@ export const STATE_SCHEMA = {
 export const DOMAIN_SPEC = {
   name: 'task_board',
   version: 1,
+  compact: true,
   global: { schema: STATE_SCHEMA, initial: createInitialState() },
   tables: {},
 }

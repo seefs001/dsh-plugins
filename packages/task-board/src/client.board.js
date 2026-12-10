@@ -2527,9 +2527,72 @@ window.__ModuleLoader__.load({
 
     function createBoardPage(api) {
       const {
-        ctx, store, openSession, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError: hostFormatOpError,
-        convSlot, retainSession, listConversationViews, subscribeConversationViews, navigatePanel,
+        ctx, store, openSession, IconBoard, sessionEntryOf, formatOpError: hostFormatOpError,
+        convSlot, navigatePanel,
       } = api
+      const isFnLocal = v => typeof v === 'function'
+      const hostSessionTitle = sid => {
+        const entry = sessionEntryOf?.(sid)
+        const title = entry?.displayTitle || entry?.title
+        return typeof title === 'string' && title.trim() ? title.trim() : null
+      }
+      const listRecentSessions = () => {
+        try {
+          const snap = ctx.get('sessions')?.list?.getSnapshot?.()
+          if (!snap?.byId) return []
+          const ids = Array.isArray(snap.ids) ? snap.ids : Object.keys(snap.byId)
+          return ids.map(id => {
+            const item = snap.byId[id]
+            if (!item) return null
+            return { id, title: (item.displayTitle || item.title || '').trim(), cwd: item.cwd || '' }
+          }).filter(Boolean).slice(0, 40)
+        } catch { return [] }
+      }
+      const retainSession = (sessionId, signal) => {
+        const sessions = ctx.get('sessions')
+        return isFnLocal(sessions?.retain)
+          ? sessions.retain(sessionId, { source: 'task-board', facets: { conversation: true }, signal })
+          : null
+      }
+      const listConversationViews = () => {
+        const out = []
+        const devEnabled = ctx.get('configForms')?.developerTools?.enabled?.getSnapshot?.()
+        for (const entry of ctx.slots.entries?.('conversation.view') ?? []) {
+          const id = entry?.options?.id
+          if (!id || (id === 'trajectory' && devEnabled === false)) continue
+          const raw = isFnLocal(entry.options.label) ? entry.options.label() : entry.options.label
+          out.push({ id, label: raw || id })
+        }
+        return out
+      }
+      const subscribeConversationViews = fn => {
+        const offs = [
+          ctx.slots.subscribe?.('conversation.view', fn),
+          ctx.locale.subscribe(fn),
+          ctx.get('configForms')?.developerTools?.enabled?.subscribe?.(fn),
+        ].filter(isFnLocal)
+        return () => { for (const off of offs) off() }
+      }
+      function EmbeddedConversation({ sessionId, view, useSession, useConversation, renderFactorySlot }) {
+        const session = useSession(v => v)
+        const conversation = useConversation(v => v)
+        const active = (conversation?.activeTargets?.size ?? 0) > 0
+          || (!session?.blank && !session?.awaitingFirstTurn)
+          || Boolean(session?.running)
+        const settling = !active && !session?.promptAttempted && session?.openState === 'loading'
+        const hero = !active && !session?.promptAttempted && session?.openState === 'open'
+        const phase = settling ? 'settling' : hero ? 'hero' : 'active'
+        React.useEffect(() => {
+          if (sessionId && view) ctx.get('uiConversation')?.binding?.(sessionId)?.activate?.(view)
+        }, [sessionId, view])
+        const views = React.useMemo(() => (p => p.renderSlot('conversation.session', view ? { view } : {})), [view])
+        return renderFactorySlot('conversation.content', {
+          variant: 'embedded',
+          phase,
+          hero,
+          onWorkspaceSelected: () => Promise.resolve(),
+        }, { slots: { views } })
+      }
       const openNativeDocumentPreview = (absPath, opts = {}) => {
         const sr = ctx.get?.('sidebarRight')
         if (!sr || !absPath) return false
@@ -17322,6 +17385,7 @@ window.__ModuleLoader__.load({
 
       return {
         BoardPage,
+        EmbeddedConversation,
         TaskActionModal,
         TaskGenerateModal,
         TaskPeekModal,
@@ -18174,6 +18238,12 @@ html[data-platform="darwin"] .tbp-spec-top{padding-top:max(10px,env(safe-area-in
 .tbp-root :is(input,textarea),.tbp-modal :is(input,textarea),.tbp-tpl-card :is(input,textarea),.tbp-lbl-pop :is(input,textarea){font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-lbl-pop *,.tbp-lbl-pop *::before,.tbp-lbl-pop *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
+[role=dialog].tbc-modal,.tbc-modal :is(*,*::before,*::after){box-sizing:border-box}
+[role=presentation]:has(>.tbc-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
+[role=dialog].tbc-modal{width:min(500px,100%);max-height:100%}
+[role=dialog].tbc-modal.tbc-modal-sm{width:min(420px,100%)}
+.tbc-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
+.tbc-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 ` },
     },
   }),

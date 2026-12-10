@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { attachSessionLifecycleBus, setBoundedMap } from './session-lifecycle.js'
 import {
   AUTO_RELAY_DENIED_TOOLS,
   AUTO_WAKE_DEBOUNCE_MS,
@@ -55,10 +56,29 @@ const AUTO_RELAY_SOURCE_KIND = 'chief-of-staff-auto-relay'
 const REPLY_ONLY_SOURCE_KIND = 'chief-of-staff-reply-only'
 const TASK_BOARD_BRIDGE_KEY = Symbol.for('dsh-plugins.task-board.v1')
 const ROLES_BRIDGE_KEY = Symbol.for('dsh-plugins.roles.v1')
-const COS_TOOLS = new Set(['cos_overview', 'cos_dispatch', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_memorial'])
+const MEMORIAL_BRIDGE_KEY = Symbol.for('dsh-plugins.memorial.v1')
+const DSH_FS_BUS_KEY = Symbol.for('dsh-plugins.dsh-fs.bus.v1')
+const COS_TOOLS = new Set([
+  'cos_overview',
+  'cos_dispatch',
+  'cos_steer',
+  'cos_shift',
+  'cos_wiki',
+  'cos_memorial',
+  'cos_worker_inspect',
+])
 const MAX_BODY_BYTES = 128 * 1024
 const PROMPT_TIMEOUT_MS = 30_000
 const DEDUPE_LIMIT = 400
+const MAX_SESSION_CACHE = 300
+const DISPATCH_STAGGER_MS = 300
+const DEFAULT_INSPECT_EVENTS = 20
+const MAX_INSPECT_EVENTS = 50
+const ACP_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
+const ACP_CHUNK_SIZE = 64
+const MAX_ACP_SCAN_FILES = 200
+const CREATED_POLL_INTERVAL_MS = 100
+const CREATED_POLL_ATTEMPTS = 15
 
 class CosHttpError extends Error {
   constructor(message, status = 400, code = 'bad_request', extra = null) {
@@ -156,6 +176,211 @@ function makeProjectKey(rawName, existingKeys) {
   return `D${shortHash(String(Date.now())).toUpperCase()}`
 }
 
+function normalizeMemorialOptions(options) {
+  if (!Array.isArray(options)) return []
+  return options
+    .map(item => (typeof item === 'string'
+      ? { title: item.trim(), description: '', recommended: false }
+      : (item && typeof item === 'object' && typeof item.title === 'string'
+        ? {
+            title: item.title.trim(),
+            description: typeof item.description === 'string' ? item.description.trim() : '',
+            recommended: Boolean(item.recommended),
+          }
+        : null)))
+    .filter(item => item && item.title)
+}
+
+function buildFallbackMemorialBrief({ title, summary, options, desk }) {
+  const isoDate = new Date().toISOString().slice(0, 10)
+  const cleanSummary = String(summary ?? '').trim()
+  const conclusion = (cleanSummary || title).replace(/\s+/g, ' ').slice(0, 240)
+  const cleanOptions = normalizeMemorialOptions(options)
+  const fmLines = [
+    '---',
+    `title: ${JSON.stringify(title)}`,
+    'kind: doc',
+    'author: agent',
+    `conclusion: ${JSON.stringify(conclusion)}`,
+  ]
+  if (cleanOptions.length > 0) {
+    fmLines.push(
+      'summary:',
+      '  decisionPrompt: "Choose the preferred option"',
+      'decisions:',
+      '  - id: sec_decision',
+      '    title: Options',
+      '    prompt: Choose the preferred option',
+      '    multiSelect: false',
+      '    options:',
+    )
+    cleanOptions.forEach((opt, idx) => {
+      fmLines.push(
+        `      - id: opt_${idx + 1}`,
+        `        title: ${JSON.stringify(opt.title)}`,
+        `        description: ${JSON.stringify(opt.description || '')}`,
+        `        recommended: ${opt.recommended || idx === 0 ? 'true' : 'false'}`,
+      )
+    })
+  }
+  fmLines.push('---')
+  const bodyParts = [
+    `Created by Chief of Staff desk \`${desk.name}\` (${desk.id}) on ${isoDate}.`,
+    '',
+    cleanSummary || 'Decision brief awaiting owner review.',
+  ]
+  if (cleanOptions.length > 0) {
+    bodyParts.push(
+      '',
+      '## Options',
+      ...cleanOptions.map((o, idx) => `- Option ${idx + 1}: ${o.title}${o.description ? ` - ${o.description}` : ''}`),
+    )
+  }
+  return `${fmLines.join('\n')}\n\n${bodyParts.join('\n')}\n`
+}
+
+async function findCreatedMemorialEntry(createdLogPath, draftDir, draftBriefPath) {
+  try {
+    const text = await readFile(createdLogPath, 'utf8')
+    const lines = text.trim().split('\n')
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i].trim()
+      if (!line) continue
+      try {
+        const rec = JSON.parse(line)
+        if (!rec || typeof rec.id !== 'string' || !rec.id) continue
+        const dp = String(rec.draftPath ?? '')
+        if (dp === draftBriefPath || dp.endsWith(`/${draftDir}/brief.md`)) {
+          return rec
+        }
+      } catch {}
+    }
+  } catch {}
+  return null
+}
+
+function summarizeSessionEvent(ev, fallbackSeq) {
+  const type = typeof ev?.type === 'string' ? ev.type : 'unknown'
+  const seq = Number.isInteger(ev?.seq) ? ev.seq : fallbackSeq
+  const ts = Number.isFinite(Number(ev?.ts)) ? Number(ev.ts) : null
+  const data = ev?.data && typeof ev.data === 'object' ? ev.data : {}
+  let summary = ''
+  if (type === 'tool/call') {
+    summary = String(data.toolName ?? data.name ?? '')
+  } else if (type === 'tool/result') {
+    const toolName = String(data.toolName ?? data.name ?? '')
+    summary = `${toolName}${data.isError ? ' [error]' : ''}`.trim()
+  } else if (type === 'turn/end') {
+    const reason = data.reason && typeof data.reason === 'object' ? data.reason : {}
+    summary = [reason.kind, reason.message || reason.detail].filter(Boolean).join(': ')
+  } else if (type === 'assistant/message' || type === 'user/message') {
+    summary = extractLastAssistantText(ev)
+  } else if (type === 'agent/error' || type === 'error') {
+    summary = String(data.message ?? data.error?.message ?? data.error ?? '')
+  } else if (typeof data.summary === 'string') {
+    summary = data.summary
+  }
+  return {
+    seq,
+    type,
+    ...(ts !== null ? { ts } : {}),
+    ...(summary ? { summary: cleanSingleLine(summary, 160) } : {}),
+  }
+}
+
+async function readAcpDiagnosticsForSession(home, sessionId, acpSessionIdHint = null) {
+  const baseDir = join(home, 'storages', 'acp_workbench')
+  const sessionsDir = join(baseDir, 'sessions')
+  const chunksDir = join(baseDir, 'chunks')
+  let record = null
+  const tryReadSessionRecord = async filePath => {
+    try {
+      const parsed = JSON.parse(await readFile(filePath, 'utf8'))
+      const rec = parsed?.record && typeof parsed.record === 'object' ? parsed.record : parsed
+      return rec && typeof rec === 'object' ? rec : null
+    } catch {
+      return null
+    }
+  }
+  if (typeof acpSessionIdHint === 'string' && ACP_ID_RE.test(acpSessionIdHint)) {
+    const candidate = await tryReadSessionRecord(join(sessionsDir, `${acpSessionIdHint}.json`))
+    if (candidate && (!candidate.native?.sessionId || candidate.native.sessionId === sessionId)) {
+      record = candidate
+    }
+  }
+  if (!record) {
+    let files
+    try {
+      files = (await readdir(sessionsDir)).filter(f => f.endsWith('.json')).slice(0, MAX_ACP_SCAN_FILES)
+    } catch {
+      return null
+    }
+    let bestTs = -1
+    for (const file of files) {
+      const candidate = await tryReadSessionRecord(join(sessionsDir, file))
+      if (!candidate || candidate.native?.sessionId !== sessionId) continue
+      const ts = Number(candidate.updatedAt ?? candidate.createdAt ?? 0) || 0
+      if (!record || ts >= bestTs) {
+        record = candidate
+        bestTs = ts
+      }
+    }
+  }
+  if (!record || typeof record.id !== 'string' || !ACP_ID_RE.test(record.id)) return null
+
+  let lastLifecycleReason = null
+  let lastTurnError = null
+  const eventSeq = Number(record.eventSeq) || 0
+  const maxChunk = Math.floor(Math.max(0, eventSeq - 1) / ACP_CHUNK_SIZE)
+  for (let idx = maxChunk; idx >= Math.max(0, maxChunk - 1); idx -= 1) {
+    try {
+      const chunkRaw = JSON.parse(await readFile(join(chunksDir, `${record.id}_${idx}.json`), 'utf8'))
+      const chunkEvents = Array.isArray(chunkRaw?.record?.events)
+        ? chunkRaw.record.events
+        : (Array.isArray(chunkRaw?.events) ? chunkRaw.events : [])
+      for (let i = chunkEvents.length - 1; i >= 0; i -= 1) {
+        const ce = chunkEvents[i]
+        if (!ce || typeof ce !== 'object') continue
+        if (!lastLifecycleReason && ce.type === 'lifecycle') {
+          lastLifecycleReason = cleanSingleLine(
+            ce.reason || ce.message || [ce.from, ce.to].filter(Boolean).join(' -> '),
+            160,
+          ) || null
+        }
+        if (!lastTurnError && (ce.type === 'turn-error' || (ce.type === 'turn-result' && ce.error))) {
+          lastTurnError = cleanSingleLine(
+            ce.error?.message || ce.message || ce.error || ce.stopReason || '',
+            200,
+          ) || null
+        }
+        if (lastLifecycleReason && lastTurnError) break
+      }
+      if (lastLifecycleReason && lastTurnError) break
+    } catch {}
+  }
+
+  const runs = Array.isArray(record.native?.runs) ? record.native.runs : []
+  const lastRun = runs.length > 0 ? runs[runs.length - 1] : null
+  return {
+    acpSessionId: record.id,
+    providerId: record.providerId ?? null,
+    state: record.state ?? null,
+    lastError: record.lastError ?? null,
+    stopReason: record.stopReason ?? null,
+    eventSeq,
+    lastLifecycleReason,
+    lastTurnError,
+    lastRun: lastRun
+      ? {
+          runId: lastRun.runId ?? null,
+          state: lastRun.state ?? null,
+          error: lastRun.error ?? null,
+          stopReason: lastRun.stopReason ?? null,
+        }
+      : null,
+  }
+}
+
 export function apply(ctx) {
   const store = createCosStore()
   let closed = false
@@ -178,6 +403,9 @@ export function apply(ctx) {
   const autoRelayReasonsByDesk = new Map()
   const lastAutoRelayAtByDesk = new Map()
   const lastQuietAtByDesk = new Map()
+  const dispatchTailByDesk = new Map()
+  const lastDispatchAtByDesk = new Map()
+  const lifecycle = attachSessionLifecycleBus(ctx)
   let boardUnsub = null
   let hydratedBoardRef = null
   let runtimeMetaRev = 0
@@ -188,11 +416,12 @@ export function apply(ctx) {
   }
 
   const getTaskBoard = () => ctx.get?.('taskBoard') ?? globalThis[TASK_BOARD_BRIDGE_KEY] ?? null
+  const getMemorialBridge = () => ctx.get?.('memorial') ?? globalThis[MEMORIAL_BRIDGE_KEY] ?? null
 
   const setActiveTurnMode = (sid, mode, deskId) => {
     if (!sid) return
     const now = Date.now()
-    activeTurnMode.set(sid, { mode, deskId, startedAt: now, expiresAt: now + TURN_MODE_TTL_MS })
+    setBoundedMap(activeTurnMode, sid, { mode, deskId, startedAt: now, expiresAt: now + TURN_MODE_TTL_MS }, MAX_SESSION_CACHE)
   }
 
   const registerPendingTurnMode = (requestId, sid, mode, deskId) => {
@@ -311,10 +540,10 @@ export function apply(ctx) {
     return true
   }
 
-  const buildDeskView = async (desk, boardState, runtimeSnap, allDispatches) => {
+  const buildDeskView = async (desk, boardState, runtimeSnap, allDispatches, { includeWiki = true } = {}) => {
     const [inbox, wikiIndex] = await Promise.all([
       store.getInbox(desk.id),
-      store.readWikiIndex(desk.id, desk.name),
+      includeWiki ? store.readWikiIndex(desk.id, desk.name) : Promise.resolve(null),
     ])
     const buckets = collectOverviewBucketsForDesk(desk, registry, boardState, runtimeSnap, allDispatches)
     const unconsumedInbox = inbox.filter(e => !e.consumedAt && !e.dismissedAt)
@@ -327,6 +556,7 @@ export function apply(ctx) {
     }
     const retroQueue = inbox.filter(e => e.kind === 'retro_candidate' && !e.dismissedAt)
     const ownerAlertCount = ownerAlertKeys.size
+    const wikiRoot = store.deskWikiDirOf(desk.id)
     return {
       desk,
       buckets,
@@ -334,13 +564,21 @@ export function apply(ctx) {
       unconsumedInbox,
       ownerAlertCount,
       retroQueue,
-      wiki: {
-        root: wikiIndex.root,
-        path: wikiIndex.path,
-        rev: wikiIndex.rev,
-        pages: wikiIndex.pages,
-        preview: wikiIndex.content.slice(0, 1200),
-      },
+      wiki: wikiIndex
+        ? {
+            root: wikiIndex.root,
+            path: wikiIndex.path,
+            rev: wikiIndex.rev,
+            pages: wikiIndex.pages,
+            preview: wikiIndex.content.slice(0, 1200),
+          }
+        : {
+            root: wikiRoot,
+            path: join(wikiRoot, 'index.md'),
+            rev: '',
+            pages: [],
+            preview: '',
+          },
       autoRelay: {
         policy: desk.autoWakePolicy,
         paused: desk.paused,
@@ -447,7 +685,7 @@ export function apply(ctx) {
     }
   }
 
-  const buildOverviewForDesk = async deskId => {
+  const buildOverviewForDesk = async (deskId, { includeWiki = true } = {}) => {
     await ensureReady()
     const desk = findDeskById(registry, deskId)
     const tb = getTaskBoard()
@@ -455,10 +693,10 @@ export function apply(ctx) {
       tb ? tb.getState().catch(() => null) : Promise.resolve(null),
       tb ? tb.getRuntimeSnapshot().catch(() => null) : Promise.resolve(null),
       store.getAllDispatches(registry),
-      store.readSharedRules(),
+      includeWiki ? store.readSharedRules() : Promise.resolve(null),
     ])
-    sharedRulesCache = rules
-    const view = await buildDeskView(desk, boardState, runtimeSnap, allDispatches)
+    if (includeWiki && typeof rules === 'string') sharedRulesCache = rules
+    const view = await buildDeskView(desk, boardState, runtimeSnap, allDispatches, { includeWiki })
     return {
       boardConnected: Boolean(tb),
       ...view,
@@ -515,7 +753,11 @@ export function apply(ctx) {
       bumpRuntimeMetaRev()
       const batch = (autoRelayReasonsByDesk.get(desk.id) ?? []).splice(0)
       autoRelayReasonsByDesk.delete(desk.id)
-      if (batch.length > 0) void runAutoRelay(desk.id, batch)
+      if (batch.length > 0) {
+        runAutoRelay(desk.id, batch).catch(err => {
+          ctx.logger?.warn?.(`chief-of-staff: auto-relay failed (${desk.id}): ${err?.message ?? err}`)
+        })
+      }
     }, AUTO_WAKE_DEBOUNCE_MS)
     timer.unref?.()
     autoRelayTimersByDesk.set(desk.id, timer)
@@ -542,6 +784,20 @@ export function apply(ctx) {
     const summary = nextState === 'needs_attention'
       ? `${ident} needs attention (${payload.attentionReason ?? 'blocked'}${payload.detail ? `: ${cleanSingleLine(payload.detail, 80)}` : ''})`
       : `${ident} finished a turn (${payload.audience === 'coordinator_only' ? 'coordinator-only' : 'ready'})`
+    let diagnostics = null
+    if (nextState === 'needs_attention') {
+      const rawDiag = payload.diagnostics && typeof payload.diagnostics === 'object'
+        ? payload.diagnostics
+        : (sid ? lifecycle.bus.getDiagnostics(sid) : null)
+      if (rawDiag) {
+        diagnostics = {
+          phase: rawDiag.phase === 'running' ? 'running' : 'startup',
+          toolCallsCount: Number.isInteger(rawDiag.toolCallsCount) && rawDiag.toolCallsCount >= 0
+            ? rawDiag.toolCallsCount
+            : 0,
+        }
+      }
+    }
 
     await store.appendInbox(targetDesk.id, {
       kind: nextState === 'needs_attention' ? 'needs_attention' : 'turn_ready',
@@ -556,8 +812,10 @@ export function apply(ctx) {
       watch: payload.watch === 'notify' ? 'notify' : 'inbox',
       attentionReason: payload.attentionReason ?? null,
       frictionSignals: payload.frictionSignals ?? null,
+      ...(diagnostics ? { diagnostics } : {}),
       ts: payload.ts ?? Date.now(),
     })
+    cachedFullState = null
 
     if (!targetDesk.paused) {
       const shouldWake = (
@@ -644,21 +902,25 @@ export function apply(ctx) {
     })
   }
 
+  const logAsyncError = (label, err) => {
+    ctx.logger?.warn?.(`chief-of-staff: ${label} failed: ${err?.message ?? err}`)
+  }
+
   const attachBoardBridge = () => {
     if (boardUnsub) return
     const tb = getTaskBoard()
     if (!tb || typeof tb.onEvent !== 'function') return
     boardUnsub = tb.onEvent((eventName, payload) => {
-      if (eventName === 'task-board/session-state-changed') void handleBoardStateChanged(payload)
-      else if (eventName === 'task-board/task-completed') void handleBoardTaskCompleted(payload)
-      else if (eventName === 'task-board/routine-due') void handleRoutineDue(payload)
+      if (eventName === 'task-board/session-state-changed') handleBoardStateChanged(payload).catch(err => logAsyncError('session-state-changed', err))
+      else if (eventName === 'task-board/task-completed') handleBoardTaskCompleted(payload).catch(err => logAsyncError('task-completed', err))
+      else if (eventName === 'task-board/routine-due') handleRoutineDue(payload).catch(err => logAsyncError('routine-due', err))
     })
   }
   attachBoardBridge()
 
-  ctx.on?.('task-board/session-state-changed', payload => { void handleBoardStateChanged(payload) })
-  ctx.on?.('task-board/task-completed', payload => { void handleBoardTaskCompleted(payload) })
-  ctx.on?.('task-board/routine-due', payload => { void handleRoutineDue(payload) })
+  ctx.on?.('task-board/session-state-changed', payload => { handleBoardStateChanged(payload).catch(err => logAsyncError('session-state-changed', err)) })
+  ctx.on?.('task-board/task-completed', payload => { handleBoardTaskCompleted(payload).catch(err => logAsyncError('task-completed', err)) })
+  ctx.on?.('task-board/routine-due', payload => { handleRoutineDue(payload).catch(err => logAsyncError('routine-due', err)) })
 
   const resolveDeskCwd = async desk => {
     if (desk.cwd) return desk.cwd
@@ -898,6 +1160,27 @@ export function apply(ctx) {
     }
   }
 
+  const acquireDispatchSlot = deskId => {
+    const prev = dispatchTailByDesk.get(deskId) ?? Promise.resolve()
+    const slot = prev.catch(() => {}).then(async () => {
+      const lastAt = lastDispatchAtByDesk.get(deskId) ?? 0
+      const waitMs = DISPATCH_STAGGER_MS - (Date.now() - lastAt)
+      if (waitMs > 0) {
+        await new Promise(resolve => {
+          setTimeout(resolve, waitMs)
+        })
+      }
+      lastDispatchAtByDesk.set(deskId, Date.now())
+    })
+    dispatchTailByDesk.set(deskId, slot)
+    slot.finally(() => {
+      if (dispatchTailByDesk.get(deskId) === slot) {
+        dispatchTailByDesk.delete(deskId)
+      }
+    })
+    return slot
+  }
+
   const dispatchTask = async (opts = {}, callerSessionId = null) => {
     await ensureReady()
     const tb = getTaskBoard()
@@ -912,6 +1195,7 @@ export function apply(ctx) {
       )
     }
     const nextDepth = callerDepth + 1
+    const isExistingTask = Boolean(opts.taskId ?? opts.task)
     let taskId = opts.taskId ?? opts.task ?? null
     let resolvedProjectId = opts.projectId ?? opts.project ?? targetDesk.defaultProjectId ?? null
     if (!taskId && typeof opts.title === 'string' && opts.title.trim()) {
@@ -938,7 +1222,7 @@ export function apply(ctx) {
       }
       if (!explicitCwd) {
         if (targetDesk.cwd) explicitCwd = targetDesk.cwd
-        else if (targetDesk.scope === 'standalone') {
+        else {
           explicitCwd = store.deskDirOf(targetDesk.id)
           await mkdir(explicitCwd, { recursive: true })
         }
@@ -950,6 +1234,8 @@ export function apply(ctx) {
       : (typeof opts.prompt === 'string' && opts.prompt.trim() ? opts.prompt.trim() : undefined)
     const modelSel = opts.modelSelection ?? targetDesk.defaultWorkerModelSelection ?? undefined
     const roleId = opts.roleId ?? targetDesk.defaultRoleId ?? undefined
+
+    await acquireDispatchSlot(targetDesk.id)
 
     const started = await tb.startTaskSession({
       taskId,
@@ -977,6 +1263,15 @@ export function apply(ctx) {
       watch: started.watch,
     })
 
+    if (isExistingTask) {
+      await store.consumeNeedsAttentionForTask(targetDesk.id, {
+        taskId: started.taskId,
+        identifier: started.identifier,
+        excludeSessionId: started.sessionId,
+      })
+      cachedFullState = null
+    }
+
     return {
       ok: true,
       deskId: targetDesk.id,
@@ -987,6 +1282,102 @@ export function apply(ctx) {
       watch: started.watch,
       dispatchDepth: started.dispatchDepth,
       dispatchedBy: started.dispatchedBy,
+    }
+  }
+
+  const inspectWorker = async ({ sessionId, taskId, limit } = {}, callerSessionId = null) => {
+    await ensureReady()
+    const targetDesk = resolveTargetDesk({}, callerSessionId)
+    const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const cleanTask = typeof taskId === 'string' ? taskId.trim() : ''
+    if (!cleanSid && !cleanTask) {
+      throw new CosHttpError('sessionId or taskId is required', 400, 'missing_target')
+    }
+    const dispatches = await store.getDispatches(targetDesk.id)
+    let match = null
+    for (let i = dispatches.length - 1; i >= 0; i -= 1) {
+      const rec = dispatches[i]
+      if (cleanSid && rec.sessionId !== cleanSid) continue
+      if (cleanTask && rec.taskId !== cleanTask && rec.identifier !== cleanTask) continue
+      match = rec
+      break
+    }
+    if (!match) {
+      throw new CosHttpError(
+        'Target worker session/task is not in this desk dispatch whitelist',
+        403,
+        'worker_not_whitelisted',
+      )
+    }
+
+    const targetSid = match.sessionId
+    const maxEvents = Math.max(1, Math.min(MAX_INSPECT_EVENTS, Number(limit) || DEFAULT_INSPECT_EVENTS))
+    let events = null
+    const liveAgent = ctx.get?.('agents')?.get?.(targetSid)
+    if (typeof liveAgent?.session?.snapshotEvents === 'function') {
+      events = liveAgent.session.snapshotEvents()
+    }
+    if (!Array.isArray(events)) {
+      const liveSess = ctx.get?.('sessions')?.get?.(targetSid)
+      if (typeof liveSess?.snapshotEvents === 'function') events = liveSess.snapshotEvents()
+    }
+    if (!Array.isArray(events)) {
+      const sq = ctx.get?.('sessionQuery')
+      if (typeof sq?.readSession === 'function') {
+        const snap = await sq.readSession(targetSid).catch(() => null)
+        if (Array.isArray(snap?.events)) events = snap.events
+      }
+    }
+    const allEvents = Array.isArray(events) ? events : []
+    let toolCallsCount = 0
+    let assistantMessagesCount = 0
+    let turnsCount = 0
+    let lastTurnEndReason = null
+    let acpHint = null
+    for (const ev of allEvents) {
+      if (!ev || typeof ev !== 'object') continue
+      if (ev.type === 'tool/call') toolCallsCount += 1
+      else if (ev.type === 'assistant/message') {
+        assistantMessagesCount += 1
+        const hint = ev.data?.message?.source?.replayState?.response?.acp?.acpSessionId ?? ev.data?.acpSessionId ?? null
+        if (typeof hint === 'string' && hint.trim()) acpHint = hint.trim()
+      } else if (ev.type === 'turn/start') turnsCount += 1
+      else if (ev.type === 'turn/end') {
+        const rk = ev.data?.reason?.kind ?? null
+        const rm = ev.data?.reason?.message ?? ev.data?.reason?.detail ?? null
+        lastTurnEndReason = rk ? { kind: rk, ...(rm ? { message: cleanSingleLine(rm, 160) } : {}) } : null
+      }
+    }
+    const liveDiag = lifecycle.bus.getDiagnostics(targetSid)
+    const effectiveToolCalls = Math.max(toolCallsCount, liveDiag.toolCallsCount)
+    const effectiveAssistantMsgs = Math.max(assistantMessagesCount, liveDiag.assistantMessagesCount)
+    const phase = effectiveToolCalls > 0 || effectiveAssistantMsgs > 0 ? 'running' : 'startup'
+    const tailOffset = Math.max(0, allEvents.length - maxEvents)
+    const recentEvents = allEvents.slice(tailOffset).map((ev, i) => summarizeSessionEvent(ev, tailOffset + i + 1))
+
+    const tb = getTaskBoard()
+    const [runtimeSnap, acp] = await Promise.all([
+      tb ? tb.getRuntimeSnapshot().catch(() => null) : Promise.resolve(null),
+      readAcpDiagnosticsForSession(store.home, targetSid, acpHint),
+    ])
+    const runtime = runtimeSnap?.sessions?.[targetSid] ?? null
+
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      sessionId: targetSid,
+      taskId: match.taskId,
+      identifier: match.identifier,
+      dispatch: match,
+      phase,
+      toolCallsCount: effectiveToolCalls,
+      assistantMessagesCount: effectiveAssistantMsgs,
+      turnsCount: Math.max(turnsCount, liveDiag.turnsCount),
+      lastTurnEndReason,
+      runtime,
+      acp,
+      eventsCount: allEvents.length,
+      recentEvents,
     }
   }
 
@@ -1103,31 +1494,6 @@ export function apply(ctx) {
 
     if (action === 'update') {
       const targetId = String(body.deskId ?? body.id ?? '').trim()
-      const existing = registry.desks.find(d => d.id === targetId)
-      if (!existing) throw new CosHttpError(`Desk "${targetId}" not found`, 404, 'desk_not_found')
-
-      const nextScope = body.scope !== undefined && DESK_SCOPES.includes(body.scope) ? body.scope : existing.scope
-      const nextProjects = nextScope === 'projects'
-        ? (Array.isArray(body.projectIds)
-          ? [...new Set(body.projectIds.filter(p => typeof p === 'string' && p.trim()).map(p => p.trim()))]
-          : existing.projectIds)
-        : []
-
-      const owners = projectClaimOwners(registry, existing.id)
-      const conflicts = []
-      for (const pid of nextProjects) {
-        const owner = owners.get(pid)
-        if (owner) conflicts.push({ projectId: pid, ownerDeskId: owner.id, ownerDeskName: owner.name })
-      }
-      if (conflicts.length > 0 && body.transferOwnership !== true) {
-        throw new CosHttpError(
-          `Project(s) already claimed by another desk: ${conflicts.map(c => `${c.projectId} (${c.ownerDeskName})`).join(', ')}`,
-          409,
-          'project_already_claimed',
-          { conflicts },
-        )
-      }
-
       if (body.autoWakePolicy !== undefined && !AUTO_WAKE_POLICIES.includes(body.autoWakePolicy)) {
         throw new CosHttpError(`autoWakePolicy must be one of ${AUTO_WAKE_POLICIES.join(', ')}`, 400, 'invalid_policy')
       }
@@ -1138,44 +1504,73 @@ export function apply(ctx) {
         }
       }
 
-      const merged = normalizeDesk({
-        ...existing,
-        ...(body.name !== undefined ? { name: body.name } : {}),
-        ...(body.color !== undefined ? { color: body.color } : {}),
-        scope: nextScope,
-        projectIds: nextProjects,
-        ...(body.defaultProjectId !== undefined ? { defaultProjectId: body.defaultProjectId } : {}),
-        ...(body.cwd !== undefined ? { cwd: body.cwd } : {}),
-        ...(body.focusPrompt !== undefined ? { focusPrompt: body.focusPrompt } : {}),
-        ...(body.skillsHint !== undefined ? { skillsHint: body.skillsHint } : {}),
-        ...(body.defaultRoleId !== undefined ? { defaultRoleId: body.defaultRoleId } : {}),
-        ...(body.defaultModelSelection !== undefined ? { defaultModelSelection: body.defaultModelSelection } : {}),
-        ...(body.defaultWorkerModelSelection !== undefined ? { defaultWorkerModelSelection: body.defaultWorkerModelSelection } : {}),
-        ...(body.autoWakePolicy !== undefined ? { autoWakePolicy: body.autoWakePolicy } : {}),
-        ...(body.maxDispatchDepth !== undefined ? { maxDispatchDepth: Number(body.maxDispatchDepth) } : {}),
-        ...(typeof body.foldSettledDispatched === 'boolean' ? { foldSettledDispatched: body.foldSettledDispatched } : {}),
-        ...(typeof body.paused === 'boolean' ? { paused: body.paused } : {}),
-        ...(body.nightlyTidyUp !== undefined ? { nightlyTidyUp: { ...existing.nightlyTidyUp, ...body.nightlyTidyUp } } : {}),
-      }, existing.id)
+      let mergedDesk = null
+      registry = await store.updateRegistry(cur => {
+        const existing = cur.desks.find(d => d.id === targetId)
+        if (!existing) throw new CosHttpError(`Desk "${targetId}" not found`, 404, 'desk_not_found')
 
-      const transferSet = new Set(conflicts.map(c => c.projectId))
-      registry = await store.updateRegistry(cur => ({
-        ...cur,
-        desks: cur.desks.map(d => {
-          if (d.id === existing.id) return merged
-          if (transferSet.size > 0 && d.scope === 'projects') {
-            const nextPids = d.projectIds.filter(pid => !transferSet.has(pid))
-            return {
-              ...d,
-              projectIds: nextPids,
-              defaultProjectId: nextPids.includes(d.defaultProjectId) ? d.defaultProjectId : (nextPids[0] ?? null),
+        const nextScope = body.scope !== undefined && DESK_SCOPES.includes(body.scope) ? body.scope : existing.scope
+        const nextProjects = nextScope === 'projects'
+          ? (Array.isArray(body.projectIds)
+            ? [...new Set(body.projectIds.filter(p => typeof p === 'string' && p.trim()).map(p => p.trim()))]
+            : existing.projectIds)
+          : []
+
+        const owners = projectClaimOwners(cur, existing.id)
+        const conflicts = []
+        for (const pid of nextProjects) {
+          const owner = owners.get(pid)
+          if (owner) conflicts.push({ projectId: pid, ownerDeskId: owner.id, ownerDeskName: owner.name })
+        }
+        if (conflicts.length > 0 && body.transferOwnership !== true) {
+          throw new CosHttpError(
+            `Project(s) already claimed by another desk: ${conflicts.map(c => `${c.projectId} (${c.ownerDeskName})`).join(', ')}`,
+            409,
+            'project_already_claimed',
+            { conflicts },
+          )
+        }
+
+        mergedDesk = normalizeDesk({
+          ...existing,
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.color !== undefined ? { color: body.color } : {}),
+          scope: nextScope,
+          projectIds: nextProjects,
+          ...(body.defaultProjectId !== undefined ? { defaultProjectId: body.defaultProjectId } : {}),
+          ...(body.cwd !== undefined ? { cwd: body.cwd } : {}),
+          ...(body.focusPrompt !== undefined ? { focusPrompt: body.focusPrompt } : {}),
+          ...(body.skillsHint !== undefined ? { skillsHint: body.skillsHint } : {}),
+          ...(body.defaultRoleId !== undefined ? { defaultRoleId: body.defaultRoleId } : {}),
+          ...(body.defaultModelSelection !== undefined ? { defaultModelSelection: body.defaultModelSelection } : {}),
+          ...(body.defaultWorkerModelSelection !== undefined ? { defaultWorkerModelSelection: body.defaultWorkerModelSelection } : {}),
+          ...(body.autoWakePolicy !== undefined ? { autoWakePolicy: body.autoWakePolicy } : {}),
+          ...(body.maxDispatchDepth !== undefined ? { maxDispatchDepth: Number(body.maxDispatchDepth) } : {}),
+          ...(typeof body.foldSettledDispatched === 'boolean' ? { foldSettledDispatched: body.foldSettledDispatched } : {}),
+          ...(typeof body.paused === 'boolean' ? { paused: body.paused } : {}),
+          ...(body.nightlyTidyUp !== undefined ? { nightlyTidyUp: { ...existing.nightlyTidyUp, ...body.nightlyTidyUp } } : {}),
+        }, existing.id)
+
+        const transferSet = new Set(conflicts.map(c => c.projectId))
+        return {
+          ...cur,
+          desks: cur.desks.map(d => {
+            if (d.id === existing.id) return mergedDesk
+            if (transferSet.size > 0 && d.scope === 'projects') {
+              const nextPids = d.projectIds.filter(pid => !transferSet.has(pid))
+              return {
+                ...d,
+                projectIds: nextPids,
+                defaultProjectId: nextPids.includes(d.defaultProjectId) ? d.defaultProjectId : (nextPids[0] ?? null),
+              }
             }
-          }
-          return d
-        }),
-      }))
-      if (merged.paused) clearDeskAutoRelayTimer(merged.id)
-      return { ok: true, desk: findDeskById(registry, merged.id), registry }
+            return d
+          }),
+        }
+      })
+      if (mergedDesk?.paused) clearDeskAutoRelayTimer(mergedDesk.id)
+      cachedFullState = null
+      return { ok: true, desk: findDeskById(registry, mergedDesk.id), registry }
     }
 
     if (action === 'pause') {
@@ -1199,11 +1594,17 @@ export function apply(ctx) {
         throw new CosHttpError('Cannot delete the last remaining Chief of Staff desk', 400, 'cannot_delete_last_desk')
       }
       clearDeskAutoRelayTimer(existing.id)
-      if (existing.activeSessionId) {
-        pendingReceipts.delete(existing.activeSessionId)
-        activeTurnMode.delete(existing.activeSessionId)
-        workKeyBySession.delete(existing.activeSessionId)
-        idleKeyBySession.delete(existing.activeSessionId)
+      consecutiveAutoRelaysByDesk.delete(existing.id)
+      lastAutoRelayAtByDesk.delete(existing.id)
+      lastQuietAtByDesk.delete(existing.id)
+      dispatchTailByDesk.delete(existing.id)
+      lastDispatchAtByDesk.delete(existing.id)
+      const staleSids = [existing.activeSessionId, ...(existing.historySessionIds ?? [])].filter(Boolean)
+      for (const sid of staleSids) {
+        pendingReceipts.delete(sid)
+        activeTurnMode.delete(sid)
+        workKeyBySession.delete(sid)
+        idleKeyBySession.delete(sid)
       }
       registry = await store.updateRegistry(cur => {
         const remaining = cur.desks.filter(d => d.id !== existing.id)
@@ -1213,6 +1614,8 @@ export function apply(ctx) {
         return { ...cur, defaultDeskId: nextDefault, desks: remaining }
       })
       const archived = await store.archiveDeskDir(existing.id)
+      cachedFullState = null
+      bumpRuntimeMetaRev()
       return { ok: true, deletedId: existing.id, archived, registry }
     }
 
@@ -1224,35 +1627,111 @@ export function apply(ctx) {
     const targetDesk = resolveTargetDesk({ deskId }, callerSessionId)
     const cleanTitle = typeof title === 'string' ? title.trim() : ''
     if (!cleanTitle) throw new CosHttpError('title is required', 400, 'missing_title')
-    const memId = `mem_${Date.now().toString(36)}_${shortHash(randomUUID())}`
-    const memDir = join(store.home, 'fs', 'memorials', memId)
-    await mkdir(memDir, { recursive: true })
+    const cleanSummary = String(summary ?? '').trim()
     const isoDate = new Date().toISOString().slice(0, 10)
-    const optionLines = Array.isArray(options) && options.length > 0
-      ? ['## Options', ...options.map((o, idx) => `- Option ${idx + 1}: ${String(o)}`)]
-      : []
-    const md = [
-      '---',
-      'rev: 1',
-      `id: ${memId}`,
-      `title: ${JSON.stringify(cleanTitle)}`,
-      `createdAt: ${Date.now()}`,
-      '---',
-      '',
-      `# ${cleanTitle}`,
-      '',
-      `Created by Chief of Staff desk \`${targetDesk.name}\` (${targetDesk.id}) on ${isoDate}.`,
-      '',
-      String(summary ?? '').trim() || 'Decision brief awaiting owner review.',
-      '',
-      ...optionLines,
-      '',
-    ].join('\n')
-    const briefPath = join(memDir, 'brief.md')
-    await writeFile(briefPath, md, 'utf8')
+    const sessionId = callerSessionId ?? targetDesk.activeSessionId ?? ''
+    const workspacePath = await resolveDeskCwd(targetDesk).catch(() => null)
+    const cleanOptions = normalizeMemorialOptions(options)
+
+    let memId = null
+    let briefPath = null
+    let draftPath = null
+    let pendingCanonicalization = false
+
+    const memorialBridge = getMemorialBridge()
+    if (memorialBridge && typeof memorialBridge.createMemorial === 'function') {
+      const bodyParts = [
+        `Created by Chief of Staff desk \`${targetDesk.name}\` (${targetDesk.id}) on ${isoDate}.`,
+        '',
+        cleanSummary || 'Decision brief awaiting owner review.',
+      ]
+      if (cleanOptions.length > 0) {
+        bodyParts.push(
+          '',
+          '## Options',
+          ...cleanOptions.map((o, idx) => `- Option ${idx + 1}: ${o.title}${o.description ? ` - ${o.description}` : ''}`),
+        )
+      }
+      const created = await memorialBridge.createMemorial({
+        title: cleanTitle,
+        summary: cleanSummary || cleanTitle,
+        body: bodyParts.join('\n'),
+        options: cleanOptions,
+        sessionId,
+        workspacePath: workspacePath ?? '',
+        author: 'agent',
+      }, {
+        author: 'agent',
+        sessionId,
+        cwd: workspacePath ?? '',
+      })
+      memId = created?.memId ?? created?.id ?? null
+      briefPath = created?.briefPath ?? (memId ? join(store.home, 'fs', 'memorials', memId, 'brief.md') : null)
+    } else {
+      const slugBase = slugifyDeskId(cleanTitle, 'cos').slice(0, 48)
+      const draftDir = `new-cos-${slugBase}-${shortHash(randomUUID())}`
+      const memorialsRoot = join(store.home, 'fs', 'memorials')
+      draftPath = join(memorialsRoot, draftDir, 'brief.md')
+      const md = buildFallbackMemorialBrief({ title: cleanTitle, summary: cleanSummary, options: cleanOptions, desk: targetDesk })
+      const dshFsMount = globalThis[DSH_FS_BUS_KEY]?.mounts?.get?.('memorials')
+      if (typeof dshFsMount?.validateWrite === 'function' && typeof dshFsMount?.commitWrite === 'function') {
+        const mountRoot = dshFsMount.canonicalRoot || dshFsMount.root || memorialsRoot
+        const mountDraftPath = join(mountRoot, draftDir, 'brief.md')
+        const validation = await dshFsMount.validateWrite({
+          path: mountDraftPath,
+          canonicalPath: mountDraftPath,
+          beforeText: null,
+          afterText: md,
+          sessionId,
+          cwd: workspacePath ?? '',
+        })
+        if (!validation?.ok) {
+          throw new CosHttpError(
+            validation?.error?.hint || validation?.error?.code || 'Failed to validate memorial draft',
+            400,
+            validation?.error?.code || 'memorial_validation_failed',
+          )
+        }
+        const committed = await dshFsMount.commitWrite({
+          path: mountDraftPath,
+          canonicalPath: validation.canonicalPath,
+          beforeText: null,
+          afterText: validation.normalizedText ?? md,
+          validation,
+        })
+        if (committed && committed.ok === false) {
+          throw new CosHttpError(
+            committed.error?.hint || committed.error?.code || 'Failed to commit memorial draft',
+            400,
+            committed.error?.code || 'memorial_commit_failed',
+          )
+        }
+        memId = committed?.receipt?.id ?? validation.receipt?.id ?? null
+        briefPath = validation.canonicalPath ?? (memId ? join(mountRoot, memId, 'brief.md') : null)
+      } else {
+        await mkdir(dirname(draftPath), { recursive: true })
+        await writeFile(draftPath, md, 'utf8')
+        const createdLogPath = join(memorialsRoot, '_created.jsonl')
+        let createdEntry = await findCreatedMemorialEntry(createdLogPath, draftDir, draftPath)
+        for (let attempt = 0; !createdEntry && attempt < CREATED_POLL_ATTEMPTS; attempt += 1) {
+          await new Promise(resolve => {
+            setTimeout(resolve, CREATED_POLL_INTERVAL_MS)
+          })
+          createdEntry = await findCreatedMemorialEntry(createdLogPath, draftDir, draftPath)
+        }
+        if (createdEntry) {
+          memId = createdEntry.id
+          briefPath = createdEntry.canonicalPath || join(memorialsRoot, memId, 'brief.md')
+        } else {
+          briefPath = draftPath
+          pendingCanonicalization = true
+        }
+      }
+    }
+
     let linkedTask = null
     const tb = getTaskBoard()
-    if (tb && taskId) {
+    if (tb && taskId && memId) {
       try {
         const res = await tb.runOp({
           action: 'link_resource',
@@ -1265,7 +1744,14 @@ export function apply(ctx) {
         linkedTask = res?.result?.task?.id ?? taskId
       } catch {}
     }
-    return { ok: true, deskId: targetDesk.id, memId, briefPath, linkedTask }
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      memId,
+      briefPath,
+      ...(pendingCanonicalization ? { draftPath, pendingCanonicalization: true } : {}),
+      linkedTask,
+    }
   }
 
   const runReplyOnlyWikiLint = async desk => {
@@ -1322,7 +1808,7 @@ export function apply(ctx) {
 
     let ov
     try {
-      ov = await buildOverviewForDesk(ownerDesk.id)
+      ov = await buildOverviewForDesk(ownerDesk.id, { includeWiki: false })
     } catch {
       return decision
     }
@@ -1346,22 +1832,22 @@ export function apply(ctx) {
     const mergedInboxIds = new Set(deliveredInboxIds)
     for (const id of delta.inboxIds) mergedInboxIds.add(id)
 
-    pendingReceipts.set(sid, {
+    setBoundedMap(pendingReceipts, sid, {
       deskId: ownerDesk.id,
       turn,
       inboxIdSet: mergedInboxIds,
       nextWorkKey: delta.nextWorkKey,
       nextIdleKey: delta.nextIdleKey,
       given: () => {
-        workKeyBySession.set(sid, delta.nextWorkKey)
-        idleKeyBySession.set(sid, delta.nextIdleKey)
+        setBoundedMap(workKeyBySession, sid, delta.nextWorkKey, MAX_SESSION_CACHE)
+        setBoundedMap(idleKeyBySession, sid, delta.nextIdleKey, MAX_SESSION_CACHE)
         const idsToConsume = [...mergedInboxIds]
         if (idsToConsume.length > 0) {
           cachedFullState = null
-          void store.markInboxConsumed(ownerDesk.id, idsToConsume)
+          store.markInboxConsumed(ownerDesk.id, idsToConsume).catch(err => logAsyncError('markInboxConsumed', err))
         }
       },
-    })
+    }, MAX_SESSION_CACHE)
 
     const notice = deepFreeze({
       id: randomUUID(),
@@ -1375,13 +1861,19 @@ export function apply(ctx) {
     }
   })
 
-  ctx.on?.('session/disposed', session => {
-    const sid = session?.id ?? ''
-    if (!sid) return
-    pendingReceipts.delete(sid)
-    activeTurnMode.delete(sid)
-    workKeyBySession.delete(sid)
-    idleKeyBySession.delete(sid)
+  lifecycle.on('lifecycle/session-disposed', ({ sessionId }) => {
+    if (!sessionId) return
+    pendingReceipts.delete(sessionId)
+    activeTurnMode.delete(sessionId)
+  })
+
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    for (const sid of sessionIds) {
+      pendingReceipts.delete(sid)
+      activeTurnMode.delete(sid)
+      workKeyBySession.delete(sid)
+      idleKeyBySession.delete(sid)
+    }
   })
 
   ctx.on?.('session/event', (session, event) => {
@@ -1436,6 +1928,17 @@ export function apply(ctx) {
       }
     }
   })
+
+  const ingestWikiForDesk = async (deskId, args) => {
+    const out = await store.ingestWikiEntry(deskId, args)
+    const dismissSid = typeof args?.dismissRetroSessionId === 'string' ? args.dismissRetroSessionId.trim() : ''
+    if (dismissSid && typeof out?.path === 'string' && out.path.startsWith('retros/')) {
+      const res = await store.dismissRetroCandidatesBySession(deskId, dismissSid)
+      if (res.dismissed > 0) cachedFullState = null
+      return { ...out, dismissedRetroCount: res.dismissed }
+    }
+    return dismissSid ? { ...out, dismissedRetroCount: 0 } : out
+  }
 
   ctx.inject(['tools'], toolCtx => {
     toolCtx.effect(() => toolCtx.on('tools/pre-execute', async (exec, next) => {
@@ -1587,6 +2090,7 @@ export function apply(ctx) {
           commitRef: { type: 'string', description: 'e.g. dsh-plugins@abc1234' },
           keep: { type: 'boolean' },
           summaryForIndex: { type: 'string' },
+          dismissRetroSessionId: { type: 'string', description: 'Optional worker sessionId whose retro_candidate entry should be dismissed when ingesting into retros/.' },
           expectedRev: { type: 'string' },
           ops: { type: 'array', items: { type: 'object' } },
         },
@@ -1606,7 +2110,7 @@ export function apply(ctx) {
           case 'read':
             return store.readWikiPage(desk.id, args.page)
           case 'ingest':
-            return store.ingestWikiEntry(desk.id, args)
+            return ingestWikiForDesk(desk.id, args)
           case 'lint_preview':
             return runReplyOnlyWikiLint(desk)
           case 'apply_tidy_up':
@@ -1616,6 +2120,29 @@ export function apply(ctx) {
         }
       },
     }), 'chief-of-staff: cos_wiki tool')
+
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: 'cos_worker_inspect',
+      description: 'Read-only inspection of a dispatched worker session in the current Chief of Staff desk (whitelisted by dispatches.json): returns recent DSH event summaries, phase/tool call counts, runtime state, and ACP lastError/lifecycle reason.',
+      isConcurrencySafe: () => true,
+      parameters: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Dispatched worker sessionId.' },
+          taskId: { type: 'string', description: 'Task id or identifier (e.g. DP-96) dispatched by this desk.' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Number of recent events to summarize (default 20, max 50).' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
+        return inspectWorker(args ?? {}, sid)
+      },
+    }), 'chief-of-staff: cos_worker_inspect tool')
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_memorial',
@@ -1844,7 +2371,7 @@ export function apply(ctx) {
         let out
         if (body.action === 'index') out = await store.readWikiIndex(targetDesk.id, targetDesk.name)
         else if (body.action === 'read') out = await store.readWikiPage(targetDesk.id, body.page)
-        else if (body.action === 'ingest') out = await store.ingestWikiEntry(targetDesk.id, body)
+        else if (body.action === 'ingest') out = await ingestWikiForDesk(targetDesk.id, body)
         else if (body.action === 'lint_preview') out = await runReplyOnlyWikiLint(targetDesk)
         else if (body.action === 'apply_tidy_up') out = await store.applyWikiTidyUp(targetDesk.id, { expectedRev: body.expectedRev, ops: body.ops })
         else throw new CosHttpError(`Unsupported wiki action "${body.action ?? ''}"`, 400, 'unsupported_action')
@@ -1877,9 +2404,9 @@ export function apply(ctx) {
           const ident = body.identifier || body.taskId || 'task'
           const targetSid = body.sessionId || ''
           const promptText = [
-            `请对「${targetDesk.name}」席位下的任务 ${ident}${targetSid ? `（会话 ${targetSid}）` : ''} 派发一个只读复盘子代理做 Retro：`,
-            '1. 通过 session_event_read / session_trace 检查卡点、失败原因与摩擦点；',
-            '2. 将可复用的教训以带日期与 commit 引用的形式写入本席位 wiki/retros/ 并更新 wiki/index.md；',
+            `请对「${targetDesk.name}」席位下的任务 ${ident}${targetSid ? `（会话 ${targetSid}）` : ''} 做只读复盘（Retro）：`,
+            '1. 先调用 cos_worker_inspect 读取该 worker 最近 DSH 事件摘要与 ACP 故障原因；需要深挖完整轨迹时再派发只读子代理调用 session_event_read / session_trace；',
+            `2. 将可复用的教训以带日期与 commit 引用的形式调用 cos_wiki (action: "ingest") 写入本席位 wiki/retros/${targetSid ? `（传入 dismissRetroSessionId: "${targetSid}" 自动关闭待复盘条目）` : ''} 并更新 wiki/index.md；`,
             '3. 若发现值得优化的环境、规则或工具缺口，整理成具体提案发给我确认。',
           ].join('\n')
           await ctx.sessionController.prompt({
@@ -2114,15 +2641,24 @@ export function apply(ctx) {
   ctx.effect(() => () => {
     closed = true
     cachedFullState = null
+    lifecycle.dispose()
     for (const timer of autoRelayTimersByDesk.values()) {
       clearTimeout(timer)
     }
     autoRelayTimersByDesk.clear()
     autoRelayReasonsByDesk.clear()
+    consecutiveAutoRelaysByDesk.clear()
+    lastAutoRelayAtByDesk.clear()
+    lastQuietAtByDesk.clear()
+    dispatchTailByDesk.clear()
+    lastDispatchAtByDesk.clear()
+    seenEventKeys.clear()
     boardUnsub?.()
     boardUnsub = null
     pendingReceipts.clear()
     activeTurnMode.clear()
     pendingTurnModesByRpcId.clear()
+    workKeyBySession.clear()
+    idleKeyBySession.clear()
   }, 'chief-of-staff: cleanup')
 }

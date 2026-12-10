@@ -1,76 +1,28 @@
+import {
+  ABNORMAL_ATTENTION_REASONS,
+  attachSessionLifecycleBus,
+  classifyAbnormalTurnEnd,
+  classifyColdSessionEvents,
+  hasActiveSubagents,
+  hasPendingInbox,
+  setBoundedMap,
+} from './session-lifecycle.js'
+
+export { ABNORMAL_ATTENTION_REASONS, classifyAbnormalTurnEnd, hasPendingInbox }
+
 const MAX_RUNTIME_ENTRIES = 300
 const HYDRATE_CONCURRENCY = 6
-export const ABNORMAL_ATTENTION_REASONS = new Set(['error', 'interrupted'])
 const DISMISSIBLE_ATTENTION_REASONS = new Set(['max_tokens', 'blocked'])
-
-export function classifyAbnormalTurnEnd(reason) {
-  if (!reason || typeof reason !== 'object') return null
-  const kind = reason.kind
-  if (kind === 'error') {
-    const rawMsg = reason.error?.message ?? reason.message
-    const detail = typeof rawMsg === 'string' && rawMsg.trim() ? rawMsg.trim().slice(0, 140) : undefined
-    return { reason: 'error', ...(detail ? { detail } : {}) }
-  }
-  if (kind === 'interrupted') {
-    return { reason: 'interrupted' }
-  }
-  if (kind === 'aborted') {
-    const cause = reason.reason
-    if (cause && typeof cause === 'object') {
-      if (cause.kind === 'disposed') return { reason: 'interrupted' }
-      if (cause.kind === 'hook' && cause.reason === 'deepseek-account/signed-out') {
-        return { reason: 'interrupted', detail: 'Signed out of DeepSeek' }
-      }
-    }
-  }
-  return null
-}
-
-function classifyColdSessionEvents(events) {
-  if (!Array.isArray(events) || events.length === 0) return null
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const ev = events[i]
-    if (!ev || typeof ev !== 'object') continue
-    if (ev.type === 'turn/end') {
-      return classifyAbnormalTurnEnd(ev.data?.reason)
-    }
-    if (ev.type === 'turn/start') {
-      return { reason: 'interrupted' }
-    }
-  }
-  return null
-}
-
-export function hasPendingInbox(agent) {
-  const inbox = agent?.inbox
-  if (!inbox) return false
-  if (inbox.hasPending === true) return true
-  return (inbox.nextTurn?.length ?? 0) > 0 || (inbox.nextStep?.length ?? 0) > 0
-}
-
-function hasActiveSubagents(ctx, agent) {
-  if (!agent || agent.session?.header?.origin === 'subagent') return false
-  const subagents = ctx.get?.('subagents')
-  if (typeof subagents?.capacityOf !== 'function') return false
-  try {
-    return (subagents.capacityOf(agent)?.running ?? 0) > 0
-  } catch {
-    return false
-  }
-}
 
 export function createRuntimeTracker(ctx, options = {}) {
   const entries = new Map()
-  const attention = new Map()
-  const erroredTurns = new Map()
-  const turnEpochs = new Map()
-  const waitingSubagents = new Map()
   const pendingReady = new Map()
   const frictionBySession = new Map()
   const hydrated = new Set()
   const hydrating = new Map()
-  let attentionSeq = 0
   let disposed = false
+  const lifecycle = attachSessionLifecycleBus(ctx)
+  const bus = lifecycle.bus
   const beforeTurnReady = typeof options.beforeTurnReady === 'function' ? options.beforeTurnReady : null
   const onTurnStart = typeof options.onTurnStart === 'function' ? options.onTurnStart : null
   const onTurnReady = typeof options.onTurnReady === 'function' ? options.onTurnReady : null
@@ -82,7 +34,9 @@ export function createRuntimeTracker(ctx, options = {}) {
     let cur = frictionBySession.get(sid)
     if (!cur) {
       cur = { turns: 0, errors: 0, interrupted: 0, staleBlocks: 0, lastErrorDetail: null }
-      frictionBySession.set(sid, cur)
+      setBoundedMap(frictionBySession, sid, cur, MAX_RUNTIME_ENTRIES)
+    } else {
+      setBoundedMap(frictionBySession, sid, cur, MAX_RUNTIME_ENTRIES)
     }
     return cur
   }
@@ -103,9 +57,6 @@ export function createRuntimeTracker(ctx, options = {}) {
 
   const trim = () => {
     trimMap(entries)
-    trimMap(erroredTurns)
-    trimMap(turnEpochs)
-    trimMap(waitingSubagents)
     trimMap(pendingReady)
     trimMap(frictionBySession)
     trimMap(hydrated)
@@ -116,14 +67,6 @@ export function createRuntimeTracker(ctx, options = {}) {
     hydrated.delete(sid)
     hydrated.add(sid)
     trimMap(hydrated)
-  }
-
-  const nextEpoch = sid => {
-    const next = (turnEpochs.get(sid) ?? 0) + 1
-    turnEpochs.delete(sid)
-    turnEpochs.set(sid, next)
-    trimMap(turnEpochs)
-    return next
   }
 
   const setEntry = (sid, next) => {
@@ -148,27 +91,18 @@ export function createRuntimeTracker(ctx, options = {}) {
     if (onChange) onChange(sid)
   }
 
-  const isRunning = (sid, live) => {
-    if (live?.status === 'running' || hasPendingInbox(live) || waitingSubagents.has(sid)) return true
-    const subagents = ctx.get?.('subagents')
-    if (typeof subagents?.waitForTreeWork !== 'function' && hasActiveSubagents(ctx, live)) return true
-    return false
-  }
+  const isRunning = (sid, live) => bus.isRunning(sid, live, ctx)
 
-  const completeTurnReady = (sid, live = ctx.get?.('agents')?.get?.(sid), epoch = turnEpochs.get(sid), skipBeforeTurnReady = false) => {
-    if (disposed || turnEpochs.get(sid) !== epoch) return
-    if (attention.has(sid)) {
-      pendingReady.delete(sid)
-      pendingReady.set(sid, { agent: live, epoch, skipBeforeTurnReady })
-      trimMap(pendingReady)
+  const completeTurnReady = (sid, live = ctx.get?.('agents')?.get?.(sid), epoch = bus.getEpoch(sid), skipBeforeTurnReady = false) => {
+    if (disposed || bus.getEpoch(sid) !== epoch) return
+    if (bus.hasAttention(sid)) {
+      setBoundedMap(pendingReady, sid, { agent: live, epoch, skipBeforeTurnReady }, MAX_RUNTIME_ENTRIES)
       return
     }
     const markReady = () => {
-      if (disposed || turnEpochs.get(sid) !== epoch) return
-      if (attention.has(sid)) {
-        pendingReady.delete(sid)
-        pendingReady.set(sid, { agent: live, epoch, skipBeforeTurnReady: true })
-        trimMap(pendingReady)
+      if (disposed || bus.getEpoch(sid) !== epoch) return
+      if (bus.hasAttention(sid)) {
+        setBoundedMap(pendingReady, sid, { agent: live, epoch, skipBeforeTurnReady: true }, MAX_RUNTIME_ENTRIES)
         return
       }
       setEntry(sid, { state: 'ready' })
@@ -181,231 +115,135 @@ export function createRuntimeTracker(ctx, options = {}) {
     markReady()
   }
 
-  const deferForSubagents = (sid, agent, epoch) => {
-    const subagents = ctx.get?.('subagents')
-    if (typeof subagents?.waitForTreeWork !== 'function') {
-      setEntry(sid, { state: 'running' })
-      return
-    }
-    waitingSubagents.delete(sid)
-    waitingSubagents.set(sid, epoch)
-    trimMap(waitingSubagents)
-    setEntry(sid, { state: 'running' })
-    let waitPromise
-    try {
-      const waits = [Promise.resolve(subagents.waitForTreeWork(agent))]
-      if (typeof agent.whenIdle === 'function') waits.push(Promise.resolve(agent.whenIdle()))
-      waitPromise = Promise.all(waits)
-    } catch {
-      if (waitingSubagents.get(sid) === epoch) waitingSubagents.delete(sid)
-      return
-    }
-    void waitPromise.then(() => {
-      if (disposed) return
-      if (waitingSubagents.get(sid) === epoch) waitingSubagents.delete(sid)
-      if (turnEpochs.get(sid) !== epoch) return
-      const live = ctx.get?.('agents')?.get?.(sid)
-      if (live !== agent) {
-        if (entries.get(sid)?.state === 'running') setEntry(sid, { state: 'idle' })
-        else if (onChange) onChange(sid)
-        return
-      }
-      if (live.status === 'running' || hasPendingInbox(live)) {
-        if (onChange) onChange(sid)
-        return
-      }
-      completeTurnReady(sid, live, epoch)
-    }, () => {
-      if (disposed) return
-      if (waitingSubagents.get(sid) === epoch) {
-        waitingSubagents.delete(sid)
-        if (onChange) onChange(sid)
-      }
-    })
-  }
+  lifecycle.on('attention/open', ({ sessionId }) => {
+    if (disposed || !sessionId) return
+    if (onChange) onChange(sessionId)
+  })
 
-  const addAttention = (sid, key, reason, detail) => {
-    if (!sid || disposed) return
-    let map = attention.get(sid)
-    if (!map) {
-      map = new Map()
-      attention.set(sid, map)
-    }
-    map.set(key, { reason, detail, updatedAt: Date.now() })
-    if (onChange) onChange(sid)
-  }
-
-  const clearAttention = (sid, key) => {
-    if (disposed) return
-    const map = attention.get(sid)
-    if (!map || !map.delete(key)) return
-    if (map.size > 0) {
-      if (onChange) onChange(sid)
+  lifecycle.on('attention/close', ({ sessionId, remaining }) => {
+    if (disposed || !sessionId) return
+    if (remaining > 0) {
+      if (onChange) onChange(sessionId)
       return
     }
-    attention.delete(sid)
-    const pending = pendingReady.get(sid)
+    const pending = pendingReady.get(sessionId)
     if (pending) {
-      pendingReady.delete(sid)
-      if (turnEpochs.get(sid) === pending.epoch) {
-        const live = ctx.get?.('agents')?.get?.(sid)
+      pendingReady.delete(sessionId)
+      if (bus.getEpoch(sessionId) === pending.epoch) {
+        const live = ctx.get?.('agents')?.get?.(sessionId)
         if (!live || live === pending.agent) {
-          if (live && (live.status === 'running' || hasPendingInbox(live))) {
-            setEntry(sid, { state: 'running' })
+          if (live && (live.status === 'running' || hasPendingInbox(live) || bus.isWaitingSubagents(sessionId))) {
+            setEntry(sessionId, { state: 'running' })
             return
           }
           if (live && hasActiveSubagents(ctx, live)) {
-            deferForSubagents(sid, live, pending.epoch)
+            bus.deferForSubagents(sessionId, live, live.session ?? null, null, pending.epoch, ctx)
+            setEntry(sessionId, { state: 'running' })
             return
           }
-          completeTurnReady(sid, live, pending.epoch, pending.skipBeforeTurnReady)
+          completeTurnReady(sessionId, live, pending.epoch, pending.skipBeforeTurnReady)
           return
         }
       }
     }
     const agents = ctx.get?.('agents')
-    const running = isRunning(sid, agents?.get?.(sid))
-    const cur = entries.get(sid)
+    const running = isRunning(sessionId, agents?.get?.(sessionId))
+    const cur = entries.get(sessionId)
     if (cur && cur.state !== 'running' && cur.state !== 'idle') {
-      if (onChange) onChange(sid)
+      if (onChange) onChange(sessionId)
       return
     }
-    setEntry(sid, { state: running ? 'running' : 'idle' })
-  }
-
-  const trackAttentionRequest = (sid, key, reason, detail, request, next) => {
-    const signal = request?.signal
-    const done = () => {
-      signal?.removeEventListener?.('abort', done)
-      if (sid) clearAttention(sid, key)
-    }
-    if (sid) addAttention(sid, key, reason, detail)
-    let outcome
-    try {
-      outcome = next()
-    } catch (err) {
-      done()
-      throw err
-    }
-    if (signal?.aborted) {
-      done()
-      return outcome
-    }
-    signal?.addEventListener?.('abort', done, { once: true })
-    void Promise.resolve(outcome).then(done, done)
-    return outcome
-  }
-
-  ctx.on('approval/request', (request, next) => {
-    const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const key = `approval:${request?.callId ?? ++attentionSeq}`
-    const detail = request?.toolName ? `Approval: ${request.toolName}` : 'Approval required'
-    return trackAttentionRequest(sid, key, 'approval', detail, request, next)
-  }, { prepend: true })
-
-  ctx.on('user-questions/request', (request, next) => {
-    const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const key = `question:${request?.wait?.callId ?? ++attentionSeq}`
-    return trackAttentionRequest(sid, key, 'question', 'Waiting for answer', request, next)
-  }, { prepend: true })
-
-  ctx.on('agent/error', payload => {
-    const sid = payload?.agent?.session?.id ?? payload?.agent?.id ?? ''
-    if (!sid || disposed) return
-    markHydrated(sid)
-    nextEpoch(sid)
-    waitingSubagents.delete(sid)
-    pendingReady.delete(sid)
-    erroredTurns.set(sid, typeof payload?.turn === 'number' ? payload.turn : null)
-    const message = payload?.error?.message ?? payload?.message ?? 'Agent error'
-    setEntry(sid, { state: 'needs_attention', reason: 'error', detail: String(message).slice(0, 140) })
-    if (onTurnAttention) void onTurnAttention(sid, 'error')
+    setEntry(sessionId, { state: running ? 'running' : 'idle' })
   })
 
-  ctx.on('agent/disposed', ({ agent }) => {
-    const sid = agent?.session?.id ?? agent?.id ?? ''
-    if (!sid || disposed) return
-    nextEpoch(sid)
-    erroredTurns.delete(sid)
-    const clearedAttention = attention.delete(sid)
-    const clearedSubagents = waitingSubagents.delete(sid)
-    const clearedPending = pendingReady.delete(sid)
-    if (entries.get(sid)?.state === 'running') {
-      setEntry(sid, { state: 'idle' })
+  lifecycle.on('turn/error', ({ sessionId, detail }) => {
+    if (disposed || !sessionId) return
+    markHydrated(sessionId)
+    pendingReady.delete(sessionId)
+    setEntry(sessionId, { state: 'needs_attention', reason: 'error', detail })
+    if (onTurnAttention) void onTurnAttention(sessionId, 'error')
+  })
+
+  lifecycle.on('agent/disposed', ({ sessionId, clearedAttention, clearedSubagents }) => {
+    if (disposed || !sessionId) return
+    const clearedPending = pendingReady.delete(sessionId)
+    if (entries.get(sessionId)?.state === 'running') {
+      setEntry(sessionId, { state: 'idle' })
     } else if ((clearedAttention || clearedSubagents || clearedPending) && onChange) {
-      onChange(sid)
+      onChange(sessionId)
     }
   })
 
-  ctx.on('session/event', (session, event) => {
-    const sid = session?.id ?? ''
-    if (!sid || disposed || session?.header?.origin === 'subagent') return
-    if (event?.type === 'turn/start') {
-      markHydrated(sid)
-      nextEpoch(sid)
-      erroredTurns.delete(sid)
-      waitingSubagents.delete(sid)
-      pendingReady.delete(sid)
-      setEntry(sid, { state: 'running' })
-      if (onTurnStart) void onTurnStart(sid)
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    if (disposed) return
+    for (const sid of sessionIds) {
+      const removed = entries.delete(sid)
+        | pendingReady.delete(sid)
+        | frictionBySession.delete(sid)
+        | hydrated.delete(sid)
+      if (removed && onChange) onChange(sid)
+    }
+  })
+
+  lifecycle.on('turn/start', ({ sessionId }) => {
+    if (disposed || !sessionId) return
+    markHydrated(sessionId)
+    pendingReady.delete(sessionId)
+    setEntry(sessionId, { state: 'running' })
+    if (onTurnStart) void onTurnStart(sessionId)
+  })
+
+  lifecycle.on('turn/end', ({ sessionId, outcome, reason, detail }) => {
+    if (disposed || !sessionId) return
+    markHydrated(sessionId)
+    pendingReady.delete(sessionId)
+    if (outcome === 'abnormal') {
+      const prev = entries.get(sessionId)
+      const resolvedDetail = detail || (reason === 'error' && prev?.reason === 'error' ? prev.detail : undefined)
+      setEntry(sessionId, { state: 'needs_attention', reason, ...(resolvedDetail ? { detail: resolvedDetail } : {}) })
+      if (onTurnAttention) void onTurnAttention(sessionId, reason)
       return
     }
-    if (event?.type !== 'turn/end') return
-    markHydrated(sid)
-    const epoch = nextEpoch(sid)
-    waitingSubagents.delete(sid)
-    pendingReady.delete(sid)
-    const abnormal = classifyAbnormalTurnEnd(event?.data?.reason)
-    if (abnormal) {
-      erroredTurns.delete(sid)
-      const prev = entries.get(sid)
-      const detail = abnormal.detail || (abnormal.reason === 'error' && prev?.reason === 'error' ? prev.detail : undefined)
-      setEntry(sid, { state: 'needs_attention', reason: abnormal.reason, ...(detail ? { detail } : {}) })
-      if (onTurnAttention) void onTurnAttention(sid, abnormal.reason)
+    if (outcome === 'blocked' || outcome === 'max_tokens') {
+      setEntry(sessionId, { state: 'needs_attention', reason: outcome })
+      if (onTurnAttention) void onTurnAttention(sessionId, outcome)
       return
     }
-    const reasonKind = event?.data?.reason?.kind
-    if (reasonKind === 'blocked') {
-      erroredTurns.delete(sid)
-      setEntry(sid, { state: 'needs_attention', reason: 'blocked' })
-      if (onTurnAttention) void onTurnAttention(sid, 'blocked')
+    if (outcome === 'aborted' || outcome === 'forked') {
+      setEntry(sessionId, { state: 'idle' })
       return
     }
-    if (reasonKind === 'max-tokens') {
-      erroredTurns.delete(sid)
-      setEntry(sid, { state: 'needs_attention', reason: 'max_tokens' })
-      if (onTurnAttention) void onTurnAttention(sid, 'max_tokens')
+    if (outcome === 'errored') {
+      if (onChange) onChange(sessionId)
       return
     }
-    if (reasonKind === 'aborted' || reasonKind === 'forked') {
-      erroredTurns.delete(sid)
-      setEntry(sid, { state: 'idle' })
-      return
+    if (outcome === 'pending_inbox' || outcome === 'waiting_subagents') {
+      setEntry(sessionId, { state: 'running' })
     }
-    const turn = event?.turn ?? event?.data?.turn
-    if (erroredTurns.has(sid)) {
-      const erroredTurn = erroredTurns.get(sid)
-      if (erroredTurn === null || turn === undefined || erroredTurn === turn) {
-        erroredTurns.delete(sid)
-        if (onChange) onChange(sid)
-        return
-      }
-    }
-    const live = ctx.get?.('agents')?.get?.(sid)
-    if (hasPendingInbox(live)) {
-      setEntry(sid, { state: 'running' })
-      return
-    }
-    if (hasActiveSubagents(ctx, live)) {
-      deferForSubagents(sid, live, epoch)
-      return
-    }
-    completeTurnReady(sid, live, epoch)
+  })
+
+  lifecycle.on('turn/ready', ({ sessionId, agent, epoch }) => {
+    if (disposed || !sessionId) return
+    completeTurnReady(sessionId, agent ?? ctx.get?.('agents')?.get?.(sessionId), epoch)
+  })
+
+  lifecycle.on('subagents/detached', ({ sessionId }) => {
+    if (disposed || !sessionId) return
+    if (entries.get(sessionId)?.state === 'running') setEntry(sessionId, { state: 'idle' })
+    else if (onChange) onChange(sessionId)
+  })
+
+  lifecycle.on('subagents/resumed', ({ sessionId }) => {
+    if (disposed || !sessionId) return
+    if (onChange) onChange(sessionId)
   })
 
   return {
     frictionOf(sid) {
       return sid ? frictionSnapshot(sid) : { turns: 0, errors: 0, interrupted: 0, staleBlocks: 0, lastErrorDetail: null }
+    },
+    diagnosticsOf(sid) {
+      return sid ? bus.getDiagnostics(sid) : { phase: 'startup', toolCallsCount: 0, assistantMessagesCount: 0, turnsCount: 0 }
     },
     recordStaleBlock(sid) {
       if (!sid || disposed) return
@@ -413,7 +251,7 @@ export function createRuntimeTracker(ctx, options = {}) {
     },
     acknowledge(sid) {
       if (!sid) return
-      if (attention.has(sid)) return
+      if (bus.hasAttention(sid)) return
       const cur = entries.get(sid)
       if (!cur) return
       if (cur.state === 'ready' || (cur.state === 'needs_attention' && DISMISSIBLE_ATTENTION_REASONS.has(cur.reason))) {
@@ -425,10 +263,9 @@ export function createRuntimeTracker(ctx, options = {}) {
       const out = {}
       for (const sid of sessionIds) {
         if (!sid) continue
-        const att = attention.get(sid)
-        if (att && att.size > 0) {
-          const last = [...att.values()][att.size - 1]
-          out[sid] = { state: 'needs_attention', reason: last.reason, detail: last.detail }
+        const att = bus.getAttention(sid)
+        if (att) {
+          out[sid] = { state: 'needs_attention', reason: att.reason, detail: att.detail }
           continue
         }
         const live = agents?.get?.(sid)
@@ -451,21 +288,22 @@ export function createRuntimeTracker(ctx, options = {}) {
     },
     snapshotAll(extraSessionIds = []) {
       const agents = ctx.get?.('agents')
-      const allIds = new Set([...entries.keys(), ...attention.keys(), ...extraSessionIds])
+      const allIds = new Set([...entries.keys(), ...bus.getAttentionSessionIds(), ...extraSessionIds])
       const out = {}
       const now = Date.now()
       for (const sid of allIds) {
         if (!sid) continue
         const cached = entries.get(sid)
         const updatedAt = Number.isFinite(cached?.updatedAt) ? cached.updatedAt : now
-        const att = attention.get(sid)
-        if (att && att.size > 0) {
-          const last = [...att.values()][att.size - 1]
-          const attUpdatedAt = Number.isFinite(last.updatedAt) ? last.updatedAt : updatedAt
+        const att = bus.getAttention(sid)
+        if (att) {
+          const attUpdatedAt = Number.isFinite(att.updatedAt) ? att.updatedAt : updatedAt
+          const diag = bus.getDiagnostics(sid)
           out[sid] = {
             state: 'needs_attention',
-            reason: last.reason,
-            ...(last.detail ? { detail: last.detail } : {}),
+            reason: att.reason,
+            ...(att.detail ? { detail: att.detail } : {}),
+            diagnostics: { phase: diag.phase, toolCallsCount: diag.toolCallsCount },
             updatedAt: attUpdatedAt,
           }
           continue
@@ -476,10 +314,13 @@ export function createRuntimeTracker(ctx, options = {}) {
           continue
         }
         if (cached) {
+          const stateVal = cached.state === 'running' ? 'idle' : cached.state
+          const diag = stateVal === 'needs_attention' ? bus.getDiagnostics(sid) : null
           out[sid] = {
-            state: cached.state === 'running' ? 'idle' : cached.state,
+            state: stateVal,
             ...(cached.reason ? { reason: cached.reason } : {}),
             ...(cached.detail ? { detail: cached.detail } : {}),
+            ...(diag ? { diagnostics: { phase: diag.phase, toolCallsCount: diag.toolCallsCount } } : {}),
             updatedAt,
           }
         } else {
@@ -496,7 +337,7 @@ export function createRuntimeTracker(ctx, options = {}) {
       const targets = []
       const seen = new Set()
       for (const sid of sessionIds) {
-        if (!sid || seen.has(sid) || hydrated.has(sid) || entries.has(sid) || attention.has(sid)) continue
+        if (!sid || seen.has(sid) || hydrated.has(sid) || entries.has(sid) || bus.hasAttention(sid)) continue
         seen.add(sid)
         if (isRunning(sid, agents?.get?.(sid))) {
           markHydrated(sid)
@@ -513,7 +354,7 @@ export function createRuntimeTracker(ctx, options = {}) {
           try {
             const result = await sessionQuery.readSession(sid)
             if (disposed) return false
-            if (hydrated.has(sid) || entries.has(sid) || attention.has(sid)) return false
+            if (hydrated.has(sid) || entries.has(sid) || bus.hasAttention(sid)) return false
             const live = ctx.get?.('agents')?.get?.(sid)
             if (isRunning(sid, live)) {
               markHydrated(sid)
@@ -549,12 +390,10 @@ export function createRuntimeTracker(ctx, options = {}) {
     },
     dispose() {
       disposed = true
+      lifecycle.dispose()
       entries.clear()
-      attention.clear()
-      erroredTurns.clear()
-      turnEpochs.clear()
-      waitingSubagents.clear()
       pendingReady.clear()
+      frictionBySession.clear()
       hydrated.clear()
       hydrating.clear()
     },

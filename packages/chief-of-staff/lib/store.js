@@ -147,6 +147,11 @@ export function createCosStore({ dshHome } = {}) {
   const legacyWikiDir = join(boardRoot, 'wiki')
   let queue = Promise.resolve()
   let sharedRulesCache = null
+  let registryCache = null
+  const ensuredDeskDirs = new Set()
+  const inboxCache = new Map()
+  const dispatchesCache = new Map()
+  const wikiIndexCache = new Map()
   let stateRev = 0
   let registryRev = 0
   let inboxRev = 0
@@ -183,6 +188,7 @@ export function createCosStore({ dshHome } = {}) {
 
   async function ensureDeskDirs(deskId, deskName = '') {
     const id = safeDeskId(deskId)
+    if (ensuredDeskDirs.has(id)) return
     const wikiDir = deskWikiDirOf(id)
     await Promise.all([
       mkdir(deskDirOf(id), { recursive: true }),
@@ -192,38 +198,44 @@ export function createCosStore({ dshHome } = {}) {
     ])
     const idxPath = join(wikiDir, 'index.md')
     try {
-      await readFile(idxPath, 'utf8')
+      await stat(idxPath)
     } catch {
       await writeFileAtomic(idxPath, defaultWikiIndex(deskName || (id === DEFAULT_DESK_ID ? 'Chief of Staff' : id)))
       bumpRev('wiki')
     }
     const frictionPath = join(wikiDir, 'friction.md')
     try {
-      await readFile(frictionPath, 'utf8')
+      await stat(frictionPath)
     } catch {
       await writeFileAtomic(frictionPath, DEFAULT_FRICTION_MD)
       bumpRev('wiki')
     }
+    ensuredDeskDirs.add(id)
   }
 
   async function readRegistryRaw() {
+    if (registryCache) return structuredClone(registryCache)
     try {
       const text = await readFile(registryPath, 'utf8')
-      return normalizeRegistry(JSON.parse(text))
+      registryCache = normalizeRegistry(JSON.parse(text))
     } catch {
-      return normalizeRegistry({})
+      registryCache = normalizeRegistry({})
     }
+    return structuredClone(registryCache)
   }
 
   async function writeRegistryRaw(reg) {
     const normalized = normalizeRegistry({ ...reg, updatedAt: Date.now() })
     await writeFileAtomic(registryPath, `${JSON.stringify(normalized, null, 2)}\n`)
+    registryCache = structuredClone(normalized)
     bumpRev('registry')
     return normalized
   }
 
   async function readInboxRaw(deskId) {
     const id = safeDeskId(deskId)
+    if (inboxCache.has(id)) return structuredClone(inboxCache.get(id))
+    let parsed = []
     try {
       const text = await readFile(deskInboxPathOf(id), 'utf8')
       const out = []
@@ -234,10 +246,12 @@ export function createCosStore({ dshHome } = {}) {
           out.push(normalizeInboxEntry({ ...JSON.parse(trimmed), deskId: id }))
         } catch {}
       }
-      return out.slice(-MAX_INBOX_ENTRIES)
+      parsed = out.slice(-MAX_INBOX_ENTRIES)
     } catch {
-      return []
+      parsed = []
     }
+    inboxCache.set(id, structuredClone(parsed))
+    return parsed
   }
 
   async function writeInboxRaw(deskId, entries) {
@@ -245,25 +259,32 @@ export function createCosStore({ dshHome } = {}) {
     const trimmed = entries.slice(-MAX_INBOX_ENTRIES)
     const body = trimmed.length ? `${trimmed.map(e => JSON.stringify(e)).join('\n')}\n` : ''
     await writeFileAtomic(deskInboxPathOf(id), body)
+    inboxCache.set(id, structuredClone(trimmed))
     bumpRev('inbox')
     return trimmed
   }
 
   async function readDispatchesRaw(deskId) {
     const id = safeDeskId(deskId)
+    if (dispatchesCache.has(id)) return structuredClone(dispatchesCache.get(id))
+    let records = []
     try {
       const parsed = JSON.parse(await readFile(deskDispatchesPathOf(id), 'utf8'))
-      if (!Array.isArray(parsed)) return []
-      return parsed.map(item => normalizeDispatchRecord({ ...item, deskId: id })).filter(Boolean).slice(-MAX_DISPATCH_RECORDS)
+      if (Array.isArray(parsed)) {
+        records = parsed.map(item => normalizeDispatchRecord({ ...item, deskId: id })).filter(Boolean).slice(-MAX_DISPATCH_RECORDS)
+      }
     } catch {
-      return []
+      records = []
     }
+    dispatchesCache.set(id, structuredClone(records))
+    return records
   }
 
   async function writeDispatchesRaw(deskId, records) {
     const id = safeDeskId(deskId)
     const trimmed = records.slice(-MAX_DISPATCH_RECORDS)
     await writeFileAtomic(deskDispatchesPathOf(id), `${JSON.stringify(trimmed, null, 2)}\n`)
+    dispatchesCache.set(id, structuredClone(trimmed))
     bumpRev('dispatches')
     return trimmed
   }
@@ -287,6 +308,7 @@ export function createCosStore({ dshHome } = {}) {
       try {
         const text = await readFile(registryPath, 'utf8')
         reg = normalizeRegistry(JSON.parse(text))
+        registryCache = structuredClone(reg)
       } catch {
         let initialDesk = normalizeDesk({ id: DEFAULT_DESK_ID, name: '全局总控', scope: 'all' }, DEFAULT_DESK_ID)
         try {
@@ -331,6 +353,10 @@ export function createCosStore({ dshHome } = {}) {
     archiveDeskDir(deskId) {
       return serialize(async () => {
         const id = safeDeskId(deskId)
+        ensuredDeskDirs.delete(id)
+        inboxCache.delete(id)
+        dispatchesCache.delete(id)
+        wikiIndexCache.delete(id)
         const src = deskDirOf(id)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const dest = join(archivedRoot, `${id}-${stamp}`)
@@ -411,6 +437,7 @@ export function createCosStore({ dshHome } = {}) {
               watch: normalized.watch === 'notify' || cur[matchIdx].watch === 'notify' ? 'notify' : 'inbox',
               attentionReason: normalized.attentionReason ?? cur[matchIdx].attentionReason,
               frictionSignals: normalized.frictionSignals ?? cur[matchIdx].frictionSignals,
+              ...(normalized.diagnostics || cur[matchIdx].diagnostics ? { diagnostics: normalized.diagnostics ?? cur[matchIdx].diagnostics } : {}),
               consumedAt: null,
               dismissedAt: null,
             }
@@ -448,6 +475,49 @@ export function createCosStore({ dshHome } = {}) {
         })
         if (changed) await writeInboxRaw(id, next)
         return next
+      })
+    },
+
+    consumeNeedsAttentionForTask(deskId, { taskId = null, identifier = null, excludeSessionId = null } = {}) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await readInboxRaw(id)
+        const cleanTaskId = typeof taskId === 'string' && taskId.trim() ? taskId.trim() : null
+        const cleanIdent = typeof identifier === 'string' && identifier.trim() ? identifier.trim() : null
+        const cleanExcludeSid = typeof excludeSessionId === 'string' && excludeSessionId.trim() ? excludeSessionId.trim() : null
+        if (!cleanTaskId && !cleanIdent) return { consumed: 0, inbox: cur }
+        const now = Date.now()
+        let consumed = 0
+        const next = cur.map(item => {
+          if (item.kind !== 'needs_attention' || item.consumedAt || item.dismissedAt) return item
+          const matchesTask = (cleanTaskId && item.taskId === cleanTaskId) || (cleanIdent && item.identifier === cleanIdent)
+          if (!matchesTask) return item
+          if (cleanExcludeSid && item.sessionId === cleanExcludeSid) return item
+          consumed += 1
+          return { ...item, consumedAt: now }
+        })
+        if (consumed > 0) await writeInboxRaw(id, next)
+        return { consumed, inbox: next }
+      })
+    },
+
+    dismissRetroCandidatesBySession(deskId, sessionId) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await readInboxRaw(id)
+        const cleanSid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : ''
+        if (!cleanSid) return { dismissed: 0, inbox: cur }
+        const now = Date.now()
+        let dismissed = 0
+        const next = cur.map(item => {
+          if (item.kind !== 'retro_candidate' || item.dismissedAt) return item
+          if (item.sessionId !== cleanSid) return item
+          dismissed += 1
+          const curConsumed = item.consumedAt && item.consumedAt > 0 ? item.consumedAt : null
+          return { ...item, dismissedAt: now, consumedAt: curConsumed ?? now }
+        })
+        if (dismissed > 0) await writeInboxRaw(id, next)
+        return { dismissed, inbox: next }
       })
     },
 
@@ -496,9 +566,22 @@ export function createCosStore({ dshHome } = {}) {
       const wikiDir = deskWikiDirOf(id)
       const idxPath = join(wikiDir, 'index.md')
       await ensureDeskDirs(id, deskName)
+      let st = null
+      try {
+        st = await stat(idxPath)
+      } catch {
+        ensuredDeskDirs.delete(id)
+        wikiIndexCache.delete(id)
+        await ensureDeskDirs(id, deskName)
+        st = await stat(idxPath).catch(() => null)
+      }
+      const cached = wikiIndexCache.get(id)
+      if (cached && st && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.wikiRev === wikiRev) {
+        return { ...cached.data, pages: [...cached.data.pages] }
+      }
       const content = await readFile(idxPath, 'utf8')
       const pages = await listMarkdownFiles(wikiDir)
-      return {
+      const data = {
         deskId: id,
         root: wikiDir,
         path: idxPath,
@@ -507,6 +590,10 @@ export function createCosStore({ dshHome } = {}) {
         numbered: renderNumberedWikiIndex(content),
         pages,
       }
+      if (st) {
+        wikiIndexCache.set(id, { mtimeMs: st.mtimeMs, size: st.size, wikiRev, data })
+      }
+      return { ...data, pages: [...pages] }
     },
 
     async readWikiPage(deskId, relPath) {
@@ -553,6 +640,7 @@ export function createCosStore({ dshHome } = {}) {
         }
         const nextPage = `${existing.trimEnd()}\n${bullet}\n`
         await writeFileAtomic(resolved.full, nextPage)
+        wikiIndexCache.delete(id)
         bumpRev('wiki')
 
         if (resolved.rel !== 'index.md') {
@@ -610,6 +698,7 @@ export function createCosStore({ dshHome } = {}) {
         const outcome = validateAndApplyTidyUpPlan(cur, ops)
         if (!outcome.ok) return { ...outcome, deskId: id, rev: curRev }
         await writeFileAtomic(idxPath, outcome.nextContent)
+        wikiIndexCache.delete(id)
         bumpRev('wiki')
         return {
           ...outcome,

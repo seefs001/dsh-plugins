@@ -38,6 +38,7 @@ export const DOMAIN_SPEC = {
   name: 'paseo_hub',
   version: 1,
   layout: 'per-record',
+  compact: true,
   global: { schema: relationshipSchema, initial: null },
   tables: { runs: { valueSchema: runSchema }, events: { valueSchema: eventSchema } },
 }
