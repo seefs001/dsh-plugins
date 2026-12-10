@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-40 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
+41 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [Documentation (中文)](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -40,6 +40,7 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 | [`dsh-recent-sessions`](packages/recent-sessions) | Sort sessions in the `@` reference menu by recent activity, newest first. | Web |
 | [`dsh-session-groups`](packages/session-groups) | Custom sidebar session groups and per-group pins, synced via the Host. | Host + Web |
 | [`dsh-task-board`](packages/task-board) | Local-first Orbit-inspired Kanban and list task board with custom stages, labels, subtasks, image attachments, session binding, DSH-FS Markdown sync (`~/.dsh/fs/board/`), and pre-step pointers. | Host + Web |
+| [`dsh-chief-of-staff`](packages/chief-of-staff) | Conversation-first global Chief of Staff orchestrator (`/chief-of-staff`) with live right-panel task radar, dual-track dispatch, shift handover, host-enforced guardrails, operational Wiki lint, and retrospective queue. | Host + Web |
 | [`dsh-workspace-manager`](packages/workspace-manager) | Inspect saved workspaces and open a one-step Clean up dialog for invalid workspaces, left-behind jobs, and clean linked worktrees. | Host + Web |
 | [`dsh-open-in-default`](packages/open-in-default) | Add a session-header split button that opens the workspace in your remembered editor, while its arrow switches defaults without launching. | Web |
 | [`dsh-branch-switcher`](packages/branch-switcher) | Switch local Git branches from the New Session page before the first message. Requires Forge worktrees. | Host + Web |

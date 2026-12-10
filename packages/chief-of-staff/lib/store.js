@@ -1,0 +1,586 @@
+import { randomUUID } from 'node:crypto'
+import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
+import {
+  DEFAULT_DESK_ID,
+  DESK_ID_RE,
+  MAX_DISPATCH_RECORDS,
+  MAX_INBOX_ENTRIES,
+  normalizeDesk,
+  normalizeDispatchRecord,
+  normalizeInboxEntry,
+  normalizeRegistry,
+  renderNumberedWikiIndex,
+  shortHash,
+  validateAndApplyTidyUpPlan,
+} from './state.js'
+
+function defaultWikiIndex(deskName) {
+  return [
+    `# ${deskName || 'Chief of Staff'} Wiki Index`,
+    '',
+    'Historical record of domain decisions, subsystem facts, retrospectives, and friction proposals.',
+    'Rules: date every claim (`YYYY-MM-DD`), cite `repo@commit` for code facts, mark superseded claims instead of erasing history.',
+    '',
+    '## Decisions',
+    '',
+    '## Subsystems',
+    '',
+    '## Retrospectives',
+    '',
+    '## Friction & Environment Proposals',
+    '- [friction.md](friction.md) (2026-12-10): Recurring workflow friction and approved/proposed environment fixes. [keep]',
+    '',
+  ].join('\n')
+}
+
+const DEFAULT_FRICTION_MD = [
+  '# Friction & Environment Proposals',
+  '',
+  'Track recurring agent friction, root causes, and concrete environment/tooling proposals (always offered to owner before modifying setup).',
+  '',
+].join('\n')
+
+function resolveDshHome(override) {
+  if (typeof override === 'string' && override.trim()) return resolvePath(override.trim())
+  const env = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  if (env) return resolvePath(env)
+  return join(homedir(), '.dsh')
+}
+
+async function writeFileAtomic(filePath, content) {
+  await mkdir(dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.tmp.${process.pid}.${randomUUID().slice(0, 8)}`
+  await writeFile(tmp, content, 'utf8')
+  try {
+    await rename(tmp, filePath)
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw err
+  }
+}
+
+function parseLegacyScalar(raw) {
+  const s = raw.trim()
+  if (s === 'null' || s === '~' || s === '') return null
+  if (s === 'true') return true
+  if (s === 'false') return false
+  if (/^-?\d+$/.test(s)) return Number(s)
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('\'') && s.endsWith('\''))) {
+    try { return JSON.parse(s) } catch { return s.slice(1, -1) }
+  }
+  return s
+}
+
+function parseLegacyDeskYaml(text) {
+  const out = { id: DEFAULT_DESK_ID, name: '全局总控', scope: 'all', historySessionIds: [] }
+  let inHistory = false
+  for (const rawLine of String(text ?? '').split('\n')) {
+    const line = rawLine.trimEnd()
+    if (!line.trim() || line.trim().startsWith('#')) continue
+    if (inHistory && /^\s*-\s+/.test(line)) {
+      const val = parseLegacyScalar(line.replace(/^\s*-\s+/, ''))
+      if (typeof val === 'string' && val) out.historySessionIds.push(val)
+      continue
+    }
+    inHistory = false
+    const idx = line.indexOf(':')
+    if (idx <= 0) continue
+    const key = line.slice(0, idx).trim()
+    const valRaw = line.slice(idx + 1).trim()
+    if (key === 'historySessionIds') {
+      if (valRaw === '[]') out.historySessionIds = []
+      else if (valRaw === '') inHistory = true
+      continue
+    }
+    out[key] = parseLegacyScalar(valRaw)
+  }
+  return normalizeDesk(out, DEFAULT_DESK_ID)
+}
+
+function safeDeskId(deskId) {
+  const clean = typeof deskId === 'string' ? deskId.trim() : ''
+  if (!clean || !DESK_ID_RE.test(clean)) return DEFAULT_DESK_ID
+  return clean
+}
+
+function isSafeRelativeWikiPath(wikiDir, relPath) {
+  const clean = String(relPath ?? '').replaceAll('\\', '/').replace(/^\/+/, '').trim()
+  if (!clean || clean.includes('\0') || isAbsolute(clean)) return null
+  if (!clean.endsWith('.md')) return null
+  const full = resolvePath(wikiDir, clean)
+  const rel = relative(wikiDir, full)
+  if (!rel || rel.startsWith('..') || rel.includes(`..${sep}`) || isAbsolute(rel)) return null
+  return { rel: rel.replaceAll('\\', '/'), full }
+}
+
+async function listMarkdownFiles(rootDir, curDir = rootDir, out = []) {
+  let entries
+  try {
+    entries = await readdir(curDir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const full = join(curDir, entry.name)
+    if (entry.isDirectory()) {
+      await listMarkdownFiles(rootDir, full, out)
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      out.push(relative(rootDir, full).replaceAll('\\', '/'))
+    }
+  }
+  return out.toSorted()
+}
+
+export function createCosStore({ dshHome } = {}) {
+  const home = resolveDshHome(dshHome)
+  const boardRoot = join(home, 'fs', 'board')
+  const cosDir = join(boardRoot, 'chief-of-staff')
+  const desksRoot = join(cosDir, 'desks')
+  const archivedRoot = join(cosDir, '_archived')
+  const registryPath = join(cosDir, 'desks.yaml')
+  const sharedRulesPath = join(cosDir, 'shared-rules.md')
+  const legacyDeskPath = join(cosDir, 'desk.yaml')
+  const legacyInboxPath = join(cosDir, 'inbox.jsonl')
+  const legacyWikiDir = join(boardRoot, 'wiki')
+  let queue = Promise.resolve()
+  let sharedRulesCache = null
+  let stateRev = 0
+  let registryRev = 0
+  let inboxRev = 0
+  let dispatchesRev = 0
+  let wikiRev = 0
+
+  const bumpRev = kind => {
+    stateRev += 1
+    if (kind === 'registry') registryRev += 1
+    else if (kind === 'inbox') inboxRev += 1
+    else if (kind === 'dispatches') dispatchesRev += 1
+    else if (kind === 'wiki') wikiRev += 1
+  }
+
+  async function statSharedRules() {
+    try {
+      const st = await stat(sharedRulesPath)
+      return { exists: true, mtimeMs: st.mtimeMs, size: st.size }
+    } catch {
+      return { exists: false, mtimeMs: 0, size: -1 }
+    }
+  }
+
+  const serialize = fn => {
+    const next = queue.then(fn, fn)
+    queue = next.catch(() => {})
+    return next
+  }
+
+  const deskDirOf = deskId => join(desksRoot, safeDeskId(deskId))
+  const deskWikiDirOf = deskId => join(deskDirOf(deskId), 'wiki')
+  const deskInboxPathOf = deskId => join(deskDirOf(deskId), 'inbox.jsonl')
+  const deskDispatchesPathOf = deskId => join(deskDirOf(deskId), 'dispatches.json')
+
+  async function ensureDeskDirs(deskId, deskName = '') {
+    const id = safeDeskId(deskId)
+    const wikiDir = deskWikiDirOf(id)
+    await Promise.all([
+      mkdir(deskDirOf(id), { recursive: true }),
+      mkdir(join(wikiDir, 'decisions'), { recursive: true }),
+      mkdir(join(wikiDir, 'subsystems'), { recursive: true }),
+      mkdir(join(wikiDir, 'retros'), { recursive: true }),
+    ])
+    const idxPath = join(wikiDir, 'index.md')
+    try {
+      await readFile(idxPath, 'utf8')
+    } catch {
+      await writeFileAtomic(idxPath, defaultWikiIndex(deskName || (id === DEFAULT_DESK_ID ? 'Chief of Staff' : id)))
+      bumpRev('wiki')
+    }
+    const frictionPath = join(wikiDir, 'friction.md')
+    try {
+      await readFile(frictionPath, 'utf8')
+    } catch {
+      await writeFileAtomic(frictionPath, DEFAULT_FRICTION_MD)
+      bumpRev('wiki')
+    }
+  }
+
+  async function readRegistryRaw() {
+    try {
+      const text = await readFile(registryPath, 'utf8')
+      return normalizeRegistry(JSON.parse(text))
+    } catch {
+      return normalizeRegistry({})
+    }
+  }
+
+  async function writeRegistryRaw(reg) {
+    const normalized = normalizeRegistry({ ...reg, updatedAt: Date.now() })
+    await writeFileAtomic(registryPath, `${JSON.stringify(normalized, null, 2)}\n`)
+    bumpRev('registry')
+    return normalized
+  }
+
+  async function readInboxRaw(deskId) {
+    const id = safeDeskId(deskId)
+    try {
+      const text = await readFile(deskInboxPathOf(id), 'utf8')
+      const out = []
+      for (const line of text.split('\n')) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        try {
+          out.push(normalizeInboxEntry({ ...JSON.parse(trimmed), deskId: id }))
+        } catch {}
+      }
+      return out.slice(-MAX_INBOX_ENTRIES)
+    } catch {
+      return []
+    }
+  }
+
+  async function writeInboxRaw(deskId, entries) {
+    const id = safeDeskId(deskId)
+    const trimmed = entries.slice(-MAX_INBOX_ENTRIES)
+    const body = trimmed.length ? `${trimmed.map(e => JSON.stringify(e)).join('\n')}\n` : ''
+    await writeFileAtomic(deskInboxPathOf(id), body)
+    bumpRev('inbox')
+    return trimmed
+  }
+
+  async function readDispatchesRaw(deskId) {
+    const id = safeDeskId(deskId)
+    try {
+      const parsed = JSON.parse(await readFile(deskDispatchesPathOf(id), 'utf8'))
+      if (!Array.isArray(parsed)) return []
+      return parsed.map(item => normalizeDispatchRecord({ ...item, deskId: id })).filter(Boolean).slice(-MAX_DISPATCH_RECORDS)
+    } catch {
+      return []
+    }
+  }
+
+  async function writeDispatchesRaw(deskId, records) {
+    const id = safeDeskId(deskId)
+    const trimmed = records.slice(-MAX_DISPATCH_RECORDS)
+    await writeFileAtomic(deskDispatchesPathOf(id), `${JSON.stringify(trimmed, null, 2)}\n`)
+    bumpRev('dispatches')
+    return trimmed
+  }
+
+  return {
+    home,
+    boardRoot,
+    cosDir,
+    desksRoot,
+    archivedRoot,
+    registryPath,
+    sharedRulesPath,
+    deskDirOf,
+    deskWikiDirOf,
+    deskInboxPathOf,
+    deskDispatchesPathOf,
+
+    async initialize() {
+      await mkdir(desksRoot, { recursive: true })
+      let reg = null
+      try {
+        const text = await readFile(registryPath, 'utf8')
+        reg = normalizeRegistry(JSON.parse(text))
+      } catch {
+        let initialDesk = normalizeDesk({ id: DEFAULT_DESK_ID, name: '全局总控', scope: 'all' }, DEFAULT_DESK_ID)
+        try {
+          const legacyText = await readFile(legacyDeskPath, 'utf8')
+          initialDesk = parseLegacyDeskYaml(legacyText)
+        } catch {}
+        reg = await writeRegistryRaw({ defaultDeskId: initialDesk.id, desks: [initialDesk] })
+        await ensureDeskDirs(initialDesk.id, initialDesk.name)
+        try {
+          const oldInbox = await readFile(legacyInboxPath, 'utf8')
+          if (oldInbox.trim()) await writeFileAtomic(deskInboxPathOf(initialDesk.id), oldInbox)
+        } catch {}
+        try {
+          const oldPages = await listMarkdownFiles(legacyWikiDir)
+          if (oldPages.length > 0) {
+            await cp(legacyWikiDir, deskWikiDirOf(initialDesk.id), { recursive: true, force: false })
+          }
+        } catch {}
+      }
+      for (const d of reg.desks) {
+        await ensureDeskDirs(d.id, d.name)
+      }
+      return reg
+    },
+
+    async getRegistry() {
+      return readRegistryRaw()
+    },
+
+    updateRegistry(updater) {
+      return serialize(async () => {
+        const cur = await readRegistryRaw()
+        const draft = typeof updater === 'function' ? await updater(cur) : { ...cur, ...updater }
+        const next = await writeRegistryRaw(draft)
+        for (const d of next.desks) {
+          await ensureDeskDirs(d.id, d.name)
+        }
+        return next
+      })
+    },
+
+    archiveDeskDir(deskId) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const src = deskDirOf(id)
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        const dest = join(archivedRoot, `${id}-${stamp}`)
+        await mkdir(archivedRoot, { recursive: true })
+        try {
+          await rename(src, dest)
+          bumpRev('registry')
+          return { archived: true, path: dest }
+        } catch {
+          return { archived: false, path: null }
+        }
+      })
+    },
+
+    getSharedRulesMeta: statSharedRules,
+
+    invalidateSharedRulesCache() {
+      sharedRulesCache = null
+    },
+
+    getRevisions() {
+      return { stateRev, registryRev, inboxRev, dispatchesRev, wikiRev }
+    },
+
+    async readSharedRules() {
+      const meta = await statSharedRules()
+      if (
+        sharedRulesCache
+        && sharedRulesCache.exists === meta.exists
+        && sharedRulesCache.mtimeMs === meta.mtimeMs
+        && sharedRulesCache.size === meta.size
+      ) {
+        return sharedRulesCache.content
+      }
+      if (!meta.exists) {
+        sharedRulesCache = { exists: false, mtimeMs: 0, size: -1, content: '' }
+        return ''
+      }
+      try {
+        const content = await readFile(sharedRulesPath, 'utf8')
+        sharedRulesCache = { exists: true, mtimeMs: meta.mtimeMs, size: meta.size, content }
+        return content
+      } catch {
+        sharedRulesCache = { exists: false, mtimeMs: 0, size: -1, content: '' }
+        return ''
+      }
+    },
+
+    async getInbox(deskId) {
+      return readInboxRaw(deskId)
+    },
+
+    appendInbox(deskId, entry) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        await ensureDeskDirs(id)
+        const cur = await readInboxRaw(id)
+        const normalized = normalizeInboxEntry({ ...entry, deskId: id })
+        cur.push(normalized)
+        await writeInboxRaw(id, cur)
+        return normalized
+      })
+    },
+
+    markInboxConsumed(deskId, ids, { dismiss = false } = {}) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const idSet = new Set(Array.isArray(ids) ? ids : [])
+        if (idSet.size === 0) return await readInboxRaw(id)
+        const now = Date.now()
+        const cur = await readInboxRaw(id)
+        let changed = false
+        const next = cur.map(item => {
+          if (!idSet.has(item.id)) return item
+          changed = true
+          return dismiss
+            ? { ...item, dismissedAt: item.dismissedAt ?? now, consumedAt: item.consumedAt ?? now }
+            : { ...item, consumedAt: item.consumedAt ?? now }
+        })
+        if (changed) await writeInboxRaw(id, next)
+        return next
+      })
+    },
+
+    async getDispatches(deskId) {
+      return readDispatchesRaw(deskId)
+    },
+
+    async getAllDispatches(registry) {
+      const reg = registry ?? await readRegistryRaw()
+      const lists = await Promise.all(reg.desks.map(d => readDispatchesRaw(d.id)))
+      return lists.flat()
+    },
+
+    recordDispatch(deskId, record) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        await ensureDeskDirs(id)
+        const norm = normalizeDispatchRecord({ ...record, deskId: id })
+        if (!norm) return null
+        const cur = await readDispatchesRaw(id)
+        const filtered = cur.filter(item => item.sessionId !== norm.sessionId)
+        filtered.push(norm)
+        await writeDispatchesRaw(id, filtered)
+        return norm
+      })
+    },
+
+    markDispatchSettled(deskId, sessionId) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await readDispatchesRaw(id)
+        let changed = false
+        const now = Date.now()
+        const next = cur.map(item => {
+          if (item.sessionId !== sessionId || item.settledAt) return item
+          changed = true
+          return { ...item, settledAt: now }
+        })
+        if (changed) await writeDispatchesRaw(id, next)
+        return next
+      })
+    },
+
+    async readWikiIndex(deskId, deskName = '') {
+      const id = safeDeskId(deskId)
+      const wikiDir = deskWikiDirOf(id)
+      const idxPath = join(wikiDir, 'index.md')
+      await ensureDeskDirs(id, deskName)
+      const content = await readFile(idxPath, 'utf8')
+      const pages = await listMarkdownFiles(wikiDir)
+      return {
+        deskId: id,
+        root: wikiDir,
+        path: idxPath,
+        rev: shortHash(content),
+        content,
+        numbered: renderNumberedWikiIndex(content),
+        pages,
+      }
+    },
+
+    async readWikiPage(deskId, relPath) {
+      const id = safeDeskId(deskId)
+      const wikiDir = deskWikiDirOf(id)
+      await ensureDeskDirs(id)
+      const resolved = isSafeRelativeWikiPath(wikiDir, relPath)
+      if (!resolved) throw new Error('Invalid wiki page path (must be relative .md under desk wiki/)')
+      const content = await readFile(resolved.full, 'utf8')
+      return {
+        deskId: id,
+        path: resolved.rel,
+        fullPath: resolved.full,
+        rev: shortHash(content),
+        content,
+      }
+    },
+
+    ingestWikiEntry(deskId, { page, title, claim, date, commitRef, keep = false, summaryForIndex = '' }) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const wikiDir = deskWikiDirOf(id)
+        const idxPath = join(wikiDir, 'index.md')
+        await ensureDeskDirs(id)
+        const resolved = isSafeRelativeWikiPath(wikiDir, page)
+        if (!resolved) throw new Error('Invalid wiki page path (must be relative .md under desk wiki/)')
+        const cleanClaim = String(claim ?? '').trim()
+        if (!cleanClaim) throw new Error('claim is required')
+        const isoDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())
+          ? date.trim()
+          : new Date().toISOString().slice(0, 10)
+        const cite = typeof commitRef === 'string' && commitRef.trim() ? ` (${commitRef.trim()})` : ''
+        const keepTag = keep ? ' [keep]' : ''
+        const bullet = `- ${isoDate}${cite}: ${cleanClaim}${keepTag}`
+
+        let existing = ''
+        let isNew = false
+        try {
+          existing = await readFile(resolved.full, 'utf8')
+        } catch {
+          isNew = true
+          const heading = typeof title === 'string' && title.trim() ? title.trim() : resolved.rel.replace(/\.md$/, '')
+          existing = `# ${heading}\n\n`
+        }
+        const nextPage = `${existing.trimEnd()}\n${bullet}\n`
+        await writeFileAtomic(resolved.full, nextPage)
+        bumpRev('wiki')
+
+        if (resolved.rel !== 'index.md') {
+          const indexText = await readFile(idxPath, 'utf8')
+          if (!indexText.includes(`(${resolved.rel})`)) {
+            const sum = (summaryForIndex || cleanClaim).replace(/\s+/g, ' ').trim().slice(0, 120)
+            const entryLine = `- [${resolved.rel}](${resolved.rel}) (${isoDate}): ${sum}${keepTag}`
+            const sectionHint = resolved.rel.startsWith('decisions/')
+              ? '## Decisions'
+              : resolved.rel.startsWith('subsystems/')
+                ? '## Subsystems'
+                : resolved.rel.startsWith('retros/')
+                  ? '## Retrospectives'
+                  : '## Friction & Environment Proposals'
+            const idxPos = indexText.indexOf(sectionHint)
+            let nextIndex
+            if (idxPos >= 0) {
+              const lineEnd = indexText.indexOf('\n', idxPos)
+              const insertAt = lineEnd >= 0 ? lineEnd + 1 : indexText.length
+              nextIndex = `${indexText.slice(0, insertAt)}${entryLine}\n${indexText.slice(insertAt)}`
+            } else {
+              nextIndex = `${indexText.trimEnd()}\n${entryLine}\n`
+            }
+            await writeFileAtomic(idxPath, nextIndex)
+          }
+        }
+
+        return {
+          ok: true,
+          deskId: id,
+          path: resolved.rel,
+          fullPath: resolved.full,
+          created: isNew,
+          rev: shortHash(nextPage),
+          entry: bullet,
+        }
+      })
+    },
+
+    applyWikiTidyUp(deskId, { expectedRev, ops }) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const idxPath = join(deskWikiDirOf(id), 'index.md')
+        await ensureDeskDirs(id)
+        const cur = await readFile(idxPath, 'utf8')
+        const curRev = shortHash(cur)
+        if (typeof expectedRev === 'string' && expectedRev.trim() && expectedRev.trim() !== curRev) {
+          return {
+            ok: false,
+            deskId: id,
+            error: `rev_conflict: expected ${expectedRev.trim()} but wiki/index.md is at ${curRev}`,
+            rev: curRev,
+          }
+        }
+        const outcome = validateAndApplyTidyUpPlan(cur, ops)
+        if (!outcome.ok) return { ...outcome, deskId: id, rev: curRev }
+        await writeFileAtomic(idxPath, outcome.nextContent)
+        bumpRev('wiki')
+        return {
+          ...outcome,
+          deskId: id,
+          rev: shortHash(outcome.nextContent),
+        }
+      })
+    },
+  }
+}

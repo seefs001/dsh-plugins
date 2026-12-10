@@ -71,6 +71,7 @@ export const GENERATE_TITLE_PATH = '/task-board/generate-title'
 export const READ_TOOL = 'board_read'
 export const WRITE_TOOL = 'board_write'
 export const SOURCE_KIND = 'task-board'
+export const TASK_BOARD_BRIDGE_KEY = Symbol.for('dsh-plugins.task-board.v1')
 
 const READ_ACTIONS = ['schema', 'current', 'list', 'get', 'routines']
 const WRITE_ACTIONS = [
@@ -1085,6 +1086,89 @@ export function apply(ctx) {
   const injectedBySession = new Map()
   const pendingMidTurnSync = new Map()
   const mentionCache = new Map()
+  const dispatchedMeta = new Map()
+  const eventListeners = new Set()
+
+  const emitBoardEvent = (eventName, payload) => {
+    try {
+      ctx.emit?.(eventName, payload)
+    } catch {}
+    for (const fn of eventListeners) {
+      try {
+        fn(eventName, payload)
+      } catch {}
+    }
+  }
+
+  const recordDispatchedMeta = (sid, meta) => {
+    if (!sid || !meta) return
+    dispatchedMeta.delete(sid)
+    dispatchedMeta.set(sid, {
+      dispatchedBy: typeof meta.dispatchedBy === 'string' ? meta.dispatchedBy : null,
+      deskId: typeof meta.deskId === 'string' && meta.deskId.trim() ? meta.deskId.trim() : null,
+      dispatchDepth: Number.isInteger(meta.dispatchDepth) && meta.dispatchDepth >= 0 ? meta.dispatchDepth : 0,
+      watch: meta.watch === 'notify' ? 'notify' : 'inbox',
+      taskId: typeof meta.taskId === 'string' ? meta.taskId : null,
+      createdAt: Number.isFinite(Number(meta.createdAt)) ? Number(meta.createdAt) : Date.now(),
+    })
+    while (dispatchedMeta.size > MAX_INJECTED_ENTRIES) {
+      const oldest = dispatchedMeta.keys().next().value
+      if (oldest === undefined) break
+      dispatchedMeta.delete(oldest)
+    }
+  }
+
+  const computeIdleTasks = (state, runtimeSnap) => {
+    if (!state) return []
+    const stageById = new Map((state.stages ?? []).map(s => [s.id, s]))
+    const idle = []
+    for (const task of state.tasks ?? []) {
+      const stage = stageById.get(task.statusId)
+      if (!stage || stage.category !== 'started') continue
+      let hasRunning = false
+      let hasAttention = false
+      for (const sid of task.sessionIds ?? []) {
+        const st = runtimeSnap?.[sid]?.state
+        if (st === 'running') hasRunning = true
+        if (st === 'needs_attention') hasAttention = true
+      }
+      if (!hasRunning && !hasAttention) {
+        idle.push({
+          taskId: task.id,
+          identifier: taskIdentifier(state, task),
+          projectId: task.projectId,
+          title: task.title,
+          stage: stage.name,
+          updatedAt: task.updatedAt,
+          sessionIds: task.sessionIds ?? [],
+        })
+      }
+    }
+    return idle
+  }
+
+  const computeDueRoutines = (state, now = Date.now()) => {
+    if (!state) return []
+    const due = []
+    for (const routine of state.routines ?? []) {
+      const cadenceDays = Number(routine.cadenceDays)
+      if (!Number.isFinite(cadenceDays) || cadenceDays <= 0) continue
+      const last = Number(routine.lastRunAt) || 0
+      const intervalMs = cadenceDays * 24 * 60 * 60 * 1000
+      const overdueMs = last > 0 ? (now - last - intervalMs) : intervalMs
+      if (overdueMs >= 0) {
+        due.push({
+          routineId: routine.id,
+          title: routine.title,
+          projectId: routine.projectId ?? null,
+          cadenceDays,
+          lastRunAt: last || null,
+          overdueMs,
+        })
+      }
+    }
+    return due
+  }
 
   const customDshHome = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
   const ephemeralHome = !customDshHome && Boolean(process.env.NODE_TEST_CONTEXT)
@@ -1106,6 +1190,16 @@ export function apply(ctx) {
       : runtime.snapshotAll(state ? collectRuntimeSessionIds(state) : [])
     if (!state) return snap
     for (const [sid, entry] of Object.entries(snap)) {
+      const meta = dispatchedMeta.get(sid)
+      if (meta) {
+        entry.dispatchedBy = meta.dispatchedBy
+        entry.deskId = meta.deskId ?? null
+        entry.dispatchDepth = meta.dispatchDepth
+        entry.watch = meta.watch
+        entry.audience = entry.state === 'needs_attention'
+          ? 'owner'
+          : (meta.dispatchedBy === 'chief-of-staff' && entry.state === 'ready' ? 'coordinator_only' : 'owner')
+      }
       const staleInfo = getSessionStaleStatus(state, sid)
       if (!staleInfo) continue
       const project = state.projects.find(p => p.id === staleInfo.projectId) ?? null
@@ -1504,6 +1598,52 @@ export function apply(ctx) {
     onTurnStart: handleTurnStart,
     onTurnReady: handleTurnReady,
     onTurnAttention: handleTurnAttention,
+    onStateChange: (sid, prev, next, friction) => {
+      const state = latestState
+      const meta = dispatchedMeta.get(sid) ?? null
+      const activeTaskId = state?.sessionLinks?.[sid]?.activeTaskId ?? meta?.taskId ?? null
+      const task = activeTaskId && state
+        ? (state.tasks.find(t => t.id === activeTaskId) ?? null)
+        : (state?.tasks?.find(t => t.sessionIds?.includes(sid)) ?? null)
+      if (!task && !meta) return
+      const identifier = task && state ? taskIdentifier(state, task) : null
+      const audience = next.state === 'needs_attention'
+        ? 'owner'
+        : (meta?.dispatchedBy === 'chief-of-staff' && next.state === 'ready' ? 'coordinator_only' : 'owner')
+      const payload = {
+        taskId: task?.id ?? meta?.taskId ?? null,
+        identifier,
+        title: task?.title ?? null,
+        projectId: task?.projectId ?? null,
+        sessionId: sid,
+        prev: prev ? { state: prev.state, reason: prev.reason ?? null } : null,
+        next: { state: next.state, reason: next.reason ?? null, detail: next.detail ?? null },
+        audience,
+        attentionReason: next.reason ?? null,
+        detail: next.detail ?? null,
+        frictionSignals: friction,
+        dispatchedBy: meta?.dispatchedBy ?? null,
+        deskId: meta?.deskId ?? null,
+        dispatchDepth: meta?.dispatchDepth ?? 0,
+        watch: meta?.watch ?? 'inbox',
+        ts: Date.now(),
+      }
+      emitBoardEvent('task-board/session-state-changed', payload)
+      if (next.state === 'ready' || (next.state === 'needs_attention' && ABNORMAL_ATTENTION_REASONS.has(next.reason))) {
+        emitBoardEvent('task-board/task-completed', {
+          taskId: payload.taskId,
+          identifier: payload.identifier,
+          title: payload.title,
+          projectId: payload.projectId,
+          sessionId: sid,
+          outcome: next.state === 'ready' ? 'ready' : (next.reason ?? 'attention'),
+          dispatchedBy: payload.dispatchedBy,
+          deskId: payload.deskId,
+          frictionSignals: friction,
+          ts: payload.ts,
+        })
+      }
+    },
     onChange: sid => {
       fsStore.scheduleRuntimeExport(() => buildRuntimeSnapshot(latestState))
       scheduleRuntimeNotify(sid)
@@ -2075,6 +2215,318 @@ export function apply(ctx) {
     },
   }), `task-board: POST ${OP_PATH}`)
 
+  async function startTaskSession(body = {}) {
+    const mode = body.mode ?? 'brief'
+    if (mode !== 'brief' && mode !== 'blank') {
+      throw new OpError('mode must be "brief" or "blank"')
+    }
+    let modelSelection
+    if (body.modelSelection !== undefined) {
+      const { provider, model, reasoningEffort } = body.modelSelection ?? {}
+      if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim()) {
+        throw new OpError('modelSelection must include a non-empty provider and model')
+      }
+      if (reasoningEffort !== undefined && reasoningEffort !== null && typeof reasoningEffort !== 'string') {
+        throw new OpError('modelSelection.reasoningEffort must be a string')
+      }
+      const effort = typeof reasoningEffort === 'string' ? reasoningEffort.trim() : ''
+      modelSelection = {
+        provider: provider.trim(),
+        model: model.trim(),
+        ...(effort ? { reasoningEffort: effort } : {}),
+      }
+    }
+    const initialState = await readState()
+    const taskRef = body.taskId ?? body.task
+    const task = resolveTask(initialState, taskRef)
+    if (!task) throw new OpError(`Task "${taskRef ?? ''}" not found`, 'not_found', 404)
+    const project = initialState.projects.find(p => p.id === task.projectId) ?? null
+    const identifier = taskIdentifier(initialState, task)
+
+    let cwd = project?.cwd || (typeof body.cwd === 'string' ? normalizeCwd(body.cwd) || '' : '')
+    if (!cwd) {
+      const fallbackSid = body.sourceSessionId ?? body.sessionId ?? task.primarySessionId ?? task.sessionIds[0]
+      if (fallbackSid) {
+        const info = await resolveSessionInfo(fallbackSid)
+        cwd = info.cwd
+      }
+    }
+    if (!cwd) cwd = ctx.workingDirectory?.defaultDirectory || process.cwd()
+
+    const wsCtrl = ctx.get?.('workspaceController')
+    const wsCreated = cwd ? await Promise.resolve(wsCtrl?.create?.({ path: cwd })).catch(() => null) : null
+    const workspaceId = wsCreated?.workspace?.workspaceId ?? null
+
+    const requestedSessionId = `session-${randomUUID()}`
+    const created = await ctx.sessionController.create(
+      workspaceId ? { workspaceId, sessionId: requestedSessionId } : { cwd, sessionId: requestedSessionId },
+    )
+    const sessionId = created?.sessionId || requestedSessionId
+
+    try {
+      if (modelSelection) {
+        let modelAgent = ctx.get?.('agents')?.get?.(sessionId)
+        if (!modelAgent) {
+          const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
+          if (resolved && !('error' in resolved)) modelAgent = resolved.agent
+        }
+        if (!modelAgent?.model?.select) {
+          throw new OpError('Unable to resolve agent for model selection', 'model_error', 500)
+        }
+        await ctx.get?.('llm')?.resolveCallConfig?.(modelSelection)
+        modelAgent.model.select(modelSelection)
+      }
+      const worktrees = ctx.get?.('worktrees')
+      if (body.useWorktree === true && worktrees && cwd) {
+        const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36)
+        const suffix = !body.branchName && task.sessionIds.length > 0 ? `-${Date.now().toString(36).slice(-4)}` : ''
+        const fallbackBranch = titleSlug ? `${identifier.toLowerCase()}-${titleSlug}${suffix}` : `${identifier.toLowerCase()}${suffix}`
+        const safeBranchName = sanitizeBranchName(body.branchName, fallbackBranch)
+        let targetAgent = ctx.get?.('agents')?.get?.(sessionId)
+        if (!targetAgent) {
+          const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
+          if (resolved && !('error' in resolved)) targetAgent = resolved.agent
+        }
+        if (!targetAgent) throw new OpError('Unable to resolve agent for worktree creation', 'worktree_error', 500)
+        await worktrees.create(targetAgent, { name: safeBranchName })
+      }
+    } catch (setupError) {
+      await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
+      throw setupError
+    }
+
+    const roleId = typeof body.roleId === 'string' ? body.roleId.trim() : ''
+    if (roleId) {
+      const rolesBridge = globalThis[Symbol.for('dsh-plugins.roles.v1')]
+      if (typeof rolesBridge?.assignSessionRole === 'function') {
+        try {
+          await rolesBridge.assignSessionRole(sessionId, roleId)
+        } catch (roleError) {
+          ctx.logger?.warn?.(`task-board: failed to assign role "${roleId}" to ${sessionId}: ${roleError?.message ?? roleError}`)
+        }
+      }
+    }
+
+    const dispatchedBy = typeof body.dispatchedBy === 'string' && body.dispatchedBy.trim() ? body.dispatchedBy.trim() : null
+    const deskId = typeof body.deskId === 'string' && body.deskId.trim() ? body.deskId.trim() : null
+    const dispatchDepth = Number.isInteger(body.dispatchDepth) && body.dispatchDepth >= 0 ? body.dispatchDepth : (dispatchedBy ? 1 : 0)
+    const watch = body.watch === 'notify' ? 'notify' : 'inbox'
+    if (dispatchedBy) {
+      recordDispatchedMeta(sessionId, { dispatchedBy, deskId, dispatchDepth, watch, taskId: task.id })
+    }
+
+    const title = `[${identifier}] ${task.title}`.slice(0, 200)
+    await Promise.resolve(ctx.sessionController.rename?.({ sessionId, title })).catch(() => {})
+
+    let autoMovedFromStageId = null
+    const { state: nextState, result } = await mutate(current => {
+      const currentTask = resolveTask(current, task.id)
+      if (!currentTask) throw new OpError(`Task "${task.id}" not found`, 'not_found', 404)
+      let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, setActive: true, syncSpec: true })
+      if (mode !== 'blank') {
+        const currentStage = step.state.stages.find(s => s.id === step.result.task.statusId)
+        const waiting = waitingStageForProject(step.state, step.result.task.projectId)
+        if (currentStage?.category === 'unstarted' || (waiting && currentStage?.id === waiting.id)) {
+          const started = firstStartedStage(step.state, step.result.task.projectId)
+          if (started && started.id !== step.result.task.statusId) {
+            autoMovedFromStageId = currentStage.id
+            step = applyOp(step.state, { action: 'move_task', taskId: currentTask.id, statusId: started.id })
+          }
+        }
+      }
+      return { state: step.state, result: { task: step.result.task } }
+    })
+
+    let sentImages = 0
+    let imagesFallback = false
+    if (mode !== 'blank') {
+      const lang = body.lang === 'zh' ? 'zh' : 'en'
+      const promptText = typeof body.prompt === 'string' && body.prompt.trim()
+        ? body.prompt.trim()
+        : buildKickoffPrompt(nextState, result.task, { lang })
+      const collected = body.includeImages === false
+        ? { images: [], omittedCount: 0 }
+        : await collectPromptImages(ctx, nextState, result.task, promptText)
+      const content = [
+        { type: 'text', text: promptText },
+        ...collected.images,
+      ]
+      rememberInjected(sessionId, nextState, result.task)
+      try {
+        await ctx.sessionController.prompt({
+          requestId: randomUUID(),
+          sessionId,
+          mode: 'queue',
+          content,
+        }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+        sentImages = collected.images.length
+      } catch (promptError) {
+        if (collected.images.length > 0 && isImageRejectionError(promptError)) {
+          try {
+            await ctx.sessionController.prompt({
+              requestId: randomUUID(),
+              sessionId,
+              mode: 'queue',
+              content: [{ type: 'text', text: promptText }],
+            }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+            sentImages = 0
+            imagesFallback = true
+          } catch (retryError) {
+            injectedBySession.delete(sessionId)
+            dispatchedMeta.delete(sessionId)
+            await mutate(current => {
+              let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
+              if (autoMovedFromStageId) {
+                const cur = resolveTask(step.state, task.id)
+                if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
+              }
+              return { state: step.state, result: {} }
+            }).catch(() => {})
+            await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
+            throw retryError
+          }
+        } else {
+          injectedBySession.delete(sessionId)
+          dispatchedMeta.delete(sessionId)
+          await mutate(current => {
+            let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
+            if (autoMovedFromStageId) {
+              const cur = resolveTask(step.state, task.id)
+              if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
+            }
+            return { state: step.state, result: {} }
+          }).catch(() => {})
+          await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
+          throw promptError
+        }
+      }
+    }
+
+    const runtimeSnap = buildRuntimeSnapshot(nextState, collectRuntimeSessionIds(nextState, [sessionId]))
+    const sessionContext = await buildSessionContext(nextState, sessionId)
+    return {
+      ok: true,
+      sessionId,
+      taskId: task.id,
+      identifier,
+      cwd,
+      rev: nextState.rev,
+      state: nextState,
+      runtime: runtimeSnap,
+      sessionContext,
+      sentImages,
+      imagesFallback,
+      dispatchedBy,
+      deskId,
+      dispatchDepth,
+      watch,
+    }
+  }
+
+  async function steerTaskSession({ taskId, task: taskRef, sessionId: explicitSid, message } = {}) {
+    const text = typeof message === 'string' ? message.trim() : ''
+    if (!text) throw new OpError('message is required', 'invalid_op', 400)
+    const state = await readState()
+    const targetTask = (taskId || taskRef) ? resolveTask(state, taskId ?? taskRef) : null
+    if ((taskId || taskRef) && !targetTask) {
+      throw new OpError(`Task "${taskId ?? taskRef}" not found`, 'not_found', 404)
+    }
+    const sid = (typeof explicitSid === 'string' && explicitSid.trim())
+      ? explicitSid.trim()
+      : (targetTask?.primarySessionId ?? targetTask?.sessionIds?.[0] ?? '')
+    if (!sid) throw new OpError('No linked session found for task', 'not_found', 404)
+    await ctx.sessionController.prompt({
+      requestId: randomUUID(),
+      sessionId: sid,
+      mode: 'queue',
+      content: [{ type: 'text', text }],
+    }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+    return {
+      ok: true,
+      sessionId: sid,
+      taskId: targetTask?.id ?? null,
+      identifier: targetTask ? taskIdentifier(state, targetTask) : null,
+    }
+  }
+
+  const taskBoardService = {
+    async getState() {
+      return readState()
+    },
+    async getRuntimeSnapshot() {
+      const state = await readState()
+      const sessions = buildRuntimeSnapshot(state)
+      return {
+        rev: state.rev,
+        projects: state.projects,
+        stages: state.stages,
+        sessions,
+        idleTasks: computeIdleTasks(state, sessions),
+        dueRoutines: computeDueRoutines(state),
+        tasksDir: fsStore.tasksDir,
+        boardRoot: registeredRoot,
+      }
+    },
+    async queryTasks(filter = {}) {
+      const state = await readState()
+      const sessions = buildRuntimeSnapshot(state)
+      return queryTasks(state, filter, sessions)
+    },
+    async listRoutines() {
+      const state = await readState()
+      return state.routines ?? []
+    },
+    runOp(op, opCtx = {}, opts = {}) {
+      return runOp(op, opCtx, opts)
+    },
+    startTaskSession(opts) {
+      return startTaskSession(opts)
+    },
+    steerTaskSession(opts) {
+      return steerTaskSession(opts)
+    },
+    getDispatchMeta(sid) {
+      return sid ? (dispatchedMeta.get(sid) ?? null) : null
+    },
+    isDispatchedBy(sid, source) {
+      return Boolean(sid && dispatchedMeta.get(sid)?.dispatchedBy === source)
+    },
+    listDispatchedSessions(source = null, deskId = null) {
+      const out = []
+      for (const [sid, meta] of dispatchedMeta.entries()) {
+        if (source && meta.dispatchedBy !== source) continue
+        if (deskId && meta.deskId !== deskId) continue
+        out.push({ sessionId: sid, ...meta })
+      }
+      return out
+    },
+    hydrateDispatchedMeta(entries) {
+      if (!Array.isArray(entries)) return 0
+      let count = 0
+      for (const item of entries) {
+        if (!item || typeof item !== 'object' || typeof item.sessionId !== 'string' || !item.sessionId.trim()) continue
+        recordDispatchedMeta(item.sessionId.trim(), item)
+        count += 1
+      }
+      return count
+    },
+    onEvent(fn) {
+      if (typeof fn !== 'function') return () => {}
+      eventListeners.add(fn)
+      return () => { eventListeners.delete(fn) }
+    },
+  }
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('taskBoard', taskBoardService)
+  }
+  globalThis[TASK_BOARD_BRIDGE_KEY] = taskBoardService
+  ctx.effect(() => () => {
+    if (globalThis[TASK_BOARD_BRIDGE_KEY] === taskBoardService) {
+      delete globalThis[TASK_BOARD_BRIDGE_KEY]
+    }
+    eventListeners.clear()
+  }, 'task-board: bridge service')
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: START_SESSION_PATH,
@@ -2086,193 +2538,16 @@ export function apply(ctx) {
       const body = await readJsonObject(req, res)
       if (!body) return
       try {
-        const mode = body.mode ?? 'brief'
-        if (mode !== 'brief' && mode !== 'blank') {
-          throw new OpError('mode must be "brief" or "blank"')
-        }
-        let modelSelection
-        if (body.modelSelection !== undefined) {
-          const { provider, model, reasoningEffort } = body.modelSelection ?? {}
-          if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim()) {
-            throw new OpError('modelSelection must include a non-empty provider and model')
-          }
-          if (reasoningEffort !== undefined && reasoningEffort !== null && typeof reasoningEffort !== 'string') {
-            throw new OpError('modelSelection.reasoningEffort must be a string')
-          }
-          const effort = typeof reasoningEffort === 'string' ? reasoningEffort.trim() : ''
-          modelSelection = {
-            provider: provider.trim(),
-            model: model.trim(),
-            ...(effort ? { reasoningEffort: effort } : {}),
-          }
-        }
-        const initialState = await readState()
-        const taskRef = body.taskId ?? body.task
-        const task = resolveTask(initialState, taskRef)
-        if (!task) throw new OpError(`Task "${taskRef ?? ''}" not found`, 'not_found', 404)
-        const project = initialState.projects.find(p => p.id === task.projectId) ?? null
-        const identifier = taskIdentifier(initialState, task)
-
-        let cwd = project?.cwd || (typeof body.cwd === 'string' ? normalizeCwd(body.cwd) || '' : '')
-        if (!cwd) {
-          const fallbackSid = body.sourceSessionId ?? body.sessionId ?? task.primarySessionId ?? task.sessionIds[0]
-          if (fallbackSid) {
-            const info = await resolveSessionInfo(fallbackSid)
-            cwd = info.cwd
-          }
-        }
-        if (!cwd) cwd = ctx.workingDirectory?.defaultDirectory || process.cwd()
-
-        const wsCtrl = ctx.get?.('workspaceController')
-        const wsCreated = cwd ? await Promise.resolve(wsCtrl?.create?.({ path: cwd })).catch(() => null) : null
-        const workspaceId = wsCreated?.workspace?.workspaceId ?? null
-
-        const requestedSessionId = `session-${randomUUID()}`
-        const created = await ctx.sessionController.create(
-          workspaceId ? { workspaceId, sessionId: requestedSessionId } : { cwd, sessionId: requestedSessionId },
-        )
-        const sessionId = created?.sessionId || requestedSessionId
-
-        try {
-          if (modelSelection) {
-            let modelAgent = ctx.get?.('agents')?.get?.(sessionId)
-            if (!modelAgent) {
-              const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
-              if (resolved && !('error' in resolved)) modelAgent = resolved.agent
-            }
-            if (!modelAgent?.model?.select) {
-              throw new OpError('Unable to resolve agent for model selection', 'model_error', 500)
-            }
-            await ctx.get?.('llm')?.resolveCallConfig?.(modelSelection)
-            modelAgent.model.select(modelSelection)
-          }
-          const worktrees = ctx.get?.('worktrees')
-          if (body.useWorktree === true && worktrees && cwd) {
-            const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36)
-            const suffix = !body.branchName && task.sessionIds.length > 0 ? `-${Date.now().toString(36).slice(-4)}` : ''
-            const fallbackBranch = titleSlug ? `${identifier.toLowerCase()}-${titleSlug}${suffix}` : `${identifier.toLowerCase()}${suffix}`
-            const safeBranchName = sanitizeBranchName(body.branchName, fallbackBranch)
-            let targetAgent = ctx.get?.('agents')?.get?.(sessionId)
-            if (!targetAgent) {
-              const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
-              if (resolved && !('error' in resolved)) targetAgent = resolved.agent
-            }
-            if (!targetAgent) throw new OpError('Unable to resolve agent for worktree creation', 'worktree_error', 500)
-            await worktrees.create(targetAgent, { name: safeBranchName })
-          }
-        } catch (setupError) {
-          await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-          throw setupError
-        }
-
-        const roleId = typeof body.roleId === 'string' ? body.roleId.trim() : ''
-        if (roleId) {
-          const rolesBridge = globalThis[Symbol.for('dsh-plugins.roles.v1')]
-          if (typeof rolesBridge?.assignSessionRole === 'function') {
-            try {
-              await rolesBridge.assignSessionRole(sessionId, roleId)
-            } catch (roleError) {
-              ctx.logger?.warn?.(`task-board: failed to assign role "${roleId}" to ${sessionId}: ${roleError?.message ?? roleError}`)
-            }
-          }
-        }
-
-        const title = `[${identifier}] ${task.title}`.slice(0, 200)
-        await Promise.resolve(ctx.sessionController.rename?.({ sessionId, title })).catch(() => {})
-
-        let autoMovedFromStageId = null
-        const { state: nextState, result } = await mutate(current => {
-          const currentTask = resolveTask(current, task.id)
-          if (!currentTask) throw new OpError(`Task "${task.id}" not found`, 'not_found', 404)
-          let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, setActive: true, syncSpec: true })
-          if (mode !== 'blank') {
-            const currentStage = step.state.stages.find(s => s.id === step.result.task.statusId)
-            const waiting = waitingStageForProject(step.state, step.result.task.projectId)
-            if (currentStage?.category === 'unstarted' || (waiting && currentStage?.id === waiting.id)) {
-              const started = firstStartedStage(step.state, step.result.task.projectId)
-              if (started && started.id !== step.result.task.statusId) {
-                autoMovedFromStageId = currentStage.id
-                step = applyOp(step.state, { action: 'move_task', taskId: currentTask.id, statusId: started.id })
-              }
-            }
-          }
-          return { state: step.state, result: { task: step.result.task } }
-        })
-
-        let sentImages = 0
-        let imagesFallback = false
-        if (mode !== 'blank') {
-          const lang = body.lang === 'zh' ? 'zh' : 'en'
-          const promptText = typeof body.prompt === 'string' && body.prompt.trim()
-            ? body.prompt.trim()
-            : buildKickoffPrompt(nextState, result.task, { lang })
-          const collected = body.includeImages === false
-            ? { images: [], omittedCount: 0 }
-            : await collectPromptImages(ctx, nextState, result.task, promptText)
-          const content = [
-            { type: 'text', text: promptText },
-            ...collected.images,
-          ]
-          rememberInjected(sessionId, nextState, result.task)
-          try {
-            await ctx.sessionController.prompt({
-              requestId: randomUUID(),
-              sessionId,
-              mode: 'queue',
-              content,
-            }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
-            sentImages = collected.images.length
-          } catch (promptError) {
-            if (collected.images.length > 0 && isImageRejectionError(promptError)) {
-              try {
-                await ctx.sessionController.prompt({
-                  requestId: randomUUID(),
-                  sessionId,
-                  mode: 'queue',
-                  content: [{ type: 'text', text: promptText }],
-                }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
-                sentImages = 0
-                imagesFallback = true
-              } catch (retryError) {
-                injectedBySession.delete(sessionId)
-                await mutate(current => {
-                  let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
-                  if (autoMovedFromStageId) {
-                    const cur = resolveTask(step.state, task.id)
-                    if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
-                  }
-                  return { state: step.state, result: {} }
-                }).catch(() => {})
-                await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-                throw retryError
-              }
-            } else {
-              injectedBySession.delete(sessionId)
-              await mutate(current => {
-                let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
-                if (autoMovedFromStageId) {
-                  const cur = resolveTask(step.state, task.id)
-                  if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
-                }
-                return { state: step.state, result: {} }
-              }).catch(() => {})
-              await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-              throw promptError
-            }
-          }
-        }
-
-        const runtimeSnap = buildRuntimeSnapshot(nextState, collectRuntimeSessionIds(nextState, [sessionId]))
-        const sessionContext = await buildSessionContext(nextState, sessionId)
+        const started = await startTaskSession(body)
         sendJson(res, 200, {
           ok: true,
-          sessionId,
-          rev: nextState.rev,
-          state: nextState,
-          runtime: runtimeSnap,
-          sessionContext,
-          sentImages,
-          imagesFallback,
+          sessionId: started.sessionId,
+          rev: started.rev,
+          state: started.state,
+          runtime: started.runtime,
+          sessionContext: started.sessionContext,
+          sentImages: started.sentImages,
+          imagesFallback: started.imagesFallback,
         })
       } catch (error) {
         sendOpError(res, error, 'start_session_failed')
@@ -2771,6 +3046,7 @@ export function apply(ctx) {
       }
 
       if (staleInfo.staleGate === 'block' && staleInfo.warnEmitted && MUTATING_TOOL_NAMES.has(exec.name)) {
+        runtime.recordStaleBlock(sid)
         return {
           kind: 'deny',
           reason: `STALE_SPEC: Task ${staleInfo.identifier} spec changed (@${staleInfo.boundSpecRev} -> @${staleInfo.publishedSpecRev}). Read ${taskFilePath} first to sync latest requirements and unlock editing.`,

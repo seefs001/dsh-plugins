@@ -10,5 +10,5 @@ window.__ModuleLoader__.load({id:"dsh-service-tier",factory(m){const l=m("react"
 .st-btn.st-btn[data-active=true]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 @media (hover:hover){.st-btn.st-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.st-btn.st-btn[data-active=true]:hover:not(:disabled){color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}}
 @media (prefers-reduced-motion:reduce){.st-btn.st-btn{transition:none}}
-@media (pointer:coarse){.st-btn.st-btn{min-width:36px;width:36px;height:36px}.st-btn.st-btn[data-wide=true]{width:auto;padding:0 7px}}
+@media (pointer:coarse){.st-btn.st-btn{min-width:32px;width:32px;height:32px}.st-btn.st-btn[data-wide=true]{width:auto;padding:0 6px}}
 `}}})});

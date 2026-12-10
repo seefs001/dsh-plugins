@@ -3,9 +3,10 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      DisclosureRow, HoverCard, InspectButton, Menu, TextShimmer, Tooltip,
-      IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconEyeOutlineRegular,
-      IconSkillOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular,
+      Button, DisclosureRow, HoverCard, InspectButton, Menu, TextShimmer, Tooltip,
+      IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
+      IconEyeOutlineRegular, IconRightUpOutlineRegular, IconSkillOutlineRegular,
+      IconSparkleRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'cheat-sheet'
@@ -40,11 +41,11 @@ window.__ModuleLoader__.load({
     }
 
     const DEFAULT_RECIPES = [
-      { id: 'builtin-grill', titleEn: 'Stress-test Plan', titleZh: '方案拷问', stage: 'plan', skills: ['grill-me'], builtin: true },
-      { id: 'builtin-review', titleEn: 'Code Review', titleZh: '代码审查', stage: 'debug', skills: ['code-review'], builtin: true },
-      { id: 'builtin-debug', titleEn: 'Diagnose Bug', titleZh: '根因排障', stage: 'debug', skills: ['diagnosing-bugs'], builtin: true },
-      { id: 'builtin-deslop', titleEn: 'Clean & Deslop', titleZh: '代码清理', stage: 'build', skills: ['deslop'], builtin: true },
-      { id: 'builtin-handoff', titleEn: 'Session Handoff', titleZh: '上下文交接', stage: 'ship', skills: ['handoff'], builtin: true },
+      { id: 'builtin-grill', titleKey: 'recipeGrill', stage: 'plan', skills: ['grill-me'], builtin: true },
+      { id: 'builtin-review', titleKey: 'recipeReview', stage: 'debug', skills: ['code-review'], builtin: true },
+      { id: 'builtin-debug', titleKey: 'recipeDebug', stage: 'debug', skills: ['diagnosing-bugs'], builtin: true },
+      { id: 'builtin-deslop', titleKey: 'recipeDeslop', stage: 'build', skills: ['deslop'], builtin: true },
+      { id: 'builtin-handoff', titleKey: 'recipeHandoff', stage: 'ship', skills: ['handoff'], builtin: true },
     ]
 
     const INTENT_RULES = [
@@ -65,20 +66,25 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Skill Hub',
         panel: 'Skills',
-        dockAria: 'Active and quick skills',
-        stickyOnTip: 'Sticky in this session (auto-prepends /{name} on send). Click to pause for this session.',
-        stickyPausedTip: 'Global sticky paused in this session. Click to resume.',
+        dockAria: 'Active and suggested skills',
+        stickyOnTip: 'Sticky in this session (auto-prepends /{name} on send). Click to pause here.',
+        stickyPausedTip: 'Global sticky paused here. Click to resume.',
         stickySessionTip: 'Sticky for this session only. Click to turn off.',
         oneShotTip: 'Attached for next message. Click to remove.',
-        quickTip: 'Attach /{name} to next message',
         suggestTip: 'Suggested from draft · click to attach /{name}',
         menuBtn: 'Skills',
-        menuTip: 'Sticky modes, workflow recipes & Skill Hub',
+        menuTip: 'Sticky skills, workflow recipes & Skill Hub',
         menuStickyGroup: 'Sticky in this session',
         menuRecipesGroup: 'Workflow recipes',
         menuOpenHub: 'Open Skill Hub',
-        menuOn: 'On',
-        menuOff: 'Off',
+        menuStickyOn: 'Active',
+        menuStickyPaused: 'Paused',
+        dockOpenHub: 'Skill Hub',
+        recipeGrill: 'Stress-test Plan',
+        recipeReview: 'Code Review',
+        recipeDebug: 'Diagnose Bug',
+        recipeDeslop: 'Clean & Deslop',
+        recipeHandoff: 'Session Handoff',
         sessionPanelTitle: 'Skills',
         sessionOpenHub: 'Open Skill Hub',
         sessionStickyTag: 'Sticky',
@@ -108,20 +114,25 @@ window.__ModuleLoader__.load({
       zh: {
         title: '技能中心',
         panel: '技能中心',
-        dockAria: '常驻与快捷技能',
-        stickyOnTip: '本会话常驻生效（发消息自动附带 /{name}），点击在本会话暂停',
+        dockAria: '常驻与建议技能',
+        stickyOnTip: '本会话常驻（发送时自动附带 /{name}），点击在本会话暂停',
         stickyPausedTip: '全局常驻已在本会话暂停，点击恢复',
-        stickySessionTip: '仅本会话常驻生效，点击关闭',
+        stickySessionTip: '仅本会话常驻，点击关闭',
         oneShotTip: '仅下条消息附带，点击移除',
-        quickTip: '为下条消息附带 /{name}',
         suggestTip: '根据草稿建议 · 点击附带 /{name}',
         menuBtn: '技能',
-        menuTip: '常驻模式、工作流配方与技能中心',
+        menuTip: '常驻开关、工作流配方与技能中心',
         menuStickyGroup: '本会话常驻',
         menuRecipesGroup: '工作流配方',
         menuOpenHub: '打开技能中心',
-        menuOn: '开',
-        menuOff: '关',
+        menuStickyOn: '已开启',
+        menuStickyPaused: '已暂停',
+        dockOpenHub: '技能中心',
+        recipeGrill: '方案拷问',
+        recipeReview: '代码审查',
+        recipeDebug: '根因排障',
+        recipeDeslop: '代码清理',
+        recipeHandoff: '上下文交接',
         sessionPanelTitle: '本会话技能',
         sessionOpenHub: '打开技能中心',
         sessionStickyTag: '常驻',
@@ -935,14 +946,165 @@ window.__ModuleLoader__.load({
 
         const useStoreTick = () => React.useSyncExternalStore(store.subscribe, store.getVersion)
 
+        function SkillToolbarButton(props) {
+          useStoreTick()
+          const sessionId = props.sessionId ?? null
+          const [menuOpen, setMenuOpen] = React.useState(false)
+          const [busy, setBusy] = React.useState(false)
+
+          React.useEffect(() => {
+            if (!sessionId) return
+            store.rememberSession(sessionId)
+            void store.loadState()
+            void store.loadCatalog(sessionId)
+          }, [sessionId])
+
+          if (!sessionId) return null
+          const state = store.getState()
+          const catalog = store.getCatalog(sessionId)
+          const skills = catalog.skills ?? []
+          const skillSet = new Set(skills.map(s => s.name))
+          const muted = new Set(state?.muted ?? [])
+          const globalSticky = state?.sticky ?? []
+          const override = state?.sessionSticky?.[sessionId] ?? { on: [], off: [] }
+          const pausedSet = new Set(override.off ?? [])
+          const sessionOnSet = new Set(override.on ?? [])
+          const activeStickyList = effectiveSticky(state, sessionId)
+            .filter(name => skillSet.size === 0 || skillSet.has(name))
+          const activeStickySet = new Set(activeStickyList)
+          const oneShotList = store.getOneShot(sessionId)
+
+          const toggleSessionSticky = async (name, nextActive) => {
+            if (busy) return
+            setBusy(true)
+            try {
+              await store.mutate({ action: 'session_sticky', sessionId, name, active: nextActive })
+            } catch {} finally {
+              setBusy(false)
+            }
+          }
+
+          const stickyToggleCandidates = [...new Set([
+            ...globalSticky,
+            ...sessionOnSet,
+            ...(state?.pinned ?? []),
+          ])].filter(name => !muted.has(name) && (skillSet.size === 0 || skillSet.has(name))).slice(0, 6)
+
+          const availableRecipes = [
+            ...(state?.recipes ?? []).map(r => ({ ...r, label: r.title })),
+            ...DEFAULT_RECIPES.map(r => ({ ...r, label: t(r.titleKey) })),
+          ].filter(r => skillSet.size === 0 || r.skills.some(s => skillSet.has(s))).slice(0, 5)
+
+          const menuItems = []
+          if (stickyToggleCandidates.length > 0) {
+            menuItems.push({ type: 'label', id: 'grp-sticky', text: t('menuStickyGroup') })
+            for (const name of stickyToggleCandidates) {
+              const isOn = activeStickySet.has(name)
+              const isPaused = !isOn && pausedSet.has(name)
+              const statusTxt = isOn ? t('menuStickyOn') : isPaused ? t('menuStickyPaused') : ''
+              menuItems.push({
+                id: `sticky:${name}`,
+                disabled: busy,
+                icon: isOn
+                  ? h('span', { className: 'dcs-mi-check' }, h(IconCheckOutlineRegular, { size: 14 }))
+                  : h('span', { className: 'dcs-mi-spacer', 'aria-hidden': true }),
+                label: h('span', { className: 'dcs-mi-row' },
+                  h('span', { className: 'dcs-mi-mono' }, `/${name}`),
+                  statusTxt ? h('span', { className: `dcs-mi-meta${isOn ? ' is-on' : ''}` }, statusTxt) : null),
+              })
+            }
+          }
+          if (availableRecipes.length > 0) {
+            if (menuItems.length > 0) menuItems.push({ type: 'separator', id: 'sep-rec' })
+            menuItems.push({ type: 'label', id: 'grp-recipes', text: t('menuRecipesGroup') })
+            for (const recipe of availableRecipes) {
+              menuItems.push({
+                id: `recipe:${recipe.id}`,
+                icon: h(IconRightUpOutlineRegular, { size: 14 }),
+                label: h('span', { className: 'dcs-mi-row' },
+                  h('span', { className: 'dcs-mi-txt' }, recipe.label),
+                  h('span', { className: 'dcs-mi-meta dcs-mi-mono' }, recipe.skills.map(s => `/${s}`).join(' '))),
+              })
+            }
+          }
+
+          const footerItems = [{
+            id: 'open-hub',
+            icon: h(IconSkillOutlineRegular, { size: 14 }),
+            label: t('menuOpenHub'),
+          }]
+
+          const onMenuSelect = id => {
+            setMenuOpen(false)
+            if (id === 'open-hub') {
+              store.openHub({ sessionId })
+              return
+            }
+            if (id.startsWith('sticky:')) {
+              const name = id.slice(7)
+              void toggleSessionSticky(name, !activeStickySet.has(name))
+              return
+            }
+            if (id.startsWith('recipe:')) {
+              const rid = id.slice(7)
+              const recipe = availableRecipes.find(r => r.id === rid)
+              if (recipe) store.applyRecipe(sessionId, recipe)
+            }
+          }
+
+          const activeCount = activeStickyList.length + oneShotList.length
+          const triggerLabel = h(React.Fragment, null,
+            h('span', { className: 'dcs-trigger-label' }, t('menuBtn')),
+            activeCount > 0 ? h('span', { className: 'dcs-trigger-badge' }, activeCount) : null)
+
+          const btnEl = Button
+            ? h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              className: `dcs-trigger${activeCount > 0 ? ' has-active' : ''}`,
+              icon: h(IconSkillOutlineRegular, { size: 14 }),
+              'aria-label': t('menuTip'),
+              'aria-haspopup': 'menu',
+              'aria-expanded': menuOpen,
+              onMouseDown: e => e.preventDefault(),
+              onClick: () => setMenuOpen(v => !v),
+            }, triggerLabel)
+            : h('button', {
+              type: 'button',
+              className: `dcs-trigger${activeCount > 0 ? ' has-active' : ''}`,
+              'aria-label': t('menuTip'),
+              'aria-haspopup': 'menu',
+              'aria-expanded': menuOpen,
+              onMouseDown: e => e.preventDefault(),
+              onClick: () => setMenuOpen(v => !v),
+            }, h(IconSkillOutlineRegular, { size: 14 }), triggerLabel)
+
+          const wrappedBtn = Tooltip && !menuOpen
+            ? h(Tooltip, { label: t('menuTip'), side: 'top', portal: true }, btnEl)
+            : btnEl
+
+          return Menu
+            ? h(Menu, {
+              open: menuOpen,
+              onClose: () => setMenuOpen(false),
+              anchor: wrappedBtn,
+              items: menuItems,
+              footer: footerItems,
+              onSelect: onMenuSelect,
+              side: 'top',
+              align: 'start',
+              portal: true,
+              autoFocus: true,
+              maxVisibleRows: 12,
+            })
+            : wrappedBtn
+        }
+
         function SkillDock(props) {
           useStoreTick()
           const sessionId = props.sessionId ?? props.session?.sessionId ?? null
-          const [menuOpen, setMenuOpen] = React.useState(false)
           const [busy, setBusy] = React.useState(false)
           const draft = typeof props.input?.draft === 'string' ? props.input.draft : ''
-          const localeLang = ctx.locale.getSnapshot?.()?.locale ?? 'en'
-          const isZh = String(localeLang).toLowerCase().startsWith('zh')
 
           React.useEffect(() => {
             if (!sessionId) return
@@ -979,33 +1141,6 @@ window.__ModuleLoader__.load({
             stickyChips.push({ name, scope: 'session', paused: false })
           }
 
-          const shownInStickyOrOneShot = new Set([
-            ...stickyChips.map(c => c.name),
-            ...oneShotList,
-          ])
-
-          const quickCandidates = []
-          if (state) {
-            const seen = new Set(shownInStickyOrOneShot)
-            for (const name of state.pinned ?? []) {
-              if (seen.has(name) || muted.has(name)) continue
-              if (skillSet.size > 0 && !skillSet.has(name)) continue
-              seen.add(name)
-              quickCandidates.push(name)
-              if (quickCandidates.length >= 3) break
-            }
-            if (quickCandidates.length < 3) {
-              const byManual = Object.entries(state.manualCounts ?? {})
-                .filter(([name, n]) => n > 0 && !seen.has(name) && !muted.has(name) && (skillSet.size === 0 || skillSet.has(name)))
-                .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-              for (const [name] of byManual) {
-                seen.add(name)
-                quickCandidates.push(name)
-                if (quickCandidates.length >= 3) break
-              }
-            }
-          }
-
           const excludeSuggest = new Set([
             ...activeStickySet,
             ...oneShotSet,
@@ -1013,6 +1148,10 @@ window.__ModuleLoader__.load({
             ...muted,
           ])
           const suggestions = matchDraftSuggestions(draft, skills, excludeSuggest, descriptions)
+
+          if (stickyChips.length === 0 && oneShotList.length === 0 && suggestions.length === 0) {
+            return null
+          }
 
           const toggleSessionSticky = async (name, nextActive) => {
             if (busy) return
@@ -1024,89 +1163,16 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const availableRecipes = [
-            ...(state?.recipes ?? []).map(r => ({ ...r, label: r.title })),
-            ...DEFAULT_RECIPES.map(r => ({ ...r, label: isZh ? r.titleZh : r.titleEn })),
-          ].filter(r => skillSet.size === 0 || r.skills.some(s => skillSet.has(s))).slice(0, 6)
-
-          const stickyToggleCandidates = [...new Set([
-            ...globalSticky,
-            ...sessionOnSet,
-            ...(state?.pinned ?? []),
-          ])].filter(name => !muted.has(name) && (skillSet.size === 0 || skillSet.has(name))).slice(0, 6)
-
-          const menuItems = []
-          if (stickyToggleCandidates.length > 0) {
-            menuItems.push({ kind: 'group', id: 'grp-sticky', label: t('menuStickyGroup') })
-            for (const name of stickyToggleCandidates) {
-              const isOn = activeStickySet.has(name)
-              menuItems.push({
-                id: `sticky:${name}`,
-                label: `/${name}`,
-                hint: t(isOn ? 'menuOn' : 'menuOff'),
-                selected: isOn,
-              })
-            }
-          }
-          if (availableRecipes.length > 0) {
-            menuItems.push({ kind: 'group', id: 'grp-recipes', label: t('menuRecipesGroup') })
-            for (const recipe of availableRecipes) {
-              menuItems.push({
-                id: `recipe:${recipe.id}`,
-                label: recipe.label,
-                hint: recipe.skills.map(s => `/${s}`).join(' '),
-              })
-            }
-          }
-          menuItems.push({ kind: 'separator', id: 'sep-hub' })
-          menuItems.push({ id: 'open-hub', label: t('menuOpenHub') })
-
-          const onMenuSelect = id => {
-            setMenuOpen(false)
-            if (id === 'open-hub') {
-              store.openHub({ sessionId })
-              return
-            }
-            if (id.startsWith('sticky:')) {
-              const name = id.slice(7)
-              void toggleSessionSticky(name, !activeStickySet.has(name))
-              return
-            }
-            if (id.startsWith('recipe:')) {
-              const rid = id.slice(7)
-              const recipe = availableRecipes.find(r => r.id === rid)
-              if (recipe) store.applyRecipe(sessionId, recipe)
-            }
-          }
-
           const wrapTip = (label, el) => (Tooltip && label ? h(Tooltip, { label, side: 'top', portal: true }, el) : el)
-          const menuAnchor = h('button', {
+          const hubBtn = wrapTip(t('menuOpenHub'), h('button', {
             type: 'button',
             className: 'dcs-dock-more',
-            'aria-label': t('menuTip'),
-            'aria-haspopup': 'menu',
-            'aria-expanded': menuOpen,
-            onClick: () => setMenuOpen(v => !v),
-          }, h(IconSlidersTwoOutlineRegular, { size: 13 }), h('span', { className: 'dcs-dock-more-lbl' }, t('menuBtn')))
-
-          const menuEl = Menu
-            ? h(Menu, {
-              open: menuOpen,
-              onClose: () => setMenuOpen(false),
-              anchor: wrapTip(t('menuTip'), menuAnchor),
-              items: menuItems,
-              onSelect: onMenuSelect,
-              portal: true,
-              dense: true,
-              align: 'end',
-            })
-            : wrapTip(t('menuTip'), h('button', {
-              type: 'button',
-              className: 'dcs-dock-more',
-              onClick: () => store.openHub({ sessionId }),
-            }, h(IconSlidersTwoOutlineRegular, { size: 13 }), h('span', { className: 'dcs-dock-more-lbl' }, t('menuBtn'))))
+            'aria-label': t('menuOpenHub'),
+            onClick: () => store.openHub({ sessionId }),
+          }, h('span', { className: 'dcs-dock-more-lbl' }, t('dockOpenHub')), h(IconChevronRightOutlineRegular, { size: 12 })))
 
           return h('div', { className: 'dcs-dock', role: 'toolbar', 'aria-label': t('dockAria') },
+            h('span', { className: 'dcs-dock-lead', 'aria-hidden': true }, h(IconSkillOutlineRegular, { size: 14 })),
             h('div', { className: 'dcs-dock-scroll' },
               stickyChips.map(chip => {
                 const tip = chip.paused
@@ -1133,16 +1199,6 @@ window.__ModuleLoader__.load({
               },
               h('span', { className: 'dcs-chip-name' }, `/${name}`),
               h(IconCloseOutlineRegular, { size: 11 })))),
-              quickCandidates.map(name => {
-                const sum = descriptions[name]
-                const tip = sum ? `${t('quickTip', { name })} · ${sum}` : t('quickTip', { name })
-                return wrapTip(tip, h('button', {
-                  key: `qk:${name}`,
-                  type: 'button',
-                  className: 'dcs-chip dcs-chip-quick',
-                  onClick: () => store.addOneShot(sessionId, name),
-                }, h('span', { className: 'dcs-chip-name' }, `/${name}`)))
-              }),
               suggestions.map(item => wrapTip(
                 item.summary ? `${t('suggestTip', { name: item.name })} · ${item.summary}` : t('suggestTip', { name: item.name }),
                 h('button', {
@@ -1154,7 +1210,7 @@ window.__ModuleLoader__.load({
                 h(IconSparkleRegular, { size: 11 }),
                 h('span', { className: 'dcs-chip-name' }, `/${item.name}`)),
               ))),
-            h('div', { className: 'dcs-dock-end' }, menuEl))
+            h('div', { className: 'dcs-dock-end' }, hubBtn))
         }
 
         function SessionPanelSection(props) {
@@ -1190,9 +1246,7 @@ window.__ModuleLoader__.load({
           const events = activity.data?.events ?? []
 
           const rows = []
-          const seenSticky = new Set()
           for (const name of stickyNames) {
-            seenSticky.add(name)
             rows.push({
               key: `sticky:${name}`,
               name,
@@ -1351,6 +1405,10 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
           name: 'tool.call.toolview', key: 'cheat_sheet', locale: NS, priority: -10,
         }, CheatSheetToolRow))
+
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left', id: PANEL_ID, order: 80, locale: NS,
+        }, SkillToolbarButton))
 
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock', id: PANEL_ID, order: 25, locale: NS,
@@ -1511,33 +1569,43 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.dcs-dock{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 8px 2px;font-size:12px;line-height:18px}
+.dcs-trigger.dcs-trigger{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
+.dcs-trigger.has-active{color:var(--dsw-alias-state-business-primary)}
+.dcs-trigger-badge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.dcs-mi-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:160px;max-width:260px;width:100%}
+.dcs-mi-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcs-mi-mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
+.dcs-mi-meta{flex:0 1 auto;min-width:0;max-width:130px;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dcs-mi-meta.is-on{color:var(--dsw-alias-state-business-primary);font-weight:500}
+.dcs-mi-check{display:inline-flex;color:var(--dsw-alias-state-business-primary)}
+.dcs-mi-spacer{display:inline-block;width:14px;height:14px}
+.dcs-dock{container-type:inline-size;box-sizing:border-box;flex:none;display:flex;align-items:center;gap:6px;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px));padding:5px 8px 5px 10px;border:0;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1));--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-panel);font-size:12px;line-height:18px}
+.dcs-dock-lead{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
 .dcs-dock-scroll{display:flex;align-items:center;gap:5px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
 .dcs-dock-scroll::-webkit-scrollbar{display:none}
 .dcs-dock-end{flex:none;display:flex;align-items:center}
-.dcs-chip{box-sizing:border-box;flex:none;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap;transition:background-color .15s,border-color .15s,color .15s}
+.dcs-chip{box-sizing:border-box;flex:none;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;cursor:pointer;white-space:nowrap;transition:background-color .15s,border-color .15s,color .15s}
 .dcs-chip-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500}
-.dcs-chip-dot{flex:none;width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-brand-primary)}
-.dcs-chip-sticky{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 35%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);color:var(--dsw-alias-brand-primary)}
+.dcs-chip-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-business-primary)}
+.dcs-chip-sticky{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 26%,transparent);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary)}
 .dcs-chip-sticky.is-paused{border-color:var(--dsw-alias-border-l2);border-style:dashed;background:transparent;color:var(--dsw-alias-label-tertiary)}
 .dcs-chip-sticky.is-paused .dcs-chip-dot{background:var(--dsw-alias-label-tertiary)}
 .dcs-chip-oneshot{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
-.dcs-chip-quick{border-color:var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary)}
-.dcs-chip-suggest{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 42%,transparent);border-style:dashed;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);color:var(--dsw-alias-state-business-primary)}
-.dcs-dock-more{box-sizing:border-box;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}
-.dcs-chip:focus-visible,.dcs-dock-more:focus-visible,.dcs-sp-row:focus-visible,.dcs-sp-act:focus-visible,.dcs-sp-fold:focus-visible,.dcs-sp-head-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media(hover:hover){.dcs-chip-quick:hover,.dcs-chip-sticky.is-paused:hover,.dcs-dock-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-chip-sticky:not(.is-paused):hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 16%,transparent)}.dcs-chip-oneshot:hover{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}.dcs-chip-suggest:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 15%,transparent)}.dcs-sp-item:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-sp-item:hover .dcs-sp-act,.dcs-sp-item:focus-within .dcs-sp-act{opacity:1}.dcs-sp-act:hover,.dcs-sp-head-btn:hover,.dcs-sp-fold:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-@media(max-width:768px){.dcs-dock-more-lbl{display:none}.dcs-dock-more{padding:0 6px}}
-@container (max-width:460px){.dcs-dock-more-lbl{display:none}.dcs-dock-more{padding:0 6px}}
-@media(pointer:coarse){.dcs-chip,.dcs-dock-more{min-height:36px;padding:0 10px}.dcs-sp-act{opacity:1;min-width:36px;min-height:36px}}
+.dcs-chip-suggest{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 34%,transparent);border-style:dashed;background:transparent;color:var(--dsw-alias-state-business-primary)}
+.dcs-dock-more{box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;height:22px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}
+.dcs-trigger:focus-visible,.dcs-chip:focus-visible,.dcs-dock-more:focus-visible,.dcs-sp-row:focus-visible,.dcs-sp-act:focus-visible,.dcs-sp-fold:focus-visible,.dcs-sp-head-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media(hover:hover){.dcs-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-trigger.has-active:hover{color:var(--dsw-alias-state-business-primary)}.dcs-chip-sticky.is-paused:hover,.dcs-dock-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-chip-sticky:not(.is-paused):hover{background:var(--dsw-alias-interactive-bg-hover-accent,var(--dsw-alias-state-business-tertiary))}.dcs-chip-oneshot:hover{background:var(--dsw-alias-interactive-bg-hover-danger);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);color:var(--dsw-alias-state-error-primary)}.dcs-chip-suggest:hover{background:var(--dsw-alias-state-business-tertiary)}.dcs-sp-item:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-sp-item:hover .dcs-sp-act,.dcs-sp-item:focus-within .dcs-sp-act{opacity:1}.dcs-sp-act:hover,.dcs-sp-head-btn:hover,.dcs-sp-fold:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media(max-width:768px){.dcs-trigger.dcs-trigger{width:28px;padding:0}.dcs-trigger-label,.dcs-trigger-badge{display:none}.dcs-dock{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}.dcs-dock-more-lbl{display:none}}
+@container (max-width:460px){.dcs-trigger.dcs-trigger{width:28px;padding:0}.dcs-trigger-label,.dcs-trigger-badge{display:none}.dcs-dock-more-lbl{display:none}}
+@media(pointer:coarse){.dcs-trigger.dcs-trigger{width:auto;height:auto;min-height:32px;min-width:32px}.dcs-dock{padding:4px 8px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}.dcs-chip{min-height:28px;padding:0 9px}.dcs-dock-more{min-height:32px;min-width:32px;justify-content:center}.dcs-sp-act{opacity:1;min-width:36px;min-height:36px}}
 .dcs-sp{display:flex;flex-direction:column;gap:2px}
 .dcs-sp-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:1px}
 .dcs-sp-item{display:flex;align-items:center;gap:4px;border-radius:var(--dsw-radius-sm,8px);min-width:0}
 .dcs-sp-row{flex:1 1 auto;min-width:0;display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;column-gap:8px;padding:5px 6px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
 .dcs-sp-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;margin-top:2px}
-.dcs-sp-dot{width:7px;height:7px;border-radius:999px;background:var(--dsw-alias-label-tertiary)}
-.dcs-sp-dot.is-sticky{background:var(--dsw-alias-brand-primary)}
-.dcs-sp-dot.is-manual{background:var(--dsw-alias-state-business-primary)}
+.dcs-sp-dot{width:7px;height:7px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-tertiary)}
+.dcs-sp-dot.is-sticky{background:var(--dsw-alias-state-business-primary)}
+.dcs-sp-dot.is-manual{background:var(--dsw-alias-label-primary)}
 .dcs-sp-dot.is-auto{background:var(--dsw-alias-label-tertiary)}
 .dcs-sp-lines{display:flex;flex-direction:column;min-width:0;gap:1px}
 .dcs-sp-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12.5px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-primary)}
@@ -1565,7 +1633,7 @@ window.__ModuleLoader__.load({
 .dcs-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .dcs-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dcs-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-@media (prefers-reduced-motion:reduce){.dcs-chip,.dcs-dock-more,.dcs-sp-act{transition:none}}
+@media (prefers-reduced-motion:reduce){.dcs-trigger,.dcs-chip,.dcs-dock-more,.dcs-sp-act{transition:none}}
 ` },
     },
   }),

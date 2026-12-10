@@ -1,0 +1,19 @@
+---
+title: 任务总控 AI
+description: 对话优先的多席位总控 AI（/chief-of-staff），按项目或独立领域彻底隔离上下文、Wiki、复盘与派发，并在原生对话右侧提供实时态势雷达。
+---
+
+<PluginFacts slug="chief-of-staff" />
+
+把 `/chief-of-staff` 落地为对话优先的多席位总控台：可同时拥有「全局总控」「new-api」「推特运营」等多个彼此隔离的总控席位，平时留在熟悉的全宽对话里协作，右侧 Session Panel 自动切为当前席位的态势雷达，任务看板保持全宽全景视图。
+
+## 安装
+
+<InstallCommand slug="chief-of-staff" />
+
+## 工作方式
+
+- **多席位彻底隔离**：在 `~/.dsh/fs/board/chief-of-staff/` 维护 `desks.yaml` 与独立的 `desks/<deskId>/{inbox.jsonl, dispatches.json, wiki/}`。支持 `all`（全局兜底）、`projects`（独占认领 1..N 个看板项目）与 `standalone`（非代码/独立领域，可一键创建专属看板项目并隔离 `cwd`）三种模式，每个席位拥有独立 `focusPrompt`、技能偏好与暂停开关。
+- **对话主控台与一步切席位**：侧栏保持单一「总控 AI」入口并汇总未暂停席位的告警数；总控会话顶栏提供席位下拉切换器（一步跳进任意席位对话或新建席位）与一键换班；看板顶栏 `✦ 总控` 与卡片「交给总控处理」按项目归属自动路由到对应席位。
+- **双轨委派、重启恢复与宿主机护栏**：交付型任务经 `cos_dispatch` 派发真实绑定会话并持久化到 `dispatches.json`（重启后自动回填宿主归属，换班无缝交接），幕僚型任务（Retro/只读调研）走 `dsh_agents` 子代理；后台自动汇报与 `reply-only` Wiki 整理在 `tools/pre-execute` 硬拦截写工具（带 10 分钟安全 TTL）并支持 `NO_REPLY` 静默协议。
+- **错峰夜间 Wiki 整理**：每个席位按 `deskId` 哈希错峰生成夜间整理 Cron，提供行号+短哈希 `reply-only` 整理预览与 `[keep]` 保护、25% 单次删除上限与 `rev` 乐观锁校验。

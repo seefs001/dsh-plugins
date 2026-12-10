@@ -66,6 +66,7 @@ export function createRuntimeTracker(ctx, options = {}) {
   const turnEpochs = new Map()
   const waitingSubagents = new Map()
   const pendingReady = new Map()
+  const frictionBySession = new Map()
   const hydrated = new Set()
   const hydrating = new Map()
   let attentionSeq = 0
@@ -74,7 +75,23 @@ export function createRuntimeTracker(ctx, options = {}) {
   const onTurnStart = typeof options.onTurnStart === 'function' ? options.onTurnStart : null
   const onTurnReady = typeof options.onTurnReady === 'function' ? options.onTurnReady : null
   const onTurnAttention = typeof options.onTurnAttention === 'function' ? options.onTurnAttention : null
+  const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null
   const onChange = typeof options.onChange === 'function' ? options.onChange : null
+
+  const getFriction = sid => {
+    let cur = frictionBySession.get(sid)
+    if (!cur) {
+      cur = { turns: 0, errors: 0, interrupted: 0, staleBlocks: 0, lastErrorDetail: null }
+      frictionBySession.set(sid, cur)
+    }
+    return cur
+  }
+
+  const frictionSnapshot = sid => {
+    const cur = frictionBySession.get(sid)
+    if (!cur) return { turns: 0, errors: 0, interrupted: 0, staleBlocks: 0, lastErrorDetail: null }
+    return { ...cur }
+  }
 
   const trimMap = map => {
     while (map.size > MAX_RUNTIME_ENTRIES) {
@@ -90,6 +107,7 @@ export function createRuntimeTracker(ctx, options = {}) {
     trimMap(turnEpochs)
     trimMap(waitingSubagents)
     trimMap(pendingReady)
+    trimMap(frictionBySession)
     trimMap(hydrated)
   }
 
@@ -110,9 +128,23 @@ export function createRuntimeTracker(ctx, options = {}) {
 
   const setEntry = (sid, next) => {
     if (!sid || disposed) return
+    const prev = entries.get(sid) ?? null
+    const updated = { ...next, updatedAt: Date.now() }
     entries.delete(sid)
-    entries.set(sid, { ...next, updatedAt: Date.now() })
+    entries.set(sid, updated)
+    if (next.state === 'running' && prev?.state !== 'running') {
+      getFriction(sid).turns += 1
+    } else if (next.state === 'needs_attention' && next.reason === 'error' && (prev?.state !== 'needs_attention' || prev?.reason !== 'error')) {
+      const f = getFriction(sid)
+      f.errors += 1
+      if (next.detail) f.lastErrorDetail = next.detail
+    } else if (next.state === 'needs_attention' && next.reason === 'interrupted' && (prev?.state !== 'needs_attention' || prev?.reason !== 'interrupted')) {
+      getFriction(sid).interrupted += 1
+    }
     trim()
+    if (onStateChange && (prev?.state !== updated.state || prev?.reason !== updated.reason || prev?.detail !== updated.detail)) {
+      onStateChange(sid, prev, updated, frictionSnapshot(sid))
+    }
     if (onChange) onChange(sid)
   }
 
@@ -372,6 +404,13 @@ export function createRuntimeTracker(ctx, options = {}) {
   })
 
   return {
+    frictionOf(sid) {
+      return sid ? frictionSnapshot(sid) : { turns: 0, errors: 0, interrupted: 0, staleBlocks: 0, lastErrorDetail: null }
+    },
+    recordStaleBlock(sid) {
+      if (!sid || disposed) return
+      getFriction(sid).staleBlocks += 1
+    },
     acknowledge(sid) {
       if (!sid) return
       if (attention.has(sid)) return

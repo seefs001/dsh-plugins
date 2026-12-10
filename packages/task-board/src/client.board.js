@@ -185,6 +185,8 @@ window.__ModuleLoader__.load({
       refresh: 'Refresh',
       newTask: 'New task',
       newCompact: 'New',
+      openCoS: 'Chief of Staff',
+      handToCoS: 'Hand to Chief of Staff',
       viewOptions: 'View options',
       filterStages: 'Stage',
       filterPriority: 'Priority',
@@ -1023,6 +1025,8 @@ window.__ModuleLoader__.load({
       refresh: '刷新',
       newTask: '新建任务',
       newCompact: '新建',
+      openCoS: '总控',
+      handToCoS: '交给总控处理',
       viewOptions: '视图选项',
       filterStages: '阶段',
       filterPriority: '优先级',
@@ -3621,6 +3625,9 @@ window.__ModuleLoader__.load({
           canMoveDown ? { key: 'down', label: t('moveTaskDown'), icon: h(IconChevronDownOutlineRegular, { size: 13 }), onSelect: () => onMoveOrder(task, 1) } : null,
           (canMoveUp || canMoveDown) ? '-' : null,
           { key: 'chat', label: hasSessions ? t('openChat') : t('startChat'), icon: h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 }), onSelect: () => onQuickChat(task) },
+          (typeof window !== 'undefined' && typeof window.__DSH_COS__?.handTaskToCoS === 'function')
+            ? { key: 'cos', label: t('handToCoS'), icon: h(IconSparkleRegular, { size: 13 }), onSelect: () => window.__DSH_COS__.handTaskToCoS({ identifier, taskId: task.id, title: task.title, projectId: task.projectId }) }
+            : null,
         ].filter(Boolean)
         const cls = [
           'tbp-card',
@@ -14678,6 +14685,13 @@ window.__ModuleLoader__.load({
                   },
                 }, h(StateDot, { state: 'warning', size: 8 }), isMobileFocus ? tf('needsAttentionShort', { n: attentionCount }) : tf('needsAttention', { n: attentionCount })) : null,
                 isMobileFocus ? null : boardActions,
+                (typeof window !== 'undefined' && typeof window.__DSH_COS__?.openDesk === 'function')
+                  ? h(Button, {
+                    size: 'sm', variant: 'ghost',
+                    icon: h(IconSparkleRegular, { size: 13 }),
+                    onClick: () => window.__DSH_COS__.openDesk({ projectId: projectFilter !== 'all' ? projectFilter : undefined }),
+                  }, t('openCoS'))
+                  : null,
                 h(Button, {
                   size: 'sm', variant: 'primary', disabled: !state,
                   icon: h(IconPlusOutlineRegular, { size: 13 }),

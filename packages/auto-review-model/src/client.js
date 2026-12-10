@@ -921,7 +921,7 @@ window.__ModuleLoader__.load({
 .arm-diff-del{color:var(--dsw-alias-state-error-primary)}
 .arm-tip-wrap{display:inline-flex;flex-shrink:0}
 .arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
-@media (pointer:coarse){.arm textarea,.arm-select-btn.arm-select-btn{font-size:16px}.arm button{min-height:44px}button.arm-chip{min-height:36px}.arm-pop .arm-pop-btn.arm-pop-btn{min-height:36px;height:auto}.arm-pop .arm-log-head{min-height:36px}.arm-pop .arm-log-jump.arm-log-jump{width:36px;height:36px}}
+@media (pointer:coarse){.arm textarea,.arm-select-btn.arm-select-btn{font-size:16px}.arm button{min-height:44px}button.arm-chip{min-height:32px}.arm-pop .arm-pop-btn.arm-pop-btn{min-height:36px;height:auto}.arm-pop .arm-log-head{min-height:36px}.arm-pop .arm-log-jump.arm-log-jump{width:36px;height:36px}}
 @media (max-width:767px){.arm-header{flex-wrap:wrap}.arm-row{grid-template-columns:minmax(0,1fr);gap:6px}}
 
 .arm-chip{display:inline-flex;align-items:center;gap:5px;max-width:220px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:default;user-select:none}
@@ -930,7 +930,8 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-chip b{min-width:0;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis}
 .arm-chip-count{flex:none}
 @media (max-width:768px){.arm-chip{max-width:120px}.arm-chip-prefix{display:none}}
-@container (max-width:460px){.arm-chip{max-width:120px}.arm-chip-prefix{display:none}}
+@media (max-width:600px){.arm-chip{max-width:88px;padding:0 6px}}
+@container (max-width:460px){.arm-chip{max-width:88px;padding:0 6px}.arm-chip-prefix{display:none}}
 .arm-chip.warn{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 .arm-chip.warn b{color:inherit}
 .arm-chip-count{min-width:16px;padding:0 5px;border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-interactive-bg-hover);font-size:11px;line-height:16px;text-align:center}

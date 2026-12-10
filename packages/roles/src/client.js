@@ -1112,7 +1112,7 @@ window.__ModuleLoader__.load({
             'aria-expanded': open,
             onClick: () => (open ? close(false) : setOpen(true)),
           },
-          role.icon ? h('span', { 'aria-hidden': true }, role.icon) : null,
+          role.icon ? h('span', { className: 'rl-chip-ico', 'aria-hidden': true }, role.icon) : null,
           h('b', null, role.name))
           const anchor = Tooltip
             ? h(Tooltip, { label: title, side: 'top', delayMs: 400, disabled: open, portal: true }, trigger)
@@ -1356,7 +1356,8 @@ window.__ModuleLoader__.load({
 .rl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .rl-chip b{min-width:0;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:768px){.rl-chip{max-width:120px}}
-@container (max-width:460px){.rl-chip{max-width:120px}}
+@media (max-width:600px){.rl-chip{max-width:88px;padding:0 6px}.rl-chip:has(.rl-chip-ico){width:28px;padding:0;justify-content:center}.rl-chip-ico+b{display:none}}
+@container (max-width:460px){.rl-chip{max-width:88px;padding:0 6px}.rl-chip:has(.rl-chip-ico){width:28px;padding:0;justify-content:center}.rl-chip-ico+b{display:none}}
 .rl-pop-err{margin:4px 8px;font-size:12px;line-height:16px;color:var(--dsw-alias-state-error-primary)}
 .mh-anchor{display:none}
 .mh-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:60;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
@@ -1400,7 +1401,7 @@ body[data-ds-dark-theme] .mh-menu{--dsw-elevation-stroke-color:var(--dsw-alias-b
 .rl-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .rl-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
 @media (max-width:768px){.mh-menu{max-height:min(280px,42dvh)}.mh-name{max-width:62%}}
-@media (pointer:coarse){.rl-cell{min-height:40px}.rl-chip{min-height:36px}.mh-item{min-height:40px}}
+@media (pointer:coarse){.rl-cell{min-height:40px}.rl-chip{min-height:32px}.rl-chip:has(.rl-chip-ico){width:auto;min-width:32px}.mh-item{min-height:40px}}
 @media (prefers-reduced-motion:reduce){.rl-chev,.rl-chip{transition:none}}
 ` },
     },

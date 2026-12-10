@@ -78,8 +78,9 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.dgc-diff-link:hover{text-decoration:underline}}
 @media (max-width:600px){.dgc-anchor{flex:none;max-width:100%}.dgc-pill{flex:none;min-width:28px;justify-content:center;gap:3px;padding:1px 5px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
 @media (max-width:420px){.dgc-pill>span{display:none}}
-@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}.dgc-commit{min-width:36px;justify-content:center}.dgc-diff-link{min-height:28px;margin:-4px 0;display:inline-flex;align-items:center}}
+@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:28px}.dgc-commit{min-width:28px;justify-content:center}.dgc-diff-link{min-height:28px;margin:-4px 0;display:inline-flex;align-items:center}}
 @media (prefers-reduced-motion:reduce){.dgc-spin{animation:none}}
+html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
 `
 
     const IconBranch = () => IconBranchOutlineRegular
@@ -297,7 +298,16 @@ window.__ModuleLoader__.load({
           style.dataset.plugin = 'dsh-git-changes'
           style.textContent = CSS_TEXT
           document.head.appendChild(style)
-          return () => style.remove()
+          const syncHidden = () => {
+            if (document.hidden) document.documentElement?.setAttribute?.('data-dgc-hidden', ''); else document.documentElement?.removeAttribute?.('data-dgc-hidden')
+          }
+          syncHidden()
+          document.addEventListener('visibilitychange', syncHidden)
+          return () => {
+            document.removeEventListener('visibilitychange', syncHidden)
+            document.documentElement?.removeAttribute('data-dgc-hidden')
+            style.remove()
+          }
         }, 'git-changes: styles')
 
         const usePanel = createFollower(ctx)

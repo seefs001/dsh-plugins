@@ -9,5 +9,5 @@ window.__ModuleLoader__.load({id:"dsh-subagent-model",factory(h){const r=h("reac
 .dsh-subagent-model__icon{display:var(--dsh-composer-model-icon-display,none);flex:none}
 [data-model-compact] .dsh-subagent-model{width:28px;padding:0;justify-content:center}
 @media (prefers-reduced-motion:reduce){.dsh-subagent-model{transition:none}}
-@media (pointer:coarse){.dsh-subagent-model{min-width:36px;min-height:36px;padding:0 8px;justify-content:center}[data-model-compact] .dsh-subagent-model{width:36px;padding:0}}
+@media (pointer:coarse){.dsh-subagent-model{min-width:32px;min-height:32px;padding:0 6px;justify-content:center}[data-model-compact] .dsh-subagent-model{width:32px;padding:0}}
 `}}})});
