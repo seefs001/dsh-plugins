@@ -389,6 +389,36 @@ export function createCosStore({ dshHome } = {}) {
         await ensureDeskDirs(id)
         const cur = await readInboxRaw(id)
         const normalized = normalizeInboxEntry({ ...entry, deskId: id })
+        const coalesceable = (normalized.kind === 'turn_ready' || normalized.kind === 'needs_attention')
+          && (normalized.taskId || normalized.sessionId)
+        if (coalesceable) {
+          const matchIdx = cur.findLastIndex(item =>
+            !item.consumedAt
+            && !item.dismissedAt
+            && item.kind === normalized.kind
+            && (normalized.taskId ? item.taskId === normalized.taskId : true)
+            && (normalized.sessionId ? item.sessionId === normalized.sessionId : true),
+          )
+          if (matchIdx >= 0) {
+            const merged = {
+              ...cur[matchIdx],
+              ts: normalized.ts,
+              audience: normalized.audience === 'owner' || cur[matchIdx].audience === 'owner' ? 'owner' : 'coordinator_only',
+              identifier: normalized.identifier ?? cur[matchIdx].identifier,
+              title: normalized.title ?? cur[matchIdx].title,
+              projectId: normalized.projectId ?? cur[matchIdx].projectId,
+              summary: normalized.summary || cur[matchIdx].summary,
+              watch: normalized.watch === 'notify' || cur[matchIdx].watch === 'notify' ? 'notify' : 'inbox',
+              attentionReason: normalized.attentionReason ?? cur[matchIdx].attentionReason,
+              frictionSignals: normalized.frictionSignals ?? cur[matchIdx].frictionSignals,
+              consumedAt: null,
+              dismissedAt: null,
+            }
+            cur[matchIdx] = merged
+            await writeInboxRaw(id, cur)
+            return merged
+          }
+        }
         cur.push(normalized)
         await writeInboxRaw(id, cur)
         return normalized
@@ -405,10 +435,16 @@ export function createCosStore({ dshHome } = {}) {
         let changed = false
         const next = cur.map(item => {
           if (!idSet.has(item.id)) return item
+          const curConsumed = item.consumedAt && item.consumedAt > 0 ? item.consumedAt : null
+          const curDismissed = item.dismissedAt && item.dismissedAt > 0 ? item.dismissedAt : null
+          if (dismiss) {
+            if (curDismissed && curConsumed) return item
+            changed = true
+            return { ...item, dismissedAt: curDismissed ?? now, consumedAt: curConsumed ?? now }
+          }
+          if (curConsumed) return item
           changed = true
-          return dismiss
-            ? { ...item, dismissedAt: item.dismissedAt ?? now, consumedAt: item.consumedAt ?? now }
-            : { ...item, consumedAt: item.consumedAt ?? now }
+          return { ...item, consumedAt: now }
         })
         if (changed) await writeInboxRaw(id, next)
         return next
@@ -446,7 +482,7 @@ export function createCosStore({ dshHome } = {}) {
         let changed = false
         const now = Date.now()
         const next = cur.map(item => {
-          if (item.sessionId !== sessionId || item.settledAt) return item
+          if (item.sessionId !== sessionId || (item.settledAt && item.settledAt > 0)) return item
           changed = true
           return { ...item, settledAt: now }
         })

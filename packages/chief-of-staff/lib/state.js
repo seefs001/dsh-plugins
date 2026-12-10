@@ -78,6 +78,16 @@ function normalizeModelSelection(raw) {
   return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
 }
 
+function parseOptionalTimestamp(value) {
+  if (value === null || value === undefined || value === '') return null
+  const num = Number(value)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+function parseTimestamp(value, fallback = Date.now()) {
+  return parseOptionalTimestamp(value) ?? fallback
+}
+
 export function normalizeDesk(raw = {}, fallbackId = DEFAULT_DESK_ID) {
   const idRaw = typeof raw.id === 'string' && DESK_ID_RE.test(raw.id.trim()) ? raw.id.trim() : fallbackId
   const id = DESK_ID_RE.test(idRaw) ? idRaw : DEFAULT_DESK_ID
@@ -146,7 +156,7 @@ export function normalizeDesk(raw = {}, fallbackId = DEFAULT_DESK_ID) {
       : staggeredNightlyCron(id, 3, 0, spreadMinutes),
     spreadMinutes,
   }
-  const updatedAt = Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : Date.now()
+  const updatedAt = parseTimestamp(raw.updatedAt)
   return {
     id,
     name,
@@ -214,7 +224,7 @@ export function normalizeRegistry(raw = {}) {
     version: 3,
     defaultDeskId,
     desks,
-    updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : Date.now(),
+    updatedAt: parseTimestamp(raw.updatedAt),
   }
 }
 
@@ -278,7 +288,7 @@ export function normalizeInboxEntry(raw = {}) {
   const id = typeof raw.id === 'string' && raw.id.trim()
     ? raw.id.trim()
     : `cos_${Date.now().toString(36)}_${shortHash(Math.random().toString())}`
-  const ts = Number.isFinite(Number(raw.ts)) ? Number(raw.ts) : Date.now()
+  const ts = parseTimestamp(raw.ts)
   const kind = typeof raw.kind === 'string' && raw.kind.trim() ? raw.kind.trim() : 'state_change'
   const audience = raw.audience === 'owner' ? 'owner' : 'coordinator_only'
   const watch = raw.watch === 'notify' ? 'notify' : 'inbox'
@@ -298,8 +308,8 @@ export function normalizeInboxEntry(raw = {}) {
     watch,
     attentionReason: typeof raw.attentionReason === 'string' ? raw.attentionReason : null,
     frictionSignals: raw.frictionSignals && typeof raw.frictionSignals === 'object' ? raw.frictionSignals : null,
-    consumedAt: Number.isFinite(Number(raw.consumedAt)) ? Number(raw.consumedAt) : null,
-    dismissedAt: Number.isFinite(Number(raw.dismissedAt)) ? Number(raw.dismissedAt) : null,
+    consumedAt: parseOptionalTimestamp(raw.consumedAt),
+    dismissedAt: parseOptionalTimestamp(raw.dismissedAt),
   }
 }
 
@@ -315,8 +325,8 @@ export function normalizeDispatchRecord(raw = {}) {
     projectId: typeof raw.projectId === 'string' ? raw.projectId : null,
     dispatchDepth: Number.isInteger(raw.dispatchDepth) && raw.dispatchDepth >= 1 ? raw.dispatchDepth : 1,
     watch: raw.watch === 'notify' ? 'notify' : 'inbox',
-    createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
-    settledAt: Number.isFinite(Number(raw.settledAt)) ? Number(raw.settledAt) : null,
+    createdAt: parseTimestamp(raw.createdAt),
+    settledAt: parseOptionalTimestamp(raw.settledAt),
   }
 }
 

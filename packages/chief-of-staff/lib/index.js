@@ -170,6 +170,7 @@ export function apply(ctx) {
   const idleKeyBySession = new Map()
   const pendingReceipts = new Map()
   const activeTurnMode = new Map()
+  const pendingTurnModesByRpcId = new Map()
   const seenEventKeys = new Set()
   const consecutiveAutoRelaysByDesk = new Map()
   const autoRelayTimersByDesk = new Map()
@@ -191,6 +192,24 @@ export function apply(ctx) {
     if (!sid) return
     const now = Date.now()
     activeTurnMode.set(sid, { mode, deskId, startedAt: now, expiresAt: now + TURN_MODE_TTL_MS })
+  }
+
+  const registerPendingTurnMode = (requestId, sid, mode, deskId) => {
+    if (!requestId || !sid) return
+    const now = Date.now()
+    for (const [k, v] of pendingTurnModesByRpcId) {
+      if (now > v.expiresAt) pendingTurnModesByRpcId.delete(k)
+    }
+    pendingTurnModesByRpcId.set(requestId, { sid, mode, deskId, expiresAt: now + TURN_MODE_TTL_MS })
+  }
+
+  const consumePendingTurnMode = (requestId, sid) => {
+    if (!requestId) return null
+    const entry = pendingTurnModesByRpcId.get(requestId)
+    if (!entry) return null
+    pendingTurnModesByRpcId.delete(requestId)
+    if (Date.now() > entry.expiresAt || (sid && entry.sid !== sid)) return null
+    return entry
   }
 
   const getActiveTurnMode = sid => {
@@ -453,20 +472,21 @@ export function apply(ctx) {
       `Summarize only what changed and what the user must decide. If nothing needs the user right now, reply with exact \`${BOT_QUIET_MARKER}\`.`,
       'Tools that dispatch tasks or write workspace files are blocked in this relay turn.',
     ].join('\n')
-    setActiveTurnMode(sid, 'auto-relay', desk.id)
+    const requestId = randomUUID()
+    registerPendingTurnMode(requestId, sid, 'auto-relay', desk.id)
     consecutiveAutoRelaysByDesk.set(desk.id, curCount + 1)
     lastAutoRelayAtByDesk.set(desk.id, Date.now())
     bumpRuntimeMetaRev()
     try {
       await ctx.sessionController.prompt({
-        requestId: randomUUID(),
+        requestId,
         sessionId: sid,
         mode: 'queue',
         content: [{ type: 'text', text: promptText }],
         source: { kind: AUTO_RELAY_SOURCE_KIND, form: 'notice', summary: `Background relay (${desk.name})` },
       }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
     } catch (err) {
-      activeTurnMode.delete(sid)
+      pendingTurnModesByRpcId.delete(requestId)
       ctx.logger?.warn?.(`chief-of-staff: auto-relay prompt failed (${desk.id}): ${err?.message ?? err}`)
     }
   }
@@ -1298,26 +1318,37 @@ export function apply(ctx) {
     }
     if (signal?.aborted) return decision
 
+    const existingReceipt = pendingReceipts.get(sid)
+    const deliveredInboxIds = existingReceipt?.inboxIdSet ?? new Set()
+    const unseenInbox = deliveredInboxIds.size > 0
+      ? ov.inbox.filter(e => !deliveredInboxIds.has(e.id))
+      : ov.inbox
+
     const delta = buildTurnContextDelta({
       desk: ownerDesk,
       buckets: ov.buckets,
-      inbox: ov.inbox,
-      prevWorkKey: workKeyBySession.get(sid) ?? '',
-      prevIdleKey: idleKeyBySession.get(sid) ?? '',
+      inbox: unseenInbox,
+      prevWorkKey: existingReceipt ? existingReceipt.nextWorkKey : (workKeyBySession.get(sid) ?? ''),
+      prevIdleKey: existingReceipt ? existingReceipt.nextIdleKey : (idleKeyBySession.get(sid) ?? ''),
     })
     if (!delta.text) return decision
+
+    const mergedInboxIds = new Set(deliveredInboxIds)
+    for (const id of delta.inboxIds) mergedInboxIds.add(id)
 
     pendingReceipts.set(sid, {
       deskId: ownerDesk.id,
       turn,
-      inboxIds: delta.inboxIds,
+      inboxIdSet: mergedInboxIds,
       nextWorkKey: delta.nextWorkKey,
       nextIdleKey: delta.nextIdleKey,
       given: () => {
         workKeyBySession.set(sid, delta.nextWorkKey)
         idleKeyBySession.set(sid, delta.nextIdleKey)
-        if (delta.inboxIds.length > 0) {
-          void store.markInboxConsumed(ownerDesk.id, delta.inboxIds)
+        const idsToConsume = [...mergedInboxIds]
+        if (idsToConsume.length > 0) {
+          cachedFullState = null
+          void store.markInboxConsumed(ownerDesk.id, idsToConsume)
         }
       },
     })
@@ -1348,16 +1379,32 @@ export function apply(ctx) {
     if (!sid) return
     const type = event?.type
     if (type === 'turn/start') {
+      activeTurnMode.delete(sid)
       const sourceKind = event?.data?.source?.kind ?? ''
       const ownerDesk = findDeskByActiveSession(registry, sid)
-      if (ownerDesk && sourceKind !== AUTO_RELAY_SOURCE_KIND && sourceKind !== REPLY_ONLY_SOURCE_KIND) {
-        if ((consecutiveAutoRelaysByDesk.get(ownerDesk.id) ?? 0) !== 0) {
+      if (sourceKind === AUTO_RELAY_SOURCE_KIND) setActiveTurnMode(sid, 'auto-relay', ownerDesk?.id ?? DEFAULT_DESK_ID)
+      else if (sourceKind === REPLY_ONLY_SOURCE_KIND) setActiveTurnMode(sid, 'reply-only', ownerDesk?.id ?? DEFAULT_DESK_ID)
+      return
+    }
+    if (type === 'user/message') {
+      const source = event?.data?.source
+      const sourceKind = source?.kind ?? ''
+      const rpcId = source?.rpcId ?? ''
+      const ownerDesk = findDeskByActiveSession(registry, sid)
+      const pendingMode = rpcId ? consumePendingTurnMode(rpcId, sid) : null
+      if (pendingMode) {
+        setActiveTurnMode(sid, pendingMode.mode, pendingMode.deskId)
+      } else if (sourceKind === AUTO_RELAY_SOURCE_KIND) {
+        setActiveTurnMode(sid, 'auto-relay', ownerDesk?.id ?? DEFAULT_DESK_ID)
+      } else if (sourceKind === REPLY_ONLY_SOURCE_KIND) {
+        setActiveTurnMode(sid, 'reply-only', ownerDesk?.id ?? DEFAULT_DESK_ID)
+      } else if (sourceKind === 'user') {
+        activeTurnMode.delete(sid)
+        if (ownerDesk && (consecutiveAutoRelaysByDesk.get(ownerDesk.id) ?? 0) !== 0) {
           consecutiveAutoRelaysByDesk.set(ownerDesk.id, 0)
           bumpRuntimeMetaRev()
         }
       }
-      if (sourceKind === AUTO_RELAY_SOURCE_KIND) setActiveTurnMode(sid, 'auto-relay', ownerDesk?.id ?? DEFAULT_DESK_ID)
-      else if (sourceKind === REPLY_ONLY_SOURCE_KIND) setActiveTurnMode(sid, 'reply-only', ownerDesk?.id ?? DEFAULT_DESK_ID)
       return
     }
     if (type === 'turn/end') {
@@ -1724,21 +1771,49 @@ export function apply(ctx) {
         await ensureReady()
         const targetDesk = resolveTargetDesk(body, null, { strictDeskId: Boolean(body.deskId) })
         const inbox = await store.getInbox(targetDesk.id)
+        const unconsumedList = inbox.filter(e => !e.consumedAt && !e.dismissedAt)
         const ids = body.all === true
-          ? inbox.filter(e => !e.consumedAt && !e.dismissedAt).map(e => e.id)
-          : (Array.isArray(body.ids) ? body.ids : [])
-        const next = await store.markInboxConsumed(targetDesk.id, ids, { dismiss: body.dismiss === true })
-        if (body.sendToDesk === true && targetDesk.activeSessionId && ids.length > 0) {
-          const picked = inbox.filter(e => ids.includes(e.id))
-          const lines = picked.map(e => `- [${e.kind}/${e.audience}] ${e.identifier ?? e.taskId ?? targetDesk.id}: ${cleanSingleLine(e.summary, 120)}`).join('\n')
-          await ctx.sessionController.prompt({
-            requestId: randomUUID(),
-            sessionId: targetDesk.activeSessionId,
-            mode: 'queue',
-            content: [{ type: 'text', text: `请同步并处理「${targetDesk.name}」以下任务动态：\n${lines}` }],
-          }, AbortSignal.timeout(PROMPT_TIMEOUT_MS)).catch(() => {})
+          ? unconsumedList.map(e => e.id)
+          : (Array.isArray(body.ids) ? body.ids.filter(id => unconsumedList.some(e => e.id === id)) : [])
+        const picked = unconsumedList.filter(e => ids.includes(e.id))
+        let sent = false
+        let deliveredSessionId = targetDesk.activeSessionId ?? null
+        if (body.sendToDesk === true && picked.length > 0) {
+          if (!deliveredSessionId || !(await isSessionAlive(deliveredSessionId))) {
+            const activated = await activateDesk({
+              deskId: targetDesk.id,
+              createNew: true,
+              sendInitialBrief: false,
+            })
+            deliveredSessionId = activated.sessionId
+          }
+          const lines = picked.map(e => {
+            const ref = e.identifier ?? e.taskId ?? targetDesk.id
+            const titlePart = e.title ? `（${cleanSingleLine(e.title, 60)}）` : ''
+            return `- ${ref}${titlePart}：${cleanSingleLine(e.summary, 140)}`
+          }).join('\n')
+          try {
+            await ctx.sessionController.prompt({
+              requestId: randomUUID(),
+              sessionId: deliveredSessionId,
+              mode: 'queue',
+              content: [{ type: 'text', text: `请同步并汇总「${targetDesk.name}」以下任务动态，并说明是否需要我拍板：\n${lines}` }],
+            }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+            sent = true
+          } catch (promptErr) {
+            throw new CosHttpError(promptErr?.message || 'Failed to send updates to active desk session', 502, 'prompt_failed')
+          }
         }
-        sendJson(res, 200, { ok: true, deskId: targetDesk.id, consumed: ids.length, inbox: next })
+        const next = await store.markInboxConsumed(targetDesk.id, ids, { dismiss: body.dismiss === true })
+        cachedFullState = null
+        sendJson(res, 200, {
+          ok: true,
+          deskId: targetDesk.id,
+          consumed: ids.length,
+          sent,
+          sessionId: deliveredSessionId,
+          inbox: next,
+        })
       } catch (err) {
         sendError(res, err, 400)
       }
@@ -1932,5 +2007,6 @@ export function apply(ctx) {
     boardUnsub = null
     pendingReceipts.clear()
     activeTurnMode.clear()
+    pendingTurnModesByRpcId.clear()
   }, 'chief-of-staff: cleanup')
 }

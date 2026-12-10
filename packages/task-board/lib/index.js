@@ -1109,7 +1109,7 @@ export function apply(ctx) {
       dispatchDepth: Number.isInteger(meta.dispatchDepth) && meta.dispatchDepth >= 0 ? meta.dispatchDepth : 0,
       watch: meta.watch === 'notify' ? 'notify' : 'inbox',
       taskId: typeof meta.taskId === 'string' ? meta.taskId : null,
-      createdAt: Number.isFinite(Number(meta.createdAt)) ? Number(meta.createdAt) : Date.now(),
+      createdAt: meta.createdAt != null && Number.isFinite(Number(meta.createdAt)) && Number(meta.createdAt) > 0 ? Number(meta.createdAt) : Date.now(),
     })
     while (dispatchedMeta.size > MAX_INJECTED_ENTRIES) {
       const oldest = dispatchedMeta.keys().next().value
