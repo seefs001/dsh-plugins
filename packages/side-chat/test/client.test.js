@@ -3,56 +3,130 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loadClient } from '../../../test-utils/load-client.js'
 
-const { id, plugin } = loadClient(fileURLToPath(new URL('../lib/client.js', import.meta.url)))
-const { encodeId, prefix, isSide, mention, buildPrompt, listSideChats } = plugin._internal
+const clientPath = fileURLToPath(new URL('../lib/client.js', import.meta.url))
 
-const expectedEncode = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')
-
-test('registers under the package name', () => assert.equal(id, 'dsh-side-chat'))
-
-test('encodeId matches canonical base64url JSON encoding including Unicode', () => {
-  for (const sample of ['session-1', 'session/with+chars=?', '会话-中文-🚀']) {
-    assert.equal(encodeId(sample), expectedEncode(sample))
+function createReactStub() {
+  return {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children: children.flat() }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useRef(value) { return { current: value } },
+    useMemo(fn) { return fn() },
+    useCallback(fn) { return fn },
+    useSyncExternalStore(_sub, snap) { return snap() },
   }
-})
+}
 
-test('prefix and isSide scope child sessions to parent', () => {
-  const scope = prefix('session-main')
-  assert.equal(isSide(`${scope}deadbeef`), true)
-  assert.equal(isSide('session-main'), false)
-})
+function collectText(node) {
+  if (node == null || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(collectText).join('')
+  return collectText(node.children)
+}
 
-test('mention escapes backslashes and closing brackets', () => {
-  assert.equal(
-    mention('s-1', 'foo [bar]\\baz'),
-    `@[foo [bar\\]\\\\baz](dsh-session:${expectedEncode('s-1')})`,
-  )
-})
+test('side-chat registers pure /btw slots, commands, locales, and excludes native side/subagent sessions', () => {
+  const react = createReactStub()
+  const { id, plugin } = loadClient(clientPath, {
+    react,
+    '@deepseek-ai/dsh-client-ui-primitives': {},
+  })
+  assert.equal(id, 'dsh-side-chat')
 
-test('buildPrompt joins main mention, blockquoted selection, and trimmed question', () => {
-  const ref = `@[Main](dsh-session:${expectedEncode('s-1')})`
-  assert.equal(
-    buildPrompt('s-1', 'Main', 'line 1\nline 2', '  why?  '),
-    `${ref}\n\n> line 1\n> line 2\n\nwhy?`,
-  )
-  assert.equal(buildPrompt('s-1', 'Main', '', '  hello  '), `${ref}\n\nhello`)
-})
-
-test('listSideChats filters by parent scope, hides archived/blank, and sorts newest first', () => {
-  const scope = prefix('p1')
-  const other = prefix('p2')
-  const a = `${scope}a`
-  const b = `${scope}b`
-  const c = `${scope}c`
-  const d = `${scope}d`
-  const e = `${other}e`
-  const byId = {
-    [a]: { updatedAt: 100, blank: false },
-    [b]: { updatedAt: 300, blank: false },
-    [c]: { updatedAt: 400, blank: true },
-    [d]: { updatedAt: 500, blank: false },
-    [e]: { updatedAt: 900, blank: false },
-    p1: { updatedAt: 999, blank: false },
+  const dicts = new Map()
+  const slots = new Map()
+  const commands = []
+  const sessionsState = {
+    byId: {
+      'main-1': { origin: 'chat' },
+      'side-1': { origin: 'side' },
+      'sub-1': { origin: 'chat' },
+    },
   }
-  assert.deepEqual(listSideChats([a, b, c, d, e, 'p1'], byId, [d], 'p1'), [b, a])
+
+  const ctx = {
+    effect: fn => fn(),
+    locale: {
+      register(ns, entries) {
+        dicts.set(ns, entries)
+        return () => dicts.delete(ns)
+      },
+      bind(ns) {
+        return key => dicts.get(ns)?.zh?.[key] ?? dicts.get(ns)?.en?.[key] ?? key
+      },
+    },
+    sessions: {
+      list: { getSnapshot: () => sessionsState },
+      subagentAddress: sessionId => (sessionId === 'sub-1' ? { parentSessionId: 'main-1' } : null),
+    },
+    inject(deps, cb) {
+      if (deps.includes('commandUi')) {
+        cb({
+          effect: fn => fn(),
+          commandUi: {
+            register(spec) {
+              commands.push(spec)
+              return () => {}
+            },
+          },
+        })
+      }
+    },
+    slots: {
+      inject(_name, fn) { return fn() },
+      register(options, component) {
+        slots.set(`${options.name}:${options.id ?? ''}`, { options, component })
+        return () => {}
+      },
+    },
+  }
+
+  plugin.apply(ctx)
+
+  const registered = dicts.get('sideChat')
+  assert.ok(registered?.en && registered?.zh)
+  assert.deepEqual(Object.keys(registered.en).toSorted(), Object.keys(registered.zh).toSorted())
+
+  assert.deepEqual(
+    [...slots.keys()],
+    [
+      'conversation.chat.selection-actions:side-chat-btw',
+      'conversation.composer.dock:side-chat',
+      'conversation.input.dock:btw',
+    ],
+  )
+  assert.equal(slots.get('conversation.chat.selection-actions:side-chat-btw').options.order, 20)
+  assert.equal(commands.length, 1)
+  assert.equal(commands[0].name, 'btw')
+  assert.equal(commands[0].available({ sessionId: 'main-1' }), true)
+  assert.equal(commands[0].available({ sessionId: 'side-1' }), false)
+  assert.equal(commands[0].available({ sessionId: 'sub-1' }), false)
+
+  const t = ctx.locale.bind('sideChat')
+  const useSessions = selector => selector(sessionsState)
+
+  const SelectionAction = slots.get('conversation.chat.selection-actions:side-chat-btw').component
+  assert.equal(SelectionAction({ sessionId: 'side-1', useSessions, t }), null)
+  assert.equal(SelectionAction({ sessionId: 'sub-1', useSessions, t }), null)
+  const renderedSel = SelectionAction({
+    sessionId: 'main-1',
+    readText: () => 'quote',
+    clearSelection() {},
+    dismiss() {},
+    useSessions,
+    t,
+  })
+  assert.match(collectText(renderedSel), /插问 \/btw/)
+
+  const Trigger = slots.get('conversation.composer.dock:side-chat').component
+  assert.equal(Trigger({ sessionId: 'side-1', useSessions, t }), null)
+  assert.equal(Trigger({ sessionId: 'sub-1', useSessions, t }), null)
+  assert.match(collectText(Trigger({ sessionId: 'main-1', useSessions, t })), /btw/)
+
+  const BtwDock = slots.get('conversation.input.dock:btw').component
+  assert.equal(BtwDock({ sessionId: 'main-1', t }), null)
 })

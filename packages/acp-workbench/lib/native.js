@@ -3228,8 +3228,8 @@ export class NativeAcp {
         name: route,
         capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: true },
         inheritsParentContext: false,
+        continuable: true,
         agentRouteDefaults: { provider: route, model: 'default' },
-        async prepareContinuable(request) { request.signal.throwIfAborted(); return {} },
       })
       this.children.set(route, dispose)
     }

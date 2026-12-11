@@ -4,8 +4,8 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, CodeBlock, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, JsonBlock, MarkdownText, MarqueeText, Menu, Modal, PathLabel, ReadBlock, RiskConfirmation, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText, useHoverMarquee,
-      IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconPlanOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconStopFillRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
+      Button, CodeBlock, DiffBlock, DisclosureRow, Input, InspectButton, JsonBlock, MarkdownText, Menu, Modal, PathLabel, ReadBlock, RiskConfirmation, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText,
+      IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconPlanOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
       IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconInfoOutlineRegular,
       IconWarningTriangleOutlineRegular,
       PermissionIconAutoReviewMedium, PermissionIconAutoReviewRegular, PermissionIconFullAccessMedium, PermissionIconFullAccessRegular, PermissionIconReadOnlyMedium, PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteMedium, PermissionIconWorkspaceWriteRegular,
@@ -500,7 +500,6 @@ window.__ModuleLoader__.load({
 
     const ACTIVE_RUN = new Set(['preparing', 'running', 'waiting', 'canceling'])
     const CONNECTED = new Set(['starting', 'idle', 'running', 'waiting', 'canceling'])
-    const BUSY = new Set(['starting', 'running', 'waiting', 'canceling'])
     const DOT = { preparing: 'ongoing', starting: 'ongoing', running: 'ongoing', canceling: 'ongoing', waiting: 'warning', idle: 'done', completed: 'done', error: 'error', failed: 'error' }
     const TOOL_DOT = { in_progress: 'ongoing', completed: 'done', failed: 'error' }
     const PLAN_DOT = { in_progress: 'ongoing', completed: 'done' }
@@ -1288,11 +1287,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function isReviewError(session) {
-      const { runState, issue } = session.activity
-      return session.state === 'error' || runState === 'failed' || (runState !== 'interrupted' && Boolean(extractIssueText(issue)))
-    }
-
     function configEntries(session, t) {
       const entries = []
       for (const option of session.configOptions ?? []) {
@@ -1484,43 +1478,6 @@ window.__ModuleLoader__.load({
             return { ok: false, error: t('restoreSubagentFailed', { message: extractIssueText(error) || t('state.error') }) }
           }
         }
-
-        const memoComponent = typeof React.memo === 'function' ? React.memo : component => component
-        const clockListeners = new Set()
-        let clockNow = Date.now()
-        let clockTimer = null
-        const tickClock = () => {
-          if (typeof document !== 'undefined' && document.hidden) return
-          clockNow = Date.now()
-          for (const listener of Array.from(clockListeners)) listener()
-        }
-        const onClockVisibility = () => {
-          if (typeof document !== 'undefined' && !document.hidden && clockListeners.size > 0) tickClock()
-        }
-        const subscribeClock = listener => {
-          clockListeners.add(listener)
-          if (clockListeners.size === 1) {
-            clockNow = Date.now()
-            clockTimer = setInterval(tickClock, 1000)
-            if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onClockVisibility)
-          }
-          return () => {
-            clockListeners.delete(listener)
-            if (!clockListeners.size) {
-              clearInterval(clockTimer)
-              clockTimer = null
-              if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onClockVisibility)
-            }
-          }
-        }
-        const noopSubscribe = () => () => {}
-        const getClockNow = () => clockNow
-        ctx.effect(() => () => {
-          clearInterval(clockTimer)
-          clockTimer = null
-          clockListeners.clear()
-          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onClockVisibility)
-        }, 'acp-workbench: shared clock')
 
         function shallowEqual(a, b) {
           if (Object.is(a, b)) return true
@@ -3514,30 +3471,6 @@ window.__ModuleLoader__.load({
             setError(''); try { ctx.uiWorkspace.openSession(target) } catch (failure) { setError(failure.message) }
           } }, tt(child && !s.parentSessionId ? 'openRoot' : 'openConversation')), error ? h('span', { role: 'alert', className: 'aw-error' }, error) : null)
         }
-        const stopOperation = session => ({ action: 'native-stop', dshSessionId: session.native.sessionId, externalId: session.id, stopId: session.activity.stopId })
-
-        function childDotState(session) {
-          const { group, runState } = session.activity
-          if (group === 'attention') return 'warning'
-          if (group === 'working') return 'ongoing'
-          if (group === 'review') return isReviewError(session) ? 'error' : 'warning'
-          return runState === 'completed' ? 'done' : 'idle'
-        }
-
-        function childStatus(session, tt) {
-          const { group, runState } = session.activity
-          if (group === 'attention') return { text: tt('pending'), tone: 'warn' }
-          if (group === 'working') {
-            if (runState === 'preparing' && !BUSY.has(session.state)) return { text: stateText('preparing'), tone: null }
-            return { text: stateText(session.state === 'idle' ? 'running' : session.state), tone: null }
-          }
-          if (group === 'review') {
-            const label = ['failed', 'interrupted'].includes(runState) ? stateText(runState) : stateText('error')
-            return { text: label, tone: isReviewError(session) ? 'error' : 'warn' }
-          }
-          return { text: runState === 'completed' ? stateText('completed') : stateText(session.state), tone: null }
-        }
-
         function ChildAttentionDeck({ attentionChildren, view, canWrite }) {
           const tt = useT()
           const queue = React.useMemo(
@@ -3875,17 +3808,6 @@ window.__ModuleLoader__.load({
             h('span', { className: 'aw-retry-text' }, text))
         }
 
-        const PANEL_FOLD_LIMIT = 5
-
-        function worktreeSlugOf(cwd) {
-          if (typeof cwd !== 'string' || !cwd) return ''
-          const normalized = cwd.replace(/\\/gu, '/')
-          const marker = '/.agents/worktrees/'
-          const idx = normalized.lastIndexOf(marker)
-          if (idx < 0) return ''
-          return normalized.slice(idx + marker.length).split('/')[0] || ''
-        }
-
         function formatCompactDuration(ms, tt) {
           const total = Math.max(0, Math.floor(ms / 1000))
           const sec = total % 60
@@ -3894,664 +3816,6 @@ window.__ModuleLoader__.load({
           if (hours > 0) return tt('waitHourMin', { h: hours, m: min })
           if (min > 0) return tt('waitMinSec', { m: min, s: sec })
           return tt('waitSec', { s: sec })
-        }
-
-        function formatCompactTokens(value) {
-          if (!Number.isFinite(value) || value <= 0) return ''
-          if (value < 1000) return String(Math.round(value))
-          if (value < 1_000_000) return `${(value / 1000).toFixed(value >= 100_000 ? 0 : 1)}K`
-          return `${(value / 1_000_000).toFixed(1)}M`
-        }
-
-        function useModelCatalogGroups(sessionId) {
-          const directory = React.useMemo(() => {
-            if (!sessionId) return null
-            try { return ctx.get('modelDirectories')?.directoryFor?.(sessionId) ?? null } catch { return null }
-          }, [sessionId])
-          const store = directory?.store ?? null
-          const subscribe = React.useCallback(listener => (store ? store.subscribe(listener) : noopSubscribe(listener)), [store])
-          const getSnapshot = React.useCallback(() => store?.getSnapshot?.()?.groups ?? EMPTY, [store])
-          const groups = React.useSyncExternalStore(subscribe, getSnapshot, () => EMPTY)
-          React.useEffect(() => {
-            const snap = store?.getSnapshot?.()
-            if (directory && snap && (!Array.isArray(snap.groups) || snap.groups.length === 0) && snap.status !== 'loading') {
-              try { void directory.load?.().catch?.(() => {}) } catch {}
-            }
-          }, [directory, store])
-          return groups
-        }
-
-        function resolveSubagentMeta(item, catalogGroups) {
-          const acp = item.acp
-          const sel = projectedModelOf(item.modelSelection)
-          const route = acp?.native?.route || sel?.provider || ''
-          const rawModelId = (typeof acp?.model === 'string' && acp.model && acp.model !== 'default' ? acp.model : '')
-            || (typeof sel?.model === 'string' && sel.model && sel.model !== 'default' ? sel.model : '')
-          const group = route && Array.isArray(catalogGroups)
-            ? catalogGroups.find(entry => entry?.id === route) ?? null
-            : null
-          const catalogModel = rawModelId && Array.isArray(group?.models)
-            ? group.models.find(entry => entry?.id === rawModelId) ?? null
-            : null
-          const engine = acp
-            ? (acp.providerLabel || acp.providerId || group?.name || '')
-            : (group?.name || (route ? (route.startsWith('acp-') ? route.slice(4) : route) : ''))
-          const modelName = (typeof acp?.modelName === 'string' && acp.modelName ? acp.modelName : '')
-            || (typeof catalogModel?.name === 'string' && catalogModel.name ? catalogModel.name : '')
-            || rawModelId
-          const effortId = (typeof acp?.reasoningEffort === 'string' && acp.reasoningEffort ? acp.reasoningEffort : '')
-            || (typeof sel?.reasoningEffort === 'string' && sel.reasoningEffort ? sel.reasoningEffort : '')
-            || (typeof catalogModel?.reasoning?.defaultEffort === 'string' && catalogModel.reasoning.defaultEffort ? catalogModel.reasoning.defaultEffort : '')
-          const catalogEffortName = effortId && Array.isArray(catalogModel?.reasoning?.efforts)
-            ? catalogModel.reasoning.efforts.find(entry => entry?.id === effortId)?.name ?? ''
-            : ''
-          const effortLabel = (typeof acp?.reasoningLabel === 'string' && acp.reasoningLabel ? acp.reasoningLabel : '')
-            || catalogEffortName
-            || effortId
-          const modeName = typeof acp?.modeName === 'string' && acp.modeName ? acp.modeName : ''
-          const cwd = acp?.cwd || item.summary?.projectionValues?.workingDirectory || item.summary?.cwd || ''
-          const worktree = worktreeSlugOf(cwd)
-          const inlineModel = acp
-            ? (engine && modelName && !modelName.toLowerCase().includes(engine.toLowerCase()) ? `${engine} · ${modelName}` : (modelName || engine))
-            : (modelName || engine)
-          return { engine, modelId: rawModelId, modelName, inlineModel, effortId, effortLabel, modeName, cwd, worktree }
-        }
-
-        function panelChildSummary(child, tt, meta) {
-          const run = child.native?.runs?.at(-1)
-          const engine = meta?.engine || child.providerLabel || child.providerId
-          const model = meta?.modelName || (typeof child.model === 'string' && child.model && child.model !== 'default' ? child.model : '')
-          const wt = meta?.worktree || worktreeSlugOf(child.cwd)
-          const engineHead = [engine, model, meta?.effortLabel ? tt('panelReasoning', { value: meta.effortLabel }) : ''].filter(Boolean).join(' · ')
-          const showEngineInDetail = !meta?.inlineModel
-          const lead = showEngineInDetail ? engine : ''
-          if (child.interactions.length > 0) {
-            const first = child.interactions[0]
-            const reqTitle = first?.params?.title || first?.params?.toolCall?.title || tt(first?.kind === 'plan' ? 'kind.plan' : first?.kind === 'question' ? 'question' : 'permission')
-            return {
-              line: [lead, reqTitle].filter(Boolean).join(' · '),
-              tone: 'warn',
-              engineHead,
-              wt,
-              extra: reqTitle,
-            }
-          }
-          const metrics = [
-            run?.tools ? (run.tools === 1 ? tt('traceTool') : tt('traceTools', { n: run.tools })) : '',
-            run?.files?.length ? (run.files.length === 1 ? tt('traceFile') : tt('traceFiles', { n: run.files.length })) : '',
-          ].filter(Boolean).join(' · ')
-          if (child.activity.group === 'working') {
-            const liveText = run?.currentTool || run?.preview || metrics || childStatus(child, tt).text
-            return {
-              line: [lead, wt, liveText].filter(Boolean).join(' · '),
-              tone: null,
-              engineHead,
-              wt,
-              extra: liveText,
-              metrics,
-            }
-          }
-          if (child.activity.group === 'review') {
-            const errorFull = extractIssueText(child.activity.issue) || extractIssueText(run?.error)
-            const errorLine = firstNonEmptyLine(errorFull)
-            const interrupted = child.activity.runState === 'interrupted' || run?.state === 'interrupted'
-            const cancelText = interrupted
-              ? cancelCauseText(child.activity.cancelCause ?? run?.cancelCause, child.activity.cancelReason ?? run?.cancelReason, tt)
-              : ''
-            const stopText = run?.stopReason && run.stopReason !== 'end_turn' ? stopReasonText(run.stopReason, tt) : ''
-            const fallbackText = childStatus(child, tt).text
-            const summaryText = errorLine || cancelText || stopText || fallbackText
-            const hoverText = errorFull || cancelText || stopText || fallbackText
-            return {
-              line: [lead, summaryText].filter(Boolean).join(' · '),
-              tone: isReviewError(child) ? 'error' : 'warn',
-              engineHead,
-              wt,
-              extra: hoverText,
-              metrics,
-            }
-          }
-          const rough = run?.preview || metrics || childStatus(child, tt).text
-          return {
-            line: [lead, wt, rough].filter(Boolean).join(' · '),
-            tone: null,
-            engineHead,
-            wt,
-            extra: rough,
-            metrics,
-          }
-        }
-
-        function nativeTokenTotal(usage) {
-          if (!usage || typeof usage !== 'object') return 0
-          return (usage.uncachedInputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-        }
-
-        function LiveDuration({ live, settledMs = 0, sinceMs, fixedMs, className }) {
-          const tt = useT()
-          const now = React.useSyncExternalStore(live ? subscribeClock : noopSubscribe, getClockNow, getClockNow)
-          const ms = live
-            ? (Number.isFinite(sinceMs) ? settledMs + Math.max(0, now - sinceMs) : null)
-            : (Number.isFinite(fixedMs) ? fixedMs : null)
-          if (ms === null) return null
-          const text = formatCompactDuration(ms, tt)
-          return className ? h('span', { className }, text) : text
-        }
-
-        function subagentTimingSpec(item, isArchived) {
-          if (isArchived) return null
-          const acp = item.acp
-          if (acp) {
-            const run = acp.native?.runs?.at(-1)
-            const start = run?.startedAt ? Date.parse(run.startedAt) : Date.parse(acp.createdAt)
-            if (!Number.isFinite(start)) return null
-            const live = acp.activity.group === 'working' || acp.activity.group === 'attention'
-            if (live) return { live: true, settledMs: 0, sinceMs: start, fixedMs: null }
-            const end = run?.finishedAt ? Date.parse(run.finishedAt) : Date.parse(acp.updatedAt)
-            if (!Number.isFinite(end)) return null
-            return { live: false, settledMs: 0, sinceMs: null, fixedMs: Math.max(0, end - start) }
-          }
-          const timing = item.summary?.projectionValues?.subagentTiming
-          if (!timing) return null
-          if (!timing.active) {
-            return Number.isFinite(timing.settledMs) ? { live: false, settledMs: 0, sinceMs: null, fixedMs: timing.settledMs } : null
-          }
-          if (item.running) {
-            return { live: true, settledMs: timing.settledMs ?? 0, sinceMs: timing.active.since, fixedMs: null }
-          }
-          const total = (timing.settledMs ?? 0) + Math.max(0, timing.active.through - timing.active.since)
-          return Number.isFinite(total) ? { live: false, settledMs: 0, sinceMs: null, fixedMs: total } : null
-        }
-
-        function collectSubagentChildIds(parentSessionId, rootProjection, acpSessions) {
-          const ids = []
-          const seen = new Set()
-          for (const entry of rootProjection?.values?.subagentCatalog ?? EMPTY) {
-            if (entry?.id && !seen.has(entry.id)) {
-              seen.add(entry.id)
-              ids.push(entry.id)
-            }
-          }
-          for (const child of acpSessions ?? EMPTY) {
-            const sid = child?.native?.sessionId
-            if (!sid || child.native.retired || child.archived || seen.has(sid)) continue
-            if (sid !== parentSessionId && (!child.native.parentSessionId || child.native.parentSessionId === parentSessionId)) {
-              seen.add(sid)
-              ids.push(sid)
-            }
-          }
-          return ids
-        }
-
-        function selectSubagentStoreSlice(state, parentSessionId, acpSessions) {
-          const rootProjection = state?.projectionsBySession?.[parentSessionId] ?? null
-          const parentCwd = rootProjection?.values?.workingDirectory
-            ?? state?.byId?.[parentSessionId]?.projectionValues?.workingDirectory
-            ?? state?.byId?.[parentSessionId]?.cwd
-            ?? ''
-          const ids = collectSubagentChildIds(parentSessionId, rootProjection, acpSessions)
-          const summaries = {}
-          const nestedCounts = {}
-          const childModelSelections = {}
-          for (const id of ids) {
-            const summary = state?.byId?.[id] ?? null
-            summaries[id] = summary
-            nestedCounts[id] = state?.projectionsBySession?.[id]?.values?.subagentCatalog?.length ?? 0
-            childModelSelections[id] = summary?.projectionValues?.modelSelection
-              ?? state?.projectionsBySession?.[id]?.values?.modelSelection
-              ?? null
-          }
-          return { rootProjection, parentCwd, ids, summaries, nestedCounts, childModelSelections }
-        }
-
-        function equalSubagentStoreSlice(a, b) {
-          if (a === b) return true
-          if (!a || !b || a.rootProjection !== b.rootProjection || a.parentCwd !== b.parentCwd || a.ids.length !== b.ids.length) return false
-          for (let i = 0; i < a.ids.length; i++) {
-            const id = a.ids[i]
-            if (id !== b.ids[i]) return false
-            if (a.summaries[id] !== b.summaries[id] || a.nestedCounts[id] !== b.nestedCounts[id] || a.childModelSelections[id] !== b.childModelSelections[id]) return false
-          }
-          return true
-        }
-
-        function selectStatusMapSlice(statuses, ids) {
-          const running = {}
-          for (const id of ids) {
-            running[id] = statuses?.get?.(id)?.running === true
-          }
-          return running
-        }
-
-        function equalStatusMapSlice(a, b) {
-          return shallowEqual(a, b)
-        }
-
-        function collectSubagentRows(parentSessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections }) {
-          const acpBySessionId = new Map()
-          const directAcp = []
-          for (const child of acpSessions ?? EMPTY) {
-            if (!child?.native?.sessionId || child.native.retired || child.archived) continue
-            acpBySessionId.set(child.native.sessionId, child)
-            if (child.native.sessionId !== parentSessionId && (!child.native.parentSessionId || child.native.parentSessionId === parentSessionId)) {
-              directAcp.push(child)
-            }
-          }
-          const catalogEntries = rootProjection?.values?.subagentCatalog ?? EMPTY
-          const seen = new Set()
-          const rows = []
-          for (const entry of catalogEntries) {
-            if (!entry?.id || seen.has(entry.id)) continue
-            seen.add(entry.id)
-            const acp = acpBySessionId.get(entry.id) ?? null
-            const summary = summaries?.[entry.id]
-            const modelSelection = childModelSelections?.[entry.id] ?? summary?.projectionValues?.modelSelection ?? null
-            const external = entry.mode === 'external'
-            const archived = !external && archivedIds.has(entry.id)
-            const waiting = !archived && (acp?.interactions?.length ?? 0) > 0
-            const running = !external && !archived && (
-              (runningMap?.[entry.id] ?? summary?.running) === true
-              || acp?.activity?.group === 'working'
-            )
-            const review = !external && !archived && !waiting && !running && acp?.activity?.group === 'review'
-            const completed = !external && !archived && !waiting && !running && !review && (
-              summary?.projectionValues?.subagentTiming?.lastTurnCompleted === true
-              || acp?.activity?.runState === 'completed'
-            )
-            const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : (acp ? Date.parse(acp.createdAt) || 0 : 0)
-            const timing = summary?.projectionValues?.subagentTiming
-            const sortAt = running
-              ? (timing?.active?.since ?? (acp?.native?.runs?.at(-1)?.startedAt ? Date.parse(acp.native.runs.at(-1).startedAt) : createdAt))
-              : Math.max(summary?.updatedAt ?? 0, acp ? Date.parse(acp.updatedAt) || 0 : 0, createdAt)
-            rows.push({
-              id: entry.id,
-              parentSessionId,
-              name: entry.name ?? acp?.native?.name ?? entry.id,
-              label: entry.label || summary?.title || acp?.title || '',
-              mode: entry.mode ?? 'continuable',
-              external,
-              archived,
-              waiting,
-              running,
-              review,
-              completed,
-              acp,
-              summary,
-              modelSelection,
-              sortAt,
-            })
-          }
-          for (const acp of directAcp) {
-            const sid = acp.native.sessionId
-            if (seen.has(sid)) continue
-            seen.add(sid)
-            const summary = summaries?.[sid]
-            const modelSelection = childModelSelections?.[sid] ?? summary?.projectionValues?.modelSelection ?? null
-            const archived = archivedIds.has(sid)
-            const waiting = !archived && acp.interactions.length > 0
-            const running = !archived && (acp.activity.group === 'working' || (runningMap?.[sid] ?? summary?.running) === true)
-            const review = !archived && !waiting && !running && acp.activity.group === 'review'
-            const completed = !archived && !waiting && !running && !review && acp.activity.runState === 'completed'
-            const sortAt = Date.parse(acp.native?.runs?.at(-1)?.startedAt || acp.updatedAt || acp.createdAt) || 0
-            rows.push({
-              id: sid,
-              parentSessionId: acp.native.parentSessionId ?? parentSessionId,
-              name: acp.native.name ?? acp.title,
-              label: summary?.title || acp.title || '',
-              mode: 'continuable',
-              external: false,
-              archived,
-              waiting,
-              running,
-              review,
-              completed,
-              acp,
-              summary,
-              modelSelection,
-              sortAt,
-            })
-          }
-          const compare = (a, b) => {
-            const rankA = a.waiting ? 0 : a.running ? 1 : a.review ? 2 : a.external ? 4 : 3
-            const rankB = b.waiting ? 0 : b.running ? 1 : b.review ? 2 : b.external ? 4 : 3
-            if (rankA !== rankB) return rankA - rankB
-            return b.sortAt - a.sortAt
-          }
-          return {
-            active: rows.filter(item => !item.archived).toSorted(compare),
-            archived: rows.filter(item => item.archived).toSorted(compare),
-            acpBySessionId,
-          }
-        }
-
-        function useSubagentSlice(parentSessionId, { useSessions, useSessionStatus, acpSessions }) {
-          const useReadSessions = typeof useSessions === 'function'
-            ? useSessions
-            : () => ({ rootProjection: null, parentCwd: '', ids: EMPTY, summaries: {}, nestedCounts: {}, childModelSelections: {} })
-          const storeSlice = useReadSessions(state => selectSubagentStoreSlice(state, parentSessionId, acpSessions), equalSubagentStoreSlice)
-          const useReadStatus = typeof useSessionStatus === 'function' ? useSessionStatus : () => null
-          const runningMap = useReadStatus(statuses => selectStatusMapSlice(statuses, storeSlice.ids), equalStatusMapSlice)
-          return { ...storeSlice, runningMap }
-        }
-
-        function UnifiedSubagentsPanelProgress({ sessionId, useSessions, useSessionStatus }) {
-          const tt = useT()
-          const archivedIds = useArchivedSessionIds()
-          const acpSessions = useNativeSelector(sessionId, snap => snap.data?.sessions ?? EMPTY)
-          const { rootProjection, summaries, runningMap } = useSubagentSlice(sessionId, { useSessions, useSessionStatus, acpSessions })
-          const { active, archived } = React.useMemo(
-            () => collectSubagentRows(sessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds }),
-            [sessionId, rootProjection, summaries, runningMap, acpSessions, archivedIds],
-          )
-          if (!active.length && !archived.length) return null
-          if (!active.length) {
-            return h('span', { className: 'aw-sp-progress' }, tt('childrenArchived', { n: archived.length }))
-          }
-          let waiting = 0, running = 0, review = 0, done = 0, idle = 0, external = 0
-          for (const item of active) {
-            if (item.external) external++
-            else if (item.waiting) waiting++
-            else if (item.running) running++
-            else if (item.review) review++
-            else if (item.completed) done++
-            else idle++
-          }
-          const parts = [
-            waiting ? { text: tt('childrenWaiting', { n: waiting }), warn: true } : null,
-            running ? { text: tt('childrenRunning', { n: running }), warn: false } : null,
-            review ? { text: tt('childrenReview', { n: review }), warn: false } : null,
-            done ? { text: tt('childrenDone', { n: done }), warn: false } : null,
-            idle ? { text: tt('childrenIdle', { n: idle }), warn: false } : null,
-            external ? { text: tt('childrenExternal', { n: external }), warn: false } : null,
-          ].filter(Boolean)
-          if (!parts.length) return null
-          return h('span', { className: 'aw-sp-progress' },
-            parts.map((part, index) => h(React.Fragment, { key: part.text },
-              index > 0 ? '\u2002·\u2002' : null,
-              part.warn ? h('span', { className: 'aw-sp-progress-warn' }, part.text) : part.text)))
-        }
-
-        const SubagentNestedBranch = memoComponent(function SubagentNestedBranch({
-          parentId,
-          depth,
-          useSessions,
-          useSessionStatus,
-          acpSessions,
-          archivedIds,
-          renderRow,
-        }) {
-          const { rootProjection, summaries, runningMap, nestedCounts, childModelSelections } = useSubagentSlice(parentId, { useSessions, useSessionStatus, acpSessions })
-          const { active } = React.useMemo(
-            () => collectSubagentRows(parentId, { rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections }),
-            [parentId, rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections],
-          )
-          if (!active.length) return null
-          return h('ul', { className: 'aw-sp-nested' }, active.map(child => renderRow(child, false, depth, nestedCounts)))
-        })
-
-        function UnifiedSubagentsPanelSection({ sessionId, dismissOverlay, useSessions, useSessionStatus, useAccess, renderFactorySlot }) {
-          const tt = useT()
-          const useReadAccess = typeof useAccess === 'function' ? useAccess : () => false
-          const canWrite = useReadAccess('session/prompt')
-          const archivedIds = useArchivedSessionIds()
-          const view = useNative(sessionId)
-          const acpSessions = view.data?.sessions ?? EMPTY
-          const catalogGroups = useModelCatalogGroups(sessionId)
-          const { rootProjection, parentCwd, summaries, runningMap, nestedCounts, childModelSelections } = useSubagentSlice(sessionId, { useSessions, useSessionStatus, acpSessions })
-          const [unfolded, setUnfolded] = React.useState(false)
-          const [archivedOpen, setArchivedOpen] = React.useState(false)
-          const [expanded, setExpanded] = React.useState(() => new Set())
-          const [archivingId, setArchivingId] = React.useState(null)
-          const [archiveError, setArchiveError] = React.useState('')
-
-          const { active, archived } = React.useMemo(
-            () => collectSubagentRows(sessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections }),
-            [sessionId, rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections],
-          )
-          const hasError = rootProjection?.state === 'error'
-
-          if (!hasError && !active.length && !archived.length) return null
-          const foldable = active.length > PANEL_FOLD_LIMIT + 1
-          const shown = foldable && !unfolded ? active.slice(0, PANEL_FOLD_LIMIT) : active
-          const foldLabel = unfolded ? tt('panelLess') : tt('panelMore', { n: active.length - PANEL_FOLD_LIMIT })
-          const archivedExpanded = archivedOpen || active.length === 0
-          const panelDetails = typeof renderFactorySlot === 'function'
-            ? details => renderFactorySlot('conversation.session.panel.details', details)
-            : null
-
-          const toggleBranch = (event, childId) => {
-            event.preventDefault()
-            event.stopPropagation()
-            setExpanded(prev => {
-              const next = new Set(prev)
-              if (next.has(childId)) {
-                next.delete(childId)
-              } else {
-                next.add(childId)
-                try { void ctx.sessions?.refreshProjections?.(childId) } catch {}
-              }
-              return next
-            })
-          }
-
-          const handleArchive = async (event, childId, name) => {
-            event.preventDefault()
-            event.stopPropagation()
-            if (!childId || archivingId) return
-            setArchivingId(childId)
-            setArchiveError('')
-            try {
-              const res = await archiveSubagentSession(childId, { label: name })
-              if (res.error) setArchiveError(res.error)
-            } finally {
-              setArchivingId(current => (current === childId ? null : current))
-            }
-          }
-
-          const handleRestore = async (event, childId) => {
-            event.preventDefault()
-            event.stopPropagation()
-            if (!childId || archivingId) return
-            setArchivingId(childId)
-            setArchiveError('')
-            try {
-              const res = await unarchiveSubagentSession(childId)
-              if (res.error) setArchiveError(res.error)
-            } finally {
-              setArchivingId(current => (current === childId ? null : current))
-            }
-          }
-
-          const renderRow = (item, isArchived, depth = 0, counts = nestedCounts) => {
-            const primary = item.label || item.name
-            const acp = item.acp
-            const meta = resolveSubagentMeta(item, catalogGroups)
-            const rough = acp ? panelChildSummary(acp, tt, meta) : null
-            const modeText = item.external ? tt('headerModeExternal') : item.mode === 'one-shot' ? tt('headerModeOneShot') : tt('headerModeContinuable')
-            const statusText = isArchived
-              ? tt('archivedTag')
-              : acp
-                ? childStatus(acp, tt).text
-                : item.external
-                  ? tt('headerModeExternal')
-                  : item.running
-                    ? tt('headerStatusRunning')
-                    : item.completed
-                      ? tt('headerStatusDone')
-                      : tt('headerStatusIdle')
-            const dot = isArchived
-              ? 'idle'
-              : acp
-                ? childDotState(acp)
-                : item.running
-                  ? 'ongoing'
-                  : item.completed
-                    ? 'done'
-                    : 'idle'
-            const timing = subagentTimingSpec(item, isArchived)
-            const totalTokens = acp?.usage?.used || nativeTokenTotal(item.summary?.projectionValues?.tokenUsage)
-            const contextSize = acp?.usage?.size ?? 0
-            const tokensText = totalTokens > 0
-              ? (contextSize > 0
-                ? tt('panelContextUsage', { used: formatCompactTokens(totalTokens), size: formatCompactTokens(contextSize), pct: Math.min(999, Math.round((totalTokens / contextSize) * 100)) })
-                : tt('panelTokens', { value: formatCompactTokens(totalTokens) }))
-              : ''
-            const hasMetaRow = Boolean(!item.external && meta.inlineModel)
-            const detailLine = isArchived
-              ? [item.name !== primary ? item.name : '', modeText, tt('archivedTag')].filter(Boolean).join(' · ')
-              : rough
-                ? rough.line
-                : [item.name !== primary ? item.name : '', meta.worktree, modeText, item.external ? '' : statusText].filter(Boolean).join(' · ')
-            const detailClass = !isArchived && rough?.tone === 'warn' ? 'aw-sp-detail-warn' : !isArchived && rough?.tone === 'error' ? 'aw-sp-detail-error' : undefined
-            const interactive = !item.external && !isArchived
-            const busyRow = archivingId === item.id
-            const canExpand = !item.external && !isArchived && depth < 3 && (counts?.[item.id] ?? 0) > 0 && item.summary?.formatStatus !== 'migration-required'
-            const isExpanded = canExpand && expanded.has(item.id)
-
-            const openMain = () => {
-              if (!interactive) return
-              const target = acp?.native ? conversationTarget(acp.native) : { parentSessionId: item.parentSessionId, childSessionId: item.id, mode: item.mode }
-              try { ctx.uiWorkspace.openSession(target) } catch {}
-              dismissOverlay?.()
-            }
-            const openAside = event => {
-              event.preventDefault()
-              event.stopPropagation()
-              if (!interactive) return
-              openSubagentAside(item.parentSessionId, item.id, item.mode)
-              dismissOverlay?.()
-            }
-            const stopChild = event => {
-              event.preventDefault()
-              event.stopPropagation()
-              if (!acp) return
-              void view.run(stopOperation(acp))
-            }
-
-            const rowEl = h('div', {
-              'data-session-panel-row': '',
-              'data-subagent-row': item.id,
-              'data-archived': isArchived || undefined,
-              className: isArchived ? 'aw-sp-row-archived' : undefined,
-            },
-            canExpand
-              ? h('button', {
-                type: 'button',
-                className: 'aw-sp-tree-toggle',
-                'data-open': isExpanded || undefined,
-                'aria-expanded': isExpanded,
-                'aria-label': tt(isExpanded ? 'panelCollapseBranch' : 'panelExpandBranch', { name: primary }),
-                onClick: event => toggleBranch(event, item.id),
-              }, h(IconChevronRightOutlineRegular, { size: 12 }))
-              : null,
-            h(interactive ? 'button' : 'div', { ...(interactive ? { type: 'button', onClick: openMain } : {}), 'data-row-part': 'body' },
-              h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h(StateDot, { state: dot })),
-              h('span', { 'data-row-part': 'lines' },
-                h('span', { 'data-row-part': 'content' }, primary),
-                hasMetaRow
-                  ? h('span', { className: 'aw-sp-meta', 'data-subagent-meta': '' },
-                    h('span', { className: 'aw-sp-model' }, meta.inlineModel))
-                  : null,
-                detailLine ? h('span', { 'data-row-part': 'detail', className: detailClass }, detailLine) : null)),
-            h('span', { 'data-row-part': 'trailing' },
-              item.waiting
-                ? h('span', { className: 'aw-sp-badge-warn' }, tt('pending'))
-                : (timing ? h(LiveDuration, { ...timing, className: 'aw-sp-duration' }) : null),
-              interactive && acp?.activity?.stopId && canWrite
-                ? h(Tooltip, { label: tt('stop'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                  h('button', { type: 'button', className: 'aw-sp-btn aw-sp-stop', 'aria-label': tt('stop'), disabled: view.busy || acp.state === 'canceling', onClick: stopChild },
-                    h(IconStopFillRegular, { size: 12 })))
-                : null,
-              interactive && canToggleSubagentArchive(item.id, false)
-                ? h(Tooltip, { label: tt('archiveSubagent'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                  h('button', { type: 'button', className: 'aw-sp-btn aw-sp-archive-btn', 'aria-label': tt('archiveSubagentAria', { name: primary }), disabled: busyRow, onClick: event => { void handleArchive(event, item.id, primary) } },
-                    h(ArchiveGlyph, { size: 13 })))
-                : null,
-              interactive
-                ? h(Tooltip, { label: tt('openInSidebar'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                  h('button', { type: 'button', className: 'aw-sp-btn', 'aria-label': tt('panelOpenAsideAria', { name: primary }), onClick: openAside },
-                    h(IconChevronRightOutlineRegular, { size: 14 })))
-                : null,
-              isArchived && canToggleSubagentArchive(item.id, true)
-                ? h(Tooltip, { label: tt('restoreSubagent'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                  h('button', { type: 'button', className: 'aw-sp-btn', 'aria-label': tt('restoreSubagentAria', { name: primary }), disabled: busyRow, onClick: event => { void handleRestore(event, item.id) } },
-                    h(UnarchiveGlyph, { size: 13 })))
-                : null))
-
-            const modelLine = rough
-              ? rough.engineHead
-              : [
-                meta.engine,
-                meta.modelName || meta.modelId,
-                meta.effortLabel ? tt('panelReasoning', { value: meta.effortLabel }) : '',
-              ].filter(Boolean).join(' · ')
-            const identityLine = [item.name !== primary ? item.name : '', modeText, meta.modeName].filter(Boolean).join(' · ')
-            const locationLine = meta.worktree
-              ? `worktree: ${meta.worktree}`
-              : acp
-                ? (acp.cwd || '')
-                : (meta.cwd && meta.cwd !== parentCwd ? meta.cwd : '')
-            const hoverLines = [
-              modelLine,
-              identityLine,
-              locationLine,
-              rough?.extra && rough.extra !== rough.metrics ? rough.extra : '',
-              rough?.metrics || '',
-            ].filter(Boolean)
-            const facts = [
-              ...(tokensText ? [{ kind: 'tokens', label: tokensText }] : []),
-              ...(timing ? [{ kind: 'duration', label: h(LiveDuration, timing) }] : []),
-            ]
-            const content = panelDetails ? panelDetails({
-              title: primary,
-              lines: hoverLines,
-              status: { state: dot, label: statusText },
-              facts,
-            }) : null
-            return h('li', { key: item.id },
-              content ? h(HoverCard, { grouped: true, anchor: rowEl, content }) : rowEl,
-              isExpanded
-                ? h(SubagentNestedBranch, {
-                  parentId: item.id,
-                  depth: depth + 1,
-                  useSessions,
-                  useSessionStatus,
-                  acpSessions,
-                  archivedIds,
-                  renderRow,
-                })
-                : null)
-          }
-
-          return h(HoverCardGroup, null,
-            h('ul', { className: 'aw-sp-list', 'data-subagents-section': '' },
-              hasError
-                ? h('li', { key: 'load-error', className: 'aw-sp-error', role: 'alert' },
-                  h('span', null, rootProjection?.error?.message || tt('panelLoadError')),
-                  h(Button, { size: 'sm', variant: 'ghost', onClick: () => { try { void ctx.sessions?.refreshProjections?.(sessionId) } catch {} } }, tt('retry')))
-                : null,
-              shown.map(item => renderRow(item, false)),
-              foldable && typeof renderFactorySlot === 'function'
-                ? h('li', { key: 'fold' }, renderFactorySlot('conversation.session.panel.fold', {
-                  expanded: unfolded,
-                  label: foldLabel,
-                  name: tt('panelFoldAria', { label: foldLabel }),
-                  onToggle: () => setUnfolded(v => !v),
-                }))
-                : null,
-              archived.length > 0
-                ? h('li', { key: 'archived-head', className: 'aw-bg-head' },
-                  h('button', {
-                    type: 'button',
-                    className: 'aw-bg-toggle',
-                    'aria-expanded': archivedExpanded,
-                    onClick: () => setArchivedOpen(v => !v),
-                  },
-                  tt('archivedSubagents', { n: archived.length }),
-                  h(IconChevronDownOutlineRegular, { size: 14, className: 'aw-bg-toggle-chev', 'data-open': archivedExpanded || undefined })))
-                : null,
-              archivedExpanded ? archived.map(item => renderRow(item, true)) : null,
-              archiveError ? h('li', { key: 'archive-error' }, h('p', { className: 'aw-error aw-hdr-err', role: 'alert' }, archiveError)) : null))
         }
 
         function sessionBackgroundTasks(viewData, sessionId) {
@@ -4577,11 +3841,10 @@ window.__ModuleLoader__.load({
           })
         }
 
-        function bgTaskDotState(task) {
-          if (task.status === 'running') return 'ongoing'
-          if (task.status === 'failed') return 'error'
-          if (task.status === 'cancelled') return 'warning'
-          if (Number.isInteger(task.exitCode) && task.exitCode !== 0) return 'warning'
+        function bgTaskActivityStatus(task) {
+          if (task.status === 'running') return 'running'
+          if (task.status === 'failed') return 'failed'
+          if (task.status === 'cancelled') return 'canceled'
           return 'done'
         }
 
@@ -4604,157 +3867,29 @@ window.__ModuleLoader__.load({
           return tt('call.completed')
         }
 
-        function AcpBackgroundTasksPanelProgress({ sessionId }) {
-          const tt = useT()
-          const running = useNativeSelector(
-            sessionId,
-            snap => sessionBackgroundTasks(snap.data, sessionId).filter(item => item.status === 'running').length,
-          )
-          if (!running) return null
-          return h('span', { className: 'aw-sp-progress' }, tt('bgTasksRunning', { n: running }))
-        }
-
-        function AcpBackgroundTaskRow({ task, expanded, onToggle, renderFactorySlot, tt, termLabels }) {
-          const live = task.status === 'running'
-          const dot = bgTaskDotState(task)
-          const kindLabel = bgTaskKindLabel(task.kind, tt)
-          const statusText = bgTaskStatusLabel(task, tt)
-          const startMs = Number.isFinite(task.startedAt) ? task.startedAt : Date.now()
-          const endMs = Number.isFinite(task.finishedAt) ? task.finishedAt : startMs
-          const timing = live
-            ? { live: true, settledMs: 0, sinceMs: startMs, fixedMs: null }
-            : { live: false, settledMs: 0, sinceMs: null, fixedMs: Math.max(0, endMs - startMs) }
-          const labelRef = React.useRef(null)
-          const useMarquee = typeof useHoverMarquee === 'function' ? useHoverMarquee : () => ({})
-          const marquee = useMarquee(labelRef)
-          const summaryId = React.useId()
-          const command = task.command || task.label
-          const labelEl = MarqueeText
-            ? h(MarqueeText, { ref: labelRef, className: 'aw-bg-label', 'data-acp-bg-label': '' }, task.label)
-            : h('span', { ref: labelRef, className: 'aw-bg-label', 'data-acp-bg-label': '' }, task.label)
-          const rowLine = h('div', { 'data-session-panel-row': '', 'data-acp-bg-row': task.id, ...marquee },
-            h('button', {
-              type: 'button',
-              'data-row-part': 'body',
-              'aria-expanded': expanded,
-              'aria-label': tt(expanded ? 'bgTasksCollapseAria' : 'bgTasksExpandAria', { label: task.label }),
-              'aria-describedby': summaryId,
-              onClick: onToggle,
-            },
-            h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h(StateDot, { state: dot })),
-            h('span', { 'data-row-part': 'content' }, labelEl),
-            h('span', { id: summaryId, className: 'aw-sr-only' }, `${kindLabel} · ${statusText}`)),
-            h('span', { 'data-row-part': 'trailing' },
-              h(LiveDuration, { ...timing, className: 'aw-sp-duration' }),
-              h('span', { className: 'aw-bg-chev', 'data-open': expanded || undefined, 'aria-hidden': true },
-                h(IconChevronDownOutlineRegular, { size: 14 }))))
-          const hoverLines = [
-            kindLabel,
-            task.taskId ? task.taskId : '',
-            command !== task.label ? command : '',
-          ].filter(Boolean)
-          const hoverContent = typeof renderFactorySlot === 'function'
-            ? renderFactorySlot('conversation.session.panel.details', {
-              title: task.label,
-              lines: hoverLines,
-              status: { state: dot, label: statusText },
-              facts: [{ kind: 'duration', label: h(LiveDuration, timing) }],
-            })
-            : null
-          return h('li', { className: 'aw-bg-item' },
-            hoverContent ? h(HoverCard, { grouped: true, anchor: rowLine, content: hoverContent }) : rowLine,
-            expanded
-              ? h('div', { className: 'aw-bg-panel' },
-                live && !task.output ? h('div', { className: 'aw-bg-note' }, tt('bgTaskRunningHint')) : null,
-                task.outputTruncated ? h('div', { className: 'aw-bg-note' }, tt('bgTaskTruncated')) : null,
-                h(TerminalBlock, {
-                  command,
-                  output: task.output || undefined,
-                  running: live,
-                  copyText: command,
-                  runStateDot: false,
-                  exitCode: Number.isInteger(task.exitCode) ? task.exitCode : undefined,
-                  maxLines: Number.POSITIVE_INFINITY,
-                  labels: termLabels,
-                }))
-              : null)
-        }
-
-        function AcpBackgroundTasksPanelSection({ sessionId, renderFactorySlot }) {
+        function AcpBackgroundTaskContent({ sessionId, itemId }) {
           const tt = useT()
           const termLabels = useToolLabels()
-          const tasks = useNativeSelector(sessionId, snap => sessionBackgroundTasks(snap.data, sessionId))
-          const [expandedId, setExpandedId] = React.useState(null)
-          const [settledOpen, setSettledOpen] = React.useState(null)
-          const [clearedIds, setClearedIds] = React.useState(() => new Set())
-          const [unfolded, setUnfolded] = React.useState({ live: false, settled: false })
-
-          const rows = React.useMemo(() => orderBackgroundTasks(tasks), [tasks])
-          const liveRows = React.useMemo(() => rows.filter(item => item.status === 'running'), [rows])
-          const settledRows = React.useMemo(
-            () => rows.filter(item => item.status !== 'running' && !clearedIds.has(item.id)),
-            [rows, clearedIds],
+          const task = useNativeSelector(
+            sessionId,
+            snap => sessionBackgroundTasks(snap.data, sessionId).find(item => item.id === itemId) ?? null,
           )
-          const settledExpanded = settledOpen ?? liveRows.length === 0
-          const liveFoldable = liveRows.length > PANEL_FOLD_LIMIT + 1
-          const shownLive = liveFoldable && !unfolded.live ? liveRows.slice(0, PANEL_FOLD_LIMIT) : liveRows
-          const settledFoldable = settledRows.length > PANEL_FOLD_LIMIT + 1
-          const openSettled = settledExpanded ? settledRows : EMPTY
-          const shownSettled = settledFoldable && !unfolded.settled ? openSettled.slice(0, PANEL_FOLD_LIMIT) : openSettled
-
-          if (liveRows.length + settledRows.length === 0) return null
-
-          const clearSettled = () => {
-            setClearedIds(prev => {
-              const next = new Set(prev)
-              for (const item of settledRows) next.add(item.id)
-              return next
-            })
-            if (expandedId && settledRows.some(item => item.id === expandedId)) setExpandedId(null)
-          }
-
-          const renderItem = task => h(AcpBackgroundTaskRow, {
-            key: task.id,
-            task,
-            expanded: expandedId === task.id,
-            onToggle: () => setExpandedId(current => current === task.id ? null : task.id),
-            renderFactorySlot,
-            tt,
-            termLabels,
-          })
-
-          const renderFold = (group, hidden) => {
-            if (typeof renderFactorySlot !== 'function') return null
-            const label = unfolded[group]
-              ? tt('panelLess')
-              : tt(group === 'live' ? 'bgTasksMoreRunning' : 'bgTasksMoreSettled', { n: hidden })
-            return h('li', { key: `fold-${group}`, className: 'aw-bg-item' },
-              renderFactorySlot('conversation.session.panel.fold', {
-                expanded: unfolded[group],
-                label,
-                name: tt(group === 'live' ? 'bgTasksFoldRunningAria' : 'bgTasksFoldSettledAria', { label }),
-                onToggle: () => setUnfolded(prev => ({ ...prev, [group]: !prev[group] })),
-              }))
-          }
-
-          return h(HoverCardGroup, null,
-            h('ul', { className: 'aw-sp-list', 'data-acp-bg-tasks-section': '' },
-              shownLive.map(renderItem),
-              liveFoldable ? renderFold('live', liveRows.length - PANEL_FOLD_LIMIT) : null,
-              settledRows.length > 0
-                ? h('li', { key: 'settled-head', className: 'aw-bg-head' },
-                  h('button', {
-                    type: 'button',
-                    className: 'aw-bg-toggle',
-                    'aria-expanded': settledExpanded,
-                    onClick: () => setSettledOpen(!settledExpanded),
-                  },
-                  tt('bgTasksSettled', { n: settledRows.length }),
-                  h(IconChevronDownOutlineRegular, { size: 14, className: 'aw-bg-toggle-chev', 'data-open': settledExpanded || undefined })),
-                  h('button', { type: 'button', className: 'aw-bg-clear', onClick: clearSettled }, tt('bgTasksClear')))
-                : null,
-              shownSettled.map(renderItem),
-              settledExpanded && settledFoldable ? renderFold('settled', settledRows.length - PANEL_FOLD_LIMIT) : null))
+          if (!task) return null
+          const live = task.status === 'running'
+          const command = task.command || task.label
+          return h('div', { className: 'aw-bg-panel' },
+            live && !task.output ? h('div', { className: 'aw-bg-note' }, tt('bgTaskRunningHint')) : null,
+            task.outputTruncated ? h('div', { className: 'aw-bg-note' }, tt('bgTaskTruncated')) : null,
+            h(TerminalBlock, {
+              command,
+              output: task.output || undefined,
+              running: live,
+              copyText: command,
+              runStateDot: false,
+              exitCode: Number.isInteger(task.exitCode) ? task.exitCode : undefined,
+              maxLines: Number.POSITIVE_INFINITY,
+              labels: termLabels,
+            }))
         }
 
         function ChildSubagentHeaderAction({ sessionId, useSessions, useSession, useAccess }) {
@@ -6157,27 +5292,48 @@ window.__ModuleLoader__.load({
             dispose?.()
           }
         })
-        ctx.slots.inject('conversation.session.panel.section', function* () {
-          yield ctx.slots.register({ name: 'conversation.session.panel.section', id: 'subagents', priority: -10, order: 200, label: () => t('headerSubagents'), locale: NS }, UnifiedSubagentsPanelSection)
-          yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: 'subagents', priority: -10, locale: NS }, UnifiedSubagentsPanelProgress)
-          yield ctx.slots.register({ name: 'conversation.session.panel.section', id: 'acp-background-tasks', order: 305, label: () => t('bgTasks'), locale: NS }, AcpBackgroundTasksPanelSection)
-          yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: 'acp-background-tasks', locale: NS }, AcpBackgroundTasksPanelProgress)
-        })
-        ctx.inject(['sessionActivities'], scope => scope.effect(() => scope.sessionActivities?.registerSource?.({
+        ctx.inject(['sessionPanelActivities'], scope => scope.effect(() => scope.sessionPanelActivities?.register?.({
           id: 'acp-background-tasks',
+          order: 305,
           title: () => t('bgTasks'),
           observe(sessionId) {
             const source = nativeSource(sessionId)
-            let previous = EMPTY, activities = EMPTY
+            let previous = EMPTY, previousLocale = -1, activities = EMPTY
             return {
-              subscribe: source.subscribe,
+              subscribe(listener) {
+                const offSource = source.subscribe(listener)
+                const offLocale = ctx.locale.subscribe(listener)
+                return () => { offSource(); offLocale() }
+              },
               getSnapshot: () => {
                 const tasks = sessionBackgroundTasks(source.getSnapshot().data, sessionId)
-                if (tasks !== previous) {
+                const rev = ctx.locale.getSnapshot().revision
+                if (tasks !== previous || rev !== previousLocale) {
                   previous = tasks
-                  activities = tasks.map(task => ({
-                    id: task.id, status: task.status === 'running' || task.status === 'failed' ? task.status : 'done',
-                  }))
+                  previousLocale = rev
+                  activities = orderBackgroundTasks(tasks).map(task => {
+                    const live = task.status === 'running'
+                    const command = task.command || task.label
+                    const kindLabel = bgTaskKindLabel(task.kind, t)
+                    const statusText = bgTaskStatusLabel(task, t)
+                    const description = [kindLabel, task.taskId || '', command !== task.label ? command : ''].filter(Boolean)
+                    const startMs = Number.isFinite(task.startedAt) ? task.startedAt : undefined
+                    const endMs = Number.isFinite(task.finishedAt) ? task.finishedAt : undefined
+                    const durationMs = !live && startMs !== undefined && endMs !== undefined ? Math.max(0, endMs - startMs) : undefined
+                    return {
+                      id: task.id,
+                      status: bgTaskActivityStatus(task),
+                      text: task.label || command || task.id,
+                      time: live ? startMs : (endMs ?? startMs ?? null),
+                      action: { kind: 'expand' },
+                      details: {
+                        title: task.label || command || task.id,
+                        statusText,
+                        description: description.length ? description : undefined,
+                        usage: durationMs !== undefined ? { durationMs } : undefined,
+                      },
+                    }
+                  })
                 }
                 return activities
               },
@@ -6187,6 +5343,9 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.session.panel.activity.icon', () => ctx.slots.register({
           name: 'conversation.session.panel.activity.icon', key: 'acp-background-tasks',
         }, () => h(IconClockOutlineRegular, { size: 16, 'aria-hidden': true })))
+        ctx.slots.inject('conversation.session.panel.activity.item.content', () => ctx.slots.register({
+          name: 'conversation.session.panel.activity.item.content', key: 'acp-background-tasks', locale: NS,
+        }, AcpBackgroundTaskContent))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-run' }, NativeNode))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-wait' }, AcpWaitNode))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({

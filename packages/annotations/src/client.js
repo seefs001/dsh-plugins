@@ -37,7 +37,6 @@ window.__ModuleLoader__.load({
 
     const DICTS = {
       en: {
-        quoteAdd: 'Quote text',
         annotate: 'Annotate',
         annotateFile: 'Annotate file',
         addToAnnotations: 'Annotate',
@@ -85,7 +84,6 @@ window.__ModuleLoader__.load({
         undoFailed: 'Could not restore annotations',
         back: '↩ Return',
         backHint: 'Return to where you were (Esc)',
-        sideBtw: '/btw',
         modalTitleEditSent: 'Edit sent annotation',
         editSentHint: 'Edit or copy sent annotation',
         editSentNotice: 'Already sent to the model. Saving overwrites the sent record without re-sending; copy as a new draft to send changes next turn.',
@@ -109,7 +107,6 @@ window.__ModuleLoader__.load({
         diffExpand: 'Show {n} more lines',
       },
       zh: {
-        quoteAdd: '引用文本',
         annotate: '标注',
         annotateFile: '标注此文件',
         addToAnnotations: '加入标注',
@@ -157,7 +154,6 @@ window.__ModuleLoader__.load({
         undoFailed: '无法恢复标注',
         back: '↩ 回到刚才',
         backHint: '回到跳转前的位置（Esc）',
-        sideBtw: '插问 /btw',
         modalTitleEditSent: '编辑已发送标注',
         editSentHint: '编辑或复制已发送标注',
         editSentNotice: '该标注已发给模型。直接保存会覆盖历史记录且不会重发；如需在下一轮发送修订，请另存为新待发标注。',
@@ -984,25 +980,8 @@ window.__ModuleLoader__.load({
           return views ? h(views.AnnotationComposer, props) : null
         }
 
-        function SelectionActionBar({ sessionId, dismiss, readText, clearSelection, inputActions, useSession }) {
+        function SelectionAnnotateAction({ sessionId, dismiss, readText, clearSelection }) {
           const t = useLocaleT()
-          const useReadSession = typeof useSession === 'function' ? useSession : () => true
-          const enabled = useReadSession(s => !s.removed && (s.subagent === null || s.subagent.address.mode === 'continuable'))
-
-          React.useEffect(() => {
-            if (!enabled) dismiss()
-          }, [enabled, dismiss])
-
-          if (!enabled) return null
-
-          const onQuote = () => {
-            const text = readText()
-            if (text === null) { dismiss(); return }
-            if (!inputActions?.insertQuote?.(text)) return
-            clearSelection()
-            dismiss()
-          }
-
           const onAnnotate = () => {
             const text = readText()
             if (text === null) { dismiss(); return }
@@ -1018,64 +997,16 @@ window.__ModuleLoader__.load({
             })
           }
 
-          const sideChat = typeof window !== 'undefined' && sessionId ? window.__DSH_SIDE_CHAT__ : null
-          const canAsk = Boolean(sideChat?.canAsk?.(sessionId))
-          const canBtw = Boolean(canAsk && typeof sideChat?.btw === 'function')
-          const onAsk = () => {
-            const text = readText()
-            if (text) {
-              sideChat.ask(text)
-              clearSelection()
-            }
-            dismiss()
-          }
-          const onBtw = () => {
-            const text = readText()
-            if (text) {
-              sideChat.btw(sessionId, text)
-              clearSelection()
-            }
-            dismiss()
-          }
-
-          return h('div', { className: 'dann-selbar', 'data-dann-ui': '', role: 'toolbar' },
-            renderBtn({
-              variant: 'ghost',
-              size: 'sm',
+          return h(Tip, { label: t('annotateShortcut', { keys: ANNOTATE_KEYS }), side: 'top', delayMs: 400 },
+            h('button', {
+              type: 'button',
               className: 'dann-selbtn',
-              'aria-label': t('quoteAdd'),
+              'data-dann-ui': '',
+              'aria-label': t('annotate'),
+              'aria-keyshortcuts': 'Alt+Shift+A',
               onPointerDown: event => { event.preventDefault() },
-              onClick: onQuote,
-            }, t('quoteAdd')),
-            h('span', { className: 'dann-seldiv', 'aria-hidden': true }),
-            h(Tip, { label: t('annotateShortcut', { keys: ANNOTATE_KEYS }), side: 'top', delayMs: 400 },
-              renderBtn({
-                variant: 'ghost',
-                size: 'sm',
-                className: 'dann-selbtn',
-                'aria-label': t('annotate'),
-                'aria-keyshortcuts': 'Alt+Shift+A',
-                onPointerDown: event => { event.preventDefault() },
-                onClick: onAnnotate,
-              }, t('annotate'))),
-            canAsk ? h('span', { className: 'dann-seldiv', 'aria-hidden': true }) : null,
-            canAsk ? renderBtn({
-              variant: 'ghost',
-              size: 'sm',
-              className: 'dann-selbtn',
-              'aria-label': sideChat.label(),
-              onPointerDown: event => { event.preventDefault() },
-              onClick: onAsk,
-            }, sideChat.label()) : null,
-            canBtw ? h('span', { className: 'dann-seldiv', 'aria-hidden': true }) : null,
-            canBtw ? renderBtn({
-              variant: 'ghost',
-              size: 'sm',
-              className: 'dann-selbtn',
-              'aria-label': t('sideBtw'),
-              onPointerDown: event => { event.preventDefault() },
-              onClick: onBtw,
-            }, t('sideBtw')) : null)
+              onClick: onAnnotate,
+            }, t('annotate')))
         }
 
         function InputDock({ sessionId, session, inputState, inputActions, useSession, useDocumentPortal }) {
@@ -1704,12 +1635,12 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dann-toolbar-count' }, count))
         }
 
-        ctx.slots.inject('conversation.chat.text-interaction', () => ctx.slots.register({
-          name: 'conversation.chat.text-interaction',
-          key: 'quote',
-          priority: -10,
+        ctx.slots.inject('conversation.chat.selection-actions', () => ctx.slots.register({
+          name: 'conversation.chat.selection-actions',
+          id: 'annotations',
+          order: 10,
           locale: NS,
-        }, SelectionActionBar))
+        }, SelectionAnnotateAction))
 
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
@@ -1789,9 +1720,9 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.dann-selbar{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 16px);overflow:hidden;padding:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel)}
-.dann-selbtn.dann-selbtn{height:28px;padding:0 11px;border-radius:0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap}
-.dann-seldiv{width:.5px;height:14px;background:var(--dsw-alias-border-l2);flex:none}
+.dann-selbtn{padding:5px 10px;border:0;border-inline-start:.5px solid var(--dsw-alias-border-l3);border-radius:0;background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer}
+.dann-selbtn:focus-visible{background:var(--dsw-alias-button-floating-hover)}
+@media (hover:hover){.dann-selbtn:hover{background:var(--dsw-alias-button-floating-hover)}}
 .dann-return{position:fixed;top:var(--dann-ret-top,12px);z-index:40;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer;transition:background-color 120ms ease,transform 120ms ease}
 .dann-return-kbd{display:inline-flex;align-items:center;height:16px;padding:0 4px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-card-fill);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary);font-family:inherit;font-size:10px;line-height:1;font-variant-numeric:tabular-nums}
 @media (hover:hover){.dann-return:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}}

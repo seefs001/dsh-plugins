@@ -39,7 +39,7 @@ const entries: Entry[] = [
   { slug: 'keep-awake', category: 'sessions', surface: 'Host', summary: 'DSH Host 运行期间阻止 macOS 闲置休眠。', requires: ['macOS'] },
   { slug: 'diagram-preview', category: 'conversation', surface: 'Web', summary: '在对话中渲染 Mermaid、Graphviz、ECharts 和 SVG 图表，支持放大、导出 PNG/SVG 与切回源码。' },
   { slug: 'canvas', category: 'conversation', surface: 'Host + Web', summary: '沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.svg），支持本地活数据订阅、TypeScript 诊断、持久化状态与版本对比。', requires: ['@deepseek-ai/dsh-storage-domain'] },
-  { slug: 'side-chat', category: 'conversation', surface: 'Host + Web', summary: '在右栏用相同预设独立 /btw 追问，自动导出只读归档并将会话引用带回主聊草稿。' },
+  { slug: 'side-chat', category: 'conversation', surface: 'Host + Web', summary: '复用主会话前缀缓存的临时插问 /btw，自动导出只读 DSH-FS 归档并支持一键引用回主聊草稿。' },
   { slug: 'quote-jump', category: 'conversation', surface: 'Web', summary: '把用户消息中的引用渲染为可点击块，点击跳回原文并高亮。' },
   { slug: 'session-jump', category: 'conversation', surface: 'Web', summary: '点击消息或输入框中的 @会话 标签，选择在右侧栏、浮窗或主窗口打开对应会话，支持记住默认方式。' },
   { slug: 'annotations', category: 'conversation', surface: 'Host + Web', summary: '给 Git 改动、AI 回复和自己的消息做标注，在输入框上方托盘管理并在下一轮通过 agent/pre-step 自动隐式注入上下文。', requires: ['@deepseek-ai/dsh-storage-domain'] },

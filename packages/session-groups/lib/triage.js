@@ -88,7 +88,7 @@ export function normalizeSettings(config) {
 async function openTriageDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.storageDomain.open(TRIAGE_DOMAIN_SPEC)
+      return await ctx.storageDomain.open(TRIAGE_DOMAIN_SPEC, { maxCachedRecords: 128 })
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(resolve => setTimeout(resolve, 250))

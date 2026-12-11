@@ -4,18 +4,6 @@ export const name = 'side-chat'
 export const inject = ['webServer', 'connection', 'llm', 'sessions', 'sessionController']
 export const BTW_PATH = '/side-chat/btw'
 
-const SIDE_CHAT_PREFIX = 'sc.'
-const SIDE_CHAT_GUIDANCE = [
-  '## Side Chat Session',
-  'This conversation is a Side Chat attached to a main DSH conversation. It shares the same workspace directory but keeps an independent message history.',
-  '- Focus on answering the user\'s side question, explaining code or replies, and exploring ideas without disturbing the main conversation.',
-  '- Do not modify workspace files or run mutating commands unless the user explicitly asks you to make changes in this side chat.',
-].join('\n')
-
-export function isSideChatSession(sessionId, header) {
-  return header?.origin === 'side' || (typeof sessionId === 'string' && sessionId.startsWith(SIDE_CHAT_PREFIX))
-}
-
 function sendJson(res, status, payload, headers = {}) {
   if (res.destroyed || res.writableEnded) return
   res.writeHead(status, {
@@ -27,20 +15,6 @@ function sendJson(res, status, payload, headers = {}) {
 }
 
 export function apply(ctx) {
-  const prompt = ctx.get?.('systemPrompt')
-  if (typeof prompt?.context === 'function') {
-    ctx.effect(() => prompt.context({
-      name: 'side-chat:scope',
-      order: 70,
-      interpolate: false,
-      required: true,
-      text: ({ agent, scope }) => {
-        const session = (agent ?? scope)?.session
-        return isSideChatSession(session?.id, session?.header) ? SIDE_CHAT_GUIDANCE : ''
-      },
-    }), 'side-chat: tail context guidance')
-  }
-
   const runtime = new BtwRuntime(ctx)
   const lifetime = new AbortController()
   const active = new Set()
@@ -93,10 +67,6 @@ export function apply(ctx) {
         const action = body?.action ?? 'ask'
         if (action === 'reset') {
           sendJson(res, 200, runtime.reset(body.sessionId))
-          return
-        }
-        if (action === 'sync_fork_model') {
-          sendJson(res, 200, await runtime.syncForkModel(body.parentId, body.childId))
           return
         }
         if (action !== 'ask') {

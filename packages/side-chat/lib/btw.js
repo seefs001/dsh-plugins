@@ -207,28 +207,6 @@ export async function readJsonBody(req) {
   }
 }
 
-function selectionFromSession(session, agent) {
-  const header = session?.requestHeader?.()
-  const config = header?.config
-  if (config?.provider && config?.model) {
-    const effort = header.adapterDefaults?.reasoningEffort === true ? undefined : config.reasoningEffort
-    return {
-      provider: config.provider,
-      model: config.model,
-      ...(effort !== undefined ? { reasoningEffort: effort } : {}),
-    }
-  }
-  const current = agent?.model?.current?.()
-  if (current?.provider && current?.model) {
-    return {
-      provider: current.provider,
-      model: current.model,
-      ...(current.reasoningEffort !== undefined ? { reasoningEffort: current.reasoningEffort } : {}),
-    }
-  }
-  return null
-}
-
 function publicTurn(turn) {
   return {
     id: turn.id,
@@ -349,19 +327,6 @@ export class BtwRuntime {
     this.threads.delete(id)
     this.exportThreadArchive(id, null)
     return { ok: true }
-  }
-
-  async syncForkModel(parentId, childId) {
-    const pid = validateText(parentId, 'parentId', 200)
-    const cid = validateText(childId, 'childId', 200)
-    const parentResult = await this.ctx.sessionController.resolveAgent(pid)
-    if ('error' in parentResult) return { ok: true, synced: false }
-    const selection = selectionFromSession(parentResult.agent.session, parentResult.agent)
-    if (!selection) return { ok: true, synced: false }
-    const childResult = await this.ctx.sessionController.resolveAgent(cid)
-    if ('error' in childResult) return { ok: true, synced: false }
-    childResult.agent.model.select(selection)
-    return { ok: true, synced: true, selection }
   }
 
   async ask({ sessionId, question, quote, syncLatest }, signal, emit) {

@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
       IconCopyOutlineRegular, IconEyeOutlineRegular,
       IconPanelLeftOutlineRegular, IconPinFillRegular, IconPinOutlineRegular,
       IconPlusOutlineRegular, IconRemoteConnectionOutlineRegular, IconStopFillRegular,
+      IconTerminalOutlineRegular,
       IconTreeCornerRegular, IconWarningTriangleOutlineRegular,
     } = primitives
     const MoreIcon = primitives.IconEllipsisOutlineRegular || null
@@ -1461,20 +1462,7 @@ window.__ModuleLoader__.load({
     }
 
     function HerdrGlyph({ size = 16 }) {
-      return h('svg', {
-        width: size,
-        height: size,
-        viewBox: '0 0 24 24',
-        fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: 1.5,
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
-        'aria-hidden': 'true',
-      },
-      h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2.5 }),
-      h('path', { d: 'M7.5 9.5l3 2.5-3 2.5' }),
-      h('path', { d: 'M12.5 14.5h4' }))
+      return h(IconTerminalOutlineRegular, { size, 'aria-hidden': true })
     }
 
     return {

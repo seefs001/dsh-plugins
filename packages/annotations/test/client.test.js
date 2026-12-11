@@ -94,7 +94,7 @@ test('annotations client registers slots, locales, Forge source, and renders sel
   assert.deepEqual(
     slots.map(s => s.options.name),
     [
-      'conversation.chat.text-interaction',
+      'conversation.chat.selection-actions',
       'conversation.input.dock',
       'forge.diff.comment.actions',
       'forge.diff.line.annotation',
@@ -102,22 +102,20 @@ test('annotations client registers slots, locales, Forge source, and renders sel
       'forge.changes.toolbar',
     ],
   )
-  assert.equal(slots[0].options.key, 'quote')
-  assert.equal(slots[0].options.priority, -10)
+  assert.equal(slots[0].options.id, 'annotations')
+  assert.equal(slots[0].options.order, 10)
   assert.equal(forgeSources.length, 1)
 
-  const SelectionBar = slots[0].component
-  const renderedBar = SelectionBar({
+  const SelectionAction = slots[0].component
+  const renderedAction = SelectionAction({
     sessionId: 's1',
     dismiss() {},
     readText: () => 'hello',
     clearSelection() {},
-    inputActions: { insertQuote: () => true },
-    useSession: sel => sel({ removed: false, subagent: null }),
   })
-  const barText = collectText(renderedBar)
-  assert.match(barText, /引用文本/)
-  assert.match(barText, /标注/)
+  const actionText = collectText(renderedAction)
+  assert.match(actionText, /标注/)
+  assert.doesNotMatch(actionText, /引用文本/)
 
   const InputDock = slots[1].component
   assert.equal(InputDock({ sessionId: 's1', inputState: { phase: 'plain', draft: '' }, inputActions: {} }), null)

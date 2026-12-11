@@ -109,7 +109,7 @@ test('acp-workbench client registers background tasks panel slots, keeps en/zh k
     get: () => undefined,
     inputTriggers: { registerSource: () => () => {} },
     inject: (_services, apply) => apply(ctx),
-    sessionActivities: { registerSource: source => { activities.set(source.id, source); return () => activities.delete(source.id) } },
+    sessionPanelActivities: { register: source => { activities.set(source.id, source); return () => activities.delete(source.id) } },
     uiConversation: { events: { register: spec => { convEvents.push(spec); return () => {} } } },
     uiWorkspace: { openSession: () => {} },
     slots: {
@@ -133,14 +133,10 @@ test('acp-workbench client registers background tasks panel slots, keeps en/zh k
   assert.ok(registered?.en && registered?.zh)
   assert.deepEqual(Object.keys(registered.en).toSorted(), Object.keys(registered.zh).toSorted())
 
-  const sectionEntry = slots.get('conversation.session.panel.section:acp-background-tasks')
-  assert.ok(sectionEntry)
-  assert.equal(sectionEntry.options.order, 305)
-  assert.equal(sectionEntry.options.label(), 'ACP background tasks')
-  active = 'zh'
-  assert.equal(sectionEntry.options.label(), 'ACP 后台任务')
+  assert.equal(slots.get('conversation.session.panel.section:subagents'), undefined)
+  assert.equal(slots.get('conversation.session.panel.section:acp-background-tasks'), undefined)
+  assert.equal(slots.get('conversation.session.panel.section.actions:acp-background-tasks'), undefined)
 
-  const progressEntry = slots.get('conversation.session.panel.section.actions:acp-background-tasks')
   const permissionGuard = slots.get('conversation.input.left:acp-permission-guard')
   assert.ok(permissionGuard)
   assert.equal(permissionGuard.component({ useProjection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }), null)
@@ -148,13 +144,15 @@ test('acp-workbench client registers background tasks panel slots, keeps en/zh k
   assert.equal(hiddenSentinel?.type, 'span')
   assert.equal(hiddenSentinel?.props?.['data-acp-permission-hidden'], 'true')
   assert.equal(hiddenSentinel?.props?.hidden, true)
-  assert.ok(progressEntry)
-  assert.ok(slots.get('conversation.session.panel.activity.icon:acp-background-tasks'))
-  const activity = activities.get('acp-background-tasks')
-  assert.equal(activity.title(), 'ACP 后台任务')
 
-  assert.equal(sectionEntry.component({ sessionId: 'sess-empty' }), null)
-  assert.equal(progressEntry.component({ sessionId: 'sess-empty' }), null)
+  assert.ok(slots.get('conversation.session.panel.activity.icon:acp-background-tasks'))
+  assert.ok(slots.get('conversation.session.panel.activity.item.content:acp-background-tasks'))
+  const activity = activities.get('acp-background-tasks')
+  assert.ok(activity)
+  assert.equal(activity.order, 305)
+  assert.equal(activity.title(), 'ACP background tasks')
+  active = 'zh'
+  assert.equal(activity.title(), 'ACP 后台任务')
   assert.equal(activity.observe('sess-empty').getSnapshot().length, 0)
 
   const waitSpec = convEvents.find(spec => spec.kind === 'acp-wait')

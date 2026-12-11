@@ -3014,12 +3014,12 @@ window.__ModuleLoader__.load({
         if (!sid) return false
         const sr = ctx.get?.('sidebarRight') ?? ctx.sidebarRight
         const sideChat = typeof window !== 'undefined' ? window.__DSH_SIDE_CHAT__ : null
-        if (sr?.mounted?.getSnapshot?.() === sid && sideChat?.canAsk?.(sid) && typeof sideChat.ask === 'function') {
-          const picked = typeof window !== 'undefined' ? window.getSelection?.()?.toString().trim() ?? '' : ''
-          try { sideChat.ask(picked || ''); return true } catch {}
+        const picked = typeof window !== 'undefined' ? window.getSelection?.()?.toString().trim() ?? '' : ''
+        if (sr?.mounted?.getSnapshot?.() === sid && sideChat?.canBtw?.(sid) && typeof sideChat.btw === 'function') {
+          try { sideChat.btw(sid, picked); return true } catch {}
         }
         return runInSessionSidebar(sid, targetSr => {
-          if (typeof targetSr.openTab === 'function') targetSr.openTab('side-chat')
+          if (typeof targetSr.openTab === 'function') targetSr.openTab('sidechat')
         })
       }
 

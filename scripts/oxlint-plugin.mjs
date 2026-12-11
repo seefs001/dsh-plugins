@@ -287,6 +287,20 @@ const noRemovedHostApis = {
             message: 'Do not use browserPeer in DSH 0.2.3; do not rely on browserPeer identity checks.',
           })
         }
+        if (packageMode && node.name === 'prepareContinuable') {
+          context.report({
+            node,
+            message: 'DSH 0.3.0 removed SubagentProvider.prepareContinuable(). Set continuable: true (and inheritsParentContext) on the provider instead.',
+          })
+        }
+      },
+      Literal(node) {
+        if (clientMode && node.value === 'sessionActivities') {
+          context.report({
+            node,
+            message: 'DSH 0.3.0 renamed sessionActivities to sessionPanelActivities.',
+          })
+        }
       },
       MemberExpression(node) {
         if (node.computed) return
@@ -308,6 +322,14 @@ const noRemovedHostApis = {
           context.report({
             node,
             message: 'DSH 0.2.3 removed session.events. Use ctx.agents.turnBoundaryOf(session) or session.snapshotEvents() instead.',
+          })
+          return
+        }
+
+        if (prop === 'sessionActivities' && clientMode) {
+          context.report({
+            node,
+            message: 'DSH 0.3.0 renamed sessionActivities to sessionPanelActivities (use sessionPanelActivities.register).',
           })
           return
         }
