@@ -1,0 +1,30 @@
+---
+title: 事件路由
+description: 统一归并 DSH 插件事件，提供四级降噪规则、防回声熔断、三态急停、出站 Webhook 投递与粗粒度总控门面工具。
+---
+
+<PluginFacts slug="event-router" />
+
+统一订阅 `task-board`、`paseo-hub`、`memorial`、`acp-workbench`、`herdr` 与共享 `session-lifecycle.v1` 事件，按四级注意力模型（`silent` / `auto_exec` / `digest` / `wake_owner`）降噪分流，统一向 `dsh-bark-notify` 派发 `event-router/notify-owner` 并驱动签名出站 Webhook，同时提供面向外部助手（如经 Paseo Hub MCP 接入的 Grok Bot）的 4 个粗粒度总控门面工具。
+
+## 安装
+
+<InstallCommand slug="event-router" />
+
+## 核心能力
+
+- **统一事件信封与四级降噪**：内置 `suppress_non_dispatched_closed_task` 等默认降噪规则与临时静音（TTL <= 24h），规则与运行态持久化于 `~/.dsh/fs/router/{rules.yaml,state.yaml,_SCHEMA.md}`。
+- **四重防回声与三态急停**：支持来源中间态抑制（仅终态回推）、`causationId`/`correlationId`/`hop <= 2` 硬上限、LRU 去重、实体冷却熔断，以及 `normal` / `quiet` / `freeze` 三态全局开关（`freeze` 仅允许本地 owner 解除）。
+- **出站 Webhook 投递**：支持 HMAC-SHA256（`X-DSH-Timestamp` + `X-DSH-Signature`）、Bearer 与自定义鉴权头（密钥存于 `ctx.credentials('event-router/webhook')`），支持轻量字段映射模板，强制 `redirect: 'error'` 与 8s 超时，有界队列（200）+ 3 次指数退避重试，脱敏审计日志写入 `~/.dsh/ro/logs/event-router-webhook.jsonl`。
+- **粗粒度总控门面**：通过可选 `globalThis[Symbol.for(...)]` 桥接按需联动 `chief-of-staff`、`task-board` 与 `memorial`（缺失任意插件安全降级），注册 `dsh_pulse`、`dsh_inspect`、`dsh_act` 与 `dsh_propose`，在代码层强制执行 L1/L2/L3 权限红线（默认遵循 3A 策略：`dispatch_task` 走 L3 转提案并唤醒 owner，可在 `rules.yaml` 一键切换为白名单 L2 自动派单）。
+
+## 设置与本地控制端点
+
+在 **设置 → 事件路由** 查看运行概览、测试 Webhook 并切换三态急停（解除 `freeze` 需二次确认）。
+
+本地 owner 鉴权端点：
+
+- `GET /event-router/state`
+- `POST /event-router/mode`
+- `POST /event-router/webhook`
+- `POST /event-router/test-webhook`

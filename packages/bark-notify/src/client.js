@@ -54,6 +54,8 @@ window.__ModuleLoader__.load({
       notifyFinished: 'Conversation completions',
       notifyAcp: 'External ACP agent approvals and questions',
       notifyHerdr: 'Herdr terminal attention and errors',
+      delegatedToEventRouter: 'Route notifications via Event Router (avoid duplicates)',
+      delegatedHint: 'Direct Bark listeners are skipped when enabled; Event Router delivers deduplicated alerts.',
       delay: 'Delay',
       delayOff: 'Off',
       delaySeconds: 'Delay in seconds',
@@ -112,6 +114,8 @@ window.__ModuleLoader__.load({
       notifyFinished: '主对话回复完成',
       notifyAcp: '外部 ACP 智能体审批与提问',
       notifyHerdr: 'Herdr 终端待处理与出错提醒',
+      delegatedToEventRouter: '由事件路由统一降噪派发，避免重复推送',
+      delegatedHint: '开启后跳过直连监听，由事件路由统一去重与降噪后再通过 Bark 推送。',
       delay: '延迟推送',
       delayOff: '关闭',
       delaySeconds: '延迟秒数',
@@ -177,6 +181,7 @@ window.__ModuleLoader__.load({
       group: 'dsh',
       includeContent: true,
       openUrl: '',
+      delegatedToEventRouter: false,
       hasKey: false,
       maskedKey: '',
       keySource: 'none',
@@ -199,6 +204,7 @@ window.__ModuleLoader__.load({
         group: typeof s.group === 'string' ? s.group : DEFAULTS.group,
         includeContent: s.includeContent !== false,
         openUrl: typeof s.openUrl === 'string' ? s.openUrl : '',
+        delegatedToEventRouter: s.delegatedToEventRouter === true,
         hasKey: s.hasKey === true,
         maskedKey: typeof s.maskedKey === 'string' ? s.maskedKey : '',
         keySource: typeof s.keySource === 'string' ? s.keySource : 'none',
@@ -209,7 +215,7 @@ window.__ModuleLoader__.load({
     const DELAY_PRESETS = [0, 3, 10, 30]
     const MAX_DELAY_SECONDS = 600
 
-    const FIELDS = ['enabled', 'serverUrl', 'method', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'notifyHerdr', 'delayMs', 'sound', 'group', 'includeContent', 'openUrl']
+    const FIELDS = ['enabled', 'serverUrl', 'method', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'notifyHerdr', 'delayMs', 'sound', 'group', 'includeContent', 'openUrl', 'delegatedToEventRouter']
 
     return {
       inject: ['slots', 'locale'],
@@ -426,6 +432,10 @@ window.__ModuleLoader__.load({
 
             h('div', { className: 'bn-group-label' }, t('triggersTitle')),
             h('div', { className: 'bn-section' },
+              h('label', { className: 'bn-switch-row' },
+                h('span', null, t('delegatedToEventRouter')),
+                h(Switch, { checked: val.delegatedToEventRouter, disabled: busy, label: t('delegatedToEventRouter'), onChange: delegatedToEventRouter => patch({ delegatedToEventRouter }) })),
+              val.delegatedToEventRouter ? h('div', { className: 'bn-hint' }, t('delegatedHint')) : null,
               h('label', { className: 'bn-switch-row' },
                 h('span', null, t('notifyQuestions')),
                 h(Switch, { checked: val.notifyQuestions, disabled: busy, label: t('notifyQuestions'), onChange: notifyQuestions => patch({ notifyQuestions }) })),

@@ -415,6 +415,10 @@ export function createCosStore({ dshHome } = {}) {
         await ensureDeskDirs(id)
         const cur = await readInboxRaw(id)
         const normalized = normalizeInboxEntry({ ...entry, deskId: id })
+        if (normalized.dedupeKey) {
+          const dup = cur.find(item => item.dedupeKey === normalized.dedupeKey)
+          if (dup) return dup
+        }
         const coalesceable = (normalized.kind === 'turn_ready' || normalized.kind === 'needs_attention')
           && (normalized.taskId || normalized.sessionId)
         if (coalesceable) {
@@ -493,6 +497,27 @@ export function createCosStore({ dshHome } = {}) {
           const matchesTask = (cleanTaskId && item.taskId === cleanTaskId) || (cleanIdent && item.identifier === cleanIdent)
           if (!matchesTask) return item
           if (cleanExcludeSid && item.sessionId === cleanExcludeSid) return item
+          consumed += 1
+          return { ...item, consumedAt: now }
+        })
+        if (consumed > 0) await writeInboxRaw(id, next)
+        return { consumed, inbox: next }
+      })
+    },
+
+    consumeUnblockedForTask(deskId, { taskId = null, identifier = null } = {}) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await readInboxRaw(id)
+        const cleanTaskId = typeof taskId === 'string' && taskId.trim() ? taskId.trim() : null
+        const cleanIdent = typeof identifier === 'string' && identifier.trim() ? identifier.trim() : null
+        if (!cleanTaskId && !cleanIdent) return { consumed: 0, inbox: cur }
+        const now = Date.now()
+        let consumed = 0
+        const next = cur.map(item => {
+          if (item.kind !== 'task_unblocked' || item.consumedAt || item.dismissedAt) return item
+          const matchesTask = (cleanTaskId && item.taskId === cleanTaskId) || (cleanIdent && item.identifier === cleanIdent)
+          if (!matchesTask) return item
           consumed += 1
           return { ...item, consumedAt: now }
         })

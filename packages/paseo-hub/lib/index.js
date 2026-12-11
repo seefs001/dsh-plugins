@@ -171,6 +171,7 @@ export function apply(ctx, config) {
   })
   const toolCalls = new WeakMap()
   const outcomeWrites = new Map()
+  const settledOnFinishTool = new Set()
   const facetsBus = getSessionFacetsBus()
   const lifecycle = attachSessionLifecycleBus(ctx)
   let closing = false
@@ -181,6 +182,7 @@ export function apply(ctx, config) {
   }
 
   const clearTurnTracking = sessionId => {
+    settledOnFinishTool.delete(sessionId)
     connector?.clearSessionState(sessionId)
   }
 
@@ -292,6 +294,7 @@ export function apply(ctx, config) {
 
   ctx.effect(() => async () => {
     closing = true
+    settledOnFinishTool.clear()
     lifecycle.dispose()
     unregisterPaseoFacets?.()
     unregisterPaseoFacets = null
@@ -384,25 +387,61 @@ export function apply(ctx, config) {
 
   async function recordOutcome(sessionId, event) {
     try {
+      let settledStatus = null
+      let settledSummary = ''
       if (event.type === 'turn/start') {
+        settledOnFinishTool.delete(sessionId)
         await store.update(sessionId, run => ({ turns: (run.turns ?? 0) + 1, lastActivityAt: new Date().toISOString() }))
       } else if (event.type === 'tool/result') {
         await store.update(sessionId, () => ({ outcome: 'finished', finishedAt: new Date().toISOString(), lastActivityAt: new Date().toISOString() }))
         journal.add({ kind: 'run.finished', message: 'Hub accepted finish_execution', sessionId })
+        settledOnFinishTool.add(sessionId)
+        settledStatus = 'finished'
+        settledSummary = 'Hub accepted finish_execution'
       } else if (event.type === 'turn/end') {
         const reason = event.data?.reason
         const now = new Date().toISOString()
         if (reason?.kind === 'error') {
+          settledOnFinishTool.delete(sessionId)
           const message = reason.error?.message ?? 'DSH turn failed'
           await store.update(sessionId, () => ({ outcome: 'failed', lastError: message, lastActivityAt: now }))
           journal.add({ kind: 'run.failed', level: 'error', message: `Turn failed: ${message}`, sessionId })
+          settledStatus = 'failed'
+          settledSummary = message
         } else if (reason?.kind === 'aborted') {
+          settledOnFinishTool.delete(sessionId)
           await store.update(sessionId, () => ({ outcome: 'canceled', lastActivityAt: now }))
+          settledStatus = 'canceled'
+          settledSummary = 'DSH turn aborted'
         } else {
-          await store.update(sessionId, run => ({ outcome: run.outcome === 'finished' ? 'finished' : 'completed', lastError: null, lastActivityAt: now }))
+          const alreadySettled = settledOnFinishTool.delete(sessionId)
+          const updated = await store.update(sessionId, run => ({ outcome: run.outcome === 'finished' ? 'finished' : 'completed', lastError: null, lastActivityAt: now }))
+          if (!alreadySettled) {
+            settledStatus = updated?.outcome ?? 'completed'
+            settledSummary = 'DSH turn completed'
+          }
         }
       }
       emitFacetsChange()
+      if (settledStatus && !closing) {
+        const run = store?.bySession(sessionId)
+        const triggerName = typeof run?.title === 'string' && run.title.trim() ? run.title.trim() : (run?.key ?? '')
+        try {
+          ctx.emit?.('paseo-hub/run-settled', {
+            runId: run?.key ?? sessionId,
+            triggerName,
+            status: settledStatus,
+            sessionId,
+            summary: settledSummary,
+            cwd: run?.cwd ?? null,
+            turns: run?.turns ?? 0,
+            lastError: run?.lastError ?? null,
+            background: run?.background === true,
+            finishedAt: run?.finishedAt ?? null,
+            ts: Date.now(),
+          })
+        } catch {}
+      }
     } catch (error) {
       log('warn', `could not record the outcome of ${sessionId}: ${formatError(error)}`)
     }
@@ -439,6 +478,27 @@ export function apply(ctx, config) {
       value => finish(typeof value?.kind === 'string' ? value.kind : 'resolved'),
       () => finish('error'),
     )
+    if (!closing) {
+      const run = store?.bySession(sid)
+      const triggerName = typeof run?.title === 'string' && run.title.trim() ? run.title.trim() : (run?.key ?? '')
+      const attentionSummary = title ? `Waiting for ${kind}: ${title}` : `Run is waiting for ${kind}`
+      try {
+        ctx.emit?.('paseo-hub/run-attention', {
+          runId: run?.key ?? sid,
+          triggerName,
+          status: 'attention',
+          sessionId: sid,
+          summary: attentionSummary,
+          kind,
+          requestId,
+          toolName: toolName ?? null,
+          title: title ?? null,
+          reason: reason ?? null,
+          detail: detail ?? null,
+          ts: Date.now(),
+        })
+      } catch {}
+    }
     return outcome
   }
 

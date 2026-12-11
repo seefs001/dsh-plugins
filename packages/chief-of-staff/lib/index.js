@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { attachSessionLifecycleBus, setBoundedMap } from './session-lifecycle.js'
@@ -22,6 +22,7 @@ import {
   collectOverviewBucketsForDesk,
   findDeskByActiveSession,
   findDeskById,
+  getTaskDependencyInfo,
   isQuietBotResult,
   normalizeDesk,
   normalizeModelSelection,
@@ -54,6 +55,7 @@ export const SCHEDULE_PATH = '/chief-of-staff/schedule'
 export const SETTINGS_PATH = '/chief-of-staff/settings'
 export const MEMORIAL_PATH = '/chief-of-staff/memorial'
 export const TASK_ACTION_PATH = '/chief-of-staff/task-action'
+export const CHIEF_OF_STAFF_BRIDGE_KEY = Symbol.for('dsh-plugins.chief-of-staff.v1')
 
 const SOURCE_KIND = 'chief-of-staff'
 const AUTO_RELAY_SOURCE_KIND = 'chief-of-staff-auto-relay'
@@ -83,6 +85,17 @@ const ACP_CHUNK_SIZE = 64
 const MAX_ACP_SCAN_FILES = 200
 const CREATED_POLL_INTERVAL_MS = 100
 const CREATED_POLL_ATTEMPTS = 15
+const ACTIVE_DISPATCH_WINDOW_MS = 120_000
+const NEW_TASK_IDEMPOTENCY_TTL_MS = 60_000
+const NEW_TASK_IDEMPOTENCY_MAX = 200
+
+function normalizeTitleKey(title) {
+  return String(title ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function hashTitleKey(title) {
+  return createHash('sha256').update(normalizeTitleKey(title)).digest('hex').slice(0, 24)
+}
 
 class CosHttpError extends Error {
   constructor(message, status = 400, code = 'bad_request', extra = null) {
@@ -172,6 +185,7 @@ function parseCosActionDetails(raw) {
       const priority = cleanOptStr(item.priority, 16)
       const watch = item.watch === 'notify' ? 'notify' : (item.watch === 'inbox' ? 'inbox' : '')
       const branchName = cleanOptStr(item.branchName, 128)
+      const idempotencyKey = cleanOptStr(item.idempotencyKey, 160)
       let skills
       if (item.skills !== undefined) {
         const parsedSkills = parseDispatchSkills(item.skills)
@@ -191,7 +205,10 @@ function parseCosActionDetails(raw) {
         ...(priority ? { priority } : {}),
         ...(watch ? { watch } : {}),
         ...(item.useWorktree === true ? { useWorktree: true } : {}),
+        ...(item.force === true ? { force: true } : {}),
+        ...(item.allowDuplicate === true ? { allowDuplicate: true } : {}),
         ...(branchName ? { branchName } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
         ...(skills !== undefined ? { skills } : {}),
       })
     } else if (op === 'mark_done') {
@@ -628,6 +645,9 @@ export function apply(ctx) {
   const lastQuietAtByDesk = new Map()
   const dispatchTailByDesk = new Map()
   const lastDispatchAtByDesk = new Map()
+  const inFlightDispatches = new Map()
+  const inFlightActionCards = new Set()
+  const recentNewTaskDispatches = new Map()
   const lifecycle = attachSessionLifecycleBus(ctx)
   let boardUnsub = null
   let hydratedBoardRef = null
@@ -641,6 +661,59 @@ export function apply(ctx) {
 
   const getTaskBoard = () => ctx.get?.('taskBoard') ?? globalThis[TASK_BOARD_BRIDGE_KEY] ?? null
   const getMemorialBridge = () => ctx.get?.('memorial') ?? globalThis[MEMORIAL_BRIDGE_KEY] ?? null
+
+  const isDeskDispatched = async (deskId, payload, sid) => {
+    if (payload?.dispatchedBy === 'chief-of-staff' && payload?.deskId === deskId) return true
+    if (!sid) return false
+    const dispatches = await store.getDispatches(deskId)
+    return dispatches.some(d => d.sessionId === sid)
+  }
+
+  const isWorkerRunning = (sid, runtimeSnap = null) => {
+    if (!sid) return false
+    const sessions = runtimeSnap?.sessions && typeof runtimeSnap.sessions === 'object'
+      ? runtimeSnap.sessions
+      : runtimeSnap
+    if (sessions?.[sid]?.state === 'running') return true
+    const liveAgent = ctx.get?.('agents')?.get?.(sid)
+    return lifecycle.bus.isRunning(sid, liveAgent, ctx)
+  }
+
+  const isActiveDispatchRecord = (record, { now = Date.now(), runtimeSnap = null, archivedSet = null } = {}) => {
+    if (!record?.sessionId) return false
+    if (archivedSet?.has(record.sessionId)) return false
+    if (isWorkerRunning(record.sessionId, runtimeSnap)) return true
+    if (!record.settledAt && now - (record.createdAt ?? 0) < ACTIVE_DISPATCH_WINDOW_MS) return true
+    return false
+  }
+
+  const resolveBoardTask = (boardState, ref) => {
+    if (!boardState || !ref) return null
+    const raw = String(ref).trim()
+    if (!raw) return null
+    const projectKeyById = new Map((boardState.projects ?? []).map(p => [p.id, p.key || 'TASK']))
+    const lower = raw.toLowerCase()
+    const task = (boardState.tasks ?? []).find(t => {
+      if (t.id === raw) return true
+      const ident = `${projectKeyById.get(t.projectId) || 'TASK'}-${t.number}`
+      return ident === raw || ident.toLowerCase() === lower
+    }) ?? null
+    if (!task) return null
+    const identifier = `${projectKeyById.get(task.projectId) || 'TASK'}-${task.number}`
+    const stage = (boardState.stages ?? []).find(s => s.id === task.statusId) ?? null
+    return { task, identifier, stage }
+  }
+
+  const pruneNewTaskIdempotencyCache = (now = Date.now()) => {
+    for (const [k, entry] of recentNewTaskDispatches) {
+      if (!entry || entry.expiresAt <= now) recentNewTaskDispatches.delete(k)
+    }
+    while (recentNewTaskDispatches.size > NEW_TASK_IDEMPOTENCY_MAX) {
+      const oldest = recentNewTaskDispatches.keys().next().value
+      if (oldest === undefined) break
+      recentNewTaskDispatches.delete(oldest)
+    }
+  }
 
   const setActiveTurnMode = (sid, mode, deskId) => {
     if (!sid) return
@@ -1029,6 +1102,17 @@ export function apply(ctx) {
     })
     if (!targetDesk) return
 
+    const deskDispatched = await isDeskDispatched(targetDesk.id, payload, sid)
+    let stageCategory = typeof payload.stageCategory === 'string' ? payload.stageCategory : null
+    if (!stageCategory && !deskDispatched && payload.taskId) {
+      const tb = getTaskBoard()
+      const boardState = tb ? await tb.getState().catch(() => null) : null
+      const taskInfo = resolveBoardTask(boardState, payload.taskId)
+      stageCategory = taskInfo?.stage?.category ?? null
+    }
+    const isClosedTask = stageCategory === 'completed' || stageCategory === 'cancelled'
+    if (isClosedTask && !deskDispatched) return
+
     const ident = payload.identifier ?? payload.taskId ?? 'task'
     const summary = nextState === 'needs_attention'
       ? `${ident} needs attention (${payload.attentionReason ?? 'blocked'}${payload.detail ? `: ${cleanSingleLine(payload.detail, 80)}` : ''})`
@@ -1067,7 +1151,8 @@ export function apply(ctx) {
     cachedFullState = null
 
     if (!targetDesk.paused) {
-      const shouldWake = (
+      const suppressNonDispatchedTurnReady = !deskDispatched && nextState === 'ready'
+      const shouldWake = !suppressNonDispatchedTurnReady && (
         targetDesk.autoWakePolicy === 'active_relay'
         || (targetDesk.autoWakePolicy === 'passive_plus_urgent' && (payload.audience === 'owner' || payload.watch === 'notify'))
       )
@@ -1088,6 +1173,9 @@ export function apply(ctx) {
       projectId: payload.projectId ?? null,
     })
     if (!targetDesk) return
+
+    const deskDispatched = await isDeskDispatched(targetDesk.id, payload, sid)
+    if (!deskDispatched) return
 
     if (sid) {
       await store.markDispatchSettled(targetDesk.id, sid)
@@ -1151,6 +1239,63 @@ export function apply(ctx) {
     })
   }
 
+  const handleBoardTaskUnblocked = async payload => {
+    if (closed || !payload || typeof payload !== 'object' || !payload.taskId) return
+    await ensureReady()
+    const sortedDeps = Array.isArray(payload.dependsOn)
+      ? [...new Set(payload.dependsOn.filter(id => typeof id === 'string' && id.trim()))].toSorted()
+      : []
+    const depsHash = typeof payload.depsHash === 'string' && payload.depsHash.trim()
+      ? payload.depsHash.trim()
+      : shortHash(sortedDeps.join(','))
+    const dedupeKey = typeof payload.dedupeKey === 'string' && payload.dedupeKey.trim()
+      ? payload.dedupeKey.trim()
+      : `unblocked:${payload.taskId}:${depsHash}`
+    if (!trackSeenEvent(dedupeKey)) return
+
+    const targetDesk = resolveDeskForEvent(registry, {
+      deskId: payload.deskId ?? null,
+      projectId: payload.projectId ?? null,
+    })
+    if (!targetDesk) return
+
+    const existingInbox = await store.getInbox(targetDesk.id)
+    if (existingInbox.some(e => e.kind === 'task_unblocked' && e.dedupeKey === dedupeKey)) return
+
+    const ident = payload.identifier ?? payload.taskId ?? 'task'
+    const doneIds = Array.isArray(payload.completedBy)
+      ? payload.completedBy.map(d => d?.identifier || d?.id).filter(Boolean).join(', ')
+      : ''
+    const summary = doneIds
+      ? `${ident} is unblocked and ready to dispatch (completed: ${doneIds})`
+      : `${ident} is unblocked and ready to dispatch`
+
+    await store.appendInbox(targetDesk.id, {
+      kind: 'task_unblocked',
+      deskId: targetDesk.id,
+      audience: 'coordinator_only',
+      taskId: payload.taskId ?? null,
+      identifier: payload.identifier ?? null,
+      title: payload.title ?? null,
+      projectId: payload.projectId ?? null,
+      sessionId: null,
+      summary,
+      watch: 'inbox',
+      dedupeKey,
+      ts: payload.ts ?? Date.now(),
+    })
+    cachedFullState = null
+    bumpRuntimeMetaRev()
+
+    if (!targetDesk.paused) {
+      const shouldWake = (
+        targetDesk.autoWakePolicy === 'active_relay'
+        || targetDesk.autoWakePolicy === 'passive_plus_urgent'
+      )
+      if (shouldWake) scheduleAutoRelay(targetDesk, summary)
+    }
+  }
+
   const logAsyncError = (label, err) => {
     ctx.logger?.warn?.(`chief-of-staff: ${label} failed: ${err?.message ?? err}`)
   }
@@ -1162,6 +1307,7 @@ export function apply(ctx) {
     boardUnsub = tb.onEvent((eventName, payload) => {
       if (eventName === 'task-board/session-state-changed') handleBoardStateChanged(payload).catch(err => logAsyncError('session-state-changed', err))
       else if (eventName === 'task-board/task-completed') handleBoardTaskCompleted(payload).catch(err => logAsyncError('task-completed', err))
+      else if (eventName === 'task-board/task-unblocked') handleBoardTaskUnblocked(payload).catch(err => logAsyncError('task-unblocked', err))
       else if (eventName === 'task-board/routine-due') handleRoutineDue(payload).catch(err => logAsyncError('routine-due', err))
     })
   }
@@ -1169,6 +1315,7 @@ export function apply(ctx) {
 
   ctx.on?.('task-board/session-state-changed', payload => { handleBoardStateChanged(payload).catch(err => logAsyncError('session-state-changed', err)) })
   ctx.on?.('task-board/task-completed', payload => { handleBoardTaskCompleted(payload).catch(err => logAsyncError('task-completed', err)) })
+  ctx.on?.('task-board/task-unblocked', payload => { handleBoardTaskUnblocked(payload).catch(err => logAsyncError('task-unblocked', err)) })
   ctx.on?.('task-board/routine-due', payload => { handleRoutineDue(payload).catch(err => logAsyncError('routine-due', err)) })
 
   const resolveDeskCwd = async desk => {
@@ -1710,99 +1857,360 @@ export function apply(ctx) {
       if (!parsedSkills.ok) throw new CosHttpError(parsedSkills.error, 400, 'invalid_skills')
       dispatchSkills = parsedSkills.skills
     }
-    const isExistingTask = Boolean(opts.taskId ?? opts.task)
-    let taskId = opts.taskId ?? opts.task ?? null
-    let resolvedProjectId = opts.projectId ?? opts.project ?? targetDesk.defaultProjectId ?? null
-    if (!taskId && typeof opts.title === 'string' && opts.title.trim()) {
-      const created = await tb.runOp({
-        action: 'create_task',
-        title: opts.title.trim(),
-        ...(opts.description ? { description: String(opts.description) } : {}),
-        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
-        ...(opts.priority ? { priority: opts.priority } : {}),
-      }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId })
-      taskId = created?.result?.task?.id ?? null
-      resolvedProjectId = created?.result?.task?.projectId ?? resolvedProjectId
+    const rawTaskRef = opts.taskId ?? opts.task ?? null
+    const isExistingTask = Boolean(rawTaskRef)
+    const cleanTitle = typeof opts.title === 'string' ? opts.title.trim() : ''
+    if (!isExistingTask && !cleanTitle) {
+      throw new CosHttpError('taskId (or title to create a new task) is required', 400, 'missing_task')
     }
-    if (!taskId) throw new CosHttpError('taskId (or title to create a new task) is required', 400, 'missing_task')
+    const allowDuplicate = opts.allowDuplicate === true
+    let resolvedProjectId = opts.projectId ?? opts.project ?? targetDesk.defaultProjectId ?? null
+    const initialBoardState = await tb.getState().catch(() => null)
+    const preMatched = isExistingTask ? resolveBoardTask(initialBoardState, rawTaskRef) : null
+    const canonicalTaskId = isExistingTask ? (preMatched?.task?.id ?? String(rawTaskRef).trim()) : null
+    const explicitIdemKey = typeof opts.idempotencyKey === 'string' && opts.idempotencyKey.trim()
+      ? opts.idempotencyKey.trim().slice(0, 160)
+      : ''
+    const idemKey = !isExistingTask
+      ? (explicitIdemKey
+          ? `idem:${targetDesk.id}:${explicitIdemKey}`
+          : `new:${targetDesk.id}:${resolvedProjectId ?? ''}:${hashTitleKey(cleanTitle)}`)
+      : ''
+    const lockKey = isExistingTask ? `task:${canonicalTaskId}` : idemKey
 
-    let explicitCwd = typeof opts.cwd === 'string' && opts.cwd.trim() ? opts.cwd.trim() : null
-    if (!explicitCwd) {
-      const boardState = await tb.getState().catch(() => null)
-      const matchedTask = (boardState?.tasks ?? []).find(t => t.id === taskId || `${(boardState?.projects ?? []).find(p => p.id === t.projectId)?.key}-${t.number}` === taskId)
-      if (matchedTask) {
-        resolvedProjectId = matchedTask.projectId ?? resolvedProjectId
-        const proj = (boardState?.projects ?? []).find(p => p.id === matchedTask.projectId)
-        if (proj?.cwd) explicitCwd = proj.cwd
+    if (!isExistingTask && !allowDuplicate) {
+      pruneNewTaskIdempotencyCache()
+      const inflight = inFlightDispatches.get(lockKey)
+      if (inflight) {
+        try {
+          const existing = await inflight
+          if (existing?.ok) return { ...existing, deduplicated: true }
+        } catch {}
       }
-      if (!explicitCwd) {
-        if (targetDesk.cwd) explicitCwd = targetDesk.cwd
-        else {
-          explicitCwd = store.deskDirOf(targetDesk.id)
-          await mkdir(explicitCwd, { recursive: true })
+      const cached = recentNewTaskDispatches.get(idemKey)
+      if (cached && cached.expiresAt > Date.now()) {
+        return { ...cached.result, deduplicated: true }
+      }
+    }
+
+    if (isExistingTask && !allowDuplicate) {
+      while (inFlightDispatches.has(lockKey)) {
+        const inflight = inFlightDispatches.get(lockKey)
+        const inflightRes = await inflight.catch(() => null)
+        if (inflightRes?.sessionId) {
+          const dupIdent = inflightRes.identifier ?? inflightRes.taskId ?? canonicalTaskId
+          throw new CosHttpError(
+            `duplicate_active_dispatch: ${dupIdent} already has an active worker (${inflightRes.sessionId}). Steer the existing worker or pass allowDuplicate: true.`,
+            409,
+            'duplicate_active_dispatch',
+            {
+              taskId: inflightRes.taskId ?? canonicalTaskId,
+              identifier: dupIdent,
+              sessionId: inflightRes.sessionId,
+              deskId: inflightRes.deskId ?? targetDesk.id,
+            },
+          )
         }
       }
     }
 
-    const mode = opts.mode === 'blank' ? 'blank' : 'brief'
-    const pointerBrief = typeof opts.brief === 'string' && opts.brief.trim()
-      ? opts.brief.trim()
-      : (typeof opts.prompt === 'string' && opts.prompt.trim() ? opts.prompt.trim() : undefined)
-    const finalPrompt = mode !== 'blank' && pointerBrief
-      ? prependSkillsToPrompt(pointerBrief, dispatchSkills)
-      : undefined
-    const modelSel = opts.modelSelection ?? targetDesk.defaultWorkerModelSelection ?? undefined
-    const roleId = opts.roleId ?? targetDesk.defaultRoleId ?? undefined
+    const executeLockedDispatch = async () => {
+      let taskId = rawTaskRef
+      if (!isExistingTask) {
+        if (!allowDuplicate) {
+          pruneNewTaskIdempotencyCache()
+          const cached = recentNewTaskDispatches.get(idemKey)
+          if (cached && cached.expiresAt > Date.now()) {
+            return { ...cached.result, deduplicated: true }
+          }
+        }
+        const created = await tb.runOp({
+          action: 'create_task',
+          title: cleanTitle,
+          ...(opts.description ? { description: String(opts.description) } : {}),
+          ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+          ...(opts.priority ? { priority: opts.priority } : {}),
+        }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId })
+        taskId = created?.result?.task?.id ?? null
+        resolvedProjectId = created?.result?.task?.projectId ?? resolvedProjectId
+      }
+      if (!taskId) throw new CosHttpError('taskId (or title to create a new task) is required', 400, 'missing_task')
 
-    await acquireDispatchSlot(targetDesk.id)
+      const boardState = await tb.getState().catch(() => initialBoardState)
+      const projectKeyById = new Map((boardState?.projects ?? []).map(p => [p.id, p.key || 'TASK']))
+      const matchedInfo = resolveBoardTask(boardState, taskId)
+      const matchedTask = matchedInfo?.task ?? null
+      const matchedIdent = matchedInfo?.identifier ?? null
+      const effectiveTaskId = matchedTask?.id ?? String(taskId).trim()
 
-    const started = await tb.startTaskSession({
-      taskId,
-      mode,
-      ...(finalPrompt ? { prompt: finalPrompt } : {}),
-      ...(explicitCwd ? { cwd: explicitCwd } : {}),
-      ...(modelSel ? { modelSelection: modelSel } : {}),
-      ...(roleId ? { roleId } : {}),
-      ...(opts.useWorktree === true ? { useWorktree: true } : {}),
-      ...(opts.branchName ? { branchName: opts.branchName } : {}),
-      dispatchedBy: 'chief-of-staff',
-      deskId: targetDesk.id,
-      dispatchDepth: nextDepth,
-      watch: opts.watch === 'notify' ? 'notify' : 'inbox',
-      lang: opts.lang === 'en' ? 'en' : 'zh',
-    })
+      const [allDispatches, runtimeSnap] = await Promise.all([
+        store.getAllDispatches(registry),
+        typeof tb.getRuntimeSnapshot === 'function'
+          ? Promise.resolve(tb.getRuntimeSnapshot()).catch(() => null)
+          : Promise.resolve(null),
+      ])
+      const archivedSet = new Set(ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? [])
+      const now = Date.now()
 
-    await store.recordDispatch(targetDesk.id, {
-      sessionId: started.sessionId,
-      deskId: targetDesk.id,
-      taskId: started.taskId,
-      identifier: started.identifier,
-      projectId: resolvedProjectId,
-      dispatchDepth: started.dispatchDepth,
-      watch: started.watch,
-    })
+      if (isExistingTask && !allowDuplicate) {
+        let activeDispatch = null
+        for (let i = allDispatches.length - 1; i >= 0; i -= 1) {
+          const rec = allDispatches[i]
+          const matchesTarget = rec.taskId === effectiveTaskId
+            || (matchedIdent && rec.identifier === matchedIdent)
+            || rec.taskId === String(taskId).trim()
+          if (!matchesTarget) continue
+          if (isActiveDispatchRecord(rec, { now, runtimeSnap, archivedSet })) {
+            activeDispatch = rec
+            break
+          }
+        }
+        if (activeDispatch) {
+          const dupIdent = matchedIdent ?? activeDispatch.identifier ?? effectiveTaskId
+          throw new CosHttpError(
+            `duplicate_active_dispatch: ${dupIdent} already has an active worker (${activeDispatch.sessionId}). Steer the existing worker or pass allowDuplicate: true.`,
+            409,
+            'duplicate_active_dispatch',
+            {
+              taskId: effectiveTaskId,
+              identifier: dupIdent,
+              sessionId: activeDispatch.sessionId,
+              deskId: activeDispatch.deskId ?? targetDesk.id,
+            },
+          )
+        }
+      }
 
-    if (isExistingTask) {
-      await store.consumeNeedsAttentionForTask(targetDesk.id, {
+      if (matchedTask && opts.force !== true) {
+        const depInfo = getTaskDependencyInfo(boardState, matchedTask)
+        if (depInfo.isBlockedByDeps) {
+          const taskIdent = `${projectKeyById.get(matchedTask.projectId) || 'TASK'}-${matchedTask.number}`
+          const unresolvedDependsOn = depInfo.unresolvedDependsOn.map(d => ({
+            id: d.id,
+            identifier: d.identifier,
+            title: d.title,
+            stage: d.stage,
+            category: d.category,
+          }))
+          const cancelledDependsOn = depInfo.cancelledDependsOn.map(d => ({
+            id: d.id,
+            identifier: d.identifier,
+            title: d.title,
+            stage: d.stage,
+            category: d.category,
+          }))
+          const summaryText = unresolvedDependsOn.map(d => `${d.identifier} (${d.stage || d.category})`).join(', ')
+          throw new CosHttpError(
+            `unmet_dependencies: ${taskIdent} has ${unresolvedDependsOn.length} unresolved prerequisite(s): ${summaryText}. Pass force: true to override.`,
+            409,
+            'unmet_dependencies',
+            {
+              taskId: matchedTask.id,
+              identifier: taskIdent,
+              unresolvedDependsOn,
+              cancelledDependsOn,
+            },
+          )
+        }
+      }
+
+      let explicitCwd = typeof opts.cwd === 'string' && opts.cwd.trim() ? opts.cwd.trim() : null
+      if (!explicitCwd) {
+        if (matchedTask) {
+          resolvedProjectId = matchedTask.projectId ?? resolvedProjectId
+          const proj = (boardState?.projects ?? []).find(p => p.id === matchedTask.projectId)
+          if (proj?.cwd) explicitCwd = proj.cwd
+        }
+        if (!explicitCwd) {
+          if (targetDesk.cwd) explicitCwd = targetDesk.cwd
+          else {
+            explicitCwd = store.deskDirOf(targetDesk.id)
+            await mkdir(explicitCwd, { recursive: true })
+          }
+        }
+      }
+
+      const cwdConflicts = []
+      if (opts.useWorktree !== true && explicitCwd) {
+        const normTargetCwd = explicitCwd.replace(/\/+$/, '')
+        const projectCwdById = new Map((boardState?.projects ?? []).map(p => [p.id, p.cwd || '']))
+        for (const rec of allDispatches) {
+          if (!isActiveDispatchRecord(rec, { now, runtimeSnap, archivedSet })) continue
+          const liveSess = ctx.get?.('agents')?.get?.(rec.sessionId)?.session ?? ctx.get?.('sessions')?.get?.(rec.sessionId)
+          let workerCwd = typeof liveSess?.header?.cwd === 'string' && liveSess.header.cwd.trim()
+            ? liveSess.header.cwd.trim()
+            : ''
+          if (!workerCwd && rec.useWorktree !== true) {
+            workerCwd = rec.cwd || (rec.projectId ? projectCwdById.get(rec.projectId) || '' : '')
+          }
+          if (!workerCwd) continue
+          if (workerCwd.replace(/\/+$/, '') === normTargetCwd) {
+            cwdConflicts.push({
+              sessionId: rec.sessionId,
+              taskId: rec.taskId ?? null,
+              identifier: rec.identifier ?? null,
+              deskId: rec.deskId ?? null,
+            })
+          }
+        }
+      }
+
+      const mode = opts.mode === 'blank' ? 'blank' : 'brief'
+      const pointerBrief = typeof opts.brief === 'string' && opts.brief.trim()
+        ? opts.brief.trim()
+        : (typeof opts.prompt === 'string' && opts.prompt.trim() ? opts.prompt.trim() : undefined)
+      const finalPrompt = mode !== 'blank' && pointerBrief
+        ? prependSkillsToPrompt(pointerBrief, dispatchSkills)
+        : undefined
+      const modelSel = opts.modelSelection ?? targetDesk.defaultWorkerModelSelection ?? undefined
+      const roleId = opts.roleId ?? targetDesk.defaultRoleId ?? undefined
+
+      await acquireDispatchSlot(targetDesk.id)
+
+      const started = await tb.startTaskSession({
+        taskId,
+        mode,
+        ...(finalPrompt ? { prompt: finalPrompt } : {}),
+        ...(explicitCwd ? { cwd: explicitCwd } : {}),
+        ...(modelSel ? { modelSelection: modelSel } : {}),
+        ...(roleId ? { roleId } : {}),
+        ...(opts.useWorktree === true ? { useWorktree: true } : {}),
+        ...(opts.branchName ? { branchName: opts.branchName } : {}),
+        dispatchedBy: 'chief-of-staff',
+        deskId: targetDesk.id,
+        dispatchDepth: nextDepth,
+        watch: opts.watch === 'notify' ? 'notify' : 'inbox',
+        lang: opts.lang === 'en' ? 'en' : 'zh',
+      })
+
+      await store.recordDispatch(targetDesk.id, {
+        sessionId: started.sessionId,
+        deskId: targetDesk.id,
         taskId: started.taskId,
         identifier: started.identifier,
-        excludeSessionId: started.sessionId,
+        projectId: resolvedProjectId,
+        cwd: started.cwd ?? explicitCwd ?? null,
+        useWorktree: opts.useWorktree === true,
+        dispatchDepth: started.dispatchDepth,
+        watch: started.watch,
       })
-      cachedFullState = null
+
+      if (isExistingTask) {
+        await store.consumeNeedsAttentionForTask(targetDesk.id, {
+          taskId: started.taskId,
+          identifier: started.identifier,
+          excludeSessionId: started.sessionId,
+        })
+        await store.consumeUnblockedForTask(targetDesk.id, {
+          taskId: started.taskId,
+          identifier: started.identifier,
+        })
+        cachedFullState = null
+      }
+
+      const dispatchResult = {
+        ok: true,
+        deskId: targetDesk.id,
+        taskId: started.taskId,
+        identifier: started.identifier,
+        sessionId: started.sessionId,
+        cwd: started.cwd,
+        watch: started.watch,
+        dispatchDepth: started.dispatchDepth,
+        dispatchedBy: started.dispatchedBy,
+        ...(finalPrompt ? { skills: dispatchSkills } : {}),
+        ...(cwdConflicts.length > 0
+          ? {
+              warnings: [{
+                code: 'concurrent_same_cwd',
+                message: `${cwdConflicts.length} active non-worktree worker(s) already running in ${explicitCwd}; consider useWorktree: true to avoid file edit collisions.`,
+                cwd: explicitCwd,
+                conflictingWorkers: cwdConflicts,
+              }],
+            }
+          : {}),
+      }
+
+      if (!isExistingTask && idemKey) {
+        pruneNewTaskIdempotencyCache()
+        recentNewTaskDispatches.set(idemKey, {
+          result: dispatchResult,
+          expiresAt: Date.now() + NEW_TASK_IDEMPOTENCY_TTL_MS,
+        })
+      }
+
+      return dispatchResult
     }
 
-    return {
-      ok: true,
-      deskId: targetDesk.id,
-      taskId: started.taskId,
-      identifier: started.identifier,
-      sessionId: started.sessionId,
-      cwd: started.cwd,
-      watch: started.watch,
-      dispatchDepth: started.dispatchDepth,
-      dispatchedBy: started.dispatchedBy,
-      ...(finalPrompt ? { skills: dispatchSkills } : {}),
+    const runPromise = executeLockedDispatch()
+    inFlightDispatches.set(lockKey, runPromise)
+    try {
+      return await runPromise
+    } finally {
+      if (inFlightDispatches.get(lockKey) === runPromise) {
+        inFlightDispatches.delete(lockKey)
+      }
     }
+  }
+
+  const steerWorker = async (opts = {}, callerSessionId = null) => {
+    await ensureReady()
+    const tb = getTaskBoard()
+    if (!tb) throw new CosHttpError('dsh-task-board service is not active', 503, 'board_unavailable')
+    const message = typeof opts.message === 'string' ? opts.message.trim() : ''
+    if (!message) throw new CosHttpError('message is required', 400, 'missing_message')
+    const targetDesk = resolveTargetDesk(opts, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const cleanSid = typeof opts.sessionId === 'string' ? opts.sessionId.trim() : ''
+    const cleanTask = typeof (opts.taskId ?? opts.task) === 'string' ? String(opts.taskId ?? opts.task).trim() : ''
+    if (!cleanSid && !cleanTask) {
+      throw new CosHttpError('sessionId or taskId is required', 400, 'missing_target')
+    }
+    const dispatches = await store.getDispatches(targetDesk.id)
+    const boardState = await tb.getState().catch(() => null)
+    const matchedTaskInfo = cleanTask ? resolveBoardTask(boardState, cleanTask) : null
+    let matchedDispatch = null
+    for (let i = dispatches.length - 1; i >= 0; i -= 1) {
+      const rec = dispatches[i]
+      if (cleanSid && rec.sessionId !== cleanSid) continue
+      if (cleanTask) {
+        const matchesTask = rec.taskId === cleanTask
+          || rec.identifier === cleanTask
+          || (matchedTaskInfo && (rec.taskId === matchedTaskInfo.task.id || rec.identifier === matchedTaskInfo.identifier))
+        if (!matchesTask) continue
+      }
+      matchedDispatch = rec
+      break
+    }
+    if (opts.verifyDispatched !== false && !matchedDispatch) {
+      throw new CosHttpError(
+        'Target worker session/task is not in this desk dispatch whitelist',
+        403,
+        'worker_not_whitelisted',
+      )
+    }
+    const targetSessionId = cleanSid || matchedDispatch?.sessionId || ''
+    const targetTaskId = matchedTaskInfo?.task?.id ?? matchedDispatch?.taskId ?? (cleanTask || '')
+    const archivedSet = new Set(ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? [])
+    if (targetSessionId && archivedSet.has(targetSessionId)) {
+      throw new CosHttpError('Target worker session is archived', 409, 'session_archived', { sessionId: targetSessionId })
+    }
+    if (opts.allowClosed !== true && targetTaskId && boardState) {
+      const taskInfo = resolveBoardTask(boardState, targetTaskId)
+      const category = taskInfo?.stage?.category ?? null
+      if (category === 'completed' || category === 'cancelled') {
+        throw new CosHttpError(
+          `Cannot steer worker for closed task ${taskInfo.identifier} (${category})`,
+          409,
+          'task_already_closed',
+          { taskId: taskInfo.task.id, identifier: taskInfo.identifier, stageCategory: category },
+        )
+      }
+    }
+    return tb.steerTaskSession({
+      ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+      ...(targetTaskId ? { taskId: targetTaskId } : {}),
+      message,
+    })
   }
 
   const inspectWorker = async ({ sessionId, taskId, limit } = {}, callerSessionId = null) => {
@@ -2158,12 +2566,26 @@ export function apply(ctx) {
     throw new CosHttpError(`Unsupported desks action "${action}"`, 400, 'unsupported_action')
   }
 
-  const createLinkedMemorial = async ({ deskId, title, summary, options = [], taskId = null } = {}, callerSessionId = null) => {
+  const createLinkedMemorial = async ({
+    deskId,
+    title,
+    summary,
+    body = '',
+    options = [],
+    taskId = null,
+    linkedTaskId = null,
+    decisionPrompt = '',
+    multiSelect = false,
+    author = 'agent',
+    impact = '',
+    unverified = '',
+  } = {}, callerSessionId = null) => {
     await ensureReady()
     const targetDesk = resolveTargetDesk({ deskId }, callerSessionId)
     const cleanTitle = typeof title === 'string' ? title.trim() : ''
     if (!cleanTitle) throw new CosHttpError('title is required', 400, 'missing_title')
     const cleanSummary = String(summary ?? '').trim()
+    const resolvedTaskId = taskId ?? linkedTaskId ?? null
     const isoDate = new Date().toISOString().slice(0, 10)
     const sessionId = callerSessionId ?? targetDesk.activeSessionId ?? ''
     const workspacePath = await resolveDeskCwd(targetDesk).catch(() => null)
@@ -2191,15 +2613,21 @@ export function apply(ctx) {
       const created = await memorialBridge.createMemorial({
         title: cleanTitle,
         summary: cleanSummary || cleanTitle,
-        body: bodyParts.join('\n'),
+        body: typeof body === 'string' && body.trim() ? body.trim() : bodyParts.join('\n'),
         options: cleanOptions,
+        ...(typeof decisionPrompt === 'string' && decisionPrompt.trim() ? { decisionPrompt: decisionPrompt.trim() } : {}),
+        ...(multiSelect === true ? { multiSelect: true } : {}),
+        ...(typeof impact === 'string' && impact.trim() ? { impact: impact.trim() } : {}),
+        ...(typeof unverified === 'string' && unverified.trim() ? { unverified: unverified.trim() } : {}),
+        ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
         sessionId,
         workspacePath: workspacePath ?? '',
-        author: 'agent',
+        author: typeof author === 'string' && author.trim() ? author.trim() : 'agent',
       }, {
-        author: 'agent',
+        author: typeof author === 'string' && author.trim() ? author.trim() : 'agent',
         sessionId,
         cwd: workspacePath ?? '',
+        ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
       })
       memId = created?.memId ?? created?.id ?? null
       briefPath = created?.briefPath ?? (memId ? join(store.home, 'fs', 'memorials', memId, 'brief.md') : null)
@@ -2267,17 +2695,17 @@ export function apply(ctx) {
 
     let linkedTask = null
     const tb = getTaskBoard()
-    if (tb && taskId && memId) {
+    if (tb && resolvedTaskId && memId) {
       try {
         const res = await tb.runOp({
           action: 'link_resource',
-          taskId,
+          taskId: resolvedTaskId,
           kind: 'memorial',
           ref: memId,
           subtype: 'doc',
           title: cleanTitle,
         }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId })
-        linkedTask = res?.result?.task?.id ?? taskId
+        linkedTask = res?.result?.task?.id ?? resolvedTaskId
       } catch {}
     }
     return {
@@ -2608,7 +3036,7 @@ export function apply(ctx) {
       if (modeEntry?.mode === 'reply-only') {
         return {
           kind: 'deny',
-          reason: 'REPLY_ONLY: Wiki lint runs without tools; output only the structured JSON tidy-up plan.',
+          reason: 'REPLY_ONLY: This turn runs without tools; respond directly without calling any tools.',
         }
       }
       if (modeEntry?.mode === 'auto-relay' && AUTO_RELAY_DENIED_TOOLS.has(exec.name)) {
@@ -2640,7 +3068,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_overview',
-      description: 'Read live radar scoped strictly to the current Chief of Staff desk: needs-attention items, running workers, idle-started tasks, ready items, unconsumed inbox delta, due routines, retro candidates, and desk Wiki index.',
+      description: 'Read live radar scoped strictly to the current Chief of Staff desk: needs-attention items, unblocked todo tasks, running workers, idle-started tasks, ready items, unconsumed inbox delta, due routines, retro candidates, and desk Wiki index.',
       isConcurrencySafe: () => true,
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
@@ -2656,7 +3084,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_dispatch',
-      description: 'Dispatch a deliverable task from the current Chief of Staff desk into a fresh task-bound DSH session routed to project or desk cwd (with logical desk ownership across shifts). Pass concise context pointers in brief rather than pasting full docs.',
+      description: 'Dispatch a deliverable task, verification, or standalone read-only fault investigation from the current Chief of Staff desk into a fresh task-bound DSH session routed to project or desk cwd (with logical desk ownership across shifts). Pass concise context pointers in brief rather than pasting full docs.',
       parameters: {
         type: 'object',
         properties: {
@@ -2675,6 +3103,9 @@ export function apply(ctx) {
           roleId: { type: 'string', description: 'Optional role id to assign to the worker session.' },
           useWorktree: { type: 'boolean', description: 'Launch worker in an isolated git worktree.' },
           branchName: { type: 'string', description: 'Optional branch name when useWorktree is true.' },
+          force: { type: 'boolean', description: 'Override unmet prerequisite dependencies (unmet_dependencies) and dispatch anyway.' },
+          allowDuplicate: { type: 'boolean', description: 'Allow dispatching another worker even when this task already has an active worker.' },
+          idempotencyKey: { type: 'string', description: 'Optional deduplication key (60s window) when creating and dispatching a new task.' },
           modelSelection: {
             type: 'object',
             properties: {
@@ -2694,7 +3125,20 @@ export function apply(ctx) {
       },
       async execute(args, exec) {
         const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
-        return dispatchTask(args ?? {}, sid)
+        try {
+          return await dispatchTask(args ?? {}, sid)
+        } catch (err) {
+          if (err instanceof CosHttpError && (err.code === 'unmet_dependencies' || err.code === 'duplicate_active_dispatch')) {
+            return {
+              ok: false,
+              error: err.code,
+              code: err.code,
+              message: err.message,
+              ...err.extra,
+            }
+          }
+          throw err
+        }
       },
     }), 'chief-of-staff: cos_dispatch tool')
 
@@ -2863,7 +3307,10 @@ export function apply(ctx) {
           ...(item.priority ? { priority: item.priority } : {}),
           ...(item.watch ? { watch: item.watch } : {}),
           ...(item.useWorktree === true ? { useWorktree: true } : {}),
+          ...(item.force === true ? { force: true } : {}),
+          ...(item.allowDuplicate === true ? { allowDuplicate: true } : {}),
           ...(item.branchName ? { branchName: item.branchName } : {}),
+          ...(item.idempotencyKey ? { idempotencyKey: item.idempotencyKey } : {}),
           ...(item.skills !== undefined ? { skills: item.skills } : {}),
         }, callerSessionId)
         return toJsonClean({
@@ -2961,6 +3408,230 @@ export function apply(ctx) {
         openPhases: ['partial', 'failed'],
         statusGuidance: 'These Chief of Staff action card receipts reflect direct owner-approved executions. Use these receipts as truth and do not re-run items that already succeeded.',
         statusFields: ['deskId', 'results', 'completedCount', 'failedCount', 'totalCount'],
+        async reconcile(agent, proposal) {
+          if (closed) return
+          await ensureReady()
+          const view = acCtx.actionCards.view?.(agent.session)
+          const prevDecision = view?.decisions && Object.hasOwn(view.decisions, proposal.cardId)
+            ? view.decisions[proposal.cardId]
+            : undefined
+          if (prevDecision?.phase === 'done' || prevDecision?.phase === 'dismissed') return
+          const callerSid = agent?.session?.id ?? null
+          const cardKey = `${callerSid || 'unknown'}:${proposal.cardId}`
+          if (prevDecision?.phase === 'running' && inFlightActionCards.has(cardKey)) return
+          const staleRunning = prevDecision?.phase === 'running' && !inFlightActionCards.has(cardKey)
+          const prevResults = prevDecision?.data?.results && typeof prevDecision.data.results === 'object' && !Array.isArray(prevDecision.data.results)
+            ? prevDecision.data.results
+            : {}
+          const results = {}
+          for (const [k, v] of Object.entries(prevResults)) {
+            if (v && typeof v === 'object' && !Array.isArray(v)) results[k] = toJsonClean(v)
+          }
+          const details = proposal.details
+          const resolvedDesk = resolveTargetDesk({ deskId: details.deskId }, callerSid)
+          const targetDeskId = resolvedDesk?.id ?? details.deskId ?? registry.defaultDeskId
+          const tb = getTaskBoard()
+          const [boardState, runtimeSnap, allDispatches] = await Promise.all([
+            tb ? tb.getState().catch(() => null) : Promise.resolve(null),
+            tb && typeof tb.getRuntimeSnapshot === 'function'
+              ? Promise.resolve(tb.getRuntimeSnapshot()).catch(() => null)
+              : Promise.resolve(null),
+            store.getAllDispatches(registry),
+          ])
+          const archivedSet = new Set(ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? [])
+          const now = Date.now()
+          pruneNewTaskIdempotencyCache(now)
+
+          const otherSuccesses = []
+          for (const [otherCardId, otherDecision] of Object.entries(view?.decisions ?? {})) {
+            if (otherCardId === proposal.cardId || otherDecision?.action !== 'cos_action') continue
+            const otherResMap = otherDecision?.data?.results
+            if (!otherResMap || typeof otherResMap !== 'object' || Array.isArray(otherResMap)) continue
+            const otherProposal = view?.proposals && Object.hasOwn(view.proposals, otherCardId)
+              ? view.proposals[otherCardId]
+              : null
+            const otherItemsById = new Map(
+              (Array.isArray(otherProposal?.details?.actions) ? otherProposal.details.actions : [])
+                .filter(a => a && typeof a.id === 'string')
+                .map(a => [a.id, a]),
+            )
+            for (const [itemId, res] of Object.entries(otherResMap)) {
+              if (!res || res.ok !== true) continue
+              const srcItem = otherItemsById.get(itemId) ?? null
+              otherSuccesses.push({
+                cardId: otherCardId,
+                op: srcItem?.op ?? null,
+                taskId: res.taskId ?? srcItem?.taskId ?? null,
+                identifier: res.identifier ?? srcItem?.identifier ?? null,
+                normTitle: srcItem?.title ? normalizeTitleKey(srcItem.title) : '',
+                sessionId: res.sessionId ?? res.reconciledFromSessionId ?? null,
+                summary: typeof res.summary === 'string' ? res.summary : '',
+              })
+            }
+          }
+
+          let changed = false
+          for (const item of details.actions) {
+            if (results[item.id]?.ok === true) continue
+            if (item.op === 'dispatch') {
+              const rawRef = item.taskId || item.identifier || ''
+              if (rawRef) {
+                const matched = resolveBoardTask(boardState, rawRef)
+                const refLower = rawRef.toLowerCase()
+                const canonicalId = matched?.task?.id ?? null
+                const canonicalIdent = matched?.identifier ?? null
+                const fromOther = otherSuccesses.find(o => {
+                  if (o.op && o.op !== 'dispatch') return false
+                  if (canonicalId && o.taskId === canonicalId) return true
+                  if (canonicalIdent && o.identifier && o.identifier.toLowerCase() === canonicalIdent.toLowerCase()) return true
+                  if (o.taskId && o.taskId === rawRef) return true
+                  if (o.identifier && o.identifier.toLowerCase() === refLower) return true
+                  return false
+                })
+                if (fromOther) {
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    reconciledFromSessionId: fromOther.sessionId,
+                    reconciledFromCardId: fromOther.cardId,
+                    sessionId: fromOther.sessionId,
+                    taskId: canonicalId ?? fromOther.taskId ?? null,
+                    identifier: canonicalIdent ?? fromOther.identifier ?? null,
+                    summary: fromOther.summary || `${canonicalIdent ?? rawRef} already dispatched`,
+                  })
+                  changed = true
+                  continue
+                }
+                if (matched?.stage?.category === 'completed' || matched?.stage?.category === 'cancelled') {
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    reconciledFromSessionId: null,
+                    taskId: matched.task.id,
+                    identifier: matched.identifier,
+                    stageCategory: matched.stage.category,
+                    summary: `${matched.identifier} already ${matched.stage.name || matched.stage.category}`,
+                  })
+                  changed = true
+                  continue
+                }
+                let activeDispatch = null
+                for (let i = allDispatches.length - 1; i >= 0; i -= 1) {
+                  const rec = allDispatches[i]
+                  const sameTask = (canonicalId && rec.taskId === canonicalId)
+                    || (canonicalIdent && rec.identifier && rec.identifier.toLowerCase() === canonicalIdent.toLowerCase())
+                    || rec.taskId === rawRef
+                    || (rec.identifier && rec.identifier.toLowerCase() === refLower)
+                  if (!sameTask) continue
+                  if (isActiveDispatchRecord(rec, { now, runtimeSnap, archivedSet })) {
+                    activeDispatch = rec
+                    break
+                  }
+                }
+                if (activeDispatch) {
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    reconciledFromSessionId: activeDispatch.sessionId,
+                    sessionId: activeDispatch.sessionId,
+                    taskId: canonicalId ?? activeDispatch.taskId ?? null,
+                    identifier: canonicalIdent ?? activeDispatch.identifier ?? null,
+                    summary: `${canonicalIdent ?? activeDispatch.identifier ?? rawRef} already dispatched`,
+                  })
+                  changed = true
+                }
+              } else if (item.title) {
+                const normTitle = normalizeTitleKey(item.title)
+                const fromOther = otherSuccesses.find(o => (!o.op || o.op === 'dispatch') && o.normTitle === normTitle)
+                if (fromOther) {
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    reconciledFromSessionId: fromOther.sessionId,
+                    reconciledFromCardId: fromOther.cardId,
+                    sessionId: fromOther.sessionId,
+                    taskId: fromOther.taskId ?? null,
+                    identifier: fromOther.identifier ?? null,
+                    summary: fromOther.summary || `${fromOther.identifier ?? item.title} already dispatched`,
+                  })
+                  changed = true
+                  continue
+                }
+                const targetProjectId = item.projectId || resolvedDesk?.defaultProjectId || ''
+                const itemIdemKey = item.idempotencyKey
+                  ? `idem:${targetDeskId}:${item.idempotencyKey}`
+                  : `new:${targetDeskId}:${targetProjectId}:${hashTitleKey(item.title)}`
+                const cached = recentNewTaskDispatches.get(itemIdemKey)
+                if (cached && cached.expiresAt > now) {
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    reconciledFromSessionId: cached.result.sessionId ?? null,
+                    sessionId: cached.result.sessionId ?? null,
+                    taskId: cached.result.taskId ?? null,
+                    identifier: cached.result.identifier ?? null,
+                    summary: `${cached.result.identifier ?? item.title} already dispatched`,
+                  })
+                  changed = true
+                }
+              }
+            } else if (item.op === 'mark_done') {
+              const matched = resolveBoardTask(boardState, item.taskId || item.identifier)
+              if (matched?.stage?.category === 'completed') {
+                results[item.id] = toJsonClean({
+                  ok: true,
+                  reconciled: true,
+                  taskId: matched.task.id,
+                  identifier: matched.identifier,
+                  summary: matched.stage.name || 'Done',
+                })
+                changed = true
+              }
+            } else if (item.op === 'set_stage') {
+              const matched = resolveBoardTask(boardState, item.taskId || item.identifier)
+              if (matched?.stage) {
+                const matchesId = Boolean(item.statusId && matched.stage.id === item.statusId)
+                const matchesName = Boolean(item.stage && matched.stage.name.toLowerCase() === item.stage.toLowerCase())
+                if (matchesId || matchesName) {
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    taskId: matched.task.id,
+                    identifier: matched.identifier,
+                    summary: matched.stage.name,
+                  })
+                  changed = true
+                }
+              }
+            }
+          }
+
+          if (!changed && !staleRunning) return
+          const totalCount = details.actions.length
+          let completedCount = 0
+          let failedCount = 0
+          for (const item of details.actions) {
+            if (results[item.id]?.ok === true) completedCount += 1
+            else if (results[item.id]?.ok === false) failedCount += 1
+          }
+          const phase = completedCount === totalCount
+            ? 'done'
+            : (completedCount > 0 ? 'partial' : (failedCount > 0 || staleRunning ? 'failed' : 'partial'))
+          if (closed) return
+          acCtx.actionCards.record(agent, {
+            cardId: proposal.cardId,
+            action: 'cos_action',
+            phase,
+            data: toJsonClean({
+              deskId: targetDeskId,
+              results,
+              completedCount,
+              failedCount,
+              totalCount,
+              runningItemId: null,
+            }),
+          })
+        },
         async act(agent, proposal, verb, payload) {
           await ensureReady()
           const callerSid = agent?.session?.id ?? null
@@ -2988,48 +3659,118 @@ export function apply(ctx) {
             return { status: 'refused', reason: 'unavailable' }
           }
 
-          let executedAny = false
-          for (const item of targets) {
-            if (results[item.id]?.ok === true) continue
-            executedAny = true
-            try {
-              results[item.id] = await runSingleActionItem(item, targetDeskId, callerSid)
-            } catch (err) {
-              results[item.id] = {
-                ok: false,
-                error: cleanSingleLine(err?.message ?? String(err), 200),
+          const totalCount = details.actions.length
+          const countResults = () => {
+            let completedCount = 0
+            let failedCount = 0
+            for (const item of details.actions) {
+              if (results[item.id]?.ok === true) completedCount += 1
+              else if (results[item.id]?.ok === false) failedCount += 1
+            }
+            return { completedCount, failedCount }
+          }
+
+          const pendingTargets = targets.filter(item => results[item.id]?.ok !== true)
+          if (pendingTargets.length === 0) {
+            if (prevDecision && prevDecision.phase !== 'running') {
+              return { status: 'settled', decision: prevDecision }
+            }
+            const { completedCount, failedCount } = countResults()
+            const phase = completedCount === totalCount
+              ? 'done'
+              : (completedCount > 0 ? 'partial' : (failedCount > 0 ? 'failed' : 'partial'))
+            const decision = {
+              cardId: proposal.cardId,
+              action: 'cos_action',
+              phase,
+              data: toJsonClean({
+                deskId: targetDeskId,
+                results,
+                completedCount,
+                failedCount,
+                totalCount,
+                runningItemId: null,
+              }),
+            }
+            if (!closed) acCtx.actionCards.record(agent, decision)
+            return { status: 'settled', decision }
+          }
+
+          const cardKey = `${callerSid || 'unknown'}:${proposal.cardId}`
+          inFlightActionCards.add(cardKey)
+          const recordProgress = nextRunningItemId => {
+            if (closed) return
+            const { completedCount, failedCount } = countResults()
+            acCtx.actionCards.record(agent, {
+              cardId: proposal.cardId,
+              action: 'cos_action',
+              phase: 'running',
+              data: toJsonClean({
+                deskId: targetDeskId,
+                results,
+                completedCount,
+                failedCount,
+                totalCount,
+                runningItemId: nextRunningItemId,
+                runningVerb: verb,
+                runningCount: pendingTargets.length,
+              }),
+            })
+          }
+
+          try {
+            recordProgress(pendingTargets[0].id)
+            for (let idx = 0; idx < pendingTargets.length; idx += 1) {
+              const item = pendingTargets[idx]
+              if (results[item.id]?.ok === true) continue
+              try {
+                results[item.id] = await runSingleActionItem(item, targetDeskId, callerSid)
+              } catch (err) {
+                if (item.op === 'dispatch' && err instanceof CosHttpError && err.code === 'duplicate_active_dispatch' && err.extra?.sessionId) {
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    reconciledFromSessionId: err.extra.sessionId,
+                    sessionId: err.extra.sessionId,
+                    taskId: err.extra.taskId ?? null,
+                    identifier: err.extra.identifier ?? null,
+                    summary: `${err.extra.identifier ?? err.extra.taskId ?? 'task'} already dispatched`,
+                  })
+                } else {
+                  results[item.id] = {
+                    ok: false,
+                    error: cleanSingleLine(err?.message ?? String(err), 200),
+                  }
+                }
+              }
+              const nextItem = pendingTargets.slice(idx + 1).find(next => results[next.id]?.ok !== true) ?? null
+              if (nextItem && !closed) {
+                recordProgress(nextItem.id)
               }
             }
-          }
 
-          if (!executedAny && prevDecision) {
-            return { status: 'settled', decision: prevDecision }
+            const { completedCount, failedCount } = countResults()
+            const phase = completedCount === totalCount
+              ? 'done'
+              : (completedCount > 0 ? 'partial' : (failedCount > 0 ? 'failed' : 'partial'))
+            const decision = {
+              cardId: proposal.cardId,
+              action: 'cos_action',
+              phase,
+              data: toJsonClean({
+                deskId: targetDeskId,
+                results,
+                completedCount,
+                failedCount,
+                totalCount,
+                runningItemId: null,
+              }),
+            }
+            if (!closed) acCtx.actionCards.record(agent, decision)
+            return { status: 'settled', decision }
+          } finally {
+            inFlightActionCards.delete(cardKey)
           }
-
-          const totalCount = details.actions.length
-          let completedCount = 0
-          let failedCount = 0
-          for (const item of details.actions) {
-            if (results[item.id]?.ok === true) completedCount += 1
-            else if (results[item.id]?.ok === false) failedCount += 1
-          }
-          const phase = completedCount === totalCount
-            ? 'done'
-            : (completedCount > 0 ? 'partial' : (failedCount > 0 ? 'failed' : 'partial'))
-          const decision = {
-            cardId: proposal.cardId,
-            action: 'cos_action',
-            phase,
-            data: toJsonClean({
-              deskId: targetDeskId,
-              results,
-              completedCount,
-              failedCount,
-              totalCount,
-            }),
-          }
-          acCtx.actionCards.record(agent, decision)
-          return { status: 'settled', decision }
         },
       })
       return () => {
@@ -3449,6 +4190,129 @@ export function apply(ctx) {
     },
   }), `chief-of-staff: POST ${TASK_ACTION_PATH}`)
 
+  const proposeActionCard = async (opts = {}, callerSessionId = null) => {
+    await ensureReady()
+    const targetDesk = resolveTargetDesk({ deskId: opts.deskId }, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const title = cleanOptStr(opts.title, 160)
+    const brief = cleanOptStr(opts.brief ?? opts.summary, 600)
+    if (!title || !brief) {
+      throw new CosHttpError('title and brief are required for proposeActionCard', 400, 'invalid_action_card')
+    }
+    const parsed = parseCosActionDetails({ deskId: targetDesk.id, actions: opts.actions })
+    if (!parsed.success) {
+      throw new CosHttpError(parsed.error?.message || 'invalid action card details', 400, 'invalid_action_card')
+    }
+    const proposal = {
+      action: 'cos_action',
+      title,
+      brief,
+      details: parsed.data,
+    }
+    const cardBlock = `\`\`\`action-card\n${JSON.stringify(proposal)}\n\`\`\``
+    const origin = cleanOptStr(opts.origin, 64) || 'external'
+    const correlationId = cleanOptStr(opts.correlationId, 128) || null
+    const inboxEntry = await store.appendInbox(targetDesk.id, {
+      kind: 'action_proposal',
+      deskId: targetDesk.id,
+      audience: 'owner',
+      taskId: parsed.data.actions[0]?.taskId ?? null,
+      identifier: parsed.data.actions[0]?.identifier ?? null,
+      title,
+      summary: `[${origin}] ${title}: ${cleanSingleLine(brief, 160)}`,
+      watch: 'notify',
+      attentionReason: 'approval_required',
+      ...(correlationId ? { dedupeKey: `proposal:${correlationId}` } : {}),
+    })
+    cachedFullState = null
+    const targetSessionId = cleanOptStr(opts.sessionId, 128) || targetDesk.activeSessionId || null
+    let deliveredToSession = false
+    let reason = null
+    if (opts.deliverToDesk === false) {
+      reason = 'delivery_skipped'
+    } else if (!actionCardsAvailable) {
+      reason = 'action_cards_unavailable'
+    } else if (targetDesk.paused) {
+      reason = 'desk_paused'
+    } else if (!targetSessionId || !(await isSessionAlive(targetSessionId))) {
+      reason = 'no_active_session'
+    } else {
+      const requestId = randomUUID()
+      registerPendingTurnMode(requestId, targetSessionId, 'reply-only', targetDesk.id)
+      const noticeText = [
+        `[Owner Approval Proposal from ${origin}${correlationId ? ` (${correlationId})` : ''}]`,
+        'Present this pending owner approval card concisely in 1-2 sentences without calling any tools, and append the following `action-card` block verbatim at the end of your reply:',
+        '',
+        cardBlock,
+      ].join('\n')
+      try {
+        await enqueueNoticeMessage(
+          targetSessionId,
+          noticeText,
+          { kind: REPLY_ONLY_SOURCE_KIND, form: 'notice', summary: `Action card proposal: ${title}` },
+          { requestId },
+        )
+        deliveredToSession = true
+      } catch (err) {
+        pendingTurnModesByRpcId.delete(requestId)
+        reason = cleanSingleLine(err?.message ?? 'enqueue_failed', 120)
+      }
+    }
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      sessionId: targetSessionId,
+      actionCardsAvailable,
+      deliveredToSession,
+      inboxEntryId: inboxEntry?.id ?? null,
+      proposal,
+      cardBlock,
+      ...(reason ? { reason } : {}),
+    }
+  }
+
+  const chiefOfStaffService = {
+    version: 1,
+    async getOverview(deskIdOrOpts = null, opts = {}) {
+      await ensureReady()
+      const isObj = deskIdOrOpts && typeof deskIdOrOpts === 'object' && !Array.isArray(deskIdOrOpts)
+      const deskId = isObj ? (deskIdOrOpts.deskId ?? null) : (typeof deskIdOrOpts === 'string' ? deskIdOrOpts : null)
+      const includeWiki = isObj ? deskIdOrOpts.includeWiki !== false : opts?.includeWiki !== false
+      const desk = deskId
+        ? resolveTargetDesk({ deskId }, null, { strictDeskId: true })
+        : findDeskById(registry, registry.defaultDeskId)
+      if (!desk) throw new CosHttpError('No desk available', 404, 'desk_not_found')
+      return buildOverviewForDesk(desk.id, { includeWiki })
+    },
+    dispatchTask(opts = {}, callerSessionId = null) {
+      return dispatchTask(opts, callerSessionId)
+    },
+    steerWorker(opts = {}, callerSessionId = null) {
+      return steerWorker(opts, callerSessionId)
+    },
+    createMemorial(opts = {}, callerSessionId = null) {
+      return createLinkedMemorial(opts, callerSessionId)
+    },
+    async listDesks() {
+      await ensureReady()
+      return registry.desks.map(d => ({
+        ...structuredClone(d),
+        isDefault: d.id === registry.defaultDeskId,
+      }))
+    },
+    proposeActionCard(opts = {}, callerSessionId = null) {
+      return proposeActionCard(opts, callerSessionId)
+    },
+  }
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('chiefOfStaff', chiefOfStaffService)
+  }
+  globalThis[CHIEF_OF_STAFF_BRIDGE_KEY] = chiefOfStaffService
+  ctx.effect(() => () => {
+    if (globalThis[CHIEF_OF_STAFF_BRIDGE_KEY] === chiefOfStaffService) {
+      delete globalThis[CHIEF_OF_STAFF_BRIDGE_KEY]
+    }
+  }, 'chief-of-staff: bridge service')
+
   ctx.effect(() => () => {
     closed = true
     cachedFullState = null
@@ -3463,6 +4327,9 @@ export function apply(ctx) {
     lastQuietAtByDesk.clear()
     dispatchTailByDesk.clear()
     lastDispatchAtByDesk.clear()
+    inFlightDispatches.clear()
+    inFlightActionCards.clear()
+    recentNewTaskDispatches.clear()
     seenEventKeys.clear()
     boardUnsub?.()
     boardUnsub = null

@@ -1,0 +1,114 @@
+# Paseo Hub trigger template for dsh_propose (L3 owner decision proposal + Bark wake).
+# Copy to ~/.dsh/fs/paseo/triggers/dsh-propose.yaml, replace `run.target.daemon`,
+# `run.target.cwd`, and `run.agent.model`, then validate and apply via `paseo_sync`.
+# Recommended MCP call option: `_wait_seconds: 25` (returns memorialId immediately; decision pushed via webhook).
+name: dsh-propose
+enabled: true
+
+on:
+  manual.run: {}
+
+mcp:
+  expose: true
+  tool_name: dsh_propose
+  description: >-
+    Create an L3 owner decision proposal (Memorial and optional Action Card)
+    and wake the owner via Bark; settlement is pushed back via outbound webhook.
+    Recommended MCP option: _wait_seconds=25.
+
+inputs:
+  title:
+    type: string
+    required: true
+  summary:
+    type: string
+    required: true
+  options_json:
+    type: string
+    required: false
+    default: "[]"
+  recommended_option:
+    type: string
+    required: false
+    default: ""
+  risks_json:
+    type: string
+    required: false
+    default: "[]"
+  linked_task_id:
+    type: string
+    required: false
+    default: ""
+  actions_json:
+    type: string
+    required: false
+    default: "[]"
+  desk_id:
+    type: string
+    required: false
+    default: default
+  correlation_id:
+    type: string
+    required: false
+    default: ""
+
+run:
+  target:
+    daemon: your-dsh-daemon
+    cwd: /path/to/your/workspace
+  agent:
+    provider: dsh
+    model: openai/gpt-5-mini
+    mode: default
+    thinkingOptionId: low
+  continuation:
+    mode: key
+    key: grok-propose
+  title: "Grok Propose (${{ paseo.execution.id }})"
+  max_runtime: 5m
+  idle_timeout: 3m
+  auto_archive: false
+  background: false
+  prompt: |-
+    Submit an owner decision proposal via `dsh_propose` with zero commentary.
+    1. Parse the JSON array inputs:
+       - options: ${{ paseo.inputs.options_json }}
+       - risks: ${{ paseo.inputs.risks_json }}
+       - actions: ${{ paseo.inputs.actions_json }}
+    2. Call the local DSH tool `dsh_propose` once with:
+       - title: "${{ paseo.inputs.title }}"
+       - summary: "${{ paseo.inputs.summary }}"
+       - options: parsed options array (omit if empty)
+       - recommendedOption: "${{ paseo.inputs.recommended_option }}" (omit if empty)
+       - risks: parsed risks array (omit if empty)
+       - linkedTaskId: "${{ paseo.inputs.linked_task_id }}" (omit if empty)
+       - actions: parsed actions array (omit if empty)
+       - deskId: "${{ paseo.inputs.desk_id }}"
+       - correlationId: "${{ paseo.inputs.correlation_id }}" (omit if empty)
+    3. Immediately call `mcp__hub__finish_execution` passing the exact JSON object returned by `dsh_propose` as `output`.
+    Do not run shell commands or modify repository files directly.
+  output:
+    schema:
+      type: object
+      required:
+        - ok
+        - status
+      properties:
+        ok:
+          type: boolean
+        memorialId:
+          type:
+            - string
+            - "null"
+        actionCardQueued:
+          type: boolean
+        barkNotified:
+          type: boolean
+        status:
+          type: string
+        correlationId:
+          type: string
+        error:
+          type: string
+        message:
+          type: string

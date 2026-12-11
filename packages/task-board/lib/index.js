@@ -25,11 +25,13 @@ import {
   applyOp,
   buildKickoffPrompt,
   extractTaskAssetIds,
+  findNewlyUnblockedTasks,
   findTaskIds,
   firstStartedStage,
   formatMidTurnBindSyncNotice,
   formatPreStepContext,
   getSessionStaleStatus,
+  getTaskDependencyState,
   isCanvasFileName,
   isClosedCategory,
   isDiscoverableDocFileName,
@@ -1089,6 +1091,7 @@ export function apply(ctx) {
   const pendingMidTurnSync = new Map()
   const mentionCache = new Map()
   const dispatchedMeta = new Map()
+  const emittedUnblockKeys = new Map()
   const eventListeners = new Set()
 
   const emitBoardEvent = (eventName, payload) => {
@@ -1248,6 +1251,48 @@ export function apply(ctx) {
           fsStore.scheduleRuntimeExport(() => buildRuntimeSnapshot(latestState))
         }
         fsStore.emitChange(next.rev, opts.changePath)
+        if (emittedUnblockKeys.size > 0) {
+          const nextTasksById = new Map(next.tasks.map(t => [t.id, t]))
+          const nextStagesById = new Map(next.stages.map(s => [s.id, s]))
+          for (const taskId of Array.from(emittedUnblockKeys.keys())) {
+            const liveTask = nextTasksById.get(taskId)
+            const liveStage = liveTask ? nextStagesById.get(liveTask.statusId) : null
+            if (!liveTask || liveStage?.category !== 'unstarted') {
+              emittedUnblockKeys.delete(taskId)
+              continue
+            }
+            const depState = getTaskDependencyState(next, liveTask)
+            if (depState.isBlockedByDeps || depState.dependsOn.length === 0) {
+              emittedUnblockKeys.delete(taskId)
+            }
+          }
+        }
+        const newlyUnblocked = findNewlyUnblockedTasks(current, next)
+        if (newlyUnblocked.length > 0) {
+          const ts = Date.now()
+          for (const item of newlyUnblocked) {
+            if (emittedUnblockKeys.get(item.taskId) === item.depsHash) continue
+            emittedUnblockKeys.delete(item.taskId)
+            emittedUnblockKeys.set(item.taskId, item.depsHash)
+            while (emittedUnblockKeys.size > MAX_INJECTED_ENTRIES) {
+              const oldest = emittedUnblockKeys.keys().next().value
+              if (oldest === undefined) break
+              emittedUnblockKeys.delete(oldest)
+            }
+            emitBoardEvent('task-board/task-unblocked', {
+              taskId: item.taskId,
+              identifier: item.identifier,
+              title: item.title,
+              projectId: item.projectId,
+              dependsOn: item.dependsOn,
+              completedBy: item.completedBy,
+              dependsOnDetails: item.dependsOnDetails,
+              depsHash: item.depsHash,
+              dedupeKey: `unblocked:${item.taskId}:${item.depsHash}`,
+              ts,
+            })
+          }
+        }
       }
       return { state: next, result: outcome.result ?? {} }
     })
@@ -1313,6 +1358,7 @@ export function apply(ctx) {
     injectedBySession.clear()
     pendingMidTurnSync.clear()
     mentionCache.clear()
+    emittedUnblockKeys.clear()
     await tail
     await fsStore.dispose()
     const domain = await ready.catch(() => null)
@@ -1605,6 +1651,9 @@ export function apply(ctx) {
         : (state?.tasks?.find(t => t.sessionIds?.includes(sid)) ?? null)
       if (!task && !meta) return
       const identifier = task && state ? taskIdentifier(state, task) : null
+      const stage = task && state?.stages ? (state.stages.find(s => s.id === task.statusId) ?? null) : null
+      const stageCategory = stage?.category ?? null
+      const isDispatched = Boolean(meta?.dispatchedBy)
       const audience = next.state === 'needs_attention'
         ? 'owner'
         : (meta?.dispatchedBy === 'chief-of-staff' && next.state === 'ready' ? 'coordinator_only' : 'owner')
@@ -1613,6 +1662,8 @@ export function apply(ctx) {
         identifier,
         title: task?.title ?? null,
         projectId: task?.projectId ?? null,
+        stageCategory,
+        isDispatched,
         sessionId: sid,
         prev: prev ? { state: prev.state, reason: prev.reason ?? null } : null,
         next: { state: next.state, reason: next.reason ?? null, detail: next.detail ?? null },
@@ -1634,6 +1685,8 @@ export function apply(ctx) {
           identifier: payload.identifier,
           title: payload.title,
           projectId: payload.projectId,
+          stageCategory: payload.stageCategory,
+          isDispatched: payload.isDispatched,
           sessionId: sid,
           outcome: next.state === 'ready' ? 'ready' : (next.reason ?? 'attention'),
           dispatchedBy: payload.dispatchedBy,
@@ -3120,6 +3173,7 @@ export function apply(ctx) {
           case 'current': {
             const activeTaskId = sessionId ? (state.sessionLinks?.[sessionId]?.activeTaskId ?? null) : null
             const rawActive = activeTaskId ? (state.tasks.find(t => t.id === activeTaskId) ?? null) : null
+            const rawActiveDepState = rawActive ? getTaskDependencyState(state, rawActive) : null
             const activeTask = rawActive
               ? {
                   ...rawActive,
@@ -3128,6 +3182,10 @@ export function apply(ctx) {
                   project: state.projects.find(p => p.id === rawActive.projectId) ?? null,
                   labels: rawActive.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
                   subtasks: summarizeSubtasks(state, rawActive.id),
+                  unresolvedDependsOn: rawActiveDepState.unresolvedDependsOn,
+                  cancelledDependsOn: rawActiveDepState.cancelledDependsOn,
+                  dependents: rawActiveDepState.dependents,
+                  isBlockedByDeps: rawActiveDepState.isBlockedByDeps,
                   links: rawActive.links ?? [],
                   images: resolveTaskImages(state, rawActive),
                   notes: rawActive.notes,
@@ -3160,6 +3218,7 @@ export function apply(ctx) {
             const ref = args?.task ?? args?.taskId
             const task = resolveTask(state, ref)
             if (!task) throw new OpError(`Task "${ref ?? ''}" not found`, 'not_found', 404)
+            const depState = getTaskDependencyState(state, task)
             return {
               task,
               identifier: taskIdentifier(state, task),
@@ -3167,6 +3226,10 @@ export function apply(ctx) {
               project: state.projects.find(p => p.id === task.projectId) ?? null,
               labels: task.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
               subtasks: summarizeSubtasks(state, task.id),
+              unresolvedDependsOn: depState.unresolvedDependsOn,
+              cancelledDependsOn: depState.cancelledDependsOn,
+              dependents: depState.dependents,
+              isBlockedByDeps: depState.isBlockedByDeps,
               links: task.links ?? [],
               images: resolveTaskImages(state, task),
               runtime: runtimeForTask(task, runtimeSnap),
@@ -3219,6 +3282,20 @@ export function apply(ctx) {
           autoCreateLabels: { type: 'boolean', description: 'Whether unknown label names are automatically created.' },
           parent: { ...NULLABLE_STRING, description: 'Parent task id or identifier (null to detach).' },
           parentTaskId: { ...NULLABLE_STRING, description: 'Alias for parent.' },
+          dependsOn: {
+            oneOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }],
+            description: 'Replace prerequisite task dependencies by uid or identifier (max 16, cross-project allowed; null or [] to clear).',
+          },
+          addDependsOn: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'update: add prerequisite task dependencies by uid or identifier.',
+          },
+          removeDependsOn: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'update: remove prerequisite task dependencies by uid or identifier.',
+          },
           cwd: { ...NULLABLE_STRING, description: 'Workspace directory path.' },
           sessionId: { type: 'string', description: 'Session id (defaults to current session when omitted).' },
           linkCurrentSession: { type: 'boolean', description: 'create: link and activate the new task on the current session.' },

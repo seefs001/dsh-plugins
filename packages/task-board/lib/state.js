@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 
@@ -113,6 +114,7 @@ export const ASSET_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'imag
 export const MAX_NOTES_PER_TASK = 20
 export const MAX_NOTE_BYTES = 4 * 1024
 export const MAX_SESSIONS_PER_TASK = 24
+export const MAX_DEPENDS_ON_PER_TASK = 16
 export const MAX_LINKS_PER_TASK = 24
 export const MAX_LINK_REF_LEN = 512
 export const MAX_LINK_TITLE_LEN = 180
@@ -903,8 +905,18 @@ export function pruneState(state) {
     tasks = state.tasks.filter(t => !stageById.has(t.statusId) || !isClosedCategory(stageById.get(t.statusId).category) || keepClosed.has(t.id))
   }
   const taskIds = new Set(tasks.map(t => t.id))
-  if (tasks.some(t => t.parentTaskId && !taskIds.has(t.parentTaskId))) {
-    tasks = tasks.map(t => (t.parentTaskId && !taskIds.has(t.parentTaskId) ? { ...t, parentTaskId: null } : t))
+  if (tasks.some(t => (t.parentTaskId && !taskIds.has(t.parentTaskId)) || (Array.isArray(t.dependsOn) && t.dependsOn.some(id => !taskIds.has(id))))) {
+    tasks = tasks.map(t => {
+      const clearParent = Boolean(t.parentTaskId && !taskIds.has(t.parentTaskId))
+      const prevDeps = Array.isArray(t.dependsOn) ? t.dependsOn : []
+      const hasOrphanDep = prevDeps.some(id => !taskIds.has(id))
+      if (!clearParent && !hasOrphanDep) return t
+      return {
+        ...t,
+        ...(clearParent ? { parentTaskId: null } : {}),
+        ...(hasOrphanDep ? { dependsOn: prevDeps.filter(id => taskIds.has(id)) } : {}),
+      }
+    })
   }
   let routines = Array.isArray(state.routines) ? state.routines : []
   if (routines.some(r => r.lastTaskId && !taskIds.has(r.lastTaskId))) {
@@ -1145,6 +1157,9 @@ export function normalizeState(raw) {
       position: Number.isFinite(item.position) ? item.position : tasks.length,
       labelIds,
       parentTaskId: isId(item.parentTaskId) ? item.parentTaskId : null,
+      dependsOn: Array.isArray(item.dependsOn)
+        ? [...new Set(item.dependsOn.filter(isId))].slice(0, MAX_DEPENDS_ON_PER_TASK)
+        : [],
       routineId,
       dueAt,
       primarySessionId,
@@ -1166,6 +1181,25 @@ export function normalizeState(raw) {
     if (task.parentTaskId && (!seenTaskIds.has(task.parentTaskId) || task.parentTaskId === task.id)) {
       task.parentTaskId = null
     }
+  }
+  const acceptedDeps = []
+  for (const task of tasks) {
+    const filtered = (Array.isArray(task.dependsOn) ? task.dependsOn : [])
+      .filter(depId => seenTaskIds.has(depId) && depId !== task.id)
+      .slice(0, MAX_DEPENDS_ON_PER_TASK)
+    if (filtered.length === 0) {
+      task.dependsOn = []
+      acceptedDeps.push({ id: task.id, dependsOn: [] })
+      continue
+    }
+    const cleanDeps = []
+    for (const depId of filtered) {
+      if (!detectDependencyCycle(acceptedDeps, task.id, [...cleanDeps, depId])) {
+        cleanDeps.push(depId)
+      }
+    }
+    task.dependsOn = cleanDeps
+    acceptedDeps.push({ id: task.id, dependsOn: cleanDeps })
   }
   for (const routine of routines) {
     if (routine.lastTaskId && !seenTaskIds.has(routine.lastTaskId)) {
@@ -1345,6 +1379,227 @@ function isAncestor(tasksById, candidateAncestorId, taskId) {
     depth += 1
   }
   return false
+}
+
+export function computeDependsOnHash(dependsOn) {
+  const sorted = Array.isArray(dependsOn)
+    ? [...new Set(dependsOn.filter(isId))].toSorted()
+    : []
+  return createHash('sha256').update(sorted.join(',')).digest('hex').slice(0, 8)
+}
+
+export function detectDependencyCycle(tasks, taskId, candidateDependsOn) {
+  if (!isId(taskId) || !Array.isArray(candidateDependsOn) || candidateDependsOn.length === 0) return null
+  const depsById = new Map()
+  for (const t of Array.isArray(tasks) ? tasks : []) {
+    if (t && isId(t.id)) depsById.set(t.id, Array.isArray(t.dependsOn) ? t.dependsOn : [])
+  }
+  const visited = new Set()
+  const parent = new Map()
+  const queue = []
+  for (const depId of candidateDependsOn) {
+    if (!isId(depId)) continue
+    if (depId === taskId) return [taskId, taskId]
+    if (visited.has(depId)) continue
+    visited.add(depId)
+    parent.set(depId, taskId)
+    queue.push(depId)
+  }
+  let head = 0
+  while (head < queue.length) {
+    const cur = queue[head]
+    head += 1
+    const nextDeps = depsById.get(cur) ?? []
+    for (const nextId of nextDeps) {
+      if (!isId(nextId)) continue
+      if (nextId === taskId) {
+        const path = [taskId]
+        let cursor = cur
+        while (cursor && cursor !== taskId) {
+          path.push(cursor)
+          cursor = parent.get(cursor)
+        }
+        path.push(taskId)
+        path.reverse()
+        return path
+      }
+      if (visited.has(nextId)) continue
+      visited.add(nextId)
+      parent.set(nextId, cur)
+      queue.push(nextId)
+    }
+  }
+  return null
+}
+
+function resolveDependencyRefs(state, rawRefs, { taskId = null, field = 'dependsOn' } = {}) {
+  if (rawRefs === null) return []
+  if (!Array.isArray(rawRefs)) {
+    throw new OpError(`${field} must be an array of task IDs or identifiers`, 'invalid_depends_on')
+  }
+  const out = []
+  for (const raw of rawRefs) {
+    if (typeof raw !== 'string' || !raw.trim()) {
+      throw new OpError(`Each item in ${field} must be a non-empty task ID or identifier`, 'invalid_depends_on')
+    }
+    const token = raw.trim()
+    const hit = resolveTask(state, token)
+    if (!hit) {
+      throw new OpError(`Dependency task "${token}" not found`, 'dependency_not_found', 404, { ref: token })
+    }
+    if (taskId && hit.id === taskId) {
+      throw new OpError('A task cannot depend on itself', 'self_dependency', 400, { taskId, ref: token })
+    }
+    if (!out.includes(hit.id)) out.push(hit.id)
+    if (out.length > MAX_DEPENDS_ON_PER_TASK) {
+      throw new OpError(`At most ${MAX_DEPENDS_ON_PER_TASK} dependencies allowed per task`, 'max_dependencies', 400, {
+        limit: MAX_DEPENDS_ON_PER_TASK,
+      })
+    }
+  }
+  return out
+}
+
+function validateDependsOnGraph(state, taskId, dependsOn) {
+  if (dependsOn.length > MAX_DEPENDS_ON_PER_TASK) {
+    throw new OpError(`At most ${MAX_DEPENDS_ON_PER_TASK} dependencies allowed per task`, 'max_dependencies', 400, {
+      limit: MAX_DEPENDS_ON_PER_TASK,
+    })
+  }
+  if (taskId && dependsOn.includes(taskId)) {
+    throw new OpError('A task cannot depend on itself', 'self_dependency', 400, { taskId })
+  }
+  if (!taskId || dependsOn.length === 0) return
+  const cycleIds = detectDependencyCycle(state.tasks, taskId, dependsOn)
+  if (!cycleIds) return
+  const tasksById = new Map(state.tasks.map(t => [t.id, t]))
+  const cycle = cycleIds.map(id => {
+    const hit = tasksById.get(id)
+    return hit ? taskIdentifier(state, hit) : id
+  })
+  throw new OpError(`Dependency cycle detected: ${cycle.join(' -> ')}`, 'dependency_cycle', 400, {
+    cycle,
+    cycleIds,
+  })
+}
+
+export function buildDependencyIndexes(state) {
+  const tasks = Array.isArray(state?.tasks) ? state.tasks : []
+  const stages = Array.isArray(state?.stages) ? state.stages : []
+  const projects = Array.isArray(state?.projects) ? state.projects : []
+  const tasksById = new Map(tasks.map(t => [t.id, t]))
+  const stageById = new Map(stages.map(s => [s.id, s]))
+  const projectById = new Map(projects.map(p => [p.id, p]))
+  const dependentsMap = new Map()
+  for (const task of tasks) {
+    const deps = Array.isArray(task.dependsOn) ? task.dependsOn : []
+    for (const depId of deps) {
+      if (!tasksById.has(depId)) continue
+      let list = dependentsMap.get(depId)
+      if (!list) {
+        list = []
+        dependentsMap.set(depId, list)
+      }
+      list.push(task)
+    }
+  }
+  return { tasksById, stageById, projectById, dependentsMap }
+}
+
+function summarizeDependencyTask(task, stageById, projectById) {
+  const stage = stageById.get(task.statusId) ?? null
+  const project = projectById.get(task.projectId) ?? null
+  return {
+    id: task.id,
+    identifier: `${project?.key ?? 'TASK'}-${task.number}`,
+    title: task.title,
+    projectId: task.projectId,
+    statusId: task.statusId,
+    stageName: stage?.name ?? '',
+    stageCategory: stage?.category ?? 'unstarted',
+    stageColor: stage?.color ?? null,
+  }
+}
+
+export function getTaskDependencyState(state, task, indexes = null) {
+  if (!state || !task) {
+    return {
+      dependsOn: [],
+      unresolvedDependsOn: [],
+      cancelledDependsOn: [],
+      dependents: [],
+      isBlockedByDeps: false,
+    }
+  }
+  const idx = indexes ?? buildDependencyIndexes(state)
+  const rawDeps = Array.isArray(task.dependsOn) ? task.dependsOn : []
+  const dependsOn = []
+  const unresolvedDependsOn = []
+  const cancelledDependsOn = []
+  for (const depId of rawDeps) {
+    const depTask = idx.tasksById.get(depId)
+    if (!depTask) continue
+    const summary = summarizeDependencyTask(depTask, idx.stageById, idx.projectById)
+    dependsOn.push(summary)
+    if (summary.stageCategory !== 'completed') {
+      unresolvedDependsOn.push(summary)
+      if (summary.stageCategory === 'cancelled') {
+        cancelledDependsOn.push(summary)
+      }
+    }
+  }
+  const dependents = (idx.dependentsMap.get(task.id) ?? []).map(dep =>
+    summarizeDependencyTask(dep, idx.stageById, idx.projectById),
+  )
+  return {
+    dependsOn,
+    unresolvedDependsOn,
+    cancelledDependsOn,
+    dependents,
+    isBlockedByDeps: unresolvedDependsOn.length > 0,
+  }
+}
+
+export function findNewlyUnblockedTasks(prevState, nextState) {
+  if (!prevState || !nextState) return []
+  const prevIdx = buildDependencyIndexes(prevState)
+  const nextIdx = buildDependencyIndexes(nextState)
+  const newlyCompletedIds = new Set()
+  for (const task of nextState.tasks ?? []) {
+    const nextStage = nextIdx.stageById.get(task.statusId)
+    if (nextStage?.category !== 'completed') continue
+    const prevTask = prevIdx.tasksById.get(task.id)
+    const prevStage = prevTask ? prevIdx.stageById.get(prevTask.statusId) : null
+    if (prevStage?.category !== 'completed') {
+      newlyCompletedIds.add(task.id)
+    }
+  }
+  if (newlyCompletedIds.size === 0) return []
+  const unblocked = []
+  for (const task of nextState.tasks ?? []) {
+    const nextStage = nextIdx.stageById.get(task.statusId)
+    if (nextStage?.category !== 'unstarted') continue
+    const deps = Array.isArray(task.dependsOn) ? task.dependsOn : []
+    if (deps.length === 0) continue
+    if (!deps.some(depId => newlyCompletedIds.has(depId))) continue
+    const nextDepState = getTaskDependencyState(nextState, task, nextIdx)
+    if (nextDepState.dependsOn.length === 0 || nextDepState.unresolvedDependsOn.length > 0) continue
+    const prevTask = prevIdx.tasksById.get(task.id)
+    if (!prevTask) continue
+    const prevDepState = getTaskDependencyState(prevState, prevTask, prevIdx)
+    if (prevDepState.unresolvedDependsOn.length === 0) continue
+    unblocked.push({
+      taskId: task.id,
+      identifier: taskIdentifier(nextState, task),
+      title: task.title,
+      projectId: task.projectId,
+      dependsOn: [...deps],
+      completedBy: nextDepState.dependsOn.filter(d => newlyCompletedIds.has(d.id)),
+      dependsOnDetails: nextDepState.dependsOn,
+      depsHash: computeDependsOnHash(deps),
+    })
+  }
+  return unblocked
 }
 
 function requireText(value, field, maxLen) {
@@ -1658,6 +1913,9 @@ function createSingleTask(state, op, ctx = {}) {
   const priority = op.priority === undefined ? 'none' : op.priority
   if (!PRIORITIES.includes(priority)) throw new OpError(`Invalid priority "${priority}"`)
   const dueAt = normalizeDueAt(op.dueAt)
+  const dependsOn = op.dependsOn !== undefined
+    ? resolveDependencyRefs(working, op.dependsOn, { field: 'dependsOn' })
+    : []
   const { labelIds, state: labeledState } = resolveLabelIds(working, project.id, op.labelIds ?? op.labels ?? [], op.autoCreateLabels === true)
   working = labeledState
   const sessionId = isId(op.sessionId) ? op.sessionId : (op.linkCurrentSession === true && isId(ctx.sessionId) ? ctx.sessionId : null)
@@ -1679,6 +1937,7 @@ function createSingleTask(state, op, ctx = {}) {
     position: 0,
     labelIds,
     parentTaskId: parent ? parent.id : null,
+    dependsOn,
     routineId,
     dueAt,
     primarySessionId: sessionId,
@@ -1787,6 +2046,39 @@ function updateSingleTask(state, op, ctx = {}) {
     if (!curParent || curParent.projectId !== projectId) parentTaskId = null
   }
 
+  let dependsOn = Array.isArray(existing.dependsOn) ? [...existing.dependsOn] : []
+  let dependsOnTouched = false
+  if (op.dependsOn !== undefined) {
+    dependsOn = resolveDependencyRefs(working, op.dependsOn, { taskId: existing.id, field: 'dependsOn' })
+    dependsOnTouched = true
+  }
+  if (op.addDependsOn !== undefined) {
+    const toAdd = resolveDependencyRefs(working, op.addDependsOn, { taskId: existing.id, field: 'addDependsOn' })
+    dependsOn = [...new Set([...dependsOn, ...toAdd])]
+    dependsOnTouched = true
+  }
+  if (op.removeDependsOn !== undefined) {
+    if (op.removeDependsOn !== null && !Array.isArray(op.removeDependsOn)) {
+      throw new OpError('removeDependsOn must be an array of task IDs or identifiers', 'invalid_depends_on')
+    }
+    const toRemove = new Set()
+    for (const raw of Array.isArray(op.removeDependsOn) ? op.removeDependsOn : []) {
+      if (typeof raw !== 'string' || !raw.trim()) {
+        throw new OpError('Each item in removeDependsOn must be a non-empty task ID or identifier', 'invalid_depends_on')
+      }
+      const token = raw.trim()
+      const hit = resolveTask(working, token)
+      toRemove.add(hit ? hit.id : token)
+    }
+    if (toRemove.size > 0) {
+      dependsOn = dependsOn.filter(id => !toRemove.has(id))
+      dependsOnTouched = true
+    }
+  }
+  if (dependsOnTouched) {
+    validateDependsOnGraph(working, existing.id, dependsOn)
+  }
+
   const prevStage = working.stages.find(s => s.id === existing.statusId)
   const nextStage = working.stages.find(s => s.id === statusId)
   const wasClosed = isClosedCategory(prevStage?.category)
@@ -1861,6 +2153,7 @@ function updateSingleTask(state, op, ctx = {}) {
     priority,
     labelIds,
     parentTaskId,
+    dependsOn,
     dueAt,
     evidences,
     specRev,
@@ -1920,6 +2213,19 @@ function updateSingleTask(state, op, ctx = {}) {
   if (oldLbls !== newLbls) {
     const lblName = id => working.labels.find(l => l.id === id)?.name ?? id
     changes.push({ field: 'labels', before: (existing.labelIds ?? []).map(lblName).join(', '), after: (finalTask.labelIds ?? []).map(lblName).join(', ') })
+  }
+  const oldDeps = [...(existing.dependsOn ?? [])].toSorted().join(',')
+  const newDeps = [...(finalTask.dependsOn ?? [])].toSorted().join(',')
+  if (oldDeps !== newDeps) {
+    const depIdent = id => {
+      const hit = next.tasks.find(t => t.id === id)
+      return hit ? taskIdentifier(next, hit) : id
+    }
+    changes.push({
+      field: 'dependsOn',
+      before: (existing.dependsOn ?? []).map(depIdent).join(', '),
+      after: (finalTask.dependsOn ?? []).map(depIdent).join(', '),
+    })
   }
   const diffs = []
   if (existing.description !== finalTask.description) {
@@ -2285,7 +2591,19 @@ export function applyOp(state, op, ctx = {}) {
       }
       const tasks = state.tasks
         .filter(t => !toRemove.has(t.id))
-        .map(t => (t.parentTaskId === existing.id ? { ...t, parentTaskId: existing.parentTaskId, version: t.version + 1, updatedAt: now } : t))
+        .map(t => {
+          const reparent = t.parentTaskId === existing.id
+          const prevDeps = Array.isArray(t.dependsOn) ? t.dependsOn : []
+          const hasOrphanDep = prevDeps.some(depId => toRemove.has(depId))
+          if (!reparent && !hasOrphanDep) return t
+          return {
+            ...t,
+            ...(reparent ? { parentTaskId: existing.parentTaskId } : {}),
+            ...(hasOrphanDep ? { dependsOn: prevDeps.filter(depId => !toRemove.has(depId)) } : {}),
+            version: t.version + 1,
+            updatedAt: now,
+          }
+        })
       const sessionLinks = { ...state.sessionLinks }
       for (const [sid, link] of Object.entries(sessionLinks)) {
         if (toRemove.has(link.activeTaskId)) delete sessionLinks[sid]
@@ -3086,6 +3404,7 @@ export function queryTasks(state, filters = {}, runtimeMap = {}) {
     subtasksCount.set(t.parentTaskId, entry)
   }
 
+  const depIdx = buildDependencyIndexes(state)
   return state.tasks
     .filter(task => {
       const stage = stageById.get(task.statusId)
@@ -3111,6 +3430,7 @@ export function queryTasks(state, filters = {}, runtimeMap = {}) {
     .map(task => {
       const stage = stageById.get(task.statusId)
       const counts = subtasksCount.get(task.id) ?? { total: 0, done: 0 }
+      const depState = getTaskDependencyState(state, task, depIdx)
       return {
         ...task,
         identifier: taskIdentifier(state, task),
@@ -3118,6 +3438,10 @@ export function queryTasks(state, filters = {}, runtimeMap = {}) {
         stageCategory: stage?.category ?? 'unstarted',
         subtaskCount: counts.total,
         subtaskDoneCount: counts.done,
+        unresolvedDependsOn: depState.unresolvedDependsOn,
+        cancelledDependsOn: depState.cancelledDependsOn,
+        dependents: depState.dependents,
+        isBlockedByDeps: depState.isBlockedByDeps,
       }
     })
 }
@@ -3208,6 +3532,14 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
   lines.push(`${prefix}[${ident}] ${task.title} (${meta})`)
   if (task.description) {
     lines.push(`Description: ${clampBytes(task.description, 3000)}`)
+  }
+  const depState = getTaskDependencyState(state, task)
+  if (depState.dependsOn.length > 0) {
+    const depItems = depState.dependsOn.map(dep => {
+      const mark = dep.stageCategory === 'completed' ? 'x' : (dep.stageCategory === 'cancelled' ? 'cancelled' : ' ')
+      return `  - [${mark}] ${dep.identifier} ${dep.title} (stage=${dep.stageName || dep.statusId}(${dep.stageCategory}))`
+    })
+    lines.push(`Depends on (${depState.dependsOn.length - depState.unresolvedDependsOn.length}/${depState.dependsOn.length} completed):\n${depItems.join('\n')}`)
   }
   if (subtasks.length > 0) {
     const items = subtasks.slice(0, 16).map(sub => {
@@ -3402,7 +3734,15 @@ export function taskContextFingerprint(state, task) {
     .toSorted((a, b) => a.id.localeCompare(b.id))
     .map(s => `${s.id}:${s.statusId}:${s.version}`)
     .join(',')
-  return `${task.id}@${task.version}|${stage?.id ?? ''}:${stage?.version ?? 0}|${project?.id ?? ''}:${project?.version ?? 0}|${labels}|${subs}`
+  const deps = (Array.isArray(task.dependsOn) ? task.dependsOn : [])
+    .map(depId => {
+      const d = state.tasks.find(t => t.id === depId)
+      if (!d) return depId
+      const dStage = state.stages.find(s => s.id === d.statusId)
+      return `${d.id}:${dStage?.category ?? ''}`
+    })
+    .join(',')
+  return `${task.id}@${task.version}|${stage?.id ?? ''}:${stage?.version ?? 0}|${project?.id ?? ''}:${project?.version ?? 0}|${labels}|${subs}|${deps}`
 }
 
 function replaceKickoffVars(text, values) {

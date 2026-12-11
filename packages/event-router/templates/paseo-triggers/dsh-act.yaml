@@ -1,0 +1,121 @@
+# Paseo Hub trigger template for dsh_act (L1/L2 controlled action with code-level L3 hard intercept).
+# Copy to ~/.dsh/fs/paseo/triggers/dsh-act.yaml, replace `run.target.daemon`,
+# `run.target.cwd`, and `run.agent.model`, then validate and apply via `paseo_sync`.
+# Recommended MCP call option: `_wait_seconds: 25` (returns fast result or L3 approval_required receipt).
+name: dsh-act
+enabled: true
+
+on:
+  manual.run: {}
+
+mcp:
+  expose: true
+  tool_name: dsh_act
+  description: >-
+    Execute a controlled DSH action (create_task, append_note, dispatch_task,
+    steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule); L3
+    operations auto-convert into owner approval proposals. Recommended MCP
+    option: _wait_seconds=25.
+
+inputs:
+  op:
+    type: string
+    required: true
+    choices:
+      - create_task
+      - append_note
+      - dispatch_task
+      - steer_worker
+      - run_routine
+      - ack_alert
+      - set_router_mode
+      - snooze_rule
+  target:
+    type: string
+    required: false
+    default: ""
+  params_json:
+    type: string
+    required: false
+    default: "{}"
+  idempotency_key:
+    type: string
+    required: false
+    default: ""
+  correlation_id:
+    type: string
+    required: false
+    default: ""
+  hop:
+    type: number
+    required: false
+    default: 0
+
+run:
+  target:
+    daemon: your-dsh-daemon
+    cwd: /path/to/your/workspace
+  agent:
+    provider: dsh
+    model: openai/gpt-5-mini
+    mode: default
+    thinkingOptionId: low
+  continuation:
+    mode: key
+    key: "grok-act-${{ paseo.inputs.op }}"
+  title: "Grok Act ${{ paseo.inputs.op }} (${{ paseo.execution.id }})"
+  max_runtime: 5m
+  idle_timeout: 3m
+  auto_archive: false
+  background: false
+  prompt: |-
+    Execute one controlled DSH action via `dsh_act` with zero commentary.
+    1. Parse `params_json` as a JSON object: ${{ paseo.inputs.params_json }}
+    2. Call the local DSH tool `dsh_act` once with:
+       - op: "${{ paseo.inputs.op }}"
+       - target: "${{ paseo.inputs.target }}" (omit if empty)
+       - params: parsed JSON object from step 1
+       - idempotencyKey: "${{ paseo.inputs.idempotency_key }}" (omit if empty)
+       - correlationId: "${{ paseo.inputs.correlation_id }}" (omit if empty)
+       - hop: ${{ paseo.inputs.hop }}
+    3. Immediately call `mcp__hub__finish_execution` passing the exact JSON object returned by `dsh_act` as `output`.
+    Never bypass `dsh_act` by running shell commands or calling lower-level tools directly.
+  output:
+    schema:
+      type: object
+      required:
+        - ok
+      properties:
+        ok:
+          type: boolean
+        level:
+          type: string
+          enum:
+            - L1
+            - L2
+            - L3
+        status:
+          type: string
+        result:
+          type: object
+        proposalRef:
+          type: object
+          properties:
+            kind:
+              type: string
+            id:
+              type: string
+        actionCardQueued:
+          type: boolean
+        memorialId:
+          type:
+            - string
+            - "null"
+        reason:
+          type: string
+        error:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string

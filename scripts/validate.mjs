@@ -24,6 +24,7 @@ const LEGACY_MISSING_CLIENT_TEST = new Set([
   'bark-notify',
   'cheat-sheet',
   'diagram-preview',
+  'event-router',
   'github-panel',
   'message-actions',
   'message-edit',
@@ -85,6 +86,7 @@ const SHARED_SYMBOL_PARITY = [
     files: [
       'packages/bark-notify/lib/session-lifecycle.js',
       'packages/chief-of-staff/lib/session-lifecycle.js',
+      'packages/event-router/lib/session-lifecycle.js',
       'packages/memorial/lib/session-lifecycle.js',
       'packages/paseo-hub/lib/session-lifecycle.js',
       'packages/session-groups/lib/session-lifecycle.js',

@@ -1,0 +1,686 @@
+import { randomUUID } from 'node:crypto'
+
+export const ENVELOPE_SCHEMA_VERSION = 1
+
+export const ATTENTION_LEVELS = Object.freeze([
+  'silent',
+  'auto_exec',
+  'digest',
+  'wake_owner',
+])
+
+export const ATTENTION_RANK = Object.freeze({
+  silent: 0,
+  auto_exec: 1,
+  digest: 2,
+  wake_owner: 3,
+})
+
+const MAX_SUMMARY_LEN = 320
+const MAX_STRING_LEN = 1200
+const MAX_DEPTH = 6
+const MAX_ARRAY_LEN = 40
+const MAX_OBJECT_KEYS = 40
+const MAX_PAYLOAD_BYTES = 10 * 1024
+
+const SENSITIVE_KEY_RE = /(?:^|[_-])(?:secret|token|password|passwd|apikey|api_key|authorization|cookie|credential|private[_-]?key|signing[_-]?secret|bearer|device[_-]?key)$/iu
+
+const SECRET_VALUE_PATTERNS = [
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/giu,
+  /\bBasic\s+[A-Za-z0-9+/=]{8,}/giu,
+  /\bwhsec_[A-Za-z0-9._-]{8,}/gu,
+  /\b(?:sk|pk|rk)-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}/gu,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}/gu,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/gu,
+  /\bxox[baprs]-[A-Za-z0-9-]{12,}/gu,
+  /\bAIza[0-9A-Za-z_-]{24,}/gu,
+  /\bAKIA[0-9A-Z]{16}\b/gu,
+  /(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/giu,
+]
+
+export const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+export function cleanStr(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+export function singleLine(value) {
+  return cleanStr(value).replace(/\s+/gu, ' ')
+}
+
+export function clipText(text, max = MAX_SUMMARY_LEN) {
+  const s = typeof text === 'string' ? text : String(text ?? '')
+  if (s.length <= max) return s
+  return `${s.slice(0, Math.max(0, max - 1))}…`
+}
+
+export function createEventId(prefix = 'evt') {
+  return `${prefix}_${randomUUID()}`
+}
+
+export function redactString(input, extraSecrets = []) {
+  let out = typeof input === 'string' ? input : String(input ?? '')
+  if (!out) return ''
+  if (Array.isArray(extraSecrets)) {
+    for (const secret of extraSecrets) {
+      if (typeof secret === 'string' && secret.length >= 4) {
+        out = out.replaceAll(secret, '[redacted]')
+        try {
+          const encoded = encodeURIComponent(secret)
+          if (encoded && encoded !== secret) out = out.replaceAll(encoded, '[redacted]')
+        } catch {}
+      }
+    }
+  }
+  for (const pattern of SECRET_VALUE_PATTERNS) {
+    if (pattern.source.includes('https?:')) {
+      out = out.replace(pattern, '$1[redacted]:[redacted]@')
+    } else {
+      out = out.replace(pattern, '[redacted]')
+    }
+  }
+  return out
+}
+
+export function redactValue(value, extraSecrets = [], depth = 0) {
+  if (value === null || value === undefined) return value ?? null
+  if (typeof value === 'boolean' || typeof value === 'number') {
+    return typeof value === 'number' && !Number.isFinite(value) ? null : value
+  }
+  if (typeof value === 'string') {
+    return clipText(redactString(value, extraSecrets), MAX_STRING_LEN)
+  }
+  if (depth >= MAX_DEPTH) return '[truncated]'
+  if (Array.isArray(value)) {
+    return value.slice(0, MAX_ARRAY_LEN).map(item => redactValue(item, extraSecrets, depth + 1))
+  }
+  if (value instanceof Error) {
+    return {
+      name: cleanStr(value.name) || 'Error',
+      message: clipText(redactString(value.message || '', extraSecrets), 400),
+    }
+  }
+  if (typeof value === 'object') {
+    const out = {}
+    const entries = Object.entries(value).slice(0, MAX_OBJECT_KEYS)
+    for (const [key, val] of entries) {
+      if (SENSITIVE_KEY_RE.test(key)) {
+        out[key] = '[redacted]'
+      } else {
+        out[key] = redactValue(val, extraSecrets, depth + 1)
+      }
+    }
+    return out
+  }
+  return clipText(redactString(String(value), extraSecrets), MAX_STRING_LEN)
+}
+
+function clampPayloadObject(payload, extraSecrets = []) {
+  const sanitized = isRecord(payload) ? redactValue(payload, extraSecrets) : {}
+  try {
+    const bytes = Buffer.byteLength(JSON.stringify(sanitized), 'utf8')
+    if (bytes <= MAX_PAYLOAD_BYTES) return sanitized
+  } catch {
+    return {}
+  }
+  const slim = {}
+  let budget = MAX_PAYLOAD_BYTES - 128
+  for (const [key, val] of Object.entries(sanitized)) {
+    const piece = JSON.stringify({ [key]: val })
+    const pieceBytes = Buffer.byteLength(piece, 'utf8')
+    if (pieceBytes <= budget) {
+      slim[key] = val
+      budget -= pieceBytes
+    } else if (typeof val === 'string' && budget > 64) {
+      slim[key] = clipText(val, Math.min(240, budget - 32))
+      budget = 0
+    }
+  }
+  slim._truncated = true
+  return slim
+}
+
+function deepFreeze(value) {
+  if (!value || typeof value !== 'object') return value
+  if (Object.isFrozen(value)) return value
+  Object.freeze(value)
+  for (const v of Object.values(value)) {
+    if (v && typeof v === 'object') deepFreeze(v)
+  }
+  return value
+}
+
+export function normalizeAttentionLevel(value, fallback = 'digest') {
+  return ATTENTION_LEVELS.includes(value) ? value : fallback
+}
+
+export function buildDedupeKey({ source, type, entityRef, discriminator = '' }) {
+  const src = singleLine(source || 'unknown').toLowerCase()
+  const typ = singleLine(type || 'event').toLowerCase()
+  const ref = isRecord(entityRef) ? entityRef : {}
+  const entityPart = singleLine(
+    ref.sessionId
+    || ref.id
+    || ref.identifier
+    || ref.taskId
+    || 'global',
+  )
+  const disc = singleLine(discriminator)
+  const parts = [src, typ, entityPart]
+  if (disc) parts.push(disc.toLowerCase().slice(0, 80))
+  return parts.join(':')
+}
+
+export function entityKeyOf(entityRef) {
+  if (!isRecord(entityRef)) return 'global'
+  const kind = singleLine(entityRef.kind || 'entity').toLowerCase()
+  const id = singleLine(entityRef.id || entityRef.sessionId || entityRef.identifier || entityRef.taskId || '')
+  return id ? `${kind}:${id}` : 'global'
+}
+
+function normalizeEntityRef(raw) {
+  if (!isRecord(raw)) {
+    return {
+      kind: 'system',
+      id: null,
+      identifier: null,
+      projectId: null,
+      sessionId: null,
+      stageCategory: null,
+      isDispatched: false,
+    }
+  }
+  const ref = {
+    kind: singleLine(raw.kind || 'system') || 'system',
+    id: cleanStr(raw.id) || null,
+    identifier: cleanStr(raw.identifier) || null,
+    projectId: cleanStr(raw.projectId) || null,
+    sessionId: cleanStr(raw.sessionId) || null,
+    stageCategory: cleanStr(raw.stageCategory) || null,
+    isDispatched: raw.isDispatched === true,
+  }
+  if (cleanStr(raw.taskId)) ref.taskId = cleanStr(raw.taskId)
+  return ref
+}
+
+export function createEnvelope(input, extraSecrets = []) {
+  const raw = isRecord(input) ? input : {}
+  const source = singleLine(raw.source || 'event-router') || 'event-router'
+  const type = singleLine(raw.type || 'router.event') || 'router.event'
+  const entityRef = normalizeEntityRef(raw.entityRef)
+  const dedupeKey = singleLine(raw.dedupeKey)
+    || buildDedupeKey({ source, type, entityRef, discriminator: raw.discriminator ?? '' })
+  const rawHop = raw.hop
+  const hop = typeof rawHop === 'number' && Number.isInteger(rawHop) && rawHop >= 0 ? rawHop : 0
+  const rawTs = raw.ts
+  const ts = typeof rawTs === 'number' && Number.isFinite(rawTs) && rawTs > 0 ? Math.trunc(rawTs) : Date.now()
+  const envelope = {
+    schemaVersion: ENVELOPE_SCHEMA_VERSION,
+    eventId: cleanStr(raw.eventId) || createEventId(),
+    type,
+    source,
+    entityRef,
+    ownerDeskId: cleanStr(raw.ownerDeskId) || 'default',
+    dedupeKey,
+    causationId: cleanStr(raw.causationId) || null,
+    correlationId: cleanStr(raw.correlationId) || null,
+    hop,
+    ts,
+    attention: normalizeAttentionLevel(raw.attention, 'digest'),
+    summary: clipText(redactString(singleLine(raw.summary || `${source}: ${type}`), extraSecrets), MAX_SUMMARY_LEN),
+    payload: clampPayloadObject(raw.payload, extraSecrets),
+  }
+  return deepFreeze(envelope)
+}
+
+export function withEnvelopeUpdates(envelope, patch = {}, extraSecrets = []) {
+  return createEnvelope({
+    ...envelope,
+    ...patch,
+    entityRef: patch.entityRef ? { ...envelope.entityRef, ...patch.entityRef } : envelope.entityRef,
+    payload: patch.payload ? { ...envelope.payload, ...patch.payload } : envelope.payload,
+  }, extraSecrets)
+}
+
+export function normalizeTaskBoardStateChanged(raw = {}) {
+  const nextState = cleanStr(raw.next?.state)
+  const attentionReason = cleanStr(raw.attentionReason || raw.next?.reason)
+  const detail = singleLine(raw.detail || raw.next?.detail || '')
+  const type = nextState === 'needs_attention'
+    ? 'board.session.needs_attention'
+    : nextState === 'ready'
+      ? 'board.session.ready'
+      : 'board.session.state_changed'
+  const label = cleanStr(raw.identifier || raw.title || raw.taskId || raw.sessionId) || 'task'
+  const summary = type === 'board.session.needs_attention'
+    ? `${label} needs attention${attentionReason ? ` (${attentionReason})` : ''}${detail ? `: ${detail}` : ''}`
+    : type === 'board.session.ready'
+      ? `${label} finished turn and is ready`
+      : `${label} state changed to ${nextState || 'unknown'}`
+  const entityRef = {
+    kind: 'task',
+    id: cleanStr(raw.taskId) || null,
+    identifier: cleanStr(raw.identifier) || null,
+    projectId: cleanStr(raw.projectId) || null,
+    sessionId: cleanStr(raw.sessionId) || null,
+    stageCategory: cleanStr(raw.stageCategory) || null,
+    isDispatched: raw.isDispatched === true,
+  }
+  return createEnvelope({
+    type,
+    source: 'task-board',
+    entityRef,
+    ownerDeskId: cleanStr(raw.deskId) || 'default',
+    discriminator: type === 'board.session.needs_attention' ? (attentionReason || 'needs_attention') : (nextState || 'state'),
+    ts: raw.ts,
+    attention: type === 'board.session.needs_attention' ? 'wake_owner' : type === 'board.session.ready' ? 'digest' : 'silent',
+    summary,
+    payload: {
+      title: cleanStr(raw.title) || null,
+      prev: raw.prev ?? null,
+      next: raw.next ?? null,
+      audience: cleanStr(raw.audience) || null,
+      attentionReason: attentionReason || null,
+      detail: detail || null,
+      dispatchedBy: cleanStr(raw.dispatchedBy) || null,
+      deskId: cleanStr(raw.deskId) || null,
+      dispatchDepth: typeof raw.dispatchDepth === 'number' ? raw.dispatchDepth : null,
+      watch: cleanStr(raw.watch) || null,
+      frictionSignals: raw.frictionSignals ?? null,
+      diagnostics: raw.diagnostics ?? null,
+    },
+  })
+}
+
+export function normalizeTaskBoardCompleted(raw = {}) {
+  const outcome = cleanStr(raw.outcome) || 'ready'
+  const label = cleanStr(raw.identifier || raw.title || raw.taskId || raw.sessionId) || 'task'
+  const entityRef = {
+    kind: 'task',
+    id: cleanStr(raw.taskId) || null,
+    identifier: cleanStr(raw.identifier) || null,
+    projectId: cleanStr(raw.projectId) || null,
+    sessionId: cleanStr(raw.sessionId) || null,
+    stageCategory: cleanStr(raw.stageCategory) || null,
+    isDispatched: raw.isDispatched === true,
+  }
+  return createEnvelope({
+    type: 'board.task.completed',
+    source: 'task-board',
+    entityRef,
+    ownerDeskId: cleanStr(raw.deskId) || 'default',
+    discriminator: outcome,
+    ts: raw.ts,
+    attention: outcome === 'error' ? 'wake_owner' : 'digest',
+    summary: `${label} completed (${outcome})`,
+    payload: {
+      title: cleanStr(raw.title) || null,
+      outcome,
+      dispatchedBy: cleanStr(raw.dispatchedBy) || null,
+      deskId: cleanStr(raw.deskId) || null,
+      frictionSignals: raw.frictionSignals ?? null,
+    },
+  })
+}
+
+export function normalizeTaskBoardUnblocked(raw = {}) {
+  const label = cleanStr(raw.identifier || raw.title || raw.taskId || raw.id) || 'task'
+  return createEnvelope({
+    type: 'board.task.unblocked',
+    source: 'task-board',
+    entityRef: {
+      kind: 'task',
+      id: cleanStr(raw.taskId || raw.id) || null,
+      identifier: cleanStr(raw.identifier) || null,
+      projectId: cleanStr(raw.projectId) || null,
+      sessionId: cleanStr(raw.sessionId) || null,
+      stageCategory: cleanStr(raw.stageCategory) || 'unstarted',
+      isDispatched: false,
+    },
+    ownerDeskId: cleanStr(raw.deskId) || 'default',
+    discriminator: 'unblocked',
+    ts: raw.ts,
+    attention: 'auto_exec',
+    summary: `${label} is now unblocked`,
+    payload: {
+      title: cleanStr(raw.title) || null,
+      unblockedBy: cleanStr(raw.unblockedBy || raw.resolvedTaskId) || null,
+    },
+  })
+}
+
+export function normalizeTaskBoardRoutineDue(raw = {}) {
+  const label = cleanStr(raw.title || raw.name || raw.routineId || raw.id) || 'routine'
+  return createEnvelope({
+    type: 'board.routine.due',
+    source: 'task-board',
+    entityRef: {
+      kind: 'routine',
+      id: cleanStr(raw.routineId || raw.id) || null,
+      identifier: label,
+      projectId: cleanStr(raw.projectId) || null,
+      sessionId: null,
+      stageCategory: null,
+      isDispatched: false,
+    },
+    ownerDeskId: cleanStr(raw.deskId) || 'default',
+    discriminator: cleanStr(raw.dueKey || raw.nextRunAt) || 'due',
+    ts: raw.ts,
+    attention: 'digest',
+    summary: `Routine due: ${label}`,
+    payload: {
+      routineId: cleanStr(raw.routineId || raw.id) || null,
+      title: label,
+      schedule: cleanStr(raw.schedule) || null,
+    },
+  })
+}
+
+export function normalizePaseoRunSettled(raw = {}) {
+  const status = cleanStr(raw.status) || 'completed'
+  const failed = status === 'failed' || status === 'canceled'
+  const unconfirmed = raw.unconfirmedOutputs === true || raw.uncertain === true
+  const type = failed ? 'paseo.run.failed' : 'paseo.run.finished'
+  const label = cleanStr(raw.triggerName || raw.runId || raw.sessionId) || 'paseo-run'
+  return createEnvelope({
+    type,
+    source: 'paseo-hub',
+    entityRef: {
+      kind: 'run',
+      id: cleanStr(raw.runId || raw.sessionId) || null,
+      identifier: label,
+      projectId: null,
+      sessionId: cleanStr(raw.sessionId) || null,
+      stageCategory: null,
+      isDispatched: true,
+    },
+    discriminator: status,
+    ts: raw.ts,
+    attention: failed || unconfirmed ? 'wake_owner' : 'digest',
+    summary: singleLine(raw.summary) || `Paseo run ${label}: ${status}`,
+    payload: {
+      runId: cleanStr(raw.runId) || null,
+      triggerName: cleanStr(raw.triggerName) || null,
+      status,
+      cwd: cleanStr(raw.cwd) || null,
+      turns: typeof raw.turns === 'number' ? raw.turns : 0,
+      lastError: cleanStr(raw.lastError) || null,
+      background: raw.background === true,
+      finishedAt: cleanStr(raw.finishedAt) || null,
+      unconfirmedOutputs: unconfirmed,
+    },
+  })
+}
+
+export function normalizePaseoRunAttention(raw = {}) {
+  const label = cleanStr(raw.triggerName || raw.runId || raw.sessionId) || 'paseo-run'
+  const kind = cleanStr(raw.kind) || 'approval'
+  return createEnvelope({
+    type: 'paseo.run.attention',
+    source: 'paseo-hub',
+    entityRef: {
+      kind: 'run',
+      id: cleanStr(raw.runId || raw.sessionId) || null,
+      identifier: label,
+      projectId: null,
+      sessionId: cleanStr(raw.sessionId) || null,
+      stageCategory: null,
+      isDispatched: true,
+    },
+    discriminator: cleanStr(raw.requestId || kind) || 'attention',
+    ts: raw.ts,
+    attention: 'wake_owner',
+    summary: singleLine(raw.summary) || `Paseo run ${label} waiting for ${kind}`,
+    payload: {
+      runId: cleanStr(raw.runId) || null,
+      triggerName: cleanStr(raw.triggerName) || null,
+      kind,
+      requestId: cleanStr(raw.requestId) || null,
+      toolName: cleanStr(raw.toolName) || null,
+      title: cleanStr(raw.title) || null,
+      reason: cleanStr(raw.reason) || null,
+      detail: cleanStr(raw.detail) || null,
+    },
+  })
+}
+
+export function normalizeMemorialEvent(eventKind, raw = {}) {
+  const isDecided = eventKind === 'decided' || eventKind === 'memorial/decided'
+  const type = isDecided ? 'memorial.decided' : 'memorial.created'
+  const memId = cleanStr(raw.memorialId || raw.id)
+  const title = singleLine(raw.title || memId || 'Memorial')
+  const selectedOptions = Array.isArray(raw.selectedOptions) ? raw.selectedOptions : []
+  const selectedText = selectedOptions.map(o => singleLine(o?.title || o?.optionId || '')).filter(Boolean).join(', ')
+  const summary = isDecided
+    ? `Memorial decided: ${title}${selectedText ? ` -> ${selectedText}` : ''}`
+    : `Memorial created: ${title}`
+  return createEnvelope({
+    type,
+    source: 'memorial',
+    entityRef: {
+      kind: 'memorial',
+      id: memId || null,
+      identifier: memId || title || null,
+      projectId: null,
+      sessionId: cleanStr(raw.sessionId) || null,
+      taskId: cleanStr(raw.taskId) || null,
+      stageCategory: null,
+      isDispatched: false,
+    },
+    discriminator: isDecided ? (cleanStr(raw.status || raw.reviewStatus) || 'decided') : 'created',
+    ts: raw.ts,
+    attention: 'digest',
+    summary,
+    payload: {
+      memorialId: memId || null,
+      title,
+      status: cleanStr(raw.status) || null,
+      reviewStatus: cleanStr(raw.reviewStatus) || null,
+      frozen: raw.frozen === true,
+      kind: cleanStr(raw.kind) || 'doc',
+      taskId: cleanStr(raw.taskId) || null,
+      selectedOptions,
+      pickedOptions: isRecord(raw.pickedOptions) ? raw.pickedOptions : {},
+      author: cleanStr(raw.author) || null,
+      summaryText: singleLine(raw.summary || ''),
+    },
+  })
+}
+
+export function normalizeAcpInteraction(eventKind, raw = {}) {
+  const isClose = eventKind === 'close' || eventKind === 'acp-workbench/interaction-close'
+  const type = isClose ? 'acp.interaction.close' : 'acp.interaction.open'
+  const acpSession = isRecord(raw.session) ? raw.session : {}
+  const interaction = isRecord(raw.interaction) ? raw.interaction : {}
+  const nativeSid = cleanStr(acpSession.native?.rootSessionId || acpSession.native?.sessionId || '')
+  const sid = nativeSid || cleanStr(acpSession.id)
+  const label = cleanStr(acpSession.title || acpSession.providerId || sid) || 'ACP'
+  const kind = cleanStr(interaction.kind) || 'interaction'
+  const params = isRecord(interaction.params) ? interaction.params : {}
+  const detail = singleLine(
+    params.toolCall?.title
+    || params.toolCall?.name
+    || params.message
+    || params.title
+    || params.questions?.[0]?.question
+    || '',
+  )
+  return createEnvelope({
+    type,
+    source: 'acp-workbench',
+    entityRef: {
+      kind: 'session',
+      id: cleanStr(raw.id || acpSession.id) || null,
+      identifier: label,
+      projectId: null,
+      sessionId: sid || null,
+      stageCategory: null,
+      isDispatched: false,
+    },
+    discriminator: cleanStr(raw.id || kind) || (isClose ? 'close' : 'open'),
+    attention: isClose ? 'auto_exec' : 'wake_owner',
+    summary: isClose
+      ? `ACP interaction resolved: ${label}`
+      : `ACP ${kind} needed on ${label}${detail ? `: ${detail}` : ''}`,
+    payload: {
+      interactionId: cleanStr(raw.id) || null,
+      kind,
+      providerId: cleanStr(acpSession.providerId) || null,
+      title: cleanStr(acpSession.title) || null,
+      detail: detail || null,
+    },
+  })
+}
+
+export function normalizeHerdrEvent(eventKind, raw = {}) {
+  const isClear = eventKind === 'clear' || eventKind === 'herdr/attention-clear'
+  const type = isClear ? 'herdr.attention.clear' : 'herdr.attention'
+  const addr = cleanStr(raw.address)
+  const label = cleanStr(raw.title || addr || 'herdr')
+  const state = cleanStr(raw.state) || (isClear ? 'cleared' : 'blocked')
+  const msg = singleLine(raw.message || '')
+  return createEnvelope({
+    type,
+    source: 'herdr',
+    entityRef: {
+      kind: 'terminal',
+      id: addr || cleanStr(raw.id) || null,
+      identifier: label,
+      projectId: null,
+      sessionId: cleanStr(raw.sessionId) || null,
+      stageCategory: null,
+      isDispatched: false,
+    },
+    discriminator: cleanStr(raw.id || state) || (isClear ? 'clear' : 'attention'),
+    attention: isClear ? 'auto_exec' : 'wake_owner',
+    summary: isClear
+      ? `Herdr terminal cleared: ${label}`
+      : `Herdr terminal ${state}: ${label}${msg ? ` · ${msg}` : ''}`,
+    payload: {
+      id: cleanStr(raw.id) || null,
+      address: addr || null,
+      state,
+      kind: cleanStr(raw.kind) || null,
+      machine: cleanStr(raw.machine) || null,
+      cwd: cleanStr(raw.cwd) || null,
+      message: msg || null,
+      reason: cleanStr(raw.reason) || null,
+    },
+  })
+}
+
+export function normalizeSessionLifecycleEvent(eventKind, raw = {}) {
+  const sid = cleanStr(raw.sessionId)
+  if (eventKind === 'attention/open') {
+    const kind = cleanStr(raw.kind || raw.reason) || 'approval'
+    const detail = singleLine(raw.detail || '')
+    return createEnvelope({
+      type: 'session.attention.open',
+      source: 'session-lifecycle',
+      entityRef: {
+        kind: 'session',
+        id: sid || null,
+        identifier: sid || 'session',
+        projectId: null,
+        sessionId: sid || null,
+        stageCategory: null,
+        isDispatched: false,
+      },
+      discriminator: cleanStr(raw.key || kind) || 'open',
+      attention: 'wake_owner',
+      summary: detail ? `Session ${sid || 'active'}: ${detail}` : `Session ${sid || 'active'} needs ${kind}`,
+      payload: {
+        key: cleanStr(raw.key) || null,
+        kind,
+        detail: detail || null,
+        toolName: cleanStr(raw.request?.toolName) || null,
+      },
+    })
+  }
+  if (eventKind === 'attention/close') {
+    return createEnvelope({
+      type: 'session.attention.close',
+      source: 'session-lifecycle',
+      entityRef: {
+        kind: 'session',
+        id: sid || null,
+        identifier: sid || 'session',
+        projectId: null,
+        sessionId: sid || null,
+        stageCategory: null,
+        isDispatched: false,
+      },
+      discriminator: cleanStr(raw.key || raw.kind) || 'close',
+      attention: 'auto_exec',
+      summary: `Session ${sid || 'active'} attention cleared`,
+      payload: {
+        key: cleanStr(raw.key) || null,
+        kind: cleanStr(raw.kind) || null,
+        remaining: typeof raw.remaining === 'number' ? raw.remaining : 0,
+      },
+    })
+  }
+  if (eventKind === 'turn/error') {
+    const detail = singleLine(raw.detail || raw.payload?.error?.message || '')
+    return createEnvelope({
+      type: 'session.turn.error',
+      source: 'session-lifecycle',
+      entityRef: {
+        kind: 'session',
+        id: sid || null,
+        identifier: sid || 'session',
+        projectId: null,
+        sessionId: sid || null,
+        stageCategory: null,
+        isDispatched: false,
+      },
+      discriminator: `err:${raw.turn ?? ''}:${raw.step ?? ''}`,
+      attention: 'wake_owner',
+      summary: detail ? `Session ${sid || 'active'} error: ${detail}` : `Session ${sid || 'active'} turn failed`,
+      payload: {
+        turn: typeof raw.turn === 'number' ? raw.turn : null,
+        step: typeof raw.step === 'number' ? raw.step : null,
+        detail: detail || null,
+      },
+    })
+  }
+  if (eventKind === 'turn/start') {
+    return createEnvelope({
+      type: 'session.turn.start',
+      source: 'session-lifecycle',
+      entityRef: {
+        kind: 'session',
+        id: sid || null,
+        identifier: sid || 'session',
+        projectId: null,
+        sessionId: sid || null,
+        stageCategory: null,
+        isDispatched: false,
+      },
+      discriminator: `start:${raw.epoch ?? ''}`,
+      attention: 'silent',
+      summary: `Session ${sid || 'active'} turn started`,
+      payload: { epoch: typeof raw.epoch === 'number' ? raw.epoch : null },
+    })
+  }
+  return createEnvelope({
+    type: 'session.turn.ready',
+    source: 'session-lifecycle',
+    entityRef: {
+      kind: 'session',
+      id: sid || null,
+      identifier: sid || 'session',
+      projectId: null,
+      sessionId: sid || null,
+      stageCategory: null,
+      isDispatched: false,
+    },
+    discriminator: `ready:${raw.event?.seq ?? raw.epoch ?? ''}`,
+    attention: 'digest',
+    summary: `Session ${sid || 'active'} turn ready`,
+    payload: {
+      epoch: typeof raw.epoch === 'number' ? raw.epoch : null,
+      deferredFromSubagents: raw.deferredFromSubagents === true,
+    },
+  })
+}

@@ -36,6 +36,7 @@ export const DEFAULTS = {
   group: 'dsh',
   includeContent: true,
   openUrl: '',
+  delegatedToEventRouter: false,
 }
 
 const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -86,6 +87,7 @@ export function settingsOf(config) {
     group: clip(singleLine(c.group ?? DEFAULTS.group), 128),
     includeContent: c.includeContent === undefined ? DEFAULTS.includeContent : c.includeContent === true,
     openUrl,
+    delegatedToEventRouter: c.delegatedToEventRouter === undefined ? DEFAULTS.delegatedToEventRouter : c.delegatedToEventRouter === true,
   }
 }
 
@@ -93,7 +95,7 @@ export function parseSettings(raw) {
   if (!isRecord(raw)) return { error: 'expected a JSON object' }
   const bool = (v, field) => (typeof v === 'boolean' ? v : new Error(`${field} must be a boolean`))
   const fields = {}
-  for (const k of ['enabled', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'notifyHerdr', 'includeContent']) {
+  for (const k of ['enabled', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'notifyHerdr', 'includeContent', 'delegatedToEventRouter']) {
     const v = raw[k] === undefined ? DEFAULTS[k] : bool(raw[k], k)
     if (v instanceof Error) return { error: v.message }
     fields[k] = v
@@ -198,6 +200,7 @@ export function serializeBarkConfigYaml(raw) {
     `group: ${JSON.stringify(s.group)}`,
     `includeContent: ${s.includeContent}`,
     `openUrl: ${JSON.stringify(s.openUrl)}`,
+    `delegatedToEventRouter: ${s.delegatedToEventRouter}`,
     '',
   ].join('\n')
 }
@@ -398,6 +401,21 @@ export function formatAcpInteractionNotification(ctx, payload, includeContent) {
     ? singleLine(params.toolCall?.title || params.toolCall?.name || params.title || '')
     : singleLine(params.message || params.title || params.questions?.[0]?.question || '')
   return { title, content: clip(summary || `外部 CLI 会话「${label}」等待你的处理`, 240) }
+}
+
+export function formatRouterOwnerNotification(payload, includeContent, baseOpenUrl = '') {
+  const rawTitle = singleLine(payload?.title || '')
+  const ident = singleLine(payload?.entityRef?.identifier || payload?.identifier || '')
+  const title = clip(rawTitle || (ident ? `[DSH] 需要拍板 · ${ident}` : '[DSH] 需要拍板'), 100)
+  let openUrl = baseOpenUrl || ''
+  if (typeof payload?.openUrl === 'string' && payload.openUrl.trim() !== '') {
+    try { openUrl = normalizeOpenUrl(payload.openUrl) } catch {}
+  }
+  if (!includeContent) {
+    return { title, content: '收到来自事件路由的提醒，请回 DSH 查看', openUrl }
+  }
+  const detail = singleLine(payload?.content || payload?.body || payload?.summary || '')
+  return { title, content: clip(detail || '有待处理事项，请回 DSH 查看', 240), openUrl }
 }
 
 async function resolveKey(ctx) {
@@ -623,6 +641,7 @@ export async function apply(ctx, config) {
   }
 
   lifecycle.on('attention/open', ({ sessionId, key, kind, request, signal }) => {
+    if (settings.delegatedToEventRouter) return
     const sid = sessionId || ''
     if (kind === 'question') {
       if (!settings.enabled || !settings.notifyQuestions) return
@@ -661,7 +680,7 @@ export async function apply(ctx, config) {
   })
 
   lifecycle.on('turn/error', ({ sessionId, turn, step, payload }) => {
-    if (!settings.enabled || !settings.notifyErrors) return
+    if (settings.delegatedToEventRouter || !settings.enabled || !settings.notifyErrors) return
     const sid = sessionId || ''
     const dedupeKey = sid ? `e:${sid}:${turn ?? ''}:${step ?? ''}` : ''
     fireStandalone(
@@ -672,7 +691,7 @@ export async function apply(ctx, config) {
   })
 
   lifecycle.on('turn/ready', ({ sessionId, session, event }) => {
-    if (!settings.enabled || !settings.notifyFinished) return
+    if (settings.delegatedToEventRouter || !settings.enabled || !settings.notifyFinished) return
     const sid = sessionId || ''
     const turn = event?.turn ?? event?.data?.turn
     const dedupeKey = sid ? `f:${sid}:${event?.seq ?? turn ?? ''}` : ''
@@ -692,7 +711,7 @@ export async function apply(ctx, config) {
   })
 
   ctx.on('acp-workbench/interaction-open', payload => {
-    if (closed || !settings.enabled || !settings.notifyAcp) return
+    if (closed || settings.delegatedToEventRouter || !settings.enabled || !settings.notifyAcp) return
     const id = typeof payload?.id === 'string' ? payload.id : ''
     const dedupeKey = id ? `acp:${id}` : ''
     if (shouldDedupe(dedupeKey)) return
@@ -732,7 +751,7 @@ export async function apply(ctx, config) {
   })
 
   ctx.on('herdr/attention', payload => {
-    if (closed || !settings.enabled || !settings.notifyHerdr) return
+    if (closed || settings.delegatedToEventRouter || !settings.enabled || !settings.notifyHerdr) return
     const addr = typeof payload?.address === 'string' ? payload.address : ''
     const id = typeof payload?.id === 'string' && payload.id ? payload.id : addr
     const dedupeKey = id ? `herdr:${id}` : ''
@@ -777,6 +796,43 @@ export async function apply(ctx, config) {
     herdrPending.delete(addr)
   })
 
+  ctx.on('event-router/notify-owner', payload => {
+    if (closed || !settings.enabled || !isRecord(payload)) return
+    const rawDedupe = str(payload.dedupeKey || payload.eventId || '')
+    const dedupeKey = rawDedupe ? `er:${rawDedupe}` : ''
+    if (shouldDedupe(dedupeKey)) return
+    const sid = str(payload.sessionId || payload.entityRef?.sessionId || '')
+    const eventName = str(payload.type || payload.event || 'event-router') || 'event-router'
+    const overrideSound = str(payload.sound) ? clip(singleLine(payload.sound), 128) : settings.sound
+    const overrideGroup = str(payload.group) ? clip(singleLine(payload.group), 128) : settings.group
+    const effectiveSettings = overrideSound !== settings.sound || overrideGroup !== settings.group
+      ? { ...settings, sound: overrideSound, group: overrideGroup }
+      : settings
+    const sendNow = () => {
+      if (closed) return
+      let body
+      try { body = formatRouterOwnerNotification(payload, settings.includeContent, settings.openUrl) } catch { return }
+      void pushBark(body, effectiveSettings, '', { event: eventName, sessionId: sid }).catch(error => {
+        if (!closed && error?.name !== 'AbortError') {
+          ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
+        }
+      })
+    }
+    const delayMs = typeof payload.delayMs === 'number' && Number.isInteger(payload.delayMs) && payload.delayMs > 0 && payload.delayMs <= MAX_DELAY_MS
+      ? payload.delayMs
+      : 0
+    if (delayMs <= 0) {
+      sendNow()
+      return
+    }
+    const timer = setTimeout(() => {
+      activeTimers.delete(timer)
+      sendNow()
+    }, delayMs)
+    timer.unref?.()
+    activeTimers.add(timer)
+  })
+
   ctx.effect(() => () => {
     closed = true
     lifecycle.dispose()
@@ -808,7 +864,10 @@ export async function apply(ctx, config) {
       if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
       let body = null
       try { body = JSON.parse(raw) } catch {}
-      const parsed = parseSettings(body)
+      const normalizedBody = isRecord(body) && body.delegatedToEventRouter === undefined
+        ? { ...body, delegatedToEventRouter: settings.delegatedToEventRouter }
+        : body
+      const parsed = parseSettings(normalizedBody)
       if (parsed.error !== undefined) return sendJson(res, 400, { message: parsed.error })
 
       const entry = ctx.fiber.entry

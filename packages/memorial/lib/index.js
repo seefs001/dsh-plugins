@@ -232,6 +232,39 @@ function buildInjectedMessage(memorialId, formatted, turn) {
   }))
 }
 
+const MAX_LINKED_TASK_CACHE = 500
+
+function extractSelectedOptions(memorial) {
+  const picked = memorial?.pickedOptions
+  if (!picked || typeof picked !== 'object') return []
+  const latestRev = latestRevisionOf(memorial)
+  const sectionsById = new Map(
+    (Array.isArray(latestRev?.sections) ? latestRev.sections : [])
+      .filter(sec => sec && typeof sec.id === 'string')
+      .map(sec => [sec.id, sec]),
+  )
+  const out = []
+  for (const [sectionId, rawIds] of Object.entries(picked)) {
+    const ids = Array.isArray(rawIds) ? rawIds : []
+    const section = sectionsById.get(sectionId)
+    const optionsById = new Map(
+      (Array.isArray(section?.options) ? section.options : [])
+        .filter(opt => opt && typeof opt.id === 'string')
+        .map(opt => [opt.id, opt]),
+    )
+    for (const optionId of ids) {
+      if (typeof optionId !== 'string' || !optionId) continue
+      const opt = optionsById.get(optionId)
+      out.push({
+        sectionId,
+        optionId,
+        title: typeof opt?.title === 'string' && opt.title.trim() ? opt.title.trim() : optionId,
+      })
+    }
+  }
+  return out
+}
+
 export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
@@ -261,6 +294,41 @@ export function apply(ctx) {
   }
   const bus = attachDshFsHostRuntime(ctx)
   let fsStore = null
+  const linkedTaskByMemorial = new Map()
+
+  const rememberLinkedTask = (memorialId, taskId) => {
+    const cleanTask = typeof taskId === 'string' ? taskId.trim() : ''
+    if (!memorialId || !cleanTask) return
+    linkedTaskByMemorial.delete(memorialId)
+    linkedTaskByMemorial.set(memorialId, cleanTask)
+    while (linkedTaskByMemorial.size > MAX_LINKED_TASK_CACHE) {
+      const oldest = linkedTaskByMemorial.keys().next().value
+      if (oldest === undefined) break
+      linkedTaskByMemorial.delete(oldest)
+    }
+  }
+
+  const buildMemorialEventPayload = (memorial, taskIdOverride = null) => {
+    const latestRev = latestRevisionOf(memorial)
+    const resolvedTaskId = (typeof taskIdOverride === 'string' && taskIdOverride.trim() ? taskIdOverride.trim() : null)
+      ?? linkedTaskByMemorial.get(memorial.id)
+      ?? null
+    return {
+      memorialId: memorial.id,
+      title: memorial.title,
+      status: memorial.reviewStatus,
+      reviewStatus: memorial.reviewStatus,
+      frozen: Boolean(memorial.frozen),
+      kind: memorial.kind,
+      sessionId: memorial.sessionId ?? null,
+      taskId: resolvedTaskId,
+      selectedOptions: extractSelectedOptions(memorial),
+      pickedOptions: memorial.pickedOptions ?? {},
+      author: latestRev?.author ?? null,
+      summary: latestRev?.summary?.conclusion ?? '',
+      ts: Date.now(),
+    }
+  }
 
   const readState = async () => {
     await tail
@@ -287,6 +355,28 @@ export function apply(ctx) {
           rev: next.state.rev,
           ...(options.changePath ? { path: options.changePath } : {}),
         })
+        const prevById = new Map(current.memorials.map(m => [m.id, m]))
+        const nextIds = new Set(next.state.memorials.map(m => m.id))
+        for (const oldId of prevById.keys()) {
+          if (!nextIds.has(oldId)) linkedTaskByMemorial.delete(oldId)
+        }
+        const taskIdHint = typeof options.taskId === 'string' && options.taskId.trim() ? options.taskId.trim() : null
+        for (const m of next.state.memorials) {
+          const prev = prevById.get(m.id)
+          if (!prev) {
+            if (taskIdHint) rememberLinkedTask(m.id, taskIdHint)
+            if (!closed) {
+              try { ctx.emit?.('memorial/created', buildMemorialEventPayload(m, taskIdHint)) } catch {}
+            }
+            continue
+          }
+          if (taskIdHint && !linkedTaskByMemorial.has(m.id)) rememberLinkedTask(m.id, taskIdHint)
+          const newlyFrozen = !prev.frozen && Boolean(m.frozen)
+          const newlyDone = prev.reviewStatus !== 'done' && m.reviewStatus === 'done'
+          if ((newlyFrozen || newlyDone) && !closed) {
+            try { ctx.emit?.('memorial/decided', buildMemorialEventPayload(m, taskIdHint)) } catch {}
+          }
+        }
       }
       return next
     })
@@ -353,7 +443,10 @@ export function apply(ctx) {
     for (const sid of sessionIds) pendingDispatches.delete(sid)
   })
 
-  const runOp = (op, opCtx = {}) => mutate(current => applyNormalizedOp(current, op, opCtx))
+  const runOp = (op, opCtx = {}) => mutate(
+    current => applyNormalizedOp(current, op, opCtx),
+    { taskId: op?.taskId ?? op?.linkedTaskId ?? opCtx?.taskId ?? null },
+  )
 
   const memorialService = {
     version: 1,
@@ -421,6 +514,7 @@ export function apply(ctx) {
         author: opCtx.author ?? 'agent',
         sessionId: opCtx.sessionId ?? input.sessionId ?? '',
         cwd: opCtx.cwd ?? input.workspacePath ?? '',
+        taskId: input.taskId ?? input.linkedTaskId ?? opCtx.taskId ?? null,
       })
       const memorial = result?.memorial
       if (!memorial?.id) throw new OpError('Failed to create memorial')
@@ -461,6 +555,7 @@ export function apply(ctx) {
     disposeMount()
     fsStore.dispose()
     pendingDispatches.clear()
+    linkedTaskByMemorial.clear()
     await tail
     const domain = await ready.catch(() => null)
     await domain?.close()

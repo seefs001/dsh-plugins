@@ -20,6 +20,7 @@ import {
   MAX_ACTIVE_TASKS,
   MAX_ATTACHMENTS_PER_EVIDENCE,
   MAX_CADENCE_DAYS,
+  MAX_DEPENDS_ON_PER_TASK,
   MAX_DESC_BYTES,
   MAX_EVIDENCE_SUMMARY_LEN,
   MAX_EVIDENCE_URI_LEN,
@@ -45,6 +46,7 @@ import {
   TURN_END_MOVES,
   createInitialState,
   defaultStageForProject,
+  detectDependencyCycle,
   getSessionStaleStatus,
   inferGithubSubtype,
   isClosedCategory,
@@ -114,6 +116,7 @@ export const BOARD_SCHEMA_MD = [
   'position: 1000',
   'labels: [lbl_backend, lbl_sync]',
   'parent: tsk_01j9x700',
+  'dependsOn: [tsk_01j9x6aa]',
   'dueAt: 2026-12-20',
   'primarySessionId: s_91c',
   'sessionIds: [s_91c]',
@@ -143,7 +146,8 @@ export const BOARD_SCHEMA_MD = [
   'Rules:',
   '- `priority`: `urgent | high | medium | low | none`.',
   '- `stage`: stage ID or exact stage name within the task\'s project/global stages (`category` is one of `unstarted | started | completed | cancelled`; there is no `backlog` category).',
-  '- `uid` is immutable; changing `project` or renaming a project `key` causes the host to rename `<KEY>-<N>.md` while keeping `uid`, `parent`, `sessionIds`, and `assets` intact.',
+  '- `uid` is immutable; changing `project` or renaming a project `key` causes the host to rename `<KEY>-<N>.md` while keeping `uid`, `parent`, `dependsOn`, `sessionIds`, and `assets` intact.',
+  '- `dependsOn[]`: upstream prerequisite task UIDs (`tsk_...`, max 16/task, omitted when empty; cross-project allowed). On write, both `tsk_...` UIDs and readable identifiers (e.g. `PROJ-10`) are accepted and normalized to immutable UIDs; unknown IDs, self-dependencies, and cycles are rejected. Only `completed` satisfies a dependency (`cancelled` keeps downstream tasks blocked).',
   '- `specRev` increments automatically only when `title` or Markdown spec body changes; `publishedSpecRev` is human-published and cannot be edited directly by agents (omitted when both are 1).',
   '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`; optional `attachments[]` (max 6/evidence): `{ kind (image|canvas|memorial|file|url), ref, title?, subtype? (doc|board, memorial only), cwd? }`.',
   '- Completion gates: moving a task to a `completed` stage fails with `stale_spec` when the bound session has not synced the latest `publishedSpecRev` under `staleGate: block`, and fails with `missing_evidences` when project `requiredEvidences` are not all satisfied in `evidences[]`.',
@@ -920,6 +924,9 @@ export function serializeTaskMd(state, task) {
   if (task.parentTaskId) {
     lines.push(`parent: ${formatYamlScalar(task.parentTaskId)}`)
   }
+  if (Array.isArray(task.dependsOn) && task.dependsOn.length > 0) {
+    lines.push(`dependsOn: [${task.dependsOn.map(formatFlowItem).join(', ')}]`)
+  }
   if (task.routineId) {
     lines.push(`routineId: ${formatYamlScalar(task.routineId)}`)
   }
@@ -1081,6 +1088,7 @@ function taskCoreEqual(a, b) {
     && a.updatedAt === b.updatedAt
     && a.completedAt === b.completedAt
     && JSON.stringify(a.labelIds) === JSON.stringify(b.labelIds)
+    && JSON.stringify(a.dependsOn ?? []) === JSON.stringify(b.dependsOn ?? [])
     && JSON.stringify(a.sessionIds) === JSON.stringify(b.sessionIds)
     && JSON.stringify(a.links) === JSON.stringify(b.links)
     && JSON.stringify(a.evidences ?? []) === JSON.stringify(b.evidences ?? [])
@@ -2486,6 +2494,78 @@ export function createBoardFsStore({
       if (!curParent || curParent.projectId !== project.id) parentTaskId = null
     }
 
+    let dependsOn = existing && Array.isArray(existing.dependsOn) ? [...existing.dependsOn] : []
+    if (data.dependsOn !== undefined) {
+      if (data.dependsOn === null) {
+        dependsOn = []
+      } else if (!Array.isArray(data.dependsOn)) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.dependsOn ?? 2,
+          field: 'dependsOn',
+          got: typeof data.dependsOn,
+          hint: 'dependsOn must be an array of task UIDs (tsk_...) or readable identifiers (e.g. PROJ-10).',
+        })
+      } else {
+        const nextDeps = []
+        for (const rawDep of data.dependsOn) {
+          if (typeof rawDep !== 'string' || !rawDep.trim()) {
+            return makeErr(path, 'invalid_field', {
+              line: fieldLines.dependsOn ?? 2,
+              field: 'dependsOn',
+              got: rawDep,
+              hint: 'Each dependsOn entry must be a non-empty task UID or identifier.',
+            })
+          }
+          const token = rawDep.trim()
+          const targetDep = resolveTask(state, token)
+          if (!targetDep) {
+            return makeErr(path, 'dependency_not_found', {
+              line: fieldLines.dependsOn ?? 2,
+              field: 'dependsOn',
+              got: token,
+              hint: `Dependency task "${token}" not found.`,
+            })
+          }
+          if (existing && targetDep.id === existing.id) {
+            return makeErr(path, 'self_dependency', {
+              line: fieldLines.dependsOn ?? 2,
+              field: 'dependsOn',
+              got: token,
+              hint: 'A task cannot depend on itself.',
+            })
+          }
+          if (!nextDeps.includes(targetDep.id)) nextDeps.push(targetDep.id)
+          if (nextDeps.length > MAX_DEPENDS_ON_PER_TASK) {
+            return makeErr(path, 'size_limit_exceeded', {
+              line: fieldLines.dependsOn ?? 2,
+              field: 'dependsOn',
+              got: nextDeps.length,
+              hint: `At most ${MAX_DEPENDS_ON_PER_TASK} dependencies allowed per task.`,
+            })
+          }
+        }
+        if (existing && nextDeps.length > 0) {
+          const cycleIds = detectDependencyCycle(state.tasks, existing.id, nextDeps)
+          if (cycleIds) {
+            const tasksById = new Map(state.tasks.map(t => [t.id, t]))
+            const cycle = cycleIds.map(id => {
+              const hit = tasksById.get(id)
+              return hit ? taskIdentifier(state, hit) : id
+            })
+            return makeErr(path, 'dependency_cycle', {
+              line: fieldLines.dependsOn ?? 2,
+              field: 'dependsOn',
+              got: data.dependsOn,
+              cycle,
+              cycleIds,
+              hint: `Dependency cycle detected: ${cycle.join(' -> ')}.`,
+            })
+          }
+        }
+        dependsOn = nextDeps
+      }
+    }
+
     let routineId = existing && existing.routineId && resolveRoutine(state, existing.routineId)
       ? existing.routineId
       : null
@@ -2679,6 +2759,7 @@ export function createBoardFsStore({
       position,
       labelIds,
       parentTaskId,
+      dependsOn,
       routineId,
       dueAt,
       primarySessionId,
@@ -3659,6 +3740,44 @@ export function createBoardFsStore({
           }
           return { state: current, result: {} }
         }
+        const metaDeps = Array.isArray(meta.task.dependsOn) ? meta.task.dependsOn : []
+        if (metaDeps.length > 0) {
+          const liveIds = new Set(current.tasks.map(t => t.id))
+          const missingDep = metaDeps.find(depId => !liveIds.has(depId))
+          const cycleIds = missingDep ? null : detectDependencyCycle(current.tasks, meta.task.id, metaDeps)
+          if (missingDep || cycleIds) {
+            if (missingDep) {
+              conflictErr = makeErr(targetPath, 'dependency_not_found', {
+                field: 'dependsOn',
+                got: missingDep,
+                hint: `Dependency task "${missingDep}" was deleted concurrently.`,
+              })
+            } else {
+              const tasksById = new Map(current.tasks.map(t => [t.id, t]))
+              const cycle = cycleIds.map(id => {
+                const hit = tasksById.get(id)
+                return hit ? taskIdentifier(current, hit) : id
+              })
+              conflictErr = makeErr(targetPath, 'dependency_cycle', {
+                field: 'dependsOn',
+                got: metaDeps,
+                cycle,
+                cycleIds,
+                hint: `Dependency cycle detected concurrently: ${cycle.join(' -> ')}.`,
+              })
+            }
+            const tDir = canonicalSubdir('tasks')
+            const livePath = join(tDir, `${taskIdentifier(current, live)}.md`)
+            const liveText = serializeTaskMd(current, live)
+            echoSuppressor.record(livePath, liveText)
+            await writeFileAtomic(livePath, liveText, {
+              readOnly: false,
+              skipIfUnchanged: true,
+              echoSuppressor,
+            }).catch(() => {})
+            return { state: current, result: {} }
+          }
+        }
         const now = Date.now()
         const projects = meta.projectChanged
           ? current.projects.map(p => (p.id === meta.projectId ? { ...p, nextNumber: Math.max(p.nextNumber, meta.number + 1) } : p))
@@ -4220,6 +4339,9 @@ export function createBoardFsStore({
           position: Number.isFinite(d.position) ? d.position : tasks.length,
           labelIds,
           parentTaskId: typeof d.parent === 'string' && d.parent.trim() ? d.parent.trim() : null,
+          dependsOn: Array.isArray(d.dependsOn)
+            ? d.dependsOn.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim())
+            : [],
           routineId: typeof d.routineId === 'string' && d.routineId.trim() ? d.routineId.trim() : null,
           dueAt: typeof d.dueAt === 'string' && ISO_DATE_RE.test(d.dueAt) ? d.dueAt : null,
           primarySessionId: typeof d.primarySessionId === 'string' && d.primarySessionId.trim() ? d.primarySessionId.trim() : null,
@@ -4263,6 +4385,12 @@ export function createBoardFsStore({
     }
 
     if (!foundAny) return { foundAny: false, state: base }
+    const hydratedLookup = { projects, tasks }
+    for (const task of tasks) {
+      if (!Array.isArray(task.dependsOn) || task.dependsOn.length === 0) continue
+      task.dependsOn = task.dependsOn
+        .map(token => resolveTask(hydratedLookup, token)?.id ?? token)
+    }
     const hydrated = normalizeState({
       version: 1,
       rev: Math.max(base.rev, 1),

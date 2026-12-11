@@ -60,6 +60,7 @@ const entries: Entry[] = [
   { slug: 'paseo-hub', category: 'tools', surface: 'Host + Web', summary: '把 DSH Host 注册为 Paseo Hub daemon 运行触发，通过本地 GitOps 副本与审批门控 paseo_sync 管理触发与配置。', requires: ['支持 dsh provider 的 Paseo Hub', '@deepseek-ai/dsh-permission-presets', '@deepseek-ai/dsh-storage-domain'] },
   { slug: 'herdr', category: 'tools', surface: 'Host + Web', summary: '通过本机 herdr-core framed socket 与鉴权二进制 WebSocket，将持久化终端、OSC 7501 状态树、跨机 SSH、右侧栏停靠与 Peek 浮窗深度融合进 DSH Web 左侧工作区。', requires: ['本机已安装并运行 herdr-core (hc)'] },
   { slug: 'bark-notify', category: 'tools', surface: 'Host + Web', summary: '智能体提问、提交计划或请求工具审批时通过 Bark 推送到手机，并记录脱敏推送审计日志。', requires: ['Bark 服务或 Device Key'] },
+  { slug: 'event-router', category: 'tools', surface: 'Host + Web', summary: '统一归并插件事件、四级降噪与三态急停熔断，支持出站 Webhook 投递与面向外部助手的粗粒度总控门面工具。' },
   { slug: 'config-backup', category: 'tools', surface: 'Host + Web', summary: '导出 Host 与插件中对话无关的配置和数据为单文件，并在侧栏页面通过差异预览仅还原已装插件。' },
 ]
 

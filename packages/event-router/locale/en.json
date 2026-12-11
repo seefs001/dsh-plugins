@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Event router",
+    "description": "Route DSH plugin events with 4-level attention rules, anti-echo loop guard, three-state circuit breaker, outbound webhook delivery, and coarse-grained control facade tools."
+  }
+}

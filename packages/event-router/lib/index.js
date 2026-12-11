@@ -1,0 +1,1067 @@
+import {
+  ATTENTION_LEVELS,
+  cleanStr,
+  clipText,
+  createEnvelope,
+  entityKeyOf,
+  isRecord,
+  normalizeAcpInteraction,
+  normalizeAttentionLevel,
+  normalizeHerdrEvent,
+  normalizeMemorialEvent,
+  normalizePaseoRunAttention,
+  normalizePaseoRunSettled,
+  normalizeSessionLifecycleEvent,
+  normalizeTaskBoardCompleted,
+  normalizeTaskBoardRoutineDue,
+  normalizeTaskBoardStateChanged,
+  normalizeTaskBoardUnblocked,
+  singleLine,
+} from './envelope.js'
+import { createFacade, resolveBridges } from './facade.js'
+import { createLoopGuard, isValidRouterMode } from './loop-guard.js'
+import {
+  buildRuleFromEvent,
+  createRouterStore,
+  evaluateRules,
+  MAX_RULES,
+  normalizeQuietHours,
+  normalizeRule,
+  normalizeWebhookAuthMode,
+} from './rules.js'
+import { attachSessionLifecycleBus } from './session-lifecycle.js'
+import {
+  clearWebhookCredentials,
+  createWebhookDispatcher,
+  normalizeWebhookUrl,
+  readWebhookLogs,
+  saveWebhookCredentials,
+} from './webhook.js'
+
+export const name = 'event-router'
+export const inject = {
+  webServer: { required: true },
+  credentials: { required: false },
+  connection: { required: false },
+  tools: { required: false },
+}
+
+export const EVENT_ROUTER_BRIDGE_KEY = Symbol.for('dsh-plugins.event-router.v1')
+export const STATE_PATH = '/event-router/state'
+export const MODE_PATH = '/event-router/mode'
+export const TEST_WEBHOOK_PATH = '/event-router/test-webhook'
+export const WEBHOOK_CONFIG_PATH = '/event-router/webhook'
+export const EVENTS_PATH = '/event-router/events'
+export const WEBHOOK_LOGS_PATH = '/event-router/webhook-logs'
+export const RULES_PATH = '/event-router/rules'
+export const SNOOZE_PATH = '/event-router/snooze'
+
+const MAX_BODY_BYTES = 32 * 1024
+const MAX_RECENT_EVENTS = 200
+const MAX_DIGEST_ENTRIES = 100
+const MAX_ACTIVE_ALERTS = 100
+const MAX_TRACKED_EXTERNAL = 100
+
+function sendJson(res, status, payload, headers = {}) {
+  if (res.writableEnded) return
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v)
+  res.end(JSON.stringify(payload))
+}
+
+async function readBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.byteLength
+    if (size > MAX_BODY_BYTES) return null
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+function admitOwner(res, peer) {
+  if (peer === undefined) { res.statusCode = 401; res.end(); return false }
+  if (peer.principal?.kind !== 'owner') { res.statusCode = 403; res.end(); return false }
+  return true
+}
+
+function pushBounded(list, item, max) {
+  list.push(item)
+  if (list.length > max) list.splice(0, list.length - max)
+}
+
+function setBounded(map, key, value, max) {
+  if (!key) return
+  map.delete(key)
+  map.set(key, value)
+  while (map.size > max) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
+function buildOwnerTitle(envelope) {
+  const ident = cleanStr(envelope.entityRef?.identifier || envelope.entityRef?.id)
+  if (envelope.type === 'grok.act.approval_required') {
+    return clipText(ident ? `[DSH] 待审批 · ${ident}` : '[DSH] 需要审批', 100)
+  }
+  if (envelope.type === 'router.webhook.health') {
+    return '[DSH] Webhook 投递异常已暂停'
+  }
+  if (envelope.type === 'paseo.run.failed' || envelope.type === 'paseo.run.attention') {
+    return clipText(ident ? `[DSH] Paseo 异常 · ${ident}` : '[DSH] Paseo 需要处理', 100)
+  }
+  if (envelope.type === 'herdr.attention') {
+    return clipText(ident ? `[Herdr] 终端待处理 · ${ident}` : '[Herdr] 终端待处理', 100)
+  }
+  if (envelope.type === 'acp.interaction.open') {
+    return clipText(ident ? `[ACP] 需要处理 · ${ident}` : '[ACP] 需要处理', 100)
+  }
+  return clipText(ident ? `[DSH] 需要处理 · ${ident}` : '[DSH] 需要处理', 100)
+}
+
+function attentionCancelKeyOf(envelope) {
+  if (envelope.type === 'session.attention.open' || envelope.type === 'session.attention.close') {
+    const key = cleanStr(envelope.payload?.key)
+    const sid = cleanStr(envelope.entityRef?.sessionId)
+    return key ? `session:${sid}:${key}` : (sid ? `session:${sid}` : '')
+  }
+  if (envelope.type === 'acp.interaction.open' || envelope.type === 'acp.interaction.close') {
+    const id = cleanStr(envelope.payload?.interactionId || envelope.entityRef?.id)
+    return id ? `acp:${id}` : ''
+  }
+  if (envelope.type === 'herdr.attention' || envelope.type === 'herdr.attention.clear') {
+    const addr = cleanStr(envelope.payload?.address || envelope.entityRef?.id)
+    return addr ? `herdr:${addr}` : ''
+  }
+  if (envelope.type === 'board.session.needs_attention' || envelope.type === 'board.task.completed') {
+    const sid = cleanStr(envelope.entityRef?.sessionId || envelope.entityRef?.id)
+    return sid ? `board:${sid}` : ''
+  }
+  return ''
+}
+
+export async function apply(ctx, config = {}) {
+  let closed = false
+  const recentEvents = []
+  const digestQueue = []
+  const activeAlerts = new Map()
+  const pendingBarkTimers = new Map()
+  const trackedRuns = new Map()
+  const trackedHerdr = new Map()
+  const ruleHitCounts = new Map()
+  const deliveryByEventId = new Map()
+  const unblockedCounter = { count: 0 }
+
+  let storeRef = null
+  const loopGuard = createLoopGuard({
+    getPolicy: () => storeRef?.getRules()?.policy ?? null,
+  })
+
+  const store = createRouterStore(ctx, {
+    rootDir: cleanStr(config.rootDir) || undefined,
+    onStateChange(nextState) {
+      loopGuard.hydrateModeState(nextState)
+    },
+  })
+  storeRef = store
+  const initial = await store.init()
+  loopGuard.hydrateModeState(initial.state)
+
+  if (config.enabled === false && store.getRules().enabled !== false) {
+    await store.saveRules({ ...store.getRules(), enabled: false })
+  }
+
+  const cancelPendingBark = key => {
+    if (!key) return false
+    const timer = pendingBarkTimers.get(key)
+    if (timer === undefined) return false
+    clearTimeout(timer)
+    pendingBarkTimers.delete(key)
+    return true
+  }
+
+  const cancelPendingBarkForSession = sid => {
+    if (!sid) return
+    for (const [key, timer] of Array.from(pendingBarkTimers.entries())) {
+      if (key.includes(sid)) {
+        clearTimeout(timer)
+        pendingBarkTimers.delete(key)
+      }
+    }
+  }
+
+  const emitBarkOwner = envelope => {
+    if (closed) return false
+    const policy = store.getRules().policy
+    const payload = {
+      eventId: envelope.eventId,
+      dedupeKey: envelope.dedupeKey,
+      type: envelope.type,
+      title: buildOwnerTitle(envelope),
+      content: envelope.summary,
+      summary: envelope.summary,
+      sessionId: envelope.entityRef?.sessionId ?? '',
+      entityRef: envelope.entityRef,
+      ...(policy.barkGroup ? { group: policy.barkGroup } : {}),
+      ...(policy.barkSound ? { sound: policy.barkSound } : {}),
+      delayMs: 0,
+    }
+    const cancelKey = attentionCancelKeyOf(envelope)
+    const delayMs = envelope.type === 'grok.act.approval_required' || envelope.type === 'router.webhook.health'
+      ? 0
+      : (policy.barkDelayMs ?? 0)
+    if (delayMs > 0 && cancelKey) {
+      cancelPendingBark(cancelKey)
+      const timer = setTimeout(() => {
+        pendingBarkTimers.delete(cancelKey)
+        if (closed) return
+        try { ctx.emit?.('event-router/notify-owner', payload) } catch {}
+      }, delayMs)
+      timer.unref?.()
+      pendingBarkTimers.set(cancelKey, timer)
+      return true
+    }
+    try {
+      ctx.emit?.('event-router/notify-owner', payload)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const webhook = createWebhookDispatcher(ctx, {
+    fetch: config.fetch,
+    retryDelaysMs: config.retryDelaysMs,
+    timeoutMs: config.timeoutMs,
+    getPolicy: () => store.getRules().policy,
+    getPaused: () => store.getState().webhookPaused === true,
+    onPause(reason) {
+      void store.saveState({
+        ...store.getState(),
+        webhookPaused: true,
+        webhookPausedReason: singleLine(reason),
+      }).catch(() => {})
+    },
+    onHealthAlert({ consecutiveFailures, lastError }) {
+      const env = createEnvelope({
+        type: 'router.webhook.health',
+        source: 'event-router',
+        attention: 'wake_owner',
+        discriminator: `paused:${consecutiveFailures}`,
+        summary: `Outbound webhook auto-paused after ${consecutiveFailures} failures: ${lastError}`,
+        payload: { consecutiveFailures, lastError },
+      })
+      ingestEnvelope(env)
+    },
+    onDeliveryResult(entry) {
+      const evId = cleanStr(entry?.eventId)
+      if (!evId) return
+      setBounded(deliveryByEventId, evId, {
+        status: cleanStr(entry.status) || 'unknown',
+        httpStatus: typeof entry.httpStatus === 'number' ? entry.httpStatus : null,
+        attempt: typeof entry.attempt === 'number' ? entry.attempt : 1,
+        latencyMs: typeof entry.latencyMs === 'number' ? entry.latencyMs : 0,
+        targetHost: cleanStr(entry.targetHost) || '',
+        error: cleanStr(entry.error) || '',
+        ts: cleanStr(entry.ts) || new Date().toISOString(),
+      }, MAX_RECENT_EVENTS)
+    },
+  })
+
+  const runAutoExec = envelope => {
+    const cancelKey = attentionCancelKeyOf(envelope)
+    if (cancelKey) cancelPendingBark(cancelKey)
+    if (
+      envelope.type === 'session.attention.close'
+      || envelope.type === 'acp.interaction.close'
+      || envelope.type === 'herdr.attention.clear'
+    ) {
+      const targetKey = entityKeyOf(envelope.entityRef)
+      activeAlerts.delete(targetKey)
+      if (envelope.entityRef?.sessionId) {
+        for (const [k, item] of Array.from(activeAlerts.entries())) {
+          if (item.entityRef?.sessionId === envelope.entityRef.sessionId) activeAlerts.delete(k)
+        }
+      }
+      if (envelope.type === 'herdr.attention.clear' && envelope.entityRef?.id) {
+        trackedHerdr.delete(envelope.entityRef.id)
+      }
+      return
+    }
+    if (envelope.type === 'board.task.unblocked') {
+      unblockedCounter.count += 1
+      if (envelope.entityRef?.id) activeAlerts.delete(`task:${envelope.entityRef.id}`)
+    }
+  }
+
+  function ingestEnvelope(rawEnvelope) {
+    if (closed) return null
+    const rulesDoc = store.getRules()
+    const stateDoc = store.getState()
+    const ruleResult = evaluateRules(rawEnvelope, rulesDoc, stateDoc)
+    const guarded = loopGuard.evaluate(rawEnvelope, ruleResult.attention)
+    const finalEnv = guarded.envelope
+
+    if (ruleResult.matchedRuleId) {
+      ruleHitCounts.set(ruleResult.matchedRuleId, (ruleHitCounts.get(ruleResult.matchedRuleId) ?? 0) + 1)
+    }
+
+    const record = {
+      ...finalEnv,
+      matchedRuleId: ruleResult.matchedRuleId,
+      snoozedBy: ruleResult.snoozedBy,
+      quietHoursApplied: ruleResult.quietHoursApplied === true,
+      guardReason: guarded.reason,
+      suppressed: guarded.suppressed,
+      barkNotified: false,
+      webhookQueued: false,
+    }
+
+    if (finalEnv.type === 'board.task.completed') {
+      const ek = entityKeyOf(finalEnv.entityRef)
+      activeAlerts.delete(ek)
+      const ck = attentionCancelKeyOf(finalEnv)
+      if (ck) cancelPendingBark(ck)
+    }
+
+    if (guarded.allowAutoExec) {
+      runAutoExec(finalEnv)
+    }
+
+    if (finalEnv.attention === 'digest') {
+      pushBounded(digestQueue, record, MAX_DIGEST_ENTRIES)
+    } else if (finalEnv.attention === 'wake_owner') {
+      setBounded(activeAlerts, entityKeyOf(finalEnv.entityRef), record, MAX_ACTIVE_ALERTS)
+    }
+
+    if (guarded.deliverBark) {
+      record.barkNotified = emitBarkOwner(finalEnv)
+    }
+
+    if (guarded.deliverWebhook) {
+      const q = webhook.enqueue(finalEnv)
+      record.webhookQueued = q.queued === true
+    }
+
+    pushBounded(recentEvents, record, MAX_RECENT_EVENTS)
+    return record
+  }
+
+  const setMode = async (nextMode, { actor = 'owner', reason = '' } = {}) => {
+    const res = loopGuard.setMode(nextMode, { actor, reason })
+    if (!res.ok) return res
+    const curState = store.getState()
+    await store.saveState({
+      ...curState,
+      mode: res.mode,
+      modeUpdatedAt: res.state.updatedAt,
+      modeUpdatedBy: res.state.updatedBy,
+      modeReason: res.state.reason,
+    })
+    if (res.changed) {
+      ingestEnvelope(createEnvelope({
+        type: 'router.mode.changed',
+        source: 'event-router',
+        attention: res.mode === 'freeze' ? 'wake_owner' : 'digest',
+        discriminator: `${res.prevMode}->${res.mode}`,
+        summary: `Router mode changed: ${res.prevMode} -> ${res.mode} (by ${res.state.updatedBy})${res.state.reason ? `: ${res.state.reason}` : ''}`,
+        payload: {
+          prevMode: res.prevMode,
+          mode: res.mode,
+          actor: res.state.updatedBy,
+          reason: res.state.reason,
+        },
+      }))
+    }
+    return res
+  }
+
+  const ackAlert = target => {
+    const key = cleanStr(target)
+    if (!key) return 0
+    let removed = 0
+    for (const [k, item] of Array.from(activeAlerts.entries())) {
+      if (
+        k === key
+        || item.eventId === key
+        || item.entityRef?.id === key
+        || item.entityRef?.identifier === key
+        || item.entityRef?.sessionId === key
+      ) {
+        activeAlerts.delete(k)
+        removed += 1
+      }
+    }
+    cancelPendingBarkForSession(key)
+    return removed
+  }
+
+  const lifecycle = attachSessionLifecycleBus(ctx)
+
+  const routerHandle = {
+    store,
+    loopGuard,
+    webhook,
+    lifecycleBus: lifecycle.bus,
+    ingestEnvelope,
+    setMode,
+    ackAlert,
+    getActiveAlerts(deskId = null) {
+      const list = [...activeAlerts.values()].toReversed()
+      return deskId ? list.filter(item => item.ownerDeskId === deskId) : list
+    },
+    getDigestEntries({ deskId = null, sinceTs = 0, limit = 20 } = {}) {
+      return digestQueue
+        .filter(item => (!deskId || item.ownerDeskId === deskId) && item.ts >= sinceTs)
+        .slice(-limit)
+        .toReversed()
+    },
+    getRecentEvents({ ref = '', limit = 20 } = {}) {
+      const needle = cleanStr(ref)
+      const list = needle
+        ? recentEvents.filter(ev => {
+            const e = ev.entityRef ?? {}
+            return e.id === needle
+              || e.identifier === needle
+              || e.sessionId === needle
+              || e.taskId === needle
+              || ev.eventId === needle
+              || ev.correlationId === needle
+          })
+        : recentEvents
+      return list.slice(-limit).toReversed()
+    },
+    getTrackedRun(ref) {
+      const needle = cleanStr(ref)
+      return trackedRuns.get(needle) ?? null
+    },
+    getTrackedHerdr(ref) {
+      const needle = cleanStr(ref)
+      return trackedHerdr.get(needle) ?? null
+    },
+  }
+
+  const facade = createFacade(ctx, routerHandle)
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['tools'], toolCtx => {
+      facade.registerTools(toolCtx)
+    })
+  } else if (ctx.get?.('tools')) {
+    facade.registerTools({ tools: ctx.get('tools'), effect: ctx.effect?.bind(ctx) ?? (() => {}) })
+  }
+
+  ctx.on('task-board/session-state-changed', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeTaskBoardStateChanged(payload))
+  })
+  ctx.on('task-board/task-completed', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeTaskBoardCompleted(payload))
+  })
+  ctx.on('task-board/task-unblocked', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeTaskBoardUnblocked(payload))
+  })
+  ctx.on('task-board/routine-due', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeTaskBoardRoutineDue(payload))
+  })
+
+  ctx.on('paseo-hub/run-settled', payload => {
+    if (!isRecord(payload)) return
+    const runId = cleanStr(payload.runId || payload.sessionId)
+    if (runId) setBounded(trackedRuns, runId, payload, MAX_TRACKED_EXTERNAL)
+    ingestEnvelope(normalizePaseoRunSettled(payload))
+  })
+  ctx.on('paseo-hub/run-attention', payload => {
+    if (!isRecord(payload)) return
+    const runId = cleanStr(payload.runId || payload.sessionId)
+    if (runId) setBounded(trackedRuns, runId, payload, MAX_TRACKED_EXTERNAL)
+    ingestEnvelope(normalizePaseoRunAttention(payload))
+  })
+
+  ctx.on('memorial/created', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeMemorialEvent('created', payload))
+  })
+  ctx.on('memorial/decided', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeMemorialEvent('decided', payload))
+  })
+
+  ctx.on('acp-workbench/interaction-open', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeAcpInteraction('open', payload))
+  })
+  ctx.on('acp-workbench/interaction-close', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeAcpInteraction('close', payload))
+  })
+
+  ctx.on('herdr/attention', payload => {
+    if (!isRecord(payload)) return
+    const addr = cleanStr(payload.address || payload.id)
+    if (addr) setBounded(trackedHerdr, addr, payload, MAX_TRACKED_EXTERNAL)
+    ingestEnvelope(normalizeHerdrEvent('attention', payload))
+  })
+  ctx.on('herdr/attention-clear', payload => {
+    if (!isRecord(payload)) return
+    const addr = cleanStr(payload.address || payload.id)
+    if (addr) trackedHerdr.delete(addr)
+    ingestEnvelope(normalizeHerdrEvent('clear', payload))
+  })
+
+  lifecycle.on('attention/open', payload => {
+    ingestEnvelope(normalizeSessionLifecycleEvent('attention/open', payload))
+  })
+  lifecycle.on('attention/close', payload => {
+    ingestEnvelope(normalizeSessionLifecycleEvent('attention/close', payload))
+  })
+  lifecycle.on('turn/error', payload => {
+    ingestEnvelope(normalizeSessionLifecycleEvent('turn/error', payload))
+  })
+  lifecycle.on('turn/ready', payload => {
+    ingestEnvelope(normalizeSessionLifecycleEvent('turn/ready', payload))
+  })
+  lifecycle.on('turn/start', payload => {
+    ingestEnvelope(normalizeSessionLifecycleEvent('turn/start', payload))
+  })
+  lifecycle.on('agent/disposed', ({ sessionId }) => {
+    cancelPendingBarkForSession(sessionId)
+  })
+  lifecycle.on('session/archived', ({ sessionIds }) => {
+    for (const sid of sessionIds ?? []) cancelPendingBarkForSession(sid)
+  })
+
+  const enrichEventRecord = record => {
+    if (!record) return null
+    const rule = record.matchedRuleId
+      ? store.getRules().rules.find(r => r.id === record.matchedRuleId)
+      : null
+    return {
+      ...record,
+      matchedRuleTitle: rule?.title ?? null,
+      delivery: deliveryByEventId.get(record.eventId) ?? null,
+    }
+  }
+
+  const buildPublicState = async () => {
+    const rules = store.getRules()
+    const st = store.getState()
+    const modeState = loopGuard.getModeState()
+    const webhookStatus = await webhook.getStatus()
+    const bridges = resolveBridges(ctx)
+    const now = Date.now()
+    const enrichedRules = rules.rules.map(rule => ({
+      ...rule,
+      hitCount: ruleHitCounts.get(rule.id) ?? 0,
+    }))
+    const activeSnoozes = st.snoozes.map(item => ({
+      ...item,
+      remainingMs: Math.max(0, Date.parse(item.expiresAt) - now),
+    }))
+    return {
+      enabled: rules.enabled !== false,
+      mode: modeState.mode,
+      modeUpdatedAt: modeState.updatedAt,
+      modeUpdatedBy: modeState.updatedBy,
+      modeReason: modeState.reason,
+      policy: {
+        allowGrokDispatchL2: rules.policy.allowGrokDispatchL2 === true,
+        allowedDispatchProjects: rules.policy.allowedDispatchProjects,
+        allowedCreateProjects: rules.policy.allowedCreateProjects,
+        allowedDispatchProjectsCount: rules.policy.allowedDispatchProjects.length,
+        allowedCreateProjectsCount: rules.policy.allowedCreateProjects.length,
+        maxSnoozeHours: rules.policy.maxSnoozeHours,
+        dedupeWindowSec: rules.policy.dedupeWindowSec,
+        maxHop: rules.policy.maxHop,
+        quietHours: rules.policy.quietHours,
+        barkDelayMs: rules.policy.barkDelayMs,
+        barkGroup: rules.policy.barkGroup,
+        barkSound: rules.policy.barkSound,
+      },
+      webhook: {
+        ...webhookStatus,
+        pausedReason: st.webhookPausedReason || '',
+      },
+      rules: enrichedRules,
+      snoozes: activeSnoozes,
+      counts: {
+        rules: rules.rules.length,
+        snoozes: activeSnoozes.length,
+        activeAlerts: activeAlerts.size,
+        digestQueue: digestQueue.length,
+        recentEvents: recentEvents.length,
+        unblockedAutoExec: unblockedCounter.count,
+      },
+      bridges: {
+        chiefOfStaff: Boolean(bridges.chiefOfStaff),
+        taskBoard: Boolean(bridges.taskBoard),
+        memorial: Boolean(bridges.memorial),
+      },
+      fsPaths: {
+        rules: store.rulesPath,
+        state: store.statePath,
+        schema: store.schemaPath,
+      },
+      recentAlerts: routerHandle.getActiveAlerts().slice(0, 10).map(enrichEventRecord),
+      recentEvents: routerHandle.getRecentEvents({ limit: 15 }).map(enrichEventRecord),
+    }
+  }
+
+  const eventRouterService = {
+    version: 1,
+    getState: buildPublicState,
+    setMode,
+    ingestEnvelope,
+    pulse: facade.pulse,
+    inspect: facade.inspect,
+    act: facade.act,
+    propose: facade.propose,
+    testWebhook: async override => {
+      const testEnv = createEnvelope({
+        type: 'router.webhook.test',
+        source: 'event-router',
+        attention: 'digest',
+        discriminator: 'test',
+        summary: 'Event Router test webhook delivery from local DSH Host.',
+        payload: { test: true, mode: loopGuard.getModeState().mode },
+      })
+      return webhook.sendTest(testEnv, override ?? {})
+    },
+    flushAudit: () => webhook.flushAudit(),
+  }
+
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('eventRouter', eventRouterService)
+  }
+  globalThis[EVENT_ROUTER_BRIDGE_KEY] = eventRouterService
+  ctx.effect(() => () => {
+    closed = true
+    if (globalThis[EVENT_ROUTER_BRIDGE_KEY] === eventRouterService) {
+      delete globalThis[EVENT_ROUTER_BRIDGE_KEY]
+    }
+    for (const timer of pendingBarkTimers.values()) clearTimeout(timer)
+    pendingBarkTimers.clear()
+    lifecycle.dispose()
+    webhook.dispose()
+    store.dispose()
+  }, 'event-router: lifetime')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: STATE_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+      sendJson(res, 200, await buildPublicState())
+    },
+  }), `event-router: GET ${STATE_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: MODE_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+      const raw = await readBody(req)
+      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+      let body = null
+      try { body = JSON.parse(raw) } catch {}
+      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+      const nextMode = cleanStr(body.mode).toLowerCase()
+      if (!isValidRouterMode(nextMode)) {
+        return sendJson(res, 400, { message: 'mode must be normal, quiet, or freeze' })
+      }
+      const resMode = await setMode(nextMode, {
+        actor: 'owner',
+        reason: cleanStr(body.reason),
+      })
+      if (!resMode.ok) return sendJson(res, 400, { message: resMode.message })
+      if (body.resumeWebhook === true && store.getState().webhookPaused) {
+        webhook.resetFailures()
+        await store.saveState({ ...store.getState(), webhookPaused: false, webhookPausedReason: '' })
+      }
+      sendJson(res, 200, await buildPublicState())
+    },
+  }), `event-router: POST ${MODE_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: TEST_WEBHOOK_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+      const raw = await readBody(req)
+      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+      let body = {}
+      if (raw.trim() !== '') {
+        try { body = JSON.parse(raw) } catch { return sendJson(res, 400, { message: 'invalid JSON body' }) }
+      }
+      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+      try {
+        const result = await eventRouterService.testWebhook(body)
+        if (!result.ok) {
+          return sendJson(res, 502, { ok: false, status: result.status, latencyMs: result.latencyMs, message: result.error })
+        }
+        sendJson(res, 200, { ok: true, status: result.status, latencyMs: result.latencyMs })
+      } catch (error) {
+        sendJson(res, 400, { ok: false, message: error?.message ?? 'webhook test failed' })
+      }
+    },
+  }), `event-router: POST ${TEST_WEBHOOK_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: WEBHOOK_CONFIG_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+      const raw = await readBody(req)
+      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+      let body = null
+      try { body = JSON.parse(raw) } catch {}
+      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+      const policyPatch = {}
+      if (body.enabled !== undefined) policyPatch.webhookEnabled = body.enabled === true
+      if (body.url !== undefined || body.webhookUrl !== undefined) {
+        try {
+          policyPatch.webhookUrl = normalizeWebhookUrl(body.url ?? body.webhookUrl)
+        } catch (error) {
+          return sendJson(res, 400, { message: error?.message ?? 'invalid webhookUrl' })
+        }
+      }
+      if (body.authMode !== undefined || body.webhookAuthMode !== undefined) {
+        policyPatch.webhookAuthMode = normalizeWebhookAuthMode(body.authMode ?? body.webhookAuthMode)
+      }
+      if (body.authHeader !== undefined || body.webhookAuthHeader !== undefined) {
+        policyPatch.webhookAuthHeader = singleLine(body.authHeader ?? body.webhookAuthHeader) || 'Authorization'
+      }
+      if (body.template !== undefined) {
+        policyPatch.webhookTemplate = isRecord(body.template) ? body.template : null
+      }
+      try {
+        if (body.clearCredentials === true) {
+          await clearWebhookCredentials(ctx)
+        } else if (
+          body.signingSecret !== undefined
+          || body.bearerToken !== undefined
+          || body.headerName !== undefined
+          || body.headerValue !== undefined
+        ) {
+          await saveWebhookCredentials(ctx, {
+            signingSecret: body.signingSecret,
+            bearerToken: body.bearerToken,
+            headerName: body.headerName,
+            headerValue: body.headerValue,
+          })
+        }
+        if (Object.keys(policyPatch).length > 0) {
+          await store.updatePolicy(policyPatch)
+        }
+        if (body.resume === true && store.getState().webhookPaused) {
+          webhook.resetFailures()
+          await store.saveState({ ...store.getState(), webhookPaused: false, webhookPausedReason: '' })
+        }
+        sendJson(res, 200, await buildPublicState())
+      } catch (error) {
+        sendJson(res, 500, { message: error?.message ?? 'failed to update webhook config' })
+      }
+    },
+  }), `event-router: POST ${WEBHOOK_CONFIG_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: EVENTS_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+      const url = new URL(req.url || EVENTS_PATH, 'http://localhost')
+      const levelParam = cleanStr(url.searchParams.get('attention') || url.searchParams.get('level')).toLowerCase()
+      const sourceParam = cleanStr(url.searchParams.get('source'))
+      const refParam = cleanStr(url.searchParams.get('ref') || url.searchParams.get('q')).toLowerCase()
+      const rawLimit = url.searchParams.get('limit')
+      const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number.parseInt(rawLimit, 10) : 60
+      const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(MAX_RECENT_EVENTS, parsedLimit) : 60
+
+      const countsByAttention = { silent: 0, auto_exec: 0, digest: 0, wake_owner: 0 }
+      const sourceSet = new Set()
+      for (const ev of recentEvents) {
+        if (countsByAttention[ev.attention] !== undefined) countsByAttention[ev.attention] += 1
+        if (ev.source) sourceSet.add(ev.source)
+      }
+
+      const filtered = recentEvents.filter(ev => {
+        if (levelParam && levelParam !== 'all' && ev.attention !== levelParam) return false
+        if (sourceParam && sourceParam !== 'all' && ev.source !== sourceParam) return false
+        if (refParam) {
+          const e = ev.entityRef ?? {}
+          const hay = [
+            ev.summary,
+            ev.type,
+            ev.source,
+            ev.eventId,
+            ev.correlationId,
+            e.id,
+            e.identifier,
+            e.sessionId,
+            e.taskId,
+          ].filter(Boolean).join(' ').toLowerCase()
+          if (!hay.includes(refParam)) return false
+        }
+        return true
+      })
+
+      sendJson(res, 200, {
+        ok: true,
+        total: recentEvents.length,
+        filtered: filtered.length,
+        items: filtered.slice(-limit).toReversed().map(enrichEventRecord),
+        availableSources: [...sourceSet].toSorted(),
+        countsByAttention,
+      })
+    },
+  }), `event-router: GET ${EVENTS_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: WEBHOOK_LOGS_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+      const url = new URL(req.url || WEBHOOK_LOGS_PATH, 'http://localhost')
+      const rawLimit = url.searchParams.get('limit')
+      const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number.parseInt(rawLimit, 10) : 50
+      const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(200, parsedLimit) : 50
+      const status = cleanStr(url.searchParams.get('status') || 'all').toLowerCase()
+      const data = await readWebhookLogs({ limit, status })
+      sendJson(res, 200, { ok: true, ...data })
+    },
+  }), `event-router: GET ${WEBHOOK_LOGS_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: RULES_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+      const raw = await readBody(req)
+      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+      let body = null
+      try { body = JSON.parse(raw) } catch {}
+      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+
+      const action = cleanStr(body.action).toLowerCase()
+      const curDoc = store.getRules()
+      const rulesList = [...curDoc.rules]
+
+      if (action === 'create') {
+        const inputRule = isRecord(body.rule) ? body.rule : body
+        if (!ATTENTION_LEVELS.includes(inputRule.attention)) {
+          return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
+        }
+        if (rulesList.length >= MAX_RULES) {
+          return sendJson(res, 400, { message: `rule limit (${MAX_RULES}) reached` })
+        }
+        const normalized = normalizeRule({
+          ...inputRule,
+          id: cleanStr(inputRule.id) || `user_rule_${Date.now().toString(36)}`,
+        }, rulesList.length)
+        if (!normalized) return sendJson(res, 400, { message: 'invalid rule definition' })
+        if (rulesList.some(r => r.id === normalized.id)) {
+          return sendJson(res, 409, { message: `rule "${normalized.id}" already exists` })
+        }
+        const nextRules = body.position === 'bottom' ? [...rulesList, normalized] : [normalized, ...rulesList]
+        await store.saveRules({ ...curDoc, rules: nextRules })
+        return sendJson(res, 200, { ok: true, rule: normalized, state: await buildPublicState() })
+      }
+
+      if (action === 'update') {
+        const inputRule = isRecord(body.rule) ? body.rule : body
+        const targetId = cleanStr(body.id || inputRule.id)
+        if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
+        const idx = rulesList.findIndex(r => r.id === targetId)
+        if (idx === -1) return sendJson(res, 404, { message: `rule "${targetId}" not found` })
+        const prev = rulesList[idx]
+        const nextAttention = inputRule.attention !== undefined ? inputRule.attention : prev.attention
+        if (!ATTENTION_LEVELS.includes(nextAttention)) {
+          return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
+        }
+        const updated = normalizeRule({
+          ...prev,
+          ...inputRule,
+          id: prev.id,
+          match: isRecord(inputRule.match) ? inputRule.match : prev.match,
+          attention: nextAttention,
+        }, idx)
+        rulesList[idx] = updated
+        await store.saveRules({ ...curDoc, rules: rulesList })
+        return sendJson(res, 200, { ok: true, rule: updated, state: await buildPublicState() })
+      }
+
+      if (action === 'toggle') {
+        const targetId = cleanStr(body.id)
+        if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
+        const idx = rulesList.findIndex(r => r.id === targetId)
+        if (idx === -1) return sendJson(res, 404, { message: `rule "${targetId}" not found` })
+        const prev = rulesList[idx]
+        const enabled = typeof body.enabled === 'boolean' ? body.enabled : !prev.enabled
+        const updated = { ...prev, enabled }
+        rulesList[idx] = updated
+        await store.saveRules({ ...curDoc, rules: rulesList })
+        return sendJson(res, 200, { ok: true, rule: updated, state: await buildPublicState() })
+      }
+
+      if (action === 'delete') {
+        const targetId = cleanStr(body.id)
+        if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
+        const nextRules = rulesList.filter(r => r.id !== targetId)
+        if (nextRules.length === rulesList.length) {
+          return sendJson(res, 404, { message: `rule "${targetId}" not found` })
+        }
+        await store.saveRules({ ...curDoc, rules: nextRules })
+        return sendJson(res, 200, { ok: true, deletedId: targetId, state: await buildPublicState() })
+      }
+
+      if (action === 'from_event') {
+        const attention = cleanStr(body.attention)
+        if (!ATTENTION_LEVELS.includes(attention)) {
+          return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
+        }
+        const evId = cleanStr(body.eventId)
+        const found = evId ? recentEvents.find(ev => ev.eventId === evId) : null
+        const sourceEvent = found ?? (isRecord(body.event) ? body.event : null)
+        if (!sourceEvent || !cleanStr(sourceEvent.type)) {
+          return sendJson(res, 400, { message: 'eventId or event.type is required' })
+        }
+        const generated = buildRuleFromEvent(sourceEvent, attention, {
+          scope: body.scope,
+          title: body.title,
+        })
+        const matchKey = JSON.stringify(generated.match)
+        const existingIdx = rulesList.findIndex(r => r.id.startsWith('user_') && JSON.stringify(r.match) === matchKey)
+        let savedRule = generated
+        if (existingIdx !== -1) {
+          savedRule = {
+            ...rulesList[existingIdx],
+            enabled: true,
+            attention: normalizeAttentionLevel(attention, 'digest'),
+            ...(generated.title ? { title: generated.title } : {}),
+          }
+          rulesList[existingIdx] = savedRule
+        } else {
+          if (rulesList.length >= MAX_RULES) {
+            return sendJson(res, 400, { message: `rule limit (${MAX_RULES}) reached` })
+          }
+          rulesList.unshift(generated)
+        }
+        await store.saveRules({ ...curDoc, rules: rulesList })
+        return sendJson(res, 200, { ok: true, rule: savedRule, state: await buildPublicState() })
+      }
+
+      if (action === 'update_policy') {
+        const p = isRecord(body.policy) ? body.policy : body
+        const patch = {}
+        if (p.dedupeWindowSec !== undefined) {
+          const val = typeof p.dedupeWindowSec === 'number' ? Math.trunc(p.dedupeWindowSec) : NaN
+          if (!Number.isFinite(val) || val < 5 || val > 3600) {
+            return sendJson(res, 400, { message: 'dedupeWindowSec must be between 5 and 3600' })
+          }
+          patch.dedupeWindowSec = val
+        }
+        if (p.maxHop !== undefined) {
+          const val = typeof p.maxHop === 'number' ? Math.trunc(p.maxHop) : NaN
+          if (!Number.isInteger(val) || val < 1 || val > 5) {
+            return sendJson(res, 400, { message: 'maxHop must be an integer between 1 and 5' })
+          }
+          patch.maxHop = val
+        }
+        if (p.barkDelayMs !== undefined) {
+          const val = typeof p.barkDelayMs === 'number' ? Math.trunc(p.barkDelayMs) : NaN
+          if (!Number.isInteger(val) || val < 0 || val > 600_000) {
+            return sendJson(res, 400, { message: 'barkDelayMs must be between 0 and 600000' })
+          }
+          patch.barkDelayMs = val
+        }
+        if (p.quietHours !== undefined) {
+          patch.quietHours = normalizeQuietHours(p.quietHours)
+        }
+        if (p.allowGrokDispatchL2 !== undefined) {
+          patch.allowGrokDispatchL2 = p.allowGrokDispatchL2 === true
+        }
+        if (Array.isArray(p.allowedDispatchProjects)) {
+          patch.allowedDispatchProjects = p.allowedDispatchProjects.map(v => cleanStr(v)).filter(Boolean)
+        }
+        if (Array.isArray(p.allowedCreateProjects)) {
+          patch.allowedCreateProjects = p.allowedCreateProjects.map(v => cleanStr(v)).filter(Boolean)
+        }
+        if (Object.keys(patch).length > 0) {
+          await store.updatePolicy(patch)
+        }
+        return sendJson(res, 200, { ok: true, state: await buildPublicState() })
+      }
+
+      return sendJson(res, 400, { message: 'action must be create, update, toggle, delete, from_event, or update_policy' })
+    },
+  }), `event-router: POST ${RULES_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: SNOOZE_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+      const raw = await readBody(req)
+      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+      let body = null
+      try { body = JSON.parse(raw) } catch {}
+      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+
+      const action = cleanStr(body.action || 'add').toLowerCase()
+      if (action === 'remove' || action === 'delete' || action === 'clear') {
+        const result = await store.removeSnooze(body.id, { clearAll: action === 'clear' || body.clearAll === true })
+        if (!result.ok) return sendJson(res, 400, { message: result.message })
+        return sendJson(res, 200, { ok: true, removed: result.removed, state: await buildPublicState() })
+      }
+
+      if (action === 'add' || action === 'create') {
+        const ruleId = cleanStr(body.ruleId) || null
+        let type = cleanStr(body.type) || null
+        let source = cleanStr(body.source) || null
+        let entityId = cleanStr(body.entityId) || null
+        const deskId = cleanStr(body.deskId) || null
+        const evId = cleanStr(body.eventId)
+        if (evId) {
+          const ev = recentEvents.find(item => item.eventId === evId)
+          if (ev) {
+            type = type || ev.type
+            source = source || ev.source
+            if (body.scope === 'entity') {
+              entityId = entityId || ev.entityRef?.id || ev.entityRef?.sessionId || ev.entityRef?.identifier || null
+            }
+          }
+        }
+        const ttlMinutes = typeof body.ttlMinutes === 'number' ? body.ttlMinutes : 120
+        const added = await store.addSnooze({
+          ruleId,
+          type,
+          source,
+          entityId,
+          deskId,
+          ttlMinutes,
+          reason: cleanStr(body.reason),
+          createdBy: 'owner',
+        })
+        if (!added.ok) return sendJson(res, 400, { message: added.message, code: added.code })
+        return sendJson(res, 200, { ok: true, snooze: added.snooze, state: await buildPublicState() })
+      }
+
+      return sendJson(res, 400, { message: 'action must be add, remove, or clear' })
+    },
+  }), `event-router: POST ${SNOOZE_PATH}`)
+}

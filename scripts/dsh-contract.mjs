@@ -19,6 +19,7 @@ export const CLIENT_SIZE_BUDGETS = {
   'tool-lens': 72 * 1024,
 }
 export const CUSTOM_CLIENT_BUILDS = new Map([
+  ['event-router', join(PACKAGES, 'event-router', 'scripts', 'build-client.mjs')],
   ['herdr', join(PACKAGES, 'herdr', 'scripts', 'build-client.mjs')],
   ['memorial', join(PACKAGES, 'memorial', 'scripts', 'build-client.mjs')],
   ['message-actions', join(PACKAGES, 'message-actions', 'scripts', 'build-client.mjs')],

@@ -1,0 +1,99 @@
+# Paseo Hub trigger template for dsh_inspect (L1 read-only redacted entity inspect).
+# Copy to ~/.dsh/fs/paseo/triggers/dsh-inspect.yaml, replace `run.target.daemon`,
+# `run.target.cwd`, and `run.agent.model`, then validate and apply via `paseo_sync`.
+# Recommended MCP call option: `_wait_seconds: 25` (warm session fast sync query).
+name: dsh-inspect
+enabled: true
+
+on:
+  manual.run: {}
+
+mcp:
+  expose: true
+  tool_name: dsh_inspect
+  description: >-
+    Read-only redacted inspection of one DSH entity (task, session, memorial,
+    paseo run, or herdr terminal). Recommended MCP option: _wait_seconds=25.
+
+inputs:
+  kind:
+    type: string
+    required: true
+    choices:
+      - task
+      - session
+      - memorial
+      - run
+      - terminal
+  ref:
+    type: string
+    required: true
+  event_limit:
+    type: number
+    required: false
+    default: 15
+
+run:
+  target:
+    daemon: your-dsh-daemon
+    cwd: /path/to/your/workspace
+  agent:
+    provider: dsh
+    model: openai/gpt-5-mini
+    mode: default
+    thinkingOptionId: low
+  continuation:
+    mode: key
+    key: grok-fast-query
+  title: "Grok Fast Inspect (${{ paseo.execution.id }})"
+  max_runtime: 2m
+  idle_timeout: 1m
+  auto_archive: false
+  background: false
+  prompt: |-
+    Execute a fast read-only entity inspection with zero commentary.
+    1. Call the local DSH tool `dsh_inspect` once with:
+       - kind: "${{ paseo.inputs.kind }}"
+       - ref: "${{ paseo.inputs.ref }}"
+       - eventLimit: ${{ paseo.inputs.event_limit }}
+    2. Immediately call `mcp__hub__finish_execution` passing the exact JSON object returned by `dsh_inspect` as `output`.
+    Do not run shell commands, do not read extra files, and do not explain.
+  output:
+    schema:
+      type: object
+      required:
+        - ok
+        - redacted
+      properties:
+        ok:
+          type: boolean
+        kind:
+          type: string
+        entity:
+          type: object
+        status:
+          type: string
+        stageCategory:
+          type:
+            - string
+            - "null"
+        deps:
+          type: array
+          items:
+            type: object
+        recentEvents:
+          type: array
+          items:
+            type: object
+        diagnostics:
+          type: object
+        openDecisions:
+          type: array
+          items:
+            type: object
+        error:
+          type: string
+        message:
+          type: string
+        redacted:
+          type: boolean

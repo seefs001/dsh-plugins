@@ -1,0 +1,7 @@
+# Webhook signing secrets and Bearer tokens are stored in DSH credentials
+# (`event-router/webhook`) or env vars, never in this file or rules.yaml.
+- insert:
+    - id: event-router
+      name: dsh-event-router
+      config:
+        enabled: true
