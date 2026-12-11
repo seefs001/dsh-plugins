@@ -773,6 +773,7 @@ window.__ModuleLoader__.load({
               open: true,
               tone: 'warning',
               className: confirmState.wide ? 'rlp-diff-modal' : undefined,
+              contentClassName: confirmState.content ? 'rlp-diff-content' : undefined,
               onClose: () => setConfirmState(null),
               title: confirmState.title,
               closeLabel: t('cancel'),
@@ -1005,7 +1006,9 @@ window.__ModuleLoader__.load({
 .rlp-conflict-box{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .rlp-conflict-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .rlp-conflict-head>svg{flex:none;color:var(--dsw-alias-state-warn-primary)}
+[role="presentation"]:has(>.rlp-diff-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .rlp-diff-modal{width:min(720px,100%);max-height:100%}
+.rlp-diff-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .rlp-diff-wrap{display:flex;flex-direction:column;gap:10px;min-width:0}
 .rlp-diff-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .rlp-diff-caption{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}

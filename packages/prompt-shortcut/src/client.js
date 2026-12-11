@@ -1085,6 +1085,7 @@ window.__ModuleLoader__.load({
           tone: 'warning',
           backdropBlur: false,
           className: 'ps-modal ps-modal-diff',
+          contentClassName: 'ps-modal-content',
           onClose: () => setConfirmOverwrite(false),
           title: t('overwriteTitle'),
           description: t('overwriteDesc'),
