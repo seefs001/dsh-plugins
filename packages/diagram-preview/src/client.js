@@ -634,9 +634,16 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         const onKey = event => {
-          if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+          if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return
           const target = event.target
-          if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
+          if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], .ProseMirror, .xterm'))) return
+          const vp = viewportRef.current
+          if (!vp || !vp.isConnected) return
+          if (typeof primitives?.isBehindModal === 'function' && primitives.isBehindModal(vp)) return
+          if (document.querySelector('[data-menu-popup], [role="menu"]')) return
+          const ownModal = vp.closest('[role="dialog"][aria-modal="true"]')
+          const modals = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+          if (ownModal ? modals.length > 1 && modals[modals.length - 1] !== ownModal : modals.length > 0) return
           if (event.key === '+' || event.key === '=') {
             event.preventDefault()
             applyZoom((mode === 'fit' ? 1 : scale) + ZOOM_STEP)
@@ -1832,7 +1839,8 @@ window.__ModuleLoader__.load({
 
         function DshUiFence({ code, streaming, children, sessionId, useSessions, t }) {
           const ui = useUiModule(!streaming)
-          const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
+          const useReadSessions = typeof useSessions === 'function' ? useSessions : () => ''
+          const cwd = useReadSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? ''
           if (streaming || !ui?.DshUiBlock) return children
           return h(ui.DshUiBlock, {
             code,
@@ -2288,6 +2296,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   box-shadow: var(--dsw-elevation-prominent);
 }
 .dsh-diagram-stage iframe {

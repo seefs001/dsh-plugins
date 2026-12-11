@@ -4,12 +4,38 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
-    const { Button, HoverCard, Menu, StateDot } = primitives
+    const { Button, HoverCard, Menu, StateDot, writeClipboard } = primitives
     const h = React.createElement
     const MUTED_DOT = 'var(--dsw-alias-label-tertiary)'
 
+    async function copyText(text) {
+      if (typeof writeClipboard === 'function') {
+        try { return (await writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try { await navigator.clipboard.writeText(text); return true } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+      }
+    }
+
     const EN = {
       openDetail: 'Open details',
+      copyId: 'Copy ID',
+      copied: 'Copied',
       markDone: 'Mark done',
       handToCoS: 'Hand to CoS',
       moveStage: 'Move stage',
@@ -22,6 +48,8 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       openDetail: '打开详情',
+      copyId: '复制编号',
+      copied: '已复制',
       markDone: '标记完成',
       handToCoS: '交给总控',
       moveStage: '切换阶段',
@@ -40,7 +68,13 @@ window.__ModuleLoader__.load({
         const anchorRef = React.useRef(null)
         const [menuOpen, setMenuOpen] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
+        const [copied, setCopied] = React.useState(false)
+        const copiedTimerRef = React.useRef(null)
         const needle = String(token?.data?.identifier || text || '').trim().toUpperCase()
+
+        React.useEffect(() => () => {
+          if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+        }, [])
 
         const selector = React.useMemo(() => {
           let last = null
@@ -137,10 +171,25 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const copyIdent = e => {
+          e?.stopPropagation?.()
+          setMenuOpen(false)
+          void copyText(ident).then(ok => {
+            if (!ok) return
+            setCopied(true)
+            if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+            copiedTimerRef.current = setTimeout(() => setCopied(false), 1400)
+          })
+        }
+
+        const isRunning = rt?.state === 'running'
+        const isAttn = rt?.state === ATTN
+        const isErr = isAttn && isErrReason(rt.reason)
+
         const anchor = h('button', {
           ref: anchorRef,
           type: 'button',
-          className: closed ? 'tbi-pill is-closed' : 'tbi-pill',
+          className: `tbi-pill${closed ? ' is-closed' : ''}${isRunning ? ' is-live' : ''}`,
           'aria-label': `${ident} ${task.title}`,
           onClick: openDetail,
           onContextMenu: e => {
@@ -148,7 +197,15 @@ window.__ModuleLoader__.load({
             e.stopPropagation()
             setMenuOpen(true)
           },
-        }, h('span', { className: 'tbi-dot', style: { background: stageColor }, 'aria-hidden': true }), ident)
+        },
+        h('span', { className: 'tbi-dot', style: { background: stageColor }, 'aria-hidden': true }),
+        h('span', { className: 'tbi-id' }, ident),
+        isRunning || isAttn
+          ? h('span', {
+            className: `tbi-pulse${isRunning ? ' is-running' : (isErr ? ' is-error' : ' is-warn')}`,
+            'aria-hidden': true,
+          })
+          : null)
 
         const actionBtn = (label, variant, onClick, disabled = false) => (Button
           ? h(Button, { size: 'sm', variant, disabled, onClick }, label)
@@ -169,6 +226,7 @@ window.__ModuleLoader__.load({
               h('span', null, rtText)) : null) : null,
           h('div', { className: 'tbi-hc-acts' },
             actionBtn(il('openDetail'), 'outline', openDetail),
+            actionBtn(copied ? il('copied') : il('copyId'), 'ghost', copyIdent),
             !done ? actionBtn(il('markDone'), 'ghost', markDone, busy) : null,
             canCoS ? actionBtn(il('handToCoS'), 'ghost', handToCoS) : null))
 
@@ -181,6 +239,7 @@ window.__ModuleLoader__.load({
           const stList = stagesFor(store.getSnapshot().state, task.projectId)
           const items = [
             { id: 'act:open', label: il('openDetail') },
+            { id: 'act:copy', label: il('copyId') },
             ...(!done ? [{ id: 'act:done', label: il('markDone'), disabled: busy }] : []),
             ...(canCoS ? [{ id: 'act:cos', label: il('handToCoS') }] : []),
             ...(stList.length > 0 ? [
@@ -206,6 +265,7 @@ window.__ModuleLoader__.load({
             onSelect: id => {
               setMenuOpen(false)
               if (id === 'act:open') openDetail()
+              else if (id === 'act:copy') copyIdent()
               else if (id === 'act:done') markDone()
               else if (id === 'act:cos') handToCoS()
               else if (id.startsWith('stage:')) void moveToStage(id.slice(6))
@@ -222,7 +282,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.inline.css': {
-        text: () => `.tbi-pill{display:inline;-webkit-box-decoration-break:clone;box-decoration-break:clone;box-sizing:border-box;margin:0;padding:1px 5px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background-color:var(--dsw-alias-markdown-inline-code);color:var(--dsw-alias-label-primary);font:inherit;font-family:var(--ds-font-family-code);font-size:0.875em;font-weight:500;line-height:inherit;text-decoration:none;cursor:pointer;vertical-align:baseline;transition:background-color 120ms,border-color 120ms}.tbi-pill.is-closed{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}.tbi-pill:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}.tbi-dot{display:inline-block;width:6px;height:6px;border-radius:50%;vertical-align:0.08em;margin-right:4px}.tbi-mdot{display:inline-block;width:7px;height:7px;border-radius:50%}.tbi-hc{display:flex;flex-direction:column;gap:6px;width:276px;max-width:100%;padding:2px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-primary)}.tbi-hc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.tbi-hc-id{flex:0 0 auto;font-family:var(--ds-font-family-code);font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary);white-space:nowrap}.tbi-hc-stg{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-stg .tbi-dot{vertical-align:middle}.tbi-hc-ttl{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}.tbi-hc-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-chip{flex:0 0 auto;padding:0 5px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs);white-space:nowrap}.tbi-hc-prj{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.tbi-hc-rt{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;white-space:nowrap;color:var(--dsw-alias-label-secondary)}.tbi-hc-acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}.tbi-hc-btn{height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer}@media (hover:hover){.tbi-pill:hover{background-color:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.tbi-hc-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}@media (prefers-reduced-motion:reduce){.tbi-pill{transition:none}}`,
+        text: () => `.tbi-pill{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;height:20px;margin:0 1px;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);background-color:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:inherit;font-family:var(--ds-font-family-code);font-size:0.84em;font-weight:500;font-variant-numeric:tabular-nums;line-height:20px;text-decoration:none;cursor:pointer;vertical-align:baseline;transition:background-color 120ms ease,border-color 120ms ease}.tbi-pill.is-closed{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}.tbi-pill:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}.tbi-id{font-variant-numeric:tabular-nums}.tbi-dot{display:inline-block;width:6px;height:6px;border-radius:50%;flex:none}.tbi-pulse{display:inline-block;width:5px;height:5px;border-radius:50%;flex:none}.tbi-pulse.is-running{background:var(--dsw-alias-state-business-primary);animation:tbi-breathe 1.6s ease-in-out infinite}.tbi-pulse.is-warn{background:var(--dsw-alias-state-warn-primary)}.tbi-pulse.is-error{background:var(--dsw-alias-state-error-primary)}@keyframes tbi-breathe{0%,100%{opacity:.35}50%{opacity:1}}.tbi-mdot{display:inline-block;width:7px;height:7px;border-radius:50%}.tbi-hc{display:flex;flex-direction:column;gap:6px;width:284px;max-width:100%;padding:2px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-primary)}.tbi-hc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.tbi-hc-id{flex:0 0 auto;font-family:var(--ds-font-family-code);font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}.tbi-hc-stg{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-ttl{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}.tbi-hc-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-chip{flex:0 0 auto;padding:0 5px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);white-space:nowrap}.tbi-hc-prj{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.tbi-hc-rt{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}.tbi-hc-acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}.tbi-hc-btn{height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;transition:background-color 120ms ease}@media (hover:hover){.tbi-pill:hover{background-color:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.tbi-hc-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}@media (prefers-reduced-motion:reduce){.tbi-pill,.tbi-hc-btn{transition:none}.tbi-pulse.is-running{animation:none}}`,
       },
     },
   }),

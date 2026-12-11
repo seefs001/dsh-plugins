@@ -925,16 +925,29 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (!visible) return undefined
+            const hasModalDialog = () => typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup]'))
+            if (hasModalDialog()) { dismiss(); return undefined }
             const onKey = ev => {
-              if (ev.isComposing || ev.keyCode === 229) return
+              if (ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return
+              if (hasModalDialog()) { dismiss(); return }
+              if (ev.key === 'Escape') {
+                dismiss()
+                ev.preventDefault()
+                ev.stopPropagation()
+                ev.stopImmediatePropagation()
+                return
+              }
               const c = card()
-              if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) return
+              const target = ev.target
+              if (!c || !(target instanceof Node) || !c.contains(target)) return
+              const inEditable = target instanceof HTMLElement
+                && (target.isContentEditable || Boolean(target.closest('input, textarea, [contenteditable="true"], .ProseMirror')))
+              if (!inEditable) return
               let handled = true
               if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
               else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
               else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
               else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
-              else if (ev.key === 'Escape') dismiss()
               else handled = false
               if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
             }
@@ -1343,7 +1356,7 @@ window.__ModuleLoader__.load({
 .rl-cell:disabled{opacity:.5;cursor:default}
 .rl-cell-label{flex:0 0 auto;white-space:nowrap}
 .rl-cell-value{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--dsw-alias-label-tertiary)}
-.rl-chev{flex:0 0 auto;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary));transition:transform .15s}
+.rl-chev{flex:0 0 auto;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary));transition:transform 120ms ease}
 .rl-chev[data-open=true]{transform:rotate(90deg)}
 .rl-list{display:flex;flex-direction:column;max-height:240px;overflow-y:auto;overscroll-behavior:contain;margin:0 0 2px 0;padding-left:8px}
 .rl-opt-icon{flex:0 0 18px;text-align:center}
@@ -1351,12 +1364,11 @@ window.__ModuleLoader__.load({
 .rl-check{flex:0 0 auto;color:var(--dsw-alias-label-primary)}
 .rl-manage{color:var(--dsw-alias-label-secondary)}
 .rl-chip-wrap{position:relative;display:inline-flex;min-width:0}
-.rl-chip{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:200px;overflow:hidden;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
+.rl-chip{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:200px;overflow:hidden;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
 @media (hover:hover){.rl-chip:hover{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary)}}
 .rl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .rl-chip b{min-width:0;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:768px){.rl-chip{max-width:120px}}
-@media (max-width:600px){.rl-chip{max-width:88px;padding:0 6px}.rl-chip:has(.rl-chip-ico){width:28px;padding:0;justify-content:center}.rl-chip-ico+b{display:none}}
+@media (max-width:768px){.rl-chip{max-width:88px;padding:0 6px}.rl-chip:has(.rl-chip-ico){width:28px;padding:0;justify-content:center}.rl-chip-ico+b{display:none}}
 @container (max-width:460px){.rl-chip{max-width:88px;padding:0 6px}.rl-chip:has(.rl-chip-ico){width:28px;padding:0;justify-content:center}.rl-chip-ico+b{display:none}}
 .rl-pop-err{margin:4px 8px;font-size:12px;line-height:16px;color:var(--dsw-alias-state-error-primary)}
 .mh-anchor{display:none}
@@ -1370,9 +1382,9 @@ body[data-ds-dark-theme] .mh-menu{--dsw-elevation-stroke-color:var(--dsw-alias-b
 .mh-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .mh-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon)}
 .mh-name{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-.mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 .mh-bolt{display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
-.mh-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.mh-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 [data-composer-card] span[title^="#"]>span[aria-hidden="true"]{display:none}
 .rlc{display:flex;flex-direction:column;align-items:flex-start;gap:10px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .rlc p{margin:0}

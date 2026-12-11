@@ -437,7 +437,8 @@ window.__ModuleLoader__.load({
               if (hasModalDialog()) dismiss()
             }
             const onKey = ev => {
-              if (ev.isComposing || ev.keyCode === 229) return
+              if (ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return
+              if (hasModalDialog()) { dismiss(); return }
               if (ev.key === 'Escape') {
                 dismiss()
                 ev.preventDefault()
@@ -446,7 +447,14 @@ window.__ModuleLoader__.load({
                 return
               }
               const c = card()
-              if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) {
+              const target = ev.target
+              if (!c || !(target instanceof Node) || !c.contains(target)) {
+                queueMicrotask(checkModal)
+                return
+              }
+              const inEditable = target instanceof HTMLElement
+                && (target.isContentEditable || Boolean(target.closest('input, textarea, [contenteditable="true"], .ProseMirror')))
+              if (!inEditable) {
                 queueMicrotask(checkModal)
                 return
               }
@@ -560,9 +568,9 @@ window.__ModuleLoader__.load({
 .mh-item[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover)}
 .mh-hash,.mh-menu .mh-hash{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;font-size:13px;line-height:1;color:var(--dsw-alias-menu-icon)}
 .mh-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 .mh-bolt{display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
-.mh-desc{flex:0 1 auto;min-width:0;max-width:45%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.mh-desc{flex:0 1 auto;min-width:0;max-width:45%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 [data-composer-card] span[title^="#"]>span[aria-hidden="true"]{display:none}
 ` },
     },

@@ -1609,7 +1609,8 @@ window.__ModuleLoader__.load({
         function CosToolRow({ toolName, phase, block, inspect, sessionId, useDisclosure, t: stT }) {
           const tr = stT ?? t
           const [localOpen, setLocalOpen] = React.useState(false)
-          const disc = isFn(useDisclosure) ? useDisclosure() : { expanded: localOpen, toggle: () => setLocalOpen(v => !v) }
+          const useReadDisclosure = isFn(useDisclosure) ? useDisclosure : () => null
+          const disc = useReadDisclosure() ?? { expanded: localOpen, toggle: () => setLocalOpen(v => !v) }
           const settled = phase === 'result' || phase === 'settled'
           const call = settled && block && 'call' in block ? block.call : block
           let args = {}
@@ -1797,11 +1798,15 @@ window.__ModuleLoader__.load({
           return h(views.TurnReceiptCard, props)
         }
 
-        function LazyCosActionCardBody(props) {
+        const mkLazyCard = key => function LazyCosCard(props) {
           const views = useChatViews(true)
-          if (views?.CosActionCardBody) return h(views.CosActionCardBody, props)
-          return h('div', { className: 'cos-tv-b' }, props.summary ?? null)
+          if (views?.[key]) return h(views[key], props)
+          return h('div', { 'aria-busy': true, style: { padding: '14px 20px 18px', color: 'var(--dsw-alias-label-primary)' } },
+            props.summary ?? null,
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 } }, h(StateDot, { state: 'ongoing', size: 13 })))
         }
+        const LazyCosActionCardBody = mkLazyCard('CosActionCardBody')
+        const LazyCosActionCardStreamingBody = mkLazyCard('CosActionCardStreamingBody')
 
         let pageComp = null
         let pagePromise = null
@@ -1851,30 +1856,31 @@ window.__ModuleLoader__.load({
           return pagePromise ?? Promise.resolve(null)
         }
 
-        function LazyDeskMainPage(props) {
-          if (typeof require.syncChunk === 'function') {
+        const LazyDeskMainPage = typeof require.syncChunk === 'function'
+          ? function SyncDeskMainPage(props) {
             const Comp = initPage(require.syncChunk('./client.page.js'))
             return Comp ? Comp(props) : null
           }
-          const [, bump] = React.useState(0)
-          const [err, setErr] = React.useState('')
-          const retry = () => {
-            setErr('')
-            void loadPage().then(() => bump(n => n + 1), e => setErr(e?.message || String(e)))
+          : function AsyncDeskMainPage(props) {
+            const [, bump] = React.useState(0)
+            const [err, setErr] = React.useState('')
+            const retry = () => {
+              setErr('')
+              void loadPage().then(() => bump(n => n + 1), e => setErr(e?.message || String(e)))
+            }
+            React.useEffect(() => {
+              if (pageComp) return undefined
+              const onReady = () => bump(n => n + 1)
+              pageListeners.add(onReady)
+              void loadPage().catch(e => setErr(e?.message || String(e)))
+              return () => { pageListeners.delete(onReady) }
+            }, [])
+            if (pageComp) return h(pageComp, props)
+            return h('main', { className: 'cos-pg-ld', 'data-cos-desk': '' },
+              h(CosToastHost, null),
+              h('span', { role: err ? 'alert' : 'status' }, err || t('loading')),
+              err ? btn({ variant: 'outline', onClick: retry }, t('retryLoad')) : null)
           }
-          React.useEffect(() => {
-            if (pageComp) return undefined
-            const onReady = () => bump(n => n + 1)
-            pageListeners.add(onReady)
-            void loadPage().catch(e => setErr(e?.message || String(e)))
-            return () => { pageListeners.delete(onReady) }
-          }, [])
-          if (pageComp) return h(pageComp, props)
-          return h('main', { className: 'cos-pg-ld', 'data-cos-desk': '' },
-            h(CosToastHost, null),
-            h('span', { role: err ? 'alert' : 'status' }, err || t('loading')),
-            err ? btn({ variant: 'outline', onClick: retry }, t('retryLoad')) : null)
-        }
 
         const regSlot = (slotName, opts, comp) => ctx.slots.inject(slotName, () => ctx.slots.register({ name: slotName, ...opts }, comp))
         regSlot('sidebar.panellist', { id: PANEL_ID, order: 34, locale: NS, label: () => t('panel') }, ({ size }) => h(IconCompass, { size: size ?? 16 }))
@@ -1924,6 +1930,7 @@ window.__ModuleLoader__.load({
             action: 'cos_action',
             locale: NS,
             Body: LazyCosActionCardBody,
+            StreamingBody: LazyCosActionCardStreamingBody,
           })
           scope.effect(() => () => { off?.() })
         })

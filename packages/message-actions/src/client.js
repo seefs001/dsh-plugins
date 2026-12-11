@@ -351,7 +351,8 @@ export default {
         }
       }, [])
       const copy = async event => {
-        const trigger = event.currentTarget
+        if (!result?.text) return
+        const trigger = event?.currentTarget ?? null
         let ok = false
         if (typeof writeClipboard === 'function') {
           try { ok = (await writeClipboard(result.text)) !== false } catch {}
@@ -396,7 +397,26 @@ export default {
         closeLabel: t('close'),
         className: 'dma-dialog',
         contentClassName: 'dma-modal-content',
-        onKeyDownCapture: e => e.stopPropagation(),
+        onKeyDownCapture: e => {
+          if (e.isComposing || e.keyCode === 229) return
+          if (e.key === 'Escape') return
+          if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+            const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
+            const target = e.target
+            const inEditable = target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select')))
+            if (!inEditable && (!sel || sel.isCollapsed) && result?.text && !busy) {
+              e.preventDefault()
+              e.stopPropagation()
+              void copy()
+            }
+            return
+          }
+          if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1) {
+            const target = e.target
+            const inEditable = target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select')))
+            if (!inEditable) e.stopPropagation()
+          }
+        },
         footer,
       },
       h('div', { className: 'dma-toolbar' },

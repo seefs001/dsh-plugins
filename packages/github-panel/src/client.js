@@ -4,11 +4,11 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, Checkbox, CodeBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, SegmentedTabs, StateDot, Tag, Tooltip, writeClipboard,
+      Button, CodeBlock, HoverCard, HoverCardGroup, Menu, StateDot, Tooltip, writeClipboard,
       IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
-      IconCloseOutlineRegular, IconCodeOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
+      IconCloseOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
       IconEyeOffOutlineRegular, IconGoalOutlineRegular, IconLinkOutlineRegular, IconPinOutlineRegular,
-      IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular,
+      IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular,
       IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
 
@@ -836,16 +836,14 @@ window.__ModuleLoader__.load({
       return { snap, store }
     }
 
-    function readActivityKey(useConversation, useSession) {
-      const nodeCount = typeof useConversation === 'function'
-        ? useConversation(conv => {
-          const view = conv?.views?.get?.('chat')
-          return Array.isArray(view?.nodes) ? view.nodes.length : 0
-        })
-        : 0
-      const running = typeof useSession === 'function'
-        ? Boolean(useSession(s => s?.running))
-        : false
+    function useActivityKey(useConversation, useSession) {
+      const useReadConversation = typeof useConversation === 'function' ? useConversation : () => 0
+      const nodeCount = useReadConversation(conv => {
+        const view = conv?.views?.get?.('chat')
+        return Array.isArray(view?.nodes) ? view.nodes.length : 0
+      })
+      const useReadSession = typeof useSession === 'function' ? useSession : () => false
+      const running = Boolean(useReadSession(s => s?.running))
       return `${nodeCount}:${running ? 1 : 0}`
     }
 
@@ -999,53 +997,6 @@ window.__ModuleLoader__.load({
           kindHint: kind === 'pr' || kind === 'issue' ? kind : (item.kind === 'pr' || item.kind === 'issue' ? item.kind : 'auto'),
         },
       }
-    }
-
-    function parseClientRefInput(raw, remote) {
-      const trimmed = String(raw ?? '').trim()
-      if (!trimmed) return null
-      const urlMatch = /^https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(issues|pull)\/([1-9]\d{0,9})(?:[/?#].*)?$/i.exec(trimmed)
-      if (urlMatch) {
-        const [, host, owner, repo, , num] = urlMatch
-        return { key: `item:${host.toLowerCase()}/${owner}/${repo}#${num}`, label: `${owner}/${repo}#${num}`, input: trimmed }
-      }
-      const crossMatch = /^(?:(?:PR|pull\s+request|issue)\s+)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})#([1-9]\d{0,9})$/i.exec(trimmed)
-      if (crossMatch) {
-        const [, owner, repo, num] = crossMatch
-        const host = (remote?.host || 'github.com').toLowerCase()
-        return { key: `item:${host}/${owner}/${repo}#${num}`, label: `${owner}/${repo}#${num}`, input: trimmed }
-      }
-      if (remote?.host && remote?.fullName) {
-        const localMatch = /^(?:(?:PR|pull\s+request|issue)\s+)?#?([1-9]\d{0,9})$/i.exec(trimmed)
-        if (localMatch) {
-          const num = localMatch[1]
-          return { key: `item:${remote.host.toLowerCase()}/${remote.fullName}#${num}`, label: `${remote.fullName}#${num}`, input: trimmed }
-        }
-      }
-      return null
-    }
-
-    function itemMatchesQuery(item, needle) {
-      if (!needle) return true
-      const haystack = [
-        item.title,
-        `#${item.number}`,
-        `${item.fullName || ''}#${item.number}`,
-        item.author ? `@${item.author}` : '',
-        item.url || '',
-        item.occurrences?.[0]?.snippet || '',
-      ].join(' ').toLowerCase()
-      return haystack.includes(needle)
-    }
-
-    function pickerStatusTag(item, t) {
-      if (item.state === 'MERGED') return h(Tag, { tone: 'neutral' }, t('merged'))
-      if (item.state === 'CLOSED') return h(Tag, { tone: 'quiet' }, t('closed'))
-      if (item.isDraft) return h(Tag, { tone: 'quiet' }, t('draft'))
-      if (item.kind === 'pr' && item.state === 'OPEN' && dotStateForCheck(item.checksState) === 'error') {
-        return h(Tag, { tone: 'danger' }, t('statusFailure'))
-      }
-      return null
     }
 
     function mentionKeyOf(item) {
@@ -1250,103 +1201,65 @@ window.__ModuleLoader__.load({
           notify(t(ok ? 'cited' : 'citeBusy'), ok)
         }
 
-        function conclusionLabel(conclusion, t) {
-          if (conclusion === 'timed_out') return t('ciTimedOut')
-          if (conclusion === 'cancelled') return t('ciCancelled')
-          if (conclusion === 'action_required') return t('ciActionRequired')
-          return t('statusFailure')
+        let drawerViews = null
+        let drawerPromise = null
+        const drawerListeners = new Set()
+        const subscribeDrawer = fn => { drawerListeners.add(fn); return () => drawerListeners.delete(fn) }
+        const initDrawer = mod => {
+          if (!drawerViews && typeof mod?.createDrawerViews === 'function') {
+            drawerViews = mod.createDrawerViews({
+              fmt,
+              formatAgo,
+              splitRepoName,
+              dotStateForCheck,
+              openExternal,
+              itemRefKey,
+              toRefPayload,
+              itemIconEl,
+              TipIconBtn,
+              insertReference,
+              notify,
+            })
+          }
+          return drawerViews
         }
-
-        function CheckLogDisclosure({ title, logTail }) {
-          const [open, setOpen] = React.useState(false)
-          return h(DisclosureRow, {
-            icon: h(IconCodeOutlineRegular, { size: 13 }),
-            title,
-            open,
-            expandable: true,
-            expandOnRowClick: true,
-            keepContentWhenOpen: true,
-            onToggle: () => setOpen(v => !v),
-          }, open ? h(CodeBlock, { code: logTail, showHeader: false, className: 'ghp-ci-log' }) : null)
+        const loadDrawer = () => {
+          if (drawerViews) return Promise.resolve(drawerViews)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const built = initDrawer(require.syncChunk('./client.drawer.js'))
+              if (built) return Promise.resolve(built)
+            } catch {}
+          }
+          if (!drawerPromise && typeof require.async === 'function') {
+            drawerPromise = require.async('./client.drawer.js').then(mod => {
+              const built = initDrawer(mod)
+              for (const fn of drawerListeners) fn()
+              return built
+            }).catch(err => {
+              drawerPromise = null
+              throw err
+            })
+          }
+          return drawerPromise ?? Promise.resolve(null)
         }
-
-        function ChecksDrawer({ sessionId, pr, inputActions, t }) {
-          const [state, setState] = React.useState({ loading: true, data: null, error: null })
-          const ctrlRef = React.useRef(null)
-          const { host, owner, repo, number } = pr
-          const load = React.useCallback(force => {
-            ctrlRef.current?.abort()
-            const ctrl = new AbortController()
-            ctrlRef.current = ctrl
-            setState(prev => ({ ...prev, loading: true, error: null }))
-            const qs = new URLSearchParams({ pr: String(number) })
-            if (sessionId) qs.set('sessionId', sessionId)
-            if (host && owner && repo) {
-              qs.set('host', host)
-              qs.set('owner', owner)
-              qs.set('repo', repo)
-            }
-            if (force) qs.set('refresh', '1')
-            fetch(`github-panel/pr-checks?${qs.toString()}`, { cache: 'no-store', signal: ctrl.signal })
-              .then(async res => {
-                const json = await res.json().catch(() => null)
-                if (!res.ok || !json?.ok) throw new Error(json?.message || `HTTP ${res.status}`)
-                return json.value
-              })
-              .then(value => {
-                if (!ctrl.signal.aborted) setState({ loading: false, data: value, error: null })
-              })
-              .catch(err => {
-                if (!ctrl.signal.aborted) setState(prev => ({ ...prev, loading: false, error: err instanceof Error ? err.message : String(err) }))
-              })
-          }, [sessionId, host, owner, repo, number])
+        function useDrawerViews(active) {
+          const [failed, setFailed] = React.useState(false)
+          const views = React.useSyncExternalStore(subscribeDrawer, () => drawerViews, () => null)
           React.useEffect(() => {
-            load(false)
-            return () => ctrlRef.current?.abort()
-          }, [load])
+            if (!active || views) return undefined
+            let cancelled = false
+            setFailed(false)
+            loadDrawer().catch(() => { if (!cancelled) setFailed(true) })
+            return () => { cancelled = true }
+          }, [active, views])
+          return { views, failed }
+        }
 
-          const data = state.data
-          const checks = data?.checks ?? []
-          const summary = data?.summary
-          const refLabel = `${pr.fullName || `${owner}/${repo}`}#${number}`
-          const askCi = inputActions && checks.length > 0
-            ? () => insertReference(inputActions, fmt(t('promptCi'), {
-              ref: refLabel,
-              title: pr.title,
-              url: pr.url,
-              checks: checks.slice(0, 5).map(check => check.name).join(', '),
-            }), t)
-            : null
-          const headText = state.error ? `${t('checksFailed')}: ${state.error}`
-            : summary ? fmt(t('checksSummary'), summary)
-              : t('checksLoading')
-
-          return h('div', { className: 'ghp-ci', role: 'region', 'aria-label': t('showChecks'), 'aria-busy': state.loading },
-            h('div', { className: 'ghp-ci-head' },
-              h('span', { className: state.error ? 'ghp-ci-sum ghp-detail-err' : 'ghp-ci-sum', title: headText }, headText),
-              askCi && h(TipIconBtn, { label: t('askAgentCi'), icon: h(IconSparkleRegular, { size: 14 }), stop: false, onClick: askCi }),
-              h(TipIconBtn, { label: t('checksRefresh'), disabled: state.loading, stop: false, icon: state.loading ? h(StateDot, { state: 'ongoing' }) : h(IconRefreshOutlineRegular, { size: 14 }), onClick: () => load(true) })),
-            data && checks.length === 0 && h('div', { className: 'ghp-ci-note' }, t('checksNone')),
-            checks.length > 0 && h('ul', { className: 'ghp-ci-list' },
-              ...checks.map((check, idx) => h('li', { key: `${check.kind}-${check.id ?? check.name}-${idx}`, className: 'ghp-ci-item' },
-                h('div', { className: 'ghp-ci-name' },
-                  check.detailsUrl
-                    ? h('button', { type: 'button', className: 'ghp-ci-link', title: check.name, onClick: () => openExternal(check.detailsUrl) }, check.name)
-                    : h('span', { className: 'ghp-ci-link', title: check.name }, check.name),
-                  h('span', { className: 'ghp-ci-concl' }, conclusionLabel(check.conclusion, t))),
-                check.title && h('div', { className: 'ghp-ci-note' }, check.title),
-                check.annotations?.length > 0 && h('ul', { className: 'ghp-ci-ann' },
-                  ...check.annotations.map((ann, i) => h('li', { key: i },
-                    ann.path && h('span', { className: 'ghp-ci-path' }, ann.line ? `${ann.path}:${ann.line} ` : `${ann.path} `),
-                    ann.title && ann.title !== ann.message ? `${ann.title}: ${ann.message}` : ann.message))),
-                check.logTail && h(CheckLogDisclosure, { title: t('checksLog'), logTail: check.logTail })))),
-            data?.truncated && h(Button, {
-              variant: 'ghost',
-              size: 'sm',
-              className: 'ghp-ci-more',
-              icon: h(IconRightUpOutlineRegular, { size: 12 }),
-              onClick: () => openExternal(`${pr.url}/checks`),
-            }, t('checksMore')))
+        function LazyChecksDrawer(props) {
+          const { views, failed } = useDrawerViews(true)
+          if (views) return h(views.ChecksDrawer, props)
+          return h('div', { className: 'ghp-quiet', role: 'status' }, failed ? props.t('checksFailed') : props.t('checksLoading'))
         }
 
         let pageMod = null
@@ -1379,215 +1292,10 @@ window.__ModuleLoader__.load({
           return { mod, failed }
         }
 
-        function LinkPickerModal({ data, store, onClose, t }) {
-          const [query, setQuery] = React.useState('')
-          const [kindFilter, setKindFilter] = React.useState('all')
-          const [pendingKeys, setPendingKeys] = React.useState(() => new Set())
-          const [directBusy, setDirectBusy] = React.useState(false)
-          const [error, setError] = React.useState('')
-
-          const linked = Boolean(data?.linked)
-          const remote = data?.remote ?? null
-          const fullName = data?.repo?.fullName || remote?.fullName || ''
-          const linkedItems = data?.linkedItems ?? []
-          const linkedKeySet = React.useMemo(
-            () => new Set(linkedItems.map(item => itemRefKey(item, remote, fullName).toLowerCase())),
-            [linkedItems, remote, fullName],
-          )
-
-          const directRef = parseClientRefInput(query, remote)
-          const canDirectLink = Boolean(directRef && !linkedKeySet.has(directRef.key.toLowerCase()))
-          const needle = query.trim().toLowerCase()
-
-          const groups = React.useMemo(() => {
-            const rawMentions = (data?.mentions ?? []).map(item => ({
-              ...item,
-              refKey: itemRefKey(item, remote, fullName),
-            }))
-            const mentionKeys = new Set(rawMentions.map(item => item.refKey.toLowerCase()))
-
-            const repoSplit = splitRepoName(fullName)
-            const repoHost = remote?.host || 'github.com'
-            const repoOwner = remote?.owner || repoSplit.owner
-            const repoName = remote?.repo || repoSplit.name
-            const repoKeys = new Set()
-
-            const rawPrs = (data?.pullRequests ?? []).reduce((acc, pr) => {
-              const refKey = `item:${repoHost}/${fullName}#${pr.number}`
-              const lower = refKey.toLowerCase()
-              repoKeys.add(lower)
-              if (!mentionKeys.has(lower)) {
-                acc.push({ ...pr, kind: 'pr', host: repoHost, owner: repoOwner, repo: repoName, fullName, refKey })
-              }
-              return acc
-            }, [])
-
-            const rawIssues = (data?.issues ?? []).reduce((acc, issue) => {
-              const refKey = `item:${repoHost}/${fullName}#${issue.number}`
-              const lower = refKey.toLowerCase()
-              repoKeys.add(lower)
-              if (!mentionKeys.has(lower)) {
-                acc.push({ ...issue, kind: 'issue', host: repoHost, owner: repoOwner, repo: repoName, fullName, refKey })
-              }
-              return acc
-            }, [])
-
-            const otherLinked = linkedItems
-              .map(item => ({ ...item, refKey: itemRefKey(item, remote, fullName) }))
-              .filter(item => {
-                const lower = item.refKey.toLowerCase()
-                return !mentionKeys.has(lower) && !repoKeys.has(lower)
-              })
-
-            const filterList = list => list.filter(item => {
-              if (kindFilter !== 'all' && item.kind !== kindFilter) return false
-              return itemMatchesQuery(item, needle)
-            })
-
-            return [
-              { id: 'mentions', title: t('pickerGroupMentions'), items: filterList(rawMentions), showSnippet: true },
-              { id: 'other', title: t('pickerGroupOtherLinked'), items: filterList(otherLinked), showSnippet: false },
-              { id: 'prs', title: t('pickerGroupPrs'), items: filterList(rawPrs), showSnippet: false },
-              { id: 'issues', title: t('pickerGroupIssues'), items: filterList(rawIssues), showSnippet: false },
-            ].filter(group => group.items.length > 0)
-          }, [data, linkedItems, remote, fullName, kindFilter, needle, t])
-
-          const toggleCandidate = async (item, nextLinked) => {
-            if (!store) return
-            const refKey = itemRefKey(item, remote, fullName)
-            const lower = refKey.toLowerCase()
-            if (pendingKeys.has(lower)) return
-            setError('')
-            setPendingKeys(prev => { const next = new Set(prev); next.add(lower); return next })
-            try {
-              if (nextLinked) {
-                await store.addLink(toRefPayload(item, item.kind, remote, fullName))
-              } else {
-                await store.removeLink(refKey)
-              }
-            } catch (err) {
-              setError(err instanceof Error ? err.message : t('linkFailed'))
-            } finally {
-              setPendingKeys(prev => { const next = new Set(prev); next.delete(lower); return next })
-            }
-          }
-
-          const submitDirect = async () => {
-            if (!store || !canDirectLink || directBusy) return
-            setError('')
-            setDirectBusy(true)
-            try {
-              await store.addLink({ input: directRef.input })
-              setQuery('')
-              notify(t('linkedToast'), true)
-            } catch (err) {
-              setError(err instanceof Error ? err.message : t('linkFailed'))
-            } finally {
-              setDirectBusy(false)
-            }
-          }
-
-          const onInputKeyDown = event => {
-            if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
-            if (event.key === 'Enter' && canDirectLink) {
-              event.preventDefault()
-              void submitDirect()
-            }
-          }
-
-          return h(Modal, {
-            open: true,
-            onClose,
-            title: t('linkModalTitle'),
-            closeLabel: t('close'),
-            className: 'ghp-picker-modal',
-            contentClassName: 'ghp-pm-c',
-            footer: h('div', { className: 'ghp-picker-footer' },
-              h('span', { className: 'ghp-picker-summary' }, fmt(t('pickerLinkedCount'), { n: linkedItems.length })),
-              h(Button, { variant: 'primary', size: 'sm', onClick: onClose }, t('done'))),
-          },
-          h('div', { className: 'ghp-picker' },
-            h('div', { className: 'ghp-picker-controls' },
-              h(Input, {
-                type: 'search',
-                icon: h(IconSearchOutlineRegular, { size: 14 }),
-                value: query,
-                placeholder: linked ? t('linkInputPhRepo') : t('linkInputPhUrl'),
-                'aria-label': t('linkModalTitle'),
-                onChange: event => {
-                  setQuery(event.target.value)
-                  if (error) setError('')
-                },
-                onKeyDown: onInputKeyDown,
-              }),
-              h(SegmentedTabs, {
-                size: 'sm',
-                label: t('linkFilterLabel'),
-                value: kindFilter,
-                items: [
-                  { id: 'ghp-tab-all', panelId: 'ghp-picker-list', value: 'all', label: t('filterAll') },
-                  { id: 'ghp-tab-pr', panelId: 'ghp-picker-list', value: 'pr', label: t('filterPrs') },
-                  { id: 'ghp-tab-issue', panelId: 'ghp-picker-list', value: 'issue', label: t('filterIssues') },
-                ],
-                onChange: setKindFilter,
-              })),
-            canDirectLink && h('div', { className: 'ghp-picker-direct' },
-              h(IconLinkOutlineRegular, { size: 14, className: 'ghp-icon-muted' }),
-              h('span', { className: 'ghp-picker-direct-label' }, directRef.label),
-              h(Button, {
-                variant: 'primary',
-                size: 'sm',
-                disabled: directBusy,
-                onClick: () => void submitDirect(),
-              }, directBusy ? t('linking') : t('linkDirectAction'))),
-            error && h('div', { role: 'alert', className: 'ghp-picker-err' }, error),
-            h('div', { id: 'ghp-picker-list', className: 'ghp-picker-list' },
-              groups.length === 0 && !canDirectLink
-                ? h('div', { className: 'ghp-picker-empty' }, t(linked ? 'pickerEmptyRepo' : 'pickerEmptyUrl'))
-                : groups.map(group => h('div', { key: group.id, className: 'ghp-picker-group' },
-                  h('div', { className: 'ghp-picker-group-head' }, `${group.title} · ${group.items.length}`),
-                  h('ul', { className: 'ghp-picker-items' },
-                    ...group.items.map(item => {
-                      const lower = item.refKey.toLowerCase()
-                      const isLinked = linkedKeySet.has(lower)
-                      const isPending = pendingKeys.has(lower)
-                      const crossRepo = !linked || (item.fullName || '').toLowerCase() !== fullName.toLowerCase()
-                      const tag = pickerStatusTag(item, t)
-                      const ago = formatAgo(item.updatedAt, t)
-                      const latestOcc = group.showSnippet && Array.isArray(item.occurrences) ? item.occurrences[0] : null
-                      const iconEl = itemIconEl(item)
-                      return h('li', { key: lower, className: 'ghp-pick-row', 'data-linked': isLinked || undefined },
-                        h(Checkbox, {
-                          checked: isLinked,
-                          disabled: isPending,
-                          label: h('span', { className: 'ghp-sr-only' }, item.title),
-                          onChange: next => void toggleCandidate(item, next),
-                        }),
-                        h('button', {
-                          type: 'button',
-                          className: 'ghp-pick-btn',
-                          disabled: isPending,
-                          onClick: () => void toggleCandidate(item, !isLinked),
-                        },
-                        h('span', { className: 'ghp-pick-top' },
-                          h('span', { className: 'ghp-pick-icon', 'aria-hidden': true }, iconEl),
-                          h('span', { className: 'ghp-pick-title' }, item.title)),
-                        h('span', { className: 'ghp-pick-meta' },
-                          h('span', null, crossRepo ? `${item.fullName}#${item.number}` : `#${item.number}`),
-                          tag,
-                          item.author && h('span', null, `@${item.author}`),
-                          ago && h('span', null, ago)),
-                        latestOcc?.snippet && h('span', { className: 'ghp-pick-snippet' },
-                          fmt(t('mentionQuote'), {
-                            speaker: latestOcc.role === 'user' ? t('roleUser') : t('roleAssistant'),
-                            snippet: latestOcc.snippet,
-                          }))))
-                    })))))))
-        }
-
         function GitHubSection({ sessionId, useProjection, useConversation, useSession, inputActions, dismissOverlay, renderFactorySlot, t }) {
-          const cwd = typeof useProjection === 'function' ? useProjection('workingDirectory') : undefined
-          const activityKey = readActivityKey(useConversation, useSession)
+          const useReadProjection = typeof useProjection === 'function' ? useProjection : () => undefined
+          const cwd = useReadProjection('workingDirectory')
+          const activityKey = useActivityKey(useConversation, useSession)
           const { snap, store } = useOverview(registry, sessionId, cwd, activityKey)
           const [linkedOpen, setLinkedOpen] = React.useState(true)
           const [mentionsOpen, setMentionsOpen] = React.useState(true)
@@ -1942,7 +1650,7 @@ window.__ModuleLoader__.load({
                   facts: ago ? [{ kind: 'duration', label: ago }] : [],
                 }),
               }),
-              ciKey && checksKey === ciKey && h(ChecksDrawer, { sessionId, pr: item, inputActions, t }))
+              ciKey && checksKey === ciKey && h(LazyChecksDrawer, { sessionId, pr: item, inputActions, t }))
           }
 
           const renderFold = (key, group, expanded, extra, onToggle) => {
@@ -2058,8 +1766,16 @@ window.__ModuleLoader__.load({
         function LinkPickerHost({ t }) {
           const sid = React.useSyncExternalStore(subscribePicker, () => pickerSessionId, () => null)
           const { snap, store } = useOverview(registry, sid, undefined, undefined, true)
-          if (!sid || !snap.data) return null
-          return h(LinkPickerModal, { data: snap.data, store, onClose: () => setPickerSession(null), t })
+          const active = Boolean(sid && snap.data)
+          const { views, failed } = useDrawerViews(active)
+          React.useEffect(() => {
+            if (active && failed) {
+              notify(t('loadFailed'), false)
+              setPickerSession(null)
+            }
+          }, [active, failed, t])
+          if (!active || !views) return null
+          return h(views.LinkPickerModal, { data: snap.data, store, onClose: () => setPickerSession(null), t })
         }
 
         function GitHubSectionActions({ sessionId, t }) {
@@ -2146,7 +1862,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.ghp-section,.ghp-progress,.ghp-picker-modal{--g1:var(--dsw-alias-label-primary);--g2:var(--dsw-alias-label-secondary);--g3:var(--dsw-alias-label-tertiary);--ge:var(--dsw-alias-state-error-primary);--gw:var(--dsw-alias-state-warn-primary);--gb:var(--dsw-alias-state-business-primary);--gh:var(--dsw-alias-interactive-bg-hover);--gr:var(--dsw-radius-sm);--gf:var(--dsw-font-xxs-12)}.ghp-section,.ghp-list,.ghp-ci,.ghp-ci-list,.ghp-ci-item,.ghp-picker,.ghp-picker-controls,.ghp-picker-list,.ghp-picker-group,.ghp-picker-items{display:flex;flex-direction:column;min-width:0}.ghp-list,.ghp-ci-list,.ghp-picker-items{margin:0;padding:0;list-style:none}.ghp-progress,.ghp-repo-owner,.ghp-repo-name,.ghp-subhead-label,.ghp-notice-title,.ghp-ci-sum,.ghp-ci-link,.ghp-picker-direct-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghp-progress{color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums}.ghp-progress-warn,.ghp-icon-warn{color:var(--gw)}.ghp-progress-err{color:var(--ge)}.ghp-repo-title{display:flex;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap}.ghp-repo-owner,.ghp-repo-name{flex:0 1 auto}.ghp-repo-owner,.ghp-repo-sep,.ghp-subhead-count,.ghp-icon-draft,.ghp-icon-closed,.ghp-ci-note,.ghp-ci-path,.ghp-quiet,.ghp-picker-group-head,.ghp-picker-summary,.ghp-picker-empty{color:var(--g3)}.ghp-repo-sep{flex:none;padding:0 1px}.ghp-repo-name{color:var(--g1);font-weight:500}.ghp-subhead{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:24px;margin-top:4px;padding:2px 6px 0;border-top:.5px solid var(--dsw-alias-border-l1)}.ghp-subhead:first-child{margin-top:0;padding-top:0;border-top:0}.ghp-subhead-toggle{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;padding:0;border:0;background:0 0;color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:color 120ms ease}.ghp-subhead-toggle:focus-visible,.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible,.ghp-icon-btn:focus-visible,.ghp-ci-link:focus-visible,.ghp-pick-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--gb));outline-offset:1px;border-radius:var(--dsw-radius-xs)}.ghp-subhead-toggle:focus-visible{color:var(--g2)}.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible{color:var(--g1);outline-offset:-1px}.ghp-icon-btn:focus-visible{color:var(--g1);outline-offset:-2px}.ghp-subhead-chev{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:14px;transform:rotate(-90deg);transition:transform 120ms ease}.ghp-subhead-chev[data-open=true]{transform:none}.ghp-subhead-count{flex:none;opacity:.85}.ghp-subhead-link,.ghp-subhead-action{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px;margin:-2px -3px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease,opacity 120ms ease}[data-ghp-row][data-menu-open=true]{background:var(--gh)}[data-ghp-row=item]{align-items:flex-start}[data-ghp-row=item] [data-row-part=content]{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:18px}[data-ghp-row=item] [data-row-part=lines]{gap:2px}[data-ghp-row=item] [data-row-part=icon]{height:18px}[data-ghp-row=item] .ghp-trailing,[data-ghp-row=item] .ghp-menu{padding-top:4px;min-height:18px}.ghp-link-trigger,.ghp-icon-muted,.ghp-pick-snippet{color:var(--g2)}.ghp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}[role=dialog].ghp-picker-modal{width:min(540px,100%);max-height:100%}.ghp-pm-c{min-height:0;overflow-y:auto;overscroll-behavior:contain}.ghp-picker{gap:10px}.ghp-picker-controls{gap:8px}.ghp-picker-direct{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border-radius:var(--gr);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill)}.ghp-picker-direct-label{flex:1 1 auto;color:var(--g1);font:var(--dsw-font-xs-13);font-weight:500}.ghp-picker-err{padding:6px 10px;border-radius:var(--gr);background:color-mix(in srgb,var(--ge) 8%,transparent);border:.5px solid color-mix(in srgb,var(--ge) 28%,transparent);color:var(--ge);font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-picker-list{gap:10px;max-height:min(54dvh,400px);overflow-y:auto;overscroll-behavior:contain;padding-right:2px}.ghp-picker-group{gap:4px}.ghp-picker-group-head{padding:2px 4px;font:var(--gf);font-variant-numeric:tabular-nums}.ghp-picker-items{gap:2px}.ghp-pick-row{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:6px 8px;border-radius:var(--gr);transition:background-color 120ms ease}.ghp-pick-row[data-linked]{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}.ghp-pick-btn{flex:1 1 auto;display:flex;flex-direction:column;gap:3px;min-width:0;padding:0;border:0;background:0 0;color:var(--g1);text-align:left;cursor:pointer}.ghp-pick-btn:disabled{opacity:.55;cursor:default}.ghp-pick-top{display:flex;align-items:flex-start;gap:6px;min-width:0}.ghp-pick-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:18px}.ghp-pick-title{flex:1 1 auto;min-width:0;font:var(--dsw-font-xs-13);line-height:18px;white-space:normal;overflow-wrap:anywhere}.ghp-pick-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-left:20px;color:var(--g3);font:var(--gf);line-height:16px;font-variant-numeric:tabular-nums}.ghp-pick-snippet{padding-left:20px;font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-picker-empty{padding:20px 12px;text-align:center;font:var(--dsw-font-xs-13);line-height:18px}.ghp-picker-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}.ghp-picker-summary,.ghp-quiet{font:var(--gf)}.ghp-picker-summary{font-variant-numeric:tabular-nums}.ghp-trailing,.ghp-actions,.ghp-menu{display:inline-flex;flex:none;align-items:center;gap:4px}.ghp-actions{gap:2px}.ghp-meta{display:inline-flex;flex:none;align-items:center;gap:5px;color:var(--g3);font:var(--gf);line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}.ghp-icon-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease}.ghp-icon-btn:last-child{margin-right:-4px}.ghp-icon-btn:disabled{opacity:.45;cursor:default}.ghp-icon-btn[aria-expanded=true]{color:var(--g1)}@media (hover:none),(pointer:coarse){.ghp-actions{display:none}}@media (hover:hover){.ghp-subhead-toggle:hover{color:var(--g2)}.ghp-subhead-link{opacity:0}.ghp-subhead:hover .ghp-subhead-link,.ghp-subhead:focus-within .ghp-subhead-link{opacity:1}.ghp-subhead-link:hover,.ghp-subhead-action:hover,.ghp-icon-btn:hover:not(:disabled){color:var(--g1);background:var(--gh)}.ghp-pick-row:hover{background:var(--gh)}.ghp-ci-link:hover{text-decoration:underline}.ghp-actions,.ghp-menu{display:none}[data-ghp-row]:hover .ghp-actions,[data-ghp-row]:focus-within .ghp-actions,[data-ghp-row][data-menu-open=true] .ghp-actions,[data-ghp-row][data-busy=true] .ghp-actions,[data-ghp-row]:hover .ghp-menu,[data-ghp-row]:focus-within .ghp-menu,[data-ghp-row][data-menu-open=true] .ghp-menu,[data-ghp-row][data-busy=true] .ghp-menu{display:inline-flex}[data-ghp-row]:hover .ghp-meta,[data-ghp-row]:focus-within .ghp-meta,[data-ghp-row][data-menu-open=true] .ghp-meta,[data-ghp-row][data-busy=true] .ghp-meta{display:none}}.ghp-detail-err{color:var(--ge)!important}.ghp-detail-warn{color:var(--gw)!important}.ghp-icon-open{color:var(--dsw-alias-state-success-primary)}.ghp-icon-merged{color:var(--gb)}.ghp-icon-err,.ghp-ci-concl{color:var(--ge)}.ghp-notice{display:flex;flex-direction:column;gap:6px;margin:2px 0 4px;padding:8px 10px;border-radius:var(--gr);background:color-mix(in srgb,var(--gw) 8%,transparent);border:.5px solid color-mix(in srgb,var(--gw) 24%,transparent)}.ghp-notice-err{background:color-mix(in srgb,var(--ge) 8%,transparent);border-color:color-mix(in srgb,var(--ge) 28%,transparent)}.ghp-notice-top{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}.ghp-notice-title{flex:1 1 auto;color:var(--g1);font:var(--gf);font-weight:500}.ghp-notice-cmd.ghp-notice-cmd,.ghp-notice-cmd.ghp-notice-cmd:not(:last-child){margin:0;font-size:11.5px}.ghp-notice-cmd pre,.ghp-ci-log pre{margin:0}.ghp-notice-cmd pre{white-space:nowrap}.ghp-notice-desc{color:var(--g2);font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-notice-desc a{color:var(--gb);text-decoration:underline;text-underline-offset:2px}.ghp-notice-actions{display:inline-flex;align-items:center;gap:6px;flex:none}.ghp-ci{gap:6px;margin:0 0 6px 24px;padding:6px 8px;border-radius:var(--gr);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-card-fill);color:var(--g2);font:var(--gf);line-height:16px}.ghp-ci-head{display:flex;align-items:center;gap:4px;min-width:0}.ghp-ci-sum{flex:1 1 auto;font-variant-numeric:tabular-nums}.ghp-ci-list{gap:6px}.ghp-ci-item{gap:2px}.ghp-ci-name{display:flex;align-items:baseline;gap:6px;min-width:0}.ghp-ci-link{flex:0 1 auto;padding:0;border:0;background:0 0;color:var(--g1);font:inherit;font-weight:500;text-align:left;cursor:pointer}.ghp-ci-concl{flex:none}.ghp-ci-note{overflow-wrap:anywhere}.ghp-ci-ann{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 0 0 8px;list-style:none;border-left:2px solid color-mix(in srgb,var(--ge) 40%,transparent);overflow-wrap:anywhere}.ghp-ci-path{font-family:var(--ds-font-family-code,ui-monospace,monospace)}.ghp-ci-log.ghp-ci-log,.ghp-ci-log.ghp-ci-log:not(:last-child){max-height:240px;margin:4px 0 0;overflow:auto;overscroll-behavior:contain;font-size:11px}.ghp-ci-more.ghp-ci-more{align-self:flex-start;padding:0 6px;height:24px;font-size:12px}@media (max-width:600px){.ghp-ci{margin-left:6px}}.ghp-quiet{padding:6px}@media (max-width:767px){[role=presentation]:has(>.ghp-picker-modal){padding-bottom:max(24px,env(safe-area-inset-bottom))}}@media (pointer:coarse){.ghp-picker-controls input{font-size:16px}.ghp-icon-btn{width:30px;height:30px}.ghp-subhead-link,.ghp-subhead-action{width:36px;height:36px;margin:-6px -4px -6px 0}}::highlight(dsh-github-mention){background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 30%,transparent)}[data-ghp-flash]{border-radius:var(--gr);animation:ghp-flash 2400ms ease-out forwards}@keyframes ghp-flash{0%,60%{box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-brand-primary) 55%,transparent);background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent)}100%{box-shadow:0 0 0 3px transparent;background-color:transparent}}@media (prefers-reduced-motion:reduce){.ghp-subhead-chev,.ghp-subhead-toggle,.ghp-subhead-link,.ghp-subhead-action,.ghp-icon-btn,.ghp-pick-row{animation:none;transition:none}[data-ghp-flash]{animation:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 55%,transparent)}}` },
+      'client.css': { text: () => `.ghp-section,.ghp-progress{--g1:var(--dsw-alias-label-primary);--g2:var(--dsw-alias-label-secondary);--g3:var(--dsw-alias-label-tertiary);--ge:var(--dsw-alias-state-error-primary);--gw:var(--dsw-alias-state-warn-primary);--gb:var(--dsw-alias-state-business-primary);--gh:var(--dsw-alias-interactive-bg-hover);--gr:var(--dsw-radius-sm);--gf:var(--dsw-font-xxs-12)}.ghp-section,.ghp-list{display:flex;flex-direction:column;min-width:0}.ghp-list{margin:0;padding:0;list-style:none}.ghp-progress,.ghp-repo-owner,.ghp-repo-name,.ghp-subhead-label,.ghp-notice-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghp-progress{color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums}.ghp-progress-warn,.ghp-icon-warn{color:var(--gw)}.ghp-progress-err{color:var(--ge)}.ghp-repo-title{display:flex;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap}.ghp-repo-owner,.ghp-repo-name{flex:0 1 auto}.ghp-repo-owner,.ghp-repo-sep,.ghp-subhead-count,.ghp-icon-draft,.ghp-icon-closed,.ghp-quiet{color:var(--g3)}.ghp-repo-sep{flex:none;padding:0 1px}.ghp-repo-name{color:var(--g1);font-weight:500}.ghp-subhead{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:24px;margin-top:4px;padding:2px 6px 0;border-top:.5px solid var(--dsw-alias-border-l1)}.ghp-subhead:first-child{margin-top:0;padding-top:0;border-top:0}.ghp-subhead-toggle{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;padding:0;border:0;background:0 0;color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:color 120ms ease}.ghp-subhead-toggle:focus-visible,.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible,.ghp-icon-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--gb));outline-offset:1px;border-radius:var(--dsw-radius-xs)}.ghp-subhead-toggle:focus-visible{color:var(--g2)}.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible{color:var(--g1);outline-offset:-1px}.ghp-icon-btn:focus-visible{color:var(--g1);outline-offset:-2px}.ghp-subhead-chev{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:14px;transform:rotate(-90deg);transition:transform 120ms ease}.ghp-subhead-chev[data-open=true]{transform:none}.ghp-subhead-count{flex:none;opacity:.85}.ghp-subhead-link,.ghp-subhead-action{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px;margin:-2px -3px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease,opacity 120ms ease}[data-ghp-row][data-menu-open=true]{background:var(--gh)}[data-ghp-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-ghp-row=item]{align-items:flex-start}[data-ghp-row=item] [data-row-part=content]{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:18px}[data-ghp-row=item] [data-row-part=lines]{gap:2px}[data-ghp-row=item] [data-row-part=icon]{height:18px}[data-ghp-row=item] .ghp-trailing,[data-ghp-row=item] .ghp-menu{padding-top:4px;min-height:18px}.ghp-link-trigger,.ghp-icon-muted{color:var(--g2)}.ghp-quiet{font:var(--gf);padding:6px}.ghp-trailing,.ghp-actions,.ghp-menu{display:inline-flex;flex:none;align-items:center;gap:4px}.ghp-actions{gap:2px}.ghp-meta{display:inline-flex;flex:none;align-items:center;gap:5px;color:var(--g3);font:var(--gf);line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}.ghp-icon-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease}.ghp-icon-btn:last-child{margin-right:-4px}.ghp-icon-btn:disabled{opacity:.45;cursor:default}.ghp-icon-btn[aria-expanded=true]{color:var(--g1)}@media (hover:none),(pointer:coarse){.ghp-actions{display:none}}@media (hover:hover){.ghp-subhead-toggle:hover{color:var(--g2)}.ghp-subhead-link{opacity:0}.ghp-subhead:hover .ghp-subhead-link,.ghp-subhead:focus-within .ghp-subhead-link{opacity:1}.ghp-subhead-link:hover,.ghp-subhead-action:hover,.ghp-icon-btn:hover:not(:disabled){color:var(--g1);background:var(--gh)}.ghp-actions,.ghp-menu{display:none}[data-ghp-row]:hover .ghp-actions,[data-ghp-row]:focus-within .ghp-actions,[data-ghp-row][data-menu-open=true] .ghp-actions,[data-ghp-row][data-busy=true] .ghp-actions,[data-ghp-row]:hover .ghp-menu,[data-ghp-row]:focus-within .ghp-menu,[data-ghp-row][data-menu-open=true] .ghp-menu,[data-ghp-row][data-busy=true] .ghp-menu{display:inline-flex}[data-ghp-row]:hover .ghp-meta,[data-ghp-row]:focus-within .ghp-meta,[data-ghp-row][data-menu-open=true] .ghp-meta,[data-ghp-row][data-busy=true] .ghp-meta{display:none}}.ghp-detail-err{color:var(--ge)!important}.ghp-detail-warn{color:var(--gw)!important}.ghp-icon-open{color:var(--dsw-alias-state-success-primary)}.ghp-icon-merged{color:var(--gb)}.ghp-icon-err{color:var(--ge)}.ghp-notice{display:flex;flex-direction:column;gap:6px;margin:2px 0 4px;padding:8px 10px;border-radius:var(--gr);background:color-mix(in srgb,var(--gw) 8%,transparent)}.ghp-notice-err{background:color-mix(in srgb,var(--ge) 8%,transparent)}.ghp-notice-top{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}.ghp-notice-title{flex:1 1 auto;color:var(--g1);font:var(--gf);font-weight:500}.ghp-notice-cmd.ghp-notice-cmd,.ghp-notice-cmd.ghp-notice-cmd:not(:last-child){margin:0;font-size:11.5px}.ghp-notice-cmd pre{margin:0;white-space:nowrap}.ghp-notice-desc{color:var(--g2);font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-notice-desc a{color:var(--gb);text-decoration:underline;text-underline-offset:2px}.ghp-notice-actions{display:inline-flex;align-items:center;gap:6px;flex:none}@media (pointer:coarse){.ghp-icon-btn{width:30px;height:30px}.ghp-subhead-link,.ghp-subhead-action{width:36px;height:36px;margin:-6px -4px -6px 0}}::highlight(dsh-github-mention){background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 30%,transparent)}[data-ghp-flash]{border-radius:var(--gr);background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 40%,transparent);transition:background-color 150ms ease,box-shadow 150ms ease}@media (prefers-reduced-motion:reduce){.ghp-subhead-chev,.ghp-subhead-toggle,.ghp-subhead-link,.ghp-subhead-action,.ghp-icon-btn,[data-ghp-flash]{animation:none;transition:none}}` },
     },
   }),
 })

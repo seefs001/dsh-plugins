@@ -5,24 +5,17 @@ window.__ModuleLoader__.load({
     let prim = {}
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
-      Modal,
       Button,
-      DiffBlock,
       Tag: PrimTag,
       Tooltip,
       MenuItemButton: PrimMenuItemButton,
-      QuotePreview,
-      diffTotals,
       IconChevronDownOutlineRegular,
       IconChevronUpOutlineRegular,
       IconCloseOutlineRegular,
       IconEditOutlineRegular,
       IconRefreshOutlineRegular,
       IconTrashOutlineRegular,
-      IconPlusOutlineRegular,
-      IconCheckOutlineRegular,
       IconListPenOutlineRegular,
-      IconWarningTriangleOutlineRegular,
     } = prim
     const h = React.createElement
 
@@ -31,9 +24,10 @@ window.__ModuleLoader__.load({
     const OP_PATH = 'annotations/op'
     const CHANNEL_NAME = 'dsh-annotations'
     const FORGE_SOURCE_ID = 'dsh-annotations'
+    const RETURN_PILL_ID = 'annotations'
     const HL_DRAFT = 'dsh-ann-draft'
     const HL_JUMP = 'dsh-ann-jump'
-    const JUMP_MS = 1800
+    const JUMP_MS = 1600
     const WAKE_COOLDOWN_MS = 10_000
     const AFFIX_CHARS = 48
     const PREFIX_FALLBACK = 44
@@ -424,6 +418,41 @@ window.__ModuleLoader__.load({
       if (flashedEl) { flashedEl.removeAttribute('data-dann-flash'); flashedEl = null }
     }
 
+    function returnPillBus() {
+      if (typeof window === 'undefined') return null
+      if (!window.__DSH_RETURN_PILL__) {
+        const items = []
+        const layout = () => {
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i]
+            if (it.el?.isConnected) it.el.style.transform = i > 0 ? `translateY(${i * 36}px)` : ''
+          }
+        }
+        window.__DSH_RETURN_PILL__ = {
+          version: 1,
+          claim(id, el, dismiss) {
+            for (let i = items.length - 1; i >= 0; i--) {
+              if (items[i].id === id) items.splice(i, 1)
+            }
+            const entry = { id, el, dismiss }
+            items.unshift(entry)
+            layout()
+            return () => {
+              const idx = items.indexOf(entry)
+              if (idx >= 0) {
+                items.splice(idx, 1)
+                layout()
+              }
+            }
+          },
+          isTop(id) {
+            return items.length === 0 || items[0].id === id
+          },
+        }
+      }
+      return window.__DSH_RETURN_PILL__
+    }
+
     const RETURN_MS = 8000
     const RETURN_SLOP = 48
     let returnPill = null
@@ -434,6 +463,7 @@ window.__ModuleLoader__.load({
       clearTimeout(pill.timer)
       pill.scroller.removeEventListener('scroll', pill.onScroll)
       removeEventListener('keydown', pill.onKey)
+      pill.release?.()
       pill.el.remove()
     }
     function showReturn(scroller, top, labels) {
@@ -444,21 +474,32 @@ window.__ModuleLoader__.load({
       el.type = 'button'
       el.className = 'dann-return'
       el.setAttribute('data-dann-ui', '')
-      el.textContent = labels.text
       el.title = labels.hint
+      el.setAttribute('aria-label', labels.hint)
+      const labelEl = document.createElement('span')
+      labelEl.textContent = labels.text
+      const kbdEl = document.createElement('kbd')
+      kbdEl.className = 'dann-return-kbd'
+      kbdEl.setAttribute('aria-hidden', 'true')
+      kbdEl.textContent = 'Esc'
+      el.append(labelEl, kbdEl)
       el.style.setProperty('--dann-ret-top', `${Math.max(8, Math.round(box.top) + 12)}px`)
       el.style.right = `${Math.max(8, Math.round(innerWidth - box.right + 16))}px`
       const back = () => {
         dismissReturn()
         if (scroller.isConnected) scroller.scrollTop = top
       }
+      const bus = returnPillBus()
       const pill = {
         el,
         scroller,
+        release: null,
         timer: setTimeout(dismissReturn, RETURN_MS),
         onScroll: () => { if (Math.abs(scroller.scrollTop - top) < RETURN_SLOP) dismissReturn() },
         onKey: event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open],[role="dialog"][aria-modal="true"],[data-menu-popup],[role="menu"]')) return
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+          if (bus && !bus.isTop(RETURN_PILL_ID)) return
+          if (document.querySelector('dialog[open],[role="dialog"][aria-modal="true"],[data-menu-popup],[role="menu"]')) return
           event.preventDefault()
           back()
         },
@@ -467,6 +508,7 @@ window.__ModuleLoader__.load({
       scroller.addEventListener('scroll', pill.onScroll, { passive: true })
       addEventListener('keydown', pill.onKey)
       document.body.appendChild(el)
+      pill.release = bus ? bus.claim(RETURN_PILL_ID, el, dismissReturn) : null
       returnPill = pill
     }
 
@@ -761,7 +803,7 @@ window.__ModuleLoader__.load({
     }
 
     const MAX_COMPOSER_DRAFTS = 32
-    const ANNOTATE_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘⇧A' : 'Ctrl+Shift+A'
+    const ANNOTATE_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌥⇧A' : 'Alt+Shift+A'
     function createUiBus() {
       let draft = null
       let revealSeq = 0
@@ -872,380 +914,80 @@ window.__ModuleLoader__.load({
         }
 
         const sentDeleteDesc = (t, turn) => (turn ? t('deleteSentTurnDesc', { n: turn }) : t('deleteSentDesc'))
-        const sentEditNotice = (t, turn) => (turn ? t('editSentTurnNotice', { n: turn }) : t('editSentNotice'))
-        const sentOverwriteDesc = (t, turn) => (turn ? t('overwriteSentTurnDesc', { n: turn }) : t('overwriteSentDesc'))
 
-        const buildDiffLabels = t => ({
-          codeLabel: t('diffCodeLabel'),
-          wrapLabel: t('diffWrap'),
-          unwrapLabel: t('diffUnwrap'),
-          copy: t('copy'),
-          copied: t('copied'),
-          collapseAria: t('diffCollapseAria'),
-          expandAria: n => t('diffExpandAria', { n }),
-          collapse: t('diffCollapse'),
-          expand: n => t('diffExpand', { n }),
-        })
-
-        const renderSentDiff = (t, oldNote, newNote, maxLines = 8) => {
-          const diffs = [{ path: t('sentNoteDiffPath'), oldText: oldNote, newText: newNote }]
-          const tot = typeof diffTotals === 'function' ? diffTotals(diffs) : null
-          const added = tot ? (tot.added ?? tot.additions ?? 0) : 0
-          const removed = tot ? (tot.removed ?? tot.deletions ?? 0) : 0
-          return h('div', { className: 'dann-diff-wrap' },
-            h('div', { className: 'dann-diff-head' },
-              h('span', { className: 'dann-diff-title' }, t('sentNoteDiffLabel')),
-              tot && (added > 0 || removed > 0)
-                ? h('span', { className: 'dann-diff-stats', 'aria-label': `+${added} -${removed}` },
-                  h('span', { className: 'dann-stat-add' }, `+${added}`),
-                  h('span', { className: 'dann-stat-del' }, `−${removed}`))
-                : null),
-            DiffBlock
-              ? h(DiffBlock, { diffs, labels: buildDiffLabels(t), maxLines, className: 'dann-diff-block' })
-              : h('pre', { className: 'dann-diff-fallback' }, `- ${oldNote}\n+ ${newNote}`))
-        }
-
-        function ConfirmDialog({ title, description, confirmLabel, busy, error, nested, wide, children, onConfirm, onClose, Portal }) {
-          const t = useLocaleT()
-          const close = () => { if (!busy) onClose() }
-          const footer = h(React.Fragment, null,
-            renderBtn({
-              size: 'sm',
-              variant: 'outline',
-              disabled: busy,
-              'data-modal-autofocus': true,
-              onClick: close,
-            }, t('cancel')),
-            renderBtn({
-              size: 'sm',
-              variant: 'primary',
-              className: 'dann-danger-fill',
-              disabled: busy,
-              'aria-busy': busy || undefined,
-              onClick: onConfirm,
-            }, confirmLabel))
-          const body = children || error
-            ? h('div', { className: 'dann-confirm-body' },
-              children,
-              error ? h('div', { className: 'dann-pop-err', role: 'alert' }, error) : null)
-            : undefined
-          if (Modal) {
-            return h(Modal, {
-              open: true,
-              onClose: close,
-              title,
-              description,
-              closeLabel: t('close'),
-              tone: 'warning',
-              backdropBlur: nested ? false : undefined,
-              className: wide ? 'dann-confirm-modal dann-modal-wide' : 'dann-confirm-modal',
-              contentClassName: wide ? 'dann-modal-scroll' : undefined,
-              footer,
-            }, body)
-          }
-          const card = h('div', {
-            className: 'dann-pop',
-            'data-dann-ui': '',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': title,
-          },
-          h('p', { className: 'dann-confirm-desc' }, description),
-          body,
-          h('div', { className: 'dann-fb-foot' }, footer))
-          return Portal ? h(Portal, null, card) : card
-        }
-
-        function AnnotationComposer({ request, onClose, Portal }) {
-          const t = useLocaleT()
-          const draftKey = `${request.sessionId}:${request.itemId ? `id:${request.itemId}` : JSON.stringify(request.anchor)}`
-          const [note, setNote] = React.useState(() => uiBus.getDraft(draftKey) ?? request.initialNote ?? '')
-          const noteRef = React.useRef(note)
-          noteRef.current = note
-          const [intent, setIntent] = React.useState(request.initialIntent ?? (
-            request.anchor.kind === 'git-diff' ? 'fix' : 'note'
-          ))
-          const [busy, setBusy] = React.useState(false)
-          const [err, setErr] = React.useState('')
-          const [confirmDelete, setConfirmDelete] = React.useState(false)
-          const [confirmOverwrite, setConfirmOverwrite] = React.useState(false)
-          const inputRef = React.useRef(null)
-          const popRef = React.useRef(null)
-
-          const dismiss = React.useCallback(() => {
-            const value = noteRef.current
-            if (value.trim() && value !== (request.initialNote ?? '')) uiBus.saveDraft(draftKey, value)
-            else uiBus.dropDraft(draftKey)
-            onClose()
-          }, [draftKey, onClose, request.initialNote])
-
-          React.useEffect(() => {
-            if (Modal || typeof document === 'undefined') return undefined
-            inputRef.current?.focus?.()
-            const onKey = event => {
-              if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !document.querySelector('[data-menu-popup],[role="menu"]')) {
-                event.preventDefault()
-                dismiss()
-              }
-            }
-            const onPointer = event => {
-              if (popRef.current && !popRef.current.contains(event.target)) dismiss()
-            }
-            document.addEventListener('keydown', onKey)
-            document.addEventListener('pointerdown', onPointer)
-            return () => {
-              document.removeEventListener('keydown', onKey)
-              document.removeEventListener('pointerdown', onPointer)
-            }
-          }, [dismiss])
-
-          const discard = () => {
-            uiBus.dropDraft(draftKey)
-            onClose()
-          }
-
-          const liveItem = request.mode === 'edit' && request.itemId
-            ? store.get(request.sessionId).items.find(entry => entry.id === request.itemId)
-            : null
-          const isConsumed = request.status === 'consumed' || liveItem?.status === 'consumed'
-          const consumedTurn = liveItem?.consumedAtTurn ?? request.consumedAtTurn
-          const originalNote = liveItem?.note ?? request.initialNote ?? ''
-          const originalIntent = liveItem?.intent ?? request.initialIntent ?? 'note'
-          const cleanNote = note.trim()
-          const sentNoteChanged = Boolean(request.mode === 'edit' && isConsumed && cleanNote && cleanNote !== originalNote.trim())
-          const sentHasChanges = Boolean(sentNoteChanged || intent !== originalIntent)
-
-          const commitUpdate = async () => {
-            const clean = note.trim()
-            if (!clean || busy) return
-            setBusy(true)
-            setErr('')
-            try {
-              if (request.mode === 'edit' && request.itemId) {
-                await store.operate({ sessionId: request.sessionId, action: 'update', id: request.itemId, note: clean, intent })
-              } else {
-                await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: clean, intent })
-              }
-              setConfirmOverwrite(false)
-              uiBus.dropDraft(draftKey)
-              onClose()
-            } catch (error) {
-              setErr(error?.message || t('saveFailed'))
-              setBusy(false)
-            }
-          }
-
-          const copyAsDraft = async () => {
-            const clean = note.trim()
-            if (!clean || busy) return
-            setBusy(true)
-            setErr('')
-            try {
-              await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: clean, intent })
-              uiBus.dropDraft(draftKey)
-              uiBus.revealDock(request.sessionId)
-              onClose()
-            } catch (error) {
-              setErr(error?.message || t('saveFailed'))
-              setBusy(false)
-            }
-          }
-
-          const submit = async () => {
-            const clean = note.trim()
-            if (!clean || busy) return
-            if (request.mode === 'edit' && isConsumed) {
-              if (!sentHasChanges) return
-              setErr('')
-              setConfirmOverwrite(true)
-              return
-            }
-            await commitUpdate()
-          }
-
-          const removeItem = async () => {
-            if (!request.itemId || busy) return
-            setBusy(true)
-            setErr('')
-            try {
-              await removeWithUndo(request.sessionId, [{ anchor: request.anchor, note: request.initialNote ?? note, intent: request.initialIntent ?? intent }], { sessionId: request.sessionId, action: 'remove', id: request.itemId })
-              setConfirmDelete(false)
-              uiBus.dropDraft(draftKey)
-              onClose()
-            } catch (error) {
-              setErr(error?.message || t('saveFailed'))
-              setBusy(false)
-            }
-          }
-
-          const excerpt = request.anchor.kind === 'git-diff'
-            ? (request.anchor.snippet || formatDiffPlace(request.anchor))
-            : request.anchor.quote
-          const pos = React.useMemo(() => computePopoverStyle(request.rect), [request.rect])
-          const intentOptions = QUICK_INTENTS.includes(intent) ? QUICK_INTENTS : [...QUICK_INTENTS, intent]
-          const title = request.mode === 'edit'
-            ? (isConsumed ? t('modalTitleEditSent') : t('modalTitleEdit'))
-            : t('modalTitleNew')
-
-          const quoteNode = QuotePreview
-            ? h('div', { className: 'dann-quote-wrap' },
-              request.anchor.kind === 'git-diff'
-                ? h(QuotePreview, {
-                  text: excerpt,
-                  summary: {
-                    label: formatDiffPlace(request.anchor),
-                    title: formatDiffPlace(request.anchor),
-                    body: request.anchor.snippet || formatDiffPlace(request.anchor),
-                  },
-                })
-                : h(QuotePreview, { text: excerpt }))
-            : h('p', { className: 'dann-excerpt', 'data-code': request.anchor.kind === 'git-diff' ? 'true' : undefined }, excerpt)
-
-          const body = h('div', { className: 'dann-modal-body', 'data-dann-ui': '' },
-            request.mode === 'edit' && isConsumed
-              ? h('div', { className: 'dann-sent-warn', role: 'status' },
-                IconWarningTriangleOutlineRegular ? h(IconWarningTriangleOutlineRegular, { size: 15, 'aria-hidden': true }) : null,
-                h('span', null, sentEditNotice(t, consumedTurn)))
-              : null,
-            quoteNode,
-            h('textarea', {
-              ref: inputRef,
-              className: 'dann-textarea',
-              'data-modal-autofocus': '',
-              value: note,
-              placeholder: t('notePlaceholder'),
-              'aria-label': t('noteLabel'),
-              'aria-describedby': 'dann-enter-hint',
-              disabled: busy,
-              onChange: event => setNote(event.target.value),
-              onKeyDown: event => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing && !event.isComposing && event.keyCode !== 229) {
-                  event.preventDefault()
-                  void submit()
-                }
-              },
-            }),
-            h('p', { id: 'dann-enter-hint', className: 'dann-pop-hint' }, t('enterHint')),
-            sentNoteChanged ? renderSentDiff(t, originalNote, cleanNote, 8) : null,
-            err ? h('div', { className: 'dann-pop-err', role: 'alert' }, err) : null,
-            h('div', { className: 'dann-intent-group', role: 'group' },
-              intentOptions.map(code => renderBtn({
-                key: code,
-                variant: intent === code ? 'outline' : 'ghost',
-                size: 'sm',
-                className: 'dann-intent-pill',
-                'aria-pressed': intent === code,
-                'data-active': intent === code ? 'true' : undefined,
-                onClick: () => setIntent(code),
-              }, intent === code && IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 12 }) : null, intentLabel(t, code)))))
-
-          const footer = h(React.Fragment, null,
-            request.mode === 'edit' && request.itemId
-              ? h('div', { className: 'dann-modal-danger-slot' },
-                h(Tip, { label: t('remove'), side: 'top', delayMs: 400 },
-                  renderBtn({
-                    variant: 'ghost',
-                    size: 'sm',
-                    className: 'dann-icon-btn',
-                    'data-danger': 'true',
-                    'aria-label': t('remove'),
-                    disabled: busy,
-                    onClick: () => {
-                      if (isConsumed) {
-                        setErr('')
-                        setConfirmDelete(true)
-                      } else {
-                        void removeItem()
-                      }
-                    },
-                  }, h(IconTrash, { size: 14 }))))
-              : null,
-            renderBtn({ size: 'sm', variant: 'ghost', disabled: busy, onClick: discard }, t('cancel')),
-            request.mode === 'edit' && isConsumed
-              ? h(React.Fragment, null,
-                renderBtn({
-                  size: 'sm',
-                  variant: 'outline',
-                  disabled: busy || !cleanNote || !sentHasChanges,
-                  onClick: () => void submit(),
-                }, t('overwriteSent')),
-                renderBtn({
-                  size: 'sm',
-                  variant: 'primary',
-                  icon: IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined,
-                  disabled: busy || !cleanNote,
-                  onClick: () => void copyAsDraft(),
-                }, t('copyAsDraft')))
-              : renderBtn({
-                size: 'sm',
-                variant: 'primary',
-                icon: request.mode === 'edit'
-                  ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 14 }) : undefined)
-                  : (IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined),
-                disabled: busy || !cleanNote,
-                onClick: () => void submit(),
-              }, request.mode === 'edit' ? t('save') : t('add')))
-
-          const confirmEl = confirmDelete
-            ? h(ConfirmDialog, {
-              title: t('deleteSentTitle'),
-              description: sentDeleteDesc(t, consumedTurn),
-              confirmLabel: t('remove'),
-              busy,
-              error: err,
-              nested: true,
-              onConfirm: () => void removeItem(),
-              onClose: () => { setConfirmDelete(false); setErr('') },
-              Portal,
+        let composerViews = null
+        let composerPromise = null
+        const composerListeners = new Set()
+        const initComposer = mod => {
+          if (!composerViews && typeof mod?.createComposerViews === 'function') {
+            composerViews = mod.createComposerViews({
+              useLocaleT,
+              renderBtn,
+              Tip,
+              IconTrash,
+              store,
+              uiBus,
+              removeWithUndo,
+              formatDiffPlace,
+              computePopoverStyle,
+              intentLabel,
+              sentDeleteDesc,
+              QUICK_INTENTS,
             })
-            : confirmOverwrite
-              ? h(ConfirmDialog, {
-                title: t('overwriteSentTitle'),
-                description: sentOverwriteDesc(t, consumedTurn),
-                confirmLabel: t('overwriteSentConfirm'),
-                busy,
-                error: err,
-                nested: true,
-                wide: sentNoteChanged,
-                onConfirm: () => void commitUpdate(),
-                onClose: () => { setConfirmOverwrite(false); setErr('') },
-                Portal,
-              }, sentNoteChanged ? renderSentDiff(t, originalNote, cleanNote, 10) : undefined)
-              : null
-
-          if (Modal) {
-            const modalEl = h(Modal, {
-              open: true,
-              onClose: dismiss,
-              title,
-              closeLabel: t('close'),
-              className: sentNoteChanged ? 'dann-modal dann-modal-wide' : 'dann-modal',
-              contentClassName: sentNoteChanged ? 'dann-modal-scroll' : undefined,
-              footer,
-            }, body)
-            return confirmEl ? h(React.Fragment, null, modalEl, confirmEl) : modalEl
           }
-
-          const card = h('div', {
-            ref: popRef,
-            className: 'dann-pop',
-            'data-dann-ui': '',
-            role: 'dialog',
-            'aria-label': title,
-            style: pos,
-          },
-          body,
-          h('div', { className: 'dann-fb-foot' }, footer))
-
-          const fallbackEl = Portal ? h(Portal, null, card) : card
-          return confirmEl ? h(React.Fragment, null, fallbackEl, confirmEl) : fallbackEl
+          return composerViews
+        }
+        const loadComposer = () => {
+          if (composerViews) return Promise.resolve(composerViews)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const built = initComposer(require.syncChunk('./client.composer.js'))
+              if (built) return Promise.resolve(built)
+            } catch {}
+          }
+          if (!composerPromise && typeof require.async === 'function') {
+            composerPromise = require.async('./client.composer.js').then(mod => {
+              const built = initComposer(mod)
+              for (const fn of composerListeners) fn()
+              return built
+            }, () => {
+              composerPromise = null
+              return null
+            })
+          }
+          return composerPromise ?? Promise.resolve(null)
+        }
+        const useComposerViews = () => {
+          const [views, setViews] = React.useState(() => {
+            if (composerViews) return composerViews
+            if (typeof require.syncChunk === 'function') {
+              try { initComposer(require.syncChunk('./client.composer.js')) } catch {}
+            }
+            return composerViews
+          })
+          React.useEffect(() => {
+            if (composerViews) { setViews(composerViews); return undefined }
+            let alive = true
+            const onReady = () => { if (alive && composerViews) setViews(composerViews) }
+            composerListeners.add(onReady)
+            void loadComposer().then(built => { if (alive && built) setViews(built) })
+            return () => { alive = false; composerListeners.delete(onReady) }
+          }, [])
+          return views
+        }
+        function ConfirmDialog(props) {
+          const views = useComposerViews()
+          return views ? h(views.ConfirmDialog, props) : null
+        }
+        function AnnotationComposer(props) {
+          const views = useComposerViews()
+          return views ? h(views.AnnotationComposer, props) : null
         }
 
         function SelectionActionBar({ sessionId, dismiss, readText, clearSelection, inputActions, useSession }) {
           const t = useLocaleT()
-          const enabled = useSession
-            ? useSession(s => !s.removed && (s.subagent === null || s.subagent.address.mode === 'continuable'))
-            : true
+          const useReadSession = typeof useSession === 'function' ? useSession : () => true
+          const enabled = useReadSession(s => !s.removed && (s.subagent === null || s.subagent.address.mode === 'continuable'))
 
           React.useEffect(() => {
             if (!enabled) dismiss()
@@ -1312,7 +1054,7 @@ window.__ModuleLoader__.load({
                 size: 'sm',
                 className: 'dann-selbtn',
                 'aria-label': t('annotate'),
-                'aria-keyshortcuts': 'Meta+Shift+A Control+Shift+A',
+                'aria-keyshortcuts': 'Alt+Shift+A',
                 onPointerDown: event => { event.preventDefault() },
                 onClick: onAnnotate,
               }, t('annotate'))),
@@ -1339,7 +1081,9 @@ window.__ModuleLoader__.load({
         function InputDock({ sessionId, session, inputState, inputActions, useSession, useDocumentPortal }) {
           const Portal = useDocumentPortal?.()
           const t = useLocaleT()
-          const blank = Boolean(session?.blank ?? (typeof useSession === 'function' ? useSession(s => s?.blank) : false))
+          const useReadSession = typeof useSession === 'function' ? useSession : () => false
+          const sessionBlank = useReadSession(s => s?.blank)
+          const blank = Boolean(session?.blank ?? sessionBlank)
           const snap = useSessionAnnotations(sessionId, !blank)
           const activeComposer = React.useSyncExternalStore(uiBus.subscribe, uiBus.get)
           const revealSeq = React.useSyncExternalStore(uiBus.subscribe, uiBus.getReveal)
@@ -1415,8 +1159,11 @@ window.__ModuleLoader__.load({
               void store.load(sessionId, true)
             }
             const onShortcut = event => {
-              if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key.toLowerCase() !== 'a') return
-              if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+              if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+              if (!event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey || (event.code !== 'KeyA' && event.key.toLowerCase() !== 'a')) return
+              const target = event.target
+              if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], .ProseMirror, .xterm'))) return
+              if (document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
               const sel = window.getSelection?.()
               if (!sel || sel.isCollapsed) return
               const anchorEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement
@@ -2042,60 +1789,24 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.dann-selbar{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 16px);overflow:hidden;padding:0;border-radius:14px;background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel)}
+.dann-selbar{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 16px);overflow:hidden;padding:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel)}
 .dann-selbtn.dann-selbtn{height:28px;padding:0 11px;border-radius:0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap}
 .dann-seldiv{width:.5px;height:14px;background:var(--dsw-alias-border-l2);flex:none}
-
-.dann-modal.dann-modal{width:min(440px,100%)}
-.dann-modal-wide.dann-modal-wide{width:min(540px,100%);max-height:100%}
-.dann-modal-scroll{min-height:0;overflow-y:auto}
-.dann-confirm-modal.dann-confirm-modal{width:min(420px,100%)}
-.dann-confirm-body{display:flex;flex-direction:column;gap:10px}
-.dann-confirm-desc{margin:0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}
-.dann-sent-warn{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);line-height:1.45}
-.dann-sent-warn>svg{flex:none;margin-top:1px;color:var(--dsw-alias-state-warn-primary)}
-.dann-diff-wrap{display:flex;flex-direction:column;gap:6px;min-width:0}
-.dann-diff-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font:var(--dsw-font-xxs-12)}
-.dann-diff-title{color:var(--dsw-alias-label-secondary);font-weight:500}
-.dann-diff-stats{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:500}
-.dann-stat-add{color:var(--dsw-alias-file-diff-added-marker)}
-.dann-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}
-.dann-diff-block{max-width:100%}
-.dann-diff-fallback{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-code-block);font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto}
-.dann-danger-fill.dann-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-.dann-modal-body{display:flex;flex-direction:column;gap:10px}
-.dann-modal-danger-slot{margin-right:auto}
-.dann-quote-wrap{display:flex;min-width:0}
-.dann-quote-wrap [data-quote-preview]{max-width:100%}
-.dann-pop{position:fixed;z-index:55;width:min(368px,calc(100vw - 24px));padding:10px 12px 12px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-lg);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;gap:8px}
-.dann-excerpt{flex:1 1 auto;min-width:0;margin:0;padding:4px 8px;border-left:2px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
-.dann-excerpt[data-code="true"]{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:1.45}
-.dann-textarea{display:block;box-sizing:border-box;width:100%;min-height:84px;max-height:200px;padding:8px 10px;resize:vertical;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family)}
-.dann-textarea::placeholder{color:var(--dsw-alias-label-tertiary)}
-.dann-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
-.dann-textarea:focus-visible{border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) color-mix(in srgb,var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary)) 35%,transparent)}
-.dann-pop-err{color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12);overflow-wrap:anywhere}
-.dann-pop-hint{margin:-4px 0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
-.dann-return{position:fixed;top:var(--dann-ret-top,12px);z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
+.dann-return{position:fixed;top:var(--dann-ret-top,12px);z-index:40;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer;transition:background-color 120ms ease,transform 120ms ease}
+.dann-return-kbd{display:inline-flex;align-items:center;height:16px;padding:0 4px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-card-fill);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary);font-family:inherit;font-size:10px;line-height:1;font-variant-numeric:tabular-nums}
 @media (hover:hover){.dann-return:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}}
 .dann-return:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.dann-intent-group{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px}
-.dann-intent-pill.dann-intent-pill{height:26px;padding:0 8px;font:var(--dsw-font-xxs-12)}
-.dann-intent-pill.dann-intent-pill[data-active="true"]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);font-weight:500}
-.dann-fb-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px}
 
-.dann-hover{position:fixed;z-index:54;max-width:min(320px,calc(100vw - 24px));min-width:140px;padding:8px 10px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-md);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family);box-shadow:var(--dsw-elevation-prominent);display:flex;align-items:flex-start;gap:8px;animation:dann-hover-in .12s ease-out}
+.dann-hover{position:fixed;z-index:54;max-width:min(320px,calc(100vw - 24px));min-width:140px;padding:8px 10px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-md);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family);box-shadow:var(--dsw-elevation-prominent);display:flex;align-items:flex-start;gap:8px;animation:dann-hover-in 120ms ease-out}
 @keyframes dann-hover-in{from{opacity:0}to{opacity:1}}
 .dann-hover-body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px}
 .dann-hover-note{max-height:132px;overflow-y:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
 .dann-hover-acts{display:inline-flex;align-items:center;gap:2px;flex:none;margin:-2px -4px 0 0}
 
 .dann-dock{container-type:inline-size;box-sizing:border-box;flex:none;width:calc(100% - var(--dsh-composer-side-clearance,0px) * 2 - var(--dsh-composer-dock-inset,0px) * 2);max-width:calc(var(--dsh-composer-card-max-width,760px) - var(--dsh-composer-dock-inset,0px) * 2);margin:0 auto;padding:0 var(--dsh-composer-dock-inset,0px)}
-.dann-dock-panel{position:relative;isolation:isolate;overflow:hidden;width:100%;border:0;border-radius:var(--dsw-radius-lg);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
-body[data-ds-dark-theme] .dann-dock-panel{--dsw-elevation-stroke-color:var(--dsw-alias-border-l3)}
-@media (max-width:768px),(pointer:coarse){.dann-dock-panel{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
+.dann-dock-panel{position:relative;overflow:hidden;width:100%;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill));box-shadow:var(--dsw-elevation-soft);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
 .dann-dock-bar{box-sizing:border-box;display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 8px 4px 12px}
-.dann-dock-header-btn{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;padding:2px 0;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:500;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
+.dann-dock-header-btn{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;padding:2px 0;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:500;font-variant-numeric:tabular-nums;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .dann-dock-header-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 .dann-lead{display:grid;flex:none;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
 .dann-dock-single{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
@@ -2143,13 +1854,14 @@ body[data-ds-dark-theme] .dann-dock-panel{--dsw-elevation-stroke-color:var(--dsw
 
 ::highlight(dsh-ann-draft){background-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 18%,transparent);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 65%,transparent);text-decoration-thickness:1.5px;text-underline-offset:2px}
 ::highlight(dsh-ann-jump){background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent);text-decoration-thickness:1.5px;text-underline-offset:2px}
-[data-dann-flash]{border-radius:var(--dsw-radius-xs,4px);animation:dann-flash 1800ms cubic-bezier(.22,1,.36,1) forwards}
-@keyframes dann-flash{0%,28%{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}100%{background-color:transparent;box-shadow:0 0 0 6px transparent}}
-@media (prefers-reduced-motion:reduce){.dann-hover{animation:none}[data-dann-flash]{animation:none;background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}}
-@media (pointer:coarse){.dann-textarea{font-size:16px}.dann-icon-btn.dann-icon-btn{width:36px;height:36px}.dann-selbtn.dann-selbtn,.dann-intent-pill.dann-intent-pill,.dann-return{min-height:36px;height:auto}}
+[data-dann-flash]{border-radius:var(--dsw-radius-xs,4px);background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);animation:dann-flash 150ms ease-out}
+@keyframes dann-flash{0%{background-color:transparent;box-shadow:0 0 0 4px transparent}100%{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent)}}
+@media (prefers-reduced-motion:reduce){.dann-hover{animation:none}.dann-return{transition:none}[data-dann-flash]{animation:none}}
+@media (pointer:coarse){.dann-icon-btn.dann-icon-btn{width:36px;height:36px}.dann-selbtn.dann-selbtn,.dann-return{min-height:36px;height:auto}}
+@media (max-width:600px),(hover:none),(pointer:coarse){.dann-return-kbd{display:none}}
 @container (max-width:460px){.dann-dock-bar{flex-wrap:wrap;row-gap:4px}.dann-dock-single{flex:1 1 160px}}
 @media (max-width:768px){.dann-return{top:max(calc(84px + env(safe-area-inset-top,0px)),var(--dann-ret-top,84px))}}
-@media (max-width:600px){.dann-pop{left:12px!important;right:12px!important;bottom:max(12px,env(safe-area-inset-bottom))!important;top:auto!important;width:auto}.dann-dock-bar{flex-wrap:wrap;row-gap:4px;padding:4px 6px 4px 10px;gap:4px 6px}.dann-dock-single{flex:1 1 160px}.dann-single-quote{max-width:42%}}
+@media (max-width:600px){.dann-dock-bar{flex-wrap:wrap;row-gap:4px;padding:4px 6px 4px 10px;gap:4px 6px}.dann-dock-single{flex:1 1 160px}.dann-single-quote{max-width:42%}}
 ` },
     },
   }),

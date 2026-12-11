@@ -731,7 +731,7 @@ export function RiskConfirmation({
   React.useEffect(() => {
     if (!open) return undefined
     const onKey = e => {
-      if (isImeComposing(e)) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || isImeComposing(e)) return
       if (e.key === 'Escape' && !busy) {
         e.preventDefault()
         onCancel?.()

@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, InspectButton, StateDot, Tag,
+      Button, DisclosureRow, InspectButton, StateDot, Tag, TextShimmer,
       IconCheckOutlineRegular, IconCodeOutlineRegular,
       IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -127,6 +127,12 @@ window.__ModuleLoader__.load({
         acExecAll: 'Execute All',
         acRunRem: 'Run remaining ({n})',
         acWorking: 'Working…',
+        acRunningProg: 'Running {done}/{total}',
+        acRunningBtn: 'Running ({done}/{total})…',
+        acQueued: 'Queued',
+        acPreparing: 'Preparing proposal…',
+        acParsed: '{n} actions parsed',
+        acStreamHint: 'Ready to execute once finished',
         acScope: 'Runs directly on this desk without waiting for the model',
         acDismissed: 'Dismissed',
         acDone: 'All actions completed',
@@ -219,6 +225,12 @@ window.__ModuleLoader__.load({
         acExecAll: '全部执行',
         acRunRem: '继续执行 ({n})',
         acWorking: '执行中…',
+        acRunningProg: '执行中 {done}/{total}',
+        acRunningBtn: '执行中 ({done}/{total})…',
+        acQueued: '排队中',
+        acPreparing: '正在整理提案…',
+        acParsed: '已解析 {n} 项',
+        acStreamHint: '生成完成后即可一键执行',
         acScope: '直接作用于当前席位，无需等待模型回复',
         acDismissed: '已暂不执行',
         acDone: '已全部执行完成',
@@ -772,6 +784,194 @@ window.__ModuleLoader__.load({
       return { deskId, actions }
     }
 
+    const STREAM_ACTION_FIELDS = new Set([
+      'id', 'op', 'label', 'taskId', 'identifier', 'title', 'stage', 'statusId',
+      'sessionId', 'routineId', 'memId', 'brief', 'prompt', 'message', 'handoffNote',
+    ])
+
+    const readJsonString = (src, start) => {
+      let out = ''
+      let i = start + 1
+      while (i < src.length) {
+        const ch = src[i]
+        if (ch === '"') return { value: out, end: i + 1, closed: true }
+        if (ch === '\\') {
+          if (i + 1 >= src.length) return { value: out, end: src.length, closed: false }
+          const esc = src[i + 1]
+          if (esc === '"' || esc === '\\' || esc === '/') { out += esc; i += 2 }
+          else if (esc === 'b') { out += '\b'; i += 2 }
+          else if (esc === 'f') { out += '\f'; i += 2 }
+          else if (esc === 'n') { out += '\n'; i += 2 }
+          else if (esc === 'r') { out += '\r'; i += 2 }
+          else if (esc === 't') { out += '\t'; i += 2 }
+          else if (esc === 'u') {
+            if (i + 6 > src.length) return { value: out, end: src.length, closed: false }
+            const hex = src.slice(i + 2, i + 6)
+            if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+              out += String.fromCharCode(parseInt(hex, 16))
+              i += 6
+            } else {
+              out += esc
+              i += 2
+            }
+          } else {
+            out += esc
+            i += 2
+          }
+          continue
+        }
+        out += ch
+        i += 1
+      }
+      return { value: out, end: src.length, closed: false }
+    }
+
+    const normalizeStreamAction = (raw, partial) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+      const item = {
+        id: cleanRawStr(raw.id, 64),
+        op: cleanRawStr(raw.op, 32),
+        label: cleanRawStr(raw.label, 120),
+        taskId: cleanRawStr(raw.taskId, 128),
+        identifier: cleanRawStr(raw.identifier, 64),
+        title: cleanRawStr(raw.title, 200),
+        stage: cleanRawStr(raw.stage, 64),
+        statusId: cleanRawStr(raw.statusId, 128),
+        sessionId: cleanRawStr(raw.sessionId, 128),
+        routineId: cleanRawStr(raw.routineId, 128),
+        memId: cleanRawStr(raw.memId, 128),
+        brief: cleanRawStr(raw.brief ?? raw.prompt, 300),
+        message: cleanRawStr(raw.message, 300),
+        handoffNote: cleanRawStr(raw.handoffNote, 300),
+        partial: Boolean(partial),
+      }
+      const hasAny = Boolean(
+        item.op || item.label || item.title || item.identifier
+        || item.taskId || item.sessionId || item.routineId || item.memId,
+      )
+      return hasAny ? item : null
+    }
+
+    const parsePartialObjectFields = slice => {
+      const out = {}
+      let depth = 0
+      let i = 0
+      while (i < slice.length) {
+        const ch = slice[i]
+        if (ch === '{' || ch === '[') { depth += 1; i += 1; continue }
+        if (ch === '}' || ch === ']') { depth -= 1; i += 1; continue }
+        if (ch === '"') {
+          const str = readJsonString(slice, i)
+          i = str.end
+          if (depth === 1 && str.closed) {
+            let j = i
+            while (j < slice.length && /\s/.test(slice[j])) j += 1
+            if (slice[j] === ':') {
+              j += 1
+              while (j < slice.length && /\s/.test(slice[j])) j += 1
+              if (slice[j] === '"') {
+                const val = readJsonString(slice, j)
+                if (STREAM_ACTION_FIELDS.has(str.value)) out[str.value] = val.value
+                i = val.end
+              }
+            }
+          }
+          continue
+        }
+        i += 1
+      }
+      return out
+    }
+
+    function parseStreamingCosActions(code) {
+      if (typeof code !== 'string') return { deskId: '', actions: [] }
+      const trimmed = code.trim()
+      if (!trimmed) return { deskId: '', actions: [] }
+      if (trimmed.endsWith('}')) {
+        try {
+          const full = JSON.parse(trimmed)
+          const rawDetails = full && typeof full === 'object' && !Array.isArray(full) ? full.details : null
+          if (rawDetails && typeof rawDetails === 'object' && !Array.isArray(rawDetails)) {
+            const deskId = cleanRawStr(rawDetails.deskId, 64)
+            const list = Array.isArray(rawDetails.actions)
+              ? rawDetails.actions.slice(0, MAX_ACTION_ITEMS).map(a => normalizeStreamAction(a, false)).filter(Boolean)
+              : []
+            return { deskId, actions: list }
+          }
+        } catch {}
+      }
+
+      let deskId = ''
+      let actionsStart = -1
+      let i = 0
+      while (i < trimmed.length) {
+        if (trimmed[i] === '"') {
+          const key = readJsonString(trimmed, i)
+          i = key.end
+          if (!key.closed) break
+          let j = i
+          while (j < trimmed.length && /\s/.test(trimmed[j])) j += 1
+          if (trimmed[j] === ':') {
+            j += 1
+            while (j < trimmed.length && /\s/.test(trimmed[j])) j += 1
+            if (key.value === 'deskId' && !deskId && trimmed[j] === '"') {
+              const val = readJsonString(trimmed, j)
+              if (val.closed) deskId = cleanRawStr(val.value, 64)
+              i = val.end
+              continue
+            }
+            if (key.value === 'actions' && trimmed[j] === '[') {
+              actionsStart = j + 1
+              break
+            }
+          }
+          continue
+        }
+        i += 1
+      }
+      if (actionsStart < 0) return { deskId, actions: [] }
+
+      const actions = []
+      let pos = actionsStart
+      while (pos < trimmed.length && actions.length < MAX_ACTION_ITEMS) {
+        while (pos < trimmed.length && /[\s,]/.test(trimmed[pos])) pos += 1
+        if (pos >= trimmed.length || trimmed[pos] === ']') break
+        if (trimmed[pos] !== '{') { pos += 1; continue }
+        const objStart = pos
+        let depth = 0
+        let objEnd = -1
+        while (pos < trimmed.length) {
+          const ch = trimmed[pos]
+          if (ch === '"') {
+            pos = readJsonString(trimmed, pos).end
+            continue
+          }
+          if (ch === '{') depth += 1
+          else if (ch === '}') {
+            depth -= 1
+            if (depth === 0) {
+              objEnd = pos + 1
+              pos = objEnd
+              break
+            }
+          }
+          pos += 1
+        }
+        if (objEnd > objStart) {
+          const rawSlice = trimmed.slice(objStart, objEnd)
+          let parsed = null
+          try { parsed = JSON.parse(rawSlice) } catch { parsed = parsePartialObjectFields(rawSlice) }
+          const item = normalizeStreamAction(parsed, false)
+          if (item) actions.push(item)
+        } else {
+          const item = normalizeStreamAction(parsePartialObjectFields(trimmed.slice(objStart)), true)
+          if (item) actions.push(item)
+          break
+        }
+      }
+      return { deskId, actions }
+    }
+
     const receiptListSig = list => {
       if (!list || list.length === 0) return ''
       return list.map(r => `${r.key}|${r.kind}|${r.status}|${r.sessionId}|${r.taskId}|${r.identifier}|${r.memId}|${r.title}|${r.detail}|${r.error}`).join('\n')
@@ -796,6 +996,41 @@ window.__ModuleLoader__.load({
         className: 'cos-ch-lk',
         onClick: e => { e.stopPropagation(); onClick() },
       }, label, isComp(IconRightUpOutlineRegular) ? h(IconRightUpOutlineRegular, { size: 12 }) : null)
+
+      const renderShimmer = (text, className) => (isComp(TextShimmer)
+        ? h(TextShimmer, { active: true, className }, text)
+        : h('span', { className }, text))
+
+      const formatActionLabel = (it, tr, deskName, deskId) => {
+        if (it.label) return it.label
+        if (it.op === 'dispatch') return [it.identifier || it.taskId, it.title].filter(Boolean).join(' · ') || ct('acOp_dispatch')
+        if (it.op === 'mark_done') return it.identifier || it.taskId || ct('acOp_mark_done')
+        if (it.op === 'set_stage') {
+          const targetStage = stageLabel(tr, it.stage) || it.stage || it.statusId
+          return targetStage ? `${it.identifier || it.taskId} → ${targetStage}` : (it.identifier || it.taskId || ct('acOp_set_stage'))
+        }
+        if (it.op === 'steer') return it.sessionId ? shortSid(it.sessionId) : ct('acOp_steer')
+        if (it.op === 'shift') return deskName || deskId || ct('acOp_shift')
+        if (it.op === 'run_routine') return it.routineId || ct('acOp_run_routine')
+        if (it.op === 'open_memorial') return it.memId || ct('acOp_open_memorial')
+        return it.title || it.identifier || it.taskId || it.op || '…'
+      }
+
+      const formatActionDetail = (it, tr) => {
+        if (it.op === 'dispatch') {
+          const parts = []
+          if (it.label && (it.identifier || it.taskId)) parts.push(it.identifier || it.taskId)
+          if (it.brief) parts.push(cleanStr(it.brief, 110))
+          return parts.join(' · ')
+        }
+        if (it.op === 'set_stage' && it.label) return [it.identifier || it.taskId, stageLabel(tr, it.stage) || it.stage || it.statusId].filter(Boolean).join(' → ')
+        if (it.op === 'mark_done' && it.label) return it.identifier || it.taskId
+        if (it.op === 'steer') return cleanStr(it.message, 110)
+        if (it.op === 'shift') return cleanStr(it.handoffNote || '', 110)
+        if (it.op === 'run_routine' && it.label) return it.routineId
+        if (it.op === 'open_memorial' && it.label) return it.memId
+        return ''
+      }
 
       function ContextNoticeRow({ node, sessionId, t: stT }) {
         useLocaleRev()
@@ -970,7 +1205,8 @@ window.__ModuleLoader__.load({
 
         const selCacheRef = React.useRef({ snap: null, turn: null, isCos: false, sig: '', list: EMPTY_ARR })
         const turnNum = typeof turn === 'number' ? turn : turn?.turn
-        const receipts = isFn(useChat) ? useChat(snapshot => {
+        const useReadChat = isFn(useChat) ? useChat : () => EMPTY_ARR
+        const receipts = useReadChat(snapshot => {
           const c = selCacheRef.current
           if (c.snap === snapshot && c.turn === turnNum && c.isCos === storeSlice.isCos) return c.list
           const next = collectTurnCosReceipts(snapshot, turnNum, storeSlice.isCos, extractToolText)
@@ -987,7 +1223,7 @@ window.__ModuleLoader__.load({
           c.sig = sig
           c.list = next
           return next
-        }) : EMPTY_ARR
+        })
 
         const rowCtx = useRowContextMenu({
           tr,
@@ -1347,12 +1583,26 @@ window.__ModuleLoader__.load({
           ? decision.data.results
           : {}
         const isDismissed = phase === 'dismissed'
+        const isServerRunning = phase === 'running'
+        const runningItemId = isServerRunning && typeof decision?.data?.runningItemId === 'string'
+          ? decision.data.runningItemId
+          : ''
+        const runningVerb = isServerRunning && typeof decision?.data?.runningVerb === 'string'
+          ? decision.data.runningVerb
+          : ''
         const completedCount = actions.filter(a => rawResults[a.id]?.ok === true).length
         const failedCount = actions.filter(a => rawResults[a.id]?.ok === false).length
         const totalCount = actions.length
         const remainingCount = totalCount - completedCount
-        const isOpen = !isDismissed && remainingCount > 0 && (phase === undefined || phase === 'partial' || phase === 'failed')
         const busy = pending !== null
+        const isRunning = busy || isServerRunning
+        const isRunningAction = (busy && pending !== 'dismiss') || isServerRunning
+        const isBatchRunning = isRunningAction && (pending === 'execute' || runningVerb === 'execute')
+        const canInteract = !isDismissed && remainingCount > 0 && (phase === undefined || phase === 'partial' || phase === 'failed')
+        const showFooter = canInteract || isRunning
+        const firstPendingId = actions.find(a => rawResults[a.id]?.ok !== true && rawResults[a.id]?.ok !== false)?.id
+          || actions.find(a => rawResults[a.id]?.ok !== true)?.id
+          || ''
 
         const mapRefusal = reason => {
           if (reason === 'read-only') return ct('acErrReadOnly')
@@ -1385,39 +1635,9 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const itemLabelOf = it => {
-          if (it.label) return it.label
-          if (it.op === 'dispatch') return [it.identifier || it.taskId, it.title].filter(Boolean).join(' · ') || ct('acOp_dispatch')
-          if (it.op === 'mark_done') return it.identifier || it.taskId || ct('acOp_mark_done')
-          if (it.op === 'set_stage') return `${it.identifier || it.taskId} → ${stageLabel(tr, it.stage) || it.stage || it.statusId}`
-          if (it.op === 'steer') return shortSid(it.sessionId)
-          if (it.op === 'shift') return deskName || details.deskId || ct('acOp_shift')
-          if (it.op === 'run_routine') return it.routineId
-          if (it.op === 'open_memorial') return it.memId
-          return it.op
-        }
-
-        const itemDetailOf = it => {
-          if (it.op === 'dispatch') {
-            const parts = []
-            if (it.label && (it.identifier || it.taskId)) parts.push(it.identifier || it.taskId)
-            if (it.brief) parts.push(cleanStr(it.brief, 110))
-            return parts.join(' · ')
-          }
-          if (it.op === 'set_stage' && it.label) return [it.identifier || it.taskId, stageLabel(tr, it.stage) || it.stage || it.statusId].filter(Boolean).join(' → ')
-          if (it.op === 'mark_done' && it.label) return it.identifier || it.taskId
-          if (it.op === 'steer') return cleanStr(it.message, 110)
-          if (it.op === 'shift') return cleanStr(it.handoffNote || '', 110)
-          if (it.op === 'run_routine' && it.label) return it.routineId
-          if (it.op === 'open_memorial' && it.label) return it.memId
-          return ''
-        }
-
-        const primaryLabel = pending === 'execute'
-          ? ct('acWorking')
-          : (completedCount > 0 || failedCount > 0
-            ? tf(ct, 'acRunRem', { n: remainingCount })
-            : (totalCount === 1 ? ct('acExecOne') : ct('acExecAll')))
+        const primaryLabel = completedCount > 0 || failedCount > 0
+          ? tf(ct, 'acRunRem', { n: remainingCount })
+          : (totalCount === 1 ? ct('acExecOne') : ct('acExecAll'))
 
         const statusMessage = isDismissed
           ? ct('acDismissed')
@@ -1427,65 +1647,167 @@ window.__ModuleLoader__.load({
               ? tf(ct, 'acPartial', { done: completedCount, total: totalCount })
               : (phase === 'failed' ? ct('acFailed') : '')))
 
-        return h('div', { className: 'cos-ac', 'data-cos-action-card': details.deskId || 'default' },
+        const onCardKeyDown = e => {
+          if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !canInteract || isRunning) return
+          if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === 'Enter') {
+            const target = e.target
+            if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, .xterm'))) return
+            if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
+            e.preventDefault()
+            e.stopPropagation()
+            void runVerb('execute')
+          }
+        }
+
+        return h('div', {
+          className: 'cos-ac',
+          tabIndex: canInteract && !isRunning ? 0 : undefined,
+          'aria-busy': isRunning || undefined,
+          'data-cos-action-card': details.deskId || 'default',
+          onKeyDown: canInteract && !isRunning ? onCardKeyDown : undefined,
+        },
           h('header', { className: 'cos-ac-hd' },
             h('span', { className: 'cos-ac-hl' },
               h(IconCompass, { size: 14 }),
               h('span', null, ct('acHeading'))),
             h('span', { className: 'cos-ac-hr' },
               deskName ? h('span', { className: 'cos-ac-dk' }, deskName) : null,
-              h('span', { className: 'cos-ac-bg' },
-                completedCount > 0 || phase === 'done'
-                  ? tf(ct, 'acProg', { done: completedCount, total: totalCount })
-                  : tf(ct, 'acItems', { n: totalCount })))),
+              isRunningAction
+                ? h('span', { className: 'cos-ac-run', role: 'status' },
+                  h(StateDot, { state: 'ongoing', size: 12 }),
+                  renderShimmer(tf(ct, 'acRunningProg', { done: completedCount, total: totalCount }), 'cos-ac-rt'))
+                : h('span', { className: 'cos-ac-bg' },
+                  completedCount > 0 || phase === 'done'
+                    ? tf(ct, 'acProg', { done: completedCount, total: totalCount })
+                    : tf(ct, 'acItems', { n: totalCount })))),
           h('div', { className: 'cos-ac-b' },
             summary,
             h('ul', { className: 'cos-ac-ls' }, actions.map(it => {
               const res = rawResults[it.id] && typeof rawResults[it.id] === 'object' ? rawResults[it.id] : null
               const ok = res?.ok === true
-              const failed = res?.ok === false
-              const detail = itemDetailOf(it)
-              const jumpSid = res?.sessionId || ''
-              const jumpMem = res?.memId || (ok && it.op === 'open_memorial' ? it.memId : '')
-              const jumpTask = res?.taskId || res?.identifier || ''
-              const itemBusy = pending === it.id || pending === 'execute'
-              return h('li', { key: it.id, className: `cos-ac-it${ok ? ' is-ok' : ''}${failed ? ' is-e' : ''}` },
+              const isThisRunning = !ok && isRunningAction && (
+                runningItemId
+                  ? runningItemId === it.id
+                  : (pending === it.id || (pending === 'execute' && it.id === firstPendingId))
+              )
+              const isQueued = !ok && !isThisRunning && isBatchRunning
+              const failed = !ok && !isThisRunning && !isQueued && res?.ok === false
+              const detail = formatActionDetail(it, tr)
+              const jumpSid = res?.sessionId || it.sessionId || ''
+              const jumpMem = res?.memId || it.memId || ''
+              const jumpTaskId = res?.taskId || it.taskId || ''
+              const jumpIdent = res?.identifier || it.identifier || ''
+              const jumpTask = jumpTaskId || jumpIdent
+              const quickLink = jumpSid
+                ? mkLinkBtn(tr('opWrk'), () => openSession(jumpSid))
+                : jumpMem
+                  ? mkLinkBtn(tr('opMm'), () => navigatePanel('memorial', { memorialId: jumpMem, ...(sessionId ? { sessionId } : {}) }))
+                  : jumpTask
+                    ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: jumpTaskId || undefined, identifier: jumpIdent || undefined }, sessionId))
+                    : null
+              return h('li', {
+                key: it.id,
+                className: `cos-ac-it${ok ? ' is-ok' : ''}${isThisRunning ? ' is-run' : ''}${failed ? ' is-e' : ''}`,
+              },
                 h('div', { className: 'cos-ac-im' },
-                  h(Tag, { tone: ok ? 'success' : (failed ? 'neutral' : 'outline'), className: 'cos-ac-op' }, ct(`acOp_${it.op}`)),
+                  h(Tag, { tone: ok ? 'success' : (isThisRunning || failed ? 'neutral' : 'outline'), className: 'cos-ac-op' }, ct(`acOp_${it.op}`)),
                   h('div', { className: 'cos-ac-ic' },
-                    h('span', { className: 'cos-ac-il' }, itemLabelOf(it)),
+                    h('span', { className: 'cos-ac-il' }, formatActionLabel(it, tr, deskName, details.deskId)),
                     detail ? h('span', { className: 'cos-ac-id' }, detail) : null,
                     failed && res?.error ? h('span', { className: 'cos-ac-ie', role: 'alert' }, res.error) : null)),
                 h('div', { className: 'cos-ac-ia' },
                   ok ? h(React.Fragment, null,
                     h(StateDot, { state: 'done', size: 9 }),
-                    jumpSid ? mkLinkBtn(tr('opWrk'), () => openSession(jumpSid)) : null,
-                    !jumpSid && jumpMem ? mkLinkBtn(tr('opMm'), () => navigatePanel('memorial', { memorialId: jumpMem, ...(sessionId ? { sessionId } : {}) })) : null,
-                    !jumpSid && !jumpMem && jumpTask ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: res?.taskId, identifier: res?.identifier }, sessionId)) : null) : null,
+                    quickLink) : null,
+                  isThisRunning ? h('span', { className: 'cos-ac-run', role: 'status' },
+                    h(StateDot, { state: 'ongoing', size: 13 }),
+                    renderShimmer(ct('acWorking'), 'cos-ac-rs')) : null,
+                  isQueued ? h('span', { className: 'cos-ac-q' }, ct('acQueued')) : null,
                   failed ? h(React.Fragment, null,
                     h(StateDot, { state: 'error', size: 9 }),
-                    isOpen ? h(Button, {
-                      size: 'sm', variant: 'ghost', disabled: busy,
+                    !isRunning && canInteract ? h(Button, {
+                      size: 'sm', variant: 'ghost', disabled: isRunning,
                       onClick: () => void runVerb('execute_item', { itemId: it.id }, it),
-                    }, itemBusy ? ct('acWorking') : ct('acRetry')) : null) : null,
-                  !ok && !failed && isOpen && totalCount > 1 ? h(Button, {
-                    size: 'sm', variant: 'ghost', disabled: busy,
-                    onClick: () => void runVerb('execute_item', { itemId: it.id }, it),
-                  }, itemBusy ? ct('acWorking') : ct('acRunOne')) : null))
+                    }, ct('acRetry')) : null) : null,
+                  !ok && !isThisRunning && !isQueued && !failed ? h(React.Fragment, null,
+                    quickLink,
+                    !isRunning && canInteract && totalCount > 1 ? h(Button, {
+                      size: 'sm', variant: 'ghost', disabled: isRunning,
+                      onClick: () => void runVerb('execute_item', { itemId: it.id }, it),
+                    }, ct('acRunOne')) : null) : null))
             })),
             statusMessage ? h('p', { role: 'status', className: 'cos-ac-st' }, statusMessage) : null,
             error ? h('p', { role: 'alert', className: 'cos-ac-err' }, error) : null,
-            isOpen ? h('footer', { className: 'cos-ac-ft' },
+            showFooter ? h('footer', { className: 'cos-ac-ft' },
               h('span', { className: 'cos-ac-sc' }, ct('acScope')),
               h('div', { className: 'cos-ac-acts' },
                 h(Button, {
-                  size: 'sm', variant: 'ghost', disabled: busy,
+                  size: 'sm', variant: 'ghost', disabled: isRunning,
                   onClick: () => void runVerb('dismiss'),
                 }, pending === 'dismiss' ? ct('acWorking') : ct('acDismiss')),
                 h(Button, {
-                  size: 'sm', variant: 'primary', disabled: busy,
+                  size: 'sm', variant: 'primary', disabled: isRunning,
                   onClick: () => void runVerb('execute'),
-                }, primaryLabel))) : null))
+                }, isRunningAction
+                  ? h(React.Fragment, null,
+                    h(StateDot, { state: 'ongoing', size: 12 }),
+                    totalCount > 1 ? tf(ct, 'acRunningBtn', { done: completedCount, total: totalCount }) : ct('acWorking'))
+                  : primaryLabel))) : null))
+      }
+
+      function CosActionCardStreamingBody({ code, draft, summary, t: stT }) {
+        useLocaleRev()
+        const tr = stT ?? t
+        const parsed = React.useMemo(() => parseStreamingCosActions(typeof code === 'string' ? code : ''), [code])
+        const deskName = useSlice(s => {
+          if (!parsed.deskId) return ''
+          return findViewById(s, parsed.deskId)?.desk?.name || ''
+        })
+        const actions = parsed.actions
+        const fallbackSummary = !summary && (draft?.title || draft?.brief)
+          ? h('div', { className: 'cos-ac-ss' },
+            draft?.title ? h('strong', { className: 'cos-ac-st-t' }, draft.title) : null,
+            draft?.brief ? h('p', { className: 'cos-ac-st-b' }, draft.brief) : null)
+          : null
+
+        return h('div', {
+          className: 'cos-ac is-stream',
+          'aria-busy': true,
+          'data-cos-action-card-streaming': parsed.deskId || 'default',
+        },
+          h('header', { className: 'cos-ac-hd' },
+            h('span', { className: 'cos-ac-hl' },
+              h(IconCompass, { size: 14 }),
+              h('span', null, ct('acHeading'))),
+            h('span', { className: 'cos-ac-hr' },
+              deskName ? h('span', { className: 'cos-ac-dk' }, deskName) : null,
+              h('span', { className: 'cos-ac-run', role: 'status' },
+                h(StateDot, { state: 'ongoing', size: 12 }),
+                renderShimmer(actions.length > 0 ? tf(ct, 'acParsed', { n: actions.length }) : ct('acPreparing'), 'cos-ac-rt')))),
+          h('div', { className: 'cos-ac-b' },
+            summary ?? fallbackSummary,
+            actions.length > 0
+              ? h('ul', { className: 'cos-ac-ls' }, actions.map((it, idx) => {
+                const detail = formatActionDetail(it, tr)
+                const opLabel = COS_ACTION_OPS.has(it.op) ? ct(`acOp_${it.op}`) : (it.op || '…')
+                return h('li', {
+                  key: it.id || `s-${idx}`,
+                  className: `cos-ac-it${it.partial ? ' is-run' : ''}`,
+                },
+                  h('div', { className: 'cos-ac-im' },
+                    h(Tag, { tone: it.partial ? 'neutral' : 'outline', className: 'cos-ac-op' }, opLabel),
+                    h('div', { className: 'cos-ac-ic' },
+                      h('span', { className: 'cos-ac-il' }, formatActionLabel(it, tr, deskName, parsed.deskId)),
+                      detail ? h('span', { className: 'cos-ac-id' }, detail) : null)),
+                  it.partial
+                    ? h('div', { className: 'cos-ac-ia' }, h(StateDot, { state: 'ongoing', size: 12 }))
+                    : null)
+              }))
+              : h('div', { className: 'cos-ac-sk', 'aria-hidden': true },
+                h('span', { className: 'cos-ac-skb', style: { width: '56px' } }),
+                h('span', { className: 'cos-ac-skb', style: { width: '52%' } })),
+            h('footer', { className: 'cos-ac-ft' },
+              h('span', { className: 'cos-ac-sc' }, ct('acStreamHint')))))
       }
 
       return {
@@ -1493,9 +1815,11 @@ window.__ModuleLoader__.load({
         TurnReceiptCard,
         CosToolExpandedBody,
         CosActionCardBody,
+        CosActionCardStreamingBody,
         parseCosContextNotice,
         collectTurnCosReceipts,
         parseCosActionDetails,
+        parseStreamingCosActions,
       }
     }
 
@@ -1504,7 +1828,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.chat.css': {
-        text: () => `.cos-cn,.cos-rc,.cos-tv-s,.cos-ac{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,6px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,10px);--rl:var(--dsw-radius-lg,12px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn{min-width:0}.cos-cn-dr{min-width:0}.cos-cn-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cc)}.cos-cn-src,.cos-cn-sum,.cos-cn-tx,.cos-cn-mv,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-src,.cos-cn-sum{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));color:var(--c3)}.cos-cn-src{flex:none;max-width:160px}.cos-cn-sum{flex:1 1 auto}.cos-cn-sum.is-w{color:var(--wn)}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;width:calc(100% - 22px - var(--dsh-content-font-delta,0px));margin:4px 0 4px calc(22px + var(--dsh-content-font-delta,0px));padding:8px 10px;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--bg1);color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-ft{display:flex;align-items:center;justify-content:flex-end;padding-top:4px;border-top:.5px solid var(--b1)}.cos-cn-raw{margin:0;padding:8px 10px;max-height:180px;overflow:auto;border-radius:var(--rs);background:var(--dsw-alias-markdown-code-block);color:var(--c3);font:400 11px/16px var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);white-space:pre-wrap;word-break:break-word}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rl);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;border-bottom:.5px solid var(--b1);font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c2)}.cos-rc-hc{font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-height:44px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2.5px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2.5px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:32px;height:32px;border:.5px solid var(--b1);border-radius:8px;background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c2)}.cos-rc-bd{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-st{flex:1 1 auto}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:4px;border-top:.5px solid var(--b1)}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;border-top:.5px solid var(--b1)}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1)}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);background:var(--cf);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-ls{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}.cos-ac-it{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:7px 10px;border:.5px solid var(--b1);border-radius:var(--rs);background:var(--cf);box-sizing:border-box}.cos-ac-it.is-ok{border-color:color-mix(in srgb,var(--ok) 30%,var(--b1))}.cos-ac-it.is-e{border-color:color-mix(in srgb,var(--er) 35%,var(--b1))}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-il{font-size:13px;line-height:19px;font-weight:500;color:var(--c1)}.cos-ac-id{font-size:11.5px;line-height:16px;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:14px;border-top:.5px solid var(--b1);flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover{background:var(--hv)}.cos-rc-ib:hover:not(:disabled){color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-cn-wlk:hover,.cos-tv-vlk:hover{text-decoration:underline}}@media (max-width:600px){.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-it{flex-wrap:wrap}}`,
+        text: () => `.cos-cn,.cos-rc,.cos-tv-s,.cos-ac{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color 120ms ease}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn{min-width:0}.cos-cn-dr{min-width:0}.cos-cn-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cc)}.cos-cn-src,.cos-cn-sum,.cos-cn-tx,.cos-cn-mv,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-src,.cos-cn-sum{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));color:var(--c3);font-variant-numeric:tabular-nums}.cos-cn-src{flex:none;max-width:160px}.cos-cn-sum{flex:1 1 auto}.cos-cn-sum.is-w{color:var(--wn)}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;width:calc(100% - 22px - var(--dsh-content-font-delta,0px));margin:4px 0 4px calc(22px + var(--dsh-content-font-delta,0px));padding:8px 10px;border-radius:var(--rm);background:var(--cf);color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box;transition:background-color 120ms ease}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-ft{display:flex;align-items:center;justify-content:flex-end;padding-top:4px}.cos-cn-raw{margin:0;padding:8px 10px;max-height:180px;overflow:auto;border-radius:var(--rs);background:var(--dsw-alias-markdown-code-block);color:var(--c3);font:400 11px/16px var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);white-space:pre-wrap;word-break:break-word}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 4px;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c3)}.cos-rc-hc{font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-height:42px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:30px;height:30px;border-radius:var(--rs);background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c3)}.cos-rc-bd{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-st{flex:1 1 auto;font-variant-numeric:tabular-nums}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:6px}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-variant-numeric:tabular-nums;color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1);border-radius:var(--rm)}.cos-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500;color:var(--c1)}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-ls{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;border-top:.5px solid var(--b1)}.cos-ac-it{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:7px 4px;border-bottom:.5px solid var(--b1);box-sizing:border-box;transition:background-color 120ms ease}.cos-ac-it.is-ok{background:color-mix(in srgb,var(--ok) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-run{background:color-mix(in srgb,var(--pr) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-e{background:color-mix(in srgb,var(--er) 7%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-run{display:inline-flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}.cos-ac-rt,.cos-ac-rs{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-q{font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}.cos-ac-sk{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 4px;border-top:.5px solid var(--b1)}.cos-ac-skb{display:inline-block;height:12px;border-radius:var(--rx);background:var(--dsw-alias-bg-skeleton)}.cos-ac-ss{display:flex;flex-direction:column;gap:4px}.cos-ac-st-t{font-size:16px;line-height:1.5;font-weight:500;color:var(--c1)}.cos-ac-st-b{margin:0;font-size:13px;line-height:1.7;color:var(--c2)}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-il{font-size:13px;line-height:19px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c1)}.cos-ac-id{font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover{background:var(--hv)}.cos-rc-ib:hover:not(:disabled){color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-ac-it:hover{background:var(--hv)}.cos-cn-wlk:hover,.cos-tv-vlk:hover{text-decoration:underline}}@media (max-width:600px){.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-it{flex-wrap:wrap}}@media (prefers-reduced-motion:reduce){.cos-ch-lk,.cos-cn-row,.cos-rc-row,.cos-rc-ib,.cos-ac-it{transition:none}}`,
       },
     },
   }),

@@ -14,13 +14,13 @@ window.__ModuleLoader__.load({
       Button, Checkbox, CodeBlock, DetailDocument, DiffBlock, FileTypeIcon, HoverCard, HoverCardGroup, ImageLightbox, Input, JsonTree,
       MarkdownText, Menu, Modal, PathLabel, Pill, RiskConfirmation, SegmentedControl, SegmentedTabs, ShortcutKeys, StateDot, Switch, Tag,
       TextShimmer, Toast, Tooltip, diffTotals, fileSizeText, languageForPath, useDetailDocumentLabels, writeClipboard,
-      IconAlarmClockOutlineRegular, IconBranchOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
+      IconAlarmClockOutlineRegular, IconArchiveOutlineRegular, IconBranchOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
       IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
-      IconCompactOutlineRegular, IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
-      IconEyeOutlineRegular, IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconFullscreenOutlineRegular, IconLayersOutlineRegular,
+      IconCompactOutlineRegular, IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconDragDotsFillRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
+      IconEyeOutlineRegular, IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconFullscreenOutlineRegular, IconKeyboardOutlineRegular, IconLayersOutlineRegular,
       IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPanelLeftOutlineRegular, IconPinFillRegular,
       IconPinOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconQuestionOutlineRegular, IconQueueOutlineRegular, IconRefreshOutlineRegular,
-      IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular,
+      IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconSkillOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular,
       IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -934,9 +934,6 @@ window.__ModuleLoader__.load({
       ackDeleteStage: 'I understand this removes this stage from the workflow.',
       ackDeleteRoutine: 'I understand this permanently deletes this routine.',
       ackConfirmDrop: 'I understand and want to apply this change.',
-      paletteHintNav: 'Navigate',
-      paletteHintSelect: 'Select',
-      paletteHintClose: 'Close',
       dockEmptyPane: 'Empty pane',
       dockSplitPane: 'Split pane',
       dockSplitLimit: 'Pane limit reached',
@@ -989,6 +986,183 @@ window.__ModuleLoader__.load({
       kickoffResetConfirm: 'Revert to default',
       routineConflictDiffLabel: 'Latest saved vs your edits',
       routineUseLatestBtn: 'Load latest',
+      clearParent: 'Clear parent task',
+      taskPickerSearch: 'Search by ID or title…',
+      taskPickerEmpty: 'No matching tasks',
+      taskPickerNoCandidates: 'No available tasks',
+      pickerGroupSelected: 'Selected',
+      pickerGroupActive: 'Active',
+      pickerGroupClosed: 'Completed & cancelled',
+      pickerFooterTruncated: '{total} tasks (showing {shown}) · search by ID or title',
+      pickerFooterTotal: '{total} tasks · search by ID or title',
+      pickerFooterMatchesTruncated: '{matched} matches (showing {shown}) · refine search',
+      pickerFooterMatches: '{matched} of {total} tasks',
+      sessionPickerSearch: 'Search by title, ID, or folder…',
+      noMatchingChats: 'No matching chats',
+      sessionGroupProject: 'Current project',
+      sessionGroupOther: 'Other chats',
+      sessionFooterTruncated: '{total} chats (showing {shown}) · search by title, ID, or folder',
+      sessionFooterTotal: '{total} available chats',
+      sessionFooterTotalFilter: '{total} chats · search by title, ID, or folder',
+      sessionFooterMatchesTruncated: '{matched} matches (showing {shown}) · refine search',
+      sessionFooterMatches: '{matched} of {total} chats',
+      expandMoreSessions: 'Show {n} more chats',
+      collapseSessions: 'Show fewer chats',
+      sessionSwitchSearch: 'Search linked chats…',
+      sessionSwitchLabel: 'Switch linked chat ({n})',
+      sessionSwitchFooter: '{n} linked chats',
+      paletteEmpty: 'No matching options',
+      propDependsOn: 'Depends on',
+      depAddTrigger: 'Add prerequisite',
+      depSearchPlaceholder: 'Search prerequisite by ID or title…',
+      depRemoveAria: 'Remove prerequisite',
+      depLimitReached: 'Up to 16 prerequisites per task',
+      depWaitingSingle: 'Waits {id}',
+      depWaitingMany: 'Waits {n} deps',
+      depHoverTitle: 'Unmet prerequisites ({n})',
+      depHoverCancelledTitle: 'Cancelled prerequisite ({n} unmet)',
+      depCancelledBadge: 'Cancelled',
+      depCancelledHint: 'A prerequisite is cancelled and will not auto-unblock. Remove or replace it.',
+      sectionDependents: 'Dependent tasks',
+      depStartWarnTitle: 'Unmet prerequisites',
+      depStartWarnDesc: '{id} still has {n} unfinished prerequisite(s). You can still launch if intended.',
+      depStartWarnMoveDesc: '{id} still has {n} unfinished prerequisite(s). Move to “{stage}” anyway?',
+      depStartAnyway: 'Start anyway',
+      depMoveAnyway: 'Move anyway',
+      err_self_dependency: 'A task cannot depend on itself.',
+      err_dependency_cycle: 'Adding this prerequisite would create a dependency cycle.',
+      err_dependency_not_found: 'Prerequisite task no longer exists.',
+      err_max_dependencies: 'At most 16 prerequisites are allowed per task.',
+      err_invalid_depends_on: 'Invalid prerequisite list.',
+      detailSaving: 'Saving…',
+      detailSaved: 'Saved',
+      detailSaveError: 'Save failed',
+      searchStagePh: 'Filter stages…',
+      searchPriorityPh: 'Filter priorities…',
+      searchProjectPh: 'Filter projects…',
+      searchSkillPh: 'Search skills…',
+      searchEvidenceKindPh: 'Filter evidence kinds…',
+      pickerNoMatch: 'No matching options',
+      propSkills: 'Skills',
+      addSkillTrigger: 'Add',
+      skillsLoading: 'Loading skills…',
+      skillsEmptyList: 'No skills available',
+      removeSkillAria: 'Remove skill',
+      propWaitingOn: 'Waiting on',
+      propBlocking: 'Blocking',
+      depAddShort: 'Add',
+      depCompletedAria: 'Completed',
+      ghostAddSubtask: 'Add subtask',
+      ghostAddLink: 'Add link',
+      ghostAddEvidence: 'Add evidence',
+      ghostAddNote: 'Add comment',
+      ghostAddDue: 'Add date',
+      ghostAddParent: 'Add parent',
+      ghostAddLabel: 'Add',
+      ghostAddSkill: 'Add',
+      ghostAddChat: 'Start or link a chat',
+      renameSubtask: 'Rename subtask',
+      subtaskStageAria: 'Change subtask stage',
+      subtaskTitlePh: 'Subtask title…',
+      specEditInline: 'Edit',
+      specDoneEditing: 'Done',
+      specChecklistUpdated: 'Checklist updated',
+      copyDeepLink: 'Copy deep link',
+      copiedDeepLink: 'Copied link for {id}',
+      cancelTask: 'Cancel / Archive task',
+      cancelTaskConfirmTitle: 'Cancel {id}?',
+      cancelTaskConfirmDesc: 'Move this task to the cancelled stage. You can reopen it later by changing its stage.',
+      cancelTaskConfirmBtn: 'Cancel task',
+      taskCancelledToast: 'Moved {id} to cancelled',
+      collapseSection: 'Collapse section',
+      expandSection: 'Expand section',
+      compactMoreProps: 'More details',
+      detailShortcutsTitle: 'Task detail shortcuts',
+      detailShortcutsDesc: 'Active when focus is outside text inputs.',
+      scGroupProps: 'Properties & actions',
+      scGroupEdit: 'Document editing',
+      scGroupNav: 'Navigation',
+      scStage: 'Change stage',
+      scPriority: 'Change priority',
+      scLabels: 'Edit labels',
+      scSubtask: 'New subtask',
+      scCopyId: 'Copy task ID',
+      scEditSpec: 'Focus spec editor',
+      scSaveSpec: 'Save spec now',
+      scSlashMenu: 'Block slash commands',
+      scEscClose: 'Close popover or detail view',
+      scShortcutsHint: 'Keyboard shortcuts (?)',
+      scCmdPalette: 'Task command palette',
+      scPrimaryAction: 'Run contextual primary action',
+      scStepTasks: 'Next / previous task in list',
+      scQuickPriority: 'Set priority (Urgent–Low / None)',
+      scCopyAgentMd: 'Copy full Agent context Markdown',
+      scUndoAction: 'Undo last task change',
+      scReorderSubtask: 'Reorder focused subtask',
+      scListQuickNew: 'Inline quick create task (!high #label)',
+      primaryGoDep: 'Go to {id}',
+      primaryPublishSpec: 'Publish & sync Spec',
+      primaryOpenLive: 'Open live chat',
+      primaryMarkDone: 'Mark Done',
+      primaryStartChat: 'Start chat',
+      cmdPaletteTitle: 'Task commands',
+      cmdPalettePlaceholder: 'Search actions for {id}…',
+      cmdPaletteEmpty: 'No matching actions',
+      cmdPaletteFootNav: '↑↓ Select · ↵ Run',
+      cmdPaletteFootClose: 'Esc Close',
+      cmdPaletteHint: 'Command palette',
+      cmdGroupPrimary: 'Recommended',
+      cmdGroupActions: 'Task actions',
+      cmdGroupShare: 'Copy & share',
+      cmdGroupSession: 'Agent sessions',
+      cmdGroupView: 'View & templates',
+      cmdGroupStage: 'Move stage',
+      cmdGroupPriority: 'Set priority',
+      cmdGroupDue: 'Due date',
+      cmdGroupDanger: 'Danger zone',
+      cmdEditSpec: 'Edit Spec document',
+      cmdAddSubtask: 'Add subtask',
+      cmdManageLabels: 'Manage labels',
+      cmdAddDep: 'Add prerequisite dependency',
+      cmdCopyAgentMd: 'Copy full Agent context (Markdown)',
+      cmdJumpSession: 'Jump to linked session',
+      cmdHandCoS: 'Hand off to Chief of Staff',
+      cmdMoveToStage: 'Move to {stage}',
+      cmdSetPriority: 'Priority: {priority}',
+      undoBtn: 'Undo',
+      undoDoneToast: 'Change undone',
+      undoStageChanged: 'Moved to {stage}',
+      undoPriorityChanged: 'Priority set to {priority}',
+      undoDueChanged: 'Due date updated',
+      undoDepRemoved: 'Removed dependency {id}',
+      undoSubtaskDeleted: 'Deleted subtask {id}',
+      undoSubtaskSplit: 'Created subtask {id}',
+      undoSubtaskReordered: 'Subtask order updated',
+      duePresetToday: 'Today',
+      duePresetTomorrow: 'Tomorrow',
+      duePresetFriday: 'This Friday',
+      duePresetNextMonday: 'Next Monday',
+      dueCustomLabel: 'Custom date',
+      livePillAttn: 'Needs input',
+      livePillError: 'Error',
+      livePillClickHint: 'Click to open live session',
+      tocAriaLabel: 'Document outline',
+      tocTitle: 'Outline',
+      specRevUnpublishedStrip: 'Unpublished Spec changes (v{from} → v{to})',
+      specViewDiff: 'View diff',
+      specHideDiff: 'Hide diff',
+      specRevNoLineDiff: 'Title or metadata updated since last publish.',
+      galleryNavLabel: 'Image gallery navigation',
+      galleryPrev: 'Previous image',
+      galleryNext: 'Next image',
+      openLinkBtn: 'Open',
+      copiedAgentContext: 'Copied full Agent context for {id}',
+      smartPasteGithubPrompt: 'Link GitHub {kind} {title}?',
+      smartPasteAttachBtn: 'Attach link',
+      subtaskReorderHint: 'Drag or Alt+↑/↓ to reorder',
+      listQuickCreatePh: 'New task title… supports !high #label',
+      listQuickCreateBtn: 'Quick create',
+      listQuickCreateHint: '↵ Create · Esc Close',
     }
 
     const ZH = {
@@ -1774,9 +1948,6 @@ window.__ModuleLoader__.load({
       ackDeleteStage: '我了解此操作会从工作流移除该阶段。',
       ackDeleteRoutine: '我了解此操作会永久删除该常用任务。',
       ackConfirmDrop: '我已确认并执行此变更。',
-      paletteHintNav: '切换',
-      paletteHintSelect: '确认',
-      paletteHintClose: '关闭',
       dockEmptyPane: '空窗格',
       dockSplitPane: '分屏',
       dockSplitLimit: '已达分屏上限',
@@ -1829,6 +2000,183 @@ window.__ModuleLoader__.load({
       kickoffResetConfirm: '恢复默认',
       routineConflictDiffLabel: '最新保存版本 vs 当前编辑',
       routineUseLatestBtn: '加载最新',
+      clearParent: '清除父任务',
+      taskPickerSearch: '按编号或标题搜索…',
+      taskPickerEmpty: '没有匹配的任务',
+      taskPickerNoCandidates: '暂无可选任务',
+      pickerGroupSelected: '当前已选',
+      pickerGroupActive: '进行中与待办',
+      pickerGroupClosed: '已完成 / 已取消',
+      pickerFooterTruncated: '共 {total} 项，显示前 {shown} 项 · 输入编号或标题筛选',
+      pickerFooterTotal: '共 {total} 项 · 输入编号或标题筛选',
+      pickerFooterMatchesTruncated: '匹配 {matched} 项，显示前 {shown} 项 · 继续输入缩小范围',
+      pickerFooterMatches: '匹配 {matched} / 共 {total} 项',
+      sessionPickerSearch: '按标题、ID 或目录搜索…',
+      noMatchingChats: '没有匹配的对话',
+      sessionGroupProject: '当前项目',
+      sessionGroupOther: '其他对话',
+      sessionFooterTruncated: '共 {total} 个对话，显示前 {shown} 条 · 输入标题、ID 或目录筛选',
+      sessionFooterTotal: '共 {total} 个可关联对话',
+      sessionFooterTotalFilter: '共 {total} 个对话 · 输入标题、ID 或目录筛选',
+      sessionFooterMatchesTruncated: '匹配 {matched} 条，显示前 {shown} 条 · 继续输入缩小范围',
+      sessionFooterMatches: '匹配 {matched} / 共 {total} 个对话',
+      expandMoreSessions: '展开其余 {n} 个对话',
+      collapseSessions: '收起对话列表',
+      sessionSwitchSearch: '搜索已关联对话…',
+      sessionSwitchLabel: '切换关联对话（共 {n} 个）',
+      sessionSwitchFooter: '共关联 {n} 个对话',
+      paletteEmpty: '没有匹配项',
+      propDependsOn: '前置依赖',
+      depAddTrigger: '添加前置',
+      depSearchPlaceholder: '按编号或标题搜索前置任务…',
+      depRemoveAria: '移除前置依赖',
+      depLimitReached: '每个任务最多设置 16 项前置依赖',
+      depWaitingSingle: '等 {id}',
+      depWaitingMany: '等 {n} 项前置',
+      depHoverTitle: '未完成的前置依赖（{n}）',
+      depHoverCancelledTitle: '含已取消前置（共 {n} 项未满足）',
+      depCancelledBadge: '已取消',
+      depCancelledHint: '存在已取消的前置任务，不会自动解锁，请移除或替换。',
+      sectionDependents: '后续依赖此任务',
+      depStartWarnTitle: '存在未完成的前置依赖',
+      depStartWarnDesc: '{id} 仍有 {n} 项未完成的前置依赖，如确需提前推进可继续启动。',
+      depStartWarnMoveDesc: '{id} 仍有 {n} 项未完成的前置依赖，确定仍移至「{stage}」吗？',
+      depStartAnyway: '仍要启动',
+      depMoveAnyway: '仍要开始',
+      err_self_dependency: '任务不能将自身设为前置依赖。',
+      err_dependency_cycle: '添加该前置会导致依赖环路。',
+      err_dependency_not_found: '前置任务不存在或已被删除。',
+      err_max_dependencies: '每个任务最多设置 16 项前置依赖。',
+      err_invalid_depends_on: '前置依赖参数无效。',
+      detailSaving: '保存中…',
+      detailSaved: '已保存',
+      detailSaveError: '保存失败',
+      searchStagePh: '筛选阶段…',
+      searchPriorityPh: '筛选优先级…',
+      searchProjectPh: '筛选项目…',
+      searchSkillPh: '搜索技能…',
+      searchEvidenceKindPh: '筛选证据类型…',
+      pickerNoMatch: '没有匹配选项',
+      propSkills: '技能',
+      addSkillTrigger: '添加',
+      skillsLoading: '正在加载技能…',
+      skillsEmptyList: '暂无可用技能',
+      removeSkillAria: '移除技能',
+      propWaitingOn: '等待前置',
+      propBlocking: '阻塞下游',
+      depAddShort: '添加',
+      depCompletedAria: '已完成',
+      ghostAddSubtask: '添加子任务',
+      ghostAddLink: '关联产出',
+      ghostAddEvidence: '验证证据',
+      ghostAddNote: '添加评论',
+      ghostAddDue: '添加日期',
+      ghostAddParent: '关联父任务',
+      ghostAddLabel: '添加',
+      ghostAddSkill: '添加',
+      ghostAddChat: '发起或关联对话',
+      renameSubtask: '重命名子任务',
+      subtaskStageAria: '修改子任务阶段',
+      subtaskTitlePh: '子任务标题…',
+      specEditInline: '编辑',
+      specDoneEditing: '完成',
+      specChecklistUpdated: '清单状态已保存',
+      copyDeepLink: '复制深链',
+      copiedDeepLink: '已复制 {id} 链接',
+      cancelTask: '归档 / 取消任务',
+      cancelTaskConfirmTitle: '确认取消 {id}？',
+      cancelTaskConfirmDesc: '该任务将移至「已取消」阶段，后续仍可通过修改阶段重新打开。',
+      cancelTaskConfirmBtn: '确认取消',
+      taskCancelledToast: '已将 {id} 移至取消状态',
+      collapseSection: '收起分区',
+      expandSection: '展开分区',
+      compactMoreProps: '更多属性与关联',
+      detailShortcutsTitle: '详情页快捷键',
+      detailShortcutsDesc: '焦点不在输入框时生效。',
+      scGroupProps: '属性与高频操作',
+      scGroupEdit: '正文与块级编辑',
+      scGroupNav: '导航与关闭',
+      scStage: '切换阶段',
+      scPriority: '切换优先级',
+      scLabels: '编辑标签',
+      scSubtask: '新建子任务',
+      scCopyId: '复制任务编号',
+      scEditSpec: '进入正文编辑',
+      scSaveSpec: '立即保存正文',
+      scSlashMenu: '唤起斜杠块命令',
+      scEscClose: '逐层关闭浮层或详情',
+      scShortcutsHint: '快捷键说明 (?)',
+      scCmdPalette: '打开详情命令面板',
+      scPrimaryAction: '执行上下文唯一主动作',
+      scStepTasks: '连续切换上一张 / 下一张任务',
+      scQuickPriority: '直设优先级（紧急–低 / 无）',
+      scCopyAgentMd: '复制完整 Agent 上下文 Markdown',
+      scUndoAction: '撤销最近任务变更',
+      scReorderSubtask: '键盘调整子任务顺序',
+      scListQuickNew: '单行快建任务（支持 !high #label）',
+      primaryGoDep: '前往前置 {id}',
+      primaryPublishSpec: '发布并同步 Spec',
+      primaryOpenLive: '直达活跃会话',
+      primaryMarkDone: '一键标 Done',
+      primaryStartChat: '启动会话',
+      cmdPaletteTitle: '任务命令面板',
+      cmdPalettePlaceholder: '搜索 {id} 的全部操作…',
+      cmdPaletteEmpty: '未找到匹配命令',
+      cmdPaletteFootNav: '↑↓ 选择 · ↵ 执行',
+      cmdPaletteFootClose: 'Esc 关闭',
+      cmdPaletteHint: '命令面板',
+      cmdGroupPrimary: '推荐主动作',
+      cmdGroupActions: '常用操作',
+      cmdGroupShare: '复制与分享',
+      cmdGroupSession: '会话与派单',
+      cmdGroupView: '视图与模板',
+      cmdGroupStage: '切换阶段',
+      cmdGroupPriority: '设置优先级',
+      cmdGroupDue: '设置截止日期',
+      cmdGroupDanger: '危险操作',
+      cmdEditSpec: '编辑 Spec 正文',
+      cmdAddSubtask: '新建子任务',
+      cmdManageLabels: '管理标签',
+      cmdAddDep: '添加前置依赖',
+      cmdCopyAgentMd: '复制完整 Agent 上下文（Markdown）',
+      cmdJumpSession: '跳转绑定会话',
+      cmdHandCoS: '转交总控派单',
+      cmdMoveToStage: '移至阶段：{stage}',
+      cmdSetPriority: '设为优先级：{priority}',
+      undoBtn: '撤销',
+      undoDoneToast: '已撤销更改',
+      undoStageChanged: '已移至 {stage}',
+      undoPriorityChanged: '优先级已设为 {priority}',
+      undoDueChanged: '截止日期已更新',
+      undoDepRemoved: '已移除依赖 {id}',
+      undoSubtaskDeleted: '已删除子任务 {id}',
+      undoSubtaskSplit: '已拆为子任务 {id}',
+      undoSubtaskReordered: '已调整子任务顺序',
+      duePresetToday: '今天',
+      duePresetTomorrow: '明天',
+      duePresetFriday: '本周五',
+      duePresetNextMonday: '下周一',
+      dueCustomLabel: '自定义日期',
+      livePillAttn: '待确认',
+      livePillError: '异常',
+      livePillClickHint: '点击直达活跃会话',
+      tocAriaLabel: '正文目录大纲',
+      tocTitle: '目录大纲',
+      specRevUnpublishedStrip: 'Spec 有未发布草稿（v{from} → v{to}）',
+      specViewDiff: '查看差异',
+      specHideDiff: '收起差异',
+      specRevNoLineDiff: '标题或元信息较上次发布有变更。',
+      galleryNavLabel: '图片画廊切换',
+      galleryPrev: '上一张图片',
+      galleryNext: '下一张图片',
+      openLinkBtn: '打开',
+      copiedAgentContext: '已复制 {id} 完整 Agent 上下文',
+      smartPasteGithubPrompt: '关联为 GitHub {kind} {title}？',
+      smartPasteAttachBtn: '一键关联',
+      subtaskReorderHint: '拖拽或 Alt+↑/↓ 调整顺序',
+      listQuickCreatePh: '输入任务标题… 支持 !high #标签 快速解析',
+      listQuickCreateBtn: '单行快建',
+      listQuickCreateHint: '↵ 创建 · Esc 取消',
     }
 
 
@@ -1882,6 +2230,337 @@ window.__ModuleLoader__.load({
         depth += 1
       }
       return false
+    }
+
+    const MAX_DEPENDS_ON = 16
+
+    function getTaskDependenciesInfo(task, tasksById, stageById, projectById) {
+      const raw = Array.isArray(task?.dependsOn) ? task.dependsOn : []
+      if (raw.length === 0 || !tasksById) {
+        return { dependsOn: [], unresolved: [], cancelled: [], isBlocked: false }
+      }
+      const dependsOn = []
+      const unresolved = []
+      const cancelled = []
+      for (const depId of raw) {
+        const depTask = tasksById.get(depId)
+        if (!depTask) continue
+        const st = stageById?.get(depTask.statusId) ?? null
+        const proj = projectById?.get(depTask.projectId) ?? null
+        const ident = `${proj?.key ?? 'TASK'}-${depTask.number}`
+        const isDone = st?.category === 'completed'
+        const isCancelled = st?.category === 'cancelled'
+        const item = {
+          id: depTask.id,
+          task: depTask,
+          identifier: ident,
+          stage: st,
+          project: proj,
+          isDone,
+          isCancelled,
+        }
+        dependsOn.push(item)
+        if (!isDone) {
+          unresolved.push(item)
+          if (isCancelled) cancelled.push(item)
+        }
+      }
+      return {
+        dependsOn,
+        unresolved,
+        cancelled,
+        isBlocked: unresolved.length > 0,
+      }
+    }
+
+    function collectDownstreamDependentIds(tasks, taskId) {
+      if (!taskId || !Array.isArray(tasks) || tasks.length === 0) return []
+      const rev = new Map()
+      for (const tk of tasks) {
+        const deps = Array.isArray(tk?.dependsOn) ? tk.dependsOn : []
+        for (const depId of deps) {
+          let list = rev.get(depId)
+          if (!list) {
+            list = []
+            rev.set(depId, list)
+          }
+          list.push(tk.id)
+        }
+      }
+      const visited = new Set()
+      const queue = [taskId]
+      let head = 0
+      while (head < queue.length) {
+        const cur = queue[head]
+        head += 1
+        for (const nextId of rev.get(cur) ?? []) {
+          if (nextId === taskId || visited.has(nextId)) continue
+          visited.add(nextId)
+          queue.push(nextId)
+        }
+      }
+      return [...visited]
+    }
+
+    const PICKER_LIMIT_IDLE = 30
+    const PICKER_LIMIT_SEARCH = 50
+    const LINKED_SESSIONS_COLLAPSED_LIMIT = 4
+    const EMBED_TABS_MAX = 3
+    const EMBED_BAR_NARROW_PX = 460
+
+    function normalizePathKey(raw) {
+      if (typeof raw !== 'string') return ''
+      const replaced = raw.trim().replace(/\\/g, '/')
+      if (!replaced) return ''
+      if (replaced === '/') return '/'
+      return replaced.replace(/\/+$/, '')
+    }
+
+    function pathBaseName(raw) {
+      const norm = normalizePathKey(raw)
+      if (!norm || norm === '/') return ''
+      const idx = norm.lastIndexOf('/')
+      return idx >= 0 ? norm.slice(idx + 1) : norm
+    }
+
+    function isPathWithinProject(candidateCwd, projectCwd) {
+      const normProj = normalizePathKey(projectCwd)
+      const normCand = normalizePathKey(candidateCwd)
+      if (!normProj || !normCand) return false
+      if (normCand === normProj) return true
+      const prefix = normProj === '/' ? '/' : `${normProj}/`
+      return normCand.startsWith(prefix)
+    }
+
+    function isSessionInProject(session, projectCwd) {
+      if (!projectCwd || !session) return false
+      return isPathWithinProject(session.cwd, projectCwd)
+        || isPathWithinProject(session.workingDirectory, projectCwd)
+        || isPathWithinProject(session.fallbackCwd, projectCwd)
+    }
+
+    function sortLinkedSessionIds(sessionIds, primarySessionId, runtime) {
+      if (!Array.isArray(sessionIds) || sessionIds.length <= 1) return Array.isArray(sessionIds) ? sessionIds : []
+      return sessionIds
+        .map((sid, idx) => {
+          const rt = runtime?.[sid]
+          const isPrimary = Boolean(primarySessionId && sid === primarySessionId)
+          const rtScore = rt?.state === 'needs_attention' ? 4
+            : rt?.state === 'running' ? 3
+              : rt?.state === 'ready' ? 2
+                : 0
+          const score = (isPrimary ? 5 : 0) + rtScore
+          const updatedAt = typeof rt?.updatedAt === 'number' && Number.isFinite(rt.updatedAt) ? rt.updatedAt : 0
+          return { sid, idx, score, updatedAt }
+        })
+        .toSorted((a, b) => (b.score - a.score) || (b.updatedAt - a.updatedAt) || (a.idx - b.idx))
+        .map(item => item.sid)
+    }
+
+    function buildTaskPickerModel({
+      tasks = [],
+      projects = [],
+      stages = [],
+      tasksById = null,
+      projectId = null,
+      filterByProject = true,
+      excludeTaskId = null,
+      excludeDescendantsOf = null,
+      excludedIds = null,
+      selectedId = null,
+      selectedIds = null,
+      boostTaskId = null,
+      query = '',
+      defaultLimit = PICKER_LIMIT_IDLE,
+      searchLimit = PICKER_LIMIT_SEARCH,
+    }) {
+      const taskMap = tasksById ?? new Map(tasks.map(tk => [tk.id, tk]))
+      const projectById = new Map(projects.map(p => [p.id, p]))
+      const stageById = new Map(stages.map(s => [s.id, s]))
+      const excludeSet = new Set(excludedIds ?? [])
+      if (excludeTaskId) excludeSet.add(excludeTaskId)
+      const selectedSet = new Set(selectedIds ?? [])
+      if (selectedId) selectedSet.add(selectedId)
+      const q = String(query ?? '').trim().toLowerCase()
+      const qNoHash = q.startsWith('#') ? q.slice(1) : q
+      const limit = q ? searchLimit : defaultLimit
+
+      const eligible = []
+      for (const tk of tasks) {
+        if (!tk || excludeSet.has(tk.id)) continue
+        if (filterByProject && projectId && tk.projectId !== projectId) continue
+        if (excludeDescendantsOf && isDescendant(taskMap, tk.id, excludeDescendantsOf)) continue
+        const proj = projectById.get(tk.projectId) ?? null
+        const stage = stageById.get(tk.statusId) ?? null
+        const ident = `${proj?.key ?? 'TASK'}-${tk.number}`
+        const isClosed = Boolean(stage && isClosedCategory(stage.category))
+        const isSelected = selectedSet.has(tk.id)
+        const sameProject = Boolean(projectId && tk.projectId === projectId)
+        const updatedAt = typeof tk.updatedAt === 'number' && Number.isFinite(tk.updatedAt) ? tk.updatedAt : 0
+        eligible.push({
+          task: tk,
+          project: proj,
+          stage,
+          ident,
+          identLower: ident.toLowerCase(),
+          numStr: String(tk.number ?? ''),
+          titleLower: String(tk.title ?? '').toLowerCase(),
+          isClosed,
+          isSelected,
+          isBoosted: Boolean(boostTaskId && tk.id === boostTaskId),
+          sameProject,
+          updatedAt,
+        })
+      }
+
+      const compareCandidate = (a, b) => {
+        if (a.isBoosted !== b.isBoosted) return a.isBoosted ? -1 : 1
+        if (!filterByProject && projectId && a.sameProject !== b.sameProject) return a.sameProject ? -1 : 1
+        return (b.updatedAt - a.updatedAt) || ((b.task.number ?? 0) - (a.task.number ?? 0)) || String(a.task.id).localeCompare(String(b.task.id))
+      }
+
+      const entries = []
+      if (!q) {
+        const pinned = eligible.filter(c => c.isSelected).toSorted(compareCandidate)
+        const active = eligible.filter(c => !c.isSelected && !c.isClosed).toSorted(compareCandidate)
+        const closed = eligible.filter(c => !c.isSelected && c.isClosed).toSorted(compareCandidate)
+        let rem = limit
+        const shownPinned = pinned.slice(0, rem)
+        rem = Math.max(0, rem - shownPinned.length)
+        const shownActive = active.slice(0, rem)
+        rem = Math.max(0, rem - shownActive.length)
+        const shownClosed = closed.slice(0, rem)
+        const hasMultipleGroups = (shownPinned.length > 0 ? 1 : 0) + (shownActive.length > 0 ? 1 : 0) + (shownClosed.length > 0 ? 1 : 0) > 1
+        if (shownPinned.length > 0) {
+          entries.push({ kind: 'label', id: '__grp_selected__', groupKey: 'pickerGroupSelected' })
+          for (const c of shownPinned) entries.push({ kind: 'task', ...c })
+        }
+        if (shownActive.length > 0) {
+          if (hasMultipleGroups) entries.push({ kind: 'label', id: '__grp_active__', groupKey: 'pickerGroupActive' })
+          for (const c of shownActive) entries.push({ kind: 'task', ...c })
+        }
+        if (shownClosed.length > 0) {
+          entries.push({ kind: 'label', id: '__grp_closed__', groupKey: 'pickerGroupClosed' })
+          for (const c of shownClosed) entries.push({ kind: 'task', ...c })
+        }
+        const renderedCount = shownPinned.length + shownActive.length + shownClosed.length
+        return {
+          totalCount: eligible.length,
+          matchedCount: eligible.length,
+          renderedCount,
+          truncated: eligible.length > renderedCount,
+          hasSelection: selectedSet.size > 0,
+          query: q,
+          entries,
+        }
+      }
+
+      const matched = []
+      for (const c of eligible) {
+        const exact = c.identLower === q || (Boolean(qNoHash) && c.numStr === qNoHash)
+        const prefix = !exact && (c.identLower.startsWith(q) || c.titleLower.startsWith(q))
+        const hit = exact || prefix || c.identLower.includes(q) || (Boolean(qNoHash) && c.numStr.includes(qNoHash)) || c.titleLower.includes(q)
+        if (!hit) continue
+        const score = exact ? 0 : prefix ? 1 : c.isClosed ? 3 : 2
+        matched.push({ ...c, score })
+      }
+      matched.sort((a, b) => (a.score - b.score) || compareCandidate(a, b))
+      const shown = matched.slice(0, limit)
+      let closedLabelAdded = false
+      const hasLeadingActive = shown.length > 0 && !shown[0].isClosed
+      for (const c of shown) {
+        if (hasLeadingActive && c.isClosed && !closedLabelAdded) {
+          closedLabelAdded = true
+          entries.push({ kind: 'label', id: '__grp_closed__', groupKey: 'pickerGroupClosed' })
+        }
+        entries.push({ kind: 'task', ...c })
+      }
+      return {
+        totalCount: eligible.length,
+        matchedCount: matched.length,
+        renderedCount: shown.length,
+        truncated: matched.length > shown.length,
+        hasSelection: selectedSet.size > 0,
+        query: q,
+        entries,
+      }
+    }
+
+    function buildSessionLinkModel({
+      sessions = [],
+      excludeSessionIds = [],
+      projectCwd = '',
+      runtime = null,
+      query = '',
+      defaultLimit = PICKER_LIMIT_IDLE,
+      searchLimit = PICKER_LIMIT_SEARCH,
+    }) {
+      const excluded = new Set(excludeSessionIds ?? [])
+      const q = String(query ?? '').trim().toLowerCase()
+      const matchPath = q.includes('/')
+      const limit = q ? searchLimit : defaultLimit
+
+      const available = []
+      for (let i = 0; i < sessions.length; i += 1) {
+        const s = sessions[i]
+        if (!s?.id || excluded.has(s.id)) continue
+        const rtEntry = runtime?.[s.id]
+        const effectiveRt = rtEntry && rtEntry.state !== 'idle'
+          ? rtEntry
+          : (s.running ? { state: 'running' } : (rtEntry ?? { state: 'idle' }))
+        const sUpd = typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt) ? s.updatedAt : 0
+        const rtUpd = typeof rtEntry?.updatedAt === 'number' && Number.isFinite(rtEntry.updatedAt) ? rtEntry.updatedAt : 0
+        const activityAt = Math.max(sUpd, rtUpd)
+        const dirPath = s.workingDirectory || s.cwd || s.fallbackCwd || ''
+        const dirBase = pathBaseName(dirPath)
+        const inProject = isSessionInProject(s, projectCwd)
+        available.push({
+          ...s,
+          listIdx: i,
+          runtime: effectiveRt,
+          activityAt,
+          dirPath,
+          dirBase,
+          inProject,
+        })
+      }
+
+      const matched = q
+        ? available.filter(s => {
+          const titleLower = (s.title || '').toLowerCase()
+          const idLower = s.id.toLowerCase()
+          const baseLower = s.dirBase.toLowerCase()
+          if (titleLower.includes(q) || idLower.includes(q) || baseLower.includes(q)) return true
+          return matchPath && normalizePathKey(s.dirPath).toLowerCase().includes(q)
+        })
+        : available
+
+      const compareSessions = (a, b) => (b.activityAt - a.activityAt) || (a.listIdx - b.listIdx)
+      const sameProjectAll = projectCwd ? matched.filter(s => s.inProject).toSorted(compareSessions) : []
+      const otherAll = (projectCwd ? matched.filter(s => !s.inProject) : matched).toSorted(compareSessions)
+
+      const sameProject = sameProjectAll.slice(0, limit)
+      const rem = Math.max(0, limit - sameProject.length)
+      const other = otherAll.slice(0, rem)
+      const renderedCount = sameProject.length + other.length
+      return {
+        totalCount: available.length,
+        matchedCount: matched.length,
+        renderedCount,
+        truncated: matched.length > renderedCount,
+        query: q,
+        sameProject,
+        other,
+      }
+    }
+
+    function filterLinkedSessionIds(orderedSessionIds, query, titleOf) {
+      const q = String(query ?? '').trim().toLowerCase()
+      if (!q) return orderedSessionIds
+      return orderedSessionIds.filter(sid => {
+        const title = String(titleOf?.(sid) ?? '').toLowerCase()
+        return title.includes(q) || sid.toLowerCase().includes(q)
+      })
     }
 
     function pickTaskRuntime(task, runtime, rankOf = runtimeRankOf) {
@@ -2178,7 +2857,7 @@ window.__ModuleLoader__.load({
       let kind = kindRaw
       try { kind = decodeURIComponent(kindRaw) } catch {}
       kind = kind.trim().toLowerCase()
-      if (!['canvas', 'memorial', 'file', 'image', 'url'].includes(kind)) return null
+      if (!['canvas', 'memorial', 'file', 'image', 'url', 'task'].includes(kind)) return null
       const params = new URLSearchParams(qIdx >= 0 ? rest.slice(qIdx + 1) : '')
       const ref = (params.get('ref') || '').trim()
       if (!ref) return null
@@ -2306,6 +2985,122 @@ window.__ModuleLoader__.load({
       return out
     }
 
+    function toggleMarkdownChecklistItem(md, targetIdx) {
+      if (typeof md !== 'string' || !md || targetIdx < 0) return null
+      const useCrlf = md.includes('\r\n')
+      const lines = md.replace(/\r\n?/g, '\n').split('\n')
+      let inFence = false
+      let fenceChar = ''
+      let fenceLen = 0
+      let seen = 0
+      let changed = false
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i]
+        const trimmed = line.trimStart()
+        const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
+        if (fenceMatch) {
+          const ch = fenceMatch[1][0]
+          const len = fenceMatch[1].length
+          if (!inFence) {
+            inFence = true
+            fenceChar = ch
+            fenceLen = len
+          } else if (ch === fenceChar && len >= fenceLen && trimmed.slice(len).trim() === '') {
+            inFence = false
+          }
+          continue
+        }
+        if (inFence) continue
+        const match = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\](?:\s.*|$))/.exec(line)
+        if (!match) continue
+        if (seen === targetIdx) {
+          const nextMark = match[2].toLowerCase() === 'x' ? ' ' : 'x'
+          lines[i] = `${match[1]}${nextMark}${match[3]}`
+          changed = true
+          break
+        }
+        seen += 1
+      }
+      if (!changed) return null
+      return lines.join(useCrlf ? '\r\n' : '\n')
+    }
+
+    const SKILL_TOKEN_RE = /(?:^|[\s([{"'`])\/([a-zA-Z0-9][a-zA-Z0-9._-]{1,63})(?=$|[\s.,;:!?)\]}"'`])/g
+
+    function extractTaskSkillNames(md, knownNames = null) {
+      if (typeof md !== 'string' || !md) return []
+      const lines = md.replace(/\r\n?/g, '\n').split('\n')
+      let inFence = false
+      let fenceChar = ''
+      let fenceLen = 0
+      const out = []
+      const seen = new Set()
+      for (const line of lines) {
+        const trimmed = line.trimStart()
+        const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
+        if (fenceMatch) {
+          const ch = fenceMatch[1][0]
+          const len = fenceMatch[1].length
+          if (!inFence) {
+            inFence = true
+            fenceChar = ch
+            fenceLen = len
+          } else if (ch === fenceChar && len >= fenceLen && trimmed.slice(len).trim() === '') {
+            inFence = false
+          }
+          continue
+        }
+        if (inFence) continue
+        const stripped = line.replace(/`[^`]*`/g, ' ')
+        SKILL_TOKEN_RE.lastIndex = 0
+        let m
+        while ((m = SKILL_TOKEN_RE.exec(stripped)) !== null) {
+          const name = m[1]
+          if (!name || seen.has(name)) continue
+          if (knownNames && knownNames.size > 0 && !knownNames.has(name)) continue
+          seen.add(name)
+          out.push(name)
+        }
+      }
+      return out
+    }
+
+    function insertSkillTokenIntoMarkdown(md, skillName) {
+      const clean = String(skillName ?? '').trim().replace(/^\/+/, '')
+      if (!clean) return String(md ?? '')
+      const cur = String(md ?? '')
+      if (extractTaskSkillNames(cur).includes(clean)) return cur
+      const token = `/${clean}`
+      if (!cur.trim()) return token
+      return `${cur.trimEnd()}\n\n${token}`
+    }
+
+    function removeSkillTokenFromMarkdown(md, skillName) {
+      const clean = String(skillName ?? '').trim().replace(/^\/+/, '')
+      if (!clean || typeof md !== 'string') return String(md ?? '')
+      const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const re = new RegExp(`(^|[\\s([{"'])/${escaped}(?=$|[\\s.,;:!?)\\]}"'])`, 'g')
+      return md
+        .replace(re, '$1')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    }
+
+    function buildTaskDeepLink(identifier) {
+      const id = String(identifier ?? '').trim()
+      if (!id) return ''
+      try {
+        if (typeof window !== 'undefined' && window.location?.href) {
+          const url = new URL(window.location.href)
+          url.searchParams.set('panel', 'task-board')
+          url.searchParams.set('task', id)
+          return url.toString()
+        }
+      } catch {}
+      return `dsh://task-board/${id}`
+    }
+
     function getNextLogicalStage(projectStages, currentStage) {
       if (!Array.isArray(projectStages) || projectStages.length === 0) return null
       if (currentStage && isClosedCategory(currentStage.category)) return null
@@ -2401,7 +3196,7 @@ window.__ModuleLoader__.load({
       if (category === 'completed') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none' } },
           h('circle', { cx: 8, cy: 8, r: 6.2, fill: c }),
-          h('path', { d: 'M5.2 8.2 7.1 10.1 11 6', stroke: '#fff', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+          h('path', { d: 'M5.2 8.2 7.1 10.1 11 6', stroke: 'var(--dsw-alias-label-on-color)', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }))
       }
       if (category === 'cancelled') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none' } },
@@ -2421,8 +3216,8 @@ window.__ModuleLoader__.load({
       if (priority === 'urgent') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none', color: 'var(--dsw-alias-state-error-primary)' } },
           h('rect', { x: 2, y: 2, width: 12, height: 12, rx: 3, fill: 'currentColor' }),
-          h('path', { d: 'M8 4.8v4', stroke: '#fff', strokeWidth: 1.7, strokeLinecap: 'round' }),
-          h('circle', { cx: 8, cy: 11.2, r: 0.9, fill: '#fff' }))
+          h('path', { d: 'M8 4.8v4', stroke: 'var(--dsw-alias-label-on-color)', strokeWidth: 1.7, strokeLinecap: 'round' }),
+          h('circle', { cx: 8, cy: 11.2, r: 0.9, fill: 'var(--dsw-alias-label-on-color)' }))
       }
       if (priority === 'none') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none', color: 'var(--dsw-alias-label-tertiary)' } },
@@ -2540,12 +3335,26 @@ window.__ModuleLoader__.load({
         try {
           const snap = ctx.get('sessions')?.list?.getSnapshot?.()
           if (!snap?.byId) return []
+          const sessionContexts = store.getSnapshot?.()?.sessionContexts ?? null
           const ids = Array.isArray(snap.ids) ? snap.ids : Object.keys(snap.byId)
           return ids.map(id => {
             const item = snap.byId[id]
             if (!item) return null
-            return { id, title: (item.displayTitle || item.title || '').trim(), cwd: item.cwd || '' }
-          }).filter(Boolean).slice(0, 40)
+            const projDir = snap.projectionsBySession?.[id]?.values?.workingDirectory
+              ?? item.projectionValues?.workingDirectory
+              ?? ''
+            const fallbackCwd = sessionContexts?.[id]?.cwd ?? ''
+            return {
+              id,
+              title: (item.displayTitle || item.title || '').trim(),
+              cwd: typeof item.cwd === 'string' ? item.cwd.trim() : '',
+              workingDirectory: typeof projDir === 'string' ? projDir.trim() : '',
+              fallbackCwd: typeof fallbackCwd === 'string' ? fallbackCwd.trim() : '',
+              running: Boolean(item.running),
+              blank: Boolean(item.blank),
+              updatedAt: typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt) ? item.updatedAt : 0,
+            }
+          }).filter(Boolean)
         } catch { return [] }
       }
       const retainSession = (sessionId, signal) => {
@@ -3150,6 +3959,38 @@ window.__ModuleLoader__.load({
         return specEditorPromise
       }
 
+      let detailKitCache = null
+      let detailKitPromise = null
+      const initDetailKit = mod => {
+        if (detailKitCache) return detailKitCache
+        const factory = mod?.createDetailKit ?? mod?.default?.createDetailKit
+        if (typeof factory === 'function') detailKitCache = factory()
+        return detailKitCache
+      }
+      const loadDetailKit = () => {
+        if (detailKitCache) return Promise.resolve(detailKitCache)
+        if (!detailKitPromise && typeof require.async === 'function') {
+          detailKitPromise = require.async('./client.detail.js').then(initDetailKit, err => {
+            detailKitPromise = null
+            throw err
+          })
+        }
+        return detailKitPromise ?? Promise.resolve(null)
+      }
+      function useDetailKit() {
+        const [, setTick] = React.useState(0)
+        const synced = !detailKitCache && typeof require.syncChunk === 'function'
+          ? initDetailKit(require.syncChunk('./client.detail.js'))
+          : detailKitCache
+        React.useEffect(() => {
+          if (synced) return undefined
+          let alive = true
+          void loadDetailKit().then(() => { if (alive) setTick(n => n + 1) }, () => {})
+          return () => { alive = false }
+        }, [synced])
+        return synced
+      }
+
       function SpecEditorHost({
         initialMarkdown,
         externalMarkdown,
@@ -3163,6 +4004,8 @@ window.__ModuleLoader__.load({
         onDirtyChange,
         onTelemetryChange,
         onCopyMarkdown,
+        onSplitSelectionToSubtask,
+        onPasteGithubUrl,
         onPreviewImage,
         onPickResource,
         onOpenResource,
@@ -3209,15 +4052,85 @@ window.__ModuleLoader__.load({
           onDirtyChange,
           onTelemetryChange,
           onCopyMarkdown,
+          onSplitSelectionToSubtask,
+          onPasteGithubUrl,
           onToast: showToast,
           autoFocus,
           editorApiRef,
         })
       }
 
-      function SpecMarkdownView({ text, variant = 'body', className = 'tbp-spec-md', onPreviewImage, onOpenResource }) {
+      function SpecMarkdownView({ text, variant = 'body', className = 'tbp-spec-md', onPreviewImage, onOpenResource, onToggleChecklistItem, disabled = false }) {
+        const hostRef = React.useRef(null)
+        const toggleRef = React.useRef(onToggleChecklistItem)
+        const disabledRef = React.useRef(disabled)
+        toggleRef.current = onToggleChecklistItem
+        disabledRef.current = disabled
+
+        const interactiveChecklist = typeof onToggleChecklistItem === 'function'
+
+        React.useEffect(() => {
+          const el = hostRef.current
+          if (!el || !interactiveChecklist) return
+          const boxes = Array.from(el.querySelectorAll('input[type="checkbox"]'))
+          boxes.forEach((box, idx) => {
+            box.dataset.tbpChkIdx = String(idx)
+            box.disabled = Boolean(disabledRef.current)
+            box.tabIndex = disabledRef.current ? -1 : 0
+          })
+        }, [text, interactiveChecklist, disabled])
+
+        const captureScrollers = () => {
+          const list = []
+          let cur = hostRef.current
+          while (cur && cur !== document.body && cur !== document.documentElement) {
+            const style = typeof window !== 'undefined' ? window.getComputedStyle(cur) : null
+            if (style && /(auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight) {
+              list.push([cur, cur.scrollTop])
+            }
+            cur = cur.parentElement
+          }
+          return list
+        }
+
+        const restoreScrollers = list => {
+          if (!list || list.length === 0) return
+          const apply = () => {
+            for (const [el, top] of list) {
+              if (Math.abs(el.scrollTop - top) > 1) el.scrollTop = top
+            }
+          }
+          if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+            window.requestAnimationFrame(() => {
+              apply()
+              window.requestAnimationFrame(apply)
+            })
+          } else {
+            apply()
+          }
+        }
+
+        const triggerChecklistToggle = idx => {
+          if (disabledRef.current || typeof toggleRef.current !== 'function') return
+          const scrollers = captureScrollers()
+          void Promise.resolve(toggleRef.current(idx)).finally(() => restoreScrollers(scrollers))
+          restoreScrollers(scrollers)
+        }
+
         return h('div', {
-          className,
+          ref: hostRef,
+          className: `${className}${interactiveChecklist ? ' is-chk-interactive' : ''}`,
+          onChange: e => {
+            if (!interactiveChecklist) return
+            const target = e.target
+            if (!target || target.tagName !== 'INPUT' || target.type !== 'checkbox') return
+            const rawIdx = target.dataset?.tbpChkIdx
+            if (rawIdx === undefined) return
+            const idx = Number(rawIdx)
+            if (!Number.isInteger(idx) || idx < 0) return
+            e.stopPropagation()
+            triggerChecklistToggle(idx)
+          },
           onClick: e => {
             const anchor = e.target?.closest?.('a[href]')
             const href = anchor?.getAttribute?.('href') || ''
@@ -3225,6 +4138,10 @@ window.__ModuleLoader__.load({
               e.preventDefault()
               e.stopPropagation()
               onOpenResource?.(href)
+              return
+            }
+            if (interactiveChecklist && e.target?.tagName === 'INPUT' && e.target.type === 'checkbox') {
+              e.stopPropagation()
               return
             }
             const img = e.target?.closest?.('img')
@@ -3302,6 +4219,164 @@ window.__ModuleLoader__.load({
             hit?.onSelect?.()
           },
         })
+      }
+
+      function SearchableSelectMenu({
+        trigger,
+        items = [],
+        selectedId,
+        onSelect,
+        onOpenChange,
+        searchPlaceholder,
+        emptyMessage,
+        align = 'start',
+        side = 'bottom',
+        disabled = false,
+        className,
+        listClassName = 'tbp-picker-menu',
+        maxVisibleRows = 8,
+      }) {
+        const [open, setOpen] = React.useState(false)
+        const [query, setQuery] = React.useState('')
+        const shown = open && !disabled
+
+        const setNextOpen = React.useCallback(next => {
+          const val = typeof next === 'function' ? next(open) : next
+          setOpen(val)
+          onOpenChange?.(val)
+          if (!val) setQuery('')
+        }, [open, onOpenChange])
+
+        React.useEffect(() => {
+          if (!shown) setQuery('')
+        }, [shown])
+
+        const q = query.trim().toLowerCase()
+        const filtered = React.useMemo(() => {
+          if (!shown) return []
+          const out = []
+          for (let i = 0; i < items.length; i += 1) {
+            const it = items[i]
+            if (!it) continue
+            if (it === '-') {
+              if (!q && out.length > 0) out.push({ type: 'separator', id: `sep-${i}` })
+              continue
+            }
+            if (it.type === 'label') {
+              if (!q) out.push(it)
+              continue
+            }
+            const labelStr = typeof it.searchText === 'string'
+              ? it.searchText
+              : `${typeof it.label === 'string' ? it.label : ''} ${it.keywords || ''} ${it.meta || ''}`
+            if (q && !labelStr.toLowerCase().includes(q)) continue
+            out.push({
+              id: String(it.key ?? it.id),
+              label: it.meta
+                ? h('span', { className: 'tbp-menu-row' },
+                  h('span', { className: 'tbp-menu-title' }, it.label),
+                  h('span', { className: 'tbp-menu-meta' }, it.meta))
+                : it.label,
+              icon: it.icon,
+              danger: it.danger,
+              disabled: it.disabled,
+            })
+          }
+          return out
+        }, [shown, items, q])
+
+        const handleClose = React.useCallback(() => setNextOpen(false), [setNextOpen])
+        const handleToggle = React.useCallback(e => {
+          e?.stopPropagation?.()
+          if (!disabled) setNextOpen(v => !v)
+        }, [disabled, setNextOpen])
+
+        return h(Menu, {
+          open: shown,
+          onClose: handleClose,
+          portal: true,
+          dense: true,
+          align: align === 'right' ? 'end' : align === 'left' ? 'start' : align,
+          side,
+          maxVisibleRows,
+          selection: 'check',
+          selectedId: selectedId ?? undefined,
+          className,
+          listClassName,
+          anchor: typeof trigger === 'function' ? trigger({ open: shown, toggle: handleToggle }) : trigger,
+          search: {
+            label: searchPlaceholder ?? t('searchPlaceholder'),
+            clearLabel: t('clearSearch'),
+            value: query,
+            onChange: setQuery,
+            emptyMessage: emptyMessage ?? t('pickerNoMatch'),
+            skipAutoFocusOnTouch: true,
+          },
+          items: filtered,
+          onSelect: id => {
+            setNextOpen(false)
+            const hit = items.find(it => it && it !== '-' && it.type !== 'label' && String(it.key ?? it.id) === id)
+            if (hit?.onSelect) hit.onSelect(id)
+            else onSelect?.(id)
+          },
+        })
+      }
+
+      function DetailShortcutsModal({ open, onClose }) {
+        if (!open) return null
+        const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '')
+        const mod = isMac ? '⌘' : 'Ctrl'
+        const groups = [
+          {
+            title: t('scGroupProps'),
+            rows: [
+              { label: t('scCmdPalette'), keys: [mod, 'K'] },
+              { label: t('scPrimaryAction'), keys: [mod, '↵'] },
+              { label: t('scStage'), keys: ['S'] },
+              { label: t('scPriority'), keys: ['P'] },
+              { label: t('scQuickPriority'), keys: ['1–4', '0'] },
+              { label: t('scLabels'), keys: ['L'] },
+              { label: t('scSubtask'), keys: ['C'] },
+              { label: t('scCopyId'), keys: [mod, 'Shift', 'C'] },
+              { label: t('scCopyAgentMd'), keys: [mod, 'Shift', 'M'] },
+              { label: t('scUndoAction'), keys: [mod, 'Z'] },
+            ],
+          },
+          {
+            title: t('scGroupEdit'),
+            rows: [
+              { label: t('scEditSpec'), keys: ['E'] },
+              { label: t('scSaveSpec'), keys: [mod, 'S'] },
+              { label: t('scSlashMenu'), keys: ['/'] },
+              { label: t('scReorderSubtask'), keys: ['Alt', '↑ / ↓'] },
+            ],
+          },
+          {
+            title: t('scGroupNav'),
+            rows: [
+              { label: t('scStepTasks'), keys: ['J / K', '[ / ]'] },
+              { label: t('scListQuickNew'), keys: ['N'] },
+              { label: t('scEscClose'), keys: ['Esc'] },
+              { label: t('scShortcutsHint'), keys: ['?'] },
+            ],
+          },
+        ]
+        return h(Modal, {
+          open: true,
+          title: t('detailShortcutsTitle'),
+          description: t('detailShortcutsDesc'),
+          closeLabel: t('close'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
+          onClose,
+        },
+        h('div', { className: 'tbp-sc-groups' },
+          groups.map(grp => h('div', { key: grp.title, className: 'tbp-sc-group' },
+            h('div', { className: 'tbp-sc-group-title' }, grp.title),
+            h('div', { className: 'tbp-sc-list' },
+              grp.rows.map(row => h('div', { key: row.label, className: 'tbp-sc-row' },
+                h('span', { className: 'tbp-sc-lbl' }, row.label),
+                h(KeyHint, { keys: row.keys, className: 'tbp-sc-keys' }))))))))
       }
 
       function SelectField({ id, value, options, onChange, disabled = false, placeholder = '', ariaLabel, align = 'start' }) {
@@ -3640,6 +4715,47 @@ window.__ModuleLoader__.load({
           }))
       }
 
+      function UnmetDepsBadge({ depInfo, closed = false, dragging = false }) {
+        if (closed || !depInfo || depInfo.unresolved.length === 0) return null
+        const hasCancelled = depInfo.cancelled.length > 0
+        const count = depInfo.unresolved.length
+        const chipLabel = count === 1
+          ? tf('depWaitingSingle', { id: depInfo.unresolved[0].identifier })
+          : tf('depWaitingMany', { n: count })
+        const chip = h('span', {
+          className: 'tbp-dep-chip',
+          'data-tone': hasCancelled ? 'danger' : 'warn',
+        },
+        h(hasCancelled ? IconWarningTriangleOutlineRegular : IconClockOutlineRegular, { size: 11 }),
+        h('span', null, chipLabel))
+        if (!HoverCard) {
+          const tipLines = depInfo.unresolved
+            .map(d => `${d.identifier} ${d.task.title} (${d.stage ? displayStageName(d.stage.name) : ''})`)
+            .join(' · ')
+          return wrapTip(tipLines, chip, 'top')
+        }
+        return h(HoverCard, {
+          grouped: true,
+          openDelayMs: 280,
+          disabled: dragging,
+          anchor: chip,
+          content: h('div', { className: 'tbp-hover-card tbp-dep-hover' },
+            h('div', { className: `tbp-dep-hover-head${hasCancelled ? ' is-danger' : ''}` },
+              hasCancelled
+                ? tf('depHoverCancelledTitle', { n: count })
+                : tf('depHoverTitle', { n: count })),
+            h('div', { className: 'tbp-dep-hover-list' },
+              depInfo.unresolved.map(d => h('div', {
+                key: d.id,
+                className: `tbp-dep-hover-row${d.isCancelled ? ' is-cancelled' : ''}`,
+              },
+              h('span', { className: 'tbp-stage-dot', style: { background: d.stage?.color || 'var(--tbp-t3)' } }),
+              h('span', { className: 'tbp-menu-mono' }, d.identifier),
+              h('span', { className: 'tbp-dep-hover-title' }, d.task.title),
+              d.stage ? h('span', { className: `tbp-dep-hover-stage${d.isCancelled ? ' is-cancelled' : ''}` }, displayStageName(d.stage.name)) : null)))),
+        })
+      }
+
       const TaskCard = memo(function TaskCard({
         task,
         identifier,
@@ -3651,6 +4767,7 @@ window.__ModuleLoader__.load({
         subtasks = [],
         subtasksExpanded = false,
         selectedTaskId = null,
+        tasksById,
         stageById,
         projectById,
         subtasksByParent,
@@ -3689,7 +4806,9 @@ window.__ModuleLoader__.load({
         const hasSessions = task.sessionIds.length > 0
         const linksCount = Array.isArray(task.links) ? task.links.length : 0
         const hasSubs = subtasks.length > 0
-        const hasMeta = hasSubs || showProjectBadge || Boolean(task.dueAt) || hasSessions || linksCount > 0
+        const depInfo = getTaskDependenciesInfo(task, tasksById, stageById, projectById)
+        const hasUnmetDeps = !closed && depInfo.unresolved.length > 0
+        const hasMeta = hasSubs || hasUnmetDeps || showProjectBadge || Boolean(task.dueAt) || hasSessions || linksCount > 0
         const stageItems = projectStages.map(st => ({
           key: st.id,
           label: displayStageName(st.name),
@@ -3830,6 +4949,7 @@ window.__ModuleLoader__.load({
           showProjectBadge && project ? h('span', { className: 'tbp-meta-item' },
             h('span', { className: 'tbp-dot', style: { background: project.color } }),
             project.key) : null,
+          hasUnmetDeps ? h(UnmetDepsBadge, { depInfo, closed, dragging }) : null,
           task.dueAt ? h('span', {
             className: 'tbp-meta-item',
             'data-tone': dTone ?? undefined,
@@ -4060,6 +5180,13 @@ window.__ModuleLoader__.load({
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
         const hasCustomTemplate = Boolean(normalizeKickoffTemplate(state?.settings?.kickoffPromptTemplate))
+        const depInfo = React.useMemo(() => {
+          const tMap = new Map((state?.tasks ?? []).map(tk => [tk.id, tk]))
+          const sMap = new Map((state?.stages ?? []).map(st => [st.id, st]))
+          const pMap = new Map((state?.projects ?? []).map(pr => [pr.id, pr]))
+          return getTaskDependenciesInfo(task, tMap, sMap, pMap)
+        }, [task, state])
+        const hasUnmetDeps = depInfo.unresolved.length > 0
 
         React.useEffect(() => {
           let alive = true
@@ -4134,9 +5261,22 @@ window.__ModuleLoader__.load({
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { variant: 'primary', disabled: busy, onClick: launch }, busy ? t('startingChat') : t('startLaunch'))),
+            h(Button, { variant: 'primary', disabled: busy, onClick: launch }, busy ? t('startingChat') : (hasUnmetDeps ? t('depStartAnyway') : t('startLaunch')))),
         }, h('form', { className: 'tbp-form', id: 'tbp-start-panel', onSubmit: launch },
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          hasUnmetDeps ? h('div', { className: 'tbp-dep-warn-box', role: 'status' },
+            h('div', { className: 'tbp-dep-warn-head' },
+              h(IconWarningTriangleOutlineRegular, { size: 14 }),
+              h('span', null, tf('depStartWarnDesc', { id: identifier, n: depInfo.unresolved.length }))),
+            h('div', { className: 'tbp-dep-warn-list' },
+              depInfo.unresolved.map(d => h('div', {
+                key: d.id,
+                className: `tbp-dep-warn-item${d.isCancelled ? ' is-cancelled' : ''}`,
+              },
+              h('span', { className: 'tbp-stage-dot', style: { background: d.stage?.color || 'var(--tbp-t3)' } }),
+              h('span', { className: 'tbp-menu-mono' }, d.identifier),
+              h('span', { className: 'tbp-dep-warn-item-title' }, d.task.title),
+              d.stage ? h(Tag, { tone: d.isCancelled ? 'danger' : 'neutral' }, displayStageName(d.stage.name)) : null)))) : null,
           SegmentedTabs ? h(SegmentedTabs, {
             size: 'sm',
             label: tf('startChatModalTitle', { id: identifier }),
@@ -5476,6 +6616,36 @@ window.__ModuleLoader__.load({
           (pending.missing ?? []).map(kind => h(Tag, { key: kind, tone: 'warning' }, kind))))
       }
 
+      function UnmetDepsConfirmModal({ pending, busy, onCancel, onConfirm }) {
+        if (!pending) return null
+        return h(Modal, {
+          open: true,
+          tone: 'warning',
+          title: t('depStartWarnTitle'),
+          description: tf('depStartWarnMoveDesc', {
+            id: pending.identifier,
+            n: pending.unresolved.length,
+            stage: pending.stageName,
+          }),
+          closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
+          onClose: () => { if (!busy) onCancel() },
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onCancel }, t('cancel')),
+            h(Button, { variant: 'primary', disabled: busy, onClick: onConfirm }, t('depMoveAnyway'))),
+        },
+        h('div', { className: 'tbp-dep-warn-list' },
+          pending.unresolved.map(d => h('div', {
+            key: d.id,
+            className: `tbp-dep-warn-item${d.isCancelled ? ' is-cancelled' : ''}`,
+          },
+          h('span', { className: 'tbp-stage-dot', style: { background: d.stage?.color || 'var(--tbp-t3)' } }),
+          h('span', { className: 'tbp-menu-mono' }, d.identifier),
+          h('span', { className: 'tbp-dep-warn-item-title' }, d.task.title),
+          d.stage ? h(Tag, { tone: d.isCancelled ? 'danger' : 'neutral' }, displayStageName(d.stage.name)) : null))))
+      }
+
       function NewProjectModal({ onClose, onCreated, showToast }) {
         const [name, setName] = React.useState('')
         const [key, setKey] = React.useState('')
@@ -6382,190 +7552,454 @@ window.__ModuleLoader__.load({
           }) : null)
       }
 
-      function QuickPalette({ mode, task, state, tasksById, onClose, onMutate, showToast }) {
+      function buildTaskPickerMenuEntries(model, badgeOf = null) {
+        return model.entries.map(entry => {
+          if (entry.kind === 'label') {
+            return { type: 'label', id: entry.id, text: t(entry.groupKey) }
+          }
+          const badgeText = badgeOf ? badgeOf(entry.task, entry) : null
+          const trailingText = badgeText || (entry.isClosed && entry.stage ? displayStageName(entry.stage.name) : '')
+          return {
+            id: entry.task.id,
+            icon: h('span', { className: 'tbp-stage-dot', style: { background: entry.stage?.color || 'var(--tbp-t3)' } }),
+            label: h('span', { className: `tbp-menu-row${entry.isClosed ? ' is-closed' : ''}` },
+              h('span', { className: 'tbp-menu-mono' }, entry.ident),
+              h('span', { className: 'tbp-menu-title' }, entry.task.title),
+              trailingText ? h('span', { className: 'tbp-menu-meta' }, trailingText) : null),
+          }
+        })
+      }
+
+      function buildTaskPickerFooter(model, clearLabel) {
+        const footer = []
+        if (clearLabel && model.hasSelection) {
+          footer.push({ id: '__clear__', label: clearLabel, icon: h(IconCloseOutlineRegular, { size: 13 }) })
+        }
+        let summaryText = ''
+        if (model.query) {
+          if (model.truncated) {
+            summaryText = tf('pickerFooterMatchesTruncated', { matched: model.matchedCount, shown: model.renderedCount })
+          } else if (model.matchedCount > 0) {
+            summaryText = tf('pickerFooterMatches', { matched: model.matchedCount, total: model.totalCount })
+          }
+        } else if (model.truncated) {
+          summaryText = tf('pickerFooterTruncated', { total: model.totalCount, shown: model.renderedCount })
+        } else if (model.totalCount > 8) {
+          summaryText = tf('pickerFooterTotal', { total: model.totalCount })
+        }
+        if (summaryText) {
+          footer.push({ type: 'label', id: '__summary__', text: summaryText })
+        }
+        return footer.length > 0 ? footer : undefined
+      }
+
+      function TaskPickerMenu({
+        tasks = [],
+        projects = [],
+        stages = [],
+        tasksById = null,
+        projectId = null,
+        filterByProject = true,
+        excludeTaskId = null,
+        excludeDescendantsOf = null,
+        excludedIds = null,
+        mode = 'single',
+        selectedId = null,
+        selectedIds = null,
+        boostTaskId = null,
+        badgeOf = null,
+        onSelect,
+        onToggle,
+        onClear,
+        clearLabel = null,
+        searchLabel = null,
+        emptyMessage = null,
+        noCandidatesMessage = null,
+        align = 'start',
+        side = 'bottom',
+        disabled = false,
+        keepOpenOnSelect = null,
+        minWidthFromAnchor = false,
+        className,
+        listClassName = 'tbp-picker-menu',
+        trigger = null,
+        open: controlledOpen,
+        onOpenChange,
+        anchorPoint,
+        returnFocus,
+      }) {
+        const [innerOpen, setInnerOpen] = React.useState(false)
         const [query, setQuery] = React.useState('')
-        const [activeIdx, setActiveIdx] = React.useState(0)
+        const isControlled = typeof controlledOpen === 'boolean'
+        const open = isControlled ? controlledOpen : innerOpen
+        const shown = open && !disabled
+        const isMulti = mode === 'multi'
+        const keepOpen = keepOpenOnSelect ?? isMulti
+
+        const setOpen = React.useCallback(next => {
+          const val = typeof next === 'function' ? next(open) : next
+          if (!isControlled) setInnerOpen(val)
+          onOpenChange?.(val)
+          if (!val) setQuery('')
+        }, [open, isControlled, onOpenChange])
+
+        React.useEffect(() => {
+          if (!shown) setQuery('')
+        }, [shown])
+
+        const model = React.useMemo(() => {
+          if (!shown) {
+            return {
+              totalCount: 0,
+              matchedCount: 0,
+              renderedCount: 0,
+              truncated: false,
+              hasSelection: false,
+              query: '',
+              entries: [],
+            }
+          }
+          return buildTaskPickerModel({
+            tasks,
+            projects,
+            stages,
+            tasksById,
+            projectId,
+            filterByProject,
+            excludeTaskId,
+            excludeDescendantsOf,
+            excludedIds,
+            selectedId,
+            selectedIds,
+            boostTaskId,
+            query,
+          })
+        }, [shown, tasks, projects, stages, tasksById, projectId, filterByProject, excludeTaskId, excludeDescendantsOf, excludedIds, selectedId, selectedIds, boostTaskId, query])
+
+        const items = React.useMemo(
+          () => (shown ? buildTaskPickerMenuEntries(model, badgeOf) : []),
+          [shown, model, badgeOf],
+        )
+        const footer = React.useMemo(
+          () => (shown ? buildTaskPickerFooter(model, clearLabel) : undefined),
+          [shown, model, clearLabel],
+        )
+        const selectedSet = React.useMemo(() => {
+          const set = new Set(selectedIds ?? [])
+          if (selectedId) set.add(selectedId)
+          return set
+        }, [selectedId, selectedIds])
+
+        const handleClose = React.useCallback(() => setOpen(false), [setOpen])
+        const handleToggle = React.useCallback(e => {
+          e?.stopPropagation?.()
+          if (!disabled) setOpen(v => !v)
+        }, [disabled, setOpen])
+
+        const resolvedEmpty = model.totalCount === 0
+          ? (noCandidatesMessage ?? t('taskPickerNoCandidates'))
+          : (emptyMessage ?? t('taskPickerEmpty'))
+
+        return h(Menu, {
+          open: shown,
+          onClose: handleClose,
+          portal: true,
+          dense: true,
+          align,
+          side,
+          maxVisibleRows: 8,
+          selection: 'check',
+          selectedId: isMulti ? undefined : (selectedId ?? undefined),
+          selectedIds: isMulti ? (selectedIds ?? []) : undefined,
+          minWidthFromAnchor,
+          anchor: typeof trigger === 'function' ? trigger({ open: shown, toggle: handleToggle }) : trigger,
+          anchorPoint,
+          returnFocus,
+          className,
+          listClassName,
+          search: {
+            label: searchLabel ?? t('taskPickerSearch'),
+            clearLabel: t('clearSearch'),
+            value: query,
+            onChange: setQuery,
+            emptyMessage: resolvedEmpty,
+            skipAutoFocusOnTouch: true,
+          },
+          items,
+          footer,
+          onSelect: id => {
+            if (id === '__clear__') {
+              if (!keepOpen) setOpen(false)
+              if (onClear) void onClear()
+              else void onSelect?.(null)
+              return
+            }
+            if (!keepOpen) setOpen(false)
+            if (isMulti) {
+              const nextSelected = !selectedSet.has(id)
+              if (onToggle) void onToggle(id, nextSelected)
+              else void onSelect?.(id)
+              return
+            }
+            if (id !== selectedId) void onSelect?.(id)
+          },
+        })
+      }
+
+      function SessionLinkMenu({
+        excludeSessionIds = [],
+        projectCwd = '',
+        runtime = null,
+        onSelect,
+        disabled = false,
+        align = 'end',
+        side = 'bottom',
+        className,
+        trigger,
+      }) {
+        const [open, setOpen] = React.useState(false)
+        const [query, setQuery] = React.useState('')
+        const shown = open && !disabled
+
+        React.useEffect(() => {
+          if (!shown) setQuery('')
+        }, [shown])
+
+        const rawSessions = shown && typeof listRecentSessions === 'function' ? listRecentSessions() : []
+        const model = React.useMemo(() => {
+          if (!shown) {
+            return {
+              totalCount: 0,
+              matchedCount: 0,
+              renderedCount: 0,
+              truncated: false,
+              query: '',
+              sameProject: [],
+              other: [],
+            }
+          }
+          return buildSessionLinkModel({
+            sessions: rawSessions,
+            excludeSessionIds,
+            projectCwd,
+            runtime,
+            query,
+          })
+        }, [shown, rawSessions, excludeSessionIds, projectCwd, runtime, query])
+
+        const projectBase = pathBaseName(projectCwd)
+        const renderSessionItem = (s, inProjGroup) => {
+          const dotState = dotStateOf(s.runtime)
+          const ago = s.activityAt ? formatAgo(s.activityAt) : ''
+          const showDir = s.dirBase && (!inProjGroup || s.dirBase !== projectBase)
+          const metaText = [showDir ? s.dirBase : '', ago].filter(Boolean).join(' · ')
+          return {
+            id: s.id,
+            icon: h(StateDot, { state: dotState, size: dotState === 'ongoing' ? undefined : 8 }),
+            label: h('span', { className: 'tbp-menu-row' },
+              h('span', { className: `tbp-menu-title${s.title ? '' : ' is-mono'}` }, s.title || s.id),
+              metaText ? h('span', { className: 'tbp-menu-meta' }, metaText) : null),
+          }
+        }
+
+        const items = []
+        if (shown) {
+          if (model.sameProject.length > 0) {
+            items.push({ type: 'label', id: '__grp_proj__', text: t('sessionGroupProject') })
+            for (const s of model.sameProject) items.push(renderSessionItem(s, true))
+          }
+          if (model.other.length > 0) {
+            if (model.sameProject.length > 0) {
+              items.push({ type: 'label', id: '__grp_other__', text: t('sessionGroupOther') })
+            }
+            for (const s of model.other) items.push(renderSessionItem(s, false))
+          }
+        }
+
+        let footerText = ''
+        if (shown) {
+          if (model.query) {
+            if (model.truncated) {
+              footerText = tf('sessionFooterMatchesTruncated', { matched: model.matchedCount, shown: model.renderedCount })
+            } else if (model.matchedCount > 0) {
+              footerText = tf('sessionFooterMatches', { matched: model.matchedCount, total: model.totalCount })
+            }
+          } else if (model.truncated) {
+            footerText = tf('sessionFooterTruncated', { total: model.totalCount, shown: model.renderedCount })
+          } else if (model.totalCount > 8) {
+            footerText = tf('sessionFooterTotalFilter', { total: model.totalCount })
+          } else if (model.totalCount > 0) {
+            footerText = tf('sessionFooterTotal', { total: model.totalCount })
+          }
+        }
+        const footer = footerText ? [{ type: 'label', id: '__sess_summary__', text: footerText }] : undefined
+
+        const handleClose = React.useCallback(() => {
+          setOpen(false)
+          setQuery('')
+        }, [])
+        const handleToggle = React.useCallback(e => {
+          e?.stopPropagation?.()
+          if (!disabled) setOpen(v => !v)
+        }, [disabled])
+
+        return h(Menu, {
+          open: shown,
+          onClose: handleClose,
+          portal: true,
+          dense: true,
+          align,
+          side,
+          maxVisibleRows: 8,
+          className,
+          listClassName: 'tbp-picker-menu',
+          anchor: typeof trigger === 'function' ? trigger({ open: shown, toggle: handleToggle }) : trigger,
+          search: {
+            label: t('sessionPickerSearch'),
+            clearLabel: t('clearSearch'),
+            value: query,
+            onChange: setQuery,
+            emptyMessage: model.totalCount === 0 ? t('noAvailableChats') : t('noMatchingChats'),
+            skipAutoFocusOnTouch: true,
+          },
+          items,
+          footer,
+          onSelect: id => {
+            setOpen(false)
+            setQuery('')
+            void onSelect?.(id)
+          },
+        })
+      }
+
+      function QuickPalette({ mode, task, state, tasksById, anchorPoint, returnFocus, onClose, onMutate, showToast }) {
+        const [query, setQuery] = React.useState('')
+
+        React.useEffect(() => {
+          setQuery('')
+        }, [mode, task.id])
 
         const q = query.trim().toLowerCase()
         const projectStages = React.useMemo(() => stagesForProject(state, task.projectId), [state, task.projectId])
         const availLabels = React.useMemo(() => labelsForProject(state, task.projectId), [state, task.projectId])
 
-        const items = React.useMemo(() => {
-          if (mode === 'stage') {
-            return projectStages
-              .filter(s => !q || s.name.toLowerCase().includes(q) || displayStageName(s.name).toLowerCase().includes(q))
-              .map(s => ({
-                key: s.id,
-                label: displayStageName(s.name),
-                active: s.id === task.statusId,
-                icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
-                run: async () => {
-                  await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: s.id })
-                  onClose()
-                },
-              }))
-          }
-          if (mode === 'priority') {
-            return PRIORITY_ORDER
-              .filter(p => !q || t(`prio_${p}`).toLowerCase().includes(q) || p.includes(q))
-              .map(p => ({
-                key: p,
-                label: t(`prio_${p}`),
-                active: p === task.priority,
-                icon: h(PriorityIcon, { priority: p, size: 12 }),
-                run: async () => {
-                  await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority: p })
-                  onClose()
-                },
-              }))
-          }
-          if (mode === 'parent') {
-            const proj = state.projects.find(p => p.id === task.projectId)
-            const out = [{
-              key: '__none__',
-              label: t('noParent'),
-              active: !task.parentTaskId,
-              icon: h(IconCloseOutlineRegular, { size: 12 }),
-              run: async () => {
-                await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, parentTaskId: null })
-                onClose()
-              },
-            }]
-            const cands = state.tasks
-              .filter(tk => tk.id !== task.id && tk.projectId === task.projectId && !isDescendant(tasksById, tk.id, task.id))
-              .toSorted((a, b) => b.updatedAt - a.updatedAt)
-            for (const c of cands) {
-              const ident = `${proj?.key ?? 'TASK'}-${c.number}`
-              if (q && !ident.toLowerCase().includes(q) && !c.title.toLowerCase().includes(q)) continue
-              out.push({
-                key: c.id,
-                label: `${ident} · ${c.title}`,
-                active: c.id === task.parentTaskId,
-                icon: h(IconChecklistOutlineRegular, { size: 12 }),
-                run: async () => {
-                  await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, parentTaskId: c.id })
-                  onClose()
-                },
-              })
-            }
-            return out.slice(0, 40)
-          }
-          const matched = availLabels
+        if (mode === 'parent') {
+          return h(TaskPickerMenu, {
+            open: true,
+            onOpenChange: next => { if (!next) onClose() },
+            anchorPoint,
+            returnFocus,
+            tasks: state.tasks,
+            projects: state.projects,
+            stages: state.stages,
+            tasksById,
+            projectId: task.projectId,
+            filterByProject: true,
+            excludeTaskId: task.id,
+            excludeDescendantsOf: task.id,
+            selectedId: task.parentTaskId ?? null,
+            clearLabel: t('clearParent'),
+            searchLabel: `${t('palette_parent')} · ${task.title.slice(0, 24)}`,
+            onSelect: nextParentId => {
+              void onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, parentTaskId: nextParentId })
+            },
+          })
+        }
+
+        let items = []
+        if (mode === 'stage') {
+          items = projectStages
+            .filter(s => !q || s.name.toLowerCase().includes(q) || displayStageName(s.name).toLowerCase().includes(q))
+            .map(s => ({
+              id: s.id,
+              label: displayStageName(s.name),
+              icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+            }))
+        } else if (mode === 'priority') {
+          items = PRIORITY_ORDER
+            .filter(p => !q || t(`prio_${p}`).toLowerCase().includes(q) || p.includes(q))
+            .map(p => ({
+              id: p,
+              label: t(`prio_${p}`),
+              icon: h(PriorityIcon, { priority: p, size: 12 }),
+            }))
+        } else {
+          items = availLabels
             .filter(l => !q || l.name.toLowerCase().includes(q))
-            .map(l => {
-              const has = task.labelIds.includes(l.id)
-              return {
-                key: l.id,
-                label: l.name,
-                active: has,
-                icon: h('span', { className: 'tbp-dot', style: { background: l.color } }),
-                tail: has ? h(IconChecklistOutlineRegular, { size: 12 }) : null,
-                run: async () => {
-                  const nextIds = has ? task.labelIds.filter(id => id !== l.id) : [...task.labelIds, l.id]
-                  await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, labelIds: nextIds })
-                },
-              }
-            })
+            .map(l => ({
+              id: l.id,
+              label: l.name,
+              icon: h('span', { className: 'tbp-dot', style: { background: l.color } }),
+            }))
           const exact = availLabels.some(l => l.name.toLowerCase() === q)
           if (q && !exact) {
-            matched.push({
-              key: '__create__',
+            items.push({
+              id: '__create__',
               label: tf('paletteCreateLabel', { name: query.trim() }),
-              icon: h(IconPlusOutlineRegular, { size: 12 }),
-              run: async () => {
-                const ok = await onMutate({
-                  action: 'update_task',
-                  taskId: task.id,
-                  expectedVersion: task.version,
-                  addLabels: [query.trim()],
-                  autoCreateLabels: true,
-                })
+              icon: h(IconPlusOutlineRegular, { size: 13 }),
+            })
+          }
+        }
+
+        return h(Menu, {
+          open: true,
+          onClose,
+          portal: true,
+          dense: true,
+          maxVisibleRows: 8,
+          selection: 'check',
+          selectedId: mode === 'stage' ? task.statusId : mode === 'priority' ? task.priority : undefined,
+          selectedIds: mode === 'labels' ? task.labelIds : undefined,
+          anchor: null,
+          anchorPoint,
+          returnFocus,
+          listClassName: 'tbp-picker-menu',
+          search: {
+            label: `${t(`palette_${mode}`)} · ${task.title.slice(0, 24)}`,
+            clearLabel: t('clearSearch'),
+            value: query,
+            onChange: setQuery,
+            emptyMessage: t('paletteEmpty'),
+            skipAutoFocusOnTouch: true,
+          },
+          items,
+          onSelect: id => {
+            if (mode === 'stage') {
+              onClose()
+              if (id !== task.statusId) {
+                void onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: id })
+              }
+              return
+            }
+            if (mode === 'priority') {
+              onClose()
+              if (id !== task.priority) {
+                void onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority: id })
+              }
+              return
+            }
+            if (id === '__create__') {
+              const name = query.trim()
+              if (!name) return
+              void onMutate({
+                action: 'update_task',
+                taskId: task.id,
+                expectedVersion: task.version,
+                addLabels: [name],
+                autoCreateLabels: true,
+              }).then(ok => {
                 if (ok) {
                   setQuery('')
                   showToast(t('labelCreated'))
                 }
-              },
-            })
-          }
-          return matched
-        }, [mode, projectStages, availLabels, q, query, task, state, tasksById, onMutate, onClose, showToast])
-
-        React.useEffect(() => {
-          setActiveIdx(0)
-        }, [q, mode])
-
-        const onKeyDown = e => {
-          if (isComposingEvent(e)) return
-          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return }
-          if (e.key === 'ArrowDown') {
-            e.preventDefault()
-            setActiveIdx(i => (items.length ? (i + 1) % items.length : 0))
-            return
-          }
-          if (e.key === 'ArrowUp') {
-            e.preventDefault()
-            setActiveIdx(i => (items.length ? (i - 1 + items.length) % items.length : 0))
-            return
-          }
-          if (e.key === 'Enter' && items[activeIdx]) {
-            e.preventDefault()
-            void items[activeIdx].run()
-          }
-        }
-
-        const paletteBody = h('div', {
-          className: 'tbp-palette-inner',
-          onKeyDown,
-        },
-        h('div', { className: 'tbp-palette-head' },
-          h('span', null, `${t(`palette_${mode}`)} · ${task.title.slice(0, 32)}`),
-          h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('close'), icon: h(IconCloseOutlineRegular, { size: 13 }), onClick: onClose })),
-        h(Input, {
-          className: 'tbp-input',
-          value: query,
-          placeholder: t('paletteFilter'),
-          'aria-label': t('paletteFilter'),
-          'data-modal-autofocus': true,
-          onChange: e => setQuery(e.target.value),
-        }),
-        h('div', { className: 'tbp-palette-list', role: 'listbox' },
-          items.map((item, idx) => h('button', {
-            key: item.key,
-            type: 'button',
-            role: 'option',
-            'aria-selected': idx === activeIdx,
-            className: 'tbp-pop-item',
-            'data-active': idx === activeIdx || item.active ? 'true' : undefined,
-            onMouseEnter: () => setActiveIdx(idx),
-            onClick: () => void item.run(),
+              })
+              return
+            }
+            const has = task.labelIds.includes(id)
+            const nextIds = has ? task.labelIds.filter(x => x !== id) : [...task.labelIds, id]
+            void onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, labelIds: nextIds })
           },
-          item.icon,
-          h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, item.label),
-          item.tail ?? null))),
-        h('div', { className: 'tbp-palette-foot' },
-          h('span', { className: 'tbp-palette-hint' }, h(KeyHint, { keys: ['↑', '↓'] }), t('paletteHintNav')),
-          h('span', { className: 'tbp-palette-hint' }, h(KeyHint, { keys: ['↵'] }), t('paletteHintSelect')),
-          h('span', { className: 'tbp-palette-hint' }, h(KeyHint, { keys: ['Esc'] }), t('paletteHintClose'))))
-
-        if (Modal) {
-          return h(Modal, {
-            open: true,
-            headless: true,
-            title: t(`palette_${mode}`),
-            className: 'tbp-modal tbp-palette-modal',
-            contentClassName: 'tbp-palette-content',
-            onClose,
-          }, paletteBody)
-        }
-
-        return h('div', { className: 'tbp-palette-backdrop', onClick: onClose },
-          h('div', {
-            className: 'tbp-palette',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': t(`palette_${mode}`),
-            onClick: e => e.stopPropagation(),
-          }, paletteBody))
+        })
       }
 
       function EmbeddedSessionPane({
@@ -6573,6 +8007,7 @@ window.__ModuleLoader__.load({
         sessionId,
         onSelectSessionId,
         runtime,
+        projectCwd = '',
         SessionProvider,
         renderSlot,
         onOpenSession,
@@ -6582,15 +8017,22 @@ window.__ModuleLoader__.load({
       }) {
         const canEmbed = Boolean(SessionProvider && typeof renderSlot === 'function' && typeof retainSession === 'function' && convSlot)
         const sessionIds = task?.sessionIds ?? []
+        const orderedSessionIds = React.useMemo(
+          () => sortLinkedSessionIds(sessionIds, task?.primarySessionId, runtime),
+          [sessionIds, task?.primarySessionId, runtime],
+        )
         const activeSessionId = sessionId && sessionIds.includes(sessionId)
           ? sessionId
-          : (task?.primarySessionId && sessionIds.includes(task.primarySessionId) ? task.primarySessionId : (sessionIds[0] ?? null))
+          : (task?.primarySessionId && sessionIds.includes(task.primarySessionId) ? task.primarySessionId : (orderedSessionIds[0] ?? null))
 
         const views = useConversationViews()
         const [activeView, setActiveView] = React.useState('chat')
         const [retention, setRetention] = React.useState({ status: 'idle' })
         const [retryNonce, setRetryNonce] = React.useState(0)
-        const [linkOpen, setLinkOpen] = React.useState(false)
+        const [switchOpen, setSwitchOpen] = React.useState(false)
+        const [switchQuery, setSwitchQuery] = React.useState('')
+        const [isNarrowBar, setIsNarrowBar] = React.useState(false)
+        const barRef = React.useRef(null)
 
         const defaultView = views.some(v => v.id === 'chat') ? 'chat' : (views[0]?.id ?? 'chat')
         const effectiveView = views.length === 0
@@ -6602,6 +8044,39 @@ window.__ModuleLoader__.load({
             setActiveView(defaultView)
           }
         }, [views, activeView, defaultView])
+
+        React.useEffect(() => {
+          setSwitchOpen(false)
+          setSwitchQuery('')
+        }, [task?.id])
+
+        const hasSessions = orderedSessionIds.length > 0
+        React.useEffect(() => {
+          if (!hasSessions) return undefined
+          const el = barRef.current
+          const updateWidth = width => {
+            if (typeof width === 'number' && width > 0) {
+              setIsNarrowBar(width < EMBED_BAR_NARROW_PX)
+            } else if (typeof window !== 'undefined' && typeof window.innerWidth === 'number') {
+              setIsNarrowBar(window.innerWidth <= 520)
+            }
+          }
+          updateWidth(el?.getBoundingClientRect?.().width ?? 0)
+          if (el && typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(entries => {
+              const w = entries[0]?.contentRect?.width ?? el.getBoundingClientRect?.().width ?? 0
+              updateWidth(w)
+            })
+            ro.observe(el)
+            return () => ro.disconnect()
+          }
+          if (typeof window !== 'undefined') {
+            const onResize = () => updateWidth(el?.getBoundingClientRect?.().width ?? 0)
+            window.addEventListener('resize', onResize)
+            return () => window.removeEventListener('resize', onResize)
+          }
+          return undefined
+        }, [hasSessions])
 
         React.useEffect(() => {
           if (!activeSessionId || !canEmbed) {
@@ -6654,11 +8129,7 @@ window.__ModuleLoader__.load({
           }
         }, [retention.status, retention.sessionId, activeSessionId, activeRtState, activeRtReason])
 
-        const recentSessions = linkOpen && typeof listRecentSessions === 'function'
-          ? listRecentSessions().filter(s => !sessionIds.includes(s.id))
-          : []
-
-        if (sessionIds.length === 0) {
+        if (orderedSessionIds.length === 0) {
           return h('div', { className: 'tbp-embed' },
             h('div', { className: 'tbp-embed-empty' },
               h(IconNewChatOutlineRegular, { size: 24 }),
@@ -6672,64 +8143,119 @@ window.__ModuleLoader__.load({
                   icon: h(IconPlayOutlineRegular, { size: 13 }),
                   onClick: () => onOpenStartChat(task, { stayOnBoard: true }),
                 }, t('startChatBrief')),
-                h(Menu, {
-                  open: linkOpen,
-                  onClose: () => setLinkOpen(false),
-                  portal: true,
-                  dense: true,
+                h(SessionLinkMenu, {
+                  excludeSessionIds: sessionIds,
+                  projectCwd,
+                  runtime,
+                  disabled: busy,
                   align: 'start',
-                  anchor: h(Button, {
+                  onSelect: id => void onLinkSession?.(task, id),
+                  trigger: ({ toggle }) => h(Button, {
                     size: 'sm',
                     variant: 'outline',
                     disabled: busy,
                     icon: h(IconLinkOutlineRegular, { size: 13 }),
-                    onClick: () => setLinkOpen(v => !v),
+                    onClick: toggle,
                   }, t('linkExistingChat')),
-                  items: recentSessions.length > 0
-                    ? recentSessions.slice(0, 20).map(s => ({ id: s.id, label: s.title || s.id }))
-                    : [{ id: '__empty__', label: t('noAvailableChats'), disabled: true }],
-                  onSelect: id => {
-                    setLinkOpen(false)
-                    if (id !== '__empty__') void onLinkSession?.(task, id)
-                  },
                 }))))
         }
 
         const singleTitle = activeSessionId ? (sessionTitleOf(activeSessionId) || activeSessionId.slice(0, 12)) : ''
+        const activeIsPrimary = Boolean(activeSessionId && activeSessionId === task?.primarySessionId)
+        const activeIsStale = Boolean(activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true && activeRt?.binding?.staleGate !== 'off')
+        const useDropdownSwitcher = orderedSessionIds.length > EMBED_TABS_MAX || (orderedSessionIds.length > 1 && isNarrowBar)
+        const filteredSwitchIds = useDropdownSwitcher && switchOpen
+          ? filterLinkedSessionIds(orderedSessionIds, switchQuery, sessionTitleOf)
+          : []
 
         return h('div', { className: 'tbp-embed' },
-          h('div', { className: 'tbp-embed-bar' },
+          h('div', { ref: barRef, className: 'tbp-embed-bar' },
             h('div', {
               className: 'tbp-embed-sessions',
-              role: sessionIds.length > 1 ? 'tablist' : undefined,
-              'aria-label': sessionIds.length > 1 ? t('sectionChats') : undefined,
+              role: !useDropdownSwitcher && orderedSessionIds.length > 1 ? 'tablist' : undefined,
+              'aria-label': !useDropdownSwitcher && orderedSessionIds.length > 1 ? t('sectionChats') : undefined,
             },
-            sessionIds.length > 1
-              ? sessionIds.map(sid => {
-                const rt = runtime?.[sid] ?? { state: 'idle' }
-                const sTitle = sessionTitleOf(sid)
-                const label = sTitle || sid.slice(0, 8)
-                const selected = sid === activeSessionId
-                const isStale = rt.binding?.taskId === task?.id && rt.binding?.stale === true && rt.binding?.staleGate !== 'off'
-                return h('button', {
-                  key: sid,
+            useDropdownSwitcher
+              ? h(Menu, {
+                open: switchOpen,
+                onClose: () => { setSwitchOpen(false); setSwitchQuery('') },
+                portal: true,
+                dense: true,
+                align: 'start',
+                maxVisibleRows: 8,
+                selection: 'check',
+                selectedId: activeSessionId ?? undefined,
+                className: 'tbp-embed-switcher-wrap',
+                listClassName: 'tbp-picker-menu',
+                anchor: h('button', {
                   type: 'button',
-                  role: 'tab',
-                  className: 'tbp-embed-tab',
-                  'aria-selected': selected,
-                  title: sTitle || sid,
-                  onClick: () => onSelectSessionId?.(sid),
+                  className: 'tbp-embed-switcher',
+                  title: sessionTitleOf(activeSessionId) || activeSessionId || '',
+                  'aria-haspopup': 'menu',
+                  'aria-expanded': switchOpen,
+                  'aria-label': tf('sessionSwitchLabel', { n: orderedSessionIds.length }),
+                  onClick: () => setSwitchOpen(v => !v),
                 },
-                h(StateDot, { state: dotStateOf(rt), size: rt.state === 'running' ? undefined : 7 }),
-                h('span', { className: 'tbp-embed-tab-txt' }, label),
-                isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null)
-              })
-              : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
-                h(StateDot, { state: dotStateOf(activeRt), size: activeRtState === 'running' ? undefined : 7 }),
+                h(StateDot, { state: dotStateOf(activeRt), size: activeRtState === 'running' ? undefined : 8 }),
                 h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
-                activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true && activeRt?.binding?.staleGate !== 'off'
-                  ? h(Tag, { tone: 'warning' }, t('specStaleBadge'))
-                  : null),
+                activeIsPrimary && !isNarrowBar ? h('span', { className: 'tbp-embed-primary-tag' }, t('primarySession')) : null,
+                activeIsStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
+                h('span', { className: 'tbp-embed-count' }, orderedSessionIds.length),
+                h(IconChevronDownOutlineRegular, { size: 12, className: 'tbp-embed-chev' })),
+                search: {
+                  label: t('sessionSwitchSearch'),
+                  clearLabel: t('clearSearch'),
+                  value: switchQuery,
+                  onChange: setSwitchQuery,
+                  emptyMessage: t('noMatchingChats'),
+                  skipAutoFocusOnTouch: true,
+                },
+                items: filteredSwitchIds.map(sid => {
+                  const rt = runtime?.[sid] ?? { state: 'idle' }
+                  const sTitle = sessionTitleOf(sid)
+                  const isPrimary = sid === task?.primarySessionId
+                  const isStale = rt.binding?.taskId === task?.id && rt.binding?.stale === true && rt.binding?.staleGate !== 'off'
+                  const dotState = dotStateOf(rt)
+                  return {
+                    id: sid,
+                    icon: h(StateDot, { state: dotState, size: dotState === 'ongoing' ? undefined : 8 }),
+                    label: h('span', { className: 'tbp-menu-row' },
+                      h('span', { className: `tbp-menu-title${sTitle ? '' : ' is-mono'}` }, sTitle || sid),
+                      isPrimary ? h('span', { className: 'tbp-menu-badge' }, t('primarySession')) : null,
+                      isStale ? h('span', { className: 'tbp-menu-badge is-warn' }, t('specStaleBadge')) : null),
+                  }
+                }),
+                footer: [{ type: 'label', id: '__switch_cnt__', text: tf('sessionSwitchFooter', { n: orderedSessionIds.length }) }],
+                onSelect: sid => {
+                  setSwitchOpen(false)
+                  setSwitchQuery('')
+                  onSelectSessionId?.(sid)
+                },
+              })
+              : orderedSessionIds.length > 1
+                ? orderedSessionIds.map(sid => {
+                  const rt = runtime?.[sid] ?? { state: 'idle' }
+                  const sTitle = sessionTitleOf(sid)
+                  const label = sTitle || sid.slice(0, 8)
+                  const selected = sid === activeSessionId
+                  const isStale = rt.binding?.taskId === task?.id && rt.binding?.stale === true && rt.binding?.staleGate !== 'off'
+                  return h('button', {
+                    key: sid,
+                    type: 'button',
+                    role: 'tab',
+                    className: 'tbp-embed-tab',
+                    'aria-selected': selected,
+                    title: sTitle || sid,
+                    onClick: () => onSelectSessionId?.(sid),
+                  },
+                  h(StateDot, { state: dotStateOf(rt), size: rt.state === 'running' ? undefined : 7 }),
+                  h('span', { className: 'tbp-embed-tab-txt' }, label),
+                  isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null)
+                })
+                : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
+                  h(StateDot, { state: dotStateOf(activeRt), size: activeRtState === 'running' ? undefined : 7 }),
+                  h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
+                  activeIsStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null),
             wrapTip(t('newLinkedChat'), h('button', {
               type: 'button',
               className: 'tbp-btn',
@@ -6823,19 +8349,18 @@ window.__ModuleLoader__.load({
           wrapLabel: t('mdWrap'),
           unwrapLabel: t('mdUnwrap'),
         }), [])
-        const detailDocLabels = typeof useDetailDocumentLabels === 'function'
-          ? useDetailDocumentLabels({
-            title: target.title || preview?.name || t('previewTitle'),
-            loading: t('previewLoading'),
-            retry: t('retry'),
-            copy: t('mdCopyCode'),
-            copied: t('mdCopiedCode'),
-            codeBlock: t('mdCodeLabel'),
-            wrap: t('mdWrap'),
-            unwrap: t('mdUnwrap'),
-            footnotes: t('mdFootnotes'),
-          })
-          : null
+        const useDetailLabels = typeof useDetailDocumentLabels === 'function' ? useDetailDocumentLabels : () => null
+        const detailDocLabels = useDetailLabels({
+          title: target.title || preview?.name || t('previewTitle'),
+          loading: t('previewLoading'),
+          retry: t('retry'),
+          copy: t('mdCopyCode'),
+          copied: t('mdCopiedCode'),
+          codeBlock: t('mdCodeLabel'),
+          wrap: t('mdWrap'),
+          unwrap: t('mdUnwrap'),
+          footnotes: t('mdFootnotes'),
+        })
         const jsonTreeLabels = React.useMemo(() => ({
           copyValue: t('jsonCopyValue'),
           copyJson: t('jsonCopyJson'),
@@ -7407,15 +8932,18 @@ window.__ModuleLoader__.load({
       }) {
         const [open, setOpen] = React.useState(false)
         const [query, setQuery] = React.useState('')
+        const [activeIdx, setActiveIdx] = React.useState(-1)
         const [confirmDelId, setConfirmDelId] = React.useState(null)
         const [pos, setPos] = React.useState(null)
         const triggerRef = React.useRef(null)
         const popRef = React.useRef(null)
+        const listRef = React.useRef(null)
         const inputRef = React.useRef(null)
 
         const closePopover = React.useCallback((returnFocus = false) => {
           setOpen(false)
           setQuery('')
+          setActiveIdx(-1)
           setConfirmDelId(null)
           if (returnFocus) triggerRef.current?.focus({ preventScroll: true })
         }, [])
@@ -7480,11 +9008,29 @@ window.__ModuleLoader__.load({
           ? availLabels.filter(l => l.name.toLowerCase().includes(lower))
           : availLabels
         const exactMatch = lower ? availLabels.find(l => l.name.toLowerCase() === lower) ?? null : null
+        const canCreateRow = Boolean(trimmed && !exactMatch)
+        const navCount = filtered.length + (canCreateRow ? 1 : 0)
         const confirmDelLabel = confirmDelId ? availLabels.find(l => l.id === confirmDelId) ?? null : null
         const confirmOtherCount = confirmDelLabel ? countOtherTasks(confirmDelLabel.id) : 0
 
+        React.useEffect(() => {
+          if (!open) { setActiveIdx(-1); return }
+          setActiveIdx(navCount > 0 ? 0 : -1)
+        }, [open, query, navCount])
+
+        React.useEffect(() => {
+          if (!open || activeIdx < 0 || !listRef.current) return
+          const rowEl = listRef.current.querySelector(`[data-lbl-idx="${activeIdx}"]`)
+          rowEl?.scrollIntoView?.({ block: 'nearest' })
+        }, [open, activeIdx])
+
         const handleSubmitQuery = async () => {
-          if (!trimmed || busy) return
+          if (busy) return
+          if (activeIdx >= 0 && activeIdx < filtered.length) {
+            await onToggle(filtered[activeIdx].id)
+            return
+          }
+          if (!trimmed) return
           if (exactMatch) {
             await onToggle(exactMatch.id)
             setQuery('')
@@ -7516,6 +9062,12 @@ window.__ModuleLoader__.load({
                 e.preventDefault()
                 e.stopPropagation()
                 closePopover(true)
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                if (navCount > 0) setActiveIdx(i => (i + 1) % navCount)
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                if (navCount > 0) setActiveIdx(i => (i <= 0 ? navCount - 1 : i - 1))
               } else if (e.key === 'Enter') {
                 e.preventDefault()
                 void handleSubmitQuery()
@@ -7538,17 +9090,19 @@ window.__ModuleLoader__.load({
                 if (ok) setConfirmDelId(null)
               },
             }, t('delete')))) : null,
-        h('div', { className: 'tbp-lbl-pop-list' },
+        h('div', { ref: listRef, className: 'tbp-lbl-pop-list' },
           filtered.length === 0 && !trimmed
             ? h('div', { className: 'tbp-lbl-pop-empty' }, t('specLabelEmpty'))
-            : filtered.map(lbl => {
+            : filtered.map((lbl, idx) => {
               const selected = selectedIds.includes(lbl.id)
-              return h('div', { key: lbl.id, className: `tbp-lbl-pop-row${selected ? ' is-selected' : ''}` },
+              const active = idx === activeIdx
+              return h('div', { key: lbl.id, 'data-lbl-idx': idx, className: `tbp-lbl-pop-row${selected ? ' is-selected' : ''}${active ? ' is-active' : ''}` },
                 h('button', {
                   type: 'button',
                   className: 'tbp-lbl-pop-toggle',
                   disabled: busy,
                   'aria-pressed': selected,
+                  onMouseEnter: () => setActiveIdx(idx),
                   onClick: () => void onToggle(lbl.id),
                 },
                 h('span', { className: 'tbp-label-dot', style: { '--lbl-c': lbl.color } }),
@@ -7565,11 +9119,16 @@ window.__ModuleLoader__.load({
                   },
                 }, h(IconTrashOutlineRegular, { size: 11 })), 'top'))
             })),
-        trimmed && !exactMatch ? h('button', {
+        canCreateRow ? h('button', {
           type: 'button',
-          className: 'tbp-lbl-pop-create',
+          className: `tbp-lbl-pop-create${activeIdx === filtered.length ? ' is-active' : ''}`,
           disabled: busy,
-          onClick: () => void handleSubmitQuery(),
+          onMouseEnter: () => setActiveIdx(filtered.length),
+          onClick: async () => {
+            if (!trimmed || busy) return
+            const ok = await onCreateAndAdd(trimmed)
+            if (ok) setQuery('')
+          },
         }, h(IconPlusOutlineRegular, { size: 12 }), tf('specLabelCreateRow', { name: trimmed })) : null) : null
 
         return h(React.Fragment, null,
@@ -7600,12 +9159,16 @@ window.__ModuleLoader__.load({
         capabilities,
         variant = 'drawer',
         railOpen = true,
+        isNarrowSpec = false,
         initialEditSpec = false,
         editSpecNonce = 0,
         onSpecDirtyChange,
         onSpecSaveStateChange,
+        onDetailSaveStateChange,
         onActiveSpecChange,
         workspaceApiRef,
+        detailActionsRef,
+        showInlineSaveBadge = false,
         onOpenSpecView,
         onPreviewImage,
         canEmbedChat = false,
@@ -7614,10 +9177,16 @@ window.__ModuleLoader__.load({
         onFocusEmbeddedSession,
         onSelectTask,
         onOpenStartChat,
-        onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
         onDeleteTask,
+        detailKit = null,
+        pushUndo = null,
+        primaryAction = null,
+        primaryActionLabel = '',
+        primaryBusy = false,
+        onRunPrimary = null,
+        onCopyId = null,
         showToast,
         className = 'tbp-drawer-body',
       }) {
@@ -7626,34 +9195,49 @@ window.__ModuleLoader__.load({
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
         const identifier = `${project?.key ?? 'TASK'}-${task.number}`
         const parentTask = task.parentTaskId ? tasksById.get(task.parentTaskId) ?? null : null
+        const parentProj = parentTask ? (state.projects.find(p => p.id === parentTask.projectId) ?? project) : null
         const projectStages = React.useMemo(() => stagesForProject(state, task.projectId), [state, task.projectId])
         const availLabels = React.useMemo(() => labelsForProject(state, task.projectId), [state, task.projectId])
         const stageById = React.useMemo(() => new Map(state.stages.map(s => [s.id, s])), [state.stages])
-        const currentStage = stageById.get(task.statusId) ?? null
-        const isClosedTask = Boolean(currentStage && isClosedCategory(currentStage.category))
-        const pipelineStages = React.useMemo(
-          () => projectStages.filter(s => s.category !== 'cancelled'),
-          [projectStages],
-        )
-        const nextLogicalStage = React.useMemo(
-          () => getNextLogicalStage(projectStages, currentStage),
-          [projectStages, currentStage],
-        )
-        const taskRt = getTaskRuntime(task, runtime)
+        const [optimisticTask, setOptimisticTask] = React.useState(null)
+        const [optimisticSubtasks, setOptimisticSubtasks] = React.useState({})
 
-        const subtasks = React.useMemo(
+        const effStatusId = optimisticTask && Object.hasOwn(optimisticTask, 'statusId') ? optimisticTask.statusId : task.statusId
+        const effPriority = optimisticTask && Object.hasOwn(optimisticTask, 'priority') ? optimisticTask.priority : task.priority
+        const effDueAt = optimisticTask && Object.hasOwn(optimisticTask, 'dueAt') ? optimisticTask.dueAt : task.dueAt
+        const effLabelIds = optimisticTask && Object.hasOwn(optimisticTask, 'labelIds') ? optimisticTask.labelIds : task.labelIds
+
+        const currentStage = stageById.get(effStatusId) ?? null
+        const isClosedTask = Boolean(currentStage && isClosedCategory(currentStage.category))
+
+        const rawSubtasks = React.useMemo(
           () => state.tasks
             .filter(tk => tk.parentTaskId === task.id)
             .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt)),
           [state.tasks, task.id],
         )
+        const [subtaskOrderOverride, setSubtaskOrderOverride] = React.useState(null)
+        const [dragSubId, setDragSubId] = React.useState(null)
+        const [dragOverSubId, setDragOverSubId] = React.useState(null)
+        const subtasks = React.useMemo(() => {
+          const base = rawSubtasks.map(sub => (optimisticSubtasks[sub.id] ? { ...sub, ...optimisticSubtasks[sub.id] } : sub))
+          if (!Array.isArray(subtaskOrderOverride) || subtaskOrderOverride.length === 0) return base
+          const rank = new Map(subtaskOrderOverride.map((id, idx) => [id, idx]))
+          return base.toSorted((a, b) => {
+            const ra = rank.has(a.id) ? rank.get(a.id) : 9999
+            const rb = rank.has(b.id) ? rank.get(b.id) : 9999
+            return ra - rb
+          })
+        }, [rawSubtasks, optimisticSubtasks, subtaskOrderOverride])
         const subtasksDone = subtasks.filter(s => stageById.get(s.statusId)?.category === 'completed').length
 
         const [title, setTitle] = React.useState(task.title)
         const [activeSpecMd, setActiveSpecMd] = React.useState(task.description)
         const [specSaveState, setSpecSaveState] = React.useState('idle')
+        const [detailSaveState, setDetailSaveState] = React.useState('idle')
         const [specDirty, setSpecDirty] = React.useState(false)
         const [specTelemetry, setSpecTelemetry] = React.useState(null)
+        const [drawerEditingSpec, setDrawerEditingSpec] = React.useState(false)
         const [confirmReload, setConfirmReload] = React.useState(false)
         const [confirmUnlinkTarget, setConfirmUnlinkTarget] = React.useState(null)
         const [editorNonce, setEditorNonce] = React.useState(0)
@@ -7662,13 +9246,20 @@ window.__ModuleLoader__.load({
         const [pendingProjectId, setPendingProjectId] = React.useState(null)
         const [subtaskComposerOpen, setSubtaskComposerOpen] = React.useState(false)
         const [newSubtaskText, setNewSubtaskText] = React.useState('')
+        const [editingSubId, setEditingSubId] = React.useState(null)
+        const [editingSubTitle, setEditingSubTitle] = React.useState('')
         const [noteComposerOpen, setNoteComposerOpen] = React.useState(false)
         const [noteText, setNoteText] = React.useState('')
         const [editNoteId, setEditNoteId] = React.useState(null)
         const [editNoteText, setEditNoteText] = React.useState('')
         const [confirmDelNoteId, setConfirmDelNoteId] = React.useState(null)
         const [confirmDelSubId, setConfirmDelSubId] = React.useState(null)
-        const [linkChatOpen, setLinkChatOpen] = React.useState(false)
+        const [sessionsExpanded, setSessionsExpanded] = React.useState(false)
+        const [collapsedSections, setCollapsedSections] = React.useState({})
+        const [compactMoreOpen, setCompactMoreOpen] = React.useState(false)
+        const [availSkills, setAvailSkills] = React.useState([])
+        const [skillsLoading, setSkillsLoading] = React.useState(false)
+        const [skillsLoadedKey, setSkillsLoadedKey] = React.useState('')
         const [pickerState, setPickerState] = React.useState(null)
         const [previewTarget, setPreviewTarget] = React.useState(null)
         const [canvasPreviewTarget, setCanvasPreviewTarget] = React.useState(null)
@@ -7689,8 +9280,13 @@ window.__ModuleLoader__.load({
         const [confirmPublishSpec, setConfirmPublishSpec] = React.useState(null)
         const [asBuiltPreview, setAsBuiltPreview] = React.useState(null)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
+        const [pendingUnmetDepsStart, setPendingUnmetDepsStart] = React.useState(null)
         const [busy, setBusy] = React.useState(false)
         const [hardBusy, setHardBusy] = React.useState(false)
+        const [smartPasteItem, setSmartPasteItem] = React.useState(null)
+        const [smartPasteBusy, setSmartPasteBusy] = React.useState(false)
+        const [wideContainerOk, setWideContainerOk] = React.useState(false)
+        const [activeHeadingIdx, setActiveHeadingIdx] = React.useState(0)
 
         const lastTaskIdRef = React.useRef(task.id)
         const latestVersionRef = React.useRef(task.version)
@@ -7699,15 +9295,25 @@ window.__ModuleLoader__.load({
         const saveFlightRef = React.useRef({ inFlight: false, pending: null, waiters: [] })
         const autosaveTimerRef = React.useRef(null)
         const savedBadgeTimerRef = React.useRef(null)
+        const detailSavedTimerRef = React.useRef(null)
+        const titleDebounceRef = React.useRef(null)
         const asBuiltFlashTimerRef = React.useRef(null)
+        const smartPasteTimerRef = React.useRef(null)
         const specSaveStateRef = React.useRef('idle')
+        const detailSaveStateRef = React.useRef('idle')
         const isSpecLayoutRef = React.useRef(isSpecLayout)
+        const drawerEditingSpecRef = React.useRef(drawerEditingSpec)
         const titleRef = React.useRef(title)
         const baseTitleRef = React.useRef(task.title)
         const savingTitleRef = React.useRef(false)
         const titleInputRef = React.useRef(null)
+        const titleSentinelRef = React.useRef(null)
+        const scrollContainerRef = React.useRef(null)
+        const specBodyRef = React.useRef(null)
+        const depAddTriggerRef = React.useRef(null)
         const editorApiRef = React.useRef(null)
         const subtaskInputRef = React.useRef(null)
+        const subRenameInputRef = React.useRef(null)
         const noteInputRef = React.useRef(null)
         const editNoteInputRef = React.useRef(null)
         const noteFileInputRef = React.useRef(null)
@@ -7716,7 +9322,6 @@ window.__ModuleLoader__.load({
         const evFileInputRef = React.useRef(null)
         const specSecRef = React.useRef(null)
         const subtasksSecRef = React.useRef(null)
-        const acceptanceSecRef = React.useRef(null)
         const evidencesSecRef = React.useRef(null)
         const chatsSecRef = React.useRef(null)
         const linksSecRef = React.useRef(null)
@@ -7724,6 +9329,11 @@ window.__ModuleLoader__.load({
 
         titleRef.current = title
         isSpecLayoutRef.current = isSpecLayout
+        drawerEditingSpecRef.current = drawerEditingSpec
+
+        const isSectionCollapsed = key => Boolean(collapsedSections[key])
+        const toggleSection = key => setCollapsedSections(prev => ({ ...prev, [key]: !prev[key] }))
+        const expandSection = key => setCollapsedSections(prev => (prev[key] ? { ...prev, [key]: false } : prev))
 
         const clearSpecTimers = React.useCallback(() => {
           if (autosaveTimerRef.current) {
@@ -7734,11 +9344,39 @@ window.__ModuleLoader__.load({
             clearTimeout(savedBadgeTimerRef.current)
             savedBadgeTimerRef.current = null
           }
+          if (detailSavedTimerRef.current) {
+            clearTimeout(detailSavedTimerRef.current)
+            detailSavedTimerRef.current = null
+          }
+          if (titleDebounceRef.current) {
+            clearTimeout(titleDebounceRef.current)
+            titleDebounceRef.current = null
+          }
           if (asBuiltFlashTimerRef.current) {
             clearTimeout(asBuiltFlashTimerRef.current)
             asBuiltFlashTimerRef.current = null
           }
         }, [])
+
+        const markDetailSaveState = React.useCallback(next => {
+          if (detailSavedTimerRef.current) {
+            clearTimeout(detailSavedTimerRef.current)
+            detailSavedTimerRef.current = null
+          }
+          detailSaveStateRef.current = next
+          setDetailSaveState(next)
+          onDetailSaveStateChange?.(next)
+          if (next === 'saved') {
+            detailSavedTimerRef.current = setTimeout(() => {
+              detailSavedTimerRef.current = null
+              if (detailSaveStateRef.current === 'saved') {
+                detailSaveStateRef.current = 'idle'
+                setDetailSaveState('idle')
+                onDetailSaveStateChange?.('idle')
+              }
+            }, 2200)
+          }
+        }, [onDetailSaveStateChange])
 
         const updateSpecSaveState = React.useCallback(next => {
           if (savedBadgeTimerRef.current) {
@@ -7748,6 +9386,9 @@ window.__ModuleLoader__.load({
           specSaveStateRef.current = next
           setSpecSaveState(next)
           onSpecSaveStateChange?.(next)
+          if (next === 'saving' || next === 'saved' || next === 'error') {
+            markDetailSaveState(next)
+          }
           const dirty = next === 'dirty' || next === 'saving' || next === 'error' || next === 'conflict'
           setSpecDirty(dirty)
           onSpecDirtyChange?.(dirty)
@@ -7761,7 +9402,7 @@ window.__ModuleLoader__.load({
               }
             }, 2400)
           }
-        }, [onSpecDirtyChange, onSpecSaveStateChange])
+        }, [markDetailSaveState, onSpecDirtyChange, onSpecSaveStateChange])
 
         const waitForSpecFlight = React.useCallback(() => {
           if (!saveFlightRef.current.inFlight) return Promise.resolve()
@@ -7874,7 +9515,7 @@ window.__ModuleLoader__.load({
           autosaveTimerRef.current = setTimeout(() => {
             autosaveTimerRef.current = null
             void flushSpecSave()
-          }, 1200)
+          }, 900)
         }, [flushSpecSave, onActiveSpecChange, updateSpecSaveState])
 
         const handleEditorDirtyChange = React.useCallback(dirty => {
@@ -7882,6 +9523,22 @@ window.__ModuleLoader__.load({
             updateSpecSaveState('idle')
           }
         }, [updateSpecSaveState])
+
+        const handleToggleReadChecklist = React.useCallback(async idx => {
+          if (hardBusy) return
+          const baseMd = draftDescRef.current ?? task.description ?? ''
+          const nextMd = toggleMarkdownChecklistItem(baseMd, idx)
+          if (nextMd === null || nextMd === baseMd) return
+          draftDescRef.current = nextMd
+          setActiveSpecMd(nextMd)
+          onActiveSpecChange?.(nextMd)
+          const ok = await flushSpecSave(nextMd)
+          if (!ok) {
+            draftDescRef.current = lastSavedDescRef.current
+            setActiveSpecMd(lastSavedDescRef.current)
+            onActiveSpecChange?.(lastSavedDescRef.current)
+          }
+        }, [flushSpecSave, hardBusy, onActiveSpecChange, task.description])
 
         React.useEffect(() => {
           if (isSpecLayout && initialEditSpec) {
@@ -7896,7 +9553,7 @@ window.__ModuleLoader__.load({
         React.useEffect(() => () => {
           clearSpecTimers()
           if (
-            isSpecLayoutRef.current
+            (isSpecLayoutRef.current || drawerEditingSpecRef.current)
             && draftDescRef.current !== lastSavedDescRef.current
             && specSaveStateRef.current !== 'conflict'
             && !saveFlightRef.current.inFlight
@@ -7910,7 +9567,8 @@ window.__ModuleLoader__.load({
           }
           onSpecDirtyChange?.(false)
           onSpecSaveStateChange?.('idle')
-        }, [clearSpecTimers, onSpecDirtyChange, onSpecSaveStateChange])
+          onDetailSaveStateChange?.('idle')
+        }, [clearSpecTimers, onDetailSaveStateChange, onSpecDirtyChange, onSpecSaveStateChange])
 
         React.useEffect(() => {
           if (lastTaskIdRef.current !== task.id) {
@@ -7924,8 +9582,12 @@ window.__ModuleLoader__.load({
             setTitle(task.title)
             setActiveSpecMd(task.description)
             onActiveSpecChange?.(task.description)
+            setOptimisticTask(null)
+            setOptimisticSubtasks({})
             setSpecTelemetry(null)
+            setDrawerEditingSpec(false)
             updateSpecSaveState('idle')
+            markDetailSaveState('idle')
             setConfirmReload(false)
             setConfirmUnlinkTarget(null)
             setConflict(false)
@@ -7933,11 +9595,15 @@ window.__ModuleLoader__.load({
             setPendingProjectId(null)
             setSubtaskComposerOpen(false)
             setNewSubtaskText('')
+            setEditingSubId(null)
+            setEditingSubTitle('')
             setNoteComposerOpen(false)
             setNoteText('')
             setEditNoteId(null)
             setConfirmDelNoteId(null)
             setConfirmDelSubId(null)
+            setSessionsExpanded(false)
+            setCompactMoreOpen(false)
             setPickerState(null)
             setPreviewTarget(null)
             setCanvasPreviewTarget(null)
@@ -7953,6 +9619,7 @@ window.__ModuleLoader__.load({
             setNoteUploading(false)
             setAsBuiltFlash(false)
             setPendingForceComplete(null)
+            setPendingUnmetDepsStart(null)
           } else {
             const titleWasDirty = titleRef.current.trim() !== baseTitleRef.current
             baseTitleRef.current = task.title
@@ -7980,15 +9647,30 @@ window.__ModuleLoader__.load({
               }
             }
           }
-        }, [task.id, task.version, task.title, task.description, clearSpecTimers, onActiveSpecChange, updateSpecSaveState])
+        }, [task.id, task.version, task.title, task.description, clearSpecTimers, markDetailSaveState, onActiveSpecChange, updateSpecSaveState])
 
         const mutate = React.useCallback(async (op, toastMsg = null) => {
-          const isMoveOp = Boolean(op && (op.action === 'update_task' || op.action === 'move_task') && op.statusId && op.forceComplete !== true)
+          const isMoveOp = Boolean(op && (op.action === 'update_task' || op.action === 'move_task') && op.statusId)
           if (isMoveOp) {
             const targetTask = tasksById.get(op.taskId) ?? (op.taskId === task.id ? task : null)
             const curSt = targetTask ? stageById.get(targetTask.statusId) : null
             const nextSt = stageById.get(op.statusId)
-            if (targetTask && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
+            if (targetTask && nextSt?.category === 'started' && curSt?.category === 'unstarted' && op._confirmUnmetDeps !== true) {
+              const pMap = new Map(state.projects.map(p => [p.id, p]))
+              const dInfo = getTaskDependenciesInfo(targetTask, tasksById, stageById, pMap)
+              if (dInfo.unresolved.length > 0) {
+                const targetProj = pMap.get(op.projectId ?? targetTask.projectId)
+                setPendingUnmetDepsStart({
+                  op,
+                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
+                  stageName: displayStageName(nextSt.name),
+                  unresolved: dInfo.unresolved,
+                  toastMsg,
+                })
+                return false
+              }
+            }
+            if (targetTask && op.forceComplete !== true && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
               const missing = getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId)
               if (missing.length > 0) {
                 const targetProj = state.projects.find(p => p.id === (op.projectId ?? targetTask.projectId))
@@ -8004,7 +9686,10 @@ window.__ModuleLoader__.load({
             }
           }
           setBusy(true)
-          let nextOp = op
+          markDetailSaveState('saving')
+          let nextOp = op && Object.hasOwn(op, '_confirmUnmetDeps')
+            ? Object.fromEntries(Object.entries(op).filter(([k]) => k !== '_confirmUnmetDeps'))
+            : op
           if (nextOp && nextOp.taskId === task.id && (nextOp.action === 'update_task' || nextOp.action === 'delete_task' || nextOp.action === 'publish_spec' || nextOp.action === 'add_evidence' || nextOp.action === 'delete_evidence')) {
             await waitForSpecFlight()
             if (Object.hasOwn(nextOp, 'expectedVersion')) {
@@ -8015,6 +9700,7 @@ window.__ModuleLoader__.load({
           setBusy(false)
           if (!res.ok) {
             if (res.code === 'missing_evidences' && nextOp && nextOp.forceComplete !== true) {
+              markDetailSaveState('idle')
               const targetTask = tasksById.get(nextOp.taskId) ?? (nextOp.taskId === task.id ? task : null)
               const nextSt = nextOp.statusId ? stageById.get(nextOp.statusId) : null
               const targetProj = targetTask ? state.projects.find(p => p.id === (nextOp.projectId ?? targetTask.projectId)) : null
@@ -8030,8 +9716,10 @@ window.__ModuleLoader__.load({
             }
             if (isConflictResult(res)) {
               setConflict(true)
-              if (isSpecLayoutRef.current) updateSpecSaveState('conflict')
+              markDetailSaveState('error')
+              if (isSpecLayoutRef.current || drawerEditingSpecRef.current) updateSpecSaveState('conflict')
             } else {
+              markDetailSaveState('error')
               showToast(`${t('opFailed')}: ${res.message}`, 'error')
             }
             return false
@@ -8045,9 +9733,22 @@ window.__ModuleLoader__.load({
             }
           }
           setConflict(false)
+          markDetailSaveState('saved')
           if (toastMsg) showToast(toastMsg)
           return true
-        }, [task, state, tasksById, stageById, identifier, waitForSpecFlight, showToast, updateSpecSaveState])
+        }, [task, state, tasksById, stageById, identifier, markDetailSaveState, waitForSpecFlight, showToast, updateSpecSaveState])
+
+        const mutateTaskOptimistic = React.useCallback(async (patch, op, toastMsg = null) => {
+          setOptimisticTask(prev => ({ ...prev, ...patch }))
+          const ok = await mutate(op, toastMsg)
+          setOptimisticTask(prev => {
+            if (!prev) return null
+            const next = { ...prev }
+            for (const key of Object.keys(patch)) delete next[key]
+            return Object.keys(next).length > 0 ? next : null
+          })
+          return ok
+        }, [mutate])
 
         const titleDirty = title.trim() !== task.title
 
@@ -8056,7 +9757,7 @@ window.__ModuleLoader__.load({
           if (!el) return
           const resize = () => {
             el.style.height = '0px'
-            el.style.height = `${Math.max(el.scrollHeight + el.offsetHeight - el.clientHeight, isSpecLayout ? 40 : 30)}px`
+            el.style.height = `${Math.max(el.scrollHeight + el.offsetHeight - el.clientHeight, isSpecLayout ? 40 : 34)}px`
           }
           resize()
           const raf = typeof window !== 'undefined' && window.requestAnimationFrame ? window.requestAnimationFrame(resize) : 0
@@ -8075,10 +9776,14 @@ window.__ModuleLoader__.load({
         }, [title, task.id, isSpecLayout])
 
         const saveTitle = React.useCallback(async () => {
+          if (titleDebounceRef.current) {
+            clearTimeout(titleDebounceRef.current)
+            titleDebounceRef.current = null
+          }
           if (savingTitleRef.current) return true
           const trimmed = titleRef.current.trim()
           if (!trimmed) { setTitle(task.title); return true }
-          if (trimmed === task.title) return true
+          if (trimmed === baseTitleRef.current) return true
           savingTitleRef.current = true
           try {
             const ok = await mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, title: trimmed })
@@ -8092,6 +9797,30 @@ window.__ModuleLoader__.load({
             savingTitleRef.current = false
           }
         }, [mutate, task.id, task.title])
+
+        const handleTitleChange = e => {
+          const next = e.target.value.replace(/[\r\n]+/g, ' ')
+          setTitle(next)
+          if (titleDebounceRef.current) clearTimeout(titleDebounceRef.current)
+          if (next.trim() && next.trim() !== baseTitleRef.current) {
+            titleDebounceRef.current = setTimeout(() => {
+              titleDebounceRef.current = null
+              void saveTitle()
+            }, 650)
+          }
+        }
+
+        const focusBodyFromTitle = React.useCallback(() => {
+          if (isSpecLayoutRef.current) {
+            editorApiRef.current?.focus?.('start')
+            return
+          }
+          setDrawerEditingSpec(true)
+          const raf = typeof window !== 'undefined' && window.requestAnimationFrame
+            ? window.requestAnimationFrame(() => editorApiRef.current?.focus?.('start'))
+            : 0
+          if (!raf) editorApiRef.current?.focus?.('start')
+        }, [])
 
         const copySpecDraft = React.useCallback(async () => {
           const text = String(editorApiRef.current?.getMarkdown?.() ?? draftDescRef.current ?? '')
@@ -8126,7 +9855,10 @@ window.__ModuleLoader__.load({
             setActiveSpecMd(fresh.description)
             onActiveSpecChange?.(fresh.description)
           }
+          setOptimisticTask(null)
+          setOptimisticSubtasks({})
           updateSpecSaveState('idle')
+          markDetailSaveState('idle')
           setEditorNonce(n => n + 1)
           setConflict(false)
           setExternalNotice(false)
@@ -8142,12 +9874,13 @@ window.__ModuleLoader__.load({
         }
 
         const advanceToStage = React.useCallback(async targetStage => {
-          if (!targetStage || targetStage.id === task.statusId || busy) return false
-          return mutate(
+          if (!targetStage || targetStage.id === effStatusId || busy) return false
+          return mutateTaskOptimistic(
+            { statusId: targetStage.id },
             { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: targetStage.id },
             tf('specMovedStage', { stage: displayStageName(targetStage.name) }),
           )
-        }, [busy, mutate, task.id, task.statusId])
+        }, [busy, effStatusId, mutateTaskOptimistic, task.id])
 
         const executePublishSpec = React.useCallback(async () => {
           if (syncSpecBusy || hardBusy) return false
@@ -8175,7 +9908,7 @@ window.__ModuleLoader__.load({
           setSyncSpecBusy(true)
           try {
             await saveTitle()
-            if (isSpecLayoutRef.current) {
+            if (isSpecLayoutRef.current || drawerEditingSpecRef.current) {
               const saved = await flushSpecSave()
               if (!saved) return false
             }
@@ -8214,7 +9947,7 @@ window.__ModuleLoader__.load({
               setActiveSpecMd(updated.description ?? '')
               onActiveSpecChange?.(updated.description ?? '')
               setEditorNonce(n => n + 1)
-              if (isSpecLayoutRef.current) {
+              if (isSpecLayoutRef.current || drawerEditingSpecRef.current) {
                 if (typeof window !== 'undefined' && window.requestAnimationFrame) {
                   window.requestAnimationFrame(() => {
                     window.requestAnimationFrame(() => {
@@ -8227,8 +9960,6 @@ window.__ModuleLoader__.load({
                 specSecRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
                 if (typeof window !== 'undefined' && window.requestAnimationFrame) {
                   window.requestAnimationFrame(() => {
-                    const mdEl = specSecRef.current?.querySelector?.('.tbp-spec-preview-md')
-                    if (mdEl) mdEl.scrollTop = mdEl.scrollHeight
                     setAsBuiltFlash(true)
                     if (asBuiltFlashTimerRef.current) clearTimeout(asBuiltFlashTimerRef.current)
                     asBuiltFlashTimerRef.current = setTimeout(() => {
@@ -8254,7 +9985,7 @@ window.__ModuleLoader__.load({
           setAsBuiltBusy(true)
           try {
             await saveTitle()
-            if (isSpecLayoutRef.current) {
+            if (isSpecLayoutRef.current || drawerEditingSpecRef.current) {
               const saved = await flushSpecSave()
               if (!saved) return false
             }
@@ -8273,6 +10004,20 @@ window.__ModuleLoader__.load({
             setAsBuiltBusy(false)
           }
         }, [asBuiltBusy, hardBusy, saveTitle, flushSpecSave, task.id, showToast])
+
+        const openSubtaskComposer = React.useCallback(() => {
+          expandSection('subtasks')
+          setSubtaskComposerOpen(true)
+          const focusNow = () => {
+            subtasksSecRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+            subtaskInputRef.current?.focus({ preventScroll: true })
+          }
+          if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+            window.requestAnimationFrame(focusNow)
+          } else {
+            focusNow()
+          }
+        }, [])
 
         React.useEffect(() => {
           if (!workspaceApiRef) return
@@ -8293,19 +10038,309 @@ window.__ModuleLoader__.load({
             advanceToStage,
             publishSpec: handlePublishSpec,
             generateAsBuilt: handleGenerateAsBuilt,
-            focusEditor: () => editorApiRef.current?.focus?.(),
+            focusEditor: pos => editorApiRef.current?.focus?.(pos),
+            openSubtaskComposer,
           }
           return () => {
             if (workspaceApiRef) workspaceApiRef.current = null
           }
-        }, [workspaceApiRef, saveTitle, flushSpecSave, copySpecMarkdown, copySpecDraft, advanceToStage, handlePublishSpec, handleGenerateAsBuilt])
+        }, [workspaceApiRef, saveTitle, flushSpecSave, copySpecMarkdown, copySpecDraft, advanceToStage, handlePublishSpec, handleGenerateAsBuilt, openSubtaskComposer])
+
+        React.useEffect(() => {
+          setSubtaskOrderOverride(null)
+          setSmartPasteItem(null)
+          setActiveHeadingIdx(0)
+          if (smartPasteTimerRef.current) {
+            clearTimeout(smartPasteTimerRef.current)
+            smartPasteTimerRef.current = null
+          }
+        }, [task.id])
+
+        React.useEffect(() => () => {
+          if (smartPasteTimerRef.current) clearTimeout(smartPasteTimerRef.current)
+        }, [])
+
+        React.useEffect(() => {
+          if (!isSpecLayout) {
+            setWideContainerOk(false)
+            return undefined
+          }
+          const el = specBodyRef.current
+          const measure = () => {
+            const w = el?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0)
+            setWideContainerOk(w >= 1120)
+          }
+          measure()
+          if (el && typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(measure)
+            ro.observe(el)
+            return () => ro.disconnect()
+          }
+          if (typeof window !== 'undefined') {
+            window.addEventListener('resize', measure)
+            return () => window.removeEventListener('resize', measure)
+          }
+          return undefined
+        }, [isSpecLayout])
+
+        const handleChangeDueDate = React.useCallback(async nextDue => {
+          const prevDue = effDueAt ?? null
+          const cleanNext = nextDue || null
+          if (cleanNext === prevDue) return
+          const ok = await mutateTaskOptimistic(
+            { dueAt: cleanNext },
+            { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, dueAt: cleanNext },
+          )
+          if (ok && pushUndo) {
+            pushUndo({
+              label: t('undoDueChanged'),
+              undoOp: { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, dueAt: prevDue },
+            })
+          }
+        }, [effDueAt, mutateTaskOptimistic, task.id, pushUndo])
+
+        const handleSplitSelectionToSubtask = React.useCallback(async ({ title: subTitle, description: subDesc = '' }) => {
+          const cleanTitle = String(subTitle ?? '').trim()
+          if (!cleanTitle) return null
+          const defaultStage = projectStages.find(s => s.category === 'unstarted') ?? projectStages[0]
+          const res = await execOp({
+            action: 'create_task',
+            projectId: task.projectId,
+            parentTaskId: task.id,
+            title: cleanTitle,
+            ...(subDesc ? { description: subDesc } : {}),
+            ...(defaultStage ? { statusId: defaultStage.id } : {}),
+          })
+          if (!res.ok) {
+            showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            return null
+          }
+          const created = res.data?.result?.task ?? null
+          const ident = res.data?.result?.identifier
+            ?? (created ? `${project?.key ?? 'TASK'}-${created.number}` : '')
+          expandSection('subtasks')
+          if (created?.id && pushUndo) {
+            pushUndo({
+              label: tf('undoSubtaskSplit', { id: ident || cleanTitle }),
+              undoOp: { action: 'delete_task', taskId: created.id, expectedVersion: created.version ?? 1 },
+            })
+          } else {
+            showToast(tf('undoSubtaskSplit', { id: ident || cleanTitle }))
+          }
+          return created ? { id: created.id, identifier: ident, title: created.title } : null
+        }, [projectStages, task.projectId, task.id, project?.key, pushUndo, showToast])
+
+        const handleSmartPasteGithub = React.useCallback(rawText => {
+          const parsed = detailKit?.extractGithubUrlFromText?.(rawText)
+          if (!parsed) return
+          const existingLinks = Array.isArray(task.links) ? task.links : []
+          if (existingLinks.some(l => l.ref === parsed.url)) return
+          setSmartPasteItem(parsed)
+          if (smartPasteTimerRef.current) clearTimeout(smartPasteTimerRef.current)
+          smartPasteTimerRef.current = setTimeout(() => {
+            setSmartPasteItem(null)
+            smartPasteTimerRef.current = null
+          }, 6000)
+        }, [detailKit, task.links])
+
+        const handleAttachSmartPaste = React.useCallback(async item => {
+          if (!item || smartPasteBusy) return
+          setSmartPasteBusy(true)
+          try {
+            const res = await execOp({
+              action: 'link_resource',
+              taskId: task.id,
+              kind: 'github',
+              ref: item.url,
+              title: item.title,
+              subtype: item.subtype,
+            })
+            if (res.ok) {
+              expandSection('links')
+              setSmartPasteItem(null)
+              if (smartPasteTimerRef.current) {
+                clearTimeout(smartPasteTimerRef.current)
+                smartPasteTimerRef.current = null
+              }
+              showToast(t('linkAdded'))
+            } else {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            }
+          } finally {
+            setSmartPasteBusy(false)
+          }
+        }, [smartPasteBusy, task.id, showToast])
+
+        const handleReorderSubtask = React.useCallback(async (fromIdx, toIdx) => {
+          if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= subtasks.length || toIdx >= subtasks.length) return
+          const nextList = [...subtasks]
+          const [moved] = nextList.splice(fromIdx, 1)
+          nextList.splice(toIdx, 0, moved)
+          const nextOrderIds = nextList.map(s => s.id)
+          const prevOrderIds = subtasks.map(s => s.id)
+          setSubtaskOrderOverride(nextOrderIds)
+          const neighbor = nextList[toIdx > fromIdx ? toIdx - 1 : toIdx + 1]
+          if (neighbor && neighbor.statusId === moved.statusId) {
+            const stagePeers = state.tasks
+              .filter(tk => tk.statusId === moved.statusId && tk.id !== moved.id)
+              .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
+            const neighborStageIdx = stagePeers.findIndex(tk => tk.id === neighbor.id)
+            if (neighborStageIdx >= 0) {
+              const targetPos = toIdx > fromIdx ? neighborStageIdx + 1 : neighborStageIdx
+              const prevPos = moved.position
+              const ok = await mutate({
+                action: 'update_task',
+                taskId: moved.id,
+                expectedVersion: moved.version,
+                position: targetPos,
+              })
+              if (ok) {
+                setSubtaskOrderOverride(null)
+                if (pushUndo) {
+                  pushUndo({
+                    label: t('undoSubtaskReordered'),
+                    undoOp: { action: 'update_task', taskId: moved.id, expectedVersion: moved.version, position: prevPos },
+                  })
+                }
+              } else {
+                setSubtaskOrderOverride(prevOrderIds)
+              }
+            }
+          }
+        }, [subtasks, state.tasks, mutate, pushUndo])
+
+        const handleDeleteSubtaskOptimistic = React.useCallback(async (sub, subIdent) => {
+          if (!sub || busy) return
+          const ok = await mutate({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version })
+          if (!ok) return
+          setConfirmDelSubId(null)
+          if (pushUndo) {
+            pushUndo({
+              label: tf('undoSubtaskDeleted', { id: subIdent }),
+              undoOp: {
+                action: 'create_task',
+                projectId: sub.projectId,
+                parentTaskId: sub.parentTaskId ?? task.id,
+                title: sub.title,
+                description: sub.description || '',
+                statusId: sub.statusId,
+                priority: sub.priority || 'none',
+                ...(sub.dueAt ? { dueAt: sub.dueAt } : {}),
+                ...(Array.isArray(sub.labelIds) && sub.labelIds.length > 0 ? { labelIds: sub.labelIds } : {}),
+              },
+            })
+          } else {
+            showToast(t('taskDeleted'))
+          }
+        }, [busy, mutate, pushUndo, task.id, showToast])
+
+        React.useEffect(() => {
+          if (!detailActionsRef) return undefined
+          detailActionsRef.current = {
+            openSubtaskComposer,
+            openDepPicker: () => depAddTriggerRef.current?.click?.(),
+            setDueDate: next => void handleChangeDueDate(next),
+            publishSpec: () => void handlePublishSpec(),
+            flushSpec: () => flushSpecSave(),
+            getActiveMarkdown: () => editorApiRef.current?.getMarkdown?.() ?? draftDescRef.current ?? task.description ?? '',
+            focusEditor: () => {
+              if (isSpecLayoutRef.current) editorApiRef.current?.focus?.()
+              else {
+                setDrawerEditingSpec(true)
+                if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+                  window.requestAnimationFrame(() => editorApiRef.current?.focus?.())
+                }
+              }
+            },
+            dismissLayer: () => {
+              if (smartPasteItem) { setSmartPasteItem(null); return true }
+              if (editorApiRef.current?.dismissFloating?.()) return true
+              if (editingSubId) { setEditingSubId(null); setEditingSubTitle(''); return true }
+              if (subtaskComposerOpen && !newSubtaskText.trim()) { setSubtaskComposerOpen(false); return true }
+              if (evComposerOpen) { setEvComposerOpen(false); setEvEditId(null); return true }
+              if (editNoteId) { setEditNoteId(null); setEditNoteText(''); return true }
+              if (noteComposerOpen && !noteText.trim()) { setNoteComposerOpen(false); return true }
+              if (drawerEditingSpec) {
+                void flushSpecSave().then(() => setDrawerEditingSpec(false))
+                return true
+              }
+              return false
+            },
+          }
+          return () => {
+            if (detailActionsRef) detailActionsRef.current = null
+          }
+        }, [
+          detailActionsRef, openSubtaskComposer, handleChangeDueDate, handlePublishSpec, flushSpecSave,
+          task.description, smartPasteItem, editingSubId, subtaskComposerOpen, newSubtaskText,
+          evComposerOpen, editNoteId, noteComposerOpen, noteText, drawerEditingSpec,
+        ])
+
+        const skillContextKey = `${task.projectId || ''}|${project?.cwd || ''}|${activeSessionId || ''}`
+        const loadAvailableSkills = React.useCallback(async () => {
+          if (skillsLoadedKey === skillContextKey && availSkills.length > 0) return
+          setSkillsLoading(true)
+          try {
+            const list = await fetchAvailableSkills({
+              projectId: task.projectId,
+              cwd: project?.cwd || '',
+              sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || '',
+            })
+            setAvailSkills(Array.isArray(list) ? list : [])
+            setSkillsLoadedKey(skillContextKey)
+          } finally {
+            setSkillsLoading(false)
+          }
+        }, [availSkills.length, skillsLoadedKey, skillContextKey, task.projectId, project?.cwd, activeSessionId, task.primarySessionId, task.sessionIds])
+
+        React.useEffect(() => {
+          if (!activeSpecMd || !activeSpecMd.includes('/')) return
+          if (skillsLoadedKey === skillContextKey) return
+          void loadAvailableSkills()
+        }, [activeSpecMd, skillContextKey, skillsLoadedKey, loadAvailableSkills])
+
+        const knownSkillSet = React.useMemo(
+          () => (availSkills.length > 0 ? new Set(availSkills.map(s => s.name)) : null),
+          [availSkills],
+        )
+        const taskSkills = React.useMemo(
+          () => extractTaskSkillNames(activeSpecMd, knownSkillSet),
+          [activeSpecMd, knownSkillSet],
+        )
+
+        const addTaskSkill = React.useCallback(async skillName => {
+          if (!skillName || hardBusy) return
+          const curMd = String(editorApiRef.current?.getMarkdown?.() ?? draftDescRef.current ?? task.description ?? '')
+          const nextMd = insertSkillTokenIntoMarkdown(curMd, skillName)
+          if (nextMd === curMd) return
+          draftDescRef.current = nextMd
+          setActiveSpecMd(nextMd)
+          onActiveSpecChange?.(nextMd)
+          const ok = await flushSpecSave(nextMd)
+          if (ok && (isSpecLayoutRef.current || drawerEditingSpecRef.current)) setEditorNonce(n => n + 1)
+        }, [flushSpecSave, hardBusy, onActiveSpecChange, task.description])
+
+        const removeTaskSkill = React.useCallback(async skillName => {
+          if (!skillName || hardBusy) return
+          const curMd = String(editorApiRef.current?.getMarkdown?.() ?? draftDescRef.current ?? task.description ?? '')
+          const nextMd = removeSkillTokenFromMarkdown(curMd, skillName)
+          if (nextMd === curMd) return
+          draftDescRef.current = nextMd
+          setActiveSpecMd(nextMd)
+          onActiveSpecChange?.(nextMd)
+          const ok = await flushSpecSave(nextMd)
+          if (ok && (isSpecLayoutRef.current || drawerEditingSpecRef.current)) setEditorNonce(n => n + 1)
+        }, [flushSpecSave, hardBusy, onActiveSpecChange, task.description])
 
         const toggleLabel = async id => {
           if (busy) return
-          const nextIds = task.labelIds.includes(id)
-            ? task.labelIds.filter(x => x !== id)
-            : [...task.labelIds, id]
-          await mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, labelIds: nextIds })
+          const nextIds = effLabelIds.includes(id)
+            ? effLabelIds.filter(x => x !== id)
+            : [...effLabelIds, id]
+          await mutateTaskOptimistic(
+            { labelIds: nextIds },
+            { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, labelIds: nextIds },
+          )
         }
 
         const createAndAddLabel = async name => {
@@ -8345,6 +10380,18 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const mutateSubtaskOptimistic = async (sub, patch, op) => {
+          setOptimisticSubtasks(prev => ({ ...prev, [sub.id]: { ...prev[sub.id], ...patch } }))
+          const ok = await mutate(op)
+          setOptimisticSubtasks(prev => {
+            if (!prev[sub.id]) return prev
+            const next = { ...prev }
+            delete next[sub.id]
+            return next
+          })
+          return ok
+        }
+
         const toggleSubtask = async sub => {
           if (busy) return
           const subStages = stagesForProject(state, sub.projectId)
@@ -8354,7 +10401,45 @@ window.__ModuleLoader__.load({
             ? (subStages.find(s => s.category === 'unstarted') ?? subStages[0])
             : (subStages.find(s => s.category === 'completed') ?? subStages[subStages.length - 1])
           if (!target || target.id === sub.statusId) return
-          await mutate({ action: 'update_task', taskId: sub.id, expectedVersion: sub.version, statusId: target.id })
+          await mutateSubtaskOptimistic(
+            sub,
+            { statusId: target.id },
+            { action: 'update_task', taskId: sub.id, expectedVersion: sub.version, statusId: target.id },
+          )
+        }
+
+        const changeSubtaskStage = async (sub, nextStageId) => {
+          if (busy || !nextStageId || nextStageId === sub.statusId) return
+          await mutateSubtaskOptimistic(
+            sub,
+            { statusId: nextStageId },
+            { action: 'update_task', taskId: sub.id, expectedVersion: sub.version, statusId: nextStageId },
+          )
+        }
+
+        const startSubtaskRename = sub => {
+          if (busy) return
+          setEditingSubId(sub.id)
+          setEditingSubTitle(sub.title)
+          const raf = typeof window !== 'undefined' && window.requestAnimationFrame
+            ? window.requestAnimationFrame(() => {
+              subRenameInputRef.current?.focus({ preventScroll: true })
+              subRenameInputRef.current?.select?.()
+            })
+            : 0
+          if (!raf) subRenameInputRef.current?.focus({ preventScroll: true })
+        }
+
+        const commitSubtaskRename = async sub => {
+          const nextTitle = editingSubTitle.trim()
+          setEditingSubId(null)
+          setEditingSubTitle('')
+          if (!nextTitle || nextTitle === sub.title) return
+          await mutateSubtaskOptimistic(
+            sub,
+            { title: nextTitle },
+            { action: 'update_task', taskId: sub.id, expectedVersion: sub.version, title: nextTitle },
+          )
         }
 
         const addNote = async () => {
@@ -8403,6 +10488,7 @@ window.__ModuleLoader__.load({
         }, [missingEvidences, requiredEvidences])
 
         const openEvidenceComposer = (preferredKind, existingEv = null) => {
+          expandSection('evidences')
           if (existingEv) {
             setEvEditId(existingEv.id)
             if (evidenceKindChoices.some(item => item.kind === existingEv.kind)) {
@@ -8605,8 +10691,8 @@ window.__ModuleLoader__.load({
         }
 
         const selectedLabels = React.useMemo(
-          () => task.labelIds.map(id => availLabels.find(l => l.id === id)).filter(Boolean),
-          [task.labelIds, availLabels],
+          () => effLabelIds.map(id => availLabels.find(l => l.id === id)).filter(Boolean),
+          [effLabelIds, availLabels],
         )
 
         const specChecklist = React.useMemo(() => extractSpecChecklist(activeSpecMd), [activeSpecMd])
@@ -8655,6 +10741,7 @@ window.__ModuleLoader__.load({
             showToast(`${t('opFailed')}: ${res.message}`, 'error')
             return false
           }
+          expandSection('links')
           return true
         }
 
@@ -8709,6 +10796,10 @@ window.__ModuleLoader__.load({
 
         const openRichResource = React.useCallback(item => {
           if (!item || !item.ref) return
+          if (item.kind === 'task') {
+            onSelectTask?.(item.ref)
+            return
+          }
           const baseCwd = item.cwd || project?.cwd || ''
           if (item.kind === 'url' || item.kind === 'github') {
             if (isHttpUrl(item.ref)) {
@@ -8765,19 +10856,8 @@ window.__ModuleLoader__.load({
 
         const handleOpenLink = link => openRichResource(link)
 
-        const scrollToRef = ref => {
-          ref?.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-        }
-
-        const openSubtaskComposer = () => {
-          setSubtaskComposerOpen(true)
-          const raf = typeof window !== 'undefined' && window.requestAnimationFrame
-            ? window.requestAnimationFrame(() => subtaskInputRef.current?.focus({ preventScroll: true }))
-            : 0
-          if (!raf) subtaskInputRef.current?.focus({ preventScroll: true })
-        }
-
         const openNoteComposer = () => {
+          expandSection('notes')
           setNoteComposerOpen(true)
           const raf = typeof window !== 'undefined' && window.requestAnimationFrame
             ? window.requestAnimationFrame(() => noteInputRef.current?.focus({ preventScroll: true }))
@@ -8785,26 +10865,241 @@ window.__ModuleLoader__.load({
           if (!raf) noteInputRef.current?.focus({ preventScroll: true })
         }
 
-        const recentSessions = linkChatOpen && typeof listRecentSessions === 'function'
-          ? listRecentSessions().filter(s => !task.sessionIds.includes(s.id))
-          : []
+        const orderedSessionIds = React.useMemo(
+          () => sortLinkedSessionIds(task.sessionIds, task.primarySessionId, runtime),
+          [task.sessionIds, task.primarySessionId, runtime],
+        )
+        const projectByIdLocal = React.useMemo(
+          () => new Map(state.projects.map(p => [p.id, p])),
+          [state.projects],
+        )
+        const depInfo = React.useMemo(
+          () => getTaskDependenciesInfo(task, tasksById, stageById, projectByIdLocal),
+          [task, tasksById, stageById, projectByIdLocal],
+        )
+        const depExcludedIds = React.useMemo(() => {
+          const currentDeps = Array.isArray(task.dependsOn) ? task.dependsOn : []
+          const downstream = collectDownstreamDependentIds(state.tasks, task.id)
+          return [...new Set([...currentDeps, ...downstream])]
+        }, [state.tasks, task.id, task.dependsOn])
+        const dependentTasks = React.useMemo(() => (
+          state.tasks
+            .filter(tk => Array.isArray(tk.dependsOn) && tk.dependsOn.includes(task.id))
+            .map(tk => {
+              const st = stageById.get(tk.statusId) ?? null
+              const proj = projectByIdLocal.get(tk.projectId) ?? null
+              return {
+                task: tk,
+                id: tk.id,
+                identifier: `${proj?.key ?? 'TASK'}-${tk.number}`,
+                stage: st,
+                isDone: st?.category === 'completed',
+                isCancelled: st?.category === 'cancelled',
+              }
+            })
+        ), [state.tasks, task.id, stageById, projectByIdLocal])
+
+        const addDependency = depId => {
+          if (!depId || busy) return
+          void mutate({
+            action: 'update_task',
+            taskId: task.id,
+            expectedVersion: latestVersionRef.current,
+            addDependsOn: [depId],
+          })
+        }
+        const removeDependency = async depId => {
+          if (!depId || busy) return
+          const depEntry = depInfo.dependsOn.find(d => d.id === depId)
+          const ok = await mutate({
+            action: 'update_task',
+            taskId: task.id,
+            expectedVersion: latestVersionRef.current,
+            removeDependsOn: [depId],
+          })
+          if (ok && pushUndo) {
+            pushUndo({
+              label: tf('undoDepRemoved', { id: depEntry?.identifier || depId }),
+              undoOp: {
+                action: 'update_task',
+                taskId: task.id,
+                expectedVersion: latestVersionRef.current,
+                addDependsOn: [depId],
+              },
+            })
+          }
+        }
+        const atDepLimit = depInfo.dependsOn.length >= MAX_DEPENDS_ON
+        const depStageBadge = (_tk, entry) => (entry.stage ? displayStageName(entry.stage.name) : null)
+
+        const stageMenuItems = React.useMemo(() => projectStages.map(s => ({
+          key: s.id,
+          label: displayStageName(s.name),
+          keywords: `${s.name} ${s.category}`,
+          icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+          onSelect: async () => {
+            if (s.id !== effStatusId) {
+              const prevStatusId = effStatusId
+              const ok = await mutateTaskOptimistic(
+                { statusId: s.id },
+                { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: s.id },
+              )
+              if (ok && pushUndo) {
+                pushUndo({
+                  label: tf('undoStageChanged', { stage: displayStageName(s.name) }),
+                  undoOp: { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: prevStatusId },
+                })
+              }
+            }
+          },
+        })), [projectStages, effStatusId, mutateTaskOptimistic, task.id, pushUndo])
+
+        const priorityMenuItems = React.useMemo(() => PRIORITY_ORDER.map(p => ({
+          key: p,
+          label: t(`prio_${p}`),
+          keywords: p,
+          icon: h(PriorityIcon, { priority: p, size: 12 }),
+          onSelect: async () => {
+            if (p !== effPriority) {
+              const prevPriority = effPriority
+              const ok = await mutateTaskOptimistic(
+                { priority: p },
+                { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, priority: p },
+              )
+              if (ok && pushUndo) {
+                pushUndo({
+                  label: tf('undoPriorityChanged', { priority: t(`prio_${p}`) }),
+                  undoOp: { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, priority: prevPriority },
+                })
+              }
+            }
+          },
+        })), [effPriority, mutateTaskOptimistic, task.id, pushUndo])
+
+        const projectMenuItems = React.useMemo(() => state.projects.map(p => ({
+          key: p.id,
+          label: displayProjectName(p.name),
+          meta: p.key,
+          keywords: `${p.name} ${p.key}`,
+          icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+          onSelect: () => {
+            if (p.id !== task.projectId) setPendingProjectId(p.id)
+            else setPendingProjectId(null)
+          },
+        })), [state.projects, task.projectId])
+
+        const skillMenuItems = React.useMemo(() => {
+          const picked = new Set(taskSkills)
+          const rows = availSkills
+            .filter(s => s && s.name && !picked.has(s.name))
+            .map(s => ({
+              key: s.name,
+              label: `/${s.name}`,
+              meta: s.description ? String(s.description).slice(0, 42) : '',
+              keywords: `${s.name} ${s.description || ''}`,
+              icon: h(IconSkillOutlineRegular || IconSparkleRegular, { size: 13 }),
+              onSelect: () => void addTaskSkill(s.name),
+            }))
+          return rows
+        }, [availSkills, taskSkills, addTaskSkill])
+
+        const renderWaitingOnDeps = (compact = false) => h('div', { className: 'tbp-dep-field' },
+          depInfo.dependsOn.length > 0 ? h('div', { className: 'tbp-dep-list' },
+            depInfo.dependsOn.map(dep => h('div', {
+              key: dep.id,
+              className: `tbp-dep-item${dep.isDone ? ' is-done' : ''}${dep.isCancelled ? ' is-cancelled' : ''}`,
+            },
+            wrapTip(`${dep.identifier} · ${dep.task.title}${dep.stage ? ` (${displayStageName(dep.stage.name)})` : ''}`, h('button', {
+              type: 'button',
+              className: 'tbp-dep-item-jump',
+              onClick: () => onSelectTask(dep.id),
+            },
+            dep.isDone
+              ? h('span', { className: 'tbp-dep-done-ico', 'aria-label': t('depCompletedAria') }, h(IconCheckOutlineRegular, { size: 12 }))
+              : h('span', { className: 'tbp-stage-dot', style: { background: dep.stage?.color || 'var(--tbp-t3)' } }),
+            h('span', { className: 'tbp-kv-mono' }, dep.identifier),
+            h('span', { className: 'tbp-dep-item-title' }, dep.task.title)), 'top'),
+            h('button', {
+              type: 'button',
+              className: 'tbp-dep-item-x',
+              disabled: busy,
+              'aria-label': `${t('depRemoveAria')}: ${dep.identifier}`,
+              onClick: () => removeDependency(dep.id),
+            }, h(IconCloseOutlineRegular, { size: 10 }))))) : null,
+          h(TaskPickerMenu, {
+            tasks: state.tasks,
+            projects: state.projects,
+            stages: state.stages,
+            tasksById,
+            projectId: task.projectId,
+            filterByProject: false,
+            excludeTaskId: task.id,
+            excludedIds: depExcludedIds,
+            mode: 'multi',
+            selectedIds: [],
+            keepOpenOnSelect: true,
+            badgeOf: depStageBadge,
+            searchLabel: t('depSearchPlaceholder'),
+            disabled: busy || atDepLimit,
+            align: compact ? 'start' : 'end',
+            onToggle: depId => addDependency(depId),
+            trigger: ({ open: menuOpen, toggle }) => {
+              const btnNode = h('button', {
+                ref: compact ? undefined : depAddTriggerRef,
+                type: 'button',
+                className: depInfo.dependsOn.length === 0 ? 'tbp-kv-ghost-add' : 'tbp-kv-ghost-add is-inline',
+                disabled: busy || atDepLimit,
+                'aria-label': atDepLimit ? t('depLimitReached') : t('depAddTrigger'),
+                'aria-haspopup': 'menu',
+                'aria-expanded': menuOpen,
+                onClick: toggle,
+              }, h(IconPlusOutlineRegular, { size: 11 }), h('span', null, depInfo.dependsOn.length === 0 ? t('depAddTrigger') : t('depAddShort')))
+              return atDepLimit ? wrapTip(t('depLimitReached'), btnNode, 'top') : btnNode
+            },
+          }),
+          depInfo.cancelled.length > 0 ? h('div', { className: 'tbp-dep-warn-note', role: 'status' },
+            h(IconWarningTriangleOutlineRegular, { size: 12 }),
+            h('span', null, t('depCancelledHint'))) : null)
+
+        const renderBlockingDeps = () => (dependentTasks.length > 0 ? h('div', { className: 'tbp-dep-sub' },
+          h('div', { className: 'tbp-rail-subhead' },
+            h('span', null, t('propBlocking')),
+            h('span', { className: 'tbp-sec-cnt' }, dependentTasks.length)),
+          h('div', { className: 'tbp-dep-list' },
+            dependentTasks.map(dep => h('button', {
+              key: dep.id,
+              type: 'button',
+              className: `tbp-dep-item is-blocking${dep.isDone ? ' is-done' : ''}${dep.isCancelled ? ' is-cancelled' : ''}`,
+              onClick: () => onSelectTask(dep.id),
+            },
+            dep.isDone
+              ? h('span', { className: 'tbp-dep-done-ico', 'aria-label': t('depCompletedAria') }, h(IconCheckOutlineRegular, { size: 12 }))
+              : h('span', { className: 'tbp-stage-dot', style: { background: dep.stage?.color || 'var(--tbp-t3)' } }),
+            h('span', { className: 'tbp-kv-mono' }, dep.identifier),
+            h('span', { className: 'tbp-dep-item-title' }, dep.task.title))))) : null)
+
         const pendingProject = pendingProjectId ? state.projects.find(p => p.id === pendingProjectId) : null
-        const dTone = dueTone(task.dueAt, isClosedTask)
-        const formattedDue = !task.dueAt
-          ? t('specSetDue')
+        const dTone = dueTone(effDueAt, isClosedTask)
+        const formattedDue = !effDueAt
+          ? t('ghostAddDue')
           : dTone === 'danger'
-            ? `${task.dueAt} · ${t('overdue')}`
+            ? `${effDueAt} · ${t('overdue')}`
             : dTone === 'warn'
-              ? `${task.dueAt} · ${t('dueToday')}`
-              : task.dueAt
-        const deliverablesCount = taskLinks.length + task.notes.length
-        const currentPipelineIdx = pipelineStages.findIndex(s => s.id === currentStage?.id)
+              ? `${effDueAt} · ${t('dueToday')}`
+              : effDueAt
+
+        const saveBadgeNode = showInlineSaveBadge && detailSaveState !== 'idle'
+          ? h('span', { className: `tbp-save-pill is-${detailSaveState}`, role: 'status' },
+            detailSaveState === 'saving' ? h('span', { className: 'tbp-save-dot', 'aria-hidden': true }) : null,
+            detailSaveState === 'saved' ? h(IconCheckOutlineRegular, { size: 11 }) : null,
+            t(detailSaveState === 'saving' ? 'detailSaving' : (detailSaveState === 'error' ? 'detailSaveError' : 'detailSaved')))
+          : null
 
         const bannersNode = h(React.Fragment, null,
           (conflict || externalNotice) ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
             h(IconWarningTriangleOutlineRegular, { size: 15 }),
             h('span', { style: { flex: 1 } }, t(conflict ? 'specSaveConflict' : 'specUpdatedElsewhere')),
-            isSpecLayout ? h(Button, {
+            (isSpecLayout || drawerEditingSpec) ? h(Button, {
               size: 'sm',
               variant: 'ghost',
               onClick: () => void copySpecDraft(),
@@ -8816,7 +11111,7 @@ window.__ModuleLoader__.load({
               onMouseDown: e => { if (titleDirty) e.preventDefault() },
               onClick: requestReload,
             }, t((specDirty || titleDirty) ? 'diffCompareBtn' : 'reload'))) : null,
-          isSpecLayout && specSaveState === 'error' && !conflict ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
+          (isSpecLayout || drawerEditingSpec) && specSaveState === 'error' && !conflict ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
             h(IconWarningTriangleOutlineRegular, { size: 15 }),
             h('span', { style: { flex: 1 } }, t('specSaveError')),
             h(Button, { size: 'sm', variant: 'ghost', onClick: () => void copySpecDraft() }, t('specCopyDraft')),
@@ -8833,132 +11128,57 @@ window.__ModuleLoader__.load({
               },
             }, t('confirmMoveProject'))) : null)
 
-        const titleNode = h('div', { className: isSpecLayout ? 'tbp-spec-title-wrap' : 'tbp-drawer-title-wrap' },
-          h('textarea', {
-            ref: titleInputRef,
-            rows: 1,
-            className: isSpecLayout ? 'tbp-title-input is-spec' : 'tbp-title-input',
-            value: title,
-            disabled: hardBusy,
-            placeholder: t('titlePlaceholder'),
-            'aria-label': t('titlePlaceholder'),
-            onChange: e => setTitle(e.target.value.replace(/[\r\n]+/g, ' ')),
-            onBlur: () => void saveTitle(),
-            onKeyDown: e => {
-              if (isComposingEvent(e)) return
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                void saveTitle().then(() => titleInputRef.current?.blur())
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                setTitle(task.title)
-                e.currentTarget.blur()
-              }
-            },
-          }))
-
-        const pipelineNode = pipelineStages.length > 0 ? h('div', {
-          className: isSpecLayout ? 'tbp-pipeline' : 'tbp-pipeline is-compact',
-          role: 'group',
-          'aria-label': t('specStagePipeline'),
-        },
-        h('div', { className: 'tbp-pipe-track' },
-          pipelineStages.map((st, idx) => {
-            const isActive = st.id === currentStage?.id
-            const isDone = currentStage?.category === 'completed' || (currentPipelineIdx >= 0 && idx < currentPipelineIdx)
-            const stepState = isActive ? 'active' : isDone ? 'done' : 'todo'
-            return wrapTip(displayStageName(st.name), h('button', {
-              key: st.id,
-              type: 'button',
-              className: 'tbp-pipe-step',
-              'data-state': stepState,
-              'aria-label': displayStageName(st.name),
-              'aria-current': isActive ? 'step' : undefined,
-              disabled: busy,
-              style: { '--stg-c': st.color || 'var(--tbp-ac)' },
-              onClick: () => { if (!isActive) void advanceToStage(st) },
-            }), 'top')
-          })),
-        h('div', { className: 'tbp-pipe-foot' },
-          isSpecLayout
-            ? h('span', { className: 'tbp-pipe-cur' },
-              h(StageIcon, { category: currentStage?.category ?? 'unstarted', color: currentStage?.color, size: 13 }),
-              h('span', { className: 'tbp-pipe-cur-name' }, displayStageName(currentStage?.name ?? '')))
-            : h(PortalMenu, {
-              align: 'start',
-              selectedId: task.statusId,
-              items: projectStages.map(s => ({
-                key: s.id,
-                label: displayStageName(s.name),
-                icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
-                onSelect: () => { if (s.id !== task.statusId) void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: s.id }) },
-              })),
-              trigger: ({ toggle }) => h('button', {
-                type: 'button',
-                className: 'tbp-pipe-cur-btn',
-                disabled: busy,
-                'aria-label': t('propStage'),
-                onClick: toggle,
+        const titleNode = h('div', { ref: titleSentinelRef, className: isSpecLayout ? 'tbp-spec-title-wrap' : 'tbp-drawer-title-wrap' },
+          h('div', { className: 'tbp-title-row' },
+            h('textarea', {
+              ref: titleInputRef,
+              rows: 1,
+              className: isSpecLayout ? 'tbp-title-input is-spec' : 'tbp-title-input is-drawer',
+              value: title,
+              disabled: hardBusy,
+              placeholder: t('titlePlaceholder'),
+              'aria-label': t('titlePlaceholder'),
+              onChange: handleTitleChange,
+              onBlur: () => void saveTitle(),
+              onKeyDown: e => {
+                if (isComposingEvent(e)) return
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void saveTitle().then(() => focusBodyFromTitle())
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  if (titleDebounceRef.current) {
+                    clearTimeout(titleDebounceRef.current)
+                    titleDebounceRef.current = null
+                  }
+                  setTitle(task.title)
+                  e.currentTarget.blur()
+                }
               },
-              h(StageIcon, { category: currentStage?.category ?? 'unstarted', color: currentStage?.color, size: 13 }),
-              h('span', { className: 'tbp-pipe-cur-name' }, displayStageName(currentStage?.name ?? '')),
-              h(IconChevronDownOutlineRegular, { size: 11 })),
             }),
-          nextLogicalStage ? h('button', {
-            type: 'button',
-            className: 'tbp-pipe-next',
-            disabled: busy,
-            onClick: () => void advanceToStage(nextLogicalStage),
-          }, tf('specQuickAdvance', { stage: displayStageName(nextLogicalStage.name) }), h(IconChevronRightOutlineRegular, { size: 11 })) : null)) : null
-
-        const pulseNode = h('div', { className: 'tbp-pulse' },
-          specChecklistTotal > 0 ? h('button', {
-            type: 'button',
-            className: 'tbp-pulse-pill',
-            'data-tone': specChecklistDone === specChecklistTotal ? 'ok' : undefined,
-            onClick: () => scrollToRef(specSecRef),
-          }, tf('specPulseChecklist', { done: specChecklistDone, total: specChecklistTotal })) : null,
-          h('button', {
-            type: 'button',
-            className: 'tbp-pulse-pill',
-            'data-tone': subtasks.length > 0 && subtasksDone === subtasks.length ? 'ok' : undefined,
-            onClick: () => scrollToRef(subtasksSecRef),
-          }, tf('specPulseSubtasks', { done: subtasksDone, total: subtasks.length })),
-          h('button', {
-            type: 'button',
-            className: 'tbp-pulse-pill',
-            'data-tone': isErrorRuntime(taskRt) ? 'danger' : taskRt.state === 'needs_attention' ? 'warn' : taskRt.state === 'running' ? 'info' : taskRt.state === 'ready' ? 'ok' : undefined,
-            onClick: () => {
-              const sid = resolveTaskSessionId(task, runtime, activeSessionId)
-              if (sid) {
-                if (canEmbedChat && onFocusEmbeddedSession) onFocusEmbeddedSession(sid)
-                else onOpenSession?.(sid)
-              } else {
-                scrollToRef(chatsSecRef)
-              }
-            },
-          },
-          taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt), size: taskRt.state === 'running' ? undefined : 7 }) : null,
-          task.sessionIds.length === 1 ? t('specPulseChatsOne') : tf('specPulseChats', { n: task.sessionIds.length })),
-          h('button', {
-            type: 'button',
-            className: 'tbp-pulse-pill',
-            onClick: () => scrollToRef(taskLinks.length > 0 ? linksSecRef : timelineSecRef),
-          }, tf('specPulseDeliverables', { n: deliverablesCount })),
-          (requiredEvidences.length > 0 || taskEvidences.length > 0) ? h('button', {
-            type: 'button',
-            className: 'tbp-pulse-pill',
-            'data-tone': requiredEvidences.length > 0 ? (missingEvidences.length === 0 ? 'ok' : 'warn') : undefined,
-            onClick: () => scrollToRef(evidencesSecRef),
-          }, requiredEvidences.length > 0
-            ? tf('evidencePulse', { done: verifiedRequiredCount, total: requiredEvidences.length })
-            : tf('evidencePulseCount', { n: taskEvidences.length })) : null)
+            saveBadgeNode),
+          detailKit?.SpecRevisionStrip ? h(detailKit.SpecRevisionStrip, {
+            task,
+            identifier,
+            activeSpecMd,
+            hasUnpublished: taskHasUnpublishedSpec,
+            showPublishAction: primaryAction?.kind !== 'publish',
+            syncSpecBusy: syncSpecBusy || hardBusy,
+            onPublish: () => void handlePublishSpec(),
+            renderNativeDiff,
+            Button,
+            IconRefreshOutlineRegular,
+            IconChevronDownOutlineRegular,
+            IconChevronRightOutlineRegular,
+            t,
+            tf,
+          }) : null)
 
         const specChecklistBadge = specChecklistTotal > 0
           ? h('span', {
             className: 'tbp-spec-meta-pill',
             'data-tone': specChecklistDone === specChecklistTotal ? 'ok' : undefined,
-          }, h(IconChecklistOutlineRegular, { size: 11 }), tf('specPulseChecklist', { done: specChecklistDone, total: specChecklistTotal }))
+          }, h(IconChecklistOutlineRegular, { size: 11 }), `${specChecklistDone}/${specChecklistTotal}`)
           : null
 
         const specImageBadge = specImageUrls.length > 0
@@ -8967,53 +11187,25 @@ window.__ModuleLoader__.load({
             specImageUrls.length === 1 ? t('specImageOne') : tf('specImageCount', { n: specImageUrls.length }))
           : null
 
-        const wsNavNode = isSpecLayout ? h('nav', { className: 'tbp-ws-nav', 'aria-label': t('drawerViewLabel') },
-          h('button', {
-            type: 'button',
-            className: 'tbp-ws-nav-btn',
-            onClick: () => scrollToRef(specSecRef),
-          },
-          h('span', null, t('wsNavSpec')),
-          specChecklistTotal > 0 ? h('span', {
-            className: 'tbp-ws-nav-cnt',
-            'data-tone': specChecklistDone === specChecklistTotal ? 'ok' : undefined,
-          }, `${specChecklistDone}/${specChecklistTotal}`) : null),
-          h('button', {
-            type: 'button',
-            className: 'tbp-ws-nav-btn',
-            onClick: () => scrollToRef(subtasksSecRef),
-          },
-          h('span', null, t('wsNavSubtasks')),
-          subtasks.length > 0 ? h('span', {
-            className: 'tbp-ws-nav-cnt',
-            'data-tone': subtasksDone === subtasks.length ? 'ok' : undefined,
-          }, `${subtasksDone}/${subtasks.length}`) : null),
-          h('button', {
-            type: 'button',
-            className: 'tbp-ws-nav-btn',
-            'data-tone': missingEvidences.length > 0 ? 'warn' : (requiredEvidences.length > 0 ? 'ok' : undefined),
-            onClick: () => scrollToRef(acceptanceSecRef),
-          },
-          h('span', null, t('wsNavAcceptance')),
-          (taskEvidences.length + taskLinks.length) > 0 || requiredEvidences.length > 0
-            ? h('span', {
-              className: 'tbp-ws-nav-cnt',
-              'data-tone': missingEvidences.length > 0 ? 'warn' : (requiredEvidences.length > 0 ? 'ok' : undefined),
-            }, taskEvidences.length + taskLinks.length)
-            : null),
-          h('button', {
-            type: 'button',
-            className: 'tbp-ws-nav-btn',
-            onClick: () => scrollToRef(timelineSecRef),
-          },
-          h('span', null, t('wsNavActivity')),
-          task.notes.length > 0 ? h('span', { className: 'tbp-ws-nav-cnt' }, task.notes.length) : null)) : null
-
-        const specNode = isSpecLayout
-          ? h('section', { ref: specSecRef, className: 'tbp-spec-doc-sec' },
+        const showRichEditor = isSpecLayout || drawerEditingSpec
+        const specNode = showRichEditor
+          ? h('section', { ref: specSecRef, className: `tbp-spec-doc-sec${!isSpecLayout ? ' is-drawer-edit' : ''}` },
+            !isSpecLayout ? h('div', { className: 'tbp-spec-drawer-bar' },
+              h('span', { className: 'tbp-sec-title' }, t('specHeading')),
+              h('div', { className: 'tbp-spec-preview-head-r' },
+                taskHasUnpublishedSpec && !detailKit?.SpecRevisionStrip && primaryAction?.kind !== 'publish' ? h(Button, {
+                  size: 'sm', variant: 'outline', className: 'tbp-sync-spec-btn', disabled: hardBusy || syncSpecBusy,
+                  icon: h(IconRefreshOutlineRegular, { size: 12 }),
+                  onClick: () => void handlePublishSpec(),
+                }, t('syncSpecBtn')) : null,
+                h(Button, {
+                  size: 'sm', variant: 'ghost', disabled: hardBusy,
+                  icon: h(IconCheckOutlineRegular, { size: 12 }),
+                  onClick: () => void flushSpecSave().then(() => setDrawerEditingSpec(false)),
+                }, t('specDoneEditing')))) : null,
             h(SpecEditorHost, {
-              key: `${task.id}:${editorNonce}`,
-              initialMarkdown: task.description,
+              key: `${task.id}:${editorNonce}:${isSpecLayout ? 'spec' : 'drawer'}`,
+              initialMarkdown: activeSpecMd,
               externalMarkdown: task.description,
               externalVersion: task.version,
               busy: hardBusy,
@@ -9025,21 +11217,23 @@ window.__ModuleLoader__.load({
               onDirtyChange: handleEditorDirtyChange,
               onTelemetryChange: setSpecTelemetry,
               onCopyMarkdown: copySpecMarkdown,
+              onSplitSelectionToSubtask: handleSplitSelectionToSubtask,
+              onPasteGithubUrl: handleSmartPasteGithub,
               onPreviewImage,
               onPickResource: handlePickResourceForSpec,
               onOpenResource: handleOpenResourceUri,
               showToast,
-              autoFocus: Boolean(initialEditSpec),
+              autoFocus: Boolean(initialEditSpec || (!isSpecLayout && drawerEditingSpec)),
               editorApiRef,
             }))
           : h('section', { ref: specSecRef, className: 'tbp-spec-preview' },
-            h('div', { className: 'tbp-spec-preview-head' },
+            (activeSpecMd || taskHasUnpublishedSpec) ? h('div', { className: 'tbp-spec-preview-head' },
               h('div', { className: 'tbp-spec-preview-head-l' },
                 h('span', { className: 'tbp-sec-title' }, t('specHeading')),
                 specChecklistBadge,
                 specImageBadge),
               h('div', { className: 'tbp-spec-preview-head-r' },
-                taskHasUnpublishedSpec ? h(Button, {
+                taskHasUnpublishedSpec && !detailKit?.SpecRevisionStrip && primaryAction?.kind !== 'publish' ? h(Button, {
                   size: 'sm', variant: 'outline', className: 'tbp-sync-spec-btn', disabled: hardBusy || syncSpecBusy,
                   icon: h(IconRefreshOutlineRegular, { size: 12 }),
                   onClick: () => void handlePublishSpec(),
@@ -9047,44 +11241,70 @@ window.__ModuleLoader__.load({
                 h(Button, {
                   size: 'sm', variant: 'ghost', disabled: hardBusy,
                   icon: h(IconEditOutlineRegular, { size: 12 }),
-                  onClick: () => onOpenSpecView?.({ edit: true }),
-                }, t('specEditShortcut')),
-                h(Button, {
+                  onClick: () => setDrawerEditingSpec(true),
+                }, t('specEditInline')),
+                onOpenSpecView ? h(Button, {
                   size: 'sm', variant: 'ghost', disabled: hardBusy,
                   icon: h(IconExpand, { size: 12 }),
                   onClick: () => onOpenSpecView?.({ edit: false }),
-                }, t('specFullscreenShortcut')))),
-            task.description
+                }, t('specFullscreenShortcut')) : null)) : null,
+            activeSpecMd
               ? h(SpecMarkdownView, {
-                text: task.description,
-                variant: 'compact',
+                text: activeSpecMd,
+                variant: 'body',
                 className: `tbp-spec-preview-md${asBuiltFlash ? ' is-asbuilt-flash' : ''}`,
                 onPreviewImage,
                 onOpenResource: handleOpenResourceUri,
+                onToggleChecklistItem: handleToggleReadChecklist,
+                disabled: hardBusy,
               })
               : h('button', {
                 type: 'button',
                 className: 'tbp-spec-preview-empty',
                 disabled: hardBusy,
-                onClick: () => onOpenSpecView?.({ edit: true }),
-              }, h(IconEditOutlineRegular, { size: 12 }), h('span', null, t('specDrawerEmptyPrompt'))))
+                onClick: () => setDrawerEditingSpec(true),
+              }, h(IconEditOutlineRegular, { size: 13 }), h('span', null, t('specDrawerEmptyPrompt'))))
+
+        const skillsFieldNode = h('div', { className: 'tbp-kv-labels' },
+          taskSkills.map(name => h('span', { key: name, className: 'tbp-skill-chip' },
+            h(IconSkillOutlineRegular || IconSparkleRegular, { size: 11 }),
+            h('span', { className: 'tbp-skill-chip-name' }, `/${name}`),
+            h('button', {
+              type: 'button',
+              className: 'tbp-kv-label-x',
+              disabled: hardBusy,
+              'aria-label': `${t('removeSkillAria')}: /${name}`,
+              onClick: () => void removeTaskSkill(name),
+            }, h(IconCloseOutlineRegular, { size: 9 })))),
+          h(SearchableSelectMenu, {
+            align: 'end',
+            disabled: hardBusy,
+            items: skillMenuItems,
+            searchPlaceholder: t('searchSkillPh'),
+            emptyMessage: skillsLoading ? t('skillsLoading') : t('skillsEmptyList'),
+            onOpenChange: open => { if (open) void loadAvailableSkills() },
+            trigger: ({ open: menuOpen, toggle }) => h('button', {
+              type: 'button',
+              className: taskSkills.length === 0 ? 'tbp-kv-ghost-add' : 'tbp-kv-add-lbl',
+              disabled: hardBusy,
+              'aria-haspopup': 'menu',
+              'aria-expanded': menuOpen,
+              'aria-label': t('propSkills'),
+              onClick: toggle,
+            }, h(IconPlusOutlineRegular, { size: 11 }), taskSkills.length === 0 ? h('span', null, t('ghostAddSkill')) : null),
+          }))
 
         const railInspectorNode = h('div', { className: 'tbp-inspector-top' },
-          pipelineNode,
-          pulseNode,
           h('div', { className: 'tbp-kv-list' },
             h('div', { className: 'tbp-kv-row' },
               h('span', { className: 'tbp-kv-key' }, t('propStage')),
               h('div', { className: 'tbp-kv-val' },
-                h(PortalMenu, {
+                h(SearchableSelectMenu, {
                   align: 'end',
-                  selectedId: task.statusId,
-                  items: projectStages.map(s => ({
-                    key: s.id,
-                    label: displayStageName(s.name),
-                    icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
-                    onSelect: () => { if (s.id !== task.statusId) void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: s.id }) },
-                  })),
+                  selectedId: effStatusId,
+                  items: stageMenuItems,
+                  searchPlaceholder: t('searchStagePh'),
+                  disabled: busy,
                   trigger: ({ toggle }) => h('button', {
                     type: 'button',
                     className: 'tbp-kv-btn',
@@ -9097,39 +11317,30 @@ window.__ModuleLoader__.load({
             h('div', { className: 'tbp-kv-row' },
               h('span', { className: 'tbp-kv-key' }, t('propPriority')),
               h('div', { className: 'tbp-kv-val' },
-                h(PortalMenu, {
+                h(SearchableSelectMenu, {
                   align: 'end',
-                  selectedId: task.priority,
-                  items: PRIORITY_ORDER.map(p => ({
-                    key: p,
-                    label: t(`prio_${p}`),
-                    icon: h(PriorityIcon, { priority: p, size: 12 }),
-                    onSelect: () => { if (p !== task.priority) void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, priority: p }) },
-                  })),
+                  selectedId: effPriority,
+                  items: priorityMenuItems,
+                  searchPlaceholder: t('searchPriorityPh'),
+                  disabled: busy,
                   trigger: ({ toggle }) => h('button', {
                     type: 'button',
-                    className: 'tbp-kv-btn',
+                    className: `tbp-kv-btn${effPriority === 'none' ? ' is-empty' : ''}`,
                     disabled: busy,
                     onClick: toggle,
                   },
-                  h(PriorityIcon, { priority: task.priority, size: 12 }),
-                  h('span', { className: 'tbp-kv-text' }, t(`prio_${task.priority}`))),
+                  h(PriorityIcon, { priority: effPriority, size: 12 }),
+                  h('span', { className: 'tbp-kv-text' }, t(`prio_${effPriority}`))),
                 }))),
             h('div', { className: 'tbp-kv-row' },
               h('span', { className: 'tbp-kv-key' }, t('propProject')),
               h('div', { className: 'tbp-kv-val' },
-                h(PortalMenu, {
+                h(SearchableSelectMenu, {
                   align: 'end',
                   selectedId: pendingProjectId ?? task.projectId,
-                  items: state.projects.map(p => ({
-                    key: p.id,
-                    label: `${displayProjectName(p.name)} (${p.key})`,
-                    icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
-                    onSelect: () => {
-                      if (p.id !== task.projectId) setPendingProjectId(p.id)
-                      else setPendingProjectId(null)
-                    },
-                  })),
+                  items: projectMenuItems,
+                  searchPlaceholder: t('searchProjectPh'),
+                  disabled: busy,
                   trigger: ({ toggle }) => {
                     const shownProj = pendingProject ?? project
                     return h('button', {
@@ -9145,40 +11356,83 @@ window.__ModuleLoader__.load({
                 }))),
             h('div', { className: 'tbp-kv-row' },
               h('span', { className: 'tbp-kv-key' }, t('propDue')),
-              h('div', { className: 'tbp-kv-val tbp-kv-due' },
-                h('div', { className: `tbp-kv-due-wrap${task.dueAt ? '' : ' is-empty'}`, 'data-tone': dTone ?? undefined },
-                  h(IconClockOutlineRegular, { size: 12 }),
-                  h('span', { className: 'tbp-kv-text' }, formattedDue),
-                  h('input', {
-                    type: 'date',
-                    className: 'tbp-kv-date-native',
-                    value: task.dueAt ?? '',
-                    disabled: busy,
-                    'aria-label': t('propDue'),
-                    onClick: e => { try { e.currentTarget.showPicker?.() } catch {} },
-                    onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, dueAt: e.target.value || null }),
-                  })),
-                task.dueAt ? wrapTip(t('clearDue'), h('button', {
-                  type: 'button',
-                  className: 'tbp-kv-clear',
+              detailKit?.DueDatePopover
+                ? h(detailKit.DueDatePopover, {
+                  value: effDueAt,
+                  dueTone: dTone,
+                  formattedDue,
                   disabled: busy,
-                  'aria-label': t('clearDue'),
-                  onClick: () => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, dueAt: null }),
-                }, h(IconCloseOutlineRegular, { size: 11 })), 'top') : null)),
+                  compact: false,
+                  align: 'end',
+                  onSelectDate: nextDue => void handleChangeDueDate(nextDue),
+                  onClear: () => void handleChangeDueDate(null),
+                  t,
+                  ReactDOM,
+                  IconClockOutlineRegular,
+                  IconPlusOutlineRegular,
+                  IconCloseOutlineRegular,
+                })
+                : h('div', { className: 'tbp-kv-val tbp-kv-due' },
+                  h('div', { className: `tbp-kv-due-wrap${effDueAt ? '' : ' is-empty'}`, 'data-tone': dTone ?? undefined },
+                    effDueAt ? h(IconClockOutlineRegular, { size: 12 }) : h(IconPlusOutlineRegular, { size: 11 }),
+                    h('span', { className: 'tbp-kv-text' }, formattedDue),
+                    h('input', {
+                      type: 'date',
+                      className: 'tbp-kv-date-native',
+                      value: effDueAt ?? '',
+                      disabled: busy,
+                      'aria-label': t('propDue'),
+                      onClick: e => { try { e.currentTarget.showPicker?.() } catch {} },
+                      onChange: e => void handleChangeDueDate(e.target.value || null),
+                    })),
+                  effDueAt ? wrapTip(t('clearDue'), h('button', {
+                    type: 'button',
+                    className: 'tbp-kv-clear',
+                    disabled: busy,
+                    'aria-label': t('clearDue'),
+                    onClick: () => void handleChangeDueDate(null),
+                  }, h(IconCloseOutlineRegular, { size: 11 })), 'top') : null)),
             h('div', { className: 'tbp-kv-row' },
               h('span', { className: 'tbp-kv-key' }, t('propParent')),
               h('div', { className: 'tbp-kv-val tbp-kv-parent' },
-                h('button', {
-                  type: 'button',
-                  className: `tbp-kv-btn${parentTask ? '' : ' is-empty'}`,
+                h(TaskPickerMenu, {
+                  tasks: state.tasks,
+                  projects: state.projects,
+                  stages: state.stages,
+                  tasksById,
+                  projectId: task.projectId,
+                  filterByProject: true,
+                  excludeTaskId: task.id,
+                  excludeDescendantsOf: task.id,
+                  selectedId: task.parentTaskId ?? null,
+                  clearLabel: t('clearParent'),
                   disabled: busy,
-                  onClick: () => onOpenParentPalette(task.id),
-                },
-                parentTask
-                  ? h(React.Fragment, null,
-                    h('span', { className: 'tbp-kv-mono' }, `${project?.key ?? 'TASK'}-${parentTask.number}`),
-                    h('span', { className: 'tbp-kv-text' }, parentTask.title))
-                  : h('span', { className: 'tbp-kv-text' }, t('specSetParent'))),
+                  align: 'end',
+                  className: 'tbp-kv-parent-menu',
+                  onSelect: nextParentId => {
+                    void mutate({
+                      action: 'update_task',
+                      taskId: task.id,
+                      expectedVersion: latestVersionRef.current,
+                      parentTaskId: nextParentId,
+                    })
+                  },
+                  trigger: ({ open: menuOpen, toggle }) => h('button', {
+                    type: 'button',
+                    className: `tbp-kv-btn${parentTask ? '' : ' is-empty'}`,
+                    disabled: busy,
+                    'aria-haspopup': 'menu',
+                    'aria-expanded': menuOpen,
+                    onClick: toggle,
+                  },
+                  parentTask
+                    ? h(React.Fragment, null,
+                      h('span', { className: 'tbp-kv-mono' }, `${parentProj?.key ?? 'TASK'}-${parentTask.number}`),
+                      h('span', { className: 'tbp-kv-text' }, parentTask.title))
+                    : h(React.Fragment, null,
+                      h(IconPlusOutlineRegular, { size: 11 }),
+                      h('span', { className: 'tbp-kv-text' }, t('ghostAddParent')))),
+                }),
                 parentTask ? wrapTip(t('openParent'), h('button', {
                   type: 'button',
                   className: 'tbp-kv-clear',
@@ -9204,49 +11458,64 @@ window.__ModuleLoader__.load({
                 }, h(IconCloseOutlineRegular, { size: 9 })))),
                 h(LabelManagerPopover, {
                   availLabels,
-                  selectedIds: task.labelIds,
+                  selectedIds: effLabelIds,
                   busy,
                   onToggle: toggleLabel,
                   onCreateAndAdd: createAndAddLabel,
                   onDeleteLabel: deleteLabelNow,
                   countOtherTasks: countOtherTasksWithLabel,
-                  triggerLabel: selectedLabels.length === 0 ? t('specAddLabel') : '',
-                })))))
+                  triggerLabel: selectedLabels.length === 0 ? t('ghostAddLabel') : '',
+                }))),
+            h('div', { className: 'tbp-kv-row is-labels' },
+              h('span', { className: 'tbp-kv-key' }, t('propSkills')),
+              h('div', { className: 'tbp-kv-val' }, skillsFieldNode))),
+          h('div', { className: 'tbp-rail-group' },
+            h('div', { className: 'tbp-rail-subhead' },
+              h('span', null, t('propWaitingOn')),
+              depInfo.dependsOn.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, depInfo.dependsOn.length) : null),
+            renderWaitingOnDeps(false),
+            renderBlockingDeps()))
 
-        const drawerPropStripNode = h('div', { className: 'tbp-kv-strip' },
-          pipelineNode,
+        const compactPropStripNode = h('div', { className: 'tbp-kv-strip' },
           h('div', { className: 'tbp-prop-pills' },
-            h(PortalMenu, {
+            h(SearchableSelectMenu, {
               align: 'start',
-              selectedId: task.priority,
-              items: PRIORITY_ORDER.map(p => ({
-                key: p,
-                label: t(`prio_${p}`),
-                icon: h(PriorityIcon, { priority: p, size: 12 }),
-                onSelect: () => { if (p !== task.priority) void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, priority: p }) },
-              })),
+              selectedId: effStatusId,
+              items: stageMenuItems,
+              searchPlaceholder: t('searchStagePh'),
+              disabled: busy,
               trigger: ({ toggle }) => h('button', {
                 type: 'button',
-                className: 'tbp-prop-pill',
+                className: 'tbp-prop-pill is-stage',
+                disabled: busy,
+                'aria-label': t('propStage'),
+                onClick: toggle,
+              },
+              h(StageIcon, { category: currentStage?.category ?? 'unstarted', color: currentStage?.color, size: 12 }),
+              h('span', null, displayStageName(currentStage?.name ?? ''))),
+            }),
+            h(SearchableSelectMenu, {
+              align: 'start',
+              selectedId: effPriority,
+              items: priorityMenuItems,
+              searchPlaceholder: t('searchPriorityPh'),
+              disabled: busy,
+              trigger: ({ toggle }) => h('button', {
+                type: 'button',
+                className: `tbp-prop-pill${effPriority === 'none' ? ' is-empty' : ''}`,
                 disabled: busy,
                 'aria-label': t('propPriority'),
                 onClick: toggle,
               },
-              h(PriorityIcon, { priority: task.priority, size: 11 }),
-              h('span', null, t(`prio_${task.priority}`))),
+              h(PriorityIcon, { priority: effPriority, size: 11 }),
+              h('span', null, t(`prio_${effPriority}`))),
             }),
-            h(PortalMenu, {
+            h(SearchableSelectMenu, {
               align: 'start',
               selectedId: pendingProjectId ?? task.projectId,
-              items: state.projects.map(p => ({
-                key: p.id,
-                label: `${displayProjectName(p.name)} (${p.key})`,
-                icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
-                onSelect: () => {
-                  if (p.id !== task.projectId) setPendingProjectId(p.id)
-                  else setPendingProjectId(null)
-                },
-              })),
+              items: projectMenuItems,
+              searchPlaceholder: t('searchProjectPh'),
+              disabled: busy,
               trigger: ({ toggle }) => {
                 const shownProj = pendingProject ?? project
                 return h('button', {
@@ -9260,47 +11529,111 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'tbp-kv-mono' }, shownProj?.key ?? ''))
               },
             }),
-            h('span', { className: `tbp-prop-pill is-due${task.dueAt ? '' : ' is-empty'}`, 'data-tone': dTone ?? undefined },
-              h(IconClockOutlineRegular, { size: 11 }),
-              h('span', null, formattedDue),
-              h('input', {
-                type: 'date',
-                className: 'tbp-kv-date-native',
-                value: task.dueAt ?? '',
+            detailKit?.DueDatePopover
+              ? h(detailKit.DueDatePopover, {
+                value: effDueAt,
+                dueTone: dTone,
+                formattedDue,
                 disabled: busy,
-                'aria-label': t('propDue'),
-                onClick: e => { try { e.currentTarget.showPicker?.() } catch {} },
-                onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, dueAt: e.target.value || null }),
-              }),
-              task.dueAt ? h('button', {
-                type: 'button',
-                className: 'tbp-kv-label-x is-due-x',
-                disabled: busy,
-                'aria-label': t('clearDue'),
-                onClick: e => {
-                  e.stopPropagation()
-                  void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, dueAt: null })
-                },
-              }, h(IconCloseOutlineRegular, { size: 9 })) : null),
+                compact: true,
+                align: 'start',
+                onSelectDate: nextDue => void handleChangeDueDate(nextDue),
+                onClear: () => void handleChangeDueDate(null),
+                t,
+                ReactDOM,
+                IconClockOutlineRegular,
+                IconPlusOutlineRegular,
+                IconCloseOutlineRegular,
+              })
+              : h('span', { className: `tbp-prop-pill is-due${effDueAt ? '' : ' is-empty'}`, 'data-tone': dTone ?? undefined },
+                effDueAt ? h(IconClockOutlineRegular, { size: 11 }) : h(IconPlusOutlineRegular, { size: 10 }),
+                h('span', null, formattedDue),
+                h('input', {
+                  type: 'date',
+                  className: 'tbp-kv-date-native',
+                  value: effDueAt ?? '',
+                  disabled: busy,
+                  'aria-label': t('propDue'),
+                  onClick: e => { try { e.currentTarget.showPicker?.() } catch {} },
+                  onChange: e => void handleChangeDueDate(e.target.value || null),
+                }),
+                effDueAt ? h('button', {
+                  type: 'button',
+                  className: 'tbp-kv-label-x is-due-x',
+                  disabled: busy,
+                  'aria-label': t('clearDue'),
+                  onClick: e => {
+                    e.stopPropagation()
+                    void handleChangeDueDate(null)
+                  },
+                }, h(IconCloseOutlineRegular, { size: 9 })) : null),
             parentTask ? h('span', { className: 'tbp-prop-pill-group' },
-              h('button', {
-                type: 'button',
-                className: 'tbp-prop-pill',
+              h(TaskPickerMenu, {
+                tasks: state.tasks,
+                projects: state.projects,
+                stages: state.stages,
+                tasksById,
+                projectId: task.projectId,
+                filterByProject: true,
+                excludeTaskId: task.id,
+                excludeDescendantsOf: task.id,
+                selectedId: task.parentTaskId ?? null,
+                clearLabel: t('clearParent'),
                 disabled: busy,
-                onClick: () => onOpenParentPalette(task.id),
-              }, h('span', { className: 'tbp-kv-mono' }, `↑ ${project?.key ?? 'TASK'}-${parentTask.number}`)),
+                align: 'start',
+                onSelect: nextParentId => {
+                  void mutate({
+                    action: 'update_task',
+                    taskId: task.id,
+                    expectedVersion: latestVersionRef.current,
+                    parentTaskId: nextParentId,
+                  })
+                },
+                trigger: ({ open: menuOpen, toggle }) => h('button', {
+                  type: 'button',
+                  className: 'tbp-prop-pill',
+                  disabled: busy,
+                  'aria-haspopup': 'menu',
+                  'aria-expanded': menuOpen,
+                  onClick: toggle,
+                }, h('span', { className: 'tbp-kv-mono' }, `↑ ${parentProj?.key ?? 'TASK'}-${parentTask.number}`)),
+              }),
               wrapTip(t('openParent'), h('button', {
                 type: 'button',
                 className: 'tbp-prop-pill is-icon',
                 'aria-label': t('openParent'),
                 onClick: () => onSelectTask(parentTask.id),
               }, h(IconRightUpOutlineRegular, { size: 11 })), 'top'))
-              : h('button', {
-                type: 'button',
-                className: 'tbp-prop-pill is-empty',
+              : h(TaskPickerMenu, {
+                tasks: state.tasks,
+                projects: state.projects,
+                stages: state.stages,
+                tasksById,
+                projectId: task.projectId,
+                filterByProject: true,
+                excludeTaskId: task.id,
+                excludeDescendantsOf: task.id,
+                selectedId: null,
+                clearLabel: t('clearParent'),
                 disabled: busy,
-                onClick: () => onOpenParentPalette(task.id),
-              }, h(IconBranchOutlineRegular, { size: 11 }), h('span', null, t('propParent'))),
+                align: 'start',
+                onSelect: nextParentId => {
+                  void mutate({
+                    action: 'update_task',
+                    taskId: task.id,
+                    expectedVersion: latestVersionRef.current,
+                    parentTaskId: nextParentId,
+                  })
+                },
+                trigger: ({ open: menuOpen, toggle }) => h('button', {
+                  type: 'button',
+                  className: 'tbp-prop-pill is-empty',
+                  disabled: busy,
+                  'aria-haspopup': 'menu',
+                  'aria-expanded': menuOpen,
+                  onClick: toggle,
+                }, h(IconBranchOutlineRegular, { size: 11 }), h('span', null, t('propParent'))),
+              }),
             selectedLabels.map(lbl => h('span', {
               key: lbl.id,
               className: 'tbp-kv-label-pill',
@@ -9317,7 +11650,7 @@ window.__ModuleLoader__.load({
             }, h(IconCloseOutlineRegular, { size: 9 })))),
             h(LabelManagerPopover, {
               availLabels,
-              selectedIds: task.labelIds,
+              selectedIds: effLabelIds,
               busy,
               onToggle: toggleLabel,
               onCreateAndAdd: createAndAddLabel,
@@ -9325,50 +11658,107 @@ window.__ModuleLoader__.load({
               countOtherTasks: countOtherTasksWithLabel,
               triggerLabel: selectedLabels.length === 0 ? t('propLabels') : '',
               compact: true,
-            })))
+            }),
+            taskSkills.map(name => h('span', { key: name, className: 'tbp-skill-chip' },
+              h(IconSkillOutlineRegular || IconSparkleRegular, { size: 11 }),
+              h('span', { className: 'tbp-skill-chip-name' }, `/${name}`),
+              h('button', {
+                type: 'button',
+                className: 'tbp-kv-label-x',
+                disabled: hardBusy,
+                'aria-label': `${t('removeSkillAria')}: /${name}`,
+                onClick: () => void removeTaskSkill(name),
+              }, h(IconCloseOutlineRegular, { size: 9 })))),
+            h(SearchableSelectMenu, {
+              align: 'start',
+              disabled: hardBusy,
+              items: skillMenuItems,
+              searchPlaceholder: t('searchSkillPh'),
+              emptyMessage: skillsLoading ? t('skillsLoading') : t('skillsEmptyList'),
+              onOpenChange: open => { if (open) void loadAvailableSkills() },
+              trigger: ({ open: menuOpen, toggle }) => h('button', {
+                type: 'button',
+                className: 'tbp-prop-pill is-add',
+                disabled: hardBusy,
+                'aria-haspopup': 'menu',
+                'aria-expanded': menuOpen,
+                'aria-label': t('propSkills'),
+                onClick: toggle,
+              }, h(IconSkillOutlineRegular || IconSparkleRegular, { size: 11 }), taskSkills.length === 0 ? h('span', null, t('propSkills')) : null),
+            }),
+            depInfo.dependsOn.length === 0 ? h(TaskPickerMenu, {
+              tasks: state.tasks,
+              projects: state.projects,
+              stages: state.stages,
+              tasksById,
+              projectId: task.projectId,
+              filterByProject: false,
+              excludeTaskId: task.id,
+              excludedIds: depExcludedIds,
+              mode: 'multi',
+              selectedIds: [],
+              keepOpenOnSelect: true,
+              badgeOf: depStageBadge,
+              searchLabel: t('depSearchPlaceholder'),
+              disabled: busy || atDepLimit,
+              align: 'start',
+              onToggle: depId => addDependency(depId),
+              trigger: ({ open: menuOpen, toggle }) => h('button', {
+                type: 'button',
+                className: 'tbp-prop-pill is-add',
+                disabled: busy || atDepLimit,
+                'aria-haspopup': 'menu',
+                'aria-expanded': menuOpen,
+                onClick: toggle,
+              }, h(IconPlusOutlineRegular, { size: 10 }), h('span', null, t('propWaitingOn'))),
+            }) : null),
+          (depInfo.dependsOn.length > 0 || dependentTasks.length > 0) ? h('div', { className: 'tbp-compact-deps' },
+            depInfo.dependsOn.length > 0 ? h('div', { className: 'tbp-compact-deps-grp' },
+              h('span', { className: 'tbp-drawer-deps-key' }, t('propWaitingOn')),
+              renderWaitingOnDeps(true)) : null,
+            renderBlockingDeps()) : null)
 
-        const chatsNode = h('section', { ref: chatsSecRef, className: 'tbp-section' },
+        const hiddenSessionsCount = Math.max(0, orderedSessionIds.length - LINKED_SESSIONS_COLLAPSED_LIMIT)
+        const visibleSessionIds = hiddenSessionsCount > 0 && !sessionsExpanded
+          ? orderedSessionIds.slice(0, LINKED_SESSIONS_COLLAPSED_LIMIT)
+          : orderedSessionIds
+
+        const chatsNode = h('section', { ref: chatsSecRef, className: 'tbp-section tbp-rail-section' },
           h('div', { className: 'tbp-sec-head' },
-            h('h3', { className: 'tbp-sec-title' }, h(IconNewChatOutlineRegular, { size: 14 }), t('sectionChats'),
-              task.sessionIds.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, task.sessionIds.length) : null),
+            h('h3', { className: 'tbp-sec-title' }, h(IconNewChatOutlineRegular, { size: 13 }), t('sectionChats'),
+              orderedSessionIds.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, orderedSessionIds.length) : null),
             h('div', { className: 'tbp-sec-acts' },
-              h(Button, {
+              orderedSessionIds.length > 0 ? h(Button, {
                 size: 'sm', variant: 'ghost', disabled: busy,
                 icon: h(IconPlusOutlineRegular, { size: 12 }),
                 onClick: () => onOpenStartChat(task),
-              }, t('specStartChatAction')),
-              h(Menu, {
-                open: linkChatOpen,
-                onClose: () => setLinkChatOpen(false),
-                portal: true,
-                dense: true,
+              }, t('specStartChatAction')) : null,
+              h(SessionLinkMenu, {
+                excludeSessionIds: task.sessionIds,
+                projectCwd: project?.cwd ?? '',
+                runtime,
+                disabled: busy,
                 align: 'end',
-                anchor: h(Button, {
+                onSelect: id => {
+                  void mutate({ action: 'link_session', taskId: task.id, sessionId: id, setActive: true }, t('sessionLinked')).then(ok => {
+                    if (ok) onSelectSessionId?.(id)
+                  })
+                },
+                trigger: ({ toggle }) => h(Button, {
                   size: 'sm', variant: 'ghost', disabled: busy,
                   icon: h(IconLinkOutlineRegular, { size: 12 }),
-                  onClick: () => setLinkChatOpen(v => !v),
+                  onClick: toggle,
                 }, t('specLinkChatAction')),
-                items: recentSessions.length > 0
-                  ? recentSessions.slice(0, 20).map(s => ({ id: s.id, label: s.title || s.id }))
-                  : [{ id: '__empty__', label: t('noAvailableChats'), disabled: true }],
-                onSelect: id => {
-                  setLinkChatOpen(false)
-                  if (id !== '__empty__') {
-                    void mutate({ action: 'link_session', taskId: task.id, sessionId: id, setActive: true }, t('sessionLinked')).then(ok => {
-                      if (ok) onSelectSessionId?.(id)
-                    })
-                  }
-                },
               }))),
-          task.sessionIds.length === 0
+          orderedSessionIds.length === 0
             ? h('button', {
               type: 'button',
-              className: 'tbp-empty-action-row',
+              className: 'tbp-ghost-add-btn',
               disabled: busy,
               onClick: () => onOpenStartChat(task),
-            }, h(IconPlayOutlineRegular, { size: 12 }), h('span', null, t('specEmptyChatRow')))
+            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('ghostAddChat')))
             : h('div', { className: 'tbp-sess-list' },
-              task.sessionIds.map(sid => {
+              visibleSessionIds.map(sid => {
                 const rt = runtime?.[sid] ?? { state: 'idle' }
                 const dotState = dotStateOf(rt)
                 const rtTagTone = isErrorRuntime(rt) ? 'danger' : rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : 'success'
@@ -9389,9 +11779,7 @@ window.__ModuleLoader__.load({
                       onClick: () => (canFocusEmbed ? onFocusEmbeddedSession(sid) : onOpenSession(sid)),
                     }, sTitle ?? sid),
                     !isSpecLayout && isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
-                    !isSpecLayout && rt.state !== 'idle' ? h(Tag, {
-                      tone: rtTagTone,
-                    }, rtLabel) : null,
+                    !isSpecLayout && rt.state !== 'idle' ? h(Tag, { tone: rtTagTone }, rtLabel) : null,
                     !isSpecLayout && isPrimary ? h(Tag, { tone: 'outline' }, t('primarySession')) : null,
                     h('div', { className: 'tbp-row-hover-acts' },
                       !isPrimary && task.sessionIds.length > 1 ? wrapTip(t('setPrimary'), h('button', {
@@ -9408,11 +11796,17 @@ window.__ModuleLoader__.load({
                       }, h(IconCloseOutlineRegular, { size: 12 })), 'top'))),
                   isSpecLayout && (isStale || rt.state !== 'idle' || isPrimary) ? h('div', { className: 'tbp-sess-badges' },
                     isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
-                    rt.state !== 'idle' ? h(Tag, {
-                      tone: rtTagTone,
-                    }, rtLabel) : null,
+                    rt.state !== 'idle' ? h(Tag, { tone: rtTagTone }, rtLabel) : null,
                     isPrimary ? h(Tag, { tone: 'outline' }, t('primarySession')) : null) : null)
-              })))
+              }),
+              hiddenSessionsCount > 0 ? h('button', {
+                type: 'button',
+                className: 'tbp-sess-more-btn',
+                'aria-expanded': sessionsExpanded,
+                onClick: () => setSessionsExpanded(v => !v),
+              },
+              h(sessionsExpanded ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 12 }),
+              h('span', null, sessionsExpanded ? t('collapseSessions') : tf('expandMoreSessions', { n: hiddenSessionsCount }))) : null))
 
         const attachmentTypeLabel = att => {
           if (att.kind === 'memorial') return t(att.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
@@ -9422,405 +11816,190 @@ window.__ModuleLoader__.load({
           return t('linkTypeFile')
         }
 
-        const evidencesNode = h('section', { ref: evidencesSecRef, className: 'tbp-section' },
+        const showSubtasksSec = subtasks.length > 0 || subtaskComposerOpen || Boolean(newSubtaskText) || importableChecklistItems.length > 0
+        const showEvidencesSec = taskEvidences.length > 0 || requiredEvidences.length > 0 || evComposerOpen
+        const showLinksSec = taskLinks.length > 0
+        const showNotesSec = task.notes.length > 0 || noteComposerOpen || Boolean(noteText)
+
+        const subtasksCollapsed = isSectionCollapsed('subtasks')
+        const evidencesCollapsed = isSectionCollapsed('evidences')
+        const linksCollapsed = isSectionCollapsed('links')
+        const notesCollapsed = isSectionCollapsed('notes')
+
+        const subtaskPct = subtasks.length > 0 ? Math.round((subtasksDone / subtasks.length) * 100) : 0
+
+        const subtasksNode = showSubtasksSec ? h('section', { ref: subtasksSecRef, className: 'tbp-section tbp-stage-sec' },
           h('div', { className: 'tbp-sec-head' },
-            h('h3', { className: 'tbp-sec-title' },
-              h(IconChecklistOutlineRegular, { size: 14 }),
-              t('sectionEvidences'),
-              requiredEvidences.length > 0
-                ? h(Tag, { tone: missingEvidences.length === 0 ? 'success' : 'warning' }, `${verifiedRequiredCount}/${requiredEvidences.length}`)
-                : (taskEvidences.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, taskEvidences.length) : null)),
+            h('button', {
+              type: 'button',
+              className: 'tbp-sec-collapse-btn',
+              'aria-expanded': !subtasksCollapsed,
+              'aria-label': t(subtasksCollapsed ? 'expandSection' : 'collapseSection'),
+              onClick: () => toggleSection('subtasks'),
+            },
+            h(subtasksCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 12 }),
+            h(IconChecklistOutlineRegular, { size: 14 }),
+            h('span', { className: 'tbp-sec-title-txt' }, t('sectionSubtasks')),
+            subtasks.length > 0 ? h('span', { className: 'tbp-sub-prog-inline' },
+              detailKit?.SubtaskProgressRing
+                ? h(detailKit.SubtaskProgressRing, { done: subtasksDone, total: subtasks.length, size: 14 })
+                : h('span', { className: 'tbp-progress-inline', 'aria-hidden': true },
+                  h('span', { className: 'tbp-progress-fill', style: { width: `${subtaskPct}%` } })),
+              h('span', { className: `tbp-sec-cnt${subtasksDone === subtasks.length ? ' is-ok' : ''}` }, `${subtasksDone}/${subtasks.length}`)) : null),
             h('div', { className: 'tbp-sec-acts' },
-              canShowAsBuilt ? wrapTip(t('asBuiltTip'), h(Button, {
-                size: 'sm',
-                variant: 'outline',
-                disabled: asBuiltBusy || hardBusy,
-                icon: h(taskHasAsBuilt ? IconRefreshOutlineRegular : IconListPenOutlineRegular, { size: 12 }),
-                onClick: () => void handleGenerateAsBuilt(),
-              }, asBuiltBusy ? t('asBuiltRunning') : t(taskHasAsBuilt ? 'asBuiltRefreshBtn' : 'asBuiltWriteBtn'))) : null,
-              (taskEvidences.length > 0 || requiredEvidences.length > 0) && !evComposerOpen ? h(Button, {
+              importableChecklistItems.length > 0 ? h('button', {
+                type: 'button',
+                className: 'tbp-chain-pill',
+                disabled: busy,
+                onClick: () => void handleCreateSubtasksFromSpec(),
+              }, h(IconPlusOutlineRegular, { size: 11 }), tf('specSubtasksFromSpec', { n: importableChecklistItems.length })) : null,
+              !subtaskComposerOpen ? h(Button, {
                 size: 'sm', variant: 'ghost', disabled: busy,
                 icon: h(IconPlusOutlineRegular, { size: 12 }),
-                onClick: () => openEvidenceComposer(),
+                onClick: openSubtaskComposer,
               }, t('addLabelBtn')) : null)),
-          missingEvidences.length > 0 ? h('div', { className: 'tbp-ev-missing-bar' },
-            missingEvidences.map(kind => h('button', {
-              key: kind,
-              type: 'button',
-              className: 'tbp-ev-missing-btn',
-              disabled: busy,
-              onClick: () => openEvidenceComposer(kind),
-            }, h(IconPlusOutlineRegular, { size: 10 }), kind))) : null,
-          taskEvidences.length > 0 ? h('div', { className: 'tbp-ev-list' },
-            taskEvidences.map(ev => {
-              const isReq = requiredEvidenceSet.has(ev.kind)
-              const imgAtts = []
-              const resAtts = []
-              const seenKeys = new Set()
-              for (const att of Array.isArray(ev.attachments) ? ev.attachments : []) {
-                const key = `${att.kind}:${att.ref}`
-                if (seenKeys.has(key)) continue
-                seenKeys.add(key)
-                if (att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))) {
-                  const src = resolveImageSrc(att.ref, att.cwd || project?.cwd || '')
-                  if (src) imgAtts.push({ ...att, src })
-                } else {
-                  resAtts.push(att)
-                }
-              }
-              if (ev.uri) {
-                const uri = String(ev.uri).trim()
-                const alreadyIn = [...seenKeys].some(k => k.endsWith(`:${uri}`))
-                if (uri && !alreadyIn) {
-                  if (uri.startsWith('/task-board/asset?id=') || uri.startsWith('/task-board/file-raw?') || IMAGE_EXT_RE.test(uri)) {
-                    const src = resolveImageSrc(uri, project?.cwd || '')
-                    if (src) imgAtts.push({ kind: 'image', ref: uri, title: ev.kind, src })
-                  } else if (isHttpUrl(uri)) {
-                    resAtts.push({ kind: 'url', ref: uri, title: uri })
-                  } else if (CANVAS_REF_RE.test(uri)) {
-                    resAtts.push({ kind: 'canvas', ref: uri, title: uri.split(/[\\/]/).pop() || uri, cwd: project?.cwd || '' })
-                  } else {
-                    resAtts.push({ kind: 'file', ref: uri, title: uri, cwd: project?.cwd || '' })
-                  }
-                }
-              }
-              return h('div', { key: ev.id, className: `tbp-ev-row${evEditId === ev.id && evComposerOpen ? ' is-editing' : ''}` },
-                h('div', { className: 'tbp-ev-top' },
-                  h(Tag, { tone: isReq ? 'success' : 'neutral' }, ev.kind),
-                  h('span', { className: 'tbp-ev-meta' }, `${t(ev.author === 'agent' ? 'authorAgent' : 'authorUser')} · ${formatAgo(ev.verifiedAt)}`),
-                  h('div', { className: 'tbp-row-hover-acts tbp-tl-acts' },
-                    wrapTip(t('evidenceEdit'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('evidenceEdit'),
-                      onClick: () => openEvidenceComposer(ev.kind, ev),
-                    }, h(IconEditOutlineRegular, { size: 12 })), 'top'),
-                    ev.uri ? wrapTip(t('evidenceCopyUri'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('evidenceCopyUri'),
-                      onClick: () => void handleCopyEvidenceUri(ev.uri),
-                    }, h(IconCopyOutlineRegular, { size: 12 })), 'top') : null,
-                    wrapTip(t('evidenceRemove'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('evidenceRemove'),
-                      onClick: () => void handleDeleteEvidence(ev.id),
-                    }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
-                h('div', { className: 'tbp-ev-summary' }, ev.summary),
-                imgAtts.length > 0 ? h('div', { className: `tbp-ev-thumbs${isSpecLayout ? ' is-wide' : ''}` },
-                  imgAtts.map((att, idx) => h('button', {
-                    key: `${att.ref}:${idx}`,
-                    type: 'button',
-                    className: 'tbp-ev-thumb-btn',
-                    title: att.title || att.ref,
-                    onClick: () => onPreviewImage?.({ src: att.src, alt: att.title || ev.kind || '' }),
-                  }, h('img', { src: att.src, alt: att.title || '', loading: 'lazy' })))) : null,
-                resAtts.length > 0 ? h('div', { className: 'tbp-ev-atts' },
-                  resAtts.map((att, idx) => h('button', {
-                    key: `${att.kind}:${att.ref}:${idx}`,
-                    type: 'button',
-                    className: 'tbp-ev-att-chip',
-                    title: `${att.title || att.ref} (${att.ref})`,
-                    onClick: () => openRichResource(att),
+          !subtasksCollapsed ? h(React.Fragment, null,
+            subtasks.length > 0 ? h('div', { className: 'tbp-sub-list' },
+              subtasks.map((sub, subIdx) => {
+                const subStage = stageById.get(sub.statusId)
+                const subStages = stagesForProject(state, sub.projectId)
+                const done = subStage?.category === 'completed'
+                const subProj = state.projects.find(p => p.id === sub.projectId)
+                const subIdent = `${subProj?.key ?? 'TASK'}-${sub.number}`
+                const subRt = getTaskRuntime(sub, runtime)
+                const subSid = resolveTaskSessionId(sub, runtime)
+                const subHasSessions = Boolean(subSid)
+                const subHasChildren = state.tasks.some(tk => tk.parentTaskId === sub.id)
+                const isConfirmDel = confirmDelSubId === sub.id
+                const isRenaming = editingSubId === sub.id
+                const isDragOver = dragOverSubId === sub.id && dragSubId && dragSubId !== sub.id
+                return h('div', {
+                  key: sub.id,
+                  className: `tbp-sub-entry${dragSubId === sub.id ? ' is-dragging' : ''}${isDragOver ? ' is-drop-over' : ''}`,
+                  draggable: subtasks.length > 1 && !isRenaming,
+                  onDragStart: e => {
+                    if (subtasks.length <= 1 || isRenaming) return
+                    setDragSubId(sub.id)
+                    if (e.dataTransfer) {
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', sub.id)
+                    }
                   },
-                  h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: att.kind, subtype: att.subtype, target: att.ref, size: 13 })),
-                  att.kind === 'file' && !att.title && PathLabel
-                    ? h(PathLabel, { path: att.ref, className: 'tbp-ev-att-title' })
-                    : h('span', { className: 'tbp-ev-att-title' }, att.title || att.ref),
-                  h(Tag, { tone: att.kind === 'canvas' ? 'info' : 'neutral' }, attachmentTypeLabel(att))))) : null)
-            })) : null,
-          evComposerOpen ? h('div', {
-            className: 'tbp-ev-composer',
-            onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
-            onDrop: e => {
-              if (!canUploadImage) return
-              const imgs = extractClipboardImageFiles(e.dataTransfer)
-              if (imgs.length > 0) {
-                e.preventDefault()
-                void uploadEvidenceImages(imgs)
-              }
-            },
-          },
-          canUploadImage ? h('input', {
-            ref: evFileInputRef,
-            type: 'file',
-            accept: 'image/png,image/jpeg,image/webp,image/gif',
-            multiple: true,
-            style: { display: 'none' },
-            onChange: e => {
-              const files = Array.from(e.target.files ?? [])
-              e.target.value = ''
-              if (files.length > 0) void uploadEvidenceImages(files)
-            },
-          }) : null,
-          h('div', { className: 'tbp-ev-form-row' },
-            h(PortalMenu, {
-              align: 'start',
-              selectedId: evKind,
-              items: [
-                ...evidenceKindChoices.map(item => ({
-                  key: item.kind,
-                  label: item.required ? `${item.kind} (${t('evidenceRequiredTag')})` : item.kind,
-                  onSelect: () => { setEvKind(item.kind); setEvError(null) },
-                })),
-                '-',
-                {
-                  key: '__custom__',
-                  label: t('evidenceKindCustom'),
-                  onSelect: () => { setEvKind('__custom__'); setEvError(null) },
+                  onDragOver: e => {
+                    if (!dragSubId || dragSubId === sub.id) return
+                    e.preventDefault()
+                    setDragOverSubId(sub.id)
+                  },
+                  onDragLeave: () => {
+                    if (dragOverSubId === sub.id) setDragOverSubId(null)
+                  },
+                  onDrop: e => {
+                    if (!dragSubId || dragSubId === sub.id) return
+                    e.preventDefault()
+                    const fromIdx = subtasks.findIndex(item => item.id === dragSubId)
+                    setDragSubId(null)
+                    setDragOverSubId(null)
+                    if (fromIdx >= 0 && fromIdx !== subIdx) void handleReorderSubtask(fromIdx, subIdx)
+                  },
+                  onDragEnd: () => {
+                    setDragSubId(null)
+                    setDragOverSubId(null)
+                  },
                 },
-              ],
-              trigger: ({ toggle }) => h('button', {
-                type: 'button',
-                className: 'tbp-btn tbp-ev-kind-btn',
-                disabled: busy,
-                'aria-label': t('evidenceKindLabel'),
-                onClick: toggle,
-              },
-              h('span', { className: 'tbp-kv-mono' }, evKind === '__custom__' ? t('evidenceKindCustom') : evKind),
-              h(IconChevronDownOutlineRegular, { size: 11 })),
-            }),
-            evKind === '__custom__' ? h(Input, {
-              className: 'tbp-input',
-              value: evCustomKind,
-              disabled: busy,
-              placeholder: t('customEvidencePh'),
-              'aria-label': t('customEvidencePh'),
-              onChange: e => { setEvCustomKind(e.target.value); if (evError) setEvError(null) },
-              onKeyDown: e => {
-                if (isComposingEvent(e)) return
-                if (e.key === 'Escape') { e.preventDefault(); closeEvidenceComposer() }
-              },
-            }) : null),
-          h('textarea', {
-            ref: evSummaryInputRef,
-            className: 'tbp-desc tbp-ev-summary-in',
-            rows: 2,
-            value: evSummary,
-            disabled: busy,
-            placeholder: t('evidenceSummaryPh'),
-            'aria-label': t('evidenceSummaryPh'),
-            onChange: e => setEvSummary(e.target.value),
-            onPaste: e => {
-              if (!canUploadImage) return
-              const imgs = extractClipboardImageFiles(e.clipboardData)
-              if (imgs.length > 0) {
-                e.preventDefault()
-                void uploadEvidenceImages(imgs)
-              }
-            },
-            onKeyDown: e => {
-              if (isComposingEvent(e)) return
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && evSummary.trim()) {
-                e.preventDefault()
-                void submitEvidence()
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                closeEvidenceComposer()
-              }
-            },
-          }),
-          (evUriOpen || evUri) ? h(Input, {
-            className: 'tbp-input',
-            value: evUri,
-            disabled: busy,
-            placeholder: t('evidenceUriPh'),
-            'aria-label': t('evidenceUriPh'),
-            onChange: e => setEvUri(e.target.value),
-            onKeyDown: e => {
-              if (isComposingEvent(e)) return
-              if (e.key === 'Enter' && evSummary.trim()) {
-                e.preventDefault()
-                void submitEvidence()
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                closeEvidenceComposer()
-              }
-            },
-          }) : null,
-          evAttachments.length > 0 ? h('div', { className: 'tbp-ev-staged' },
-            evAttachments.map((att, idx) => {
-              const isImg = att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))
-              const src = isImg ? resolveImageSrc(att.ref, att.cwd || project?.cwd || '') : ''
-              if (isImg && src) {
-                return h('div', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-composer-thumb' },
-                  h('button', {
-                    type: 'button',
-                    className: 'tbp-composer-thumb-img',
-                    onClick: () => onPreviewImage?.({ src, alt: att.title || '' }),
-                  }, h('img', { src, alt: att.title || '' })),
-                  h('button', {
-                    type: 'button',
-                    className: 'tbp-composer-thumb-del',
-                    'aria-label': t('evidenceRemoveAttachment'),
-                    onClick: () => removeEvidenceAttachment(idx),
-                  }, h(IconCloseOutlineRegular, { size: 10 })))
-              }
-              return h('span', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-ev-stage-chip' },
-                h(ResourceIcon, { kind: att.kind, subtype: att.subtype, size: 12 }),
-                h('span', { className: 'tbp-ev-stage-title', title: att.ref }, att.title || att.ref),
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-ev-stage-del',
-                  'aria-label': t('evidenceRemoveAttachment'),
-                  onClick: () => removeEvidenceAttachment(idx),
-                }, h(IconCloseOutlineRegular, { size: 10 })))
-            })) : null,
-          evError ? h('span', { className: 'tbp-policy-err', role: 'alert' }, evError) : null,
-          h('div', { className: 'tbp-note-composer-foot' },
-            h('div', { className: 'tbp-composer-tools' },
-              canUploadImage ? h('button', {
-                type: 'button',
-                className: 'tbp-composer-slash-btn',
-                disabled: busy || evUploading || evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE,
-                onMouseDown: e => e.preventDefault(),
-                onClick: () => evFileInputRef.current?.click(),
-              }, h(IconImageGlyph, { size: 12 }), evUploading ? t('composerUploadingImage') : t('evidenceAttachImage')) : null,
-              h('button', {
-                type: 'button',
-                className: 'tbp-composer-slash-btn',
-                disabled: busy || evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE,
-                onMouseDown: e => e.preventDefault(),
-                onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: addEvidenceAttachment }),
-              }, h(IconLinkOutlineRegular, { size: 12 }), t('evidenceAttachResource')),
-              (!evUriOpen && !evUri) ? h('button', {
-                type: 'button',
-                className: 'tbp-composer-slash-btn',
-                disabled: busy,
-                onMouseDown: e => e.preventDefault(),
-                onClick: () => setEvUriOpen(true),
-              }, t('evidenceToggleUri')) : null),
-            h('div', { style: { display: 'flex', gap: 6 } },
-              h(Button, { size: 'sm', variant: 'ghost', onClick: closeEvidenceComposer }, t('cancel')),
-              h(Button, {
-                size: 'sm',
-                variant: 'primary',
-                disabled: busy || evUploading || !evSummary.trim() || (evKind === '__custom__' && !evCustomKind.trim()),
-                onClick: () => void submitEvidence(),
-              }, t(evEditId ? 'evidenceSaveBtn' : 'evidenceAddBtn')))))
-            : (taskEvidences.length === 0 && requiredEvidences.length === 0 ? h('button', {
-              type: 'button',
-              className: 'tbp-ghost-add-btn',
-              disabled: busy,
-              onClick: () => openEvidenceComposer(),
-            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('evidenceAddTrigger'))) : null))
-
-        const linksNode = h('section', { ref: linksSecRef, className: 'tbp-section' },
-          h('div', { className: 'tbp-sec-head' },
-            h('h3', { className: 'tbp-sec-title' }, h(IconLinkOutlineRegular, { size: 14 }), t('sectionLinks'),
-              taskLinks.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, taskLinks.length) : null),
-            h(Button, {
-              size: 'sm', variant: 'ghost', disabled: busy,
-              icon: h(IconPlusOutlineRegular, { size: 12 }),
-              onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }),
-            }, t('specLinkAction'))),
-          taskLinks.length === 0
-            ? h('button', {
-              type: 'button',
-              className: 'tbp-empty-action-row',
-              disabled: busy,
-              onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }),
-            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('specEmptyLinksRow')))
-            : h('div', { className: `tbp-links-list${isSpecLayout ? ' is-grid' : ''}` },
-              taskLinks.map(link => {
-                const typeLabel = link.kind === 'memorial'
-                  ? t(link.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
-                  : link.kind === 'github'
-                    ? t(link.subtype === 'pr' ? 'linkTypeGithubPr' : (link.subtype === 'issue' ? 'linkTypeGithubIssue' : 'linkTypeGithub'))
-                    : t(link.kind === 'canvas' ? 'linkTypeCanvas' : 'linkTypeFile')
-                const typeTone = link.kind === 'canvas'
-                  ? 'info'
-                  : (link.kind === 'github' ? 'info' : (link.kind === 'memorial' && link.subtype === 'board' ? 'warning' : 'neutral'))
-                return h('div', { key: link.id, className: 'tbp-link-row' },
-                  h('button', {
-                    type: 'button',
-                    className: 'tbp-link-main',
-                    title: `${link.title} (${link.ref})`,
-                    onClick: () => handleOpenLink(link),
-                  },
-                  h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: link.kind, subtype: link.subtype, path: link.ref, size: 14 })),
-                  h('span', { className: 'tbp-link-copy' },
-                    h('span', { className: 'tbp-link-title' }, link.title),
-                    link.kind === 'file' && PathLabel
-                      ? h(PathLabel, { path: link.ref, className: 'tbp-link-ref' })
-                      : h('span', { className: 'tbp-link-ref' }, link.ref))),
-                  h(Tag, { tone: typeTone }, typeLabel),
-                  h('div', { className: 'tbp-row-hover-acts' },
-                    link.kind === 'file' && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
-                      ? wrapTip(t('previewOpenNative'), h('button', {
-                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('previewOpenNative'),
-                        onClick: () => {
-                          const abs = resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
-                          const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
-                          if (openNativeDocumentPreview(abs, { sessionId: sid })) showToast(t('previewNativeOpened'))
-                          else showToast(t('previewNativeUnavailable'), 'error')
-                        },
-                      }, h(IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
-                    link.kind !== 'memorial' && link.kind !== 'github' ? wrapTip(t('linkPreview'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
-                      onClick: () => {
-                        const target = { path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }
-                        if (link.kind === 'canvas') setCanvasPreviewTarget(target)
-                        else setPreviewTarget(target)
-                      },
-                    }, h(IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
-                    wrapTip(t('linkCopyPath'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkCopyPath'),
-                      onClick: () => void handleCopyLinkRef(link),
-                    }, h(IconCopyOutlineRegular, { size: 12 })), 'top'),
-                    wrapTip(t('unlink'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
-                      onClick: () => setConfirmUnlinkTarget({ kind: 'resource', link }),
-                    }, h(IconCloseOutlineRegular, { size: 12 })), 'top')))
-              })))
-
-        const taskVisualsRailNode = allTaskImages.length > 0 ? h('section', { className: 'tbp-section tbp-spec-imgs-sec' },
-          h('div', { className: 'tbp-sec-head' },
-            h('h3', { className: 'tbp-sec-title' }, h(IconImageGlyph, { size: 13 }), t('sectionVisualAssets'),
-              h('span', { className: 'tbp-sec-cnt' }, allTaskImages.length))),
-          h('div', { className: 'tbp-spec-thumbs' },
-            allTaskImages.map((img, idx) => h('button', {
-              key: img.src,
-              type: 'button',
-              className: 'tbp-spec-thumb-btn',
-              'aria-label': `${t('specLightboxDialog')} ${idx + 1}`,
-              onClick: () => onPreviewImage?.({ src: img.src, alt: img.alt || '' }),
-            }, h('img', { src: img.src, alt: img.alt || '', loading: 'lazy' }))))) : null
-
-        const subtasksNode = h('section', { ref: subtasksSecRef, className: 'tbp-section' },
-          h('div', { className: 'tbp-sec-head' },
-            h('h3', { className: 'tbp-sec-title' }, h(IconChecklistOutlineRegular, { size: 14 }), t('sectionSubtasks'),
-              subtasks.length > 0 ? h(Tag, { tone: subtasksDone === subtasks.length ? 'success' : 'neutral' }, `${subtasksDone}/${subtasks.length}`) : null),
-            importableChecklistItems.length > 0 ? h('button', {
-              type: 'button',
-              className: 'tbp-chain-pill',
-              disabled: busy,
-              onClick: () => void handleCreateSubtasksFromSpec(),
-            }, h(IconPlusOutlineRegular, { size: 11 }), tf('specSubtasksFromSpec', { n: importableChecklistItems.length })) : null),
-          subtasks.length > 0 ? h('div', { className: 'tbp-progress' },
-            h('div', { className: 'tbp-progress-fill', style: { width: `${Math.round((subtasksDone / subtasks.length) * 100)}%` } })) : null,
-          subtasks.length > 0 ? h('div', { className: 'tbp-sub-list' },
-            subtasks.map(sub => {
-              const subStage = stageById.get(sub.statusId)
-              const done = subStage?.category === 'completed'
-              const subProj = state.projects.find(p => p.id === sub.projectId)
-              const subIdent = `${subProj?.key ?? 'TASK'}-${sub.number}`
-              const subRt = getTaskRuntime(sub, runtime)
-              const subSid = resolveTaskSessionId(sub, runtime)
-              const subHasSessions = Boolean(subSid)
-              const subHasChildren = state.tasks.some(tk => tk.parentTaskId === sub.id)
-              const isConfirmDel = confirmDelSubId === sub.id
-              return h('div', { key: sub.id, className: 'tbp-sub-entry' },
                 h('div', {
-                  className: 'tbp-sub-row',
+                  className: `tbp-sub-row${done ? ' is-done' : ''}`,
+                  tabIndex: 0,
+                  onKeyDown: e => {
+                    if (isComposingEvent(e) || isRenaming) return
+                    if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                      if (e.key === 'ArrowUp' && subIdx > 0) {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void handleReorderSubtask(subIdx, subIdx - 1)
+                      } else if (e.key === 'ArrowDown' && subIdx < subtasks.length - 1) {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void handleReorderSubtask(subIdx, subIdx + 1)
+                      }
+                    }
+                  },
                   onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, sub) : undefined,
                 },
-                  Checkbox
-                    ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) })
-                    : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => void toggleSubtask(sub) }),
+                subtasks.length > 1 ? wrapTip(t('subtaskReorderHint'), h('span', {
+                  className: 'tbp-sub-drag-handle',
+                  'aria-hidden': true,
+                }, IconDragDotsFillRegular ? h(IconDragDotsFillRegular, { size: 12 }) : '⋮⋮'), 'top') : null,
+                Checkbox
+                  ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) })
+                  : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => void toggleSubtask(sub) }),
+                  h(SearchableSelectMenu, {
+                    align: 'start',
+                    selectedId: sub.statusId,
+                    disabled: busy,
+                    searchPlaceholder: t('searchStagePh'),
+                    items: subStages.map(st => ({
+                      key: st.id,
+                      label: displayStageName(st.name),
+                      keywords: `${st.name} ${st.category}`,
+                      icon: h(StageIcon, { category: st.category, color: st.color, size: 13 }),
+                      onSelect: () => void changeSubtaskStage(sub, st.id),
+                    })),
+                    trigger: ({ toggle }) => wrapTip(subStage ? displayStageName(subStage.name) : t('subtaskStageAria'), h('button', {
+                      type: 'button',
+                      className: 'tbp-sub-stage-btn',
+                      disabled: busy,
+                      'aria-label': `${t('subtaskStageAria')}: ${subIdent}`,
+                      onClick: toggle,
+                    }, h(StageIcon, { category: subStage?.category ?? 'unstarted', color: subStage?.color, size: 12 })), 'top'),
+                  }),
                   h('span', { className: 'tbp-card-id' }, subIdent),
-                  h('button', {
-                    type: 'button',
-                    className: `tbp-sub-btn${done ? ' is-done' : ''}`,
-                    onClick: () => onSelectTask(sub.id),
-                  }, sub.title),
+                  isRenaming
+                    ? h('input', {
+                      ref: subRenameInputRef,
+                      type: 'text',
+                      className: 'tbp-sub-rename-in',
+                      value: editingSubTitle,
+                      disabled: busy,
+                      placeholder: t('subtaskTitlePh'),
+                      'aria-label': t('renameSubtask'),
+                      onChange: e => setEditingSubTitle(e.target.value),
+                      onBlur: () => void commitSubtaskRename(sub),
+                      onKeyDown: e => {
+                        if (isComposingEvent(e)) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void commitSubtaskRename(sub)
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setEditingSubId(null)
+                          setEditingSubTitle('')
+                        }
+                      },
+                    })
+                    : h('button', {
+                      type: 'button',
+                      className: `tbp-sub-btn${done ? ' is-done' : ''}`,
+                      onClick: () => onSelectTask(sub.id),
+                      onDoubleClick: e => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        startSubtaskRename(sub)
+                      },
+                    }, sub.title),
                   h(RuntimeBadge, { rt: subRt, onClick: subRt?.sessionId ? () => onOpenSession?.(subRt.sessionId) : undefined }),
                   h('div', { className: 'tbp-row-hover-acts' },
+                    !isRenaming ? wrapTip(t('renameSubtask'), h('button', {
+                      type: 'button',
+                      className: 'tbp-btn',
+                      'data-ghost': 'true',
+                      disabled: busy,
+                      'aria-label': `${t('renameSubtask')}: ${subIdent}`,
+                      onClick: e => {
+                        e.stopPropagation()
+                        startSubtaskRename(sub)
+                      },
+                    }, h(IconEditOutlineRegular, { size: 12 })), 'top') : null,
                     wrapTip(subHasSessions ? t('openChat') : t('specStartSubtaskChat'), h('button', {
                       type: 'button',
                       className: 'tbp-btn',
@@ -9841,58 +12020,468 @@ window.__ModuleLoader__.load({
                       onClick: e => {
                         e.stopPropagation()
                         if (subHasChildren && onDeleteTask) onDeleteTask(sub)
-                        else setConfirmDelSubId(cur => (cur === sub.id ? null : sub.id))
+                        else void handleDeleteSubtaskOptimistic(sub, subIdent)
                       },
                     }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
-                isConfirmDel ? h('div', { className: 'tbp-confirm-bar' },
-                  h('span', null, tf('deleteTaskConfirm', { id: subIdent })),
-                  h('div', { style: { display: 'flex', gap: 6 } },
-                    h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelSubId(null) }, t('cancel')),
-                    h(Button, {
-                      size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy,
-                      onClick: async () => {
-                        const ok = await mutate({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version }, t('taskDeleted'))
-                        if (ok) setConfirmDelSubId(null)
-                      },
-                    }, t('delete')))) : null)
-            })) : null,
-          (subtaskComposerOpen || newSubtaskText)
-            ? h('div', { className: 'tbp-inline-add' },
-              h(Input, {
-                ref: subtaskInputRef,
-                className: 'tbp-input',
-                value: newSubtaskText,
+                  isConfirmDel ? h('div', { className: 'tbp-confirm-bar' },
+                    h('span', null, tf('deleteTaskConfirm', { id: subIdent })),
+                    h('div', { style: { display: 'flex', gap: 6 } },
+                      h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelSubId(null) }, t('cancel')),
+                      h(Button, {
+                        size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy,
+                        onClick: async () => {
+                          const ok = await mutate({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version }, t('taskDeleted'))
+                          if (ok) setConfirmDelSubId(null)
+                        },
+                      }, t('delete')))) : null)
+              })) : null,
+            (subtaskComposerOpen || newSubtaskText)
+              ? h('div', { className: 'tbp-inline-add' },
+                h(Input, {
+                  ref: subtaskInputRef,
+                  className: 'tbp-input',
+                  value: newSubtaskText,
+                  disabled: busy,
+                  placeholder: t('addSubtaskPlaceholder'),
+                  'aria-label': t('addSubtaskPlaceholder'),
+                  onChange: e => setNewSubtaskText(e.target.value),
+                  onBlur: () => { if (!newSubtaskText.trim()) setSubtaskComposerOpen(false) },
+                  onKeyDown: e => {
+                    if (isComposingEvent(e)) return
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void addSubtask()
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setNewSubtaskText('')
+                      setSubtaskComposerOpen(false)
+                    }
+                  },
+                }),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  disabled: busy || !newSubtaskText.trim(),
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => void addSubtask(),
+                }, t('addSubtaskBtn')))
+              : null) : null) : null
+
+        const evidencesNode = showEvidencesSec ? h('section', { ref: evidencesSecRef, className: 'tbp-section tbp-stage-sec' },
+          h('div', { className: 'tbp-sec-head' },
+            h('button', {
+              type: 'button',
+              className: 'tbp-sec-collapse-btn',
+              'aria-expanded': !evidencesCollapsed,
+              'aria-label': t(evidencesCollapsed ? 'expandSection' : 'collapseSection'),
+              onClick: () => toggleSection('evidences'),
+            },
+            h(evidencesCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 12 }),
+            h(IconChecklistOutlineRegular, { size: 14 }),
+            h('span', { className: 'tbp-sec-title-txt' }, t('sectionEvidences')),
+            requiredEvidences.length > 0
+              ? h(Tag, { tone: missingEvidences.length === 0 ? 'success' : 'warning' }, `${verifiedRequiredCount}/${requiredEvidences.length}`)
+              : (taskEvidences.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, taskEvidences.length) : null)),
+            h('div', { className: 'tbp-sec-acts' },
+              canShowAsBuilt ? wrapTip(t('asBuiltTip'), h(Button, {
+                size: 'sm',
+                variant: 'ghost',
+                disabled: asBuiltBusy || hardBusy,
+                icon: h(taskHasAsBuilt ? IconRefreshOutlineRegular : IconListPenOutlineRegular, { size: 12 }),
+                onClick: () => void handleGenerateAsBuilt(),
+              }, asBuiltBusy ? t('asBuiltRunning') : t(taskHasAsBuilt ? 'asBuiltRefreshBtn' : 'asBuiltWriteBtn'))) : null,
+              !evComposerOpen ? h(Button, {
+                size: 'sm', variant: 'ghost', disabled: busy,
+                icon: h(IconPlusOutlineRegular, { size: 12 }),
+                onClick: () => openEvidenceComposer(),
+              }, t('addLabelBtn')) : null)),
+          !evidencesCollapsed ? h(React.Fragment, null,
+            missingEvidences.length > 0 ? h('div', { className: 'tbp-ev-missing-bar' },
+              missingEvidences.map(kind => h('button', {
+                key: kind,
+                type: 'button',
+                className: 'tbp-ev-missing-btn',
                 disabled: busy,
-                placeholder: t('addSubtaskPlaceholder'),
-                'aria-label': t('addSubtaskPlaceholder'),
-                onChange: e => setNewSubtaskText(e.target.value),
-                onBlur: () => { if (!newSubtaskText.trim()) setSubtaskComposerOpen(false) },
+                onClick: () => openEvidenceComposer(kind),
+              }, h(IconPlusOutlineRegular, { size: 10 }), kind))) : null,
+            taskEvidences.length > 0 ? h('div', { className: 'tbp-ev-list' },
+              taskEvidences.map(ev => {
+                const isReq = requiredEvidenceSet.has(ev.kind)
+                const imgAtts = []
+                const resAtts = []
+                const seenKeys = new Set()
+                for (const att of Array.isArray(ev.attachments) ? ev.attachments : []) {
+                  const key = `${att.kind}:${att.ref}`
+                  if (seenKeys.has(key)) continue
+                  seenKeys.add(key)
+                  if (att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))) {
+                    const src = resolveImageSrc(att.ref, att.cwd || project?.cwd || '')
+                    if (src) imgAtts.push({ ...att, src })
+                  } else {
+                    resAtts.push(att)
+                  }
+                }
+                if (ev.uri) {
+                  const uri = String(ev.uri).trim()
+                  const alreadyIn = [...seenKeys].some(k => k.endsWith(`:${uri}`))
+                  if (uri && !alreadyIn) {
+                    if (uri.startsWith('/task-board/asset?id=') || uri.startsWith('/task-board/file-raw?') || IMAGE_EXT_RE.test(uri)) {
+                      const src = resolveImageSrc(uri, project?.cwd || '')
+                      if (src) imgAtts.push({ kind: 'image', ref: uri, title: ev.kind, src })
+                    } else if (isHttpUrl(uri)) {
+                      resAtts.push({ kind: 'url', ref: uri, title: uri })
+                    } else if (CANVAS_REF_RE.test(uri)) {
+                      resAtts.push({ kind: 'canvas', ref: uri, title: uri.split(/[\\/]/).pop() || uri, cwd: project?.cwd || '' })
+                    } else {
+                      resAtts.push({ kind: 'file', ref: uri, title: uri, cwd: project?.cwd || '' })
+                    }
+                  }
+                }
+                return h('div', { key: ev.id, className: `tbp-ev-row${evEditId === ev.id && evComposerOpen ? ' is-editing' : ''}` },
+                  h('div', { className: 'tbp-ev-top' },
+                    h(Tag, { tone: isReq ? 'success' : 'neutral' }, ev.kind),
+                    h('span', { className: 'tbp-ev-meta' }, `${t(ev.author === 'agent' ? 'authorAgent' : 'authorUser')} · ${formatAgo(ev.verifiedAt)}`),
+                    h('div', { className: 'tbp-row-hover-acts tbp-tl-acts' },
+                      wrapTip(t('evidenceEdit'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('evidenceEdit'),
+                        onClick: () => openEvidenceComposer(ev.kind, ev),
+                      }, h(IconEditOutlineRegular, { size: 12 })), 'top'),
+                      ev.uri ? wrapTip(t('evidenceCopyUri'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('evidenceCopyUri'),
+                        onClick: () => void handleCopyEvidenceUri(ev.uri),
+                      }, h(IconCopyOutlineRegular, { size: 12 })), 'top') : null,
+                      wrapTip(t('evidenceRemove'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('evidenceRemove'),
+                        onClick: () => void handleDeleteEvidence(ev.id),
+                      }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
+                  h('div', { className: 'tbp-ev-summary' }, ev.summary),
+                  imgAtts.length > 0 ? h('div', { className: `tbp-ev-thumbs tbp-ev-gallery${isSpecLayout ? ' is-wide' : ''}` },
+                    imgAtts.map((att, idx) => h('button', {
+                      key: `${att.ref}:${idx}`,
+                      type: 'button',
+                      className: 'tbp-ev-thumb-btn',
+                      title: att.title || att.ref,
+                      onClick: () => onPreviewImage?.({
+                        src: att.src,
+                        alt: att.title || ev.kind || '',
+                        items: imgAtts.map(a => ({ src: a.src, alt: a.title || ev.kind || '' })),
+                        index: idx,
+                      }),
+                    }, h('img', { src: att.src, alt: att.title || '', loading: 'lazy' })))) : null,
+                  resAtts.length > 0 ? h('div', { className: 'tbp-ev-atts' },
+                    resAtts.map((att, idx) => h('button', {
+                      key: `${att.kind}:${att.ref}:${idx}`,
+                      type: 'button',
+                      className: 'tbp-ev-att-chip',
+                      title: `${att.title || att.ref} (${att.ref})`,
+                      onClick: () => openRichResource(att),
+                    },
+                    h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: att.kind, subtype: att.subtype, target: att.ref, size: 13 })),
+                    att.kind === 'file' && !att.title && PathLabel
+                      ? h(PathLabel, { path: att.ref, className: 'tbp-ev-att-title' })
+                      : h('span', { className: 'tbp-ev-att-title' }, att.title || att.ref),
+                    h(Tag, { tone: att.kind === 'canvas' ? 'info' : 'neutral' }, attachmentTypeLabel(att))))) : null)
+              })) : null,
+            evComposerOpen ? h('div', {
+              className: 'tbp-ev-composer',
+              onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+              onDrop: e => {
+                if (!canUploadImage) return
+                const imgs = extractClipboardImageFiles(e.dataTransfer)
+                if (imgs.length > 0) {
+                  e.preventDefault()
+                  void uploadEvidenceImages(imgs)
+                }
+              },
+            },
+            canUploadImage ? h('input', {
+              ref: evFileInputRef,
+              type: 'file',
+              accept: 'image/png,image/jpeg,image/webp,image/gif',
+              multiple: true,
+              style: { display: 'none' },
+              onChange: e => {
+                const files = Array.from(e.target.files ?? [])
+                e.target.value = ''
+                if (files.length > 0) void uploadEvidenceImages(files)
+              },
+            }) : null,
+            h('div', { className: 'tbp-ev-form-row' },
+              h(SearchableSelectMenu, {
+                align: 'start',
+                selectedId: evKind,
+                searchPlaceholder: t('searchEvidenceKindPh'),
+                disabled: busy,
+                items: [
+                  ...evidenceKindChoices.map(item => ({
+                    key: item.kind,
+                    label: item.required ? `${item.kind} (${t('evidenceRequiredTag')})` : item.kind,
+                    keywords: item.kind,
+                    onSelect: () => { setEvKind(item.kind); setEvError(null) },
+                  })),
+                  '-',
+                  {
+                    key: '__custom__',
+                    label: t('evidenceKindCustom'),
+                    keywords: 'custom',
+                    onSelect: () => { setEvKind('__custom__'); setEvError(null) },
+                  },
+                ],
+                trigger: ({ toggle }) => h('button', {
+                  type: 'button',
+                  className: 'tbp-btn tbp-ev-kind-btn',
+                  disabled: busy,
+                  'aria-label': t('evidenceKindLabel'),
+                  onClick: toggle,
+                },
+                h('span', { className: 'tbp-kv-mono' }, evKind === '__custom__' ? t('evidenceKindCustom') : evKind),
+                h(IconChevronDownOutlineRegular, { size: 11 })),
+              }),
+              evKind === '__custom__' ? h(Input, {
+                className: 'tbp-input',
+                value: evCustomKind,
+                disabled: busy,
+                placeholder: t('customEvidencePh'),
+                'aria-label': t('customEvidencePh'),
+                onChange: e => { setEvCustomKind(e.target.value); if (evError) setEvError(null) },
                 onKeyDown: e => {
                   if (isComposingEvent(e)) return
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    void addSubtask()
-                  } else if (e.key === 'Escape' && !newSubtaskText.trim()) {
-                    e.preventDefault()
-                    setSubtaskComposerOpen(false)
-                  }
+                  if (e.key === 'Escape') { e.preventDefault(); closeEvidenceComposer() }
                 },
-              }),
-              h(Button, {
-                size: 'sm',
-                variant: 'outline',
-                disabled: busy || !newSubtaskText.trim(),
-                onMouseDown: e => e.preventDefault(),
-                onClick: () => void addSubtask(),
-              }, t('addSubtaskBtn')))
-            : h('button', {
-              type: 'button',
-              className: 'tbp-ghost-add-btn',
+              }) : null),
+            h('textarea', {
+              ref: evSummaryInputRef,
+              className: 'tbp-desc tbp-ev-summary-in',
+              rows: 2,
+              value: evSummary,
               disabled: busy,
-              onClick: openSubtaskComposer,
-            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('specAddSubtaskTrigger'))))
+              placeholder: t('evidenceSummaryPh'),
+              'aria-label': t('evidenceSummaryPh'),
+              onChange: e => setEvSummary(e.target.value),
+              onPaste: e => {
+                if (!canUploadImage) return
+                const imgs = extractClipboardImageFiles(e.clipboardData)
+                if (imgs.length > 0) {
+                  e.preventDefault()
+                  void uploadEvidenceImages(imgs)
+                }
+              },
+              onKeyDown: e => {
+                if (isComposingEvent(e)) return
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && evSummary.trim()) {
+                  e.preventDefault()
+                  void submitEvidence()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  closeEvidenceComposer()
+                }
+              },
+            }),
+            (evUriOpen || evUri) ? h(Input, {
+              className: 'tbp-input',
+              value: evUri,
+              disabled: busy,
+              placeholder: t('evidenceUriPh'),
+              'aria-label': t('evidenceUriPh'),
+              onChange: e => setEvUri(e.target.value),
+              onKeyDown: e => {
+                if (isComposingEvent(e)) return
+                if (e.key === 'Enter' && evSummary.trim()) {
+                  e.preventDefault()
+                  void submitEvidence()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  closeEvidenceComposer()
+                }
+              },
+            }) : null,
+            evAttachments.length > 0 ? h('div', { className: 'tbp-ev-staged' },
+              evAttachments.map((att, idx) => {
+                const isImg = att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))
+                const src = isImg ? resolveImageSrc(att.ref, att.cwd || project?.cwd || '') : ''
+                if (isImg && src) {
+                  return h('div', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-composer-thumb' },
+                    h('button', {
+                      type: 'button',
+                      className: 'tbp-composer-thumb-img',
+                      onClick: () => onPreviewImage?.({ src, alt: att.title || '' }),
+                    }, h('img', { src, alt: att.title || '' })),
+                    h('button', {
+                      type: 'button',
+                      className: 'tbp-composer-thumb-del',
+                      'aria-label': t('evidenceRemoveAttachment'),
+                      onClick: () => removeEvidenceAttachment(idx),
+                    }, h(IconCloseOutlineRegular, { size: 10 })))
+                }
+                return h('span', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-ev-stage-chip' },
+                  h(ResourceIcon, { kind: att.kind, subtype: att.subtype, size: 12 }),
+                  h('span', { className: 'tbp-ev-stage-title', title: att.ref }, att.title || att.ref),
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-ev-stage-del',
+                    'aria-label': t('evidenceRemoveAttachment'),
+                    onClick: () => removeEvidenceAttachment(idx),
+                  }, h(IconCloseOutlineRegular, { size: 10 })))
+              })) : null,
+            evError ? h('span', { className: 'tbp-policy-err', role: 'alert' }, evError) : null,
+            h('div', { className: 'tbp-note-composer-foot' },
+              h('div', { className: 'tbp-composer-tools' },
+                canUploadImage ? h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: busy || evUploading || evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => evFileInputRef.current?.click(),
+                }, h(IconImageGlyph, { size: 12 }), evUploading ? t('composerUploadingImage') : t('evidenceAttachImage')) : null,
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: busy || evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: addEvidenceAttachment }),
+                }, h(IconLinkOutlineRegular, { size: 12 }), t('evidenceAttachResource')),
+                (!evUriOpen && !evUri) ? h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: busy,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => setEvUriOpen(true),
+                }, t('evidenceToggleUri')) : null),
+              h('div', { style: { display: 'flex', gap: 6 } },
+                h(Button, { size: 'sm', variant: 'ghost', onClick: closeEvidenceComposer }, t('cancel')),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'primary',
+                  disabled: busy || evUploading || !evSummary.trim() || (evKind === '__custom__' && !evCustomKind.trim()),
+                  onClick: () => void submitEvidence(),
+                }, t(evEditId ? 'evidenceSaveBtn' : 'evidenceAddBtn'))))) : null) : null) : null
 
-        const notesNode = h('section', { ref: timelineSecRef, className: 'tbp-section' },
+        const linksNode = showLinksSec ? h('section', { ref: linksSecRef, className: 'tbp-section tbp-stage-sec' },
+          h('div', { className: 'tbp-sec-head' },
+            h('button', {
+              type: 'button',
+              className: 'tbp-sec-collapse-btn',
+              'aria-expanded': !linksCollapsed,
+              'aria-label': t(linksCollapsed ? 'expandSection' : 'collapseSection'),
+              onClick: () => toggleSection('links'),
+            },
+            h(linksCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 12 }),
+            h(IconLinkOutlineRegular, { size: 14 }),
+            h('span', { className: 'tbp-sec-title-txt' }, t('sectionLinks')),
+            h('span', { className: 'tbp-sec-cnt' }, taskLinks.length)),
+            h(Button, {
+              size: 'sm', variant: 'ghost', disabled: busy,
+              icon: h(IconPlusOutlineRegular, { size: 12 }),
+              onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }),
+            }, t('specLinkAction'))),
+          !linksCollapsed ? h('div', { className: `tbp-links-list${isSpecLayout ? ' is-grid' : ''}` },
+            taskLinks.map(link => {
+              const typeLabel = link.kind === 'memorial'
+                ? t(link.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
+                : link.kind === 'github'
+                  ? t(link.subtype === 'pr' ? 'linkTypeGithubPr' : (link.subtype === 'issue' ? 'linkTypeGithubIssue' : 'linkTypeGithub'))
+                  : t(link.kind === 'canvas' ? 'linkTypeCanvas' : 'linkTypeFile')
+              const typeTone = link.kind === 'canvas'
+                ? 'info'
+                : (link.kind === 'github' ? 'info' : (link.kind === 'memorial' && link.subtype === 'board' ? 'warning' : 'neutral'))
+              if (detailKit?.RichResourcePill) {
+                const canOpenNative = link.kind === 'file' && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
+                const canPreview = link.kind !== 'memorial' && link.kind !== 'github'
+                return h(detailKit.RichResourcePill, {
+                  key: link.id,
+                  link,
+                  typeLabel,
+                  typeTone,
+                  busy,
+                  onOpen: handleOpenLink,
+                  onCopy: item => void handleCopyLinkRef(item),
+                  onOpenNative: canOpenNative ? item => {
+                    const abs = resolveResourceAbsPath(item.ref, item.cwd || project?.cwd || '')
+                    const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
+                    if (openNativeDocumentPreview(abs, { sessionId: sid })) showToast(t('previewNativeOpened'))
+                    else showToast(t('previewNativeUnavailable'), 'error')
+                  } : null,
+                  onPreview: canPreview ? item => {
+                    const target = { path: item.ref, cwd: item.cwd || project?.cwd || '', title: item.title }
+                    if (item.kind === 'canvas') setCanvasPreviewTarget(target)
+                    else setPreviewTarget(target)
+                  } : null,
+                  onUnlink: item => setConfirmUnlinkTarget({ kind: 'resource', link: item }),
+                  t,
+                  HoverCard,
+                  Tag,
+                  Button,
+                  ResourceIcon,
+                  PathLabel,
+                  IconEyeOutlineRegular: IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular,
+                  IconCopyOutlineRegular,
+                  IconCloseOutlineRegular,
+                  IconRightUpOutlineRegular,
+                })
+              }
+              return h('div', { key: link.id, className: 'tbp-link-row' },
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-link-main',
+                  title: `${link.title} (${link.ref})`,
+                  onClick: () => handleOpenLink(link),
+                },
+                h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: link.kind, subtype: link.subtype, path: link.ref, size: 14 })),
+                h('span', { className: 'tbp-link-copy' },
+                  h('span', { className: 'tbp-link-title' }, link.title),
+                  link.kind === 'file' && PathLabel
+                    ? h(PathLabel, { path: link.ref, className: 'tbp-link-ref' })
+                    : h('span', { className: 'tbp-link-ref' }, link.ref))),
+                h(Tag, { tone: typeTone }, typeLabel),
+                h('div', { className: 'tbp-row-hover-acts' },
+                  link.kind === 'file' && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
+                    ? wrapTip(t('previewOpenNative'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('previewOpenNative'),
+                      onClick: () => {
+                        const abs = resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
+                        const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
+                        if (openNativeDocumentPreview(abs, { sessionId: sid })) showToast(t('previewNativeOpened'))
+                        else showToast(t('previewNativeUnavailable'), 'error')
+                      },
+                    }, h(IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
+                  link.kind !== 'memorial' && link.kind !== 'github' ? wrapTip(t('linkPreview'), h('button', {
+                    type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
+                    onClick: () => {
+                      const target = { path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }
+                      if (link.kind === 'canvas') setCanvasPreviewTarget(target)
+                      else setPreviewTarget(target)
+                    },
+                  }, h(IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
+                  wrapTip(t('linkCopyPath'), h('button', {
+                    type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkCopyPath'),
+                    onClick: () => void handleCopyLinkRef(link),
+                  }, h(IconCopyOutlineRegular, { size: 12 })), 'top'),
+                  wrapTip(t('unlink'), h('button', {
+                    type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
+                    onClick: () => setConfirmUnlinkTarget({ kind: 'resource', link }),
+                  }, h(IconCloseOutlineRegular, { size: 12 })), 'top')))
+            })) : null) : null
+
+        const taskVisualsRailNode = allTaskImages.length > 0 ? h('section', { className: 'tbp-section tbp-rail-section tbp-spec-imgs-sec' },
+          h('div', { className: 'tbp-sec-head' },
+            h('h3', { className: 'tbp-sec-title' }, h(IconImageGlyph, { size: 13 }), t('sectionVisualAssets'),
+              h('span', { className: 'tbp-sec-cnt' }, allTaskImages.length))),
+          h('div', { className: 'tbp-spec-thumbs' },
+            allTaskImages.map((img, idx) => h('button', {
+              key: img.src,
+              type: 'button',
+              className: 'tbp-spec-thumb-btn',
+              'aria-label': `${t('specLightboxDialog')} ${idx + 1}`,
+              onClick: () => onPreviewImage?.({
+                src: img.src,
+                alt: img.alt || '',
+                items: allTaskImages.map(item => ({ src: item.src, alt: item.alt || '' })),
+                index: idx,
+              }),
+            }, h('img', { src: img.src, alt: img.alt || '', loading: 'lazy' }))))) : null
+
+        const notesNode = showNotesSec ? h('section', { ref: timelineSecRef, className: 'tbp-section tbp-stage-sec' },
           canUploadImage ? h('input', {
             ref: noteFileInputRef,
             type: 'file',
@@ -9906,190 +12495,211 @@ window.__ModuleLoader__.load({
             },
           }) : null,
           h('div', { className: 'tbp-sec-head' },
-            h('h3', { className: 'tbp-sec-title' }, h(IconListPenOutlineRegular, { size: 14 }), t('sectionTimeline'),
-              task.notes.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, task.notes.length) : null),
-            task.notes.length > 0 && !noteComposerOpen && !noteText ? h(Button, {
+            h('button', {
+              type: 'button',
+              className: 'tbp-sec-collapse-btn',
+              'aria-expanded': !notesCollapsed,
+              'aria-label': t(notesCollapsed ? 'expandSection' : 'collapseSection'),
+              onClick: () => toggleSection('notes'),
+            },
+            h(notesCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 12 }),
+            h(IconListPenOutlineRegular, { size: 14 }),
+            h('span', { className: 'tbp-sec-title-txt' }, t('sectionTimeline')),
+            task.notes.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, task.notes.length) : null),
+            !noteComposerOpen && !noteText ? h(Button, {
               size: 'sm', variant: 'ghost', disabled: busy,
               icon: h(IconPlusOutlineRegular, { size: 12 }),
               onClick: openNoteComposer,
             }, t('specAddNoteBtn')) : null),
-          task.notes.length > 0 ? h('div', { className: 'tbp-timeline' },
-            task.notes.map(note => {
-              const isEditing = editNoteId === note.id
-              const isConfirmDel = confirmDelNoteId === note.id
-              const isAgent = note.author === 'agent'
-              const srcTitle = note.sessionId ? (sessionTitleOf(note.sessionId) || note.sessionId.slice(0, 8)) : null
-              const handleOpenNoteSession = () => {
-                if (!note.sessionId) return
-                if (canEmbedChat && onFocusEmbeddedSession && task.sessionIds.includes(note.sessionId)) {
-                  onFocusEmbeddedSession(note.sessionId)
-                } else {
-                  onOpenSession(note.sessionId)
+          !notesCollapsed ? h(React.Fragment, null,
+            task.notes.length > 0 ? h('div', { className: 'tbp-timeline' },
+              task.notes.map(note => {
+                const isEditing = editNoteId === note.id
+                const isConfirmDel = confirmDelNoteId === note.id
+                const isAgent = note.author === 'agent'
+                const srcTitle = note.sessionId ? (sessionTitleOf(note.sessionId) || note.sessionId.slice(0, 8)) : null
+                const handleOpenNoteSession = () => {
+                  if (!note.sessionId) return
+                  if (canEmbedChat && onFocusEmbeddedSession && task.sessionIds.includes(note.sessionId)) {
+                    onFocusEmbeddedSession(note.sessionId)
+                  } else {
+                    onOpenSession(note.sessionId)
+                  }
                 }
-              }
-              return h('div', { key: note.id, className: 'tbp-tl-item' },
-                h('span', { className: 'tbp-tl-dot', 'data-author': isAgent ? 'agent' : 'user', 'aria-hidden': true }),
-                h('div', { className: 'tbp-tl-main' },
-                  h('div', { className: 'tbp-tl-head' },
-                    h('span', { className: 'tbp-tl-author', 'data-author': isAgent ? 'agent' : 'user' }, t(isAgent ? 'authorAgent' : 'authorUser')),
-                    h('span', { className: 'tbp-tl-time' }, formatAgo(note.createdAt)),
-                    note.sessionId ? h('button', {
-                      type: 'button',
-                      className: 'tbp-tl-sess-chip',
-                      title: sessionTitleOf(note.sessionId) || note.sessionId,
-                      onClick: handleOpenNoteSession,
-                    }, h(IconNewChatOutlineRegular, { size: 10 }), h('span', null, srcTitle)) : null,
-                    h('div', { className: 'tbp-row-hover-acts tbp-tl-acts' },
-                      wrapTip(t('editNote'), h('button', {
-                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('editNote'),
-                        onClick: () => {
-                          if (isEditing) { setEditNoteId(null); setEditNoteText('') }
-                          else { setEditNoteId(note.id); setEditNoteText(note.body); setConfirmDelNoteId(null) }
-                        },
-                      }, h(IconEditOutlineRegular, { size: 12 })), 'top'),
-                      wrapTip(t('deleteNote'), h('button', {
-                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('deleteNote'),
-                        onClick: () => { setConfirmDelNoteId(isConfirmDel ? null : note.id); setEditNoteId(null) },
-                      }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
-                  isConfirmDel ? h('div', { className: 'tbp-confirm-bar' },
-                    h('span', null, t('deleteNoteConfirm')),
-                    h('div', { style: { display: 'flex', gap: 6 } },
-                      h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelNoteId(null) }, t('cancel')),
-                      h(Button, {
-                        size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy,
-                        onClick: async () => {
-                          const ok = await mutate({ action: 'delete_note', taskId: task.id, noteId: note.id }, t('noteDeleted'))
-                          if (ok) setConfirmDelNoteId(null)
-                        },
-                      }, t('delete')))) : null,
-                  isEditing ? h('div', {
-                    className: 'tbp-note-composer',
-                    onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
-                    onDrop: e => {
-                      if (!canUploadImage) return
-                      const imgs = extractClipboardImageFiles(e.dataTransfer)
-                      if (imgs.length > 0) {
-                        e.preventDefault()
-                        void uploadNoteImages(imgs, 'edit')
-                      }
+                return h('div', { key: note.id, className: 'tbp-tl-item' },
+                  h('span', { className: 'tbp-tl-dot', 'data-author': isAgent ? 'agent' : 'user', 'aria-hidden': true }),
+                  h('div', { className: 'tbp-tl-main' },
+                    h('div', { className: 'tbp-tl-head' },
+                      h('span', { className: 'tbp-tl-author', 'data-author': isAgent ? 'agent' : 'user' }, t(isAgent ? 'authorAgent' : 'authorUser')),
+                      h('span', { className: 'tbp-tl-time' }, formatAgo(note.createdAt)),
+                      note.sessionId ? h('button', {
+                        type: 'button',
+                        className: 'tbp-tl-sess-chip',
+                        title: sessionTitleOf(note.sessionId) || note.sessionId,
+                        onClick: handleOpenNoteSession,
+                      }, h(IconNewChatOutlineRegular, { size: 10 }), h('span', null, srcTitle)) : null,
+                      h('div', { className: 'tbp-row-hover-acts tbp-tl-acts' },
+                        wrapTip(t('editNote'), h('button', {
+                          type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('editNote'),
+                          onClick: () => {
+                            if (isEditing) { setEditNoteId(null); setEditNoteText('') }
+                            else { setEditNoteId(note.id); setEditNoteText(note.body); setConfirmDelNoteId(null) }
+                          },
+                        }, h(IconEditOutlineRegular, { size: 12 })), 'top'),
+                        wrapTip(t('deleteNote'), h('button', {
+                          type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('deleteNote'),
+                          onClick: () => { setConfirmDelNoteId(isConfirmDel ? null : note.id); setEditNoteId(null) },
+                        }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
+                    isConfirmDel ? h('div', { className: 'tbp-confirm-bar' },
+                      h('span', null, t('deleteNoteConfirm')),
+                      h('div', { style: { display: 'flex', gap: 6 } },
+                        h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelNoteId(null) }, t('cancel')),
+                        h(Button, {
+                          size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy,
+                          onClick: async () => {
+                            const ok = await mutate({ action: 'delete_note', taskId: task.id, noteId: note.id }, t('noteDeleted'))
+                            if (ok) setConfirmDelNoteId(null)
+                          },
+                        }, t('delete')))) : null,
+                    isEditing ? h('div', {
+                      className: 'tbp-note-composer',
+                      onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+                      onDrop: e => {
+                        if (!canUploadImage) return
+                        const imgs = extractClipboardImageFiles(e.dataTransfer)
+                        if (imgs.length > 0) {
+                          e.preventDefault()
+                          void uploadNoteImages(imgs, 'edit')
+                        }
+                      },
                     },
-                  },
-                  h('textarea', {
-                    ref: editNoteInputRef,
-                    className: 'tbp-desc',
-                    style: { minHeight: 64 },
-                    value: editNoteText,
+                    h('textarea', {
+                      ref: editNoteInputRef,
+                      className: 'tbp-desc',
+                      style: { minHeight: 64 },
+                      value: editNoteText,
+                      disabled: busy,
+                      onChange: e => setEditNoteText(e.target.value),
+                      onPaste: e => {
+                        if (!canUploadImage) return
+                        const imgs = extractClipboardImageFiles(e.clipboardData)
+                        if (imgs.length > 0) {
+                          e.preventDefault()
+                          void uploadNoteImages(imgs, 'edit')
+                        }
+                      },
+                      onKeyDown: e => {
+                        if (isComposingEvent(e)) return
+                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                          e.preventDefault()
+                          void saveEditNote(note.id)
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          setEditNoteId(null)
+                          setEditNoteText('')
+                        }
+                      },
+                    }),
+                    h('div', { className: 'tbp-note-composer-foot' },
+                      h('div', { className: 'tbp-composer-tools' },
+                        canUploadImage ? h('button', {
+                          type: 'button',
+                          className: 'tbp-composer-slash-btn',
+                          disabled: busy || noteUploading === 'edit',
+                          onMouseDown: e => e.preventDefault(),
+                          onClick: () => { noteUploadTargetRef.current = 'edit'; noteFileInputRef.current?.click() },
+                        }, h(IconImageGlyph, { size: 12 }), noteUploading === 'edit' ? t('composerUploadingImage') : t('noteAttachImage')) : null,
+                        h('button', {
+                          type: 'button',
+                          className: 'tbp-composer-slash-btn',
+                          disabled: busy,
+                          onMouseDown: e => e.preventDefault(),
+                          onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('edit', item) }),
+                        }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
+                        h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
+                      h('div', { style: { display: 'flex', gap: 6 } },
+                        h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditNoteId(null); setEditNoteText('') } }, t('cancel')),
+                        h(Button, { size: 'sm', variant: 'primary', disabled: busy || !editNoteText.trim(), onClick: () => void saveEditNote(note.id) }, t('save')))))
+                      : h(SpecMarkdownView, { text: note.body, variant: 'compact', className: 'tbp-note-md', onPreviewImage, onOpenResource: handleOpenResourceUri })))
+              })) : null,
+            (noteComposerOpen || noteText)
+              ? h('div', {
+                className: 'tbp-note-composer',
+                onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+                onDrop: e => {
+                  if (!canUploadImage) return
+                  const imgs = extractClipboardImageFiles(e.dataTransfer)
+                  if (imgs.length > 0) {
+                    e.preventDefault()
+                    void uploadNoteImages(imgs, 'new')
+                  }
+                },
+              },
+              h('textarea', {
+                ref: noteInputRef,
+                className: 'tbp-desc',
+                style: { minHeight: 68 },
+                value: noteText,
+                disabled: busy,
+                placeholder: t('notePlaceholder'),
+                'aria-label': t('notePlaceholder'),
+                onChange: e => setNoteText(e.target.value),
+                onPaste: e => {
+                  if (!canUploadImage) return
+                  const imgs = extractClipboardImageFiles(e.clipboardData)
+                  if (imgs.length > 0) {
+                    e.preventDefault()
+                    void uploadNoteImages(imgs, 'new')
+                  }
+                },
+                onKeyDown: e => {
+                  if (isComposingEvent(e)) return
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault()
+                    void addNote()
+                  } else if (e.key === 'Escape' && !noteText.trim()) {
+                    e.preventDefault()
+                    setNoteComposerOpen(false)
+                  }
+                },
+              }),
+              h('div', { className: 'tbp-note-composer-foot' },
+                h('div', { className: 'tbp-composer-tools' },
+                  canUploadImage ? h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-slash-btn',
+                    disabled: busy || noteUploading === 'new',
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: () => { noteUploadTargetRef.current = 'new'; noteFileInputRef.current?.click() },
+                  }, h(IconImageGlyph, { size: 12 }), noteUploading === 'new' ? t('composerUploadingImage') : t('noteAttachImage')) : null,
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-slash-btn',
                     disabled: busy,
-                    onChange: e => setEditNoteText(e.target.value),
-                    onPaste: e => {
-                      if (!canUploadImage) return
-                      const imgs = extractClipboardImageFiles(e.clipboardData)
-                      if (imgs.length > 0) {
-                        e.preventDefault()
-                        void uploadNoteImages(imgs, 'edit')
-                      }
-                    },
-                    onKeyDown: e => {
-                      if (isComposingEvent(e)) return
-                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                        e.preventDefault()
-                        void saveEditNote(note.id)
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault()
-                        setEditNoteId(null)
-                        setEditNoteText('')
-                      }
-                    },
-                  }),
-                  h('div', { className: 'tbp-note-composer-foot' },
-                    h('div', { className: 'tbp-composer-tools' },
-                      canUploadImage ? h('button', {
-                        type: 'button',
-                        className: 'tbp-composer-slash-btn',
-                        disabled: busy || noteUploading === 'edit',
-                        onMouseDown: e => e.preventDefault(),
-                        onClick: () => { noteUploadTargetRef.current = 'edit'; noteFileInputRef.current?.click() },
-                      }, h(IconImageGlyph, { size: 12 }), noteUploading === 'edit' ? t('composerUploadingImage') : t('noteAttachImage')) : null,
-                      h('button', {
-                        type: 'button',
-                        className: 'tbp-composer-slash-btn',
-                        disabled: busy,
-                        onMouseDown: e => e.preventDefault(),
-                        onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('edit', item) }),
-                      }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
-                      h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
-                    h('div', { style: { display: 'flex', gap: 6 } },
-                      h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditNoteId(null); setEditNoteText('') } }, t('cancel')),
-                      h(Button, { size: 'sm', variant: 'primary', disabled: busy || !editNoteText.trim(), onClick: () => void saveEditNote(note.id) }, t('save')))))
-                    : h(SpecMarkdownView, { text: note.body, variant: 'compact', className: 'tbp-note-md', onPreviewImage, onOpenResource: handleOpenResourceUri })))
-            })) : null,
-          (noteComposerOpen || noteText)
-            ? h('div', {
-              className: 'tbp-note-composer',
-              onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
-              onDrop: e => {
-                if (!canUploadImage) return
-                const imgs = extractClipboardImageFiles(e.dataTransfer)
-                if (imgs.length > 0) {
-                  e.preventDefault()
-                  void uploadNoteImages(imgs, 'new')
-                }
-              },
-            },
-            h('textarea', {
-              ref: noteInputRef,
-              className: 'tbp-desc',
-              style: { minHeight: 68 },
-              value: noteText,
-              disabled: busy,
-              placeholder: t('notePlaceholder'),
-              'aria-label': t('notePlaceholder'),
-              onChange: e => setNoteText(e.target.value),
-              onPaste: e => {
-                if (!canUploadImage) return
-                const imgs = extractClipboardImageFiles(e.clipboardData)
-                if (imgs.length > 0) {
-                  e.preventDefault()
-                  void uploadNoteImages(imgs, 'new')
-                }
-              },
-              onKeyDown: e => {
-                if (isComposingEvent(e)) return
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault()
-                  void addNote()
-                } else if (e.key === 'Escape' && !noteText.trim()) {
-                  e.preventDefault()
-                  setNoteComposerOpen(false)
-                }
-              },
-            }),
-            h('div', { className: 'tbp-note-composer-foot' },
-              h('div', { className: 'tbp-composer-tools' },
-                canUploadImage ? h('button', {
-                  type: 'button',
-                  className: 'tbp-composer-slash-btn',
-                  disabled: busy || noteUploading === 'new',
-                  onMouseDown: e => e.preventDefault(),
-                  onClick: () => { noteUploadTargetRef.current = 'new'; noteFileInputRef.current?.click() },
-                }, h(IconImageGlyph, { size: 12 }), noteUploading === 'new' ? t('composerUploadingImage') : t('noteAttachImage')) : null,
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-composer-slash-btn',
-                  disabled: busy,
-                  onMouseDown: e => e.preventDefault(),
-                  onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('new', item) }),
-                }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
-                h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
-              h('div', { style: { display: 'flex', gap: 6 } },
-                h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setNoteText(''); setNoteComposerOpen(false) } }, t('cancel')),
-                h(Button, { size: 'sm', variant: 'primary', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote')))))
-            : h('button', {
-              type: 'button',
-              className: 'tbp-ghost-add-btn',
-              disabled: busy,
-              onClick: openNoteComposer,
-            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('specAddNoteTrigger'))))
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('new', item) }),
+                  }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
+                  h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
+                h('div', { style: { display: 'flex', gap: 6 } },
+                  h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setNoteText(''); setNoteComposerOpen(false) } }, t('cancel')),
+                  h(Button, { size: 'sm', variant: 'primary', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote')))))
+              : null) : null) : null
+
+        const emptyGhostActions = [
+          !showSubtasksSec ? { key: 'sub', label: t('ghostAddSubtask'), onClick: openSubtaskComposer } : null,
+          !showLinksSec ? { key: 'link', label: t('ghostAddLink'), onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }) } : null,
+          !showEvidencesSec ? { key: 'ev', label: t('ghostAddEvidence'), onClick: () => openEvidenceComposer() } : null,
+          !showNotesSec ? { key: 'note', label: t('ghostAddNote'), onClick: openNoteComposer } : null,
+        ].filter(Boolean)
+
+        const emptyGhostBarNode = emptyGhostActions.length > 0 ? h('div', { className: 'tbp-ghost-bar' },
+          emptyGhostActions.map(act => h('button', {
+            key: act.key,
+            type: 'button',
+            className: 'tbp-ghost-bar-btn',
+            disabled: busy,
+            onClick: act.onClick,
+          }, h(IconPlusOutlineRegular, { size: 11 }), h('span', null, act.label)))) : null
 
         const modalsNode = h(React.Fragment, null,
           pickerState ? h(ResourcePickerModal, {
@@ -10233,38 +12843,143 @@ window.__ModuleLoader__.load({
               setPendingForceComplete(null)
               await mutate({ ...target.op, forceComplete: true }, target.toastMsg)
             },
+          }),
+          h(UnmetDepsConfirmModal, {
+            pending: pendingUnmetDepsStart,
+            busy,
+            onCancel: () => setPendingUnmetDepsStart(null),
+            onConfirm: async () => {
+              const target = pendingUnmetDepsStart
+              if (!target || busy) return
+              setPendingUnmetDepsStart(null)
+              await mutate({ ...target.op, _confirmUnmetDeps: true }, target.toastMsg)
+            },
           }))
 
+        const docHeadings = React.useMemo(() => {
+          if (Array.isArray(specTelemetry?.headings) && specTelemetry.headings.length > 0) {
+            return specTelemetry.headings
+          }
+          if (typeof detailKit?.extractMarkdownHeadings === 'function') {
+            return detailKit.extractMarkdownHeadings(activeSpecMd)
+          }
+          return []
+        }, [specTelemetry, detailKit, activeSpecMd])
+
+        const handleJumpHeading = React.useCallback(idx => {
+          setActiveHeadingIdx(idx)
+          if (editorApiRef.current?.scrollToHeading) {
+            editorApiRef.current.scrollToHeading(idx)
+            return
+          }
+          const hs = specSecRef.current?.querySelectorAll?.('h1,h2,h3')
+          if (hs && hs[idx]) hs[idx].scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+        }, [])
+
+        const handleDetailPaste = React.useCallback(e => {
+          const target = e.target
+          if (target?.closest?.('pre, code, .ProseMirror, .tbe-source-ta')) return
+          if (target && /^(INPUT|TEXTAREA)$/.test(target.tagName) && target !== titleInputRef.current) return
+          const plain = e.clipboardData?.getData?.('text/plain') || ''
+          if (plain) handleSmartPasteGithub(plain)
+        }, [handleSmartPasteGithub])
+
+        const stickyBarNode = detailKit?.StickyMorphHeader ? h(detailKit.StickyMorphHeader, {
+          sentinelRef: titleSentinelRef,
+          scrollContainerRef,
+          stage: currentStage,
+          identifier,
+          title,
+          primaryAction,
+          primaryActionLabel,
+          primaryBusy,
+          onRunPrimary,
+          onCopyId: () => {
+            if (onCopyId) onCopyId()
+            else void copyToClipboard(identifier).then(ok => {
+              if (ok) showToast(tf('copiedId', { id: identifier }))
+            })
+          },
+          StageIcon,
+          Button,
+          ShortcutKeys,
+          t,
+        }) : null
+
+        const smartPasteNode = detailKit?.SmartPasteBanner && smartPasteItem ? h(detailKit.SmartPasteBanner, {
+          item: smartPasteItem,
+          busy: smartPasteBusy,
+          onAttach: item => void handleAttachSmartPaste(item),
+          onDismiss: () => setSmartPasteItem(null),
+          t,
+          tf,
+          Button,
+          IconLinkOutlineRegular,
+          IconCloseOutlineRegular,
+        }) : null
+
         if (isSpecLayout) {
-          return h('div', { className: `tbp-spec-body${railOpen ? '' : ' is-rail-closed'}` },
-            h('div', { className: 'tbp-spec-main' },
-              h('article', { className: 'tbp-spec-paper' },
-                bannersNode,
-                titleNode,
-                wsNavNode,
-                specNode,
-                subtasksNode,
-                h('div', { ref: acceptanceSecRef, className: 'tbp-ws-acceptance' },
+          const showDesktopRail = railOpen && !isNarrowSpec
+          return h('div', {
+            ref: specBodyRef,
+            className: `tbp-spec-body${showDesktopRail ? '' : ' is-rail-closed'}`,
+            onPaste: handleDetailPaste,
+          },
+            h('div', { className: 'tbp-spec-main-wrap' },
+              h('div', { ref: scrollContainerRef, className: 'tbp-spec-main' },
+                stickyBarNode,
+                h('article', { className: 'tbp-spec-paper' },
+                  bannersNode,
+                  titleNode,
+                  !showDesktopRail ? compactPropStripNode : null,
+                  specNode,
+                  subtasksNode,
+                  linksNode,
                   evidencesNode,
-                  linksNode),
-                notesNode)),
-            railOpen ? h('aside', { className: 'tbp-spec-rail' },
+                  notesNode,
+                  emptyGhostBarNode,
+                  !showDesktopRail ? h('div', { className: 'tbp-narrow-assoc' },
+                    h('button', {
+                      type: 'button',
+                      className: 'tbp-sec-collapse-btn tbp-narrow-assoc-btn',
+                      'aria-expanded': compactMoreOpen,
+                      onClick: () => setCompactMoreOpen(v => !v),
+                    },
+                    h(compactMoreOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 12 }),
+                    h('span', null, t('compactMoreProps')),
+                    orderedSessionIds.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, orderedSessionIds.length) : null),
+                    compactMoreOpen ? h('div', { className: 'tbp-narrow-assoc-body' },
+                      chatsNode,
+                      taskVisualsRailNode) : null) : null)),
+              wideContainerOk && docHeadings.length > 3 && detailKit?.NotionTocOutline
+                ? h(detailKit.NotionTocOutline, {
+                  headings: docHeadings,
+                  activeIndex: activeHeadingIdx,
+                  onJump: handleJumpHeading,
+                  t,
+                }) : null),
+            showDesktopRail ? h('aside', { className: 'tbp-spec-rail' },
               railInspectorNode,
               chatsNode,
               taskVisualsRailNode) : null,
+            smartPasteNode,
             modalsNode)
         }
 
-        return h('div', { className },
-          bannersNode,
-          titleNode,
-          drawerPropStripNode,
-          specNode,
-          subtasksNode,
-          chatsNode,
-          evidencesNode,
-          linksNode,
-          notesNode,
+        return h('div', { ref: scrollContainerRef, className: `${className} is-sticky-host`, onPaste: handleDetailPaste },
+          stickyBarNode,
+          h('div', { className: 'tbp-drawer-inner' },
+            bannersNode,
+            titleNode,
+            compactPropStripNode,
+            specNode,
+            subtasksNode,
+            linksNode,
+            evidencesNode,
+            chatsNode,
+            notesNode,
+            emptyGhostBarNode),
+          smartPasteNode,
           modalsNode)
       }
 
@@ -10287,19 +13002,46 @@ window.__ModuleLoader__.load({
         onPreviewImage,
         onOpenStartChat,
         onLinkSession,
-        onOpenParentPalette,
         onOpenSession,
         backSessionId = '',
         backSessionTip = '',
         onTaskContextMenu,
         onDeleteTask,
         onSaveAsRoutine,
+        detailActionsRef,
+        onOpenShortcuts,
+        detailKit = null,
+        pushUndo = null,
+        primaryAction = null,
+        primaryActionLabel = '',
+        primaryBusy = false,
+        onRunPrimary = null,
+        onOpenCommandPalette = null,
+        onCopyAgentContext = null,
         showToast,
       }) {
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
         const identifier = `${project?.key ?? 'TASK'}-${task.number}`
         const parentTask = task.parentTaskId ? tasksById.get(task.parentTaskId) ?? null : null
+        const parentProj = parentTask ? (state.projects.find(p => p.id === parentTask.projectId) ?? project) : null
+        const projectStages = React.useMemo(() => stagesForProject(state, task.projectId), [state, task.projectId])
+        const currentStage = React.useMemo(
+          () => state.stages.find(s => s.id === task.statusId) ?? null,
+          [state.stages, task.statusId],
+        )
+        const cancelledStage = React.useMemo(
+          () => projectStages.find(s => s.category === 'cancelled') ?? null,
+          [projectStages],
+        )
+        const canCancelTask = Boolean(cancelledStage && currentStage?.category !== 'cancelled')
+        const [detailSaveState, setDetailSaveState] = React.useState('idle')
+        const [confirmCancelOpen, setConfirmCancelOpen] = React.useState(false)
+        const [cancelBusy, setCancelBusy] = React.useState(false)
         const isWide = useMediaQuery('(min-width: 1240px)', false)
+
+        React.useEffect(() => {
+          setConfirmCancelOpen(false)
+        }, [task.id])
 
         const effectiveMode = !canEmbedChat
           ? 'details'
@@ -10318,6 +13060,13 @@ window.__ModuleLoader__.load({
           else showToast(t('opFailed'), 'error')
         }
 
+        const copyDeepLink = async () => {
+          const link = buildTaskDeepLink(identifier)
+          if (!link) return
+          if (await copyToClipboard(link)) showToast(tf('copiedDeepLink', { id: identifier }))
+          else showToast(t('opFailed'), 'error')
+        }
+
         const copySpecMd = async () => {
           if (!task.description) return
           if (await copyToClipboard(task.description)) showToast(t('specCopiedMd'))
@@ -10328,6 +13077,27 @@ window.__ModuleLoader__.load({
           const brief = buildDefaultBrief(state, task)
           if (await copyToClipboard(brief)) showToast(t('specCopiedBrief'))
           else showToast(t('opFailed'), 'error')
+        }
+
+        const executeCancelTask = async () => {
+          if (!cancelledStage || cancelBusy) return
+          setCancelBusy(true)
+          try {
+            const res = await execOp({
+              action: 'update_task',
+              taskId: task.id,
+              expectedVersion: task.version,
+              statusId: cancelledStage.id,
+            })
+            if (res.ok) {
+              setConfirmCancelOpen(false)
+              showToast(tf('taskCancelledToast', { id: identifier }))
+            } else {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            }
+          } finally {
+            setCancelBusy(false)
+          }
         }
 
         const focusSessionInDrawer = sid => {
@@ -10349,11 +13119,26 @@ window.__ModuleLoader__.load({
             onSelect: () => void copyIdentifier(),
           },
           {
+            key: 'copy-deep-link',
+            label: t('copyDeepLink'),
+            icon: h(IconLinkOutlineRegular, { size: 13 }),
+            onSelect: () => void copyDeepLink(),
+          },
+          {
             key: 'copy-md',
             label: t('specCopyMdFull'),
             icon: h(IconCopyOutlineRegular, { size: 13 }),
             disabled: !task.description,
             onSelect: () => void copySpecMd(),
+          },
+          {
+            key: 'copy-agent-context',
+            label: t('cmdCopyAgentMd'),
+            icon: h(IconCopyOutlineRegular, { size: 13 }),
+            onSelect: () => {
+              if (onCopyAgentContext) onCopyAgentContext(task)
+              else void copyBrief()
+            },
           },
           {
             key: 'copy-brief',
@@ -10368,6 +13153,12 @@ window.__ModuleLoader__.load({
             onSelect: () => onSaveAsRoutine(task),
           } : null,
           '-',
+          canCancelTask ? {
+            key: 'cancel-task',
+            label: t('cancelTask'),
+            icon: h(IconArchiveOutlineRegular || IconCloseOutlineRegular, { size: 13 }),
+            onSelect: () => setConfirmCancelOpen(true),
+          } : null,
           {
             key: 'delete',
             label: t('deleteTask'),
@@ -10397,16 +13188,55 @@ window.__ModuleLoader__.load({
                 h('button', {
                   type: 'button',
                   className: 'tbp-crumb-btn',
+                  title: `${parentProj?.key ?? 'TASK'}-${parentTask.number} · ${parentTask.title}`,
                   onClick: () => onSelectTask(parentTask.id),
-                }, parentTask.title),
+                }, `${parentProj?.key ?? 'TASK'}-${parentTask.number} ${parentTask.title}`),
                 h('span', { 'aria-hidden': true }, '›')) : null,
               wrapTip(t('copyId'), h('button', {
                 type: 'button',
                 className: 'tbp-id-pill',
                 'aria-label': `${t('copyId')}: ${identifier}`,
                 onClick: () => void copyIdentifier(),
-              }, identifier))),
+              }, identifier)),
+              detailKit?.LiveSessionPill ? h(detailKit.LiveSessionPill, {
+                taskRt,
+                isError: isErrorRuntime(taskRt),
+                sessionId: resolveTaskSessionId(task, runtime, activeSessionId),
+                sessionTitle: sessionTitleOf(resolveTaskSessionId(task, runtime, activeSessionId) || ''),
+                onOpenSession: sid => {
+                  if (effectiveMode === 'split') focusSessionInDrawer(sid)
+                  else onOpenSession?.(sid)
+                },
+                t,
+                HoverCard,
+                IconNewChatOutlineRegular,
+              }) : null,
+              detailSaveState !== 'idle' ? h('span', { className: `tbp-save-pill is-${detailSaveState}`, role: 'status' },
+                detailSaveState === 'saving' ? h('span', { className: 'tbp-save-dot', 'aria-hidden': true }) : null,
+                detailSaveState === 'saved' ? h(IconCheckOutlineRegular, { size: 11 }) : null,
+                t(detailSaveState === 'saving' ? 'detailSaving' : (detailSaveState === 'error' ? 'detailSaveError' : 'detailSaved'))) : null),
             h('div', { className: 'tbp-drawer-head-end' },
+              primaryAction && primaryActionLabel && onRunPrimary ? h(Button, {
+                size: 'sm',
+                variant: primaryAction.tone === 'primary' ? 'primary' : 'outline',
+                className: 'tbp-drawer-primary-act',
+                disabled: primaryBusy,
+                onClick: onRunPrimary,
+              },
+              h('span', null, primaryActionLabel),
+              primaryAction.shortcut && ShortcutKeys
+                ? h(ShortcutKeys, {
+                  keys: primaryAction.shortcut,
+                  className: primaryAction.tone === 'primary' ? 'tbd-primary-kbd is-on-primary' : 'tbd-primary-kbd',
+                })
+                : null) : null,
+              onOpenCommandPalette ? wrapTip(`${t('cmdPaletteHint')} (${detailKit?.MOD_KEY || '⌘'}K)`, h('button', {
+                type: 'button',
+                className: 'tbp-btn tbp-shortcuts',
+                'data-ghost': 'true',
+                'aria-label': t('cmdPaletteTitle'),
+                onClick: onOpenCommandPalette,
+              }, h(IconSearchOutlineRegular, { size: 13 }))) : null,
               canEmbedChat && SegmentedTabs ? h(SegmentedTabs, {
                 size: 'sm',
                 label: t('drawerViewLabel'),
@@ -10429,6 +13259,10 @@ window.__ModuleLoader__.load({
                 type: 'button', className: 'tbp-btn tbp-drawer-full-btn', 'data-ghost': 'true', 'aria-label': t('specExpand'),
                 onClick: () => onOpenSpecView?.({ edit: false }),
               }, h(IconExpand, { size: 13 }), h('span', { className: 'tbp-drawer-full-lbl' }, t('drawerFullViewBtn')))),
+              onOpenShortcuts ? wrapTip(t('scShortcutsHint'), h('button', {
+                type: 'button', className: 'tbp-btn tbp-shortcuts', 'data-ghost': 'true', 'aria-label': t('shortcutsLabel'),
+                onClick: onOpenShortcuts,
+              }, h(IconKeyboardOutlineRegular || IconQuestionOutlineRegular, { size: 14 }))) : null,
               h(PortalMenu, {
                 align: 'end',
                 items: overflowItems,
@@ -10449,6 +13283,8 @@ window.__ModuleLoader__.load({
                 runtime,
                 tasksById,
                 capabilities,
+                onDetailSaveStateChange: setDetailSaveState,
+                detailActionsRef,
                 onOpenSpecView,
                 onPreviewImage,
                 canEmbedChat,
@@ -10457,10 +13293,16 @@ window.__ModuleLoader__.load({
                 onFocusEmbeddedSession: focusSessionInDrawer,
                 onSelectTask,
                 onOpenStartChat,
-                onOpenParentPalette,
                 onOpenSession,
                 onTaskContextMenu,
                 onDeleteTask,
+                detailKit,
+                pushUndo,
+                primaryAction,
+                primaryActionLabel,
+                primaryBusy,
+                onRunPrimary,
+                onCopyId: () => void copyIdentifier(),
                 showToast,
                 className: cls,
               })
@@ -10469,6 +13311,7 @@ window.__ModuleLoader__.load({
                 sessionId: activeSessionId,
                 onSelectSessionId,
                 runtime,
+                projectCwd: project?.cwd ?? '',
                 SessionProvider,
                 renderSlot,
                 onOpenSession,
@@ -10497,6 +13340,7 @@ window.__ModuleLoader__.load({
                   sessionId: activeSessionId,
                   onSelectSessionId,
                   runtime,
+                  projectCwd: project?.cwd ?? '',
                   SessionProvider,
                   renderSlot,
                   onOpenSession,
@@ -10509,6 +13353,8 @@ window.__ModuleLoader__.load({
                 runtime,
                 tasksById,
                 capabilities,
+                onDetailSaveStateChange: setDetailSaveState,
+                detailActionsRef,
                 onOpenSpecView,
                 onPreviewImage,
                 canEmbedChat,
@@ -10517,13 +13363,37 @@ window.__ModuleLoader__.load({
                 onFocusEmbeddedSession: null,
                 onSelectTask,
                 onOpenStartChat,
-                onOpenParentPalette,
                 onOpenSession,
                 onTaskContextMenu,
                 onDeleteTask,
+                detailKit,
+                pushUndo,
+                primaryAction,
+                primaryActionLabel,
+                primaryBusy,
+                onRunPrimary,
+                onCopyId: () => void copyIdentifier(),
                 showToast,
                 className: 'tbp-drawer-body',
-              }))
+              }),
+          confirmCancelOpen ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: tf('cancelTaskConfirmTitle', { id: identifier }),
+            description: t('cancelTaskConfirmDesc'),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-md',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!cancelBusy) setConfirmCancelOpen(false) },
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: cancelBusy, 'data-modal-autofocus': true, onClick: () => setConfirmCancelOpen(false) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                className: 'tbp-danger-fill',
+                disabled: cancelBusy,
+                onClick: () => void executeCancelTask(),
+              }, t('cancelTaskConfirmBtn'))),
+          }) : null)
       }
 
       function TaskSpecView({
@@ -10540,13 +13410,14 @@ window.__ModuleLoader__.load({
         canEmbedChat,
         SessionProvider,
         renderSlot,
+        specRailPref = true,
+        onChangeSpecRailPref,
         onCollapseToDrawer,
         onCloseTask,
         onSelectTask,
         onPreviewImage,
         onOpenStartChat,
         onLinkSession,
-        onOpenParentPalette,
         onOpenSession,
         backSessionId = '',
         backSessionTip = '',
@@ -10555,11 +13426,22 @@ window.__ModuleLoader__.load({
         onSaveAsRoutine,
         onDirtyChange,
         leaveRef,
+        detailActionsRef,
+        onOpenShortcuts,
+        detailKit = null,
+        pushUndo = null,
+        primaryAction = null,
+        primaryActionLabel = '',
+        primaryBusy = false,
+        onRunPrimary = null,
+        onOpenCommandPalette = null,
+        onCopyAgentContext = null,
         showToast,
       }) {
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
         const identifier = `${project?.key ?? 'TASK'}-${task.number}`
         const parentTask = task.parentTaskId ? tasksById.get(task.parentTaskId) ?? null : null
+        const parentProj = parentTask ? (state.projects.find(p => p.id === parentTask.projectId) ?? project) : null
         const projectStages = React.useMemo(() => stagesForProject(state, task.projectId), [state, task.projectId])
         const currentStage = React.useMemo(
           () => state.stages.find(s => s.id === task.statusId) ?? null,
@@ -10569,24 +13451,34 @@ window.__ModuleLoader__.load({
           () => getNextLogicalStage(projectStages, currentStage),
           [projectStages, currentStage],
         )
+        const cancelledStage = React.useMemo(
+          () => projectStages.find(s => s.category === 'cancelled') ?? null,
+          [projectStages],
+        )
+        const canCancelTask = Boolean(cancelledStage && currentStage?.category !== 'cancelled')
 
-        const isWideRail = useMediaQuery('(min-width: 960px)', true)
+        const isWideRail = useMediaQuery('(min-width: 920px)', true)
         const isSplitWide = useMediaQuery('(min-width: 1120px)', false)
-        const [specRailOpen, setSpecRailOpen] = React.useState(isWideRail)
+        const [specRailOpen, setSpecRailOpen] = React.useState(() => (isWideRail ? Boolean(specRailPref) : false))
         const [splitRailOpen, setSplitRailOpen] = React.useState(false)
         React.useEffect(() => {
           if (!isWideRail) setSpecRailOpen(false)
-        }, [isWideRail])
+          else setSpecRailOpen(Boolean(specRailPref))
+        }, [isWideRail, specRailPref])
         const [viewMode, setViewMode] = React.useState(() => (
           chatTriggerNonce > 0 && canEmbedChat ? (isSplitWide ? 'split' : 'chat') : 'spec'
         ))
         const [pendingLeave, setPendingLeave] = React.useState(null)
         const [activeSpecMd, setActiveSpecMd] = React.useState(task.description)
+        const [detailSaveState, setDetailSaveState] = React.useState('idle')
         const [syncSpecBusy, setSyncSpecBusy] = React.useState(false)
         const [asBuiltBusy, setAsBuiltBusy] = React.useState(false)
+        const [confirmCancelOpen, setConfirmCancelOpen] = React.useState(false)
+        const [cancelBusy, setCancelBusy] = React.useState(false)
         const [topbarPublishSpec, setTopbarPublishSpec] = React.useState(null)
         const [topbarAsBuiltPreview, setTopbarAsBuiltPreview] = React.useState(null)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
+        const [pendingUnmetDepsStart, setPendingUnmetDepsStart] = React.useState(null)
         const saveStateRef = React.useRef('idle')
         const workspaceApiRef = React.useRef(null)
         const prevTaskIdRef = React.useRef(task.id)
@@ -10596,6 +13488,7 @@ window.__ModuleLoader__.load({
           if (prevTaskIdRef.current !== task.id) {
             prevTaskIdRef.current = task.id
             if (chatTriggerNonce === lastChatTriggerRef.current) setViewMode('spec')
+            setConfirmCancelOpen(false)
           }
           setActiveSpecMd(task.description)
         }, [task.id])
@@ -10653,7 +13546,13 @@ window.__ModuleLoader__.load({
         const activeRailOpen = effectiveMode === 'split' ? splitRailOpen : specRailOpen
         const toggleActiveRail = () => {
           if (effectiveMode === 'split') setSplitRailOpen(v => !v)
-          else setSpecRailOpen(v => !v)
+          else {
+            setSpecRailOpen(v => {
+              const next = !v
+              onChangeSpecRailPref?.(next)
+              return next
+            })
+          }
         }
 
         const taskRt = getTaskRuntime(task, runtime)
@@ -10666,6 +13565,13 @@ window.__ModuleLoader__.load({
 
         const copyIdentifier = async () => {
           if (await copyToClipboard(identifier)) showToast(tf('copiedId', { id: identifier }))
+          else showToast(t('opFailed'), 'error')
+        }
+
+        const copyDeepLink = async () => {
+          const link = buildTaskDeepLink(identifier)
+          if (!link) return
+          if (await copyToClipboard(link)) showToast(tf('copiedDeepLink', { id: identifier }))
           else showToast(t('opFailed'), 'error')
         }
 
@@ -10683,6 +13589,27 @@ window.__ModuleLoader__.load({
           else showToast(t('opFailed'), 'error')
         }
 
+        const executeCancelTask = async () => {
+          if (!cancelledStage || cancelBusy) return
+          setCancelBusy(true)
+          try {
+            const res = await execOp({
+              action: 'update_task',
+              taskId: task.id,
+              expectedVersion: task.version,
+              statusId: cancelledStage.id,
+            })
+            if (res.ok) {
+              setConfirmCancelOpen(false)
+              showToast(tf('taskCancelledToast', { id: identifier }))
+            } else {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            }
+          } finally {
+            setCancelBusy(false)
+          }
+        }
+
         const focusSessionInSpec = sid => {
           if (sid) onSelectSessionId?.(sid)
           if (!canEmbedChat) {
@@ -10693,11 +13620,26 @@ window.__ModuleLoader__.load({
           else guardAction(() => setViewMode('chat'))
         }
 
-        const handleAdvanceStageFromTopbar = async () => {
+        const handleAdvanceStageFromTopbar = async (confirmUnmet = false) => {
           if (!nextStage) return
-          if (workspaceApiRef.current?.advanceToStage) {
+          if (workspaceApiRef.current?.advanceToStage && !confirmUnmet) {
             await workspaceApiRef.current.advanceToStage(nextStage)
             return
+          }
+          if (!confirmUnmet && nextStage.category === 'started' && currentStage?.category === 'unstarted') {
+            const sMap = new Map((state?.stages ?? []).map(s => [s.id, s]))
+            const pMap = new Map((state?.projects ?? []).map(p => [p.id, p]))
+            const dInfo = getTaskDependenciesInfo(task, tasksById, sMap, pMap)
+            if (dInfo.unresolved.length > 0) {
+              setPendingUnmetDepsStart({
+                op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
+                identifier,
+                stageName: displayStageName(nextStage.name),
+                unresolved: dInfo.unresolved,
+                toastMsg: tf('specMovedStage', { stage: displayStageName(nextStage.name) }),
+              })
+              return
+            }
           }
           if (nextStage.category === 'completed' && currentStage?.category !== 'completed') {
             const missing = getMissingRequiredEvidences(state, task)
@@ -10823,40 +13765,76 @@ window.__ModuleLoader__.load({
           ? t(`reason_${taskRt.reason}`)
           : t(`rt_${taskRt.state}`)
 
-        const contextualActionNode = task.sessionIds.length === 0
-          ? h(Button, {
-            size: 'sm',
-            variant: 'primary',
-            icon: h(IconPlayOutlineRegular, { size: 12 }),
-            onClick: () => onOpenStartChat(task),
-          }, t('startChat'))
-          : (taskRt.state === 'needs_attention' || taskRt.state === 'running')
+        const contextualActionNode = primaryAction && primaryActionLabel && onRunPrimary
+          ? (primaryAction.tone === 'live'
             ? h('button', {
               type: 'button',
               className: 'tbp-spec-live-btn',
               'data-rt': isErrorRuntime(taskRt) ? 'error' : taskRt.state,
-              onClick: () => {
-                const sid = resolveTaskSessionId(task, runtime, activeSessionId)
-                if (!sid) return
-                if (effectiveMode === 'split') focusSessionInSpec(sid)
-                else onOpenSession?.(sid)
-              },
+              disabled: primaryBusy,
+              onClick: onRunPrimary,
             },
             h(StateDot, { state: dotStateOf(taskRt), size: taskRt.state === 'running' ? undefined : 7 }),
-            h('span', null, liveActionLabel))
-            : nextStage
-              ? h(Button, {
-                size: 'sm',
-                variant: 'outline',
-                icon: h(StageIcon, { category: nextStage.category, color: nextStage.color, size: 12 }),
-                onClick: () => void handleAdvanceStageFromTopbar(),
-              }, tf('specQuickAdvance', { stage: displayStageName(nextStage.name) }))
-              : h(Button, {
-                size: 'sm',
-                variant: 'outline',
-                icon: h(IconPlayOutlineRegular, { size: 12 }),
-                onClick: () => onOpenStartChat(task),
-              }, t('startChat'))
+            h('span', null, primaryActionLabel),
+            primaryAction.shortcut && ShortcutKeys
+              ? h(ShortcutKeys, { keys: primaryAction.shortcut, className: 'tbd-primary-kbd' })
+              : null)
+            : h(Button, {
+              size: 'sm',
+              variant: primaryAction.tone === 'primary' ? 'primary' : 'outline',
+              disabled: primaryBusy || syncSpecBusy,
+              icon: primaryAction.kind === 'publish'
+                ? h(IconRefreshOutlineRegular, { size: 12 })
+                : primaryAction.kind === 'dep'
+                  ? h(IconBranchOutlineRegular, { size: 12 })
+                  : primaryAction.kind === 'done'
+                    ? h(IconCheckOutlineRegular, { size: 12 })
+                    : primaryAction.kind === 'advance' && nextStage
+                      ? h(StageIcon, { category: nextStage.category, color: nextStage.color, size: 12 })
+                      : h(IconPlayOutlineRegular, { size: 12 }),
+              onClick: onRunPrimary,
+            },
+            h('span', null, primaryActionLabel),
+            primaryAction.shortcut && ShortcutKeys
+              ? h(ShortcutKeys, {
+                keys: primaryAction.shortcut,
+                className: primaryAction.tone === 'primary' ? 'tbd-primary-kbd is-on-primary' : 'tbd-primary-kbd',
+              })
+              : null))
+          : (task.sessionIds.length === 0
+            ? h(Button, {
+              size: 'sm',
+              variant: 'primary',
+              icon: h(IconPlayOutlineRegular, { size: 12 }),
+              onClick: () => onOpenStartChat(task),
+            }, t('startChat'))
+            : (taskRt.state === 'needs_attention' || taskRt.state === 'running')
+              ? h('button', {
+                type: 'button',
+                className: 'tbp-spec-live-btn',
+                'data-rt': isErrorRuntime(taskRt) ? 'error' : taskRt.state,
+                onClick: () => {
+                  const sid = resolveTaskSessionId(task, runtime, activeSessionId)
+                  if (!sid) return
+                  if (effectiveMode === 'split') focusSessionInSpec(sid)
+                  else onOpenSession?.(sid)
+                },
+              },
+              h(StateDot, { state: dotStateOf(taskRt), size: taskRt.state === 'running' ? undefined : 7 }),
+              h('span', null, liveActionLabel))
+              : nextStage
+                ? h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: h(StageIcon, { category: nextStage.category, color: nextStage.color, size: 12 }),
+                  onClick: () => void handleAdvanceStageFromTopbar(),
+                }, tf('specQuickAdvance', { stage: displayStageName(nextStage.name) }))
+                : h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: h(IconPlayOutlineRegular, { size: 12 }),
+                  onClick: () => onOpenStartChat(task),
+                }, t('startChat')))
 
         const overflowItems = [
           {
@@ -10872,11 +13850,26 @@ window.__ModuleLoader__.load({
             onSelect: () => void copyIdentifier(),
           },
           {
+            key: 'copy-deep-link',
+            label: t('copyDeepLink'),
+            icon: h(IconLinkOutlineRegular, { size: 13 }),
+            onSelect: () => void copyDeepLink(),
+          },
+          {
             key: 'copy-md',
             label: t('specCopyMdFull'),
             icon: h(IconCopyOutlineRegular, { size: 13 }),
             disabled: !(workspaceApiRef.current?.getActiveMarkdown?.() ?? activeSpecMd),
             onSelect: () => void copySpecMd(),
+          },
+          {
+            key: 'copy-agent-context',
+            label: t('cmdCopyAgentMd'),
+            icon: h(IconCopyOutlineRegular, { size: 13 }),
+            onSelect: () => {
+              if (onCopyAgentContext) onCopyAgentContext(task)
+              else void copyBrief()
+            },
           },
           {
             key: 'copy-brief',
@@ -10909,6 +13902,12 @@ window.__ModuleLoader__.load({
             onSelect: () => guardAction(() => onCollapseToDrawer?.()),
           } : null,
           '-',
+          canCancelTask ? {
+            key: 'cancel-task',
+            label: t('cancelTask'),
+            icon: h(IconArchiveOutlineRegular || IconCloseOutlineRegular, { size: 13 }),
+            onSelect: () => setConfirmCancelOpen(true),
+          } : null,
           {
             key: 'delete',
             label: t('deleteTask'),
@@ -10945,15 +13944,33 @@ window.__ModuleLoader__.load({
                   h('button', {
                     type: 'button',
                     className: 'tbp-crumb-btn',
+                    title: `${parentProj?.key ?? 'TASK'}-${parentTask.number} · ${parentTask.title}`,
                     onClick: () => guardAction(() => onSelectTask(parentTask.id)),
-                  }, parentTask.title),
+                  }, `${parentProj?.key ?? 'TASK'}-${parentTask.number} ${parentTask.title}`),
                   h('span', { 'aria-hidden': true }, '›')) : null,
                 wrapTip(t('copyId'), h('button', {
                   type: 'button',
                   className: 'tbp-id-pill',
                   'aria-label': `${t('copyId')}: ${identifier}`,
                   onClick: () => void copyIdentifier(),
-                }, identifier)))),
+                }, identifier)),
+                detailKit?.LiveSessionPill ? h(detailKit.LiveSessionPill, {
+                  taskRt,
+                  isError: isErrorRuntime(taskRt),
+                  sessionId: resolveTaskSessionId(task, runtime, activeSessionId),
+                  sessionTitle: sessionTitleOf(resolveTaskSessionId(task, runtime, activeSessionId) || ''),
+                  onOpenSession: sid => {
+                    if (effectiveMode === 'split') focusSessionInSpec(sid)
+                    else onOpenSession?.(sid)
+                  },
+                  t,
+                  HoverCard,
+                  IconNewChatOutlineRegular,
+                }) : null,
+                detailSaveState !== 'idle' ? h('span', { className: `tbp-save-pill is-${detailSaveState}`, role: 'status' },
+                  detailSaveState === 'saving' ? h('span', { className: 'tbp-save-dot', 'aria-hidden': true }) : null,
+                  detailSaveState === 'saved' ? h(IconCheckOutlineRegular, { size: 11 }) : null,
+                  t(detailSaveState === 'saving' ? 'detailSaving' : (detailSaveState === 'error' ? 'detailSaveError' : 'detailSaved'))) : null)),
             canEmbedChat && SegmentedTabs ? h('div', { className: 'tbp-spec-top-center' },
               h(SegmentedTabs, {
                 size: 'sm',
@@ -10970,7 +13987,7 @@ window.__ModuleLoader__.load({
                 },
               })) : null,
             h('div', { className: 'tbp-spec-top-right' },
-              taskHasUnpublishedSpec ? wrapTip(t('syncSpecTip'), h(Button, {
+              taskHasUnpublishedSpec && primaryAction?.kind !== 'publish' ? wrapTip(t('syncSpecTip'), h(Button, {
                 size: 'sm',
                 variant: 'outline',
                 className: 'tbp-sync-spec-btn',
@@ -10979,7 +13996,14 @@ window.__ModuleLoader__.load({
                 onClick: () => void handleSyncSpecFromTopbar(),
               }, t('syncSpecBtn'))) : null,
               contextualActionNode,
-              effectiveMode !== 'chat' ? wrapTip(t('specToggleRail'), h('button', {
+              onOpenCommandPalette ? wrapTip(`${t('cmdPaletteHint')} (${detailKit?.MOD_KEY || '⌘'}K)`, h('button', {
+                type: 'button',
+                className: 'tbp-btn tbp-shortcuts',
+                'data-ghost': 'true',
+                'aria-label': t('cmdPaletteTitle'),
+                onClick: onOpenCommandPalette,
+              }, h(IconSearchOutlineRegular, { size: 13 }))) : null,
+              effectiveMode !== 'chat' && isWideRail ? wrapTip(t('specToggleRail'), h('button', {
                 type: 'button',
                 className: 'tbp-btn',
                 'data-ghost': 'true',
@@ -10991,6 +14015,10 @@ window.__ModuleLoader__.load({
                 type: 'button', className: 'tbp-btn tbp-spec-collapse-btn', 'data-ghost': 'true', 'aria-label': t('specCollapse'),
                 onClick: () => guardAction(() => onCollapseToDrawer?.()),
               }, h(IconCollapse, { size: 14 }))),
+              onOpenShortcuts ? wrapTip(t('scShortcutsHint'), h('button', {
+                type: 'button', className: 'tbp-btn tbp-shortcuts', 'data-ghost': 'true', 'aria-label': t('shortcutsLabel'),
+                onClick: onOpenShortcuts,
+              }, h(IconKeyboardOutlineRegular || IconQuestionOutlineRegular, { size: 14 }))) : null,
               h(PortalMenu, {
                 align: 'end',
                 items: overflowItems,
@@ -11010,6 +14038,7 @@ window.__ModuleLoader__.load({
                 sessionId: activeSessionId,
                 onSelectSessionId,
                 runtime,
+                projectCwd: project?.cwd ?? '',
                 SessionProvider,
                 renderSlot,
                 onOpenSession,
@@ -11026,12 +14055,15 @@ window.__ModuleLoader__.load({
                   capabilities,
                   variant: 'spec',
                   railOpen: activeRailOpen,
+                  isNarrowSpec: !isWideRail,
                   initialEditSpec: initialEdit,
                   editSpecNonce: editNonce,
                   onSpecDirtyChange: handleDirty,
                   onSpecSaveStateChange: handleSaveState,
+                  onDetailSaveStateChange: setDetailSaveState,
                   onActiveSpecChange: setActiveSpecMd,
                   workspaceApiRef,
+                  detailActionsRef,
                   onPreviewImage,
                   canEmbedChat,
                   activeSessionId,
@@ -11039,10 +14071,16 @@ window.__ModuleLoader__.load({
                   onFocusEmbeddedSession: focusSessionInSpec,
                   onSelectTask: id => guardAction(() => onSelectTask(id)),
                   onOpenStartChat,
-                  onOpenParentPalette,
                   onOpenSession,
                   onTaskContextMenu,
                   onDeleteTask,
+                  detailKit,
+                  pushUndo,
+                  primaryAction,
+                  primaryActionLabel,
+                  primaryBusy,
+                  onRunPrimary,
+                  onCopyId: () => void copyIdentifier(),
                   showToast,
                 })
                 const chatPane = h(EmbeddedSessionPane, {
@@ -11050,6 +14088,7 @@ window.__ModuleLoader__.load({
                   sessionId: activeSessionId,
                   onSelectSessionId,
                   runtime,
+                  projectCwd: project?.cwd ?? '',
                   SessionProvider,
                   renderSlot,
                   onOpenSession,
@@ -11082,12 +14121,15 @@ window.__ModuleLoader__.load({
                     capabilities,
                     variant: 'spec',
                     railOpen: activeRailOpen,
+                    isNarrowSpec: !isWideRail,
                     initialEditSpec: initialEdit,
                     editSpecNonce: editNonce,
                     onSpecDirtyChange: handleDirty,
                     onSpecSaveStateChange: handleSaveState,
+                    onDetailSaveStateChange: setDetailSaveState,
                     onActiveSpecChange: setActiveSpecMd,
                     workspaceApiRef,
+                    detailActionsRef,
                     onPreviewImage,
                     canEmbedChat,
                     activeSessionId,
@@ -11095,12 +14137,36 @@ window.__ModuleLoader__.load({
                     onFocusEmbeddedSession: null,
                     onSelectTask: id => guardAction(() => onSelectTask(id)),
                     onOpenStartChat,
-                    onOpenParentPalette,
                     onOpenSession,
                     onTaskContextMenu,
                     onDeleteTask,
+                    detailKit,
+                    pushUndo,
+                    primaryAction,
+                    primaryActionLabel,
+                    primaryBusy,
+                    onRunPrimary,
+                    onCopyId: () => void copyIdentifier(),
                     showToast,
                   }))),
+          confirmCancelOpen ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: tf('cancelTaskConfirmTitle', { id: identifier }),
+            description: t('cancelTaskConfirmDesc'),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-md',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!cancelBusy) setConfirmCancelOpen(false) },
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: cancelBusy, 'data-modal-autofocus': true, onClick: () => setConfirmCancelOpen(false) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                className: 'tbp-danger-fill',
+                disabled: cancelBusy,
+                onClick: () => void executeCancelTask(),
+              }, t('cancelTaskConfirmBtn'))),
+          }) : null,
           pendingLeave ? h(Modal, {
             open: true,
             tone: 'warning',
@@ -11181,6 +14247,19 @@ window.__ModuleLoader__.load({
               if (res.ok && target.toastMsg) showToast(target.toastMsg)
               else if (!res.ok) showToast(`${t('opFailed')}: ${res.message}`, 'error')
             },
+          }),
+          h(UnmetDepsConfirmModal, {
+            pending: pendingUnmetDepsStart,
+            busy: false,
+            onCancel: () => setPendingUnmetDepsStart(null),
+            onConfirm: async () => {
+              const target = pendingUnmetDepsStart
+              if (!target) return
+              setPendingUnmetDepsStart(null)
+              const res = await execOp(target.op)
+              if (res.ok && target.toastMsg) showToast(target.toastMsg)
+              else if (!res.ok) showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            },
           }))
       }
 
@@ -11219,10 +14298,10 @@ window.__ModuleLoader__.load({
         onPreviewImage,
         onOpenStartChat,
         onLinkSession,
-        onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
         onDeleteTask,
+        detailActionsRef,
         showToast,
       }) {
         const isWide = useMediaQuery('(min-width: 1240px)', false)
@@ -11531,6 +14610,7 @@ window.__ModuleLoader__.load({
                         sessionId: activeSessionId,
                         onSelectSessionId,
                         runtime,
+                        projectCwd: selectedProject?.cwd ?? '',
                         SessionProvider,
                         renderSlot,
                         onOpenSession,
@@ -11543,6 +14623,8 @@ window.__ModuleLoader__.load({
                         runtime,
                         tasksById,
                         capabilities,
+                        detailActionsRef,
+                        showInlineSaveBadge: true,
                         onOpenSpecView,
                         onPreviewImage,
                         canEmbedChat,
@@ -11557,7 +14639,6 @@ window.__ModuleLoader__.load({
                           onSetMobileQueueMode(false)
                         },
                         onOpenStartChat,
-                        onOpenParentPalette,
                         onOpenSession,
                         onTaskContextMenu,
                         onDeleteTask,
@@ -11582,6 +14663,7 @@ window.__ModuleLoader__.load({
                         sessionId: activeSessionId,
                         onSelectSessionId,
                         runtime,
+                        projectCwd: selectedProject?.cwd ?? '',
                         SessionProvider,
                         renderSlot,
                         onOpenSession,
@@ -11594,6 +14676,8 @@ window.__ModuleLoader__.load({
                         runtime,
                         tasksById,
                         capabilities,
+                        detailActionsRef,
+                        showInlineSaveBadge: true,
                         onOpenSpecView,
                         onPreviewImage,
                         canEmbedChat,
@@ -11608,7 +14692,6 @@ window.__ModuleLoader__.load({
                           onSetMobileQueueMode(false)
                         },
                         onOpenStartChat,
-                        onOpenParentPalette,
                         onOpenSession,
                         onTaskContextMenu,
                         onDeleteTask,
@@ -12891,11 +15974,15 @@ window.__ModuleLoader__.load({
         const [mobileColKey, setMobileColKey] = React.useState(null)
         const [drawerMode, setDrawerMode] = React.useState('details')
         const [detailSurface, setDetailSurface] = React.useState(initialPrefs.detailSurface === 'drawer' ? 'drawer' : 'full')
+        const [specRailPref, setSpecRailPref] = React.useState(initialPrefs.specRailOpen !== false)
         const [specView, setSpecView] = React.useState(null)
+        const [shortcutsOpen, setShortcutsOpen] = React.useState(false)
         const [lightbox, setLightbox] = React.useState(null)
         const specDirtyRef = React.useRef(false)
         const specNonceRef = React.useRef(0)
         const specLeaveRef = React.useRef(null)
+        const detailActionsRef = React.useRef(null)
+        const deepLinkConsumedRef = React.useRef(false)
         const [activeSessionByTask, setActiveSessionByTask] = React.useState({})
         const [focusDetailsOpen, setFocusDetailsOpen] = React.useState(false)
         const [focusQueueMobileMode, setFocusQueueMobileMode] = React.useState(false)
@@ -12917,9 +16004,16 @@ window.__ModuleLoader__.load({
         const [dropBusy, setDropBusy] = React.useState(false)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
         const [forceCompleteBusy, setForceCompleteBusy] = React.useState(false)
+        const [pendingUnmetDepsStart, setPendingUnmetDepsStart] = React.useState(null)
+        const [unmetDepsStartBusy, setUnmetDepsStartBusy] = React.useState(false)
         const [ctxMenu, setCtxMenu] = React.useState(null)
         const [palette, setPalette] = React.useState(null)
         const [toast, setToast] = React.useState(null)
+        const [cmdPaletteOpen, setCmdPaletteOpen] = React.useState(false)
+        const [primaryBusy, setPrimaryBusy] = React.useState(false)
+        const [listQuickCreateOpen, setListQuickCreateOpen] = React.useState(false)
+        const [listQuickCreateText, setListQuickCreateText] = React.useState('')
+        const [listQuickCreateBusy, setListQuickCreateBusy] = React.useState(false)
 
         const [draggingId, setDraggingId] = React.useState(null)
         const [dropTarget, setDropTarget] = React.useState(null)
@@ -12928,10 +16022,99 @@ window.__ModuleLoader__.load({
         const pendingScrollIdRef = React.useRef(null)
         const rootRef = React.useRef(null)
         const searchRef = React.useRef(null)
+        const listQuickInputRef = React.useRef(null)
+        const undoStackRef = React.useRef([])
+        const undoBusyRef = React.useRef(false)
+        const undoSeqRef = React.useRef(0)
+        const detailKit = useDetailKit()
 
-        const showToast = React.useCallback((text, tone = 'ok') => {
-          setToast({ text, tone, id: Date.now() })
+        const showToast = React.useCallback((text, tone = 'ok', opts = null) => {
+          setToast({
+            text,
+            tone,
+            id: Date.now() + Math.random(),
+            holdMs: opts?.holdMs,
+            actions: opts?.actions,
+          })
         }, [])
+
+        const runUndoEntry = React.useCallback(async entry => {
+          if (!entry || undoBusyRef.current) return false
+          undoBusyRef.current = true
+          try {
+            let ok = false
+            if (typeof entry.onUndo === 'function') {
+              ok = (await entry.onUndo()) !== false
+            } else if (entry.undoOp) {
+              let op = entry.undoOp
+              if (op.taskId && Object.hasOwn(op, 'expectedVersion')) {
+                const latestTask = store.getSnapshot().state?.tasks?.find(tk => tk.id === op.taskId)
+                if (latestTask && Number.isFinite(latestTask.version)) {
+                  op = { ...op, expectedVersion: latestTask.version }
+                }
+              }
+              const res = await execOp(op)
+              ok = Boolean(res?.ok)
+              if (!ok && res?.message) showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            }
+            if (ok) showToast(entry.undoneText || t('undoDoneToast'))
+            return ok
+          } finally {
+            undoBusyRef.current = false
+          }
+        }, [showToast])
+
+        const triggerUndoById = React.useCallback(id => {
+          const now = Date.now()
+          undoStackRef.current = undoStackRef.current.filter(item => item.expiresAt > now)
+          const idx = undoStackRef.current.findIndex(item => item.id === id)
+          if (idx < 0) return false
+          const [entry] = undoStackRef.current.splice(idx, 1)
+          void runUndoEntry(entry)
+          return true
+        }, [runUndoEntry])
+
+        const triggerLatestUndo = React.useCallback(() => {
+          const now = Date.now()
+          undoStackRef.current = undoStackRef.current.filter(item => item.expiresAt > now)
+          if (undoStackRef.current.length === 0) return false
+          const entry = undoStackRef.current.pop()
+          void runUndoEntry(entry)
+          return true
+        }, [runUndoEntry])
+
+        const hasUndo = React.useCallback(() => {
+          const now = Date.now()
+          undoStackRef.current = undoStackRef.current.filter(item => item.expiresAt > now)
+          return undoStackRef.current.length > 0
+        }, [])
+
+        const pushUndo = React.useCallback(({ label, undoOp = null, onUndo = null, undoneText = null }) => {
+          const now = Date.now()
+          undoStackRef.current = undoStackRef.current.filter(item => item.expiresAt > now)
+          undoSeqRef.current += 1
+          const id = undoSeqRef.current
+          undoStackRef.current.push({
+            id,
+            label,
+            undoOp,
+            onUndo,
+            undoneText,
+            expiresAt: now + 5000,
+          })
+          if (undoStackRef.current.length > 10) {
+            undoStackRef.current.splice(0, undoStackRef.current.length - 10)
+          }
+          const mod = detailKit?.MOD_KEY || (typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '') ? '⌘' : 'Ctrl')
+          showToast(label, 'success', {
+            holdMs: 5000,
+            actions: [{
+              label: `${t('undoBtn')} (${mod}Z)`,
+              onClick: () => { triggerUndoById(id) },
+            }],
+          })
+          return id
+        }, [detailKit, showToast, triggerUndoById])
 
         React.useEffect(() => {
           writePrefs({
@@ -12945,9 +16128,10 @@ window.__ModuleLoader__.load({
             compact,
             expandAllSubtasks,
             detailSurface,
+            specRailOpen: specRailPref,
             collapsedCols: [...collapsedCols],
           })
-        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, routineSort, showClosed, compact, expandAllSubtasks, detailSurface, collapsedCols])
+        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, routineSort, showClosed, compact, expandAllSubtasks, detailSurface, specRailPref, collapsedCols])
 
         React.useEffect(() => {
           setExpandedLimits({})
@@ -13168,7 +16352,7 @@ window.__ModuleLoader__.load({
         )
 
         const waitingStageColor = React.useMemo(
-          () => availFilterStages.find(s => isWaitingStage(s))?.color || '#ea580c',
+          () => availFilterStages.find(s => isWaitingStage(s))?.color || 'var(--dsw-alias-state-warn-primary)',
           [availFilterStages],
         )
 
@@ -13791,6 +16975,21 @@ window.__ModuleLoader__.load({
           }
         }, [selectedTaskId, drawerMode, layout, detailSurface])
 
+        React.useEffect(() => {
+          if (deepLinkConsumedRef.current || !state || !Array.isArray(state.tasks) || state.tasks.length === 0) return
+          deepLinkConsumedRef.current = true
+          if (typeof window === 'undefined' || !window.location?.search) return
+          let rawRef = ''
+          try { rawRef = String(new URLSearchParams(window.location.search).get('task') || '').trim() } catch {}
+          if (!rawRef) return
+          const target = state.tasks.find(tk => {
+            if (tk.id === rawRef) return true
+            const proj = state.projects.find(p => p.id === tk.projectId)
+            return `${proj?.key ?? 'TASK'}-${tk.number}`.toLowerCase() === rawRef.toLowerCase()
+          })
+          if (target) handleSelectTask(target.id)
+        }, [state, handleSelectTask])
+
         const handleSelectRoutine = React.useCallback(id => {
           if (id) {
             store.selectTask(null)
@@ -13910,12 +17109,26 @@ window.__ModuleLoader__.load({
         }, [runtime, activeSessionByTask, openStartChat, handleOpenSession])
 
         const runMutate = React.useCallback(async (op, toastMsg = null) => {
-          const isMoveOp = Boolean(op && (op.action === 'update_task' || op.action === 'move_task') && op.statusId && op.forceComplete !== true)
+          const isMoveOp = Boolean(op && (op.action === 'update_task' || op.action === 'move_task') && op.statusId)
           if (isMoveOp && state) {
             const targetTask = tasksById.get(op.taskId)
             const curSt = targetTask ? stageById.get(targetTask.statusId) : null
             const nextSt = stageById.get(op.statusId)
-            if (targetTask && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
+            if (targetTask && nextSt?.category === 'started' && curSt?.category === 'unstarted' && op._confirmUnmetDeps !== true) {
+              const dInfo = getTaskDependenciesInfo(targetTask, tasksById, stageById, projectById)
+              if (dInfo.unresolved.length > 0) {
+                const targetProj = projectById.get(op.projectId ?? targetTask.projectId)
+                setPendingUnmetDepsStart({
+                  op,
+                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
+                  stageName: displayStageName(nextSt.name),
+                  unresolved: dInfo.unresolved,
+                  toastMsg,
+                })
+                return false
+              }
+            }
+            if (targetTask && op.forceComplete !== true && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
               const missing = getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId)
               if (missing.length > 0) {
                 const targetProj = projectById.get(op.projectId ?? targetTask.projectId)
@@ -13930,7 +17143,10 @@ window.__ModuleLoader__.load({
               }
             }
           }
-          const res = await execOp(op)
+          const cleanOp = op && Object.hasOwn(op, '_confirmUnmetDeps')
+            ? Object.fromEntries(Object.entries(op).filter(([k]) => k !== '_confirmUnmetDeps'))
+            : op
+          const res = await execOp(cleanOp)
           if (!res.ok) {
             if (res.code === 'missing_evidences' && op && op.forceComplete !== true && state) {
               const targetTask = tasksById.get(op.taskId)
@@ -13988,8 +17204,16 @@ window.__ModuleLoader__.load({
 
         const handleChangePriority = React.useCallback((task, priority) => {
           if (task.priority === priority) return
-          void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority })
-        }, [runMutate])
+          const prevPriority = task.priority
+          void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority }).then(ok => {
+            if (ok) {
+              pushUndo({
+                label: tf('undoPriorityChanged', { priority: t(`prio_${priority}`) }),
+                undoOp: { action: 'update_task', taskId: task.id, expectedVersion: task.version, priority: prevPriority },
+              })
+            }
+          })
+        }, [runMutate, pushUndo])
 
         const handleToggleSubtask = React.useCallback(sub => {
           if (!state || !sub) return
@@ -14115,10 +17339,10 @@ window.__ModuleLoader__.load({
           })
 
           items.push({ id: 'labels', label: t('propLabels'), icon: h(IconSlidersTwoOutlineRegular, { size: 13 }) })
-          handlers.set('labels', () => setPalette({ mode: 'labels', taskId: task.id }))
+          handlers.set('labels', () => setPalette({ mode: 'labels', taskId: task.id, anchorPoint: { x: meta.x, y: meta.y }, triggerEl: meta.triggerEl }))
 
           items.push({ id: 'parent', label: t('propParent'), icon: h(IconLinkOutlineRegular, { size: 13 }) })
-          handlers.set('parent', () => setPalette({ mode: 'parent', taskId: task.id }))
+          handlers.set('parent', () => setPalette({ mode: 'parent', taskId: task.id, anchorPoint: { x: meta.x, y: meta.y }, triggerEl: meta.triggerEl }))
 
           items.push({ type: 'separator', id: 'sep-edit' })
 
@@ -14427,28 +17651,365 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const orderedTaskIds = React.useMemo(() => {
+          if (layout === 'focus') return triageTasks.map(tk => tk.id)
+          if (layout === 'list') {
+            return columns.flatMap(c => (isListGroupCollapsed(c) ? [] : c.tasks.map(tk => tk.id)))
+          }
+          return columns.flatMap(c => (isColCollapsed(c) ? [] : c.tasks.map(tk => tk.id)))
+        }, [layout, triageTasks, columns, collapsedListGroups, expandedListDefaults, collapsedCols, expandedDefaults, hasActiveFacet])
+
+        const selectedTask = selectedTaskId ? tasksById.get(selectedTaskId) ?? null : null
+
+        const stepSelectedTask = React.useCallback(dir => {
+          if (orderedTaskIds.length === 0) return
+          const curId = selectedTaskId ?? focusedTaskId
+          const curIdx = orderedTaskIds.indexOf(curId)
+          const nextIdx = curIdx < 0
+            ? (dir > 0 ? 0 : orderedTaskIds.length - 1)
+            : Math.max(0, Math.min(orderedTaskIds.length - 1, curIdx + dir))
+          const nextId = orderedTaskIds[nextIdx]
+          if (!nextId || nextId === curId) return
+          const doStep = () => {
+            if (revealTaskInView(nextId)) pendingScrollIdRef.current = nextId
+            setFocusedTaskId(nextId)
+            store.selectTask(nextId)
+            if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+              window.requestAnimationFrame(() => {
+                const rowEl = rootRef.current?.querySelector?.(`[data-task-id="${nextId}"]`)
+                rowEl?.scrollIntoView?.({ block: 'nearest' })
+              })
+            }
+          }
+          const flush = detailActionsRef.current?.flushSpec
+          if (typeof flush === 'function') {
+            void Promise.resolve(flush()).then(() => doStep(), () => doStep())
+          } else {
+            doStep()
+          }
+        }, [orderedTaskIds, selectedTaskId, focusedTaskId, revealTaskInView])
+
+        const handleCopyAgentContext = React.useCallback(async tk => {
+          if (!tk || !state) return
+          const proj = projectById.get(tk.projectId) ?? state.projects[0]
+          const ident = `${proj?.key ?? 'TASK'}-${tk.number}`
+          const activeMd = tk.id === selectedTaskId
+            ? (detailActionsRef.current?.getActiveMarkdown?.() ?? tk.description)
+            : tk.description
+          const text = typeof detailKit?.buildAgentContextMarkdown === 'function'
+            ? detailKit.buildAgentContextMarkdown({
+              task: tk,
+              state,
+              tasksById,
+              stageById,
+              projectById,
+              activeSpecMd: activeMd,
+              displayStageName,
+              prioLabel: tk.priority && tk.priority !== 'none' ? t(`prio_${tk.priority}`) : '',
+            })
+            : buildDefaultBrief(state, { ...tk, description: activeMd })
+          if (await copyToClipboard(text)) showToast(tf('copiedAgentContext', { id: ident }))
+          else showToast(t('opFailed'), 'error')
+        }, [state, projectById, selectedTaskId, detailKit, tasksById, stageById, showToast])
+
+        const selectedPrimaryAction = React.useMemo(() => {
+          if (!selectedTask || !state || typeof detailKit?.resolvePrimaryAction !== 'function') return null
+          const pStages = projectStagesCache.get(selectedTask.projectId) ?? stagesForProject(state, selectedTask.projectId)
+          const curStage = stageById.get(selectedTask.statusId) ?? null
+          const depInfo = getTaskDependenciesInfo(selectedTask, tasksById, stageById, projectById)
+          const taskRt = getTaskRuntime(selectedTask, runtime)
+          const missingEv = getMissingRequiredEvidences(state, selectedTask)
+          const nextSt = getNextLogicalStage(pStages, curStage)
+          return detailKit.resolvePrimaryAction({
+            task: selectedTask,
+            hasUnpublished: hasUnpublishedSpec(state, selectedTask),
+            taskRt,
+            depInfo,
+            currentStage: curStage,
+            projectStages: pStages,
+            missingEvidences: missingEv,
+            activeSessionId: activeSessionByTask[selectedTask.id] ?? null,
+            nextStage: nextSt,
+            resolveSessionId: (tk, remembered) => resolveTaskSessionId(tk, runtime, remembered),
+          })
+        }, [selectedTask, state, detailKit, projectStagesCache, stageById, tasksById, projectById, runtime, activeSessionByTask])
+
+        const selectedPrimaryActionLabel = React.useMemo(() => {
+          if (!selectedPrimaryAction) return ''
+          if (selectedPrimaryAction.kind === 'dep') {
+            return tf('primaryGoDep', { id: selectedPrimaryAction.identifier || '' })
+          }
+          if (selectedPrimaryAction.kind === 'advance') {
+            return tf('specQuickAdvance', { stage: displayStageName(selectedPrimaryAction.stageName || '') })
+          }
+          if (selectedPrimaryAction.kind === 'session' && selectedPrimaryAction.rt) {
+            const rt = selectedPrimaryAction.rt
+            return rt.state === 'needs_attention' && rt.reason ? t(`reason_${rt.reason}`) : t('primaryOpenLive')
+          }
+          return t(selectedPrimaryAction.labelKey)
+        }, [selectedPrimaryAction])
+
+        const handleRunSelectedPrimaryAction = React.useCallback(async () => {
+          if (!selectedTask || !selectedPrimaryAction || primaryBusy) return
+          const act = selectedPrimaryAction
+          if (act.kind === 'dep' && act.targetTaskId) {
+            handleSelectTask(act.targetTaskId)
+            return
+          }
+          if (act.kind === 'publish') {
+            setPrimaryBusy(true)
+            try {
+              if (detailActionsRef.current?.publishSpec) {
+                await detailActionsRef.current.publishSpec()
+              } else {
+                const res = await execOp({ action: 'publish_spec', taskId: selectedTask.id })
+                if (res.ok) showToast(tf('syncSpecDone', { rev: res.data?.result?.publishedSpecRev ?? selectedTask.specRev ?? 1 }))
+                else showToast(`${t('opFailed')}: ${res.message}`, 'error')
+              }
+            } finally {
+              setPrimaryBusy(false)
+            }
+            return
+          }
+          if (act.kind === 'session' && act.sessionId) {
+            handleOpenSession(act.sessionId)
+            return
+          }
+          if ((act.kind === 'done' || act.kind === 'advance') && act.stageId) {
+            const prevStatusId = selectedTask.statusId
+            setPrimaryBusy(true)
+            try {
+              const ok = await runMutate({
+                action: 'update_task',
+                taskId: selectedTask.id,
+                expectedVersion: selectedTask.version,
+                statusId: act.stageId,
+              })
+              if (ok) {
+                pushUndo({
+                  label: tf('undoStageChanged', { stage: displayStageName(act.stageName || '') }),
+                  undoOp: {
+                    action: 'update_task',
+                    taskId: selectedTask.id,
+                    expectedVersion: selectedTask.version,
+                    statusId: prevStatusId,
+                  },
+                })
+              }
+            } finally {
+              setPrimaryBusy(false)
+            }
+            return
+          }
+          openStartChat(selectedTask)
+        }, [selectedTask, selectedPrimaryAction, primaryBusy, handleSelectTask, handleOpenSession, runMutate, pushUndo, openStartChat, showToast])
+
+        const handleRunCommandPaletteAction = React.useCallback(cmdId => {
+          if (!selectedTask || !state) return
+          const proj = projectById.get(selectedTask.projectId) ?? state.projects[0]
+          const ident = `${proj?.key ?? 'TASK'}-${selectedTask.number}`
+          if (cmdId === 'primary') { void handleRunSelectedPrimaryAction(); return }
+          if (cmdId === 'edit-spec') { detailActionsRef.current?.focusEditor?.(); return }
+          if (cmdId === 'add-subtask') { detailActionsRef.current?.openSubtaskComposer?.(); return }
+          if (cmdId === 'labels') {
+            setPalette({
+              mode: 'labels',
+              taskId: selectedTask.id,
+              anchorPoint: typeof window !== 'undefined'
+                ? { x: Math.max(12, Math.round((window.innerWidth - 340) / 2)), y: Math.min(Math.round(window.innerHeight * 0.18), 140) }
+                : undefined,
+            })
+            return
+          }
+          if (cmdId === 'add-dep') { detailActionsRef.current?.openDepPicker?.(); return }
+          if (cmdId === 'publish-spec') { void detailActionsRef.current?.publishSpec?.(); return }
+          if (cmdId === 'copy-agent') { void handleCopyAgentContext(selectedTask); return }
+          if (cmdId === 'copy-id') {
+            void copyToClipboard(ident).then(ok => {
+              if (ok) showToast(tf('copiedId', { id: ident }))
+              else showToast(t('opFailed'), 'error')
+            })
+            return
+          }
+          if (cmdId === 'copy-link') {
+            const link = buildTaskDeepLink(ident)
+            if (link) {
+              void copyToClipboard(link).then(ok => {
+                if (ok) showToast(tf('copiedDeepLink', { id: ident }))
+                else showToast(t('opFailed'), 'error')
+              })
+            }
+            return
+          }
+          if (cmdId === 'open-session') {
+            const sid = resolveTaskSessionId(selectedTask, runtime, activeSessionByTask[selectedTask.id] ?? null)
+            if (sid) handleOpenSession(sid)
+            else openStartChat(selectedTask)
+            return
+          }
+          if (cmdId === 'new-session') { openStartChat(selectedTask); return }
+          if (cmdId === 'hand-cos') {
+            if (typeof window !== 'undefined' && typeof window.__DSH_COS__?.handTaskToCoS === 'function') {
+              window.__DSH_COS__.handTaskToCoS({
+                identifier: ident,
+                taskId: selectedTask.id,
+                title: selectedTask.title,
+                projectId: selectedTask.projectId,
+              })
+            }
+            return
+          }
+          if (cmdId === 'toggle-surface') {
+            if (specView) collapseToDrawer()
+            else openSpecView({ edit: false })
+            return
+          }
+          if (cmdId === 'save-routine') { openSaveTaskAsRoutine(selectedTask); return }
+          if (cmdId === 'delete-task') { setDeleteTaskTarget(selectedTask); return }
+          if (cmdId.startsWith('stage:')) {
+            const targetStageId = cmdId.slice(6)
+            const targetStage = stageById.get(targetStageId)
+            const prevStatusId = selectedTask.statusId
+            void runMutate({ action: 'update_task', taskId: selectedTask.id, expectedVersion: selectedTask.version, statusId: targetStageId }).then(ok => {
+              if (ok) {
+                pushUndo({
+                  label: tf('undoStageChanged', { stage: displayStageName(targetStage?.name || '') }),
+                  undoOp: { action: 'update_task', taskId: selectedTask.id, expectedVersion: selectedTask.version, statusId: prevStatusId },
+                })
+              }
+            })
+            return
+          }
+          if (cmdId.startsWith('prio:')) {
+            handleChangePriority(selectedTask, cmdId.slice(5))
+            return
+          }
+          if (cmdId === 'due:clear') {
+            detailActionsRef.current?.setDueDate?.(null)
+            return
+          }
+          if (cmdId.startsWith('due:')) {
+            detailActionsRef.current?.setDueDate?.(cmdId.slice(4))
+          }
+        }, [
+          selectedTask, state, projectById, handleRunSelectedPrimaryAction, handleCopyAgentContext,
+          showToast, runtime, activeSessionByTask, handleOpenSession, openStartChat,
+          specView, collapseToDrawer, openSpecView, openSaveTaskAsRoutine, stageById,
+          runMutate, pushUndo, handleChangePriority,
+        ])
+
+        const openInlineListQuickCreate = React.useCallback(() => {
+          setListQuickCreateOpen(true)
+          if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+            window.requestAnimationFrame(() => listQuickInputRef.current?.focus?.({ preventScroll: true }))
+          }
+        }, [])
+
+        const submitInlineListQuickCreate = React.useCallback(async () => {
+          const raw = listQuickCreateText.trim()
+          if (!raw || listQuickCreateBusy || !state) return
+          const targetProjectId = projectFilter !== 'all' ? projectFilter : state.projects[0]?.id
+          const availLbls = labelsForProject(state, targetProjectId)
+          const parsed = typeof detailKit?.parseQuickCreateInput === 'function'
+            ? detailKit.parseQuickCreateInput(raw, { labels: availLbls })
+            : { title: raw, priority: null, labelIds: [] }
+          const cleanTitle = parsed.title || raw
+          const projStages = stagesForProject(state, targetProjectId)
+          const defaultStage = projStages.find(s => s.category === 'unstarted') ?? projStages[0]
+          setListQuickCreateBusy(true)
+          try {
+            const res = await execOp({
+              action: 'create_task',
+              title: cleanTitle,
+              projectId: targetProjectId,
+              ...(defaultStage ? { statusId: defaultStage.id } : {}),
+              ...(parsed.priority ? { priority: parsed.priority } : {}),
+              ...(parsed.labelIds.length > 0 ? { labelIds: parsed.labelIds } : {}),
+            })
+            if (!res.ok) {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+              return
+            }
+            setListQuickCreateText('')
+            const createdId = res.data?.result?.task?.id ?? null
+            const idText = res.data?.result?.identifier ?? res.data?.identifier ?? ''
+            if (createdId) setFocusedTaskId(createdId)
+            showToast(idText ? tf('taskCreated', { id: idText }) : t('saved'))
+            if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+              window.requestAnimationFrame(() => listQuickInputRef.current?.focus?.({ preventScroll: true }))
+            }
+          } finally {
+            setListQuickCreateBusy(false)
+          }
+        }, [listQuickCreateText, listQuickCreateBusy, state, projectFilter, detailKit, showToast])
+
         React.useEffect(() => {
-          const onKeyDown = e => {
-            if (!rootRef.current?.isConnected || isComposingEvent(e)) return
-            const active = document.activeElement
+          const detailOpenNow = Boolean(selectedTaskId && tasksById.has(selectedTaskId) && (specView || layout !== 'focus' || focusDetailsOpen))
+          if (!detailOpenNow) {
+            setCmdPaletteOpen(false)
+            return undefined
+          }
+          const onCmdK = e => {
+            if (e.isComposing || e.keyCode === 229) return
+            if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k') return
+            const target = e.target
+            const inForeignEditable = Boolean(
+              target
+              && !rootRef.current?.contains(target)
+              && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)),
+            )
+            if (inForeignEditable) return
+            const upperModal = Boolean(
+              shortcutsOpen || newTaskInitial || startChatReq || newProjectOpen || manageOpen
+              || stageFormState || deleteStageState || deleteTaskTarget || pendingDrop || lightbox
+              || routineFormState || runRoutineTarget || deleteRoutineTarget,
+            )
+            const openDialog = document.querySelector('[role="dialog"][aria-modal="true"]')
+            if (upperModal || (openDialog && !cmdPaletteOpen)) return
+            e.preventDefault()
+            e.stopPropagation()
+            setCmdPaletteOpen(v => !v)
+          }
+          window.addEventListener('keydown', onCmdK, true)
+          return () => window.removeEventListener('keydown', onCmdK, true)
+        }, [
+          selectedTaskId, tasksById, specView, layout, focusDetailsOpen, cmdPaletteOpen,
+          shortcutsOpen, newTaskInitial, startChatReq, newProjectOpen, manageOpen,
+          stageFormState, deleteStageState, deleteTaskTarget, pendingDrop, lightbox,
+          routineFormState, runRoutineTarget, deleteRoutineTarget,
+        ])
+
+        React.useEffect(() => {
+          const handleBoardKeyDown = (e, active, inEditable, hasDomModal) => {
+            if (!rootRef.current?.isConnected) return
             const inEmbeddedChat = Boolean(active?.closest?.('[data-conversation-content]'))
             if (inEmbeddedChat) return
-            const inEditable = Boolean(active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)))
             const ctxMenuOpen = Boolean(ctxMenu && tasksById.has(ctxMenu.taskId))
             const hasOpenModal = Boolean(
-              palette || newTaskInitial || startChatReq || newProjectOpen || manageOpen || stageFormState || deleteStageState
+              cmdPaletteOpen || palette || shortcutsOpen || newTaskInitial || startChatReq || newProjectOpen || manageOpen || stageFormState || deleteStageState
               || deleteTaskTarget || pendingDrop || ctxMenuOpen
               || routineFormState || runRoutineTarget || deleteRoutineTarget
-              || document.querySelector('[role="dialog"][aria-modal="true"]'),
+              || hasDomModal,
             )
+            const detailOpen = Boolean(selectedTaskId && tasksById.has(selectedTaskId) && (specView || layout !== 'focus' || focusDetailsOpen))
 
             if (e.key === 'Escape') {
               if (lightbox) { e.preventDefault(); setLightbox(null); return }
+              if (cmdPaletteOpen) { e.preventDefault(); setCmdPaletteOpen(false); return }
+              if (shortcutsOpen) { e.preventDefault(); setShortcutsOpen(false); return }
               if (ctxMenuOpen) {
                 if (!e.defaultPrevented) { e.preventDefault(); setCtxMenu(null) }
                 return
               }
-              if (palette) { e.preventDefault(); setPalette(null); return }
+              if (palette) {
+                if (!e.defaultPrevented) { e.preventDefault(); setPalette(null) }
+                return
+              }
+              if (detailOpen && detailActionsRef.current?.dismissLayer?.()) {
+                e.preventDefault()
+                return
+              }
+              if (listQuickCreateOpen) { e.preventDefault(); setListQuickCreateOpen(false); setListQuickCreateText(''); return }
               if (quickAddColKey) { e.preventDefault(); setQuickAddColKey(null); setQuickAddTitle(''); return }
               if (inEditable) { active.blur?.(); return }
               if (hasOpenModal) return
@@ -14464,9 +18025,52 @@ window.__ModuleLoader__.load({
               }
               if (selectedTaskId) { e.preventDefault(); store.selectTask(null); return }
               if (selectedRoutineId) { e.preventDefault(); setSelectedRoutineId(null); return }
+              if (search) { e.preventDefault(); setSearch(''); return }
+              if (focusedTaskId) { e.preventDefault(); setFocusedTaskId(null) }
               return
             }
             if (hasOpenModal || inEditable || lightbox) return
+
+            if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === 'Enter') {
+              if (detailOpen && selectedPrimaryAction && !document.querySelector('[data-approval-card]')) {
+                e.preventDefault()
+                void handleRunSelectedPrimaryAction()
+              }
+              return
+            }
+
+            if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+              if (hasUndo()) {
+                e.preventDefault()
+                triggerLatestUndo()
+              }
+              return
+            }
+
+            if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
+              const tid = detailOpen ? selectedTaskId : (focusedTaskId ?? selectedTaskId)
+              const tk = tid ? tasksById.get(tid) : null
+              if (tk) {
+                e.preventDefault()
+                void handleCopyAgentContext(tk)
+              }
+              return
+            }
+
+            if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+              const tid = detailOpen ? selectedTaskId : (focusedTaskId ?? selectedTaskId)
+              const tk = tid ? tasksById.get(tid) : null
+              if (tk) {
+                e.preventDefault()
+                const proj = projectById.get(tk.projectId)
+                const ident = `${proj?.key ?? 'TASK'}-${tk.number}`
+                void copyToClipboard(ident).then(ok => {
+                  if (ok) showToast(tf('copiedId', { id: ident }))
+                  else showToast(t('opFailed'), 'error')
+                })
+              }
+              return
+            }
             if (e.metaKey || e.ctrlKey || e.altKey) return
             const inInteractive = Boolean(active && (
               /^(BUTTON|A)$/.test(active.tagName)
@@ -14474,17 +18078,78 @@ window.__ModuleLoader__.load({
             ))
             const lower = e.key.toLowerCase()
 
-            if (specView) {
-              if (lower === 'e' && !inInteractive) {
+            if (e.key === '?' && !inInteractive) {
+              e.preventDefault()
+              setShortcutsOpen(v => !v)
+              return
+            }
+
+            const prioDigitMap = { 1: 'urgent', 2: 'high', 3: 'medium', 4: 'low', 0: 'none' }
+            if (!inInteractive && Object.hasOwn(prioDigitMap, e.key) && layout !== 'routines') {
+              const tid = detailOpen ? selectedTaskId : (focusedTaskId ?? selectedTaskId)
+              const tk = tid ? tasksById.get(tid) : null
+              if (tk) {
                 e.preventDefault()
-                openSpecView({ edit: true })
+                handleChangePriority(tk, prioDigitMap[e.key])
+                return
+              }
+            }
+
+            if (detailOpen && !inInteractive && (lower === 'j' || lower === 'k' || e.key === '[' || e.key === ']')) {
+              e.preventDefault()
+              stepSelectedTask((lower === 'j' || e.key === ']') ? 1 : -1)
+              return
+            }
+
+            const openQuickPropPalette = (modeName, tid) => {
+              let anchorPoint
+              if (typeof window !== 'undefined') {
+                const el = !specView ? rootRef.current?.querySelector?.(`[data-task-id="${tid}"]`) : null
+                const rect = el?.getBoundingClientRect?.()
+                if (rect && rect.width > 0 && rect.height > 0) {
+                  anchorPoint = {
+                    x: Math.max(12, Math.min(Math.round(rect.left + 16), window.innerWidth - 280)),
+                    y: Math.max(12, Math.min(Math.round(rect.top + 32), window.innerHeight - 120)),
+                  }
+                } else {
+                  anchorPoint = {
+                    x: Math.max(12, Math.round((window.innerWidth - 340) / 2)),
+                    y: Math.min(Math.round(window.innerHeight * 0.18), 140),
+                  }
+                }
+              }
+              const triggerEl = typeof HTMLElement !== 'undefined' && active instanceof HTMLElement ? active : null
+              setPalette({ mode: modeName, taskId: tid, anchorPoint, triggerEl })
+            }
+
+            if (specView) {
+              if (!inInteractive && selectedTaskId && tasksById.has(selectedTaskId)) {
+                if (lower === 'e') {
+                  e.preventDefault()
+                  detailActionsRef.current?.focusEditor?.()
+                  return
+                }
+                if (lower === 'c') {
+                  e.preventDefault()
+                  detailActionsRef.current?.openSubtaskComposer?.()
+                  return
+                }
+                if (lower === 's' || lower === 'p' || lower === 'l') {
+                  e.preventDefault()
+                  openQuickPropPalette(lower === 's' ? 'stage' : lower === 'p' ? 'priority' : 'labels', selectedTaskId)
+                  return
+                }
               }
               return
             }
 
             if ((lower === 'e' || lower === 'f') && !inInteractive && selectedTaskId && tasksById.has(selectedTaskId)) {
               e.preventDefault()
-              openSpecView({ edit: lower === 'e' })
+              if (lower === 'e' && detailOpen && detailActionsRef.current?.focusEditor) {
+                detailActionsRef.current.focusEditor()
+              } else {
+                openSpecView({ edit: lower === 'e' })
+              }
               return
             }
 
@@ -14493,18 +18158,28 @@ window.__ModuleLoader__.load({
               searchRef.current?.focus()
               return
             }
+            if (lower === 'n' && !inInteractive && !detailOpen && layout !== 'routines') {
+              e.preventDefault()
+              openInlineListQuickCreate()
+              return
+            }
             if (lower === 'c' && !inInteractive) {
               e.preventDefault()
-              if (layout === 'routines') openNewRoutineModal(null)
-              else openNewTaskForCol(null)
+              if (detailOpen && detailActionsRef.current?.openSubtaskComposer) {
+                detailActionsRef.current.openSubtaskComposer()
+              } else if (layout === 'routines') {
+                openNewRoutineModal(null)
+              } else {
+                openNewTaskForCol(null)
+              }
               return
             }
             if (layout === 'routines') return
             if ((lower === 's' || lower === 'p' || lower === 'l') && !inInteractive) {
-              const tid = focusedTaskId ?? selectedTaskId
+              const tid = detailOpen ? selectedTaskId : (focusedTaskId ?? selectedTaskId)
               if (tid && tasksById.has(tid)) {
                 e.preventDefault()
-                setPalette({ mode: lower === 's' ? 'stage' : lower === 'p' ? 'priority' : 'labels', taskId: tid })
+                openQuickPropPalette(lower === 's' ? 'stage' : lower === 'p' ? 'priority' : 'labels', tid)
               }
               return
             }
@@ -14577,18 +18252,25 @@ window.__ModuleLoader__.load({
               setFocusedTaskId(nextId)
             }
           }
+          const onKeyDown = e => {
+            if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+            const active = document.activeElement
+            const inEditable = Boolean(active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.closest?.('.ProseMirror, .xterm')))
+            const hasDomModal = Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
+            handleBoardKeyDown(e, active, inEditable, hasDomModal)
+          }
           document.addEventListener('keydown', onKeyDown)
           return () => document.removeEventListener('keydown', onKeyDown)
         }, [
-          palette, quickAddColKey, newTaskInitial, startChatReq, newProjectOpen, manageOpen, stageFormState, deleteStageState,
-          deleteTaskTarget, pendingDrop, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns, lanes,
-          collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, collapsedLanes, expandedLimits, hasActiveFacet,
-          triageTasks, focusDetailsOpen,
+          cmdPaletteOpen, palette, shortcutsOpen, listQuickCreateOpen, quickAddColKey, newTaskInitial, startChatReq, newProjectOpen, manageOpen, stageFormState, deleteStageState,
+          deleteTaskTarget, pendingDrop, ctxMenu, selectedTaskId, focusedTaskId, tasksById, projectById, handleQuickChat, handleSelectTask, handleChangePriority,
+          handleRunSelectedPrimaryAction, selectedPrimaryAction, handleCopyAgentContext, stepSelectedTask, hasUndo, triggerLatestUndo, openInlineListQuickCreate,
+          layout, columns, lanes, collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, collapsedLanes, expandedLimits, hasActiveFacet,
+          triageTasks, focusDetailsOpen, showToast, search,
           specView, lightbox, openSpecView, routineFormState, runRoutineTarget, deleteRoutineTarget, selectedRoutineId, openNewRoutineModal,
         ])
 
         const activeFilterCount = stageFilters.length + (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1)
-        const selectedTask = selectedTaskId ? tasksById.get(selectedTaskId) ?? null : null
         const selectedRoutine = selectedRoutineId ? routinesById.get(selectedRoutineId) ?? null : null
         const routinesTabLabel = dueRoutineCount > 0
           ? h('span', { className: 'tbp-tab-lbl' },
@@ -14627,6 +18309,7 @@ window.__ModuleLoader__.load({
             subtasks: childSubs,
             subtasksExpanded: childSubs.length > 0 && isParentExpanded(tk.id),
             selectedTaskId,
+            tasksById,
             stageById,
             projectById,
             subtasksByParent,
@@ -14727,7 +18410,7 @@ window.__ModuleLoader__.load({
         const boardActions = h(React.Fragment, null,
           wrapTip(t('shortcutsHint'), h('button', {
             type: 'button', className: 'tbp-btn tbp-shortcuts', 'data-ghost': 'true', 'aria-label': t('shortcutsLabel'),
-            onClick: () => showToast(t('shortcutsHint')),
+            onClick: () => setShortcutsOpen(true),
           }, h(IconQuestionOutlineRegular, { size: 14 }))),
           wrapTip(t('refresh'), h('button', {
             type: 'button', className: 'tbp-btn', 'aria-label': t('refresh'),
@@ -15184,7 +18867,54 @@ window.__ModuleLoader__.load({
                               renderMoreBar(cellSlice)))
                       })) : null)
                 })) : null,
+              state && layout !== 'routines' && listQuickCreateOpen ? h('div', { className: 'tbp-list-quick-bar' },
+                h(IconPlusOutlineRegular, { size: 13 }),
+                h('input', {
+                  ref: listQuickInputRef,
+                  type: 'text',
+                  className: 'tbp-list-quick-in',
+                  value: listQuickCreateText,
+                  disabled: listQuickCreateBusy,
+                  placeholder: t('listQuickCreatePh'),
+                  'aria-label': t('listQuickCreateBtn'),
+                  onChange: e => setListQuickCreateText(e.target.value),
+                  onKeyDown: e => {
+                    if (isComposingEvent(e)) return
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void submitInlineListQuickCreate()
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setListQuickCreateOpen(false)
+                      setListQuickCreateText('')
+                    }
+                  },
+                }),
+                h('span', { className: 'tbp-list-quick-hint' }, t('listQuickCreateHint')),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'primary',
+                  disabled: listQuickCreateBusy || !listQuickCreateText.trim(),
+                  onClick: () => void submitInlineListQuickCreate(),
+                }, t('quickAddSubmit')),
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-btn',
+                  'data-ghost': 'true',
+                  'aria-label': t('cancel'),
+                  onClick: () => { setListQuickCreateOpen(false); setListQuickCreateText('') },
+                }, h(IconCloseOutlineRegular, { size: 12 }))) : null,
               state && layout === 'list' ? h(HoverCardGroup || 'div', { className: 'tbp-list' },
+                !listQuickCreateOpen ? h('div', { className: 'tbp-list-top-action' },
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-list-quick-trigger',
+                    onClick: openInlineListQuickCreate,
+                  },
+                  h(IconPlusOutlineRegular, { size: 12 }),
+                  h('span', null, t('listQuickCreateBtn')),
+                  h(KeyHint, { keys: ['N'] }))) : null,
                 visibleTasks.length === 0 && columns.every(c => c.tasks.length === 0)
                   ? h('div', { className: 'tbp-empty-state' },
                     h(IconFlatListOutlineRegular, { size: 26 }),
@@ -15242,6 +18972,7 @@ window.__ModuleLoader__.load({
                               const hasSubs = childSubs.length > 0
                               const subExpanded = hasSubs && isParentExpanded(tk.id)
                               const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
+                              const depInfo = getTaskDependenciesInfo(tk, tasksById, stageById, projectById)
                               const rt = getTaskRuntime(tk, runtime)
                               const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
                               const pStages = projectStagesCache.get(tk.projectId) ?? []
@@ -15284,7 +19015,7 @@ window.__ModuleLoader__.load({
                                     onClick: toggle,
                                   }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })), 'top'),
                                 }),
-                                h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
+                                h('span', { className: 'tbp-card-id tbp-list-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
                                 h('div', { className: 'tbp-list-main' },
                                   parent ? h('button', {
                                     type: 'button',
@@ -15299,14 +19030,18 @@ window.__ModuleLoader__.load({
                                     onClick: e => { e.stopPropagation(); handleSelectTask(tk.id) },
                                   }, tk.title)),
                                 h('div', { className: 'tbp-list-end' },
-                                  lbls.slice(0, 3).map(lbl => h('span', {
-                                    key: lbl.id,
-                                    className: 'tbp-label-pill',
-                                    style: { '--lbl-c': lbl.color },
-                                  }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
-                                  linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
-                                    className: 'tbp-meta-item',
-                                  }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
+                                  h(UnmetDepsBadge, { depInfo, closed: st ? isClosedCategory(st.category) : false, dragging: draggingId === tk.id }),
+                                  (rt && (rt.state === 'running' || rt.state === 'needs_attention'))
+                                    ? wrapTip(rt.state === 'needs_attention' && rt.reason ? t(`reason_${rt.reason}`) : t(`rt_${rt.state}`), h('button', {
+                                      type: 'button',
+                                      className: `tbp-list-live-dot is-${rt.state === 'running' ? 'running' : (isErrorRuntime(rt) ? 'error' : 'warn')}`,
+                                      'aria-label': t(`rt_${rt.state}`),
+                                      onClick: e => {
+                                        e.stopPropagation()
+                                        if (rt.sessionId) handleOpenSession(rt.sessionId)
+                                      },
+                                    }), 'top')
+                                    : null,
                                   hasSubs ? wrapTip(t(subExpanded ? 'collapseSubtasksTip' : 'expandSubtasksTip'), h('button', {
                                     type: 'button',
                                     className: 'tbp-sub-toggle',
@@ -15316,8 +19051,19 @@ window.__ModuleLoader__.load({
                                     onClick: e => { e.stopPropagation(); toggleParentExpand(tk.id) },
                                   },
                                   h(subExpanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 11 }),
-                                  h(IconChecklistOutlineRegular, { size: 11 }),
+                                  detailKit?.SubtaskProgressRing
+                                    ? h(detailKit.SubtaskProgressRing, { done: subCounts.done, total: subCounts.total || childSubs.length, size: 14 })
+                                    : h(IconChecklistOutlineRegular, { size: 11 }),
                                   subCounts.total > 0 ? `${subCounts.done}/${subCounts.total}` : String(childSubs.length)), 'top') : null,
+                                  lbls.slice(0, 2).map(lbl => h('span', {
+                                    key: lbl.id,
+                                    className: 'tbp-label-pill',
+                                    style: { '--lbl-c': lbl.color },
+                                  }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
+                                  lbls.length > 2 ? h('span', { className: 'tbp-list-lbl-more' }, `+${lbls.length - 2}`) : null,
+                                  linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
+                                    className: 'tbp-meta-item',
+                                  }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
                                   h(PortalMenu, {
                                     align: 'end',
                                     selectedId: tk.priority,
@@ -15335,10 +19081,9 @@ window.__ModuleLoader__.load({
                                     }, h(PriorityIcon, { priority: tk.priority, size: 12 })), 'top'),
                                   }),
                                   tk.dueAt ? h('span', {
-                                    className: 'tbp-meta-item',
+                                    className: 'tbp-meta-item tbp-list-due',
                                     'data-tone': dTone ?? undefined,
                                   }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null,
-                                  h(RuntimeBadge, { rt, onClick: rt?.sessionId ? () => handleOpenSession(rt.sessionId) : undefined }),
                                   wrapTip(hasSessions ? t('openChat') : t('startChat'), h('button', {
                                     type: 'button',
                                     className: 'tbp-inline-trigger tbp-quick-chat',
@@ -15468,10 +19213,10 @@ window.__ModuleLoader__.load({
                 onPreviewImage: setLightbox,
                 onOpenStartChat: (tk, opts) => openStartChat(tk, { stayOnBoard: canEmbedChat && (opts?.stayOnBoard ?? true) }),
                 onLinkSession: handleLinkSession,
-                onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
                 onOpenSession: handleOpenSession,
                 onTaskContextMenu: openTaskContextMenu,
                 onDeleteTask: tk => setDeleteTaskTarget(tk),
+                detailActionsRef,
                 showToast,
               }) : null,
               state && layout === 'routines' ? h(RoutinesView, {
@@ -15527,13 +19272,22 @@ window.__ModuleLoader__.load({
               onPreviewImage: setLightbox,
               onOpenStartChat: openStartChat,
               onLinkSession: handleLinkSession,
-              onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
               onOpenSession: handleOpenSession,
               backSessionId,
               backSessionTip,
               onTaskContextMenu: openTaskContextMenu,
               onDeleteTask: tk => setDeleteTaskTarget(tk),
               onSaveAsRoutine: openSaveTaskAsRoutine,
+              detailActionsRef,
+              onOpenShortcuts: () => setShortcutsOpen(true),
+              detailKit,
+              pushUndo,
+              primaryAction: selectedPrimaryAction,
+              primaryActionLabel: selectedPrimaryActionLabel,
+              primaryBusy,
+              onRunPrimary: () => void handleRunSelectedPrimaryAction(),
+              onOpenCommandPalette: () => setCmdPaletteOpen(true),
+              onCopyAgentContext: handleCopyAgentContext,
               showToast,
             }) : null,
             layout === 'routines' && !selectedTask && selectedRoutine && state && !specView ? h(RoutineDetailDrawer, {
@@ -15569,13 +19323,14 @@ window.__ModuleLoader__.load({
             canEmbedChat,
             SessionProvider,
             renderSlot,
+            specRailPref,
+            onChangeSpecRailPref: setSpecRailPref,
             onCollapseToDrawer: collapseToDrawer,
             onCloseTask: () => { setSpecView(null); store.selectTask(null) },
             onSelectTask: handleSelectTask,
             onPreviewImage: setLightbox,
             onOpenStartChat: openStartChat,
             onLinkSession: handleLinkSession,
-            onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
             onOpenSession: handleOpenSession,
             backSessionId,
             backSessionTip,
@@ -15584,6 +19339,16 @@ window.__ModuleLoader__.load({
             onSaveAsRoutine: openSaveTaskAsRoutine,
             onDirtyChange: handleSpecDirtyChange,
             leaveRef: specLeaveRef,
+            detailActionsRef,
+            onOpenShortcuts: () => setShortcutsOpen(true),
+            detailKit,
+            pushUndo,
+            primaryAction: selectedPrimaryAction,
+            primaryActionLabel: selectedPrimaryActionLabel,
+            primaryBusy,
+            onRunPrimary: () => void handleRunSelectedPrimaryAction(),
+            onOpenCommandPalette: () => setCmdPaletteOpen(true),
+            onCopyAgentContext: handleCopyAgentContext,
             showToast,
           }) : null,
           routineFormState && state ? h(RoutineFormModal, {
@@ -15759,6 +19524,26 @@ window.__ModuleLoader__.load({
               }
             },
           }),
+          h(UnmetDepsConfirmModal, {
+            pending: pendingUnmetDepsStart,
+            busy: unmetDepsStartBusy,
+            onCancel: () => setPendingUnmetDepsStart(null),
+            onConfirm: async () => {
+              const target = pendingUnmetDepsStart
+              if (!target || unmetDepsStartBusy) return
+              setUnmetDepsStartBusy(true)
+              try {
+                await runMutate({ ...target.op, _confirmUnmetDeps: true }, target.toastMsg)
+              } finally {
+                setUnmetDepsStartBusy(false)
+                setPendingUnmetDepsStart(null)
+              }
+            },
+          }),
+          h(DetailShortcutsModal, {
+            open: shortcutsOpen,
+            onClose: () => setShortcutsOpen(false),
+          }),
           manageOpen && state ? h(ManageModal, {
             state,
             initialScopeProjectId: projectFilter,
@@ -15770,6 +19555,8 @@ window.__ModuleLoader__.load({
             task: paletteTask,
             state,
             tasksById,
+            anchorPoint: palette.anchorPoint,
+            returnFocus: () => palette.triggerEl ?? null,
             onClose: () => setPalette(null),
             onMutate: runMutate,
             showToast,
@@ -15792,17 +19579,68 @@ window.__ModuleLoader__.load({
               ctxMenuModel.handlers.get(id)?.()
             },
           }) : null,
-          lightbox && ImageLightbox ? h(ImageLightbox, {
-            src: lightbox.src,
-            alt: lightbox.alt || '',
-            labels: { dialog: t('specLightboxDialog'), close: t('specLightboxClose') },
-            onClose: () => setLightbox(null),
+          cmdPaletteOpen && selectedTask && state && detailKit?.TaskCommandPalette ? h(detailKit.TaskCommandPalette, {
+            open: true,
+            onClose: () => setCmdPaletteOpen(false),
+            task: selectedTask,
+            identifier: `${(projectById.get(selectedTask.projectId) ?? state.projects[0])?.key ?? 'TASK'}-${selectedTask.number}`,
+            projectStages: projectStagesCache.get(selectedTask.projectId) ?? stagesForProject(state, selectedTask.projectId),
+            currentStage: stageById.get(selectedTask.statusId) ?? null,
+            primaryAction: selectedPrimaryAction,
+            primaryActionLabel: selectedPrimaryActionLabel,
+            hasUnpublishedSpec: hasUnpublishedSpec(state, selectedTask),
+            canCoS: typeof window !== 'undefined' && typeof window.__DSH_COS__?.handTaskToCoS === 'function',
+            isSpecView: Boolean(specView),
+            hasSessions: selectedTask.sessionIds.length > 0,
+            t,
+            tf,
+            displayStageName,
+            onRunCommand: handleRunCommandPaletteAction,
+            Modal,
+            ShortcutKeys,
+            StageIcon,
+            PriorityIcon,
+            IconSearchOutlineRegular,
+            IconPlayOutlineRegular,
+            IconRefreshOutlineRegular,
+            IconCopyOutlineRegular,
+            IconLinkOutlineRegular,
+            IconEditOutlineRegular,
+            IconPlusOutlineRegular,
+            IconClockOutlineRegular,
+            IconSparkleRegular,
+            IconTrashOutlineRegular,
+            IconAlarmClockOutlineRegular,
+            IconBranchOutlineRegular,
+            IconSlidersTwoOutlineRegular,
+            IconFullscreenOutlineRegular,
+            IconCompactOutlineRegular,
           }) : null,
+          lightbox && detailKit?.EvidenceLightbox && ImageLightbox
+            ? h(detailKit.EvidenceLightbox, {
+              lightbox,
+              onChangeIndex: nextIdx => setLightbox(prev => (prev ? { ...prev, index: nextIdx } : null)),
+              onClose: () => setLightbox(null),
+              labels: { dialog: t('specLightboxDialog'), close: t('specLightboxClose') },
+              t,
+              ReactDOM,
+              ImageLightbox,
+              IconChevronLeftOutlineRegular,
+              IconChevronRightOutlineRegular,
+            })
+            : (lightbox && ImageLightbox ? h(ImageLightbox, {
+              src: lightbox.src,
+              alt: lightbox.alt || '',
+              labels: { dialog: t('specLightboxDialog'), close: t('specLightboxClose') },
+              onClose: () => setLightbox(null),
+            }) : null),
           toast && Toast ? h(Toast, {
             key: `tbp-toast-${toast.id}`,
             text: toast.text,
             tone: toast.tone === 'error' ? undefined : 'success',
             icon: toast.tone === 'error' ? h(IconWarningTriangleOutlineRegular, { size: 16 }) : undefined,
+            holdMs: toast.holdMs,
+            actions: toast.actions,
             onDone: () => setToast(null),
           }) : null)
       }
@@ -16473,33 +20311,6 @@ window.__ModuleLoader__.load({
               }, `+ ${t('genNewLabelPrefix')}${nl.name}`))))
         }
 
-        const parentOptionsFor = (pid, curParentId) => {
-          const open = api.openTasksOf(state).filter(tk => (!pid || tk.projectId === pid))
-          const list = []
-          const seen = new Set()
-          if (activeTask && (!pid || activeTask.projectId === pid)) {
-            seen.add(activeTask.id)
-            list.push(activeTask)
-          }
-          for (const tk of open) {
-            if (seen.has(tk.id)) continue
-            seen.add(tk.id)
-            list.push(tk)
-          }
-          if (curParentId && !seen.has(curParentId)) {
-            const existing = tasksById.get(curParentId)
-            if (existing && (!pid || existing.projectId === pid)) list.push(existing)
-          }
-          return [
-            { value: '', label: t('genNoParent') },
-            ...list.slice(0, 60).map(tk => {
-              const ident = api.taskIdent(state, tk)
-              const suffix = activeTask && tk.id === activeTask.id ? ` (${t('genBoundTag')})` : ''
-              return { value: tk.id, label: `${ident} · ${tk.title}${suffix}` }
-            }),
-          ]
-        }
-
         const renderSubtasksOption = disabled => (Checkbox
           ? h(Checkbox, {
             className: 'tbp-gen-subopt',
@@ -16786,12 +20597,41 @@ window.__ModuleLoader__.load({
                           }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
                     h('div', { className: 'tbp-field' },
                       h('label', { htmlFor: 'tbp-gc-parent' }, t('propParent')),
-                      h(SelectField, {
-                        id: 'tbp-gc-parent',
-                        value: curCreate.parentTaskId,
+                      h(TaskPickerMenu, {
+                        tasks: state?.tasks ?? [],
+                        projects: state?.projects ?? [],
+                        stages: state?.stages ?? [],
+                        tasksById,
+                        projectId: curCreate.projectId || null,
+                        filterByProject: Boolean(curCreate.projectId),
+                        selectedId: curCreate.parentTaskId || null,
+                        boostTaskId: activeTask?.id ?? null,
+                        badgeOf: tk => (activeTask && tk.id === activeTask.id ? t('genBoundTag') : null),
+                        clearLabel: t('genNoParent'),
                         disabled: submitting,
-                        options: parentOptionsFor(curCreate.projectId, curCreate.parentTaskId),
-                        onChange: val => patchCreateTask(curCreateIdx, tk => ({ ...tk, parentTaskId: val })),
+                        minWidthFromAnchor: true,
+                        className: 'tbp-select-menu',
+                        onSelect: val => patchCreateTask(curCreateIdx, tk => ({ ...tk, parentTaskId: val ?? '' })),
+                        trigger: ({ open: menuOpen, toggle }) => {
+                          const selParent = curCreate.parentTaskId ? tasksById.get(curCreate.parentTaskId) ?? null : null
+                          const selStage = selParent ? stageById.get(selParent.statusId) ?? null : null
+                          const selLabel = selParent
+                            ? `${api.taskIdent(state, selParent)} · ${selParent.title}${activeTask && selParent.id === activeTask.id ? ` (${t('genBoundTag')})` : ''}`
+                            : t('genNoParent')
+                          return h('button', {
+                            id: 'tbp-gc-parent',
+                            type: 'button',
+                            className: 'tbp-select-trigger',
+                            disabled: submitting,
+                            'aria-haspopup': 'menu',
+                            'aria-expanded': menuOpen,
+                            onClick: toggle,
+                          },
+                          h('span', { className: 'tbp-select-val' },
+                            selStage ? h('span', { className: 'tbp-stage-dot', style: { background: selStage.color || 'var(--tbp-t3)' } }) : null,
+                            h('span', { className: 'tbp-select-text' }, selLabel)),
+                          h(IconChevronDownOutlineRegular, { size: 12, className: 'tbp-select-chev' }))
+                        },
                       })),
                     renderLabelsPicker(
                       curCreate.projectId,
@@ -17102,7 +20942,6 @@ window.__ModuleLoader__.load({
         const [history, setHistory] = React.useState([])
         const [lightbox, setLightbox] = React.useState(null)
         const [startChatTask, setStartChatTask] = React.useState(null)
-        const [parentPaletteId, setParentPaletteId] = React.useState(null)
         const [deleteTaskTarget, setDeleteTaskTarget] = React.useState(null)
         const [bindBusy, setBindBusy] = React.useState(false)
 
@@ -17174,16 +21013,6 @@ window.__ModuleLoader__.load({
           if (!res.ok) onNotice?.(`${t('opFailed')}: ${res.message}`, 'error')
           else onNotice?.(t('peekBoundToast'))
         }
-        const handlePeekMutate = async (op, toastMsg = null) => {
-          const res = await execOp(op)
-          if (!res.ok) {
-            onNotice?.(`${t('opFailed')}: ${res.message}`, 'error')
-            return false
-          }
-          if (toastMsg) onNotice?.(toastMsg)
-          return true
-        }
-        const parentPaletteTask = parentPaletteId ? tasksById.get(parentPaletteId) ?? null : null
 
         return h(React.Fragment, null,
           h(Modal, {
@@ -17236,7 +21065,6 @@ window.__ModuleLoader__.load({
               onFocusEmbeddedSession: null,
               onSelectTask: pushPeekTask,
               onOpenStartChat: tk => setStartChatTask(tk),
-              onOpenParentPalette: tid => setParentPaletteId(tid),
               onOpenSession: sid => {
                 onClose?.()
                 if (sid && sid !== sessionId) openSession?.(sid)
@@ -17256,15 +21084,6 @@ window.__ModuleLoader__.load({
               onClose?.()
             },
             onClose: () => setStartChatTask(null),
-            showToast: onNotice,
-          }) : null,
-          parentPaletteTask && state ? h(QuickPalette, {
-            mode: 'parent',
-            task: parentPaletteTask,
-            state,
-            tasksById,
-            onClose: () => setParentPaletteId(null),
-            onMutate: handlePeekMutate,
             showToast: onNotice,
           }) : null,
           deleteTaskTarget && state ? h(DeleteTaskModal, {
@@ -17431,7 +21250,7 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 [role="dialog"].tbp-modal.tbp-modal-gen{width:min(680px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after,.tbp-lbl-pop,.tbp-lbl-pop *,.tbp-lbl-pop *::before,.tbp-lbl-pop *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-wait-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-more-btn:focus-visible,.tbp-focus-closed-toggle:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-sub-toggle:focus-visible,.tbp-card-sub-title:focus-visible,.tbp-sub-chat-btn:focus-visible,.tbp-sub-del-btn:focus-visible,.tbp-rt-pill.is-clickable:focus-visible,.tbp-sub-del-yes:focus-visible,.tbp-sub-del-no:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-focus-item-title-btn:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-composer-ai-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-wait-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-more-btn:focus-visible,.tbp-focus-closed-toggle:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-sub-toggle:focus-visible,.tbp-card-sub-title:focus-visible,.tbp-sub-chat-btn:focus-visible,.tbp-sub-del-btn:focus-visible,.tbp-rt-pill.is-clickable:focus-visible,.tbp-sub-del-yes:focus-visible,.tbp-sub-del-no:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-embed-switcher:focus-visible,.tbp-focus-item:focus-visible,.tbp-focus-item-title-btn:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-sess-more-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-sub-stage-btn:focus-visible,.tbp-sec-collapse-btn:focus-visible,.tbp-ghost-bar-btn:focus-visible,.tbp-kv-ghost-add:focus-visible,.tbp-dep-item-jump:focus-visible,.tbp-dep-item-x:focus-visible,.tbp-dep-item.is-blocking:focus-visible,.tbp-swatch:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-composer-ai-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -17483,7 +21302,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-chip[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
 .tbp-switch-row{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--tbp-t2);user-select:none}
 .tbp-filter-end{display:inline-flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap}
-.tbp-mobile-cols{display:none;gap:5px;overflow-x:auto;scrollbar-width:none;padding:8px 28px 6px 12px;border-bottom:.5px solid var(--tbp-b1);flex:none;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
+.tbp-mobile-cols{display:none;gap:5px;overflow-x:auto;scrollbar-width:none;padding:8px 28px 6px 12px;border-bottom:.5px solid var(--tbp-b1);flex:none;-webkit-mask-image:linear-gradient(to right,black calc(100% - 28px),transparent);mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
 .tbp-mobile-cols::-webkit-scrollbar{display:none}
 .tbp-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
 .tbp-main{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative}
@@ -17559,6 +21378,52 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-meta-item[data-tone=danger]{color:var(--tbp-er);font-weight:500}
 .tbp-meta-item[data-tone=warn]{color:var(--tbp-wn);font-weight:500}
 .tbp-meta-item[data-tone=ok]{color:var(--tbp-ok)}
+.tbp-dep-chip{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:500;line-height:16px;white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+.tbp-dep-chip[data-tone=warn]{background:var(--tbp-wn-bg);color:var(--tbp-wn)}
+.tbp-dep-chip[data-tone=danger]{background:var(--tbp-er-bg);color:var(--tbp-er)}
+.tbp-dep-hover{gap:6px;min-width:220px;max-width:300px}
+.tbp-dep-hover-head{font-size:11.5px;font-weight:600;color:var(--tbp-t1)}
+.tbp-dep-hover-head.is-danger{color:var(--tbp-er)}
+.tbp-dep-hover-list{display:flex;flex-direction:column;gap:4px}
+.tbp-dep-hover-row{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;line-height:16px;color:var(--tbp-t2)}
+.tbp-dep-hover-row.is-cancelled{color:var(--tbp-er)}
+.tbp-dep-hover-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-dep-hover-stage{flex:none;font-size:10.5px;color:var(--tbp-t3)}
+.tbp-dep-hover-stage.is-cancelled{color:var(--tbp-er);font-weight:500}
+.tbp-dep-field{display:flex;flex-direction:column;gap:4px;min-width:0;width:100%}
+.tbp-dep-list{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tbp-dep-item{display:flex;align-items:center;gap:6px;min-height:28px;padding:3px 6px;margin:0 -6px;border-radius:var(--dsw-radius-sm,6px);color:var(--tbp-t1);font-size:12px;line-height:17px;min-width:0;overflow:hidden;transition:background-color .12s,opacity .12s}
+.tbp-dep-item.is-done{opacity:.68;color:var(--tbp-t3)}
+.tbp-dep-item.is-done .tbp-dep-item-title{text-decoration:line-through}
+.tbp-dep-item.is-cancelled{color:var(--tbp-er)}
+.tbp-dep-item.is-blocking{width:calc(100% + 12px);border:0;background:transparent;font:inherit;font-size:12px;text-align:left;cursor:pointer}
+.tbp-dep-item-jump{display:inline-flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
+.tbp-dep-item-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-dep-done-ico{display:inline-flex;align-items:center;justify-content:center;color:var(--tbp-ok);flex:none}
+.tbp-dep-item-x{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--tbp-t3);cursor:pointer;transition:opacity .12s,background-color .12s,color .12s}
+.tbp-dep-sub{display:flex;flex-direction:column;gap:4px;padding-top:8px;min-width:0}
+.tbp-compact-deps{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:.5px solid var(--tbp-b1);min-width:0}
+.tbp-compact-deps-grp{display:flex;flex-direction:column;gap:3px;min-width:0}
+.tbp-dep-pills{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.tbp-dep-pill{display:inline-flex;align-items:center;gap:2px;max-width:100%;min-width:0;height:24px;padding:0 4px 0 7px;border:.5px solid var(--tbp-b2);border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font-size:11.5px;line-height:16px}
+.tbp-dep-pill.is-done{border-color:color-mix(in srgb,var(--tbp-ok) 34%,transparent);background:var(--tbp-ok-bg)}
+.tbp-dep-pill.is-cancelled{border-color:color-mix(in srgb,var(--tbp-er) 42%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er)}
+.tbp-dep-pill-jump{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:220px;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;overflow:hidden;white-space:nowrap}
+.tbp-dep-pill-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-dep-warn-note{display:flex;align-items:flex-start;gap:5px;font-size:11.5px;line-height:16px;color:var(--tbp-er)}
+.tbp-dep-warn-note>svg{flex:none;margin-top:2px}
+.tbp-drawer-deps-row{display:flex;align-items:flex-start;gap:8px;padding-top:6px;border-top:.5px solid var(--tbp-b1);min-width:0}
+.tbp-drawer-deps-key{flex:none;font-size:11.5px;line-height:24px;color:var(--tbp-t3);white-space:nowrap}
+.tbp-dep-down-list{display:flex;flex-direction:column;gap:4px}
+.tbp-dep-down-row{display:flex;align-items:center;gap:7px;width:100%;min-height:32px;padding:5px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);color:var(--tbp-t1);font:inherit;font-size:12px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;transition:background-color .12s,border-color .12s}
+.tbp-dep-down-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-dep-warn-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid color-mix(in srgb,var(--tbp-wn) 40%,transparent);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-wn-bg)}
+.tbp-dep-warn-head{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;line-height:18px;font-weight:500;color:var(--tbp-wn)}
+.tbp-dep-warn-head>svg{flex:none;margin-top:2px}
+.tbp-dep-warn-list{display:flex;flex-direction:column;gap:5px;min-width:0}
+.tbp-dep-warn-item{display:flex;align-items:center;gap:7px;min-width:0;padding:5px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-xs,6px);background:var(--dsw-alias-bg-layer-1);font-size:12px;color:var(--tbp-t1)}
+.tbp-dep-warn-item.is-cancelled{border-color:color-mix(in srgb,var(--tbp-er) 38%,transparent);background:var(--tbp-er-bg)}
+.tbp-dep-warn-item-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-meta-btn{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:10.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s}
 .tbp-sub-toggle{display:inline-flex;align-items:center;gap:3px;height:19px;padding:0 6px 0 4px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:10.5px;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-sub-toggle[data-tone=ok]{color:var(--tbp-ok);border-color:color-mix(in srgb,var(--tbp-ok) 32%,transparent);background:var(--tbp-ok-bg)}
@@ -17587,16 +21452,39 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-sub-entry:last-child{border-bottom:0}
 .tbp-sub-entry>.tbp-sub-row{border-bottom:0}
 .tbp-list{display:flex;flex-direction:column;padding:12px 16px 32px;gap:12px;max-width:1180px;margin:0 auto;width:100%}
-.tbp-list-group{border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card);transition:border-color .14s,background-color .14s,box-shadow .14s}
-.tbp-list-group[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 7%,var(--tbp-card));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 16%,transparent)}
-.tbp-list-group[data-drop-active=target] .tbp-list-ghead{background:color-mix(in srgb,var(--tbp-ac) 14%,var(--tbp-col-bg));border-bottom-color:color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
-.tbp-list-group[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
-.tbp-list-ghead{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;background:var(--tbp-col-bg);border-bottom:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px) var(--dsw-radius-md,12px) 0 0;transition:background-color .14s,border-color .14s}
-.tbp-list-group.is-collapsed .tbp-list-ghead{border-bottom:0;border-radius:var(--dsw-radius-md,12px)}
+.tbp-list-group{border:0;border-radius:0;background:transparent;transition:background-color 120ms ease}
+.tbp-list-group[data-drop-active=target]{background:color-mix(in srgb,var(--tbp-ac) 7%,transparent);box-shadow:inset 0 0 0 1px var(--tbp-ac)}
+.tbp-list-group[data-drop-active=target] .tbp-list-ghead{background:color-mix(in srgb,var(--tbp-ac) 12%,var(--tbp-col-bg));border-bottom-color:color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
+.tbp-list-group[data-drop-active=same]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
+.tbp-list-ghead{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;background:var(--dsw-alias-bg-base);border-bottom:.5px solid var(--tbp-b1);border-radius:0;transition:background-color 120ms ease,border-color 120ms ease}
+.tbp-list-group.is-collapsed .tbp-list-ghead{border-bottom:.5px solid var(--tbp-b1);border-radius:0}
 .tbp-list-gtoggle{display:inline-flex;align-items:center;gap:7px;flex:1;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .tbp-list-rows{display:flex;flex-direction:column}
-.tbp-list-row{position:relative;display:flex;align-items:center;gap:8px;min-height:38px;padding:5px 10px;border-top:.5px solid var(--tbp-b1);cursor:pointer;user-select:none;transition:background-color .1s,opacity .12s}
-.tbp-list-row:first-child{border-top:0}
+.tbp-list-row{position:relative;display:flex;align-items:center;gap:8px;min-height:38px;padding:5px 12px;border-top:0;border-bottom:.5px solid var(--tbp-b1);cursor:pointer;user-select:none;transition:background-color 100ms ease,opacity 120ms ease}
+.tbp-list-id{width:72px;flex:0 0 72px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-list-due{min-width:84px;justify-content:flex-end;font-variant-numeric:tabular-nums}
+.tbp-list-lbl-more{flex:none;padding:0 5px;height:18px;border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t3);font-size:10.5px;line-height:18px;font-variant-numeric:tabular-nums}
+.tbp-list-live-dot{flex:none;width:8px;height:8px;padding:0;border:0;border-radius:50%;cursor:pointer;background:var(--dsw-alias-state-business-primary)}
+.tbp-list-live-dot.is-running{background:var(--dsw-alias-state-business-primary);animation:tbp-live-pulse 1.6s ease-in-out infinite}
+.tbp-list-live-dot.is-warn{background:var(--dsw-alias-state-warn-primary)}
+.tbp-list-live-dot.is-error{background:var(--dsw-alias-state-error-primary)}
+@keyframes tbp-live-pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.tbp-list-top-action{display:flex;align-items:center;padding:4px 12px 2px}
+.tbp-list-quick-trigger{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;transition:background-color 100ms ease,color 100ms ease}
+.tbp-list-quick-bar{display:flex;align-items:center;gap:8px;margin:8px 12px 4px;padding:6px 10px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill);color:var(--tbp-t2)}
+.tbp-list-quick-in{flex:1 1 auto;min-width:0;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:13px;outline:none}
+.tbp-list-quick-in::placeholder{color:var(--tbp-t3)}
+.tbp-list-quick-hint{flex:none;font-size:11px;color:var(--tbp-t3);white-space:nowrap}
+.tbp-card-id,.tbp-col-count,.tbp-sec-cnt,.tbp-ev-meta,.tbp-tl-time,.tbp-meta-item,.tbp-id-pill,.tbp-kv-mono{font-variant-numeric:tabular-nums}
+.tbp-sub-drag-handle{display:inline-flex;align-items:center;justify-content:center;width:14px;height:18px;flex:none;color:var(--tbp-t3);cursor:grab;opacity:.45;transition:opacity 110ms ease,color 110ms ease}
+.tbp-sub-entry.is-dragging{opacity:.48}
+.tbp-sub-entry.is-drop-over{box-shadow:inset 0 2px 0 var(--tbp-ac)}
+.tbp-sub-row.is-done{opacity:.72}
+.tbp-sub-row,.tbp-sub-btn{transition:background-color 120ms ease,opacity 120ms ease,color 120ms ease}
+.tbp-ev-thumbs.tbp-ev-gallery{display:flex;flex-wrap:wrap;gap:6px;padding-top:4px}
+.tbp-ev-thumbs.tbp-ev-gallery .tbp-ev-thumb-btn{width:64px;height:48px;flex:none;aspect-ratio:auto;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1)}
+.tbp-drawer-primary-act{flex:none}
+@media (hover:hover){.tbp-list-quick-trigger:hover{background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-sub-row:hover .tbp-sub-drag-handle{opacity:1;color:var(--tbp-t2)}}
 .tbp-list-row.is-dragging{opacity:.42}
 .tbp-list-row[data-drop=nest]{box-shadow:inset 0 0 0 1.5px var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-card))}
 .tbp-list-row[data-drop=before]::before,.tbp-list-row[data-drop=after]::after{content:'';position:absolute;left:8px;right:8px;height:2.5px;border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-ac);box-shadow:0 0 0 1px color-mix(in srgb,var(--tbp-ac) 24%,transparent);pointer-events:none;z-index:4}
@@ -17625,6 +21513,22 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-embed-tab[aria-selected=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
 .tbp-embed-tab-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-embed-single{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:500;color:var(--tbp-t1)}
+.tbp-embed-switcher-wrap{min-width:0;max-width:100%;flex:0 1 auto;display:inline-flex}
+.tbp-embed-switcher{display:inline-flex;align-items:center;gap:6px;max-width:min(280px,100%);min-width:0;height:28px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:12px;font-weight:500;cursor:pointer;overflow:hidden;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-embed-count{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:17px;padding:0 5px;border-radius:999px;background:var(--tbp-act);color:var(--tbp-t2);font-size:10.5px;font-weight:500;font-variant-numeric:tabular-nums}
+.tbp-embed-primary-tag{flex:none;display:inline-flex;align-items:center;height:17px;padding:0 5px;border:.5px solid var(--tbp-b2);border-radius:999px;font-size:10px;line-height:15px;color:var(--tbp-t3);white-space:nowrap}
+.tbp-embed-chev{flex:none;color:var(--tbp-t3)}
+.tbp-picker-menu{width:min(340px,calc(100vw - 24px))}
+.tbp-menu-row{display:flex;align-items:center;gap:6px;width:100%;min-width:0;overflow:hidden}
+.tbp-menu-row.is-closed{opacity:.72}
+.tbp-menu-mono{flex:none;font-family:var(--tbp-mono);font-size:11px;color:var(--tbp-t3)}
+.tbp-menu-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-menu-title.is-mono{font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t2)}
+.tbp-menu-meta{flex:none;max-width:116px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
+.tbp-menu-badge{flex:none;display:inline-flex;align-items:center;height:17px;padding:0 5px;border:.5px solid var(--tbp-b2);border-radius:999px;font-size:10px;line-height:15px;color:var(--tbp-t3);white-space:nowrap}
+.tbp-menu-badge.is-warn{border-color:color-mix(in srgb,var(--tbp-wn) 40%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
+.tbp-stage-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.tbp-kv-parent-menu{flex:1 1 auto;min-width:0;display:flex}
 .tbp-embed-tools{display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto}
 .tbp-embed-body{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;position:relative}
 .tbp-embed-body>*{flex:1;min-height:0}
@@ -17659,16 +21563,25 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-crumb-key{flex:none;white-space:nowrap;font-family:var(--tbp-mono);color:var(--tbp-t1);font-weight:500}
 .tbp-crumb-btn{padding:0;border:0;background:none;color:var(--tbp-t2);font:inherit;cursor:pointer;max-width:130px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-drawer-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
+.tbp-drawer-body.is-sticky-host{padding:0;gap:0}
+.tbp-drawer-inner{padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px;min-width:0}
 .tbp-confirm-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er);font-size:12px}
 .tbp-banner{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b2);background:var(--tbp-col-bg);font-size:12px;color:var(--tbp-t2)}
 .tbp-banner[data-tone=warn]{border-color:color-mix(in srgb,var(--tbp-wn) 40%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
 .tbp-banner[data-tone=error]{border-color:color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er)}
-.tbp-title-input{width:100%;padding:3px 4px;margin:0 -4px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:17px;line-height:1.35;font-weight:640;letter-spacing:-.012em;resize:none;height:auto;min-height:30px;overflow:hidden;overflow-wrap:anywhere;flex:none;cursor:text;transition:background-color .12s,border-color .12s}
-.tbp-title-input.is-spec{font-size:26px;line-height:1.3;font-weight:680;letter-spacing:-.02em;min-height:40px;padding:4px 6px;margin:0 -6px}
-.tbp-title-input:focus{border-color:var(--tbp-b2);background:var(--tbp-col-bg);outline:none}
-.tbp-title-input:focus-visible{border-color:var(--tbp-ac);box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) color-mix(in srgb,var(--tbp-ring) 28%,transparent)}
-.tbp-drawer-title-wrap,.tbp-spec-title-wrap{display:flex;flex:none;flex-direction:column;gap:4px}
-.tbp-spec-title-wrap{padding-bottom:2px}
+.tbp-title-row{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.tbp-title-input{flex:1 1 auto;min-width:0;width:100%;padding:3px 5px;margin:0 -5px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:20px;line-height:1.32;font-weight:660;letter-spacing:-.016em;resize:none;height:auto;min-height:34px;overflow:hidden;overflow-wrap:anywhere;cursor:text;transition:background-color .12s,border-color .12s}
+.tbp-title-input.is-drawer{font-size:22px;line-height:1.3;font-weight:680;letter-spacing:-.018em}
+.tbp-title-input.is-spec{font-size:27px;line-height:1.28;font-weight:700;letter-spacing:-.022em;min-height:40px;padding:3px 6px;margin:0 -6px}
+.tbp-title-input:focus{border-color:transparent;background:var(--tbp-col-bg);outline:none}
+.tbp-title-input:focus-visible{border-color:var(--tbp-ac);box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) color-mix(in srgb,var(--tbp-ring) 26%,transparent)}
+.tbp-drawer-title-wrap,.tbp-spec-title-wrap{display:flex;flex:none;flex-direction:column;gap:4px;min-width:0}
+.tbp-spec-title-wrap{padding-bottom:4px}
+.tbp-save-pill{display:inline-flex;align-items:center;gap:4px;flex:none;height:20px;padding:0 6px;border-radius:999px;font-size:11px;line-height:16px;color:var(--tbp-t3);white-space:nowrap}
+.tbp-save-pill.is-saved{color:var(--tbp-ok)}
+.tbp-save-pill.is-error{color:var(--tbp-er);font-weight:500}
+.tbp-save-dot{width:5px;height:5px;border-radius:50%;background:var(--tbp-ac);flex:none;animation:tbp-save-pulse 1.2s ease-in-out infinite}
+@keyframes tbp-save-pulse{0%,100%{opacity:.3}50%{opacity:1}}
 .tbp-vsep{width:.5px;height:14px;background:var(--tbp-b2);flex:none}
 .tbp-spec-back-btn{padding:0 7px 0 4px;height:26px;font-weight:500;color:var(--tbp-t2)}
 .tbp-back-chat-btn{padding:0 8px 0 5px;height:26px;font-weight:500;color:var(--tbp-t2)}
@@ -17684,12 +21597,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-live-btn[data-rt=running]{background:var(--tbp-ac-bg);border-color:color-mix(in srgb,var(--tbp-ac) 32%,transparent);color:var(--tbp-ac)}
 .tbp-spec-live-btn[data-rt=needs_attention]{background:var(--tbp-wn-bg);border-color:color-mix(in srgb,var(--tbp-wn) 38%,transparent);color:var(--tbp-wn)}
 .tbp-spec-live-btn[data-rt=error]{background:var(--tbp-er-bg);border-color:color-mix(in srgb,var(--tbp-er) 38%,transparent);color:var(--tbp-er)}
-.tbp-spec-preview{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:.5px solid var(--tbp-b1);border-bottom:.5px solid var(--tbp-b1)}
+.tbp-spec-preview{display:flex;flex-direction:column;gap:10px;padding:4px 0 8px;min-width:0}
+.tbp-spec-drawer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding-bottom:2px}
 .tbp-spec-preview-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .tbp-spec-preview-head-l,.tbp-spec-preview-head-r{display:inline-flex;align-items:center;gap:5px;min-width:0}
 .tbp-spec-meta-pill{display:inline-flex;align-items:center;gap:3px;height:19px;padding:0 6px;border-radius:999px;background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--tbp-t2);white-space:nowrap}
 .tbp-spec-meta-pill[data-tone=ok]{color:var(--tbp-ok);background:var(--tbp-ok-bg);border-color:color-mix(in srgb,var(--tbp-ok) 30%,transparent)}
-.tbp-spec-preview-md{font-size:13px;line-height:20px;max-height:360px;overflow-y:auto;overscroll-behavior:contain}
+.tbp-spec-preview-md{font-size:14px;line-height:1.72;color:var(--tbp-t1);min-width:0;overflow-wrap:anywhere}
+.tbp-spec-preview-md.is-chk-interactive input[type="checkbox"]{cursor:pointer;pointer-events:auto;accent-color:var(--tbp-ac)}
 .tbp-spec-preview-md.is-asbuilt-flash{border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-state-business-tertiary);transition:background-color .6s ease}
 .tbp-spec-preview-md img,.tbp-spec-doc-md img,.tbp-note-md img{max-width:100%;height:auto;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);cursor:zoom-in}
 .tbp-spec-preview-md img{max-height:220px}
@@ -17707,13 +21622,31 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-panel{flex:1;min-height:0;display:flex;overflow:hidden}
 .tbp-spec-work-pane{flex:1 1 auto;min-width:0;min-height:0;display:flex;overflow:hidden}
 .tbp-spec-panel.is-split .tbp-spec-work-pane{flex:1 1 54%;min-width:0}
-.tbp-spec-panel.is-split .tbp-spec-main{padding:20px 38px 56px}
+.tbp-spec-panel.is-split .tbp-spec-paper{max-width:calc(740px + 76px);padding:20px 38px 56px}
 .tbp-spec-split-chat{flex:1 1 46%;min-width:380px;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-left:.5px solid var(--tbp-b1)}
 .tbp-spec-chat-wrap{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .tbp-spec-body{flex:1;min-height:0;display:flex;overflow:hidden;width:100%}
-.tbp-spec-main{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:24px 40px 72px}
-.tbp-spec-paper{width:100%;max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
-.tbp-spec-rail{width:min(292px,100%);flex:0 0 min(292px,100%);min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);padding:14px 16px 36px;display:flex;flex-direction:column;gap:16px}
+.tbp-spec-main-wrap{position:relative;flex:1 1 auto;min-width:0;min-height:0;display:flex;overflow:hidden}
+.tbp-spec-main{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0}
+.tbp-spec-paper{width:100%;max-width:calc(740px + 2 * clamp(20px,4vw,48px));margin:0 auto;padding:28px clamp(20px,4vw,48px) 88px;box-sizing:border-box;display:flex;flex-direction:column;gap:22px;min-width:0}
+.tbp-spec-rail{width:min(272px,100%);flex:0 0 min(272px,100%);min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);background:color-mix(in srgb,var(--dsw-alias-label-primary) 1.8%,var(--dsw-alias-bg-base));padding:18px 16px 40px;display:flex;flex-direction:column;gap:16px}
+.tbp-rail-group{display:flex;flex-direction:column;gap:6px;padding-top:14px;border-top:.5px solid var(--tbp-b1);min-width:0}
+.tbp-rail-subhead{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:500;color:var(--tbp-t3);user-select:none}
+.tbp-kv-ghost-add{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:26px;padding:0 7px;margin-left:-7px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s}
+.tbp-kv-ghost-add.is-inline{height:24px;font-size:11.5px}
+.tbp-kv-ghost-add:disabled{opacity:.45;cursor:default}
+.tbp-skill-chip{display:inline-flex;align-items:center;gap:4px;height:22px;max-width:100%;min-width:0;padding:0 4px 0 7px;border-radius:999px;border:.5px solid color-mix(in srgb,var(--tbp-ac) 30%,transparent);background:var(--tbp-ac-bg);color:var(--tbp-ac);font-size:11.5px;line-height:16px}
+.tbp-skill-chip-name{font-family:var(--tbp-mono);font-size:11px;min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-narrow-assoc{display:flex;flex-direction:column;gap:10px;padding-top:6px;min-width:0}
+.tbp-narrow-assoc-btn{align-self:flex-start;color:var(--tbp-t3);font-weight:500}
+.tbp-narrow-assoc-body{display:flex;flex-direction:column;gap:14px;min-width:0}
+.tbp-sc-groups{display:flex;flex-direction:column;gap:14px;padding-bottom:4px}
+.tbp-sc-group{display:flex;flex-direction:column;gap:6px}
+.tbp-sc-group-title{font-size:11.5px;font-weight:600;color:var(--tbp-t3)}
+.tbp-sc-list{display:flex;flex-direction:column;gap:2px}
+.tbp-sc-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:30px;padding:4px 8px;border-radius:var(--dsw-radius-sm,6px);background:var(--tbp-col-bg)}
+.tbp-sc-lbl{font-size:12.5px;color:var(--tbp-t1)}
+.tbp-sc-keys{flex:none}
 .tbp-ws-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:8px;border-bottom:.5px solid var(--tbp-b1)}
 .tbp-ws-nav-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-ws-nav-btn[data-tone=warn]{border-color:color-mix(in srgb,var(--tbp-wn) 42%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
@@ -17746,8 +21679,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-pulse-pill[data-tone=warn]{color:var(--tbp-wn);background:var(--tbp-wn-bg);border-color:color-mix(in srgb,var(--tbp-wn) 34%,transparent)}
 .tbp-pulse-pill[data-tone=danger]{color:var(--tbp-er);background:var(--tbp-er-bg);border-color:color-mix(in srgb,var(--tbp-er) 34%,transparent)}
 .tbp-pulse-pill[data-tone=info]{color:var(--tbp-ac);background:var(--tbp-ac-bg);border-color:color-mix(in srgb,var(--tbp-ac) 30%,transparent)}
-.tbp-kv-list{display:flex;flex-direction:column;gap:2px;padding-top:8px;border-top:.5px solid var(--tbp-b1)}
-.tbp-kv-row{display:grid;grid-template-columns:68px minmax(0,1fr);align-items:center;gap:6px;min-height:30px}
+.tbp-kv-list{display:flex;flex-direction:column;gap:2px}
+.tbp-kv-row{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:6px;min-height:30px}
 .tbp-kv-row.is-labels{align-items:start;padding-top:3px}
 .tbp-kv-key{font-size:11.5px;font-weight:500;color:var(--tbp-t3);line-height:24px;user-select:none}
 .tbp-kv-val{display:flex;align-items:center;gap:4px;min-width:0}
@@ -17757,7 +21690,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-kv-btn:disabled{opacity:.5;cursor:default}
 .tbp-kv-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-kv-mono{font-family:var(--tbp-mono);font-size:11px;color:var(--tbp-t3);flex:none}
-.tbp-kv-due-wrap{position:relative;display:inline-flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;height:28px;padding:0 7px;border-radius:var(--dsw-radius-sm,6px);color:var(--tbp-t1);font-size:12.5px;overflow:hidden;white-space:nowrap;transition:background-color .12s}
+.tbp-kv-due-wrap{position:relative;display:inline-flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;height:28px;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t1);font-size:12.5px;overflow:hidden;white-space:nowrap;transition:background-color .12s}
 .tbp-kv-due-wrap.is-empty{color:var(--tbp-t3)}
 .tbp-kv-due-wrap[data-tone=danger]{color:var(--tbp-er);font-weight:500}
 .tbp-kv-due-wrap[data-tone=warn]{color:var(--tbp-wn);font-weight:500}
@@ -17772,7 +21705,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-kv-strip{display:flex;flex-direction:column;gap:8px}
 .tbp-prop-pills{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-prop-pill-group{display:inline-flex;align-items:center;gap:2px}
-.tbp-prop-pill{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-prop-pill{display:inline-flex;align-items:center;gap:4px;height:25px;max-width:100%;min-width:0;padding:0 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;overflow:hidden;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-prop-pill.is-stage{background:var(--tbp-col-bg);font-weight:500}
 .tbp-prop-pill.is-empty{color:var(--tbp-t3)}
 .tbp-prop-pill.is-icon{padding:0 5px;color:var(--tbp-t3)}
 .tbp-prop-pill.is-add{border-style:dashed;color:var(--tbp-t3)}
@@ -17784,6 +21718,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-lbl-pop-search{display:flex;min-width:0}
 .tbp-lbl-pop-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:1px;max-height:200px;overflow-y:auto;overscroll-behavior:contain}
 .tbp-lbl-pop-row{display:flex;align-items:center;gap:3px;border-radius:var(--dsw-radius-sm,6px);min-width:0}
+.tbp-lbl-pop-row.is-active,.tbp-lbl-pop-create.is-active{background:var(--tbp-hv);color:var(--tbp-t1)}
 .tbp-lbl-pop-toggle{display:flex;align-items:center;gap:7px;flex:1 1 auto;min-width:0;height:28px;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12px;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .tbp-lbl-pop-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-lbl-pop-chk{flex:none;color:var(--tbp-ac);display:inline-flex}
@@ -17906,8 +21841,21 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-gen-discard{margin-right:auto}
 .tbp-gen-ck{gap:0;line-height:0}
 .tbp-gen-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.tbp-section{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:.5px solid var(--tbp-b1)}
-.tbp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px;flex-wrap:wrap}
+.tbp-section{display:flex;flex-direction:column;gap:8px;padding-top:14px;border-top:.5px solid var(--tbp-b1);min-width:0}
+.tbp-stage-sec{padding-top:18px;gap:10px}
+.tbp-rail-section{padding-top:14px;gap:8px}
+.tbp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px;flex-wrap:wrap;min-width:0}
+.tbp-sec-collapse-btn{display:inline-flex;align-items:center;gap:6px;padding:2px 6px 2px 2px;margin-left:-4px;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;min-width:0;transition:background-color .12s,color .12s}
+.tbp-sec-title-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-sub-prog-inline{display:inline-flex;align-items:center;gap:6px;margin-left:2px;flex:none}
+.tbp-progress-inline{display:inline-block;width:48px;height:4px;border-radius:999px;background:var(--tbp-b2);overflow:hidden;flex:none}
+.tbp-sec-cnt.is-ok{color:var(--tbp-ok);font-weight:600}
+.tbp-ghost-bar{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;padding-top:14px;border-top:.5px solid var(--tbp-b1)}
+.tbp-ghost-bar-btn{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;margin-left:-4px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s,border-color .12s}
+.tbp-ghost-bar-btn:disabled{opacity:.45;cursor:default}
+.tbp-sub-stage-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;cursor:pointer;transition:background-color .12s}
+.tbp-sub-rename-in{flex:1 1 auto;min-width:0;height:24px;padding:0 6px;border:.5px solid var(--tbp-ac);border-radius:var(--dsw-radius-xs,5px);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:12.5px;outline:none}
+.tbp-sub-rename-in:focus-visible{box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) color-mix(in srgb,var(--tbp-ring) 26%,transparent)}
 .tbp-sec-title{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2);display:inline-flex;align-items:center;gap:6px}
 .tbp-sec-cnt{font-size:11px;font-weight:500;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
 .tbp-sec-acts{display:inline-flex;align-items:center;gap:2px;flex:none}
@@ -17923,6 +21871,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-sess-badges{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding-left:17px}
 .tbp-sess-id{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--tbp-t1)}
 .tbp-sess-id[data-mono=true]{font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t2)}
+.tbp-sess-more-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;width:100%;height:28px;margin-top:2px;padding:0 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-links-list{display:flex;flex-direction:column;gap:2px}
 .tbp-links-list.is-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .tbp-links-list.is-grid .tbp-link-row{margin:0;padding:8px 10px;border-color:var(--tbp-b1);background:var(--tbp-col-bg)}
@@ -18035,13 +21984,6 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-tpl-preview-btn{display:inline-flex;align-items:center;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
 .tbp-tpl-preview-btn:disabled{opacity:.45;cursor:default}
 @media (hover:hover){.tbp-tpl-trigger:hover:not(:disabled),.tbp-tpl-var-chip:hover:not(:disabled),.tbp-gen-add-btn:hover:not(:disabled),.tbp-gen-tab:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-tpl-preview-btn:hover:not(:disabled),.tbp-gen-revert:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-gen-del-btn:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
-.tbp-palette-backdrop{position:fixed;inset:0;z-index:68;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:flex-start;justify-content:center;padding-top:min(18dvh,120px)}
-[role="presentation"]:has(>.tbp-palette-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
-[role="dialog"].tbp-modal.tbp-palette-modal{width:min(400px,100%);max-height:100%;padding:0;gap:0;overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
-.tbp-palette-content{padding:0;min-height:0;overflow:hidden}
-.tbp-palette-inner{display:flex;flex-direction:column;gap:8px;padding:12px;min-width:0}
-.tbp-palette-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 4px 0;border-top:.5px solid var(--tbp-b1);font-size:11px;color:var(--tbp-t3)}
-.tbp-palette-hint{display:inline-flex;align-items:center;gap:4px}
 .tbp-sk{display:inline-flex;align-items:center;gap:2px}
 .tbp-preview-code{margin:0;border:0;border-radius:0}
 .tbp-preview-json{padding:10px 12px;font-size:12px}
@@ -18067,12 +22009,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-dock-pane{flex:1;min-width:0;min-height:0;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden}
 .tbp-dock-tab-title{display:inline-flex;align-items:center;gap:5px;min-width:0}
 .tbp-dock-tab-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tbp-spec-dock .tbp-spec-main{padding:20px 32px 56px}
-.tbp-palette{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
-.tbp-palette-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--tbp-t2);padding:0 2px}
-.tbp-palette-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto;overscroll-behavior:contain}
-.tbp-pop-item{display:flex;align-items:center;gap:7px;width:100%;height:30px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;white-space:nowrap}
-.tbp-pop-item[data-active=true]{background:var(--tbp-act);font-weight:500}
+.tbp-spec-dock .tbp-spec-paper{max-width:calc(740px + 64px);padding:20px 32px 56px}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
 .tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
@@ -18187,15 +22124,15 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-root[data-density=compact] .tbp-focus-rail{gap:4px;padding:6px}
 .tbp-root[data-density=compact] .tbp-focus-item{padding:6px 8px;gap:2px}
 .tbp-root[data-density=compact] .tbp-focus-item-title-btn{font-size:12px;line-height:16px;-webkit-line-clamp:1}
-@media (hover:hover){.tbp-more-btn:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-more-btn.is-muted:hover{border-color:transparent;background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-focus-closed-toggle:hover{background:var(--tbp-hv);color:var(--tbp-t1)}}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-sub-toggle:hover,.tbp-card-sub-row:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover,.tbp-sub-del-no:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-rt-pill.is-clickable:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-quick-chat,.tbp-sub-chat-btn,.tbp-sub-del-btn,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-row-hover-acts{opacity:0}.tbp-card:hover .tbp-quick-chat,.tbp-card:focus-within .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-list-row:focus-within .tbp-quick-chat,.tbp-card-sub-row:hover .tbp-sub-chat-btn,.tbp-card-sub-row:focus-within .tbp-sub-chat-btn,.tbp-card-sub-row:hover .tbp-sub-del-btn,.tbp-card-sub-row:focus-within .tbp-sub-del-btn,.tbp-list-row.is-subtask:hover .tbp-sub-del-btn,.tbp-list-row.is-subtask:focus-within .tbp-sub-del-btn,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sub-row:focus-within .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-sess-row:focus-within .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-link-row:focus-within .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-tl-item:focus-within .tbp-row-hover-acts,.tbp-ev-row:hover .tbp-row-hover-acts,.tbp-ev-row:focus-within .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-kv-row:focus-within .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del,.tbp-lbl-pop-row:focus-within .tbp-lbl-pop-del{opacity:1}.tbp-sub-chat-btn:hover,.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled),.tbp-sub-del-btn:hover,.tbp-sub-del-ghost:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
+@media (hover:hover){.tbp-dep-pill:hover{border-color:var(--tbp-b3)}.tbp-dep-pill-jump:hover .tbp-dep-pill-title{text-decoration:underline}.tbp-dep-item:hover,.tbp-dep-item.is-blocking:hover,.tbp-sec-collapse-btn:hover,.tbp-ghost-bar-btn:hover:not(:disabled),.tbp-kv-ghost-add:hover:not(:disabled),.tbp-sub-stage-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-dep-item:hover .tbp-dep-item-title{text-decoration:underline}.tbp-dep-item-x{opacity:0}.tbp-dep-item:hover .tbp-dep-item-x,.tbp-dep-item:focus-within .tbp-dep-item-x{opacity:1}.tbp-dep-item-x:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-dep-down-row:hover{border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-more-btn:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-more-btn.is-muted:hover{border-color:transparent;background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-focus-closed-toggle:hover{background:var(--tbp-hv);color:var(--tbp-t1)}}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-sub-toggle:hover,.tbp-card-sub-row:hover,.tbp-list-row:hover,.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-embed-switcher:hover:not(:disabled),.tbp-sess-more-btn:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover,.tbp-sub-del-no:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-rt-pill.is-clickable:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-quick-chat,.tbp-sub-chat-btn,.tbp-sub-del-btn,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-row-hover-acts{opacity:0}.tbp-card:hover .tbp-quick-chat,.tbp-card:focus-within .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-list-row:focus-within .tbp-quick-chat,.tbp-card-sub-row:hover .tbp-sub-chat-btn,.tbp-card-sub-row:focus-within .tbp-sub-chat-btn,.tbp-card-sub-row:hover .tbp-sub-del-btn,.tbp-card-sub-row:focus-within .tbp-sub-del-btn,.tbp-list-row.is-subtask:hover .tbp-sub-del-btn,.tbp-list-row.is-subtask:focus-within .tbp-sub-del-btn,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sub-row:focus-within .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-sess-row:focus-within .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-link-row:focus-within .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-tl-item:focus-within .tbp-row-hover-acts,.tbp-ev-row:hover .tbp-row-hover-acts,.tbp-ev-row:focus-within .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-kv-row:focus-within .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del,.tbp-lbl-pop-row:focus-within .tbp-lbl-pop-del{opacity:1}.tbp-sub-chat-btn:hover,.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled),.tbp-sub-del-btn:hover,.tbp-sub-del-ghost:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
 @media (max-width:1120px){.tbp-spec-top{display:flex;flex-wrap:wrap;justify-content:space-between}.tbp-spec-split-chat{min-width:0}}
-@media (max-width:900px){.tbp-spec-body{flex-direction:column}.tbp-spec-main{padding:16px 14px 36px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}
+@media (max-width:920px){.tbp-spec-body{flex-direction:column}.tbp-spec-paper{padding:18px 16px 56px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}.tbp-col,.tbp-swim-col-h,.tbp-lane-cell{width:min(280px,calc(100vw - 32px))}}
-@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title,.tbc-in{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbc-in{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-sk,.tbp-composer-hint{display:none}}
+@media (max-width:768px),(pointer:coarse){.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title,.tbc-in{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbc-in{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-sk,.tbp-composer-hint{display:none}}
 @container tbc-settings (max-width:460px){.tbp-set-row,.tbc-set-card.tbp-set-row{grid-template-columns:minmax(0,1fr);gap:8px}}
 @media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row,.tbc-g2,.tbp-set-row,.tbc-set-card.tbp-set-row{grid-template-columns:minmax(0,1fr);gap:8px}.tbp-gen-subrow{flex-wrap:wrap}.tbp-gen-sub-prio{width:100%}}
-@media (max-width:600px){.tbp-routines{padding:10px 10px 28px}.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col,.tbp-spec-collapse-btn,.tbp-spec-close-btn{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd,.tbp-sk{display:none}.tbp-list-end .tbp-label-pill{display:none}.tbp-spec-top{gap:6px}.tbp-spec-top-left{gap:6px}.tbp-drawer-head{gap:4px;padding:max(8px,env(safe-area-inset-top)) 10px 8px 10px}.tbp-drawer-head-end{gap:3px;flex-wrap:nowrap}.tbp-drawer-back-chat span{display:none}}
+@media (max-width:600px){.tbp-lbl-pop{left:8px !important;right:8px;bottom:max(8px,env(safe-area-inset-bottom)) !important;top:auto !important;width:auto !important;max-width:none;max-height:55dvh;border-radius:var(--dsw-radius-lg,14px)}.tbp-routines{padding:10px 10px 28px}.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col,.tbp-spec-collapse-btn,.tbp-spec-close-btn{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd,.tbp-sk{display:none}.tbp-list-end .tbp-label-pill{display:none}.tbp-spec-top{gap:6px}.tbp-spec-top-left{gap:6px}.tbp-drawer-head{gap:4px;padding:max(8px,env(safe-area-inset-top)) 10px 8px 10px}.tbp-drawer-head-end{gap:3px;flex-wrap:nowrap}.tbp-drawer-back-chat span{display:none}}
 @container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-drawer-back-chat{display:inline-flex}.tbp-kbd,.tbp-sk{display:none}}
 @media (max-width:768px){
 .tbp-root{container-type:normal}
@@ -18230,11 +22167,10 @@ html[data-platform="darwin"] .tbp-spec-top{padding-top:max(10px,env(safe-area-in
 @media (max-width:460px){.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project,.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep,.tbp-drawer-full-lbl{display:none}}
 @media (pointer:coarse){
 .tbp-shortcuts,.tbp-kbd,.tbp-sk,.tbp-composer-hint{display:none}
-.tbp-quick-chat,.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin,.tbp-sub-chat-btn,.tbp-sub-del-btn{opacity:1}
+.tbp-quick-chat,.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin,.tbp-sub-chat-btn,.tbp-sub-del-btn,.tbp-dep-item-x{opacity:1}
 .tbp-switch-card.is-compact{min-height:36px;height:auto}
-.tbp-pop-item{min-height:36px;height:auto}
 .tbp-lbl-pop-del{min-width:36px}
-.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-spec-top button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-lbl-pop button,.tbp-embed-tab,.tbp-kv-btn,.tbp-prop-pill:not(.is-icon),.tbp-rc-active-chip,.tbp-rd-run-row,.tbp-routines-strip button,.tbp-rc-foot button,.tbp-starter-foot button{min-height:36px}
+.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-spec-top button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-lbl-pop button,.tbp-embed-tab,.tbp-embed-switcher,.tbp-sess-more-btn,.tbp-kv-btn,.tbp-prop-pill:not(.is-icon),.tbp-rc-active-chip,.tbp-rd-run-row,.tbp-routines-strip button,.tbp-rc-foot button,.tbp-starter-foot button{min-height:36px}
 .tbp-root :is(input,textarea),.tbp-modal :is(input,textarea),.tbp-tpl-card :is(input,textarea),.tbp-lbl-pop :is(input,textarea){font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-lbl-pop *,.tbp-lbl-pop *::before,.tbp-lbl-pop *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}

@@ -324,7 +324,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiConversation', 'inputTriggers'],
+      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiConversation', 'inputTriggers', 'uiSession.sessionStatus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, COPY), 'session-jump: dictionaries')
         const boundT = ctx.locale.bind(NS)
@@ -404,9 +404,10 @@ window.__ModuleLoader__.load({
             cache.snap = next
             return next
           }
-          const live = typeof React.useSyncExternalStore === 'function'
-            ? React.useSyncExternalStore(subscribeSessionSources, readLive)
-            : readLive()
+          const useExternalStore = typeof React.useSyncExternalStore === 'function'
+            ? React.useSyncExternalStore
+            : (_subscribe, getSnapshot) => getSnapshot()
+          const live = useExternalStore(subscribeSessionSources, readLive)
           const record = live.record
           if (!record) return fallback
           const tr = typeof t === 'function' ? t : boundT

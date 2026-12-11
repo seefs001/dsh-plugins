@@ -732,8 +732,8 @@ export function DAGView({ nodes = [], edges = [], direction = 'TB', nodeWidth = 
     () => computeDAGLayout(nodes, edges, { direction, nodeWidth, nodeHeight }),
     [nodes, edges, direction, nodeWidth, nodeHeight],
   )
-  if (layout.nodes.length === 0) return null
   const markerId = React.useId()
+  if (layout.nodes.length === 0) return null
   return (
     <div style={mergeStyle({ width: '100%', overflowX: 'auto' }, style)}>
       <svg width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ display: 'block' }}>

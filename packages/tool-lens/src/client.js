@@ -3,31 +3,21 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      DiffBlock,
-      DisclosureRow,
       FileTypeIcon,
-      IconApiOutlineRegular,
       IconBranchOutlineRegular,
       IconBrowseOutlineRegular,
       IconChecklistOutlineRegular,
-      IconClockOutlineRegular,
-      IconCodeOutlineRegular,
+      IconChevronDownOutlineRegular,
+      IconChevronUpOutlineRegular,
       IconCordisPluginOutlineRegular,
       IconEditOutlineRegular,
       IconFolderOpenOutlineRegular,
       IconGlobeOutlineRegular,
       IconGoalOutlineRegular,
       IconHubOutlineRegular,
-      InspectButton,
       IconLayersOutlineRegular,
-      IconSearchOutlineRegular,
-      IconSkillOutlineRegular,
-      IconSparkleRegular,
       IconUsersOutlineRegular,
-      Tag,
-      TextShimmer,
       Tooltip,
-      diffTotals,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'toolLens'
@@ -86,153 +76,6 @@ window.__ModuleLoader__.load({
     function baseDirectory(output) {
       const m = /^Base directory for this skill: (.+)$/m.exec(output ?? '')
       return m === null ? undefined : decodeEntities(m[1].trim())
-    }
-
-    const errorTag = text => h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: text },
-      h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
-      h('span', { className: 'dtl-err-text', title: text }, text))
-
-    function diffLabelsOf(ct) {
-      return {
-        codeLabel: ct('codeBlock.title'),
-        wrapLabel: ct('codeBlock.wrap'),
-        unwrapLabel: ct('codeBlock.unwrap'),
-        copy: ct('copy'),
-        copied: ct('copied'),
-        collapseAria: ct('diff.collapseAria'),
-        expandAria: count => ct('diff.expandAria', { count }),
-        collapse: ct('collapse'),
-        expand: count => ct('diff.expandRest', { count }),
-      }
-    }
-
-    function validDiffs(list) {
-      if (!Array.isArray(list)) return []
-      return list
-        .filter(d => d && typeof d === 'object' && typeof d.path === 'string' && typeof d.newText === 'string' && (d.oldText === null || typeof d.oldText === 'string'))
-        .map(d => ({ path: d.path, oldText: d.oldText ?? null, newText: d.newText }))
-    }
-
-    function proposedEditDiffs(toolName, args, cwd, home) {
-      if (toolName !== 'edit' || !args || Array.isArray(args)) return null
-      const rawPath = nonEmptyText(args.file_path, args.path, args.Path, args.filePath, args.target_file)
-      const path = rawPath ? (displayPath(rawPath, cwd, home) || rawPath) : 'edit'
-      const pairs = [['old_string', 'new_string'], ['oldText', 'newText'], ['old_str', 'new_str']]
-      for (const [o, n] of pairs) {
-        if (typeof args[o] === 'string' && typeof args[n] === 'string') return [{ path, oldText: args[o], newText: args[n] }]
-      }
-      if (Array.isArray(args.edits)) {
-        const list = args.edits
-          .map(e => {
-            if (!e || typeof e !== 'object') return null
-            const oldText = typeof e.old_string === 'string' ? e.old_string : typeof e.oldText === 'string' ? e.oldText : typeof e.old_str === 'string' ? e.old_str : null
-            const newText = typeof e.new_string === 'string' ? e.new_string : typeof e.newText === 'string' ? e.newText : typeof e.new_str === 'string' ? e.new_str : null
-            return oldText !== null && newText !== null ? { path, oldText, newText } : null
-          })
-          .filter(Boolean)
-        if (list.length > 0) return list
-      }
-      return null
-    }
-
-    function preparingCard(tool, icon, title) {
-      return h('div', { className: 'dtl-card', 'data-tool': tool, 'data-state': 'preparing' },
-        h(DisclosureRow, { rowClassName: 'dtl-row', icon, title, running: true, open: false, expandable: false }))
-    }
-
-    function renderIoBody(inputText, outputBody, isError, inspect, t, extra = null) {
-      return h('div', { className: 'dtl-body' },
-        inputText !== null || outputBody !== null ? h('div', { className: 'dtl-io' },
-          inputText !== null ? h('div', { className: 'dtl-io-sec' },
-            h('span', { className: 'dtl-io-label' }, t('row.input')),
-            h('span', { className: 'dtl-io-text' }, inputText)) : null,
-          inputText !== null && outputBody !== null ? h('span', { className: 'dtl-io-div', 'aria-hidden': true }) : null,
-          outputBody !== null ? h('div', { className: 'dtl-io-sec' },
-            h('span', { className: 'dtl-io-label' }, t('row.output')),
-            h('span', { className: 'dtl-io-text', 'data-error': isError || undefined }, outputBody)) : null) : null,
-        extra,
-        inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect }))
-    }
-
-    function SkillRow(props) {
-      const { phase, block, inspect, sessionId, t, openSkill, useDisclosure, useContextMenu } = props
-      const { expanded, toggle } = useDisclosure()
-      const { getTriggerProps } = useContextMenu()
-      const [missing, setMissing] = React.useState(false)
-      React.useEffect(() => {
-        if (!missing) return undefined
-        const timer = setTimeout(() => setMissing(false), MISSING_MS)
-        return () => clearTimeout(timer)
-      }, [missing])
-
-      if (phase === 'preparing') return preparingCard('skill', h(IconSkillOutlineRegular, { size: 14 }), t('skill.title'))
-
-      const state = callState(block)
-      const { raw, args } = parseArgs(block)
-      const hasParsedName = typeof args?.name === 'string' && args.name.trim() !== ''
-      const name = hasParsedName ? firstLine(args.name) : (raw === '' ? block.callId : firstLine(raw))
-      const output = resultText(block)
-      const baseDir = baseDirectory(output)
-      const skillFilePath = baseDir ? `${baseDir.replace(/[\\/]+$/, '')}/SKILL.md` : undefined
-      const expandable = output !== null
-      const open = expanded && expandable
-      const running = state === 'running'
-      const canOpen = state !== 'error' && hasParsedName
-      const openFile = event => {
-        event.stopPropagation()
-        openSkill(args.name, baseDir).then(ok => { if (!ok) setMissing(true) })
-      }
-      const contextProps = skillFilePath
-        ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: skillFilePath } }))
-        : {}
-
-      const errorLine = state === 'error' && output !== null ? firstNonEmptyLine(output) : ''
-      const showErrorBadge = state === 'error' && hasParsedName && errorLine !== ''
-      let summary
-      if (state === 'stopped') summary = h('span', { className: 'dtl-summary dtl-stopped' }, h(TextShimmer, null, t('skill.stopped')))
-      else if (state === 'error' && !hasParsedName && errorLine !== '') summary = h('span', { className: 'dtl-summary dtl-error', title: errorLine }, h(TextShimmer, null, errorLine))
-      else if (canOpen) {
-        summary = h('button', {
-          type: 'button',
-          className: 'dtl-btn dtl-link',
-          title: t('skill.open'),
-          ...contextProps,
-          onClick: openFile,
-          onKeyDown: event => {
-            if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
-            contextProps?.onKeyDown?.(event)
-          },
-        },
-        h('span', { className: 'dtl-summary' }, h(TextShimmer, null, name)),
-        h('span', { className: 'dtl-link-icon' }, h(IconSidePanel)))
-      } else {
-        summary = h('span', { className: 'dtl-summary', title: name }, h(TextShimmer, null, name))
-      }
-
-      return h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': 'skill', 'data-state': state },
-        h(DisclosureRow, {
-          rowClassName: 'dtl-row',
-          icon: h(IconSkillOutlineRegular, { size: 14 }),
-          title: t('skill.title'),
-          running,
-          open,
-          expandable,
-          expandOnRowClick: true,
-          keepContentWhenOpen: true,
-          onToggle: toggle,
-          collapsedContent: h(React.Fragment, null,
-            h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-            summary,
-            showErrorBadge ? errorTag(errorLine) : null,
-            missing ? h('span', { className: 'dtl-hint', role: 'status' }, t('skill.notFound')) : null),
-        },
-        open ? h('div', { className: 'dtl-body' },
-          h('section', { className: 'dtl-panel', 'aria-label': t('skill.instructions') },
-            h('div', { className: 'dtl-panel-head' },
-              h('span', { className: 'dtl-panel-label' }, t('skill.instructions')),
-              canOpen ? h('button', { type: 'button', className: 'dtl-btn dtl-panel-action', ...contextProps, onClick: openFile }, h(IconSidePanel), t('skill.openShort')) : null),
-            h('pre', { className: 'dtl-pre', 'data-error': state === 'error' || undefined }, output)),
-          inspect === undefined ? null : h(InspectButton, { label: t('skill.inspect'), onClick: inspect })) : null))
     }
 
     function createSkillResolver(ctx) {
@@ -385,104 +228,6 @@ window.__ModuleLoader__.load({
       return ''
     }
 
-    function formatInputText(args, raw) {
-      if (args !== null && Object.keys(args).length > 0) return JSON.stringify(args, null, 2)
-      const trimmed = raw.trim()
-      return trimmed && trimmed !== '{}' ? trimmed : null
-    }
-
-    function GithubFetchRow(props) {
-      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, t, useDisclosure, useContextMenu } = props
-      const { expanded, toggle } = useDisclosure()
-      const { getTriggerProps } = useContextMenu()
-
-      if (phase === 'preparing') return preparingCard('github_fetch', h(IconBranchOutlineRegular, { size: 14 }), t('githubFetch.title'))
-
-      const state = callState(block)
-      const { raw, args } = parseArgs(block)
-      const output = resultText(block)
-      const payload = parseJsonObject(output)
-      const summary = githubFetchSummary(args, payload, t)
-      const errorLine = state === 'error' && output !== null ? firstNonEmptyLine(output) : ''
-      const displaySummary = state === 'stopped' ? t('githubFetch.stopped') : (summary || errorLine)
-      const summaryIsError = state === 'error' && summary === '' && errorLine !== ''
-      const showErrorBadge = state === 'error' && summary !== '' && errorLine !== ''
-      const filePath = state !== 'error' && typeof payload?.path === 'string' ? payload.path.trim() : ''
-      const inputText = formatInputText(args, raw)
-      const outputBody = state === 'error'
-        ? output
-        : payload
-          ? [
-              typeof payload.summary === 'string' && payload.summary ? payload.summary : '',
-              payload.cached === true ? `[${t('githubFetch.cached')}]` : '',
-              filePath ? displayPath(filePath, cwd, home) : '',
-            ].filter(Boolean).join('\n') || output
-          : output
-      const expandable = inputText !== null || outputBody !== null
-      const open = expanded && expandable
-      const running = state === 'running'
-      const openReturned = event => {
-        event.stopPropagation()
-        if (!filePath) return
-        if (typeof openFile === 'function') openFile(filePath)
-        else openLocalPath?.(filePath, cwd)
-      }
-      const contextProps = filePath
-        ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: filePath } }))
-        : undefined
-      const summaryTitle = payload?.repo && summary && !summary.includes(payload.repo)
-        ? `${summary} · ${payload.repo}`
-        : displaySummary
-
-      const card = h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': 'github_fetch', 'data-state': state },
-        h(DisclosureRow, {
-          rowClassName: 'dtl-row',
-          icon: h(IconBranchOutlineRegular, { size: 14 }),
-          title: t('githubFetch.title'),
-          running,
-          open,
-          expandable,
-          expandOnRowClick: true,
-          keepContentWhenOpen: true,
-          onToggle: toggle,
-          collapsedContent: displaySummary ? h(React.Fragment, null,
-            h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-            h('span', {
-              className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
-              title: summaryTitle,
-            }, h(TextShimmer, null, displaySummary)),
-            showErrorBadge ? errorTag(errorLine) : null) : null,
-        },
-        open ? renderIoBody(inputText, outputBody, state === 'error', inspect, t) : null))
-
-      const ghTarget = state !== 'error' && filePath ? dshPanelTarget(filePath) : null
-      const webUrl = state !== 'error'
-        ? (isWebUrl(payload?.url) ? payload.url : (ghTarget?.kind === 'github' ? ghTarget.webUrl : ''))
-        : ''
-      const webLabel = ghTarget?.kind === 'github' && ghTarget.label ? ghTarget.label : t('lens.openGithub')
-      if (!filePath && !webUrl) return card
-      return h('div', { className: 'dtl-wrap', 'data-tool-lens': 'github_fetch' },
-        card,
-        h('div', { className: 'dtl-float', role: 'toolbar', 'aria-label': t('lens.actions') },
-          webUrl ? h('button', {
-            type: 'button',
-            className: 'dtl-chip',
-            title: `${t('lens.openGithubTitle')} · ${webUrl}`,
-            ...getTriggerProps(() => ({ kind: 'url', value: { sessionId, url: webUrl } })),
-            onClick: event => {
-              event.stopPropagation()
-              openExternalUrl(webUrl)
-            },
-          }, h(IconBranchOutlineRegular, { size: 12 }), webLabel) : null,
-          filePath ? h('button', {
-            type: 'button',
-            className: 'dtl-chip',
-            title: `${t('lens.openFile')}: ${filePath}`,
-            ...contextProps,
-            onClick: openReturned,
-          }, h(IconSidePanel), t('lens.openFile')) : null))
-    }
-
     function getPanelNavBus() {
       const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
       if (!root) return null
@@ -550,104 +295,6 @@ window.__ModuleLoader__.load({
       return commits
     }
 
-    function PaseoSyncRow(props) {
-      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, openPaseoHub, t, ct, useDisclosure, useContextMenu } = props
-      const { expanded, toggle } = useDisclosure()
-      const { getTriggerProps } = useContextMenu()
-
-      if (phase === 'preparing') return preparingCard('paseo_sync', h(IconHubOutlineRegular, { size: 14 }), t('paseoSync.title'))
-
-      const rawState = callState(block)
-      const { raw, args } = parseArgs(block)
-      const output = resultText(block)
-      const payload = parseJsonObject(output)
-      const state = rawState === 'ok' && payload?.ok === false ? 'error' : rawState
-      const summary = paseoSyncSummary(args, payload, cwd, home, t)
-      const errorLine = state === 'error'
-        ? (nonEmptyText(payload?.message, payload?.error, payload?.code) || (output !== null ? firstNonEmptyLine(output) : ''))
-        : ''
-      const displaySummary = state === 'stopped' ? t('paseoSync.stopped') : (summary || errorLine)
-      const summaryIsError = state === 'error' && summary === '' && errorLine !== ''
-      const showErrorBadge = state === 'error' && summary !== '' && errorLine !== ''
-      const filePath = state !== 'error' ? paseoOpenablePath(payload) : ''
-      const diffs = validDiffs(payload?.diffs)
-      const tot = diffs.length > 0 && typeof diffTotals === 'function' ? diffTotals(diffs) : null
-      const added = tot ? (tot.added ?? tot.additions ?? 0) : 0
-      const removed = tot ? (tot.removed ?? tot.deletions ?? 0) : 0
-      const inputText = formatInputText(args, raw)
-      const outputObj = payload !== null && diffs.length > 0 ? (({ diffs: _d, ...rest }) => rest)(payload) : payload
-      const outputBody = outputObj !== null ? (Object.keys(outputObj).length > 0 ? JSON.stringify(outputObj, null, 2) : null) : output
-      const expandable = inputText !== null || outputBody !== null || diffs.length > 0
-      const open = expanded && expandable
-      const running = state === 'running'
-      const openReturned = event => {
-        event.stopPropagation()
-        if (!filePath) return
-        if (typeof openFile === 'function') openFile(filePath)
-        else openLocalPath?.(filePath, cwd)
-      }
-      const contextProps = filePath
-        ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: filePath } }))
-        : undefined
-      const diffNode = diffs.length > 0 && DiffBlock
-        ? h(DiffBlock, { diffs, labels: diffLabelsOf(ct ?? t), maxLines: 12, className: 'dtl-diff' })
-        : null
-
-      const card = h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': 'paseo_sync', 'data-state': state },
-        h(DisclosureRow, {
-          rowClassName: 'dtl-row',
-          icon: h(IconHubOutlineRegular, { size: 14 }),
-          title: t('paseoSync.title'),
-          running,
-          open,
-          expandable,
-          expandOnRowClick: true,
-          keepContentWhenOpen: true,
-          onToggle: toggle,
-          collapsedContent: (displaySummary || tot) ? h(React.Fragment, null,
-            displaySummary ? h(React.Fragment, null,
-              h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-              h('span', {
-                className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
-                title: displaySummary,
-              }, h(TextShimmer, null, displaySummary))) : null,
-            tot && state !== 'stopped' ? h(TextShimmer, { className: 'dtl-diff-stat' },
-              h('span', { className: 'dtl-diff-add' }, `+${added}`), ' ',
-              h('span', { className: 'dtl-diff-del' }, `-${removed}`)) : null,
-            showErrorBadge ? errorTag(errorLine) : null) : null,
-        },
-        open ? renderIoBody(inputText, outputBody, state === 'error', inspect, t, diffNode) : null))
-
-      const triggerName = nonEmptyText(args?.trigger, args?.name, payload?.trigger?.name, payload?.trigger)
-      const hasHubBtn = typeof openPaseoHub === 'function'
-      if (!filePath && !hasHubBtn) return card
-      return h('div', { className: 'dtl-wrap', 'data-tool-lens': 'paseo_sync' },
-        card,
-        h('div', { className: 'dtl-float', role: 'toolbar', 'aria-label': t('lens.actions') },
-          hasHubBtn ? h('button', {
-            type: 'button',
-            className: 'dtl-chip',
-            title: t('lens.openPaseoTitle'),
-            onClick: event => {
-              event.stopPropagation()
-              openPaseoHub(triggerName)
-            },
-          }, h(IconHubOutlineRegular, { size: 12 }), t('lens.openPaseo')) : null,
-          filePath ? h('button', {
-            type: 'button',
-            className: 'dtl-chip',
-            title: `${t('lens.openFile')}: ${filePath}`,
-            ...contextProps,
-            onClick: openReturned,
-          }, h(IconSidePanel), t('lens.openFile')) : null))
-    }
-
-    const LENSES = [
-      { key: 'skill', component: SkillRow },
-      { key: 'github_fetch', component: GithubFetchRow },
-      { key: 'paseo_sync', component: PaseoSyncRow },
-    ]
-
     const NATIVE_TITLE_KEYS = {
       read: 'read', write: 'write', edit: 'edit', apply_patch: 'applyPatch',
       document_render: 'officeRender', document_convert: 'officeConvert', document_recalculate: 'officeRecalculate',
@@ -673,23 +320,6 @@ window.__ModuleLoader__.load({
     const NATIVE_KEYS = Object.keys(NATIVE_TITLE_KEYS)
     const FILE_INJECT_TOOLS = new Set(NATIVE_KEYS.slice(0, 10))
     const AUGMENTED = [...NATIVE_KEYS, 'ls', 'find', 'grok_search', 'openai_search', 'read_agent_result']
-
-    const LSP_TITLE_KEYS = {
-      goToDefinition: 'findDefinition',
-      findReferences: 'findReferences',
-      goToImplementation: 'findImplementation',
-      hover: 'hoverSymbol',
-    }
-
-    const WEB_FETCH_FAILURE_KEYS = {
-      WEB_FETCH_DNS_FAILED: 'dns',
-      WEB_FETCH_CONNECTION_REFUSED: 'refused',
-      WEB_FETCH_CONNECTION_TIMEOUT: 'connectionTimeout',
-      WEB_FETCH_CERTIFICATE_INVALID: 'certificate',
-      WEB_FETCH_CONNECTION_INTERRUPTED: 'interrupted',
-      WEB_FETCH_NETWORK_UNREACHABLE: 'unreachable',
-      WEB_FETCH_NETWORK_ERROR: 'network',
-    }
 
     const AGENT_TOOLS = new Set([
       'subagent', 'subagent_fork', 'list_subagent_models', 'spawn_teammate',
@@ -842,33 +472,6 @@ window.__ModuleLoader__.load({
         if (typeof value === 'string' && value.trim() !== '') return firstLine(value).trim()
       }
       return ''
-    }
-
-    function nativeToolIcon(toolName) {
-      const Icon = toolName === 'read' || toolName === 'web_fetch' || toolName.startsWith('document_') || toolName.startsWith('office_') ? IconBrowseOutlineRegular
-        : toolName === 'write' || toolName === 'edit' || toolName === 'apply_patch' ? IconEditOutlineRegular
-          : toolName === 'bash' || toolName === 'pwsh' ? IconApiOutlineRegular
-            : toolName === 'grep' || toolName === 'glob' || toolName === 'lsp' || toolName.startsWith('session_') ? IconSearchOutlineRegular
-              : toolName === 'web_search' ? IconGlobeOutlineRegular
-                : AGENT_TOOLS.has(toolName) ? IconUsersOutlineRegular
-                  : toolName.startsWith('schedule_') ? IconClockOutlineRegular
-                    : toolName.endsWith('_goal') ? IconGoalOutlineRegular
-                      : toolName.startsWith('cordis_') ? IconCordisPluginOutlineRegular
-                        : toolName.startsWith('terminal_') ? IconCodeOutlineRegular
-                          : toolName.startsWith('job_') || toolName.startsWith('team_task_') ? IconChecklistOutlineRegular
-                            : toolName === 'workflow' || toolName === 'ralph' ? IconBranchOutlineRegular
-                              : IconSparkleRegular
-      return h(Icon, { size: 14 })
-    }
-
-    function nativeToolTitleKey(toolName, args) {
-      if (toolName === 'lsp' && typeof args?.operation === 'string' && Object.hasOwn(LSP_TITLE_KEYS, args.operation)) {
-        return `tool.title.${LSP_TITLE_KEYS[args.operation]}`
-      }
-      if (toolName === 'cordis_inspect') {
-        return args?.query === undefined ? 'tool.title.inspectProviders' : 'tool.title.queryRuntime'
-      }
-      return `tool.title.${NATIVE_TITLE_KEYS[toolName] ?? 'generic'}`
     }
 
     const LIST_CAP = 50
@@ -1400,7 +1003,7 @@ window.__ModuleLoader__.load({
       const probe = async (sessionId, cwd) => {
         const key = `${sessionId}\n${cwd ?? ''}`
         if (cache.has(key)) return cache.get(key)
-        const forgePanel = ctx.get?.('remote.forgePanel') ?? ctx.remote?.['forgePanel']
+        const forgePanel = typeof ctx.get === 'function' ? ctx.get('remote.forgePanel') : ctx.remote?.['forgePanel']
         if (typeof forgePanel?.follow !== 'function' || ctx.get?.('sessions')?.subagentAddress?.(sessionId) !== undefined) {
           return cwd ? { ready: true, root: cwd } : { ready: false, root: null }
         }
@@ -1429,7 +1032,7 @@ window.__ModuleLoader__.load({
       return { probe, clear }
     }
 
-    function createAugmentLens(ctx, checkoutResolver) {
+    function createAugmentLens(ctx, checkoutResolver, { FailedToolRow, DetailPanel }) {
       const tt = ctx.locale.bind(NS)
       const subscribeLocale = fn => ctx.locale.subscribe(fn)
       const localeSnapshot = () => ctx.locale.getSnapshot()
@@ -1504,48 +1107,6 @@ window.__ModuleLoader__.load({
           ...contextProps,
           onClick: event => { event.stopPropagation(); onClick(event) },
         }, typeof icon === 'function' ? h(icon) : icon, label)
-      }
-
-      function FailedToolRow({ toolName, block, cwd, home, inspect, useDisclosure, t }) {
-        const { expanded, toggle } = useDisclosure()
-        const { raw, args } = parseArgs(block)
-        const summary = failedToolSummary(toolName, block, cwd, home)
-        const output = resultText(block)
-        const code = 'kind' in block ? block.error?.code : undefined
-        const errorBadge = toolName === 'web_fetch' && typeof code === 'string' && Object.hasOwn(WEB_FETCH_FAILURE_KEYS, code)
-          ? t(`tool.webFetch.failure.${WEB_FETCH_FAILURE_KEYS[code]}`)
-          : output !== null ? firstNonEmptyLine(output) : ''
-        const displaySummary = summary || errorBadge
-        const summaryIsError = summary === '' && errorBadge !== ''
-        const showErrorBadge = summary !== '' && errorBadge !== ''
-        const proposed = proposedEditDiffs(toolName, args, cwd, home)
-        const inputText = proposed && DiffBlock ? null : formatInputText(args, raw)
-        const expandable = inputText !== null || output !== null || (proposed !== null && Boolean(DiffBlock))
-        const open = expanded && expandable
-        const title = t(nativeToolTitleKey(toolName, args))
-        const proposedNode = proposed && DiffBlock
-          ? h('div', { className: 'dtl-diff-wrap' },
-            h('span', { className: 'dtl-diff-head' }, tt('row.proposedDiff')),
-            h(DiffBlock, { diffs: proposed, labels: diffLabelsOf(t), maxLines: 10, className: 'dtl-diff' }))
-          : null
-
-        return h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': 'error' },
-          h(DisclosureRow, {
-            rowClassName: 'dtl-row',
-            icon: nativeToolIcon(toolName),
-            title,
-            running: false,
-            open,
-            expandable,
-            expandOnRowClick: true,
-            keepContentWhenOpen: true,
-            onToggle: toggle,
-            collapsedContent: displaySummary ? h(React.Fragment, null,
-              h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-              h('span', { className: `dtl-summary${summaryIsError ? ' dtl-error' : ''}`, title: displaySummary }, h(TextShimmer, null, displaySummary)),
-              showErrorBadge ? errorTag(errorBadge) : null) : null,
-          },
-          open ? renderIoBody(inputText, output, true, inspect, t, proposedNode) : null))
       }
 
       function AugmentedRow(props) {
@@ -1688,50 +1249,21 @@ window.__ModuleLoader__.load({
         }
         if (actions.length === 0) return inner
 
-        let panel = null
-        if (list === 'diffs' && edits.length > 0) {
-          panel = h(ItemList, {
-            items: edits.slice(0, LIST_CAP).map(file => {
-              const resolved = resolveFilePathFor(cwd, file.path)
-              return {
-                key: file.path,
-                icon: h(FileTypeIcon, { path: file.path, size: 14 }),
-                primary: displayPath(file.path, cwd, home) || file.path,
-                title: tt('lens.diffTitle'),
-                contextProps: resolved ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: resolved } })) : undefined,
-                onClick: () => triggerGitChange(file.path),
-              }
-            }),
-            more: edits.length - LIST_CAP,
+        const panel = list !== null
+          ? h(DetailPanel, {
+            list,
+            edits,
+            files,
+            links,
+            cwd,
+            home,
+            sessionId,
+            getTriggerProps,
+            triggerGitChange,
+            openFile,
+            openUrl,
           })
-        } else if (list === 'files' && files.length > 0) {
-          panel = h(ItemList, {
-            items: files.slice(0, LIST_CAP).map(file => ({
-              key: file.path,
-              icon: h(FileTypeIcon, { path: file.path, size: 14 }),
-              primary: file.path,
-              secondary: file.count && !(file.lines?.length > 1) ? `${file.count}` : undefined,
-              lines: file.lines?.length > 1 ? file.lines : undefined,
-              onLineClick: line => openFile(file.path, { line }),
-              contextProps: getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: file.path, ...(file.line ? { line: file.line } : {}) } })),
-              onClick: () => openFile(file.path, file.line ? { line: file.line } : undefined),
-            })),
-            more: files.length - LIST_CAP,
-          })
-        } else if (list === 'links' && links.length > 0) {
-          panel = h(ItemList, {
-            items: links.slice(0, LIST_CAP).map((link, i) => ({
-              key: `${i}:${link.url}`,
-              icon: h(IconGlobeOutlineRegular, { size: 14 }),
-              primary: link.title || link.url,
-              secondary: hostOf(link.url),
-              title: link.url,
-              contextProps: getTriggerProps(() => ({ kind: 'url', value: { sessionId, url: link.url } })),
-              onClick: event => openUrl(link.url, event),
-            })),
-            more: links.length - LIST_CAP,
-          })
-        }
+          : null
 
         return h('div', { className: 'dtl-wrap', 'data-tool-lens': toolName, 'data-open': list !== null || diffOutside || undefined },
           inner,
@@ -1739,31 +1271,6 @@ window.__ModuleLoader__.load({
             ...actions,
             diffOutside ? h('span', { key: 'diff-hint', className: 'dtl-hint', role: 'status' }, tt('lens.diffOutside')) : null),
           panel)
-      }
-
-      function ItemList({ items, more }) {
-        return h('ul', { className: 'dtl-list' },
-          ...items.map(item => h('li', { key: item.key, className: 'dtl-item-row' },
-            h('button', {
-              type: 'button',
-              className: 'dtl-btn dtl-item',
-              title: item.title ?? item.primary,
-              ...item.contextProps,
-              onClick: item.onClick,
-            },
-            item.icon,
-            h('span', { className: 'dtl-item-primary' }, item.primary),
-            item.secondary ? h('span', { className: 'dtl-item-secondary' }, item.secondary) : null),
-            item.lines ? h('span', { className: 'dtl-lines' },
-              item.lines.slice(0, MAX_LINE_JUMPS).map(line => h('button', {
-                key: line,
-                type: 'button',
-                className: 'dtl-line-btn',
-                title: `${item.primary}:${line}`,
-                onClick: event => { event.stopPropagation(); item.onLineClick(line) },
-              }, `:${line}`)),
-              item.lines.length > MAX_LINE_JUMPS ? h('span', { className: 'dtl-item-secondary' }, `+${item.lines.length - MAX_LINE_JUMPS}`) : null) : null)),
-          more > 0 ? h('li', { key: 'more', className: 'dtl-item-more' }, fill(tt('lens.more'), more)) : null)
       }
 
       return AugmentedRow
@@ -1848,6 +1355,10 @@ window.__ModuleLoader__.load({
         'paseoSync.unconfigured': 'Not configured',
         'batch.label': 'Same request · {n} calls',
         'batch.inspect': 'Inspect this request in trajectory',
+        'batch.errors': '{n} failed',
+        'batch.expandAll': 'Expand all',
+        'batch.collapseAll': 'Collapse all',
+        'batch.jumpError': 'Jump to failed tool',
       },
       zh: {
         'skill.title': '加载技能',
@@ -1927,6 +1438,10 @@ window.__ModuleLoader__.load({
         'paseoSync.unconfigured': '未配置',
         'batch.label': '同次请求 · 批量 {n} 次',
         'batch.inspect': '在轨迹中查看该次请求',
+        'batch.errors': '{n} 项失败',
+        'batch.expandAll': '展开全部',
+        'batch.collapseAll': '折叠全部',
+        'batch.jumpError': '定位失败工具',
       },
     }
 
@@ -1938,12 +1453,99 @@ window.__ModuleLoader__.load({
         }
 
 
+        const tt = ctx.locale.bind(NS)
+        const subscribeLocale = fn => ctx.locale.subscribe(fn)
+        const localeSnapshot = () => ctx.locale.getSnapshot()
+        let inspectViews = null
+        let inspectPromise = null
+        const inspectListeners = new Set()
+        const initInspect = mod => {
+          if (!inspectViews && typeof mod?.createInspectViews === 'function') {
+            inspectViews = mod.createInspectViews({
+              MISSING_MS,
+              LIST_CAP,
+              MAX_LINE_JUMPS,
+              NATIVE_TITLE_KEYS,
+              AGENT_TOOLS,
+              IconSidePanel,
+              firstLine,
+              firstNonEmptyLine,
+              resultText,
+              callState,
+              parseArgs,
+              baseDirectory,
+              parseJsonObject,
+              isWebUrl,
+              openExternalUrl,
+              githubFetchSummary,
+              paseoSyncSummary,
+              paseoOpenablePath,
+              displayPath,
+              failedToolSummary,
+              dshPanelTarget,
+              resolveFilePathFor,
+              nonEmptyText,
+              hostOf,
+              fill,
+              tt,
+            })
+          }
+          return inspectViews
+        }
+        const loadInspect = () => {
+          if (inspectViews) return Promise.resolve(inspectViews)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const built = initInspect(require.syncChunk('./client.inspect.js'))
+              if (built) return Promise.resolve(built)
+            } catch {}
+          }
+          if (!inspectPromise && typeof require.async === 'function') {
+            inspectPromise = require.async('./client.inspect.js').then(mod => {
+              const built = initInspect(mod)
+              for (const fn of inspectListeners) fn()
+              return built
+            }, () => {
+              inspectPromise = null
+              return null
+            })
+          }
+          return inspectPromise ?? Promise.resolve(null)
+        }
+        const useInspectViews = () => {
+          const [views, setViews] = React.useState(() => {
+            if (inspectViews) return inspectViews
+            if (typeof require.syncChunk === 'function') {
+              try { initInspect(require.syncChunk('./client.inspect.js')) } catch {}
+            }
+            return inspectViews
+          })
+          React.useEffect(() => {
+            if (inspectViews) { setViews(inspectViews); return undefined }
+            let alive = true
+            const onReady = () => { if (alive && inspectViews) setViews(inspectViews) }
+            inspectListeners.add(onReady)
+            void loadInspect().then(built => { if (alive && built) setViews(built) })
+            return () => { alive = false; inspectListeners.delete(onReady) }
+          }, [])
+          return views
+        }
+        const makeLazyView = name => function LazyInspectView(props) {
+          const views = useInspectViews()
+          return views && views[name] ? h(views[name], props) : null
+        }
+        const LazySkillRow = makeLazyView('SkillRow')
+        const LazyGithubFetchRow = makeLazyView('GithubFetchRow')
+        const LazyPaseoSyncRow = makeLazyView('PaseoSyncRow')
+        const LazyFailedToolRow = makeLazyView('FailedToolRow')
+        const LazyDetailPanel = makeLazyView('DetailPanel')
+
         const resolver = createSkillResolver(ctx)
         const checkoutResolver = createCheckoutResolver(ctx)
         const convT = ctx.locale.bind('conversation')
         const PaseoSyncBound = props => {
           React.useSyncExternalStore(subscribeLocale, localeSnapshot)
-          return h(PaseoSyncRow, { ...props, ct: convT })
+          return h(LazyPaseoSyncRow, { ...props, ct: convT })
         }
         ctx.on('connection/reset', () => {
           resolver.clear()
@@ -2008,6 +1610,11 @@ window.__ModuleLoader__.load({
           },
         }
 
+        const LENSES = [
+          { key: 'skill', component: LazySkillRow },
+          { key: 'github_fetch', component: LazyGithubFetchRow },
+          { key: 'paseo_sync', component: PaseoSyncBound },
+        ]
         for (const lens of LENSES) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
             name: 'tool.call.toolview',
@@ -2015,7 +1622,7 @@ window.__ModuleLoader__.load({
             priority: PRIORITY,
             locale: NS,
             ...(sessionInject[lens.key] ? { inject: sessionInject[lens.key] } : {}),
-          }, lens.key === 'paseo_sync' ? PaseoSyncBound : lens.component))
+          }, lens.component))
         }
 
         const sessionDir = sessionId => {
@@ -2032,7 +1639,10 @@ window.__ModuleLoader__.load({
           resolveFilePath: path => resolveFilePathFor(sessionDir(sessionId), path),
         })
 
-        const AugmentedRow = createAugmentLens(ctx, checkoutResolver)
+        const AugmentedRow = createAugmentLens(ctx, checkoutResolver, {
+          FailedToolRow: LazyFailedToolRow,
+          DetailPanel: LazyDetailPanel,
+        })
         for (const key of AUGMENTED) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
             name: 'tool.call.toolview',
@@ -2042,10 +1652,6 @@ window.__ModuleLoader__.load({
             ...(FILE_INJECT_TOOLS.has(key) ? { inject: fileInject } : {}),
           }, AugmentedRow))
         }
-
-        const tt = ctx.locale.bind(NS)
-        const subscribeLocale = fn => ctx.locale.subscribe(fn)
-        const localeSnapshot = () => ctx.locale.getSnapshot()
 
         function DocumentPanelAction({ absolutePath, sessionId, prominent = false }) {
           React.useSyncExternalStore(subscribeLocale, localeSnapshot)
@@ -2128,8 +1734,10 @@ window.__ModuleLoader__.load({
             }
             if (event.type === 'tool/result') {
               if (event.surfaceOp !== 'append') return null
-              const callId = event.data.message?.source?.callId == null ? '' : String(event.data.message.source.callId)
-              return callId ? { id, role: 'update', kind: 'committed', turn, step, callId, seq: event.seq } : null
+              const msg = event.data.message
+              const callId = msg?.source?.callId == null ? '' : String(msg.source.callId)
+              const isError = Boolean(msg?.isError || event.data.isError) && msg?.error?.code !== 'interrupted'
+              return callId ? { id, role: 'update', kind: 'committed', turn, step, callId, seq: event.seq, isError } : null
             }
             if (event.type === 'assistant/live-chunk') {
               const chunk = event.data.chunk
@@ -2160,8 +1768,9 @@ window.__ModuleLoader__.load({
             const firstSeq = prev ? Math.min(prev.firstSeq, info.seq) : info.seq
             const committed = Boolean(prev?.committed || info.kind === 'committed')
             const named = Boolean(prev?.named || committed || info.visible)
-            if (prev && prev.firstSeq === firstSeq && prev.committed === committed && prev.named === named) return state
-            calls.set(info.callId, { firstSeq, committed, named })
+            const failed = info.isError === true ? true : (info.kind === 'committed' && info.role === 'update' ? false : Boolean(prev?.failed))
+            if (prev && prev.firstSeq === firstSeq && prev.committed === committed && prev.named === named && Boolean(prev.failed) === failed) return state
+            calls.set(info.callId, { firstSeq, committed, named, failed })
             return { turn: info.turn, step: info.step, calls }
           }
           const makeBatchDef = (kind, edge) => {
@@ -2201,14 +1810,18 @@ window.__ModuleLoader__.load({
                   return current == null ? null : current.visibility === 'hidden' ? current : { ...current, visibility: 'hidden' }
                 }
                 let anchorSeq = active[0].firstSeq
-                for (let i = 1; i < active.length; i++) {
-                  anchorSeq = edge === 'start'
-                    ? Math.min(anchorSeq, active[i].firstSeq)
-                    : Math.max(anchorSeq, active[i].firstSeq)
+                let errors = 0
+                for (let i = 0; i < active.length; i++) {
+                  if (active[i].failed) errors += 1
+                  if (i > 0) {
+                    anchorSeq = edge === 'start'
+                      ? Math.min(anchorSeq, active[i].firstSeq)
+                      : Math.max(anchorSeq, active[i].firstSeq)
+                  }
                 }
-                const data = current?.data?.turn === state.turn && current.data.step === state.step && current.data.count === count
+                const data = current?.data?.turn === state.turn && current.data.step === state.step && current.data.count === count && (current.data.errors ?? 0) === errors
                   ? current.data
-                  : { turn: state.turn, step: state.step, count }
+                  : { turn: state.turn, step: state.step, count, errors }
                 if (current && current.visibility === 'visible' && current.anchorSeq === anchorSeq && current.location === location && current.data === data) {
                   return current
                 }
@@ -2221,9 +1834,49 @@ window.__ModuleLoader__.load({
         })
 
         function BatchTopView({ node, inspectRequest, t }) {
-          const { turn, step, count } = node.data
+          const { turn, step, count, errors = 0 } = node.data
+          const headRef = React.useRef(null)
+          const [allExpanded, setAllExpanded] = React.useState(false)
           const label = fill(t('batch.label'), count)
           const canInspect = typeof inspectRequest === 'function'
+          const collectBatchNodes = () => {
+            const el = headRef.current
+            if (!el) return []
+            let host = el
+            while (host.parentElement && !host.nextElementSibling && !host.parentElement.hasAttribute('data-conversation-scroll')) {
+              host = host.parentElement
+            }
+            const nodes = []
+            for (let cur = host.nextElementSibling; cur; cur = cur.nextElementSibling) {
+              if (cur.querySelector('[data-tool-batch-tail]') || cur.hasAttribute('data-tool-batch-tail')) break
+              if (cur.querySelector('.dtl-batch-head') || cur.classList.contains('dtl-batch-head')) break
+              nodes.push(cur)
+            }
+            return nodes
+          }
+          const toggleBatch = () => {
+            const toggles = []
+            for (const row of collectBatchNodes()) {
+              for (const btn of row.querySelectorAll('button[aria-expanded]')) toggles.push(btn)
+            }
+            if (toggles.length === 0) return
+            const anyOpen = toggles.some(btn => btn.getAttribute('aria-expanded') === 'true')
+            const targetState = anyOpen ? 'true' : 'false'
+            for (const btn of toggles) {
+              if (btn.getAttribute('aria-expanded') === targetState) btn.click()
+            }
+            setAllExpanded(!anyOpen)
+          }
+          const jumpFirstError = () => {
+            for (const row of collectBatchNodes()) {
+              const failed = row.matches('[data-state="error"]') ? row : row.querySelector('[data-state="error"]')
+              if (!failed) continue
+              failed.scrollIntoView({ block: 'nearest' })
+              const btn = failed.querySelector('button[aria-expanded="false"]')
+              if (btn) btn.click()
+              break
+            }
+          }
           const inner = h('span', { className: 'dtl-batch-label' }, h(IconLayersOutlineRegular, { size: 11 }), h('span', null, label))
           const badge = canInspect
             ? h('button', {
@@ -2234,14 +1887,35 @@ window.__ModuleLoader__.load({
               onClick: () => inspectRequest(turn, step),
             }, inner)
             : h('span', { className: 'dtl-batch-tag' }, inner)
-          return h('div', { className: 'dtl-batch-head', 'data-tool-batch-count': count, 'data-tool-batch-step': step },
+          const errLabel = errors > 0 ? fill(t('batch.errors'), errors) : ''
+          const errBtn = errors > 0
+            ? h('button', {
+              type: 'button',
+              className: 'dtl-btn dtl-batch-err',
+              'aria-label': `${errLabel} · ${t('batch.jumpError')}`,
+              title: Tooltip ? undefined : t('batch.jumpError'),
+              onClick: jumpFirstError,
+            }, h('span', { className: 'dtl-batch-err-dot', 'aria-hidden': true }), h('span', null, errLabel))
+            : null
+          const toggleLabel = t(allExpanded ? 'batch.collapseAll' : 'batch.expandAll')
+          const toggleBtn = h('button', {
+            type: 'button',
+            className: 'dtl-btn dtl-batch-toggle',
+            'aria-label': toggleLabel,
+            'aria-pressed': allExpanded,
+            title: Tooltip ? undefined : toggleLabel,
+            onClick: toggleBatch,
+          }, h(allExpanded ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 11 }), h('span', { className: 'dtl-batch-toggle-lbl' }, toggleLabel))
+          return h('div', { ref: headRef, className: 'dtl-batch-head', 'data-tool-batch-count': count, 'data-tool-batch-step': step },
             h('span', { className: 'dtl-batch-corner dtl-batch-corner-top', 'aria-hidden': true }),
             canInspect && Tooltip ? h(Tooltip, { label: t('batch.inspect'), side: 'top', delayMs: 400, portal: true }, badge) : badge,
-            h('span', { className: 'dtl-batch-line', 'aria-hidden': true }))
+            errBtn ? (Tooltip ? h(Tooltip, { label: t('batch.jumpError'), side: 'top', delayMs: 400, portal: true }, errBtn) : errBtn) : null,
+            h('span', { className: 'dtl-batch-line', 'aria-hidden': true }),
+            Tooltip ? h(Tooltip, { label: toggleLabel, side: 'top', delayMs: 400, portal: true }, toggleBtn) : toggleBtn)
         }
 
         function BatchTailView({ node }) {
-          return h('div', { className: 'dtl-batch-tail', 'aria-hidden': true, 'data-tool-batch-count': node.data.count },
+          return h('div', { className: 'dtl-batch-tail', 'aria-hidden': true, 'data-tool-batch-tail': '', 'data-tool-batch-count': node.data.count },
             h('span', { className: 'dtl-batch-corner dtl-batch-corner-bot' }),
             h('span', { className: 'dtl-batch-line' }))
         }
@@ -2341,7 +2015,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.dtl-card,.dtl-body,.dtl-diff-wrap,.dtl-panel,.dtl-list{display:flex;flex-direction:column}.dtl-row,.dtl-diff-wrap{min-width:0}.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible,.dtl-line-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible,.dtl-link,.dtl-line-btn,.dtl-batch-tag{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary,.dtl-err-text,.dtl-item-primary,.dtl-doc-label{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-summary{flex:0 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error,.dtl-io-text[data-error],.dtl-pre[data-error],.dtl-hint,.dtl-diff-del{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-err-badge{flex:0 1 auto;min-width:0;max-width:min(45%,300px);margin-left:8px;gap:5px}.dtl-err-dot{flex:none;width:4px;height:4px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-io,.dtl-panel,.dtl-list{margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.dtl-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;font:var(--dsw-font-markdown-code-block-small)}.dtl-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.dtl-io-sec::-webkit-scrollbar-thumb,.dtl-pre::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}.dtl-io-sec::-webkit-scrollbar-track,.dtl-pre::-webkit-scrollbar-track{margin:6px 0}.dtl-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}.dtl-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.dtl-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}.dtl-link{gap:4px;flex:0 1 auto;min-width:0}.dtl-link .dtl-summary{text-decoration:underline dotted currentColor 1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity .1s}.dtl-link-icon svg,.dtl-panel-action svg,.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-panel-action:hover,.dtl-chip:hover,.dtl-item-row:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-item-row:hover .dtl-item{color:var(--dsw-alias-label-primary)}.dtl-line-btn:hover{border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.dtl-doc-btn:hover,.dtl-batch-tag:is(button):hover{background:var(--dsw-alias-interactive-bg-hover)}.dtl-batch-tag:is(button):hover{color:var(--dsw-alias-label-secondary)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-hint{flex:none;margin-left:8px;font-size:12px;white-space:nowrap}.dtl-diff.dtl-diff{margin:4px 0 4px 4px}.dtl-diff-wrap{gap:2px}.dtl-diff-head{margin:2px 0 0 6px;font-size:11px;color:var(--dsw-alias-label-tertiary)}.dtl-diff-stat{flex:none;margin-left:8px;white-space:nowrap;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);font-variant-numeric:tabular-nums}.dtl-diff-add{color:var(--dsw-alias-state-success-primary)}.dtl-panel{max-height:260px;overflow:hidden}.dtl-panel-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-markdown-code-block-banner)}.dtl-panel-label{color:var(--dsw-alias-label-caption);font-size:11px;font-weight:500;line-height:16px;letter-spacing:.04em;text-transform:uppercase}.dtl-panel-action,.dtl-item-row,.dtl-doc-btn{border-radius:var(--dsw-radius-sm,6px)}.dtl-panel-action{gap:4px;padding:2px 6px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}.dtl-pre{min-height:0;margin:0;padding:10px 12px 12px;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-secondary)}.dtl-wrap{position:relative}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,var(--dsw-alias-bg-base) 18px);opacity:0;pointer-events:none;transition:opacity .1s ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.dtl-chip svg,.dtl-doc-btn svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-list{container-type:inline-size;max-height:240px;padding:4px;overflow:auto;overscroll-behavior:contain;list-style:none}.dtl-item-row{display:flex;align-items:center;gap:6px;width:100%;padding:2px 6px}.dtl-item{display:flex;flex:1 1 auto;align-items:center;gap:6px;min-width:0;padding:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.dtl-item-primary{flex:1 1 auto}.dtl-item-secondary{flex:none;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-caption);font-size:11px}.dtl-lines{display:inline-flex;flex:none;align-items:center;gap:3px;flex-wrap:nowrap}.dtl-line-btn{padding:0 5px;height:18px;border:.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--ds-font-family-code,monospace);cursor:pointer}.dtl-item-more{padding:3px 8px;color:var(--dsw-alias-label-caption);font-size:11px}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color .12s ease,color .12s ease}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,8px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;transition:background-color .12s ease,color .12s ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l2)}@container (max-width:460px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}@media (max-width:600px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}@media (max-width:768px){.dtl-err-badge{max-width:min(60%,220px)}.dtl-item-secondary{max-width:35%}}@media (max-width:768px),(hover:none),(pointer:coarse){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (pointer:coarse){.dtl-chip,.dtl-panel-action,.dtl-item,.dtl-line-btn,.dtl-doc-btn-lg{min-height:36px}.dtl-chip{padding:0 12px;font-size:12px}.dtl-panel-action{padding:4px 10px}.dtl-item{padding:6px 4px}.dtl-line-btn{padding:0 10px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-doc-btn,.dtl-batch-tag{transition:none}}` },
+      'client.css': { text: () => `.dtl-card{display:flex;flex-direction:column}.dtl-row{min-width:0}.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible,.dtl-link,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary,.dtl-doc-label{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-summary{flex:0 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error,.dtl-hint{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-link{gap:4px;flex:0 1 auto;min-width:0}.dtl-link .dtl-summary{text-decoration:underline dotted currentColor 1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity 120ms ease}.dtl-link-icon svg,.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-doc-btn:hover,.dtl-batch-tag:is(button):hover,.dtl-batch-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}.dtl-batch-err:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-hint{flex:none;margin-left:8px;font-size:12px;white-space:nowrap}.dtl-wrap{position:relative}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,var(--dsw-alias-bg-base) 18px);opacity:0;pointer-events:none;transition:opacity 120ms ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-chip svg,.dtl-doc-btn svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,12px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-err{flex:none;gap:4px;height:18px;padding:0 6px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color 120ms ease}.dtl-batch-err-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-batch-toggle{flex:none;gap:3px;height:18px;padding:0 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l1)}@container (max-width:460px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}}@media (max-width:600px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}}@media (max-width:768px),(hover:none),(pointer:coarse){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (pointer:coarse){.dtl-chip,.dtl-doc-btn-lg{min-height:36px}.dtl-chip{padding:0 12px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-chip,.dtl-doc-btn,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{transition:none}}` },
     },
   }),
 })

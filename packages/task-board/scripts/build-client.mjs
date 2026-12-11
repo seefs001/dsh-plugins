@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { EDITOR_CSS } from '../src/editor-styles.js'
+import { DETAIL_CSS } from '../src/detail/styles.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const PKG_ID = 'dsh-task-board'
@@ -49,17 +50,20 @@ function validateChunkOutput(fileName, code) {
   }
 }
 
-const [clientJs, boardJs, inlineJs, editorResult] = await Promise.all([
+const [clientJs, boardJs, inlineJs, editorResult, detailResult] = await Promise.all([
   minifyClientSource('src/client.js'),
   minifyClientSource('src/client.board.js'),
   minifyClientSource('src/client.inline.js'),
   build({ ...sharedBundleOpts, legalComments: 'eof', entryPoints: ['src/client.editor.js'] }),
+  build({ ...sharedBundleOpts, legalComments: 'none', entryPoints: ['src/detail/index.js'] }),
 ])
 
-for (const output of Object.values(editorResult.metafile.outputs)) {
-  for (const entry of output.imports) {
-    if (entry.external && !ALLOWED_EXTERNALS.has(entry.path)) {
-      throw new Error(`Unexpected client runtime import: ${entry.path}`)
+for (const res of [editorResult, detailResult]) {
+  for (const output of Object.values(res.metafile.outputs)) {
+    for (const entry of output.imports) {
+      if (entry.external && !ALLOWED_EXTERNALS.has(entry.path)) {
+        throw new Error(`Unexpected client runtime import: ${entry.path}`)
+      }
     }
   }
 }
@@ -75,6 +79,22 @@ ${editorResult.outputFiles[0].text}
   meta: () => ({
     stylesheets: {
       'client.editor.css': { text: () => ${JSON.stringify(EDITOR_CSS)} },
+    },
+  }),
+})
+`
+
+const detailChunk = `window.__ModuleLoader__.load({
+  id: 'dsh-task-board',
+  chunk: 'client.detail.js',
+  factory(require) {
+    const module = { exports: {} }
+${detailResult.outputFiles[0].text}
+    return module.exports
+  },
+  meta: () => ({
+    stylesheets: {
+      'client.detail.css': { text: () => ${JSON.stringify(DETAIL_CSS)} },
     },
   }),
 })
@@ -107,6 +127,7 @@ const chunkOutputs = [
   ['client.board.js', boardJs],
   ['client.inline.js', inlineJs],
   ['client.editor.js', editorChunk],
+  ['client.detail.js', detailChunk],
 ]
 
 for (const [name, code] of chunkOutputs) validateChunkOutput(name, code)

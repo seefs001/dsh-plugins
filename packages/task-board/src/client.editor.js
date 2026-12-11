@@ -140,6 +140,9 @@ const EN = {
   srcCode: 'Code block',
   srcLink: 'Link',
   srcTable: 'Table',
+  splitSubtask: 'Split subtask',
+  splitSubtaskBusy: 'Splitting…',
+  splitSubtaskTip: 'Create a subtask from selected text',
 }
 
 const ZH = {
@@ -251,6 +254,9 @@ const ZH = {
   srcCode: '代码块',
   srcLink: '链接',
   srcTable: '表格',
+  splitSubtask: '拆为子任务',
+  splitSubtaskBusy: '拆分中…',
+  splitSubtaskTip: '将选中正文拆为子任务并就地替换为引用胶囊',
 }
 
 const CALLOUT_TONES = [
@@ -482,6 +488,37 @@ function normalizeLinkUrl(raw) {
   if (/^(?:javascript|vbscript|data):/i.test(clean)) return ''
   if (/^(?:https?:\/\/|dsh-resource:\/\/|mailto:|#|\/|\.\.?\/)/i.test(clean)) return clean
   return `https://${clean}`
+}
+
+const SMART_GH_URL_RE = /^https?:\/\/[A-Za-z0-9.-]*github[A-Za-z0-9.-]*\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/(?:pull|issues)\/[1-9]\d{0,9}(?:[/?#][^\s]*)?$/i
+
+function detectSingleGithubUrl(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed || trimmed.includes('\n')) return null
+  return SMART_GH_URL_RE.test(trimmed) ? trimmed : null
+}
+
+function convertBulletListToChecklistMarkdown(raw) {
+  const text = String(raw ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!text || !text.includes('\n')) return null
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
+  if (lines.length < 2 || lines.length > 40) return null
+  const items = []
+  for (const line of lines) {
+    const m = /^(?:[-*•])\s+(?!\[[ xX]\])(.+)$/.exec(line)
+    if (!m) return null
+    const body = m[1].trim()
+    if (!body) return null
+    items.push(`- [ ] ${body}`)
+  }
+  return items.join('\n')
+}
+
+function buildSubtaskResourceHref(taskId, label) {
+  const p = new URLSearchParams()
+  p.set('ref', String(taskId))
+  if (label) p.set('title', String(label))
+  return `dsh-resource://task?${p.toString().replace(/\(/g, '%28').replace(/\)/g, '%29')}`
 }
 
 function extractImageFiles(dataTransfer) {
@@ -935,6 +972,8 @@ export function createSpecEditorViews(ctx) {
     onDirtyChange = null,
     onTelemetryChange = null,
     onCopyMarkdown = null,
+    onSplitSelectionToSubtask = null,
+    onPasteGithubUrl = null,
     onToast = null,
     autoFocus = false,
     editorApiRef = null,
@@ -971,6 +1010,7 @@ export function createSpecEditorViews(ctx) {
     const [outlineMenuOpen, setOutlineMenuOpen] = React.useState(false)
     const [copiedDoc, setCopiedDoc] = React.useState(false)
     const [copiedCode, setCopiedCode] = React.useState(false)
+    const [splittingSubtask, setSplittingSubtask] = React.useState(false)
     const [telemetry, setTelemetry] = React.useState(() => extractTelemetryFromMarkdown(initialSeed))
 
     const shellRef = React.useRef(null)
@@ -1008,6 +1048,8 @@ export function createSpecEditorViews(ctx) {
     const onOpenResourceRef = React.useRef(onOpenResource)
     const onTelemetryRef = React.useRef(onTelemetryChange)
     const onCopyMarkdownRef = React.useRef(onCopyMarkdown)
+    const onSplitSubtaskRef = React.useRef(onSplitSelectionToSubtask)
+    const onPasteGithubUrlRef = React.useRef(onPasteGithubUrl)
     const onToastRef = React.useRef(onToast)
     const canUploadRef = React.useRef(canUploadImage)
     const dragDepthRef = React.useRef(0)
@@ -1035,6 +1077,8 @@ export function createSpecEditorViews(ctx) {
     onOpenResourceRef.current = onOpenResource
     onTelemetryRef.current = onTelemetryChange
     onCopyMarkdownRef.current = onCopyMarkdown
+    onSplitSubtaskRef.current = onSplitSelectionToSubtask
+    onPasteGithubUrlRef.current = onPasteGithubUrl
     onToastRef.current = onToast
     canUploadRef.current = canUploadImage
     telemetryRef.current = telemetry
@@ -1450,14 +1494,36 @@ export function createSpecEditorViews(ctx) {
       el.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
     }, [])
 
-    const focusEditor = React.useCallback(() => {
+    const focusEditor = React.useCallback((position = undefined) => {
       if (modeRef.current === 'rich') {
         const ed = editorRef.current
-        if (ed && !ed.isDestroyed) ed.commands.focus()
+        if (ed && !ed.isDestroyed) {
+          if (position) ed.commands.focus(position)
+          else ed.commands.focus()
+        }
       } else {
-        sourceRef.current?.focus()
+        const el = sourceRef.current
+        if (!el) return
+        el.focus()
+        if (position === 'start') el.setSelectionRange(0, 0)
       }
     }, [])
+
+    const dismissFloating = React.useCallback(() => {
+      if (linkEdit) { setLinkEdit(null); return true }
+      if (slashStateRef.current) {
+        slashDismissedRef.current = slashStateRef.current.from
+        setSlashState(null)
+        return true
+      }
+      if (blockMenuRef.current) { setBlockMenu(null); return true }
+      if (bubbleState) {
+        setBubbleState(null)
+        setBubbleBlockMenuOpen(false)
+        return true
+      }
+      return false
+    }, [linkEdit, bubbleState])
 
     React.useEffect(() => {
       if (!editorApiRef) return undefined
@@ -1473,11 +1539,12 @@ export function createSpecEditorViews(ctx) {
         },
         insertTemplate,
         focus: focusEditor,
+        dismissFloating,
       }
       return () => {
         if (editorApiRef) editorApiRef.current = null
       }
-    }, [editorApiRef, scrollToHeading, scrollToAsBuilt, getLatestMarkdown, computeDirty, triggerSave, insertTemplate, focusEditor])
+    }, [editorApiRef, scrollToHeading, scrollToAsBuilt, getLatestMarkdown, computeDirty, triggerSave, insertTemplate, focusEditor, dismissFloating])
 
     React.useEffect(() => {
       const mountEl = mountRef.current
@@ -1552,6 +1619,7 @@ export function createSpecEditorViews(ctx) {
               }
               if (event.key === 'Escape') {
                 event.preventDefault()
+                event.stopPropagation()
                 slashDismissedRef.current = slash.from
                 setSlashState(null)
                 return true
@@ -1559,17 +1627,38 @@ export function createSpecEditorViews(ctx) {
             }
             if (event.key === 'Escape' && blockMenuRef.current) {
               event.preventDefault()
+              event.stopPropagation()
               setBlockMenu(null)
               return true
             }
             return false
           },
-          handlePaste(_view, event) {
+          handlePaste(view, event) {
             const imgs = extractImageFiles(event.clipboardData)
-            if (imgs.length === 0) return false
-            event.preventDefault()
-            void uploadFiles(imgs)
-            return true
+            if (imgs.length > 0) {
+              event.preventDefault()
+              void uploadFiles(imgs)
+              return true
+            }
+            const plain = event.clipboardData?.getData?.('text/plain') || ''
+            if (!plain) return false
+            const inCode = Boolean(view?.state?.selection?.$from?.parent?.type?.name === 'codeBlock')
+            if (inCode) return false
+            const ghUrl = detectSingleGithubUrl(plain)
+            if (ghUrl) {
+              onPasteGithubUrlRef.current?.(ghUrl)
+              return false
+            }
+            const checklistMd = convertBulletListToChecklistMarkdown(plain)
+            if (checklistMd && editorRef.current && !editorRef.current.isDestroyed) {
+              const parsed = markdownToProseMirrorDoc(checklistMd, { resolveImageUrl })
+              if (Array.isArray(parsed?.content) && parsed.content.length > 0) {
+                event.preventDefault()
+                editorRef.current.chain().focus().insertContent(parsed.content).run()
+                return true
+              }
+            }
+            return false
           },
           handleDrop(view, event) {
             const imgs = extractImageFiles(event.dataTransfer)
@@ -1741,12 +1830,15 @@ export function createSpecEditorViews(ctx) {
 
     React.useEffect(() => {
       const onKey = ev => {
-        if (isImeComposing(ev)) return
+        if (ev.isComposing || ev.keyCode === 229 || isImeComposing(ev)) return
         if (ev.defaultPrevented || ev.repeat) return
         if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 's') {
           const shell = shellRef.current
-          const insideShell = Boolean(shell && shell.contains(ev.target))
-          const targetDialog = ev.target?.closest?.('[role="dialog"]')
+          const target = ev.target
+          const insideShell = Boolean(shell && shell.contains(target))
+          const inOtherEditable = Boolean(target && !insideShell && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))
+          if (inOtherEditable) return
+          const targetDialog = target?.closest?.('[role="dialog"]')
           const shellDialog = shell?.closest?.('[role="dialog"]')
           if (targetDialog && targetDialog !== shellDialog) return
           if (insideShell || isDirtyRef.current || saveStatusRef.current === 'dirty') {
@@ -1844,6 +1936,33 @@ export function createSpecEditorViews(ctx) {
       if (hit) {
         setHoveredBlock(prev => (prev && prev.index === hit.index && Math.abs(prev.top - hit.top) < 2 ? prev : hit))
       }
+    }
+
+    const handleCanvasPointerDownCapture = ev => {
+      if (mode !== 'rich') return
+      const target = ev.target
+      if (!target || typeof target.closest !== 'function') return
+      const chk = target.closest('ul[data-type="taskList"] input[type="checkbox"]')
+      if (!chk) return
+      const scrollers = []
+      let cur = canvasRef.current?.parentElement ?? null
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const style = typeof window !== 'undefined' ? window.getComputedStyle(cur) : null
+        if (style && /(auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight) {
+          scrollers.push([cur, cur.scrollTop])
+        }
+        cur = cur.parentElement
+      }
+      if (scrollers.length === 0) return
+      const restore = () => {
+        for (const [el, top] of scrollers) {
+          if (Math.abs(el.scrollTop - top) > 1) el.scrollTop = top
+        }
+      }
+      requestAnimationFrame(() => {
+        restore()
+        requestAnimationFrame(restore)
+      })
     }
 
     const handleCanvasClick = ev => {
@@ -2199,6 +2318,7 @@ export function createSpecEditorViews(ctx) {
         ref: canvasRef,
         className: `tbe-canvas${mode !== 'rich' ? ' is-hidden' : ''}${dragState ? ' is-dragging' : ''}`,
         onPointerMove: handleCanvasPointerMove,
+        onPointerDownCapture: handleCanvasPointerDownCapture,
         onPointerLeave: () => { if (!dragState && !blockMenu) setHoveredBlock(null) },
         onClick: handleCanvasClick,
       },
@@ -2408,7 +2528,11 @@ export function createSpecEditorViews(ctx) {
           if (imgs.length > 0) {
             e.preventDefault()
             void uploadFiles(imgs)
+            return
           }
+          const plain = e.clipboardData?.getData?.('text/plain') || ''
+          const ghUrl = detectSingleGithubUrl(plain)
+          if (ghUrl) onPasteGithubUrlRef.current?.(ghUrl)
         },
         onKeyDown: e => {
           if (isImeComposing(e)) return
@@ -2532,7 +2656,42 @@ export function createSpecEditorViews(ctx) {
           className: `tbe-bubble-btn${editor.isActive('link') ? ' is-active' : ''}`,
           title: t('link'), 'aria-label': t('link'), 'aria-pressed': editor.isActive('link'),
           onClick: openLinkEditor,
-        }, h(IconGlyph, { kind: 'link', size: 13 })))) : null,
+        }, h(IconGlyph, { kind: 'link', size: 13 })),
+        typeof onSplitSelectionToSubtask === 'function' ? h(React.Fragment, null,
+          h('span', { className: 'tbe-bubble-sep', 'aria-hidden': true }),
+          h('button', {
+            type: 'button',
+            className: 'tbe-bubble-btn is-subtask',
+            disabled: busy || splittingSubtask,
+            title: t('splitSubtaskTip'),
+            'aria-label': t('splitSubtask'),
+            onClick: async () => {
+              if (busy || splittingSubtask || !editor || editor.isDestroyed) return
+              const { from, to, empty } = editor.state.selection
+              if (empty || to <= from) return
+              const selectedText = editor.state.doc.textBetween(from, to, '\n')
+              const rawLines = selectedText.split('\n').map(l => l.trim()).filter(Boolean)
+              if (rawLines.length === 0) return
+              const firstTitle = rawLines[0].replace(/^(?:[-*•]\s*(?:\[[ xX]\]\s*)?|#+\s*|\d+[.)]\s*)/, '').trim()
+              if (!firstTitle) return
+              const restDesc = rawLines.slice(1).join('\n').trim()
+              setSplittingSubtask(true)
+              try {
+                const created = await onSplitSubtaskRef.current?.({ title: firstTitle, description: restDesc })
+                if (!created?.id || !created?.identifier || editor.isDestroyed) return
+                const label = `${created.identifier} ${created.title || firstTitle}`
+                const href = buildSubtaskResourceHref(created.id, label)
+                editor.chain().focus().insertContentAt({ from, to }, {
+                  type: 'text',
+                  text: label,
+                  marks: [{ type: 'link', attrs: { href } }],
+                }).run()
+                setBubbleState(null)
+              } finally {
+                setSplittingSubtask(false)
+              }
+            },
+          }, h(IconGlyph, { kind: 'checklist', size: 13 }), splittingSubtask ? t('splitSubtaskBusy') : t('splitSubtask'))) : null)) : null,
 
     slashState && mode === 'rich' ? h('div', {
       className: 'tbe-slash',

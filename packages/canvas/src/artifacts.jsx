@@ -326,7 +326,7 @@ export function Modal({ open, title, subtitle, onClose, width = 560, footer, chi
   React.useEffect(() => {
     if (!open) return undefined
     const onKey = e => {
-      if (isImeEvent(e)) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || isImeEvent(e)) return
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose?.()
@@ -399,7 +399,7 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
   React.useEffect(() => {
     if (!open) return undefined
     const onKey = e => {
-      if (isImeEvent(e)) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || isImeEvent(e)) return
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose?.()
@@ -603,11 +603,11 @@ export function ProgressBar({ value = 0, max = 100, label, tone = 'accent', heig
       {label && (
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: theme.text.secondary }}>
           <span>{label}</span>
-          <span style={{ fontFamily: theme.typography.mono }}>{Math.round(pct)}%</span>
+          <span style={{ fontFamily: theme.typography.mono, fontVariantNumeric: 'tabular-nums' }}>{Math.round(pct)}%</span>
         </div>
       )}
-      <div style={{ height, borderRadius: 999, background: theme.bg.chrome, border: `1px solid ${theme.stroke.secondary}`, overflow: 'hidden' }}>
-        <div style={{ width: `${pct}%`, height: '100%', background: fill, borderRadius: 999, transition: 'width 180ms ease' }} />
+      <div style={{ height, borderRadius: 999, background: theme.bg.chrome, overflow: 'hidden' }}>
+        <div style={{ width: `${pct}%`, height: '100%', background: fill, borderRadius: 999, transition: 'width 120ms ease' }} />
       </div>
     </div>
   )
@@ -669,9 +669,9 @@ export function KeyValue({ items = [], columns = 2, style }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: template, gap: 10, ...style }}>
       {items.map((item, idx) => (
-        <div key={item.key ?? idx} style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '8px 10px', borderRadius: theme.radius.sm, background: theme.bg.chrome, border: `1px solid ${theme.stroke.secondary}` }}>
+        <div key={item.key ?? idx} style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '8px 10px', borderRadius: theme.radius.sm, background: theme.bg.chrome }}>
           <span style={{ fontSize: 11, color: theme.text.tertiary }}>{item.label}</span>
-          <span style={{ fontSize: 13, color: theme.text.primary, fontWeight: 500, overflowWrap: 'anywhere' }}>{item.value}</span>
+          <span style={{ fontSize: 13, color: theme.text.primary, fontWeight: 500, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>{item.value}</span>
         </div>
       ))}
     </div>
@@ -695,7 +695,7 @@ export function Timeline({ items = [], style }) {
           <div style={{ flex: 1, minWidth: 0, paddingBottom: 4 }}>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
               <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{item.title}</span>
-              {item.time && <span style={{ fontSize: 11, color: theme.text.tertiary, fontFamily: theme.typography.mono }}>{item.time}</span>}
+              {item.time && <span style={{ fontSize: 11, color: theme.text.tertiary, fontFamily: theme.typography.mono, fontVariantNumeric: 'tabular-nums' }}>{item.time}</span>}
             </div>
             {item.detail && <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: 2, lineHeight: 1.5 }}>{item.detail}</div>}
           </div>
@@ -736,13 +736,12 @@ export function Kanban({ columns = [], items = [], onCardClick, onMove, renderFo
               padding: 10,
               borderRadius: theme.radius.md,
               background: theme.bg.chrome,
-              border: `1px solid ${theme.stroke.secondary}`,
               minHeight: 120,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 4px' }}>
               <span style={{ fontSize: 12.5, fontWeight: 600, color: toneColor(col.tone) }}>{col.title}</span>
-              <span style={{ fontSize: 11, fontFamily: theme.typography.mono, padding: '1px 6px', borderRadius: 999, background: theme.bg.elevated, color: theme.text.secondary }}>
+              <span style={{ fontSize: 11, fontFamily: theme.typography.mono, fontVariantNumeric: 'tabular-nums', padding: '1px 6px', borderRadius: 999, background: theme.bg.elevated, color: theme.text.secondary }}>
                 {colItems.length}
               </span>
             </div>
@@ -757,7 +756,7 @@ export function Kanban({ columns = [], items = [], onCardClick, onMove, renderFo
                     padding: '10px 11px',
                     borderRadius: theme.radius.sm,
                     background: theme.bg.editor,
-                    border: `1px solid ${theme.stroke.secondary}`,
+                    border: `0.5px solid ${theme.stroke.secondary}`,
                     cursor: onCardClick ? 'pointer' : 'default',
                     display: 'flex',
                     flexDirection: 'column',
@@ -767,7 +766,7 @@ export function Kanban({ columns = [], items = [], onCardClick, onMove, renderFo
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary, lineHeight: 1.35 }}>{card.title}</span>
                     {card.badge && (
-                      <span style={{ fontSize: 10.5, fontFamily: theme.typography.mono, padding: '1px 6px', borderRadius: 4, background: theme.bg.chrome, color: theme.text.secondary, flexShrink: 0 }}>
+                      <span style={{ fontSize: 10.5, fontFamily: theme.typography.mono, fontVariantNumeric: 'tabular-nums', padding: '1px 6px', borderRadius: 4, background: theme.bg.chrome, color: theme.text.secondary, flexShrink: 0 }}>
                         {card.badge}
                       </span>
                     )}
@@ -793,7 +792,7 @@ export function Kanban({ columns = [], items = [], onCardClick, onMove, renderFo
                             <button
                               type="button"
                               onClick={e => { e.stopPropagation(); onMove(card, columns[colIndex - 1].id) }}
-                              style={{ background: theme.bg.chrome, border: `1px solid ${theme.stroke.secondary}`, color: theme.text.secondary, borderRadius: 4, padding: '2px 5px', cursor: 'pointer', fontSize: 11 }}
+                              style={{ background: theme.bg.chrome, border: 'none', color: theme.text.secondary, borderRadius: 4, padding: '2px 6px', cursor: 'pointer', fontSize: 11 }}
                               title={`Move to ${columns[colIndex - 1].title}`}
                             >
                               ←
@@ -803,7 +802,7 @@ export function Kanban({ columns = [], items = [], onCardClick, onMove, renderFo
                             <button
                               type="button"
                               onClick={e => { e.stopPropagation(); onMove(card, columns[colIndex + 1].id) }}
-                              style={{ background: theme.bg.chrome, border: `1px solid ${theme.stroke.secondary}`, color: theme.text.secondary, borderRadius: 4, padding: '2px 5px', cursor: 'pointer', fontSize: 11 }}
+                              style={{ background: theme.bg.chrome, border: 'none', color: theme.text.secondary, borderRadius: 4, padding: '2px 6px', cursor: 'pointer', fontSize: 11 }}
                               title={`Move to ${columns[colIndex + 1].title}`}
                             >
                               →

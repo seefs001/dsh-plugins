@@ -4,10 +4,10 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag,
+      Button, Checkbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, isBehindModal,
       IconChevronDownOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconEditOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular,
-      IconSparkleRegular, IconTrashOutlineRegular,
+      IconSearchOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const PAGE_NS = 'chief-of-staff-page'
@@ -124,6 +124,18 @@ window.__ModuleLoader__.load({
         okDl: 'Desk deleted.',
         okSc: 'Schedule registered.',
         stCnt: '{n} item(s)',
+        kd_task_unblocked: 'Prerequisites ready',
+        unblk: 'Unblocked · Ready to Dispatch',
+        unblkH: 'Declared prerequisites are done. Review or dispatch when ready.',
+        unblkDeps: 'After {deps}',
+        unblkSub: 'Prerequisites done',
+        rtQuiet: 'Router quiet',
+        rtFreeze: 'Router paused',
+        fltPh: 'Filter radar…',
+        fltWkPh: 'Filter Wiki pages…',
+        fltClr: 'Clear filter',
+        fltEmp: 'No matching items',
+        fltCnt: '{shown}/{total}',
       },
       zh: {
         empT: '当前席位一切正常',
@@ -235,6 +247,18 @@ window.__ModuleLoader__.load({
         okDl: '席位已删除。',
         okSc: '定时任务已注册。',
         stCnt: '{n} 项',
+        kd_task_unblocked: '前置已就绪',
+        unblk: '前置已就绪 · 待派发',
+        unblkH: '声明的前置依赖已全部完成，可确认后派发。',
+        unblkDeps: '前置已完成：{deps}',
+        unblkSub: '前置已全部完成',
+        rtQuiet: '路由降噪中',
+        rtFreeze: '路由暂停派单',
+        fltPh: '筛选态势…',
+        fltWkPh: '筛选 Wiki 页面…',
+        fltClr: '清空筛选',
+        fltEmp: '没有匹配项',
+        fltCnt: '{shown}/{total} 项',
       },
     }
 
@@ -336,6 +360,50 @@ window.__ModuleLoader__.load({
 
     const markdownLabels = tr => ({ code: { copyLabel: tr('mdCp'), copiedLabel: tr('mdCpd') }, footnotes: tr('mdFn') })
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     function createDeskMainPage(api) {
       api.registerPageLocale(PAGE_NS, PAGE_COPY)
       const tPage = api.bindPageLocale(PAGE_NS)
@@ -356,6 +424,52 @@ window.__ModuleLoader__.load({
       }
       const btn = (p, ...c) => h(Button, { size: 'sm', ...p }, ...c)
       let cachedCatalog = null
+
+      function useRouterMode() {
+        const [mode, setMode] = React.useState(null)
+        React.useEffect(() => {
+          let alive = true
+          let unavailable = false
+          const load = () => {
+            if (unavailable || typeof fetch !== 'function') return
+            fetch('event-router/state', { headers: { accept: 'application/json' } })
+              .then(r => {
+                if (r.status === 404 || r.status === 405) { unavailable = true; return null }
+                return r.ok ? r.json() : null
+              })
+              .then(d => {
+                if (!alive) return
+                const next = d && (d.mode === 'quiet' || d.mode === 'freeze') ? d.mode : null
+                setMode(next)
+              })
+              .catch(() => { if (alive) setMode(null) })
+          }
+          load()
+          const id = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return
+            load()
+          }, 30_000)
+          id?.unref?.()
+          const onVis = () => {
+            if (typeof document !== 'undefined' && !document.hidden) load()
+          }
+          if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', onVis)
+          }
+          return () => {
+            alive = false
+            clearInterval(id)
+            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+              document.removeEventListener('visibilitychange', onVis)
+            }
+          }
+        }, [])
+        return mode
+      }
+
+      const openEventRouter = () => {
+        getPanelNavBus()?.navigate?.('event-router', { tab: 'rules' })
+      }
 
       function useModelCatalog() {
         const [catalog, setCatalog] = React.useState(cachedCatalog)
@@ -677,7 +791,13 @@ window.__ModuleLoader__.load({
         const [depthOpen, setDepthOpen] = React.useState(false)
         const [modalMode, setModalMode] = React.useState(null)
         const [saving, setSaving] = React.useState(false)
+        const [filterQuery, setFilterQuery] = React.useState('')
+        const [focusedKey, setFocusedKey] = React.useState('')
+        const pageRef = React.useRef(null)
+        const searchInputRef = React.useRef(null)
+        const navStateRef = React.useRef(null)
         const modelCatalog = useModelCatalog()
+        const routerMode = useRouterMode()
         const mdLabels = React.useMemo(() => markdownLabels(t), [localeRev])
         const rowCtx = useRowContextMenu({
           tr: t,
@@ -697,9 +817,113 @@ window.__ModuleLoader__.load({
             prevDeskIdRef.current = activeDeskId
             setWikiLintPreview('')
             setShowSettled(false)
+            setFilterQuery('')
+            setFocusedKey('')
             if (!state.pendingWikiPage) setWikiPage('index.md')
           }
         }, [activeDeskId, state.pendingWikiPage])
+
+        React.useEffect(() => {
+          setFocusedKey('')
+          setFilterQuery('')
+        }, [activeTab])
+
+        React.useEffect(() => {
+          if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+          const dispatchDeskKey = (e, cur, rootEl, target) => {
+            if (e.key === '/' && cur.showFilterBox && searchInputRef.current) {
+              e.preventDefault()
+              searchInputRef.current.focus()
+              searchInputRef.current.select?.()
+              return
+            }
+            if (e.key === 'Escape') {
+              if (cur.filterQuery) {
+                e.preventDefault()
+                setFilterQuery('')
+              } else if (cur.focusedKey) {
+                e.preventDefault()
+                setFocusedKey('')
+              }
+              return
+            }
+            if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
+              e.preventDefault()
+              if (e.key === '1') setActiveTab('overview')
+              else if (e.key === '2') setActiveTab('wiki')
+              else if (e.key === '3') setActiveTab('settings')
+              else if (cur.hasSettled) {
+                setActiveTab('overview')
+                setShowSettled(true)
+                setTimeout(() => {
+                  if (typeof document !== 'undefined') document.getElementById('cos-sec-settled')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+                }, 30)
+              } else if (cur.hasHistory) {
+                setActiveTab('settings')
+                setTimeout(() => {
+                  if (typeof document !== 'undefined') document.getElementById('cos-sec-hist')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+                }, 30)
+              } else {
+                setActiveTab('overview')
+              }
+              return
+            }
+            if ((e.key === '[' || e.key === ']') && cur.desks.length > 1) {
+              const curIdx = cur.desks.findIndex(v => v.desk.id === cur.activeDeskId)
+              if (curIdx >= 0) {
+                e.preventDefault()
+                const nextIdx = e.key === ']'
+                  ? (curIdx + 1) % cur.desks.length
+                  : (curIdx - 1 + cur.desks.length) % cur.desks.length
+                setSnap({ selectedDeskId: cur.desks[nextIdx].desk.id })
+              }
+              return
+            }
+            if (e.key === 'j' || e.key === 'J' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'K' || e.key === 'ArrowUp') {
+              if (cur.navItems.length === 0) return
+              e.preventDefault()
+              const dir = (e.key === 'j' || e.key === 'J' || e.key === 'ArrowDown') ? 1 : -1
+              const curIdx = cur.navItems.findIndex(item => item.key === cur.focusedKey)
+              const nextIdx = curIdx < 0
+                ? (dir > 0 ? 0 : cur.navItems.length - 1)
+                : Math.max(0, Math.min(cur.navItems.length - 1, curIdx + dir))
+              const nextItem = cur.navItems[nextIdx]
+              if (nextItem) {
+                setFocusedKey(nextItem.key)
+                rootEl.querySelector?.(`[data-cos-nav-idx="${nextIdx}"]`)?.scrollIntoView?.({ block: 'nearest' })
+              }
+              return
+            }
+            if (e.key === 'Enter' && cur.focusedKey) {
+              if (target instanceof HTMLElement && target.closest('button, a, [role="button"], [role="tab"], [role="menuitem"]')) return
+              const activeItem = cur.navItems.find(item => item.key === cur.focusedKey)
+              if (activeItem) {
+                e.preventDefault()
+                activeItem.onOpen()
+              }
+            }
+          }
+          const onKeyDown = e => {
+            if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+            if (e.metaKey || e.ctrlKey || e.altKey) return
+            const cur = navStateRef.current
+            if (!cur) return
+            const rootEl = pageRef.current
+            if (!rootEl || rootEl.offsetParent === null) return
+            const rect = typeof rootEl.getBoundingClientRect === 'function' ? rootEl.getBoundingClientRect() : null
+            if (rect && rect.width === 0 && rect.height === 0) return
+            if (typeof isBehindModal === 'function' && isBehindModal(rootEl)) return
+            if (cur.modalMode || cur.moreOpen || cur.policyOpen || cur.depthOpen || cur.wikiMenuOpen) return
+            if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
+            const target = e.target
+            if (target instanceof HTMLElement) {
+              if (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], .ProseMirror, .xterm')) return
+            }
+            dispatchDeskKey(e, cur, rootEl, target)
+          }
+          window.addEventListener('keydown', onKeyDown)
+          return () => window.removeEventListener('keydown', onKeyDown)
+        }, [])
 
         React.useEffect(() => {
           if (!state.pendingOpenModal && !state.pendingOpenTab && !state.pendingWikiPage) return
@@ -752,21 +976,101 @@ window.__ModuleLoader__.load({
         const alert = deskAlertStats(view)
         const sortedInbox = sortInboxItems(unconsumedInbox)
         const awaitingReview = buckets.awaitingReview ?? []
+        const unblockedRows = buckets.unblockedTodo ?? []
         const reviewRows = [...buckets.ready, ...awaitingReview]
         const settledRows = buckets.settledDispatched ?? []
         const boundProjects = state.allBoardProjects.filter(p => (desk.scope === 'projects' && desk.projectIds.includes(p.id)) || (desk.scope === 'standalone' && desk.defaultProjectId === p.id))
         const deskModelLabel = formatModelSel(desk.defaultModelSelection, modelCatalog)
         const workerModelLabel = formatModelSel(desk.defaultWorkerModelSelection, modelCatalog)
         const wikiPagesRaw = Array.isArray(wiki?.pages) && wiki.pages.length > 0 ? wiki.pages : ['index.md']
-        const wikiTree = groupWikiPages(t, wikiPagesRaw)
+        const normQuery = filterQuery.trim().toLowerCase()
+        const matchesQuery = parts => (!normQuery || parts.some(p => p && String(p).toLowerCase().includes(normQuery)))
+        const filteredWikiPages = normQuery && activeTab === 'wiki'
+          ? wikiPagesRaw.filter(pg => matchesQuery([pg, wikiDisplayName(t, pg)]))
+          : wikiPagesRaw
+        const wikiTree = groupWikiPages(t, filteredWikiPages.length > 0 ? filteredWikiPages : wikiPagesRaw)
+        const wikiFilterEmpty = Boolean(normQuery && activeTab === 'wiki' && filteredWikiPages.length === 0)
         const wikiCount = Array.isArray(wiki?.pages) ? wiki.pages.length : 0
         const tabs = [
           { value: 'overview', label: t('tOv'), id: 'cos-t-ov', panelId: 'cos-p-ov' },
           { value: 'wiki', label: wikiCount > 0 ? `${t('tWk')} · ${wikiCount}` : t('tWk'), id: 'cos-t-wk', panelId: 'cos-p-wk' },
           { value: 'settings', label: t('tSt'), id: 'cos-t-st', panelId: 'cos-p-st' },
         ]
-        const hasLive = buckets.needsAttention.length + buckets.running.length + reviewRows.length + retroQueue.length + buckets.idleTasks.length + buckets.dueRoutines.length > 0
+        const hasLive = buckets.needsAttention.length + unblockedRows.length + buckets.running.length + reviewRows.length + retroQueue.length + buckets.idleTasks.length + buckets.dueRoutines.length > 0
         const showQuietState = !hasLive && sortedInbox.length === 0
+        const totalOverviewItems = sortedInbox.length + buckets.needsAttention.length + unblockedRows.length + buckets.running.length + reviewRows.length + retroQueue.length + buckets.idleTasks.length + buckets.dueRoutines.length + settledRows.length
+        const filteredInbox = activeTab === 'overview' && normQuery
+          ? sortedInbox.filter(it => matchesQuery([inboxTitle(t, it), inboxDetail(t, it), it.identifier, it.taskId, it.sessionId, it.kind]))
+          : sortedInbox
+        const filteredAttn = activeTab === 'overview' && normQuery
+          ? buckets.needsAttention.filter(r => matchesQuery([r.title, r.identifier, r.taskId, r.reason, r.detail, r.sessionId]))
+          : buckets.needsAttention
+        const filteredUnblk = activeTab === 'overview' && normQuery
+          ? unblockedRows.filter(r => matchesQuery([r.title, r.identifier, r.taskId, ...(Array.isArray(r.dependsOn) ? r.dependsOn.map(d => d?.identifier) : [])]))
+          : unblockedRows
+        const filteredRun = activeTab === 'overview' && normQuery
+          ? buckets.running.filter(r => matchesQuery([r.title, r.identifier, r.taskId, r.stage, stageLabel(t, r.stage), r.sessionId]))
+          : buckets.running
+        const filteredRev = activeTab === 'overview' && normQuery
+          ? reviewRows.filter(r => matchesQuery([r.title, r.identifier, r.taskId, r.stage, reviewDetail(t, r), r.sessionId]))
+          : reviewRows
+        const filteredRetro = activeTab === 'overview' && normQuery
+          ? retroQueue.filter(q => matchesQuery([q.title, q.identifier, q.taskId, retroDetail(t, q), q.sessionId]))
+          : retroQueue
+        const filteredIdle = activeTab === 'overview' && normQuery
+          ? buckets.idleTasks.filter(r => matchesQuery([r.title, r.identifier, r.taskId, r.stage, stageLabel(t, r.stage)]))
+          : buckets.idleTasks
+        const filteredDue = activeTab === 'overview' && normQuery
+          ? buckets.dueRoutines.filter(r => matchesQuery([r.title, r.routineId]))
+          : buckets.dueRoutines
+        const filteredSettled = activeTab === 'overview' && normQuery
+          ? settledRows.filter(r => matchesQuery([r.title, r.identifier, r.taskId, r.stage, stageLabel(t, r.stage), r.sessionId]))
+          : settledRows
+        const visibleSettled = (showSettled || Boolean(normQuery)) ? filteredSettled.slice(0, 12) : []
+        const shownOverviewCount = filteredInbox.length + filteredAttn.length + filteredUnblk.length + filteredRun.length + filteredRev.length + filteredRetro.length + filteredIdle.length + filteredDue.length + filteredSettled.length
+        const overviewFilterEmpty = Boolean(normQuery && activeTab === 'overview' && shownOverviewCount === 0)
+        const showFilterBox = (activeTab === 'overview' && totalOverviewItems > 0) || (activeTab === 'wiki' && wikiPagesRaw.length > 1)
+
+        const navItems = []
+        const navIdxByKey = new Map()
+        const regNav = (key, onOpen) => {
+          const idx = navItems.length
+          navItems.push({ key, onOpen })
+          navIdxByKey.set(key, idx)
+          return idx
+        }
+        if (activeTab === 'overview') {
+          for (const it of filteredInbox) regNav(`inb:${it.id}`, () => openItemTarget(it, desk.id))
+          for (const r of filteredAttn) regNav(`at:${r.taskId}:${r.sessionId}`, () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)))
+          for (const r of filteredUnblk) regNav(`ub:${r.taskId}`, () => openBoardTask(r))
+          for (const r of filteredRun) regNav(`rn:${r.taskId}:${r.sessionId}`, () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)))
+          for (const r of filteredRev) regNav(`rv:${r.taskId}:${r.sessionId || 'r'}`, () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)))
+          for (const q of filteredRetro) regNav(`rq:${q.id}`, () => void triggerRetro(desk.id, q))
+          for (const r of filteredIdle) regNav(`id:${r.taskId}`, () => openBoardTask(r))
+          for (const r of filteredDue) regNav(`rt:${r.routineId}`, () => openBoardRoutine(r))
+          for (const r of visibleSettled) regNav(`st:${r.taskId}:${r.sessionId}`, () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)))
+        } else if (activeTab === 'wiki' && !wikiFilterEmpty) {
+          for (const pg of wikiTree.ordered) regNav(`wk:${pg}`, () => { setWikiLintPreview(''); setWikiPage(pg) })
+        } else if (activeTab === 'settings') {
+          for (const sid of desk.historySessionIds.slice(0, 8)) regNav(`hs:${sid}`, () => openSession(sid))
+        }
+
+        navStateRef.current = {
+          navItems,
+          focusedKey,
+          activeTab,
+          filterQuery,
+          showFilterBox,
+          desks: state.desks,
+          activeDeskId,
+          hasSettled: settledRows.length > 0,
+          hasHistory: desk.historySessionIds.length > 0,
+          modalMode,
+          moreOpen,
+          policyOpen,
+          depthOpen,
+          wikiMenuOpen,
+        }
 
         const scrollToSec = id => {
           if (typeof document === 'undefined' || !id) return
@@ -774,15 +1078,26 @@ window.__ModuleLoader__.load({
           el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
         }
 
-        const pageRow = ({ icon, title, sub, tip, onClick, onContextMenu, action, warn = false }) => h('div', {
-          className: `cos-pr${warn ? ' is-w' : ''}`,
-          ...(onContextMenu ? { onContextMenu } : {}),
-          ...(tip ? { title: tip } : {}),
-        },
-        h(onClick ? 'button' : 'div', { ...(onClick ? { type: 'button', onClick } : {}), className: `cos-pr-b${onClick ? '' : ' is-s'}` },
-          h('span', { className: 'cos-pr-i', 'aria-hidden': true }, icon),
-          h('span', { className: 'cos-pr-m' }, h('span', { className: 'cos-pr-t' }, title), sub ? h('span', { className: 'cos-pr-s' }, sub) : null)),
-        action ? h('div', { className: 'cos-pr-a' }, action) : null)
+        const pageRow = ({ icon, title, sub, tip, onClick, onContextMenu, action, warn = false, navKey = '' }) => {
+          const navIdx = navKey ? navIdxByKey.get(navKey) : undefined
+          const isFoc = Boolean(navKey && focusedKey === navKey)
+          return h('div', {
+            className: `cos-pr${warn ? ' is-w' : ''}${isFoc ? ' is-foc' : ''}`,
+            ...(navIdx !== undefined ? { 'data-cos-nav-idx': String(navIdx) } : {}),
+            ...(onContextMenu ? { onContextMenu } : {}),
+            ...(tip ? { title: tip } : {}),
+          },
+          h(onClick ? 'button' : 'div', {
+            ...(onClick ? {
+              type: 'button',
+              onClick: () => { if (navKey) setFocusedKey(navKey); onClick() },
+            } : {}),
+            className: `cos-pr-b${onClick ? '' : ' is-s'}`,
+          },
+            h('span', { className: 'cos-pr-i', 'aria-hidden': true }, icon),
+            h('span', { className: 'cos-pr-m' }, h('span', { className: 'cos-pr-t' }, title), sub ? h('span', { className: 'cos-pr-s' }, sub) : null)),
+          action ? h('div', { className: 'cos-pr-a' }, action) : null)
+        }
 
         const card = (title, body, right = null, cls = '', id = null, count = null) => h('div', {
           ...(id ? { id } : {}),
@@ -845,7 +1160,7 @@ window.__ModuleLoader__.load({
         const cronRaw = desk.nightlyTidyUp?.cron || '0 3 * * 0'
         const cronHuman = formatCronHuman(t, tf, cronRaw)
 
-        return h('main', { className: 'cos-pg', 'data-cos-desk': desk.id },
+        return h('main', { ref: pageRef, className: 'cos-pg', 'data-cos-desk': desk.id },
           h(CosToastHost, null),
           h('div', { className: 'cos-in' },
             state.desks.length > 1 ? h('nav', { className: 'cos-db-bar', 'data-cos-desk-bar': '', 'aria-label': t('panel') },
@@ -868,7 +1183,13 @@ window.__ModuleLoader__.load({
                   colorDot(desk.color, 'cos-dt-l'),
                   h('h1', { className: 'cos-pt' }, desk.name),
                   h(Tag, { tone: 'neutral' }, t(`sc_${desk.scope}`)),
-                  desk.paused ? h(Tag, { tone: 'warning' }, t('paused')) : (desk.activeSessionId ? h(Tag, { tone: 'success' }, t('active')) : null)),
+                  desk.paused ? h(Tag, { tone: 'warning' }, t('paused')) : (desk.activeSessionId ? h(Tag, { tone: 'success' }, t('active')) : null),
+                  routerMode ? h('button', {
+                    type: 'button',
+                    className: 'cos-ptg',
+                    'data-cos-router-mode': routerMode,
+                    onClick: openEventRouter,
+                  }, h(Tag, { tone: routerMode === 'freeze' ? 'error' : 'warning' }, t(routerMode === 'freeze' ? 'rtFreeze' : 'rtQuiet'))) : null),
                 h('p', { className: 'cos-ps' }, desk.focusPrompt || t('sub')),
                 (boundProjects.length > 0 || deskModelLabel || workerModelLabel) ? h('div', { className: 'cos-meta' },
                   boundProjects.map(p => h('button', { key: p.id, type: 'button', className: 'cos-mchip is-lk', onClick: () => openBoard({ projectId: p.id }) },
@@ -904,7 +1225,41 @@ window.__ModuleLoader__.load({
             h('div', { className: 'cos-tw' },
               isComp(SegmentedTabs)
                 ? h(SegmentedTabs, { size: 'sm', items: tabs, value: activeTab, onChange: setActiveTab, label: t('tLbl'), className: 'cos-seg' })
-                : h('div', { className: 'cos-ftabs', role: 'tablist' }, tabs.map(tb => h('button', { key: tb.value, type: 'button', role: 'tab', 'aria-selected': activeTab === tb.value, onClick: () => setActiveTab(tb.value) }, tb.label)))),
+                : h('div', { className: 'cos-ftabs', role: 'tablist' }, tabs.map(tb => h('button', { key: tb.value, type: 'button', role: 'tab', 'aria-selected': activeTab === tb.value, onClick: () => setActiveTab(tb.value) }, tb.label))),
+              showFilterBox ? h('div', { className: 'cos-flt' },
+                h(Input, {
+                  ref: searchInputRef,
+                  className: 'cos-flt-in',
+                  value: filterQuery,
+                  placeholder: activeTab === 'wiki' ? t('fltWkPh') : t('fltPh'),
+                  'aria-label': activeTab === 'wiki' ? t('fltWkPh') : t('fltPh'),
+                  icon: IconSearchOutlineRegular ? h(IconSearchOutlineRegular, { size: 14 }) : null,
+                  onChange: e => setFilterQuery(e.target.value),
+                  onKeyDown: e => {
+                    if (e.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      if (filterQuery) setFilterQuery('')
+                      else e.currentTarget?.blur?.()
+                    } else if (e.key === 'ArrowDown' && navItems.length > 0) {
+                      e.preventDefault()
+                      e.currentTarget?.blur?.()
+                      setFocusedKey(navItems[0].key)
+                      pageRef.current?.querySelector?.('[data-cos-nav-idx="0"]')?.scrollIntoView?.({ block: 'nearest' })
+                    } else if (e.key === 'Enter' && navItems.length > 0) {
+                      e.preventDefault()
+                      navItems[0].onOpen()
+                    }
+                  },
+                }),
+                filterQuery
+                  ? h('button', {
+                    type: 'button',
+                    className: 'cos-flt-clr',
+                    'aria-label': t('fltClr'),
+                    onClick: () => setFilterQuery(''),
+                  }, h(IconCloseOutlineRegular, { size: 12 }))
+                  : h('kbd', { className: 'cos-flt-kbd', 'aria-hidden': true }, '/')) : null),
             activeTab === 'overview' ? h('section', { id: 'cos-p-ov', role: 'tabpanel', className: 'cos-stk' },
               desk.paused && !showQuietState ? h('div', { className: 'cos-pban' },
                 h('span', { className: 'cos-pban-t' }, t('psBar')),
@@ -921,11 +1276,15 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'cos-kv' }, String(it.val)),
                   h('span', { className: 'cos-kl' }, it.lbl))
                 })) : null,
-              sortedInbox.length > 0 ? card(
+              overviewFilterEmpty ? h('div', { className: 'cos-flt-emp', role: 'status' },
+                h('span', null, t('fltEmp')),
+                btn({ variant: 'ghost', onClick: () => setFilterQuery('') }, t('fltClr'))) : null,
+              filteredInbox.length > 0 ? card(
                 h('div', { className: 'cos-cdhc' },
-                  h('div', { className: 'cos-cht' }, h('h2', { className: 'cos-ch' }, t('inbT')), h('span', { className: `cos-cnt${alert.urgentInbox > 0 ? ' is-w' : ''}` }, String(sortedInbox.length))),
+                  h('div', { className: 'cos-cht' }, h('h2', { className: 'cos-ch' }, t('inbT')), h('span', { className: `cos-cnt${alert.urgentInbox > 0 ? ' is-w' : ''}` }, String(filteredInbox.length))),
                   h('p', { className: 'cos-cs' }, t('inbH'))),
-                h('div', { className: 'cos-pls' }, sortedInbox.map(it => h('div', { key: it.id }, pageRow({
+                h('div', { className: 'cos-pls' }, filteredInbox.map(it => h('div', { key: it.id }, pageRow({
+                  navKey: `inb:${it.id}`,
                   warn: it.kind === 'needs_attention',
                   icon: inboxIcon(it, 10),
                   title: inboxTitle(t, it), sub: inboxDetail(t, it),
@@ -942,7 +1301,7 @@ window.__ModuleLoader__.load({
               ) : null,
               showQuietState ? h('div', { className: `cos-ec${desk.paused ? ' is-p' : ''}` },
                 h('div', { className: 'cos-ec-ic', 'aria-hidden': true },
-                  desk.paused && IconPauseOutlineRegular ? h(IconPauseOutlineRegular, { size: 22 }) : h(IconCompass, { size: 22 })),
+                  desk.paused && IconPauseOutlineRegular ? h(IconPauseOutlineRegular, { size: 20 }) : h(IconCompass, { size: 20 })),
                 h('h2', { className: 'cos-et' }, desk.paused ? t('empPT') : t('empT')),
                 h('p', { className: 'cos-eh' }, desk.paused ? t('empPH') : t('empH')),
                 h('div', { className: 'cos-ea' },
@@ -954,49 +1313,77 @@ window.__ModuleLoader__.load({
                     ? btn({ variant: 'outline', disabled: state.busy, onClick: () => void openDeskChat(desk.id) }, desk.activeSessionId ? t('chat') : t('start'))
                     : null,
                   btn({ variant: 'outline', onClick: () => openBoard(deskTarget) }, t('board')))) : null,
-              buckets.needsAttention.length > 0 ? card(t('attn'),
-                h('div', { className: 'cos-pls' }, buckets.needsAttention.map(r => h('div', { key: `${r.taskId}:${r.sessionId}` }, pageRow({
+              filteredAttn.length > 0 ? card(t('attn'),
+                h('div', { className: 'cos-pls' }, filteredAttn.map(r => h('div', { key: `${r.taskId}:${r.sessionId}` }, pageRow({
+                  navKey: `at:${r.taskId}:${r.sessionId}`,
                   warn: true, icon: h(StateDot, { state: r.reason === 'error' ? 'error' : 'warning', size: 10 }),
                   title: r.title, sub: [r.identifier, trLookup(t, 'rs_', r.reason)].filter(Boolean).join(' · '), tip: r.detail || undefined,
                   onClick: () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)),
                   onContextMenu: e => rowCtx.openAt(e, 'task', r),
                   action: rowCtx.menuBtn('task', r),
-                })))), null, '', 'cos-sec-attn', buckets.needsAttention.length) : null,
-              buckets.running.length > 0 ? card(t('run'),
-                h('div', { className: 'cos-pls' }, buckets.running.map(r => h('div', { key: `r:${r.taskId}:${r.sessionId}` }, pageRow({
+                })))), null, '', 'cos-sec-attn', filteredAttn.length) : null,
+              filteredUnblk.length > 0 ? card(
+                h('div', { className: 'cos-cdhc' },
+                  h('div', { className: 'cos-cht' },
+                    h('h2', { className: 'cos-ch' }, t('unblk')),
+                    h('span', { className: 'cos-cnt is-ok' }, String(filteredUnblk.length))),
+                  h('p', { className: 'cos-cs' }, t('unblkH'))),
+                h('div', { className: 'cos-pls' }, filteredUnblk.map(r => {
+                  const depsText = Array.isArray(r.dependsOn) ? r.dependsOn.map(d => d?.identifier).filter(Boolean).join(', ') : ''
+                  return h('div', { key: `u:${r.taskId}` }, pageRow({
+                    navKey: `ub:${r.taskId}`,
+                    icon: h(StateDot, { state: 'done', size: 10 }),
+                    title: r.title,
+                    sub: [r.identifier, depsText ? tf(t, 'unblkDeps', { deps: depsText }) : t('unblkSub'), relTime(t, r.unblockedAt || r.updatedAt)].filter(Boolean).join(' · '),
+                    onClick: () => openBoardTask(r),
+                    onContextMenu: e => rowCtx.openAt(e, 'task', r),
+                    action: h('div', { className: 'cos-cda' }, boardActBtn(r), rowCtx.menuBtn('task', r)),
+                  }))
+                })),
+                null,
+                'cos-ucd',
+                'cos-sec-unblk',
+              ) : null,
+              filteredRun.length > 0 ? card(t('run'),
+                h('div', { className: 'cos-pls' }, filteredRun.map(r => h('div', { key: `r:${r.taskId}:${r.sessionId}` }, pageRow({
+                  navKey: `rn:${r.taskId}:${r.sessionId}`,
                   icon: h(StateDot, { state: 'ongoing', size: 12 }), title: r.title,
                   sub: [r.identifier, stageLabel(t, r.stage)].filter(Boolean).join(' · '),
                   onClick: () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)),
                   onContextMenu: e => rowCtx.openAt(e, 'task', r),
                   action: rowCtx.menuBtn('task', r),
-                })))), null, '', 'cos-sec-run', buckets.running.length) : null,
-              reviewRows.length > 0 ? card(t('ready'),
-                h('div', { className: 'cos-pls' }, reviewRows.map(r => h('div', { key: `rd:${r.taskId}:${r.sessionId || 'r'}` }, pageRow({
-                  icon: r.state === 'ready' ? h(StateDot, { state: 'done', size: 10 }) : colorDot(r.stageColor || '#16a34a'),
+                })))), null, '', 'cos-sec-run', filteredRun.length) : null,
+              filteredRev.length > 0 ? card(t('ready'),
+                h('div', { className: 'cos-pls' }, filteredRev.map(r => h('div', { key: `rd:${r.taskId}:${r.sessionId || 'r'}` }, pageRow({
+                  navKey: `rv:${r.taskId}:${r.sessionId || 'r'}`,
+                  icon: r.state === 'ready' ? h(StateDot, { state: 'done', size: 10 }) : colorDot(r.stageColor || 'var(--dsw-alias-state-success-primary)'),
                   title: r.title, sub: reviewDetail(t, r),
                   onClick: () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)),
                   onContextMenu: e => rowCtx.openAt(e, 'task', r),
                   action: h('div', { className: 'cos-cda' }, rowCtx.doneBtn(r), rowCtx.menuBtn('task', r)),
-                })))), null, '', 'cos-sec-rev', reviewRows.length) : null,
-              retroQueue.length > 0 ? card(t('retQ'),
-                h('div', { className: 'cos-pls' }, retroQueue.map(q => h('div', { key: `rq:${q.id}` }, pageRow({
+                })))), null, '', 'cos-sec-rev', filteredRev.length) : null,
+              filteredRetro.length > 0 ? card(t('retQ'),
+                h('div', { className: 'cos-pls' }, filteredRetro.map(q => h('div', { key: `rq:${q.id}` }, pageRow({
+                  navKey: `rq:${q.id}`,
                   icon: h(IconSparkleRegular, { size: 15 }), title: q.title || q.identifier || t('rTag'), sub: retroDetail(t, q),
                   onClick: () => void triggerRetro(desk.id, q),
                   onContextMenu: e => rowCtx.openAt(e, 'retro', q),
                   action: h('div', { className: 'cos-cda' },
                     btn({ variant: 'outline', disabled: state.busy, onClick: () => void triggerRetro(desk.id, q) }, t('rRun')),
                     rowCtx.menuBtn('retro', q)),
-                })))), null, '', 'cos-sec-ret', retroQueue.length) : null,
-              buckets.idleTasks.length > 0 ? card(t('idle'),
-                h('div', { className: 'cos-pls' }, buckets.idleTasks.map(r => h('div', { key: `i:${r.taskId}` }, pageRow({
-                  icon: colorDot(r.stageColor || '#6b7280'), title: r.title,
+                })))), null, '', 'cos-sec-ret', filteredRetro.length) : null,
+              filteredIdle.length > 0 ? card(t('idle'),
+                h('div', { className: 'cos-pls' }, filteredIdle.map(r => h('div', { key: `i:${r.taskId}` }, pageRow({
+                  navKey: `id:${r.taskId}`,
+                  icon: colorDot(r.stageColor || 'var(--dsw-alias-label-tertiary)'), title: r.title,
                   sub: [r.identifier, stageLabel(t, r.stage)].filter(Boolean).join(' · '),
                   onClick: () => openBoardTask(r),
                   onContextMenu: e => rowCtx.openAt(e, 'task', r),
                   action: rowCtx.menuBtn('task', r),
-                })))), null, '', 'cos-sec-idle', buckets.idleTasks.length) : null,
-              buckets.dueRoutines.length > 0 ? card(t('due'),
-                h('div', { className: 'cos-pls' }, buckets.dueRoutines.map(r => h('div', { key: `rt:${r.routineId}` }, pageRow({
+                })))), null, '', 'cos-sec-idle', filteredIdle.length) : null,
+              filteredDue.length > 0 ? card(t('due'),
+                h('div', { className: 'cos-pls' }, filteredDue.map(r => h('div', { key: `rt:${r.routineId}` }, pageRow({
+                  navKey: `rt:${r.routineId}`,
                   icon: IconClockOutlineRegular ? h(IconClockOutlineRegular, { size: 15 }) : h(StateDot, { state: 'warning', size: 10 }),
                   title: r.title, sub: r.cadenceDays ? tf(t, 'cadD', { n: r.cadenceDays }) : t('kd_routine_due'),
                   onClick: () => openBoardRoutine(r),
@@ -1004,20 +1391,21 @@ window.__ModuleLoader__.load({
                   action: rowCtx.menuBtn('routine', r),
                 })))),
                 btn({ variant: 'ghost', onClick: () => openBoard({ layout: 'routines', ...deskTarget }) }, t('board')),
-                '', 'cos-sec-rt', buckets.dueRoutines.length) : null,
-              settledRows.length > 0 ? h('div', { className: 'cos-st-box' },
+                '', 'cos-sec-rt', filteredDue.length) : null,
+              filteredSettled.length > 0 ? h('div', { id: 'cos-sec-settled', className: 'cos-st-box' },
                 h('button', {
-                  type: 'button', className: 'cos-st-tg', 'aria-expanded': showSettled,
+                  type: 'button', className: 'cos-st-tg', 'aria-expanded': showSettled || Boolean(normQuery),
                   onClick: () => setShowSettled(v => !v),
                 },
                 h('span', { className: 'cos-st-ic', 'aria-hidden': true },
-                  showSettled && IconChevronUpOutlineRegular
+                  (showSettled || Boolean(normQuery)) && IconChevronUpOutlineRegular
                     ? h(IconChevronUpOutlineRegular, { size: 14 })
                     : (IconChevronRightOutlineRegular ? h(IconChevronRightOutlineRegular, { size: 14 }) : h(IconChevronDownOutlineRegular, { size: 14 }))),
                 h('span', { className: 'cos-st-lb' }, t('settled')),
-                h('span', { className: 'cos-cnt' }, tf(t, 'stCnt', { n: settledRows.length }))),
-                showSettled ? h('div', { className: 'cos-pls cos-st-ls' }, settledRows.slice(0, 12).map(r => h('div', { key: `st:${r.taskId}:${r.sessionId}` }, pageRow({
-                  icon: colorDot(r.stageColor || '#16a34a'),
+                h('span', { className: 'cos-cnt' }, tf(t, 'stCnt', { n: filteredSettled.length }))),
+                visibleSettled.length > 0 ? h('div', { className: 'cos-pls cos-st-ls' }, visibleSettled.map(r => h('div', { key: `st:${r.taskId}:${r.sessionId}` }, pageRow({
+                  navKey: `st:${r.taskId}:${r.sessionId}`,
+                  icon: colorDot(r.stageColor || 'var(--dsw-alias-state-success-primary)'),
                   title: r.title,
                   sub: [r.identifier, stageLabel(t, r.stage), relTime(t, r.updatedAt)].filter(Boolean).join(' · '),
                   onClick: () => (r.sessionId ? openSession(r.sessionId) : openBoardTask(r)),
@@ -1027,17 +1415,23 @@ window.__ModuleLoader__.load({
             activeTab === 'wiki' ? h('section', { id: 'cos-p-wk', role: 'tabpanel', className: 'cos-stk' },
               h('div', { className: 'cos-wk-shell' },
                 h('aside', { className: 'cos-wk-nav', 'aria-label': t('wkNav') },
-                  wikiTree.hasIndex ? h('button', {
-                    type: 'button', className: `cos-wk-it${!wikiLintPreview && wikiPage === 'index.md' ? ' is-a' : ''}`,
-                    onClick: () => { setWikiLintPreview(''); setWikiPage('index.md') },
-                  }, h('span', { className: 'cos-wk-it-l' }, t('wkIdx'))) : null,
-                  wikiTree.sections.map(sec => h('div', { key: sec.key || '_root', className: 'cos-wk-grp' },
-                    h('div', { className: 'cos-wk-gl' }, sec.label),
-                    sec.pages.map(pg => h('button', {
-                      key: pg, type: 'button', title: pg,
-                      className: `cos-wk-it${!wikiLintPreview && wikiPage === pg ? ' is-a' : ''}`,
-                      onClick: () => { setWikiLintPreview(''); setWikiPage(pg) },
-                    }, h('span', { className: 'cos-wk-it-l' }, wikiDisplayName(t, pg))))))),
+                  wikiFilterEmpty
+                    ? h('div', { className: 'cos-flt-emp is-in', role: 'status' }, h('span', null, t('fltEmp')))
+                    : h(React.Fragment, null,
+                      wikiTree.hasIndex ? h('button', {
+                        type: 'button',
+                        className: `cos-wk-it${!wikiLintPreview && wikiPage === 'index.md' ? ' is-a' : ''}${focusedKey === 'wk:index.md' ? ' is-foc' : ''}`,
+                        ...(navIdxByKey.has('wk:index.md') ? { 'data-cos-nav-idx': String(navIdxByKey.get('wk:index.md')) } : {}),
+                        onClick: () => { setFocusedKey('wk:index.md'); setWikiLintPreview(''); setWikiPage('index.md') },
+                      }, h('span', { className: 'cos-wk-it-l' }, t('wkIdx'))) : null,
+                      wikiTree.sections.map(sec => h('div', { key: sec.key || '_root', className: 'cos-wk-grp' },
+                        h('div', { className: 'cos-wk-gl' }, sec.label),
+                        sec.pages.map(pg => h('button', {
+                          key: pg, type: 'button', title: pg,
+                          className: `cos-wk-it${!wikiLintPreview && wikiPage === pg ? ' is-a' : ''}${focusedKey === `wk:${pg}` ? ' is-foc' : ''}`,
+                          ...(navIdxByKey.has(`wk:${pg}`) ? { 'data-cos-nav-idx': String(navIdxByKey.get(`wk:${pg}`)) } : {}),
+                          onClick: () => { setFocusedKey(`wk:${pg}`); setWikiLintPreview(''); setWikiPage(pg) },
+                        }, h('span', { className: 'cos-wk-it-l' }, wikiDisplayName(t, pg)))))))),
                 h('div', { className: 'cos-wk-main' },
                   h('div', { className: 'cos-wk-hd' },
                     h('div', { className: 'cos-wk-hl' },
@@ -1147,10 +1541,11 @@ window.__ModuleLoader__.load({
                     btn({ variant: 'outline', disabled: saving, onClick: () => void registerSchedule('register_patrol') }, t('rPat')))))),
               desk.historySessionIds.length > 0 ? card(t('hist'),
                 h('div', { className: 'cos-pls' }, desk.historySessionIds.slice(0, 8).map((sid, idx) => h('div', { key: sid }, pageRow({
+                  navKey: `hs:${sid}`,
                   icon: h(IconShift, { size: 14 }), title: idx === 0 ? t('shLat') : tf(t, 'shOld', { n: idx + 1 }), sub: shortSid(sid),
                   onClick: () => openSession(sid),
                   action: IconRightUpOutlineRegular ? h('span', { className: 'cos-go-ic', 'aria-hidden': true }, h(IconRightUpOutlineRegular, { size: 14 })) : null,
-                })))), null, '', null, desk.historySessionIds.length) : null) : null),
+                })))), null, '', 'cos-sec-hist', desk.historySessionIds.length) : null) : null),
           modalMode ? h(DeskEditorModal, { mode: modalMode, desk: modalMode === 'edit' ? desk : null, state, catalog: modelCatalog, onClose: () => setModalMode(null), onSaved: nextId => { if (nextId) setSnap({ selectedDeskId: nextId }) } }) : null,
           rowCtx.overlay)
       }
@@ -1161,7 +1556,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.page.css': {
-        text: () => `.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,10px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-tc,.cos-kv,.cos-cnt{font-variant-numeric:tabular-nums}.cos-pr-i,.cos-pr-btn,.cos-st-ic,.cos-ec-ic,.cos-go-ic{display:inline-flex;align-items:center;justify-content:center}.cos-dtab,.cos-pr-a,.cos-ftabs,.cos-ptg,.cos-mchip,.cos-cht,.cos-st-tg,.cos-wk-it{display:inline-flex;align-items:center}.cos-dt-l{display:inline-block;border-radius:999px;flex:none;width:10px;height:10px}.cos-mdt{display:inline-block;border-radius:999px;flex:none;width:6px;height:6px}.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-stxt,.cos-wk-it-l,.cos-wk-bc,.cos-env-v,.cos-mval{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}.cos-ptg:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible,.cos-dtab:focus-visible,.cos-k.is-lk:focus-visible,.cos-mchip.is-lk:focus-visible,.cos-pr-btn:focus-visible,.cos-st-tg:focus-visible,.cos-wk-it:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ptg{padding:0;border:0;background:transparent;border-radius:var(--rx);cursor:pointer}.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fd,.cos-pl,.cos-wk-nav,.cos-wk-grp,.cos-wk-main,.cos-env-wrap,.cos-env-item,.cos-foc-box{display:flex;flex-direction:column;min-width:0}.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}.cos-in{max-width:960px;margin:0 auto;padding:20px 28px 44px;gap:16px}.cos-db-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:.5px solid var(--b2)}.cos-dts{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}.cos-dts::-webkit-scrollbar{display:none}.cos-new-btn{flex:none}.cos-cdh,.cos-phd,.cos-sr,.cos-pban,.cos-wk-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-phd{align-items:flex-start;gap:16px}.cos-ptr,.cos-pa,.cos-cda,.cos-tgs,.cos-fr,.cos-ea,.cos-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-cda{gap:6px;flex:none}.cos-cht{gap:8px;min-width:0}.cos-cnt{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--hv);color:var(--c3);font-size:11.5px;font-weight:500;line-height:1}.cos-cnt.is-w{background:color-mix(in srgb,var(--wn) 14%,transparent);color:var(--wn)}.cos-dtab{flex:none;gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px;transition:background .15s,color .15s}.cos-dtab.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}.cos-tc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:16px;text-align:center}.cos-tc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}.cos-pid{gap:6px;flex:1 1 300px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}.cos-ps{margin:0;color:var(--c2);max-width:640px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-meta{gap:6px;margin-top:2px}.cos-mchip{gap:6px;max-width:280px;height:24px;padding:0 8px;border-radius:var(--rx);border:.5px solid var(--b2);background:var(--bg1);color:var(--c2);font:inherit;font-size:12px;line-height:1}.cos-mchip.is-lk{cursor:pointer}.cos-mlbl{color:var(--c3);flex:none}.cos-pa{flex:none}.cos-tw{display:flex;align-items:center}.cos-seg{width:min(380px,100%)}.cos-ftabs{gap:4px}.cos-stk{gap:14px}.cos-pban{padding:10px 14px;border-radius:var(--rm);border:.5px solid color-mix(in srgb,var(--wn) 32%,var(--b2));background:color-mix(in srgb,var(--wn) 7%,var(--bg1))}.cos-pban-t{font-size:12.5px;color:var(--c2)}.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden}.cos-k{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left}.cos-k+.cos-k{border-left:.5px solid var(--b2)}.cos-k.is-lk{cursor:pointer;transition:background .15s}.cos-kv{font-size:20px;line-height:26px;font-weight:600;color:var(--c1)}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}.cos-k.is-z .cos-kv{color:var(--c3);font-weight:500}.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}.cos-cd{gap:12px;padding:16px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1)}.cos-icd{border-color:color-mix(in srgb,var(--pr) 26%,var(--b2))}.cos-icd.is-w{border-color:color-mix(in srgb,var(--wn) 36%,var(--b2))}.cos-cdhc{gap:2px}.cos-ch{margin:0;font-size:14px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}.cos-pls{gap:3px}.cos-pr{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 10px;border-radius:var(--rs);transition:background .15s}.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 8%,transparent);box-shadow:inset 2.5px 0 0 var(--wn)}.cos-pr-i{width:18px;height:18px;flex:none;color:var(--c3)}.cos-pr-m{gap:2px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}.cos-pr-a{gap:4px;flex:none}.cos-pr-btn{width:28px;height:28px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-pr-btn:disabled{opacity:.45;cursor:default}.cos-go-ic{width:24px;height:24px;color:var(--c3);opacity:.7}.cos-ec{display:flex;flex-direction:column;align-items:center;gap:8px;padding:44px 24px;border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);text-align:center}.cos-ec.is-p{border-color:color-mix(in srgb,var(--wn) 28%,var(--b2))}.cos-ec-ic{width:44px;height:44px;border-radius:999px;background:var(--bg2);border:.5px solid var(--b2);color:var(--c2);margin-bottom:4px}.cos-ec.is-p .cos-ec-ic{color:var(--wn);background:color-mix(in srgb,var(--wn) 10%,var(--bg2))}.cos-et{margin:0;font-size:15px;line-height:22px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:8px;justify-content:center}.cos-st-box{border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden}.cos-st-tg{width:100%;justify-content:flex-start;gap:8px;padding:11px 16px;border:0;background:transparent;color:var(--c2);font:inherit;font-size:13px;font-weight:500;cursor:pointer}.cos-st-ic{width:16px;height:16px;color:var(--c3);flex:none}.cos-st-lb{color:var(--c2)}.cos-st-ls{padding:0 12px 12px;border-top:.5px solid var(--b2);padding-top:8px}.cos-wk-shell{display:grid;grid-template-columns:240px minmax(0,1fr);border-radius:var(--rl);border:.5px solid var(--b2);background:var(--bg1);overflow:hidden;min-height:420px}.cos-wk-nav{gap:10px;padding:12px;border-right:.5px solid var(--b2);background:var(--bg0)}.cos-wk-grp{gap:2px}.cos-wk-gl{padding:4px 8px 2px;font-size:11px;font-weight:600;color:var(--c3);text-transform:uppercase;letter-spacing:.03em}.cos-wk-it{width:100%;justify-content:flex-start;height:30px;padding:0 8px;border:0;border-radius:var(--rx);background:transparent;color:var(--c2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background .15s,color .15s}.cos-wk-it.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-wk-main{min-width:0}.cos-wk-hd{padding:10px 16px;border-bottom:.5px solid var(--b2);gap:10px;flex-wrap:nowrap}.cos-wk-hl{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}.cos-wk-mob{display:none;flex:none}.cos-wk-pk{max-width:200px;justify-content:space-between;gap:6px}.cos-wk-bc{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-wk-bd{padding:18px 22px 24px;min-width:0}.cos-md{max-width:72ch;font-size:13.5px;line-height:1.7}.cos-wk-pre{max-height:540px}.cos-wk-emp{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--c3)}.cos-pre{margin:0;padding:14px;border-radius:var(--rs);background:var(--bg0);border:.5px solid var(--b2);font-size:12px;line-height:1.55;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}.cos-mt{margin:0;color:var(--c3)}.cos-env-wrap{gap:14px}.cos-env-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px}.cos-env-item{gap:4px}.cos-env-k{font-size:11.5px;font-weight:500;color:var(--c3)}.cos-env-v{font-size:13px;color:var(--c1)}.cos-foc-box{gap:4px;padding-top:12px;border-top:.5px solid var(--b2)}.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b2)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}.cos-sb{justify-content:space-between;gap:8px;max-width:280px}.cos-sb.is-s{min-width:72px}.cos-mp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.cos-mp.is-c{justify-content:flex-end}.cos-mp-b{justify-content:space-between;gap:8px;max-width:260px}.cos-mp-e{justify-content:space-between;gap:6px;min-width:108px;max-width:170px}.cos-mp-f{flex:1 1 200px;max-width:100%;justify-content:space-between;gap:8px}.cos-mod-menu{max-height:min(340px,60dvh);overflow-y:auto}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-sws{display:flex;align-items:center;gap:8px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;border:0;cursor:pointer;padding:0;transition:transform .12s}.cos-swc[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg1),0 0 0 4px var(--c1);transform:scale(1.06)}.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);max-height:160px;overflow:auto}.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b3);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}.cos-dg{color:var(--er)}.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}@media (hover:hover){.cos-dtab:hover,.cos-wk-it:hover,.cos-pr:has(button.cos-pr-b):hover,.cos-k.is-lk:hover,.cos-mchip.is-lk:hover,.cos-pr-btn:hover:not(:disabled),.cos-st-tg:hover{background:var(--hv)}.cos-dtab:hover,.cos-wk-it:hover,.cos-pr-btn:hover:not(:disabled),.cos-mchip.is-lk:hover,.cos-st-tg:hover{color:var(--c1)}.cos-pr.is-w:has(button.cos-pr-b):hover{background:color-mix(in srgb,var(--wn) 13%,transparent)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@container (max-width:680px){.cos-wk-shell{grid-template-columns:minmax(0,1fr);min-height:320px}.cos-wk-nav,.cos-wk-bc{display:none}.cos-wk-mob{display:flex}.cos-wk-bd{padding:14px 16px 20px}}@media (max-width:600px){.cos-in{padding:14px 16px 32px;gap:14px}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}.cos-k+.cos-k{border-left:0}.cos-k:nth-child(even){border-left:.5px solid var(--b2)}.cos-k:nth-child(n+3){border-top:.5px solid var(--b2)}.cos-pr{padding:6px 8px}}@media (pointer:coarse){.cos-ta{font-size:16px}}`,
+        text: () => `.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--cf:var(--dsw-alias-card-fill);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-tc,.cos-kv,.cos-cnt,.cos-pr-s,.cos-env-v,.cos-wk-bc,.cos-mval,.cos-srh{font-variant-numeric:tabular-nums}.cos-pr-i,.cos-pr-btn,.cos-st-ic,.cos-ec-ic,.cos-go-ic,.cos-flt-clr{display:inline-flex;align-items:center;justify-content:center}.cos-dtab,.cos-pr-a,.cos-ftabs,.cos-ptg,.cos-mchip,.cos-cht,.cos-st-tg,.cos-wk-it{display:inline-flex;align-items:center}.cos-dt-l{display:inline-block;border-radius:999px;flex:none;width:10px;height:10px}.cos-mdt{display:inline-block;border-radius:999px;flex:none;width:6px;height:6px}.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-stxt,.cos-wk-it-l,.cos-wk-bc,.cos-env-v,.cos-mval{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}.cos-ptg:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible,.cos-dtab:focus-visible,.cos-k.is-lk:focus-visible,.cos-mchip.is-lk:focus-visible,.cos-pr-btn:focus-visible,.cos-st-tg:focus-visible,.cos-wk-it:focus-visible,.cos-flt-clr:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ptg{padding:0;border:0;background:transparent;border-radius:var(--rx);cursor:pointer}.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fd,.cos-pl,.cos-wk-nav,.cos-wk-grp,.cos-wk-main,.cos-env-wrap,.cos-env-item,.cos-foc-box{display:flex;flex-direction:column;min-width:0}.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}.cos-in{max-width:960px;margin:0 auto;padding:20px 28px 44px;gap:16px}.cos-db-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:.5px solid var(--b1)}.cos-dts{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}.cos-dts::-webkit-scrollbar{display:none}.cos-new-btn{flex:none}.cos-cdh,.cos-phd,.cos-sr,.cos-pban,.cos-wk-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-phd{align-items:flex-start;gap:16px}.cos-ptr,.cos-pa,.cos-cda,.cos-tgs,.cos-fr,.cos-ea,.cos-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-cda{gap:6px;flex:none}.cos-cht{gap:8px;min-width:0}.cos-cnt{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--hv);color:var(--c3);font-size:11.5px;font-weight:500;line-height:1}.cos-cnt.is-w{background:color-mix(in srgb,var(--wn) 14%,transparent);color:var(--wn)}.cos-cnt.is-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}.cos-dtab{flex:none;gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px;transition:background-color 120ms ease,color 120ms ease}.cos-dtab.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}.cos-tc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:16px;text-align:center}.cos-tc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}.cos-pid{gap:6px;flex:1 1 300px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}.cos-ps{margin:0;color:var(--c2);max-width:640px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-meta{gap:6px;margin-top:2px}.cos-mchip{gap:6px;max-width:280px;height:24px;padding:0 8px;border-radius:var(--rx);border:0;background:var(--cf);color:var(--c2);font:inherit;font-size:12px;line-height:1;transition:background-color 120ms ease,color 120ms ease}.cos-mchip.is-lk{cursor:pointer}.cos-mlbl{color:var(--c3);flex:none}.cos-pa{flex:none}.cos-tw{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.cos-seg{width:min(380px,100%)}.cos-ftabs{gap:4px}.cos-flt{position:relative;display:inline-flex;align-items:center;width:min(220px,100%)}.cos-flt-in{width:100%;font-size:12.5px}.cos-flt-clr{position:absolute;right:6px;width:20px;height:20px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-flt-kbd{position:absolute;right:8px;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:var(--rx);background:var(--hv);color:var(--c3);font:500 11px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);pointer-events:none}.cos-flt-emp{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:var(--rm);background:var(--cf);color:var(--c3);font-size:12.5px}.cos-flt-emp.is-in{padding:10px 8px;background:transparent}.cos-stk{gap:12px}.cos-pban{padding:10px 14px;border-radius:var(--rm);border:.5px solid color-mix(in srgb,var(--wn) 24%,transparent);background:color-mix(in srgb,var(--wn) 7%,var(--cf))}.cos-pban-t{font-size:12.5px;color:var(--c2)}.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:var(--rm);background:var(--cf);overflow:hidden}.cos-k{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left}.cos-k+.cos-k{border-left:.5px solid var(--b1)}.cos-k.is-lk{cursor:pointer;transition:background-color 120ms ease}.cos-kv{font-size:20px;line-height:26px;font-weight:600;color:var(--c1)}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}.cos-k.is-z .cos-kv{color:var(--c3);font-weight:500}.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}.cos-cd{gap:8px;padding:14px 16px;border-radius:var(--rm);background:var(--cf)}.cos-icd{background:color-mix(in srgb,var(--pr) 4%,var(--cf))}.cos-icd.is-w{background:color-mix(in srgb,var(--wn) 6%,var(--cf));box-shadow:inset 2px 0 0 var(--wn)}.cos-ucd{background:color-mix(in srgb,var(--ok) 5%,var(--cf));box-shadow:inset 2px 0 0 var(--ok)}.cos-cdhc{gap:2px}.cos-ch{margin:0;font-size:13.5px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}.cos-pls{gap:0}.cos-pls>div+div{border-top:.5px solid var(--b1)}.cos-pr{display:flex;align-items:center;gap:8px;min-height:42px;padding:6px 8px;border-radius:var(--rs);transition:background-color 120ms ease}.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 8%,transparent);box-shadow:inset 2px 0 0 var(--wn)}.cos-pr.is-foc{background:var(--hv);box-shadow:inset 2px 0 0 var(--pr)}.cos-pr.is-w.is-foc{background:color-mix(in srgb,var(--wn) 13%,transparent);box-shadow:inset 2.5px 0 0 var(--pr)}.cos-pr-i{width:18px;height:18px;flex:none;color:var(--c3)}.cos-pr-m{gap:2px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}.cos-pr-a{gap:4px;flex:none}.cos-pr-btn{width:28px;height:28px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-pr-btn:disabled{opacity:.45;cursor:default}.cos-go-ic{width:24px;height:24px;color:var(--c3);opacity:.7}.cos-ec{display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 20px;border-radius:var(--rm);background:var(--cf);text-align:center}.cos-ec.is-p{background:color-mix(in srgb,var(--wn) 6%,var(--cf))}.cos-ec-ic{width:38px;height:38px;border-radius:999px;background:var(--hv);color:var(--c2);margin-bottom:2px}.cos-ec.is-p .cos-ec-ic{color:var(--wn);background:color-mix(in srgb,var(--wn) 12%,transparent)}.cos-et{margin:0;font-size:14.5px;line-height:21px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:6px;justify-content:center}.cos-st-box{border-radius:var(--rm);background:var(--cf);overflow:hidden}.cos-st-tg{width:100%;justify-content:flex-start;gap:8px;padding:10px 16px;border:0;background:transparent;color:var(--c2);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-st-ic{width:16px;height:16px;color:var(--c3);flex:none}.cos-st-lb{color:var(--c2)}.cos-st-ls{padding:6px 12px 10px;border-top:.5px solid var(--b1)}.cos-wk-shell{display:grid;grid-template-columns:240px minmax(0,1fr);border-radius:var(--rm);border:.5px solid var(--b1);background:var(--bg1);overflow:hidden;min-height:400px}.cos-wk-nav{gap:10px;padding:12px;border-right:.5px solid var(--b1);background:var(--cf)}.cos-wk-grp{gap:2px}.cos-wk-gl{padding:4px 8px 2px;font-size:11px;font-weight:600;color:var(--c3);text-transform:uppercase;letter-spacing:.03em}.cos-wk-it{width:100%;justify-content:flex-start;height:30px;padding:0 8px;border:0;border-radius:var(--rx);background:transparent;color:var(--c2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-wk-it.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-wk-it.is-foc{box-shadow:inset 2px 0 0 var(--pr);background:var(--hv);color:var(--c1)}.cos-wk-main{min-width:0}.cos-wk-hd{padding:10px 16px;border-bottom:.5px solid var(--b1);gap:10px;flex-wrap:nowrap}.cos-wk-hl{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}.cos-wk-mob{display:none;flex:none}.cos-wk-pk{max-width:200px;justify-content:space-between;gap:6px}.cos-wk-bc{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-wk-bd{padding:18px 22px 24px;min-width:0}.cos-md{max-width:72ch;font-size:13.5px;line-height:1.7}.cos-wk-pre{max-height:540px}.cos-wk-emp{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:36px 20px;text-align:center;color:var(--c3)}.cos-pre{margin:0;padding:14px;border-radius:var(--rs);background:var(--dsw-alias-markdown-code-block,var(--bg0));font-size:12px;line-height:1.55;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}.cos-mt{margin:0;color:var(--c3)}.cos-env-wrap{gap:14px}.cos-env-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px}.cos-env-item{gap:4px}.cos-env-k{font-size:11.5px;font-weight:500;color:var(--c3)}.cos-env-v{font-size:13px;color:var(--c1)}.cos-foc-box{gap:4px;padding-top:12px;border-top:.5px solid var(--b1)}.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b1)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}.cos-sb{justify-content:space-between;gap:8px;max-width:280px}.cos-sb.is-s{min-width:72px}.cos-mp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.cos-mp.is-c{justify-content:flex-end}.cos-mp-b{justify-content:space-between;gap:8px;max-width:260px}.cos-mp-e{justify-content:space-between;gap:6px;min-width:108px;max-width:170px}.cos-mp-f{flex:1 1 200px;max-width:100%;justify-content:space-between;gap:8px}.cos-mod-menu{max-height:min(340px,60dvh);overflow-y:auto}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-sws{display:flex;align-items:center;gap:8px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;border:0;cursor:pointer;padding:0;transition:transform 120ms ease}.cos-swc[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg1),0 0 0 4px var(--c1);transform:scale(1.06)}.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b1);background:var(--bg0);max-height:160px;overflow:auto}.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}.cos-dg{color:var(--er)}.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}@media (hover:hover){.cos-dtab:hover,.cos-wk-it:hover,.cos-pr:has(button.cos-pr-b):hover,.cos-k.is-lk:hover,.cos-mchip.is-lk:hover,.cos-pr-btn:hover:not(:disabled),.cos-st-tg:hover,.cos-flt-clr:hover{background:var(--hv)}.cos-dtab:hover,.cos-wk-it:hover,.cos-pr-btn:hover:not(:disabled),.cos-mchip.is-lk:hover,.cos-st-tg:hover,.cos-flt-clr:hover{color:var(--c1)}.cos-pr.is-w:has(button.cos-pr-b):hover{background:color-mix(in srgb,var(--wn) 13%,transparent)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@container (max-width:680px){.cos-wk-shell{grid-template-columns:minmax(0,1fr);min-height:320px}.cos-wk-nav,.cos-wk-bc{display:none}.cos-wk-mob{display:flex}.cos-wk-bd{padding:14px 16px 20px}}@media (max-width:600px){.cos-in{padding:14px 16px 32px;gap:14px}.cos-flt{width:100%}.cos-flt-kbd{display:none}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}.cos-k+.cos-k{border-left:0}.cos-k:nth-child(even){border-left:.5px solid var(--b1)}.cos-k:nth-child(n+3){border-top:.5px solid var(--b1)}.cos-pr{padding:6px 8px}}@media (pointer:coarse){.cos-ta,.cos-flt-in input{font-size:16px}.cos-pr-btn{min-width:36px;min-height:36px}}@media (prefers-reduced-motion:reduce){.cos-dtab,.cos-mchip,.cos-flt-clr,.cos-k.is-lk,.cos-pr,.cos-pr-btn,.cos-st-tg,.cos-wk-it,.cos-swc{transition:none}}`,
       },
     },
   }),

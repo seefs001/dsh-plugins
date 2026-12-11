@@ -30,6 +30,16 @@ export function createRuntimeTracker(ctx, options = {}) {
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null
   const onChange = typeof options.onChange === 'function' ? options.onChange : null
 
+  const runningSince = new Map()
+
+  const resolveRunningSince = (sid, fallbackTs) => {
+    const existing = runningSince.get(sid)
+    if (Number.isFinite(existing)) return existing
+    const ts = Number.isFinite(fallbackTs) ? fallbackTs : Date.now()
+    setBoundedMap(runningSince, sid, ts, MAX_RUNTIME_ENTRIES)
+    return ts
+  }
+
   const getFriction = sid => {
     let cur = frictionBySession.get(sid)
     if (!cur) {
@@ -57,6 +67,7 @@ export function createRuntimeTracker(ctx, options = {}) {
 
   const trim = () => {
     trimMap(entries)
+    trimMap(runningSince)
     trimMap(pendingReady)
     trimMap(frictionBySession)
     trimMap(hydrated)
@@ -72,7 +83,16 @@ export function createRuntimeTracker(ctx, options = {}) {
   const setEntry = (sid, next) => {
     if (!sid || disposed) return
     const prev = entries.get(sid) ?? null
-    const updated = { ...next, updatedAt: Date.now() }
+    const now = Date.now()
+    let startedAt
+    if (next.state === 'running') {
+      startedAt = prev?.state === 'running' && Number.isFinite(prev.startedAt)
+        ? prev.startedAt
+        : resolveRunningSince(sid, now)
+    } else {
+      runningSince.delete(sid)
+    }
+    const updated = { ...next, ...(startedAt !== undefined ? { startedAt } : {}), updatedAt: now }
     entries.delete(sid)
     entries.set(sid, updated)
     if (next.state === 'running' && prev?.state !== 'running') {
@@ -263,22 +283,32 @@ export function createRuntimeTracker(ctx, options = {}) {
       const out = {}
       for (const sid of sessionIds) {
         if (!sid) continue
+        const cached = entries.get(sid)
         const att = bus.getAttention(sid)
         if (att) {
-          out[sid] = { state: 'needs_attention', reason: att.reason, detail: att.detail }
+          const attUpdatedAt = Number.isFinite(att.updatedAt) ? att.updatedAt : cached?.updatedAt
+          out[sid] = {
+            state: 'needs_attention',
+            reason: att.reason,
+            detail: att.detail,
+            ...(Number.isFinite(attUpdatedAt) ? { updatedAt: attUpdatedAt } : {}),
+          }
           continue
         }
         const live = agents?.get?.(sid)
         if (isRunning(sid, live)) {
-          out[sid] = { state: 'running' }
+          const startedAt = resolveRunningSince(sid, cached?.startedAt ?? cached?.updatedAt)
+          const updatedAt = Number.isFinite(cached?.updatedAt) ? cached.updatedAt : startedAt
+          out[sid] = { state: 'running', startedAt, updatedAt }
           continue
         }
-        const cached = entries.get(sid)
+        runningSince.delete(sid)
         if (cached) {
           out[sid] = {
             state: cached.state === 'running' ? 'idle' : cached.state,
             ...(cached.reason ? { reason: cached.reason } : {}),
             ...(cached.detail ? { detail: cached.detail } : {}),
+            ...(Number.isFinite(cached.updatedAt) ? { updatedAt: cached.updatedAt } : {}),
           }
         } else {
           out[sid] = { state: 'idle' }
@@ -310,9 +340,11 @@ export function createRuntimeTracker(ctx, options = {}) {
         }
         const live = agents?.get?.(sid)
         if (isRunning(sid, live)) {
-          out[sid] = { state: 'running', updatedAt }
+          const startedAt = resolveRunningSince(sid, cached?.startedAt ?? cached?.updatedAt ?? now)
+          out[sid] = { state: 'running', startedAt, updatedAt }
           continue
         }
+        runningSince.delete(sid)
         if (cached) {
           const stateVal = cached.state === 'running' ? 'idle' : cached.state
           const diag = stateVal === 'needs_attention' ? bus.getDiagnostics(sid) : null
@@ -392,6 +424,7 @@ export function createRuntimeTracker(ctx, options = {}) {
       disposed = true
       lifecycle.dispose()
       entries.clear()
+      runningSince.clear()
       pendingReady.clear()
       frictionBySession.clear()
       hydrated.clear()

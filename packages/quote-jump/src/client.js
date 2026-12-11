@@ -12,7 +12,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'quoteJump'
     const HIGHLIGHT = 'dsh-quote-jump'
-    const HIGHLIGHT_MS = 1800
+    const HIGHLIGHT_MS = 1600
+    const RETURN_PILL_ID = 'quote-jump'
     const PREFIX = 48
     const SKIP = '[data-quote-jump],script,style,textarea,[contenteditable="true"],[data-composer-seat],.katex-mathml,[data-text-interaction-exclude],.sr-only,[aria-hidden="true"]:not(.katex-html),button:not(code button)'
 
@@ -135,6 +136,41 @@ window.__ModuleLoader__.load({
       if (flashed !== null) { flashed.removeAttribute('data-dqj-flash'); flashed = null }
     }
 
+    function returnPillBus() {
+      if (typeof window === 'undefined') return null
+      if (!window.__DSH_RETURN_PILL__) {
+        const items = []
+        const layout = () => {
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i]
+            if (it.el?.isConnected) it.el.style.transform = i > 0 ? `translateY(${i * 36}px)` : ''
+          }
+        }
+        window.__DSH_RETURN_PILL__ = {
+          version: 1,
+          claim(id, el, dismiss) {
+            for (let i = items.length - 1; i >= 0; i--) {
+              if (items[i].id === id) items.splice(i, 1)
+            }
+            const entry = { id, el, dismiss }
+            items.unshift(entry)
+            layout()
+            return () => {
+              const idx = items.indexOf(entry)
+              if (idx >= 0) {
+                items.splice(idx, 1)
+                layout()
+              }
+            }
+          },
+          isTop(id) {
+            return items.length === 0 || items[0].id === id
+          },
+        }
+      }
+      return window.__DSH_RETURN_PILL__
+    }
+
     const RETURN_MS = 8000
     const RETURN_SLOP = 48
     let returnPill = null
@@ -145,6 +181,7 @@ window.__ModuleLoader__.load({
       clearTimeout(pill.timer)
       pill.scroller.removeEventListener('scroll', pill.onScroll)
       removeEventListener('keydown', pill.onKey)
+      pill.release?.()
       pill.el.remove()
     }
     function showReturn(scroller, origin) {
@@ -154,8 +191,15 @@ window.__ModuleLoader__.load({
       const el = document.createElement('button')
       el.type = 'button'
       el.className = 'dqj-return'
-      el.textContent = origin.labels.text
       el.title = origin.labels.hint
+      el.setAttribute('aria-label', origin.labels.hint)
+      const labelEl = document.createElement('span')
+      labelEl.textContent = origin.labels.text
+      const kbdEl = document.createElement('kbd')
+      kbdEl.className = 'dqj-return-kbd'
+      kbdEl.setAttribute('aria-hidden', 'true')
+      kbdEl.textContent = 'Esc'
+      el.append(labelEl, kbdEl)
       const minTop = innerWidth <= 768 ? 84 : 8
       el.style.top = `max(${Math.max(minTop, Math.round(box.top + 12))}px, calc(${minTop}px + env(safe-area-inset-top, 0px)))`
       el.style.right = `${Math.max(8, innerWidth - box.right + 16)}px`
@@ -163,13 +207,17 @@ window.__ModuleLoader__.load({
         dismissReturn()
         if (scroller.isConnected) scroller.scrollTop = origin.top
       }
+      const bus = returnPillBus()
       const pill = {
         el,
         scroller,
+        release: null,
         timer: setTimeout(dismissReturn, RETURN_MS),
         onScroll: () => { if (Math.abs(scroller.scrollTop - origin.top) < RETURN_SLOP) dismissReturn() },
         onKey: event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+          if (bus && !bus.isTop(RETURN_PILL_ID)) return
+          if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
           event.preventDefault()
           back()
         },
@@ -178,6 +226,7 @@ window.__ModuleLoader__.load({
       scroller.addEventListener('scroll', pill.onScroll, { passive: true })
       addEventListener('keydown', pill.onKey)
       document.body.appendChild(el)
+      pill.release = bus ? bus.claim(RETURN_PILL_ID, el, dismissReturn) : null
       returnPill = pill
     }
 
@@ -357,27 +406,29 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .dqj-wrap{display:inline-flex;align-items:center;max-width:100%;vertical-align:baseline}
-.dqj-trigger{display:inline-flex;align-items:center;min-width:0;max-width:300px;border-radius:var(--dsw-radius-sm);cursor:pointer;transition:opacity .12s}
+.dqj-trigger{display:inline-flex;align-items:center;min-width:0;max-width:300px;border-radius:var(--dsw-radius-xs,4px);cursor:pointer;transition:opacity 120ms ease,background-color 120ms ease}
 .dqj-trigger>span{display:inline-flex;min-width:0;max-width:100%}
 .dqj-trigger [data-quote-preview]{max-width:100%}
 @media (hover:hover){.dqj-trigger:hover [data-quote-preview]{background:var(--dsw-alias-interactive-bg-hover)}}
 .dqj-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.dqj-copy{display:inline-flex;flex:none;align-items:center;justify-content:center;width:22px;height:22px;margin:0 0 0 4px;padding:0;border:0;overflow:hidden;border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;opacity:.85;transition:opacity .12s,width .12s,margin-left .12s,background-color .12s,color .12s}
+.dqj-copy{display:inline-flex;flex:none;align-items:center;justify-content:center;width:22px;height:22px;margin:0 0 0 4px;padding:0;border:0;overflow:hidden;border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;opacity:.85;transition:opacity 120ms ease,width 120ms ease,margin-left 120ms ease,background-color 120ms ease,color 120ms ease}
 .dqj-copy[data-copied="true"]{opacity:1;color:var(--dsw-alias-state-success-primary)}
 @media (hover:hover){.dqj-copy{width:0;margin:0;opacity:0;pointer-events:none}.dqj-wrap:hover .dqj-copy,.dqj-wrap:focus-within .dqj-copy,.dqj-copy[data-copied="true"],.dqj-copy:focus-visible{width:22px;margin-left:4px;opacity:1;pointer-events:auto}.dqj-copy:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .dqj-copy:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.dqj-hint{display:inline-block;margin-left:6px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-state-error-primary)}
-.dqj-inline{color:var(--dsw-alias-label-secondary)}
+.dqj-hint{display:inline-block;margin-left:6px;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-state-error-primary)}
+.dqj-inline{display:inline-flex;align-items:center;gap:4px;line-height:20px;padding:0 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-card-fill);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 ::highlight(dsh-quote-jump){background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent);text-decoration-thickness:1.5px;text-underline-offset:2px}
-[data-dqj-flash]{border-radius:var(--dsw-radius-xs,4px);animation:dqj-flash 1800ms cubic-bezier(.22,1,.36,1) forwards}
-@keyframes dqj-flash{0%,28%{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}100%{background-color:transparent;box-shadow:0 0 0 6px transparent}}
-.dqj-return{position:fixed;z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
+[data-dqj-flash]{border-radius:var(--dsw-radius-xs,4px);background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);animation:dqj-flash 150ms ease-out}
+@keyframes dqj-flash{0%{background-color:transparent;box-shadow:0 0 0 4px transparent}100%{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent)}}
+.dqj-return{position:fixed;z-index:40;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer;transition:background-color 120ms ease,transform 120ms ease}
+.dqj-return-kbd{display:inline-flex;align-items:center;height:16px;padding:0 4px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-card-fill);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary);font-family:inherit;font-size:10px;line-height:1;font-variant-numeric:tabular-nums}
 @media (hover:hover){.dqj-return:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}}
 .dqj-return:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (max-width:768px){.dqj-trigger{max-width:calc(100vw - 64px)}.dqj-return{right:max(12px,env(safe-area-inset-right,0px))!important}}
+@media (max-width:600px),(hover:none),(pointer:coarse){.dqj-return-kbd{display:none}}
 @media (pointer:coarse){.dqj-copy{width:36px;height:36px}.dqj-return{min-height:36px;padding:0 14px}}
 @media (hover:hover) and (pointer:coarse){.dqj-copy{width:0;margin:0}.dqj-wrap:hover .dqj-copy,.dqj-wrap:focus-within .dqj-copy,.dqj-copy[data-copied="true"],.dqj-copy:focus-visible{width:36px;margin-left:4px}}
-@media (prefers-reduced-motion:reduce){.dqj-trigger,.dqj-copy{transition:none}[data-dqj-flash]{animation:none;background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}}
+@media (prefers-reduced-motion:reduce){.dqj-trigger,.dqj-copy,.dqj-return{transition:none}[data-dqj-flash]{animation:none}}
 ` },
     },
   }),
