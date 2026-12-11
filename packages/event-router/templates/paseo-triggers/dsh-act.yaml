@@ -63,7 +63,7 @@ run:
   continuation:
     mode: key
     key: "grok-act-${{ paseo.inputs.op }}"
-  title: "Grok Act ${{ paseo.inputs.op }} (${{ paseo.execution.id }})"
+  title: "Grok Act (${{ paseo.execution.id }})"
   max_runtime: 5m
   idle_timeout: 3m
   auto_archive: false
