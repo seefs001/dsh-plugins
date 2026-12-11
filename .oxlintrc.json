@@ -64,5 +64,17 @@
     "dsh/valid-client-host-contracts": "error",
     "dsh/no-inline-store-snapshot": "error",
     "dsh/no-nullable-number-coercion": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": [
+        "packages/*/src/**/*.{js,jsx,ts,tsx}",
+        "apps/docs/**/*.{js,jsx,ts,tsx}"
+      ],
+      "plugins": ["eslint", "typescript", "unicorn", "oxc", "react"],
+      "rules": {
+        "react-hooks/rules-of-hooks": "error"
+      }
+    }
+  ]
 }

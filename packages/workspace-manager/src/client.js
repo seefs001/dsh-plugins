@@ -1254,7 +1254,7 @@ window.__ModuleLoader__.load({
             if (!hook) {
               const subscribe = fn => source.subscribe(fn)
               const getSnapshot = () => source.getSnapshot()
-              hook = selector => selector(React.useSyncExternalStore(subscribe, getSnapshot))
+              hook = function useObservable(selector) { return selector(React.useSyncExternalStore(subscribe, getSnapshot)) }
               hookCache.set(source, hook)
             }
             return hook

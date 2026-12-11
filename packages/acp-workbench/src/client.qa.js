@@ -394,12 +394,9 @@ window.__ModuleLoader__.load({
         )
         const { expanded, toggle } = rowProps.useDisclosure()
         const { phase, block, inspect, sessionId, callId, useProjection } = rowProps
-        const answerable = typeof useProjection === 'function'
-          ? Boolean(useProjection('userQuestions', view => view?.active?.some(row => row.callId === callId) ?? false))
-          : false
-        const settled = typeof useProjection === 'function'
-          ? useProjection('userQuestions', view => view?.settled?.find(row => row.callId === callId))
-          : undefined
+        const useReadProjection = typeof useProjection === 'function' ? useProjection : () => undefined
+        const answerable = Boolean(useReadProjection('userQuestions', view => view?.active?.some(row => row.callId === callId) ?? false))
+        const settled = useReadProjection('userQuestions', view => view?.settled?.find(row => row.callId === callId))
         const rawArgs = ('kind' in block ? block.call?.argsRaw : block.argsRaw) ?? ''
         const questions = React.useMemo(() => parseQaQuestions(rawArgs), [rawArgs])
         const resultText = 'kind' in block ? resultTextOf(block) : null

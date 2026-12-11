@@ -337,7 +337,8 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
           const [busy, setBusy] = React.useState(false)
           const [confirmOpen, setConfirmOpen] = React.useState(false)
           const [preview, setPreview] = React.useState(null)
-          const anchorRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null }
+          const useSafeRef = typeof React.useRef === 'function' ? React.useRef : init => ({ current: init })
+          const anchorRef = useSafeRef(null)
           const [dockTier, setDockTier] = React.useState(0)
           const checkout = panel?.checkout?.state === 'ready' ? panel.checkout.checkout : null
           const hasChanges = sum != null && (sum.files > 0 || sum.omitted > 0)

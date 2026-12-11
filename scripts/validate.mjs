@@ -8,6 +8,7 @@ import {
   DEFAULT_CLIENT_MAX_BYTES,
   PACKAGES,
   ROOT,
+  smokeCheckClientAsyncChunks,
   smokeCheckClientBundle,
 } from './dsh-contract.mjs'
 import { LINT_ALLOWLISTS } from './oxlint-plugin.mjs'
@@ -302,6 +303,9 @@ for (const dir of packageDirs) {
         const stats = smokeCheckClientBundle(pkg, clientPath, lazyChunks)
         for (const slot of stats.registeredSlots) {
           runtimeSlots.push({ pkg: pkg.name, dir, ...slot })
+        }
+        if (lazyChunks.length > 0) {
+          await smokeCheckClientAsyncChunks(pkg, clientPath, lazyChunks)
         }
       } catch (error) {
         fail(id, `client smoke check failed: ${error instanceof Error ? error.message : String(error)}`)

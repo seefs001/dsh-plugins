@@ -544,7 +544,8 @@ window.__ModuleLoader__.load({
           const data = React.useSyncExternalStore(subscribe, () => shared)
           const permissions = useProjection('permissions')
           const auto = permissions?.currentValue === 'auto'
-          const blank = typeof useSession === 'function' ? Boolean(useSession(s => s?.blank)) : false
+          const useReadSession = typeof useSession === 'function' ? useSession : () => false
+          const blank = Boolean(useReadSession(s => s?.blank))
           const [open, setOpen] = React.useState(false)
           const log = useReviewLog(sessionId, auto && (!blank || open), open)
           const anchor = React.useRef(null)

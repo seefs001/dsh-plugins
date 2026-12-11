@@ -880,7 +880,8 @@ window.__ModuleLoader__.load({
 
         function SubagentWaitingDock({ sessionId, session, useSession, useWorkspaces }) {
           React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
-          const sessionRunning = typeof useSession === 'function' ? useSession(s => s?.running === true) : Boolean(session?.running)
+          const useReadSession = typeof useSession === 'function' ? useSession : () => Boolean(session?.running)
+          const sessionRunning = useReadSession(s => s?.running === true)
           const parentStatus = useParentStatus(sessionId)
           const archivedSessionIds = useWorkspaces?.(state => state.archivedSessionIds)
           const archivedIds = React.useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])

@@ -1150,7 +1150,8 @@ window.__ModuleLoader__.load({
         function ModelFavoritesToolView({ phase, block, inspect, useDisclosure }) {
           useLocaleSnap()
           const [localExpanded, setLocalExpanded] = React.useState(false)
-          const disclosure = typeof useDisclosure === 'function' ? useDisclosure() : null
+          const useReadDisclosure = typeof useDisclosure === 'function' ? useDisclosure : () => null
+          const disclosure = useReadDisclosure()
           const expanded = disclosure ? disclosure.expanded : localExpanded
           const toggle = disclosure ? disclosure.toggle : () => setLocalExpanded(v => !v)
           const settled = phase === 'result' && block && 'kind' in block

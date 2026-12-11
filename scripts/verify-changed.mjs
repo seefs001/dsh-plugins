@@ -11,6 +11,7 @@ import {
   DEFAULT_CLIENT_MAX_BYTES,
   PACKAGES,
   ROOT,
+  smokeCheckClientAsyncChunks,
   smokeCheckClientBundle,
   validateClientBundleHeader,
 } from './dsh-contract.mjs'
@@ -250,9 +251,15 @@ async function main() {
       const lazyChunks = built.filter(item => item.fileName !== 'client.js')
       try {
         const stats = smokeCheckClientBundle(pkg, entryPath, lazyChunks)
+        const asyncStats = lazyChunks.length > 0
+          ? await smokeCheckClientAsyncChunks(pkg, entryPath, lazyChunks)
+          : null
+        const asyncInfo = asyncStats
+          ? `, asyncRoots=${asyncStats.rootsMounted}, asyncChunks=${asyncStats.asyncChunksLoaded}`
+          : ''
         console.log(
           `  smoke   ✔ apply(ctx) ok | slots=${stats.slots}, labels=${stats.labels}, commands=${stats.commands},`
-          + ` stylesheets=${stats.stylesheets}, primitives=${stats.primitives}, chunks=${stats.chunksLoaded}`,
+          + ` stylesheets=${stats.stylesheets}, primitives=${stats.primitives}, chunks=${stats.chunksLoaded}${asyncInfo}`,
         )
       } catch (error) {
         failed = true

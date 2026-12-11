@@ -974,8 +974,14 @@ window.__ModuleLoader__.load({
             h('div', { ref: hostRef, className: 'cv-frame-wrap' }))
         }
 
-        const useCwd = (useSessions, sessionId) => (useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : '')
-        const useScheme = useTheme => (useTheme ? useTheme(s => s.active) : ctx.theme.getTheme()?.active)
+        const useCwd = (useSessions, sessionId) => {
+          const useReadSessions = typeof useSessions === 'function' ? useSessions : () => ''
+          return useReadSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? ''
+        }
+        const useScheme = useTheme => {
+          const useReadTheme = typeof useTheme === 'function' ? useTheme : () => ctx.theme.getTheme()?.active
+          return useReadTheme(s => s.active)
+        }
 
         function ComposerTrigger({ sessionId, useSessions }) {
           const t = useLocale()
@@ -1048,7 +1054,8 @@ window.__ModuleLoader__.load({
         function CanvasToolCard({ phase, block, inspect, useDisclosure }) {
           const t = useLocale()
           const [localExpanded, setLocalExpanded] = React.useState(false)
-          const disclosure = typeof useDisclosure === 'function' ? useDisclosure() : null
+          const useReadDisclosure = typeof useDisclosure === 'function' ? useDisclosure : () => null
+          const disclosure = useReadDisclosure()
           const expanded = disclosure ? disclosure.expanded : localExpanded
           const toggle = disclosure ? disclosure.toggle : () => setLocalExpanded(v => !v)
           const settled = phase === 'result' && block && 'kind' in block

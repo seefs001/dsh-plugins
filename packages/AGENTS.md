@@ -23,6 +23,7 @@
 | 客户端内联 `en`/`zh` 词典键集合一致；文本输入 `Enter`/`Escape` 须守卫 IME 组合态；非 HTTPS 兼容 `writeClipboard` / `crypto.randomUUID` | `dsh/locale-dict-parity`、`dsh/require-ime-guard`、`dsh/safe-non-https-apis` |
 | 服务端 `storageDomain.open()` 须含 `already-open` 有界重试；`setInterval` 服务端须 `.unref?.()` 且写流前判关闭、客户端须判 `document.hidden`；`async` 服务端禁同步 `fs.*Sync`；禁整表订阅会话与白名单外常驻 `EventSource` / `document.body` 观察器 | `dsh/safe-storage-domain-open`、`dsh/safe-intervals`、`dsh/no-server-hot-sync-fs`、`dsh/no-broad-session-subscription`、`dsh/no-new-always-on-observers` |
 | 各包独立内嵌的 `packages/*/lib/dsh-fs.js` 共享函数、`packages/*/lib/session-lifecycle.js`（`session-lifecycle.v1` 单例总线）、跨插件共享总线（自动发现全部 `panel-nav` 参与包并禁跨面板无参 `selectPanel()`、`getDshFsEventsBus`、`hashMenuBus`/`detectHash`、`pi-ai-hook`）及包内跨端镜像模板逻辑须逐字节语义一致；拦截散装 `turn/end` 状态追踪与在 `ctx.inject` 内注册单例 `*Owner` 锁释放 | `scripts/validate.mjs` |
+| 客户端组件与自定义 Hook 遵守 React Hooks 调用顺序（禁条件、早返回后或非 Hook 函数内调用 Hook）；多 chunk 插件在无 `require.syncChunk` 环境下首帧与异步分包就绪后二次渲染不得抛出 Hook 顺序错或未定义引用 | `react-hooks/rules-of-hooks`（`.oxlintrc.json`）、`scripts/dsh-contract.mjs`（`smokeCheckClientAsyncChunks`）、`scripts/validate.mjs` |
 | 客户端产物与源码一致、单包体积预算（`scripts/dsh-contract.mjs`）、全仓 `apply(ctx)`/槽位标签/懒分包烟雾检查、零跨包硬依赖、禁 `immediately: true`、白名单自动收紧、文档目录与插件计数同步 | `scripts/build-clients.mjs --check`、`scripts/validate.mjs`、`scripts/dsh-contract.mjs` |
 
 ## 宿主边界（人工判断要点）

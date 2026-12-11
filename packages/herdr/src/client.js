@@ -2223,7 +2223,8 @@ window.__ModuleLoader__.load({
 
         function HerdrToolRow({ phase, block, useDisclosure }) {
           const t = useT()
-          const disc = typeof useDisclosure === 'function' ? useDisclosure() : { expanded: false, toggle: () => {} }
+          const useReadDisclosure = typeof useDisclosure === 'function' ? useDisclosure : () => ({ expanded: false, toggle: () => {} })
+          const disc = useReadDisclosure()
           const settled = phase === 'result' && block && 'kind' in block
           const call = settled ? block.call : block
           let args = {}
@@ -2332,7 +2333,8 @@ window.__ModuleLoader__.load({
             bridgeStatus: s.bridgeStatus,
             coreStatus: s.coreStatus,
           }))
-          const cwd = typeof useProjection === 'function' ? useProjection('workingDirectory') : ''
+          const useReadProjection = typeof useProjection === 'function' ? useProjection : () => ''
+          const cwd = useReadProjection('workingDirectory')
           React.useEffect(() => {
             if (!sessionId || !inputActions) return undefined
             return store.registerInputActions(sessionId, inputActions)

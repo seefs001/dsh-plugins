@@ -241,7 +241,7 @@ function createReactStub() {
   }
 }
 
-function createSandbox() {
+function createSandbox({ fetchOffline = false } = {}) {
   const timeouts = new Set()
   const intervals = new Set()
 
@@ -315,6 +315,16 @@ function createSandbox() {
     removeEventListener() {}
   }
 
+  class StubEventSource {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+    }
+    addEventListener() {}
+    removeEventListener() {}
+    close() { this.readyState = 2 }
+  }
+
   const memStore = () => {
     const map = new Map()
     return {
@@ -346,15 +356,39 @@ function createSandbox() {
     execCommand: () => false,
   }
 
+  const stubFetch = async () => (fetchOffline
+    ? {
+      ok: false,
+      status: 503,
+      statusText: 'Smoke Offline',
+      headers: { get: () => 'application/json' },
+      json: async () => ({ error: 'smoke-offline' }),
+      text: async () => '',
+    }
+    : {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ ok: true }),
+      text: async () => '',
+    })
+  const stubPerformance = { now: () => Date.now() }
+  const stubNavigator = { userAgent: 'dsh-smoke', platform: 'MacIntel', language: 'en-US', clipboard: { writeText: async () => {} } }
+
   let registered = null
   const window = {
     __ModuleLoader__: {
       load(record) { registered = record },
     },
     document,
+    navigator: stubNavigator,
+    performance: stubPerformance,
+    fetch: stubFetch,
     location: { href: 'http://127.0.0.1:3080/', origin: 'http://127.0.0.1:3080', pathname: '/', search: '', hash: '' },
+    history: { pushState() {}, replaceState() {} },
     innerWidth: 1280,
     innerHeight: 800,
+    devicePixelRatio: 1,
     localStorage: memStore(),
     sessionStorage: memStore(),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
@@ -363,12 +397,28 @@ function createSandbox() {
     addEventListener() {},
     removeEventListener() {},
     dispatchEvent() { return true },
+    open: () => null,
+    close() {},
+    focus() {},
     requestAnimationFrame: () => 0,
     cancelAnimationFrame() {},
     setTimeout: trackedSetTimeout,
     clearTimeout: trackedClearTimeout,
     setInterval: trackedSetInterval,
     clearInterval: trackedClearInterval,
+    MutationObserver: StubObserver,
+    ResizeObserver: StubObserver,
+    IntersectionObserver: StubObserver,
+    BroadcastChannel: StubBroadcastChannel,
+    EventSource: StubEventSource,
+    AbortController,
+    AbortSignal,
+    CustomEvent,
+    Event,
+    URL,
+    URLSearchParams,
+    crypto,
+    queueMicrotask,
   }
 
   const sandbox = {
@@ -377,7 +427,8 @@ function createSandbox() {
     globalThis: window,
     document,
     console,
-    navigator: { userAgent: 'dsh-smoke', platform: 'MacIntel', language: 'en-US', clipboard: { writeText: async () => {} } },
+    navigator: stubNavigator,
+    performance: stubPerformance,
     localStorage: window.localStorage,
     sessionStorage: window.sessionStorage,
     HTMLElement: StubElement,
@@ -387,7 +438,8 @@ function createSandbox() {
     ResizeObserver: StubObserver,
     IntersectionObserver: StubObserver,
     BroadcastChannel: StubBroadcastChannel,
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '' }),
+    EventSource: StubEventSource,
+    fetch: stubFetch,
     requestAnimationFrame: () => 0,
     cancelAnimationFrame() {},
     setTimeout: trackedSetTimeout,
@@ -595,11 +647,11 @@ function createSmokeContext() {
         }
       },
       register(options, component) {
-        registeredSlots.push({ options: options ?? {}, component })
+        registeredSlots.push({ options: options ?? {}, component, isFactory: false })
         return () => {}
       },
       registerFactory(options, factory) {
-        registeredSlots.push({ options: options ?? {}, component: factory })
+        registeredSlots.push({ options: options ?? {}, component: factory, isFactory: true })
         return () => {}
       },
       entries: () => [],
@@ -619,12 +671,21 @@ function createSmokeContext() {
         return () => {}
       },
       bind: () => key => String(key),
-      getSnapshot: () => ({ locale: 'en', revision: 1 }),
-      getLocale: () => ({ locale: 'en', revision: 1 }),
+      getSnapshot: (() => {
+        const snap = { active: 'en', locale: 'en', revision: 1 }
+        return () => snap
+      })(),
+      getLocale: (() => {
+        const snap = { active: 'en', locale: 'en', revision: 1 }
+        return () => snap
+      })(),
       subscribe: () => () => {},
     },
     theme: {
-      getTheme: () => ({ active: { id: 'dark', colorScheme: 'dark' } }),
+      getTheme: (() => {
+        const snap = { active: { id: 'dark', colorScheme: 'dark' } }
+        return () => snap
+      })(),
       subscribe: () => () => {},
       overrideTokens: () => () => {},
     },
@@ -634,6 +695,7 @@ function createSmokeContext() {
       openRightbar() {},
       closeRightbar() {},
       activePanel: snapshotOf(null),
+      panelInfo: snapshotOf({ activePanelId: null }),
     },
     sidebarRight: {
       mounted: snapshotOf(undefined),
@@ -676,7 +738,7 @@ function createSmokeContext() {
       activeSessionId: snapshotOf(null),
     },
     workspaces: {
-      list: snapshotOf([]),
+      list: snapshotOf({ items: [], ids: [], byId: {} }),
       create: async () => ({ id: 'ws-smoke' }),
     },
     uiConversation: {
@@ -689,6 +751,9 @@ function createSmokeContext() {
       input: { for: () => null },
     },
     uiSession: {
+      adapter: {
+        current: snapshotOf({ key: 'smoke-session' }),
+      },
       sessionStatus: {
         useSessionStatus: selector => {
           if (typeof selector !== 'function') throw new TypeError('selector is not a function')
@@ -920,6 +985,799 @@ export function smokeCheckClientBundle(pkg, entryPath, lazyChunks = []) {
       stylesheetKeys: [...stylesheetOwners.keys()],
     }
   } finally {
+    smoke.disposeAll()
+    clearTimers()
+  }
+}
+
+function createHookCheckingReact() {
+  const ELEMENT_TYPE = Symbol.for('react.transitional.element')
+  const FRAGMENT_TYPE = Symbol.for('react.fragment')
+  const MEMO_TYPE = Symbol.for('react.memo')
+  const FORWARD_REF_TYPE = Symbol.for('react.forward_ref')
+  const CONTEXT_TYPE = Symbol.for('react.context')
+  const CONTEXT_PROVIDER_TYPE = Symbol.for('react.provider')
+  const MAX_TREE_DEPTH = 24
+  const MAX_RENDER_NODES = 400
+  const ELEMENT_PROP_KEYS = ['anchor', 'content', 'header', 'footer', 'trigger', 'icon']
+
+  let currentFiber = null
+  let idSeq = 0
+  let totalRenders = 0
+  const dirtyRoots = new Set()
+  const pendingLayoutEffects = []
+  const pendingEffects = []
+  const contextStack = new Map()
+
+  const depsEqual = (prev, next) => {
+    if (!Array.isArray(prev) || !Array.isArray(next)) return false
+    if (prev.length !== next.length) return false
+    for (let i = 0; i < prev.length; i += 1) {
+      if (!Object.is(prev[i], next[i])) return false
+    }
+    return true
+  }
+
+  const markRootDirty = fiber => {
+    if (fiber?.root && !fiber.root.unmounted) dirtyRoots.add(fiber.root)
+  }
+
+  const nextHookSlot = kind => {
+    if (!currentFiber) {
+      throw new Error(`Invalid hook call: React hook "${kind}" called outside of a component render`)
+    }
+    const idx = currentFiber.hookIndex
+    currentFiber.hookIndex += 1
+    if (!currentFiber.mounted) {
+      const slot = { kind, state: undefined, deps: undefined, cleanup: null, unsubscribe: null, subscribe: null }
+      currentFiber.hooks.push(slot)
+      return { slot, isMount: true, fiber: currentFiber }
+    }
+    if (idx >= currentFiber.hooks.length) {
+      throw new Error(
+        `React Error #310: Rendered more hooks than during the previous render in ${currentFiber.name}`
+        + ` (extra hook #${idx + 1}: ${kind}, previous render had ${currentFiber.hooks.length})`,
+      )
+    }
+    const slot = currentFiber.hooks[idx]
+    if (slot.kind !== kind) {
+      throw new Error(
+        `React Error #310: Hook order changed in ${currentFiber.name} at hook #${idx + 1}:`
+        + ` expected ${slot.kind}, got ${kind}`,
+      )
+    }
+    return { slot, isMount: false, fiber: currentFiber }
+  }
+
+  const flattenChildren = value => {
+    const out = []
+    const walk = item => {
+      if (item === null || item === undefined || typeof item === 'boolean') return
+      if (Array.isArray(item)) {
+        for (const sub of item) walk(sub)
+        return
+      }
+      out.push(item)
+    }
+    walk(value)
+    return out
+  }
+
+  const isValidElement = value => Boolean(value && typeof value === 'object' && ('$$typeof' in value ? value.$$typeof === ELEMENT_TYPE : 'type' in value && 'props' in value))
+
+  const createElement = (type, rawProps, ...children) => {
+    const props = rawProps ? { ...rawProps } : {}
+    const key = props.key ?? null
+    delete props.key
+    if (children.length === 1) props.children = children[0]
+    else if (children.length > 1) props.children = children
+    return { $$typeof: ELEMENT_TYPE, type, key, props }
+  }
+
+  const jsxFactory = (type, rawProps, key) => {
+    const props = rawProps ? { ...rawProps } : {}
+    const resolvedKey = key !== undefined ? key : (props.key ?? null)
+    delete props.key
+    return { $$typeof: ELEMENT_TYPE, type, key: resolvedKey, props }
+  }
+
+  const cloneElement = (el, rawProps, ...children) => {
+    const props = { ...el?.props, ...rawProps }
+    const key = rawProps?.key !== undefined ? rawProps.key : (el?.key ?? null)
+    delete props.key
+    if (children.length === 1) props.children = children[0]
+    else if (children.length > 1) props.children = children
+    return { $$typeof: ELEMENT_TYPE, type: el?.type, key, props }
+  }
+
+  class Component {
+    constructor(props) {
+      this.props = props
+      this.state = {}
+    }
+    setState(next) {
+      const patch = typeof next === 'function' ? next(this.state, this.props) : next
+      if (patch && typeof patch === 'object') this.state = { ...this.state, ...patch }
+      markRootDirty(this._fiber)
+    }
+    forceUpdate() {
+      markRootDirty(this._fiber)
+    }
+  }
+  Component.prototype.isReactComponent = {}
+
+  const react = {
+    Fragment: FRAGMENT_TYPE,
+    Component,
+    PureComponent: Component,
+    createElement,
+    cloneElement,
+    isValidElement,
+    Children: {
+      toArray: flattenChildren,
+      map: (children, fn) => flattenChildren(children).map((child, idx) => fn(child, idx)),
+      forEach: (children, fn) => { flattenChildren(children).forEach((child, idx) => fn(child, idx)) },
+      count: children => flattenChildren(children).length,
+      only: children => flattenChildren(children)[0] ?? null,
+    },
+    createContext(defaultValue) {
+      const ctx = { $$typeof: CONTEXT_TYPE, _currentValue: defaultValue, Provider: null }
+      ctx.Provider = { $$typeof: CONTEXT_PROVIDER_TYPE, _context: ctx }
+      return ctx
+    },
+    memo(type) {
+      return { $$typeof: MEMO_TYPE, type }
+    },
+    forwardRef(render) {
+      return { $$typeof: FORWARD_REF_TYPE, render }
+    },
+    useState(initial) {
+      const { slot, isMount, fiber } = nextHookSlot('useState')
+      if (isMount) {
+        slot.state = typeof initial === 'function' ? initial() : initial
+        slot.dispatch = next => {
+          const val = typeof next === 'function' ? next(slot.state) : next
+          if (!Object.is(val, slot.state)) {
+            slot.state = val
+            markRootDirty(fiber)
+          }
+        }
+      }
+      return [slot.state, slot.dispatch]
+    },
+    useReducer(reducer, initial, init) {
+      const { slot, isMount, fiber } = nextHookSlot('useReducer')
+      slot.reducer = reducer
+      if (isMount) {
+        slot.state = typeof init === 'function' ? init(initial) : initial
+        slot.dispatch = action => {
+          const val = slot.reducer(slot.state, action)
+          if (!Object.is(val, slot.state)) {
+            slot.state = val
+            markRootDirty(fiber)
+          }
+        }
+      }
+      return [slot.state, slot.dispatch]
+    },
+    useRef(initial) {
+      const { slot, isMount } = nextHookSlot('useRef')
+      if (isMount) slot.state = { current: initial }
+      return slot.state
+    },
+    useMemo(factory, deps) {
+      const { slot, isMount } = nextHookSlot('useMemo')
+      if (isMount || !depsEqual(slot.deps, deps)) {
+        slot.state = factory()
+        slot.deps = deps
+      }
+      return slot.state
+    },
+    useCallback(fn, deps) {
+      const { slot, isMount } = nextHookSlot('useCallback')
+      if (isMount || !depsEqual(slot.deps, deps)) {
+        slot.state = fn
+        slot.deps = deps
+      }
+      return slot.state
+    },
+    useEffect(fn, deps) {
+      const { slot, isMount, fiber } = nextHookSlot('useEffect')
+      if (isMount || !depsEqual(slot.deps, deps)) {
+        slot.deps = deps
+        pendingEffects.push({ fiber, slot, fn })
+      }
+    },
+    useLayoutEffect(fn, deps) {
+      const { slot, isMount, fiber } = nextHookSlot('useLayoutEffect')
+      if (isMount || !depsEqual(slot.deps, deps)) {
+        slot.deps = deps
+        pendingLayoutEffects.push({ fiber, slot, fn })
+      }
+    },
+    useInsertionEffect(fn, deps) {
+      const { slot, isMount, fiber } = nextHookSlot('useInsertionEffect')
+      if (isMount || !depsEqual(slot.deps, deps)) {
+        slot.deps = deps
+        pendingLayoutEffects.push({ fiber, slot, fn })
+      }
+    },
+    useImperativeHandle(ref, create, deps) {
+      const { slot, isMount } = nextHookSlot('useImperativeHandle')
+      if (isMount || !depsEqual(slot.deps, deps)) {
+        slot.deps = deps
+        const value = typeof create === 'function' ? create() : undefined
+        if (typeof ref === 'function') ref(value)
+        else if (ref && typeof ref === 'object') ref.current = value
+      }
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      const { slot, isMount, fiber } = nextHookSlot('useSyncExternalStore')
+      const snap = typeof getSnapshot === 'function' ? getSnapshot() : undefined
+      slot.state = snap
+      if (isMount || slot.subscribe !== subscribe) {
+        if (typeof slot.unsubscribe === 'function') {
+          try { slot.unsubscribe() } catch {}
+        }
+        slot.subscribe = subscribe
+        slot.unsubscribe = typeof subscribe === 'function'
+          ? subscribe(() => { markRootDirty(fiber) })
+          : null
+      }
+      return snap
+    },
+    useId() {
+      const { slot, isMount } = nextHookSlot('useId')
+      if (isMount) slot.state = `:smoke-${++idSeq}:`
+      return slot.state
+    },
+    useContext(ctx) {
+      if (!ctx) return null
+      const stack = contextStack.get(ctx)
+      return stack && stack.length > 0 ? stack[stack.length - 1] : (ctx._currentValue ?? null)
+    },
+    useTransition() {
+      nextHookSlot('useTransition')
+      return [false, fn => { if (typeof fn === 'function') fn() }]
+    },
+    useDeferredValue(value) {
+      nextHookSlot('useDeferredValue')
+      return value
+    },
+    useDebugValue() {
+      nextHookSlot('useDebugValue')
+    },
+  }
+
+  const jsxRuntime = {
+    Fragment: FRAGMENT_TYPE,
+    jsx: jsxFactory,
+    jsxs: jsxFactory,
+  }
+
+  const unmountFiber = fiber => {
+    if (!fiber) return
+    for (const child of fiber.children.values()) unmountFiber(child)
+    fiber.children.clear()
+    for (const slot of fiber.hooks) {
+      if (typeof slot.cleanup === 'function') {
+        try { slot.cleanup() } catch {}
+        slot.cleanup = null
+      }
+      if (typeof slot.unsubscribe === 'function') {
+        try { slot.unsubscribe() } catch {}
+        slot.unsubscribe = null
+      }
+    }
+    fiber.unmounted = true
+  }
+
+  const componentLabel = (type, fallback) => {
+    if (typeof type === 'function') return type.displayName || type.name || fallback
+    if (type && typeof type === 'object') {
+      if (type.$$typeof === MEMO_TYPE) return componentLabel(type.type, fallback)
+      if (type.$$typeof === FORWARD_REF_TYPE) return type.render?.displayName || type.render?.name || fallback
+    }
+    return fallback
+  }
+
+  const renderElement = (node, parentFiber, keyToken, depth, budget) => {
+    if (depth > MAX_TREE_DEPTH || budget.nodes >= MAX_RENDER_NODES) return
+    if (node === null || node === undefined || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') {
+      return
+    }
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) {
+        renderElement(node[i], parentFiber, `${keyToken}[${i}]`, depth, budget)
+      }
+      return
+    }
+    if (!isValidElement(node)) return
+    budget.nodes += 1
+
+    const { type, props = {}, key } = node
+    const slotKey = key !== null && key !== undefined ? `${keyToken}:k(${String(key)})` : keyToken
+
+    if (type === FRAGMENT_TYPE || typeof type === 'string') {
+      renderElement(props.children ?? node.children, parentFiber, `${slotKey}/c`, depth + 1, budget)
+      for (const propKey of ELEMENT_PROP_KEYS) {
+        if (isValidElement(props[propKey])) {
+          renderElement(props[propKey], parentFiber, `${slotKey}/p:${propKey}`, depth + 1, budget)
+        }
+      }
+      return
+    }
+
+    if (type && typeof type === 'object' && type.$$typeof === CONTEXT_PROVIDER_TYPE) {
+      const ctx = type._context
+      let stack = contextStack.get(ctx)
+      if (!stack) {
+        stack = []
+        contextStack.set(ctx, stack)
+      }
+      stack.push(props.value)
+      try {
+        renderElement(props.children, parentFiber, `${slotKey}/ctx`, depth + 1, budget)
+      } finally {
+        stack.pop()
+      }
+      return
+    }
+
+    let resolvedType = type
+    if (resolvedType && typeof resolvedType === 'object' && resolvedType.$$typeof === MEMO_TYPE) {
+      resolvedType = resolvedType.type
+    }
+
+    const isForwardRef = Boolean(resolvedType && typeof resolvedType === 'object' && resolvedType.$$typeof === FORWARD_REF_TYPE)
+    const isFuncComp = typeof resolvedType === 'function'
+    if (!isFuncComp && !isForwardRef) {
+      renderElement(props.children ?? node.children, parentFiber, `${slotKey}/u`, depth + 1, budget)
+      return
+    }
+
+    let childFiber = parentFiber.children.get(slotKey)
+    if (!childFiber || childFiber.type !== resolvedType) {
+      if (childFiber) unmountFiber(childFiber)
+      childFiber = {
+        type: resolvedType,
+        name: componentLabel(resolvedType, `${parentFiber.name} > child`),
+        root: parentFiber.root,
+        hooks: [],
+        hookIndex: 0,
+        mounted: false,
+        unmounted: false,
+        instance: null,
+        children: new Map(),
+      }
+      parentFiber.children.set(slotKey, childFiber)
+    }
+    parentFiber.seenChildren.add(slotKey)
+
+    const prevFiber = currentFiber
+    currentFiber = childFiber
+    childFiber.hookIndex = 0
+    childFiber.seenChildren = new Set()
+    let output
+    try {
+      totalRenders += 1
+      if (isForwardRef) {
+        output = resolvedType.render(props, props.ref ?? null)
+      } else if (resolvedType.prototype?.isReactComponent) {
+        if (!childFiber.instance) {
+          childFiber.instance = new resolvedType(props)
+          childFiber.instance._fiber = childFiber
+        } else {
+          childFiber.instance.props = props
+        }
+        output = childFiber.instance.render()
+      } else {
+        output = resolvedType(props)
+      }
+      if (childFiber.mounted && childFiber.hookIndex !== childFiber.hooks.length) {
+        throw new Error(
+          `React Error #310: Rendered fewer hooks than expected in ${childFiber.name}`
+          + ` (rendered ${childFiber.hookIndex}, previous render had ${childFiber.hooks.length})`,
+        )
+      }
+      childFiber.mounted = true
+    } finally {
+      currentFiber = prevFiber
+    }
+
+    renderElement(output, childFiber, '0', depth + 1, budget)
+
+    for (const [existingKey, existingChild] of childFiber.children) {
+      if (!childFiber.seenChildren.has(existingKey)) {
+        unmountFiber(existingChild)
+        childFiber.children.delete(existingKey)
+      }
+    }
+  }
+
+  const flushEffects = () => {
+    const runQueue = queue => {
+      while (queue.length > 0) {
+        const batch = queue.splice(0, queue.length)
+        for (const item of batch) {
+          if (item.fiber.unmounted || item.fiber.root?.unmounted) continue
+          if (typeof item.slot.cleanup === 'function') {
+            try { item.slot.cleanup() } catch {}
+            item.slot.cleanup = null
+          }
+          const cleanup = item.fn()
+          if (typeof cleanup === 'function') item.slot.cleanup = cleanup
+        }
+      }
+    }
+    runQueue(pendingLayoutEffects)
+    runQueue(pendingEffects)
+  }
+
+  const mountRoot = (label, ComponentType, props) => {
+    const root = {
+      label,
+      ComponentType,
+      props,
+      unmounted: false,
+      fiber: null,
+    }
+    root.fiber = {
+      type: Symbol('smoke.root'),
+      name: label,
+      root,
+      hooks: [],
+      hookIndex: 0,
+      mounted: false,
+      unmounted: false,
+      children: new Map(),
+      seenChildren: new Set(),
+    }
+    const render = () => {
+      if (root.unmounted) return
+      dirtyRoots.delete(root)
+      root.fiber.seenChildren = new Set()
+      const budget = { nodes: 0 }
+      renderElement(createElement(ComponentType, root.props), root.fiber, 'root', 0, budget)
+      for (const [k, child] of root.fiber.children) {
+        if (!root.fiber.seenChildren.has(k)) {
+          unmountFiber(child)
+          root.fiber.children.delete(k)
+        }
+      }
+    }
+    const unmount = () => {
+      if (root.unmounted) return
+      root.unmounted = true
+      dirtyRoots.delete(root)
+      unmountFiber(root.fiber)
+    }
+    root.render = render
+    root.unmount = unmount
+    return root
+  }
+
+  return {
+    react,
+    jsxRuntime,
+    mountRoot,
+    flushEffects,
+    consumeDirtyRoots: () => {
+      const list = [...dirtyRoots]
+      dirtyRoots.clear()
+      return list
+    },
+    getTotalRenders: () => totalRenders,
+  }
+}
+
+function buildSmokeSlotProps(entry, react) {
+  const options = entry.options ?? {}
+  const slotName = options.name ?? ''
+  const slotKey = options.key ?? 'smoke'
+  const sessionObj = {
+    id: 'smoke-session',
+    title: 'Smoke Session',
+    cwd: '/tmp',
+    blank: false,
+    running: false,
+    subagent: null,
+    removed: false,
+  }
+  const sessionsState = { ids: ['smoke-session'], byId: { 'smoke-session': sessionObj }, projectionsBySession: {} }
+  const themeState = { active: { id: 'dark', colorScheme: 'dark' } }
+  const convState = { views: new Map() }
+  const chatState = { turns: [], nodes: [] }
+  const workspacesState = { workspaces: [], archivedSessionIds: [] }
+  const statusMap = new Map()
+  const tabInfo = { tab: { id: 'smoke-tab', kind: slotKey, navigation: { params: {} } } }
+  const disclosure = { expanded: false, toggle: () => {} }
+  const inputState = { phase: 'idle', text: '', draftRev: 0 }
+  const contextMenu = { getTriggerProps: () => ({}) }
+
+  const baseProps = {
+    sessionId: 'smoke-session',
+    messageId: 'smoke-msg',
+    t: key => String(key),
+    locale: 'en',
+    size: 16,
+    cwd: '/tmp',
+    home: '/tmp',
+    openFile: () => {},
+    session: sessionObj,
+    useSession: sel => (typeof sel === 'function' ? sel(sessionObj) : sessionObj),
+    useSessions: sel => (typeof sel === 'function' ? sel(sessionsState) : sessionsState),
+    useSessionStatus: sel => (typeof sel === 'function' ? sel(statusMap) : statusMap),
+    useProjection: (_name, sel) => (typeof sel === 'function' ? sel(undefined) : undefined),
+    useAccess: () => true,
+    useTheme: sel => (typeof sel === 'function' ? sel(themeState) : themeState.active),
+    useDisclosure: () => disclosure,
+    useConversation: sel => (typeof sel === 'function' ? sel(convState) : convState),
+    useChat: sel => (typeof sel === 'function' ? sel(chatState) : chatState),
+    useWorkspaces: sel => (typeof sel === 'function' ? sel(workspacesState) : workspacesState),
+    useInput: sel => (typeof sel === 'function' ? sel(inputState) : inputState),
+    useContextMenu: () => contextMenu,
+    useTabInfo: () => tabInfo,
+    useDocumentPortal: () => null,
+    useHoverMarquee: () => ({}),
+    dismiss: () => {},
+    dismissOverlay: () => {},
+    clearSelection: () => {},
+    readText: () => '',
+    inspect: () => {},
+    renderFactorySlot: () => null,
+    inputState,
+    inputActions: { insertQuote: () => true, insertText: () => true, focus: () => {} },
+    onClose: () => {},
+    onOpenChange: () => {},
+    open: false,
+  }
+
+  if (slotName === 'tool.call.toolview') {
+    baseProps.phase = 'result'
+    baseProps.callId = 'smoke-call'
+    baseProps.toolName = slotKey
+    baseProps.block = {
+      kind: 'toolResult',
+      call: { id: 'smoke-call', name: slotKey, argsRaw: '{}' },
+      content: [],
+      isError: false,
+    }
+  } else if (slotName === 'conversation.chat.markdown.fence') {
+    baseProps.lang = slotKey
+    baseProps.code = '{}'
+    baseProps.meta = ''
+    baseProps.streaming = false
+    baseProps.children = null
+  } else if (slotName === 'conversation.chat.markdown.inline' || slotName === 'conversation.user.text.node') {
+    baseProps.node = { id: 'smoke-node', data: {} }
+    baseProps.data = {}
+    baseProps.text = ''
+    baseProps.children = null
+  } else if (slotName === 'conversation.chat.node') {
+    baseProps.node = { id: 'smoke-node', kind: slotKey, data: {} }
+    baseProps.turn = 1
+  } else if (slotName === 'conversation.chat.turnTail') {
+    baseProps.turn = 1
+    baseProps.turnIndex = 1
+    baseProps.nodes = []
+  }
+
+  if (typeof options.inject === 'function') {
+    const injected = options.inject('smoke-session')
+    if (injected && typeof injected === 'object') {
+      const { hooks, ...plain } = injected
+      Object.assign(baseProps, plain)
+      if (hooks && typeof hooks === 'object') {
+        for (const [key, source] of Object.entries(hooks)) {
+          if (key && typeof source?.subscribe === 'function' && typeof source.getSnapshot === 'function') {
+            const propName = `use${key[0].toUpperCase()}${key.slice(1)}`
+            baseProps[propName] = function useInjectedObservable(selector) {
+              const snap = react.useSyncExternalStore(
+                fn => source.subscribe(fn),
+                () => source.getSnapshot(),
+              )
+              return typeof selector === 'function' ? selector(snap) : snap
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return baseProps
+}
+
+export async function smokeCheckClientAsyncChunks(pkg, entryPath, lazyChunks = []) {
+  if (!Array.isArray(lazyChunks) || lazyChunks.length === 0) {
+    return { rootsMounted: 0, asyncChunksLoaded: 0, totalRenders: 0, loadedChunks: [] }
+  }
+
+  const accessedPrimitives = new Set()
+  const primitivesProxy = createPrimitivesProxy(accessedPrimitives)
+  const harness = createHookCheckingReact()
+  const { sandbox, getRegistered, resetRegistered, clearTimers } = createSandbox({ fetchOffline: true })
+
+  const loadRecord = filePath => {
+    resetRegistered()
+    vm.runInNewContext(readFileSync(filePath, 'utf8'), sandbox, { filename: filePath })
+    const rec = getRegistered()
+    if (!rec || typeof rec.factory !== 'function') {
+      throw new Error(`${filePath.slice(ROOT.length)} did not register a __ModuleLoader__ factory`)
+    }
+    return rec
+  }
+
+  const chunkDir = dirname(entryPath)
+  const chunkCache = new Map()
+  const pendingPromises = new Map()
+  const pendingQueue = []
+  const loadedChunkNames = new Set()
+
+  const loadChunkNow = fileName => {
+    if (chunkCache.has(fileName)) return chunkCache.get(fileName)
+    const fullPath = join(chunkDir, fileName)
+    const rec = loadRecord(fullPath)
+    if (rec.id !== pkg.name) {
+      throw new Error(`${fileName}: module id "${rec.id}" does not match "${pkg.name}"`)
+    }
+    const exports = rec.factory(requireFn)
+    chunkCache.set(fileName, exports)
+    loadedChunkNames.add(fileName)
+    return exports
+  }
+
+  const virtualStub = createVirtualStub()
+  const dockkitStub = createDockkitStub()
+  const requireFn = id => {
+    if (id === 'react') return harness.react
+    if (id === 'react/jsx-runtime') return harness.jsxRuntime
+    if (id === 'react-dom') return { createPortal: el => el }
+    if (id === PRIMITIVES_MODULE) return primitivesProxy
+    if (id === DOCKKIT_MODULE) return dockkitStub
+    if (id === VIRTUAL_MODULE) return virtualStub
+    if (id.startsWith('@deepseek-ai/')) return createHostModuleProxy()
+    throw new Error(`unexpected require("${id}")`)
+  }
+  requireFn.async = spec => {
+    if (typeof spec !== 'string' || !spec.startsWith('./')) {
+      return Promise.reject(new Error(`unexpected async chunk specifier "${spec}"`))
+    }
+    const fileName = spec.slice(2)
+    if (!CLIENT_CHUNK_RE.test(fileName)) {
+      return Promise.reject(new Error(`invalid package-local async chunk "${spec}"`))
+    }
+    if (chunkCache.has(fileName)) return Promise.resolve(chunkCache.get(fileName))
+    if (pendingPromises.has(fileName)) return pendingPromises.get(fileName)
+    let resolveFn
+    let rejectFn
+    const promise = new Promise((resolve, reject) => {
+      resolveFn = resolve
+      rejectFn = reject
+    })
+    pendingPromises.set(fileName, promise)
+    pendingQueue.push({ fileName, resolve: resolveFn, reject: rejectFn })
+    return promise
+  }
+
+  const smoke = createSmokeContext()
+  const roots = []
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  }
+
+  try {
+    const record = loadRecord(entryPath)
+    const plugin = record.factory(requireFn)
+    if (!plugin || typeof plugin !== 'object' || typeof plugin.apply !== 'function') {
+      throw new Error('factory() did not return a plugin object with apply(ctx)')
+    }
+    const allowed = normalizeInject(plugin.inject)
+    const guarded = guardContext(smoke.rawCtx, allowed)
+    plugin.apply(guarded)
+
+    const entries = []
+    for (const slot of smoke.registeredSlots) {
+      if (slot.isFactory || typeof slot.component !== 'function') continue
+      const label = `${slot.options.name ?? 'slot'}${slot.options.key ? `:${slot.options.key}` : (slot.options.id ? `#${slot.options.id}` : '')}`
+      entries.push({ label, component: slot.component, options: slot.options })
+    }
+    for (const tab of smoke.registeredTabs) {
+      if (typeof tab?.component !== 'function') continue
+      entries.push({
+        label: `sidebarRightTab:${tab.kind ?? tab.id ?? 'tab'}`,
+        component: tab.component,
+        options: { name: 'sidebarRightTab', key: tab.kind ?? tab.id ?? 'tab' },
+      })
+    }
+
+    for (const entry of entries) {
+      const props = buildSmokeSlotProps(entry, harness.react)
+      const root = harness.mountRoot(entry.label, entry.component, props)
+      roots.push(root)
+      try {
+        root.render()
+      } catch (error) {
+        throw new Error(`[async-smoke pre-load ${entry.label}] ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+      }
+    }
+
+    harness.flushEffects()
+
+    for (let preRound = 0; preRound < 3; preRound += 1) {
+      const dirty = harness.consumeDirtyRoots()
+      if (dirty.length === 0) break
+      for (const root of dirty) {
+        try {
+          root.render()
+        } catch (error) {
+          throw new Error(`[async-smoke pre-load rerender ${root.label}] ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+        }
+      }
+      harness.flushEffects()
+    }
+
+    for (let round = 0; round < 6; round += 1) {
+      if (pendingQueue.length === 0) break
+      const batch = pendingQueue.splice(0, pendingQueue.length)
+      for (const item of batch) {
+        pendingPromises.delete(item.fileName)
+        let exports
+        try {
+          exports = loadChunkNow(item.fileName)
+        } catch (error) {
+          item.reject(error)
+          throw new Error(`[async-smoke chunk ${item.fileName}] ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+        }
+        item.resolve(exports)
+      }
+      await flushMicrotasks()
+
+      const dirty = harness.consumeDirtyRoots()
+      const targets = dirty.length > 0 ? dirty : roots
+      for (const root of targets) {
+        try {
+          root.render()
+        } catch (error) {
+          throw new Error(`[async-smoke post-load ${root.label}] ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+        }
+      }
+      harness.flushEffects()
+      await flushMicrotasks()
+
+      for (let settle = 0; settle < 3; settle += 1) {
+        const moreDirty = harness.consumeDirtyRoots()
+        if (moreDirty.length === 0) break
+        for (const root of moreDirty) {
+          try {
+            root.render()
+          } catch (error) {
+            throw new Error(`[async-smoke settle ${root.label}] ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+          }
+        }
+        harness.flushEffects()
+        await flushMicrotasks()
+      }
+    }
+
+    for (const root of roots) {
+      try {
+        root.render()
+      } catch (error) {
+        throw new Error(`[async-smoke stability ${root.label}] ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+      }
+    }
+
+    return {
+      rootsMounted: roots.length,
+      asyncChunksLoaded: loadedChunkNames.size,
+      totalRenders: harness.getTotalRenders(),
+      loadedChunks: [...loadedChunkNames].toSorted(),
+    }
+  } finally {
+    for (const root of roots.toReversed()) {
+      try { root.unmount() } catch {}
+    }
     smoke.disposeAll()
     clearTimers()
   }

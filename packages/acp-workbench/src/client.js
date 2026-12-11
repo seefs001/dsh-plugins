@@ -4225,12 +4225,12 @@ window.__ModuleLoader__.load({
         }
 
         function useSubagentSlice(parentSessionId, { useSessions, useSessionStatus, acpSessions }) {
-          const storeSlice = typeof useSessions === 'function'
-            ? useSessions(state => selectSubagentStoreSlice(state, parentSessionId, acpSessions), equalSubagentStoreSlice)
-            : { rootProjection: null, parentCwd: '', ids: EMPTY, summaries: {}, nestedCounts: {}, childModelSelections: {} }
-          const runningMap = typeof useSessionStatus === 'function'
-            ? useSessionStatus(statuses => selectStatusMapSlice(statuses, storeSlice.ids), equalStatusMapSlice)
-            : null
+          const useReadSessions = typeof useSessions === 'function'
+            ? useSessions
+            : () => ({ rootProjection: null, parentCwd: '', ids: EMPTY, summaries: {}, nestedCounts: {}, childModelSelections: {} })
+          const storeSlice = useReadSessions(state => selectSubagentStoreSlice(state, parentSessionId, acpSessions), equalSubagentStoreSlice)
+          const useReadStatus = typeof useSessionStatus === 'function' ? useSessionStatus : () => null
+          const runningMap = useReadStatus(statuses => selectStatusMapSlice(statuses, storeSlice.ids), equalStatusMapSlice)
           return { ...storeSlice, runningMap }
         }
 
@@ -4291,7 +4291,8 @@ window.__ModuleLoader__.load({
 
         function UnifiedSubagentsPanelSection({ sessionId, dismissOverlay, useSessions, useSessionStatus, useAccess, renderFactorySlot }) {
           const tt = useT()
-          const canWrite = typeof useAccess === 'function' ? useAccess('session/prompt') : false
+          const useReadAccess = typeof useAccess === 'function' ? useAccess : () => false
+          const canWrite = useReadAccess('session/prompt')
           const archivedIds = useArchivedSessionIds()
           const view = useNative(sessionId)
           const acpSessions = view.data?.sessions ?? EMPTY
@@ -4624,7 +4625,8 @@ window.__ModuleLoader__.load({
             ? { live: true, settledMs: 0, sinceMs: startMs, fixedMs: null }
             : { live: false, settledMs: 0, sinceMs: null, fixedMs: Math.max(0, endMs - startMs) }
           const labelRef = React.useRef(null)
-          const marquee = typeof useHoverMarquee === 'function' ? useHoverMarquee(labelRef) : {}
+          const useMarquee = typeof useHoverMarquee === 'function' ? useHoverMarquee : () => ({})
+          const marquee = useMarquee(labelRef)
           const summaryId = React.useId()
           const command = task.command || task.label
           const labelEl = MarqueeText
@@ -4758,9 +4760,12 @@ window.__ModuleLoader__.load({
         function ChildSubagentHeaderAction({ sessionId, useSessions, useSession, useAccess }) {
           const tt = useT()
           const archivedIds = useArchivedSessionIds()
-          const address = typeof useSession === 'function' ? useSession(snapshot => snapshot?.subagent?.address) : undefined
-          const resolved = typeof useSessions === 'function'
-            ? useSessions(state => {
+          const useReadSession = typeof useSession === 'function' ? useSession : () => undefined
+          const address = useReadSession(snapshot => snapshot?.subagent?.address)
+          const useReadSessions = typeof useSessions === 'function'
+            ? useSessions
+            : () => ({ parentId: address?.childSessionId === sessionId ? address.parentSessionId : undefined, displayName: sessionId, isSubagentOrigin: false })
+          const resolved = useReadSessions(state => {
               const summary = state?.byId?.[sessionId]
               let resolvedParent = address?.childSessionId === sessionId ? address.parentSessionId : undefined
               if (!resolvedParent && summary?.origin === 'subagent') resolvedParent = summary.parentId
@@ -4787,17 +4792,15 @@ window.__ModuleLoader__.load({
                 displayName: catalogEntry?.label || summary?.title || catalogEntry?.name || sessionId,
                 isSubagentOrigin: summary?.origin === 'subagent',
               }
-            }, shallowEqual)
-            : { parentId: address?.childSessionId === sessionId ? address.parentSessionId : undefined, displayName: sessionId, isSubagentOrigin: false }
+          }, shallowEqual)
           const [busy, setBusy] = React.useState(false)
           const [error, setError] = React.useState('')
 
           const { parentId, displayName, isSubagentOrigin } = resolved
           const isChild = Boolean(address || isSubagentOrigin || parentId)
           const isArchived = archivedIds.has(sessionId)
-          const accessAllowed = typeof useAccess === 'function'
-            ? useAccess(isArchived ? 'workspace/unarchiveSession' : 'workspace/archiveSession') !== false
-            : true
+          const useReadAccess = typeof useAccess === 'function' ? useAccess : () => true
+          const accessAllowed = useReadAccess(isArchived ? 'workspace/unarchiveSession' : 'workspace/archiveSession') !== false
           if (!isChild || !accessAllowed || !canToggleSubagentArchive(sessionId, isArchived)) return null
 
           const onClick = async () => {
@@ -5412,7 +5415,8 @@ window.__ModuleLoader__.load({
         }
 
         function NativePermissionGuard({ sessionId, useProjection }) {
-          const modelSelection = projectedModelOf(typeof useProjection === 'function' ? useProjection('modelSelection') : undefined)
+          const useReadProjection = typeof useProjection === 'function' ? useProjection : () => undefined
+          const modelSelection = projectedModelOf(useReadProjection('modelSelection'))
           if (typeof modelSelection?.provider === 'string') {
             if (!modelSelection.provider.startsWith('acp-')) return null
             return h('span', { className: 'aw-acp-permission-guard', 'data-acp-permission-hidden': 'true', hidden: true, 'aria-hidden': true })
@@ -5425,7 +5429,8 @@ window.__ModuleLoader__.load({
 
         function NativeModelControls({ sessionId, useAccess, useProjection }) {
           const tt = useT()
-          const modelSelection = projectedModelOf(typeof useProjection === 'function' ? useProjection('modelSelection') : undefined)
+          const useReadProjection = typeof useProjection === 'function' ? useProjection : () => undefined
+          const modelSelection = projectedModelOf(useReadProjection('modelSelection'))
           const modelKey = modelSelection ? `${modelSelection.provider ?? ''}/${modelSelection.model ?? ''}` : undefined
           const view = useNative(sessionId, modelKey)
           const canWrite = useAccess('session/prompt')

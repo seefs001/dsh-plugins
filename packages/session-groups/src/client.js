@@ -957,24 +957,25 @@ window.__ModuleLoader__.load({
           }
           return pageModPromise ?? Promise.resolve(null)
         }
-        function LazyGroupsPage(props) {
-          if (typeof require.syncChunk === 'function') {
+        const LazyGroupsPage = typeof require.syncChunk === 'function'
+          ? function SyncGroupsPage(props) {
             const Comp = initPageMod(require.syncChunk('./client.page.js'))?.GroupsPage ?? null
             return Comp ? Comp(props) : null
           }
-          const [err, setErr] = React.useState(null)
-          const [, setTick] = React.useState(0)
-          React.useEffect(() => {
-            if (pageModCache) return undefined
-            const onReady = () => setTick(n => n + 1)
-            pageModListeners.add(onReady)
-            loadPageMod()?.catch(e => setErr(e?.message || t('loadFailed')))
-            return () => pageModListeners.delete(onReady)
-          }, [])
-          const Comp = pageModCache?.GroupsPage ?? null
-          if (Comp) return h(Comp, props)
-          return h('div', { style: { padding: 24, color: err ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' } }, err || t('loading'))
-        }
+          : function AsyncGroupsPage(props) {
+            const [err, setErr] = React.useState(null)
+            const [, setTick] = React.useState(0)
+            React.useEffect(() => {
+              if (pageModCache) return undefined
+              const onReady = () => setTick(n => n + 1)
+              pageModListeners.add(onReady)
+              loadPageMod()?.catch(e => setErr(e?.message || t('loadFailed')))
+              return () => pageModListeners.delete(onReady)
+            }, [])
+            const Comp = pageModCache?.GroupsPage ?? null
+            if (Comp) return h(Comp, props)
+            return h('div', { style: { padding: 24, color: err ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' } }, err || t('loading'))
+          }
 
         const useConversationActive = () => React.useSyncExternalStore(
           subscribePanelInfo,
