@@ -59,11 +59,12 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 
 ### 4. 会话工具选择器与 MCP
 
-在空白 `pi` 会话中点击 **Tools** 打开选择器（首轮开始后锁定）：
+在空白 `pi` 会话中点击 **工具** 打开选择器。第一轮开始后，当前对话的工具选择会锁定。
 
-- 支持 **精简视图**（按分组开关）与 **逐个设置**（支持搜索与「只看已保留」）。
-- **设为默认** 会将与预设默认值的差异保存到 `pi_tools_defaults`（同时单向只读导出到 `~/.dsh/ro/config/pi-tools-defaults.json`），对之后新建的 `pi` 会话生效。
-- **刷新 MCP** 重启已桥接的 MCP 服务器并重新拉取工具目录。默认 `mcpServers: ['*']`、`mcpExposure: codemode`，自动接入所有全局 DSH MCP 命名空间（包括 `dsh-pi-mcp` 同步的服务）。
+- **精简视图** 可按组开关。切换到 **逐个设置** 可按名称搜索，筛选后的全选和清空只作用于当前匹配项。
+- 默认模式下，**工具搜索** 只能查找 MCP 工具。若选择了 MCP 工具但未启用 **运行脚本**，请点击提示中的 **启用运行脚本** 或取消选择这些工具，再保存。
+- **更多工具操作** 中的 **设为默认** 会将与预设默认值的差异保存到 `pi_tools_defaults`（同时单向只读导出到 `~/.dsh/ro/config/pi-tools-defaults.json`），对之后新建的 `pi` 会话生效。
+- **更多工具操作** 中的 **刷新 MCP** 重启已桥接的 MCP 服务器并重新拉取工具目录。默认 `mcpServers: ['*']`、`mcpExposure: codemode`，自动接入所有全局 DSH MCP 命名空间（包括 `dsh-pi-mcp` 同步的服务）。
 
 ## 配置项
 

@@ -25,9 +25,7 @@ window.__ModuleLoader__.load({
       searchWeb: 'Web',
       searchHosted: 'Hosted search',
       searchSources: '{n} sources',
-      searchStopped: 'Stopped',
       searchInspect: 'Inspect',
-      searchError: 'Error',
       title: 'Web access',
       hint: 'Choose a Responses model for each search tool and set where Grok searches.',
       grokTitle: 'Grok search',
@@ -61,9 +59,7 @@ window.__ModuleLoader__.load({
       searchWeb: '网页',
       searchHosted: '托管搜索',
       searchSources: '{n} 个来源',
-      searchStopped: '已中止',
       searchInspect: '查看',
-      searchError: '错误',
       title: '联网搜索',
       hint: '为每个搜索工具选择 Responses 模型，并设置 Grok 的搜索范围。',
       grokTitle: 'Grok 搜索',
@@ -195,11 +191,12 @@ window.__ModuleLoader__.load({
           const expandable = hasWebResult || hasErrorBody
           const open = expanded && expandable
 
-          const errorLine = parsed.state === 'error' && parsed.text ? firstLine(parsed.text) : ''
-          const showErrorBadge = parsed.state === 'error' && Boolean(parsed.query && errorLine)
-          const summaryIsError = parsed.state === 'error' && !parsed.query && Boolean(errorLine)
+          const status = parsed.state === 'ok' ? '' : ct(parsed.state === 'error' ? 'row.failed' : `row.${parsed.state}`)
+          const errorLine = parsed.state === 'error' ? firstLine(parsed.text.trim()) || status : ''
+          const showErrorBadge = parsed.state === 'error' && Boolean(parsed.query)
+          const summaryIsError = parsed.state === 'error' && !parsed.query
           let summary = parsed.query
-          if (parsed.state === 'stopped') summary = t('searchStopped')
+          if (parsed.state === 'stopped') summary = status
           else if (summaryIsError) summary = errorLine
           const settledWithCue = parsed.state === 'error' || parsed.state === 'stopped'
           const suffix = settledWithCue ? '' : [
@@ -208,6 +205,7 @@ window.__ModuleLoader__.load({
           ].filter(Boolean).join(' · ')
 
           return h('div', { className: 'wa-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': parsed.state },
+            status && status !== summary && status !== errorLine ? h('span', { className: 'wa-row-status' }, status) : null,
             h(DisclosureRow, {
               rowClassName: 'wa-tool-row',
               icon: h(IconGlobeOutlineRegular, { size: 14 }),
@@ -465,6 +463,7 @@ label.wa-row:has(:disabled){cursor:default}
 @media (pointer:coarse){.wa button:not([role=switch]),label.wa-row{min-height:44px}.wa-select-btn.wa-select-btn{font-size:16px}}
 .wa-card{display:flex;flex-direction:column}
 .wa-tool-row{min-width:0}
+.wa-row-status{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wa-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-caption)}
 .wa-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .wa-summary.wa-err{color:var(--dsw-alias-state-error-primary)}

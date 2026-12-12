@@ -5156,9 +5156,7 @@ window.__ModuleLoader__.load({
             onContextMenu: onContextMenu ? e => onContextMenu(e, sub) : undefined,
           },
           h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
-            Checkbox
-              ? h(Checkbox, { checked: subDone, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })
-              : h('input', { type: 'checkbox', checked: subDone, 'aria-label': sub.title, onChange: () => onToggleSubtask?.(sub) })),
+            h(Checkbox, { checked: subDone, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })),
           h('span', { className: 'tbp-card-sub-id' }, subIdent),
           h('button', {
             type: 'button',
@@ -6535,9 +6533,7 @@ window.__ModuleLoader__.load({
                   onClick: () => toggleLabel(lbl.id),
                 }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null,
             sessionId ? h('div', { className: 'tbp-bind-row' },
-              Checkbox
-                ? h(Checkbox, { checked: bind, disabled: busy, label: t('genBindThis'), onChange: v => { bindTouched.current = true; setBind(v) } })
-                : h('label', { className: 'tbp-bind-fallback' }, h('input', { type: 'checkbox', checked: bind, disabled: busy, onChange: e => { bindTouched.current = true; setBind(e.target.checked) } }), t('genBindThis')),
+              h(Checkbox, { checked: bind, disabled: busy, label: t('genBindThis'), onChange: v => { bindTouched.current = true; setBind(v) } }),
               activeTask && bind ? h('p', { className: 'tbp-bind-hint' }, tf('bindReplaceHint', { id: api.taskIdent(state, activeTask) })) : null) : null)
             : h(React.Fragment, null,
               noteChoices.length === 0 ? h('p', { className: 'tbp-composer-loading' }, t('noTasks'))
@@ -7143,9 +7139,7 @@ window.__ModuleLoader__.load({
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
           subtaskCount > 0 ? h(React.Fragment, null,
             h('span', { style: { fontSize: 12, color: 'var(--tbp-t2)' } }, t('deleteTaskSubtasksHint')),
-            Checkbox
-              ? h(Checkbox, { checked: cascade, disabled: busy, onChange: setCascade, label: tf('deleteTaskCascade', { n: subtaskCount }) })
-              : null) : null) : null)
+            h(Checkbox, { checked: cascade, disabled: busy, onChange: setCascade, label: tf('deleteTaskCascade', { n: subtaskCount }) })) : null) : null)
       }
 
       function ManageModal({ state, initialScopeProjectId, onClose, showToast }) {
@@ -12141,9 +12135,7 @@ window.__ModuleLoader__.load({
                   className: 'tbp-sub-drag-handle',
                   'aria-hidden': true,
                 }, IconDragDotsFillRegular ? h(IconDragDotsFillRegular, { size: 12 }) : '⋮⋮'), 'top') : null,
-                Checkbox
-                  ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) })
-                  : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => void toggleSubtask(sub) }),
+                h(Checkbox, { checked: done, disabled: busy, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) }),
                   h(SearchableSelectMenu, {
                     align: 'start',
                     selectedId: sub.statusId,
@@ -15042,9 +15034,7 @@ window.__ModuleLoader__.load({
                   onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, sub) : undefined,
                 },
                 h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
-                  Checkbox
-                    ? h(Checkbox, { checked: subDone, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })
-                    : h('input', { type: 'checkbox', checked: subDone, 'aria-label': sub.title, onChange: () => onToggleSubtask?.(sub) })),
+                  h(Checkbox, { checked: subDone, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })),
                 h('span', { className: 'tbp-card-sub-id' }, subIdent),
                 h('button', {
                   type: 'button',
@@ -19712,9 +19702,7 @@ window.__ModuleLoader__.load({
                                       onContextMenu: e => openTaskContextMenu(e, sub),
                                     },
                                     h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
-                                      Checkbox
-                                        ? h(Checkbox, { checked: subDone, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => handleToggleSubtask(sub) })
-                                        : h('input', { type: 'checkbox', checked: subDone, 'aria-label': sub.title, onChange: () => handleToggleSubtask(sub) })),
+                                      h(Checkbox, { checked: subDone, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => handleToggleSubtask(sub) })),
                                     h(PortalMenu, {
                                       selectedId: sub.statusId,
                                       items: subStages.map(s => ({
@@ -20813,21 +20801,13 @@ window.__ModuleLoader__.load({
             }, h(IconPlusOutlineRegular, { size: 12 }), t('genAddSubtask'))),
           list.length > 0 ? h('div', { className: 'tbp-gen-sublist' },
             list.map((sub, si) => h('div', { key: sub.key, className: `tbp-gen-subrow${sub.selected ? '' : ' is-off'}` },
-              Checkbox
-                ? h(Checkbox, {
-                  className: 'tbp-gen-ck',
-                  checked: sub.selected,
-                  disabled: submitting,
-                  label: sub.title || t('genSubtaskPh'),
-                  onChange: v => setList(prev => prev.map((x, j) => (j === si ? { ...x, selected: v } : x))),
-                })
-                : h('input', {
-                  type: 'checkbox',
-                  checked: sub.selected,
-                  disabled: submitting,
-                  'aria-label': sub.title || t('genSubtaskPh'),
-                  onChange: e => setList(prev => prev.map((x, j) => (j === si ? { ...x, selected: e.target.checked } : x))),
-                }),
+              h(Checkbox, {
+                className: 'tbp-compact-check',
+                checked: sub.selected,
+                disabled: submitting,
+                label: sub.title || t('genSubtaskPh'),
+                onChange: v => setList(prev => prev.map((x, j) => (j === si ? { ...x, selected: v } : x))),
+              }),
               h(Input, {
                 className: 'tbp-input tbp-gen-sub-in',
                 value: sub.title,
@@ -20866,21 +20846,13 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'tbp-sec-cnt', style: { marginLeft: 6 } }, `${list.filter(l => l.selected).length}/${list.length}`))),
             h('div', { className: 'tbp-gen-linklist' },
               list.map((lnk, li) => h('div', { key: lnk.key, className: `tbp-gen-linkrow${lnk.selected ? '' : ' is-off'}` },
-                Checkbox
-                  ? h(Checkbox, {
-                    className: 'tbp-gen-ck',
-                    checked: lnk.selected,
-                    disabled: submitting,
-                    label: lnk.title || lnk.ref,
-                    onChange: v => setList(prev => prev.map((x, j) => (j === li ? { ...x, selected: v } : x))),
-                  })
-                  : h('input', {
-                    type: 'checkbox',
-                    checked: lnk.selected,
-                    disabled: submitting,
-                    'aria-label': lnk.title || lnk.ref,
-                    onChange: e => setList(prev => prev.map((x, j) => (j === li ? { ...x, selected: e.target.checked } : x))),
-                  }),
+                h(Checkbox, {
+                  className: 'tbp-compact-check',
+                  checked: lnk.selected,
+                  disabled: submitting,
+                  label: lnk.title || lnk.ref,
+                  onChange: v => setList(prev => prev.map((x, j) => (j === li ? { ...x, selected: v } : x))),
+                }),
                 h(ResourceIcon, { kind: lnk.kind, subtype: lnk.subtype, size: 14 }),
                 h('div', { className: 'tbp-gen-link-txt' },
                   h('span', { className: 'tbp-gen-link-title' }, lnk.title),
@@ -20912,22 +20884,13 @@ window.__ModuleLoader__.load({
               }, `+ ${t('genNewLabelPrefix')}${nl.name}`))))
         }
 
-        const renderSubtasksOption = disabled => (Checkbox
-          ? h(Checkbox, {
-            className: 'tbp-gen-subopt',
-            checked: includeSubtasks,
-            disabled,
-            label: t('genSubtasksLabel'),
-            onChange: v => { subtasksTouchedRef.current = true; setIncludeSubtasks(v) },
-          })
-          : h('label', { className: 'tbp-gen-chk-lbl tbp-gen-subopt' },
-            h('input', {
-              type: 'checkbox',
-              checked: includeSubtasks,
-              disabled,
-              onChange: e => { subtasksTouchedRef.current = true; setIncludeSubtasks(e.target.checked) },
-            }),
-            t('genSubtasksLabel')))
+        const renderSubtasksOption = disabled => h(Checkbox, {
+          className: 'tbp-gen-subopt',
+          checked: includeSubtasks,
+          disabled,
+          label: t('genSubtasksLabel'),
+          onChange: v => { subtasksTouchedRef.current = true; setIncludeSubtasks(v) },
+        })
 
         const sp14 = IconSparkleRegular ? h(IconSparkleRegular, { size: 14 }) : null
         const modalTitle = view === 'ready' && draft?.kind === 'update'
@@ -21108,21 +21071,13 @@ window.__ModuleLoader__.load({
                         'data-active': idx === curCreateIdx ? 'true' : undefined,
                         'data-excluded': !tk.selected ? 'true' : undefined,
                       },
-                      Checkbox
-                        ? h(Checkbox, {
-                          className: 'tbp-gen-ck',
-                          checked: tk.selected,
-                          disabled: submitting,
-                          label: tk.title || tf('genTaskNum', { n: idx + 1 }),
-                          onChange: v => toggleCreateSelected(idx, v),
-                        })
-                        : h('input', {
-                          type: 'checkbox',
-                          checked: tk.selected,
-                          disabled: submitting,
-                          'aria-label': tk.title || tf('genTaskNum', { n: idx + 1 }),
-                          onChange: e => toggleCreateSelected(idx, e.target.checked),
-                        }),
+                      h(Checkbox, {
+                        className: 'tbp-compact-check',
+                        checked: tk.selected,
+                        disabled: submitting,
+                        label: tk.title || tf('genTaskNum', { n: idx + 1 }),
+                        onChange: v => toggleCreateSelected(idx, v),
+                      }),
                       h('button', {
                         type: 'button',
                         className: 'tbp-gen-tab-btn',
@@ -21269,21 +21224,12 @@ window.__ModuleLoader__.load({
                       t('sectionLinks'),
                     ),
                     sessionId ? h('div', { className: 'tbp-gen-bind' },
-                      Checkbox
-                        ? h(Checkbox, {
-                          checked: curCreate.bindSession,
-                          disabled: submitting || !curCreate.selected,
-                          label: t('genBindSession'),
-                          onChange: v => setCreateBind(curCreateIdx, v),
-                        })
-                        : h('label', { className: 'tbp-gen-chk-lbl' },
-                          h('input', {
-                            type: 'checkbox',
-                            checked: curCreate.bindSession,
-                            disabled: submitting || !curCreate.selected,
-                            onChange: e => setCreateBind(curCreateIdx, e.target.checked),
-                          }),
-                          t('genBindSession')),
+                      h(Checkbox, {
+                        checked: curCreate.bindSession,
+                        disabled: submitting || !curCreate.selected,
+                        label: t('genBindSession'),
+                        onChange: v => setCreateBind(curCreateIdx, v),
+                      }),
                       activeTask && curCreate.bindSession ? h('p', { className: 'tbp-gen-warn' }, tf('bindReplaceHint', { id: activeIdent })) : null) : null) : null)
             ) : null,
 
@@ -21470,21 +21416,12 @@ window.__ModuleLoader__.load({
                   t('genNewLinks'),
                 ),
                 (draft.proposed?.note || updateDraft.note) ? h('div', { className: 'tbp-gen-sec' },
-                  Checkbox
-                    ? h(Checkbox, {
-                      checked: updateDraft.includeNote,
-                      disabled: submitting,
-                      label: t('genAppendNote'),
-                      onChange: v => patchUpdate(u => ({ ...u, includeNote: v })),
-                    })
-                    : h('label', { className: 'tbp-gen-chk-lbl' },
-                      h('input', {
-                        type: 'checkbox',
-                        checked: updateDraft.includeNote,
-                        disabled: submitting,
-                        onChange: e => patchUpdate(u => ({ ...u, includeNote: e.target.checked })),
-                      }),
-                      t('genAppendNote')),
+                  h(Checkbox, {
+                    checked: updateDraft.includeNote,
+                    disabled: submitting,
+                    label: t('genAppendNote'),
+                    onChange: v => patchUpdate(u => ({ ...u, includeNote: v })),
+                  }),
                   h('textarea', {
                     className: 'tbp-desc',
                     rows: 3,
@@ -22370,7 +22307,6 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-top:.5px solid var(--tbp-b1)}
 .tbp-composer-loading{margin:0;font-size:12px;color:var(--tbp-t3)}
 .tbp-bind-row{display:flex;flex-direction:column;gap:4px;padding-top:2px}
-.tbp-bind-fallback{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--tbp-t2);cursor:pointer}
 .tbp-bind-hint{margin:0;font-size:11.5px;color:var(--tbp-t3);padding-left:22px}
 .tbp-composer-slash-btn{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,color .12s}
 @media (hover: hover){.tbp-composer-slash-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
@@ -22437,7 +22373,6 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-gen-link-title{font-size:12.5px;color:var(--tbp-t1);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tbp-gen-link-ref{font-size:11px;font-family:var(--tbp-mono);color:var(--tbp-t3);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tbp-gen-bind{display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:.5px solid var(--tbp-b1)}
-.tbp-gen-chk-lbl{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--tbp-t1);cursor:pointer}
 .tbp-gen-warn{margin:0;font-size:11.5px;color:var(--tbp-wn)}
 .tbp-gen-upd-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .tbp-gen-chips{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
@@ -22460,8 +22395,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-gen-revert{padding:0 5px;height:19px;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-ac);font:inherit;font-size:11px;cursor:pointer;transition:background-color .12s}
 .tbp-gen-revert:disabled{opacity:.45;cursor:default}
 .tbp-gen-discard{margin-right:auto}
-.tbp-gen-ck{gap:0;line-height:0}
-.tbp-gen-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.tbp-compact-check{flex:none;padding:4px;margin:-4px}
+.tbp-compact-check>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .tbp-section{display:flex;flex-direction:column;gap:8px;padding-top:14px;border-top:.5px solid var(--tbp-b1);min-width:0}
 .tbp-stage-sec{padding-top:18px;gap:10px}
 .tbp-rail-section{padding-top:14px;gap:8px}

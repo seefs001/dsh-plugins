@@ -4,10 +4,10 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, Checkbox, CodeBlock, DiffBlock, DisclosureRow, Input, Modal, ReadBlock, SearchBlock, Tag, TerminalBlock, TextShimmer, Tooltip,
+      Button, Checkbox, CodeBlock, DiffBlock, DisclosureRow, Input, Menu, Modal, ReadBlock, SearchBlock, Tag, TerminalBlock, TextShimmer, Tooltip,
       diffTotals, languageForPath,
       IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronRightOutlineRegular, IconCodeOutlineRegular,
-      IconEditOutlineRegular, InspectButton, IconSearchOutlineRegular,
+      IconEditOutlineRegular, IconEllipsisOutlineRegular, InspectButton, IconSearchOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const NS = 'pi-tools'
     const DIRECT_KEYS = ['codemode', 'tool_search', 'find', 'ls']
@@ -18,7 +18,11 @@ window.__ModuleLoader__.load({
       toolsHint: 'Applies only to this conversation. The selection locks when its first turn starts.',
       defaults: 'Restore defaults', all: 'Select all', none: 'Clear', cancel: 'Cancel', close: 'Close', save: 'Save', saving: 'Saving…',
       searchTools: 'Filter tools', noMatches: 'No matching tools', unavailable: 'Tool options are unavailable.',
-      noGateway: 'Selected MCP tools need codemode or tool_search to become callable.',
+      noGateway: 'To use the selected MCP tools, enable script execution. Tool search alone only finds them.',
+      needSearch: 'Enable tool search or script execution to use the selected MCP tools.',
+      enableScript: 'Enable script execution', enableSearch: 'Enable tool search', checkTools: 'Check tools',
+      more: 'More tool actions', loading: 'Loading tools…', retry: 'Retry', readAgain: 'Already read, unchanged',
+      lineTooLong: 'This line is too long to display.', scriptOutput: 'Script and output',
       selectedCount: '{selected} of {total} selected', matchCount: '{count} matching', selectedOnly: 'Selected only',
       expandAll: 'Expand all', collapseAll: 'Collapse all', sectionCount: '{selected}/{total}',
       sectionToggle: '{section}: {selected} of {total} selected', filterExpanded: 'Shown expanded while filtering',
@@ -26,7 +30,7 @@ window.__ModuleLoader__.load({
       selectMatches: 'Select {count} shown in {section}', clearMatches: 'Clear {count} shown in {section}',
       familyPi: 'Pi', familyDsh: 'DSH', familyMcp: 'MCP', optInTag: 'opt-in',
       showDetails: 'Per-tool settings', showSimple: 'Simple view',
-      saveDefaults: 'Set as default', resetDefaults: 'Use preset defaults', customDefaults: 'Custom defaults',
+      saveDefaults: 'Set as default', resetDefaults: 'Use preset defaults', runScript: 'Run scripts',
       saveDefaultsTitle: 'Set as preset default?',
       saveDefaultsDesc: 'Immediately overwrites the global default toolset for this preset with the current selection ({selected} of {total} tools), even if you later cancel this dialog.',
       saveDefaultsNoDiff: 'Matches the current preset defaults.',
@@ -39,7 +43,7 @@ window.__ModuleLoader__.load({
       refreshMcpTitle: 'Refresh MCP servers?',
       refreshMcpDesc: 'Restarts all enabled MCP servers for this preset globally and may interrupt active MCP tool calls in other sessions.',
       simpleHint: 'Turn whole groups on or off. Open per-tool settings to pick single tools.',
-      sectionPi: 'Pi coding tools', sectionAgents: 'Agents and delegation', sectionPlanning: 'Work, plans and goals',
+      sectionPi: 'Coding tools', sectionAgents: 'Agents and delegation', sectionPlanning: 'Work, plans and goals',
       sectionJobs: 'Jobs and schedules', sectionWeb: 'Web, search and images', sectionFiles: 'Presentation and Office',
       sectionInteraction: 'Skills and questions', sectionPlugins: 'Plugins', sectionOther: 'Other DSH tools',
       sectionMcpResources: 'MCP resources', sectionMcpServer: 'Server {server}',
@@ -69,11 +73,15 @@ window.__ModuleLoader__.load({
       dshFsCommitItems: '{count} items',
     }
     const zh = {
-      tools: '工具', chooseTools: '本对话保留的工具', customTools: '工具：已启用 {selected}/{total}（已自定义）',
+      tools: '工具', chooseTools: '选择本对话的工具', customTools: '工具：已启用 {selected}/{total}（已自定义）',
       toolsHint: '仅影响当前新对话。第一轮开始后，工具选择会锁定。',
       defaults: '恢复默认', all: '全选', none: '清空', cancel: '取消', close: '关闭', save: '保存', saving: '保存中…',
       searchTools: '筛选工具', noMatches: '没有匹配的工具', unavailable: '工具选项暂不可用。',
-      noGateway: '已保留的 MCP 工具需要 codemode 或 tool_search 才能调用。',
+      noGateway: '请启用「运行脚本」来调用已选的 MCP 工具。「工具搜索」只能查找它们。',
+      needSearch: '请启用「工具搜索」或「运行脚本」来调用已选的 MCP 工具。',
+      enableScript: '启用运行脚本', enableSearch: '启用工具搜索', checkTools: '检查工具选择',
+      more: '更多工具操作', loading: '正在加载工具…', retry: '重试', readAgain: '已读取，内容未变化',
+      lineTooLong: '此行过长，无法显示。', scriptOutput: '脚本与输出',
       selectedCount: '已保留 {selected}/{total}', matchCount: '匹配 {count} 个', selectedOnly: '只看已保留',
       expandAll: '全部展开', collapseAll: '全部折叠', sectionCount: '{selected}/{total}',
       sectionToggle: '{section}：已保留 {selected}/{total}', filterExpanded: '筛选时自动展开',
@@ -81,7 +89,7 @@ window.__ModuleLoader__.load({
       selectMatches: '选中{section}中显示的 {count} 个', clearMatches: '清空{section}中显示的 {count} 个',
       familyPi: 'Pi', familyDsh: 'DSH', familyMcp: 'MCP', optInTag: '非默认',
       showDetails: '逐个设置', showSimple: '精简视图',
-      saveDefaults: '设为默认', resetDefaults: '恢复预设默认', customDefaults: '自定义默认',
+      saveDefaults: '设为默认', resetDefaults: '恢复预设默认', runScript: '运行脚本',
       saveDefaultsTitle: '设为预设默认工具？',
       saveDefaultsDesc: '将立即用当前选择（{selected}/{total} 个工具）覆盖此预设的全局默认工具集，即使稍后取消本弹窗也会生效。',
       saveDefaultsNoDiff: '与当前预设默认工具集一致。',
@@ -94,7 +102,7 @@ window.__ModuleLoader__.load({
       refreshMcpTitle: '刷新 MCP 服务？',
       refreshMcpDesc: '将在全局重启此预设下所有已启用的 MCP 服务，可能会中断其他会话中正在执行的 MCP 工具调用。',
       simpleHint: '按分组开关工具。需要单独挑选时，点「逐个设置」。',
-      sectionPi: 'Pi 编程工具', sectionAgents: '代理与委派', sectionPlanning: '工作、计划与目标',
+      sectionPi: '编程工具', sectionAgents: '代理与委派', sectionPlanning: '工作、计划与目标',
       sectionJobs: '作业与定时', sectionWeb: '网页、搜索与画图', sectionFiles: '展示与 Office',
       sectionInteraction: '技能与提问', sectionPlugins: '插件', sectionOther: '其他 DSH 工具',
       sectionMcpResources: 'MCP 资源', sectionMcpServer: '服务 {server}',
@@ -568,7 +576,7 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function PiRow({ toolName, phase, block, cwd, home, sessionId, openFile, inspect, expanded, toggle, useContextMenu, t, ct, lang }) {
+    function PiRow({ toolName, phase, block, cwd, home, sessionId, openFile, loadImage, renderFactorySlot, inspect, expanded, toggle, useContextMenu, t, ct, lang }) {
       const { getTriggerProps } = useContextMenu()
       const [proposedOpen, setProposedOpen] = React.useState(true)
       const settled = phase === 'result' && block && 'kind' in block
@@ -618,10 +626,16 @@ window.__ModuleLoader__.load({
         const paths = new Set()
         let done = 0
         let failed = 0
+        let failure
         for (const sub of subCalls) {
-          countCall(counts, sub.call?.name ?? sub.name, t)
+          const name = sub.call?.name ?? sub.name
+          countCall(counts, name, t)
           if (sub.kind === 'tool-result') done++
           if (sub.isError) {
+            if (!failure) {
+              const reason = firstLine(resultText(sub)) || sub.error?.name || t('error')
+              failure = [name && formatCallName(name, t), reason].filter(Boolean).join(' · ')
+            }
             failed++
             continue
           }
@@ -635,7 +649,7 @@ window.__ModuleLoader__.load({
         }
         const tot = subDiffs.length ? diffTotals(subDiffs) : null
         return {
-          summary: formatCounts(counts), done, failed, total: subCalls.length,
+          summary: formatCounts(counts), done, failed, failure, total: subCalls.length,
           diffStat: tot ? {
             added: tot.added ?? tot.additions ?? 0,
             removed: tot.removed ?? tot.deletions ?? 0,
@@ -650,7 +664,12 @@ window.__ModuleLoader__.load({
       const diffOmittedNote = toolName === 'write' && typeof meta.diffOmitted === 'string'
         ? t(meta.diffOmitted === 'tooLarge' ? 'writeTooLarge' : meta.diffOmitted === 'binary' ? 'writeBinary' : 'writeDiffOmitted')
         : ''
-      const readLines = Array.isArray(meta.lines) && typeof meta.totalLines === 'number' ? meta.lines : null
+      const readNote = toolName !== 'read' ? '' : meta.deduped ? t('readAgain')
+        : details.truncation?.firstLineExceedsLimit ? t('lineTooLong') : ''
+      const readLines = !readNote && Array.isArray(meta.lines) && typeof meta.totalLines === 'number' ? meta.lines : null
+      const images = toolName === 'read' && state === 'ok' && loadImage && !readLines
+        ? block.content.filter(item => item.type === 'image' && item.attachment)
+        : null
       const searchMatches = meta.shape === 'matches' && Array.isArray(meta.files) ? meta.files : null
       const searchPaths = meta.shape === 'paths' && Array.isArray(meta.paths) ? meta.paths : null
       const hasCallList = Array.isArray(details.calls)
@@ -681,16 +700,18 @@ window.__ModuleLoader__.load({
 
       let summary = ''
       let summaryTitle
-      if (state === 'stopped') summary = t('stopped')
-      else if (state === 'error' && (dshFsErrorSummary || visibleText)) {
+      const status = state === 'ok' ? '' : ct(state === 'error' ? 'row.failed' : `row.${state}`)
+      if (state === 'stopped') summary = status
+      else if (state === 'error') {
         const scriptError = toolName === 'codemode' && /^Script error:\r?\n([^\r\n]+)/mu.exec(visibleText)
-        summary = dshFsErrorSummary || scriptError?.[1]?.trim() || firstLine(visibleText)
+        summary = dshFsErrorSummary || scriptError?.[1]?.trim() || firstLine(visibleText) || steps?.failure || block.error?.name || status
         summaryTitle = path ? `${path}\n${summary}` : summary
       } else if (toolName === 'codemode') {
         const explicitDesc = typeof args.description === 'string' && args.description.trim() && !/^\/\/\s*@options\b/iu.test(args.description.trim())
           ? firstLine(args.description)
           : ''
-        summary = steps?.summary || (calls.length ? callSummary(calls, t)
+        summaryTitle = steps?.failure
+        summary = steps?.failure || steps?.summary || (calls.length ? callSummary(calls, t)
           : preview?.tools || explicitDesc || (settled && hasCallList ? t('noCalls') : preview?.line))
       } else if (toolName === 'tool_search') summary = settled && loaded.length ? loaded.slice(0, 4).join(', ') + (loaded.length > 4 ? ` +${loaded.length - 4}` : '') : firstLine(queryInput)
       else if (toolName === 'grep' || toolName === 'find') {
@@ -706,7 +727,7 @@ window.__ModuleLoader__.load({
       const settledWithCue = state === 'error' || state === 'stopped'
       const isFileTool = (toolName === 'edit' || toolName === 'write' || toolName === 'read') && Boolean(path) && !settledWithCue
       const hasBody = state !== 'preparing' && Boolean(
-        diffs || proposedDiffs || diffOmittedNote || readLines || searchMatches || searchPaths || (toolName === 'bash' && (commandInput || text))
+        diffs || proposedDiffs || diffOmittedNote || readLines || images?.length || searchMatches || searchPaths || (toolName === 'bash' && (commandInput || text))
         || codeInput || queryInput || loaded.length || typeof details.diff === 'string' || visibleText,
       )
       const open = expanded && hasBody
@@ -738,6 +759,9 @@ window.__ModuleLoader__.load({
               title: summaryTitle,
             },
             h(TextShimmer, null, summary))) : null,
+        readNote && !open ? h(React.Fragment, null,
+          h('span', { className: 'pi-tools-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+          h('span', { className: 'pi-tools-summary', title: readNote }, readNote)) : null,
         !settledWithCue && commitPill ? h(Tag, { tone: 'neutral', className: 'pi-tools-commit-tag', title: commitPill }, commitPill) : null,
         !settledWithCue && kb !== null ? h(TextShimmer, { className: 'pi-tools-suffix' }, t('streamingKb', { kb })) : null,
         !settledWithCue && totals && state === 'ok' ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
@@ -753,9 +777,19 @@ window.__ModuleLoader__.load({
       let body = null
       if (open) {
         if (diffs) {
-          body = h(DiffBlock, { diffs, labels: labels.diff, maxLines: 12, className: 'pi-tools-block' })
+          body = h(DiffBlock, { diffs, labels: labels.diff, maxLines: 9, className: 'pi-tools-block' })
         } else if (toolName === 'edit' && typeof details.diff === 'string') {
           body = h(CodeBlock, { code: details.diff, lang: 'diff', diff: true, copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' })
+        } else if (images?.length) {
+          const extra = visibleText.replace(/^Read image file \[[^\n]+\]\s*/u, '')
+          body = h('div', { className: 'pi-tools-note' },
+            renderFactorySlot('conversation.images.content', { images, loadImage, align: 'start' }),
+            images.map(({ attachment }, i) => h('div', { key: i }, attachment.originalDimensions
+              ? ct('row.imageSizeDownscaled', { ...attachment, originalWidth: attachment.originalDimensions.width, originalHeight: attachment.originalDimensions.height })
+              : ct('row.imageSize', attachment))),
+            extra ? h('div', null, extra) : null)
+        } else if (readNote) {
+          body = h('div', { className: 'pi-tools-note' }, readNote)
         } else if (toolName === 'read' && readLines) {
           body = h(ReadBlock, {
             label: displayPathLabel(meta.path || path, cwd, home, resolvedLang),
@@ -763,13 +797,13 @@ window.__ModuleLoader__.load({
             totalLines: meta.totalLines,
             lang: languageForPath(meta.path || path),
             labels: labels.read,
-            maxLines: 12,
+            maxLines: 8,
             className: 'pi-tools-block',
           })
         } else if (searchMatches) {
-          body = h(SearchBlock, { kind: 'matches', files: searchMatches, total: meta.total ?? searchMatches.length, truncated: Boolean(meta.truncated), labels: labels.search, maxLines: 10, className: 'pi-tools-block' })
+          body = h(SearchBlock, { kind: 'matches', files: searchMatches, total: meta.total ?? searchMatches.length, truncated: Boolean(meta.truncated), labels: labels.search, maxLines: 8, className: 'pi-tools-block' })
         } else if (searchPaths) {
-          body = h(SearchBlock, { kind: 'paths', paths: searchPaths, total: meta.total ?? searchPaths.length, truncated: Boolean(meta.truncated), labels: labels.search, maxLines: 10, className: 'pi-tools-block' })
+          body = h(SearchBlock, { kind: 'paths', paths: searchPaths, total: meta.total ?? searchPaths.length, truncated: Boolean(meta.truncated), labels: labels.search, maxLines: 8, className: 'pi-tools-block' })
         } else if (toolName === 'bash') {
           body = h(TerminalBlock, {
             command: commandInput,
@@ -783,9 +817,8 @@ window.__ModuleLoader__.load({
           })
         } else if (toolName === 'codemode') {
           body = h(React.Fragment, null,
-            codeInput ? h(CodeBlock, { code: codeInput, lang: 'javascript', copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' }) : null,
-            settled && hasCallList && !calls.length && !steps && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
-            visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }]) : null)
+            visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }]) : null,
+            codeInput ? h(CodeBlock, { code: codeInput, lang: 'javascript', copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' }) : null)
         } else if (toolName === 'tool_search') {
           body = h(React.Fragment, null,
             loaded.length ? h('ul', { className: 'pi-tools-loaded' }, loaded.map(name => h('li', { key: name }, h(Tag, null, name)))) : null,
@@ -805,7 +838,7 @@ window.__ModuleLoader__.load({
               },
               h(IconChevronRightOutlineRegular, { size: 12, className: `pi-tools-proposed-chev${proposedOpen ? ' is-open' : ''}`, 'aria-hidden': true }),
               h('span', null, t('proposedDiff'))),
-              proposedOpen ? h(DiffBlock, { diffs: proposedDiffs, labels: labels.diff, maxLines: 10, className: 'pi-tools-block' }) : null))
+              proposedOpen ? h(DiffBlock, { diffs: proposedDiffs, labels: labels.diff, maxLines: 9, className: 'pi-tools-block' }) : null))
         } else if (diffOmittedNote) {
           body = h(React.Fragment, null,
             h('div', { className: 'pi-tools-note' }, diffOmittedNote),
@@ -821,10 +854,11 @@ window.__ModuleLoader__.load({
         'data-pi-tool': toolName,
         'data-state': state,
       },
+      status && status !== summary ? h('span', { className: 'pi-tools-sr' }, status) : null,
       h(DisclosureRow, {
         rowClassName: 'pi-tools-row',
         icon: toolIcon(toolName),
-        title: t(toolName),
+        title: t(toolName === 'codemode' && visibleText ? 'scriptOutput' : toolName),
         running,
         open,
         expandable: hasBody,
@@ -873,14 +907,18 @@ window.__ModuleLoader__.load({
           const value = await optionsRequest({ url: `${OPTIONS_PATH}?sessionId=${encodeURIComponent(sessionId)}` })
           if (id === requestId.current) setState({ status: 'live', value })
           return value
-        } catch (failure) {
-          if (id === requestId.current) setState(old => ({ ...old, status: 'failed', failure }))
+        } catch {
+          if (id === requestId.current) setState(old => ({ ...old, status: 'failed' }))
           return undefined
         }
       }, [sessionId])
       React.useEffect(() => { void load(); return () => { requestId.current++ } }, [load])
       const value = state.value
-      if (!value?.applicable || !value.editable) return null
+      if (!value) return state.status === 'failed'
+        ? h(Button, { variant: 'ghost', onClick: () => { setState({ status: 'loading' }); void load() } },
+          t('unavailable'), ' ', t('retry'))
+        : h(Button, { variant: 'ghost', disabled: true, 'aria-busy': true }, t('loading'))
+      if (!value.applicable || !value.editable) return null
       const save = async tools => {
         try {
           await optionsRequest({ body: { sessionId, tools } })
@@ -895,8 +933,7 @@ window.__ModuleLoader__.load({
         await load()
         return result
       }
-      return h(React.Fragment, null, h(PiToolPicker, { catalog: value.catalog, committed: value.tools, reload: load, save, act, t }),
-        state.failure ? h('span', { role: 'alert', className: 'pi-tools-error' }, t('unavailable'), ' ', state.failure.message) : null)
+      return h(PiToolPicker, { catalog: value.catalog, committed: value.tools, reload: load, failed: state.status === 'failed', save, act, t })
     }
 
     const DSH_SECTIONS = [
@@ -951,22 +988,18 @@ window.__ModuleLoader__.load({
       return [...sections.values()].toSorted((a, b) => a.rank - b.rank || a.sort.localeCompare(b.sort))
     }
 
-    // external: DSH Checkbox primitive lacks indeterminate state, so this uses a native checkbox
-    function SectionCheckbox({ rows, selected, labels, disabled, onChange, standalone = false }) {
-      const ref = React.useRef(null)
+    function SectionCheckbox({ rows, selected, labels, disabled, onChange, label }) {
       const count = rows.filter(tool => selected.has(tool.name)).length
       const all = rows.length > 0 && count === rows.length
-      React.useEffect(() => {
-        if (ref.current) ref.current.indeterminate = count > 0 && !all
-      })
-      const input = h('input', {
-        ref, type: 'checkbox', className: 'pi-tools-check', checked: all,
-        disabled: disabled || rows.length === 0, 'aria-label': all ? labels.clear : labels.select,
-        title: all ? labels.clear : labels.select,
+      const action = label ? undefined : all ? labels.clear : labels.select
+      return h(Checkbox, {
+        className: label ? 'pi-tools-simple-row' : 'pi-tools-check-wrap',
+        label: label ?? h('span', { className: 'pi-tools-sr' }, action),
+        title: label ? rows.map(tool => tool.name).join(', ') : action,
+        checked: all, indeterminate: count > 0 && !all,
+        disabled: disabled || !rows.length,
         onChange: () => onChange(rows.map(tool => tool.name), !all),
       })
-      if (!standalone) return input
-      return h('label', { className: 'pi-tools-check-wrap' }, input)
     }
 
     const VIEW_KEY = 'dsh-pi-tools:picker-view'
@@ -983,11 +1016,12 @@ window.__ModuleLoader__.load({
         ? `${server.name} (${server.toolCount})` : `${server.name}: ${server.error ?? server.state}`).join(', ') })
     }
 
-    function PiToolPicker({ catalog, committed, reload, save, act, t }) {
+    function PiToolPicker({ catalog, committed, reload, failed, save, act, t }) {
       const [view, setViewState] = React.useState(readView)
       const setView = next => { setViewState(next); writeView(next) }
       const simple = view === 'simple'
       const [open, setOpen] = React.useState(false)
+      const [more, setMore] = React.useState(false)
       const [draft, setDraft] = React.useState(undefined)
       const [query, setQuery] = React.useState('')
       const [selectedOnly, setSelectedOnly] = React.useState(false)
@@ -1000,7 +1034,7 @@ window.__ModuleLoader__.load({
       const uid = React.useId()
       const ready = Array.isArray(catalog?.tools) && Array.isArray(catalog?.defaults)
       const tools = ready ? catalog.tools : []
-      const selected = draft ?? committed ?? (ready ? catalog.defaults : [])
+      const selected = (open ? draft : undefined) ?? committed ?? (ready ? catalog.defaults : [])
       const selectedSet = new Set(selected)
       const defaults = new Set(ready ? catalog.defaults : [])
       const matchesDefaults = ready
@@ -1011,6 +1045,7 @@ window.__ModuleLoader__.load({
         && (committedSet.size !== defaults.size || [...defaults].some(name => !committedSet.has(name)))
       const activeCount = customized ? tools.filter(tool => committedSet.has(tool.name)).length : 0
       const customLabel = customized ? t('customTools', { selected: activeCount, total: tools.length }) : undefined
+      const toolLabel = name => name === 'codemode' ? t('runScript') : formatCallName(name, t)
       const filter = query.trim().toLowerCase()
       const filtering = filter !== '' || selectedOnly
       const sections = buildSections(tools, t)
@@ -1019,13 +1054,16 @@ window.__ModuleLoader__.load({
       const shown = sections.map(section => ({
         ...section,
         rows: section.tools.filter(tool => (!selectedOnly || selectedSet.has(tool.name))
-          && (!filter || `${tool.name} ${tool.description ?? ''} ${section.label}`.toLowerCase().includes(filter))),
+          && (!filter || `${toolLabel(tool.name)} ${tool.name} ${tool.description ?? ''} ${section.label}`.toLowerCase().includes(filter))),
       })).filter(section => !filtering || section.rows.length)
       const matchCount = shown.reduce((sum, section) => sum + section.rows.length, 0)
       const anyFolded = sections.some(folded)
-      const noGateway = ready && catalog.mcpExposure !== 'direct'
-        && !selectedSet.has('codemode') && !selectedSet.has('tool_search')
+      const needsScript = catalog?.mcpExposure === 'codemode'
+      const missing = ready && !selectedSet.has('codemode')
+        && (needsScript || (catalog.mcpExposure === 'deferred' && !selectedSet.has('tool_search')))
         && tools.some(tool => tool.group === 'mcp' && selectedSet.has(tool.name))
+      const required = needsScript ? 'codemode' : 'tool_search'
+      const shownNames = () => shown.flatMap(section => section.rows.map(tool => tool.name))
       const setMany = (names, checked) => {
         const changed = new Set(names)
         setDraft(checked
@@ -1033,7 +1071,7 @@ window.__ModuleLoader__.load({
           : selected.filter(name => !changed.has(name)))
       }
       const locked = saving || Boolean(busy)
-      const close = () => { if (!locked) { setConfirmAction(null); setOpen(false) } }
+      const close = () => { if (!locked) { setMore(false); setConfirmAction(null); setOpen(false) } }
       const closeConfirm = () => { if (!locked) setConfirmAction(null) }
       const run = async (kind, body, describe) => {
         if (!ready || locked) return
@@ -1051,24 +1089,36 @@ window.__ModuleLoader__.load({
       const saveDefaults = () => run('defaults', { action: 'save-defaults', tools: [...selected] }, () => t('defaultsSaved'))
       const resetDefaults = () => run('defaults', { action: 'save-defaults', tools: null }, () => t('defaultsReset'))
       const refreshMcp = () => run('mcp', { action: 'refresh-mcp' }, result => mcpSummary(result?.servers ?? [], t))
+      const canSave = ready && !failed && !missing && !locked
       const runConfirmed = async () => {
         const action = confirmAction
-        if (!action || !ready || locked) return
+        if (!action || !ready || locked || (action === 'saveDefaults' && !canSave)) return
         if (action === 'saveDefaults') await saveDefaults()
         else if (action === 'resetDefaults') await resetDefaults()
         else if (action === 'refreshMcp') await refreshMcp()
         setConfirmAction(null)
       }
-      const resetDefaultsBtn = h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setConfirmAction('resetDefaults'), title: Tooltip ? undefined : t('customDefaults') }, t('resetDefaults'))
-      const extraActions = h(React.Fragment, null,
-        h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setConfirmAction('saveDefaults') }, t('saveDefaults')),
-        catalog?.customDefaults
-          ? (Tooltip ? h(Tooltip, { label: t('customDefaults'), side: 'top', delayMs: 400, portal: true }, resetDefaultsBtn) : resetDefaultsBtn)
-          : null,
-        h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setConfirmAction('refreshMcp') },
-          t(busy === 'mcp' ? 'refreshingMcp' : 'refreshMcp')))
+      const extraActions = h(Menu, {
+        open: more, onClose: () => setMore(false), portal: true, align: 'end', autoFocus: true,
+        anchor: h(Button, {
+          variant: 'ghost', size: 'sm', disabled: locked, 'aria-label': t('more'),
+          'aria-expanded': more, 'aria-haspopup': 'menu', onClick: () => setMore(value => !value),
+        }, h(IconEllipsisOutlineRegular, { size: 16 })),
+        items: [
+          { id: 'defaults', label: t('defaults'), disabled: matchesDefaults },
+          { id: 'saveDefaults', label: t('saveDefaults'), disabled: !canSave },
+          ...(catalog?.customDefaults ? [{ id: 'resetDefaults', label: t('resetDefaults'), danger: true }] : []),
+          { type: 'separator', id: 'divider' },
+          { id: 'refreshMcp', label: t('refreshMcp') },
+        ],
+        onSelect: id => {
+          setMore(false)
+          if (id === 'defaults') setDraft([...catalog.defaults])
+          else setConfirmAction(id)
+        },
+      })
       const commit = async () => {
-        if (!ready || locked) return
+        if (!canSave) return
         setSaving(true)
         setError(undefined)
         try {
@@ -1083,17 +1133,15 @@ window.__ModuleLoader__.load({
       }
       const renderSimpleRow = section => {
         const count = section.tools.filter(tool => selectedSet.has(tool.name)).length
-        return h('label', { key: section.id, className: 'pi-tools-simple-row',
-          title: section.tools.map(tool => tool.name).join(', ') },
-        h(SectionCheckbox, {
-          rows: section.tools, selected: selectedSet, disabled: locked, onChange: setMany,
-          labels: { select: t('selectSection', { section: section.label }), clear: t('clearSection', { section: section.label }) },
-        }),
-        h('span', { className: 'pi-tools-section-family', 'aria-hidden': true }, t(section.family)),
-        h('span', { className: 'pi-tools-section-label' }, section.label),
-        h('span', { className: 'pi-tools-section-count' },
-          t('sectionCount', { selected: count, total: section.tools.length })))
+        return h(SectionCheckbox, {
+          key: section.id, rows: section.tools, selected: selectedSet, disabled: locked, onChange: setMany,
+          label: h(React.Fragment, null,
+            h('span', { className: 'pi-tools-section-family', 'aria-hidden': true }, t(section.family)),
+            h('span', { className: 'pi-tools-section-label' }, section.label),
+            h('span', { className: 'pi-tools-section-count' }, t('sectionCount', { selected: count, total: section.tools.length }))),
+        })
       }
+      const changeLabel = name => PI_CALL_LABEL_KEYS.has(name) ? toolLabel(name) : name
       const selectedCount = tools.filter(tool => selectedSet.has(tool.name)).length
       const status = [t('selectedCount', { selected: selectedCount, total: tools.length }),
         filtering ? t('matchCount', { count: matchCount }) : ''].filter(Boolean).join(' · ')
@@ -1106,7 +1154,6 @@ window.__ModuleLoader__.load({
         return h('section', { key: section.id, className: 'pi-tools-section', 'aria-labelledby': headId },
           h('div', { className: 'pi-tools-section-head' },
             h(SectionCheckbox, {
-              standalone: true,
               rows: section.rows, selected: selectedSet, disabled: locked, onChange: setMany,
               labels: partial
                 ? { select: t('selectMatches', { count: section.rows.length, section: section.label }),
@@ -1133,15 +1180,16 @@ window.__ModuleLoader__.load({
                 disabled: locked,
                 onChange: checked => setMany([tool.name], checked),
                 label: h('span', { className: 'pi-tools-option-text' },
-                  h('span', { className: 'pi-tools-option-name' }, tool.name,
+                  h('span', { className: 'pi-tools-option-name', title: tool.name }, toolLabel(tool.name),
                     defaults.has(tool.name) ? null : h('span', { className: 'pi-tools-option-tag' }, t('optInTag'))),
-                  tool.description ? h('span', { className: 'pi-tools-option-description', title: tool.description },
+                  tool.group !== 'pi' && tool.description ? h('span', { className: 'pi-tools-option-description', title: tool.description },
                     tool.description) : null),
               })))))
       }
-      const triggerButton = h(Button, { variant: 'ghost', title: customLabel && !Tooltip ? customLabel : undefined, 'aria-label': customLabel, onClick: () => {
+      const triggerLabel = failed || missing ? t('checkTools') : customLabel
+      const triggerButton = h(Button, { variant: 'ghost', 'aria-label': triggerLabel, onClick: () => {
         setDraft(undefined); setQuery(''); setSelectedOnly(false); setError(undefined); setNotice(undefined); setConfirmAction(null); setOpen(true); void reload()
-      } }, t('tools'), customized
+      } }, failed || missing ? t('checkTools') : t('tools'), customized
         ? h('span', { className: 'pi-tools-trigger-count', 'aria-hidden': true }, `${activeCount}/${tools.length}`) : null)
       const defaultAdded = open && confirmAction === 'saveDefaults' && ready
         ? tools.filter(tool => selectedSet.has(tool.name) && !defaults.has(tool.name)).map(tool => tool.name)
@@ -1157,46 +1205,45 @@ window.__ModuleLoader__.load({
             ? { title: t('refreshMcpTitle'), description: t('refreshMcpDesc'), confirmLabel: t(busy === 'mcp' ? 'refreshingMcp' : 'refreshMcp'), destructive: true }
             : null
       return h(React.Fragment, null,
-        customLabel && Tooltip ? h(Tooltip, { label: customLabel, side: 'top', delayMs: 400, disabled: open, portal: true }, triggerButton) : triggerButton,
+        h(Tooltip, { label: missing ? t(needsScript ? 'noGateway' : 'needSearch') : failed ? t('unavailable') : triggerLabel ?? t('tools'),
+          side: 'top', delayMs: 400, disabled: open || !triggerLabel, portal: true }, triggerButton),
         h(Modal, {
           open, onClose: close, title: t('chooseTools'), closeLabel: t('cancel'),
           description: t('toolsHint'), className: 'pi-tools-picker', contentClassName: 'pi-tools-picker-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'ghost', onClick: close, disabled: locked }, t('cancel')),
-            h(Button, { variant: 'primary', onClick: commit, disabled: !ready || locked },
+            h(Button, { variant: 'primary', onClick: commit, disabled: !canSave },
               t(saving ? 'saving' : 'save'))),
         },
-        !ready ? h('p', { role: 'status' }, t('unavailable')) : simple ? h(React.Fragment, null,
-          h('p', { className: 'pi-tools-simple-hint' }, t('simpleHint')),
-          h('div', { className: 'pi-tools-options-actions' },
-            h(Button, { variant: 'ghost', size: 'sm', disabled: locked || matchesDefaults, onClick: () => setDraft([...catalog.defaults]) }, t('defaults')),
-            h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setView('detailed') }, t('showDetails')),
-            extraActions,
-            h('span', { className: 'pi-tools-options-count', role: 'status' }, status)),
-          noGateway ? h('p', { className: 'pi-tools-options-warning' }, t('noGateway')) : null,
-          h('div', { className: 'pi-tools-options-list' },
-            sections.length ? sections.map(renderSimpleRow) : h('p', { className: 'pi-tools-options-empty' }, t('noMatches')))
-        ) : h(React.Fragment, null,
-          h('div', { className: 'pi-tools-options-toolbar' },
+        failed ? h('div', { role: 'alert', className: 'pi-tools-error' }, t('unavailable'),
+          h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => void reload() }, t('retry'))) : null,
+        ready ? h(React.Fragment, null,
+          !simple ? h('div', { className: 'pi-tools-options-toolbar' },
             h(Input, { type: 'search', className: 'pi-tools-options-filter', value: query,
               icon: h(IconSearchOutlineRegular, { size: 16 }),
               'aria-label': t('searchTools'), placeholder: t('searchTools'), 'data-modal-autofocus': true,
               onChange: event => setQuery(event.target.value) }),
-            h(Checkbox, { label: t('selectedOnly'), checked: selectedOnly, disabled: locked, onChange: setSelectedOnly })),
+            h(Checkbox, { label: t('selectedOnly'), checked: selectedOnly, disabled: locked, onChange: setSelectedOnly }))
+            : h('p', { className: 'pi-tools-simple-hint' }, t('simpleHint')),
           h('div', { className: 'pi-tools-options-actions' },
-            h(Button, { variant: 'ghost', size: 'sm', disabled: locked || matchesDefaults, onClick: () => setDraft([...catalog.defaults]) }, t('defaults')),
-            h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setDraft(tools.map(tool => tool.name)) }, t('all')),
-            h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setDraft([]) }, t('none')),
-            h(Button, { variant: 'ghost', size: 'sm', disabled: locked || filtering || sections.length < 2,
-              onClick: () => setCollapsed(Object.fromEntries(sections.map(section => [section.id, !anyFolded]))) },
-            t(anyFolded ? 'expandAll' : 'collapseAll')),
             h(Button, { variant: 'ghost', size: 'sm', disabled: locked,
-              onClick: () => { setQuery(''); setSelectedOnly(false); setView('simple') } }, t('showSimple')),
+              onClick: () => { setQuery(''); setSelectedOnly(false); setView(simple ? 'detailed' : 'simple') } }, t(simple ? 'showDetails' : 'showSimple')),
+            !simple ? h(React.Fragment, null,
+              h(Button, { variant: 'ghost', size: 'sm', disabled: locked || !matchCount,
+                onClick: () => setMany(shownNames(), true) }, t('all')),
+              h(Button, { variant: 'ghost', size: 'sm', disabled: locked || !matchCount,
+                onClick: () => setMany(shownNames(), false) }, t('none')),
+              !filtering && sections.length > 1 ? h(Button, { variant: 'ghost', size: 'sm', disabled: locked,
+                onClick: () => setCollapsed(Object.fromEntries(sections.map(section => [section.id, !anyFolded]))) },
+              t(anyFolded ? 'expandAll' : 'collapseAll')) : null) : null,
             extraActions,
-            h('span', { className: 'pi-tools-options-count', role: 'status' }, status)),
-          noGateway ? h('p', { className: 'pi-tools-options-warning' }, t('noGateway')) : null,
+            h('span', { className: 'pi-tools-options-count', role: 'status' }, busy === 'mcp' ? t('refreshingMcp') : status)),
+          missing ? h('div', { role: 'alert', className: 'pi-tools-options-warning' }, t(needsScript ? 'noGateway' : 'needSearch'),
+            h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setMany([required], true) },
+              t(needsScript ? 'enableScript' : 'enableSearch'))) : null,
           h('div', { className: 'pi-tools-options-list' },
-            shown.length ? shown.map(renderSection) : h('p', { className: 'pi-tools-options-empty' }, t('noMatches')))),
+            shown.length ? shown.map(simple ? renderSimpleRow : renderSection) : h('p', { className: 'pi-tools-options-empty' }, t('noMatches'))))
+          : h('p', { role: 'status' }, t('unavailable')),
         notice ? h('p', { role: 'status', className: 'pi-tools-notice' }, notice) : null,
         error ? h('p', { role: 'alert', className: 'pi-tools-error' }, error) : null),
         confirmSpec ? h(Modal, {
@@ -1213,7 +1260,7 @@ window.__ModuleLoader__.load({
             h(Button, {
               variant: 'primary',
               className: confirmSpec.destructive ? 'pi-tools-danger-fill' : undefined,
-              disabled: !ready || locked,
+              disabled: confirmAction === 'saveDefaults' ? !canSave : !ready || locked,
               'aria-busy': locked || undefined,
               onClick: () => void runConfirmed(),
             }, confirmSpec.confirmLabel)),
@@ -1226,11 +1273,11 @@ window.__ModuleLoader__.load({
                 defaultAdded.length > 0 ? h('div', { className: 'pi-tools-default-group' },
                   h('span', { className: 'pi-tools-default-head is-add' }, t('saveDefaultsAdded', { count: defaultAdded.length })),
                   h('div', { className: 'pi-tools-default-chips' },
-                    defaultAdded.map(name => h('span', { key: name, className: 'pi-tools-default-chip is-add' }, `+${name}`)))) : null,
+                    defaultAdded.map(name => h('span', { key: name, className: 'pi-tools-default-chip is-add' }, `+${changeLabel(name)}`)))) : null,
                 defaultRemoved.length > 0 ? h('div', { className: 'pi-tools-default-group' },
                   h('span', { className: 'pi-tools-default-head is-del' }, t('saveDefaultsRemoved', { count: defaultRemoved.length })),
                   h('div', { className: 'pi-tools-default-chips' },
-                    defaultRemoved.map(name => h('span', { key: name, className: 'pi-tools-default-chip is-del' }, `-${name}`)))) : null))
+                    defaultRemoved.map(name => h('span', { key: name, className: 'pi-tools-default-chip is-del' }, `-${changeLabel(name)}`)))) : null))
           : null) : null)
     }
 
@@ -1338,6 +1385,7 @@ window.__ModuleLoader__.load({
       'client.css': { text: () => `
 .pi-tools-card{display:flex;flex-direction:column;min-width:0}
 .pi-tools-row{min-width:0}
+.pi-tools-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .pi-tools-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
 .pi-tools-file{flex:0 1 auto;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));cursor:pointer;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-decoration:underline dotted;text-decoration-color:currentColor;text-decoration-thickness:1px;text-underline-offset:3px}
 .pi-tools-file:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:var(--dsw-radius-xs,4px)}
@@ -1390,16 +1438,13 @@ window.__ModuleLoader__.load({
 .pi-tools-options-filter{flex:1 1 260px;min-width:0}
 .pi-tools-options-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0}
 .pi-tools-options-count{margin-left:auto;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
-.pi-tools-options-warning{margin:0 0 10px;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font-size:12px;line-height:18px}
+.pi-tools-options-warning{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font-size:12px;line-height:18px}
 .pi-tools-options-list{max-height:min(52dvh,520px);overflow:auto;overscroll-behavior:contain;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,12px)}
 .pi-tools-options-empty{margin:0;padding:16px 12px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .pi-tools-section+.pi-tools-section{border-top:0.5px solid var(--dsw-alias-border-l3)}
 .pi-tools-section-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--dsw-alias-bg-layer-2)}
-.pi-tools-check-wrap{display:inline-flex;align-items:center;justify-content:center;flex:none;cursor:pointer}
-.pi-tools-check-wrap:has(:disabled){cursor:default}
-.pi-tools-check{flex:none;width:16px;height:16px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}
-.pi-tools-check:disabled{cursor:default;opacity:.5}
-.pi-tools-check:focus-visible,.pi-tools-section-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:4px}
+.pi-tools-check-wrap.pi-tools-check-wrap{flex:none;gap:0;justify-content:center}
+.pi-tools-section-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:4px}
 .pi-tools-section-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:40px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;font-weight:500;text-align:left;cursor:pointer}
 .pi-tools-section-toggle:disabled{cursor:default}
 .pi-tools-section-chevron{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}
@@ -1408,7 +1453,8 @@ window.__ModuleLoader__.load({
 .pi-tools-section-family{flex:none;min-width:36px;padding:0 6px;box-sizing:border-box;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px;text-align:center}
 .pi-tools-section-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pi-tools-section-count{margin-left:auto;flex:none;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
-.pi-tools-simple-row{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.pi-tools-simple-row.pi-tools-simple-row{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;font-size:13px}
+.pi-tools-simple-row>span:last-child{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
 .pi-tools-simple-row+.pi-tools-simple-row{border-top:0.5px solid var(--dsw-alias-border-l3)}
 .pi-tools-simple-hint{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .pi-tools-section-list{list-style:none;margin:0;padding:0 0 6px}
@@ -1421,8 +1467,10 @@ window.__ModuleLoader__.load({
 .pi-tools-option-description{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 @media(hover:hover){.pi-tools-simple-row:hover,.pi-tools-option-label:hover,.pi-tools-proposed-toggle:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 @media(prefers-reduced-motion:reduce){.pi-tools-section-chevron,.pi-tools-proposed-chev{transition:none}}
-@media(max-width:560px){.pi-tools-options-count{margin-left:0;flex-basis:100%}.pi-tools-option-label.pi-tools-option-label{padding-left:12px}.pi-tools-section-family{display:none}.pi-tools-options-list{max-height:min(46dvh,520px)}}
-@media(pointer:coarse){.pi-tools-check-wrap{min-width:44px;min-height:44px;margin:-4px 0 -4px -10px}.pi-tools-check{width:20px;height:20px}.pi-tools-section-toggle,.pi-tools-simple-row{min-height:44px}.pi-tools-option-label.pi-tools-option-label{min-height:44px;padding-top:8px;padding-bottom:8px}.pi-tools-options-filter input{font-size:16px}}
+@media(max-width:600px){.pi-tools-options-count{margin-left:0;flex-basis:100%}.pi-tools-option-label.pi-tools-option-label{padding-left:12px}.pi-tools-section-family{display:none}.pi-tools-options-list{max-height:min(46dvh,520px)}}
+.pi-tools-card[data-pi-tool=codemode]{container-type:inline-size}
+@container(max-width:460px){.pi-tools-card[data-pi-tool=codemode] .pi-tools-suffix{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}}
+@media(pointer:coarse){.pi-tools-check-wrap{min-width:44px;min-height:44px;margin:0 0 0 -10px}.pi-tools-section-toggle,.pi-tools-simple-row.pi-tools-simple-row{min-height:44px}.pi-tools-option-label.pi-tools-option-label{min-height:44px;padding-top:8px;padding-bottom:8px}.pi-tools-options-filter input{font-size:16px}}
 ` },
     },
   }),

@@ -33,6 +33,8 @@ const EN = {
   unavailable: '(unavailable)', save: 'Save model', saveAndExplain: 'Save and explain', saving: 'Saving…', saved: 'Model saved',
   refresh: 'Refresh models', unsaved: 'Unsaved changes',
   tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT',
+  tvGetSettings: 'View model settings', tvSaveSettings: 'Save model settings', tvInspectReply: 'View reply',
+  tvRegenerate: 'Regenerate explanation',
 }
 const ZH = {
   action: '没看懂？', title: '没看懂？', close: '关闭', settings: '模型设置', hideSettings: '收起设置',
@@ -46,6 +48,8 @@ const ZH = {
   unavailable: '（不可用）', save: '保存模型', saveAndExplain: '保存并解释', saving: '正在保存…', saved: '模型已保存',
   refresh: '刷新模型列表', unsaved: '未保存',
   tvInspect: '查看', tvInput: '输入', tvOutput: '输出',
+  tvGetSettings: '查看模型设置', tvSaveSettings: '保存模型设置', tvInspectReply: '查看回复',
+  tvRegenerate: '重新生成解释',
 }
 
 async function request(body, signal, onDelta = () => {}) {
@@ -178,6 +182,7 @@ export default {
     ctx.effect(() => ctx.locale.register(NS, 'en', EN))
     ctx.effect(() => ctx.locale.register(NS, 'zh', ZH))
     const t = ctx.locale.bind(NS)
+    const ct = ctx.locale.bind('conversation')
     function useLocale() {
       React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
     }
@@ -483,6 +488,7 @@ export default {
         open ? h(Dialog, { key: `${props.sessionId}/${props.messageId}`, sessionId: props.sessionId, messageId: props.messageId, onClose: () => setOpen(false) }) : null)
     }
     function MessageActionsToolRow({ phase, block, inspect, useDisclosure }) {
+      useLocale()
       const { expanded, toggle } = useDisclosure()
       const settled = phase === 'result' && block && 'kind' in block
       const call = settled ? block.call : block
@@ -501,18 +507,24 @@ export default {
           : block.error?.code === 'interrupted' ? 'stopped'
             : block.isError ? 'error' : 'ok'
       const running = state === 'preparing' || state === 'running'
-      let detail = ''
-      if (state === 'stopped') detail = t('stopped')
-      else if (state === 'error') detail = text.split('\n')[0] || ''
-      else if (typeof args.messageId === 'string' && args.messageId) detail = args.messageId
-      else if (args.provider && args.model) detail = `${args.provider}/${args.model}`
-      else if (payload?.model) detail = payload.model
-      const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
+      const status = state === 'ok' ? '' : ct(state === 'error' ? 'row.failed' : `row.${state}`)
+      const operation = action === 'generate' ? t(args.force ? 'tvRegenerate' : 'actionHint')
+        : action === 'inspect' ? t('tvInspectReply')
+          : action === 'get_settings' ? t('tvGetSettings')
+            : action === 'save_settings' ? t('tvSaveSettings') : ''
+      const model = payload?.result?.model ?? payload?.source?.route?.model ?? payload?.settings?.model ?? payload?.model ?? args.model
+      const modelLabel = model === '' ? t('followOriginal') : typeof model === 'string' ? model : ''
+      const summary = state === 'stopped' ? status
+        : state === 'error' ? text.trim().split('\n', 1)[0] || status
+          : [operation, modelLabel].filter(Boolean).join(' · ')
       const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
       const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
       const expandable = state !== 'preparing' && Boolean(inputText || outputText)
       const open = expanded && expandable
       return h('div', { className: 'dma-tv', 'data-inspect-scope': '', 'data-tool': 'message_actions', 'data-state': state },
+        status && status !== summary ? h('span', {
+          style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' },
+        }, status) : null,
         h(DisclosureRow, {
           rowClassName: 'dma-tv-row',
           icon: h(IconSparkleRegular, { size: 14 }),
@@ -525,7 +537,7 @@ export default {
           onToggle: toggle,
           collapsedContent: state === 'preparing' || !summary ? null : h(React.Fragment, null,
             h('span', { className: 'dma-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-            h('span', { className: `dma-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+            h('span', { className: `dma-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}`, title: summary },
               h(TextShimmer, null, summary))),
         },
         open ? h('div', { className: 'dma-tv-body' },

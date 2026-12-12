@@ -144,15 +144,14 @@ function compactDiffEntry(path, oldText, newText) {
   return { path, oldText: compactOld, newText: compactNew }
 }
 
-function readLinesMeta(path, text, offset = 1, details) {
-  if (typeof text !== 'string') return undefined
-  const body = text.replace(/\n\n\[(?:Showing lines|[\d.]+(?:B|KB|MB) limit)[^\]]*\]\s*$/u, '')
-  const rows = body === '' ? [] : body.split(/\r?\n/u)
-  if (rows.length > MAX_META_READ_LINES) return undefined
-  const lines = rows.map((line, index) => ({ number: offset + index, text: line }))
-  const totalLines = Number.isInteger(details?.truncation?.totalLines)
-    ? details.truncation.totalLines
-    : Math.max(offset + lines.length - 1, lines.length)
+function readLinesMeta(path, buffer, text, offset, limit, truncation) {
+  if (!buffer) return undefined
+  let totalLines = buffer.length && buffer.at(-1) !== 10 ? 1 : 0
+  for (let i = buffer.indexOf(10); i !== -1; i = buffer.indexOf(10, i + 1)) totalLines++
+  const count = Math.min(totalLines - offset + 1, truncation?.outputLines ?? limit ?? totalLines)
+  if (count < 0 || count > MAX_META_READ_LINES) return undefined
+  const rows = (truncation?.content ?? text).split('\n', count)
+  const lines = rows.map((line, index) => ({ number: offset + index, text: line.replace(/\r$/u, '') }))
   return { path, offset, lines, totalLines }
 }
 
@@ -195,6 +194,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           ? await ctx.workingDirectory.ensure(exec.agent, exec.signal)
           : ctx.workingDirectory.defaultDirectory
         const operations = createOperations(ctx, exec, cwd, config)
+        let readBuffer
         let capturedBefore = null
         let capturedBeforeStatus = 'missing'
         let capturedBeforeBytes = null
@@ -242,7 +242,13 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             commitReceipt = { canonicalPath: finalPath, ...extra }
           }
         }
-        if (definition.name === 'edit') {
+        if (definition.name === 'read') {
+          const readFile = operations.read.readFile
+          operations.read.readFile = async path => {
+            readBuffer = await readFile(path)
+            return readBuffer
+          }
+        } else if (definition.name === 'edit') {
           const origRead = operations.edit.readFile
           const origWrite = operations.edit.writeFile
           operations.edit = {
@@ -340,7 +346,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             const offset = Number.isInteger(input.offset) && input.offset >= 1 ? input.offset : 1
             file = { path: target, line: offset }
             const text = result.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-            meta = readLinesMeta(target, text, offset, result.details) ?? { path: target }
+            meta = readLinesMeta(target, readBuffer, text, offset, input.limit, result.details?.truncation) ?? { path: target }
             if (!result.isError) {
               const repeatHit = executor?.readTracker?.observeRead(exec.agent?.session, {
                 path: target,
