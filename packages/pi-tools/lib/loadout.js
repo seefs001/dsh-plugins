@@ -559,8 +559,12 @@ export class PiLoadout {
       const prefix = `### MCP server: ${server}\n\n`
       const instructions = text.startsWith(prefix) ? text.slice(prefix.length) : text
       const description = mcpServerSummary(undefined, instructions)
-      const key = this.allServers ? server.replace(/[^A-Za-z0-9_]/g, '_') : server
-      snapshot.set(key, { description: description || `MCP server ${server}`, instructions })
+      const entry = { description: description || `MCP server ${server}`, instructions }
+      snapshot.set(server, entry)
+      const normalized = server.replace(/[^A-Za-z0-9_-]/g, '_')
+      if (normalized !== server && !snapshot.has(normalized)) {
+        snapshot.set(normalized, entry)
+      }
     }
     this.namespaces.set(scope, snapshot)
   }

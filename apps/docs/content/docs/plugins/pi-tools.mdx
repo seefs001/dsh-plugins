@@ -23,7 +23,7 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode、DSH-FS v2 
 <Tab value="Pi 编程工具">
 
 - **文件与命令行**：`read`、`bash`、`edit`、`write`、`ls`、`find`、`grep`，保持 Pi 的工具名、描述与参数格式，底层受 DSH 的 `ctx.fs`、`ctx.subprocess` 和 `ctx.sandbox` 约束。`find` 中含 `/` 的模式（如 `src/*.ts`、`./src/*.ts`）锚定在搜索根目录，匹配任意层级使用 `**/src/*.ts`；不含 `/` 的模式（如 `*.ts`）匹配所有层级。
-- **`codemode`**：常驻 Go 子进程运行 MoeJS 沙箱（基于 Pi 1.9.0），每次脚本独享一个 runtime，支持 `Promise.allSettled`、`store` / `load`、`api(...)`、`ALL_TOOLS`、`searchTools`、`describeTool`、`describeNamespace`、命名空间链式调用（`tools.mcp.<server>.<tool>()`）与成员名大小写/标点容错。超过 `store()` 大小限制的中间结果可写入 `~/.dsh/run/<sessionId>/scratch/<key>.json`。脚本无 Node、文件系统或直连网络 API，所有外调均经由当前步的 DSH 工具管线。并发上限沿用 `PI_CODEMODE_MAX_WORKERS`（默认 `2`），与单脚本内的 `maxParallel` 独立。
+- **`codemode`**：常驻 Go 子进程运行 MoeJS 沙箱（基于 Pi 1.10.0），每次脚本独享一个 runtime，支持 `Promise.allSettled`、`store` / `load`、`api(...)`、`ALL_TOOLS`、`searchTools`、`describeTool`、`describeNamespace`、命名空间链式调用（`tools.mcp.<server>.<tool>()`）与成员名大小写/标点容错。超过 `store()` 大小限制的中间结果可写入 `~/.dsh/run/<sessionId>/scratch/<key>.json`。脚本无 Node、文件系统或直连网络 API，所有外调均经由当前步的 DSH 工具管线。并发上限沿用 `PI_CODEMODE_MAX_WORKERS`（默认 `2`），与单脚本内的 `maxParallel` 独立。
 - **命令失败摘要**：`bash` 非零退出且原回包超过 4,000 字符时，显示捕获到的错误片段、退出码与临时日志路径；无法识别错误时显示末尾片段，保留成功输出、短错误与 `codemode` 结构化返回。
 - **回传预算**：默认整批文本保留约 8,000 字符；单项超出时保留首尾，多项超出时按项分配预算（短项完整保留、长项各保首尾，不丢中间项），完整文本写入返回路径供 `read` 分段查看。图片照常返回；可在脚本首行设置 `// @options: {"max_output_tokens": 4000}` 调整单次预算。
 - **重复读取拦截**：会话内按内容哈希追踪未改动文件的重复 `read` 与已注入的 `agent-instructions`，确认原内容仍在当前上下文（未被压缩或裁剪）且为直接调用时，改返回精简去重回执避免重复灌入上下文，`edit` / `write` 后自动失效；`codemode` 子调用与短片段保留全文并附提示。

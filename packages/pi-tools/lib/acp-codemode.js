@@ -7,7 +7,6 @@ import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 
 export const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
 const BRIDGE_VERSION = 1
-const MAX_PERSISTED_VALUE_BYTES = 16 * 1024
 const MAX_STORE_SESSIONS = 64
 const MAX_SESSION_STORE_BYTES = 256 * 1024
 const PARALLEL_PI_TOOLS = new Set(['read', 'ls', 'find', 'grep'])
@@ -83,16 +82,18 @@ class SessionStoreCache {
   }
 
   applyWrites(sessionId, writes) {
-    if (!sessionId || !writes) return
+    if (!sessionId || !writes) return []
     const next = this.get(sessionId)
     const deleted = Array.isArray(writes.delete) ? writes.delete : []
     for (const key of deleted) delete next[key]
+    const dropped = []
     const setEntries = isPlainObject(writes.set) ? Object.entries(writes.set) : []
     for (const [key, value] of setEntries) {
-      if (jsonByteLength(value) <= MAX_PERSISTED_VALUE_BYTES) {
+      delete next[key]
+      if (jsonByteLength({ [key]: value }) <= MAX_SESSION_STORE_BYTES) {
         next[key] = value
       } else {
-        delete next[key]
+        dropped.push(key)
       }
     }
     const keys = Object.keys(next)
@@ -102,7 +103,7 @@ class SessionStoreCache {
     }
     if (Object.keys(next).length === 0) {
       this.entries.delete(sessionId)
-      return
+      return dropped
     }
     this.entries.delete(sessionId)
     this.entries.set(sessionId, next)
@@ -111,6 +112,7 @@ class SessionStoreCache {
       if (oldestSession === undefined) break
       this.entries.delete(oldestSession)
     }
+    return dropped
   }
 
   delete(sessionId) {
@@ -295,9 +297,13 @@ class AcpNestedCalls {
 
     const external = this.externalTools.get(name)
     if (external && typeof this.executeExternalTool === 'function') {
-      const prepared = prepareArguments(external.scriptTool, argsObj, { callId })
-      this.emitTraceStart(callId, name, prepared)
+      let traceArgs = argsObj
+      let traceStarted = false
       try {
+        const prepared = prepareArguments(external.scriptTool, argsObj, { callId })
+        traceArgs = prepared
+        this.emitTraceStart(callId, name, prepared)
+        traceStarted = true
         const rawResult = await this.executeExternalTool(external, prepared, signal)
         const content = Array.isArray(rawResult?.content)
           ? rawResult.content
@@ -314,11 +320,12 @@ class AcpNestedCalls {
           },
         }
       } catch (error) {
+        if (!traceStarted) this.emitTraceStart(callId, name, traceArgs)
         const message = error instanceof Error ? error.message : String(error)
         const content = [{ type: 'text', text: message }]
-        this.emitTraceFinish(callId, name, prepared, { isError: true, content })
+        this.emitTraceFinish(callId, name, traceArgs, { isError: true, content })
         return {
-          toolCall: { id: callId, name, arguments: prepared },
+          toolCall: { id: callId, name, arguments: traceArgs },
           isError: true,
           result: { content },
         }
@@ -494,8 +501,13 @@ function buildRuntime(ctx, config, createDirectTools) {
     try {
       const native = await invoke(definition, { code }, parentExec, context)
       let result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal, code)
+      let droppedStoreKeys = []
       if (writes && !result.isError) {
-        stores.applyWrites(sessionId, writes)
+        droppedStoreKeys = stores.applyWrites(sessionId, writes)
+      }
+      if (!result.isError && droppedStoreKeys.length > 0) {
+        const note = `Note: store() skipped ${droppedStoreKeys.map(key => JSON.stringify(key)).join(', ')} because each entry exceeds the ${Math.floor(MAX_SESSION_STORE_BYTES / 1024)} KB session cache limit; write large payloads to session scratch instead.`
+        result = { ...result, content: appendTextNote(result.content, note) }
       }
       const repeatedReads = readTracker.takeBatch(callId)
       if (!result.isError && repeatedReads.length > 0) {

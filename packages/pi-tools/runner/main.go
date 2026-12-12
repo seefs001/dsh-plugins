@@ -15,9 +15,9 @@ import (
 var preludeSource string
 
 type startData struct {
-	Code                  string
-	Tools, Globals, Store json.RawMessage
-	MemoryLimitBytes      int64
+	Code                                     string
+	Tools, Globals, Store, PendingNamespaces json.RawMessage
+	MemoryLimitBytes                         int64
 }
 type frame struct {
 	Run                 int
@@ -71,7 +71,11 @@ func execute(ctx context.Context, prelude *js.Script, data startData, results <-
 	if err != nil {
 		return nil, err
 	}
-	api, err := rt.CallFunction(factory, js.Undefined(), bridge, js.String(string(data.Tools)), js.String(string(data.Globals)), js.String(string(data.Store)))
+	pendingJSON := "[]"
+	if len(data.PendingNamespaces) > 0 && string(data.PendingNamespaces) != "null" {
+		pendingJSON = string(data.PendingNamespaces)
+	}
+	api, err := rt.CallFunction(factory, js.Undefined(), bridge, js.String(string(data.Tools)), js.String(string(data.Globals)), js.String(string(data.Store)), js.String(pendingJSON))
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,7 @@
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
-import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
+import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
 import { createOperations } from './operations.js'
 import { compactBashFailure } from './bash-diagnostic.js'
 import { formatDirectRepeatNote } from './read-tracker.js'
@@ -623,6 +623,13 @@ export async function apply(ctx, rawConfig = {}) {
       const selected = definitions.filter(tool => loadout.enabled(tool.name, scope))
       return toolPrompt(selected)
     },
+    interpolate: false,
+  })
+  ctx.systemPrompt.section({
+    name: 'pi-tools:model',
+    order: 1,
+    replacement: 'The active model changed.',
+    text: ({ modelSelection }) => modelPrompt(modelSelection),
     interpolate: false,
   })
   ctx.on('agent/created', ({ agent }) => {

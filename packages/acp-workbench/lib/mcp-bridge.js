@@ -693,7 +693,7 @@ function collectCodemodeExternalTools(ctx, caller, excludedNames = new Set()) {
         ? item.name
         : `${MCP_TOOL_PREFIX}${server}__${item.name}`
       const definition = definitionsByName.get(name)
-      const outputSchema = isHostServer && isPlainObject(definition?.output?.schema)
+      const outputSchema = isPlainObject(definition?.output?.schema)
         ? definition.output.schema
         : undefined
       collected.push({

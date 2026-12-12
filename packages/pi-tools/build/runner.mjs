@@ -18,13 +18,14 @@ const lib = import.meta.resolve('@earendil-works/pi-codemode')
 const { PRELUDE_SOURCE } = await import(new URL('./runtime/prelude-source.js', lib))
 const src = new URL('extensions/codemode/execute.js', pi)
 const version = JSON.parse(await readFile(new URL('../package.json', pi))).version
-if (version !== '1.9.0') throw new Error(`Review the executor adapter for Pi ${version}`)
+if (version !== '1.10.0') throw new Error(`Review the executor adapter for Pi ${version}`)
 let body = await readFile(src, 'utf8')
 function replace(from, to) {
   if (body.split(from).length !== 2) throw new Error(`Pi executor changed: ${from}`)
   body = body.replace(from, () => to)
 }
-replace('import { CodemodeSandbox, loadQuickJSWasm, ', 'import { ')
+replace('CodemodeSandbox, ', '')
+replace('loadQuickJSWasm, ', '')
 replace('import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../config.js";\n', '')
 replace('new CodemodeSandbox({', 'new CodemodeSandboxBase({')
 replace('            wasm: loadQuickJSWasm(getQuickJSWasmPath()),\n            workerUrl: getCodemodeWorkerSpecifier(),\n            acquireWorker: () => {', '        }, (data, events) => options.runnerPool.launch(data, events, () => {')

@@ -3,7 +3,7 @@ import { validateToolArguments } from '@earendil-works/pi-ai/utils/validation'
 import { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog } from '@earendil-works/pi-codemode/discovery'
 import { isMcpInputSchemaDeclarable, mcpServerSummary } from '@earendil-works/pi-mcp'
 
-export const PI_VERSION = '1.9.0'
+export const PI_VERSION = '1.10.0'
 const entry = import.meta.resolve('@earendil-works/pi-coding-agent')
 const manifest = JSON.parse(await readFile(new URL('../package.json', entry), 'utf8'))
 if (manifest.version !== PI_VERSION) {
@@ -40,7 +40,7 @@ const factories = {
   find: find.createFindToolDefinition,
   ls: ls.createLsToolDefinition,
 }
-export const { createCodemodeSection, createCodemodeToolDefinition } = codemode
+export const { createCodemodeToolDefinition } = codemode
 export const { createToolSearchToolDefinition } = search
 export const { toToolExposure } = mcp
 export { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog, isMcpInputSchemaDeclarable, mcpServerSummary }
@@ -58,14 +58,35 @@ export function mcpServersContext(mcpServers = [], mcpExposure = 'codemode') {
   }))) ?? ''
 }
 
-export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposure = 'codemode', includeDynamicContext = false } = {}) {
+function normalizeModelDescriptor(model) {
+  if (!model || typeof model !== 'object') return undefined
+  const id = typeof model.id === 'string' && model.id.trim()
+    ? model.id.trim()
+    : typeof model.model === 'string' && model.model.trim()
+      ? model.model.trim()
+      : ''
+  const provider = typeof model.provider === 'string' ? model.provider.trim() : ''
+  if (!id || !provider) return undefined
+  const name = typeof model.name === 'string' && model.name.trim() ? model.name.trim() : id
+  return { id, name, provider }
+}
+
+export function modelPrompt(model) {
+  const descriptor = normalizeModelDescriptor(model)
+  if (!descriptor) return ''
+  return prompt.buildSystemPromptSections({ cwd: '.', selectedTools: [], model: descriptor }).model ?? ''
+}
+
+export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposure = 'codemode', includeDynamicContext = false, model } = {}) {
   const servers = includeDynamicContext ? mcpServersContext(mcpServers, mcpExposure) : ''
+  const descriptor = normalizeModelDescriptor(model)
   const sections = prompt.buildSystemPromptSections({
     cwd,
     selectedTools: definitions.map(tool => tool.name),
     toolSnippets: Object.fromEntries(definitions.map(tool => [tool.name, tool.promptSnippet])),
     toolGuidelines: Object.fromEntries(definitions.map(tool => [tool.name, tool.promptGuidelines ?? []])),
     sections: servers ? { mcp_servers: servers } : {},
+    ...descriptor ? { model: descriptor } : {},
   })
   if (!includeDynamicContext) delete sections.cwd
   return Object.values(sections).filter(Boolean).join('\n\n')
