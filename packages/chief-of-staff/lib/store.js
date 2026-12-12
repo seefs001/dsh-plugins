@@ -409,15 +409,22 @@ export function createCosStore({ dshHome } = {}) {
       return readInboxRaw(deskId)
     },
 
-    appendInbox(deskId, entry) {
+    appendInboxChecked(deskId, entry, { dedupeWindowMs = null } = {}) {
       return serialize(async () => {
         const id = safeDeskId(deskId)
         await ensureDeskDirs(id)
         const cur = await readInboxRaw(id)
         const normalized = normalizeInboxEntry({ ...entry, deskId: id })
+        const now = normalized.ts || Date.now()
         if (normalized.dedupeKey) {
-          const dup = cur.find(item => item.dedupeKey === normalized.dedupeKey)
-          if (dup) return dup
+          const dup = cur.findLast(item => {
+            if (item.dedupeKey !== normalized.dedupeKey) return false
+            if (typeof dedupeWindowMs === 'number' && Number.isFinite(dedupeWindowMs) && dedupeWindowMs > 0) {
+              return Math.abs(now - (item.ts ?? 0)) < dedupeWindowMs
+            }
+            return true
+          })
+          if (dup) return { entry: dup, deduplicated: true }
         }
         const coalesceable = (normalized.kind === 'turn_ready' || normalized.kind === 'needs_attention')
           && (normalized.taskId || normalized.sessionId)
@@ -447,12 +454,34 @@ export function createCosStore({ dshHome } = {}) {
             }
             cur[matchIdx] = merged
             await writeInboxRaw(id, cur)
-            return merged
+            return { entry: merged, deduplicated: false }
           }
         }
         cur.push(normalized)
         await writeInboxRaw(id, cur)
-        return normalized
+        return { entry: normalized, deduplicated: false }
+      })
+    },
+
+    appendInbox(deskId, entry, opts = {}) {
+      return this.appendInboxChecked(deskId, entry, opts).then(res => res.entry)
+    },
+
+    updateInboxEntry(deskId, entryId, patch) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await readInboxRaw(id)
+        const idx = cur.findIndex(item => item.id === entryId)
+        if (idx < 0) return null
+        const merged = normalizeInboxEntry({
+          ...cur[idx],
+          ...(typeof patch === 'function' ? patch(cur[idx]) : patch),
+          id: cur[idx].id,
+          deskId: id,
+        })
+        cur[idx] = merged
+        await writeInboxRaw(id, cur)
+        return merged
       })
     },
 

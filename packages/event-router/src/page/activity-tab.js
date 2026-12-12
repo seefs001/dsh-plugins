@@ -68,6 +68,10 @@ function EventRow({ ev, app, busyKey, onQuickRule, onSnooze2h, idx, focused, onF
         h(Tag, { tone: 'quiet' }, humanizeEventType(t, ev.type)),
         ev.snoozedBy ? h(Tag, { tone: 'warning' }, t('snoozedBadge')) : null,
         ev.barkNotified ? h(Tag, { tone: 'success' }, t('barkSent')) : null,
+        ev.deskRoute?.queued
+          ? h(Tag, { tone: ev.deskRoute.grantIssued ? 'warning' : 'info' },
+            tf('deskRoutedBadge', { desk: ev.deskRoute.deskId || 'default', tier: ev.deskRoute.grantMode || 'L3' }))
+          : null,
         ev.delivery
           ? h(Tag, { tone: ev.delivery.status === 'ok' ? 'success' : 'danger' },
             t(ev.delivery.status === 'ok' ? 'delivOk' : 'delivErr'))
@@ -133,7 +137,15 @@ function EventRow({ ev, app, busyKey, onQuickRule, onSnooze2h, idx, focused, onF
         h('span', { className: 'erp-dk' }, t('detEntity')),
         h('span', { className: 'erp-dv' }, [ref.kind, ref.identifier || ref.id, ref.sessionId].filter(Boolean).join(' · ') || t('detNone')),
         h('span', { className: 'erp-dk' }, t('detDelivery')),
-        h('span', { className: 'erp-dv' }, formatDeliverySummary(ev.delivery) || t('detNone'))) : null)))
+        h('span', { className: 'erp-dv' }, formatDeliverySummary(ev.delivery) || t('detNone')),
+        ev.deskRoute ? h(React.Fragment, null,
+          h('span', { className: 'erp-dk' }, t('detDeskRoute')),
+          h('span', { className: 'erp-dv' }, [
+            ev.deskRoute.deskId || 'default',
+            ev.deskRoute.effectiveDelivery || ev.deskRoute.delivery || (ev.deskRoute.queued ? 'queued' : 'blocked'),
+            ev.deskRoute.grantMode || 'L3',
+            ev.deskRoute.downgradeReason || ev.deskRoute.reason || ev.deskRoute.error || '',
+          ].filter(Boolean).join(' · '))) : null) : null)))
 }
 
 export function ActivityTab({ initial, app, tabKeyHandlerRef }) {

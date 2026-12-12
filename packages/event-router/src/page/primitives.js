@@ -11,6 +11,7 @@ const h = React.createElement
 export const SOURCES = [
   'task-board',
   'paseo-hub',
+  'chief-of-staff',
   'memorial',
   'acp-workbench',
   'herdr',
@@ -32,6 +33,10 @@ export const EVENTS_BY_SOURCE = {
     'paseo.run.attention',
     'paseo.run.failed',
     'paseo.run.finished',
+    'paseo.event.custom',
+  ],
+  'chief-of-staff': [
+    'chief-of-staff/desk-mail',
   ],
   memorial: [
     'memorial.created',
@@ -118,6 +123,7 @@ export const DEFAULT_RULE_IDS = new Set([
 export const DEDUPE_PRESETS = [30, 60, 180, 300]
 export const HOP_PRESETS = [1, 2, 3]
 export const DELAY_PRESETS = [0, 3000, 10000, 30000]
+export const DISPATCH_LIMIT_PRESETS = [1, 2, 3, 4, 5]
 export const HOUR_OPTIONS = Array.from({ length: 24 }, (_, idx) => `${String(idx).padStart(2, '0')}:00`)
 
 export function sourceKey(source) {
@@ -125,7 +131,7 @@ export function sourceKey(source) {
 }
 
 export function eventKey(type) {
-  return `ev_${String(type || '').replaceAll('.', '_')}`
+  return `ev_${String(type || '').replace(/[./-]+/gu, '_')}`
 }
 
 export function humanizeSource(t, source) {
@@ -257,6 +263,8 @@ export function ConfirmDialog({ open, title, description, confirmLabel, cancelLa
     title,
     description,
     closeLabel: cancelLabel,
+    className: 'erp-modal erp-confirm-modal',
+    contentClassName: 'erp-modal-content',
     footer: h(React.Fragment, null,
       h(Button, {
         variant: 'outline',

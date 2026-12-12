@@ -7,6 +7,7 @@ import {
   isRecord,
   normalizeAcpInteraction,
   normalizeAttentionLevel,
+  normalizeCosDeskMail,
   normalizeHerdrEvent,
   normalizeMemorialEvent,
   normalizePaseoRunAttention,
@@ -19,12 +20,15 @@ import {
   singleLine,
 } from './envelope.js'
 import { createFacade, resolveBridges } from './facade.js'
-import { createLoopGuard, isValidRouterMode } from './loop-guard.js'
+import { createLoopGuard, isValidRouterMode, MAX_HOP } from './loop-guard.js'
 import {
   buildRuleFromEvent,
   createRouterStore,
+  DESK_ID_RE,
   evaluateRules,
+  MAX_DISPATCHES_PER_TURN,
   MAX_RULES,
+  normalizeDeskRoute,
   normalizeQuietHours,
   normalizeRule,
   normalizeWebhookAuthMode,
@@ -145,12 +149,95 @@ function attentionCancelKeyOf(envelope) {
   return ''
 }
 
+function buildDeskEnvelopeFromRouterEnvelope(envelope, { delivery, ruleId, subject, body, refs } = {}) {
+  const p = isRecord(envelope.payload) ? envelope.payload : {}
+  const projectSlug = cleanStr(p.projectSlug) || null
+  const trigger = cleanStr(p.trigger || p.triggerName) || null
+  const runId = cleanStr(p.runId || envelope.entityRef?.id) || null
+  const resolvedSubject = singleLine(
+    subject
+    || p.subject
+    || p.title
+    || (trigger ? `[${envelope.type}] ${trigger}` : envelope.type),
+  ).slice(0, 140)
+  const rawBody = typeof body === 'string' && body.trim()
+    ? body.trim()
+    : (typeof p.body === 'string' && p.body.trim() ? p.body.trim() : '')
+  const bodyLines = [rawBody || envelope.summary]
+  const metaParts = []
+  if (projectSlug) metaParts.push(`projectSlug: ${projectSlug}`)
+  if (trigger) metaParts.push(`trigger: ${trigger}`)
+  if (runId) metaParts.push(`runId: ${runId}`)
+  if (cleanStr(p.status)) metaParts.push(`status: ${cleanStr(p.status)}`)
+  if (cleanStr(p.cwd)) metaParts.push(`cwd: ${cleanStr(p.cwd)}`)
+  if (cleanStr(p.error || p.lastError)) metaParts.push(`error: ${cleanStr(p.error || p.lastError)}`)
+  if (p.unconfirmedOutputs === true || (Array.isArray(p.unconfirmedOutputs) && p.unconfirmedOutputs.length > 0)) {
+    metaParts.push(`unconfirmedOutputs: ${Array.isArray(p.unconfirmedOutputs) ? p.unconfirmedOutputs.join('; ') : 'true'}`)
+  }
+  if (ruleId) metaParts.push(`ruleId: ${ruleId}`)
+  if (!rawBody && metaParts.length > 0) {
+    bodyLines.push('', ...metaParts.map(line => `- ${line}`))
+  }
+  const resolvedRefs = isRecord(refs) ? refs : (isRecord(p.refs) ? p.refs : null)
+  return {
+    id: envelope.eventId,
+    kind: envelope.type.startsWith('paseo.') ? 'paseo_event' : 'router_event',
+    source: envelope.source,
+    eventType: envelope.type,
+    subject: resolvedSubject,
+    title: resolvedSubject,
+    summary: envelope.summary,
+    body: clipText(bodyLines.join('\n'), 3800),
+    delivery,
+    hop: envelope.hop,
+    dedupeKey: envelope.dedupeKey,
+    correlationId: envelope.correlationId,
+    causationId: envelope.causationId,
+    ruleId: ruleId || null,
+    ...(projectSlug ? { projectSlug } : {}),
+    ...(trigger ? { trigger } : {}),
+    ...(runId ? { runId } : {}),
+    ...(envelope.entityRef?.sessionId ? { sessionId: envelope.entityRef.sessionId } : {}),
+    ...(envelope.entityRef?.taskId ? { taskId: envelope.entityRef.taskId } : {}),
+    ...(envelope.entityRef?.identifier ? { identifier: envelope.entityRef.identifier } : {}),
+    ...(envelope.entityRef?.projectId ? { projectId: envelope.entityRef.projectId } : {}),
+    ...(resolvedRefs ? { refs: resolvedRefs } : {}),
+    ts: envelope.ts,
+  }
+}
+
+function validateDeskRouteInput(raw) {
+  if (raw === undefined || raw === null) return null
+  if (!isRecord(raw)) return 'deskRoute must be an object'
+  if (raw.enabled === false) return null
+  if (raw.deskId !== undefined && raw.deskId !== null && cleanStr(raw.deskId) !== '' && !DESK_ID_RE.test(cleanStr(raw.deskId))) {
+    return 'deskRoute.deskId must match ^[a-z0-9][a-z0-9_-]{0,47}$'
+  }
+  if (raw.delivery !== undefined && raw.delivery !== 'inbox' && raw.delivery !== 'wake_once') {
+    return 'deskRoute.delivery must be inbox or wake_once'
+  }
+  if (raw.maxDispatchesPerTurn !== undefined) {
+    const v = raw.maxDispatchesPerTurn
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > MAX_DISPATCHES_PER_TURN) {
+      return `deskRoute.maxDispatchesPerTurn must be an integer between 1 and ${MAX_DISPATCHES_PER_TURN}`
+    }
+  }
+  if (raw.allowedProjects !== undefined) {
+    if (!Array.isArray(raw.allowedProjects)) return 'deskRoute.allowedProjects must be an array'
+    if (raw.allowedProjects.some(item => cleanStr(item) === '*')) {
+      return 'deskRoute.allowedProjects must list explicit project IDs/keys/slugs (wildcard "*" is not allowed)'
+    }
+  }
+  return null
+}
+
 export async function apply(ctx, config = {}) {
   let closed = false
   const recentEvents = []
   const digestQueue = []
   const activeAlerts = new Map()
   const pendingBarkTimers = new Map()
+  const pendingDeskDeliveries = new Set()
   const trackedRuns = new Map()
   const trackedHerdr = new Map()
   const ruleHitCounts = new Map()
@@ -299,7 +386,203 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  function ingestEnvelope(rawEnvelope) {
+  const deliverToDesk = async ({
+    record,
+    ruleResult,
+    guarded,
+    requestedDeskId = null,
+    requestedDelivery = null,
+    subject = '',
+    body = '',
+    refs = null,
+    forceDeliver = false,
+  }) => {
+    const rulesDoc = store.getRules()
+    const policy = rulesDoc.policy
+    const deskRoute = ruleResult?.deskRoute ?? null
+    if (!deskRoute && !forceDeliver) {
+      return { attempted: false, queued: false, deskId: null, delivery: null, grantIssued: false, grantMode: 'L3', reason: 'no_desk_route' }
+    }
+    const mode = loopGuard.getModeState().mode
+    const rawMaxHop = policy?.maxHop
+    const maxHop = typeof rawMaxHop === 'number' && Number.isInteger(rawMaxHop) && rawMaxHop >= 1 ? rawMaxHop : MAX_HOP
+    const defaultDesk = cleanStr(policy?.defaultPaseoDeskId) || 'default'
+    const cleanRequested = cleanStr(requestedDeskId)
+    const targetDeskId = deskRoute
+      ? (cleanStr(deskRoute.deskId) || defaultDesk)
+      : (cleanRequested && DESK_ID_RE.test(cleanRequested) ? cleanRequested : defaultDesk)
+
+    if (mode === 'freeze') {
+      const blocked = { attempted: false, queued: false, deskId: targetDeskId, delivery: null, grantIssued: false, grantMode: 'L3', reason: 'mode_freeze' }
+      if (record) record.deskRoute = blocked
+      return blocked
+    }
+    if (ruleResult?.snoozedBy) {
+      const blocked = { attempted: false, queued: false, deskId: targetDeskId, delivery: null, grantIssued: false, grantMode: 'L3', reason: 'snoozed' }
+      if (record) record.deskRoute = blocked
+      return blocked
+    }
+    if (guarded?.reason === 'deduplicated' || guarded?.reason === 'grok_intermediate_suppressed') {
+      const blocked = { attempted: false, queued: false, deskId: targetDeskId, delivery: null, grantIssued: false, grantMode: 'L3', reason: guarded.reason }
+      if (record) record.deskRoute = blocked
+      return blocked
+    }
+
+    const finalEnv = guarded.envelope
+    let effectiveDelivery = deskRoute
+      ? (deskRoute.delivery === 'inbox' || requestedDelivery === 'inbox' ? 'inbox' : 'wake_once')
+      : (requestedDelivery === 'inbox' ? 'inbox' : 'wake_once')
+    let downgradeReason = null
+    if (mode === 'quiet') {
+      effectiveDelivery = 'inbox'
+      downgradeReason = 'mode_quiet'
+    } else if (finalEnv.hop >= maxHop || guarded.hopLimitReached === true) {
+      effectiveDelivery = 'inbox'
+      downgradeReason = 'hop_limit_exceeded'
+    } else if (ruleResult?.quietHoursApplied === true) {
+      effectiveDelivery = 'inbox'
+      downgradeReason = 'quiet_hours'
+    }
+
+    const { chiefOfStaff } = resolveBridges(ctx)
+    if (typeof chiefOfStaff?.enqueueEvent !== 'function') {
+      const unavailable = {
+        attempted: false,
+        queued: false,
+        deskId: targetDeskId,
+        requestedDeskId: targetDeskId,
+        delivery: effectiveDelivery,
+        grantIssued: false,
+        grantMode: 'L3',
+        ...(downgradeReason ? { downgradeReason } : {}),
+        reason: 'chief_of_staff_unavailable',
+      }
+      if (record) record.deskRoute = unavailable
+      return unavailable
+    }
+
+    const canMintL2 = Boolean(
+      deskRoute
+      && ruleResult?.matchedRuleId
+      && policy?.allowPaseoCosDispatchL2 === true
+      && deskRoute.allowCosDispatchL2 === true
+      && Array.isArray(deskRoute.allowedProjects)
+      && deskRoute.allowedProjects.length > 0
+      && effectiveDelivery === 'wake_once'
+      && mode === 'normal'
+      && finalEnv.hop < maxHop
+      && guarded.hopLimitReached !== true
+      && ruleResult?.quietHoursApplied !== true
+      && !ruleResult?.snoozedBy,
+    )
+
+    const minted = canMintL2
+      ? loopGuard.mintDispatchGrant({
+          deskId: targetDeskId,
+          allowedProjects: deskRoute.allowedProjects,
+          maxDispatchesPerTurn: deskRoute.maxDispatchesPerTurn,
+          requireWorktree: deskRoute.requireWorktree,
+          source: finalEnv.source,
+          eventId: finalEnv.eventId,
+          ruleId: ruleResult.matchedRuleId,
+        })
+      : null
+
+    const deskEnvelope = buildDeskEnvelopeFromRouterEnvelope(finalEnv, {
+      delivery: effectiveDelivery,
+      ruleId: ruleResult?.matchedRuleId ?? null,
+      subject,
+      body,
+      refs,
+    })
+
+    const initialMeta = {
+      attempted: true,
+      queued: true,
+      deskId: targetDeskId,
+      requestedDeskId: targetDeskId,
+      fallbackApplied: false,
+      delivery: effectiveDelivery,
+      effectiveDelivery,
+      grantIssued: Boolean(minted),
+      grantMode: minted ? 'L2' : 'L3',
+      ...(downgradeReason ? { downgradeReason } : {}),
+      matchedRuleId: ruleResult?.matchedRuleId ?? null,
+    }
+    if (record) record.deskRoute = initialMeta
+
+    try {
+      const res = minted
+        ? await chiefOfStaff.enqueueEvent(targetDeskId, deskEnvelope, { routerGrantToken: minted.token })
+        : await chiefOfStaff.enqueueEvent(targetDeskId, deskEnvelope)
+      const settled = {
+        ...initialMeta,
+        deskId: cleanStr(res?.deskId) || targetDeskId,
+        effectiveDelivery: cleanStr(res?.effectiveDelivery) || effectiveDelivery,
+        entryId: cleanStr(res?.id) || null,
+        deduplicated: res?.deduplicated === true,
+        ...(cleanStr(res?.downgradeReason) ? { downgradeReason: cleanStr(res.downgradeReason) } : {}),
+      }
+      if (record) record.deskRoute = settled
+      return { ...settled, result: res }
+    } catch (error) {
+      if (minted) loopGuard.revokeDispatchGrant(minted.token)
+      if (error?.code === 'desk_not_found' && targetDeskId !== 'default') {
+        try {
+          const fallbackEnv = { ...deskEnvelope, fallbackFromDeskId: targetDeskId }
+          const res = await chiefOfStaff.enqueueEvent('default', fallbackEnv)
+          const settled = {
+            attempted: true,
+            queued: true,
+            deskId: cleanStr(res?.deskId) || 'default',
+            requestedDeskId: targetDeskId,
+            fallbackApplied: true,
+            delivery: effectiveDelivery,
+            effectiveDelivery: cleanStr(res?.effectiveDelivery) || effectiveDelivery,
+            grantIssued: false,
+            grantMode: 'L3',
+            downgradeReason: downgradeReason || 'fallback_default_l3',
+            entryId: cleanStr(res?.id) || null,
+            deduplicated: res?.deduplicated === true,
+            matchedRuleId: ruleResult?.matchedRuleId ?? null,
+          }
+          if (record) record.deskRoute = settled
+          return { ...settled, result: res }
+        } catch (fallbackError) {
+          const failed = {
+            attempted: true,
+            queued: false,
+            deskId: 'default',
+            requestedDeskId: targetDeskId,
+            fallbackApplied: true,
+            delivery: effectiveDelivery,
+            grantIssued: false,
+            grantMode: 'L3',
+            error: cleanStr(fallbackError?.code) || 'enqueue_failed',
+            message: fallbackError?.message || 'enqueueEvent fallback failed',
+          }
+          if (record) record.deskRoute = failed
+          return failed
+        }
+      }
+      const failed = {
+        attempted: true,
+        queued: false,
+        deskId: targetDeskId,
+        requestedDeskId: targetDeskId,
+        fallbackApplied: false,
+        delivery: effectiveDelivery,
+        grantIssued: false,
+        grantMode: 'L3',
+        error: cleanStr(error?.code) || 'enqueue_failed',
+        message: error?.message || 'enqueueEvent failed',
+      }
+      if (record) record.deskRoute = failed
+      return failed
+    }
+  }
+
+  function ingestEnvelopeWithMeta(rawEnvelope, options = {}) {
     if (closed) return null
     const rulesDoc = store.getRules()
     const stateDoc = store.getState()
@@ -320,6 +603,7 @@ export async function apply(ctx, config = {}) {
       suppressed: guarded.suppressed,
       barkNotified: false,
       webhookQueued: false,
+      deskRoute: null,
     }
 
     if (finalEnv.type === 'board.task.completed') {
@@ -348,8 +632,18 @@ export async function apply(ctx, config = {}) {
       record.webhookQueued = q.queued === true
     }
 
+    if (options.skipDeskRoute !== true && ruleResult.deskRoute) {
+      const task = Promise.resolve(deliverToDesk({ record, ruleResult, guarded })).catch(() => {})
+      pendingDeskDeliveries.add(task)
+      void task.finally(() => pendingDeskDeliveries.delete(task))
+    }
+
     pushBounded(recentEvents, record, MAX_RECENT_EVENTS)
-    return record
+    return { record, ruleResult, guarded }
+  }
+
+  function ingestEnvelope(rawEnvelope, options = {}) {
+    return ingestEnvelopeWithMeta(rawEnvelope, options)?.record ?? null
   }
 
   const setMode = async (nextMode, { actor = 'owner', reason = '' } = {}) => {
@@ -409,6 +703,8 @@ export async function apply(ctx, config = {}) {
     webhook,
     lifecycleBus: lifecycle.bus,
     ingestEnvelope,
+    ingestEnvelopeWithMeta,
+    deliverToDesk,
     setMode,
     ackAlert,
     getActiveAlerts(deskId = null) {
@@ -516,6 +812,11 @@ export async function apply(ctx, config = {}) {
     ingestEnvelope(normalizeHerdrEvent('clear', payload))
   })
 
+  ctx.on('chief-of-staff/desk-mail', payload => {
+    if (!isRecord(payload)) return
+    ingestEnvelope(normalizeCosDeskMail(payload))
+  })
+
   lifecycle.on('attention/open', payload => {
     ingestEnvelope(normalizeSessionLifecycleEvent('attention/open', payload))
   })
@@ -557,6 +858,22 @@ export async function apply(ctx, config = {}) {
     const webhookStatus = await webhook.getStatus()
     const bridges = resolveBridges(ctx)
     const now = Date.now()
+    let desks = [{ id: 'default', name: 'default', isDefault: true, paused: false }]
+    if (typeof bridges.chiefOfStaff?.listDesks === 'function') {
+      try {
+        const listed = await bridges.chiefOfStaff.listDesks()
+        if (Array.isArray(listed) && listed.length > 0) {
+          desks = listed
+            .filter(d => d && typeof d.id === 'string' && d.id.trim())
+            .map(d => ({
+              id: d.id.trim(),
+              name: cleanStr(d.name) || d.id.trim(),
+              isDefault: d.isDefault === true || d.id.trim() === 'default',
+              paused: d.paused === true,
+            }))
+        }
+      } catch {}
+    }
     const enrichedRules = rules.rules.map(rule => ({
       ...rule,
       hitCount: ruleHitCounts.get(rule.id) ?? 0,
@@ -573,6 +890,8 @@ export async function apply(ctx, config = {}) {
       modeReason: modeState.reason,
       policy: {
         allowGrokDispatchL2: rules.policy.allowGrokDispatchL2 === true,
+        allowPaseoCosDispatchL2: rules.policy.allowPaseoCosDispatchL2 === true,
+        defaultPaseoDeskId: rules.policy.defaultPaseoDeskId || 'default',
         allowedDispatchProjects: rules.policy.allowedDispatchProjects,
         allowedCreateProjects: rules.policy.allowedCreateProjects,
         allowedDispatchProjectsCount: rules.policy.allowedDispatchProjects.length,
@@ -585,6 +904,7 @@ export async function apply(ctx, config = {}) {
         barkGroup: rules.policy.barkGroup,
         barkSound: rules.policy.barkSound,
       },
+      desks,
       webhook: {
         ...webhookStatus,
         pausedReason: st.webhookPausedReason || '',
@@ -619,6 +939,10 @@ export async function apply(ctx, config = {}) {
     getState: buildPublicState,
     setMode,
     ingestEnvelope,
+    consumeDispatchGrant: (token, opts) => loopGuard.consumeDispatchGrant(token, opts),
+    flushDeskDeliveries: async () => {
+      await Promise.allSettled(pendingDeskDeliveries)
+    },
     pulse: facade.pulse,
     inspect: facade.inspect,
     act: facade.act,
@@ -648,6 +972,8 @@ export async function apply(ctx, config = {}) {
     }
     for (const timer of pendingBarkTimers.values()) clearTimeout(timer)
     pendingBarkTimers.clear()
+    pendingDeskDeliveries.clear()
+    loopGuard.dispose()
     lifecycle.dispose()
     webhook.dispose()
     store.dispose()
@@ -865,6 +1191,8 @@ export async function apply(ctx, config = {}) {
         if (!ATTENTION_LEVELS.includes(inputRule.attention)) {
           return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
         }
+        const drErr = validateDeskRouteInput(inputRule.deskRoute)
+        if (drErr) return sendJson(res, 400, { message: drErr })
         if (rulesList.length >= MAX_RULES) {
           return sendJson(res, 400, { message: `rule limit (${MAX_RULES}) reached` })
         }
@@ -892,12 +1220,20 @@ export async function apply(ctx, config = {}) {
         if (!ATTENTION_LEVELS.includes(nextAttention)) {
           return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
         }
+        if (Object.hasOwn(inputRule, 'deskRoute')) {
+          const drErr = validateDeskRouteInput(inputRule.deskRoute)
+          if (drErr) return sendJson(res, 400, { message: drErr })
+        }
+        const nextDeskRoute = Object.hasOwn(inputRule, 'deskRoute')
+          ? (inputRule.deskRoute === null ? undefined : normalizeDeskRoute(inputRule.deskRoute))
+          : prev.deskRoute
         const updated = normalizeRule({
           ...prev,
           ...inputRule,
           id: prev.id,
           match: isRecord(inputRule.match) ? inputRule.match : prev.match,
           attention: nextAttention,
+          deskRoute: nextDeskRoute ?? undefined,
         }, idx)
         rulesList[idx] = updated
         await store.saveRules({ ...curDoc, rules: rulesList })
@@ -993,6 +1329,16 @@ export async function apply(ctx, config = {}) {
         }
         if (p.allowGrokDispatchL2 !== undefined) {
           patch.allowGrokDispatchL2 = p.allowGrokDispatchL2 === true
+        }
+        if (p.allowPaseoCosDispatchL2 !== undefined) {
+          patch.allowPaseoCosDispatchL2 = p.allowPaseoCosDispatchL2 === true
+        }
+        if (p.defaultPaseoDeskId !== undefined) {
+          const val = cleanStr(p.defaultPaseoDeskId)
+          if (!val || !DESK_ID_RE.test(val)) {
+            return sendJson(res, 400, { message: 'defaultPaseoDeskId must match ^[a-z0-9][a-z0-9_-]{0,47}$' })
+          }
+          patch.defaultPaseoDeskId = val
         }
         if (Array.isArray(p.allowedDispatchProjects)) {
           patch.allowedDispatchProjects = p.allowedDispatchProjects.map(v => cleanStr(v)).filter(Boolean)

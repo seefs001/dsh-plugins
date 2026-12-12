@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { cleanStr, entityKeyOf, withEnvelopeUpdates } from './envelope.js'
 
 export const MAX_HOP = 2
@@ -11,6 +12,11 @@ export const ENTITY_COOLDOWN_WINDOW_MS = 300_000
 export const ENTITY_COOLDOWN_MAX_WEBHOOKS = 2
 export const CORRELATION_TTL_MS = 24 * 60 * 60 * 1000
 export const CORRELATION_MAX_ENTRIES = 500
+export const DISPATCH_GRANT_TTL_MS = 30_000
+export const DISPATCH_GRANT_MAX_ENTRIES = 256
+export const DISPATCH_GRANT_PRUNE_INTERVAL_MS = 15_000
+export const DISPATCH_GRANT_MAX_PER_TURN = 5
+const DISPATCH_GRANT_TOKEN_RE = /^[0-9a-f]{64}$/u
 
 export const TERMINAL_EVENT_TYPES = new Set([
   'board.task.completed',
@@ -83,6 +89,106 @@ export function createLoopGuard(options = {}) {
   const entityWebhookTimes = new Map()
   const correlationsById = new Map()
   const correlationsByEntity = new Map()
+  const dispatchGrants = new Map()
+  let disposed = false
+
+  const pruneDispatchGrants = (now = nowFn()) => {
+    for (const [token, entry] of dispatchGrants) {
+      if (entry.expiresAt <= now) dispatchGrants.delete(token)
+    }
+  }
+
+  const grantPruneTimer = setInterval(() => {
+    if (disposed) return
+    pruneDispatchGrants()
+  }, DISPATCH_GRANT_PRUNE_INTERVAL_MS)
+  grantPruneTimer.unref?.()
+
+  const mintDispatchGrant = (spec = {}) => {
+    if (disposed || modeState.mode !== 'normal') return null
+    if (!spec || typeof spec !== 'object') return null
+    const deskId = cleanStr(spec.deskId)
+    const ruleId = cleanStr(spec.ruleId)
+    const allowedProjects = Array.isArray(spec.allowedProjects)
+      ? [...new Set(spec.allowedProjects.map(v => cleanStr(v)).filter(v => v && v !== '*'))]
+      : []
+    if (!deskId || !ruleId || allowedProjects.length === 0) return null
+    const rawMax = spec.maxDispatchesPerTurn
+    const maxDispatchesPerTurn = typeof rawMax === 'number' && Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= DISPATCH_GRANT_MAX_PER_TURN
+      ? rawMax
+      : 1
+    const requireWorktree = spec.requireWorktree !== false
+    const source = cleanStr(spec.source) || 'paseo-hub'
+    const eventId = cleanStr(spec.eventId) || null
+    const rawTtl = spec.ttlMs
+    const ttlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0
+      ? Math.min(Math.trunc(rawTtl), DISPATCH_GRANT_TTL_MS)
+      : DISPATCH_GRANT_TTL_MS
+    const now = nowFn()
+    pruneDispatchGrants(now)
+    const token = randomBytes(32).toString('hex')
+    const grant = Object.freeze({
+      deskId,
+      allowedProjects: Object.freeze(allowedProjects),
+      maxDispatchesPerTurn,
+      requireWorktree,
+      source,
+      eventId,
+      ruleId,
+      issuedAt: now,
+      expiresAt: now + ttlMs,
+    })
+    setLru(dispatchGrants, token, grant, DISPATCH_GRANT_MAX_ENTRIES)
+    return { token, grant }
+  }
+
+  const consumeDispatchGrant = (token, opts = {}) => {
+    if (disposed) return null
+    if (typeof token !== 'string' || !DISPATCH_GRANT_TOKEN_RE.test(token)) return null
+    const expectedDeskId = cleanStr(opts?.deskId)
+    if (!expectedDeskId) return null
+    const entry = dispatchGrants.get(token)
+    if (!entry) return null
+    const now = nowFn()
+    if (entry.expiresAt <= now) {
+      dispatchGrants.delete(token)
+      return null
+    }
+    if (modeState.mode !== 'normal') {
+      dispatchGrants.delete(token)
+      return null
+    }
+    if (entry.deskId !== expectedDeskId) {
+      return null
+    }
+    if (!Array.isArray(entry.allowedProjects) || entry.allowedProjects.length === 0) {
+      dispatchGrants.delete(token)
+      return null
+    }
+    dispatchGrants.delete(token)
+    return {
+      deskId: entry.deskId,
+      allowedProjects: [...entry.allowedProjects],
+      maxDispatchesPerTurn: entry.maxDispatchesPerTurn,
+      requireWorktree: entry.requireWorktree,
+      source: entry.source,
+      eventId: entry.eventId,
+      ruleId: entry.ruleId,
+      issuedAt: entry.issuedAt,
+      expiresAt: entry.expiresAt,
+    }
+  }
+
+  const revokeDispatchGrant = token => {
+    if (typeof token !== 'string' || !token) return false
+    return dispatchGrants.delete(token)
+  }
+
+  const dispose = () => {
+    disposed = true
+    clearInterval(grantPruneTimer)
+    dispatchGrants.clear()
+  }
 
   const pruneDedupe = now => {
     for (const [key, entry] of dedupeCache) {
@@ -386,12 +492,18 @@ export function createLoopGuard(options = {}) {
     checkDedupe,
     checkEntityWebhookCooldown,
     evaluate,
+    mintDispatchGrant,
+    consumeDispatchGrant,
+    revokeDispatchGrant,
+    pruneDispatchGrants,
+    dispose,
     stats() {
       return {
         mode: modeState.mode,
         dedupeEntries: dedupeCache.size,
         correlationEntries: correlationsById.size,
         cooldownEntities: entityWebhookTimes.size,
+        pendingDispatchGrants: dispatchGrants.size,
       }
     },
   }

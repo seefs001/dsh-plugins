@@ -200,6 +200,7 @@ function normalizeEntityRef(raw) {
     isDispatched: raw.isDispatched === true,
   }
   if (cleanStr(raw.taskId)) ref.taskId = cleanStr(raw.taskId)
+  if (cleanStr(raw.projectSlug)) ref.projectSlug = cleanStr(raw.projectSlug)
   return ref
 }
 
@@ -376,12 +377,32 @@ export function normalizeTaskBoardRoutineDue(raw = {}) {
   })
 }
 
+function normalizeUnconfirmedPayload(rawValue, uncertain = false) {
+  if (Array.isArray(rawValue)) {
+    const items = rawValue
+      .map(item => singleLine(typeof item === 'string' ? item : (item?.summary || item?.message || item?.name || item?.key || item?.id || '')))
+      .filter(Boolean)
+      .slice(0, 10)
+    if (items.length > 0) return { flag: true, value: items }
+    return { flag: uncertain === true, value: uncertain === true }
+  }
+  const flag = rawValue === true || uncertain === true
+  return { flag, value: flag }
+}
+
 export function normalizePaseoRunSettled(raw = {}) {
   const status = cleanStr(raw.status) || 'completed'
   const failed = status === 'failed' || status === 'canceled'
-  const unconfirmed = raw.unconfirmedOutputs === true || raw.uncertain === true
+  const unconfirmedInfo = normalizeUnconfirmedPayload(raw.unconfirmedOutputs, raw.uncertain === true)
   const type = failed ? 'paseo.run.failed' : 'paseo.run.finished'
-  const label = cleanStr(raw.triggerName || raw.runId || raw.sessionId) || 'paseo-run'
+  const projectSlug = cleanStr(raw.projectSlug || raw.project?.slug || raw.metadata?.projectSlug) || null
+  const trigger = cleanStr(raw.trigger || raw.configuredTriggerName || raw.triggerName) || null
+  const triggerName = cleanStr(raw.triggerName || raw.trigger || raw.configuredTriggerName) || null
+  const runId = cleanStr(raw.runId) || null
+  const cwd = cleanStr(raw.cwd) || null
+  const error = cleanStr(raw.error || raw.lastError) || null
+  const label = cleanStr(trigger || triggerName || runId || raw.sessionId) || 'paseo-run'
+  const summary = singleLine(raw.summary) || `Paseo run ${label}: ${status}`
   return createEnvelope({
     type,
     source: 'paseo-hub',
@@ -389,32 +410,45 @@ export function normalizePaseoRunSettled(raw = {}) {
       kind: 'run',
       id: cleanStr(raw.runId || raw.sessionId) || null,
       identifier: label,
-      projectId: null,
+      projectId: cleanStr(raw.projectId) || null,
+      ...(projectSlug ? { projectSlug } : {}),
       sessionId: cleanStr(raw.sessionId) || null,
       stageCategory: null,
       isDispatched: true,
     },
     discriminator: status,
     ts: raw.ts,
-    attention: failed || unconfirmed ? 'wake_owner' : 'digest',
-    summary: singleLine(raw.summary) || `Paseo run ${label}: ${status}`,
+    attention: failed || unconfirmedInfo.flag ? 'wake_owner' : 'digest',
+    summary,
     payload: {
-      runId: cleanStr(raw.runId) || null,
-      triggerName: cleanStr(raw.triggerName) || null,
+      runId,
+      projectSlug,
+      trigger,
+      triggerName,
       status,
-      cwd: cleanStr(raw.cwd) || null,
+      cwd,
       turns: typeof raw.turns === 'number' ? raw.turns : 0,
-      lastError: cleanStr(raw.lastError) || null,
+      lastError: cleanStr(raw.lastError || raw.error) || null,
+      error,
+      summary,
       background: raw.background === true,
       finishedAt: cleanStr(raw.finishedAt) || null,
-      unconfirmedOutputs: unconfirmed,
+      unconfirmedOutputs: unconfirmedInfo.value,
     },
   })
 }
 
 export function normalizePaseoRunAttention(raw = {}) {
-  const label = cleanStr(raw.triggerName || raw.runId || raw.sessionId) || 'paseo-run'
+  const projectSlug = cleanStr(raw.projectSlug || raw.project?.slug || raw.metadata?.projectSlug) || null
+  const trigger = cleanStr(raw.trigger || raw.configuredTriggerName || raw.triggerName) || null
+  const triggerName = cleanStr(raw.triggerName || raw.trigger || raw.configuredTriggerName) || null
+  const runId = cleanStr(raw.runId) || null
+  const cwd = cleanStr(raw.cwd) || null
+  const error = cleanStr(raw.error || raw.lastError) || null
+  const unconfirmedInfo = normalizeUnconfirmedPayload(raw.unconfirmedOutputs, raw.uncertain === true)
+  const label = cleanStr(trigger || triggerName || runId || raw.sessionId) || 'paseo-run'
   const kind = cleanStr(raw.kind) || 'approval'
+  const summary = singleLine(raw.summary) || `Paseo run ${label} waiting for ${kind}`
   return createEnvelope({
     type: 'paseo.run.attention',
     source: 'paseo-hub',
@@ -422,7 +456,8 @@ export function normalizePaseoRunAttention(raw = {}) {
       kind: 'run',
       id: cleanStr(raw.runId || raw.sessionId) || null,
       identifier: label,
-      projectId: null,
+      projectId: cleanStr(raw.projectId) || null,
+      ...(projectSlug ? { projectSlug } : {}),
       sessionId: cleanStr(raw.sessionId) || null,
       stageCategory: null,
       isDispatched: true,
@@ -430,16 +465,78 @@ export function normalizePaseoRunAttention(raw = {}) {
     discriminator: cleanStr(raw.requestId || kind) || 'attention',
     ts: raw.ts,
     attention: 'wake_owner',
-    summary: singleLine(raw.summary) || `Paseo run ${label} waiting for ${kind}`,
+    summary,
     payload: {
-      runId: cleanStr(raw.runId) || null,
-      triggerName: cleanStr(raw.triggerName) || null,
+      runId,
+      projectSlug,
+      trigger,
+      triggerName,
+      cwd,
+      error,
+      summary,
+      unconfirmedOutputs: unconfirmedInfo.value,
       kind,
       requestId: cleanStr(raw.requestId) || null,
       toolName: cleanStr(raw.toolName) || null,
       title: cleanStr(raw.title) || null,
       reason: cleanStr(raw.reason) || null,
       detail: cleanStr(raw.detail) || null,
+    },
+  })
+}
+
+export function normalizeCosDeskMail(raw = {}) {
+  const id = cleanStr(raw.id || raw.mailId) || createEventId('mail')
+  const fromDeskId = cleanStr(raw.fromDeskId) || null
+  const fromDeskName = cleanStr(raw.fromDeskName) || null
+  const toDeskId = cleanStr(raw.toDeskId || raw.deskId) || 'default'
+  const toDeskName = cleanStr(raw.toDeskName) || null
+  const kind = cleanStr(raw.kind || raw.mailKind) || 'fyi'
+  const subject = singleLine(raw.subject || raw.title || '')
+  const fromLabel = fromDeskName || fromDeskId || 'unknown'
+  const toLabel = toDeskName || toDeskId
+  const rawHop = raw.hop
+  const hop = typeof rawHop === 'number' && Number.isInteger(rawHop) && rawHop >= 0 ? rawHop : 1
+  const refs = isRecord(raw.refs) ? raw.refs : null
+  const firstTaskId = Array.isArray(refs?.taskIds) ? cleanStr(refs.taskIds[0]) : ''
+  const summary = singleLine(raw.summary) || `[${kind}] ${fromLabel} -> ${toLabel}${subject ? `: ${subject}` : ''}`
+  return createEnvelope({
+    eventId: `evt_cos_mail_${id}`,
+    type: 'chief-of-staff/desk-mail',
+    source: 'chief-of-staff',
+    entityRef: {
+      kind: 'desk_mail',
+      id,
+      identifier: firstTaskId || cleanStr(raw.identifier) || null,
+      projectId: cleanStr(raw.projectId) || null,
+      sessionId: cleanStr(raw.sessionId) || null,
+      stageCategory: null,
+      isDispatched: false,
+    },
+    ownerDeskId: toDeskId,
+    dedupeKey: `cos:desk-mail:${id}`,
+    causationId: cleanStr(raw.replyToId) || null,
+    correlationId: cleanStr(raw.threadId) || id,
+    hop,
+    ts: raw.ts,
+    attention: kind === 'escalation' ? 'wake_owner' : 'digest',
+    summary,
+    payload: {
+      id,
+      mailId: id,
+      fromDeskId,
+      fromDeskName,
+      toDeskId,
+      toDeskName,
+      kind,
+      subject,
+      hop,
+      replyToId: cleanStr(raw.replyToId) || null,
+      threadId: cleanStr(raw.threadId) || id,
+      delivery: cleanStr(raw.delivery) || 'inbox',
+      effectiveDelivery: cleanStr(raw.effectiveDelivery) || 'inbox',
+      ...(cleanStr(raw.downgradeReason) ? { downgradeReason: cleanStr(raw.downgradeReason) } : {}),
+      ...(refs ? { refs } : {}),
     },
   })
 }

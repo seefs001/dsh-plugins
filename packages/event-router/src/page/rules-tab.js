@@ -18,6 +18,7 @@ import {
   ConfirmDialog,
   DEDUPE_PRESETS,
   DELAY_PRESETS,
+  DISPATCH_LIMIT_PRESETS,
   EVENT_TO_SOURCE,
   EVENTS_BY_SOURCE,
   formatRemaining,
@@ -36,7 +37,11 @@ import {
 
 const h = React.createElement
 
-function extractRuleForm(rule) {
+function splitCsv(text) {
+  return [...new Set(String(text || '').split(/[,，\n]/u).map(s => s.trim()).filter(Boolean))]
+}
+
+function extractRuleForm(rule, defaultDeskId = 'default') {
   if (!rule) {
     return {
       id: null,
@@ -47,7 +52,16 @@ function extractRuleForm(rule) {
       stageCategory: 'any',
       dispatched: 'any',
       keyword: '',
+      triggersText: '',
+      projectSlugsText: '',
       extraTypes: [],
+      deskRouteEnabled: false,
+      deskId: defaultDeskId || 'default',
+      deskDelivery: 'wake_once',
+      deskAllowL2: false,
+      deskAllowedProjectsText: '',
+      deskMaxDispatches: 1,
+      deskRequireWorktree: true,
     }
   }
   const m = rule.match ?? {}
@@ -58,6 +72,9 @@ function extractRuleForm(rule) {
     : (firstType !== 'any' && EVENT_TO_SOURCE[firstType] ? EVENT_TO_SOURCE[firstType] : 'all')
   const stageCategory = Array.isArray(m.stageCategories) && m.stageCategories.length > 0 ? m.stageCategories[0] : 'any'
   const dispatched = m.isDispatched === true ? 'yes' : (m.isDispatched === false ? 'no' : 'any')
+  const triggers = Array.isArray(m.triggers) ? m.triggers : (Array.isArray(m.triggerNames) ? m.triggerNames : [])
+  const projectSlugs = Array.isArray(m.projectSlugs) ? m.projectSlugs : []
+  const dr = rule.deskRoute && typeof rule.deskRoute === 'object' ? rule.deskRoute : null
   return {
     id: rule.id,
     title: typeof rule.title === 'string' ? rule.title : '',
@@ -67,37 +84,77 @@ function extractRuleForm(rule) {
     stageCategory,
     dispatched,
     keyword: typeof m.summaryContains === 'string' ? m.summaryContains : '',
+    triggersText: triggers.join(', '),
+    projectSlugsText: projectSlugs.join(', '),
     extraTypes: types.slice(1),
+    deskRouteEnabled: Boolean(dr),
+    deskId: dr?.deskId || defaultDeskId || 'default',
+    deskDelivery: dr?.delivery === 'inbox' ? 'inbox' : 'wake_once',
+    deskAllowL2: dr?.allowCosDispatchL2 === true,
+    deskAllowedProjectsText: Array.isArray(dr?.allowedProjects) ? dr.allowedProjects.join(', ') : '',
+    deskMaxDispatches: typeof dr?.maxDispatchesPerTurn === 'number' ? dr.maxDispatchesPerTurn : 1,
+    deskRequireWorktree: dr ? dr.requireWorktree !== false : true,
   }
 }
 
-function buildScopeTags(t, tf, rule) {
+function buildScopeTags(t, tf, rule, policy = {}) {
   const m = rule?.match ?? {}
   const tags = []
   if (Array.isArray(m.stageCategories) && m.stageCategories.length > 0) {
     const labels = m.stageCategories.map(s => t(`stage_${s}`)).join(' / ')
-    tags.push(tf('scopeTagStage', { val: labels }))
+    tags.push({ text: tf('scopeTagStage', { val: labels }), tone: 'quiet' })
   }
-  if (m.isDispatched === true) tags.push(t('scopeTagDispatched'))
-  if (m.isDispatched === false) tags.push(t('scopeTagNonDispatched'))
+  if (m.isDispatched === true) tags.push({ text: t('scopeTagDispatched'), tone: 'quiet' })
+  if (m.isDispatched === false) tags.push({ text: t('scopeTagNonDispatched'), tone: 'quiet' })
   if (Array.isArray(m.projectIds) && m.projectIds.length > 0) {
-    tags.push(tf('scopeTagProject', { val: m.projectIds.join(', ') }))
+    tags.push({ text: tf('scopeTagProject', { val: m.projectIds.join(', ') }), tone: 'quiet' })
+  }
+  const triggers = Array.isArray(m.triggers) ? m.triggers : (Array.isArray(m.triggerNames) ? m.triggerNames : [])
+  if (triggers.length > 0) {
+    tags.push({ text: tf('scopeTagTriggers', { val: triggers.join(', ') }), tone: 'quiet' })
+  }
+  if (Array.isArray(m.projectSlugs) && m.projectSlugs.length > 0) {
+    tags.push({ text: tf('scopeTagProjectSlugs', { val: m.projectSlugs.join(', ') }), tone: 'quiet' })
   }
   if (typeof m.summaryContains === 'string' && m.summaryContains) {
-    tags.push(tf('scopeTagKeyword', { val: m.summaryContains }))
+    tags.push({ text: tf('scopeTagKeyword', { val: m.summaryContains }), tone: 'quiet' })
+  }
+  const dr = rule?.deskRoute
+  if (dr && typeof dr === 'object') {
+    const delivLabel = t(dr.delivery === 'inbox' ? 'deskDeliv_inbox' : 'deskDeliv_wake_once')
+    tags.push({
+      text: tf('scopeTagDeskRoute', { desk: dr.deskId || 'default', delivery: delivLabel }),
+      tone: 'neutral',
+    })
+    const projectsCount = Array.isArray(dr.allowedProjects) ? dr.allowedProjects.length : 0
+    if (dr.allowCosDispatchL2 === true && projectsCount > 0) {
+      if (policy?.allowPaseoCosDispatchL2 === true) {
+        tags.push({ text: tf('scopeTagDeskL2', { n: projectsCount }), tone: 'warning' })
+      } else {
+        tags.push({ text: t('scopeTagDeskL2Pending'), tone: 'neutral' })
+      }
+    } else {
+      tags.push({ text: t('scopeTagDeskL3'), tone: 'info' })
+    }
   }
   return tags
 }
 
-function RuleEditorModal({ rule, app, onClose }) {
-  const { t, postRules, toast } = app
+function RuleEditorModal({ rule, data, app, onClose }) {
+  const { t, tf, postRules, toast } = app
   const isEdit = Boolean(rule)
-  const [form, setForm] = React.useState(() => extractRuleForm(rule))
+  const policy = data?.policy ?? {}
+  const defaultDeskId = policy.defaultPaseoDeskId || 'default'
+  const [form, setForm] = React.useState(() => extractRuleForm(rule, defaultDeskId))
   const [scopeOpen, setScopeOpen] = React.useState(() => Boolean(
     rule?.match?.stageCategories?.length
     || typeof rule?.match?.isDispatched === 'boolean'
-    || rule?.match?.summaryContains,
+    || rule?.match?.summaryContains
+    || rule?.match?.triggers?.length
+    || rule?.match?.triggerNames?.length
+    || rule?.match?.projectSlugs?.length,
   ))
+  const [deskOpen, setDeskOpen] = React.useState(() => Boolean(rule?.deskRoute))
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState('')
 
@@ -133,6 +190,27 @@ function RuleEditorModal({ rule, app, onClose }) {
     label: t(`disp_${v}`),
   }))
 
+  const rawDesks = Array.isArray(data?.desks) && data.desks.length > 0
+    ? data.desks
+    : [{ id: 'default', name: 'default', isDefault: true }]
+  const deskOptions = [
+    ...rawDesks.map(d => ({ value: d.id, label: d.name && d.name !== d.id ? `${d.name} (${d.id})` : d.id })),
+    ...(form.deskId && !rawDesks.some(d => d.id === form.deskId)
+      ? [{ value: form.deskId, label: form.deskId }]
+      : []),
+  ]
+
+  const dispatchLimitOptions = DISPATCH_LIMIT_PRESETS.map(n => ({
+    value: String(n),
+    label: tf('dispatchLimitFmt', { n }),
+  }))
+
+  const showPaseoFilters = form.source === 'paseo-hub'
+    || form.source === 'all'
+    || form.eventType.startsWith('paseo.')
+    || Boolean(form.triggersText.trim())
+    || Boolean(form.projectSlugsText.trim())
+
   const onSourceChange = nextSource => {
     const nextEvents = nextSource === 'all'
       ? Object.values(EVENTS_BY_SOURCE).flat()
@@ -147,8 +225,15 @@ function RuleEditorModal({ rule, app, onClose }) {
 
   const submit = async () => {
     if (busy) return
-    setBusy(true)
     setErr('')
+    const allowedProjects = splitCsv(form.deskAllowedProjectsText)
+    if (form.deskRouteEnabled && form.deskAllowL2) {
+      if (allowedProjects.length === 0 || allowedProjects.includes('*')) {
+        setErr(t('formDeskAllowedProjectsErr'))
+        return
+      }
+    }
+    setBusy(true)
     try {
       const match = {}
       if (form.source !== 'all') match.sources = [form.source]
@@ -157,6 +242,20 @@ function RuleEditorModal({ rule, app, onClose }) {
       if (form.dispatched === 'yes') match.isDispatched = true
       if (form.dispatched === 'no') match.isDispatched = false
       if (form.keyword.trim()) match.summaryContains = form.keyword.trim()
+      const triggers = splitCsv(form.triggersText)
+      if (triggers.length > 0) match.triggers = triggers
+      const projectSlugs = splitCsv(form.projectSlugsText)
+      if (projectSlugs.length > 0) match.projectSlugs = projectSlugs
+      const deskRoute = form.deskRouteEnabled
+        ? {
+            deskId: form.deskId || 'default',
+            delivery: form.deskDelivery === 'inbox' ? 'inbox' : 'wake_once',
+            allowCosDispatchL2: form.deskAllowL2 === true,
+            allowedProjects: form.deskAllowL2 ? allowedProjects : [],
+            maxDispatchesPerTurn: form.deskMaxDispatches,
+            requireWorktree: form.deskRequireWorktree !== false,
+          }
+        : null
       const payload = isEdit
         ? {
             action: 'update',
@@ -165,6 +264,7 @@ function RuleEditorModal({ rule, app, onClose }) {
               title: form.title.trim(),
               attention: form.attention,
               match,
+              deskRoute,
             },
           }
         : {
@@ -175,6 +275,7 @@ function RuleEditorModal({ rule, app, onClose }) {
               enabled: true,
               attention: form.attention,
               match,
+              ...(deskRoute ? { deskRoute } : {}),
             },
           }
       await postRules(payload)
@@ -200,6 +301,7 @@ function RuleEditorModal({ rule, app, onClose }) {
     title: isEdit ? t('editRule') : t('newRule'),
     closeLabel: t('cancel'),
     className: 'erp-modal',
+    contentClassName: 'erp-modal-content',
     footer: h('div', { className: 'erp-modal-foot' },
       h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onClose }, t('cancel')),
       h(Button, { variant: 'primary', disabled: busy, onClick: () => void submit() }, busy ? t('saving') : t('save'))),
@@ -254,6 +356,27 @@ function RuleEditorModal({ rule, app, onClose }) {
       onToggle: () => setScopeOpen(v => !v),
     },
     scopeOpen ? h('div', { className: 'erp-disc-body' },
+      showPaseoFilters ? h('div', { className: 'erp-two-col' },
+        h('div', { className: 'erp-field' },
+          h('label', { className: 'erp-label', htmlFor: 'erp-rule-triggers' }, t('formTriggers')),
+          h(Input, {
+            id: 'erp-rule-triggers',
+            value: form.triggersText,
+            disabled: busy,
+            placeholder: t('formTriggersPh'),
+            onChange: e => patch({ triggersText: e.target.value }),
+            onKeyDown: onInputKeyDown,
+          })),
+        h('div', { className: 'erp-field' },
+          h('label', { className: 'erp-label', htmlFor: 'erp-rule-pslugs' }, t('formProjectSlugs')),
+          h(Input, {
+            id: 'erp-rule-pslugs',
+            value: form.projectSlugsText,
+            disabled: busy,
+            placeholder: t('formProjectSlugsPh'),
+            onChange: e => patch({ projectSlugsText: e.target.value }),
+            onKeyDown: onInputKeyDown,
+          }))) : null,
       h('div', { className: 'erp-two-col' },
         h('div', { className: 'erp-field' },
           h('span', { className: 'erp-label' }, t('formStage')),
@@ -282,7 +405,86 @@ function RuleEditorModal({ rule, app, onClose }) {
           placeholder: t('formKeywordPh'),
           onChange: e => patch({ keyword: e.target.value }),
           onKeyDown: onInputKeyDown,
-        }))) : null)))
+        }))) : null),
+    h(DisclosureRow, {
+      icon: h(IconSlidersTwoOutlineRegular, { size: 14 }),
+      title: t('formDeskRoute'),
+      open: deskOpen,
+      expandable: true,
+      expandOnRowClick: true,
+      keepContentWhenOpen: true,
+      onToggle: () => setDeskOpen(v => !v),
+    },
+    deskOpen ? h('div', { className: 'erp-disc-body' },
+      h('label', { className: 'erp-switch-row' },
+        h('span', { className: 'erp-label' }, t('formDeskRouteEnable')),
+        h(Switch, {
+          checked: form.deskRouteEnabled,
+          disabled: busy,
+          label: t('formDeskRouteEnable'),
+          onChange: checked => patch({ deskRouteEnabled: checked }),
+        })),
+      h('div', { className: 'erp-hint' }, t('formDeskRouteHint')),
+      form.deskRouteEnabled ? h(React.Fragment, null,
+        h('div', { className: 'erp-field' },
+          h('span', { className: 'erp-label' }, t('formDeskTarget')),
+          h(NativeSelect, {
+            value: form.deskId,
+            options: deskOptions,
+            disabled: busy,
+            ariaLabel: t('formDeskTarget'),
+            onChange: deskId => patch({ deskId }),
+          })),
+        h('div', { className: 'erp-field' },
+          h('span', { className: 'erp-label' }, t('formDeskDelivery')),
+          h(SegmentedTabs, {
+            size: 'sm',
+            label: t('formDeskDelivery'),
+            value: form.deskDelivery,
+            onChange: deskDelivery => patch({ deskDelivery }),
+            items: ['wake_once', 'inbox'].map(v => ({ value: v, label: t(`deskDeliv_${v}`) })),
+          })),
+        h('div', { className: 'erp-divider' }),
+        h('label', { className: 'erp-switch-row' },
+          h('span', { className: 'erp-label' }, t('formDeskL2')),
+          h(Switch, {
+            checked: form.deskAllowL2,
+            disabled: busy,
+            label: t('formDeskL2'),
+            onChange: checked => patch({ deskAllowL2: checked }),
+          })),
+        h('div', { className: 'erp-hint' }, t('formDeskL2Hint')),
+        form.deskAllowL2 && policy.allowPaseoCosDispatchL2 !== true
+          ? h('div', { className: 'erp-hint' }, t('formDeskL2GlobalOff'))
+          : null,
+        form.deskAllowL2 ? h(React.Fragment, null,
+          h('div', { className: 'erp-field' },
+            h('label', { className: 'erp-label', htmlFor: 'erp-desk-projects' }, t('formDeskAllowedProjects')),
+            h(Input, {
+              id: 'erp-desk-projects',
+              value: form.deskAllowedProjectsText,
+              disabled: busy,
+              placeholder: t('formDeskAllowedProjectsPh'),
+              onChange: e => patch({ deskAllowedProjectsText: e.target.value }),
+              onKeyDown: onInputKeyDown,
+            })),
+          h('div', { className: 'erp-field-row' },
+            h('span', { className: 'erp-label' }, t('formDeskMaxDispatches')),
+            h(NativeSelect, {
+              value: String(form.deskMaxDispatches),
+              options: dispatchLimitOptions,
+              disabled: busy,
+              ariaLabel: t('formDeskMaxDispatches'),
+              onChange: v => patch({ deskMaxDispatches: Number(v) }),
+            })),
+          h('label', { className: 'erp-switch-row' },
+            h('span', { className: 'erp-label' }, t('formDeskWorktree')),
+            h(Switch, {
+              checked: form.deskRequireWorktree,
+              disabled: busy,
+              label: t('formDeskWorktree'),
+              onChange: checked => patch({ deskRequireWorktree: checked }),
+            }))) : null) : null) : null)))
 }
 
 export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKeyHandlerRef }) {
@@ -312,6 +514,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
   const [quietEnabled, setQuietEnabled] = React.useState(policy.quietHours?.enabled === true)
   const [quietStart, setQuietStart] = React.useState(policy.quietHours?.start || '23:00')
   const [quietEnd, setQuietEnd] = React.useState(policy.quietHours?.end || '08:00')
+  const [paseoL2Enabled, setPaseoL2Enabled] = React.useState(policy.allowPaseoCosDispatchL2 === true)
+  const [defaultPaseoDeskId, setDefaultPaseoDeskId] = React.useState(policy.defaultPaseoDeskId || 'default')
 
   React.useEffect(() => {
     setDedupeSec(policy.dedupeWindowSec ?? 60)
@@ -320,7 +524,18 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     setQuietEnabled(policy.quietHours?.enabled === true)
     setQuietStart(policy.quietHours?.start || '23:00')
     setQuietEnd(policy.quietHours?.end || '08:00')
-  }, [policy.dedupeWindowSec, policy.maxHop, policy.barkDelayMs, policy.quietHours?.enabled, policy.quietHours?.start, policy.quietHours?.end])
+    setPaseoL2Enabled(policy.allowPaseoCosDispatchL2 === true)
+    setDefaultPaseoDeskId(policy.defaultPaseoDeskId || 'default')
+  }, [
+    policy.dedupeWindowSec,
+    policy.maxHop,
+    policy.barkDelayMs,
+    policy.quietHours?.enabled,
+    policy.quietHours?.start,
+    policy.quietHours?.end,
+    policy.allowPaseoCosDispatchL2,
+    policy.defaultPaseoDeskId,
+  ])
 
   const rules = Array.isArray(data?.rules) ? data.rules : []
   const snoozes = Array.isArray(data?.snoozes) ? data.snoozes : []
@@ -329,11 +544,11 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     if (!needle) return rules
     return rules.filter(rule => {
       const title = humanizeRuleTitle(t, tf, rule)
-      const scopes = buildScopeTags(t, tf, rule).join(' ')
+      const scopes = buildScopeTags(t, tf, rule, policy).map(s => s.text).join(' ')
       const hay = `${title} ${rule.id || ''} ${rule.attention || ''} ${scopes} ${rule.match?.summaryContains || ''}`.toLowerCase()
       return hay.includes(needle)
     })
-  }, [rules, needle, t, tf])
+  }, [rules, needle, t, tf, policy])
 
   React.useEffect(() => {
     setFocusIdx(prev => (visibleRules.length === 0 ? -1 : prev >= visibleRules.length ? visibleRules.length - 1 : prev))
@@ -379,6 +594,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     || quietEnabled !== (policy.quietHours?.enabled === true)
     || quietStart !== (policy.quietHours?.start || '23:00')
     || quietEnd !== (policy.quietHours?.end || '08:00')
+    || paseoL2Enabled !== (policy.allowPaseoCosDispatchL2 === true)
+    || defaultPaseoDeskId !== (policy.defaultPaseoDeskId || 'default')
 
   const onToggleRule = async rule => {
     setBusyId(rule.id)
@@ -432,6 +649,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
             start: quietStart,
             end: quietEnd,
           },
+          allowPaseoCosDispatchL2: paseoL2Enabled,
+          defaultPaseoDeskId,
         },
       })
       toast('ok', t('advSaved'))
@@ -458,6 +677,15 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
   }))
 
   const hourSelectOptions = HOUR_OPTIONS.map(v => ({ value: v, label: v }))
+  const rawDesks = Array.isArray(data?.desks) && data.desks.length > 0
+    ? data.desks
+    : [{ id: 'default', name: 'default', isDefault: true }]
+  const defaultDeskOptions = [
+    ...rawDesks.map(d => ({ value: d.id, label: d.name && d.name !== d.id ? `${d.name} (${d.id})` : d.id })),
+    ...(defaultPaseoDeskId && !rawDesks.some(d => d.id === defaultPaseoDeskId)
+      ? [{ value: defaultPaseoDeskId, label: defaultPaseoDeskId }]
+      : []),
+  ]
 
   return h('div', { className: 'erp-stack' },
     snoozes.length > 0 ? h('section', { className: 'erp-card erp-snooze-card' },
@@ -516,7 +744,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
           rules.length === 0 ? h('p', { className: 'erp-empty-hint' }, t('noRulesHint')) : null)
         : h('div', { className: 'erp-list', ref: listRef }, visibleRules.map((rule, idx) => {
             const title = humanizeRuleTitle(t, tf, rule)
-            const scopes = buildScopeTags(t, tf, rule)
+            const scopes = buildScopeTags(t, tf, rule, policy)
             const isBusy = busyId === rule.id
             return h('div', {
               key: rule.id,
@@ -536,7 +764,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
                     onChange: () => void onToggleRule(rule),
                   }),
                   h('span', { className: 'erp-hits' }, tf('ruleHits', { n: rule.hitCount ?? 0 })),
-                  scopes.map(tag => h(Tag, { key: tag, tone: 'quiet' }, tag))),
+                  scopes.map(tag => h(Tag, { key: tag.text, tone: tag.tone }, tag.text))),
                 h('div', { className: 'erp-rule-ops' },
                   h(Button, {
                     variant: 'ghost',
@@ -624,6 +852,25 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
               ariaLabel: t('advQuietEnd'),
               onChange: setQuietEnd,
             }))) : null,
+        h('div', { className: 'erp-divider' }),
+        h('label', { className: 'erp-switch-row' },
+          h('span', { className: 'erp-label' }, t('advPaseoL2')),
+          h(Switch, {
+            checked: paseoL2Enabled,
+            disabled: advBusy,
+            label: t('advPaseoL2'),
+            onChange: setPaseoL2Enabled,
+          })),
+        h('div', { className: 'erp-hint' }, t('advPaseoL2Hint')),
+        h('div', { className: 'erp-field-row' },
+          h('span', { className: 'erp-label' }, t('advDefaultPaseoDesk')),
+          h(NativeSelect, {
+            value: defaultPaseoDeskId,
+            options: defaultDeskOptions,
+            disabled: advBusy,
+            ariaLabel: t('advDefaultPaseoDesk'),
+            onChange: setDefaultPaseoDeskId,
+          })),
         h('div', { className: 'erp-actions-row' },
           h(Button, {
             variant: 'primary',
@@ -634,6 +881,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
 
     editorState ? h(RuleEditorModal, {
       rule: editorState.rule,
+      data,
       app,
       onClose: () => setEditorState(null),
     }) : null,

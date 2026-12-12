@@ -11,6 +11,7 @@ import {
   singleLine,
 } from './envelope.js'
 import { MAX_HOP, MODE_RANK, isValidRouterMode } from './loop-guard.js'
+import { DESK_ID_RE } from './rules.js'
 
 export const CHIEF_OF_STAFF_BRIDGE_KEY = Symbol.for('dsh-plugins.chief-of-staff.v1')
 export const TASK_BOARD_BRIDGE_KEY = Symbol.for('dsh-plugins.task-board.v1')
@@ -51,6 +52,7 @@ const SUPPORTED_ACT_OPS = new Set([
   'ack_alert',
   'set_router_mode',
   'snooze_rule',
+  'enqueue_desk_event',
 ])
 
 const DEFAULT_EVENT_LIMIT = 15
@@ -835,8 +837,170 @@ export function createFacade(ctx, router) {
     if (mode === 'freeze') {
       return escalate(`router mode is "freeze"; L2 operation "${op}" is blocked`)
     }
-    if (effectiveHop >= MAX_HOP) {
-      return escalate(`hop limit reached (hop=${effectiveHop} >= ${MAX_HOP}); automatic "${op}" blocked`)
+    const rawMaxHop = policy?.maxHop
+    const maxHop = typeof rawMaxHop === 'number' && Number.isInteger(rawMaxHop) && rawMaxHop >= 1
+      ? rawMaxHop
+      : MAX_HOP
+    if (effectiveHop >= maxHop) {
+      return escalate(`hop limit reached (hop=${effectiveHop} >= ${maxHop}); automatic "${op}" blocked`)
+    }
+
+    if (op === 'enqueue_desk_event') {
+      const subject = singleLine(params.subject || params.title || '').slice(0, 140)
+      const rawBody = typeof params.body === 'string' ? params.body.trim().slice(0, 3800) : ''
+      const rawSummary = singleLine(params.summary || subject || rawBody)
+      if (!subject && !rawBody && !rawSummary) {
+        return {
+          ok: false,
+          error: 'invalid_params',
+          message: 'enqueue_desk_event requires title/subject or summary/body',
+          correlationId,
+        }
+      }
+      const trigger = cleanStr(params.trigger || params.triggerName) || null
+      const triggerName = cleanStr(params.triggerName || params.trigger) || null
+      const projectSlug = cleanStr(params.projectSlug) || null
+      const rawType = cleanStr(params.eventType || params.type).toLowerCase()
+      const eventType = /^paseo\.event\.[a-z0-9][a-z0-9._-]{0,63}$/u.test(rawType)
+        ? rawType
+        : (/^[a-z0-9][a-z0-9._-]{0,48}$/u.test(rawType) ? `paseo.event.${rawType}` : 'paseo.event.custom')
+      const rawDesk = cleanStr(params.deskId || args.deskId || target)
+      const requestedDeskId = rawDesk && DESK_ID_RE.test(rawDesk) ? rawDesk : null
+      const requestedDelivery = params.delivery === 'inbox'
+        ? 'inbox'
+        : (params.delivery === 'wake_once' ? 'wake_once' : null)
+      const rawDedupeKey = cleanStr(params.dedupeKey || idempotencyKey)
+      const eventSource = cleanStr(params.source) === 'paseo-hub' || trigger || projectSlug || origin.toLowerCase().includes('paseo')
+        ? 'paseo-hub'
+        : origin
+      const runId = cleanStr(params.runId) || null
+      const cwd = cleanStr(params.cwd) || null
+      const safeRefs = isRecord(params.refs) ? params.refs : null
+      const env = createEnvelope({
+        type: eventType,
+        source: eventSource,
+        ownerDeskId: requestedDeskId || cleanStr(policy?.defaultPaseoDeskId) || 'default',
+        correlationId,
+        hop: effectiveHop,
+        ...(rawDedupeKey ? { dedupeKey: rawDedupeKey } : {}),
+        discriminator: rawDedupeKey || `${trigger || eventType}:${subject || rawSummary.slice(0, 40)}`,
+        attention: 'digest',
+        entityRef: {
+          kind: runId ? 'run' : 'desk_event',
+          id: runId || cleanStr(params.taskId) || null,
+          identifier: trigger || subject || eventType,
+          projectId: cleanStr(params.projectId) || null,
+          ...(projectSlug ? { projectSlug } : {}),
+          sessionId: cleanStr(params.sessionId) || null,
+          ...(cleanStr(params.taskId) ? { taskId: cleanStr(params.taskId) } : {}),
+          stageCategory: null,
+          isDispatched: false,
+        },
+        summary: rawSummary || subject || `${eventSource}: ${eventType}`,
+        payload: {
+          origin,
+          op,
+          projectSlug,
+          trigger,
+          triggerName,
+          subject: subject || null,
+          body: rawBody || null,
+          runId,
+          cwd,
+          ...(safeRefs ? { refs: safeRefs } : {}),
+        },
+      })
+
+      const ingested = typeof router.ingestEnvelopeWithMeta === 'function'
+        ? router.ingestEnvelopeWithMeta(env, { skipDeskRoute: true })
+        : null
+      if (!ingested) {
+        return { ok: false, error: 'router_closed', message: 'event-router is not active', correlationId }
+      }
+      const { record, ruleResult, guarded } = ingested
+      if (guarded.reason === 'deduplicated') {
+        return redactValue({
+          ok: true,
+          level: 'L1',
+          delivered: false,
+          deduplicated: true,
+          reason: 'deduplicated',
+          deskId: ruleResult.deskRoute?.deskId || requestedDeskId || cleanStr(policy?.defaultPaseoDeskId) || 'default',
+          matchedRuleId: ruleResult.matchedRuleId,
+          correlationId,
+        })
+      }
+      if (ruleResult.snoozedBy) {
+        return redactValue({
+          ok: true,
+          level: 'L1',
+          delivered: false,
+          suppressed: true,
+          reason: 'snoozed',
+          snoozedBy: ruleResult.snoozedBy,
+          matchedRuleId: ruleResult.matchedRuleId,
+          correlationId,
+        })
+      }
+      if (guarded.reason === 'rule_silent' && !ruleResult.deskRoute) {
+        return redactValue({
+          ok: true,
+          level: 'L1',
+          delivered: false,
+          suppressed: true,
+          reason: 'rule_silent',
+          matchedRuleId: ruleResult.matchedRuleId,
+          correlationId,
+        })
+      }
+
+      if (typeof router.deliverToDesk !== 'function') {
+        return { ok: false, error: 'chief_of_staff_unavailable', message: 'desk delivery handler is unavailable', correlationId }
+      }
+      const delivered = await router.deliverToDesk({
+        record,
+        ruleResult,
+        guarded,
+        requestedDeskId,
+        requestedDelivery,
+        subject,
+        body: rawBody,
+        refs: safeRefs,
+        forceDeliver: true,
+      })
+      if (!delivered.queued) {
+        return redactValue({
+          ok: false,
+          error: delivered.error || delivered.reason || 'enqueue_failed',
+          message: delivered.message || `Failed to enqueue desk event (${delivered.reason || 'unknown'})`,
+          deskId: delivered.deskId,
+          matchedRuleId: ruleResult.matchedRuleId,
+          correlationId,
+        })
+      }
+      router.loopGuard.registerCorrelation({
+        correlationId,
+        hop: effectiveHop,
+        origin,
+        entityKey: delivered.entryId ? `desk_event:${delivered.entryId}` : null,
+      })
+      return redactValue({
+        ok: true,
+        level: delivered.grantIssued ? 'L2' : 'L3',
+        delivered: true,
+        deduplicated: delivered.deduplicated === true,
+        deskId: delivered.deskId,
+        requestedDeskId: delivered.requestedDeskId,
+        fallbackApplied: delivered.fallbackApplied === true,
+        delivery: delivered.delivery,
+        effectiveDelivery: delivered.effectiveDelivery,
+        grantIssued: delivered.grantIssued === true,
+        grantMode: delivered.grantMode,
+        ...(delivered.downgradeReason ? { downgradeReason: delivered.downgradeReason } : {}),
+        entryId: delivered.entryId ?? null,
+        matchedRuleId: ruleResult.matchedRuleId,
+        correlationId,
+      })
     }
 
     if (op === 'create_task') {
@@ -1206,13 +1370,13 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_act',
-      description: 'Execute a controlled DSH action (create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule) with code-level L1/L2/L3 guardrails that convert restricted operations into owner approval proposals.',
+      description: 'Execute a controlled DSH action (create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, enqueue_desk_event) with code-level L1/L2/L3 guardrails that convert restricted operations into owner approval proposals.',
       parameters: {
         type: 'object',
         properties: {
           op: {
             type: 'string',
-            description: 'Action name: create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, or snooze_rule. Any restricted or irreversible operation is intercepted at L3.',
+            description: 'Action name: create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, or enqueue_desk_event. Any restricted or irreversible operation is intercepted at L3.',
           },
           target: { type: 'string', description: 'Optional target task ID/identifier, session ID, rule ID, alert ID, or mode.' },
           params: { type: 'object', description: 'Operation-specific parameters.' },

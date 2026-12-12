@@ -4,12 +4,26 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, InspectButton, StateDot, Tag, TextShimmer,
-      IconCheckOutlineRegular, IconCodeOutlineRegular,
+      Button, DisclosureRow, InspectButton, Menu, StateDot, Tag, TextShimmer,
+      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCodeOutlineRegular,
+      IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular,
       IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const CHAT_NS = 'chief-of-staff-chat'
+    const IconArrowLeft = ({ size = 14 }) => h('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.9,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': true,
+    },
+    h('line', { x1: 19, y1: 12, x2: 5, y2: 12 }),
+    h('polyline', { points: '12 19 5 12 12 5' }))
     const EMPTY_ARR = Object.freeze([])
     const COS_SOURCE_KINDS = new Set([
       'chief-of-staff',
@@ -41,6 +55,8 @@ window.__ModuleLoader__.load({
       'shift',
       'run_routine',
       'open_memorial',
+      'upsert_schedule',
+      'toggle_schedule',
     ])
     const MAX_ACTION_ITEMS = 8
     const MAX_SUBCALL_DEPTH = 16
@@ -62,6 +78,11 @@ window.__ModuleLoader__.load({
         ntRawHide: 'Hide raw',
         ntOpenTask: 'Open task',
         ntOpenRt: 'Open routine',
+        ntSrcPaseo: 'Paseo',
+        ntSrcRouter: 'Event Router',
+        ntSrcDeskMail: 'Desk Mail',
+        ntTierL2: 'L2 Dispatch',
+        ntTierL3: 'L3 Read-only',
         rcHead: 'Coordination Receipts',
         rcCount: '{n} items',
         rc_dispatch: 'Dispatched',
@@ -108,6 +129,13 @@ window.__ModuleLoader__.load({
         tvStats: 'Activity',
         tvState: 'Runtime / ACP',
         tvEvents: 'Recent Events',
+        tvToDesk: 'To Desk',
+        tvMailKind: 'Kind',
+        tvSubject: 'Subject',
+        tvDelivery: 'Delivery',
+        tvHop: 'Hop',
+        tvRefs: 'References',
+        tvBody: 'Body',
         tvStatFmt: '{turns} turns · {tools} tools · {msgs} replies',
         tvApplyFmt: '{applied} applied · {rejected} skipped',
         acHeading: 'Chief of Staff Proposal',
@@ -120,6 +148,10 @@ window.__ModuleLoader__.load({
         acOp_shift: 'Shift',
         acOp_run_routine: 'Routine',
         acOp_open_memorial: 'Memorial',
+        acOp_upsert_schedule: 'Schedule',
+        acOp_toggle_schedule: 'Toggle Schedule',
+        acSchPause: 'Pause',
+        acSchResume: 'Resume',
         acRunOne: 'Run',
         acRetry: 'Retry',
         acDismiss: 'Not now',
@@ -143,6 +175,12 @@ window.__ModuleLoader__.load({
         acErrUnavailable: 'This action is no longer available.',
         acErrNotRoot: 'Only an active top-level session can run this action.',
         acErrAccess: 'Owner access is required to run this action.',
+        gSw: 'Switch Desk',
+        gCur: 'Current Desk',
+        gMng: 'Manage',
+        shiftTip: 'Start a clean chat for "{name}" and hand over active tasks',
+        bkLbl: 'Back to {name}',
+        bkTip: 'Return to Chief of Staff desk: {name}',
       },
       zh: {
         nt_radar_sync: '总控同步',
@@ -160,6 +198,11 @@ window.__ModuleLoader__.load({
         ntRawHide: '收起原文',
         ntOpenTask: '查看任务',
         ntOpenRt: '查看巡检',
+        ntSrcPaseo: 'Paseo',
+        ntSrcRouter: '事件路由',
+        ntSrcDeskMail: '跨席位消息',
+        ntTierL2: 'L2 受控派发',
+        ntTierL3: 'L3 只读',
         rcHead: '本轮协同回执',
         rcCount: '{n} 项',
         rc_dispatch: '已派发',
@@ -206,6 +249,13 @@ window.__ModuleLoader__.load({
         tvStats: '执行统计',
         tvState: '运行 / ACP 状态',
         tvEvents: '最近事件',
+        tvToDesk: '目标席位',
+        tvMailKind: '消息类型',
+        tvSubject: '主题',
+        tvDelivery: '投递方式',
+        tvHop: '跳数',
+        tvRefs: '关联引用',
+        tvBody: '正文',
         tvStatFmt: '{turns} 轮 · {tools} 次工具 · {msgs} 条回复',
         tvApplyFmt: '已应用 {applied} 条 · 跳过 {rejected} 条',
         acHeading: '总控执行提案',
@@ -218,6 +268,10 @@ window.__ModuleLoader__.load({
         acOp_shift: '换班',
         acOp_run_routine: '巡检',
         acOp_open_memorial: '奏折',
+        acOp_upsert_schedule: '定时任务',
+        acOp_toggle_schedule: '启停日程',
+        acSchPause: '暂停',
+        acSchResume: '启用',
         acRunOne: '执行',
         acRetry: '重试',
         acDismiss: '暂不',
@@ -241,6 +295,12 @@ window.__ModuleLoader__.load({
         acErrUnavailable: '该操作当前不可用或已失效。',
         acErrNotRoot: '仅活跃主会话支持执行该卡片。',
         acErrAccess: '需要所有者权限才能执行该操作。',
+        gSw: '切换席位',
+        gCur: '当前席位',
+        gMng: '席位管理',
+        shiftTip: '为「{name}」开启新会话并交接在途任务',
+        bkLbl: '返回 {name}',
+        bkTip: '返回总控席位：{name}',
       },
     }
 
@@ -442,6 +502,8 @@ window.__ModuleLoader__.load({
       let wikiIndex = ''
       let handoffNote = ''
       let allClear = false
+      let relaySource = ''
+      let authTier = ''
       const items = []
       const seenKeys = new Set()
       const pushItem = it => {
@@ -455,6 +517,38 @@ window.__ModuleLoader__.load({
       const lines = rawText.split(/\r?\n/)
       let curSection = ''
       let inFence = false
+      let curMail = null
+      let curExt = null
+      const flushMail = () => {
+        if (!curMail) return
+        pushItem({
+          status: curMail.mailKind === 'escalation' ? 'warning' : 'done',
+          identifier: curMail.from || curMail.mailId || 'mail',
+          title: curMail.subject || curMail.mailKind || 'Desk Mail',
+          detail: curMail.mailKind || 'desk_mail',
+          sessionId: '',
+          kind: 'desk_mail',
+          section: 'cos-desk-mail',
+        })
+        curMail = null
+      }
+      const flushExt = () => {
+        if (!curExt) return
+        const evType = curExt.eventType || ''
+        const status = /failed|error/i.test(evType)
+          ? 'error'
+          : (/attention|warn/i.test(evType) ? 'warning' : 'done')
+        pushItem({
+          status,
+          identifier: curExt.trigger || curExt.projectSlug || curExt.source || curExt.eventId || 'event',
+          title: curExt.subject || evType || curExt.source || 'External Event',
+          detail: evType || curExt.source || '',
+          sessionId: '',
+          kind: curExt.source === 'paseo-hub' ? 'paseo_event' : 'router_event',
+          section: curExt.section || 'cos-external-event',
+        })
+        curExt = null
+      }
       for (const rawLine of lines) {
         const line = rawLine.trim()
         if (!line || line.startsWith('<chief-of-staff-context') || line === '</chief-of-staff-context>') continue
@@ -463,6 +557,8 @@ window.__ModuleLoader__.load({
             inFence = true
             curSection = line.replace(/^~~~+\S*\s*/, '').trim()
           } else {
+            flushMail()
+            flushExt()
             inFence = false
             curSection = ''
           }
@@ -474,7 +570,60 @@ window.__ModuleLoader__.load({
             continue
           }
           if (curSection === 'wiki-index-preview') continue
+          if (curSection === 'cos-desk-mail') {
+            if (line === '---') {
+              flushMail()
+              continue
+            }
+            const hdr = /^mailId=(\S+)\s+from=(.+?)\s+kind=([a-z0-9_]+)/i.exec(line)
+            if (hdr) {
+              flushMail()
+              curMail = { mailId: hdr[1], from: hdr[2].trim(), mailKind: hdr[3].toLowerCase(), subject: '' }
+            } else if (curMail && line.startsWith('subject:')) {
+              curMail.subject = line.slice('subject:'.length).trim()
+            }
+            continue
+          }
+          if (curSection === 'cos-paseo-event' || curSection === 'cos-router-event' || curSection === 'cos-external-event') {
+            const evHdr = /^eventId=(\S+)\s+source=(\S+)/i.exec(line)
+            if (evHdr) {
+              flushExt()
+              const typeM = /\btype=(\S+)/i.exec(line)
+              const slugM = /\bprojectSlug=(\S+)/i.exec(line)
+              const trigM = /\btrigger=(\S+)/i.exec(line)
+              curExt = {
+                eventId: evHdr[1],
+                source: evHdr[2],
+                eventType: typeM ? typeM[1] : '',
+                projectSlug: slugM ? slugM[1] : '',
+                trigger: trigM ? trigM[1] : '',
+                subject: '',
+                section: curSection,
+              }
+              if (!relaySource) relaySource = curExt.source
+            } else if (curExt && line.startsWith('subject:')) {
+              curExt.subject = line.slice('subject:'.length).trim()
+            }
+            continue
+          }
           if (line.startsWith('- ')) pushItem(parseBulletItem(line, curSection))
+          continue
+        }
+        const extSrcM = /^Incoming external desk event from\s+(\S+)\s+\(/i.exec(line)
+        if (extSrcM) {
+          relaySource = extSrcM[1]
+          continue
+        }
+        if (/^Incoming cross-desk\s+/i.test(line)) {
+          relaySource = 'desk_mail'
+          continue
+        }
+        if (line.startsWith('[Authorization: L2 Scoped Dispatch]')) {
+          authTier = 'L2'
+          continue
+        }
+        if (line.startsWith('[Authorization: L3 Read-only]') || line.startsWith('Tools that dispatch workers or mutate files are blocked in this single read-only relay turn.')) {
+          if (!authTier) authTier = 'L3'
           continue
         }
         if (line.startsWith('Scoped projects:')) {
@@ -489,12 +638,16 @@ window.__ModuleLoader__.load({
           pushItem(parseBulletItem(line, kind))
         }
       }
+      flushMail()
+      flushExt()
 
       return {
         kind,
         deskId,
         deskName,
         sourceSummary,
+        relaySource,
+        authTier,
         scopedProjects,
         wikiIndex,
         handoffNote,
@@ -751,6 +904,8 @@ window.__ModuleLoader__.load({
             description: cleanRawStr(item.description, 4000),
             projectId: cleanRawStr(item.projectId ?? item.project, 128),
             brief: cleanRawStr(item.brief ?? item.prompt, 4000),
+            ...(typeof item.useWorktree === 'boolean' ? { useWorktree: item.useWorktree } : {}),
+            branchName: cleanRawStr(item.branchName, 128),
           })
         } else if (op === 'mark_done') {
           const taskId = cleanRawStr(item.taskId, 128)
@@ -779,6 +934,35 @@ window.__ModuleLoader__.load({
           const memId = cleanRawStr(item.memId, 128)
           if (!memId) return null
           actions.push({ ...base, memId })
+        } else if (op === 'upsert_schedule') {
+          const scheduleId = cleanRawStr(item.scheduleId, 128)
+          const key = cleanRawStr(item.key ?? item.scheduleKey, 64)
+          const title = cleanRawStr(item.title, 120)
+          const cron = cleanRawStr(item.cron, 120)
+          const prompt = cleanRawStr(item.prompt, 4000)
+          if (!scheduleId && !key && !title) return null
+          actions.push({
+            ...base,
+            scheduleId,
+            key,
+            title,
+            cron,
+            prompt,
+            ...(typeof item.active === 'boolean' ? { active: item.active } : {}),
+          })
+        } else if (op === 'toggle_schedule') {
+          const scheduleId = cleanRawStr(item.scheduleId, 128)
+          const key = cleanRawStr(item.key ?? item.scheduleKey, 64)
+          if (!scheduleId && !key) return null
+          const active = typeof item.active === 'boolean'
+            ? item.active
+            : (typeof item.paused === 'boolean' ? !item.paused : undefined)
+          actions.push({
+            ...base,
+            scheduleId,
+            key,
+            ...(active !== undefined ? { active } : {}),
+          })
         }
       }
       return { deskId, actions }
@@ -786,7 +970,8 @@ window.__ModuleLoader__.load({
 
     const STREAM_ACTION_FIELDS = new Set([
       'id', 'op', 'label', 'taskId', 'identifier', 'title', 'stage', 'statusId',
-      'sessionId', 'routineId', 'memId', 'brief', 'prompt', 'message', 'handoffNote',
+      'sessionId', 'routineId', 'memId', 'scheduleId', 'key', 'scheduleKey',
+      'cron', 'branchName', 'brief', 'prompt', 'message', 'handoffNote',
     ])
 
     const readJsonString = (src, start) => {
@@ -840,6 +1025,11 @@ window.__ModuleLoader__.load({
         sessionId: cleanRawStr(raw.sessionId, 128),
         routineId: cleanRawStr(raw.routineId, 128),
         memId: cleanRawStr(raw.memId, 128),
+        scheduleId: cleanRawStr(raw.scheduleId, 128),
+        key: cleanRawStr(raw.key ?? raw.scheduleKey, 64),
+        cron: cleanRawStr(raw.cron, 120),
+        branchName: cleanRawStr(raw.branchName, 128),
+        ...(typeof raw.active === 'boolean' ? { active: raw.active } : {}),
         brief: cleanRawStr(raw.brief ?? raw.prompt, 300),
         message: cleanRawStr(raw.message, 300),
         handoffNote: cleanRawStr(raw.handoffNote, 300),
@@ -847,7 +1037,7 @@ window.__ModuleLoader__.load({
       }
       const hasAny = Boolean(
         item.op || item.label || item.title || item.identifier
-        || item.taskId || item.sessionId || item.routineId || item.memId,
+        || item.taskId || item.sessionId || item.routineId || item.memId || item.scheduleId || item.key,
       )
       return hasAny ? item : null
     }
@@ -979,13 +1169,13 @@ window.__ModuleLoader__.load({
 
     function createChatViews(api) {
       const {
-        t, tf, trLookup, stageLabel, reviewDetail,
-        extractToolText, wrapTip, isFn, isComp, isStr,
+        t, tf, trLookup, stageLabel, reviewDetail, deskAlertStats, deskBoardTarget,
+        extractToolText, wrapTip, colorDot, isFn, isComp, isStr,
         IconCompass, IconShift, IconBoardMini,
         useLocaleRev, useSlice, useRowContextMenu,
         findViewBySession, findViewById,
-        refresh, openSession, navigatePanel, openBoardTask, openBoardRoutine, openDeskPanel,
-        runTaskAction, registerChatLocale, bindChatLocale,
+        refresh, openSession, navigatePanel, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
+        openDeskChat, triggerShift, togglePauseDesk, runTaskAction, registerChatLocale, bindChatLocale,
       } = api
 
       registerChatLocale(CHAT_NS, CHAT_COPY)
@@ -1013,6 +1203,8 @@ window.__ModuleLoader__.load({
         if (it.op === 'shift') return deskName || deskId || ct('acOp_shift')
         if (it.op === 'run_routine') return it.routineId || ct('acOp_run_routine')
         if (it.op === 'open_memorial') return it.memId || ct('acOp_open_memorial')
+        if (it.op === 'upsert_schedule') return it.title || it.key || it.scheduleId || ct('acOp_upsert_schedule')
+        if (it.op === 'toggle_schedule') return it.key || it.scheduleId || ct('acOp_toggle_schedule')
         return it.title || it.identifier || it.taskId || it.op || '…'
       }
 
@@ -1020,6 +1212,7 @@ window.__ModuleLoader__.load({
         if (it.op === 'dispatch') {
           const parts = []
           if (it.label && (it.identifier || it.taskId)) parts.push(it.identifier || it.taskId)
+          if (it.useWorktree) parts.push(it.branchName ? `worktree:${it.branchName}` : 'worktree')
           if (it.brief) parts.push(cleanStr(it.brief, 110))
           return parts.join(' · ')
         }
@@ -1029,6 +1222,11 @@ window.__ModuleLoader__.load({
         if (it.op === 'shift') return cleanStr(it.handoffNote || '', 110)
         if (it.op === 'run_routine' && it.label) return it.routineId
         if (it.op === 'open_memorial' && it.label) return it.memId
+        if (it.op === 'upsert_schedule') return [it.key, it.cron].filter(Boolean).join(' · ')
+        if (it.op === 'toggle_schedule') {
+          const stateTxt = typeof it.active === 'boolean' ? ct(it.active ? 'acSchResume' : 'acSchPause') : ''
+          return [stateTxt, it.scheduleId].filter(Boolean).join(' · ')
+        }
         return ''
       }
 
@@ -1038,10 +1236,12 @@ window.__ModuleLoader__.load({
         const [open, setOpen] = React.useState(false)
         const [showRaw, setShowRaw] = React.useState(false)
         const notice = React.useMemo(() => parseCosContextNotice(node?.data), [node?.data])
-        const deskNameFromStore = useSlice(s => {
-          if (!notice?.deskId) return ''
-          return findViewById(s, notice.deskId)?.desk?.name || ''
-        })
+        const deskCtx = useSlice(s => ({
+          name: notice?.deskId ? (findViewById(s, notice.deskId)?.desk?.name || '') : '',
+          fromId: notice?.deskId || findViewBySession(s, sessionId)?.desk?.id || '',
+        }))
+        const deskNameFromStore = deskCtx.name
+        const fromDeskId = deskCtx.fromId
         if (!notice) return null
 
         const deskLabel = notice.deskName || deskNameFromStore || ''
@@ -1070,7 +1270,7 @@ window.__ModuleLoader__.load({
         }
 
         const openNoticeItem = it => {
-          if (it.sessionId) openSession(it.sessionId)
+          if (it.sessionId) openSession(it.sessionId, fromDeskId)
           else if (it.kind === 'routine_due' && it.identifier) openBoardRoutine({ routineId: it.identifier }, sessionId)
           else if (it.identifier) openBoardTask({ identifier: it.identifier }, sessionId)
           else if (notice.deskId) openDeskPanel(notice.deskId)
@@ -1079,7 +1279,7 @@ window.__ModuleLoader__.load({
         let accessory = null
         if (items.length === 1) {
           const only = items[0]
-          if (only.sessionId) accessory = mkLinkBtn(tr('opWrk'), () => openSession(only.sessionId))
+          if (only.sessionId) accessory = mkLinkBtn(tr('opWrk'), () => openSession(only.sessionId, fromDeskId))
           else if (only.kind === 'routine_due' && only.identifier) accessory = mkLinkBtn(ct('ntOpenRt'), () => openBoardRoutine({ routineId: only.identifier }, sessionId))
           else if (only.identifier) accessory = mkLinkBtn(ct('ntOpenTask'), () => openBoardTask({ identifier: only.identifier }, sessionId))
         } else if (notice.kind === 'shift_handoff' && notice.wikiIndex) {
@@ -1096,10 +1296,21 @@ window.__ModuleLoader__.load({
           return stageLabel(tr, it.detail) || trLookup(tr, 'kd_', it.detail) || it.detail
         }
 
+        const sourceTagLabel = notice.relaySource === 'paseo-hub'
+          ? ct('ntSrcPaseo')
+          : (notice.relaySource === 'event-router'
+              ? ct('ntSrcRouter')
+              : (notice.relaySource === 'desk_mail' ? ct('ntSrcDeskMail') : ''))
+        const tierTagLabel = notice.authTier === 'L2'
+          ? ct('ntTierL2')
+          : (notice.authTier === 'L3' && notice.relaySource ? ct('ntTierL3') : '')
+
         const collapsed = h(React.Fragment, null,
           deskLabel ? h(React.Fragment, null,
             h('span', { className: 'cos-cn-sep', 'aria-hidden': true }),
             h('span', { className: 'cos-cn-src' }, deskLabel)) : null,
+          sourceTagLabel ? h(Tag, { tone: 'outline', className: 'cos-cn-tg', 'data-cos-notice-source': notice.relaySource }, sourceTagLabel) : null,
+          tierTagLabel ? h(Tag, { tone: notice.authTier === 'L2' ? 'warning' : 'neutral', className: 'cos-cn-tg', 'data-cos-notice-tier': notice.authTier }, tierTagLabel) : null,
           summary ? h(React.Fragment, null,
             h('span', { className: 'cos-cn-sep', 'aria-hidden': true }),
             h('span', { className: `cos-cn-sum${urgentCount > 0 ? ' is-w' : ''}` }, summary)) : null)
@@ -1342,7 +1553,7 @@ window.__ModuleLoader__.load({
             } else if (r.kind === 'shift' && effSid) {
               openSession(effSid)
             } else if (effSid) {
-              openSession(effSid)
+              openSession(effSid, effDeskId)
             } else if (effTaskId || effIdent) {
               openBoardTask({ taskId: effTaskId, identifier: effIdent, projectId: live?.projectId }, sessionId)
             } else if (effDeskId) {
@@ -1434,6 +1645,7 @@ window.__ModuleLoader__.load({
       function CosToolExpandedBody({ toolName, st, args, payload, text, inText, outText, inspect, sessionId, t: stT }) {
         useLocaleRev()
         const tr = stT ?? t
+        const fromDeskId = useSlice(s => findViewBySession(s, sessionId)?.desk?.id || '')
         const [showRaw, setShowRaw] = React.useState(false)
         const a = args && typeof args === 'object' ? args : {}
         const p = payload && typeof payload === 'object' ? payload : null
@@ -1452,13 +1664,13 @@ window.__ModuleLoader__.load({
           } : {})
           add(ct('tvProj'), [a.project, p?.deskId].filter(Boolean).join(' · '))
           add(ct('tvCwd'), p?.cwd, { mono: true })
-          add(ct('tvWorker'), p?.sessionId, p?.sessionId ? { mono: true, onClick: () => openSession(p.sessionId) } : { mono: true })
+          add(ct('tvWorker'), p?.sessionId, p?.sessionId ? { mono: true, onClick: () => openSession(p.sessionId, p?.deskId || fromDeskId) } : { mono: true })
           add(ct('tvWatch'), p?.watch || a.watch)
           if (a.useWorktree) add(ct('tvWt'), a.branchName || 'worktree', { mono: true })
           add(ct('tvBrief'), a.brief || a.prompt, { multiline: true })
         } else if (toolName === 'cos_steer') {
           const sid = p?.sessionId || a.sessionId || ''
-          add(ct('tvTarget'), sid, sid ? { mono: true, onClick: () => openSession(sid) } : {})
+          add(ct('tvTarget'), sid, sid ? { mono: true, onClick: () => openSession(sid, p?.deskId || fromDeskId) } : {})
           const taskRef = p?.identifier || p?.taskId || a.taskId || ''
           add(ct('tvTask'), taskRef, taskRef ? { onClick: () => openBoardTask({ taskId: p?.taskId || a.taskId, identifier: p?.identifier }, sessionId) } : {})
           add(ct('tvMsg'), a.message, { multiline: true })
@@ -1507,7 +1719,7 @@ window.__ModuleLoader__.load({
           add(ct('tvNote'), a.handoffNote, { multiline: true })
         } else if (toolName === 'cos_worker_inspect') {
           const sid = p?.sessionId || a.sessionId || ''
-          add(ct('tvTarget'), sid, sid ? { mono: true, onClick: () => openSession(sid) } : {})
+          add(ct('tvTarget'), sid, sid ? { mono: true, onClick: () => openSession(sid, p?.deskId || fromDeskId) } : {})
           const ident = p?.identifier || a.taskId || ''
           add(ct('tvTask'), ident, ident ? { onClick: () => openBoardTask({ taskId: p?.taskId || a.taskId, identifier: p?.identifier }, sessionId) } : {})
           add(ct('tvPhase'), p?.phase)
@@ -1524,6 +1736,28 @@ window.__ModuleLoader__.load({
             p?.acp?.lastError || p?.acp?.lastTurnError || '',
           ].filter(Boolean).join(' · ')
           add(ct('tvState'), stateText, { tone: (p?.acp?.lastError || p?.acp?.lastTurnError) ? 'error' : '' })
+        } else if (toolName === 'cos_desk_send') {
+          const targetDesk = p?.toDeskId || a.toDeskId || ''
+          add(ct('tvToDesk'), targetDesk, targetDesk ? { onClick: () => openDeskPanel(targetDesk) } : {})
+          add(ct('tvMailKind'), p?.kind || a.kind)
+          add(ct('tvSubject'), p?.subject || a.subject)
+          if (p?.hop !== undefined && p?.hop !== null) add(ct('tvHop'), String(p.hop))
+          const delivParts = [
+            p?.effectiveDelivery || p?.delivery || a.delivery || 'inbox',
+            p?.downgradeReason ? `(${p.downgradeReason})` : '',
+            p?.deduplicated ? '(deduplicated)' : '',
+          ].filter(Boolean)
+          add(ct('tvDelivery'), delivParts.join(' '))
+          const refsObj = p?.refs || a.refs || null
+          if (refsObj) {
+            const refList = [
+              ...(refsObj.memorialIds ?? []),
+              ...(refsObj.taskIds ?? []),
+              ...(refsObj.wikiPages ?? []),
+            ]
+            if (refList.length > 0) add(ct('tvRefs'), refList.join(', '), { mono: true })
+          }
+          add(ct('tvBody'), a.body, { multiline: true })
         }
 
         const recentEvents = toolName === 'cos_worker_inspect' && Array.isArray(p?.recentEvents)
@@ -1570,10 +1804,12 @@ window.__ModuleLoader__.load({
         const [error, setError] = React.useState('')
 
         const details = React.useMemo(() => parseCosActionDetails(proposal?.details), [proposal?.details])
-        const deskName = useSlice(s => {
-          if (!details?.deskId) return ''
-          return findViewById(s, details.deskId)?.desk?.name || ''
-        })
+        const deskCtx = useSlice(s => ({
+          name: details?.deskId ? (findViewById(s, details.deskId)?.desk?.name || '') : '',
+          fromId: details?.deskId || findViewBySession(s, sessionId)?.desk?.id || '',
+        }))
+        const deskName = deskCtx.name
+        const fromDeskId = deskCtx.fromId
 
         if (!details) return fallback ?? null
 
@@ -1699,7 +1935,7 @@ window.__ModuleLoader__.load({
               const jumpIdent = res?.identifier || it.identifier || ''
               const jumpTask = jumpTaskId || jumpIdent
               const quickLink = jumpSid
-                ? mkLinkBtn(tr('opWrk'), () => openSession(jumpSid))
+                ? mkLinkBtn(tr('opWrk'), () => openSession(jumpSid, it.op === 'shift' ? null : fromDeskId))
                 : jumpMem
                   ? mkLinkBtn(tr('opMm'), () => navigatePanel('memorial', { memorialId: jumpMem, ...(sessionId ? { sessionId } : {}) }))
                   : jumpTask
@@ -1810,7 +2046,111 @@ window.__ModuleLoader__.load({
               h('span', { className: 'cos-ac-sc' }, ct('acStreamHint')))))
       }
 
+      function HeaderActions({ sessionId, t: stT }) {
+        useLocaleRev()
+        const tr = stT ?? t
+        const slice = useSlice(s => {
+          const view = findViewBySession(s, sessionId)
+          if (!view) return null
+          return { view, desks: s.desks, busy: s.busy }
+        })
+        const [open, setOpen] = React.useState(false)
+        if (!slice) return null
+        const { view, desks, busy } = slice
+        const { desk, buckets } = view
+        const alert = deskAlertStats(view)
+        const run = buckets.running.length
+        const pauseIcon = desk.paused
+          ? (IconPlayOutlineRegular ? h(IconPlayOutlineRegular, { size: 14 }) : h(StateDot, { state: 'done', size: 10 }))
+          : (IconPauseOutlineRegular ? h(IconPauseOutlineRegular, { size: 14 }) : h(StateDot, { state: 'idle', size: 10 }))
+
+        const items = []
+        if (desks.length > 1) {
+          items.push({ type: 'label', id: 'lbl-sw', text: ct('gSw') })
+          for (const v of desks) {
+            const st = deskAlertStats(v)
+            const sfx = v.desk.paused ? ` · ${tr('paused')}` : (st.blocked > 0 ? ` · ${st.blocked}` : (st.unread > 0 ? ` · ${st.unread}` : ''))
+            items.push({ id: `desk:${v.desk.id}`, label: `${v.desk.name}${sfx}`, icon: colorDot(v.desk.color) })
+          }
+          items.push({ type: 'separator', id: 'sep-sw' })
+        }
+        items.push(
+          { type: 'label', id: 'lbl-cur', text: ct('gCur') },
+          { id: '__shift__', label: tr('shift'), icon: h(IconShift, { size: 14 }) },
+          { id: '__pause__', label: desk.paused ? tr('resume') : tr('pause'), icon: pauseIcon },
+          { id: '__board__', label: tr('board'), icon: h(IconBoardMini, { size: 14 }) },
+          { type: 'separator', id: 'sep-mng' },
+          { type: 'label', id: 'lbl-mng', text: ct('gMng') },
+          { id: '__panel__', label: tr('desk'), icon: h(IconCompass, { size: 14 }) },
+          { id: '__create__', label: tr('newD'), icon: IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined },
+        )
+
+        const badgeVal = alert.blocked > 0 ? alert.blocked : (run > 0 ? run : alert.unread)
+        const cnt = !desk.paused && badgeVal > 0
+          ? h('span', { className: `cos-hc${alert.hasWarning ? ' is-w' : ''}` }, String(badgeVal))
+          : null
+
+        return h('div', { className: 'cos-ha', 'data-cos-header': desk.id },
+          h(Menu, {
+            open, onClose: () => setOpen(false), portal: true, dense: true, align: 'end', selectedId: `desk:${desk.id}`,
+            anchor: h(Button, {
+              size: 'sm', variant: 'ghost', className: 'cos-ht',
+              'data-cos-switcher': desk.id, 'aria-haspopup': 'menu', 'aria-expanded': open,
+              onClick: () => setOpen(v => !v),
+            },
+            colorDot(desk.color),
+            h('span', { className: 'cos-hn' }, desk.name),
+            desk.paused ? h('span', { className: 'cos-hp' }, tr('paused')) : cnt,
+            IconChevronDownOutlineRegular ? h(IconChevronDownOutlineRegular, { size: 13 }) : null),
+            items,
+            onSelect: id => {
+              setOpen(false)
+              if (id === '__panel__') openDeskPanel(desk.id)
+              else if (id === '__create__') openDeskPanel(desk.id, 'create')
+              else if (id === '__shift__') void triggerShift(desk.id)
+              else if (id === '__pause__') void togglePauseDesk(desk)
+              else if (id === '__board__') openBoard(deskBoardTarget(desk))
+              else if (id.startsWith('desk:')) void openDeskChat(id.slice(5))
+            },
+          }),
+          wrapTip(tf(ct, 'shiftTip', { name: desk.name }), h(Button, {
+            size: 'sm', variant: 'ghost', className: 'cos-hi cos-ib', disabled: busy,
+            'aria-label': tr('shift'), onClick: () => void triggerShift(desk.id),
+          }, h(IconShift, { size: 15 })), 'bottom'))
+      }
+
+      function BackToDeskButton({ sessionId, deskId }) {
+        useLocaleRev()
+        const state = useSlice(s => {
+          if (!sessionId || findViewBySession(s, sessionId)) return null
+          const view = s.desks.find(v => v?.desk?.id === deskId)
+          if (!view?.desk) return null
+          return {
+            id: view.desk.id,
+            name: view.desk.name || view.desk.id,
+            color: view.desk.color || '#6366f1',
+            busy: Boolean(s.busy),
+          }
+        })
+        if (!state) return null
+        const tip = tf(ct, 'bkTip', { name: state.name })
+        const label = tf(ct, 'bkLbl', { name: state.name })
+        return wrapTip(tip, h('button', {
+          type: 'button',
+          className: 'cos-bk',
+          disabled: state.busy,
+          'data-cos-back-to-desk': state.id,
+          'aria-label': tip,
+          onClick: () => { void openDeskChat(state.id) },
+        },
+        h('span', { className: 'cos-bk-ic', 'aria-hidden': true }, h(IconArrowLeft, { size: 13 })),
+        colorDot(state.color),
+        h('span', { className: 'cos-bk-tx' }, label)), 'bottom')
+      }
+
       return {
+        HeaderActions,
+        BackToDeskButton,
         ContextNoticeRow,
         TurnReceiptCard,
         CosToolExpandedBody,
@@ -1828,7 +2168,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.chat.css': {
-        text: () => `.cos-cn,.cos-rc,.cos-tv-s,.cos-ac{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color 120ms ease}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn{min-width:0}.cos-cn-dr{min-width:0}.cos-cn-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cc)}.cos-cn-src,.cos-cn-sum,.cos-cn-tx,.cos-cn-mv,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-src,.cos-cn-sum{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));color:var(--c3);font-variant-numeric:tabular-nums}.cos-cn-src{flex:none;max-width:160px}.cos-cn-sum{flex:1 1 auto}.cos-cn-sum.is-w{color:var(--wn)}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;width:calc(100% - 22px - var(--dsh-content-font-delta,0px));margin:4px 0 4px calc(22px + var(--dsh-content-font-delta,0px));padding:8px 10px;border-radius:var(--rm);background:var(--cf);color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box;transition:background-color 120ms ease}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-ft{display:flex;align-items:center;justify-content:flex-end;padding-top:4px}.cos-cn-raw{margin:0;padding:8px 10px;max-height:180px;overflow:auto;border-radius:var(--rs);background:var(--dsw-alias-markdown-code-block);color:var(--c3);font:400 11px/16px var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);white-space:pre-wrap;word-break:break-word}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 4px;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c3)}.cos-rc-hc{font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-height:42px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:30px;height:30px;border-radius:var(--rs);background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c3)}.cos-rc-bd{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-st{flex:1 1 auto;font-variant-numeric:tabular-nums}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:6px}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-variant-numeric:tabular-nums;color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1);border-radius:var(--rm)}.cos-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500;color:var(--c1)}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-ls{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;border-top:.5px solid var(--b1)}.cos-ac-it{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:7px 4px;border-bottom:.5px solid var(--b1);box-sizing:border-box;transition:background-color 120ms ease}.cos-ac-it.is-ok{background:color-mix(in srgb,var(--ok) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-run{background:color-mix(in srgb,var(--pr) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-e{background:color-mix(in srgb,var(--er) 7%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-run{display:inline-flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}.cos-ac-rt,.cos-ac-rs{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-q{font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}.cos-ac-sk{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 4px;border-top:.5px solid var(--b1)}.cos-ac-skb{display:inline-block;height:12px;border-radius:var(--rx);background:var(--dsw-alias-bg-skeleton)}.cos-ac-ss{display:flex;flex-direction:column;gap:4px}.cos-ac-st-t{font-size:16px;line-height:1.5;font-weight:500;color:var(--c1)}.cos-ac-st-b{margin:0;font-size:13px;line-height:1.7;color:var(--c2)}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-il{font-size:13px;line-height:19px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c1)}.cos-ac-id{font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover{background:var(--hv)}.cos-rc-ib:hover:not(:disabled){color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-ac-it:hover{background:var(--hv)}.cos-cn-wlk:hover,.cos-tv-vlk:hover{text-decoration:underline}}@media (max-width:600px){.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-it{flex-wrap:wrap}}@media (prefers-reduced-motion:reduce){.cos-ch-lk,.cos-cn-row,.cos-rc-row,.cos-rc-ib,.cos-ac-it{transition:none}}`,
+        text: () => `.cos-ha,.cos-bk,.cos-cn,.cos-rc,.cos-tv-s,.cos-ac{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ha{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hc{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-hn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-bk{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;height:28px;min-width:28px;max-width:196px;padding:0 9px 0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--rs);background:transparent;color:var(--c2);font-size:12px;font-weight:500;line-height:18px;white-space:nowrap;cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-bk:disabled{opacity:.55;cursor:default}.cos-bk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-2px;background:var(--hv);color:var(--c1)}.cos-bk-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--c3)}.cos-bk-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c1)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color 120ms ease}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn{min-width:0}.cos-cn-dr{min-width:0}.cos-cn-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cc)}.cos-cn-tg{flex:none;margin-left:6px}.cos-cn-src,.cos-cn-sum,.cos-cn-tx,.cos-cn-mv,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-src,.cos-cn-sum{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));color:var(--c3);font-variant-numeric:tabular-nums}.cos-cn-src{flex:none;max-width:160px}.cos-cn-sum{flex:1 1 auto}.cos-cn-sum.is-w{color:var(--wn)}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;width:calc(100% - 22px - var(--dsh-content-font-delta,0px));margin:4px 0 4px calc(22px + var(--dsh-content-font-delta,0px));padding:8px 10px;border-radius:var(--rm);background:var(--cf);color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box;transition:background-color 120ms ease}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-ft{display:flex;align-items:center;justify-content:flex-end;padding-top:4px}.cos-cn-raw{margin:0;padding:8px 10px;max-height:180px;overflow:auto;border-radius:var(--rs);background:var(--dsw-alias-markdown-code-block);color:var(--c3);font:400 11px/16px var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);white-space:pre-wrap;word-break:break-word}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 4px;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c3)}.cos-rc-hc{font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-height:42px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:30px;height:30px;border-radius:var(--rs);background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c3)}.cos-rc-bd{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-st{flex:1 1 auto;font-variant-numeric:tabular-nums}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:6px}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-variant-numeric:tabular-nums;color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1);border-radius:var(--rm)}.cos-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500;color:var(--c1)}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-ls{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;border-top:.5px solid var(--b1)}.cos-ac-it{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:7px 4px;border-bottom:.5px solid var(--b1);box-sizing:border-box;transition:background-color 120ms ease}.cos-ac-it.is-ok{background:color-mix(in srgb,var(--ok) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-run{background:color-mix(in srgb,var(--pr) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-e{background:color-mix(in srgb,var(--er) 7%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-run{display:inline-flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}.cos-ac-rt,.cos-ac-rs{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-q{font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}.cos-ac-sk{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 4px;border-top:.5px solid var(--b1)}.cos-ac-skb{display:inline-block;height:12px;border-radius:var(--rx);background:var(--dsw-alias-bg-skeleton)}.cos-ac-ss{display:flex;flex-direction:column;gap:4px}.cos-ac-st-t{font-size:16px;line-height:1.5;font-weight:500;color:var(--c1)}.cos-ac-st-b{margin:0;font-size:13px;line-height:1.7;color:var(--c2)}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-il{font-size:13px;line-height:19px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c1)}.cos-ac-id{font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-bk:hover:not(:disabled),.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover{background:var(--hv)}.cos-bk:hover:not(:disabled),.cos-bk:hover:not(:disabled) .cos-bk-ic,.cos-rc-ib:hover:not(:disabled){color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-ac-it:hover{background:var(--hv)}.cos-cn-wlk:hover,.cos-tv-vlk:hover{text-decoration:underline}}@container (max-width:460px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}}@media (max-width:600px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}.cos-hi{display:none}.cos-hn{max-width:96px}.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-it{flex-wrap:wrap}}@media (prefers-reduced-motion:reduce){.cos-bk,.cos-ch-lk,.cos-cn-row,.cos-rc-row,.cos-rc-ib,.cos-ac-it{transition:none}}`,
       },
     },
   }),

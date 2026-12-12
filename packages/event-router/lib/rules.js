@@ -22,6 +22,8 @@ export const MAX_SNOOZE_HOURS = 24
 export const MAX_SNOOZE_MS = MAX_SNOOZE_HOURS * 60 * 60 * 1000
 export const MAX_SNOOZES = 100
 export const MAX_RULES = 200
+export const MAX_DISPATCHES_PER_TURN = 5
+export const DESK_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/u
 
 const FORBIDDEN_SECRET_KEYS = new Set([
   'signingsecret',
@@ -35,6 +37,8 @@ const FORBIDDEN_SECRET_KEYS = new Set([
 
 export const DEFAULT_POLICY = Object.freeze({
   allowGrokDispatchL2: false,
+  allowPaseoCosDispatchL2: false,
+  defaultPaseoDeskId: 'default',
   allowedDispatchProjects: [],
   allowedCreateProjects: [],
   maxSnoozeHours: MAX_SNOOZE_HOURS,
@@ -150,14 +154,21 @@ export function buildRouterSchemaDoc() {
     '# router/_SCHEMA.md (read-only)',
     '',
     'Event Router configuration and persisted runtime state under `~/.dsh/fs/router/`:',
-    '- `rules.yaml` [rw] - 4-level attention rules (`silent | auto_exec | digest | wake_owner`), default noise suppression (including `suppress_non_dispatched_closed_task`), and Grok L2 policy (`allowGrokDispatchL2`, `allowedDispatchProjects`, `allowedCreateProjects`, outbound webhook non-secret fields).',
+    '- `rules.yaml` [rw] - 4-level attention rules (`silent | auto_exec | digest | wake_owner`), default noise suppression (including `suppress_non_dispatched_closed_task`), Paseo/external desk routing (`match.triggers` / `match.projectSlugs` + `deskRoute`), and L2 dispatch policies (`allowGrokDispatchL2`, `allowPaseoCosDispatchL2`, `defaultPaseoDeskId`, `allowedDispatchProjects`, `allowedCreateProjects`, outbound webhook non-secret fields).',
     '- `state.yaml` [rw] - persisted three-state circuit breaker (`mode: normal | quiet | freeze`), webhook pause state, and temporary `snoozes` (TTL <= 24h).',
     '- `_SCHEMA.md` [ro] - host-maintained schema documentation.',
+    '',
+    'Rule matching extensions:',
+    '- `match.types`: exact event types (e.g. `paseo.run.failed`, `paseo.event.custom`) or trailing `.*` prefixes (`paseo.run.*`, `paseo.event.*`).',
+    '- `match.triggers` (compat alias `match.triggerNames`): exact trigger slug/name list.',
+    '- `match.projectSlugs`: exact Paseo project slug list.',
+    '- Optional `deskRoute`: `{ deskId?: "default", delivery?: "wake_once" | "inbox", allowCosDispatchL2?: false, allowedProjects?: [], maxDispatchesPerTurn?: 1, requireWorktree?: true }`. Missing/unknown desks fall back to `default` (3A) without carrying L2 grants.',
     '',
     'Security contracts:',
     '1. Never write webhook signing secrets, Bearer tokens, or embedded URL credentials into `rules.yaml` or `state.yaml`; store them in DSH credentials (`event-router/webhook`).',
     '2. `mode: freeze` can only be unlocked locally by the owner (DSH Settings UI or owner-authenticated `POST /event-router/mode`). Agent writes attempting to lower `mode` out of `freeze` are rejected.',
     '3. Default Grok dispatch policy follows 3A (`allowGrokDispatchL2: false`): `dispatch_task` is intercepted at L3 and converted to an Action Card / Memorial + Bark alert. Set `policy.allowGrokDispatchL2: true` and list project IDs/keys in `policy.allowedDispatchProjects` to enable whitelisted L2 auto-dispatch.',
+    '4. Paseo -> Chief of Staff L2 auto-dispatch follows 1A strict two-key fail-closed gating: default is L3 read-only triage. One-time in-memory `routerGrantToken` (TTL 30s, never persisted or logged) is minted ONLY when `policy.allowPaseoCosDispatchL2: true` AND `rule.deskRoute.allowCosDispatchL2: true` AND `rule.deskRoute.allowedProjects` is a non-empty explicit project list (wildcard `*` rejected) AND `delivery === "wake_once"` AND `mode === "normal"` AND `hop < policy.maxHop` AND not deduplicated/snoozed/quiet-hours.',
     '',
   ].join('\n')
 }
@@ -450,27 +461,57 @@ export function isWithinQuietHours(quietHours, now = Date.now()) {
   return curMin >= startMin || curMin < endMin
 }
 
+export function normalizeDeskRoute(raw) {
+  if (!isRecord(raw)) return null
+  if (raw.enabled === false) return null
+  const rawDeskId = cleanStr(raw.deskId)
+  const deskId = rawDeskId && DESK_ID_RE.test(rawDeskId) ? rawDeskId : 'default'
+  const delivery = raw.delivery === 'inbox' ? 'inbox' : 'wake_once'
+  const allowCosDispatchL2 = raw.allowCosDispatchL2 === true
+  const allowedProjects = normalizeStringArray(raw.allowedProjects).filter(p => p !== '*')
+  const rawMax = raw.maxDispatchesPerTurn
+  const maxDispatchesPerTurn = typeof rawMax === 'number' && Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= MAX_DISPATCHES_PER_TURN
+    ? rawMax
+    : 1
+  const requireWorktree = raw.requireWorktree !== false
+  return {
+    deskId,
+    delivery,
+    allowCosDispatchL2,
+    allowedProjects,
+    maxDispatchesPerTurn,
+    requireWorktree,
+  }
+}
+
 export function normalizeRule(raw, idx = 0) {
   if (!isRecord(raw)) return null
   const id = singleLine(raw.id || `rule_${idx + 1}`)
   const title = singleLine(raw.title || '').slice(0, 120)
   const match = isRecord(raw.match) ? raw.match : {}
   const normalizedMatch = {}
-  for (const listField of ['types', 'sources', 'stageCategories', 'deskIds', 'projectIds', 'attentionReasons', 'outcomes']) {
+  for (const listField of ['types', 'sources', 'stageCategories', 'deskIds', 'projectIds', 'projectSlugs', 'attentionReasons', 'outcomes']) {
     const arr = normalizeStringArray(match[listField])
     if (arr.length > 0) normalizedMatch[listField] = arr
   }
+  const mergedTriggers = normalizeStringArray([
+    ...(Array.isArray(match.triggers) ? match.triggers : []),
+    ...(Array.isArray(match.triggerNames) ? match.triggerNames : []),
+  ])
+  if (mergedTriggers.length > 0) normalizedMatch.triggers = mergedTriggers
   if (typeof match.isDispatched === 'boolean') normalizedMatch.isDispatched = match.isDispatched
   if (typeof match.unconfirmedOutputs === 'boolean') normalizedMatch.unconfirmedOutputs = match.unconfirmedOutputs
   if (typeof match.summaryContains === 'string' && match.summaryContains.trim()) {
     normalizedMatch.summaryContains = match.summaryContains.trim().slice(0, 120)
   }
+  const deskRoute = normalizeDeskRoute(raw.deskRoute)
   return {
     id,
     ...(title ? { title } : {}),
     enabled: raw.enabled !== false,
     match: normalizedMatch,
     attention: normalizeAttentionLevel(raw.attention, 'digest'),
+    ...(deskRoute ? { deskRoute } : {}),
   }
 }
 
@@ -537,8 +578,14 @@ export function normalizeRulesDoc(raw) {
   const maxHop = typeof rawMaxHop === 'number' && Number.isInteger(rawMaxHop) && rawMaxHop >= 1 && rawMaxHop <= 5
     ? rawMaxHop
     : 2
+  const rawDefaultPaseoDeskId = cleanStr(p.defaultPaseoDeskId)
+  const defaultPaseoDeskId = rawDefaultPaseoDeskId && DESK_ID_RE.test(rawDefaultPaseoDeskId)
+    ? rawDefaultPaseoDeskId
+    : 'default'
   const policy = {
     allowGrokDispatchL2: p.allowGrokDispatchL2 === true,
+    allowPaseoCosDispatchL2: p.allowPaseoCosDispatchL2 === true,
+    defaultPaseoDeskId,
     allowedDispatchProjects: normalizeStringArray(p.allowedDispatchProjects),
     allowedCreateProjects: normalizeStringArray(p.allowedCreateProjects),
     maxSnoozeHours,
@@ -611,9 +658,18 @@ export function normalizeStateDoc(raw, now = Date.now()) {
   }
 }
 
+function matchesTypePattern(pattern, eventType) {
+  if (!pattern || !eventType) return false
+  if (pattern === eventType) return true
+  if (pattern.endsWith('.*') && pattern.length > 2) {
+    return eventType.startsWith(pattern.slice(0, -1))
+  }
+  return false
+}
+
 function matchesRuleCondition(envelope, match) {
   if (!isRecord(match)) return true
-  if (Array.isArray(match.types) && match.types.length > 0 && !match.types.includes(envelope.type)) {
+  if (Array.isArray(match.types) && match.types.length > 0 && !match.types.some(pat => matchesTypePattern(pat, envelope.type))) {
     return false
   }
   if (Array.isArray(match.sources) && match.sources.length > 0 && !match.sources.includes(envelope.source)) {
@@ -634,6 +690,24 @@ function matchesRuleCondition(envelope, match) {
     const pid = cleanStr(envelope.entityRef?.projectId)
     if (!pid || !match.projectIds.includes(pid)) return false
   }
+  const triggerList = [
+    ...(Array.isArray(match.triggers) ? match.triggers : []),
+    ...(Array.isArray(match.triggerNames) ? match.triggerNames : []),
+  ].map(v => cleanStr(v)).filter(Boolean)
+  if (triggerList.length > 0) {
+    const candidates = [
+      cleanStr(envelope.payload?.trigger),
+      cleanStr(envelope.payload?.triggerName),
+    ].filter(Boolean)
+    if (candidates.length === 0 || !candidates.some(c => triggerList.includes(c))) return false
+  }
+  if (Array.isArray(match.projectSlugs) && match.projectSlugs.length > 0) {
+    const candidates = [
+      cleanStr(envelope.payload?.projectSlug),
+      cleanStr(envelope.entityRef?.projectSlug),
+    ].filter(Boolean)
+    if (candidates.length === 0 || !candidates.some(c => match.projectSlugs.includes(c))) return false
+  }
   if (Array.isArray(match.attentionReasons) && match.attentionReasons.length > 0) {
     const reason = cleanStr(envelope.payload?.attentionReason || envelope.payload?.next?.reason)
     if (!reason || !match.attentionReasons.includes(reason)) return false
@@ -643,7 +717,9 @@ function matchesRuleCondition(envelope, match) {
     if (!outcome || !match.outcomes.includes(outcome)) return false
   }
   if (typeof match.unconfirmedOutputs === 'boolean') {
-    if ((envelope.payload?.unconfirmedOutputs === true) !== match.unconfirmedOutputs) return false
+    const rawUnconfirmed = envelope.payload?.unconfirmedOutputs
+    const hasUnconfirmed = rawUnconfirmed === true || (Array.isArray(rawUnconfirmed) && rawUnconfirmed.length > 0)
+    if (hasUnconfirmed !== match.unconfirmedOutputs) return false
   }
   if (typeof match.summaryContains === 'string' && match.summaryContains) {
     if (!String(envelope.summary || '').toLowerCase().includes(match.summaryContains.toLowerCase())) return false
@@ -672,15 +748,17 @@ function matchesSnooze(envelope, matchedRuleId, snooze) {
 export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now()) {
   const doc = rulesDoc ?? normalizeRulesDoc({})
   if (doc.enabled === false) {
-    return { attention: 'silent', matchedRuleId: 'router_disabled', snoozedBy: null }
+    return { attention: 'silent', matchedRuleId: 'router_disabled', snoozedBy: null, deskRoute: null }
   }
   let attention = normalizeAttentionLevel(envelope.attention, 'digest')
   let matchedRuleId = null
+  let deskRoute = null
   for (const rule of doc.rules ?? []) {
     if (!rule.enabled) continue
     if (matchesRuleCondition(envelope, rule.match)) {
       attention = normalizeAttentionLevel(rule.attention, attention)
       matchedRuleId = rule.id
+      deskRoute = rule.deskRoute ? normalizeDeskRoute(rule.deskRoute) : null
       break
     }
   }
@@ -692,14 +770,14 @@ export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now()) {
     const activeSnoozes = pruneExpiredSnoozes(stateDoc.snoozes, now)
     for (const snooze of activeSnoozes) {
       if (matchesSnooze(envelope, matchedRuleId, snooze)) {
-        return { attention: 'silent', matchedRuleId, snoozedBy: snooze.id }
+        return { attention: 'silent', matchedRuleId, snoozedBy: snooze.id, deskRoute: null }
       }
     }
   }
   if (!protectedSystemType && attention === 'wake_owner' && isWithinQuietHours(doc.policy?.quietHours, now)) {
-    return { attention: 'digest', matchedRuleId, snoozedBy: null, quietHoursApplied: true }
+    return { attention: 'digest', matchedRuleId, snoozedBy: null, quietHoursApplied: true, deskRoute }
   }
-  return { attention, matchedRuleId, snoozedBy: null }
+  return { attention, matchedRuleId, snoozedBy: null, deskRoute }
 }
 
 function containsForbiddenSecretKeys(value, depth = 0) {
@@ -761,6 +839,17 @@ export function validateRulesYamlContent(text) {
   if (urlErr) {
     return { ok: false, code: 'invalid_schema', field: 'policy.webhookUrl', hint: urlErr }
   }
+  if (parsed.policy?.defaultPaseoDeskId !== undefined && parsed.policy?.defaultPaseoDeskId !== null) {
+    const rawDefaultDesk = cleanStr(parsed.policy.defaultPaseoDeskId)
+    if (!rawDefaultDesk || !DESK_ID_RE.test(rawDefaultDesk)) {
+      return {
+        ok: false,
+        code: 'invalid_schema',
+        field: 'policy.defaultPaseoDeskId',
+        hint: 'policy.defaultPaseoDeskId must match ^[a-z0-9][a-z0-9_-]{0,47}$',
+      }
+    }
+  }
   if (parsed.rules !== undefined) {
     if (!Array.isArray(parsed.rules)) {
       return { ok: false, code: 'invalid_schema', field: 'rules', hint: 'rules must be a list' }
@@ -773,6 +862,62 @@ export function validateRulesYamlContent(text) {
           code: 'invalid_schema',
           field: `rules[${i}].attention`,
           hint: `Each rule must specify attention in ${ATTENTION_LEVELS.join(' | ')}`,
+        }
+      }
+      if (rule.deskRoute !== undefined && rule.deskRoute !== null) {
+        if (!isRecord(rule.deskRoute)) {
+          return {
+            ok: false,
+            code: 'invalid_schema',
+            field: `rules[${i}].deskRoute`,
+            hint: 'deskRoute must be a mapping',
+          }
+        }
+        const dr = rule.deskRoute
+        if (dr.deskId !== undefined && dr.deskId !== null && !DESK_ID_RE.test(cleanStr(dr.deskId))) {
+          return {
+            ok: false,
+            code: 'invalid_schema',
+            field: `rules[${i}].deskRoute.deskId`,
+            hint: 'deskRoute.deskId must match ^[a-z0-9][a-z0-9_-]{0,47}$',
+          }
+        }
+        if (dr.delivery !== undefined && dr.delivery !== 'inbox' && dr.delivery !== 'wake_once') {
+          return {
+            ok: false,
+            code: 'invalid_schema',
+            field: `rules[${i}].deskRoute.delivery`,
+            hint: 'deskRoute.delivery must be "inbox" or "wake_once"',
+          }
+        }
+        if (dr.maxDispatchesPerTurn !== undefined) {
+          const val = dr.maxDispatchesPerTurn
+          if (typeof val !== 'number' || !Number.isInteger(val) || val < 1 || val > MAX_DISPATCHES_PER_TURN) {
+            return {
+              ok: false,
+              code: 'invalid_schema',
+              field: `rules[${i}].deskRoute.maxDispatchesPerTurn`,
+              hint: `deskRoute.maxDispatchesPerTurn must be an integer between 1 and ${MAX_DISPATCHES_PER_TURN}`,
+            }
+          }
+        }
+        if (dr.allowedProjects !== undefined) {
+          if (!Array.isArray(dr.allowedProjects)) {
+            return {
+              ok: false,
+              code: 'invalid_schema',
+              field: `rules[${i}].deskRoute.allowedProjects`,
+              hint: 'deskRoute.allowedProjects must be a list of project IDs/keys/slugs',
+            }
+          }
+          if (dr.allowedProjects.some(item => cleanStr(item) === '*')) {
+            return {
+              ok: false,
+              code: 'invalid_schema',
+              field: `rules[${i}].deskRoute.allowedProjects`,
+              hint: 'deskRoute.allowedProjects must list explicit project IDs/keys/slugs (wildcard "*" is not allowed)',
+            }
+          }
         }
       }
     }

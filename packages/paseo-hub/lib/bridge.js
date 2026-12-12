@@ -64,6 +64,58 @@ function sanitizeBranchSlug(value) {
   return cleaned || 'branch'
 }
 
+function pickCleanMeta(candidates, maxLen = 120) {
+  for (const raw of candidates) {
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim().replace(/[\r\n\t]+/g, ' ').slice(0, maxLen)
+    }
+  }
+  return null
+}
+
+function extractLabelMeta(labels, keys) {
+  if (!labels || typeof labels !== 'object') return null
+  for (const key of keys) {
+    const entry = labels[key]
+    const hit = pickCleanMeta([
+      typeof entry === 'string' ? entry : null,
+      entry?.value,
+      entry?.slug,
+      entry?.name && entry.name !== key ? entry.name : null,
+    ])
+    if (hit) return hit
+  }
+  for (const [k, entry] of Object.entries(labels)) {
+    const rawKey = typeof k === 'string' ? k.trim() : ''
+    for (const prefix of keys) {
+      if (rawKey.startsWith(`${prefix}:`) || rawKey.startsWith(`${prefix}=`)) {
+        const suffix = rawKey.slice(prefix.length + 1).trim()
+        if (suffix) return suffix.slice(0, 120)
+      }
+      const entryName = typeof entry?.name === 'string' ? entry.name.trim() : ''
+      if (entryName.startsWith(`${prefix}:`) || entryName.startsWith(`${prefix}=`)) {
+        const suffix = entryName.slice(prefix.length + 1).trim()
+        if (suffix) return suffix.slice(0, 120)
+      }
+    }
+  }
+  return null
+}
+
+function sanitizeInitialLabels(rawLabels) {
+  if (!rawLabels || typeof rawLabels !== 'object' || Array.isArray(rawLabels)) return {}
+  const out = {}
+  let count = 0
+  for (const [k, v] of Object.entries(rawLabels)) {
+    if (count >= MAX_WORKSPACE_LABELS) break
+    const name = typeof k === 'string' ? k.trim().slice(0, 100) : ''
+    if (!name) continue
+    out[name] = typeof v === 'object' && v !== null ? v : { name, value: typeof v === 'string' ? v.trim().slice(0, 120) : undefined }
+    count += 1
+  }
+  return out
+}
+
 async function readBoundedFile(handle, expectedSize, maxBytes, label) {
   const cap = maxBytes + 1
   const chunks = []
@@ -498,6 +550,62 @@ export class HubBridge {
 
     const sanitizedEnv = sanitizeEnv(message.env)
     const hubHeaders = sanitizeHeaders(hub?.headers)
+    const mergedLabels = {
+      ...sanitizeInitialLabels(config.labels),
+      ...sanitizeInitialLabels(message.labels),
+    }
+    const projectSlug = pickCleanMeta([
+      message.projectSlug,
+      message.project?.slug,
+      typeof message.project === 'string' ? message.project : null,
+      message.metadata?.projectSlug,
+      message.metadata?.project?.slug,
+      typeof message.metadata?.project === 'string' ? message.metadata.project : null,
+      config.projectSlug,
+      config.project?.slug,
+      typeof config.project === 'string' ? config.project : null,
+      config.metadata?.projectSlug,
+      config.metadata?.project?.slug,
+      typeof config.metadata?.project === 'string' ? config.metadata.project : null,
+      config.providerOptions?.projectSlug,
+      typeof config.providerOptions?.project === 'string' ? config.providerOptions.project : null,
+      extractLabelMeta(mergedLabels, ['projectSlug', 'paseo.project', 'paseo:project', 'project']),
+      sanitizedEnv.PASEO_PROJECT_SLUG,
+      sanitizedEnv.PASEO_PROJECT,
+    ])
+    const trigger = pickCleanMeta([
+      message.configuredTriggerName,
+      message.triggerSlug,
+      typeof message.trigger === 'string' ? message.trigger : null,
+      message.trigger?.slug,
+      message.trigger?.name,
+      message.triggerName,
+      message.metadata?.configuredTriggerName,
+      message.metadata?.triggerSlug,
+      typeof message.metadata?.trigger === 'string' ? message.metadata.trigger : null,
+      message.metadata?.trigger?.slug,
+      message.metadata?.trigger?.name,
+      message.metadata?.triggerName,
+      config.configuredTriggerName,
+      config.triggerSlug,
+      typeof config.trigger === 'string' ? config.trigger : null,
+      config.trigger?.slug,
+      config.trigger?.name,
+      config.triggerName,
+      config.metadata?.configuredTriggerName,
+      config.metadata?.triggerSlug,
+      typeof config.metadata?.trigger === 'string' ? config.metadata.trigger : null,
+      config.metadata?.trigger?.slug,
+      config.metadata?.trigger?.name,
+      config.metadata?.triggerName,
+      config.providerOptions?.triggerSlug,
+      config.providerOptions?.triggerName,
+      typeof config.providerOptions?.trigger === 'string' ? config.providerOptions.trigger : null,
+      extractLabelMeta(mergedLabels, ['triggerSlug', 'paseo.trigger', 'paseo:trigger', 'triggerName', 'trigger']),
+      sanitizedEnv.PASEO_TRIGGER_SLUG,
+      sanitizedEnv.PASEO_TRIGGER_NAME,
+      sanitizedEnv.PASEO_TRIGGER,
+    ])
     const sessionId = `session-${randomUUID()}`
     let record = {
       key: key ?? sessionId,
@@ -508,6 +616,9 @@ export class HubBridge {
       modeId,
       preset,
       title: typeof config.title === 'string' ? config.title : null,
+      projectSlug,
+      trigger,
+      ...(Object.keys(mergedLabels).length > 0 ? { labels: mergedLabels } : {}),
       background: message.background === true,
       hub: hub === undefined ? null : { url: hub.url },
       preapproved,

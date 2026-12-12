@@ -1,0 +1,143 @@
+# Paseo Hub trigger template for submitting a desk event via `dsh_act` (`enqueue_desk_event`).
+# Copy to ~/.dsh/fs/paseo/triggers/dsh-desk-event.yaml, replace `run.target.daemon`,
+# `run.target.cwd`, and `run.agent.model`, then validate and apply via `paseo_sync`.
+# Target desk routing (3A, fallback `default`) and L2 auto-dispatch authorization (1A) are
+# enforced strictly server-side by `~/.dsh/fs/router/rules.yaml`; callers cannot self-grant L2.
+name: dsh-desk-event
+enabled: true
+
+on:
+  manual.run: {}
+
+mcp:
+  expose: true
+  tool_name: dsh_desk_event
+  description: >-
+    Submit a structured Paseo event into a Chief of Staff desk inbox via
+    dsh_act(op="enqueue_desk_event"). Routing, dedupe, quiet/freeze gates, and
+    optional L2 dispatch grants are controlled strictly by event-router rules.
+
+inputs:
+  title:
+    type: string
+    required: true
+  summary:
+    type: string
+    required: true
+  body:
+    type: string
+    required: false
+    default: ""
+  project_slug:
+    type: string
+    required: false
+    default: ""
+  trigger_name:
+    type: string
+    required: false
+    default: "dsh-desk-event"
+  desk_id:
+    type: string
+    required: false
+    default: ""
+  delivery:
+    type: string
+    required: false
+    default: "wake_once"
+    choices:
+      - wake_once
+      - inbox
+  dedupe_key:
+    type: string
+    required: false
+    default: ""
+  event_type:
+    type: string
+    required: false
+    default: "paseo.event.custom"
+  correlation_id:
+    type: string
+    required: false
+    default: ""
+  hop:
+    type: number
+    required: false
+    default: 0
+
+run:
+  target:
+    daemon: your-dsh-daemon
+    cwd: /path/to/your/workspace
+  agent:
+    provider: dsh
+    model: openai/gpt-5-mini
+    mode: default
+    thinkingOptionId: low
+  continuation:
+    mode: key
+    key: "paseo-desk-event-${{ paseo.inputs.trigger_name }}"
+  title: "Paseo Desk Event (${{ paseo.execution.id }})"
+  max_runtime: 3m
+  idle_timeout: 2m
+  auto_archive: false
+  background: false
+  prompt: |-
+    Deliver one structured event to Chief of Staff via `dsh_act` with zero commentary.
+    1. Call the local DSH tool `dsh_act` once with:
+       - op: "enqueue_desk_event"
+       - params:
+         - title: "${{ paseo.inputs.title }}"
+         - summary: "${{ paseo.inputs.summary }}"
+         - body: "${{ paseo.inputs.body }}" (omit if empty)
+         - projectSlug: "${{ paseo.inputs.project_slug }}" (omit if empty)
+         - trigger: "${{ paseo.inputs.trigger_name }}" (omit if empty)
+         - deskId: "${{ paseo.inputs.desk_id }}" (omit if empty)
+         - delivery: "${{ paseo.inputs.delivery }}"
+         - dedupeKey: "${{ paseo.inputs.dedupe_key }}" (omit if empty)
+         - eventType: "${{ paseo.inputs.event_type }}"
+       - correlationId: "${{ paseo.inputs.correlation_id }}" (omit if empty)
+       - hop: ${{ paseo.inputs.hop }}
+    2. Immediately call `mcp__hub__finish_execution` passing the exact JSON object returned by `dsh_act` as `output`.
+    Never pass L2 grant fields or bypass `dsh_act` with lower-level tools.
+  output:
+    schema:
+      type: object
+      required:
+        - ok
+      properties:
+        ok:
+          type: boolean
+        level:
+          type: string
+          enum:
+            - L1
+            - L2
+            - L3
+        delivered:
+          type: boolean
+        deduplicated:
+          type: boolean
+        deskId:
+          type: string
+        delivery:
+          type: string
+        effectiveDelivery:
+          type: string
+        grantIssued:
+          type: boolean
+        grantMode:
+          type: string
+        entryId:
+          type:
+            - string
+            - "null"
+        matchedRuleId:
+          type:
+            - string
+            - "null"
+        error:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string

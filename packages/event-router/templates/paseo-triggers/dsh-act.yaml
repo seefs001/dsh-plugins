@@ -13,9 +13,9 @@ mcp:
   tool_name: dsh_act
   description: >-
     Execute a controlled DSH action (create_task, append_note, dispatch_task,
-    steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule); L3
-    operations auto-convert into owner approval proposals. Recommended MCP
-    option: _wait_seconds=25.
+    steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule,
+    enqueue_desk_event); L3 operations auto-convert into owner approval
+    proposals. Recommended MCP option: _wait_seconds=25.
 
 inputs:
   op:
@@ -30,6 +30,7 @@ inputs:
       - ack_alert
       - set_router_mode
       - snooze_rule
+      - enqueue_desk_event
   target:
     type: string
     required: false
