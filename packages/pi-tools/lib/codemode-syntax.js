@@ -115,6 +115,12 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
   const error = result.content.find(block => block.type === 'text' && /^Script error:\n/m.test(block.text))
   if (!error) return result
 
+  if (attemptedCalls > 0 && /^Script error:\nError: (?:ENOENT:|Path not found:)/m.test(error.text)) {
+    return appendGuidance(result,
+      'Locate the missing path with ls/find from a known directory. Use Promise.allSettled for independent reads and keep fulfilled values. Do not replay successful writes.',
+    )
+  }
+
   if (JSON_PARSE_SYNTAX_RE.test(error.text)) {
     return appendGuidance(
       result,

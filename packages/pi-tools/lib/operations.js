@@ -1,4 +1,5 @@
 import { constants } from 'node:os'
+import { basename } from 'node:path'
 import { detectImageMimeType, getShellConfig, resolveToCwd } from './pi.js'
 import { findPaths, runLines } from './search.js'
 
@@ -69,15 +70,27 @@ export function createOperations(ctx, exec, cwd, config = {}) {
     void task.then(() => pending.delete(task), () => pending.delete(task))
     return task
   }
+  let listing
+  const listedPaths = []
   return {
     drain: () => Promise.allSettled(pending),
+    listedPaths,
+    get listedTotal() { return listing?.size },
     ls: {
       exists,
       stat: async input => {
-        const info = await stat(input)
-        return { isDirectory: () => info.type === 'directory' }
+        const name = basename(input)
+        const known = listing?.get(name)
+        const type = known && known !== 'other' ? known : (await stat(input)).type
+        if (listing) listedPaths.push(type === 'directory' ? name + '/' : name)
+        return { isDirectory: () => type === 'directory' }
       },
-      readdir: async input => (await ctx.fs.listDir(await resolve(input), signal)).map(entry => entry.name),
+      readdir: async input => {
+        const entries = await ctx.fs.listDir(await resolve(input), signal)
+        listing = new Map()
+        for (const { name, type } of entries) listing.set(name, type)
+        return [...listing.keys()]
+      },
     },
     find: {
       exists,

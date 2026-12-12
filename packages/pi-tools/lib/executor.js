@@ -186,10 +186,12 @@ export class PiExecutor {
   }
 
   getAll(scope) {
-    const visible = this.loadout.directDefinitions(scope)
+    return this.describe(this.loadout.directDefinitions(scope), scope)
+  }
+
+  describe(visible, scope) {
     if (!this.config.codemode || visible.length === 0) return visible
-    const callableDefs = this.loadout.callableDefinitions(scope)
-    const callable = this.loadout.callable(callableDefs, scope)
+    const callable = this.loadout.callable(visible, scope)
     const scriptTools = new Map(callable.map(tool => [tool.name, tool]))
     const prepared = createCodemodeToolDefinition({ models: false }).prepareLoadout({
       callable,
@@ -202,7 +204,9 @@ export class PiExecutor {
   }
 
   get(name, scope) {
-    return this.getAll(scope).find(tool => tool.name === name)
+    const tool = this.loadout.rawDefinition(name, scope)
+    if (!tool || !this.loadout.isDirect(tool, scope)) return undefined
+    return this.describe([tool], scope)[0]
   }
 
   wrapNestedTool(tool) {
@@ -235,8 +239,8 @@ export class PiExecutor {
 
   nestedDefinition(name, scope, toolStep) {
     if (name === 'codemode' || name === 'tool_search') return undefined
-    const live = this.loadout.callableDefinitions(scope).find(tool => tool.name === name)
-    if (!live) return undefined
+    const live = this.loadout.rawDefinition(name, scope)
+    if (!live || !this.loadout.enabled(name, scope)) return undefined
     if (toolStep !== undefined && this.declaredBindings(toolStep).get(name) !== live) return undefined
     return this.wrapNestedTool(live)
   }
@@ -308,7 +312,6 @@ export class PiExecutor {
       const sourceCode = typeof args === 'string' ? args : args?.code
       let result = withCodemodeSyntaxGuidance(native, nested.nextId, current.signal, sourceCode)
       let persistedWrites
-      const activeKeys = new Set(Object.keys(store))
       if (writes && !result.isError) {
         const deleted = Array.isArray(writes.delete) ? writes.delete : []
         const setEntries = writes.set && typeof writes.set === 'object' ? Object.entries(writes.set) : []
@@ -318,9 +321,7 @@ export class PiExecutor {
         if (session) {
           for (const key of deleted) sessionEphemeral?.delete(key)
         }
-        for (const key of deleted) activeKeys.delete(key)
         for (const [key, value] of setEntries) {
-          activeKeys.add(key)
           if (jsonByteLength(value) <= MAX_PERSISTED_VALUE_BYTES) {
             keptSet[key] = value
             sessionEphemeral?.delete(key)
@@ -342,7 +343,7 @@ export class PiExecutor {
       }
       const repeatedReads = this.readTracker.takeBatch(batchId)
       if (!result.isError && repeatedReads.length > 0) {
-        const note = formatBatchRepeatNote(repeatedReads, [...activeKeys].toSorted())
+        const note = formatBatchRepeatNote(repeatedReads)
         result = { ...result, content: appendTextNote(result.content, note) }
       }
       const proofs = !result.isError && nested.skills.size ? nestedSkillProofs(nested.skills, result.content) : []

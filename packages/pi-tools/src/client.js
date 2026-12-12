@@ -210,9 +210,7 @@ window.__ModuleLoader__.load({
       return out
     }
 
-    function firstCodeLine(text) {
-      if (typeof text !== 'string' || !text) return ''
-      const stripped = stripJsComments(text)
+    function firstCodeLine(text, stripped) {
       for (const line of stripped.split(/\r?\n/u)) {
         const clean = line.trim()
         if (clean && !clean.startsWith('#!') && !/^['"]use strict['"];?$/u.test(clean)) return clean
@@ -226,9 +224,7 @@ window.__ModuleLoader__.load({
       return ''
     }
 
-    function extractCodemodeTools(code) {
-      if (typeof code !== 'string' || !code) return []
-      const stripped = stripJsComments(code)
+    function extractCodemodeTools(stripped) {
       const found = []
       const callRe = /\btools(?:\.([a-zA-Z_$][\w$]*)|\[['"]([a-zA-Z0-9_$-]+)['"]\])\s*\(/gu
       let match
@@ -253,14 +249,20 @@ window.__ModuleLoader__.load({
         ? ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s` : ''
     }
 
+    function countCall(counts, raw, t) {
+      const name = formatCallName(raw, t)
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+
+    function formatCounts(counts) {
+      return [...counts].map(([name, count]) => count > 1 ? `${name} × ${count}` : name).join(', ')
+    }
+
     function callSummary(calls, t) {
       if (!calls.length) return t('noCalls')
       const counts = new Map()
-      for (const call of calls) {
-        const name = formatCallName(call?.name, t)
-        counts.set(name, (counts.get(name) ?? 0) + 1)
-      }
-      return [...counts].map(([name, count]) => count > 1 ? `${name} × ${count}` : name).join(', ')
+      for (const call of calls) countCall(counts, call?.name, t)
+      return formatCounts(counts)
     }
 
     function pathLabel(path, cwd, home) {
@@ -524,12 +526,10 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function stepSuffix(children, running, t) {
-      if (!children?.length) return null
-      const failed = children.filter(child => child.isError).length
-      const progress = running ? t('stepProgress', {
-        done: children.filter(child => child.kind === 'tool-result').length, total: children.length,
-      }) : ''
+    function stepSuffix(steps, running, t) {
+      if (!steps) return null
+      const { done, total, failed } = steps
+      const progress = running ? t('stepProgress', { done, total }) : ''
       if (!progress && !failed) return null
       return h(React.Fragment, null,
         progress ? h(TextShimmer, { className: 'pi-tools-suffix' }, `· ${progress}`) : null,
@@ -574,8 +574,9 @@ window.__ModuleLoader__.load({
       const settled = phase === 'result' && block && 'kind' in block
       const state = rowState(phase, block)
       const running = state === 'preparing' || state === 'running'
+      const toolArgs = state === 'preparing' ? undefined : block?.args
       const rawArgs = settled ? block.call?.argsRaw : block?.argsRaw
-      const args = parseJson(rawArgs)
+      const args = React.useMemo(() => parseJson(rawArgs), [rawArgs])
       const meta = settled && !block.isError && block.meta && typeof block.meta === 'object' ? block.meta : {}
       const details = meta.pi && typeof meta.pi === 'object' ? meta.pi : {}
       const file = meta.piFile && typeof meta.piFile === 'object' ? meta.piFile : undefined
@@ -600,7 +601,7 @@ window.__ModuleLoader__.load({
       const path = typeof file?.path === 'string' ? file.path
         : typeof meta.path === 'string' ? meta.path
           : typeof args.path === 'string' ? args.path
-            : block?.args?.complete?.('path') ? block.args.text('path') : ''
+            : toolArgs?.complete?.('path') ? toolArgs.text('path') : ''
       const requestedLine = file?.line ?? details.firstChangedLine ?? (typeof args.offset === 'number' ? args.offset : undefined)
       const line = Number.isInteger(requestedLine) && requestedLine > 0 ? requestedLine : undefined
       const diffs = Array.isArray(meta.diffs) && meta.diffs.length > 0 ? meta.diffs : null
@@ -609,12 +610,21 @@ window.__ModuleLoader__.load({
         const tot = diffTotals(diffs)
         return tot ? { added: tot.added ?? tot.additions ?? 0, removed: tot.removed ?? tot.deletions ?? 0 } : null
       }, [diffs])
-      const codemodeDiffStat = React.useMemo(() => {
-        if (toolName !== 'codemode' || !Array.isArray(block?.subCalls) || block.subCalls.length === 0) return null
+      const subCalls = toolName === 'codemode' ? block?.subCalls : null
+      const steps = React.useMemo(() => {
+        if (!subCalls?.length) return null
+        const counts = new Map()
         const subDiffs = []
         const paths = new Set()
-        for (const sub of block.subCalls) {
-          if (!sub || sub.isError) continue
+        let done = 0
+        let failed = 0
+        for (const sub of subCalls) {
+          countCall(counts, sub.call?.name ?? sub.name, t)
+          if (sub.kind === 'tool-result') done++
+          if (sub.isError) {
+            failed++
+            continue
+          }
           const list = sub.meta?.diffs
           if (!Array.isArray(list)) continue
           for (const d of list) {
@@ -623,14 +633,17 @@ window.__ModuleLoader__.load({
             if (typeof d.path === 'string' && d.path) paths.add(d.path)
           }
         }
-        if (!subDiffs.length) return null
-        const tot = diffTotals(subDiffs)
+        const tot = subDiffs.length ? diffTotals(subDiffs) : null
         return {
-          added: tot?.added ?? tot?.additions ?? 0,
-          removed: tot?.removed ?? tot?.deletions ?? 0,
-          files: paths.size || subDiffs.length,
+          summary: formatCounts(counts), done, failed, total: subCalls.length,
+          diffStat: tot ? {
+            added: tot.added ?? tot.additions ?? 0,
+            removed: tot.removed ?? tot.deletions ?? 0,
+            files: paths.size || subDiffs.length,
+          } : null,
         }
-      }, [toolName, block?.subCalls])
+      }, [subCalls, t])
+      const codemodeDiffStat = steps?.diffStat
       const proposedDiffs = toolName === 'edit' && state === 'error' && !diffs
         ? proposedEditDiffs(args, displayPathLabel(path || 'edit', cwd, home, resolvedLang))
         : null
@@ -642,45 +655,46 @@ window.__ModuleLoader__.load({
       const searchPaths = meta.shape === 'paths' && Array.isArray(meta.paths) ? meta.paths : null
       const hasCallList = Array.isArray(details.calls)
       const calls = hasCallList ? details.calls : []
-      const subCallItems = Array.isArray(block?.subCalls) && block.subCalls.length > 0
-        ? block.subCalls.map(item => ({ name: item?.call?.name ?? item?.name }))
-        : []
       const loaded = Array.isArray(details.loaded) ? details.loaded.filter(name => typeof name === 'string') : []
       const elapsed = settled ? duration(block.time - block.callTime) : ''
-      const kb = running
+      const kb = state === 'running'
         ? streamingKb(block, toolName === 'codemode' ? ['code'] : toolName === 'write' ? ['content'] : toolName === 'edit' ? ['oldText', 'newText'] : [])
         : null
       const codeInput = toolName === 'codemode'
-        ? (typeof args.code === 'string' ? args.code : block?.args?.text?.('code') ?? '')
+        ? (typeof args.code === 'string' ? args.code : toolArgs?.text?.('code') ?? '')
         : ''
-      const codePreview = toolName === 'codemode'
-        ? (codeInput || (block?.args?.textPrefix?.('code', 2000) ?? ''))
+      const codePreview = toolName === 'codemode' && !steps && !calls.length && state !== 'stopped' && !(state === 'error' && visibleText)
+        ? codeInput || toolArgs?.textPrefix?.('code', 2000) || ''
         : ''
+      const preview = React.useMemo(() => {
+        if (!codePreview) return null
+        const stripped = stripJsComments(codePreview)
+        const tools = extractCodemodeTools(stripped)
+        return tools.length ? { tools: callSummary(tools, t) } : { line: firstCodeLine(codePreview, stripped) }
+      }, [codePreview, t])
       const queryInput = toolName === 'tool_search'
-        ? (typeof args.query === 'string' ? args.query : block?.args?.text?.('query') ?? '')
+        ? (typeof args.query === 'string' ? args.query : toolArgs?.text?.('query') ?? '')
         : ''
       const commandInput = toolName === 'bash'
-        ? (typeof args.command === 'string' ? args.command : block?.args?.text?.('command') ?? '')
+        ? (typeof args.command === 'string' ? args.command : toolArgs?.text?.('command') ?? '')
         : ''
 
       let summary = ''
       let summaryTitle
       if (state === 'stopped') summary = t('stopped')
       else if (state === 'error' && (dshFsErrorSummary || visibleText)) {
-        summary = dshFsErrorSummary || firstLine(visibleText)
+        const scriptError = toolName === 'codemode' && /^Script error:\r?\n([^\r\n]+)/mu.exec(visibleText)
+        summary = dshFsErrorSummary || scriptError?.[1]?.trim() || firstLine(visibleText)
         summaryTitle = path ? `${path}\n${summary}` : summary
       } else if (toolName === 'codemode') {
-        const effectiveCalls = subCallItems.length > 0 ? subCallItems
-          : hasCallList && calls.length > 0 ? calls
-            : extractCodemodeTools(codePreview)
         const explicitDesc = typeof args.description === 'string' && args.description.trim() && !/^\/\/\s*@options\b/iu.test(args.description.trim())
           ? firstLine(args.description)
           : ''
-        summary = effectiveCalls.length > 0 ? callSummary(effectiveCalls, t)
-          : explicitDesc || (settled && hasCallList && !calls.length ? t('noCalls') : firstCodeLine(codePreview))
+        summary = steps?.summary || (calls.length ? callSummary(calls, t)
+          : preview?.tools || explicitDesc || (settled && hasCallList ? t('noCalls') : preview?.line))
       } else if (toolName === 'tool_search') summary = settled && loaded.length ? loaded.slice(0, 4).join(', ') + (loaded.length > 4 ? ` +${loaded.length - 4}` : '') : firstLine(queryInput)
       else if (toolName === 'grep' || toolName === 'find') {
-        const pattern = firstLine(typeof args.pattern === 'string' ? args.pattern : block?.args?.text?.('pattern') ?? '')
+        const pattern = firstLine(typeof args.pattern === 'string' ? args.pattern : toolArgs?.text?.('pattern') ?? '')
         const dirLabel = path ? displayPathLabel(path, cwd, home, resolvedLang) : ''
         summary = [pattern, dirLabel].filter(Boolean).join(' · ')
         if (path) summaryTitle = [pattern, path].filter(Boolean).join(' · ')
@@ -729,11 +743,11 @@ window.__ModuleLoader__.load({
         !settledWithCue && totals && state === 'ok' ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
           h('span', { className: 'pi-tools-diff-added' }, `+${totals.added}`), ' ',
           h('span', { className: 'pi-tools-diff-removed' }, `-${totals.removed}`)) : null,
-        !settledWithCue && codemodeDiffStat ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
+        codemodeDiffStat ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
           h('span', { className: 'pi-tools-diff-added' }, `+${codemodeDiffStat.added}`), ' ',
           h('span', { className: 'pi-tools-diff-removed' }, `-${codemodeDiffStat.removed}`),
           ` · ${codemodeDiffStat.files === 1 ? t('diffFilesOne') : t('diffFiles', { count: codemodeDiffStat.files })}`) : null,
-        !settledWithCue && toolName === 'codemode' ? stepSuffix(block?.subCalls, running, t) : null,
+        toolName === 'codemode' && state !== 'stopped' ? stepSuffix(steps, running, t) : null,
         !settledWithCue && elapsed ? h(TextShimmer, { className: 'pi-tools-suffix' }, `· ${elapsed}`) : null)
 
       let body = null
@@ -770,7 +784,7 @@ window.__ModuleLoader__.load({
         } else if (toolName === 'codemode') {
           body = h(React.Fragment, null,
             codeInput ? h(CodeBlock, { code: codeInput, lang: 'javascript', copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' }) : null,
-            settled && hasCallList && !calls.length && !subCallItems.length && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
+            settled && hasCallList && !calls.length && !steps && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
             visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }]) : null)
         } else if (toolName === 'tool_search') {
           body = h(React.Fragment, null,

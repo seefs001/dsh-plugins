@@ -9,9 +9,12 @@ const ITEM_HEAD_RATIO = 0.65
 const ITEM_HEADER = /^(?:==> text \d+\/\d+ <==|<console_output>|Script error:)\n/
 
 const HOST_DESCRIPTION = [
-  CODEMODE_DESCRIPTION.replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`),
-  `Runtime: pure MoeJS sandbox with no Node or Web APIs (no \`require\`, \`import\`, \`fs\`, \`path\`, \`os\`, \`process\`, \`Buffer\`, \`fetch\`, or timers). Calls still running when the script ends are cancelled. Batch text defaults to ~${TEXT_BUDGET} characters with fair multi-item splitting so middle outputs stay visible, and oversized results link to the full output file.`,
-  'Globals: `api(...)`, `ALL_TOOLS`, `searchTools()`, `describeTool()`, `describeNamespace()`, `text()`, `image()`, `console.*`, `exit()`, `store(key, value)` / `load(key)` (<=16 KB per key persists across turns; 256 KB max in-run) are top-level globals (NOT on `tools.*`). Reading a missing `tools.<name>` throws `TypeError` even with `?.`; check `"name" in tools` or call `await api(...)` first.',
+  CODEMODE_DESCRIPTION
+    .replace('Before first use,', 'For unfamiliar tools,')
+    .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`),
+  'Use `Promise.allSettled` for independent reads so one missing path cannot abort the batch. Filter `r.status === "fulfilled" ? r.value : String(r.reason)` before output. Unfinished calls are cancelled on exit.',
+  `MoeJS: no Node/Web APIs (require, import, process, Buffer, fetch, timers). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. store: 16 KB/key across turns, 256 KB in-run.`,
+  'Helpers (including ALL_TOOLS, searchTools, describeTool, describeNamespace) are globals, not tools. Missing tools throw even with `?.`; check `"name" in tools` first.',
 ].join('\n')
 
 function joinTextParts(parts) {

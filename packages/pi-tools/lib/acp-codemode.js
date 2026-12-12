@@ -511,8 +511,7 @@ function buildRuntime(ctx, config, createDirectTools) {
       }
       const repeatedReads = readTracker.takeBatch(callId)
       if (!result.isError && repeatedReads.length > 0) {
-        const activeKeys = Object.keys(stores.get(sessionId)).toSorted()
-        const note = formatBatchRepeatNote(repeatedReads, activeKeys)
+        const note = formatBatchRepeatNote(repeatedReads)
         result = { ...result, content: appendTextNote(result.content, note) }
       }
       const content = Array.isArray(result.content)

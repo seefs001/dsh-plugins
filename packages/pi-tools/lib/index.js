@@ -65,7 +65,7 @@ export function piDefinitions(cwd, config) {
   ]
 }
 
-const MAX_TOOL_SUMMARY_CHARS = 180
+const MAX_TOOL_SUMMARY_CHARS = 112
 const SHORT_SENTENCE_CHARS = 60
 
 export function summarizeToolDescription(description) {
@@ -99,7 +99,7 @@ export function formatCodemodeToolsContext(tools) {
     return summary ? `- ${tool.name}: ${summary}` : `- ${tool.name}`
   })
   return [
-    'Enabled tools callable inside codemode (omitted from top-level tool declarations to keep context small). Before first use, call await api("<name>") or await api({ query }) inside codemode for compact TypeScript signatures, then call await tools.<name>(args):',
+    'Codemode-only tools: call await tools.<name>(args). Check unfamiliar tools and constraints together with await api(...):',
     ...lines,
   ].join('\n')
 }
@@ -271,15 +271,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             },
           }
         } else if (definition.name === 'ls') {
-          const origReaddir = operations.ls.readdir
-          operations.ls = {
-            ...operations.ls,
-            readdir: async input => {
-              const entries = await origReaddir(input)
-              capturedPaths = entries
-              return entries
-            },
-          }
+          capturedPaths = operations.listedPaths
         }
         try {
           const tool = definition.name === 'grep' ? definition : createDefinitions(cwd, operations, [definition.name])[0]
@@ -383,10 +375,12 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           } else if (definition.name === 'grep' && result.meta) {
             meta = result.meta
           } else if ((definition.name === 'find' || definition.name === 'ls') && Array.isArray(capturedPaths)) {
+            const limit = result.details?.truncation?.outputLines ?? result.details?.resultLimitReached
+            const paths = limit === undefined ? capturedPaths : capturedPaths.slice(0, limit)
             meta = {
               shape: 'paths',
-              paths: capturedPaths,
-              total: capturedPaths.length,
+              paths,
+              total: result.details?.entryLimitReached ? operations.listedTotal : capturedPaths.length,
               truncated: Boolean(result.details?.resultLimitReached || result.details?.entryLimitReached || result.details?.truncation?.truncated),
             }
           } else if (definition.name === 'bash') {

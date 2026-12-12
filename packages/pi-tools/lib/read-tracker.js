@@ -16,45 +16,49 @@ function countLines(text) {
   return count
 }
 
-function measureContentTextChars(content) {
-  if (!Array.isArray(content)) return 0
-  let total = 0
-  for (const block of content) {
-    if (block?.type === 'text' && typeof block.text === 'string') total += block.text.length
-  }
-  return total
+function containsText(content, text) {
+  return content?.some(block => block.type === 'text' && block.text.includes(text))
 }
 
-function isCallStillInContext(session, callId, textChars) {
-  if (!callId) return false
-  if (!session || typeof session.deriveMessages !== 'function') return true
-  const minLiveChars = Math.max(64, Math.floor(textChars * 0.85))
-  for (const message of session.deriveMessages()) {
-    if (message?.role !== 'tool' || message?.source?.kind !== 'tool') continue
-    if (message.source.callId !== callId) continue
-    return measureContentTextChars(message.content) >= minLiveChars
-  }
-  return false
+function isCallStillInContext(session, callId, text) {
+  if (!callId || typeof session.deriveMessages !== 'function') return false
+  const result = session.deriveMessages().findLast(message =>
+    message.role === 'tool' && message.source?.kind === 'tool' && message.source.callId === callId,
+  )
+  return containsText(result?.content, text)
 }
 
-function instructionDigestsOf(session, state) {
-  if (!session || typeof session.deriveMessages !== 'function') return new Map()
-  const generation = session.surface?.contentGeneration ?? -1
-  if (state.instructionGeneration === generation) return state.instructionDigests
-  const digests = new Map()
-  for (const message of session.deriveMessages()) {
-    if (message.role !== 'user' || message.source?.kind !== 'agent-instructions') continue
-    for (const change of message.source.changes ?? []) {
-      if (change?.action === 'set' && typeof change.digest === 'string') {
-        digests.set(change.digest, change.path || 'agent-instructions')
-      } else if (change?.action === 'clear' && typeof change.digest === 'string') {
-        digests.delete(change.digest)
+function isInInstructions(session, state, text) {
+  if (typeof session.deriveMessages !== 'function') return false
+  const generation = session.surface?.contentGeneration
+  const size = session.surface?.nodes?.length
+  if (generation === undefined || generation !== state.instructionGeneration) {
+    state.instructions.clear()
+    state.instructionGeneration = generation
+    state.instructionCursor = 0
+    state.surfaceSize = undefined
+  }
+  if (size === undefined || size !== state.surfaceSize) {
+    const messages = session.deriveMessages()
+    for (let i = state.instructionCursor; i < messages.length; i += 1) {
+      const message = messages[i]
+      if (message.role !== 'user' || message.source?.kind !== 'agent-instructions') continue
+      for (const change of message.source.changes ?? []) {
+        if (change.action === 'remove') state.instructions.delete(change.scope)
+        else if (change.action === 'set' || change.action === 'replace') {
+          state.instructions.set(change.scope, { digest: change.digest, content: message.content })
+        }
       }
     }
+    state.instructionCursor = messages.length
+    state.surfaceSize = size
   }
-  state.instructionGeneration = generation
-  state.instructionDigests = digests
-  return digests
+  if (!state.instructions.size) return false
+  const digest = sha1(text)
+  for (const instruction of state.instructions.values()) {
+    if (instruction.digest === digest && containsText(instruction.content, text)) return true
+  }
+  return false
 }
 
 function formatSliceLabel(path, offset, limit) {
@@ -75,7 +79,9 @@ export class ReadTracker {
       state = {
         reads: new Map(),
         instructionGeneration: undefined,
-        instructionDigests: new Map(),
+        instructions: new Map(),
+        instructionCursor: 0,
+        surfaceSize: undefined,
       }
       this.sessions.set(session, state)
     }
@@ -112,40 +118,30 @@ export class ReadTracker {
     const normalizedLimit = Number.isInteger(limit) && limit >= 1 ? limit : undefined
     const lines = countLines(text)
 
-    if (normalizedOffset === 1 && !truncated) {
-      const instructionDigests = instructionDigestsOf(session, state)
-      if (instructionDigests.size > 0) {
-        const instDigest = sha1(text.trim())
-        if (instructionDigests.has(instDigest)) {
-          const hit = {
-            label,
-            offset: normalizedOffset,
-            limit: normalizedLimit,
-            reason: 'agent-instructions',
-            count: 1,
-            chars: text.length,
-            lines,
-            suppressBody: !rootCallId && text.length >= MIN_SUPPRESS_CHARS,
-          }
-          if (rootCallId) this.batches.get(rootCallId)?.push(hit)
-          return hit
-        }
+    if (normalizedOffset === 1 && !truncated && isInInstructions(session, state, text)) {
+      const hit = {
+        label,
+        offset: normalizedOffset,
+        limit: normalizedLimit,
+        reason: 'agent-instructions',
+        count: 1,
+        chars: text.length,
+        lines,
+        suppressBody: !rootCallId && text.length >= MIN_SUPPRESS_CHARS,
       }
+      if (rootCallId) this.batches.get(rootCallId)?.push(hit)
+      return hit
     }
 
     const key = `${path}\0${normalizedOffset}\0${normalizedLimit ?? ''}`
     const digest = sha256(text)
     const prev = state.reads.get(key)
-    if (prev && prev.digest === digest) {
-      const stillInContext = !rootCallId && isCallStillInContext(session, prev.callId, prev.textChars)
-      if (!rootCallId && !stillInContext) {
-        prev.callId = callId ?? null
-        prev.textChars = text.length
-        prev.count = 1
-        state.reads.delete(key)
-        state.reads.set(key, prev)
-        return null
-      }
+    const generation = session.surface?.contentGeneration
+    const repeated = prev?.digest === digest && (rootCallId
+      ? prev.generation === generation
+      : isCallStillInContext(session, prev.callId, text))
+    if (repeated) {
+      prev.generation = generation
       prev.count += 1
       state.reads.delete(key)
       state.reads.set(key, prev)
@@ -157,7 +153,7 @@ export class ReadTracker {
         count: prev.count,
         chars: text.length,
         lines,
-        suppressBody: stillInContext && text.length >= MIN_SUPPRESS_CHARS,
+        suppressBody: !rootCallId && text.length >= MIN_SUPPRESS_CHARS,
       }
       if (rootCallId) this.batches.get(rootCallId)?.push(hit)
       return hit
@@ -170,9 +166,9 @@ export class ReadTracker {
     }
     state.reads.set(key, {
       digest,
+      generation,
       count: 1,
       callId: rootCallId ? null : (callId ?? null),
-      textChars: text.length,
     })
     return null
   }
@@ -193,7 +189,7 @@ export function formatDirectRepeatNote(hit) {
   return `[Note: unchanged since an earlier read in this session (${hit.count}x); reuse prior output or store()/load() in codemode.]`
 }
 
-export function formatBatchRepeatNote(hits, storeKeys = []) {
+export function formatBatchRepeatNote(hits) {
   if (!Array.isArray(hits) || hits.length === 0) return ''
   const dedup = new Map()
   for (const hit of hits) {
@@ -205,6 +201,5 @@ export function formatBatchRepeatNote(hits, storeKeys = []) {
     hit.reason === 'agent-instructions' ? `${id} (already in agent-instructions)` : `${id} (${hit.count}x)`,
   )
   const extra = dedup.size > MAX_DISPLAY_REPEATS ? ` +${dedup.size - MAX_DISPLAY_REPEATS} more` : ''
-  const storeHint = storeKeys.length > 0 ? ` Active store keys: ${storeKeys.slice(0, 12).join(', ')}.` : ''
-  return `Note: repeated unchanged read(s): ${items.join(', ')}${extra}. Reuse prior output or store()/load() across codemode calls.${storeHint}`
+  return `Unchanged reads: ${items.join(', ')}${extra}. Reuse visible output or store()/load().`
 }

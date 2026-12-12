@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { sep } from 'node:path'
 import { validateToolArguments } from '@earendil-works/pi-ai/utils/validation'
 import { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog } from '@earendil-works/pi-codemode/discovery'
 import { isMcpInputSchemaDeclarable, mcpServerSummary } from '@earendil-works/pi-mcp'
@@ -11,7 +12,7 @@ if (manifest.version !== PI_VERSION) {
 }
 
 // external: @earendil-works/pi-coding-agent does not export tool factories separately from its CLI
-const [read, bash, edit, write, mime, prompt, shell, find, grep, ls, codemode, search, truncation, outputFiles, paths, mcp, mcpPrompt] = await Promise.all([
+const [read, bash, edit, write, mime, prompt, shell, find, grep, ls, codemode, search, truncation, outputFiles, paths, mcp, mcpPrompt, config] = await Promise.all([
   'core/tools/read.js',
   'core/tools/bash.js',
   'core/tools/edit.js',
@@ -29,6 +30,7 @@ const [read, bash, edit, write, mime, prompt, shell, find, grep, ls, codemode, s
   'core/tools/path-utils.js',
   'extensions/mcp/tools.js',
   'extensions/mcp/index.js',
+  'config.js',
 ].map(path => import(new URL(path, entry).href)))
 
 const factories = {
@@ -88,6 +90,8 @@ export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposur
     sections: servers ? { mcp_servers: servers } : {},
     ...descriptor ? { model: descriptor } : {},
   })
+  const root = config.getPackageDir()
+  sections.docs = sections.docs.replaceAll(root + sep, '').replace('<docs>', () => `<docs>\nPi documentation root: ${root}`)
   if (!includeDynamicContext) delete sections.cwd
   return Object.values(sections).filter(Boolean).join('\n\n')
 }

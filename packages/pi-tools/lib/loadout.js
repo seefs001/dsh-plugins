@@ -147,7 +147,7 @@ export class PiLoadout {
     ctx.tools.guard(exec => {
       if (this.isAcpExecution(exec.agent)) return undefined
       if (this.enabled(exec.name, exec.agent)) {
-        if (this.isCodemodeOnly(exec.name, exec.agent) && !exec.parent) {
+        if (!exec.parent && this.isCodemodeOnly(exec.name, exec.agent)) {
           return `Tool "${exec.name}" is exposed via codemode (inspect its signature with await api("${exec.name}") or tool_search, then call await tools.${exec.name}(args) inside codemode), not as a direct top-level tool.`
         }
         return undefined
@@ -288,6 +288,15 @@ export class PiLoadout {
     return this.scope !== undefined
   }
 
+  rawDefinition(name, scope) {
+    if (!this.isAllowedTool(name)) return undefined
+    const own = this.ownEntries.get(name)
+    if (own) return this.wrapResourceTool(own)
+    let tool
+    for (const source of this.sources) tool = source.get(name, scope) ?? tool
+    return tool && this.wrapResourceTool(tool)
+  }
+
   rawDefinitions(scope) {
     return this.sourceDefinitions(scope)
       .filter(tool => this.isAllowedTool(tool.name))
@@ -304,7 +313,7 @@ export class PiLoadout {
     if (!this.config.codemode || !this.enabled('codemode', scope)) return false
     if (this.codemodeToolNames.has(name)) return true
     if (!this.ownNames.has(name)) {
-      const target = tool ?? this.rawDefinitions(scope).find(candidate => candidate.name === name)
+      const target = tool ?? this.rawDefinition(name, scope)
       if (this.isUndeclarableTool(target)) return true
     }
     if (this.isMcp(name)) return false
@@ -312,16 +321,18 @@ export class PiLoadout {
     return !this.ownNames.has(name) && !this.scopedNames.has(name) && !this.globalNames.has(name) && !this.optInNames.has(name)
   }
 
+  isDirect(tool, scope) {
+    if (!this.enabled(tool.name, scope)) return false
+    if (this.isAcpExecution(scope)) return true
+    if (this.isUndeclarableTool(tool)) return false
+    if (this.isCodemodeOnly(tool.name, scope, tool)) return false
+    if (!this.isMcp(tool.name)) return true
+    if (this.isMcpLoader(tool.name)) return true
+    return this.config.mcpExposure === 'direct' || this.stateOf(scope).loaded.includes(tool.name)
+  }
+
   directDefinitions(scope) {
-    return this.rawDefinitions(scope).filter(tool => {
-      if (!this.enabled(tool.name, scope)) return false
-      if (this.isAcpExecution(scope)) return true
-      if (this.isUndeclarableTool(tool)) return false
-      if (this.isCodemodeOnly(tool.name, scope, tool)) return false
-      if (!this.isMcp(tool.name)) return true
-      if (this.isMcpLoader(tool.name)) return true
-      return this.config.mcpExposure === 'direct' || this.stateOf(scope).loaded.includes(tool.name)
-    })
+    return this.rawDefinitions(scope).filter(tool => this.isDirect(tool, scope))
   }
 
   callableDefinitions(scope) {
