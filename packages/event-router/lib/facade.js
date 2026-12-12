@@ -180,13 +180,22 @@ export function createFacade(ctx, router) {
       }
     }
     if (op === 'steer_worker') {
+      const rawBehavior = cleanStr(params.behavior).toLowerCase()
+      const behavior = (rawBehavior === 'steer' || rawBehavior === 'interrupt' || rawBehavior === 'followup')
+        ? rawBehavior
+        : 'followup'
+      const msg = cleanStr(params.message || params.text)
+      const sessionId = cleanStr(params.sessionId)
+      const steerTaskId = cleanStr(params.taskId || taskId || (!sessionId ? target : ''))
+      const verbLabel = behavior === 'interrupt' ? 'Interrupt' : 'Steer'
       return {
         id: 'act_steer',
         op: 'steer',
-        label: `Steer ${cleanStr(target || params.taskId || params.sessionId) || 'worker'}`,
-        ...(cleanStr(params.taskId || target) ? { taskId: cleanStr(params.taskId || target) } : {}),
-        ...(cleanStr(params.sessionId) ? { sessionId: cleanStr(params.sessionId) } : {}),
-        message: cleanStr(params.message || params.text) || 'Owner approved follow-up',
+        label: `${verbLabel} ${cleanStr(target || steerTaskId || sessionId) || 'worker'}`,
+        ...(steerTaskId ? { taskId: steerTaskId } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        ...(behavior !== 'followup' ? { behavior } : {}),
+        ...(msg ? { message: msg } : (behavior === 'interrupt' ? {} : { message: 'Owner approved follow-up' })),
       }
     }
     if (op === 'run_routine') {
@@ -1129,27 +1138,76 @@ export function createFacade(ctx, router) {
       if (typeof chiefOfStaff?.steerWorker !== 'function') {
         return { ok: false, error: 'chief_of_staff_unavailable', message: 'chief-of-staff bridge is not available', correlationId }
       }
+      const rawBehavior = params.behavior
+      let behavior = 'followup'
+      if (rawBehavior !== undefined && rawBehavior !== null && rawBehavior !== '') {
+        if (typeof rawBehavior !== 'string') {
+          return { ok: false, error: 'invalid_params', message: 'steer_worker behavior must be one of: followup, steer, interrupt', correlationId }
+        }
+        const normBehavior = rawBehavior.trim().toLowerCase()
+        if (normBehavior && normBehavior !== 'followup' && normBehavior !== 'steer' && normBehavior !== 'interrupt') {
+          return {
+            ok: false,
+            error: 'invalid_params',
+            message: `Unsupported steer_worker behavior "${rawBehavior.trim()}". Expected followup, steer, or interrupt`,
+            correlationId,
+          }
+        }
+        if (normBehavior) behavior = normBehavior
+      }
       const message = cleanStr(params.message || params.text)
       const sessionId = cleanStr(params.sessionId)
       const taskId = cleanStr(params.taskId || (!sessionId ? target : ''))
-      if (!message || (!sessionId && !taskId)) {
-        return { ok: false, error: 'invalid_params', message: 'steer_worker requires target/taskId/sessionId and message', correlationId }
+      if (!sessionId && !taskId) {
+        return { ok: false, error: 'invalid_params', message: 'steer_worker requires target/taskId/sessionId', correlationId }
       }
-      const res = await chiefOfStaff.steerWorker({
-        deskId,
-        ...(sessionId ? { sessionId } : {}),
-        ...(taskId ? { taskId } : {}),
-        message,
-        verifyDispatched: true,
-        allowClosed: false,
-      }, callerSessionId)
+      if (behavior !== 'interrupt' && !message) {
+        return { ok: false, error: 'invalid_params', message: 'steer_worker requires message unless behavior is "interrupt"', correlationId }
+      }
+      const isPureInterrupt = behavior === 'interrupt' && !message
+      let res
+      try {
+        res = await chiefOfStaff.steerWorker({
+          deskId,
+          ...(sessionId ? { sessionId } : {}),
+          ...(taskId ? { taskId } : {}),
+          ...(message ? { message } : {}),
+          behavior,
+          verifyDispatched: true,
+          allowClosed: isPureInterrupt,
+        }, callerSessionId)
+      } catch (error) {
+        if (
+          error?.code === 'worker_not_whitelisted'
+          || error?.code === 'task_already_closed'
+          || error?.code === 'session_archived'
+          || error?.code === 'invalid_behavior'
+          || error?.code === 'missing_message'
+          || error?.code === 'missing_target'
+        ) {
+          return redactValue({
+            ok: false,
+            error: error.code,
+            code: error.code,
+            message: error.message,
+            ...(isRecord(error.extra) ? error.extra : {}),
+            correlationId,
+          })
+        }
+        throw error
+      }
+      const resolvedSid = cleanStr(res?.sessionId) || sessionId || null
+      const resolvedTaskId = cleanStr(res?.taskId) || taskId || null
       router.loopGuard.registerCorrelation({
         correlationId,
         hop: effectiveHop,
         origin,
-        taskId: taskId || null,
-        sessionId: sessionId || null,
+        taskId: resolvedTaskId,
+        sessionId: resolvedSid,
       })
+      const verbSummary = behavior === 'interrupt'
+        ? (message ? 'interrupted and redirected' : 'interrupted')
+        : 'steered'
       router.ingestEnvelope(createEnvelope({
         type: 'grok.act.executed',
         source: origin,
@@ -1157,10 +1215,19 @@ export function createFacade(ctx, router) {
         correlationId,
         hop: effectiveHop,
         attention: 'digest',
-        entityRef: { kind: 'session', id: sessionId || taskId, sessionId: sessionId || null, isDispatched: true },
-        discriminator: `steer:${sessionId || taskId}`,
-        summary: `${origin} steered worker ${sessionId || taskId}`,
-        payload: { origin, op, sessionId: sessionId || null, taskId: taskId || null },
+        entityRef: { kind: 'session', id: resolvedSid || resolvedTaskId || target, sessionId: resolvedSid, isDispatched: true },
+        discriminator: `steer:${behavior}:${resolvedSid || resolvedTaskId || target}`,
+        summary: `${origin} ${verbSummary} worker ${resolvedSid || resolvedTaskId || target}`,
+        payload: {
+          origin,
+          op,
+          behavior,
+          sessionId: resolvedSid,
+          taskId: resolvedTaskId,
+          ...(behavior === 'interrupt'
+            ? { cancelled: res?.cancelled === true, alreadyIdle: res?.alreadyIdle === true, prompted: res?.prompted === true }
+            : { prompted: res?.prompted === true }),
+        },
       }))
       return redactValue({ ok: true, level: 'L2', result: res, correlationId })
     }
@@ -1379,7 +1446,7 @@ export function createFacade(ctx, router) {
             description: 'Action name: create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, or enqueue_desk_event. Any restricted or irreversible operation is intercepted at L3.',
           },
           target: { type: 'string', description: 'Optional target task ID/identifier, session ID, rule ID, alert ID, or mode.' },
-          params: { type: 'object', description: 'Operation-specific parameters.' },
+          params: { type: 'object', description: 'Operation-specific parameters (for steer_worker: sessionId/taskId, optional behavior followup|steer|interrupt, and message — omit message with interrupt for pure abort).' },
           idempotencyKey: { type: 'string', description: 'Optional idempotency key for write/dispatch operations.' },
           correlationId: { type: 'string', description: 'Optional correlation ID to chain causation and prevent echo loops.' },
           hop: { type: 'integer', minimum: 0, maximum: 10, description: 'Current cross-system hop count.' },

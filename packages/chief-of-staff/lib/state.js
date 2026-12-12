@@ -44,6 +44,7 @@ export const LOOP_SHIFT_MAX_EVENTS_CAP = 5000
 export const MAX_LOOP_PLAYBOOK_CHARS = 8000
 export const LOOP_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 export const LOOP_MODES = ['report_only', 'autonomy_l2']
+export const STEER_BEHAVIORS = ['followup', 'steer', 'interrupt']
 export const LOOP_SCHEDULE_KEY_PREFIX = 'loop.'
 export const SCHEDULE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const BRANCH_PREFIX_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,47}$/
@@ -724,10 +725,28 @@ export function normalizeInboxEntry(raw = {}) {
   }
 }
 
+export function parseSteerBehavior(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, behavior: 'followup' }
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'behavior must be one of: followup, steer, interrupt' }
+  }
+  const normalized = raw.trim().toLowerCase()
+  if (!normalized) {
+    return { ok: true, behavior: 'followup' }
+  }
+  if (!STEER_BEHAVIORS.includes(normalized)) {
+    return { ok: false, error: `Invalid behavior "${raw.trim()}". Expected one of: followup, steer, interrupt` }
+  }
+  return { ok: true, behavior: normalized }
+}
+
 export function normalizeDispatchRecord(raw = {}) {
   const sessionId = typeof raw.sessionId === 'string' ? raw.sessionId.trim() : ''
   if (!sessionId) return null
   const cwd = typeof raw.cwd === 'string' && raw.cwd.trim() ? raw.cwd.trim() : null
+  const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 200) : null
   const branchName = typeof raw.branchName === 'string' && raw.branchName.trim() ? raw.branchName.trim().slice(0, 128) : null
   const baseRef = typeof raw.baseRef === 'string' && raw.baseRef.trim() ? raw.baseRef.trim().slice(0, 128) : null
   return {
@@ -737,6 +756,7 @@ export function normalizeDispatchRecord(raw = {}) {
     taskId: typeof raw.taskId === 'string' ? raw.taskId : null,
     identifier: typeof raw.identifier === 'string' ? raw.identifier : null,
     projectId: typeof raw.projectId === 'string' ? raw.projectId : null,
+    ...(title ? { title } : {}),
     ...(cwd ? { cwd } : {}),
     ...(raw.useWorktree === true ? { useWorktree: true } : {}),
     ...(branchName ? { branchName } : {}),
@@ -1470,7 +1490,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     '   - Cross-desk coordination: inspect `peers[]` in `cos_overview` and use `cos_desk_send` for handoffs/consults/replies/escalations/fyis (hard hop <= 2; only hop=1 `handoff`/`consult` may use `delivery: "wake_once"` for a single read-only relay turn, while `reply` and other kinds always land silently in `inbox`).',
     '5. Authority boundaries:',
     '   - Autonomous (L1): `cos_overview`, `cos_worker_inspect`, `cos_desk_send`, read this desk Wiki/sessions, read-only advisory/external-research/retro subagents, draft task notes/specs, ingest dated+commit-cited Wiki records.',
-    '   - User-directed (L2): batch `cos_dispatch` tasks (deliverable changes, verifications, or standalone fault investigations) or `cos_steer` running workers only when aligned with the user request.',
+    '   - User-directed (L2): batch `cos_dispatch` tasks (deliverable changes, verifications, or standalone fault investigations) or `cos_steer` whitelisted workers of this desk (`behavior`: `followup` default queue, `steer` mid-turn redirect, `interrupt` immediate abort + optional redirect; omit `message` with `interrupt` for pure emergency stop) only when aligned with the user request.',
     '   - Proposal-only (L3): environment/lint/skill/rule fixes after friction, creating/updating/toggling recurring schedules, Git commits/pushes/PRs, external posts, or heavy architectural choices (create a Memorial via `cos_memorial`).',
     `6. Quiet background protocol: in background auto-relay, nightly tidy-up, or scheduled patrol turns, if nothing requires user action yet, record notes/wiki silently and reply with exact \`${BOT_QUIET_MARKER}\`.`,
     '7. Relay style: lead with the outcome and what the user must decide. Keep detail brief unless it changes the user action.',
@@ -1501,7 +1521,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
       '',
       '## Owner Sign-off Action Cards (L3)',
       '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, opening a Memorial, or managing desk schedules/loops), append at most ONE fenced `action-card` JSON block at the end of your reply for 1-click approval.',
-      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial|upsert_schedule|toggle_schedule|upsert_loop|toggle_loop|delete_loop",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`description\`/\`projectId\`/\`brief\`/\`skills\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` + \`message\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`), \`upsert_loop\` (\`name\` + \`cron\`/\`timing\` when creating; optional \`loopId\`/\`timeZone\`/\`mode\` [\`report_only\`|\`autonomy_l2\`]/\`allowedProjects\`/\`maxDispatchesPerRun\`/\`requireWorktree\`/\`enabled\`/\`autoShiftAfterRuns\`/\`autoShiftAfterEvents\`/\`playbookContent\`), \`toggle_loop\` (\`loopId\`, optional \`enabled\`), \`delete_loop\` (\`loopId\`).`,
+      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial|upsert_schedule|toggle_schedule|upsert_loop|toggle_loop|delete_loop",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`description\`/\`projectId\`/\`brief\`/\`skills\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` or \`taskId\`/\`identifier\`, optional \`behavior\` [\`followup\`|\`steer\`|\`interrupt\`], \`message\` required unless \`behavior:"interrupt"\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`), \`upsert_loop\` (\`name\` + \`cron\`/\`timing\` when creating; optional \`loopId\`/\`timeZone\`/\`mode\` [\`report_only\`|\`autonomy_l2\`]/\`allowedProjects\`/\`maxDispatchesPerRun\`/\`requireWorktree\`/\`enabled\`/\`autoShiftAfterRuns\`/\`autoShiftAfterEvents\`/\`playbookContent\`), \`toggle_loop\` (\`loopId\`, optional \`enabled\`), \`delete_loop\` (\`loopId\`).`,
       '- Keep card payloads lean: write detailed analysis in Markdown prose before the fence, keep `title` concise (<=30 chars) and `brief` to 1-2 sentences, and for `dispatch` targeting an existing board task (`taskId`/`identifier`), do not copy long `description` or multi-paragraph `brief` into the card (pass only necessary overrides or a short <=120-char pointer).',
       '- Only emit an `action-card` when asking the owner to approve concrete actions; never emit one on pure status updates or quiet turns.',
       '- Never re-emit or duplicate pending action items already proposed on an earlier open `action-card` in this session; only include genuinely new proposals, and reference the earlier card in prose if it is still awaiting owner approval.',

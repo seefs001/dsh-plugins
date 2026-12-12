@@ -63,6 +63,11 @@ window.__ModuleLoader__.load({
     ])
     const MAX_ACTION_ITEMS = 8
     const MAX_SUBCALL_DEPTH = 16
+    const normalizeSteerBehavior = raw => {
+      const v = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+      if (v === 'interrupt' || v === 'steer' || v === 'followup') return v
+      return 'followup'
+    }
 
     const CHAT_COPY = {
       en: {
@@ -94,6 +99,10 @@ window.__ModuleLoader__.load({
         rcCount: '{n} items',
         rc_dispatch: 'Dispatched',
         rc_steer: 'Steered',
+        rc_steer_interrupt: 'Interrupted',
+        rc_steer_steer: 'Steered',
+        rcSteerPureAbort: 'Active turn stopped',
+        rcSteerAlreadyIdle: 'Already idle',
         rc_memorial: 'Memorial',
         rc_shift: 'Shift Rotated',
         rc_board: 'Board Updated',
@@ -115,6 +124,13 @@ window.__ModuleLoader__.load({
         tvWt: 'Worktree',
         tvBrief: 'Brief',
         tvTarget: 'Target Session',
+        tvBehavior: 'Mode',
+        tvBh_followup: 'Queue',
+        tvBh_steer: 'Steer',
+        tvBh_interrupt: 'Interrupt',
+        tvAbortState: 'Stop Result',
+        tvAbortCancelled: 'Active turn stopped',
+        tvAbortIdle: 'Already idle',
         tvMsg: 'Instruction',
         tvTitle: 'Title',
         tvMemId: 'Memorial ID',
@@ -152,6 +168,10 @@ window.__ModuleLoader__.load({
         acOp_mark_done: 'Mark Done',
         acOp_set_stage: 'Set Stage',
         acOp_steer: 'Steer',
+        acOp_steer_followup: 'Queue',
+        acOp_steer_steer: 'Steer',
+        acOp_steer_interrupt: 'Interrupt',
+        acSteerPureAbort: 'Stop active turn only',
         acOp_shift: 'Shift',
         acOp_run_routine: 'Routine',
         acOp_open_memorial: 'Memorial',
@@ -223,6 +243,10 @@ window.__ModuleLoader__.load({
         rcCount: '{n} 项',
         rc_dispatch: '已派发',
         rc_steer: '已跟进',
+        rc_steer_interrupt: '已中断',
+        rc_steer_steer: '已转向',
+        rcSteerPureAbort: '仅中止当前回合',
+        rcSteerAlreadyIdle: '已处于空闲',
         rc_memorial: '已建奏折',
         rc_shift: '已换班',
         rc_board: '看板变更',
@@ -244,6 +268,13 @@ window.__ModuleLoader__.load({
         tvWt: '工作树',
         tvBrief: '派发简报',
         tvTarget: '目标会话',
+        tvBehavior: '模式',
+        tvBh_followup: '排队',
+        tvBh_steer: '转向',
+        tvBh_interrupt: '立即中断',
+        tvAbortState: '中止结果',
+        tvAbortCancelled: '已中止当前回合',
+        tvAbortIdle: '已处于空闲',
         tvMsg: '跟进指令',
         tvTitle: '奏折标题',
         tvMemId: '奏折 ID',
@@ -281,6 +312,10 @@ window.__ModuleLoader__.load({
         acOp_mark_done: '标完成',
         acOp_set_stage: '改阶段',
         acOp_steer: '跟进',
+        acOp_steer_followup: '排队',
+        acOp_steer_steer: '转向',
+        acOp_steer_interrupt: '立即中断',
+        acSteerPureAbort: '仅中止当前回合',
         acOp_shift: '换班',
         acOp_run_routine: '巡检',
         acOp_open_memorial: '奏折',
@@ -826,10 +861,12 @@ window.__ModuleLoader__.load({
             const targetSid = String(payload?.sessionId || args.sessionId || '')
             const taskId = String(payload?.taskId || args.taskId || '')
             const identifier = String(payload?.identifier || args.identifier || (looksLikeIdent(args.taskId) ? args.taskId : ''))
+            const behavior = normalizeSteerBehavior(payload?.behavior ?? args.behavior)
+            const alreadyIdle = payload?.alreadyIdle === true
             if (status !== 'stopped' && (targetSid || taskId || identifier || errMsg)) {
               rawList.push({
                 key: callId || `steer:${targetSid || taskId}`,
-                dedupeKey: targetSid || taskId ? `steer:${targetSid || taskId}:${cleanStr(args.message || '', 40)}` : '',
+                dedupeKey: targetSid || taskId ? `steer:${targetSid || taskId}:${behavior}:${cleanStr(args.message || '', 40)}` : '',
                 kind: 'steer',
                 status,
                 callId,
@@ -841,6 +878,8 @@ window.__ModuleLoader__.load({
                 memId: '',
                 stage: '',
                 action: 'steer',
+                behavior,
+                alreadyIdle,
                 detail: errMsg || cleanStr(args.message || '', 120),
                 error: errMsg,
               })
@@ -970,9 +1009,15 @@ window.__ModuleLoader__.load({
           actions.push({ ...base, taskId, identifier, statusId, stage })
         } else if (op === 'steer') {
           const sessionId = cleanRawStr(item.sessionId, 128)
+          const taskId = cleanRawStr(item.taskId, 128)
+          const identifier = cleanRawStr(item.identifier, 64)
+          const rawBehavior = cleanRawStr(item.behavior, 32).toLowerCase()
+          if (rawBehavior && rawBehavior !== 'followup' && rawBehavior !== 'steer' && rawBehavior !== 'interrupt') return null
+          const behavior = rawBehavior || 'followup'
           const message = cleanRawStr(item.message, 2000)
-          if (!sessionId || !message) return null
-          actions.push({ ...base, sessionId, message })
+          if (!sessionId && !taskId && !identifier) return null
+          if (behavior !== 'interrupt' && !message) return null
+          actions.push({ ...base, sessionId, taskId, identifier, message, behavior })
         } else if (op === 'shift') {
           actions.push({ ...base, handoffNote: cleanRawStr(item.handoffNote, 400) })
         } else if (op === 'run_routine') {
@@ -1050,7 +1095,7 @@ window.__ModuleLoader__.load({
     const STREAM_ACTION_FIELDS = new Set([
       'id', 'op', 'label', 'taskId', 'identifier', 'title', 'name', 'stage', 'statusId',
       'sessionId', 'routineId', 'memId', 'scheduleId', 'key', 'scheduleKey', 'loopId', 'mode',
-      'cron', 'branchName', 'brief', 'prompt', 'message', 'handoffNote',
+      'cron', 'branchName', 'brief', 'prompt', 'message', 'behavior', 'handoffNote',
     ])
 
     const readJsonString = (src, start) => {
@@ -1115,6 +1160,7 @@ window.__ModuleLoader__.load({
         ...(typeof raw.enabled === 'boolean' ? { enabled: raw.enabled } : {}),
         brief: cleanRawStr(raw.brief ?? raw.prompt, 300),
         message: cleanRawStr(raw.message, 300),
+        behavior: normalizeSteerBehavior(raw.behavior),
         handoffNote: cleanRawStr(raw.handoffNote, 300),
         partial: Boolean(partial),
       }
@@ -1274,6 +1320,14 @@ window.__ModuleLoader__.load({
         ? h(TextShimmer, { active: true, className }, text)
         : h('span', { className }, text))
 
+      const formatActionOpLabel = it => {
+        if (it.op === 'steer') {
+          const bh = normalizeSteerBehavior(it.behavior)
+          return ct(`acOp_steer_${bh}`)
+        }
+        return COS_ACTION_OPS.has(it.op) ? ct(`acOp_${it.op}`) : (it.op || '…')
+      }
+
       const formatActionLabel = (it, tr, deskName, deskId) => {
         if (it.label) return it.label
         if (it.op === 'dispatch') return [it.identifier || it.taskId, it.title].filter(Boolean).join(' · ') || ct('acOp_dispatch')
@@ -1282,7 +1336,9 @@ window.__ModuleLoader__.load({
           const targetStage = stageLabel(tr, it.stage) || it.stage || it.statusId
           return targetStage ? `${it.identifier || it.taskId} → ${targetStage}` : (it.identifier || it.taskId || ct('acOp_set_stage'))
         }
-        if (it.op === 'steer') return it.sessionId ? shortSid(it.sessionId) : ct('acOp_steer')
+        if (it.op === 'steer') {
+          return it.identifier || it.taskId || (it.sessionId ? shortSid(it.sessionId) : formatActionOpLabel(it))
+        }
         if (it.op === 'shift') return deskName || deskId || ct('acOp_shift')
         if (it.op === 'run_routine') return it.routineId || ct('acOp_run_routine')
         if (it.op === 'open_memorial') return it.memId || ct('acOp_open_memorial')
@@ -1304,7 +1360,13 @@ window.__ModuleLoader__.load({
         }
         if (it.op === 'set_stage' && it.label) return [it.identifier || it.taskId, stageLabel(tr, it.stage) || it.stage || it.statusId].filter(Boolean).join(' → ')
         if (it.op === 'mark_done' && it.label) return it.identifier || it.taskId
-        if (it.op === 'steer') return cleanStr(it.message, 110)
+        if (it.op === 'steer') {
+          const bh = normalizeSteerBehavior(it.behavior)
+          const msgText = cleanStr(it.message, 110)
+          if (msgText) return msgText
+          if (bh === 'interrupt') return ct('acSteerPureAbort')
+          return ''
+        }
         if (it.op === 'shift') return cleanStr(it.handoffNote || '', 110)
         if (it.op === 'run_routine' && it.label) return it.routineId
         if (it.op === 'open_memorial' && it.label) return it.memId
@@ -1567,7 +1629,11 @@ window.__ModuleLoader__.load({
           const effDeskId = r.deskId || live?.deskId || storeSlice.desk?.id || storeSlice.defaultDeskId
 
           let dotState = 'done'
-          let statusLabel = ct(`rc_${r.kind}`)
+          let statusLabel = r.kind === 'steer'
+            ? (r.behavior === 'interrupt'
+                ? ct('rc_steer_interrupt')
+                : (r.behavior === 'steer' ? ct('rc_steer_steer') : ct('rc_steer')))
+            : ct(`rc_${r.kind}`)
           let isWarn = false
           let isErr = false
 
@@ -1619,9 +1685,17 @@ window.__ModuleLoader__.load({
           if (r.status === 'error' && r.error) {
             subParts.push(r.error)
           } else if (r.kind === 'dispatch' || r.kind === 'steer') {
-            if (r.kind === 'steer' && r.detail) subParts.push(r.detail)
-            else if (live?.stage && !statusLabel.includes(stageLabel(tr, live.stage))) subParts.push(stageLabel(tr, live.stage))
-            else if (effSid) subParts.push(shortSid(effSid))
+            if (r.kind === 'steer') {
+              const bh = normalizeSteerBehavior(r.behavior)
+              if (bh !== 'followup') subParts.push(ct(`tvBh_${bh}`))
+              if (r.detail) subParts.push(r.detail)
+              else if (bh === 'interrupt') subParts.push(r.alreadyIdle ? ct('rcSteerAlreadyIdle') : ct('rcSteerPureAbort'))
+              else if (effSid) subParts.push(shortSid(effSid))
+            } else if (live?.stage && !statusLabel.includes(stageLabel(tr, live.stage))) {
+              subParts.push(stageLabel(tr, live.stage))
+            } else if (effSid) {
+              subParts.push(shortSid(effSid))
+            }
           } else if (r.kind === 'memorial') {
             if (r.memId) subParts.push(r.memId)
             if (effIdent) subParts.push(effIdent)
@@ -1773,10 +1847,20 @@ window.__ModuleLoader__.load({
           add(ct('tvBrief'), a.brief || a.prompt, { multiline: true })
         } else if (toolName === 'cos_steer') {
           const sid = p?.sessionId || a.sessionId || ''
+          const bh = normalizeSteerBehavior(p?.behavior ?? a.behavior)
           add(ct('tvTarget'), sid, sid ? { mono: true, onClick: () => openSession(sid, p?.deskId || fromDeskId) } : {})
           const taskRef = p?.identifier || p?.taskId || a.taskId || ''
           add(ct('tvTask'), taskRef, taskRef ? { onClick: () => openBoardTask({ taskId: p?.taskId || a.taskId, identifier: p?.identifier }, sessionId) } : {})
-          add(ct('tvMsg'), a.message, { multiline: true })
+          add(ct('tvBehavior'), ct(`tvBh_${bh}`))
+          if (bh === 'interrupt' && p && (typeof p.cancelled === 'boolean' || typeof p.alreadyIdle === 'boolean')) {
+            add(ct('tvAbortState'), p.alreadyIdle ? ct('tvAbortIdle') : ct('tvAbortCancelled'))
+          }
+          const msgText = typeof a.message === 'string' && a.message.trim() ? a.message : ''
+          if (msgText) {
+            add(ct('tvMsg'), msgText, { multiline: true })
+          } else if (bh === 'interrupt') {
+            add(ct('tvMsg'), ct('acSteerPureAbort'))
+          }
         } else if (toolName === 'cos_memorial') {
           add(ct('tvTitle'), a.title)
           add(ct('tvMemId'), p?.memId, p?.memId ? { mono: true, onClick: () => navigatePanel('memorial', { memorialId: p.memId, ...(sessionId ? { sessionId } : {}) }) } : {})
@@ -2052,7 +2136,7 @@ window.__ModuleLoader__.load({
                 className: `cos-ac-it${ok ? ' is-ok' : ''}${isThisRunning ? ' is-run' : ''}${failed ? ' is-e' : ''}`,
               },
                 h('div', { className: 'cos-ac-im' },
-                  h(Tag, { tone: ok ? 'success' : (isThisRunning || failed ? 'neutral' : 'outline'), className: 'cos-ac-op' }, ct(`acOp_${it.op}`)),
+                  h(Tag, { tone: ok ? 'success' : (isThisRunning || failed ? 'neutral' : 'outline'), className: 'cos-ac-op' }, formatActionOpLabel(it)),
                   h('div', { className: 'cos-ac-ic' },
                     h('span', { className: 'cos-ac-il' }, formatActionLabel(it, tr, deskName, details.deskId)),
                     detail ? h('span', { className: 'cos-ac-id' }, detail) : null,
@@ -2131,7 +2215,7 @@ window.__ModuleLoader__.load({
             actions.length > 0
               ? h('ul', { className: 'cos-ac-ls' }, actions.map((it, idx) => {
                 const detail = formatActionDetail(it, tr)
-                const opLabel = COS_ACTION_OPS.has(it.op) ? ct(`acOp_${it.op}`) : (it.op || '…')
+                const opLabel = formatActionOpLabel(it)
                 return h('li', {
                   key: it.id || `s-${idx}`,
                   className: `cos-ac-it${it.partial ? ' is-run' : ''}`,

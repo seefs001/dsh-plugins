@@ -63,6 +63,7 @@ import {
   normalizeScheduleIds,
   normalizeSkillList,
   parseDispatchSkills,
+  parseSteerBehavior,
   prependSkillsToPrompt,
   projectClaimOwners,
   resolveBoardProjectByRef,
@@ -136,6 +137,13 @@ function normalizeTitleKey(title) {
 
 function hashTitleKey(title) {
   return createHash('sha256').update(normalizeTitleKey(title)).digest('hex').slice(0, 24)
+}
+
+function isSessionNotFoundError(err) {
+  if (!err || typeof err !== 'object') return false
+  const code = err.code ?? err.error?.code ?? null
+  if (code === 'session/not-found' || code === 'SESSION_QUERY_SESSION_NOT_FOUND') return true
+  return typeof err.message === 'string' && err.message.includes('session/not-found')
 }
 
 class CosHttpError extends Error {
@@ -504,11 +512,28 @@ function parseCosActionDetails(raw) {
       })
     } else if (op === 'steer') {
       const sessionId = cleanOptStr(item.sessionId, 128)
-      const message = cleanOptStr(item.message, 2000)
-      if (!sessionId || !message) {
-        return { success: false, error: new Error('steer requires sessionId and message') }
+      const taskId = cleanOptStr(item.taskId, 128)
+      const identifier = cleanOptStr(item.identifier, 64)
+      const parsedBehavior = parseSteerBehavior(item.behavior)
+      if (!parsedBehavior.ok) {
+        return { success: false, error: new Error(parsedBehavior.error) }
       }
-      actions.push({ ...base, sessionId, message })
+      const behavior = parsedBehavior.behavior
+      const message = cleanOptStr(item.message, 2000)
+      if (!sessionId && !taskId && !identifier) {
+        return { success: false, error: new Error('steer requires sessionId or taskId/identifier') }
+      }
+      if (behavior !== 'interrupt' && !message) {
+        return { success: false, error: new Error('steer requires message unless behavior is "interrupt"') }
+      }
+      actions.push({
+        ...base,
+        ...(sessionId ? { sessionId } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(identifier ? { identifier } : {}),
+        ...(message ? { message } : {}),
+        ...(behavior !== 'followup' ? { behavior } : {}),
+      })
     } else if (op === 'shift') {
       const handoffNote = cleanOptStr(item.handoffNote, 400)
       const modelSelection = normalizeModelSelection(item.modelSelection)
@@ -1168,6 +1193,37 @@ export function apply(ctx) {
     const identifier = `${projectKeyById.get(task.projectId) || 'TASK'}-${task.number}`
     const stage = (boardState.stages ?? []).find(s => s.id === task.statusId) ?? null
     return { task, identifier, stage }
+  }
+
+  const findActiveTitleDuplicate = ({
+    allDispatches,
+    boardState,
+    deskId,
+    projectId,
+    title,
+    archivedSet,
+  }) => {
+    if (!Array.isArray(allDispatches) || !title) return null
+    const targetTitleHash = hashTitleKey(title)
+    const wantProjectId = projectId ?? boardState?.projects?.[0]?.id ?? null
+    for (let i = allDispatches.length - 1; i >= 0; i -= 1) {
+      const rec = allDispatches[i]
+      if (!rec?.sessionId) continue
+      if ((rec.deskId || DEFAULT_DESK_ID) !== deskId) continue
+      if (rec.settledAt) continue
+      if (archivedSet?.has(rec.sessionId)) continue
+      const taskInfo = (rec.taskId || rec.identifier)
+        ? resolveBoardTask(boardState, rec.taskId || rec.identifier)
+        : null
+      const stageCategory = taskInfo?.stage?.category ?? null
+      if (stageCategory === 'completed' || stageCategory === 'cancelled') continue
+      const recTitle = taskInfo?.task?.title ?? (typeof rec.title === 'string' ? rec.title : '')
+      if (!recTitle || hashTitleKey(recTitle) !== targetTitleHash) continue
+      const recProjectId = taskInfo?.task?.projectId ?? rec.projectId ?? null
+      if ((wantProjectId ?? '') !== (recProjectId ?? '')) continue
+      return { rec, taskInfo, title: recTitle, projectId: recProjectId }
+    }
+    return null
   }
 
   const pruneNewTaskIdempotencyCache = (now = Date.now()) => {
@@ -3973,6 +4029,10 @@ export function apply(ctx) {
     const allowDuplicate = opts.allowDuplicate === true
     let resolvedProjectId = opts.projectId ?? opts.project ?? targetDesk.defaultProjectId ?? null
     const initialBoardState = await tb.getState().catch(() => null)
+    if (resolvedProjectId && initialBoardState?.projects) {
+      const matchedProject = resolveBoardProjectByRef(initialBoardState.projects, resolvedProjectId)
+      if (matchedProject) resolvedProjectId = matchedProject.id
+    }
     if (activeGrant) {
       const l2Check = await validateL2DispatchGuardrails({
         grant: activeGrant,
@@ -3991,25 +4051,48 @@ export function apply(ctx) {
     const explicitIdemKey = typeof opts.idempotencyKey === 'string' && opts.idempotencyKey.trim()
       ? opts.idempotencyKey.trim().slice(0, 160)
       : ''
-    const idemKey = !isExistingTask
-      ? (explicitIdemKey
-          ? `idem:${targetDesk.id}:${explicitIdemKey}`
-          : `new:${targetDesk.id}:${resolvedProjectId ?? ''}:${hashTitleKey(cleanTitle)}`)
+    const dupProjectForKey = resolvedProjectId ?? initialBoardState?.projects?.[0]?.id ?? ''
+    const titleDupKey = !isExistingTask
+      ? `new:${targetDesk.id}:${dupProjectForKey}:${hashTitleKey(cleanTitle)}`
       : ''
-    const lockKey = isExistingTask ? `task:${canonicalTaskId}` : idemKey
+    const idemKey = !isExistingTask
+      ? (explicitIdemKey ? `idem:${targetDesk.id}:${explicitIdemKey}` : titleDupKey)
+      : ''
+    const lockKey = isExistingTask ? `task:${canonicalTaskId}` : titleDupKey
 
     if (!isExistingTask && !allowDuplicate) {
       pruneNewTaskIdempotencyCache()
-      const inflight = inFlightDispatches.get(lockKey)
-      if (inflight) {
-        try {
-          const existing = await inflight
-          if (existing?.ok) return { ...existing, deduplicated: true }
-        } catch {}
+      if (explicitIdemKey) {
+        const cached = recentNewTaskDispatches.get(idemKey)
+        if (cached && cached.expiresAt > Date.now()) {
+          return { ...cached.result, deduplicated: true }
+        }
       }
-      const cached = recentNewTaskDispatches.get(idemKey)
-      if (cached && cached.expiresAt > Date.now()) {
-        return { ...cached.result, deduplicated: true }
+      while (inFlightDispatches.has(lockKey)) {
+        const inflight = inFlightDispatches.get(lockKey)
+        const inflightRes = await inflight.catch(() => null)
+        if (explicitIdemKey) {
+          const cachedAfter = recentNewTaskDispatches.get(idemKey)
+          if (cachedAfter && cachedAfter.expiresAt > Date.now()) {
+            return { ...cachedAfter.result, deduplicated: true }
+          }
+        }
+        if (inflightRes?.sessionId) {
+          const dupIdent = inflightRes.identifier ?? inflightRes.taskId ?? cleanTitle
+          throw new CosHttpError(
+            `duplicate_active_dispatch: "${cleanTitle}" (${dupIdent}) already has an active worker (${inflightRes.sessionId}). Steer the existing worker or pass allowDuplicate: true.`,
+            409,
+            'duplicate_active_dispatch',
+            {
+              taskId: inflightRes.taskId ?? null,
+              identifier: inflightRes.identifier ?? null,
+              title: cleanTitle,
+              sessionId: inflightRes.sessionId,
+              deskId: inflightRes.deskId ?? targetDesk.id,
+              projectId: resolvedProjectId ?? initialBoardState?.projects?.[0]?.id ?? null,
+            },
+          )
+        }
       }
     }
 
@@ -4069,7 +4152,7 @@ export function apply(ctx) {
             )
           }
         }
-        if (!isExistingTask && !allowDuplicate) {
+        if (!isExistingTask && !allowDuplicate && explicitIdemKey) {
           pruneNewTaskIdempotencyCache()
           const cached = recentNewTaskDispatches.get(idemKey)
           if (cached && cached.expiresAt > Date.now()) return
@@ -4131,9 +4214,41 @@ export function apply(ctx) {
         if (!isExistingTask) {
           if (!allowDuplicate) {
             pruneNewTaskIdempotencyCache()
-            const cached = recentNewTaskDispatches.get(idemKey)
-            if (cached && cached.expiresAt > Date.now()) {
-              return { ...cached.result, deduplicated: true }
+            if (explicitIdemKey) {
+              const cached = recentNewTaskDispatches.get(idemKey)
+              if (cached && cached.expiresAt > Date.now()) {
+                return { ...cached.result, deduplicated: true }
+              }
+            }
+            const [preDispatches, preBoardState] = await Promise.all([
+              store.getAllDispatches(registry),
+              tb.getState().catch(() => initialBoardState),
+            ])
+            const preArchivedSet = new Set(ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? [])
+            const dupHit = findActiveTitleDuplicate({
+              allDispatches: preDispatches,
+              boardState: preBoardState,
+              deskId: targetDesk.id,
+              projectId: resolvedProjectId,
+              title: cleanTitle,
+              archivedSet: preArchivedSet,
+            })
+            if (dupHit) {
+              const dupTaskId = dupHit.taskInfo?.task?.id ?? dupHit.rec.taskId ?? null
+              const dupIdent = dupHit.taskInfo?.identifier ?? dupHit.rec.identifier ?? dupTaskId ?? cleanTitle
+              throw new CosHttpError(
+                `duplicate_active_dispatch: "${cleanTitle}" (${dupIdent}) already has an active worker (${dupHit.rec.sessionId}). Steer the existing worker or pass allowDuplicate: true.`,
+                409,
+                'duplicate_active_dispatch',
+                {
+                  taskId: dupTaskId,
+                  identifier: dupHit.taskInfo?.identifier ?? dupHit.rec.identifier ?? null,
+                  title: dupHit.title,
+                  sessionId: dupHit.rec.sessionId,
+                  deskId: dupHit.rec.deskId ?? targetDesk.id,
+                  projectId: dupHit.projectId,
+                },
+              )
             }
           }
           const created = await tb.runOp({
@@ -4328,6 +4443,7 @@ export function apply(ctx) {
           taskId: started.taskId,
           identifier: started.identifier,
           projectId: resolvedProjectId,
+          ...(matchedTask?.title || cleanTitle ? { title: matchedTask?.title || cleanTitle } : {}),
           cwd: started.cwd ?? explicitCwd ?? null,
           useWorktree: effectiveUseWorktree,
           ...(effectiveUseWorktree && effectiveBranchName ? { branchName: effectiveBranchName } : {}),
@@ -4377,10 +4493,14 @@ export function apply(ctx) {
 
         if (!isExistingTask && idemKey) {
           pruneNewTaskIdempotencyCache()
-          recentNewTaskDispatches.set(idemKey, {
+          const cacheEntry = {
             result: dispatchResult,
             expiresAt: Date.now() + NEW_TASK_IDEMPOTENCY_TTL_MS,
-          })
+          }
+          recentNewTaskDispatches.set(idemKey, cacheEntry)
+          if (titleDupKey && titleDupKey !== idemKey) {
+            recentNewTaskDispatches.set(titleDupKey, cacheEntry)
+          }
         }
 
         return dispatchResult
@@ -4412,28 +4532,59 @@ export function apply(ctx) {
     }
   }
 
-  const steerWorker = async (opts = {}, callerSessionId = null) => {
+  const steerWorker = async (opts = {}, callerSessionId = null, internalOpts = {}) => {
     await ensureReady()
     const tb = getTaskBoard()
     if (!tb) throw new CosHttpError('dsh-task-board service is not active', 503, 'board_unavailable')
+    const parsedBehavior = parseSteerBehavior(opts.behavior)
+    if (!parsedBehavior.ok) {
+      throw new CosHttpError(parsedBehavior.error, 400, 'invalid_behavior')
+    }
+    const behavior = parsedBehavior.behavior
     const message = typeof opts.message === 'string' ? opts.message.trim() : ''
-    if (!message) throw new CosHttpError('message is required', 400, 'missing_message')
+    if (behavior !== 'interrupt' && !message) {
+      throw new CosHttpError('message is required unless behavior is "interrupt"', 400, 'missing_message')
+    }
     const targetDesk = resolveTargetDesk(opts, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const callerMode = !internalOpts?.ownerInitiated && callerSessionId ? getActiveTurnMode(callerSessionId) : null
+    if (callerMode?.mode === 'reply-only') {
+      throw new CosHttpError(
+        'REPLY_ONLY: This turn runs without tools; worker steering is blocked.',
+        403,
+        'reply_only_blocked',
+      )
+    }
+    if (callerMode?.mode === 'auto-relay') {
+      throw new CosHttpError(
+        'AUTO_RELAY_READONLY: Background relay turns cannot steer or interrupt workers.',
+        403,
+        'auto_relay_readonly',
+      )
+    }
+    if (callerMode?.mode === 'loop') {
+      throw new CosHttpError(
+        'LOOP_GUARDRAIL_DENIED: Scheduled loop turns cannot steer or interrupt workers.',
+        403,
+        'loop_report_only',
+      )
+    }
     const cleanSid = typeof opts.sessionId === 'string' ? opts.sessionId.trim() : ''
-    const cleanTask = typeof (opts.taskId ?? opts.task) === 'string' ? String(opts.taskId ?? opts.task).trim() : ''
+    const rawTaskRef = opts.taskId ?? opts.task ?? opts.identifier
+    const cleanTask = typeof rawTaskRef === 'string' ? rawTaskRef.trim() : ''
     if (!cleanSid && !cleanTask) {
       throw new CosHttpError('sessionId or taskId is required', 400, 'missing_target')
     }
     const dispatches = await store.getDispatches(targetDesk.id)
     const boardState = await tb.getState().catch(() => null)
     const matchedTaskInfo = cleanTask ? resolveBoardTask(boardState, cleanTask) : null
+    const cleanTaskLower = cleanTask.toLowerCase()
     let matchedDispatch = null
     for (let i = dispatches.length - 1; i >= 0; i -= 1) {
       const rec = dispatches[i]
       if (cleanSid && rec.sessionId !== cleanSid) continue
       if (cleanTask) {
         const matchesTask = rec.taskId === cleanTask
-          || rec.identifier === cleanTask
+          || (rec.identifier && rec.identifier.toLowerCase() === cleanTaskLower)
           || (matchedTaskInfo && (rec.taskId === matchedTaskInfo.task.id || rec.identifier === matchedTaskInfo.identifier))
         if (!matchesTask) continue
       }
@@ -4445,31 +4596,113 @@ export function apply(ctx) {
         'Target worker session/task is not in this desk dispatch whitelist',
         403,
         'worker_not_whitelisted',
+        {
+          deskId: targetDesk.id,
+          ...(cleanSid ? { sessionId: cleanSid } : {}),
+          ...(cleanTask ? { taskId: cleanTask } : {}),
+        },
       )
     }
-    const targetSessionId = cleanSid || matchedDispatch?.sessionId || ''
+    const targetSessionId = cleanSid
+      || matchedDispatch?.sessionId
+      || (opts.verifyDispatched === false ? (matchedTaskInfo?.task?.primarySessionId ?? matchedTaskInfo?.task?.sessionIds?.[0] ?? '') : '')
+    if (!targetSessionId) {
+      throw new CosHttpError('No linked worker session found for task', 404, 'not_found')
+    }
     const targetTaskId = matchedTaskInfo?.task?.id ?? matchedDispatch?.taskId ?? (cleanTask || '')
+    const resolvedTaskInfo = targetTaskId && boardState ? resolveBoardTask(boardState, targetTaskId) : matchedTaskInfo
+    const targetIdentifier = resolvedTaskInfo?.identifier ?? matchedDispatch?.identifier ?? null
     const archivedSet = new Set(ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? [])
-    if (targetSessionId && archivedSet.has(targetSessionId)) {
+    if (archivedSet.has(targetSessionId)) {
       throw new CosHttpError('Target worker session is archived', 409, 'session_archived', { sessionId: targetSessionId })
     }
-    if (opts.allowClosed !== true && targetTaskId && boardState) {
-      const taskInfo = resolveBoardTask(boardState, targetTaskId)
-      const category = taskInfo?.stage?.category ?? null
+    const isPureInterrupt = behavior === 'interrupt' && !message
+    const allowClosed = opts.allowClosed === true || (isPureInterrupt && opts.allowClosed !== false)
+    if (!allowClosed && resolvedTaskInfo) {
+      const category = resolvedTaskInfo.stage?.category ?? null
       if (category === 'completed' || category === 'cancelled') {
         throw new CosHttpError(
-          `Cannot steer worker for closed task ${taskInfo.identifier} (${category})`,
+          `Cannot steer worker for closed task ${resolvedTaskInfo.identifier} (${category})`,
           409,
           'task_already_closed',
-          { taskId: taskInfo.task.id, identifier: taskInfo.identifier, stageCategory: category },
+          { taskId: resolvedTaskInfo.task.id, identifier: resolvedTaskInfo.identifier, stageCategory: category },
         )
       }
     }
-    return tb.steerTaskSession({
-      ...(targetSessionId ? { sessionId: targetSessionId } : {}),
-      ...(targetTaskId ? { taskId: targetTaskId } : {}),
-      message,
-    })
+
+    let cancelled = false
+    let alreadyIdle = false
+    let prompted = false
+    let promptMode = null
+
+    if (behavior === 'interrupt') {
+      const liveAgent = ctx.get?.('agents')?.get?.(targetSessionId) ?? null
+      if (typeof liveAgent?.cancel === 'function') {
+        const hasPendingInbox = Boolean(
+          liveAgent.inbox?.hasPending
+          || (Array.isArray(liveAgent.inbox?.nextTurn) && liveAgent.inbox.nextTurn.length > 0)
+          || (Array.isArray(liveAgent.inbox?.nextStep) && liveAgent.inbox.nextStep.length > 0),
+        )
+        const wasIdle = liveAgent.status === 'idle' && !hasPendingInbox
+        try {
+          await Promise.resolve(liveAgent.cancel({ kind: 'user' }, { keepInbox: false }))
+          cancelled = !wasIdle
+          alreadyIdle = wasIdle
+        } catch (err) {
+          if (isSessionNotFoundError(err)) {
+            cancelled = false
+            alreadyIdle = true
+          } else {
+            throw err
+          }
+        }
+      } else if (typeof ctx.sessionController?.cancel === 'function') {
+        try {
+          await Promise.resolve(ctx.sessionController.cancel({ sessionId: targetSessionId }))
+          cancelled = true
+        } catch (err) {
+          if (isSessionNotFoundError(err)) {
+            cancelled = false
+            alreadyIdle = true
+          } else {
+            throw err
+          }
+        }
+      } else {
+        throw new CosHttpError('sessionController.cancel is not available', 503, 'cancel_unavailable')
+      }
+
+      if (message) {
+        promptMode = 'queue'
+        await ctx.sessionController.prompt({
+          requestId: randomUUID(),
+          sessionId: targetSessionId,
+          mode: promptMode,
+          content: [{ type: 'text', text: message }],
+        }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+        prompted = true
+      }
+    } else {
+      promptMode = behavior === 'steer' ? 'steer' : 'queue'
+      await ctx.sessionController.prompt({
+        requestId: randomUUID(),
+        sessionId: targetSessionId,
+        mode: promptMode,
+        content: [{ type: 'text', text: message }],
+      }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+      prompted = true
+    }
+
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      sessionId: targetSessionId,
+      taskId: resolvedTaskInfo?.task?.id ?? (targetTaskId || null),
+      identifier: targetIdentifier,
+      behavior,
+      ...(promptMode ? { mode: promptMode } : {}),
+      ...(behavior === 'interrupt' ? { cancelled, alreadyIdle, prompted } : { prompted }),
+    }
   }
 
   const inspectWorker = async ({ sessionId, taskId, limit } = {}, callerSessionId = null) => {
@@ -5626,25 +5859,44 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_steer',
-      description: 'Send a follow-up steering message to a task-bound worker session.',
+      description: 'Steer, follow up with, or immediately interrupt a dispatched worker session whitelisted in the current Chief of Staff desk (behavior: followup, steer, or interrupt; omit message with interrupt for pure abort).',
       parameters: {
         type: 'object',
         properties: {
-          taskId: { type: 'string', description: 'Task id or identifier.' },
-          sessionId: { type: 'string', description: 'Explicit linked session id.' },
-          message: { type: 'string', description: 'Follow-up instruction for the worker.' },
+          taskId: { type: 'string', description: 'Task id or identifier dispatched by this desk.' },
+          sessionId: { type: 'string', description: 'Explicit whitelisted worker session id.' },
+          message: { type: 'string', description: 'Instruction for the worker (required for followup/steer; optional for interrupt, omit for pure emergency stop).' },
+          behavior: {
+            type: 'string',
+            enum: ['followup', 'steer', 'interrupt'],
+            description: 'Delivery mode: followup (default, queue for next turn), steer (inject into running turn when supported), or interrupt (cancel active turn and clear pending queue, optionally queue message immediately).',
+          },
         },
-        required: ['message'],
         additionalProperties: false,
       },
       output: {
         schema: { type: 'object' },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
-      async execute(args) {
-        const tb = getTaskBoard()
-        if (!tb) throw new Error('dsh-task-board service is not active')
-        return tb.steerTaskSession(args ?? {})
+      async execute(args, exec) {
+        await ensureReady()
+        const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
+        const ownerDesk = sid ? findDeskByActiveSession(registry, sid) : null
+        if (!ownerDesk) {
+          throw new CosHttpError(
+            'COS_SCOPE_DENIED: cos_steer is restricted to an active Chief of Staff desk session.',
+            403,
+            'cos_scope_denied',
+          )
+        }
+        const raw = args && typeof args === 'object' ? args : {}
+        return steerWorker({
+          deskId: ownerDesk.id,
+          ...(raw.taskId !== undefined ? { taskId: raw.taskId } : {}),
+          ...(raw.sessionId !== undefined ? { sessionId: raw.sessionId } : {}),
+          ...(raw.message !== undefined ? { message: raw.message } : {}),
+          ...(raw.behavior !== undefined ? { behavior: raw.behavior } : {}),
+        }, sid)
       },
     }), 'chief-of-staff: cos_steer tool')
 
@@ -5885,14 +6137,34 @@ export function apply(ctx) {
         })
       }
       if (item.op === 'steer') {
-        const tb = getTaskBoard()
-        if (!tb) throw new CosHttpError('dsh-task-board service is not active', 503, 'board_unavailable')
-        const res = await tb.steerTaskSession({ sessionId: item.sessionId, message: item.message })
+        const callerDesk = callerSessionId ? findDeskByActiveSession(registry, callerSessionId) : null
+        if (callerDesk && deskId && callerDesk.id !== deskId) {
+          throw new CosHttpError(
+            'Target worker session/task is not in this desk dispatch whitelist',
+            403,
+            'worker_not_whitelisted',
+            { deskId: callerDesk.id, requestedDeskId: deskId },
+          )
+        }
+        const res = await steerWorker({
+          ...(deskId ? { deskId } : {}),
+          ...(item.sessionId ? { sessionId: item.sessionId } : {}),
+          ...(item.taskId || item.identifier ? { taskId: item.taskId || item.identifier } : {}),
+          ...(item.message ? { message: item.message } : {}),
+          ...(item.behavior ? { behavior: item.behavior } : {}),
+        }, callerSessionId, { ownerInitiated: true })
+        const actionBehavior = res?.behavior || item.behavior || 'followup'
+        const summary = item.message
+          ? cleanSingleLine(item.message, 80)
+          : (actionBehavior === 'interrupt' ? (res?.alreadyIdle ? 'already idle' : 'interrupted') : 'steered')
         return toJsonClean({
           ok: true,
-          summary: cleanSingleLine(item.message, 80),
-          sessionId: res?.sessionId || item.sessionId,
-          taskId: res?.taskId || null,
+          summary,
+          behavior: actionBehavior,
+          ...(actionBehavior === 'interrupt' ? { cancelled: res?.cancelled === true, alreadyIdle: res?.alreadyIdle === true } : {}),
+          sessionId: res?.sessionId || item.sessionId || null,
+          taskId: res?.taskId || item.taskId || null,
+          identifier: res?.identifier || item.identifier || null,
         })
       }
       if (item.op === 'shift') {
@@ -6185,7 +6457,10 @@ export function apply(ctx) {
                   changed = true
                   continue
                 }
-                const targetProjectId = item.projectId || resolvedDesk?.defaultProjectId || ''
+                const rawTargetProject = item.projectId || resolvedDesk?.defaultProjectId || null
+                const targetProjectId = (rawTargetProject && boardState?.projects
+                  ? resolveBoardProjectByRef(boardState.projects, rawTargetProject)?.id
+                  : null) || rawTargetProject || boardState?.projects?.[0]?.id || ''
                 const itemIdemKey = item.idempotencyKey
                   ? `idem:${targetDeskId}:${item.idempotencyKey}`
                   : `new:${targetDeskId}:${targetProjectId}:${hashTitleKey(item.title)}`
@@ -6199,6 +6474,28 @@ export function apply(ctx) {
                     taskId: cached.result.taskId ?? null,
                     identifier: cached.result.identifier ?? null,
                     summary: `${cached.result.identifier ?? item.title} already dispatched`,
+                  })
+                  changed = true
+                  continue
+                }
+                const dupHit = findActiveTitleDuplicate({
+                  allDispatches,
+                  boardState,
+                  deskId: targetDeskId,
+                  projectId: targetProjectId || null,
+                  title: item.title,
+                  archivedSet,
+                })
+                if (dupHit) {
+                  const dupIdent = dupHit.taskInfo?.identifier ?? dupHit.rec.identifier ?? item.title
+                  results[item.id] = toJsonClean({
+                    ok: true,
+                    reconciled: true,
+                    reconciledFromSessionId: dupHit.rec.sessionId,
+                    sessionId: dupHit.rec.sessionId,
+                    taskId: dupHit.taskInfo?.task?.id ?? dupHit.rec.taskId ?? null,
+                    identifier: dupHit.taskInfo?.identifier ?? dupHit.rec.identifier ?? null,
+                    summary: `${dupIdent} already dispatched`,
                   })
                   changed = true
                 }
@@ -6526,9 +6823,13 @@ export function apply(ctx) {
       const body = await readJsonBody(req, res)
       if (!body) return
       try {
-        const tb = getTaskBoard()
-        if (!tb) throw new CosHttpError('dsh-task-board service is not active', 503, 'board_unavailable')
-        const result = await tb.steerTaskSession(body)
+        await ensureReady()
+        const targetDesk = resolveTargetDesk(body, null, { strictDeskId: Boolean(body.deskId) })
+        const result = await steerWorker({
+          ...body,
+          deskId: targetDesk.id,
+          verifyDispatched: true,
+        }, targetDesk.activeSessionId, { ownerInitiated: true })
         sendJson(res, 200, result)
       } catch (err) {
         sendError(res, err, 400)
