@@ -38,6 +38,7 @@ const entries: Entry[] = [
   { slug: 'github-panel', category: 'sessions', surface: 'Host + Web', summary: '会话关联 GitHub 仓库或提及链接时，在右侧会话面板展示概览、PR、Issue 与发布，点击直接新标签打开 GitHub。', requires: ['已登录的 GitHub CLI (gh)'] },
   { slug: 'keep-awake', category: 'sessions', surface: 'Host', summary: 'DSH Host 运行期间阻止 macOS 闲置休眠。', requires: ['macOS'] },
   { slug: 'diagram-preview', category: 'conversation', surface: 'Web', summary: '在对话中渲染 Mermaid、Graphviz、ECharts 和 SVG 图表，支持放大、导出 PNG/SVG 与切回源码。' },
+  { slug: 'patch-preview', category: 'conversation', surface: 'Web', summary: '在右侧文档预览栏以多文件代码审查视图渲染 .patch 和 .diff 文件，支持行内/并排切换、语法高亮、文件过滤与大补丁渐进渲染，并提供跨插件 PatchViewer 懒加载桥接。' },
   { slug: 'canvas', category: 'conversation', surface: 'Host + Web', summary: '沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.svg），支持本地活数据订阅、TypeScript 诊断、持久化状态与版本对比。', requires: ['@deepseek-ai/dsh-storage-domain'] },
   { slug: 'side-chat', category: 'conversation', surface: 'Host + Web', summary: '复用主会话前缀缓存的临时插问 /btw，自动导出只读 DSH-FS 归档并支持一键引用回主聊草稿。' },
   { slug: 'quote-jump', category: 'conversation', surface: 'Web', summary: '把用户消息中的引用渲染为可点击块，点击跳回原文并高亮。' },

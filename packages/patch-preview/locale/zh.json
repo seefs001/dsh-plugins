@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "补丁预览",
+    "description": "在右侧文档预览栏以多文件代码审查视图渲染 .patch 和 .diff 文件，并为其他插件提供共享 PatchViewer 懒加载桥接。"
+  }
+}

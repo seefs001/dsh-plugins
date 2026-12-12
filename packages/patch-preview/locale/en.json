@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Patch Preview",
+    "description": "Structured multi-file diff preview for .patch and .diff files in the right sidebar, plus a shared PatchViewer bridge for other plugins."
+  }
+}

@@ -1,0 +1,35 @@
+---
+title: 补丁预览
+description: 在右侧文档预览栏以多文件代码审查视图渲染 .patch 和 .diff 文件，并为看板等插件提供共享懒加载 PatchViewer 桥接。
+---
+
+<PluginFacts slug="patch-preview" />
+
+在对话右侧文档预览栏打开任意 `.patch` 或 `.diff` 文件时，自动以多文件代码审查视图替代纯文本预览（仍可通过顶部视图切换回宿主纯文本视图），同时以零硬依赖方式向同仓插件暴露共享 `PatchViewer` 客户端桥接。
+
+## 安装
+
+<InstallCommand slug="patch-preview" />
+
+## 主要能力
+
+- **全局 `.patch` / `.diff` 右侧预览覆写**：通过 `ctx.documentPreviews`（`priority: 'extension'`、`loading: 'text-pages'`）注册扩展渲染器，原生接管右侧文档预览栏并联动宿主顶栏自动换行按钮。
+- **行内（Unified）与并排（Split）切换**：使用原生 `SegmentedTabs` 切换布局；单行模式下并排视图支持左右列横向联动滚动，换行模式下保持逐行对齐，并复用宿主 `useCodeHighlighter` 与 `languageForPath` 提供语法高亮。
+- **窄栏友好的多文件导航**：顶栏吸顶展示文件总数与 `+N / -M` 增删统计、可折叠文件跳转列表、文件数量不少于 3 个时显示路径筛选框、一键全部折叠或展开，以及复制原始补丁与文件路径按钮。
+- **大补丁渐进渲染**：多文件补丁中超过 600 行或排在第 25 个之后的文件默认折叠并标注行数；展开单文件默认首屏渲染 400 行，底部提供按批追加与显示全部控制。
+- **完整 Diff 兼容**：支持标准 `git diff`、新建、删除、重命名与相似度、二进制文件标记、`git format-patch` 提交头折叠、普通 `diff -u` 无 git 头补丁，以及无标准 hunk 时的原文兜底展示。
+
+## 跨插件客户端桥接
+
+启用本插件后，浏览器端会在 `window.__DSH_PATCH_PREVIEW__` 暴露只读桥接对象，供 `dsh-task-board`、`dsh-github-panel` 等插件按需复用同一套 `PatchViewer` 懒分包（禁用本插件时调用方可优雅降级）：
+
+| 属性 | 说明 |
+| --- | --- |
+| `version` | 桥接协议版本号（当前为 `1`） |
+| `previewId` | 注册在 `ctx.documentPreviews` 的渲染器 ID（`dsh-patch-preview`） |
+| `isReady()` | 返回 `client.viewer.js` 懒分包是否已就绪 |
+| `loadViewer()` | 异步加载并返回 `{ PatchViewer, parseUnifiedDiff, summarizePatch, buildSplitRows }` |
+| `subscribe(listener)` | 订阅懒分包状态变更，返回取消订阅函数 |
+| `PatchViewer` | 可直接挂载的 React 代理组件，内部按需加载懒分包并处理加载与重试状态 |
+| `summarizePatch(text)` | 同步返回 `{ fileCount, additions, deletions, binaryCount, files }` 摘要，无需等待懒分包 |
+| `parseUnifiedDiff(text)` | 解析 Unified Diff 文本；完整 hunk 解析建议先调用 `await loadViewer()` |

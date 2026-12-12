@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-42 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
+43 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [Documentation (中文)](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -53,6 +53,7 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 | Package | What it does | Runs in |
 |---|---|---|
 | [`dsh-diagram-preview`](packages/diagram-preview) | Render Mermaid, Graphviz, ECharts, and SVG blocks in chat, with zoom, PNG/SVG export, and a toggle back to source. | Web |
+| [`dsh-patch-preview`](packages/patch-preview) | Render `.patch` and `.diff` files in the right sidebar as a multi-file code-review view (unified/split, syntax highlight, file filter, progressive large-diff rendering) and expose a shared lazy `PatchViewer` bridge for other plugins. | Web |
 | [`dsh-canvas`](packages/canvas) | Interactive sandboxed Canvas artifacts (`.canvas.tsx`, `.canvas.html`, `.canvas.svg`) with live file subscriptions, `.meta/` diagnostics and state projections, TypeScript checking (`canvas_check`), and revision diffs. | Host + Web |
 | [`dsh-side-chat`](packages/side-chat) | Open a separate `/btw` chat in the sidebar with the main session's agent preset, export read-only thread archives, and bring references back to your draft. | Host + Web |
 | [`dsh-quote-jump`](packages/quote-jump) | Turn quotes in user messages into clickable blocks that jump to and highlight the source. | Web |

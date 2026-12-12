@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-42 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
+43 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [在线文档](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -53,6 +53,7 @@
 | 包 | 作用 | 运行位置 |
 |---|---|---|
 | [`dsh-diagram-preview`](packages/diagram-preview) | 在对话中预览 Mermaid、Graphviz、ECharts 和 SVG 图表，支持放大、导出 PNG/SVG 与切回源码。 | Web |
+| [`dsh-patch-preview`](packages/patch-preview) | 在右侧文档预览栏以多文件代码审查视图渲染 `.patch` 和 `.diff` 文件（行内/并排切换、语法高亮、路径过滤、大补丁渐进渲染），并为其他插件暴露共享 `PatchViewer` 懒加载桥接。 | Web |
 | [`dsh-canvas`](packages/canvas) | 沙箱隔离的交互画布（`.canvas.tsx` / `.canvas.html` / `.canvas.svg`），支持本地活数据订阅、`.meta/` 诊断与交互态投影、TypeScript 检查（`canvas_check`）与版本对比。 | Host + Web |
 | [`dsh-side-chat`](packages/side-chat) | 在右栏沿用主聊预设独立 `/btw` 追问，自动导出只读归档并按需将引用带回主聊草稿。 | Host + Web |
 | [`dsh-quote-jump`](packages/quote-jump) | 把用户消息中的引用渲染为可点击块，点击跳回原文并高亮。 | Web |
