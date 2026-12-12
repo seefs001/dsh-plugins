@@ -333,6 +333,7 @@ const KEY_RE = /^[A-Z][A-Z0-9_]{1,11}$/
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const ASSET_ID_RE = /^[A-Za-z0-9._:-]{1,160}$/
 const ASSET_URL_RE = /\/task-board\/asset\?id=([A-Za-z0-9%._:-]+)/g
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@^~-]{1,160}$/
 const TASK_ID_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/[^\s<>]+|(?:(?<![\w\-/.@\\:])(\\)|(?<![\w\-/.@\\]))([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})(?![\w\-/]|\.\w)/g
 
 export class OpError extends Error {
@@ -3920,6 +3921,33 @@ export function computeDueRoutines(state, now = Date.now()) {
   return due
 }
 
+export function normalizeBaseRef(rawBase) {
+  if (rawBase === undefined || rawBase === null) return null
+  if (typeof rawBase !== 'string') {
+    throw new OpError('baseRef must be a string', 'invalid_base_ref', 400)
+  }
+  const trimmed = rawBase.trim()
+  if (!trimmed) return null
+  if (
+    trimmed.startsWith('-')
+    || trimmed.startsWith('/')
+    || trimmed.startsWith('.')
+    || trimmed.startsWith('^')
+    || trimmed.startsWith('~')
+    || trimmed.endsWith('/')
+    || trimmed.endsWith('.')
+    || trimmed.endsWith('.lock')
+    || trimmed.includes('..')
+    || trimmed.includes('//')
+    || trimmed.includes('/.')
+    || trimmed.includes('.lock/')
+    || !SAFE_GIT_REF_RE.test(trimmed)
+  ) {
+    throw new OpError(`Invalid git baseRef "${trimmed}"`, 'invalid_base_ref', 400)
+  }
+  return trimmed
+}
+
 export function resolveRoutineAutoStart(routine, op = {}, ctx = {}) {
   if (op.autoStart !== undefined && typeof op.autoStart !== 'boolean') {
     throw new OpError('autoStart must be a boolean')
@@ -3935,6 +3963,7 @@ export function resolveRoutineAutoStart(routine, op = {}, ctx = {}) {
   if (op.branchName !== undefined && op.branchName !== null && typeof op.branchName !== 'string') {
     throw new OpError('branchName must be a string')
   }
+  const baseRef = normalizeBaseRef(op.baseRef)
   if (op.roleId !== undefined && op.roleId !== null && typeof op.roleId !== 'string') {
     throw new OpError('roleId must be a string')
   }
@@ -3967,6 +3996,7 @@ export function resolveRoutineAutoStart(routine, op = {}, ctx = {}) {
     useWorktree,
     modelSelection,
     ...(branchName ? { branchName } : {}),
+    ...(baseRef ? { baseRef } : {}),
     ...(roleId ? { roleId } : {}),
     ...(prompt ? { prompt } : {}),
     ...(op.lang ? { lang: op.lang } : {}),

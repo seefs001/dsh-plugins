@@ -40,6 +40,7 @@ import {
   isDiscoverableDocFileName,
   isRepoMetaDocFileName,
   needsActiveSync,
+  normalizeBaseRef,
   normalizeCwd,
   pruneState,
   queryTasks,
@@ -1845,6 +1846,7 @@ export function apply(ctx) {
             cwd: started.cwd,
             useWorktree: autoStartPlan.useWorktree,
             worktreeCreated: started.worktreeCreated === true,
+            ...(started.baseRef ? { baseRef: started.baseRef } : {}),
             modelSelection: modelSelection ?? null,
             mode: autoStartPlan.mode,
             sentImages: started.sentImages,
@@ -3261,6 +3263,7 @@ export function apply(ctx) {
     if (mode !== 'brief' && mode !== 'blank') {
       throw new OpError('mode must be "brief" or "blank"')
     }
+    const baseRef = normalizeBaseRef(body.baseRef)
     let modelSelection
     if (body.modelSelection !== undefined) {
       const { provider, model, reasoningEffort } = body.modelSelection ?? {}
@@ -3330,7 +3333,10 @@ export function apply(ctx) {
           if (resolved && !('error' in resolved)) targetAgent = resolved.agent
         }
         if (!targetAgent) throw new OpError('Unable to resolve agent for worktree creation', 'worktree_error', 500)
-        await worktrees.create(targetAgent, { name: safeBranchName })
+        await worktrees.create(targetAgent, {
+          name: safeBranchName,
+          ...(baseRef ? { from: baseRef } : {}),
+        })
         worktreeCreated = true
       }
     } catch (setupError) {
@@ -3460,6 +3466,7 @@ export function apply(ctx) {
       sentImages,
       imagesFallback,
       worktreeCreated,
+      ...(worktreeCreated && baseRef ? { baseRef } : {}),
       dispatchedBy,
       deskId,
       dispatchDepth,
@@ -3598,6 +3605,7 @@ export function apply(ctx) {
           sessionContext: started.sessionContext,
           sentImages: started.sentImages,
           imagesFallback: started.imagesFallback,
+          ...(started.baseRef ? { baseRef: started.baseRef } : {}),
         })
       } catch (error) {
         sendOpError(res, error, 'start_session_failed')
@@ -4338,6 +4346,7 @@ export function apply(ctx) {
           autoStart: { type: 'boolean', description: 'run_routine: automatically start a task session using the routine useWorktree and modelSelection defaults (default false).' },
           mode: { type: 'string', enum: ['brief', 'blank'], description: 'run_routine (autoStart): session kickoff mode (brief or blank, default brief).' },
           branchName: { type: 'string', description: 'run_routine (autoStart): optional git worktree branch name override when useWorktree is enabled.' },
+          baseRef: { type: 'string', description: 'run_routine (autoStart): optional git base ref override when useWorktree is enabled.' },
           roleId: { type: 'string', description: 'run_routine (autoStart): optional role id to assign to the started session.' },
           prompt: { type: 'string', description: 'run_routine (autoStart): optional kickoff prompt override when mode is brief.' },
           lang: { type: 'string', enum: ['en', 'zh'], description: 'run_routine (autoStart): kickoff prompt language (en or zh).' },
