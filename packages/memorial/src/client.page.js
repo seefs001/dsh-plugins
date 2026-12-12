@@ -3,8 +3,6 @@ window.__ModuleLoader__.load({
   chunk: 'client.page.js',
   factory(require) {
     const React = require('react')
-    let ReactDOM = null
-    try { ReactDOM = require('react-dom') } catch {}
     const {
       Button, Checkbox, CodeBlock, DiffBlock, DisclosureRow, ImageLightbox, Input, MarkdownText,
       Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip,
@@ -75,8 +73,40 @@ window.__ModuleLoader__.load({
       shareExportShort: 'Export',
       exportIncludeAnn: 'Include annotations',
       exportIncludeDec: 'Include decisions',
+      exportSectionsTitle: 'Content to include',
+      exportPresetAll: 'All content',
+      exportPresetBody: 'Body only',
+      exportPresetBoardCore: 'Cards & overview',
+      exportFormatTitle: 'Export format',
+      exportSelectedCount: '{n} of {total} selected',
+      exportEmptyOmitted: 'No content on this memorial (omitted): {items}',
+      exportNoneSelected: 'Select at least one section to export.',
+      exportFooterHint: 'Applies to every export format above',
+      exportSecMeta: 'Title & status',
+      exportSecMetaDesc: 'Document title, version, status, and timestamp',
+      exportSecBody: 'Main body',
+      exportSecBodyDesc: 'Brief narrative, tables, and diagrams',
+      exportSecComparisons: 'Option comparisons',
+      exportSecEvidence: 'Verification evidence',
+      exportSecDecisions: 'Decisions & choices',
+      exportSecAnnotations: 'Annotations',
+      exportSecAttachments: 'Attachments & references',
+      exportSecRevisionNotes: 'Revision notes',
+      exportSecBoardMap: 'Canvas visual overview',
+      exportSecBoardMapDesc: 'Visual board diagram in HTML, PDF, and PNG',
+      exportSecBoardCards: 'Cards, media & text',
+      exportSecBoardStickies: 'Sticky notes',
+      exportSecBoardShapes: 'Shapes & sketches',
+      exportSecBoardConnections: 'Connections',
+      exportChaptersToggle: 'Filter chapters',
+      exportChaptersSelectAll: 'Select all',
+      exportChaptersClear: 'Clear',
+      exportIntroChapter: 'Overview',
+      exportItemCount: '{n} items',
+      exportItemCountOne: '1 item',
+      exportChapterCount: '{n}/{total} chapters',
       exportCopyMd: 'Copy Markdown',
-      exportCopyMdDesc: 'Copy standalone Markdown text',
+      exportCopyMdDesc: 'Copy selected content as Markdown text',
       exportDownloadMd: 'Export Markdown (.md)',
       exportDownloadMdDesc: 'Download clean Markdown file',
       exportDownloadHtml: 'Export Standalone HTML',
@@ -84,7 +114,7 @@ window.__ModuleLoader__.load({
       exportPdf: 'Export PDF / Print',
       exportPdfDesc: 'Print-formatted pages via browser print',
       exportPng: 'Export Long PNG',
-      exportPngDesc: 'High-DPI image of the full memorial',
+      exportPngDesc: 'High-DPI image of selected content',
       exportingStatus: 'Exporting…',
       exportedMdToast: 'Exported Markdown (.md)',
       exportedHtmlToast: 'Exported standalone HTML',
@@ -261,6 +291,9 @@ window.__ModuleLoader__.load({
       mermaidFit: 'Fit width',
       mermaidActual: '1:1',
       decisionTitle: 'Decision',
+      decisionOptionsTitle: 'Options',
+      decisionDefaultPrompt: 'Choose the preferred option',
+      decisionMultiHint: 'Multi-select',
       decisionLocalHint: 'Select preference, then send back when ready',
       decisionFreezeHint: 'Pick options above, then Approve & Freeze to lock this version.',
       decisionFrozenHint: 'Locked at v{v}. Unfreeze to change options.',
@@ -457,16 +490,48 @@ window.__ModuleLoader__.load({
       shareExportShort: '导出',
       exportIncludeAnn: '包含批注（朱批）',
       exportIncludeDec: '包含待拍板决策',
+      exportSectionsTitle: '选择要保留的内容',
+      exportPresetAll: '全部内容',
+      exportPresetBody: '仅保留正文',
+      exportPresetBoardCore: '仅保留画布内容',
+      exportFormatTitle: '选择导出方式',
+      exportSelectedCount: '已选 {n}/{total} 项',
+      exportEmptyOmitted: '当前无内容（已省略）：{items}',
+      exportNoneSelected: '请至少选择一项要导出的内容。',
+      exportFooterHint: '所选内容范围对全部导出方式生效',
+      exportSecMeta: '标题与状态信息',
+      exportSecMetaDesc: '文档标题、版本、阅批状态与更新时间',
+      exportSecBody: '正文内容',
+      exportSecBodyDesc: '奏折主体论述、表格、图表与核心结论',
+      exportSecComparisons: '方案对比',
+      exportSecEvidence: '验证证据',
+      exportSecDecisions: '待拍板决策',
+      exportSecAnnotations: '朱批批注',
+      exportSecAttachments: '附件与关联材料',
+      exportSecRevisionNotes: '本版修订回应',
+      exportSecBoardMap: '画布总览图',
+      exportSecBoardMapDesc: '在 HTML、PDF 与长图中附带画布全景图',
+      exportSecBoardCards: '内容卡片与文本',
+      exportSecBoardStickies: '便签标注',
+      exportSecBoardShapes: '图形与手绘标注',
+      exportSecBoardConnections: '连线关系',
+      exportChaptersToggle: '按章节筛选',
+      exportChaptersSelectAll: '全选',
+      exportChaptersClear: '清空',
+      exportIntroChapter: '导语与摘要',
+      exportItemCount: '{n} 项',
+      exportItemCountOne: '1 项',
+      exportChapterCount: '{n}/{total} 章节',
       exportCopyMd: '复制 Markdown',
-      exportCopyMdDesc: '复制独立 Markdown 文本',
+      exportCopyMdDesc: '复制所选内容的 Markdown 文本',
       exportDownloadMd: '导出 Markdown (.md)',
-      exportDownloadMdDesc: '下载完整 Markdown 文件',
+      exportDownloadMdDesc: '下载独立的 Markdown 文件',
       exportDownloadHtml: '导出独立 HTML',
       exportDownloadHtmlDesc: '离线单文件，自带明暗切换',
       exportPdf: '导出 PDF / 打印',
-      exportPdfDesc: '调用打印排版生成 PDF',
+      exportPdfDesc: '按所选内容调用打印排版生成 PDF',
       exportPng: '导出长图 PNG',
-      exportPngDesc: '高清长图（适配当前主题）',
+      exportPngDesc: '按所选内容生成高清长图（适配当前主题）',
       exportingStatus: '导出中…',
       exportedMdToast: '已导出 Markdown (.md)',
       exportedHtmlToast: '已导出独立 HTML',
@@ -643,6 +708,9 @@ window.__ModuleLoader__.load({
       mermaidFit: '适应宽度',
       mermaidActual: '原尺寸',
       decisionTitle: '待决策',
+      decisionOptionsTitle: '待选方案',
+      decisionDefaultPrompt: '请选择倾向的方案',
+      decisionMultiHint: '可多选',
       decisionLocalHint: '选择方案后，点「发回修改」。',
       decisionFreezeHint: '选定方案后可一键拍板并冻结，锁定当前版本。',
       decisionFrozenHint: '已随 v{v} 冻结锁定，解冻后可修改选项。',
@@ -797,6 +865,10 @@ window.__ModuleLoader__.load({
     const STORAGE_SIDEBAR_COLLAPSED = 'dsh.memorial.sidebarCollapsed'
     const STORAGE_SIDEBAR_WIDTH = 'dsh.memorial.sidebarWidth'
     const STORAGE_INBOX_GROUP = 'dsh-memorial-inbox-group'
+    const STORAGE_EXPORT_SECTIONS = 'dsh.memorial.exportSections'
+    const DOC_EXPORT_KEYS = ['meta', 'revisionNotes', 'body', 'comparisons', 'evidence', 'attachments', 'decisions', 'annotations']
+    const BOARD_EXPORT_KEYS = ['meta', 'boardMap', 'boardCards', 'boardStickies', 'boardShapes', 'boardConnections']
+    const BOARD_NODE_EXPORT_KEYS = ['boardCards', 'boardStickies', 'boardShapes', 'boardConnections']
     const MERMAID_ALIGN_DEFAULT = 'center'
     const MERMAID_ALIGNS = ['left', 'center', 'right']
     const MERMAID_ALIGN_PRESETS = [
@@ -915,6 +987,198 @@ window.__ModuleLoader__.load({
         if (value == null) localStorage.removeItem(key)
         else localStorage.setItem(key, String(value))
       } catch {}
+    }
+
+    function defaultExportKindPrefs(keys) {
+      const out = {}
+      for (const key of keys) out[key] = true
+      return out
+    }
+
+    function readStoredExportPrefs() {
+      const defaults = {
+        doc: defaultExportKindPrefs(DOC_EXPORT_KEYS),
+        board: defaultExportKindPrefs(BOARD_EXPORT_KEYS),
+      }
+      if (typeof localStorage === 'undefined') return defaults
+      try {
+        const raw = localStorage.getItem(STORAGE_EXPORT_SECTIONS)
+        if (!raw) return defaults
+        const parsed = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object') return defaults
+        if (parsed.doc && typeof parsed.doc === 'object') {
+          for (const key of DOC_EXPORT_KEYS) {
+            if (typeof parsed.doc[key] === 'boolean') defaults.doc[key] = parsed.doc[key]
+          }
+        }
+        if (parsed.board && typeof parsed.board === 'object') {
+          for (const key of BOARD_EXPORT_KEYS) {
+            if (typeof parsed.board[key] === 'boolean') defaults.board[key] = parsed.board[key]
+          }
+        }
+      } catch {}
+      return defaults
+    }
+
+    function writeStoredExportPrefs(kind, patch) {
+      const current = readStoredExportPrefs()
+      const keys = kind === 'board' ? BOARD_EXPORT_KEYS : DOC_EXPORT_KEYS
+      const nextKind = { ...current[kind] }
+      for (const key of keys) {
+        if (typeof patch?.[key] === 'boolean') nextKind[key] = patch[key]
+      }
+      writeStored(STORAGE_EXPORT_SECTIONS, JSON.stringify({ ...current, [kind]: nextKind }))
+    }
+
+    function stripExportInlineTitle(raw) {
+      return String(raw ?? '')
+        .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/[*_`~]/g, '')
+        .replace(/<[^>]+>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    }
+
+    function extractExportBodyChapters(memorial, revision, t) {
+      const rawBody = stripLeadingH1(revision?.body || '', memorial?.title || '')
+      const cleanBody = String(rawBody ?? '').replace(/\r\n?/g, '\n').trim()
+      const introTitle = t('exportIntroChapter')
+      const chapters = []
+      if (cleanBody) {
+        const lines = cleanBody.split('\n')
+        const markers = []
+        let fence = null
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i]
+          const fm = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+          if (fm) {
+            if (!fence) fence = fm[1][0]
+            else if (line.trim().startsWith(fence.repeat(3))) fence = null
+            continue
+          }
+          if (fence) continue
+          const hm = /^ {0,3}(#{2,3})[ \t]+(.+?)[ \t]*#*$/.exec(line)
+          if (hm) markers.push({ lineIdx: i, level: hm[1].length, rawTitle: hm[2].trim() })
+        }
+        const h2Markers = markers.filter(m => m.level === 2)
+        const h3Markers = markers.filter(m => m.level === 3)
+        const chosen = h2Markers.length > 0 ? h2Markers : (h3Markers.length >= 2 ? h3Markers : [])
+        if (chosen.length === 0) {
+          chapters.push({ id: 'body-main', title: introTitle, isIntro: true })
+        } else {
+          const introText = lines.slice(0, chosen[0].lineIdx).join('\n').trim()
+          if (introText) chapters.push({ id: 'body-intro', title: introTitle, isIntro: true })
+          for (let idx = 0; idx < chosen.length; idx += 1) {
+            const start = chosen[idx].lineIdx
+            const end = idx + 1 < chosen.length ? chosen[idx + 1].lineIdx : lines.length
+            const block = lines.slice(start, end).join('\n').trim()
+            if (!block) continue
+            chapters.push({
+              id: `body-h-${idx}`,
+              title: stripExportInlineTitle(chosen[idx].rawTitle) || chosen[idx].rawTitle,
+              isIntro: false,
+            })
+          }
+        }
+      } else if (revision?.summary && (revision.summary.conclusion || revision.summary.impact || revision.summary.unverified)) {
+        chapters.push({ id: 'body-summary', title: introTitle, isIntro: true })
+      }
+      const sections = Array.isArray(revision?.sections) ? revision.sections : []
+      for (const sec of sections) {
+        if (!sec || sec.type !== 'markdown' || !sec.body) continue
+        if (!cleanBody || !cleanBody.includes(sec.body.slice(0, 40))) {
+          chapters.push({
+            id: `sec-md-${sec.id}`,
+            title: sec.title || 'Section',
+            isIntro: false,
+          })
+        }
+      }
+      return { cleanBody, chapters }
+    }
+
+    function analyzeMemorialExport(memorial, revision, viewedVersion, t) {
+      if (memorial?.kind === 'board') {
+        const nodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+        const cardCount = nodes.filter(n => ['markdown', 'text', 'image', 'canvas'].includes(n?.type)).length
+        const stickyCount = nodes.filter(n => n?.type === 'sticky').length
+        const shapeCount = nodes.filter(n => ['rect', 'ellipse', 'freehand'].includes(n?.type)).length
+        const connCount = nodes.filter(n => n?.type === 'arrow' || n?.type === 'line').length
+        const allItems = [
+          { id: 'meta', label: t('exportSecMeta'), desc: t('exportSecMetaDesc'), count: 1, showCount: false, empty: false, showInEmptyHint: false },
+          { id: 'boardMap', label: t('exportSecBoardMap'), desc: t('exportSecBoardMapDesc'), count: nodes.length, showCount: false, empty: nodes.length === 0, showInEmptyHint: false },
+          { id: 'boardCards', label: t('exportSecBoardCards'), desc: '', count: cardCount, showCount: true, empty: cardCount === 0, showInEmptyHint: true },
+          { id: 'boardStickies', label: t('exportSecBoardStickies'), desc: '', count: stickyCount, showCount: true, empty: stickyCount === 0, showInEmptyHint: true },
+          { id: 'boardShapes', label: t('exportSecBoardShapes'), desc: '', count: shapeCount, showCount: true, empty: shapeCount === 0, showInEmptyHint: true },
+          { id: 'boardConnections', label: t('exportSecBoardConnections'), desc: '', count: connCount, showCount: true, empty: connCount === 0, showInEmptyHint: true },
+        ]
+        return {
+          kind: 'board',
+          items: allItems.filter(it => !it.empty),
+          omittedEmptyLabels: allItems.filter(it => it.empty && it.showInEmptyHint).map(it => it.label),
+          bodyChapters: [],
+        }
+      }
+
+      const { cleanBody, chapters } = extractExportBodyChapters(memorial, revision, t)
+      const sections = Array.isArray(revision?.sections) ? revision.sections : []
+      const evidence = Array.isArray(revision?.evidence) ? revision.evidence : []
+      const compCount = sections.filter(sec => sec?.type === 'comparison' && Array.isArray(sec.candidates) && sec.candidates.length > 0).length
+      const explicitEvSecs = sections.filter(sec => sec?.type === 'evidence-list')
+      let evCount = 0
+      if (evidence.length > 0) {
+        if (explicitEvSecs.length > 0) {
+          for (const sec of explicitEvSecs) {
+            const idSet = new Set(sec.evidenceIds ?? [])
+            evCount += idSet.size > 0 ? evidence.filter(e => idSet.has(e.id)).length : evidence.length
+          }
+        } else if (!cleanBody || !cleanBody.includes(String(evidence[0]?.claim || '').slice(0, 32))) {
+          evCount = evidence.length
+        }
+      }
+      const decCount = sections.filter(sec => sec?.type === 'decision' && Array.isArray(sec.options) && sec.options.length > 0).length
+      const annCount = (memorial?.annotations ?? []).filter(a => a && a.observedVersion === viewedVersion).length
+      const attCount = Array.isArray(revision?.attachments) ? revision.attachments.length : 0
+      const revNoteCount = revision && revision.version > 1 && Array.isArray(revision.addressedAnnotations)
+        ? revision.addressedAnnotations.length
+        : 0
+
+      const allItems = [
+        { id: 'meta', label: t('exportSecMeta'), desc: t('exportSecMetaDesc'), count: 1, showCount: false, empty: false, showInEmptyHint: false },
+        { id: 'revisionNotes', label: t('exportSecRevisionNotes'), desc: '', count: revNoteCount, showCount: true, empty: revNoteCount === 0, showInEmptyHint: false },
+        { id: 'body', label: t('exportSecBody'), desc: t('exportSecBodyDesc'), count: chapters.length, showCount: false, empty: chapters.length === 0, showInEmptyHint: false },
+        { id: 'comparisons', label: t('exportSecComparisons'), desc: '', count: compCount, showCount: true, empty: compCount === 0, showInEmptyHint: false },
+        { id: 'evidence', label: t('exportSecEvidence'), desc: '', count: evCount, showCount: true, empty: evCount === 0, showInEmptyHint: false },
+        { id: 'attachments', label: t('exportSecAttachments'), desc: '', count: attCount, showCount: true, empty: attCount === 0, showInEmptyHint: true },
+        { id: 'decisions', label: t('exportSecDecisions'), desc: '', count: decCount, showCount: true, empty: decCount === 0, showInEmptyHint: true },
+        { id: 'annotations', label: t('exportSecAnnotations'), desc: '', count: annCount, showCount: true, empty: annCount === 0, showInEmptyHint: true },
+      ]
+      return {
+        kind: 'doc',
+        items: allItems.filter(it => !it.empty),
+        omittedEmptyLabels: allItems.filter(it => it.empty && it.showInEmptyHint).map(it => it.label),
+        bodyChapters: chapters,
+      }
+    }
+
+    function initExportSelectionForAnalysis(analysis) {
+      const stored = readStoredExportPrefs()[analysis.kind]
+      const next = { ...stored }
+      const availableIds = new Set(analysis.items.map(it => it.id))
+      if (analysis.kind === 'board') {
+        const anyNodeSelected = BOARD_NODE_EXPORT_KEYS.some(k => availableIds.has(k) && next[k])
+        const anyExportable = (availableIds.has('meta') && next.meta) || anyNodeSelected
+        if (!anyExportable) {
+          for (const it of analysis.items) next[it.id] = true
+        }
+      } else {
+        const anySelected = analysis.items.some(it => next[it.id])
+        if (!anySelected) {
+          for (const it of analysis.items) next[it.id] = true
+        }
+      }
+      return next
     }
 
     function normalizeMermaidAlign(raw) {
@@ -3958,6 +4222,246 @@ window.__ModuleLoader__.load({
         })
       }
 
+      function ExportModal({ memorial, revision, viewedVersion, isBoard, busy, onClose, onExport, t }) {
+        const analysis = React.useMemo(
+          () => analyzeMemorialExport(memorial, revision, viewedVersion, t),
+          [memorial, revision, viewedVersion, t],
+        )
+        const [sectionSel, setSectionSel] = React.useState(() => initExportSelectionForAnalysis(analysis))
+        const [selectedChapters, setSelectedChapters] = React.useState(() => analysis.bodyChapters.map(ch => ch.id))
+        const [chaptersOpen, setChaptersOpen] = React.useState(false)
+
+        React.useEffect(() => {
+          void loadExporter().catch(() => {})
+        }, [])
+
+        const chapterSet = React.useMemo(() => new Set(selectedChapters), [selectedChapters])
+        const hasChapters = !isBoard && analysis.bodyChapters.length >= 2
+        const availableIds = React.useMemo(() => new Set(analysis.items.map(it => it.id)), [analysis.items])
+
+        const hasSelectedBoardNode = isBoard
+          && BOARD_NODE_EXPORT_KEYS.some(k => availableIds.has(k) && sectionSel[k])
+
+        const effectiveSections = React.useMemo(() => {
+          const out = {}
+          const keys = isBoard ? BOARD_EXPORT_KEYS : DOC_EXPORT_KEYS
+          for (const key of keys) {
+            if (!availableIds.has(key)) {
+              out[key] = false
+            } else if (key === 'boardMap') {
+              out[key] = Boolean(sectionSel[key] && hasSelectedBoardNode)
+            } else if (key === 'body') {
+              out[key] = Boolean(sectionSel.body && (!hasChapters || selectedChapters.length > 0))
+            } else {
+              out[key] = Boolean(sectionSel[key])
+            }
+          }
+          return out
+        }, [isBoard, availableIds, sectionSel, hasSelectedBoardNode, hasChapters, selectedChapters.length])
+
+        const activeItems = analysis.items
+        const selectedCount = activeItems.filter(it => effectiveSections[it.id]).length
+        const totalCount = activeItems.length
+        const hasExportable = isBoard
+          ? Boolean(effectiveSections.meta || hasSelectedBoardNode)
+          : selectedCount > 0
+
+        const allChaptersSelected = !hasChapters || selectedChapters.length === analysis.bodyChapters.length
+        const isPresetAll = totalCount > 0 && selectedCount === totalCount && allChaptersSelected
+        const hasCorePreset = isBoard ? availableIds.has('boardCards') : availableIds.has('body')
+        const isPresetCore = hasCorePreset && (isBoard
+          ? activeItems.every(it => (it.id === 'boardCards' || it.id === 'boardMap' ? effectiveSections[it.id] : !effectiveSections[it.id]))
+          : (activeItems.every(it => (it.id === 'body' ? effectiveSections.body : !effectiveSections[it.id])) && allChaptersSelected))
+
+        const applyPresetAll = () => {
+          const patch = defaultExportKindPrefs(isBoard ? BOARD_EXPORT_KEYS : DOC_EXPORT_KEYS)
+          setSectionSel(patch)
+          if (hasChapters) setSelectedChapters(analysis.bodyChapters.map(ch => ch.id))
+          writeStoredExportPrefs(analysis.kind, patch)
+        }
+
+        const applyPresetCore = () => {
+          const keys = isBoard ? BOARD_EXPORT_KEYS : DOC_EXPORT_KEYS
+          const patch = {}
+          for (const key of keys) {
+            patch[key] = isBoard ? (key === 'boardCards' || key === 'boardMap') : key === 'body'
+          }
+          setSectionSel(patch)
+          if (hasChapters) setSelectedChapters(analysis.bodyChapters.map(ch => ch.id))
+          writeStoredExportPrefs(analysis.kind, patch)
+        }
+
+        const toggleSection = (id, checked) => {
+          const nextChecked = Boolean(checked)
+          setSectionSel(prev => ({ ...prev, [id]: nextChecked }))
+          writeStoredExportPrefs(analysis.kind, { [id]: nextChecked })
+          if (id === 'body' && nextChecked && hasChapters && selectedChapters.length === 0) {
+            setSelectedChapters(analysis.bodyChapters.map(ch => ch.id))
+          }
+          if (id === 'body' && !nextChecked) {
+            setChaptersOpen(false)
+          }
+        }
+
+        const toggleChapter = (chapterId, checked) => {
+          const nextChecked = Boolean(checked)
+          const set = new Set(selectedChapters)
+          if (nextChecked) set.add(chapterId)
+          else set.delete(chapterId)
+          const nextList = analysis.bodyChapters.map(ch => ch.id).filter(id => set.has(id))
+          setSelectedChapters(nextList)
+          if (nextList.length === 0) {
+            setSectionSel(s => ({ ...s, body: false }))
+            writeStoredExportPrefs('doc', { body: false })
+          } else if (!sectionSel.body) {
+            setSectionSel(s => ({ ...s, body: true }))
+            writeStoredExportPrefs('doc', { body: true })
+          }
+        }
+
+        const selectAllChapters = () => {
+          setSelectedChapters(analysis.bodyChapters.map(ch => ch.id))
+          if (!sectionSel.body) {
+            setSectionSel(s => ({ ...s, body: true }))
+            writeStoredExportPrefs('doc', { body: true })
+          }
+        }
+
+        const clearAllChapters = () => {
+          setSelectedChapters([])
+          setSectionSel(s => ({ ...s, body: false }))
+          writeStoredExportPrefs('doc', { body: false })
+        }
+
+        const triggerExport = kind => {
+          if (busy || !hasExportable) return
+          const payload = {
+            sections: effectiveSections,
+            bodyChapterIds: hasChapters && effectiveSections.body && !allChaptersSelected ? selectedChapters : null,
+          }
+          void onExport(kind, payload)
+        }
+
+        const formatCount = n => (n === 1 ? t('exportItemCountOne') : tf(t, 'exportItemCount', { n }))
+        const exportActions = [
+          { kind: 'copy-md', icon: 'copy', label: t('exportCopyMd'), desc: t('exportCopyMdDesc') },
+          { kind: 'dl-md', icon: 'download', label: t('exportDownloadMd'), desc: t('exportDownloadMdDesc') },
+          { kind: 'dl-html', icon: 'html', label: t('exportDownloadHtml'), desc: t('exportDownloadHtmlDesc') },
+          { kind: 'pdf', icon: 'printer', label: t('exportPdf'), desc: t('exportPdfDesc') },
+          { kind: 'png', icon: 'image', label: t('exportPng'), desc: t('exportPngDesc') },
+        ]
+
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: t('shareExport'),
+          closeLabel: t('close'),
+          className: 'mmp-modal mmp-export-modal',
+          contentClassName: 'mmp-export-modal-ct',
+          footer: h('div', { className: 'mmp-exp-foot' },
+            h('span', { className: 'mmp-caption mmp-ellip' }, busy ? t('exportingStatus') : t('exportFooterHint')),
+            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('close'))),
+        },
+        h('div', { className: 'mmp-exp-body' },
+          h('div', { className: 'mmp-exp-summary' },
+            h('span', { className: 'mmp-exp-doc-title mmp-ellip', title: memorial?.title || '' }, memorial?.title || t('inboxTitle')),
+            h('div', { className: 'mmp-exp-badges' },
+              h(Tag, { tone: 'neutral' }, isBoard ? t('boardTag') : `v${viewedVersion}`),
+              h(Tag, { tone: hasExportable ? 'neutral' : 'warning' }, tf(t, 'exportSelectedCount', { n: selectedCount, total: totalCount })))),
+
+          h('div', { className: 'mmp-exp-card' },
+            h('div', { className: 'mmp-exp-card-head' },
+              h('span', { className: 'mmp-field-lbl' }, t('exportSectionsTitle')),
+              h('div', { className: 'mmp-exp-presets' },
+                h(Button, {
+                  size: 'sm',
+                  variant: isPresetAll ? 'primary' : 'outline',
+                  disabled: busy,
+                  'aria-pressed': isPresetAll,
+                  onClick: applyPresetAll,
+                }, t('exportPresetAll')),
+                hasCorePreset ? h(Button, {
+                  size: 'sm',
+                  variant: isPresetCore ? 'primary' : 'outline',
+                  disabled: busy,
+                  'aria-pressed': isPresetCore,
+                  onClick: applyPresetCore,
+                }, isBoard ? t('exportPresetBoardCore') : t('exportPresetBody')) : null)),
+
+            h('div', { className: 'mmp-exp-list' },
+              activeItems.map(item => {
+                const isBoardMapDisabled = item.id === 'boardMap' && !hasSelectedBoardNode
+                const checked = effectiveSections[item.id]
+                const rightBadge = item.id === 'body' && hasChapters
+                  ? tf(t, 'exportChapterCount', { n: checked ? selectedChapters.length : 0, total: analysis.bodyChapters.length })
+                  : (item.showCount ? formatCount(item.count) : '')
+                return h('div', { key: item.id, className: `mmp-exp-row${isBoardMapDisabled ? ' is-muted' : ''}` },
+                  h('div', { className: 'mmp-exp-row-main' },
+                    h('div', { className: 'mmp-exp-row-chk' },
+                      h(Checkbox, {
+                        checked,
+                        disabled: busy || isBoardMapDisabled,
+                        label: item.label,
+                        onChange: val => toggleSection(item.id, val),
+                      }),
+                      item.desc ? h('span', { className: 'mmp-exp-row-desc' }, item.desc) : null),
+                    rightBadge ? h('span', { className: 'mmp-exp-cnt' }, rightBadge) : null),
+                  item.id === 'body' && hasChapters && checked ? h('div', { className: 'mmp-exp-sub' },
+                    h('div', { className: 'mmp-exp-sub-head' },
+                      h('button', {
+                        type: 'button',
+                        className: 'mmp-exp-sub-toggle',
+                        disabled: busy,
+                        'aria-expanded': chaptersOpen,
+                        onClick: () => setChaptersOpen(v => !v),
+                      },
+                      h(IconChevronDownOutlineRegular, { size: 12, className: `mmp-exp-chev${chaptersOpen ? ' is-open' : ''}` }),
+                      h('span', null, t('exportChaptersToggle')),
+                      h('span', { className: `mmp-exp-sub-ratio${!allChaptersSelected ? ' is-filtered' : ''}` }, `${selectedChapters.length}/${analysis.bodyChapters.length}`)),
+                      chaptersOpen ? h('div', { className: 'mmp-exp-sub-acts' },
+                        !allChaptersSelected ? h('button', {
+                          type: 'button',
+                          className: 'mmp-exp-sub-act',
+                          disabled: busy,
+                          onClick: selectAllChapters,
+                        }, t('exportChaptersSelectAll')) : null,
+                        selectedChapters.length > 0 ? h('button', {
+                          type: 'button',
+                          className: 'mmp-exp-sub-act',
+                          disabled: busy,
+                          onClick: clearAllChapters,
+                        }, t('exportChaptersClear')) : null) : null),
+                    chaptersOpen ? h('div', { className: 'mmp-exp-chapters' },
+                      analysis.bodyChapters.map(ch => h('div', { key: ch.id, className: 'mmp-exp-ch-row' },
+                        h(Checkbox, {
+                          checked: chapterSet.has(ch.id),
+                          disabled: busy,
+                          label: ch.title,
+                          onChange: val => toggleChapter(ch.id, val),
+                        })))) : null) : null)
+              })),
+
+            analysis.omittedEmptyLabels.length > 0 ? h('p', { className: 'mmp-exp-empty-hint' },
+              tf(t, 'exportEmptyOmitted', { items: analysis.omittedEmptyLabels.join(t('exportPresetAll') === '全部内容' ? '、' : ', ') })) : null),
+
+          !hasExportable ? h('p', { className: 'mmp-exp-warn', role: 'status' }, t('exportNoneSelected')) : null,
+
+          h('div', { className: 'mmp-exp-formats' },
+            h('span', { className: 'mmp-field-lbl' }, t('exportFormatTitle')),
+            h('div', { className: 'mmp-export-list' },
+              exportActions.map(act => h('button', {
+                key: act.kind,
+                type: 'button',
+                className: 'mmp-export-item',
+                disabled: busy || !hasExportable,
+                onClick: () => triggerExport(act.kind),
+              },
+              h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: act.icon, size: 14 })),
+              h('span', { className: 'mmp-export-meta' },
+                h('span', { className: 'mmp-export-lbl' }, act.label),
+                h('span', { className: 'mmp-export-desc' }, act.desc))))))))
+      }
+
       function MemorialReader({ memorial, openDocumentEditor, sessionMemorials = [], onSelectSessionMemorial = null, onAfterMarkReviewed = null, rt, onBack, showInboxLink, onExpandSidebar, focusTarget, generatingInfo, newGeneratingInfo = null, t }) {
         const [viewedVersionById, setViewedVersionById] = React.useState({})
         const [diffState, setDiffState] = React.useState(null)
@@ -3965,12 +4469,6 @@ window.__ModuleLoader__.load({
         const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
         const [exportOpen, setExportOpen] = React.useState(false)
         const [exportBusy, setExportBusy] = React.useState(false)
-        const [exportIncludeAnn, setExportIncludeAnn] = React.useState(true)
-        const [exportIncludeDec, setExportIncludeDec] = React.useState(true)
-        const exportWrapRef = React.useRef(null)
-        const exportBtnRef = React.useRef(null)
-        const exportPopRef = React.useRef(null)
-        const [exportPos, setExportPos] = React.useState(null)
         const [confirmClear, setConfirmClear] = React.useState(false)
         const [clearingDrafts, setClearingDrafts] = React.useState(false)
         const [sessionJumpMenuOpen, setSessionJumpMenuOpen] = React.useState(false)
@@ -5407,77 +5905,20 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const closeExport = React.useCallback((restoreFocus = false) => {
-          setExportOpen(false)
-          if (restoreFocus) {
-            const btn = exportBtnRef.current || exportWrapRef.current?.querySelector?.('button')
-            btn?.focus?.({ preventScroll: true })
-          }
-        }, [])
-
-        const updateExportPos = React.useCallback(() => {
-          if (typeof window === 'undefined') return
-          const anchor = exportBtnRef.current || exportWrapRef.current?.querySelector?.('button') || exportWrapRef.current
-          if (!anchor?.getBoundingClientRect) return
-          const rect = anchor.getBoundingClientRect()
-          const vw = window.innerWidth || 0
-          const vh = window.innerHeight || 0
-          const pad = 12
-          const width = Math.min(296, Math.max(200, vw - pad * 2))
-          const popHeight = exportPopRef.current?.offsetHeight || 290
-          let left = rect.right - width
-          left = Math.max(pad, Math.min(left, vw - width - pad))
-          let top = rect.bottom + 6
-          if (vh > 0 && top + popHeight > vh - pad) {
-            const above = rect.top - popHeight - 6
-            top = above >= pad ? above : Math.max(pad, vh - popHeight - pad)
-          }
-          setExportPos({ left: Math.round(left), top: Math.round(top), width: Math.round(width) })
-        }, [])
-
-        React.useLayoutEffect(() => {
-          if (!exportOpen || typeof window === 'undefined') return undefined
-          updateExportPos()
-          window.addEventListener('resize', updateExportPos)
-          window.addEventListener('scroll', updateExportPos, true)
-          return () => {
-            window.removeEventListener('resize', updateExportPos)
-            window.removeEventListener('scroll', updateExportPos, true)
-          }
-        }, [exportOpen, updateExportPos])
-
-        React.useEffect(() => {
-          if (!exportOpen || typeof window === 'undefined') return undefined
-          const onPointerDown = e => {
-            if (exportWrapRef.current?.contains?.(e.target) || exportPopRef.current?.contains?.(e.target)) return
-            closeExport(false)
-          }
-          const onKey = e => {
-            if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-              e.preventDefault()
-              e.stopPropagation()
-              closeExport(true)
-            }
-          }
-          window.addEventListener('pointerdown', onPointerDown, true)
-          window.addEventListener('keydown', onKey, true)
-          return () => {
-            window.removeEventListener('pointerdown', onPointerDown, true)
-            window.removeEventListener('keydown', onKey, true)
-          }
-        }, [exportOpen, closeExport])
-
-        const runExportAction = async kind => {
+        const runExportAction = async (kind, selection = null) => {
           if (exportBusy) return
           setExportBusy(true)
           try {
             const tools = await loadExporter()
             const locale = ctx.locale?.getSnapshot?.()?.active === 'zh' ? 'zh' : 'en'
             const sourceEl = isBoard ? shellRef.current?.querySelector('.mmb-stage') : paperRef.current
+            const sections = selection?.sections ?? null
             const exportOpts = {
               version: viewedVersion,
-              includeAnnotations: exportIncludeAnn,
-              includeDecisions: exportIncludeDec,
+              includeAnnotations: sections ? Boolean(sections.annotations) : true,
+              includeDecisions: sections ? Boolean(sections.decisions) : true,
+              ...(sections ? { sections } : {}),
+              ...(Array.isArray(selection?.bodyChapterIds) ? { bodyChapterIds: selection.bodyChapterIds } : {}),
               mermaidAlign,
               locale,
               sourceEl,
@@ -5965,97 +6406,15 @@ window.__ModuleLoader__.load({
                     'aria-pressed': memorial.reviewStatus === 'done',
                     onClick: () => onMoreSelect('review'),
                   }, memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed')) : null,
-                  h('div', { ref: exportWrapRef, className: 'mmp-export-wrap' },
                   wrapTip(t('shareExport'), h(Button, {
-                    ref: exportBtnRef,
                     size: 'sm',
                     variant: exportOpen ? 'outline' : 'ghost',
                     'aria-label': t('shareExport'),
                     'aria-haspopup': 'dialog',
                     'aria-expanded': exportOpen,
                     icon: h(IconTool, { kind: 'share', size: 14 }),
-                    onClick: () => setExportOpen(v => !v),
+                    onClick: () => setExportOpen(true),
                   }, h('span', { className: 'mmp-hide-sm' }, t('shareExportShort'))), 'bottom'),
-                  exportOpen ? (() => {
-                    const canPortal = Boolean(ReactDOM && typeof ReactDOM.createPortal === 'function' && typeof document !== 'undefined' && document.body)
-                    const popNode = h('div', {
-                      ref: exportPopRef,
-                      className: `mmp-export-pop${canPortal ? ' is-portaled' : ''}`,
-                      role: 'dialog',
-                      'aria-label': t('shareExport'),
-                      style: canPortal
-                        ? (exportPos ? { top: `${exportPos.top}px`, left: `${exportPos.left}px`, width: `${exportPos.width}px` } : { visibility: 'hidden', top: 0, left: 0 })
-                        : undefined,
-                    },
-                    h('div', { className: 'mmp-export-head' },
-                      h('span', { className: 'mmp-export-title' }, t('shareExport')),
-                      exportBusy ? h('span', { className: 'mmp-caption' }, t('exportingStatus')) : null),
-                    !isBoard && (visibleAnns.length > 0 || decisionSections.length > 0) ? h('div', { className: 'mmp-export-opts' },
-                      visibleAnns.length > 0 ? h(Checkbox, {
-                        checked: exportIncludeAnn,
-                        disabled: exportBusy,
-                        label: `${t('exportIncludeAnn')} (${visibleAnns.length})`,
-                        onChange: checked => setExportIncludeAnn(Boolean(checked)),
-                      }) : null,
-                      decisionSections.length > 0 ? h(Checkbox, {
-                        checked: exportIncludeDec,
-                        disabled: exportBusy,
-                        label: `${t('exportIncludeDec')} (${decisionSections.length})`,
-                        onChange: checked => setExportIncludeDec(Boolean(checked)),
-                      }) : null) : null,
-                    h('div', { className: 'mmp-export-list' },
-                      h('button', {
-                        type: 'button',
-                        className: 'mmp-export-item',
-                        disabled: exportBusy,
-                        onClick: () => void runExportAction('copy-md'),
-                      },
-                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'copy', size: 14 })),
-                      h('span', { className: 'mmp-export-meta' },
-                        h('span', { className: 'mmp-export-lbl' }, t('exportCopyMd')),
-                        h('span', { className: 'mmp-export-desc' }, t('exportCopyMdDesc')))),
-                      h('button', {
-                        type: 'button',
-                        className: 'mmp-export-item',
-                        disabled: exportBusy,
-                        onClick: () => void runExportAction('dl-md'),
-                      },
-                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'download', size: 14 })),
-                      h('span', { className: 'mmp-export-meta' },
-                        h('span', { className: 'mmp-export-lbl' }, t('exportDownloadMd')),
-                        h('span', { className: 'mmp-export-desc' }, t('exportDownloadMdDesc')))),
-                      h('button', {
-                        type: 'button',
-                        className: 'mmp-export-item',
-                        disabled: exportBusy,
-                        onClick: () => void runExportAction('dl-html'),
-                      },
-                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'html', size: 14 })),
-                      h('span', { className: 'mmp-export-meta' },
-                        h('span', { className: 'mmp-export-lbl' }, t('exportDownloadHtml')),
-                        h('span', { className: 'mmp-export-desc' }, t('exportDownloadHtmlDesc')))),
-                      h('button', {
-                        type: 'button',
-                        className: 'mmp-export-item',
-                        disabled: exportBusy,
-                        onClick: () => void runExportAction('pdf'),
-                      },
-                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'printer', size: 14 })),
-                      h('span', { className: 'mmp-export-meta' },
-                        h('span', { className: 'mmp-export-lbl' }, t('exportPdf')),
-                        h('span', { className: 'mmp-export-desc' }, t('exportPdfDesc')))),
-                      h('button', {
-                        type: 'button',
-                        className: 'mmp-export-item',
-                        disabled: exportBusy,
-                        onClick: () => void runExportAction('png'),
-                      },
-                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'image', size: 14 })),
-                      h('span', { className: 'mmp-export-meta' },
-                        h('span', { className: 'mmp-export-lbl' }, t('exportPng')),
-                        h('span', { className: 'mmp-export-desc' }, t('exportPngDesc'))))))
-                    return canPortal ? ReactDOM.createPortal(popNode, document.body) : popNode
-                  })() : null),
                 h(Menu, {
                   open: moreMenuOpen,
                   onClose: () => setMoreMenuOpen(false),
@@ -6379,41 +6738,63 @@ window.__ModuleLoader__.load({
                           }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))))
                   }))) : null,
 
-              decisionSections.length > 0 ? h('div', { className: 'mmp-decisions' },
+              decisionSections.length > 0 ? h('section', { className: 'mmp-decisions', 'aria-label': t('decisionTitle') },
                 decisionSections.map(sec => {
                   const picked = Array.isArray(pickedDraft?.[sec.id]) ? pickedDraft[sec.id] : []
+                  const rawTitle = typeof sec.title === 'string' ? sec.title.trim() : ''
+                  const titleText = !rawTitle || rawTitle.toLowerCase() === 'options' ? t('decisionOptionsTitle') : rawTitle
+                  const rawPrompt = typeof sec.prompt === 'string' ? sec.prompt.trim() : ''
+                  const promptText = !rawPrompt || rawPrompt.toLowerCase() === 'choose the preferred option'
+                    ? t('decisionDefaultPrompt')
+                    : rawPrompt
                   return h('div', { key: sec.id, className: 'mmp-dec-block' },
-                    h('div', { className: 'mmp-row mmp-wrap' },
-                      h('strong', null, sec.title || t('decisionTitle')),
-                      h('span', { className: 'mmp-caption' }, sec.prompt || t('decisionLocalHint'))),
-                    h('div', { className: 'mmp-dec-opts' },
-                      sec.options.map(opt => {
-                        const selected = picked.includes(opt.id)
-                        return h(Button, {
-                          key: opt.id,
-                          size: 'sm',
-                          variant: selected ? 'primary' : 'outline',
-                          disabled: isFrozen || freezeBusy,
-                          'aria-pressed': selected,
-                          icon: selected ? h(IconCheckOutlineRegular, { size: 13 }) : undefined,
-                          onClick: () => {
-                            if (isFrozen) return
-                            const next = sec.multiSelect
-                              ? (selected ? picked.filter(id => id !== opt.id) : [...picked, opt.id])
-                              : (selected ? [] : [opt.id])
-                            setPickedDraft(prev => {
-                              const updated = { ...prev }
-                              if (next.length === 0) delete updated[sec.id]
-                              else updated[sec.id] = next
-                              return updated
-                            })
-                            void tryEdit({ action: 'set_picked_options', sectionId: sec.id, optionIds: next })
-                          },
-                        }, opt.title, opt.recommended ? ` · ${t('decisionRecommended')}` : '')
-                      })))
+                    h('div', { className: 'mmp-dec-head' },
+                      h('div', { className: 'mmp-dec-head-row' },
+                        h('h3', { className: 'mmp-dec-title' }, titleText),
+                        sec.multiSelect ? h('span', { className: 'mmp-dec-mode' }, t('decisionMultiHint')) : null),
+                      promptText ? h('p', { className: 'mmp-dec-prompt' }, promptText) : null),
+                    h('div', {
+                      className: 'mmp-dec-opts',
+                      role: sec.multiSelect ? 'group' : 'radiogroup',
+                      'aria-label': titleText,
+                    },
+                    sec.options.map(opt => {
+                      const selected = picked.includes(opt.id)
+                      const optDesc = typeof opt.description === 'string' ? opt.description.trim() : ''
+                      return h('button', {
+                        key: opt.id,
+                        type: 'button',
+                        className: `mmp-dec-opt${selected ? ' is-selected' : ''}`,
+                        role: sec.multiSelect ? 'checkbox' : 'radio',
+                        'aria-checked': selected,
+                        disabled: isFrozen || freezeBusy,
+                        onClick: () => {
+                          if (isFrozen) return
+                          const next = sec.multiSelect
+                            ? (selected ? picked.filter(id => id !== opt.id) : [...picked, opt.id])
+                            : (selected ? [] : [opt.id])
+                          setPickedDraft(prev => {
+                            const updated = { ...prev }
+                            if (next.length === 0) delete updated[sec.id]
+                            else updated[sec.id] = next
+                            return updated
+                          })
+                          void tryEdit({ action: 'set_picked_options', sectionId: sec.id, optionIds: next })
+                        },
+                      },
+                      h('span', {
+                        className: `mmp-dec-ind ${sec.multiSelect ? 'is-check' : 'is-radio'}${selected ? ' is-selected' : ''}`,
+                        'aria-hidden': true,
+                      }, sec.multiSelect && selected ? h(IconCheckOutlineRegular, { size: 11 }) : null),
+                      h('span', { className: 'mmp-dec-copy' },
+                        h('span', { className: 'mmp-dec-line' },
+                          h('span', { className: 'mmp-dec-opt-title' }, opt.title),
+                          opt.recommended ? h('span', { className: 'mmp-dec-rec' }, t('decisionRecommended')) : null),
+                        optDesc ? h('span', { className: 'mmp-dec-opt-desc' }, optDesc) : null))
+                    })))
                 }),
                 h('div', { className: 'mmp-dec-foot' },
-                  h('span', { className: 'mmp-caption' },
+                  h('span', { className: 'mmp-dec-foot-hint' },
                     isFrozen
                       ? tf(t, 'decisionFrozenHint', { v: frozenVer })
                       : t('decisionFreezeHint')),
@@ -6421,6 +6802,7 @@ window.__ModuleLoader__.load({
                     ? h(Button, {
                       size: 'sm',
                       variant: 'outline',
+                      className: 'mmp-dec-cta',
                       disabled: freezeBusy,
                       icon: h(IconTool, { kind: 'unlock', size: 13 }),
                       onClick: () => void handleUnfreeze(),
@@ -6428,6 +6810,7 @@ window.__ModuleLoader__.load({
                     : h(Button, {
                       size: 'sm',
                       variant: 'primary',
+                      className: 'mmp-dec-cta',
                       disabled: freezeBusy,
                       icon: h(IconCheckCircleOutlineRegular, { size: 13 }),
                       onClick: () => void handleFreeze(),
@@ -6846,6 +7229,18 @@ window.__ModuleLoader__.load({
               setReaderCtx(null)
               readerCtxModel.handlers.get(id)?.()
             },
+          }) : null,
+
+          exportOpen ? h(ExportModal, {
+            key: `${memorial.id}:${viewedVersion}:${isBoard ? 'board' : 'doc'}`,
+            memorial,
+            revision,
+            viewedVersion,
+            isBoard,
+            busy: exportBusy,
+            onClose: () => { if (!exportBusy) setExportOpen(false) },
+            onExport: runExportAction,
+            t,
           }) : null,
 
           renameTarget ? h(RenameModal, {
@@ -8274,10 +8669,10 @@ window.__ModuleLoader__.load({
 .mmp-diff-host{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;overflow:hidden}
 .mmp-diff-host.is-conv{flex:1 0 auto;min-height:auto;overflow:visible}
 .mmp-board-loading{display:flex;align-items:center;justify-content:center;flex:1 1 auto;color:var(--dsw-alias-label-tertiary);font-size:13px}
-.mmp-doc-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px 32px calc(156px + env(safe-area-inset-bottom))}
+.mmp-doc-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px 32px calc(184px + env(safe-area-inset-bottom))}
 .mmp-doc-scroll.has-float-bar{padding-top:58px}
-.mmp-doc-scroll.is-conv{flex:0 0 auto;overflow:visible;padding-bottom:calc(200px + env(safe-area-inset-bottom))}
-.mmp-paper{position:relative;width:100%;max-width:920px;margin:0 auto;padding:10px 16px 110px;min-height:100%;box-sizing:border-box}
+.mmp-doc-scroll.is-conv{flex:0 0 auto;overflow:visible;padding-bottom:calc(224px + env(safe-area-inset-bottom))}
+.mmp-paper{position:relative;width:100%;max-width:920px;margin:0 auto;padding:10px 16px 136px;min-height:100%;box-sizing:border-box}
 .mmp-paper.is-drawing,.mmp-paper.is-resizing{user-select:none;-webkit-user-select:none}
 .mmp-paper.is-drag-over{outline:1.5px dashed var(--dsw-alias-state-business-primary);outline-offset:-4px;border-radius:var(--dsw-radius-md,12px)}
 .mmp-drop-banner{position:sticky;top:64px;z-index:26;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 16px;margin-bottom:12px;border:1px dashed var(--dsw-alias-state-business-primary);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-business-primary);font-size:13px;font-weight:500;pointer-events:none}
@@ -8348,10 +8743,36 @@ window.__ModuleLoader__.load({
 .mmp-svg-img-wrap{display:flex;justify-content:center;overflow-x:auto}
 .mmp-svg-img{max-width:100%;height:auto}
 
-.mmp-decisions{display:flex;flex-direction:column;gap:12px;margin-top:12px;padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.mmp-dec-block{display:flex;flex-direction:column;gap:8px}
-.mmp-dec-opts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mmp-dec-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.mmp-decisions{display:flex;flex-direction:column;gap:16px;margin:20px 0 12px;padding:18px 20px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,14px);background:var(--dsw-alias-bg-layer-1)}
+.mmp-dec-block{display:flex;flex-direction:column;gap:10px;min-width:0}
+.mmp-dec-block+.mmp-dec-block{padding-top:14px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.mmp-dec-head{display:flex;flex-direction:column;gap:3px;min-width:0}
+.mmp-dec-head-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.mmp-dec-title{margin:0;font-size:14.5px;font-weight:600;line-height:1.4;color:var(--dsw-alias-label-primary)}
+.mmp-dec-mode{display:inline-flex;align-items:center;height:19px;padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:500;line-height:1;white-space:nowrap}
+.mmp-dec-prompt{margin:0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.mmp-dec-opts{display:flex;flex-direction:column;gap:8px;width:100%;min-width:0}
+.mmp-dec-opt{display:flex;align-items:flex-start;gap:12px;width:100%;min-width:0;box-sizing:border-box;height:auto;min-height:44px;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,box-shadow 120ms ease}
+.mmp-dec-opt.is-selected{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary,var(--dsw-alias-interactive-bg-hover));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary) 40%,transparent)}
+.mmp-dec-opt:disabled{cursor:default}
+.mmp-dec-opt:disabled:not(.is-selected){opacity:.62}
+.mmp-dec-opt:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.mmp-dec-ind{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-top:3px;box-sizing:border-box;border:1.5px solid var(--dsw-alias-border-l4);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-on-color,var(--dsw-alias-label-primary-foreground));transition:background-color 120ms ease,border-color 120ms ease}
+.mmp-dec-ind.is-radio{border-radius:999px}
+.mmp-dec-ind.is-radio::after{content:'';width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-label-on-color,var(--dsw-alias-label-primary-foreground));opacity:0;transform:scale(.5);transition:opacity 120ms ease,transform 120ms ease}
+.mmp-dec-ind.is-check{border-radius:var(--dsw-radius-xs,4px)}
+.mmp-dec-ind.is-selected{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-primary)}
+.mmp-dec-ind.is-radio.is-selected::after{opacity:1;transform:scale(1)}
+.mmp-dec-copy{display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-width:0}
+.mmp-dec-line{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+.mmp-dec-opt-title{flex:1 1 auto;min-width:0;font-size:13.5px;font-weight:500;line-height:1.55;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;word-break:break-word}
+.mmp-dec-opt.is-selected .mmp-dec-opt-title{font-weight:600}
+.mmp-dec-rec{flex:none;display:inline-flex;align-items:center;height:20px;margin-top:1px;padding:0 7px;border-radius:999px;background:var(--dsw-alias-state-business-tertiary,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-state-business-primary);font-size:11px;font-weight:500;line-height:1;white-space:nowrap}
+.mmp-dec-opt.is-selected .mmp-dec-rec{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent)}
+.mmp-dec-opt-desc{display:block;font-size:12.5px;line-height:1.55;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;white-space:pre-wrap}
+.mmp-dec-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:14px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.mmp-dec-foot-hint{flex:1 1 200px;min-width:0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.mmp-dec-cta{flex:none;white-space:nowrap}
 .mmp-att-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .mmp-att-diff{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill)}
 
@@ -8452,19 +8873,49 @@ window.__ModuleLoader__.load({
 [role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:100%}
 [role="dialog"].mmp-modal.mmp-modal-sm{width:min(420px,100%)}
 [role="dialog"].mmp-modal.mmp-modal-lg{width:min(960px,100%)}
+[role="dialog"].mmp-modal.mmp-export-modal{width:min(540px,100%)}
+.mmp-export-modal-ct{flex:1 1 auto;min-height:0;overflow:hidden}
+.mmp-export-modal-ct>:first-child{flex:none}
+.mmp-export-modal-ct>:not(:first-child):last-child{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-block:2px}
+.mmp-export-modal-ct+*{flex:none}
 .mmp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 .mmp-editor-host{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
 .mmp-editor-loading{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;font-size:13px;color:var(--dsw-alias-label-secondary)}
-.mmp-export-wrap{position:relative;display:inline-flex}
-.mmp-export-pop{box-sizing:border-box;position:absolute;top:calc(100% + 6px);right:0;z-index:60;width:min(296px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
-.mmp-export-pop.is-portaled{position:fixed;right:auto;z-index:60}
-.mmp-export-pop *{box-sizing:border-box}
-.mmp-export-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
-.mmp-export-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.mmp-export-opts{display:flex;flex-direction:column;gap:6px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
-.mmp-export-list{display:flex;flex-direction:column;gap:2px;padding:5px}
-.mmp-export-item{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
-.mmp-export-item:disabled{opacity:.55;cursor:default}
+.mmp-exp-body{display:flex;flex-direction:column;gap:14px}
+.mmp-exp-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+.mmp-exp-doc-title{flex:1 1 180px;min-width:0;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
+.mmp-exp-badges{display:inline-flex;align-items:center;gap:6px;flex:none}
+.mmp-exp-card{display:flex;flex-direction:column;gap:10px;padding:12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill)}
+.mmp-exp-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mmp-exp-presets{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mmp-exp-list{display:flex;flex-direction:column;gap:8px}
+.mmp-exp-row{display:flex;flex-direction:column;gap:6px;min-width:0}
+.mmp-exp-row.is-muted{opacity:.55}
+.mmp-exp-row-main{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}
+.mmp-exp-row-chk{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.mmp-exp-row-desc{padding-left:24px;font-size:11.5px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}
+.mmp-exp-cnt{flex:none;font-size:11.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.mmp-exp-sub{margin-left:8px;padding-left:14px;border-left:1.5px solid var(--dsw-alias-border-l2);display:flex;flex-direction:column;gap:6px}
+.mmp-exp-sub-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mmp-exp-sub-toggle{display:inline-flex;align-items:center;gap:5px;padding:3px 6px;margin-left:-6px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.mmp-exp-sub-toggle:disabled{opacity:.55;cursor:default}
+.mmp-exp-sub-toggle:focus-visible,.mmp-exp-sub-act:focus-visible,.mmp-export-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.mmp-exp-chev{flex:none;transform:rotate(-90deg);transition:transform .14s ease}
+.mmp-exp-chev.is-open{transform:rotate(0deg)}
+.mmp-exp-sub-ratio{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
+.mmp-exp-sub-ratio.is-filtered{color:var(--dsw-alias-state-business-primary);font-weight:600}
+.mmp-exp-sub-acts{display:inline-flex;align-items:center;gap:6px}
+.mmp-exp-sub-act{padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;cursor:pointer}
+.mmp-exp-sub-act:disabled{opacity:.55;cursor:default}
+.mmp-exp-chapters{display:flex;flex-direction:column;gap:5px;padding:2px 0 4px}
+.mmp-exp-ch-row{min-width:0}
+.mmp-exp-empty-hint{margin:2px 0 0;padding-top:8px;border-top:.5px solid var(--dsw-alias-border-l1);font-size:11.5px;line-height:1.45;color:var(--dsw-alias-label-tertiary)}
+.mmp-exp-warn{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-warn-primary);font-size:12px;line-height:1.45}
+.mmp-exp-formats{display:flex;flex-direction:column;gap:8px}
+.mmp-exp-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0}
+.mmp-export-list{display:flex;flex-direction:column;gap:4px}
+.mmp-export-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
+.mmp-export-item:disabled{opacity:.5;cursor:default}
 .mmp-export-ico{flex:none;width:28px;height:28px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);display:inline-flex;align-items:center;justify-content:center}
 .mmp-export-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
 .mmp-export-lbl{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
@@ -8500,7 +8951,8 @@ span.mmp-sel-menu,.mmp-set-ctrl>*{display:flex;width:100%;min-width:0}
 .mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 @media (hover:hover){
-  .mmp-group-head:hover,.mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover,.mmp-export-item:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-group-head:hover,.mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover,.mmp-export-item:not(:disabled):hover,.mmp-exp-sub-toggle:not(:disabled):hover,.mmp-exp-sub-act:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-exp-sub-toggle:not(:disabled):hover,.mmp-exp-sub-act:not(:disabled):hover{color:var(--dsw-alias-label-primary)}
   .mmp-margin-card:not(.is-editing):hover{background:var(--dsw-alias-bg-layer-2)}
   .mmp-margin-acts{opacity:0}
   .mmp-margin-card:hover .mmp-margin-acts,.mmp-margin-card.is-active .mmp-margin-acts,.mmp-margin-card:focus-within .mmp-margin-acts{opacity:1}
@@ -8509,6 +8961,8 @@ span.mmp-sel-menu,.mmp-set-ctrl>*{display:flex;width:100%;min-width:0}
   .mmp-pin-badge:hover{transform:scale(1.12)}
   .mmp-width-rail:hover::after,.mmp-side-resizer:hover::after{background:var(--dsw-alias-border-l2)}
   .mmp-task-chip:hover,.mmp-task-more:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}
+  .mmp-dec-opt:not(:disabled):not(.is-selected):hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}
+  .mmp-dec-opt:not(:disabled):not(.is-selected):hover .mmp-dec-ind{border-color:var(--dsw-alias-label-secondary)}
 }
 .mmp-task-group{display:inline-flex;align-items:center;gap:3px;min-width:0}
 .mmp-task-chip,.mmp-task-more{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;line-height:16px;white-space:nowrap;cursor:pointer;min-width:0;overflow:hidden}
@@ -8549,6 +9003,10 @@ span.mmp-sel-menu,.mmp-set-ctrl>*{display:flex;width:100%;min-width:0}
   .mmp-frozen-strip{padding:7px 10px}
   .mmp-assets-grid{grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr))}
   .mmp-reply-input-wrap{flex:1 1 140px}
+  .mmp-decisions{padding:14px 12px;gap:12px}
+  .mmp-dec-opt{padding:10px 12px;gap:10px}
+  .mmp-dec-foot{flex-direction:column;align-items:stretch;gap:10px}
+  .mmp-dec-cta{width:100%}
 }
 @media (max-width:768px){
   .mmp-inbox-frame{height:min(100%,100dvh)}
@@ -8561,6 +9019,9 @@ span.mmp-sel-menu,.mmp-set-ctrl>*{display:flex;width:100%;min-width:0}
 }
 @media (pointer:coarse){
   .mmp-side-actions button,.mmp-doc-topbar button,.mmp-reply-bar button,.mmp-side-controls button,.mmp-set-head button{min-width:36px;min-height:36px}
+  .mmp-export-item{min-height:44px}
+  .mmp-dec-opt{min-height:48px}
+  .mmp-exp-sub-toggle,.mmp-exp-sub-act{min-height:32px}
   .mmp-align-btn{min-width:30px;min-height:30px}
   .mmp-width-rail,.mmp-side-resizer{display:none}
   .mmp-margin-acts{opacity:1}

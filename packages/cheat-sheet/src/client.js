@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, HoverCard, InspectButton, Menu, TextShimmer, Tooltip,
+      Button, DisclosureRow, HoverCard, HoverCardGroup, InspectButton, Menu, TextShimmer, Tooltip,
       IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
       IconEyeOutlineRegular, IconRightUpOutlineRegular, IconSkillOutlineRegular,
       IconSparkleRegular,
@@ -1282,42 +1282,51 @@ window.__ModuleLoader__.load({
             props.dismissOverlay?.()
           }
 
-          return h('div', { className: 'dcs-sp', 'data-cheat-sheet-section': '' },
-            h('ul', { className: 'dcs-sp-list' },
-              visibleRows.map(row => {
-                const dotCls = row.kind === 'sticky' ? 'is-sticky' : row.kind === 'manual' ? 'is-manual' : 'is-auto'
-                const mainBtn = h('button', {
+          const listEl = h('ul', { className: 'dcs-sp-list' },
+            visibleRows.map(row => {
+              const dotCls = row.kind === 'sticky' ? 'is-sticky' : row.kind === 'manual' ? 'is-manual' : 'is-auto'
+              const mainBtn = h('button', {
+                type: 'button',
+                className: 'dcs-sp-row',
+                onClick: () => openRow(row.name),
+              },
+              h('span', { className: 'dcs-sp-icon', 'data-row-part': 'icon', 'aria-hidden': true },
+                h('span', { className: `dcs-sp-dot ${dotCls}` })),
+              h('span', { className: 'dcs-sp-lines', 'data-row-part': 'lines' },
+                h('span', { className: 'dcs-sp-title' }, `/${row.name}`),
+                row.detail ? h('span', { className: 'dcs-sp-detail' }, row.detail) : null))
+              const hoverContent = descriptions[row.name] || skillMap.get(row.name)?.description
+                ? h('div', { className: 'dcs-sp-tip' },
+                  h('div', { className: 'dcs-sp-tip-name' }, `/${row.name}`),
+                  h('div', { className: 'dcs-sp-tip-desc' }, descriptions[row.name] || skillMap.get(row.name)?.description))
+                : null
+              const rowEl = HoverCard && hoverContent
+                ? h(HoverCard, {
+                  grouped: true,
+                  side: 'start',
+                  gap: 16,
+                  surface: 'theme',
+                  anchor: mainBtn,
+                  content: hoverContent,
+                })
+                : mainBtn
+              return h('li', { key: row.key, className: 'dcs-sp-item' },
+                rowEl,
+                h('button', {
                   type: 'button',
-                  className: 'dcs-sp-row',
-                  onClick: () => openRow(row.name),
-                },
-                h('span', { className: 'dcs-sp-icon', 'data-row-part': 'icon', 'aria-hidden': true },
-                  h('span', { className: `dcs-sp-dot ${dotCls}` })),
-                h('span', { className: 'dcs-sp-lines', 'data-row-part': 'lines' },
-                  h('span', { className: 'dcs-sp-title' }, `/${row.name}`),
-                  row.detail ? h('span', { className: 'dcs-sp-detail' }, row.detail) : null))
-                const hoverContent = descriptions[row.name] || skillMap.get(row.name)?.description
-                  ? h('div', { className: 'dcs-sp-tip' },
-                    h('div', { className: 'dcs-sp-tip-name' }, `/${row.name}`),
-                    h('div', { className: 'dcs-sp-tip-desc' }, descriptions[row.name] || skillMap.get(row.name)?.description))
-                  : null
-                const rowEl = HoverCard && hoverContent
-                  ? h(HoverCard, { grouped: true, anchor: mainBtn, content: hoverContent })
-                  : mainBtn
-                return h('li', { key: row.key, className: 'dcs-sp-item' },
-                  rowEl,
-                  h('button', {
-                    type: 'button',
-                    className: 'dcs-sp-act',
-                    'aria-label': t('sessionInspect'),
-                    title: t('sessionInspect'),
-                    onClick: e => {
-                      e.stopPropagation()
-                      store.openHub({ tab: 'library', skillName: row.name, sessionId })
-                      props.dismissOverlay?.()
-                    },
-                  }, h(IconEyeOutlineRegular, { size: 13 })))
-              })),
+                  className: 'dcs-sp-act',
+                  'aria-label': t('sessionInspect'),
+                  title: t('sessionInspect'),
+                  onClick: e => {
+                    e.stopPropagation()
+                    store.openHub({ tab: 'library', skillName: row.name, sessionId })
+                    props.dismissOverlay?.()
+                  },
+                }, h(IconEyeOutlineRegular, { size: 13 })))
+            }))
+
+          return h('div', { className: 'dcs-sp', 'data-cheat-sheet-section': '' },
+            HoverCardGroup ? h(HoverCardGroup, null, listEl) : listEl,
             foldable
               ? h('button', {
                 type: 'button',
@@ -1616,9 +1625,9 @@ window.__ModuleLoader__.load({
 .dcs-sp-act{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-right:4px;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;opacity:0;transition:opacity .12s,background-color .12s,color .12s}
 .dcs-sp-fold{align-self:flex-start;margin:2px 0 0 24px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11.5px;cursor:pointer}
 .dcs-sp-head-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.dcs-sp-tip{max-width:260px;font-size:12px;line-height:18px}
-.dcs-sp-tip-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-weight:600;color:var(--dsw-alias-label-primary)}
-.dcs-sp-tip-desc{margin-top:2px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.dcs-sp-tip{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:260px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.dcs-sp-tip-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.dcs-sp-tip-desc{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .dcs-page-msg{padding:40px 24px;text-align:center;color:var(--dsw-alias-label-secondary);font-size:13px}
 .dcs-page-msg[data-error]{color:var(--dsw-alias-state-error-primary)}
 .dcs-tv{display:flex;flex-direction:column}

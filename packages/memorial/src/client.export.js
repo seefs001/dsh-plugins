@@ -36,6 +36,8 @@ const EXPORT_STRINGS = {
     impact: 'Impact',
     unverified: 'Unverified',
     decisions: 'Decisions',
+    decisionOptionsTitle: 'Options',
+    decisionDefaultPrompt: 'Choose the preferred option',
     recommended: 'Recommended',
     evidence: 'Verification Evidence',
     annotations: 'Annotations',
@@ -50,6 +52,15 @@ const EXPORT_STRINGS = {
     exportedBy: 'Exported from Memorial',
     verified: 'Verified',
     failed: 'Failed',
+    frozen: 'Frozen',
+    attachments: 'Attachments & References',
+    revisionNotes: 'Revision Notes',
+    attImage: 'Image',
+    attFile: 'File',
+    attCanvas: 'Canvas',
+    attPlan: 'Plan',
+    attDiff: 'Changes',
+    introHeading: 'Overview',
   },
   zh: {
     boardKind: '空间白板',
@@ -62,6 +73,8 @@ const EXPORT_STRINGS = {
     impact: '影响范围',
     unverified: '未验证项',
     decisions: '待拍板决策',
+    decisionOptionsTitle: '待选方案',
+    decisionDefaultPrompt: '请选择倾向的方案',
     recommended: '推荐',
     evidence: '验证证据',
     annotations: '朱批批注',
@@ -76,6 +89,15 @@ const EXPORT_STRINGS = {
     exportedBy: '由奏折导出',
     verified: '已验证',
     failed: '失败',
+    frozen: '已冻结',
+    attachments: '附件与关联材料',
+    revisionNotes: '本版修订回应',
+    attImage: '图片',
+    attFile: '文件',
+    attCanvas: '画布',
+    attPlan: '计划',
+    attDiff: '改动摘要',
+    introHeading: '导语与摘要',
   },
 }
 
@@ -282,19 +304,252 @@ function boardNodeLabel(n, s) {
   return n.type
 }
 
+function stripInlineMdTitle(raw) {
+  return String(raw ?? '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`~]/g, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function splitMarkdownChapters(cleanBody, introTitle) {
+  const src = String(cleanBody ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!src) return []
+  const lines = src.split('\n')
+  const markers = []
+  let fence = null
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const fm = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (fm) {
+      if (!fence) fence = fm[1][0]
+      else if (line.trim().startsWith(fence.repeat(3))) fence = null
+      continue
+    }
+    if (fence) continue
+    const hm = /^ {0,3}(#{2,3})[ \t]+(.+?)[ \t]*#*$/.exec(line)
+    if (hm) markers.push({ lineIdx: i, level: hm[1].length, rawTitle: hm[2].trim() })
+  }
+  const h2Markers = markers.filter(m => m.level === 2)
+  const h3Markers = markers.filter(m => m.level === 3)
+  const chosen = h2Markers.length > 0 ? h2Markers : (h3Markers.length >= 2 ? h3Markers : [])
+  if (chosen.length === 0) {
+    return [{ id: 'body-main', title: introTitle, markdown: src, isIntro: true }]
+  }
+  const out = []
+  const introText = lines.slice(0, chosen[0].lineIdx).join('\n').trim()
+  if (introText) {
+    out.push({ id: 'body-intro', title: introTitle, markdown: introText, isIntro: true })
+  }
+  for (let idx = 0; idx < chosen.length; idx += 1) {
+    const start = chosen[idx].lineIdx
+    const end = idx + 1 < chosen.length ? chosen[idx + 1].lineIdx : lines.length
+    const block = lines.slice(start, end).join('\n').trim()
+    if (!block) continue
+    out.push({
+      id: `body-h-${idx}`,
+      title: stripInlineMdTitle(chosen[idx].rawTitle) || chosen[idx].rawTitle,
+      markdown: block,
+      isIntro: false,
+    })
+  }
+  return out
+}
+
+function hasSummaryFallback(summary) {
+  return Boolean(summary && (summary.conclusion || summary.impact || summary.unverified))
+}
+
+function extractDocBodyChapters(memorial, revision, locale) {
+  const s = stringsFor(locale)
+  const rawBody = stripLeadingH1(revision?.body || '', memorial?.title || '')
+  const cleanBody = sanitizeMarkdownBody(rawBody)
+  const chapters = cleanBody
+    ? splitMarkdownChapters(cleanBody, s.introHeading)
+    : (hasSummaryFallback(revision?.summary)
+      ? [{ id: 'body-summary', title: s.summary, isSummaryFallback: true, isIntro: true }]
+      : [])
+  const sections = Array.isArray(revision?.sections) ? revision.sections : []
+  for (const sec of sections) {
+    if (!sec || sec.type !== 'markdown' || !sec.body) continue
+    if (!cleanBody || !cleanBody.includes(sec.body.slice(0, 40))) {
+      const secBody = sanitizeMarkdownBody(sec.body)
+      chapters.push({
+        id: `sec-md-${sec.id}`,
+        title: sec.title || 'Section',
+        markdown: `## ${sec.title || 'Section'}\n\n${secBody}`,
+        sectionTitle: sec.title || '',
+        sectionBody: secBody,
+        isExtraSection: true,
+        isIntro: false,
+      })
+    }
+  }
+  return { cleanBody, chapters }
+}
+
+function collectDocEvidenceGroups(revision, cleanBody, s) {
+  const evidence = Array.isArray(revision?.evidence) ? revision.evidence : []
+  if (evidence.length === 0) return []
+  const sections = Array.isArray(revision?.sections) ? revision.sections : []
+  const groups = []
+  let hasExplicit = false
+  for (const sec of sections) {
+    if (!sec || sec.type !== 'evidence-list') continue
+    hasExplicit = true
+    const idSet = new Set(sec.evidenceIds ?? [])
+    const items = idSet.size > 0 ? evidence.filter(e => idSet.has(e.id)) : evidence
+    if (items.length > 0) groups.push({ title: sec.title || s.evidence, items })
+  }
+  if (!hasExplicit && (!cleanBody || !cleanBody.includes(String(evidence[0]?.claim || '').slice(0, 32)))) {
+    groups.push({ title: s.evidence, items: evidence })
+  }
+  return groups
+}
+
+function resolveExportSelection(opts = {}) {
+  const sec = opts?.sections && typeof opts.sections === 'object' ? opts.sections : null
+  const pick = (key, fallback = true) => (sec && key in sec ? Boolean(sec[key]) : fallback)
+  let bodyChapterSet = null
+  if (opts?.bodyChapterIds instanceof Set) {
+    bodyChapterSet = opts.bodyChapterIds
+  } else if (Array.isArray(opts?.bodyChapterIds)) {
+    bodyChapterSet = new Set(opts.bodyChapterIds)
+  }
+  return {
+    meta: pick('meta', true),
+    body: pick('body', true),
+    comparisons: pick('comparisons', true),
+    evidence: pick('evidence', true),
+    decisions: pick('decisions', opts?.includeDecisions !== false),
+    annotations: pick('annotations', opts?.includeAnnotations !== false),
+    attachments: pick('attachments', true),
+    revisionNotes: pick('revisionNotes', true),
+    boardMap: pick('boardMap', true),
+    boardCards: pick('boardCards', true),
+    boardStickies: pick('boardStickies', true),
+    boardShapes: pick('boardShapes', true),
+    boardConnections: pick('boardConnections', true),
+    bodyChapterSet,
+  }
+}
+
+function filterBoardNodes(nodes, sel) {
+  if (!Array.isArray(nodes) || nodes.length === 0) return []
+  const keptNonFrames = nodes.filter(n => {
+    if (!n || n.type === 'frame') return false
+    if (n.type === 'markdown' || n.type === 'text' || n.type === 'image' || n.type === 'canvas') return sel.boardCards
+    if (n.type === 'sticky') return sel.boardStickies
+    if (n.type === 'rect' || n.type === 'ellipse' || n.type === 'freehand') return sel.boardShapes
+    if (n.type === 'arrow' || n.type === 'line') return sel.boardConnections
+    return sel.boardCards
+  })
+  const keptIds = new Set(keptNonFrames.map(n => n.id))
+  const keptFrames = nodes.filter(n => {
+    if (!n || n.type !== 'frame') return false
+    if (sel.boardCards) return true
+    return keptNonFrames.some(child => isContainedInFrame(child, n))
+  })
+  for (const frame of keptFrames) keptIds.add(frame.id)
+  return nodes.filter(n => n && keptIds.has(n.id))
+}
+
+function formatAttachmentKind(kind, s) {
+  if (kind === 'image') return s.attImage
+  if (kind === 'canvas') return s.attCanvas
+  if (kind === 'plan') return s.attPlan
+  if (kind === 'diff') return s.attDiff
+  return s.attFile
+}
+
+function collectAddressedItems(memorial, revision) {
+  if (!revision || revision.version <= 1) return []
+  const refs = Array.isArray(revision.addressedAnnotations) ? revision.addressedAnnotations : []
+  if (refs.length === 0) return []
+  const anns = Array.isArray(memorial?.annotations) ? memorial.annotations : []
+  return refs.map(ref => {
+    const matched = anns.find(a => a && a.id === ref.id)
+    return {
+      id: ref.id,
+      shortId: ref.shortId || matched?.shortId || 'Z',
+      note: matched?.note || '',
+      quote: matched?.quote || '',
+      targetLabel: matched?.targetLabel || '',
+    }
+  })
+}
+
+export function inspectExportSections(memorial, opts = {}) {
+  const locale = opts.locale === 'zh' ? 'zh' : 'en'
+  const s = stringsFor(locale)
+  if (!memorial) return { kind: 'doc', sections: [], bodyChapters: [] }
+  if (memorial.kind === 'board') {
+    const nodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+    const cardCount = nodes.filter(n => ['markdown', 'text', 'image', 'canvas'].includes(n?.type)).length
+    const stickyCount = nodes.filter(n => n?.type === 'sticky').length
+    const shapeCount = nodes.filter(n => ['rect', 'ellipse', 'freehand'].includes(n?.type)).length
+    const connCount = nodes.filter(n => n?.type === 'arrow' || n?.type === 'line').length
+    return {
+      kind: 'board',
+      sections: [
+        { id: 'meta', count: 1, empty: false },
+        { id: 'boardMap', count: nodes.length, empty: nodes.length === 0 },
+        { id: 'boardCards', count: cardCount, empty: cardCount === 0 },
+        { id: 'boardStickies', count: stickyCount, empty: stickyCount === 0 },
+        { id: 'boardShapes', count: shapeCount, empty: shapeCount === 0 },
+        { id: 'boardConnections', count: connCount, empty: connCount === 0 },
+      ],
+      bodyChapters: [],
+    }
+  }
+  const revision = pickRevision(memorial, opts.version)
+  const version = revision?.version ?? memorial.currentVersion ?? 1
+  const { cleanBody, chapters } = extractDocBodyChapters(memorial, revision, locale)
+  const sections = Array.isArray(revision?.sections) ? revision.sections : []
+  const compCount = sections.filter(sec => sec?.type === 'comparison' && Array.isArray(sec.candidates) && sec.candidates.length > 0).length
+  const evGroups = collectDocEvidenceGroups(revision, cleanBody, s)
+  const evCount = evGroups.reduce((sum, g) => sum + g.items.length, 0)
+  const decCount = sections.filter(sec => sec?.type === 'decision' && Array.isArray(sec.options) && sec.options.length > 0).length
+  const annCount = (memorial.annotations ?? []).filter(a => a && a.observedVersion === version).length
+  const attCount = Array.isArray(revision?.attachments) ? revision.attachments.length : 0
+  const revNoteCount = collectAddressedItems(memorial, revision).length
+  return {
+    kind: 'doc',
+    sections: [
+      { id: 'meta', count: 1, empty: false },
+      { id: 'revisionNotes', count: revNoteCount, empty: revNoteCount === 0 },
+      { id: 'body', count: chapters.length, empty: chapters.length === 0 },
+      { id: 'comparisons', count: compCount, empty: compCount === 0 },
+      { id: 'evidence', count: evCount, empty: evCount === 0 },
+      { id: 'attachments', count: attCount, empty: attCount === 0 },
+      { id: 'decisions', count: decCount, empty: decCount === 0 },
+      { id: 'annotations', count: annCount, empty: annCount === 0 },
+    ],
+    bodyChapters: chapters.map(ch => ({ id: ch.id, title: ch.title, isIntro: Boolean(ch.isIntro) })),
+  }
+}
+
 function buildBoardMarkdown(memorial, opts = {}) {
   const locale = opts.locale === 'zh' ? 'zh' : 'en'
   const s = stringsFor(locale)
-  const nodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
-  const nodeById = new Map(nodes.map(n => [n.id, n]))
+  const sel = resolveExportSelection(opts)
+  const allNodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+  const nodeById = new Map(allNodes.map(n => [n.id, n]))
+  const nodes = filterBoardNodes(allNodes, sel)
   const title = memorial?.title || 'Board'
   const statusMap = STATUS_LABELS[locale]
   const statusLabel = statusMap[memorial?.reviewStatus] || statusMap.unread
   const updated = formatExportDate(memorial?.board?.updatedAt || memorial?.updatedAt)
-  const lines = [`# ${title}`, '']
-  const metaParts = [s.boardKind, `${s.status}: ${statusLabel}`, `${s.nodes}: ${nodes.length}`]
-  if (updated) metaParts.push(`${s.updated}: ${updated}`)
-  lines.push(`> ${metaParts.join(' · ')}`, '')
+  const lines = []
+  if (sel.meta) {
+    lines.push(`# ${title}`, '')
+    const metaParts = [s.boardKind, `${s.status}: ${statusLabel}`, `${s.nodes}: ${nodes.length}`]
+    if (memorial?.frozen) metaParts.push(s.frozen)
+    if (updated) metaParts.push(`${s.updated}: ${updated}`)
+    lines.push(`> ${metaParts.join(' · ')}`, '')
+  }
 
   const frames = nodes
     .filter(n => n.type === 'frame')
@@ -302,7 +557,9 @@ function buildBoardMarkdown(memorial, opts = {}) {
   const contentNodes = nodes
     .filter(n => ['markdown', 'sticky', 'text', 'image', 'canvas', 'rect', 'ellipse'].includes(n.type))
     .toSorted((a, b) => (a.y - b.y) || (a.x - b.x))
-  const connectors = nodes.filter(n => (n.type === 'arrow' || n.type === 'line') && (n.fromBinding?.nodeId || n.toBinding?.nodeId || n.label))
+  const connectors = sel.boardConnections
+    ? nodes.filter(n => (n.type === 'arrow' || n.type === 'line') && (n.fromBinding?.nodeId || n.toBinding?.nodeId || n.label))
+    : []
 
   const assigned = new Set()
   const renderNodeMd = n => {
@@ -331,6 +588,7 @@ function buildBoardMarkdown(memorial, opts = {}) {
   for (const frame of frames) {
     const children = contentNodes.filter(n => !assigned.has(n.id) && isContainedInFrame(n, frame))
     for (const c of children) assigned.add(c.id)
+    if (children.length === 0 && !sel.boardCards) continue
     lines.push(`## ${frame.title || 'Frame'}`, '')
     for (const c of children) lines.push(...renderNodeMd(c))
   }
@@ -363,39 +621,55 @@ export function buildExportMarkdown(memorial, opts = {}) {
   if (memorial.kind === 'board') return buildBoardMarkdown(memorial, opts)
   const locale = opts.locale === 'zh' ? 'zh' : 'en'
   const s = stringsFor(locale)
-  const includeAnnotations = opts.includeAnnotations !== false
-  const includeDecisions = opts.includeDecisions !== false
+  const sel = resolveExportSelection(opts)
   const revision = pickRevision(memorial, opts.version)
   const version = revision?.version ?? memorial.currentVersion ?? 1
   const statusMap = STATUS_LABELS[locale]
   const statusLabel = statusMap[memorial.reviewStatus] || statusMap.unread
   const updated = formatExportDate(revision?.capturedAt || memorial.updatedAt)
 
-  const parts = [`# ${memorial.title || 'Memorial'}`]
-  const meta = [`v${version}`, statusLabel]
-  if (updated) meta.push(updated)
-  parts.push(`> ${meta.join(' · ')}`)
+  const parts = []
+  if (sel.meta) {
+    parts.push(`# ${memorial.title || 'Memorial'}`)
+    const meta = [`v${version}`, statusLabel]
+    if (memorial.frozen) meta.push(s.frozen)
+    if (updated) meta.push(updated)
+    parts.push(`> ${meta.join(' · ')}`)
+  }
 
-  const rawBody = stripLeadingH1(revision?.body || '', memorial.title || '')
-  const cleanBody = sanitizeMarkdownBody(rawBody)
-  if (cleanBody) {
-    parts.push(cleanBody)
-  } else if (revision?.summary) {
-    const sumLines = []
-    if (revision.summary.conclusion) sumLines.push(`## ${s.summary}`, '', revision.summary.conclusion)
-    if (revision.summary.impact) sumLines.push('', `**${s.impact}**: ${revision.summary.impact}`)
-    if (revision.summary.unverified) sumLines.push('', `**${s.unverified}**: ${revision.summary.unverified}`)
-    if (sumLines.length > 0) parts.push(sumLines.join('\n').trim())
+  if (sel.revisionNotes) {
+    const addressed = collectAddressedItems(memorial, revision)
+    if (addressed.length > 0) {
+      const noteLines = addressed.map(item => {
+        const detail = item.note || item.quote
+        return detail ? `- **${item.shortId}**: ${detail}` : `- **${item.shortId}**`
+      })
+      parts.push(`## ${s.revisionNotes}\n\n${noteLines.join('\n')}`)
+    }
+  }
+
+  const { cleanBody, chapters } = extractDocBodyChapters(memorial, revision, locale)
+  if (sel.body && chapters.length > 0) {
+    const selectedChapters = sel.bodyChapterSet
+      ? chapters.filter(ch => sel.bodyChapterSet.has(ch.id))
+      : chapters
+    for (const ch of selectedChapters) {
+      if (ch.isSummaryFallback && revision?.summary) {
+        const sumLines = []
+        if (revision.summary.conclusion) sumLines.push(`## ${s.summary}`, '', revision.summary.conclusion)
+        if (revision.summary.impact) sumLines.push('', `**${s.impact}**: ${revision.summary.impact}`)
+        if (revision.summary.unverified) sumLines.push('', `**${s.unverified}**: ${revision.summary.unverified}`)
+        if (sumLines.length > 0) parts.push(sumLines.join('\n').trim())
+      } else if (ch.markdown) {
+        parts.push(ch.markdown)
+      }
+    }
   }
 
   const sections = Array.isArray(revision?.sections) ? revision.sections : []
-  for (const sec of sections) {
-    if (!sec || sec.type === 'decision') continue
-    if (sec.type === 'markdown' && sec.body) {
-      if (!cleanBody || !cleanBody.includes(sec.body.slice(0, 40))) {
-        parts.push(`## ${sec.title || 'Section'}\n\n${sanitizeMarkdownBody(sec.body)}`)
-      }
-    } else if (sec.type === 'comparison' && Array.isArray(sec.candidates) && sec.candidates.length > 0) {
+  if (sel.comparisons) {
+    for (const sec of sections) {
+      if (!sec || sec.type !== 'comparison' || !Array.isArray(sec.candidates) || sec.candidates.length === 0) continue
       const dims = Array.isArray(sec.dimensions) ? sec.dimensions : []
       const header = ['Option', 'Summary', ...dims]
       const tbl = [
@@ -407,29 +681,49 @@ export function buildExportMarkdown(memorial, opts = {}) {
         }),
       ]
       parts.push(`## ${sec.title || 'Comparison'}\n\n${tbl.join('\n')}`)
-    } else if (sec.type === 'evidence-list' && Array.isArray(revision?.evidence) && revision.evidence.length > 0) {
-      const idSet = new Set(sec.evidenceIds ?? [])
-      const items = idSet.size > 0 ? revision.evidence.filter(e => idSet.has(e.id)) : revision.evidence
-      if (items.length > 0) {
-        const lines = items.map(e => {
-          const badge = e.status === 'verified' ? `[${s.verified}]` : (e.status === 'failed' ? `[${s.failed}]` : `[${s.unverified}]`)
-          const detail = e.detail ? ` — ${e.detail}` : ''
-          const src = e.sourcePath ? ` (${sanitizeExportPath(e.sourcePath)})` : ''
-          return `- ${badge} ${e.claim}${detail}${src}`
-        })
-        parts.push(`## ${sec.title || s.evidence}\n\n${lines.join('\n')}`)
-      }
     }
   }
 
-  if (includeDecisions) {
+  if (sel.evidence) {
+    const evGroups = collectDocEvidenceGroups(revision, cleanBody, s)
+    for (const group of evGroups) {
+      const lines = group.items.map(e => {
+        const badge = e.status === 'verified' ? `[${s.verified}]` : (e.status === 'failed' ? `[${s.failed}]` : `[${s.unverified}]`)
+        const detail = e.detail ? ` — ${e.detail}` : ''
+        const src = e.sourcePath ? ` (${sanitizeExportPath(e.sourcePath)})` : ''
+        return `- ${badge} ${e.claim}${detail}${src}`
+      })
+      parts.push(`## ${group.title}\n\n${lines.join('\n')}`)
+    }
+  }
+
+  if (sel.attachments) {
+    const attachments = Array.isArray(revision?.attachments) ? revision.attachments : []
+    if (attachments.length > 0) {
+      const attLines = attachments.map(att => {
+        const kindLabel = formatAttachmentKind(att.kind, s)
+        const cleanPath = att.path ? sanitizeExportPath(att.path) : ''
+        const label = att.label || cleanPath || kindLabel
+        const pathSuffix = cleanPath && cleanPath !== label ? ` (\`${cleanPath}\`)` : ''
+        const descSuffix = att.description ? ` — ${att.description}` : ''
+        return `- **${kindLabel}**: ${label}${pathSuffix}${descSuffix}`
+      })
+      parts.push(`## ${s.attachments}\n\n${attLines.join('\n')}`)
+    }
+  }
+
+  if (sel.decisions) {
     const decisionSections = sections.filter(sec => sec?.type === 'decision' && Array.isArray(sec.options) && sec.options.length > 0)
     if (decisionSections.length > 0) {
       const decBlocks = [`## ${s.decisions}`]
       for (const sec of decisionSections) {
         const picked = new Set(Array.isArray(memorial.pickedOptions?.[sec.id]) ? memorial.pickedOptions[sec.id] : [])
-        if (sec.title) decBlocks.push(`### ${sec.title}`)
-        if (sec.prompt) decBlocks.push(sec.prompt)
+        const rawTitle = typeof sec.title === 'string' ? sec.title.trim() : ''
+        const secTitle = !rawTitle || rawTitle.toLowerCase() === 'options' ? s.decisionOptionsTitle : rawTitle
+        const rawPrompt = typeof sec.prompt === 'string' ? sec.prompt.trim() : ''
+        const secPrompt = rawPrompt && rawPrompt.toLowerCase() === 'choose the preferred option' ? s.decisionDefaultPrompt : rawPrompt
+        if (secTitle) decBlocks.push(`### ${secTitle}`)
+        if (secPrompt) decBlocks.push(secPrompt)
         const optLines = sec.options.map(opt => {
           const mark = picked.has(opt.id) ? 'x' : ' '
           const rec = opt.recommended ? ` (${s.recommended})` : ''
@@ -442,7 +736,7 @@ export function buildExportMarkdown(memorial, opts = {}) {
     }
   }
 
-  if (includeAnnotations) {
+  if (sel.annotations) {
     const anns = (memorial.annotations ?? []).filter(a => a && a.observedVersion === version)
     if (anns.length > 0) {
       const intents = INTENT_LABELS[locale]
@@ -1496,10 +1790,11 @@ function renderMarkdownBlocksHtml(markdown, opts = {}) {
   return out.join('\n')
 }
 
-function renderBoardOverviewSvg(memorial, palette, inlineImages) {
-  const nodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+function renderBoardOverviewSvg(memorial, palette, inlineImages, sel = null) {
+  const allNodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+  const nodes = sel ? filterBoardNodes(allNodes, sel) : allNodes
   if (nodes.length === 0) return ''
-  const nodeById = new Map(nodes.map(n => [n.id, n]))
+  const nodeById = new Map(allNodes.map(n => [n.id, n]))
   const sorted = nodes
     .slice()
     .toSorted((a, b) => (a.type === 'frame' ? -1 : 0) - (b.type === 'frame' ? -1 : 0) || ((a.zIndex || 0) - (b.zIndex || 0)))
@@ -1666,8 +1961,7 @@ function buildDocumentArticleXhtml(memorial, opts = {}) {
   const s = stringsFor(locale)
   const theme = opts.theme === 'dark' ? 'dark' : 'light'
   const palette = opts.palette || getThemePalette(theme)
-  const includeAnnotations = opts.includeAnnotations !== false
-  const includeDecisions = opts.includeDecisions !== false
+  const sel = resolveExportSelection(opts)
   const isBoard = memorial?.kind === 'board'
   const revision = isBoard ? null : pickRevision(memorial, opts.version)
   const version = revision?.version ?? memorial?.currentVersion ?? 1
@@ -1679,39 +1973,66 @@ function buildDocumentArticleXhtml(memorial, opts = {}) {
     `<span class="m-pill">${escapeHtml(isBoard ? s.boardKind : `v${version}`)}</span>`,
     `<span class="m-pill m-pill-${escapeXmlAttr(memorial?.reviewStatus || 'unread')}">${escapeHtml(statusLabel)}</span>`,
   ]
+  if (memorial?.frozen) badges.push(`<span class="m-pill">${escapeHtml(s.frozen)}</span>`)
   if (updated) badges.push(`<span class="m-meta-date">${escapeHtml(updated)}</span>`)
 
   const bodyBlocks = []
   if (isBoard) {
-    const svgOverview = renderBoardOverviewSvg(memorial, palette, opts.inlineImages)
-    if (svgOverview) bodyBlocks.push(svgOverview)
-    const boardMd = buildBoardMarkdown(memorial, { locale })
-    const stripped = boardMd.replace(/^# [^\n]*\n+(?:> [^\n]*\n+)?/, '')
-    if (stripped.trim()) {
-      bodyBlocks.push(renderMarkdownBlocksHtml(stripped, { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign }))
+    if (sel.boardMap) {
+      const svgOverview = renderBoardOverviewSvg(memorial, palette, opts.inlineImages, sel)
+      if (svgOverview) bodyBlocks.push(svgOverview)
+    }
+    const boardMd = buildBoardMarkdown(memorial, { ...opts, locale, sections: { ...sel, meta: false } })
+    if (boardMd.trim()) {
+      bodyBlocks.push(renderMarkdownBlocksHtml(boardMd, { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign }))
     }
   } else {
-    const rawBody = stripLeadingH1(revision?.body || '', memorial?.title || '')
-    const cleanBody = sanitizeMarkdownBody(rawBody)
-    if (cleanBody) {
-      bodyBlocks.push(renderMarkdownBlocksHtml(cleanBody, { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign }))
-    } else if (revision?.summary) {
-      const sum = revision.summary
-      const parts = []
-      if (sum.conclusion) parts.push(`<p>${renderInlineMarkdownHtml(sum.conclusion, { inlineImages: opts.inlineImages })}</p>`)
-      if (sum.impact) parts.push(`<p><strong>${escapeHtml(s.impact)}:</strong> ${renderInlineMarkdownHtml(sum.impact, { inlineImages: opts.inlineImages })}</p>`)
-      if (sum.unverified) parts.push(`<p><strong>${escapeHtml(s.unverified)}:</strong> ${renderInlineMarkdownHtml(sum.unverified, { inlineImages: opts.inlineImages })}</p>`)
-      if (parts.length > 0) bodyBlocks.push(`<section class="m-section">${parts.join('')}</section>`)
+    if (sel.revisionNotes) {
+      const addressed = collectAddressedItems(memorial, revision)
+      if (addressed.length > 0) {
+        const rows = addressed.map(item => {
+          const det = item.note || item.quote
+          const detHtml = det ? `<span class="m-ev-det">${escapeHtml(det)}</span>` : ''
+          return `<li class="m-ev-item"><span class="m-ev-badge m-ann-id">${escapeHtml(item.shortId)}</span><div class="m-ev-body">${item.targetLabel ? `<strong>${escapeHtml(item.targetLabel)}</strong>` : ''}${detHtml}</div></li>`
+        }).join('')
+        bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(s.revisionNotes)}</h2><ul class="m-ev-list">${rows}</ul></section>`)
+      }
+    }
+
+    const { cleanBody, chapters } = extractDocBodyChapters(memorial, revision, locale)
+    if (sel.body && chapters.length > 0) {
+      const selectedChapters = sel.bodyChapterSet
+        ? chapters.filter(ch => sel.bodyChapterSet.has(ch.id))
+        : chapters
+      const bodyMdParts = []
+      const flushBodyMd = () => {
+        if (bodyMdParts.length === 0) return
+        bodyBlocks.push(renderMarkdownBlocksHtml(bodyMdParts.join('\n\n'), { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign }))
+        bodyMdParts.length = 0
+      }
+      for (const ch of selectedChapters) {
+        if (ch.isSummaryFallback && revision?.summary) {
+          flushBodyMd()
+          const sum = revision.summary
+          const parts = []
+          if (sum.conclusion) parts.push(`<p>${renderInlineMarkdownHtml(sum.conclusion, { inlineImages: opts.inlineImages })}</p>`)
+          if (sum.impact) parts.push(`<p><strong>${escapeHtml(s.impact)}:</strong> ${renderInlineMarkdownHtml(sum.impact, { inlineImages: opts.inlineImages })}</p>`)
+          if (sum.unverified) parts.push(`<p><strong>${escapeHtml(s.unverified)}:</strong> ${renderInlineMarkdownHtml(sum.unverified, { inlineImages: opts.inlineImages })}</p>`)
+          if (parts.length > 0) bodyBlocks.push(`<section class="m-section">${parts.join('')}</section>`)
+        } else if (ch.isExtraSection) {
+          flushBodyMd()
+          bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(ch.sectionTitle || '')}</h2>${renderMarkdownBlocksHtml(ch.sectionBody || '', { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign })}</section>`)
+        } else if (ch.markdown) {
+          bodyMdParts.push(ch.markdown)
+        }
+      }
+      flushBodyMd()
     }
 
     const sections = Array.isArray(revision?.sections) ? revision.sections : []
-    for (const sec of sections) {
-      if (!sec || sec.type === 'decision') continue
-      if (sec.type === 'markdown' && sec.body) {
-        if (!cleanBody || !cleanBody.includes(sec.body.slice(0, 40))) {
-          bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(sec.title || '')}</h2>${renderMarkdownBlocksHtml(sanitizeMarkdownBody(sec.body), { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign })}</section>`)
-        }
-      } else if (sec.type === 'comparison' && Array.isArray(sec.candidates) && sec.candidates.length > 0) {
+    if (sel.comparisons) {
+      for (const sec of sections) {
+        if (!sec || sec.type !== 'comparison' || !Array.isArray(sec.candidates) || sec.candidates.length === 0) continue
         const dims = Array.isArray(sec.dimensions) ? sec.dimensions : []
         const headers = ['Option', 'Summary', ...dims].map(h => `<th>${escapeHtml(h)}</th>`).join('')
         const rows = sec.candidates.map(c => {
@@ -1719,40 +2040,60 @@ function buildDocumentArticleXhtml(memorial, opts = {}) {
           return `<tr>${cols.map(v => `<td>${renderInlineMarkdownHtml(String(v), { inlineImages: opts.inlineImages })}</td>`).join('')}</tr>`
         }).join('')
         bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(sec.title || 'Comparison')}</h2><div class="m-table-wrap"><table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table></div></section>`)
-      } else if (sec.type === 'evidence-list' && Array.isArray(revision?.evidence) && revision.evidence.length > 0) {
-        const idSet = new Set(sec.evidenceIds ?? [])
-        const items = idSet.size > 0 ? revision.evidence.filter(e => idSet.has(e.id)) : revision.evidence
-        if (items.length > 0) {
-          const rows = items.map(e => {
-            const st = e.status === 'verified' ? s.verified : (e.status === 'failed' ? s.failed : s.unverified)
-            const cls = e.status === 'verified' ? 'is-ok' : (e.status === 'failed' ? 'is-bad' : 'is-warn')
-            const src = e.sourcePath ? `<span class="m-ev-src">${escapeHtml(sanitizeExportPath(e.sourcePath))}</span>` : ''
-            const det = e.detail ? `<span class="m-ev-det">${escapeHtml(e.detail)}</span>` : ''
-            return `<li class="m-ev-item"><span class="m-ev-badge ${cls}">${escapeHtml(st)}</span><div class="m-ev-body"><strong>${escapeHtml(e.claim)}</strong>${det}${src}</div></li>`
-          }).join('')
-          bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(sec.title || s.evidence)}</h2><ul class="m-ev-list">${rows}</ul></section>`)
-        }
       }
     }
 
-    if (includeDecisions) {
+    if (sel.evidence) {
+      const evGroups = collectDocEvidenceGroups(revision, cleanBody, s)
+      for (const group of evGroups) {
+        const rows = group.items.map(e => {
+          const st = e.status === 'verified' ? s.verified : (e.status === 'failed' ? s.failed : s.unverified)
+          const cls = e.status === 'verified' ? 'is-ok' : (e.status === 'failed' ? 'is-bad' : 'is-warn')
+          const src = e.sourcePath ? `<span class="m-ev-src">${escapeHtml(sanitizeExportPath(e.sourcePath))}</span>` : ''
+          const det = e.detail ? `<span class="m-ev-det">${escapeHtml(e.detail)}</span>` : ''
+          return `<li class="m-ev-item"><span class="m-ev-badge ${cls}">${escapeHtml(st)}</span><div class="m-ev-body"><strong>${escapeHtml(e.claim)}</strong>${det}${src}</div></li>`
+        }).join('')
+        bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(group.title)}</h2><ul class="m-ev-list">${rows}</ul></section>`)
+      }
+    }
+
+    if (sel.attachments) {
+      const attachments = Array.isArray(revision?.attachments) ? revision.attachments : []
+      if (attachments.length > 0) {
+        const rows = attachments.map(att => {
+          const kindLabel = formatAttachmentKind(att.kind, s)
+          const cleanPath = att.path ? sanitizeExportPath(att.path) : ''
+          const label = att.label || cleanPath || kindLabel
+          const src = cleanPath && cleanPath !== label ? `<span class="m-ev-src">${escapeHtml(cleanPath)}</span>` : ''
+          const det = att.description ? `<span class="m-ev-det">${escapeHtml(att.description)}</span>` : ''
+          return `<li class="m-ev-item"><span class="m-ev-badge">${escapeHtml(kindLabel)}</span><div class="m-ev-body"><strong>${escapeHtml(label)}</strong>${det}${src}</div></li>`
+        }).join('')
+        bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(s.attachments)}</h2><ul class="m-ev-list">${rows}</ul></section>`)
+      }
+    }
+
+    if (sel.decisions) {
       const decisionSections = sections.filter(sec => sec?.type === 'decision' && Array.isArray(sec.options) && sec.options.length > 0)
       if (decisionSections.length > 0) {
         const cards = decisionSections.map(sec => {
           const picked = new Set(Array.isArray(memorial.pickedOptions?.[sec.id]) ? memorial.pickedOptions[sec.id] : [])
+          const rawTitle = typeof sec.title === 'string' ? sec.title.trim() : ''
+          const secTitle = !rawTitle || rawTitle.toLowerCase() === 'options' ? s.decisionOptionsTitle : rawTitle
+          const rawPrompt = typeof sec.prompt === 'string' ? sec.prompt.trim() : ''
+          const secPrompt = rawPrompt && rawPrompt.toLowerCase() === 'choose the preferred option' ? s.decisionDefaultPrompt : rawPrompt
           const optsHtml = sec.options.map(opt => {
             const isPicked = picked.has(opt.id)
             const rec = opt.recommended ? `<span class="m-rec">${escapeHtml(s.recommended)}</span>` : ''
             const desc = opt.description ? `<p class="m-dec-desc">${escapeHtml(opt.description)}</p>` : ''
-            return `<div class="m-dec-opt${isPicked ? ' is-picked' : ''}"><div class="m-dec-opt-head"><span class="m-dec-mark">${isPicked ? '✓' : '○'}</span><strong>${escapeHtml(opt.title)}</strong>${rec}</div>${desc}</div>`
+            return `<div class="m-dec-opt${isPicked ? ' is-picked' : ''}"><div class="m-dec-opt-head"><span class="m-dec-mark">${isPicked ? '✓' : '○'}</span><strong class="m-dec-opt-title">${escapeHtml(opt.title)}</strong>${rec}</div>${desc}</div>`
           }).join('')
-          return `<div class="m-dec-card"><h3>${escapeHtml(sec.title || s.decisions)}</h3>${sec.prompt ? `<p class="m-dec-prompt">${escapeHtml(sec.prompt)}</p>` : ''}<div class="m-dec-grid">${optsHtml}</div></div>`
+          return `<div class="m-dec-card"><h3>${escapeHtml(secTitle || s.decisions)}</h3>${secPrompt ? `<p class="m-dec-prompt">${escapeHtml(secPrompt)}</p>` : ''}<div class="m-dec-grid">${optsHtml}</div></div>`
         }).join('')
         bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(s.decisions)}</h2>${cards}</section>`)
       }
     }
 
-    if (includeAnnotations) {
+    if (sel.annotations) {
       const anns = (memorial.annotations ?? []).filter(a => a && a.observedVersion === version)
       if (anns.length > 0) {
         const intents = INTENT_LABELS[locale]
@@ -1767,7 +2108,13 @@ function buildDocumentArticleXhtml(memorial, opts = {}) {
     }
   }
 
-  return `<article class="m-doc"><header class="m-head"><h1 class="m-title">${escapeHtml(memorial?.title || 'Memorial')}</h1><div class="m-meta">${badges.join('')}</div></header><div class="m-body">${bodyBlocks.join('\n')}</div><footer class="m-foot"><span>${escapeHtml(s.exportedBy)}</span></footer></article>`
+  const headHtml = sel.meta
+    ? `<header class="m-head"><h1 class="m-title">${escapeHtml(memorial?.title || 'Memorial')}</h1><div class="m-meta">${badges.join('')}</div></header>`
+    : ''
+  const footHtml = sel.meta
+    ? `<footer class="m-foot"><span>${escapeHtml(s.exportedBy)}</span></footer>`
+    : ''
+  return `<article class="m-doc">${headHtml}<div class="m-body">${bodyBlocks.join('\n')}</div>${footHtml}</article>`
 }
 
 function buildStandaloneCss(forStaticRaster = false, staticPalette = null) {
@@ -1789,6 +2136,7 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:15px/1.
 .m-pill{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:var(--surface-alt);color:var(--text);font-weight:600;font-size:12px}
 .m-pill-done{color:var(--success)}
 .m-pill-needs-decision{color:var(--warn)}
+.m-body>:first-child,.m-body>.m-section:first-child{margin-top:0}
 .m-body h1{margin:28px 0 12px;font-size:1.55em;font-weight:700;line-height:1.3}
 .m-body h2{margin:26px 0 10px;font-size:1.32em;font-weight:680;line-height:1.35;padding-bottom:6px;border-bottom:1px solid var(--border)}
 .m-body h3{margin:20px 0 8px;font-size:1.12em;font-weight:650;line-height:1.4}
@@ -1842,13 +2190,14 @@ th{background:var(--surface-alt);font-weight:650}
 .m-dec-card{margin:12px 0;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--surface-alt)}
 .m-dec-card h3{margin:0 0 6px}
 .m-dec-prompt{margin:0 0 12px;font-size:13px;color:var(--muted)}
-.m-dec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.m-dec-opt{padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.m-dec-grid{display:flex;flex-direction:column;gap:8px}
+.m-dec-opt{padding:11px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
 .m-dec-opt.is-picked{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.m-dec-opt-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.m-dec-mark{color:var(--accent);font-weight:700}
-.m-rec{padding:1px 6px;border-radius:999px;font-size:11px;font-weight:600;background:var(--surface-alt);color:var(--accent)}
-.m-dec-desc{margin:5px 0 0;font-size:12.5px;color:var(--muted)}
+.m-dec-opt-head{display:flex;align-items:flex-start;gap:8px}
+.m-dec-opt-title{flex:1 1 auto;min-width:0;line-height:1.55;overflow-wrap:anywhere}
+.m-dec-mark{flex:none;color:var(--accent);font-weight:700;line-height:1.55}
+.m-rec{flex:none;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.3;white-space:nowrap;background:var(--surface-alt);color:var(--accent)}
+.m-dec-desc{margin:5px 0 0 22px;font-size:12.5px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
 .m-ann-list{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .m-ann-card{padding:12px 14px;border:1px solid var(--border);border-left:4px solid #dc2626;border-radius:10px;background:var(--surface-alt)}
 .m-ann-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12.5px}
@@ -2058,11 +2407,13 @@ function drawWrappedCanvasText(ctx2d, text, x, y, maxW, lineH, maxLines = 12) {
 }
 
 function renderBoardCanvasPng(memorial, opts = {}) {
-  const nodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+  const allNodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+  const sel = resolveExportSelection(opts)
+  const nodes = filterBoardNodes(allNodes, sel)
   if (nodes.length === 0 || typeof document === 'undefined') return null
   const theme = opts.theme || detectCurrentTheme()
   const palette = getThemePalette(theme)
-  const nodeById = new Map(nodes.map(n => [n.id, n]))
+  const nodeById = new Map(allNodes.map(n => [n.id, n]))
   const sorted = nodes
     .slice()
     .toSorted((a, b) => (a.type === 'frame' ? -1 : 0) - (b.type === 'frame' ? -1 : 0) || ((a.zIndex || 0) - (b.zIndex || 0)))
@@ -2342,10 +2693,15 @@ export async function exportLongPng(memorial, opts = {}) {
   const theme = opts.theme || detectCurrentTheme()
 
   if (memorial.kind === 'board') {
-    const dataUrl = renderBoardCanvasPng(memorial, { ...opts, theme })
-    if (!dataUrl) return { ok: false, reason: 'empty' }
-    triggerDownloadDataUrl(dataUrl, filename)
-    return { ok: true, mode: 'board-canvas' }
+    const sel = resolveExportSelection(opts)
+    const allNodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+    const filteredNodes = filterBoardNodes(allNodes, sel)
+    if (sel.boardMap && filteredNodes.length > 0) {
+      const dataUrl = renderBoardCanvasPng(memorial, { ...opts, theme })
+      if (!dataUrl) return { ok: false, reason: 'empty' }
+      triggerDownloadDataUrl(dataUrl, filename)
+      return { ok: true, mode: 'board-canvas' }
+    }
   }
 
   const palette = resolveBodyPalette(theme)
@@ -2412,6 +2768,7 @@ export function createExportTools() {
     sanitizeFileName,
     sanitizeExportPath,
     detectCurrentTheme,
+    inspectExportSections,
     buildExportMarkdown,
     buildExportHtml,
     downloadMarkdown,

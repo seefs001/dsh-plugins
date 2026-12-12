@@ -52,6 +52,7 @@ window.__ModuleLoader__.load({
       summaryUnverified: 'Unverified',
       summaryDecision: 'Decision prompt',
       decisionsTitle: 'Decision options',
+      decisionOptionsTitle: 'Options',
       decisionAdded: 'Added decision',
       decisionRemoved: 'Removed decision',
       decisionChanged: 'Updated decision',
@@ -122,6 +123,7 @@ window.__ModuleLoader__.load({
       summaryUnverified: '尚未验证',
       summaryDecision: '待拍板问题',
       decisionsTitle: '待决策方案',
+      decisionOptionsTitle: '待选方案',
       decisionAdded: '新增决策项',
       decisionRemoved: '移除决策项',
       decisionChanged: '调整决策项',
@@ -1532,15 +1534,15 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'mmd-dec-head' },
                     h(Tag, { tone: dc.kind === 'added' ? 'success' : (dc.kind === 'removed' ? 'danger' : 'neutral') },
                       dc.kind === 'added' ? t('decisionAdded') : (dc.kind === 'removed' ? t('decisionRemoved') : t('decisionChanged'))),
-                    h('span', { className: 'mmd-dec-title' }, dc.title)),
+                    h('span', { className: 'mmd-dec-title' }, !dc.title || String(dc.title).trim().toLowerCase() === 'options' ? t('decisionOptionsTitle') : dc.title)),
                   dc.options.length > 0 ? h('div', { className: 'mmd-dec-opts' },
-                    dc.options.map(opt => h('span', {
+                    dc.options.map(opt => h('div', {
                       key: opt.id,
                       className: `mmd-opt-chip is-${opt.kind}`,
                     },
-                    opt.kind === 'added' ? '+ ' : (opt.kind === 'removed' ? '− ' : '~ '),
-                    opt.title,
-                    opt.recommended ? ` · ${t('optionRecommended')}` : ''))) : null)))) : null,
+                    h('span', { className: 'mmd-opt-sign', 'aria-hidden': true }, opt.kind === 'added' ? '+' : (opt.kind === 'removed' ? '−' : '~')),
+                    h('span', { className: 'mmd-opt-body' }, opt.title),
+                    opt.recommended ? h('span', { className: 'mmd-opt-rec' }, t('optionRecommended')) : null))) : null)))) : null,
             (metaDelta.attachmentsAdded.length > 0 || metaDelta.attachmentsRemoved.length > 0) ? h('div', { className: 'mmd-meta-block' },
               h('span', { className: 'mmd-meta-lbl' }, t('attachmentsTitle')),
               h('div', { className: 'mmd-att-chips' },
@@ -1905,8 +1907,13 @@ window.__ModuleLoader__.load({
 .mmd-dec-item{display:flex;flex-direction:column;gap:5px;padding:7px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);border:.5px solid var(--dsw-alias-border-l1)}
 .mmd-dec-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mmd-dec-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.mmd-dec-opts,.mmd-att-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.mmd-opt-chip,.mmd-att-chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:var(--dsw-radius-xs,6px);font-size:12px;line-height:1.4;border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+.mmd-dec-opts{display:flex;flex-direction:column;gap:5px}
+.mmd-att-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mmd-opt-chip{display:flex;align-items:flex-start;gap:6px;width:100%;box-sizing:border-box;padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);font-size:12px;line-height:1.5;text-align:left;overflow-wrap:anywhere;border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+.mmd-opt-sign{flex:none;font-weight:600;line-height:1.5}
+.mmd-opt-body{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.mmd-opt-rec{flex:none;display:inline-flex;align-items:center;height:18px;margin-top:1px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-state-business-tertiary,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-state-business-primary);font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap}
+.mmd-att-chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:var(--dsw-radius-xs,6px);font-size:12px;line-height:1.4;border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .mmd-opt-chip.is-added,.mmd-att-chip.is-add{background:var(--dsw-alias-file-diff-added-bg);border-color:var(--dsw-alias-file-diff-added-gutter);color:var(--dsw-alias-file-diff-added-marker)}
 .mmd-opt-chip.is-removed,.mmd-att-chip.is-del{background:var(--dsw-alias-file-diff-deleted-bg);border-color:var(--dsw-alias-file-diff-deleted-gutter);color:var(--dsw-alias-file-diff-deleted-marker);text-decoration:line-through}
 .mmd-opt-chip.is-updated{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}

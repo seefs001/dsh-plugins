@@ -385,6 +385,7 @@ window.__ModuleLoader__.load({
       if (!HoverCard) return anchorEl
       return h(HoverCard, {
         anchor: anchorEl,
+        surface: 'theme',
         content: h('div', { className: 'dsh-ui-hover-body' }, renderChild(content)),
         openDelayMs: Number.isFinite(node.delayMs) ? node.delayMs : 250,
       })
@@ -1061,6 +1062,7 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 6px;
   max-width: 320px;
+  color: var(--dsw-alias-label-primary);
 }
 .dsh-ui-pre {
   margin: 0;

@@ -2033,10 +2033,23 @@ const validUiPrimitives = {
           }
           const sideProp = findObjectProperty(propsArg, 'side')
           if (sideProp) {
-            context.report({
-              node: sideProp,
-              message: 'DSH HoverCard has no "side" prop; placement is managed automatically (or via "variant").',
-            })
+            const sideVal = sideProp.value?.type === 'Literal' ? sideProp.value.value : null
+            if (sideVal !== 'end' && sideVal !== 'start') {
+              context.report({
+                node: sideProp,
+                message: 'DSH HoverCard "side" must be "end" or "start".',
+              })
+            }
+          }
+          const surfaceProp = findObjectProperty(propsArg, 'surface')
+          if (surfaceProp) {
+            const surfaceVal = surfaceProp.value?.type === 'Literal' ? surfaceProp.value.value : null
+            if (surfaceVal !== 'dark' && surfaceVal !== 'theme') {
+              context.report({
+                node: surfaceProp,
+                message: 'DSH HoverCard "surface" must be "dark" or "theme".',
+              })
+            }
           }
           const titleProp = findObjectProperty(propsArg, 'title')
           if (titleProp) {

@@ -923,6 +923,9 @@ window.__ModuleLoader__.load({
       if (!hoverContent) return rowEl
       return h(HoverCard, {
         grouped: true,
+        side: 'start',
+        gap: 16,
+        surface: 'theme',
         disabled: menuOpen || onTrailing,
         anchor: rowEl,
         content: hoverContent,
