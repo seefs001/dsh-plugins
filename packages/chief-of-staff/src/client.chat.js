@@ -57,6 +57,9 @@ window.__ModuleLoader__.load({
       'open_memorial',
       'upsert_schedule',
       'toggle_schedule',
+      'upsert_loop',
+      'toggle_loop',
+      'delete_loop',
     ])
     const MAX_ACTION_ITEMS = 8
     const MAX_SUBCALL_DEPTH = 16
@@ -67,6 +70,10 @@ window.__ModuleLoader__.load({
         nt_auto_relay: 'Background Relay',
         nt_shift_handoff: 'Shift Handoff',
         nt_reply_only: 'Nightly Tidy-up',
+        nt_loop_run: 'Scheduled Loop',
+        ntLoopReport: 'Report Only',
+        ntLoopL2: 'L2 Auto-Dispatch',
+        ntOpenPlaybook: 'Open Playbook',
         ntCount: '{n} updates',
         ntAttn: '{n} need attention',
         ntClear: 'All tracked items clear',
@@ -150,6 +157,11 @@ window.__ModuleLoader__.load({
         acOp_open_memorial: 'Memorial',
         acOp_upsert_schedule: 'Schedule',
         acOp_toggle_schedule: 'Toggle Schedule',
+        acOp_upsert_loop: 'Loop',
+        acOp_toggle_loop: 'Toggle Loop',
+        acOp_delete_loop: 'Delete Loop',
+        acLoopReport: 'Report Only',
+        acLoopL2: 'L2 Auto',
         acSchPause: 'Pause',
         acSchResume: 'Resume',
         acRunOne: 'Run',
@@ -187,6 +199,10 @@ window.__ModuleLoader__.load({
         nt_auto_relay: '后台协同唤醒',
         nt_shift_handoff: '总控交接班',
         nt_reply_only: '夜间整理',
+        nt_loop_run: '定时循环',
+        ntLoopReport: '只读分诊',
+        ntLoopL2: 'L2 自动预查',
+        ntOpenPlaybook: '查看剧本',
         ntCount: '{n} 项更新',
         ntAttn: '{n} 项待处理',
         ntClear: '在途任务已清空',
@@ -270,6 +286,11 @@ window.__ModuleLoader__.load({
         acOp_open_memorial: '奏折',
         acOp_upsert_schedule: '定时任务',
         acOp_toggle_schedule: '启停日程',
+        acOp_upsert_loop: '定时循环',
+        acOp_toggle_loop: '启停循环',
+        acOp_delete_loop: '删除循环',
+        acLoopReport: '只读分诊',
+        acLoopL2: 'L2 自动',
         acSchPause: '暂停',
         acSchResume: '启用',
         acRunOne: '执行',
@@ -490,8 +511,16 @@ window.__ModuleLoader__.load({
 
       let deskId = ''
       let deskName = ''
+      let loopMode = ''
+      let loopPlaybookPath = ''
       const xmlDesk = /<chief-of-staff-context\s+desk="([^"]+)"/.exec(rawText)
       if (xmlDesk) deskId = xmlDesk[1]
+      const loopTag = /<chief-of-staff-loop\s+desk="([^"]+)"\s+loop="([^"]+)"\s+mode="([^"]+)"/.exec(rawText)
+      if (loopTag) {
+        if (!deskId) deskId = loopTag[1]
+        kind = 'loop_run'
+        loopMode = loopTag[3]
+      }
       const headM = /^\[Chief of Staff (?:Shift Handoff|Background Relay):\s*(.+?)\s*\(([^)]+)\)\]/.exec(rawText)
       if (headM) {
         deskName = headM[1].trim()
@@ -551,7 +580,7 @@ window.__ModuleLoader__.load({
       }
       for (const rawLine of lines) {
         const line = rawLine.trim()
-        if (!line || line.startsWith('<chief-of-staff-context') || line === '</chief-of-staff-context>') continue
+        if (!line || line.startsWith('<chief-of-staff-context') || line === '</chief-of-staff-context>' || line.startsWith('<chief-of-staff-loop') || line === '</chief-of-staff-loop>') continue
         if (line.startsWith('~~~')) {
           if (!inFence) {
             inFence = true
@@ -570,6 +599,24 @@ window.__ModuleLoader__.load({
             continue
           }
           if (curSection === 'wiki-index-preview') continue
+          if (curSection === 'cos-loop-playbook') {
+            const pbHdr = /^loopId=(\S+)\s+path=wiki\/(\S+)\s+mode=(\S+)/i.exec(line)
+            if (pbHdr) {
+              if (!loopPlaybookPath) loopPlaybookPath = pbHdr[2]
+              if (!loopMode) loopMode = pbHdr[3]
+              pushItem({
+                status: pbHdr[3] === 'autonomy_l2' ? 'warning' : 'done',
+                identifier: pbHdr[1],
+                title: `wiki/${pbHdr[2]}`,
+                detail: pbHdr[3],
+                sessionId: '',
+                kind: 'loop_playbook',
+                playbookPath: pbHdr[2],
+                section: 'cos-loop-playbook',
+              })
+            }
+            continue
+          }
           if (curSection === 'cos-desk-mail') {
             if (line === '---') {
               flushMail()
@@ -652,6 +699,8 @@ window.__ModuleLoader__.load({
         wikiIndex,
         handoffNote,
         allClear,
+        loopMode,
+        loopPlaybookPath,
         items,
         rawText,
       }
@@ -963,14 +1012,44 @@ window.__ModuleLoader__.load({
             key,
             ...(active !== undefined ? { active } : {}),
           })
+        } else if (op === 'upsert_loop') {
+          const loopId = cleanRawStr(item.loopId, 48)
+          const name = cleanRawStr(item.name ?? item.title, 80)
+          const cron = cleanRawStr(item.cron, 120)
+          const mode = cleanRawStr(item.mode, 32)
+          if (!loopId && !name) return null
+          actions.push({
+            ...base,
+            loopId,
+            name,
+            cron,
+            mode,
+            ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+            ...(Array.isArray(item.allowedProjects) ? { allowedProjects: item.allowedProjects.filter(p => typeof p === 'string' && p.trim()).slice(0, 16) } : {}),
+          })
+        } else if (op === 'toggle_loop') {
+          const loopId = cleanRawStr(item.loopId ?? item.key, 48)
+          if (!loopId) return null
+          const enabled = typeof item.enabled === 'boolean'
+            ? item.enabled
+            : (typeof item.active === 'boolean' ? item.active : (typeof item.paused === 'boolean' ? !item.paused : undefined))
+          actions.push({
+            ...base,
+            loopId,
+            ...(enabled !== undefined ? { enabled } : {}),
+          })
+        } else if (op === 'delete_loop') {
+          const loopId = cleanRawStr(item.loopId ?? item.key, 48)
+          if (!loopId) return null
+          actions.push({ ...base, loopId })
         }
       }
       return { deskId, actions }
     }
 
     const STREAM_ACTION_FIELDS = new Set([
-      'id', 'op', 'label', 'taskId', 'identifier', 'title', 'stage', 'statusId',
-      'sessionId', 'routineId', 'memId', 'scheduleId', 'key', 'scheduleKey',
+      'id', 'op', 'label', 'taskId', 'identifier', 'title', 'name', 'stage', 'statusId',
+      'sessionId', 'routineId', 'memId', 'scheduleId', 'key', 'scheduleKey', 'loopId', 'mode',
       'cron', 'branchName', 'brief', 'prompt', 'message', 'handoffNote',
     ])
 
@@ -1027,17 +1106,21 @@ window.__ModuleLoader__.load({
         memId: cleanRawStr(raw.memId, 128),
         scheduleId: cleanRawStr(raw.scheduleId, 128),
         key: cleanRawStr(raw.key ?? raw.scheduleKey, 64),
+        loopId: cleanRawStr(raw.loopId, 48),
+        name: cleanRawStr(raw.name, 80),
+        mode: cleanRawStr(raw.mode, 32),
         cron: cleanRawStr(raw.cron, 120),
         branchName: cleanRawStr(raw.branchName, 128),
         ...(typeof raw.active === 'boolean' ? { active: raw.active } : {}),
+        ...(typeof raw.enabled === 'boolean' ? { enabled: raw.enabled } : {}),
         brief: cleanRawStr(raw.brief ?? raw.prompt, 300),
         message: cleanRawStr(raw.message, 300),
         handoffNote: cleanRawStr(raw.handoffNote, 300),
         partial: Boolean(partial),
       }
       const hasAny = Boolean(
-        item.op || item.label || item.title || item.identifier
-        || item.taskId || item.sessionId || item.routineId || item.memId || item.scheduleId || item.key,
+        item.op || item.label || item.title || item.name || item.identifier
+        || item.taskId || item.sessionId || item.routineId || item.memId || item.scheduleId || item.key || item.loopId,
       )
       return hasAny ? item : null
     }
@@ -1205,6 +1288,9 @@ window.__ModuleLoader__.load({
         if (it.op === 'open_memorial') return it.memId || ct('acOp_open_memorial')
         if (it.op === 'upsert_schedule') return it.title || it.key || it.scheduleId || ct('acOp_upsert_schedule')
         if (it.op === 'toggle_schedule') return it.key || it.scheduleId || ct('acOp_toggle_schedule')
+        if (it.op === 'upsert_loop') return it.name || it.title || it.loopId || ct('acOp_upsert_loop')
+        if (it.op === 'toggle_loop') return it.loopId || ct('acOp_toggle_loop')
+        if (it.op === 'delete_loop') return it.loopId || ct('acOp_delete_loop')
         return it.title || it.identifier || it.taskId || it.op || '…'
       }
 
@@ -1227,6 +1313,15 @@ window.__ModuleLoader__.load({
           const stateTxt = typeof it.active === 'boolean' ? ct(it.active ? 'acSchResume' : 'acSchPause') : ''
           return [stateTxt, it.scheduleId].filter(Boolean).join(' · ')
         }
+        if (it.op === 'upsert_loop') {
+          const modeTxt = it.mode === 'autonomy_l2' ? ct('acLoopL2') : (it.mode ? ct('acLoopReport') : '')
+          const projTxt = Array.isArray(it.allowedProjects) && it.allowedProjects.length > 0 ? it.allowedProjects.join(', ') : ''
+          return [modeTxt, it.cron, projTxt].filter(Boolean).join(' · ')
+        }
+        if (it.op === 'toggle_loop') {
+          return typeof it.enabled === 'boolean' ? ct(it.enabled ? 'acSchResume' : 'acSchPause') : ''
+        }
+        if (it.op === 'delete_loop' && it.label) return it.loopId
         return ''
       }
 
@@ -1270,14 +1365,17 @@ window.__ModuleLoader__.load({
         }
 
         const openNoticeItem = it => {
-          if (it.sessionId) openSession(it.sessionId, fromDeskId)
+          if (it.kind === 'loop_playbook' && it.playbookPath) openDeskPanel(notice.deskId || fromDeskId || null, null, 'wiki', it.playbookPath)
+          else if (it.sessionId) openSession(it.sessionId, fromDeskId)
           else if (it.kind === 'routine_due' && it.identifier) openBoardRoutine({ routineId: it.identifier }, sessionId)
           else if (it.identifier) openBoardTask({ identifier: it.identifier }, sessionId)
           else if (notice.deskId) openDeskPanel(notice.deskId)
         }
 
         let accessory = null
-        if (items.length === 1) {
+        if (notice.kind === 'loop_run' && notice.loopPlaybookPath) {
+          accessory = mkLinkBtn(ct('ntOpenPlaybook'), () => openDeskPanel(notice.deskId || fromDeskId || null, null, 'wiki', notice.loopPlaybookPath))
+        } else if (items.length === 1) {
           const only = items[0]
           if (only.sessionId) accessory = mkLinkBtn(tr('opWrk'), () => openSession(only.sessionId, fromDeskId))
           else if (only.kind === 'routine_due' && only.identifier) accessory = mkLinkBtn(ct('ntOpenRt'), () => openBoardRoutine({ routineId: only.identifier }, sessionId))
@@ -1288,6 +1386,7 @@ window.__ModuleLoader__.load({
 
         const formatItemDetail = it => {
           if (!it.detail) return ''
+          if (it.kind === 'loop_playbook') return it.detail === 'autonomy_l2' ? ct('ntLoopL2') : ct('ntLoopReport')
           if (it.kind === 'needs_attention') return trLookup(tr, 'rs_', it.detail) || tr('attn')
           if (it.kind === 'running') return tr('run')
           if (it.kind === 'ready') return tr('stRd')
@@ -1304,11 +1403,15 @@ window.__ModuleLoader__.load({
         const tierTagLabel = notice.authTier === 'L2'
           ? ct('ntTierL2')
           : (notice.authTier === 'L3' && notice.relaySource ? ct('ntTierL3') : '')
+        const loopModeTagLabel = notice.loopMode === 'autonomy_l2'
+          ? ct('ntLoopL2')
+          : (notice.loopMode === 'report_only' ? ct('ntLoopReport') : '')
 
         const collapsed = h(React.Fragment, null,
           deskLabel ? h(React.Fragment, null,
             h('span', { className: 'cos-cn-sep', 'aria-hidden': true }),
             h('span', { className: 'cos-cn-src' }, deskLabel)) : null,
+          loopModeTagLabel ? h(Tag, { tone: notice.loopMode === 'autonomy_l2' ? 'warning' : 'neutral', className: 'cos-cn-tg', 'data-cos-loop-mode': notice.loopMode }, loopModeTagLabel) : null,
           sourceTagLabel ? h(Tag, { tone: 'outline', className: 'cos-cn-tg', 'data-cos-notice-source': notice.relaySource }, sourceTagLabel) : null,
           tierTagLabel ? h(Tag, { tone: notice.authTier === 'L2' ? 'warning' : 'neutral', className: 'cos-cn-tg', 'data-cos-notice-tier': notice.authTier }, tierTagLabel) : null,
           summary ? h(React.Fragment, null,
@@ -1934,13 +2037,16 @@ window.__ModuleLoader__.load({
               const jumpTaskId = res?.taskId || it.taskId || ''
               const jumpIdent = res?.identifier || it.identifier || ''
               const jumpTask = jumpTaskId || jumpIdent
+              const jumpPlaybook = res?.playbookPath || ''
               const quickLink = jumpSid
                 ? mkLinkBtn(tr('opWrk'), () => openSession(jumpSid, it.op === 'shift' ? null : fromDeskId))
                 : jumpMem
                   ? mkLinkBtn(tr('opMm'), () => navigatePanel('memorial', { memorialId: jumpMem, ...(sessionId ? { sessionId } : {}) }))
-                  : jumpTask
-                    ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: jumpTaskId || undefined, identifier: jumpIdent || undefined }, sessionId))
-                    : null
+                  : jumpPlaybook
+                    ? mkLinkBtn(ct('ntOpenPlaybook'), () => openDeskPanel(details.deskId || fromDeskId || null, null, 'wiki', jumpPlaybook))
+                    : jumpTask
+                      ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: jumpTaskId || undefined, identifier: jumpIdent || undefined }, sessionId))
+                      : null
               return h('li', {
                 key: it.id,
                 className: `cos-ac-it${ok ? ' is-ok' : ''}${isThisRunning ? ' is-run' : ''}${failed ? ' is-e' : ''}`,

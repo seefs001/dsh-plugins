@@ -33,9 +33,18 @@ export const DESK_MAIL_WAKE_PAIR_CAP = 2
 export const DESK_MAIL_DEDUPE_WINDOW_MS = 10 * 60 * 1000
 export const MAX_DESK_MAIL_REFS = 12
 export const MAX_DESK_SCHEDULES = 24
+export const MAX_DESK_LOOPS = 12
 export const MAX_CONCURRENT_WORKERS_CAP = 16
 export const MAX_DISPATCHES_PER_RUN_CAP = 20
 export const DISPATCH_GRANT_MAX_PER_TURN_CAP = 5
+export const LOOP_MAX_DISPATCHES_CAP = 5
+export const LOOP_SHIFT_MAX_RUNS_CAP = 100
+export const LOOP_SHIFT_MIN_EVENTS = 20
+export const LOOP_SHIFT_MAX_EVENTS_CAP = 5000
+export const MAX_LOOP_PLAYBOOK_CHARS = 8000
+export const LOOP_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
+export const LOOP_MODES = ['report_only', 'autonomy_l2']
+export const LOOP_SCHEDULE_KEY_PREFIX = 'loop.'
 export const SCHEDULE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const BRANCH_PREFIX_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,47}$/
 const GIT_REF_RE = /^[A-Za-z0-9._/-]{1,128}$/
@@ -47,6 +56,22 @@ export const AUTO_RELAY_DENIED_TOOLS = new Set([
   'cos_steer',
   'cos_shift',
   'cos_memorial',
+  'board_write',
+  'write',
+  'edit',
+  'write_file',
+  'edit_file',
+  'delete_file',
+  'move_file',
+  'bash',
+  'run_command',
+  'shell',
+])
+
+export const LOOP_DENIED_TOOLS = new Set([
+  'cos_dispatch',
+  'cos_steer',
+  'cos_shift',
   'board_write',
   'write',
   'edit',
@@ -180,6 +205,125 @@ export function normalizeDispatchDefaults(raw) {
     baseRef,
     maxConcurrentWorkers,
     maxDispatchesPerRun,
+  }
+}
+
+export function loopScheduleKey(loopId) {
+  const clean = typeof loopId === 'string' ? loopId.trim() : ''
+  return clean && LOOP_ID_RE.test(clean) ? `${LOOP_SCHEDULE_KEY_PREFIX}${clean}` : ''
+}
+
+export function loopPlaybookRelPath(loopId) {
+  const clean = typeof loopId === 'string' ? loopId.trim() : ''
+  return clean && LOOP_ID_RE.test(clean) ? `loops/${clean}.md` : ''
+}
+
+export function normalizeLoopAllowedProjects(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const clean = item.trim().slice(0, 128)
+    if (!clean || clean === '*') continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+    if (out.length >= 16) break
+  }
+  return out
+}
+
+export function normalizeDeskLoop(raw = {}, fallbackId = '') {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const candidateId = typeof src.id === 'string' && LOOP_ID_RE.test(src.id.trim())
+    ? src.id.trim()
+    : (typeof fallbackId === 'string' && LOOP_ID_RE.test(fallbackId.trim()) ? fallbackId.trim() : '')
+  const id = candidateId || slugifyDeskId(src.id || src.name || `loop-${Date.now()}`, 'loop')
+  const name = typeof src.name === 'string' && src.name.trim()
+    ? src.name.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80)
+    : id
+  const enabled = src.enabled !== false
+  const scheduleId = typeof src.scheduleId === 'string' && src.scheduleId.trim()
+    ? src.scheduleId.trim().slice(0, 128)
+    : null
+  const cron = typeof src.cron === 'string' && src.cron.trim()
+    ? src.cron.replace(/\s+/g, ' ').trim().slice(0, 120)
+    : null
+  const timeZone = typeof src.timeZone === 'string' && src.timeZone.trim()
+    ? src.timeZone.trim().slice(0, 64)
+    : null
+  const mode = LOOP_MODES.includes(src.mode) ? src.mode : 'report_only'
+  const allowedProjects = normalizeLoopAllowedProjects(src.allowedProjects)
+  const maxDispatchesPerRun = parseOptionalIntInRange(src.maxDispatchesPerRun, 1, LOOP_MAX_DISPATCHES_CAP) ?? 1
+  const requireWorktree = src.requireWorktree !== false
+  const autoShiftAfterRuns = parseOptionalIntInRange(src.autoShiftAfterRuns, 1, LOOP_SHIFT_MAX_RUNS_CAP)
+  const autoShiftAfterEvents = parseOptionalIntInRange(src.autoShiftAfterEvents, LOOP_SHIFT_MIN_EVENTS, LOOP_SHIFT_MAX_EVENTS_CAP)
+  const runCountSinceShift = parseOptionalIntInRange(src.runCountSinceShift, 0, 1_000_000) ?? 0
+  const totalRunCount = parseOptionalIntInRange(src.totalRunCount, 0, 10_000_000) ?? 0
+  const lastRunAt = parseOptionalTimestamp(src.lastRunAt)
+  const validOutcomes = new Set(['ok', 'quiet', 'error', 'shifted'])
+  const lastRunOutcome = typeof src.lastRunOutcome === 'string' && validOutcomes.has(src.lastRunOutcome.trim())
+    ? src.lastRunOutcome.trim()
+    : null
+  const createdAt = parseTimestamp(src.createdAt)
+  const updatedAt = parseTimestamp(src.updatedAt, createdAt)
+  return {
+    id,
+    name,
+    enabled,
+    scheduleId,
+    cron,
+    timeZone,
+    playbookPath: loopPlaybookRelPath(id),
+    mode,
+    allowedProjects,
+    maxDispatchesPerRun,
+    requireWorktree,
+    autoShiftAfterRuns,
+    autoShiftAfterEvents,
+    runCountSinceShift,
+    totalRunCount,
+    lastRunAt,
+    lastRunOutcome,
+    createdAt,
+    updatedAt,
+  }
+}
+
+export function normalizeDeskLoops(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const loop = normalizeDeskLoop(item, slugifyDeskId(item.id || item.name || `loop-${out.length + 1}`, 'loop'))
+    if (seen.has(loop.id)) continue
+    seen.add(loop.id)
+    out.push(loop)
+    if (out.length >= MAX_DESK_LOOPS) break
+  }
+  return out
+}
+
+export function normalizeAutoShift(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const enabled = src.enabled === true
+  const maxLoopRuns = parseOptionalIntInRange(src.maxLoopRuns, 1, LOOP_SHIFT_MAX_RUNS_CAP)
+  const maxSessionEvents = parseOptionalIntInRange(src.maxSessionEvents, LOOP_SHIFT_MIN_EVENTS, LOOP_SHIFT_MAX_EVENTS_CAP)
+  const loopRunsSinceShift = parseOptionalIntInRange(src.loopRunsSinceShift, 0, 1_000_000) ?? 0
+  const lastAutoShiftAt = parseOptionalTimestamp(src.lastAutoShiftAt)
+  const lastAutoShiftReason = typeof src.lastAutoShiftReason === 'string' && src.lastAutoShiftReason.trim()
+    ? src.lastAutoShiftReason.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 160)
+    : null
+  return {
+    enabled,
+    maxLoopRuns,
+    maxSessionEvents,
+    loopRunsSinceShift,
+    lastAutoShiftAt,
+    lastAutoShiftReason,
   }
 }
 
@@ -320,7 +464,14 @@ export function normalizeDesk(raw = {}, fallbackId = DEFAULT_DESK_ID) {
       : staggeredNightlyCron(id, 3, 0, spreadMinutes),
     spreadMinutes,
   }
-  const scheduleIds = normalizeScheduleIds(raw.scheduleIds)
+  const loops = normalizeDeskLoops(raw.loops)
+  const autoShift = normalizeAutoShift(raw.autoShift)
+  const mergedScheduleIds = { ...(raw.scheduleIds && typeof raw.scheduleIds === 'object' && !Array.isArray(raw.scheduleIds) ? raw.scheduleIds : {}) }
+  for (const loop of loops) {
+    const key = loopScheduleKey(loop.id)
+    if (key && loop.scheduleId) mergedScheduleIds[key] = loop.scheduleId
+  }
+  const scheduleIds = normalizeScheduleIds(mergedScheduleIds)
   const dispatchDefaults = normalizeDispatchDefaults(raw.dispatchDefaults)
   const updatedAt = parseTimestamp(raw.updatedAt)
   return {
@@ -346,6 +497,8 @@ export function normalizeDesk(raw = {}, fallbackId = DEFAULT_DESK_ID) {
     nightlyTidyUp,
     scheduleIds,
     dispatchDefaults,
+    loops,
+    autoShift,
     updatedAt,
   }
 }
@@ -664,6 +817,149 @@ export function formatExternalEventFence(entry) {
     ? 'cos-paseo-event'
     : (entry.kind === 'router_event' ? 'cos-router-event' : 'cos-external-event')
   return fenceQuotedText(lines.join('\n'), label)
+}
+
+export function extractScheduleIdsFromMessage(content) {
+  let text = ''
+  if (typeof content === 'string') {
+    text = content
+  } else if (Array.isArray(content)) {
+    text = content
+      .filter(c => c && typeof c === 'object' && c.type === 'text' && typeof c.text === 'string')
+      .map(c => c.text)
+      .join('\n')
+  }
+  if (!text) return []
+  const ids = []
+  const seen = new Set()
+  const add = id => {
+    if (typeof id !== 'string') return
+    const clean = id.trim()
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    ids.push(clean)
+  }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.startsWith('schedule_id_json:')) {
+      const jsonPart = line.slice('schedule_id_json:'.length).trim()
+      try {
+        add(JSON.parse(jsonPart))
+      } catch {}
+    } else if (line.startsWith('reminders_json:')) {
+      const jsonPart = line.slice('reminders_json:'.length).trim()
+      try {
+        const list = JSON.parse(jsonPart)
+        if (Array.isArray(list)) {
+          for (const item of list) add(item?.schedule_id)
+        }
+      } catch {}
+    }
+  }
+  return ids
+}
+
+export function evaluateAutoShiftTrigger({ desk, matchedLoops = [], sessionEventsCount = 0 } = {}) {
+  const evCount = typeof sessionEventsCount === 'number' && Number.isFinite(sessionEventsCount) && sessionEventsCount >= 0
+    ? Math.floor(sessionEventsCount)
+    : 0
+  for (const loop of Array.isArray(matchedLoops) ? matchedLoops : []) {
+    if (!loop) continue
+    if (loop.autoShiftAfterRuns !== null && loop.runCountSinceShift >= loop.autoShiftAfterRuns) {
+      return {
+        shouldShift: true,
+        reason: `loop_runs_threshold:${loop.id} (${loop.runCountSinceShift}/${loop.autoShiftAfterRuns})`,
+        detail: `Loop "${loop.name}" reached ${loop.runCountSinceShift}/${loop.autoShiftAfterRuns} run(s) in this shift.`,
+        loopId: loop.id,
+      }
+    }
+    if (loop.autoShiftAfterEvents !== null && evCount >= loop.autoShiftAfterEvents) {
+      return {
+        shouldShift: true,
+        reason: `loop_events_threshold:${loop.id} (${evCount}/${loop.autoShiftAfterEvents})`,
+        detail: `Desk session reached ${evCount}/${loop.autoShiftAfterEvents} events during loop "${loop.name}".`,
+        loopId: loop.id,
+      }
+    }
+  }
+  const autoShift = desk?.autoShift
+  if (autoShift?.enabled === true) {
+    if (autoShift.maxLoopRuns !== null && autoShift.loopRunsSinceShift >= autoShift.maxLoopRuns) {
+      return {
+        shouldShift: true,
+        reason: `desk_loop_runs_threshold (${autoShift.loopRunsSinceShift}/${autoShift.maxLoopRuns})`,
+        detail: `Desk reached ${autoShift.loopRunsSinceShift}/${autoShift.maxLoopRuns} loop run(s) in this shift.`,
+        loopId: matchedLoops[0]?.id ?? null,
+      }
+    }
+    if (autoShift.maxSessionEvents !== null && evCount >= autoShift.maxSessionEvents) {
+      return {
+        shouldShift: true,
+        reason: `desk_session_events_threshold (${evCount}/${autoShift.maxSessionEvents})`,
+        detail: `Desk session reached ${evCount}/${autoShift.maxSessionEvents} events.`,
+        loopId: matchedLoops[0]?.id ?? null,
+      }
+    }
+  }
+  return { shouldShift: false, reason: null, detail: null, loopId: null }
+}
+
+export function formatLoopPlaybookContext({
+  desk,
+  loops = [],
+  playbooksByLoopId = new Map(),
+  effectiveMode = 'report_only',
+  effectiveGrant = null,
+  effectiveTurnCap = 0,
+  downgradeReason = null,
+  sessionEventsCount = 0,
+} = {}) {
+  const list = Array.isArray(loops) ? loops.filter(Boolean) : []
+  if (list.length === 0) return ''
+  const deskId = desk?.id ?? DEFAULT_DESK_ID
+  const primary = list[0]
+  const loopIdsAttr = list.map(l => l.id).join(',')
+  const lines = [
+    `<chief-of-staff-loop desk="${deskId}" loop="${loopIdsAttr}" mode="${effectiveMode}">`,
+    `[Chief of Staff Loop Execution: ${list.map(l => `${l.name} (${l.id})`).join(', ')}]`,
+  ]
+  if (effectiveMode === 'autonomy_l2' && effectiveGrant) {
+    const wtRule = effectiveGrant.requireWorktree !== false
+      ? 'useWorktree: true is enforced (cannot be overridden to false)'
+      : 'useWorktree follows desk defaults'
+    lines.push(
+      `[Loop Guardrail: autonomy_l2] Scoped L2 dispatch unlocked ONLY for allowedProjects=[${effectiveGrant.allowedProjects.join(', ')}] (up to ${Math.max(1, effectiveTurnCap)} dispatch(es) this turn; ${wtRule}; force: true is blocked). Dispatched workers MUST stop at uncommitted local edits. All other mutating tools and worker-control tools remain host-blocked.`,
+    )
+  } else {
+    const reasonSuffix = downgradeReason ? ` (downgraded: ${downgradeReason})` : ''
+    lines.push(
+      `[Loop Guardrail: report_only]${reasonSuffix} Read-only triage, Wiki notes, Memorials, and L3 Action Cards only. cos_dispatch, cos_steer, cos_shift, and all mutating workspace/board tools are host-blocked in this turn.`,
+    )
+  }
+  const shiftHints = []
+  for (const loop of list) {
+    if (loop.autoShiftAfterRuns !== null) shiftHints.push(`${loop.id} runs ${loop.runCountSinceShift}/${loop.autoShiftAfterRuns}`)
+    if (loop.autoShiftAfterEvents !== null) shiftHints.push(`${loop.id} events ${sessionEventsCount}/${loop.autoShiftAfterEvents}`)
+  }
+  if (desk?.autoShift?.enabled === true) {
+    if (desk.autoShift.maxLoopRuns !== null) shiftHints.push(`desk runs ${desk.autoShift.loopRunsSinceShift}/${desk.autoShift.maxLoopRuns}`)
+    if (desk.autoShift.maxSessionEvents !== null) shiftHints.push(`desk events ${sessionEventsCount}/${desk.autoShift.maxSessionEvents}`)
+  }
+  if (shiftHints.length > 0) {
+    lines.push(`Auto-shift thresholds: ${shiftHints.join('; ')}`)
+  }
+  lines.push(`If nothing requires owner attention, reply exact \`${BOT_QUIET_MARKER}\`.`)
+  for (const loop of list) {
+    const pb = playbooksByLoopId instanceof Map ? playbooksByLoopId.get(loop.id) : null
+    const relPath = loop.playbookPath || loopPlaybookRelPath(loop.id)
+    const body = typeof pb?.content === 'string' && pb.content.trim()
+      ? pb.content.trim().slice(0, MAX_LOOP_PLAYBOOK_CHARS)
+      : `(Playbook file wiki/${relPath} is empty or missing; use cos_overview and reply ${BOT_QUIET_MARKER} if nothing requires owner action.)`
+    lines.push(`Playbook (${loop.id}): wiki/${relPath}`)
+    lines.push(fenceQuotedText(`loopId=${loop.id} path=wiki/${relPath} mode=${loop.mode}\n\n${body}`, 'cos-loop-playbook'))
+  }
+  lines.push('</chief-of-staff-loop>')
+  return primary ? lines.join('\n') : ''
 }
 
 export function sanitizeDispatchGrant(raw, expectedDeskId = null) {
@@ -1149,6 +1445,13 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
   if (dd.baseRef) dispatchDefaultHints.push(`baseRef=${dd.baseRef}`)
   if (dd.maxConcurrentWorkers !== null) dispatchDefaultHints.push(`maxConcurrentWorkers=${dd.maxConcurrentWorkers}`)
   if (dd.maxDispatchesPerRun !== null) dispatchDefaultHints.push(`maxDispatchesPerRun=${dd.maxDispatchesPerRun}`)
+  const loopList = Array.isArray(d.loops) ? d.loops : []
+  const loopSummaryHints = loopList.map(l => `${l.id}[${l.mode},${l.enabled ? 'on' : 'off'},wiki/${l.playbookPath}]`)
+  const autoShiftHints = []
+  if (d.autoShift?.enabled === true) {
+    if (d.autoShift.maxLoopRuns !== null) autoShiftHints.push(`maxLoopRuns=${d.autoShift.maxLoopRuns}`)
+    if (d.autoShift.maxSessionEvents !== null) autoShiftHints.push(`maxSessionEvents=${d.autoShift.maxSessionEvents}`)
+  }
 
   const parts = [
     `## Chief of Staff Mode: ${d.name} (deskId=${d.id}, scope=${d.scope})`,
@@ -1191,13 +1494,14 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     '- History rule: date every claim (`YYYY-MM-DD`); cite `repo@commit` for code facts; never write bare "currently/now"; supersede old entries without deleting history.',
     '- Built-in Retro procedure: on failed/frictional or sampled (1-in-5) tasks, first inspect the worker with `cos_worker_inspect` (spawn a read-only subagent with `session_event_read` if full transcript review is needed), ingest lessons into `wiki/retros/` via `cos_wiki` (pass `dismissRetroSessionId` to close the retro candidate), and propose concrete environment improvements.',
     '- Built-in Spec Breakdown procedure: for large work, write structured spec + acceptance checklist on the parent card or Memorial, split independent subtasks, then dispatch with context pointers.',
+    `- Declarative desk loops (${loopSummaryHints.length > 0 ? loopSummaryHints.join(', ') : 'none configured'}${autoShiftHints.length > 0 ? `; desk autoShift: ${autoShiftHints.join(', ')}` : ''}): each loop binds 1 host \`ctx.schedule\` scheduleId to \`wiki/loops/<id>.md\`. Edit the playbook via \`cos_wiki\` to update loop strategy without recreating schedules; \`report_only\` blocks \`cos_dispatch\` and mutating tools, while \`autonomy_l2\` requires an explicit \`allowedProjects\` whitelist and enforces isolated worktrees + uncommitted-diff stop.`,
   )
   if (actionCardsAvailable) {
     parts.push(
       '',
       '## Owner Sign-off Action Cards (L3)',
-      '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, opening a Memorial, or creating/updating/toggling desk schedules), append at most ONE fenced `action-card` JSON block at the end of your reply for 1-click approval.',
-      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial|upsert_schedule|toggle_schedule",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`description\`/\`projectId\`/\`brief\`/\`skills\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` + \`message\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`).`,
+      '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, opening a Memorial, or managing desk schedules/loops), append at most ONE fenced `action-card` JSON block at the end of your reply for 1-click approval.',
+      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial|upsert_schedule|toggle_schedule|upsert_loop|toggle_loop|delete_loop",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`description\`/\`projectId\`/\`brief\`/\`skills\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` + \`message\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`), \`upsert_loop\` (\`name\` + \`cron\`/\`timing\` when creating; optional \`loopId\`/\`timeZone\`/\`mode\` [\`report_only\`|\`autonomy_l2\`]/\`allowedProjects\`/\`maxDispatchesPerRun\`/\`requireWorktree\`/\`enabled\`/\`autoShiftAfterRuns\`/\`autoShiftAfterEvents\`/\`playbookContent\`), \`toggle_loop\` (\`loopId\`, optional \`enabled\`), \`delete_loop\` (\`loopId\`).`,
       '- Keep card payloads lean: write detailed analysis in Markdown prose before the fence, keep `title` concise (<=30 chars) and `brief` to 1-2 sentences, and for `dispatch` targeting an existing board task (`taskId`/`identifier`), do not copy long `description` or multi-paragraph `brief` into the card (pass only necessary overrides or a short <=120-char pointer).',
       '- Only emit an `action-card` when asking the owner to approve concrete actions; never emit one on pure status updates or quiet turns.',
       '- Never re-emit or duplicate pending action items already proposed on an earlier open `action-card` in this session; only include genuinely new proposals, and reference the earlier card in prose if it is still awaiting owner approval.',

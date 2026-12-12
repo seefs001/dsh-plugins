@@ -3,10 +3,14 @@ import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import {
+  BOT_QUIET_MARKER,
   DEFAULT_DESK_ID,
   DESK_ID_RE,
+  LOOP_ID_RE,
   MAX_DISPATCH_RECORDS,
   MAX_INBOX_ENTRIES,
+  MAX_LOOP_PLAYBOOK_CHARS,
+  loopPlaybookRelPath,
   normalizeDesk,
   normalizeDispatchRecord,
   normalizeInboxEntry,
@@ -20,17 +24,42 @@ function defaultWikiIndex(deskName) {
   return [
     `# ${deskName || 'Chief of Staff'} Wiki Index`,
     '',
-    'Historical record of domain decisions, subsystem facts, retrospectives, and friction proposals.',
+    'Historical record of domain decisions, subsystem facts, retrospectives, operational loop playbooks, and friction proposals.',
     'Rules: date every claim (`YYYY-MM-DD`), cite `repo@commit` for code facts, mark superseded claims instead of erasing history.',
     '',
     '## Decisions',
     '',
     '## Subsystems',
     '',
+    '## Loops',
+    '',
     '## Retrospectives',
     '',
     '## Friction & Environment Proposals',
     '- [friction.md](friction.md) (2026-12-10): Recurring workflow friction and approved/proposed environment fixes. [keep]',
+    '',
+  ].join('\n')
+}
+
+function defaultLoopPlaybookMarkdown({ loopId, name, mode = 'report_only', allowedProjects = [], cron = '' }) {
+  const title = name || loopId
+  const modeNote = mode === 'autonomy_l2'
+    ? `autonomy_l2 (scoped L2 auto-dispatch for [${allowedProjects.join(', ')}] in isolated worktrees, strictly stopping at uncommitted local edits)`
+    : 'report_only (read-only triage, Wiki notes, Memorials, and L3 Action Cards only)'
+  return [
+    `# Loop Playbook: ${title}`,
+    '',
+    `- Loop ID: \`${loopId}\``,
+    `- Mode: ${modeNote}`,
+    ...(cron ? [`- Schedule: \`${cron}\``] : []),
+    '',
+    '## Checklist',
+    '1. Run `cos_overview` to inspect current desk radar, unconsumed inbox items, and pending reviews.',
+    '2. Gather concise evidence and check recent desk Wiki notes before proposing actions.',
+    mode === 'autonomy_l2'
+      ? '3. Only dispatch scoped pre-investigations within the authorized project whitelist (isolated worktree, stop at uncommitted diff). Escalate risky or cross-project work via L3 Action Card or Memorial.'
+      : '3. Summarize actionable findings and propose next steps via an L3 Action Card or Memorial for owner approval.',
+    `4. If nothing requires owner action, record silent notes if needed and reply exact \`${BOT_QUIET_MARKER}\`.`,
     '',
   ].join('\n')
 }
@@ -194,6 +223,7 @@ export function createCosStore({ dshHome } = {}) {
       mkdir(deskDirOf(id), { recursive: true }),
       mkdir(join(wikiDir, 'decisions'), { recursive: true }),
       mkdir(join(wikiDir, 'subsystems'), { recursive: true }),
+      mkdir(join(wikiDir, 'loops'), { recursive: true }),
       mkdir(join(wikiDir, 'retros'), { recursive: true }),
     ])
     const idxPath = join(wikiDir, 'index.md')
@@ -666,6 +696,117 @@ export function createCosStore({ dshHome } = {}) {
       }
     },
 
+    async readLoopPlaybook(deskId, loopId) {
+      const id = safeDeskId(deskId)
+      const cleanLoop = typeof loopId === 'string' ? loopId.trim() : ''
+      if (!cleanLoop || !LOOP_ID_RE.test(cleanLoop)) {
+        throw new Error('Invalid loopId for playbook read')
+      }
+      const wikiDir = deskWikiDirOf(id)
+      await ensureDeskDirs(id)
+      const relPath = loopPlaybookRelPath(cleanLoop)
+      const resolved = isSafeRelativeWikiPath(wikiDir, relPath)
+      if (!resolved) throw new Error('Invalid loop playbook path')
+      try {
+        const content = await readFile(resolved.full, 'utf8')
+        return {
+          exists: true,
+          deskId: id,
+          loopId: cleanLoop,
+          path: resolved.rel,
+          fullPath: resolved.full,
+          rev: shortHash(content),
+          content,
+        }
+      } catch {
+        return {
+          exists: false,
+          deskId: id,
+          loopId: cleanLoop,
+          path: resolved.rel,
+          fullPath: resolved.full,
+          rev: '',
+          content: '',
+        }
+      }
+    },
+
+    ensureLoopPlaybook(deskId, { loopId, name = '', mode = 'report_only', allowedProjects = [], cron = '', content = null, overwrite = false } = {}) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cleanLoop = typeof loopId === 'string' ? loopId.trim() : ''
+        if (!cleanLoop || !LOOP_ID_RE.test(cleanLoop)) {
+          throw new Error('Invalid loopId for playbook write')
+        }
+        const wikiDir = deskWikiDirOf(id)
+        const idxPath = join(wikiDir, 'index.md')
+        await ensureDeskDirs(id)
+        const relPath = loopPlaybookRelPath(cleanLoop)
+        const resolved = isSafeRelativeWikiPath(wikiDir, relPath)
+        if (!resolved) throw new Error('Invalid loop playbook path')
+        let existing = null
+        try {
+          existing = await readFile(resolved.full, 'utf8')
+        } catch {
+          existing = null
+        }
+        const hasProvided = typeof content === 'string'
+        let nextContent = existing
+        let created = false
+        let updated = false
+        if (existing === null) {
+          created = true
+          nextContent = hasProvided && content.trim()
+            ? `${content.trimEnd().slice(0, MAX_LOOP_PLAYBOOK_CHARS)}\n`
+            : defaultLoopPlaybookMarkdown({ loopId: cleanLoop, name, mode, allowedProjects, cron })
+          await writeFileAtomic(resolved.full, nextContent)
+          wikiIndexCache.delete(id)
+          bumpRev('wiki')
+        } else if (overwrite && hasProvided) {
+          const trimmed = content.trimEnd().slice(0, MAX_LOOP_PLAYBOOK_CHARS)
+          nextContent = trimmed ? `${trimmed}\n` : ''
+          if (nextContent !== existing) {
+            updated = true
+            await writeFileAtomic(resolved.full, nextContent)
+            wikiIndexCache.delete(id)
+            bumpRev('wiki')
+          }
+        }
+        try {
+          const indexText = await readFile(idxPath, 'utf8')
+          if (!indexText.includes(`(${resolved.rel})`)) {
+            const isoDate = new Date().toISOString().slice(0, 10)
+            const summary = `Operational loop playbook for "${name || cleanLoop}" (${mode}).`
+            const entryLine = `- [${resolved.rel}](${resolved.rel}) (${isoDate}): ${summary} [keep]`
+            const idxPos = indexText.indexOf('## Loops')
+            let nextIndex
+            if (idxPos >= 0) {
+              const lineEnd = indexText.indexOf('\n', idxPos)
+              const insertAt = lineEnd >= 0 ? lineEnd + 1 : indexText.length
+              nextIndex = `${indexText.slice(0, insertAt)}${entryLine}\n${indexText.slice(insertAt)}`
+            } else {
+              nextIndex = `${indexText.trimEnd()}\n\n## Loops\n${entryLine}\n`
+            }
+            await writeFileAtomic(idxPath, nextIndex)
+            wikiIndexCache.delete(id)
+            bumpRev('wiki')
+          }
+        } catch {}
+        return {
+          ok: true,
+          exists: true,
+          deskId: id,
+          loopId: cleanLoop,
+          path: resolved.rel,
+          fullPath: resolved.full,
+          created,
+          updated,
+          rev: shortHash(nextContent ?? ''),
+          content: nextContent ?? '',
+        }
+      })
+    },
+
     ingestWikiEntry(deskId, { page, title, claim, date, commitRef, keep = false, summaryForIndex = '' }) {
       return serialize(async () => {
         const id = safeDeskId(deskId)
@@ -706,9 +847,11 @@ export function createCosStore({ dshHome } = {}) {
               ? '## Decisions'
               : resolved.rel.startsWith('subsystems/')
                 ? '## Subsystems'
-                : resolved.rel.startsWith('retros/')
-                  ? '## Retrospectives'
-                  : '## Friction & Environment Proposals'
+                : resolved.rel.startsWith('loops/')
+                  ? '## Loops'
+                  : resolved.rel.startsWith('retros/')
+                    ? '## Retrospectives'
+                    : '## Friction & Environment Proposals'
             const idxPos = indexText.indexOf(sectionHint)
             let nextIndex
             if (idxPos >= 0) {

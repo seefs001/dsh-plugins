@@ -21,10 +21,19 @@ import {
   DESK_MAIL_WAKE_PAIR_CAP,
   DESK_MAIL_WAKE_WINDOW_MS,
   DESK_SCOPES,
+  LOOP_DENIED_TOOLS,
+  LOOP_ID_RE,
+  LOOP_MAX_DISPATCHES_CAP,
+  LOOP_MODES,
+  LOOP_SHIFT_MAX_EVENTS_CAP,
+  LOOP_SHIFT_MAX_RUNS_CAP,
+  LOOP_SHIFT_MIN_EVENTS,
   MAX_CONCURRENT_WORKERS_CAP,
+  MAX_DESK_LOOPS,
   MAX_DESKS,
   MAX_DISPATCH_DEPTH_CAP,
   MAX_DISPATCHES_PER_RUN_CAP,
+  MAX_LOOP_PLAYBOOK_CHARS,
   SCHEDULE_KEY_RE,
   TURN_MODE_TTL_MS,
   buildCoSSystemPrompt,
@@ -33,16 +42,23 @@ import {
   cleanSingleLine,
   collectOverviewBucketsForDesk,
   computeEffectiveL2DispatchCap,
+  evaluateAutoShiftTrigger,
+  extractScheduleIdsFromMessage,
   findDeskByActiveSession,
   findDeskById,
   formatDeskMailFence,
   formatExternalEventFence,
+  formatLoopPlaybookContext,
   getTaskDependencyInfo,
   isQuietBotResult,
+  loopScheduleKey,
   matchesAllowedProject,
+  normalizeAutoShift,
   normalizeDesk,
+  normalizeDeskLoop,
   normalizeDeskMailRefs,
   normalizeDispatchDefaults,
+  normalizeLoopAllowedProjects,
   normalizeModelSelection,
   normalizeScheduleIds,
   normalizeSkillList,
@@ -73,6 +89,7 @@ export const CONSUME_INBOX_PATH = '/chief-of-staff/consume-inbox'
 export const WIKI_PATH = '/chief-of-staff/wiki'
 export const RETRO_PATH = '/chief-of-staff/retro'
 export const SCHEDULE_PATH = '/chief-of-staff/schedule'
+export const LOOPS_PATH = '/chief-of-staff/loops'
 export const SETTINGS_PATH = '/chief-of-staff/settings'
 export const MEMORIAL_PATH = '/chief-of-staff/memorial'
 export const TASK_ACTION_PATH = '/chief-of-staff/task-action'
@@ -140,6 +157,9 @@ const COS_ACTION_OPS = new Set([
   'open_memorial',
   'upsert_schedule',
   'toggle_schedule',
+  'upsert_loop',
+  'toggle_loop',
+  'delete_loop',
 ])
 const MAX_ACTION_CARD_ITEMS = 8
 const SCHEDULE_TIMING_KINDS = new Set(['after', 'at', 'every', 'daily', 'weekly', 'cron', 'rrule'])
@@ -325,6 +345,67 @@ function parseDispatchDefaultsInput(raw, existing = null) {
   return normalizeDispatchDefaults(merged)
 }
 
+function parseAutoShiftInput(raw, existing = null) {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new CosHttpError('autoShift must be a plain object', 400, 'invalid_auto_shift')
+  }
+  const base = existing ? normalizeAutoShift(existing) : normalizeAutoShift({})
+  const merged = { ...base }
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled !== 'boolean') {
+      throw new CosHttpError('autoShift.enabled must be a boolean', 400, 'invalid_auto_shift')
+    }
+    merged.enabled = raw.enabled
+  }
+  if (raw.maxLoopRuns !== undefined) {
+    if (raw.maxLoopRuns === null || raw.maxLoopRuns === '') {
+      merged.maxLoopRuns = null
+    } else {
+      const n = typeof raw.maxLoopRuns === 'boolean' ? Number.NaN : Number(raw.maxLoopRuns)
+      if (!Number.isInteger(n) || n < 1 || n > LOOP_SHIFT_MAX_RUNS_CAP) {
+        throw new CosHttpError(
+          `autoShift.maxLoopRuns must be an integer between 1 and ${LOOP_SHIFT_MAX_RUNS_CAP}`,
+          400,
+          'invalid_auto_shift',
+        )
+      }
+      merged.maxLoopRuns = n
+    }
+  }
+  if (raw.maxSessionEvents !== undefined) {
+    if (raw.maxSessionEvents === null || raw.maxSessionEvents === '') {
+      merged.maxSessionEvents = null
+    } else {
+      const n = typeof raw.maxSessionEvents === 'boolean' ? Number.NaN : Number(raw.maxSessionEvents)
+      if (!Number.isInteger(n) || n < LOOP_SHIFT_MIN_EVENTS || n > LOOP_SHIFT_MAX_EVENTS_CAP) {
+        throw new CosHttpError(
+          `autoShift.maxSessionEvents must be an integer between ${LOOP_SHIFT_MIN_EVENTS} and ${LOOP_SHIFT_MAX_EVENTS_CAP}`,
+          400,
+          'invalid_auto_shift',
+        )
+      }
+      merged.maxSessionEvents = n
+    }
+  }
+  return normalizeAutoShift(merged)
+}
+
+function parseLoopAllowedProjectsStrict(raw) {
+  if (!Array.isArray(raw)) {
+    throw new CosHttpError('allowedProjects must be an array of project keys, ids, or names', 400, 'invalid_allowed_projects')
+  }
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      throw new CosHttpError('allowedProjects entries must be non-empty strings', 400, 'invalid_allowed_projects')
+    }
+    if (item.trim() === '*') {
+      throw new CosHttpError('Wildcard "*" is prohibited in loop allowedProjects', 400, 'invalid_allowed_projects')
+    }
+  }
+  return normalizeLoopAllowedProjects(raw)
+}
+
 function parseCosActionDetails(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { success: false, error: new Error('details must be a plain object') }
@@ -495,6 +576,106 @@ function parseCosActionDetails(raw) {
         ...(key ? { key } : {}),
         ...(active !== undefined ? { active } : {}),
       })
+    } else if (op === 'upsert_loop') {
+      const loopId = cleanOptStr(item.loopId ?? item.id, 48)
+      const explicitLoopId = cleanOptStr(item.loopId, 48)
+      if (explicitLoopId && !LOOP_ID_RE.test(explicitLoopId)) {
+        return { success: false, error: new Error('upsert_loop loopId must match ^[a-z0-9][a-z0-9_-]{0,47}$') }
+      }
+      const loopName = cleanOptStr(item.name ?? item.title, 80)
+      const cron = cleanOptStr(item.cron, 120)
+      const timeZone = cleanOptStr(item.timeZone ?? item.time_zone, 64)
+      let timing
+      if (item.timing !== undefined) {
+        const parsedTiming = parseScheduleTimingInput(item.timing)
+        if (!parsedTiming.ok) {
+          return { success: false, error: new Error(parsedTiming.error) }
+        }
+        timing = parsedTiming.timing
+      }
+      const mode = item.mode !== undefined ? cleanOptStr(item.mode, 32) : ''
+      if (mode && !LOOP_MODES.includes(mode)) {
+        return { success: false, error: new Error(`upsert_loop mode must be one of ${LOOP_MODES.join(', ')}`) }
+      }
+      let allowedProjects
+      if (item.allowedProjects !== undefined) {
+        if (!Array.isArray(item.allowedProjects) || item.allowedProjects.some(p => typeof p !== 'string' || p.trim() === '*')) {
+          return { success: false, error: new Error('upsert_loop allowedProjects must be an array of explicit project refs (no "*")') }
+        }
+        allowedProjects = normalizeLoopAllowedProjects(item.allowedProjects)
+      }
+      if (mode === 'autonomy_l2' && (!allowedProjects || allowedProjects.length === 0) && !explicitLoopId) {
+        return { success: false, error: new Error('autonomy_l2 loop requires non-empty allowedProjects') }
+      }
+      let maxDispatchesPerRun
+      if (item.maxDispatchesPerRun !== undefined) {
+        const n = typeof item.maxDispatchesPerRun === 'boolean' ? Number.NaN : Number(item.maxDispatchesPerRun)
+        if (!Number.isInteger(n) || n < 1 || n > LOOP_MAX_DISPATCHES_CAP) {
+          return { success: false, error: new Error(`maxDispatchesPerRun must be 1..${LOOP_MAX_DISPATCHES_CAP}`) }
+        }
+        maxDispatchesPerRun = n
+      }
+      let autoShiftAfterRuns
+      if (item.autoShiftAfterRuns !== undefined && item.autoShiftAfterRuns !== null && item.autoShiftAfterRuns !== '') {
+        const n = typeof item.autoShiftAfterRuns === 'boolean' ? Number.NaN : Number(item.autoShiftAfterRuns)
+        if (!Number.isInteger(n) || n < 1 || n > LOOP_SHIFT_MAX_RUNS_CAP) {
+          return { success: false, error: new Error(`autoShiftAfterRuns must be 1..${LOOP_SHIFT_MAX_RUNS_CAP}`) }
+        }
+        autoShiftAfterRuns = n
+      } else if (item.autoShiftAfterRuns === null) {
+        autoShiftAfterRuns = null
+      }
+      let autoShiftAfterEvents
+      if (item.autoShiftAfterEvents !== undefined && item.autoShiftAfterEvents !== null && item.autoShiftAfterEvents !== '') {
+        const n = typeof item.autoShiftAfterEvents === 'boolean' ? Number.NaN : Number(item.autoShiftAfterEvents)
+        if (!Number.isInteger(n) || n < LOOP_SHIFT_MIN_EVENTS || n > LOOP_SHIFT_MAX_EVENTS_CAP) {
+          return { success: false, error: new Error(`autoShiftAfterEvents must be ${LOOP_SHIFT_MIN_EVENTS}..${LOOP_SHIFT_MAX_EVENTS_CAP}`) }
+        }
+        autoShiftAfterEvents = n
+      } else if (item.autoShiftAfterEvents === null) {
+        autoShiftAfterEvents = null
+      }
+      const playbookContent = typeof item.playbookContent === 'string'
+        ? item.playbookContent.slice(0, MAX_LOOP_PLAYBOOK_CHARS)
+        : undefined
+      if (!explicitLoopId && (!loopName || (!cron && !timing))) {
+        return { success: false, error: new Error('upsert_loop requires loopId or name + cron/timing') }
+      }
+      actions.push({
+        ...base,
+        ...(explicitLoopId ? { loopId: explicitLoopId } : (loopId && LOOP_ID_RE.test(loopId) && !loopName ? { loopId } : {})),
+        ...(loopName ? { name: loopName } : {}),
+        ...(cron ? { cron } : {}),
+        ...(timeZone ? { timeZone } : {}),
+        ...(timing ? { timing } : {}),
+        ...(mode ? { mode } : {}),
+        ...(allowedProjects !== undefined ? { allowedProjects } : {}),
+        ...(maxDispatchesPerRun !== undefined ? { maxDispatchesPerRun } : {}),
+        ...(typeof item.requireWorktree === 'boolean' ? { requireWorktree: item.requireWorktree } : {}),
+        ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+        ...(autoShiftAfterRuns !== undefined ? { autoShiftAfterRuns } : {}),
+        ...(autoShiftAfterEvents !== undefined ? { autoShiftAfterEvents } : {}),
+        ...(playbookContent !== undefined ? { playbookContent } : {}),
+      })
+    } else if (op === 'toggle_loop') {
+      const loopId = cleanOptStr(item.loopId ?? item.key, 48)
+      if (!loopId || !LOOP_ID_RE.test(loopId)) {
+        return { success: false, error: new Error('toggle_loop requires a valid loopId') }
+      }
+      const enabled = typeof item.enabled === 'boolean'
+        ? item.enabled
+        : (typeof item.active === 'boolean' ? item.active : (typeof item.paused === 'boolean' ? !item.paused : undefined))
+      actions.push({
+        ...base,
+        loopId,
+        ...(enabled !== undefined ? { enabled } : {}),
+      })
+    } else if (op === 'delete_loop') {
+      const loopId = cleanOptStr(item.loopId ?? item.key, 48)
+      if (!loopId || !LOOP_ID_RE.test(loopId)) {
+        return { success: false, error: new Error('delete_loop requires a valid loopId') }
+      }
+      actions.push({ ...base, loopId })
     }
   }
   return {
@@ -884,6 +1065,7 @@ export function apply(ctx) {
   const runDispatchCounts = new Map()
   const inFlightDispatchCountByDesk = new Map()
   const dispatchGuardTailByDesk = new Map()
+  const inFlightAutoShiftByDesk = new Set()
   const lifecycle = attachSessionLifecycleBus(ctx)
   let boardUnsub = null
   let hydratedBoardRef = null
@@ -999,11 +1181,18 @@ export function apply(ctx) {
     }
   }
 
-  const setActiveTurnMode = (sid, mode, deskId, deliveredInboxIds = [], dispatchGrant = null) => {
+  const setActiveTurnMode = (sid, mode, deskId, deliveredInboxIds = [], dispatchGrant = null, extra = null) => {
     if (!sid) return
     const now = Date.now()
     const ids = Array.isArray(deliveredInboxIds) ? deliveredInboxIds.filter(Boolean) : []
-    const validGrant = mode === 'auto-relay' ? sanitizeDispatchGrant(dispatchGrant, deskId) : null
+    const validGrant = (mode === 'auto-relay' || mode === 'loop') ? sanitizeDispatchGrant(dispatchGrant, deskId) : null
+    const loopIds = mode === 'loop' && Array.isArray(extra?.loopIds) ? extra.loopIds.filter(Boolean) : []
+    const loopMode = mode === 'loop'
+      ? (extra?.loopMode === 'autonomy_l2' && validGrant ? 'autonomy_l2' : 'report_only')
+      : null
+    const downgradeReason = mode === 'loop' && typeof extra?.downgradeReason === 'string' && extra.downgradeReason
+      ? extra.downgradeReason
+      : null
     setBoundedMap(activeTurnMode, sid, {
       mode,
       deskId,
@@ -1011,6 +1200,8 @@ export function apply(ctx) {
       expiresAt: now + TURN_MODE_TTL_MS,
       ...(ids.length > 0 ? { deliveredInboxIds: ids } : {}),
       ...(validGrant ? { dispatchGrant: validGrant } : {}),
+      ...(mode === 'loop' ? { loopIds, loopMode, playbookInjected: extra?.playbookInjected === true } : {}),
+      ...(downgradeReason ? { downgradeReason } : {}),
     }, MAX_SESSION_CACHE)
   }
 
@@ -1169,6 +1360,19 @@ export function apply(ctx) {
     const ownerAlertCount = ownerAlertKeys.size
     const wikiRoot = store.deskWikiDirOf(desk.id)
     const activeMode = desk.activeSessionId ? getActiveTurnMode(desk.activeSessionId) : null
+    const wikiPageSet = new Set(Array.isArray(wikiIndex?.pages) ? wikiIndex.pages : [])
+    const schedById = new Map(deskSched.items.map(item => [item.id, item]))
+    const loopsView = (Array.isArray(desk.loops) ? desk.loops : []).map(loop => {
+      const boundSched = loop.scheduleId ? (schedById.get(loop.scheduleId) ?? null) : null
+      return {
+        ...loop,
+        playbookExists: wikiIndex ? wikiPageSet.has(loop.playbookPath) : null,
+        schedule: boundSched,
+        scheduleActive: boundSched ? boundSched.active === true : false,
+        nextRunAt: boundSched?.nextRunAt ?? null,
+        orphaned: Boolean(loop.scheduleId && deskSched.available && !boundSched),
+      }
+    })
     return {
       desk,
       buckets,
@@ -1177,6 +1381,8 @@ export function apply(ctx) {
       ownerAlertCount,
       retroQueue,
       schedules: deskSched.items,
+      loops: loopsView,
+      autoShift: desk.autoShift,
       wiki: wikiIndex
         ? {
             root: wikiIndex.root,
@@ -1721,9 +1927,10 @@ export function apply(ctx) {
     }) ?? null
   }
 
-  const formatHostScheduleEntry = (item, key = null) => ({
+  const formatHostScheduleEntry = (item, key = null, loopId = null) => ({
     id: item.id,
     key: key || null,
+    ...(loopId ? { loopId } : {}),
     title: typeof item.title === 'string' ? item.title : '',
     kind: typeof item.kind === 'string' ? item.kind : null,
     status: typeof item.status === 'string' ? item.status : 'active',
@@ -1743,7 +1950,7 @@ export function apply(ctx) {
       : null,
     executionActive: item.executionActive === true,
     updatedAt: item.updatedAt ?? null,
-    tracked: Boolean(key),
+    tracked: Boolean(key || loopId),
   })
 
   const collectDeskSchedules = async (desk, preloadedItems = null) => {
@@ -1760,10 +1967,24 @@ export function apply(ctx) {
       for (const sid of Object.values(d.scheduleIds ?? {})) {
         if (sid) otherDeskTrackedIds.add(sid)
       }
+      for (const l of d.loops ?? []) {
+        if (l?.scheduleId) otherDeskTrackedIds.add(l.scheduleId)
+      }
+    }
+    const loopIdByScheduleId = new Map()
+    const trackedPairs = []
+    for (const l of desk.loops ?? []) {
+      if (!l?.scheduleId) continue
+      loopIdByScheduleId.set(l.scheduleId, l.id)
+      const key = loopScheduleKey(l.id)
+      trackedPairs.push([key, l.scheduleId])
+    }
+    for (const [key, schedId] of Object.entries(desk.scheduleIds ?? {})) {
+      if (schedId) trackedPairs.push([key, schedId])
     }
     const out = []
     const seenIds = new Set()
-    for (const [key, schedId] of Object.entries(desk.scheduleIds ?? {})) {
+    for (const [key, schedId] of trackedPairs) {
       if (!schedId || seenIds.has(schedId)) continue
       let item = byId.get(schedId) ?? null
       if (!item && typeof sched.view === 'function') {
@@ -1774,7 +1995,7 @@ export function apply(ctx) {
       }
       if (!item) continue
       seenIds.add(item.id)
-      out.push(formatHostScheduleEntry(item, key))
+      out.push(formatHostScheduleEntry(item, key, loopIdByScheduleId.get(item.id) ?? null))
     }
     const deskMarker = `(${desk.id})`
     for (const item of allItems) {
@@ -1787,7 +2008,7 @@ export function apply(ctx) {
       )
       if (!matchesPrompt && !matchesSession) continue
       seenIds.add(item.id)
-      out.push(formatHostScheduleEntry(item, null))
+      out.push(formatHostScheduleEntry(item, null, null))
     }
     return { available: true, items: out }
   }
@@ -1818,7 +2039,10 @@ export function apply(ctx) {
     const sched = ctx.get?.('schedule')
     if (!sched || typeof sched.edit !== 'function') return
     const desk = registry.desks.find(d => d.id === deskId)
-    const trackedIds = new Set(Object.values(desk?.scheduleIds ?? {}).filter(Boolean))
+    const trackedIds = new Set([
+      ...Object.values(desk?.scheduleIds ?? {}).filter(Boolean),
+      ...(desk?.loops ?? []).map(l => l?.scheduleId).filter(Boolean),
+    ])
     if (!prevSid && trackedIds.size === 0) return
     const items = await listHostSchedules(sched)
     const byId = new Map()
@@ -2015,23 +2239,623 @@ export function apply(ctx) {
       throw new CosHttpError(`Schedule "${targetId}" not found`, 404, 'schedule_not_found')
     }
     const resolvedKey = matched.key || rawKey || null
+    const linkedLoop = (targetDesk.loops ?? []).find(l => l.scheduleId === targetId) ?? null
     if (resolvedKey === 'wiki_lint' || targetDesk.scheduleIds?.wiki_lint === targetId) {
       await persistDeskScheduleMapping(targetDesk.id, 'wiki_lint', targetId, { nightlyEnabled: nextActive })
+    } else if (linkedLoop) {
+      registry = await store.updateRegistry(cur => ({
+        ...cur,
+        desks: cur.desks.map(d => {
+          if (d.id !== targetDesk.id) return d
+          return {
+            ...d,
+            loops: (d.loops ?? []).map(l => (l.id === linkedLoop.id ? { ...l, enabled: nextActive, updatedAt: Date.now() } : l)),
+          }
+        }),
+      }))
+      cachedFullState = null
+      bumpRuntimeMetaRev()
     } else {
       cachedFullState = null
       bumpRuntimeMetaRev()
     }
-    const formatted = edited.id ? formatHostScheduleEntry(edited, resolvedKey) : { ...matched, status: nextActive ? 'active' : 'paused', active: nextActive }
+    const formatted = edited.id ? formatHostScheduleEntry(edited, resolvedKey, linkedLoop?.id ?? null) : { ...matched, status: nextActive ? 'active' : 'paused', active: nextActive }
     return {
       ok: true,
       deskId: targetDesk.id,
       key: resolvedKey,
+      ...(linkedLoop ? { loopId: linkedLoop.id } : {}),
       scheduleId: targetId,
       active: formatted.active,
       status: formatted.status,
       title: formatted.title,
       nextRunAt: formatted.nextRunAt,
       schedule: formatted,
+    }
+  }
+
+  const buildLoopSchedulePrompt = (desk, loop) => [
+    `[Chief of Staff Loop: ${loop.name} (desk=${desk.id}, loop=${loop.id})]`,
+    `Execute the operational loop playbook at \`wiki/${loop.playbookPath}\` for desk "${desk.name}" (${desk.id}).`,
+    `The host injects the latest playbook content from \`wiki/${loop.playbookPath}\` and enforces guardrail mode \`${loop.mode}\` automatically for this turn.`,
+    `If nothing requires owner action, record silent notes/wiki updates if needed and reply exact ${BOT_QUIET_MARKER}.`,
+  ].join('\n')
+
+  const buildLoopScheduleTitle = (desk, loop) => `CoS Loop [${desk.name}] ${loop.name}`.slice(0, 120).trim()
+
+  const listDeskLoops = async (opts = {}, callerSessionId = null) => {
+    await ensureReady()
+    const targetDesk = resolveTargetDesk(opts, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const sched = ctx.get?.('schedule')
+    const [deskSched, wikiIndex] = await Promise.all([
+      collectDeskSchedules(targetDesk),
+      store.readWikiIndex(targetDesk.id, targetDesk.name),
+    ])
+    const schedById = new Map(deskSched.items.map(it => [it.id, it]))
+    const pageSet = new Set(Array.isArray(wikiIndex?.pages) ? wikiIndex.pages : [])
+    const loops = (targetDesk.loops ?? []).map(loop => {
+      const bound = loop.scheduleId ? (schedById.get(loop.scheduleId) ?? null) : null
+      return {
+        ...loop,
+        playbookExists: pageSet.has(loop.playbookPath),
+        schedule: bound,
+        scheduleActive: bound ? bound.active === true : false,
+        nextRunAt: bound?.nextRunAt ?? null,
+        orphaned: Boolean(loop.scheduleId && Boolean(sched) && !bound),
+      }
+    })
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      schedulesAvailable: Boolean(sched),
+      loops,
+      autoShift: targetDesk.autoShift,
+    }
+  }
+
+  const upsertDeskLoop = async (opts = {}, callerSessionId = null) => {
+    await ensureReady()
+    const sched = ctx.get?.('schedule')
+    if (!sched || typeof sched.create !== 'function') {
+      throw new CosHttpError('Host schedule service is unavailable', 501, 'schedule_unavailable')
+    }
+    const targetDesk = resolveTargetDesk(opts, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const rawId = cleanOptStr(opts.loopId ?? opts.id, 48)
+    if (rawId && !LOOP_ID_RE.test(rawId)) {
+      throw new CosHttpError('Invalid loopId (lowercase alphanumeric, - or _)', 400, 'invalid_loop_id')
+    }
+    const existing = rawId ? ((targetDesk.loops ?? []).find(l => l.id === rawId) ?? null) : null
+    const rawName = cleanOptStr(opts.name ?? opts.title, 80)
+    if (!existing && !rawName && !rawId) {
+      throw new CosHttpError('Creating a loop requires name or loopId', 400, 'invalid_loop')
+    }
+    let loopId = rawId
+    if (!loopId) {
+      const base = slugifyDeskId(rawName || 'loop', 'loop')
+      loopId = base
+      let n = 2
+      while ((targetDesk.loops ?? []).some(l => l.id === loopId)) {
+        loopId = `${base}-${n}`
+        n += 1
+      }
+    }
+    if (!existing && (targetDesk.loops ?? []).length >= MAX_DESK_LOOPS) {
+      throw new CosHttpError(`Loop limit reached (${MAX_DESK_LOOPS}) for desk "${targetDesk.id}"`, 400, 'loop_limit')
+    }
+    const nextName = rawName || existing?.name || loopId
+    const nextMode = opts.mode !== undefined ? cleanOptStr(opts.mode, 32) : (existing?.mode ?? 'report_only')
+    if (!LOOP_MODES.includes(nextMode)) {
+      throw new CosHttpError(`mode must be one of ${LOOP_MODES.join(', ')}`, 400, 'invalid_loop_mode')
+    }
+    const nextAllowedProjects = opts.allowedProjects !== undefined
+      ? parseLoopAllowedProjectsStrict(opts.allowedProjects)
+      : (existing?.allowedProjects ?? [])
+    if (nextMode === 'autonomy_l2' && nextAllowedProjects.length === 0) {
+      throw new CosHttpError(
+        'autonomy_l2_requires_allowed_projects: enabling autonomy_l2 requires an explicit non-empty allowedProjects whitelist',
+        400,
+        'autonomy_l2_requires_allowed_projects',
+      )
+    }
+    let nextMaxDispatches = existing?.maxDispatchesPerRun ?? 1
+    if (opts.maxDispatchesPerRun !== undefined) {
+      const n = typeof opts.maxDispatchesPerRun === 'boolean' ? Number.NaN : Number(opts.maxDispatchesPerRun)
+      if (!Number.isInteger(n) || n < 1 || n > LOOP_MAX_DISPATCHES_CAP) {
+        throw new CosHttpError(`maxDispatchesPerRun must be an integer between 1 and ${LOOP_MAX_DISPATCHES_CAP}`, 400, 'invalid_loop')
+      }
+      nextMaxDispatches = n
+    }
+    const nextRequireWorktree = typeof opts.requireWorktree === 'boolean'
+      ? opts.requireWorktree
+      : (existing?.requireWorktree ?? true)
+    const nextEnabled = typeof opts.enabled === 'boolean'
+      ? opts.enabled
+      : (typeof opts.active === 'boolean' ? opts.active : (existing?.enabled ?? true))
+
+    let nextShiftRuns = existing?.autoShiftAfterRuns ?? null
+    if (opts.autoShiftAfterRuns !== undefined) {
+      if (opts.autoShiftAfterRuns === null || opts.autoShiftAfterRuns === '') {
+        nextShiftRuns = null
+      } else {
+        const n = typeof opts.autoShiftAfterRuns === 'boolean' ? Number.NaN : Number(opts.autoShiftAfterRuns)
+        if (!Number.isInteger(n) || n < 1 || n > LOOP_SHIFT_MAX_RUNS_CAP) {
+          throw new CosHttpError(`autoShiftAfterRuns must be an integer between 1 and ${LOOP_SHIFT_MAX_RUNS_CAP}`, 400, 'invalid_loop')
+        }
+        nextShiftRuns = n
+      }
+    }
+    let nextShiftEvents = existing?.autoShiftAfterEvents ?? null
+    if (opts.autoShiftAfterEvents !== undefined) {
+      if (opts.autoShiftAfterEvents === null || opts.autoShiftAfterEvents === '') {
+        nextShiftEvents = null
+      } else {
+        const n = typeof opts.autoShiftAfterEvents === 'boolean' ? Number.NaN : Number(opts.autoShiftAfterEvents)
+        if (!Number.isInteger(n) || n < LOOP_SHIFT_MIN_EVENTS || n > LOOP_SHIFT_MAX_EVENTS_CAP) {
+          throw new CosHttpError(`autoShiftAfterEvents must be an integer between ${LOOP_SHIFT_MIN_EVENTS} and ${LOOP_SHIFT_MAX_EVENTS_CAP}`, 400, 'invalid_loop')
+        }
+        nextShiftEvents = n
+      }
+    }
+
+    const rawCron = cleanOptStr(opts.cron, 120)
+    const nextTimeZone = resolveScheduleTimeZone(opts.timeZone ?? opts.time_zone ?? existing?.timeZone)
+    let nextTiming = null
+    if (opts.timing !== undefined && opts.timing !== null) {
+      const parsed = parseScheduleTimingInput(opts.timing)
+      if (!parsed.ok) throw new CosHttpError(parsed.error, 400, 'invalid_schedule_timing')
+      nextTiming = parsed.timing
+    }
+    const nextCron = rawCron
+      || (nextTiming?.kind === 'cron' ? nextTiming.cron.expression : null)
+      || existing?.cron
+      || null
+    if (!existing && !nextCron && !nextTiming) {
+      throw new CosHttpError('Creating a loop requires cron or timing', 400, 'invalid_schedule_timing')
+    }
+
+    const now = Date.now()
+    const draftLoop = normalizeDeskLoop({
+      ...existing,
+      id: loopId,
+      name: nextName,
+      enabled: nextEnabled,
+      scheduleId: existing?.scheduleId ?? null,
+      cron: nextCron,
+      timeZone: nextTimeZone,
+      mode: nextMode,
+      allowedProjects: nextAllowedProjects,
+      maxDispatchesPerRun: nextMaxDispatches,
+      requireWorktree: nextRequireWorktree,
+      autoShiftAfterRuns: nextShiftRuns,
+      autoShiftAfterEvents: nextShiftEvents,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    }, loopId)
+
+    const hasPlaybookBody = typeof opts.playbookContent === 'string'
+    const playbook = await store.ensureLoopPlaybook(targetDesk.id, {
+      loopId: draftLoop.id,
+      name: draftLoop.name,
+      mode: draftLoop.mode,
+      allowedProjects: draftLoop.allowedProjects,
+      cron: draftLoop.cron || '',
+      content: hasPlaybookBody ? opts.playbookContent : null,
+      overwrite: hasPlaybookBody,
+    })
+
+    const schedKey = loopScheduleKey(draftLoop.id)
+    const schedOut = await upsertDeskSchedule({
+      deskId: targetDesk.id,
+      key: schedKey,
+      ...(existing?.scheduleId ? { scheduleId: existing.scheduleId } : {}),
+      title: buildLoopScheduleTitle(targetDesk, draftLoop),
+      prompt: buildLoopSchedulePrompt(targetDesk, draftLoop),
+      ...(nextTiming ? { timing: nextTiming } : (nextCron ? { cron: nextCron } : {})),
+      timeZone: nextTimeZone,
+      active: nextEnabled,
+    }, callerSessionId)
+
+    const finalLoop = normalizeDeskLoop({
+      ...draftLoop,
+      scheduleId: schedOut.scheduleId || existing?.scheduleId || null,
+      enabled: schedOut.schedule ? schedOut.schedule.active === true : nextEnabled,
+      updatedAt: Date.now(),
+    }, draftLoop.id)
+
+    registry = await store.updateRegistry(cur => ({
+      ...cur,
+      desks: cur.desks.map(d => {
+        if (d.id !== targetDesk.id) return d
+        const nextLoops = existing
+          ? (d.loops ?? []).map(l => (l.id === finalLoop.id ? finalLoop : l))
+          : [...(d.loops ?? []), finalLoop]
+        const nextSchedIds = normalizeScheduleIds({
+          ...d.scheduleIds,
+          ...(finalLoop.scheduleId ? { [schedKey]: finalLoop.scheduleId } : {}),
+        })
+        return { ...d, loops: nextLoops, scheduleIds: nextSchedIds }
+      }),
+    }))
+    cachedFullState = null
+    bumpRuntimeMetaRev()
+
+    const savedDesk = findDeskById(registry, targetDesk.id)
+    const savedLoop = (savedDesk?.loops ?? []).find(l => l.id === finalLoop.id) ?? finalLoop
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      created: !existing,
+      loop: {
+        ...savedLoop,
+        playbookExists: true,
+        schedule: schedOut.schedule,
+        scheduleActive: schedOut.schedule ? schedOut.schedule.active === true : savedLoop.enabled,
+        nextRunAt: schedOut.schedule?.nextRunAt ?? null,
+        orphaned: false,
+      },
+      scheduleId: savedLoop.scheduleId,
+      schedule: schedOut.schedule,
+      playbook: {
+        path: playbook.path,
+        fullPath: playbook.fullPath,
+        rev: playbook.rev,
+        created: playbook.created,
+        updated: playbook.updated,
+      },
+    }
+  }
+
+  const toggleDeskLoop = async (opts = {}, callerSessionId = null) => {
+    await ensureReady()
+    const targetDesk = resolveTargetDesk(opts, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const loopId = cleanOptStr(opts.loopId ?? opts.id, 48)
+    if (!loopId || !LOOP_ID_RE.test(loopId)) {
+      throw new CosHttpError('Valid loopId is required', 400, 'invalid_loop_id')
+    }
+    const existing = (targetDesk.loops ?? []).find(l => l.id === loopId) ?? null
+    if (!existing) {
+      throw new CosHttpError(`Loop "${loopId}" not found in desk "${targetDesk.id}"`, 404, 'loop_not_found')
+    }
+    const nextEnabled = typeof opts.enabled === 'boolean'
+      ? opts.enabled
+      : (typeof opts.active === 'boolean' ? opts.active : (typeof opts.paused === 'boolean' ? !opts.paused : !existing.enabled))
+
+    let scheduleOut = null
+    let scheduleId = existing.scheduleId
+    if (scheduleId) {
+      try {
+        scheduleOut = await toggleDeskSchedule({
+          deskId: targetDesk.id,
+          scheduleId,
+          key: loopScheduleKey(existing.id),
+          active: nextEnabled,
+        }, callerSessionId)
+      } catch (err) {
+        if (err instanceof CosHttpError && err.code === 'schedule_not_found' && nextEnabled && existing.cron) {
+          const recreated = await upsertDeskSchedule({
+            deskId: targetDesk.id,
+            key: loopScheduleKey(existing.id),
+            title: buildLoopScheduleTitle(targetDesk, existing),
+            prompt: buildLoopSchedulePrompt(targetDesk, existing),
+            cron: existing.cron,
+            timeZone: existing.timeZone,
+            active: true,
+          }, callerSessionId)
+          scheduleId = recreated.scheduleId
+          scheduleOut = { schedule: recreated.schedule, active: true, status: recreated.schedule?.status ?? 'active' }
+        } else {
+          throw err
+        }
+      }
+    } else if (nextEnabled && existing.cron) {
+      const created = await upsertDeskSchedule({
+        deskId: targetDesk.id,
+        key: loopScheduleKey(existing.id),
+        title: buildLoopScheduleTitle(targetDesk, existing),
+        prompt: buildLoopSchedulePrompt(targetDesk, existing),
+        cron: existing.cron,
+        timeZone: existing.timeZone,
+        active: true,
+      }, callerSessionId)
+      scheduleId = created.scheduleId
+      scheduleOut = { schedule: created.schedule, active: true, status: created.schedule?.status ?? 'active' }
+    }
+
+    registry = await store.updateRegistry(cur => ({
+      ...cur,
+      desks: cur.desks.map(d => {
+        if (d.id !== targetDesk.id) return d
+        const nextLoops = (d.loops ?? []).map(l => (l.id === existing.id
+          ? { ...l, enabled: nextEnabled, scheduleId: scheduleId ?? l.scheduleId, updatedAt: Date.now() }
+          : l))
+        const nextSchedIds = normalizeScheduleIds({
+          ...d.scheduleIds,
+          ...(scheduleId ? { [loopScheduleKey(existing.id)]: scheduleId } : {}),
+        })
+        return { ...d, loops: nextLoops, scheduleIds: nextSchedIds }
+      }),
+    }))
+    cachedFullState = null
+    bumpRuntimeMetaRev()
+
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      loopId: existing.id,
+      name: existing.name,
+      enabled: nextEnabled,
+      scheduleId: scheduleId ?? null,
+      schedule: scheduleOut?.schedule ?? null,
+    }
+  }
+
+  const deleteDeskLoop = async (opts = {}, callerSessionId = null) => {
+    await ensureReady()
+    const targetDesk = resolveTargetDesk(opts, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const loopId = cleanOptStr(opts.loopId ?? opts.id, 48)
+    if (!loopId || !LOOP_ID_RE.test(loopId)) {
+      throw new CosHttpError('Valid loopId is required', 400, 'invalid_loop_id')
+    }
+    const existing = (targetDesk.loops ?? []).find(l => l.id === loopId) ?? null
+    if (!existing) {
+      throw new CosHttpError(`Loop "${loopId}" not found in desk "${targetDesk.id}"`, 404, 'loop_not_found')
+    }
+    const sched = ctx.get?.('schedule')
+    let deletedScheduleId = null
+    if (existing.scheduleId && typeof sched?.edit === 'function') {
+      const delRes = await Promise.resolve(sched.edit({ id: existing.scheduleId, action: 'delete' })).catch(() => null)
+      if (delRes && delRes.deleted === true) deletedScheduleId = existing.scheduleId
+    }
+    const schedKey = loopScheduleKey(existing.id)
+    registry = await store.updateRegistry(cur => ({
+      ...cur,
+      desks: cur.desks.map(d => {
+        if (d.id !== targetDesk.id) return d
+        const nextSchedIds = { ...d.scheduleIds }
+        delete nextSchedIds[schedKey]
+        return {
+          ...d,
+          loops: (d.loops ?? []).filter(l => l.id !== existing.id),
+          scheduleIds: normalizeScheduleIds(nextSchedIds),
+        }
+      }),
+    }))
+    cachedFullState = null
+    bumpRuntimeMetaRev()
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      loopId: existing.id,
+      deletedScheduleId,
+      playbookPath: existing.playbookPath,
+      playbookPreserved: true,
+    }
+  }
+
+  const runDeskLoopNow = async (opts = {}, callerSessionId = null) => {
+    await ensureReady()
+    const sched = ctx.get?.('schedule')
+    if (!sched || typeof sched.run !== 'function') {
+      throw new CosHttpError('Host schedule run service is unavailable', 501, 'schedule_unavailable')
+    }
+    const targetDesk = resolveTargetDesk(opts, callerSessionId, { strictDeskId: Boolean(opts.deskId) })
+    const loopId = cleanOptStr(opts.loopId ?? opts.id, 48)
+    if (!loopId || !LOOP_ID_RE.test(loopId)) {
+      throw new CosHttpError('Valid loopId is required', 400, 'invalid_loop_id')
+    }
+    const existing = (targetDesk.loops ?? []).find(l => l.id === loopId) ?? null
+    if (!existing) {
+      throw new CosHttpError(`Loop "${loopId}" not found in desk "${targetDesk.id}"`, 404, 'loop_not_found')
+    }
+    if (!existing.scheduleId) {
+      throw new CosHttpError(`Loop "${loopId}" has no bound host schedule`, 409, 'loop_schedule_missing')
+    }
+    const runRes = await Promise.resolve(sched.run({ id: existing.scheduleId }))
+    if (!runRes || runRes.code === 'schedule_not_found') {
+      throw new CosHttpError(`Bound schedule "${existing.scheduleId}" not found`, 404, 'schedule_not_found')
+    }
+    if (runRes.code === 'schedule_execution_pending') {
+      throw new CosHttpError(
+        `Loop "${loopId}" is already executing or inside the host 60s delivery floor`,
+        409,
+        'loop_execution_pending',
+        { loopId: existing.id, scheduleId: existing.scheduleId },
+      )
+    }
+    cachedFullState = null
+    bumpRuntimeMetaRev()
+    return {
+      ok: true,
+      deskId: targetDesk.id,
+      loopId: existing.id,
+      scheduleId: existing.scheduleId,
+      schedule: runRes.id ? formatHostScheduleEntry(runRes, loopScheduleKey(existing.id), existing.id) : null,
+    }
+  }
+
+  const resolveMatchedLoopTurnState = (desk, scheduleIds) => {
+    if (!desk || !Array.isArray(scheduleIds) || scheduleIds.length === 0) return null
+    const idSet = new Set(scheduleIds)
+    const matchedLoops = (desk.loops ?? []).filter(l => l?.scheduleId && idSet.has(l.scheduleId))
+    if (matchedLoops.length === 0) return null
+    const loopIds = matchedLoops.map(l => l.id)
+    if (desk.paused) {
+      return {
+        matchedLoops,
+        loopIds,
+        effectiveMode: 'report_only',
+        dispatchGrant: null,
+        downgradeReason: 'desk_paused',
+      }
+    }
+    const anyL2 = matchedLoops.some(l => l.mode === 'autonomy_l2')
+    const allL2 = matchedLoops.every(l => l.mode === 'autonomy_l2')
+    if (!allL2) {
+      return {
+        matchedLoops,
+        loopIds,
+        effectiveMode: 'report_only',
+        dispatchGrant: null,
+        downgradeReason: anyL2 ? 'mixed_batch_report_only' : null,
+      }
+    }
+    let intersected = null
+    for (const loop of matchedLoops) {
+      const list = normalizeLoopAllowedProjects(loop.allowedProjects)
+      if (list.length === 0) {
+        intersected = []
+        break
+      }
+      if (intersected === null) {
+        intersected = [...list]
+      } else {
+        const nextSet = new Set(list.map(v => v.toLowerCase()))
+        intersected = intersected.filter(v => nextSet.has(v.toLowerCase()))
+      }
+    }
+    if (!intersected || intersected.length === 0) {
+      return {
+        matchedLoops,
+        loopIds,
+        effectiveMode: 'report_only',
+        dispatchGrant: null,
+        downgradeReason: 'empty_allowed_projects',
+      }
+    }
+    const now = Date.now()
+    const maxDispatchesPerTurn = Math.max(
+      1,
+      Math.min(LOOP_MAX_DISPATCHES_CAP, ...matchedLoops.map(l => l.maxDispatchesPerRun ?? 1)),
+    )
+    const requireWorktree = matchedLoops.some(l => l.requireWorktree !== false)
+    const dispatchGrant = sanitizeDispatchGrant({
+      deskId: desk.id,
+      allowedProjects: intersected,
+      maxDispatchesPerTurn,
+      requireWorktree,
+      source: 'cos-loop',
+      eventId: null,
+      ruleId: `loop:${loopIds.join(',')}`,
+      issuedAt: now,
+      expiresAt: now + TURN_MODE_TTL_MS,
+    }, desk.id)
+    if (!dispatchGrant) {
+      return {
+        matchedLoops,
+        loopIds,
+        effectiveMode: 'report_only',
+        dispatchGrant: null,
+        downgradeReason: 'invalid_l2_grant',
+      }
+    }
+    return {
+      matchedLoops,
+      loopIds,
+      effectiveMode: 'autonomy_l2',
+      dispatchGrant,
+      downgradeReason: null,
+    }
+  }
+
+  const countSessionEvents = (session, sessionId) => {
+    const snap = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : null
+    if (Array.isArray(snap)) return snap.length
+    if (sessionId) {
+      const live = ctx.get?.('agents')?.get?.(sessionId)?.session ?? ctx.get?.('sessions')?.get?.(sessionId)
+      const liveSnap = typeof live?.snapshotEvents === 'function' ? live.snapshotEvents() : null
+      if (Array.isArray(liveSnap)) return liveSnap.length
+    }
+    return 0
+  }
+
+  const handleLoopTurnCompleted = async ({ deskId, sessionId, loopIds = [], outcome = 'ok', aborted = false, sessionEventsCount = 0 }) => {
+    if (closed || !deskId || !Array.isArray(loopIds) || loopIds.length === 0) return
+    await ensureReady()
+    const loopIdSet = new Set(loopIds)
+    const now = Date.now()
+    let updatedDesk = null
+    registry = await store.updateRegistry(cur => ({
+      ...cur,
+      desks: cur.desks.map(d => {
+        if (d.id !== deskId) return d
+        let matchedCount = 0
+        const nextLoops = (d.loops ?? []).map(l => {
+          if (!loopIdSet.has(l.id)) return l
+          matchedCount += 1
+          return {
+            ...l,
+            runCountSinceShift: (l.runCountSinceShift ?? 0) + 1,
+            totalRunCount: (l.totalRunCount ?? 0) + 1,
+            lastRunAt: now,
+            lastRunOutcome: outcome,
+            updatedAt: now,
+          }
+        })
+        if (matchedCount === 0) {
+          updatedDesk = d
+          return d
+        }
+        const nextAutoShift = normalizeAutoShift({
+          ...d.autoShift,
+          loopRunsSinceShift: (d.autoShift?.loopRunsSinceShift ?? 0) + 1,
+        })
+        updatedDesk = { ...d, loops: nextLoops, autoShift: nextAutoShift }
+        return updatedDesk
+      }),
+    }))
+    cachedFullState = null
+    bumpRuntimeMetaRev()
+
+    const liveDesk = findDeskById(registry, deskId)
+    if (!liveDesk || liveDesk.id !== deskId || liveDesk.paused || aborted) return
+    if (sessionId && liveDesk.activeSessionId !== sessionId) return
+    const updatedMatched = (liveDesk.loops ?? []).filter(l => loopIdSet.has(l.id))
+    if (updatedMatched.length === 0) return
+
+    const trigger = evaluateAutoShiftTrigger({
+      desk: liveDesk,
+      matchedLoops: updatedMatched,
+      sessionEventsCount,
+    })
+    if (!trigger.shouldShift || inFlightAutoShiftByDesk.has(liveDesk.id)) return
+
+    inFlightAutoShiftByDesk.add(liveDesk.id)
+    try {
+      const shifted = await shiftDesk({
+        deskId: liveDesk.id,
+        handoffNote: `Auto-shift triggered: ${trigger.detail || trigger.reason}`,
+        sendKickoff: true,
+        autoShiftReason: trigger.reason,
+        autoShiftLoopId: trigger.loopId,
+      })
+      await store.appendInbox(liveDesk.id, {
+        kind: 'loop_auto_shift',
+        deskId: liveDesk.id,
+        audience: 'coordinator_only',
+        identifier: trigger.loopId || liveDesk.id,
+        title: `Auto-shifted ${liveDesk.name}`,
+        sessionId: shifted.sessionId,
+        summary: trigger.detail || trigger.reason,
+        watch: 'inbox',
+        ts: Date.now(),
+      })
+      cachedFullState = null
+      bumpRuntimeMetaRev()
+      try {
+        ctx.emit?.('chief-of-staff/loop-auto-shift', {
+          deskId: liveDesk.id,
+          loopId: trigger.loopId,
+          reason: trigger.reason,
+          previousSessionId: shifted.previousSessionId,
+          sessionId: shifted.sessionId,
+          sessionEventsCount,
+          ts: Date.now(),
+        })
+      } catch {}
+    } catch (err) {
+      logAsyncError('loop-auto-shift', err)
+    } finally {
+      inFlightAutoShiftByDesk.delete(liveDesk.id)
     }
   }
 
@@ -2466,7 +3290,7 @@ export function apply(ctx) {
       ...(dedupeKey ? { dedupeKey } : {}),
       audience: kind === 'escalation' ? 'owner' : 'coordinator_only',
       watch: kind === 'escalation' ? 'notify' : 'inbox',
-      _callerInRelay: callerMode?.mode === 'auto-relay' || callerMode?.mode === 'reply-only',
+      _callerInRelay: callerMode?.mode === 'auto-relay' || callerMode?.mode === 'reply-only' || callerMode?.mode === 'loop',
     })
 
     if (!res.deduplicated && res.entry) {
@@ -2817,7 +3641,7 @@ export function apply(ctx) {
     return { ok: true, deskId: updatedDesk.id, sessionId: targetSid, previousSessionId: prevSid, created, selfHealed, ...(created ? { modelSelection: appliedModel } : {}), desk: updatedDesk }
   }
 
-  const shiftDesk = async ({ deskId, handoffNote = '', sendKickoff = true, modelSelection } = {}, callerSessionId = null) => {
+  const shiftDesk = async ({ deskId, handoffNote = '', sendKickoff = true, modelSelection, autoShiftReason = null, autoShiftLoopId = null } = {}, callerSessionId = null) => {
     await ensureReady()
     const explicitModel = parseModelSelectionInput(modelSelection, 'modelSelection')
     if (explicitModel) await resolveModelForApply(explicitModel, { strict: true })
@@ -2849,6 +3673,7 @@ export function apply(ctx) {
       explicitModel: Boolean(explicitModel),
     })
     const newSid = fresh.sessionId
+    const shiftTs = Date.now()
     registry = await store.updateRegistry(cur => ({
       ...cur,
       desks: cur.desks.map(d => {
@@ -2856,7 +3681,23 @@ export function apply(ctx) {
         const nextHistory = prevSid && prevSid !== newSid
           ? [prevSid, ...d.historySessionIds.filter(id => id !== prevSid && id !== newSid)]
           : d.historySessionIds.filter(id => id !== newSid)
-        return { ...d, activeSessionId: newSid, historySessionIds: nextHistory }
+        const resetLoops = (d.loops ?? []).map(l => ({
+          ...l,
+          runCountSinceShift: 0,
+          ...(autoShiftLoopId && l.id === autoShiftLoopId ? { lastRunOutcome: 'shifted', updatedAt: shiftTs } : {}),
+        }))
+        const nextAutoShift = normalizeAutoShift({
+          ...d.autoShift,
+          loopRunsSinceShift: 0,
+          ...(autoShiftReason ? { lastAutoShiftAt: shiftTs, lastAutoShiftReason: autoShiftReason } : {}),
+        })
+        return {
+          ...d,
+          activeSessionId: newSid,
+          historySessionIds: nextHistory,
+          loops: resetLoops,
+          autoShift: nextAutoShift,
+        }
       }),
     }))
     const updatedDesk = findDeskById(registry, targetDesk.id)
@@ -3091,6 +3932,18 @@ export function apply(ctx) {
           'AUTO_RELAY_READONLY: Background relay turns cannot dispatch workers without a valid L2 dispatch grant for this desk.',
           403,
           'auto_relay_readonly',
+        )
+      }
+    } else if (callerMode?.mode === 'loop') {
+      activeGrant = callerMode.loopMode === 'autonomy_l2'
+        ? sanitizeDispatchGrant(callerMode.dispatchGrant, targetDesk.id)
+        : null
+      if (!activeGrant) {
+        throw new CosHttpError(
+          'LOOP_REPORT_ONLY: Scheduled loop runs in report_only mode (or lacks a valid L2 project whitelist); cos_dispatch is blocked.',
+          403,
+          'loop_report_only',
+          { deskId: targetDesk.id, loopIds: callerMode.loopIds ?? [] },
         )
       }
     }
@@ -3436,8 +4289,14 @@ export function apply(ctx) {
         const pointerBrief = typeof opts.brief === 'string' && opts.brief.trim()
           ? opts.brief.trim()
           : (typeof opts.prompt === 'string' && opts.prompt.trim() ? opts.prompt.trim() : undefined)
-        const finalPrompt = mode !== 'blank' && pointerBrief
-          ? prependSkillsToPrompt(pointerBrief, dispatchSkills)
+        const loopGuardNote = activeGrant?.source === 'cos-loop'
+          ? '[L2 Loop Guardrail] Work strictly inside the isolated git worktree and stop at uncommitted local edits (do not commit, push, merge, or perform external writes).'
+          : ''
+        const combinedBrief = pointerBrief
+          ? (loopGuardNote && !pointerBrief.includes('[L2 Loop Guardrail]') ? `${pointerBrief}\n\n${loopGuardNote}` : pointerBrief)
+          : (loopGuardNote || undefined)
+        const finalPrompt = mode !== 'blank' && combinedBrief
+          ? prependSkillsToPrompt(combinedBrief, dispatchSkills)
           : undefined
         const modelSel = opts.modelSelection ?? targetDesk.defaultWorkerModelSelection ?? undefined
         const roleId = opts.roleId ?? targetDesk.defaultRoleId ?? undefined
@@ -3792,6 +4651,7 @@ export function apply(ctx) {
       const defaultModelSelection = parseModelSelectionInput(body.defaultModelSelection, 'defaultModelSelection')
       const defaultWorkerModelSelection = parseModelSelectionInput(body.defaultWorkerModelSelection, 'defaultWorkerModelSelection')
       const dispatchDefaults = parseDispatchDefaultsInput(body.dispatchDefaults)
+      const autoShift = parseAutoShiftInput(body.autoShift)
 
       const newDesk = normalizeDesk({
         ...body,
@@ -3805,6 +4665,7 @@ export function apply(ctx) {
         ...(defaultModelSelection !== undefined ? { defaultModelSelection } : {}),
         ...(defaultWorkerModelSelection !== undefined ? { defaultWorkerModelSelection } : {}),
         ...(dispatchDefaults !== undefined ? { dispatchDefaults } : {}),
+        ...(autoShift !== undefined ? { autoShift } : {}),
       }, id)
 
       const transferSet = new Set(conflicts.map(c => c.projectId))
@@ -3873,6 +4734,9 @@ export function apply(ctx) {
         const nextDispatchDefaults = body.dispatchDefaults !== undefined
           ? parseDispatchDefaultsInput(body.dispatchDefaults, existing.dispatchDefaults)
           : existing.dispatchDefaults
+        const nextAutoShift = body.autoShift !== undefined
+          ? parseAutoShiftInput(body.autoShift, existing.autoShift)
+          : existing.autoShift
         const nextScheduleIds = body.scheduleIds !== undefined
           ? normalizeScheduleIds(body.scheduleIds)
           : existing.scheduleIds
@@ -3896,6 +4760,7 @@ export function apply(ctx) {
           ...(typeof body.paused === 'boolean' ? { paused: body.paused } : {}),
           ...(body.nightlyTidyUp !== undefined ? { nightlyTidyUp: { ...existing.nightlyTidyUp, ...body.nightlyTidyUp } } : {}),
           dispatchDefaults: nextDispatchDefaults,
+          autoShift: nextAutoShift,
           scheduleIds: nextScheduleIds,
         }, existing.id)
 
@@ -3953,7 +4818,16 @@ export function apply(ctx) {
       lastDispatchAtByDesk.delete(existing.id)
       inFlightDispatchCountByDesk.delete(existing.id)
       dispatchGuardTailByDesk.delete(existing.id)
+      inFlightAutoShiftByDesk.delete(existing.id)
       clearDeskRunDispatchCounts(existing.id)
+      const schedSvc = ctx.get?.('schedule')
+      if (typeof schedSvc?.edit === 'function') {
+        for (const l of existing.loops ?? []) {
+          if (l?.scheduleId) {
+            await Promise.resolve(schedSvc.edit({ id: l.scheduleId, action: 'delete' })).catch(() => {})
+          }
+        }
+      }
       for (const pairKey of deskMailWakeWindowByPair.keys()) {
         if (pairKey.startsWith(`${existing.id}->`) || pairKey.endsWith(`->${existing.id}`)) {
           deskMailWakeWindowByPair.delete(pairKey)
@@ -4326,7 +5200,45 @@ export function apply(ctx) {
     const mergedInboxIds = new Set(skipInboxIds)
     for (const id of delta.inboxIds) mergedInboxIds.add(id)
 
-    if (!delta.text) {
+    let loopContextText = ''
+    let loopNoticeSummary = ''
+    if (activeMode?.mode === 'loop' && Array.isArray(activeMode.loopIds) && activeMode.loopIds.length > 0 && !activeMode.playbookInjected) {
+      const loopSet = new Set(activeMode.loopIds)
+      const matchedLoops = (ownerDesk.loops ?? []).filter(l => loopSet.has(l.id))
+      if (matchedLoops.length > 0) {
+        const playbooksByLoopId = new Map()
+        await Promise.all(matchedLoops.map(async loop => {
+          try {
+            const pb = await store.readLoopPlaybook(ownerDesk.id, loop.id)
+            playbooksByLoopId.set(loop.id, pb)
+          } catch {}
+        }))
+        if (signal?.aborted) return decision
+        const defaults = ownerDesk.dispatchDefaults ?? normalizeDispatchDefaults({})
+        const effectiveTurnCap = activeMode.dispatchGrant
+          ? computeEffectiveL2DispatchCap(defaults, activeMode.dispatchGrant)
+          : 0
+        const sessionEventsCount = countSessionEvents(agent?.session, sid)
+        loopContextText = formatLoopPlaybookContext({
+          desk: ownerDesk,
+          loops: matchedLoops,
+          playbooksByLoopId,
+          effectiveMode: activeMode.loopMode || 'report_only',
+          effectiveGrant: activeMode.dispatchGrant ?? null,
+          effectiveTurnCap,
+          downgradeReason: activeMode.downgradeReason ?? null,
+          sessionEventsCount,
+        })
+        if (loopContextText) {
+          activeMode.playbookInjected = true
+          loopNoticeSummary = `Loop playbook (${activeMode.loopMode || 'report_only'}): ${matchedLoops.map(l => l.name).join(', ')}`
+        }
+      }
+    }
+
+    const combinedText = [loopContextText, delta.text].filter(Boolean).join('\n\n')
+
+    if (!combinedText) {
       if (mergedInboxIds.size > deliveredInboxIds.size) {
         setBoundedMap(pendingReceipts, sid, {
           deskId: ownerDesk.id,
@@ -4366,8 +5278,8 @@ export function apply(ctx) {
     const notice = deepFreeze({
       id: randomUUID(),
       role: 'user',
-      content: [{ type: 'text', text: delta.text }],
-      source: { kind: SOURCE_KIND, form: 'notice', summary: `Sync ${ownerDesk.name} radar` },
+      content: [{ type: 'text', text: combinedText }],
+      source: { kind: SOURCE_KIND, form: 'notice', summary: loopNoticeSummary || `Sync ${ownerDesk.name} radar` },
     })
     return {
       ...decision,
@@ -4431,11 +5343,28 @@ export function apply(ctx) {
         )
       } else if (sourceKind === REPLY_ONLY_SOURCE_KIND) {
         setActiveTurnMode(sid, 'reply-only', ownerDesk?.id ?? DEFAULT_DESK_ID)
+      } else if (
+        prevMode?.mode === 'loop'
+        && (sourceKind === 'schedule' || (!sourceKind && prevMode.playbookInjected !== true && Date.now() - (prevMode.startedAt ?? 0) < 5000))
+      ) {
+        setActiveTurnMode(
+          sid,
+          'loop',
+          prevMode.deskId || ownerDesk?.id || DEFAULT_DESK_ID,
+          [],
+          prevMode.dispatchGrant ?? null,
+          {
+            loopIds: prevMode.loopIds ?? [],
+            loopMode: prevMode.loopMode || 'report_only',
+            downgradeReason: prevMode.downgradeReason ?? null,
+            playbookInjected: prevMode.playbookInjected === true,
+          },
+        )
       }
       return
     }
     if (type === 'user/message') {
-      const source = event?.data?.source
+      const source = event?.data?.source ?? event?.data?.message?.source
       const sourceKind = source?.kind ?? ''
       const rpcId = source?.rpcId ?? ''
       const ownerDesk = findDeskByActiveSession(registry, sid)
@@ -4452,6 +5381,28 @@ export function apply(ctx) {
         setActiveTurnMode(sid, 'auto-relay', ownerDesk?.id ?? DEFAULT_DESK_ID)
       } else if (sourceKind === REPLY_ONLY_SOURCE_KIND) {
         setActiveTurnMode(sid, 'reply-only', ownerDesk?.id ?? DEFAULT_DESK_ID)
+      } else if (sourceKind === 'schedule' && ownerDesk) {
+        const msgContent = event?.data?.content ?? event?.data?.message?.content
+        const schedIds = extractScheduleIdsFromMessage(msgContent)
+        const matchedLoop = resolveMatchedLoopTurnState(ownerDesk, schedIds)
+        if (matchedLoop) {
+          setActiveTurnMode(
+            sid,
+            'loop',
+            ownerDesk.id,
+            [],
+            matchedLoop.dispatchGrant,
+            {
+              loopIds: matchedLoop.loopIds,
+              loopMode: matchedLoop.effectiveMode,
+              downgradeReason: matchedLoop.downgradeReason,
+              playbookInjected: false,
+            },
+          )
+        } else {
+          activeTurnMode.delete(sid)
+          clearSessionRunDispatchCounts(sid)
+        }
       } else if (sourceKind !== SOURCE_KIND) {
         activeTurnMode.delete(sid)
         clearSessionRunDispatchCounts(sid)
@@ -4479,6 +5430,23 @@ export function apply(ctx) {
           lastQuietAtByDesk.set(modeEntry.deskId, Date.now())
           bumpRuntimeMetaRev()
         }
+      } else if (modeEntry?.mode === 'loop') {
+        const replyText = extractLastAssistantText(event)
+        const isQuiet = isQuietBotResult(replyText)
+        if (isQuiet) {
+          lastQuietAtByDesk.set(modeEntry.deskId, Date.now())
+          bumpRuntimeMetaRev()
+        }
+        const outcome = aborted ? 'error' : (isQuiet ? 'quiet' : 'ok')
+        const sessionEventsCount = countSessionEvents(session, sid)
+        handleLoopTurnCompleted({
+          deskId: modeEntry.deskId,
+          sessionId: sid,
+          loopIds: modeEntry.loopIds ?? [],
+          outcome,
+          aborted,
+          sessionEventsCount,
+        }).catch(err => logAsyncError('loop-turn-completed', err))
       }
     }
   })
@@ -4504,13 +5472,24 @@ export function apply(ctx) {
           reason: 'REPLY_ONLY: This turn runs without tools; respond directly without calling any tools.',
         }
       }
-      const hasL2CosDispatchGrant = modeEntry?.mode === 'auto-relay'
+      const hasL2CosDispatchGrant = (
+        modeEntry?.mode === 'auto-relay'
+        || (modeEntry?.mode === 'loop' && modeEntry.loopMode === 'autonomy_l2')
+      )
         && exec.name === 'cos_dispatch'
         && Boolean(modeEntry.dispatchGrant)
       if (modeEntry?.mode === 'auto-relay' && AUTO_RELAY_DENIED_TOOLS.has(exec.name) && !hasL2CosDispatchGrant) {
         return {
           kind: 'deny',
           reason: 'AUTO_RELAY_READONLY: Background relay turns cannot dispatch workers or mutate files; summarize status and await user decision.',
+        }
+      }
+      if (modeEntry?.mode === 'loop' && LOOP_DENIED_TOOLS.has(exec.name) && !hasL2CosDispatchGrant) {
+        return {
+          kind: 'deny',
+          reason: exec.name === 'cos_dispatch'
+            ? 'LOOP_REPORT_ONLY: This loop runs in report_only mode (or lacks a valid L2 project whitelist); cos_dispatch is host-blocked. Propose actions via L3 Action Card or Memorial.'
+            : `LOOP_GUARDRAIL_DENIED: Tool "${exec.name}" is host-blocked during scheduled loop turns.`,
         }
       }
       if (COS_TOOLS.has(exec.name)) {
@@ -4553,7 +5532,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_overview',
-      description: 'Read live radar scoped strictly to the current Chief of Staff desk: needs-attention items, unblocked todo tasks, running workers, idle-started tasks, ready items, unconsumed inbox delta, peer desks (peers[]), associated host schedules (schedules[]), due routines, retro candidates, and desk Wiki index.',
+      description: 'Read live radar scoped strictly to the current Chief of Staff desk: needs-attention items, unblocked todo tasks, running workers, idle-started tasks, ready items, unconsumed inbox delta, peer desks (peers[]), associated host schedules (schedules[]), declarative loops (loops[] with playbook & mode & autoShift), due routines, retro candidates, and desk Wiki index.',
       isConcurrencySafe: () => true,
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
@@ -4628,6 +5607,7 @@ export function apply(ctx) {
               || err.code === 'l2_grant_desk_mismatch'
               || err.code === 'ROUTER_FROZEN'
               || err.code === 'auto_relay_readonly'
+              || err.code === 'loop_report_only'
               || err.code === 'reply_only_blocked'
             )
           ) {
@@ -4985,6 +5965,60 @@ export function apply(ctx) {
           active: res.active === true,
           status: res.status || null,
           nextRunAt: res.nextRunAt || null,
+        })
+      }
+      if (item.op === 'upsert_loop') {
+        const res = await upsertDeskLoop({
+          ...(deskId ? { deskId } : {}),
+          ...(item.loopId ? { loopId: item.loopId } : {}),
+          ...(item.name ? { name: item.name } : {}),
+          ...(item.cron ? { cron: item.cron } : {}),
+          ...(item.timeZone ? { timeZone: item.timeZone } : {}),
+          ...(item.timing ? { timing: item.timing } : {}),
+          ...(item.mode ? { mode: item.mode } : {}),
+          ...(item.allowedProjects !== undefined ? { allowedProjects: item.allowedProjects } : {}),
+          ...(item.maxDispatchesPerRun !== undefined ? { maxDispatchesPerRun: item.maxDispatchesPerRun } : {}),
+          ...(typeof item.requireWorktree === 'boolean' ? { requireWorktree: item.requireWorktree } : {}),
+          ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+          ...(item.autoShiftAfterRuns !== undefined ? { autoShiftAfterRuns: item.autoShiftAfterRuns } : {}),
+          ...(item.autoShiftAfterEvents !== undefined ? { autoShiftAfterEvents: item.autoShiftAfterEvents } : {}),
+          ...(item.playbookContent !== undefined ? { playbookContent: item.playbookContent } : {}),
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: `${res.loop?.name || res.loop?.id} (${res.loop?.mode || 'report_only'})`,
+          loopId: res.loop?.id || null,
+          scheduleId: res.scheduleId || null,
+          playbookPath: res.playbook?.path || res.loop?.playbookPath || null,
+          mode: res.loop?.mode || 'report_only',
+          enabled: res.loop?.enabled === true,
+          created: res.created === true,
+        })
+      }
+      if (item.op === 'toggle_loop') {
+        const res = await toggleDeskLoop({
+          ...(deskId ? { deskId } : {}),
+          loopId: item.loopId,
+          ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: `${res.name || res.loopId} (${res.enabled ? 'enabled' : 'paused'})`,
+          loopId: res.loopId,
+          scheduleId: res.scheduleId || null,
+          enabled: res.enabled === true,
+        })
+      }
+      if (item.op === 'delete_loop') {
+        const res = await deleteDeskLoop({
+          ...(deskId ? { deskId } : {}),
+          loopId: item.loopId,
+        }, callerSessionId)
+        return toJsonClean({
+          ok: true,
+          summary: `${res.loopId} deleted`,
+          loopId: res.loopId,
+          deletedScheduleId: res.deletedScheduleId || null,
         })
       }
       throw new CosHttpError(`Unsupported action op "${item.op}"`, 400, 'unsupported_op')
@@ -5726,6 +6760,70 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: LOOPS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        await ensureReady()
+        const targetDesk = resolveTargetDesk(body, null, { strictDeskId: Boolean(body.deskId) })
+        const action = typeof body.action === 'string' ? body.action.trim() : ''
+        if (action === 'list') {
+          const out = await listDeskLoops({ deskId: targetDesk.id })
+          return sendJson(res, 200, out)
+        }
+        if (action === 'upsert') {
+          const out = await upsertDeskLoop({ ...body, deskId: targetDesk.id })
+          return sendJson(res, 200, out)
+        }
+        if (action === 'toggle') {
+          const out = await toggleDeskLoop({ ...body, deskId: targetDesk.id })
+          return sendJson(res, 200, out)
+        }
+        if (action === 'delete') {
+          const out = await deleteDeskLoop({ ...body, deskId: targetDesk.id })
+          return sendJson(res, 200, out)
+        }
+        if (action === 'run_now') {
+          const out = await runDeskLoopNow({ ...body, deskId: targetDesk.id })
+          return sendJson(res, 200, out)
+        }
+        if (action === 'read_playbook') {
+          const loopId = cleanOptStr(body.loopId ?? body.id, 48)
+          if (!loopId || !LOOP_ID_RE.test(loopId)) throw new CosHttpError('Valid loopId is required', 400, 'invalid_loop_id')
+          const out = await store.readLoopPlaybook(targetDesk.id, loopId)
+          return sendJson(res, 200, { ok: true, ...out })
+        }
+        if (action === 'save_playbook') {
+          const loopId = cleanOptStr(body.loopId ?? body.id, 48)
+          if (!loopId || !LOOP_ID_RE.test(loopId)) throw new CosHttpError('Valid loopId is required', 400, 'invalid_loop_id')
+          const existing = (targetDesk.loops ?? []).find(l => l.id === loopId) ?? null
+          if (!existing) throw new CosHttpError(`Loop "${loopId}" not found in desk "${targetDesk.id}"`, 404, 'loop_not_found')
+          if (typeof body.content !== 'string') throw new CosHttpError('content must be a string', 400, 'invalid_playbook')
+          const out = await store.ensureLoopPlaybook(targetDesk.id, {
+            loopId: existing.id,
+            name: existing.name,
+            mode: existing.mode,
+            allowedProjects: existing.allowedProjects,
+            cron: existing.cron || '',
+            content: body.content,
+            overwrite: true,
+          })
+          cachedFullState = null
+          bumpRuntimeMetaRev()
+          return sendJson(res, 200, out)
+        }
+        throw new CosHttpError(`Unsupported loops action "${action}"`, 400, 'unsupported_action')
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: POST ${LOOPS_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: SETTINGS_PATH,
     handler: async (req, res, peer) => {
       if (!requireOwner(res, peer)) return
@@ -5892,6 +6990,18 @@ export function apply(ctx) {
     enqueueEvent(deskId, envelope = {}, opts = {}) {
       return enqueueDeskEvent(deskId, envelope, opts)
     },
+    listLoops(opts = {}, callerSessionId = null) {
+      return listDeskLoops(opts, callerSessionId)
+    },
+    upsertLoop(opts = {}, callerSessionId = null) {
+      return upsertDeskLoop(opts, callerSessionId)
+    },
+    toggleLoop(opts = {}, callerSessionId = null) {
+      return toggleDeskLoop(opts, callerSessionId)
+    },
+    deleteLoop(opts = {}, callerSessionId = null) {
+      return deleteDeskLoop(opts, callerSessionId)
+    },
   }
   if (typeof ctx.provide === 'function') {
     ctx.provide('chiefOfStaff', chiefOfStaffService)
@@ -5924,6 +7034,7 @@ export function apply(ctx) {
     runDispatchCounts.clear()
     inFlightDispatchCountByDesk.clear()
     dispatchGuardTailByDesk.clear()
+    inFlightAutoShiftByDesk.clear()
     seenEventKeys.clear()
     boardUnsub?.()
     boardUnsub = null
