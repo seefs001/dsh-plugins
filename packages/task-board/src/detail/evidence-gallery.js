@@ -106,6 +106,7 @@ export function RichResourcePill({
   onOpen,
   onCopy,
   onPreview,
+  onOpenDiff,
   onOpenNative,
   onUnlink,
   t,
@@ -114,6 +115,7 @@ export function RichResourcePill({
   Button,
   ResourceIcon,
   PathLabel,
+  IconCompareSplitOutlineRegular,
   IconEyeOutlineRegular,
   IconCopyOutlineRegular,
   IconCloseOutlineRegular,
@@ -141,6 +143,9 @@ export function RichResourcePill({
       ? h(PathLabel, { path: link.ref, className: 'tbd-res-hc-ref' })
       : h('div', { className: 'tbd-res-hc-ref' }, link.ref),
     h('div', { className: 'tbd-res-hc-acts' },
+      onOpenDiff ? (Button
+        ? h(Button, { size: 'sm', variant: 'primary', onClick: () => onOpenDiff(link) }, t('patchOpenDiffBtn'))
+        : h('button', { type: 'button', className: 'tbd-res-hc-btn', onClick: () => onOpenDiff(link) }, t('patchOpenDiffBtn'))) : null,
       Button
         ? h(Button, { size: 'sm', variant: 'outline', onClick: () => onOpen?.(link) }, t('openLinkBtn'))
         : h('button', { type: 'button', className: 'tbd-res-hc-btn', onClick: () => onOpen?.(link) }, t('openLinkBtn')),
@@ -155,6 +160,13 @@ export function RichResourcePill({
   return h('div', { className: 'tbd-res-item' },
     pillNode,
     h('div', { className: 'tbp-row-hover-acts tbd-res-acts' },
+      onOpenDiff ? h('button', {
+        type: 'button',
+        className: 'tbp-btn',
+        'data-ghost': 'true',
+        'aria-label': t('patchOpenDiffBtn'),
+        onClick: () => onOpenDiff(link),
+      }, h(IconCompareSplitOutlineRegular || IconEyeOutlineRegular || IconRightUpOutlineRegular, { size: 12 })) : null,
       onOpenNative ? h('button', {
         type: 'button',
         className: 'tbp-btn',

@@ -1292,7 +1292,15 @@ window.__ModuleLoader__.load({
           }
 
           const wrapHover = (anchor, content, disabled = false) => (HoverCard && content
-            ? h(HoverCard, { grouped: true, disabled: Boolean(disabled), anchor, content })
+            ? h(HoverCard, {
+              grouped: true,
+              side: 'start',
+              gap: 16,
+              surface: 'theme',
+              disabled: Boolean(disabled),
+              anchor,
+              content,
+            })
             : anchor)
 
           const renderFold = (key, group, expanded, hidden, onToggle) => {

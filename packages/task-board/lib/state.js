@@ -104,6 +104,7 @@ export const MAX_STAGES = 48
 export const MAX_LABELS = 100
 export const MAX_ROUTINES = 100
 export const MAX_CADENCE_DAYS = 365
+export const ROUTINE_CADENCE_DAY_MS = 24 * 60 * 60 * 1000
 export const MAX_ACTIVE_TASKS = 500
 export const MAX_CLOSED_TASKS = 500
 export const MAX_TITLE_LEN = 200
@@ -324,6 +325,7 @@ const DEFAULT_SETTINGS = {
   kickoffPromptTemplate: '',
   generateModel: null,
   generateSubtasks: false,
+  snapshotPatchOnReview: false,
 }
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i
@@ -390,6 +392,44 @@ function safeGithubPathSegment(raw) {
   const text = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
   if (!text) return ''
   return text.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120)
+}
+
+export function githubPrDiffInfoForUrl(rawUrl, subtype) {
+  if (typeof rawUrl !== 'string') return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return null
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+  const match = GITHUB_FS_PATH_RE.exec(parsed.pathname)
+  if (!match) return null
+  const [, rawOwner, rawRepo, rawSegment, rawNumber] = match
+  if (rawOwner === '.' || rawOwner === '..' || rawRepo === '.' || rawRepo === '..') return null
+  const kind = subtype === 'pr' || subtype === 'issue'
+    ? subtype
+    : (rawSegment.toLowerCase() === 'pull' ? 'pr' : 'issue')
+  if (kind !== 'pr') return null
+  const rawHost = parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname
+  const host = safeGithubPathSegment(rawHost)
+  const owner = safeGithubPathSegment(rawOwner)
+  const repo = safeGithubPathSegment(rawRepo)
+  if (!host || !owner || !repo) return null
+  const number = Number.parseInt(rawNumber, 10)
+  if (!Number.isSafeInteger(number) || number <= 0) return null
+  const base = `~/.dsh/ro/github/${host}/${owner}/${repo}/prs/${number}`
+  return {
+    host,
+    owner,
+    repo,
+    number,
+    detailPath: `${base}/detail.md`,
+    diffPath: `${base}/diff.patch`,
+    shortLabel: `${rawOwner}/${rawRepo}#${number}`,
+  }
 }
 
 export function githubFsPathForUrl(rawUrl, subtype) {
@@ -978,6 +1018,7 @@ export function normalizeState(raw) {
     kickoffPromptTemplate: normalizeKickoffTemplate(rawSettings.kickoffPromptTemplate),
     generateModel: normalizeGenerateModel(rawSettings.generateModel),
     generateSubtasks: rawSettings.generateSubtasks === true,
+    snapshotPatchOnReview: rawSettings.snapshotPatchOnReview === true,
   }
 
   const projects = []
@@ -2755,6 +2796,7 @@ export function applyOp(state, op, ctx = {}) {
       const ref = op.routineId ?? op.id
       const routine = resolveRoutine(state, ref)
       if (!routine) throw new OpError(`Routine "${ref}" not found`, 'not_found', 404)
+      const autoStartPlan = resolveRoutineAutoStart(routine, op, ctx)
       let working = state
       let targetProjectId = null
       const explicitProjectRef = op.projectId ?? op.project
@@ -2803,9 +2845,9 @@ export function applyOp(state, op, ctx = {}) {
         labelIds: scopedLabelIds,
         dueAt: op.dueAt ?? null,
         routineId: routine.id,
-        sessionId: op.sessionId,
-        linkCurrentSession: op.linkCurrentSession,
-        setActiveSession: op.setActiveSession,
+        sessionId: autoStartPlan ? undefined : op.sessionId,
+        linkCurrentSession: autoStartPlan ? false : op.linkCurrentSession,
+        setActiveSession: autoStartPlan ? false : op.setActiveSession,
       }, ctx)
       const updatedRoutine = {
         ...routine,
@@ -2821,6 +2863,7 @@ export function applyOp(state, op, ctx = {}) {
         task: created.task,
         identifier: created.identifier,
         routine: updatedRoutine,
+        ...(autoStartPlan ? { autoStart: autoStartPlan } : {}),
       })
     }
     case 'add_note': {
@@ -3188,6 +3231,7 @@ export function applyOp(state, op, ctx = {}) {
         ...(op.kickoffPromptTemplate !== undefined ? { kickoffPromptTemplate: normalizeKickoffTemplate(op.kickoffPromptTemplate, { strict: true }) } : {}),
         ...(op.generateModel !== undefined ? { generateModel: normalizeGenerateModel(op.generateModel, { strict: true }) } : {}),
         ...(op.generateSubtasks !== undefined ? { generateSubtasks: op.generateSubtasks === true } : {}),
+        ...(op.snapshotPatchOnReview !== undefined ? { snapshotPatchOnReview: op.snapshotPatchOnReview === true } : {}),
       }
       return finalize(state, { ...state, settings: nextSettings }, { settings: nextSettings })
     }
@@ -3823,4 +3867,115 @@ export function buildKickoffPrompt(state, task, { lang = 'en', template } = {}) 
     : normalizeKickoffTemplate(state.settings?.kickoffPromptTemplate)
   const activeTemplate = rawTemplate || defaultKickoffTemplate(effectiveLang)
   return renderKickoffTemplate(activeTemplate, values)
+}
+
+export function computeDueRoutines(state, now = Date.now()) {
+  if (!state || !Array.isArray(state.routines)) return []
+  const nowMs = typeof now === 'number' && Number.isFinite(now) ? now : Date.now()
+  const due = []
+  for (const routine of state.routines) {
+    const cadenceDays = typeof routine?.cadenceDays === 'number' && Number.isFinite(routine.cadenceDays)
+      ? routine.cadenceDays
+      : 0
+    if (cadenceDays <= 0) continue
+    const last = typeof routine.lastRunAt === 'number' && Number.isFinite(routine.lastRunAt) && routine.lastRunAt > 0
+      ? routine.lastRunAt
+      : 0
+    const intervalMs = cadenceDays * ROUTINE_CADENCE_DAY_MS
+    const overdueMs = last > 0 ? (nowMs - last - intervalMs) : intervalMs
+    if (overdueMs < 0) continue
+    let cycle = 0
+    let nextRunAt = null
+    let dueWindow = ''
+    if (last > 0) {
+      cycle = Math.max(1, Math.floor((nowMs - last) / intervalMs))
+      nextRunAt = last + intervalMs
+      dueWindow = `run:${last}:${cadenceDays}d:${cycle}`
+    } else {
+      const createdAnchor = typeof routine.createdAt === 'number' && Number.isFinite(routine.createdAt) && routine.createdAt > 0
+        ? routine.createdAt
+        : 0
+      cycle = createdAnchor > 0 && nowMs >= createdAnchor
+        ? Math.floor((nowMs - createdAnchor) / intervalMs)
+        : 0
+      nextRunAt = createdAnchor > 0 ? createdAnchor : null
+      dueWindow = `never:${createdAnchor}:${cadenceDays}d:${cycle}`
+    }
+    const dueKey = `${routine.id}:${dueWindow}`
+    due.push({
+      routineId: routine.id,
+      title: routine.title,
+      projectId: routine.projectId ?? null,
+      cadenceDays,
+      schedule: `every ${cadenceDays}d`,
+      lastRunAt: last || null,
+      nextRunAt,
+      overdueMs,
+      dueWindow,
+      dueKey,
+      useWorktree: routine.useWorktree === true,
+      modelSelection: routine.modelSelection ?? null,
+    })
+  }
+  return due
+}
+
+export function resolveRoutineAutoStart(routine, op = {}, ctx = {}) {
+  if (op.autoStart !== undefined && typeof op.autoStart !== 'boolean') {
+    throw new OpError('autoStart must be a boolean')
+  }
+  if (op.autoStart !== true) return null
+  if (op.useWorktree !== undefined && typeof op.useWorktree !== 'boolean') {
+    throw new OpError('useWorktree must be a boolean')
+  }
+  const mode = op.mode ?? 'brief'
+  if (mode !== 'brief' && mode !== 'blank') {
+    throw new OpError('mode must be "brief" or "blank"')
+  }
+  if (op.branchName !== undefined && op.branchName !== null && typeof op.branchName !== 'string') {
+    throw new OpError('branchName must be a string')
+  }
+  if (op.roleId !== undefined && op.roleId !== null && typeof op.roleId !== 'string') {
+    throw new OpError('roleId must be a string')
+  }
+  if (op.prompt !== undefined && op.prompt !== null && typeof op.prompt !== 'string') {
+    throw new OpError('prompt must be a string')
+  }
+  if (op.lang !== undefined && op.lang !== null && op.lang !== 'en' && op.lang !== 'zh') {
+    throw new OpError('lang must be "en" or "zh"')
+  }
+  if (op.includeImages !== undefined && typeof op.includeImages !== 'boolean') {
+    throw new OpError('includeImages must be a boolean')
+  }
+  const useWorktree = op.useWorktree !== undefined ? op.useWorktree : routine?.useWorktree === true
+  const modelSelection = op.modelSelection !== undefined
+    ? normalizeRoutineModel(op.modelSelection, { strict: true })
+    : (routine?.modelSelection ?? null)
+  const branchName = typeof op.branchName === 'string' && op.branchName.trim() ? op.branchName.trim() : null
+  const roleId = typeof op.roleId === 'string' && op.roleId.trim() ? op.roleId.trim() : null
+  const prompt = typeof op.prompt === 'string' && op.prompt.trim() ? op.prompt.trim() : null
+  const cwd = typeof op.cwd === 'string' && op.cwd.trim()
+    ? normalizeCwd(op.cwd)
+    : (typeof ctx.cwd === 'string' && ctx.cwd.trim() ? normalizeCwd(ctx.cwd) : null)
+  const sourceSessionId = typeof op.sourceSessionId === 'string' && op.sourceSessionId.trim()
+    ? op.sourceSessionId.trim()
+    : (typeof op.sessionId === 'string' && op.sessionId.trim()
+        ? op.sessionId.trim()
+        : (typeof ctx.sessionId === 'string' && ctx.sessionId.trim() ? ctx.sessionId.trim() : null))
+  return {
+    mode,
+    useWorktree,
+    modelSelection,
+    ...(branchName ? { branchName } : {}),
+    ...(roleId ? { roleId } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(op.lang ? { lang: op.lang } : {}),
+    ...(op.includeImages !== undefined ? { includeImages: op.includeImages } : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(sourceSessionId ? { sourceSessionId } : {}),
+    ...(typeof op.dispatchedBy === 'string' && op.dispatchedBy.trim() ? { dispatchedBy: op.dispatchedBy.trim() } : {}),
+    ...(typeof op.deskId === 'string' && op.deskId.trim() ? { deskId: op.deskId.trim() } : {}),
+    ...(Number.isInteger(op.dispatchDepth) && op.dispatchDepth >= 0 ? { dispatchDepth: op.dispatchDepth } : {}),
+    ...(op.watch === 'notify' || op.watch === 'inbox' ? { watch: op.watch } : {}),
+  }
 }

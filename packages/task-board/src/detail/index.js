@@ -16,6 +16,14 @@ import { NotionTocOutline } from './toc-outline.js'
 import { DueDatePopover, SubtaskProgressRing } from './subtask-ring.js'
 import { EvidenceLightbox, RichResourcePill, SpecRevisionStrip } from './evidence-gallery.js'
 import { SmartPasteBanner, extractGithubUrlFromText } from './smart-paste.js'
+import {
+  PatchDockPane,
+  TaskPatchStrip,
+  isBoardPatchSnapshotPath,
+  isPatchFilePath,
+  parseGithubPrDiffTarget,
+  usePatchPreviewBridge,
+} from './patch-dock.js'
 
 export function createDetailKit() {
   return {
@@ -28,6 +36,10 @@ export function createDetailKit() {
     parseQuickCreateInput,
     resolvePrimaryAction,
     extractGithubUrlFromText,
+    isPatchFilePath,
+    isBoardPatchSnapshotPath,
+    parseGithubPrDiffTarget,
+    usePatchPreviewBridge,
     useUndoQueue,
     TaskCommandPalette,
     LiveSessionPill,
@@ -39,5 +51,7 @@ export function createDetailKit() {
     RichResourcePill,
     SpecRevisionStrip,
     SmartPasteBanner,
+    PatchDockPane,
+    TaskPatchStrip,
   }
 }

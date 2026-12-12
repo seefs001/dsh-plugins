@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { open, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './dsh-fs.js'
+import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir, writeFileAtomic } from './dsh-fs.js'
 import { createBoardFsStore } from './fs-store.js'
 import { generateTaskTitle, generateTasksFromSession } from './generator.js'
 import { ABNORMAL_ATTENTION_REASONS, createRuntimeTracker, hasPendingInbox } from './runtime.js'
@@ -16,6 +16,7 @@ import {
   EVIDENCE_ATTACHMENT_KINDS,
   MAX_BULK_ITEMS,
   MAX_CONTEXT_REFS,
+  MAX_ROUTINES,
   MEMORIAL_SUBTYPES,
   OpError,
   PRIORITIES,
@@ -24,6 +25,7 @@ import {
   STALE_GATES,
   applyOp,
   buildKickoffPrompt,
+  computeDueRoutines,
   extractTaskAssetIds,
   findNewlyUnblockedTasks,
   findTaskIds,
@@ -32,6 +34,7 @@ import {
   formatPreStepContext,
   getSessionStaleStatus,
   getTaskDependencyState,
+  githubPrDiffInfoForUrl,
   isCanvasFileName,
   isClosedCategory,
   isDiscoverableDocFileName,
@@ -67,6 +70,8 @@ export const MESSAGE_PATH = '/task-board/message'
 export const RESOURCES_PATH = '/task-board/resources'
 export const FILE_PREVIEW_PATH = '/task-board/file-preview'
 export const FILE_RAW_PATH = '/task-board/file-raw'
+export const TASK_DIFF_PATH = '/task-board/task-diff'
+export const SNAPSHOT_PATCH_PATH = '/task-board/snapshot-patch'
 export const SKILLS_PATH = '/task-board/skills'
 export const UPLOAD_PATH = '/task-board/upload'
 export const ASSET_PATH = '/task-board/asset'
@@ -121,6 +126,8 @@ const MAX_PROMPT_IMAGE_BYTES_FALLBACK = 12 * 1024 * 1024
 const MAX_INJECTED_ENTRIES = 300
 const MAX_MENTION_CACHE_ENTRIES = 64
 const PRUNE_INTERVAL_MS = 10 * 60_000
+const ROUTINE_DUE_INITIAL_DELAY_MS = 1_500
+const ROUTINE_DUE_CHECK_INTERVAL_MS = 60_000
 const PROMPT_TIMEOUT_MS = 30_000
 const AS_BUILT_TIMEOUT_MS = 25_000
 const AS_BUILT_MAX_CHARS = 1500
@@ -159,6 +166,13 @@ const MAX_IMAGE_RESULTS = 60
 const MAX_SCAN_VISITS = 1600
 const MAX_SCAN_DEPTH = 4
 const MAX_PREVIEW_BYTES = 64 * 1024
+const MAX_PATCH_PREVIEW_BYTES = 512 * 1024
+const PATCH_GIT_TIMEOUT_MS = 10_000
+const MAX_UNTRACKED_PATCH_FILES = 16
+const MAX_UNTRACKED_FILE_BYTES = 64 * 1024
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@^~-]{1,160}$/
+const REVIEW_STAGE_NAME_RE = /(?:review|评审|验收|审查)/i
+const GITHUB_RO_DIFF_REL_RE = /^([^/]+)\/([^/]+)\/([^/]+)\/prs\/([1-9]\d{0,9})\/diff\.patch$/
 const IMAGE_FILE_MIME_BY_EXT = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -780,11 +794,12 @@ async function readFilePreview(rawPath, rawCwd) {
     }
   }
 
+  const limitBytes = ext === '.patch' || ext === '.diff' ? MAX_PATCH_PREVIEW_BYTES : MAX_PREVIEW_BYTES
   let fh = null
   try {
     fh = await open(realTarget, 'r')
-    const buf = Buffer.allocUnsafe(MAX_PREVIEW_BYTES + 1)
-    const { bytesRead } = await fh.read(buf, 0, MAX_PREVIEW_BYTES + 1, 0)
+    const buf = Buffer.allocUnsafe(limitBytes + 1)
+    const { bytesRead } = await fh.read(buf, 0, limitBytes + 1, 0)
     const checkLen = Math.min(bytesRead, 8192)
     for (let i = 0; i < checkLen; i += 1) {
       if (buf[i] === 0) {
@@ -801,9 +816,11 @@ async function readFilePreview(rawPath, rawCwd) {
         }
       }
     }
-    const truncated = bytesRead > MAX_PREVIEW_BYTES || info.size > MAX_PREVIEW_BYTES
-    let content = buf.subarray(0, Math.min(bytesRead, MAX_PREVIEW_BYTES)).toString('utf8')
-    if (truncated && content.endsWith('\uFFFD')) content = content.slice(0, -1)
+    const truncated = bytesRead > limitBytes || info.size > limitBytes
+    let content = buf.subarray(0, Math.min(bytesRead, limitBytes)).toString('utf8')
+    if (truncated) {
+      while (content.endsWith('\uFFFD')) content = content.slice(0, -1)
+    }
     return {
       path: realTarget,
       name: fileName,
@@ -819,6 +836,256 @@ async function readFilePreview(rawPath, rawCwd) {
   } finally {
     await fh?.close().catch(() => {})
   }
+}
+
+function isReviewStageObj(stage) {
+  if (!stage || stage.category !== 'started') return false
+  return stage.id === 'stg_review' || REVIEW_STAGE_NAME_RE.test(stage.name ?? '')
+}
+
+function toDisplayHomePath(absPath) {
+  const home = resolvePath(homedir())
+  const norm = resolvePath(absPath)
+  if (norm === home) return '~'
+  if (norm.startsWith(`${home}${sep}`)) {
+    return `~/${norm.slice(home.length + 1).split(sep).join('/')}`
+  }
+  return norm
+}
+
+function parseGithubPrDiffTarget(rawPath, rawPrUrl, dshHome) {
+  const roGithubRoot = resolvePath(join(dshHome, 'ro', 'github'))
+  if (typeof rawPrUrl === 'string' && rawPrUrl.trim()) {
+    const info = githubPrDiffInfoForUrl(rawPrUrl.trim(), 'pr')
+    if (info) {
+      const filePath = join(roGithubRoot, info.host, info.owner, info.repo, 'prs', String(info.number), 'diff.patch')
+      return {
+        ...info,
+        filePath,
+        displayPath: info.diffPath,
+      }
+    }
+  }
+  if (typeof rawPath !== 'string' || !rawPath.trim()) return null
+  const trimmed = rawPath.trim()
+  let candidate = trimmed
+  const defaultRoPrefix = '~/.dsh/ro/github/'
+  if (candidate.startsWith(defaultRoPrefix)) {
+    const relPart = candidate.slice(defaultRoPrefix.length)
+    const m = GITHUB_RO_DIFF_REL_RE.exec(relPart)
+    if (!m) return null
+    const [, host, owner, repo, rawNum] = m
+    const number = Number.parseInt(rawNum, 10)
+    const filePath = join(roGithubRoot, host, owner, repo, 'prs', String(number), 'diff.patch')
+    return {
+      host,
+      owner,
+      repo,
+      number,
+      filePath,
+      displayPath: `~/.dsh/ro/github/${host}/${owner}/${repo}/prs/${number}/diff.patch`,
+      shortLabel: `${owner}/${repo}#${number}`,
+    }
+  }
+  if (candidate.startsWith('~/')) candidate = `${homedir()}${candidate.slice(1)}`
+  if (!isAbsolute(candidate)) return null
+  const resolved = resolvePath(candidate)
+  if (!isWithinOrEqualDir(roGithubRoot, resolved)) return null
+  const rel = relative(roGithubRoot, resolved).split(sep).join('/')
+  const m = GITHUB_RO_DIFF_REL_RE.exec(rel)
+  if (!m) return null
+  const [, host, owner, repo, rawNum] = m
+  const number = Number.parseInt(rawNum, 10)
+  return {
+    host,
+    owner,
+    repo,
+    number,
+    filePath: resolved,
+    displayPath: `~/.dsh/ro/github/${host}/${owner}/${repo}/prs/${number}/diff.patch`,
+    shortLabel: `${owner}/${repo}#${number}`,
+  }
+}
+
+function summarizeUnifiedPatch(rawText) {
+  if (typeof rawText !== 'string' || !rawText) {
+    return { fileCount: 0, additions: 0, deletions: 0, binaryCount: 0 }
+  }
+  const lines = rawText.replace(/\r\n?/g, '\n').split('\n')
+  let fileCount = 0
+  let additions = 0
+  let deletions = 0
+  let binaryCount = 0
+  let inFile = false
+  let inHunk = false
+  let currentBinary = false
+  let seenGitDiff = false
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (line === '-- ') break
+    if (line.startsWith('diff --git ')) {
+      seenGitDiff = true
+      inFile = true
+      inHunk = false
+      currentBinary = false
+      fileCount += 1
+      continue
+    }
+    if (!seenGitDiff && line.startsWith('--- ') && lines[i + 1]?.startsWith('+++ ')) {
+      inFile = true
+      inHunk = false
+      currentBinary = false
+      fileCount += 1
+      i += 1
+      continue
+    }
+    if (!inFile) continue
+    if (line.startsWith('@@ ')) {
+      inHunk = true
+      continue
+    }
+    if (!inHunk) {
+      if ((line.startsWith('Binary files ') && line.endsWith(' differ')) || line === 'GIT binary patch') {
+        if (!currentBinary) {
+          currentBinary = true
+          binaryCount += 1
+        }
+      }
+      continue
+    }
+    if (line.startsWith('+') && !line.startsWith('+++ ')) additions += 1
+    else if (line.startsWith('-') && !line.startsWith('--- ')) deletions += 1
+  }
+  return { fileCount, additions, deletions, binaryCount }
+}
+
+function runGitStdoutBounded(cwd, args, { maxBytes = MAX_PATCH_PREVIEW_BYTES, timeoutMs = PATCH_GIT_TIMEOUT_MS, allowExitCodes = null } = {}) {
+  return new Promise(resolve => {
+    const allowed = allowExitCodes ?? new Set([0])
+    let child
+    try {
+      child = spawn('git', args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (error) {
+      resolve({ ok: false, code: -1, stdout: '', stderr: String(error?.message ?? error), truncated: false, bytes: 0 })
+      return
+    }
+    const chunks = []
+    const errChunks = []
+    let bytes = 0
+    let errBytes = 0
+    let truncated = false
+    let timedOut = false
+    let settled = false
+    const finish = code => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const buf = Buffer.concat(chunks)
+      const sliceLen = truncated ? Math.min(buf.byteLength, maxBytes) : buf.byteLength
+      let stdout = buf.subarray(0, sliceLen).toString('utf8')
+      if (truncated) {
+        while (stdout.endsWith('\uFFFD')) stdout = stdout.slice(0, -1)
+      }
+      const stderr = Buffer.concat(errChunks).toString('utf8').trim()
+      const ok = !timedOut && (truncated || allowed.has(code))
+      resolve({ ok, code: code ?? -1, stdout, stderr, truncated, timedOut, bytes: Buffer.byteLength(stdout, 'utf8') })
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      try { child.kill('SIGTERM') } catch {}
+    }, timeoutMs)
+    timer.unref?.()
+    child.stdout?.on('data', chunk => {
+      if (truncated) return
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+      bytes += buf.byteLength
+      if (bytes > maxBytes) {
+        const keep = Math.max(0, maxBytes - (bytes - buf.byteLength))
+        if (keep > 0) chunks.push(buf.subarray(0, keep))
+        truncated = true
+        try { child.kill('SIGTERM') } catch {}
+        return
+      }
+      chunks.push(buf)
+    })
+    child.stderr?.on('data', chunk => {
+      if (errBytes >= 4096) return
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+      errBytes += buf.byteLength
+      errChunks.push(buf)
+    })
+    child.on('error', err => {
+      errChunks.push(Buffer.from(String(err?.message ?? err), 'utf8'))
+      finish(-1)
+    })
+    child.on('close', code => finish(code))
+  })
+}
+
+async function isSmallTextFile(absPath) {
+  try {
+    const info = await stat(absPath)
+    if (!info.isFile() || info.size > MAX_UNTRACKED_FILE_BYTES) return false
+    const ext = extname(absPath).toLowerCase()
+    if (BINARY_PREVIEW_EXTS.has(ext)) return false
+    if (info.size === 0) return true
+    let fh = null
+    try {
+      fh = await open(absPath, 'r')
+      const probeLen = Math.min(info.size, 4096)
+      const buf = Buffer.allocUnsafe(probeLen)
+      const { bytesRead } = await fh.read(buf, 0, probeLen, 0)
+      for (let i = 0; i < bytesRead; i += 1) {
+        if (buf[i] === 0) return false
+      }
+      return true
+    } finally {
+      await fh?.close().catch(() => {})
+    }
+  } catch {
+    return false
+  }
+}
+
+function normalizeGitRefArg(rawBase) {
+  if (rawBase === undefined || rawBase === null || rawBase === '') return ''
+  if (typeof rawBase !== 'string') throw new OpError('base ref must be a string', 'invalid_op', 400)
+  const trimmed = rawBase.trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('-') || trimmed.includes('..') || !SAFE_GIT_REF_RE.test(trimmed)) {
+    throw new OpError(`Invalid git base ref "${trimmed}"`, 'invalid_op', 400)
+  }
+  return trimmed
+}
+
+function normalizeDiffModeArg(rawMode) {
+  if (rawMode === undefined || rawMode === null || rawMode === '') return 'auto'
+  const val = String(rawMode).trim().toLowerCase()
+  if (val === 'auto' || val === 'uncommitted' || val === 'branch') return val
+  throw new OpError('mode must be "auto", "uncommitted", or "branch"', 'invalid_op', 400)
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildSnapshotPatchDocument({ identifier, taskTitle, mode, branch, headSha, baseRef, patch, generatedAt }) {
+  const iso = new Date(generatedAt || Date.now()).toISOString()
+  const refMeta = [branch || null, headSha || null].filter(Boolean).join(' @ ')
+  const cleanTitle = String(taskTitle || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
+  const subject = `[PATCH] ${identifier}${cleanTitle ? ` ${cleanTitle}` : ''} (${mode}${refMeta ? ` · ${refMeta}` : ''})`
+  const headers = [
+    'From: DSH Task Board <task-board@local>',
+    `Date: ${iso}`,
+    `Subject: ${subject}`,
+    `X-DSH-Task: ${identifier}`,
+    `X-DSH-Mode: ${mode}`,
+    ...(branch ? [`X-DSH-Branch: ${branch}`] : []),
+    ...(headSha ? [`X-DSH-Head: ${headSha}`] : []),
+    ...(baseRef ? [`X-DSH-Base: ${baseRef}`] : []),
+  ]
+  const body = patch.endsWith('\n') ? patch : `${patch}\n`
+  return `${headers.join('\n')}\n\n${body}`
 }
 
 function cleanModelRoute(raw) {
@@ -1092,6 +1359,9 @@ export function apply(ctx) {
   const mentionCache = new Map()
   const dispatchedMeta = new Map()
   const emittedUnblockKeys = new Map()
+  const emittedRoutineDue = new Map()
+  let routineDueHydrated = false
+  let routineDueChain = Promise.resolve()
   const eventListeners = new Set()
 
   const emitBoardEvent = (eventName, payload) => {
@@ -1146,34 +1416,12 @@ export function apply(ctx) {
     return idle
   }
 
-  const computeDueRoutines = (state, now = Date.now()) => {
-    if (!state) return []
-    const due = []
-    for (const routine of state.routines ?? []) {
-      const cadenceDays = Number(routine.cadenceDays)
-      if (!Number.isFinite(cadenceDays) || cadenceDays <= 0) continue
-      const last = Number(routine.lastRunAt) || 0
-      const intervalMs = cadenceDays * 24 * 60 * 60 * 1000
-      const overdueMs = last > 0 ? (now - last - intervalMs) : intervalMs
-      if (overdueMs >= 0) {
-        due.push({
-          routineId: routine.id,
-          title: routine.title,
-          projectId: routine.projectId ?? null,
-          cadenceDays,
-          lastRunAt: last || null,
-          overdueMs,
-        })
-      }
-    }
-    return due
-  }
-
   const customDshHome = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
   const ephemeralHome = !customDshHome && Boolean(process.env.NODE_TEST_CONTEXT)
     ? join(tmpdir(), `dsh-task-board-test-${randomUUID()}`)
     : null
   const dshHome = ephemeralHome || getDshHomeDir()
+  const routineDueFile = join(dshHome, 'ro', 'board', 'routine-due-emitted.json')
   const bus = ephemeralHome ? null : attachDshFsHostRuntime(ctx)
 
   const resolveLiveSessionCwd = sid => {
@@ -1351,6 +1599,112 @@ export function apply(ctx) {
   })
   ready.catch(error => ctx.logger?.warn?.(`task-board: cannot open storage: ${error?.message ?? error}`))
 
+  const hydrateRoutineDueLedger = async () => {
+    if (routineDueHydrated || closed) return
+    try {
+      const raw = await readFile(routineDueFile, 'utf8')
+      if (closed) return
+      const parsed = JSON.parse(raw)
+      const entries = parsed && typeof parsed === 'object' && parsed.entries && typeof parsed.entries === 'object'
+        ? parsed.entries
+        : null
+      if (entries) {
+        for (const [routineId, item] of Object.entries(entries)) {
+          if (typeof routineId !== 'string' || !routineId.trim()) continue
+          if (!item || typeof item !== 'object') continue
+          const dueWindow = typeof item.dueWindow === 'string' && item.dueWindow.trim() ? item.dueWindow.trim() : ''
+          if (!dueWindow) continue
+          const emittedAt = typeof item.emittedAt === 'number' && Number.isFinite(item.emittedAt) ? item.emittedAt : 0
+          emittedRoutineDue.set(routineId, { dueWindow, emittedAt })
+          if (emittedRoutineDue.size >= MAX_ROUTINES) break
+        }
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        ctx.logger?.warn?.(`task-board: failed to read routine-due ledger: ${error?.message ?? error}`)
+      }
+    }
+    if (!closed) routineDueHydrated = true
+  }
+
+  const persistRoutineDueLedger = async () => {
+    if (closed) return
+    const entries = {}
+    for (const [routineId, item] of emittedRoutineDue.entries()) {
+      entries[routineId] = { dueWindow: item.dueWindow, emittedAt: item.emittedAt }
+    }
+    const text = `${JSON.stringify({ version: 1, updatedAt: Date.now(), entries }, null, 2)}\n`
+    await writeFileAtomic(routineDueFile, text, { readOnly: true, skipIfUnchanged: true })
+  }
+
+  const checkDueRoutines = (opts = {}) => {
+    const run = routineDueChain.then(async () => {
+      if (closed) return { due: [], emitted: [] }
+      await ready
+      if (closed) return { due: [], emitted: [] }
+      await hydrateRoutineDueLedger()
+      if (closed) return { due: [], emitted: [] }
+      const state = await readState()
+      if (closed || !state) return { due: [], emitted: [] }
+      const nowMs = typeof opts?.now === 'number' && Number.isFinite(opts.now) ? opts.now : Date.now()
+      const activeCadenceIds = new Set(
+        (state.routines ?? [])
+          .filter(r => typeof r?.cadenceDays === 'number' && Number.isFinite(r.cadenceDays) && r.cadenceDays > 0)
+          .map(r => r.id),
+      )
+      let dirty = false
+      for (const routineId of Array.from(emittedRoutineDue.keys())) {
+        if (!activeCadenceIds.has(routineId)) {
+          emittedRoutineDue.delete(routineId)
+          dirty = true
+        }
+      }
+      const due = computeDueRoutines(state, nowMs)
+      const toEmit = []
+      for (const item of due) {
+        const prev = emittedRoutineDue.get(item.routineId)
+        if (prev && prev.dueWindow === item.dueWindow) continue
+        emittedRoutineDue.delete(item.routineId)
+        emittedRoutineDue.set(item.routineId, { dueWindow: item.dueWindow, emittedAt: nowMs })
+        dirty = true
+        toEmit.push({
+          routineId: item.routineId,
+          title: item.title,
+          projectId: item.projectId,
+          cadenceDays: item.cadenceDays,
+          schedule: item.schedule,
+          lastRunAt: item.lastRunAt,
+          nextRunAt: item.nextRunAt,
+          overdueMs: item.overdueMs,
+          dueWindow: item.dueWindow,
+          dueKey: item.dueKey,
+          dedupeKey: `routine-due:${item.dueKey}`,
+          useWorktree: item.useWorktree,
+          modelSelection: item.modelSelection,
+          ts: nowMs,
+        })
+      }
+      while (emittedRoutineDue.size > MAX_ROUTINES) {
+        const oldest = emittedRoutineDue.keys().next().value
+        if (oldest === undefined) break
+        emittedRoutineDue.delete(oldest)
+        dirty = true
+      }
+      if (dirty && !closed) {
+        await persistRoutineDueLedger().catch(error => {
+          ctx.logger?.warn?.(`task-board: failed to persist routine-due ledger: ${error?.message ?? error}`)
+        })
+      }
+      if (closed) return { due, emitted: [] }
+      for (const payload of toEmit) {
+        emitBoardEvent('task-board/routine-due', payload)
+      }
+      return { due, emitted: toEmit }
+    })
+    routineDueChain = run.catch(() => {})
+    return run
+  }
+
   ctx.effect(() => async () => {
     closed = true
     unregisterMount?.()
@@ -1360,6 +1714,8 @@ export function apply(ctx) {
     mentionCache.clear()
     emittedUnblockKeys.clear()
     await tail
+    await routineDueChain
+    emittedRoutineDue.clear()
     await fsStore.dispose()
     const domain = await ready.catch(() => null)
     await domain?.close()
@@ -1455,6 +1811,68 @@ export function apply(ctx) {
       return step
     }, mutateOpts)
     scheduleMidTurnSyncIfNeeded(outcome.state, targetSid, prevActiveId, op, opCtx)
+    if (op?.action === 'run_routine' && outcome.result?.autoStart && outcome.result?.task?.id) {
+      const { autoStart: autoStartPlan, ...baseResult } = outcome.result
+      const { modelSelection, ...restStart } = autoStartPlan
+      if (closed) {
+        return {
+          state: outcome.state,
+          result: {
+            ...baseResult,
+            autoStarted: false,
+            useWorktree: autoStartPlan.useWorktree,
+            worktreeCreated: false,
+            modelSelection: modelSelection ?? null,
+            mode: autoStartPlan.mode,
+            autoStartError: { code: 'unloading', message: 'Task board is unloading' },
+          },
+        }
+      }
+      try {
+        const started = await startTaskSession({
+          taskId: baseResult.task.id,
+          ...restStart,
+          ...(modelSelection ? { modelSelection } : {}),
+        })
+        const startedTask = resolveTask(started.state, baseResult.task.id) ?? baseResult.task
+        return {
+          state: started.state,
+          result: {
+            ...baseResult,
+            task: startedTask,
+            autoStarted: true,
+            sessionId: started.sessionId,
+            cwd: started.cwd,
+            useWorktree: autoStartPlan.useWorktree,
+            worktreeCreated: started.worktreeCreated === true,
+            modelSelection: modelSelection ?? null,
+            mode: autoStartPlan.mode,
+            sentImages: started.sentImages,
+            imagesFallback: started.imagesFallback,
+          },
+        }
+      } catch (startError) {
+        ctx.logger?.warn?.(`task-board: run_routine autoStart failed for ${baseResult.identifier ?? baseResult.task.id}: ${startError?.message ?? startError}`)
+        const fallbackState = await readState().catch(() => outcome.state)
+        const fallbackTask = resolveTask(fallbackState, baseResult.task.id) ?? baseResult.task
+        return {
+          state: fallbackState,
+          result: {
+            ...baseResult,
+            task: fallbackTask,
+            autoStarted: false,
+            useWorktree: autoStartPlan.useWorktree,
+            worktreeCreated: false,
+            modelSelection: modelSelection ?? null,
+            mode: autoStartPlan.mode,
+            autoStartError: {
+              code: startError instanceof OpError ? startError.code : 'auto_start_failed',
+              message: startError?.message ?? String(startError),
+            },
+          },
+        }
+      }
+    }
     return outcome
   }
 
@@ -1562,6 +1980,8 @@ export function apply(ctx) {
 
   const handleTurnReady = async sessionId => {
     try {
+      let movedToReviewIds = []
+      let shouldAutoSnapshot = false
       await mutate(current => {
         const mode = resolveTurnEndMove(current.settings)
         if (mode === 'off') {
@@ -1583,8 +2003,19 @@ export function apply(ctx) {
           updates.push({ taskId: task.id, statusId: target.id })
         }
         if (updates.length === 0) return { state: current, result: { moved: 0 } }
+        if (mode === 'review' && current.settings?.snapshotPatchOnReview === true) {
+          shouldAutoSnapshot = true
+          movedToReviewIds = updates.map(u => u.taskId)
+        }
         return applyOp(current, { action: 'bulk_update', items: updates.slice(0, MAX_BULK_ITEMS) })
       })
+      if (shouldAutoSnapshot && movedToReviewIds.length > 0) {
+        for (const tid of movedToReviewIds) {
+          await createPatchSnapshot({ taskId: tid, mode: 'auto', sessionId, skipIfEmpty: true }).catch(err => {
+            ctx.logger?.warn?.(`task-board: auto-snapshot on turn end failed for ${tid}: ${err?.message ?? err}`)
+          })
+        }
+      }
     } catch (error) {
       ctx.logger?.warn?.(`task-board: auto-move on turn end failed: ${error?.message ?? error}`)
     }
@@ -1733,6 +2164,27 @@ export function apply(ctx) {
     return () => clearInterval(timer)
   }, 'task-board: periodic prune')
 
+  ctx.effect(() => {
+    const initialTimer = setTimeout(() => {
+      if (closed) return
+      void checkDueRoutines().catch(err => {
+        ctx.logger?.warn?.(`task-board: routine due check failed: ${err?.message ?? err}`)
+      })
+    }, ROUTINE_DUE_INITIAL_DELAY_MS)
+    initialTimer.unref?.()
+    const intervalTimer = setInterval(() => {
+      if (closed) return
+      void checkDueRoutines().catch(err => {
+        ctx.logger?.warn?.(`task-board: routine due check failed: ${err?.message ?? err}`)
+      })
+    }, ROUTINE_DUE_CHECK_INTERVAL_MS)
+    intervalTimer.unref?.()
+    return () => {
+      clearTimeout(initialTimer)
+      clearInterval(intervalTimer)
+    }
+  }, 'task-board: routine due patrol')
+
   async function resolveSessionInfo(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
       return { cwd: '', session: null, events: null, queriedDisk: false }
@@ -1856,6 +2308,8 @@ export function apply(ctx) {
       const capabilities = {
         worktrees: Boolean(ctx.get?.('worktrees')),
         attachments: Boolean(ctx.get?.('attachments')),
+        homeDir: homedir(),
+        patchesDir: fsStore.patchesDir,
         generateTitle: hasLlm,
         generate: Boolean(
           hasLlm
@@ -1991,6 +2445,460 @@ export function apply(ctx) {
     }
   }
 
+  async function ensureGithubPrDiffMaterialized(prTarget, { refresh = false } = {}) {
+    if (!refresh) {
+      try {
+        const info = await stat(prTarget.filePath)
+        if (info.isFile()) return { materialized: true, fetched: false, errorMessage: '' }
+      } catch {}
+    }
+    const toolsSvc = ctx.get?.('tools')
+    let ghFetchTool = null
+    try {
+      ghFetchTool = toolsSvc?.get?.('github_fetch') ?? null
+    } catch {
+      ghFetchTool = null
+    }
+    if (!ghFetchTool || typeof ghFetchTool.execute !== 'function') {
+      return { materialized: false, fetched: false, errorMessage: '' }
+    }
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), 25_000)
+    timer.unref?.()
+    try {
+      await ghFetchTool.execute({
+        kind: 'diff',
+        number: prTarget.number,
+        repo: `${prTarget.host}/${prTarget.owner}/${prTarget.repo}`,
+        force: Boolean(refresh),
+      }, { signal: ac.signal })
+      return { materialized: true, fetched: true, errorMessage: '' }
+    } catch (error) {
+      return { materialized: false, fetched: false, errorMessage: String(error?.message ?? error) }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function resolveTaskGitCwd(state, task, requestedSessionId = '') {
+    const project = state.projects.find(p => p.id === task.projectId) ?? null
+    const projectCwd = normalizeCwd(project?.cwd) || ''
+    const seenSids = new Set()
+    const candidateSids = []
+    const pushSid = sid => {
+      if (typeof sid !== 'string') return
+      const clean = sid.trim()
+      if (!clean || seenSids.has(clean)) return
+      seenSids.add(clean)
+      candidateSids.push(clean)
+    }
+    pushSid(requestedSessionId)
+    pushSid(task.primarySessionId)
+    for (const sid of Array.isArray(task.sessionIds) ? task.sessionIds : []) pushSid(sid)
+
+    let firstValidSessionCwd = ''
+    for (const sid of candidateSids) {
+      const info = await resolveSessionInfo(sid)
+      const sessionCwd = normalizeCwd(info?.cwd) || ''
+      if (!sessionCwd) continue
+      const inside = await runGitCommand(sessionCwd, ['rev-parse', '--is-inside-work-tree'])
+      if (inside === 'true') {
+        if (!firstValidSessionCwd) firstValidSessionCwd = sessionCwd
+        if (sid === requestedSessionId || sid === task.primarySessionId || (projectCwd && sessionCwd !== projectCwd)) {
+          return { cwd: sessionCwd, source: 'session', sessionId: sid }
+        }
+      }
+    }
+    if (firstValidSessionCwd) return { cwd: firstValidSessionCwd, source: 'session', sessionId: candidateSids[0] ?? null }
+    if (projectCwd) return { cwd: projectCwd, source: 'project', sessionId: null }
+    return { cwd: '', source: 'none', sessionId: null }
+  }
+
+  async function resolveGitBaseRef(cwd, explicitBase = '') {
+    if (explicitBase) {
+      const verified = await runGitCommand(cwd, ['rev-parse', '--verify', '--quiet', `${explicitBase}^{commit}`])
+      if (!verified) throw new OpError(`Git base ref "${explicitBase}" not found`, 'invalid_base_ref', 400)
+      return explicitBase
+    }
+    const remoteHead = await runGitCommand(cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
+    const candidates = [
+      ...(remoteHead ? [remoteHead] : []),
+      'origin/main',
+      'origin/master',
+      'main',
+      'master',
+    ]
+    const seen = new Set()
+    for (const candidate of candidates) {
+      if (!candidate || seen.has(candidate)) continue
+      seen.add(candidate)
+      const ok = await runGitCommand(cwd, ['rev-parse', '--verify', '--quiet', `${candidate}^{commit}`])
+      if (ok) return candidate
+    }
+    return ''
+  }
+
+  async function collectTaskDiff(state, task, { mode = 'auto', base = '', sessionId = '' } = {}) {
+    const requestedMode = normalizeDiffModeArg(mode)
+    const explicitBase = normalizeGitRefArg(base)
+    const identifier = taskIdentifier(state, task)
+    const generatedAt = Date.now()
+    const resolved = await resolveTaskGitCwd(state, task, sessionId)
+    if (!resolved.cwd) {
+      return {
+        taskId: task.id,
+        identifier,
+        available: false,
+        isGitRepo: false,
+        reason: 'no_workspace',
+        cwd: '',
+        repoRoot: '',
+        branch: '',
+        headSha: '',
+        baseRef: '',
+        mergeBase: '',
+        requestedMode,
+        mode: requestedMode === 'branch' ? 'branch' : 'uncommitted',
+        commitsAhead: 0,
+        uncommittedCount: 0,
+        untrackedCount: 0,
+        truncated: false,
+        bytes: 0,
+        maxBytes: MAX_PATCH_PREVIEW_BYTES,
+        summary: { fileCount: 0, additions: 0, deletions: 0, binaryCount: 0 },
+        patch: '',
+        generatedAt,
+      }
+    }
+    const repoRoot = await runGitCommand(resolved.cwd, ['rev-parse', '--show-toplevel'])
+    if (!repoRoot) {
+      return {
+        taskId: task.id,
+        identifier,
+        available: false,
+        isGitRepo: false,
+        reason: 'not_git_repo',
+        cwd: resolved.cwd,
+        repoRoot: '',
+        branch: '',
+        headSha: '',
+        baseRef: '',
+        mergeBase: '',
+        requestedMode,
+        mode: requestedMode === 'branch' ? 'branch' : 'uncommitted',
+        commitsAhead: 0,
+        uncommittedCount: 0,
+        untrackedCount: 0,
+        truncated: false,
+        bytes: 0,
+        maxBytes: MAX_PATCH_PREVIEW_BYTES,
+        summary: { fileCount: 0, additions: 0, deletions: 0, binaryCount: 0 },
+        patch: '',
+        generatedAt,
+      }
+    }
+
+    const [symBranch, headSha, statusRaw, baseRef] = await Promise.all([
+      runGitCommand(repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
+      runGitCommand(repoRoot, ['rev-parse', '--short', 'HEAD']),
+      runGitCommand(repoRoot, ['status', '--porcelain=v1', '-uall']),
+      resolveGitBaseRef(repoRoot, explicitBase),
+    ])
+    const branch = symBranch || (headSha ? `detached@${headSha}` : 'unborn')
+    const statusLines = statusRaw ? statusRaw.split('\n').filter(Boolean) : []
+    const untrackedFiles = []
+    for (const line of statusLines) {
+      if (line.startsWith('?? ')) {
+        let rel = line.slice(3).trim()
+        if (rel.startsWith('"') && rel.endsWith('"')) {
+          try { rel = JSON.parse(rel) } catch {}
+        }
+        if (rel && !rel.endsWith('/')) untrackedFiles.push(rel)
+      }
+    }
+    const uncommittedCount = statusLines.length
+    const untrackedCount = untrackedFiles.length
+
+    let mergeBase = ''
+    let commitsAhead = 0
+    if (baseRef && headSha) {
+      mergeBase = await runGitCommand(repoRoot, ['merge-base', baseRef, 'HEAD'])
+      if (mergeBase) {
+        const aheadRaw = await runGitCommand(repoRoot, ['rev-list', '--count', `${mergeBase}..HEAD`])
+        commitsAhead = Number.parseInt(aheadRaw, 10) || 0
+      }
+    }
+
+    const effectiveMode = requestedMode === 'auto'
+      ? (uncommittedCount > 0 || commitsAhead === 0 ? 'uncommitted' : 'branch')
+      : requestedMode
+
+    let patch = ''
+    let truncated = false
+    if (effectiveMode === 'branch') {
+      if (mergeBase && commitsAhead > 0) {
+        const res = await runGitStdoutBounded(repoRoot, ['diff', '--no-color', `${mergeBase}..HEAD`], {
+          maxBytes: MAX_PATCH_PREVIEW_BYTES,
+        })
+        patch = res.stdout
+        truncated = res.truncated
+      }
+    } else {
+      const diffArgs = headSha
+        ? ['diff', '--no-color', 'HEAD']
+        : ['diff', '--no-color']
+      const mainRes = await runGitStdoutBounded(repoRoot, diffArgs, {
+        maxBytes: MAX_PATCH_PREVIEW_BYTES,
+      })
+      patch = mainRes.stdout
+      truncated = mainRes.truncated
+      if (!headSha && !truncated) {
+        const remaining = MAX_PATCH_PREVIEW_BYTES - Buffer.byteLength(patch, 'utf8')
+        if (remaining > 1024) {
+          const cachedRes = await runGitStdoutBounded(repoRoot, ['diff', '--no-color', '--cached'], {
+            maxBytes: remaining,
+          })
+          if (cachedRes.stdout) {
+            patch = patch ? `${patch}${patch.endsWith('\n') ? '' : '\n'}${cachedRes.stdout}` : cachedRes.stdout
+          }
+          if (cachedRes.truncated) truncated = true
+        }
+      }
+      if (!truncated && untrackedFiles.length > 0) {
+        const nullDev = process.platform === 'win32' ? 'NUL' : '/dev/null'
+        const allowDiffCodes = new Set([0, 1])
+        const parts = patch ? [patch.endsWith('\n') ? patch : `${patch}\n`] : []
+        let usedBytes = Buffer.byteLength(parts[0] ?? '', 'utf8')
+        for (const rel of untrackedFiles.slice(0, MAX_UNTRACKED_PATCH_FILES)) {
+          if (usedBytes >= MAX_PATCH_PREVIEW_BYTES - 512) {
+            truncated = true
+            break
+          }
+          const abs = resolvePath(repoRoot, rel)
+          if (!isWithinOrEqualDir(repoRoot, abs)) continue
+          if (!(await isSmallTextFile(abs))) continue
+          const budget = MAX_PATCH_PREVIEW_BYTES - usedBytes
+          const uRes = await runGitStdoutBounded(repoRoot, ['diff', '--no-index', '--no-color', '--', nullDev, rel], {
+            maxBytes: budget,
+            allowExitCodes: allowDiffCodes,
+          })
+          if (uRes.stdout) {
+            const chunk = uRes.stdout.endsWith('\n') ? uRes.stdout : `${uRes.stdout}\n`
+            parts.push(chunk)
+            usedBytes += Buffer.byteLength(chunk, 'utf8')
+          }
+          if (uRes.truncated) {
+            truncated = true
+            break
+          }
+        }
+        patch = parts.join('')
+      }
+    }
+
+    const bytes = Buffer.byteLength(patch, 'utf8')
+    return {
+      taskId: task.id,
+      identifier,
+      available: true,
+      isGitRepo: true,
+      reason: null,
+      cwd: resolved.cwd,
+      repoRoot,
+      branch,
+      headSha,
+      baseRef,
+      mergeBase,
+      requestedMode,
+      mode: effectiveMode,
+      commitsAhead,
+      uncommittedCount,
+      untrackedCount,
+      truncated,
+      bytes,
+      maxBytes: MAX_PATCH_PREVIEW_BYTES,
+      summary: summarizeUnifiedPatch(patch),
+      patch,
+      generatedAt,
+    }
+  }
+
+  async function allocateAndWritePatchFile(identifier, content) {
+    const safeIdent = String(identifier || 'TASK').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48) || 'TASK'
+    const patchesDir = fsStore.patchesDir
+    await mkdir(patchesDir, { recursive: true })
+    let entries = []
+    try {
+      entries = await readdir(patchesDir)
+    } catch {}
+    const seqRe = new RegExp(`^${escapeRegExp(safeIdent)}-(\\d+)\\.patch$`)
+    let maxSeq = 0
+    for (const entryName of entries) {
+      const m = seqRe.exec(entryName)
+      if (!m) continue
+      const num = Number.parseInt(m[1], 10)
+      if (Number.isSafeInteger(num) && num > maxSeq) maxSeq = num
+    }
+    let seq = maxSeq + 1
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      const fileName = `${safeIdent}-${seq}.patch`
+      const targetPath = join(patchesDir, fileName)
+      try {
+        await writeFile(targetPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o644 })
+        return { fileName, seq, targetPath }
+      } catch (error) {
+        if (error?.code === 'EEXIST') {
+          seq += 1
+          continue
+        }
+        throw error
+      }
+    }
+    throw new OpError('Unable to allocate unique patch snapshot filename', 'snapshot_allocation_failed', 500)
+  }
+
+  async function createPatchSnapshot({
+    taskId,
+    task: taskRef,
+    mode = 'auto',
+    base = '',
+    sessionId = '',
+    title = '',
+    link = true,
+    skipIfEmpty = false,
+  } = {}) {
+    const initialState = await readState()
+    const targetRef = taskId ?? taskRef
+    const task = resolveTask(initialState, targetRef)
+    if (!task) throw new OpError(`Task "${targetRef ?? ''}" not found`, 'not_found', 404)
+    const diff = await collectTaskDiff(initialState, task, { mode, base, sessionId })
+    if (!diff.isGitRepo) {
+      if (skipIfEmpty) return { created: false, reason: diff.reason || 'not_git_repo', diff, state: initialState }
+      throw new OpError(
+        diff.reason === 'no_workspace' ? 'Task has no linked workspace directory' : 'Task workspace is not a Git repository',
+        diff.reason || 'not_git_repo',
+        400,
+      )
+    }
+    if (!diff.patch.trim()) {
+      if (skipIfEmpty) return { created: false, reason: 'empty_diff', diff, state: initialState }
+      throw new OpError('No changes found to snapshot', 'empty_diff', 400)
+    }
+
+    const patchContent = buildSnapshotPatchDocument({
+      identifier: diff.identifier,
+      taskTitle: task.title,
+      mode: diff.mode,
+      branch: diff.branch,
+      headSha: diff.headSha,
+      baseRef: diff.baseRef,
+      patch: diff.patch,
+      generatedAt: diff.generatedAt,
+    })
+    const { fileName, seq, targetPath } = await allocateAndWritePatchFile(diff.identifier, patchContent)
+    const displayPath = toDisplayHomePath(targetPath)
+    const cleanTitle = typeof title === 'string' && title.trim()
+      ? title.trim().slice(0, 120)
+      : `${fileName} (${diff.mode === 'branch' && diff.baseRef ? `branch vs ${diff.baseRef}` : 'snapshot'})`
+
+    let nextState = initialState
+    let createdLink = null
+    let linkError = null
+    if (link !== false) {
+      try {
+        const linked = await runOp({
+          action: 'link_resource',
+          taskId: task.id,
+          kind: 'file',
+          ref: displayPath,
+          title: cleanTitle,
+        })
+        nextState = linked.state
+        createdLink = linked.result?.link ?? null
+      } catch (error) {
+        linkError = error?.code || error?.message || String(error)
+      }
+    }
+    const runtimeSnap = buildRuntimeSnapshot(nextState, collectRuntimeSessionIds(nextState, sessionId ? [sessionId] : []))
+    return {
+      created: true,
+      snapshot: {
+        fileName,
+        seq,
+        path: targetPath,
+        displayPath,
+        title: cleanTitle,
+        mode: diff.mode,
+        branch: diff.branch,
+        baseRef: diff.baseRef,
+        headSha: diff.headSha,
+        bytes: Buffer.byteLength(patchContent, 'utf8'),
+        truncated: diff.truncated,
+        summary: diff.summary,
+        createdAt: diff.generatedAt,
+        link: createdLink,
+        ...(linkError ? { linkError } : {}),
+      },
+      rev: nextState.rev,
+      state: nextState,
+      runtime: runtimeSnap,
+    }
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: TASK_DIFF_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
+      }
+      try {
+        const params = parseQuery(req)
+        const taskRef = (params.get('taskId') ?? params.get('task') ?? '').trim()
+        if (!taskRef) throw new OpError('taskId is required', 'invalid_op', 400)
+        const mode = params.get('mode') ?? 'auto'
+        const base = params.get('base') ?? ''
+        const sessionId = (params.get('sessionId') ?? '').trim()
+        const state = await readState()
+        const task = resolveTask(state, taskRef)
+        if (!task) throw new OpError(`Task "${taskRef}" not found`, 'not_found', 404)
+        const diff = await collectTaskDiff(state, task, { mode, base, sessionId })
+        return sendJson(res, 200, { ok: true, diff })
+      } catch (error) {
+        return sendOpError(res, error, 'task_diff_failed')
+      }
+    },
+  }), `task-board: GET ${TASK_DIFF_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: SNAPSHOT_PATCH_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      try {
+        const outcome = await createPatchSnapshot({
+          taskId: body.taskId,
+          task: body.task,
+          mode: body.mode,
+          base: body.base,
+          sessionId: typeof body.sessionId === 'string' ? body.sessionId.trim() : '',
+          title: typeof body.title === 'string' ? body.title : '',
+          link: body.link !== false,
+          skipIfEmpty: body.skipIfEmpty === true,
+        })
+        return sendJson(res, 200, { ok: true, ...outcome })
+      } catch (error) {
+        return sendOpError(res, error, 'snapshot_patch_failed')
+      }
+    },
+  }), `task-board: POST ${SNAPSHOT_PATCH_PATH}`)
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: FILE_PREVIEW_PATH,
@@ -2003,6 +2911,38 @@ export function apply(ctx) {
         const params = parseQuery(req)
         const filePath = (params.get('path') ?? '').trim()
         const cwd = (params.get('cwd') ?? '').trim()
+        const prUrl = (params.get('prUrl') ?? '').trim()
+        const refresh = params.get('refresh') === '1' || params.get('refresh') === 'true'
+        const prTarget = parseGithubPrDiffTarget(filePath, prUrl, dshHome)
+        if (prTarget) {
+          const mat = await ensureGithubPrDiffMaterialized(prTarget, { refresh })
+          try {
+            const preview = await readFilePreview(prTarget.filePath, '')
+            return sendJson(res, 200, {
+              ok: true,
+              preview: {
+                ...preview,
+                displayPath: prTarget.displayPath,
+                githubPr: {
+                  host: prTarget.host,
+                  owner: prTarget.owner,
+                  repo: prTarget.repo,
+                  number: prTarget.number,
+                  shortLabel: prTarget.shortLabel,
+                },
+              },
+            })
+          } catch (readErr) {
+            if (readErr?.code === 'not_found') {
+              throw new OpError(
+                mat.errorMessage || `PR diff has not been materialized at ${prTarget.displayPath} yet.`,
+                'pr_diff_not_materialized',
+                404,
+              )
+            }
+            throw readErr
+          }
+        }
         const preview = await readFilePreview(filePath, cwd)
         return sendJson(res, 200, { ok: true, preview })
       } catch (error) {
@@ -2260,7 +3200,45 @@ export function apply(ctx) {
             if (cwd) opCtx.cwd = cwd
           }
         }
-        const { state, result } = await runOp(op, opCtx, { flushRuntime: RUNTIME_FLUSH_ACTIONS.has(op.action) })
+        const prevSnapshotState = (op.action === 'update_task' || op.action === 'move_task' || op.action === 'bulk_update')
+          ? await readState().catch(() => null)
+          : null
+        const { state: opState, result } = await runOp(op, opCtx, { flushRuntime: RUNTIME_FLUSH_ACTIONS.has(op.action) })
+        let state = opState
+        let autoSnapshot = null
+        if (prevSnapshotState && (op.snapshotPatch === true || state.settings?.snapshotPatchOnReview === true)) {
+          const prevTasksById = new Map(prevSnapshotState.tasks.map(t => [t.id, t]))
+          const prevStagesById = new Map(prevSnapshotState.stages.map(s => [s.id, s]))
+          const nextStagesById = new Map(state.stages.map(s => [s.id, s]))
+          const movedToReview = []
+          for (const nextTask of state.tasks) {
+            const prevTask = prevTasksById.get(nextTask.id)
+            if (!prevTask || prevTask.statusId === nextTask.statusId) continue
+            const prevStage = prevStagesById.get(prevTask.statusId)
+            const nextStage = nextStagesById.get(nextTask.statusId)
+            if (isReviewStageObj(nextStage) && !isReviewStageObj(prevStage)) {
+              movedToReview.push(nextTask.id)
+            }
+          }
+          if (movedToReview.length > 0) {
+            const snapMode = typeof op.snapshotMode === 'string' ? op.snapshotMode : 'auto'
+            for (const tid of movedToReview.slice(0, 4)) {
+              const outcome = await createPatchSnapshot({
+                taskId: tid,
+                mode: snapMode,
+                sessionId: opCtx.sessionId || '',
+                skipIfEmpty: true,
+              }).catch(err => {
+                ctx.logger?.warn?.(`task-board: review-transition snapshot failed for ${tid}: ${err?.message ?? err}`)
+                return null
+              })
+              if (outcome?.created && outcome.state) {
+                state = outcome.state
+                autoSnapshot = outcome.snapshot
+              }
+            }
+          }
+        }
         const runtimeSnap = buildRuntimeSnapshot(state, collectRuntimeSessionIds(state, opCtx.sessionId ? [opCtx.sessionId] : []))
         const sessionContext = opCtx.sessionId ? await buildSessionContext(state, opCtx.sessionId) : undefined
         sendJson(res, 200, {
@@ -2269,6 +3247,7 @@ export function apply(ctx) {
           result,
           state,
           runtime: runtimeSnap,
+          ...(autoSnapshot ? { snapshot: autoSnapshot } : {}),
           ...(sessionContext !== undefined ? { sessionContext } : {}),
         })
       } catch (error) {
@@ -2325,6 +3304,7 @@ export function apply(ctx) {
     )
     const sessionId = created?.sessionId || requestedSessionId
 
+    let worktreeCreated = false
     try {
       if (modelSelection) {
         let modelAgent = ctx.get?.('agents')?.get?.(sessionId)
@@ -2351,6 +3331,7 @@ export function apply(ctx) {
         }
         if (!targetAgent) throw new OpError('Unable to resolve agent for worktree creation', 'worktree_error', 500)
         await worktrees.create(targetAgent, { name: safeBranchName })
+        worktreeCreated = true
       }
     } catch (setupError) {
       await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
@@ -2478,6 +3459,7 @@ export function apply(ctx) {
       sessionContext,
       sentImages,
       imagesFallback,
+      worktreeCreated,
       dispatchedBy,
       deskId,
       dispatchDepth,
@@ -2537,6 +3519,9 @@ export function apply(ctx) {
     async listRoutines() {
       const state = await readState()
       return state.routines ?? []
+    },
+    checkDueRoutines(opts = {}) {
+      return checkDueRoutines(opts)
     },
     runOp(op, opCtx = {}, opts = {}) {
       return runOp(op, opCtx, opts)
@@ -3349,7 +4334,14 @@ export function apply(ctx) {
           moveToProjectId: { type: 'string', description: 'delete_project: destination project id for tasks.' },
           routineId: { type: 'string', description: 'update_routine / delete_routine / run_routine / create: target routine id.' },
           cadenceDays: { oneOf: [{ type: 'integer' }, { type: 'null' }], description: 'create_routine / update_routine: suggested cadence in days (1-365) or null.' },
-          useWorktree: { type: 'boolean', description: 'create_routine / update_routine: whether runs default to creating a git worktree.' },
+          useWorktree: { type: 'boolean', description: 'create_routine / update_routine / run_routine (autoStart): whether runs default to or enable creating a git worktree.' },
+          autoStart: { type: 'boolean', description: 'run_routine: automatically start a task session using the routine useWorktree and modelSelection defaults (default false).' },
+          mode: { type: 'string', enum: ['brief', 'blank'], description: 'run_routine (autoStart): session kickoff mode (brief or blank, default brief).' },
+          branchName: { type: 'string', description: 'run_routine (autoStart): optional git worktree branch name override when useWorktree is enabled.' },
+          roleId: { type: 'string', description: 'run_routine (autoStart): optional role id to assign to the started session.' },
+          prompt: { type: 'string', description: 'run_routine (autoStart): optional kickoff prompt override when mode is brief.' },
+          lang: { type: 'string', enum: ['en', 'zh'], description: 'run_routine (autoStart): kickoff prompt language (en or zh).' },
+          includeImages: { type: 'boolean', description: 'run_routine (autoStart): whether to include task images in the kickoff prompt.' },
           pinned: { type: 'boolean', description: 'create_routine / update_routine: pin routine.' },
           modelSelection: {
             oneOf: [
@@ -3365,7 +4357,7 @@ export function apply(ctx) {
               },
               { type: 'null' },
             ],
-            description: 'create_routine / update_routine: default model selection { provider, model, reasoningEffort? } or null.',
+            description: 'create_routine / update_routine / run_routine (autoStart): default or override model selection { provider, model, reasoningEffort? } or null.',
           },
         },
         required: ['action'],

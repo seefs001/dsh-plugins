@@ -997,6 +997,52 @@ window.__ModuleLoader__.load({
       pickerFooterTotal: '{total} tasks · search by ID or title',
       pickerFooterMatchesTruncated: '{matched} matches (showing {shown}) · refine search',
       pickerFooterMatches: '{matched} of {total} tasks',
+      snapshotPatchOnReviewLabel: 'Auto-snapshot patch on move to Review',
+      snapshotPatchOnReviewHint: 'When a task moves into Review, freeze the current Git diff into ~/.dsh/fs/board/patches/<TASK>-<n>.patch and link it automatically.',
+      patchTabTitle: 'Patch',
+      patchLiveTitle: '{id} live diff',
+      patchLiveChip: 'Live diff',
+      patchSnapshotChip: 'Snapshot',
+      patchSnapshotBtn: 'Snapshot',
+      patchSnapshotting: 'Saving…',
+      patchSnapshotTip: 'Save current diff as a static .patch snapshot linked to this task',
+      patchSnapshotBadge: 'Snapshot',
+      patchSnapshotCreated: 'Saved patch snapshot {name}',
+      patchEmptySnapshot: 'No workspace changes to snapshot.',
+      patchSnapshotFailed: 'Snapshot failed',
+      patchMoveReviewSnapshot: 'Move to Review & snapshot patch',
+      patchMovedReviewSnapshot: 'Moved to Review and saved {name}',
+      patchMovedReviewNoDiff: 'Moved to Review (no changes to snapshot)',
+      patchStripLabel: 'Task patches and diffs',
+      patchPrChip: 'PR #{n} diff',
+      patchPrDiffTitle: 'PR diff',
+      patchOpenDiffBtn: 'View diff',
+      patchViewLiveDiff: 'View task diff',
+      patchModeLabel: 'Diff scope',
+      patchModeUncommitted: 'Uncommitted',
+      patchModeBranch: 'Branch',
+      patchCommitsAhead: '{n} commits',
+      patchOpenSidebarTip: 'Open in session right sidebar',
+      patchOpenSidebarLiveTip: 'Save snapshot and open in session right sidebar',
+      patchOpenPrExternal: 'Open PR on GitHub',
+      patchRefresh: 'Refresh diff',
+      patchBackToChat: 'Switch right pane to chat',
+      patchLoading: 'Loading patch…',
+      patchLoadFailed: 'Could not load patch',
+      patchPrNotMaterializedTitle: 'PR diff not cached locally yet',
+      patchNoWorkspace: 'This task has no workspace directory configured.',
+      patchNotGitRepo: 'Task workspace is not a Git repository.',
+      patchNoUncommittedDiff: 'Working tree is clean (no uncommitted changes).',
+      patchNoBranchDiff: 'No committed changes ahead of {base}.',
+      patchNoBranchBase: 'No default base branch detected for branch diff.',
+      patchEmptyFile: 'Patch file is empty.',
+      patchTruncatedHint: 'Patch truncated at 512 KiB preview limit.',
+      patchSummaryMeta: '{files} files · +{add} -{del}',
+      patchShowLess: 'Less',
+      err_empty_diff: 'No workspace changes found to snapshot.',
+      err_not_git_repo: 'Task workspace is not a Git repository.',
+      err_no_workspace: 'Task has no workspace directory.',
+      err_pr_diff_not_materialized: 'PR diff has not been cached in ~/.dsh/ro/github yet.',
       sessionPickerSearch: 'Search by title, ID, or folder…',
       noMatchingChats: 'No matching chats',
       sessionGroupProject: 'Current project',
@@ -2007,6 +2053,52 @@ window.__ModuleLoader__.load({
       pickerGroupSelected: '当前已选',
       pickerGroupActive: '进行中与待办',
       pickerGroupClosed: '已完成 / 已取消',
+      snapshotPatchOnReviewLabel: '移入待评审时自动固化 Patch 快照',
+      snapshotPatchOnReviewHint: '任务移入待评审阶段时，自动将当前 Git Diff 固化到 ~/.dsh/fs/board/patches/<TASK>-<n>.patch 并关联到任务。',
+      patchTabTitle: 'Patch',
+      patchLiveTitle: '{id} 实时变更',
+      patchLiveChip: '实时 Diff',
+      patchSnapshotChip: '固化快照',
+      patchSnapshotBtn: '固化快照',
+      patchSnapshotting: '固化中…',
+      patchSnapshotTip: '将当前 Diff 固化为静态 .patch 快照并关联到任务',
+      patchSnapshotBadge: '快照',
+      patchSnapshotCreated: '已固化 Patch 快照 {name}',
+      patchEmptySnapshot: '当前工作区暂无可固化的变更。',
+      patchSnapshotFailed: '固化快照失败',
+      patchMoveReviewSnapshot: '移入待评审并固化 Patch 快照',
+      patchMovedReviewSnapshot: '已移入待评审并固化 {name}',
+      patchMovedReviewNoDiff: '已移入待评审（暂无可固化变更）',
+      patchStripLabel: '任务 Patch 与差异',
+      patchPrChip: 'PR #{n} Diff',
+      patchPrDiffTitle: 'PR Diff',
+      patchOpenDiffBtn: '查看 Diff',
+      patchViewLiveDiff: '查看任务 Diff',
+      patchModeLabel: '差异范围',
+      patchModeUncommitted: '未提交',
+      patchModeBranch: '分支变更',
+      patchCommitsAhead: '{n} 个提交',
+      patchOpenSidebarTip: '在会话右侧栏打开',
+      patchOpenSidebarLiveTip: '固化快照并在会话右侧栏打开',
+      patchOpenPrExternal: '在 GitHub 打开 PR',
+      patchRefresh: '刷新差异',
+      patchBackToChat: '右侧栏切回对话',
+      patchLoading: '正在加载 Patch…',
+      patchLoadFailed: '无法加载 Patch',
+      patchPrNotMaterializedTitle: 'PR Diff 尚未缓存到本地',
+      patchNoWorkspace: '该任务未配置工作区目录。',
+      patchNotGitRepo: '任务工作区不是 Git 仓库。',
+      patchNoUncommittedDiff: '工作区干净，暂无未提交改动。',
+      patchNoBranchDiff: '相对 {base} 暂无分支提交差异。',
+      patchNoBranchBase: '未检测到默认基准分支，无法计算分支差异。',
+      patchEmptyFile: 'Patch 文件为空。',
+      patchTruncatedHint: 'Patch 超过 512 KiB 预览上限，已截断显示。',
+      patchSummaryMeta: '{files} 个文件 · +{add} -{del}',
+      patchShowLess: '收起',
+      err_empty_diff: '当前工作区没有可固化的变更。',
+      err_not_git_repo: '任务工作区不是 Git 仓库。',
+      err_no_workspace: '任务未绑定工作区目录。',
+      err_pr_diff_not_materialized: 'PR Diff 尚未物化到 ~/.dsh/ro/github。',
       pickerFooterTruncated: '共 {total} 项，显示前 {shown} 项 · 输入编号或标题筛选',
       pickerFooterTotal: '共 {total} 项 · 输入编号或标题筛选',
       pickerFooterMatchesTruncated: '匹配 {matched} 项，显示前 {shown} 项 · 继续输入缩小范围',
@@ -2829,8 +2921,14 @@ window.__ModuleLoader__.load({
     const TASK_ASSET_URL_RE = /\/task-board\/asset\?id=([A-Za-z0-9%._:-]+)/g
     const TASK_RAW_IMAGE_URL_RE = /\/task-board\/file-raw\?[^\s)"'<>]+/g
 
-    function resolveResourceAbsPath(ref, cwd) {
+    const PATCH_EXT_RE = /\.(?:patch|diff)$/i
+
+    function resolveResourceAbsPath(ref, cwd, homeDir = '') {
       if (!ref) return ''
+      const cleanHome = typeof homeDir === 'string' ? homeDir.trim().replace(/\/+$/, '') : ''
+      if (cleanHome && (ref === '~' || ref.startsWith('~/'))) {
+        return ref === '~' ? cleanHome : `${cleanHome}/${ref.slice(2)}`
+      }
       if (ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref)) return ref
       const base = typeof cwd === 'string' ? cwd.trim().replace(/\/+$/, '') : ''
       if (!base) return ref
@@ -3405,7 +3503,9 @@ window.__ModuleLoader__.load({
       const openNativeDocumentPreview = (absPath, opts = {}) => {
         const sr = ctx.get?.('sidebarRight')
         if (!sr || !absPath) return false
-        const norm = String(absPath).replace(/\\/g, '/')
+        const homeDir = store?.getSnapshot?.()?.capabilities?.homeDir || ''
+        const resolved = resolveResourceAbsPath(String(absPath), '', homeDir)
+        const norm = String(resolved).replace(/\\/g, '/')
         const mountedSid = sr.mounted?.getSnapshot?.() || ''
         const sid = opts.sessionId || mountedSid || ctx.get?.('sessions')?.activeSessionId?.getSnapshot?.() || listRecentSessions()[0]?.id || ''
         if (!sid) return false
@@ -3817,11 +3917,34 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function fetchFilePreview({ path, cwd }) {
+      function githubPrDiffTargetForUrl(rawUrl, subtype) {
+        const detailPath = githubFsPathForUrl(rawUrl, subtype)
+        if (!detailPath || !detailPath.includes('/prs/') || !detailPath.endsWith('/detail.md')) return null
+        const diffPath = `${detailPath.slice(0, -'detail.md'.length)}diff.patch`
+        const m = /\/prs\/(\d+)\/diff\.patch$/.exec(diffPath)
+        const number = m ? Number.parseInt(m[1], 10) : 0
+        let shortLabel = ''
+        try {
+          const parsed = new URL(String(rawUrl).trim())
+          const pm = /^\/([^/]+)\/([^/]+)\/pull\/(\d+)/i.exec(parsed.pathname)
+          if (pm) shortLabel = `${pm[1]}/${pm[2]}#${pm[3]}`
+        } catch {}
+        return {
+          detailPath,
+          diffPath,
+          number,
+          shortLabel: shortLabel || (number ? `PR #${number}` : 'PR'),
+        }
+      }
+
+      async function fetchFilePreview({ path, cwd, prUrl, refresh = false }) {
         const fn = getFetch()
         if (typeof fn !== 'function') throw new Error('fetch unavailable')
-        const p = new URLSearchParams({ path })
+        const p = new URLSearchParams()
+        if (path) p.set('path', path)
         if (cwd) p.set('cwd', cwd)
+        if (prUrl) p.set('prUrl', prUrl)
+        if (refresh) p.set('refresh', '1')
         const res = await fn(`task-board/file-preview?${p.toString()}`, { cache: 'no-store' })
         const json = await res.json().catch(() => null)
         if (!res.ok || !json || json.ok === false || !json.preview) {
@@ -3830,6 +3953,51 @@ window.__ModuleLoader__.load({
           throw err
         }
         return json.preview
+      }
+
+      async function fetchTaskDiff({ taskId, mode = 'auto', base = '', sessionId = '' }) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const p = new URLSearchParams({ taskId })
+        if (mode) p.set('mode', mode)
+        if (base) p.set('base', base)
+        if (sessionId) p.set('sessionId', sessionId)
+        const res = await fn(`task-board/task-diff?${p.toString()}`, { cache: 'no-store' })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json || json.ok === false || !json.diff) {
+          const err = new Error(json?.message || `HTTP ${res.status}`)
+          err.code = json?.code
+          throw err
+        }
+        return json.diff
+      }
+
+      async function requestSnapshotPatch({ taskId, mode = 'auto', base = '', sessionId = '', title = '', link = true, skipIfEmpty = false }) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const res = await fn('task-board/snapshot-patch', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            taskId,
+            mode,
+            ...(base ? { base } : {}),
+            ...(sessionId ? { sessionId } : {}),
+            ...(title ? { title } : {}),
+            link,
+            skipIfEmpty,
+          }),
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json || json.ok === false) {
+          const err = new Error(json?.message || `HTTP ${res.status}`)
+          err.code = json?.code
+          throw err
+        }
+        if (json.state) {
+          await store.refresh?.({ force: true })
+        }
+        return json
       }
 
       async function uploadTaskImage(file) {
@@ -4736,6 +4904,7 @@ window.__ModuleLoader__.load({
         }
         return h(HoverCard, {
           grouped: true,
+          surface: 'theme',
           openDelayMs: 280,
           disabled: dragging,
           anchor: chip,
@@ -4848,6 +5017,7 @@ window.__ModuleLoader__.load({
         const titleNode = hasHoverPreview
           ? h(HoverCard, {
             grouped: true,
+            surface: 'theme',
             openDelayMs: 420,
             disabled: dragging,
             anchor: titleBtn,
@@ -7181,6 +7351,14 @@ window.__ModuleLoader__.load({
           showToast(t('settingsSaved'))
         }
 
+        const updateSnapshotPatchOnReview = async enabled => {
+          setBusy(true); setError(null)
+          const res = await execOp({ action: 'update_settings', snapshotPatchOnReview: Boolean(enabled) })
+          setBusy(false)
+          if (!res.ok) { setError(res.message); return }
+          showToast(t('settingsSaved'))
+        }
+
         const tabItems = [
           { value: 'stages', label: t('tabStages'), id: 'tbp-mg-stages', panelId: 'tbp-mg-stages-p' },
           { value: 'labels', label: t('tabLabels'), id: 'tbp-mg-labels', panelId: 'tbp-mg-labels-p' },
@@ -7532,6 +7710,16 @@ window.__ModuleLoader__.load({
                   ],
                   onChange: val => void updateTurnEndMove(val),
                 }))),
+            h('div', { className: 'tbp-switch-card' },
+              h('div', { className: 'tbp-switch-copy' },
+                h('strong', null, t('snapshotPatchOnReviewLabel')),
+                h('span', null, t('snapshotPatchOnReviewHint'))),
+              h(Switch, {
+                checked: state.settings?.snapshotPatchOnReview === true,
+                disabled: busy,
+                label: t('snapshotPatchOnReviewLabel'),
+                onChange: val => void updateSnapshotPatchOnReview(val),
+              })),
             h(GenerateTaskSettings, {
               state,
               disabled: busy,
@@ -8400,18 +8588,29 @@ window.__ModuleLoader__.load({
               ? [{ value: 'rendered', label: t('previewJsonTree') }, { value: 'raw', label: t('previewCode') }]
               : null
 
-        const renderCodeSurface = () => (CodeBlock
-          ? h(CodeBlock, {
-            code: preview.content,
-            lang: isDiffFile ? 'diff' : codeLang,
-            diff: isDiffFile || undefined,
-            lineNumbers: true,
-            copyLabel: t('mdCopyCode'),
-            copiedLabel: t('mdCopiedCode'),
-            toolbarLabels: codeToolbarLabels,
-            className: 'tbp-preview-code',
-          })
-          : h('pre', { className: 'tbp-preview-pre' }, preview.content))
+        const patchBridge = typeof window !== 'undefined' ? window.__DSH_PATCH_PREVIEW__ : null
+        const renderCodeSurface = () => {
+          if (isDiffFile && patchBridge?.PatchViewer) {
+            return h(patchBridge.PatchViewer, {
+              patch: preview.content,
+              title: target.title || preview?.name || '',
+              embedded: false,
+              eof: !preview.truncated,
+            })
+          }
+          return CodeBlock
+            ? h(CodeBlock, {
+              code: preview.content,
+              lang: isDiffFile ? 'diff' : codeLang,
+              diff: isDiffFile || undefined,
+              lineNumbers: true,
+              copyLabel: t('mdCopyCode'),
+              copiedLabel: t('mdCopiedCode'),
+              toolbarLabels: codeToolbarLabels,
+              className: 'tbp-preview-code',
+            })
+            : h('pre', { className: 'tbp-preview-pre' }, preview.content)
+        }
 
         return h(Modal, {
           open: true,
@@ -9187,6 +9386,10 @@ window.__ModuleLoader__.load({
         primaryBusy = false,
         onRunPrimary = null,
         onCopyId = null,
+        onOpenPatch = null,
+        activePatchTarget = null,
+        onQuickSnapshotPatch = null,
+        snapshotPatchBusy = false,
         showToast,
         className = 'tbp-drawer-body',
       }) {
@@ -10828,8 +11031,17 @@ window.__ModuleLoader__.load({
             setCanvasPreviewTarget({ path: item.ref, cwd: baseCwd, title: item.title || item.ref })
             return
           }
+          if (PATCH_EXT_RE.test(item.ref) && typeof onOpenPatch === 'function') {
+            onOpenPatch({
+              kind: 'file',
+              path: item.ref,
+              cwd: baseCwd,
+              title: item.title || item.ref,
+            })
+            return
+          }
           setPreviewTarget({ path: item.ref, cwd: baseCwd, title: item.title || item.ref })
-        }, [project?.cwd, onPreviewImage, showToast])
+        }, [project?.cwd, onPreviewImage, onOpenPatch, showToast])
 
         const handleOpenResourceUri = React.useCallback(href => {
           const parsed = parseResourceUri(href)
@@ -12386,7 +12598,9 @@ window.__ModuleLoader__.load({
                 ? 'info'
                 : (link.kind === 'github' ? 'info' : (link.kind === 'memorial' && link.subtype === 'board' ? 'warning' : 'neutral'))
               if (detailKit?.RichResourcePill) {
-                const canOpenNative = link.kind === 'file' && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
+                const prDiff = link.kind === 'github' ? githubPrDiffTargetForUrl(link.ref, link.subtype) : null
+                const isPatchLink = link.kind === 'file' && PATCH_EXT_RE.test(link.ref)
+                const canOpenNative = (link.kind === 'file' || Boolean(prDiff)) && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
                 const canPreview = link.kind !== 'memorial' && link.kind !== 'github'
                 return h(detailKit.RichResourcePill, {
                   key: link.id,
@@ -12396,15 +12610,27 @@ window.__ModuleLoader__.load({
                   busy,
                   onOpen: handleOpenLink,
                   onCopy: item => void handleCopyLinkRef(item),
+                  onOpenDiff: prDiff && typeof onOpenPatch === 'function'
+                    ? item => onOpenPatch({
+                      kind: 'github-pr',
+                      url: item.ref,
+                      diffPath: prDiff.diffPath,
+                      title: `${prDiff.shortLabel} diff`,
+                      subtitle: prDiff.number ? `PR #${prDiff.number}` : '',
+                    })
+                    : null,
                   onOpenNative: canOpenNative ? item => {
-                    const abs = resolveResourceAbsPath(item.ref, item.cwd || project?.cwd || '')
+                    const targetPath = prDiff
+                      ? prDiff.diffPath
+                      : resolveResourceAbsPath(item.ref, item.cwd || project?.cwd || '', capabilities?.homeDir || '')
                     const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
-                    if (openNativeDocumentPreview(abs, { sessionId: sid })) showToast(t('previewNativeOpened'))
+                    if (openNativeDocumentPreview(targetPath, { sessionId: sid })) showToast(t('previewNativeOpened'))
                     else showToast(t('previewNativeUnavailable'), 'error')
                   } : null,
                   onPreview: canPreview ? item => {
                     const target = { path: item.ref, cwd: item.cwd || project?.cwd || '', title: item.title }
                     if (item.kind === 'canvas') setCanvasPreviewTarget(target)
+                    else if (isPatchLink && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
                     else setPreviewTarget(target)
                   } : null,
                   onUnlink: item => setConfirmUnlinkTarget({ kind: 'resource', link: item }),
@@ -12414,12 +12640,15 @@ window.__ModuleLoader__.load({
                   Button,
                   ResourceIcon,
                   PathLabel,
+                  IconCompareSplitOutlineRegular,
                   IconEyeOutlineRegular: IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular,
                   IconCopyOutlineRegular,
                   IconCloseOutlineRegular,
                   IconRightUpOutlineRegular,
                 })
               }
+              const prDiffFallback = link.kind === 'github' ? githubPrDiffTargetForUrl(link.ref, link.subtype) : null
+              const isPatchLinkFallback = link.kind === 'file' && PATCH_EXT_RE.test(link.ref)
               return h('div', { key: link.id, className: 'tbp-link-row' },
                 h('button', {
                   type: 'button',
@@ -12435,13 +12664,26 @@ window.__ModuleLoader__.load({
                     : h('span', { className: 'tbp-link-ref' }, link.ref))),
                 h(Tag, { tone: typeTone }, typeLabel),
                 h('div', { className: 'tbp-row-hover-acts' },
-                  link.kind === 'file' && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
+                  prDiffFallback && typeof onOpenPatch === 'function'
+                    ? wrapTip(t('patchOpenDiffBtn'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('patchOpenDiffBtn'),
+                      onClick: () => onOpenPatch({
+                        kind: 'github-pr',
+                        url: link.ref,
+                        diffPath: prDiffFallback.diffPath,
+                        title: `${prDiffFallback.shortLabel} diff`,
+                        subtitle: prDiffFallback.number ? `PR #${prDiffFallback.number}` : '',
+                      }),
+                    }, h(IconCompareSplitOutlineRegular, { size: 12 })), 'top') : null,
+                  (link.kind === 'file' || Boolean(prDiffFallback)) && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
                     ? wrapTip(t('previewOpenNative'), h('button', {
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('previewOpenNative'),
                       onClick: () => {
-                        const abs = resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
+                        const targetPath = prDiffFallback
+                          ? prDiffFallback.diffPath
+                          : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '', capabilities?.homeDir || '')
                         const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
-                        if (openNativeDocumentPreview(abs, { sessionId: sid })) showToast(t('previewNativeOpened'))
+                        if (openNativeDocumentPreview(targetPath, { sessionId: sid })) showToast(t('previewNativeOpened'))
                         else showToast(t('previewNativeUnavailable'), 'error')
                       },
                     }, h(IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
@@ -12450,6 +12692,7 @@ window.__ModuleLoader__.load({
                     onClick: () => {
                       const target = { path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }
                       if (link.kind === 'canvas') setCanvasPreviewTarget(target)
+                      else if (isPatchLinkFallback && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
                       else setPreviewTarget(target)
                     },
                   }, h(IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
@@ -12918,6 +13161,23 @@ window.__ModuleLoader__.load({
           IconCloseOutlineRegular,
         }) : null
 
+        const patchStripNode = detailKit?.TaskPatchStrip && typeof onOpenPatch === 'function'
+          ? h(detailKit.TaskPatchStrip, {
+            task,
+            identifier,
+            projectCwd: project?.cwd || '',
+            activePatchTarget,
+            snapBusy: snapshotPatchBusy,
+            onOpenPatch,
+            onQuickSnapshot: onQuickSnapshotPatch,
+            t,
+            tf,
+            IconBranchOutlineRegular,
+            IconCompareSplitOutlineRegular,
+            IconPlusOutlineRegular,
+          })
+          : null
+
         if (isSpecLayout) {
           const showDesktopRail = railOpen && !isNarrowSpec
           return h('div', {
@@ -12932,6 +13192,7 @@ window.__ModuleLoader__.load({
                   bannersNode,
                   titleNode,
                   !showDesktopRail ? compactPropStripNode : null,
+                  patchStripNode,
                   specNode,
                   subtasksNode,
                   linksNode,
@@ -12972,6 +13233,7 @@ window.__ModuleLoader__.load({
             bannersNode,
             titleNode,
             compactPropStripNode,
+            patchStripNode,
             specNode,
             subtasksNode,
             linksNode,
@@ -13037,15 +13299,107 @@ window.__ModuleLoader__.load({
         const [detailSaveState, setDetailSaveState] = React.useState('idle')
         const [confirmCancelOpen, setConfirmCancelOpen] = React.useState(false)
         const [cancelBusy, setCancelBusy] = React.useState(false)
+        const [patchTarget, setPatchTarget] = React.useState(null)
+        const [rightSidePane, setRightSidePane] = React.useState('chat')
+        const [snapBusy, setSnapBusy] = React.useState(false)
         const isWide = useMediaQuery('(min-width: 1240px)', false)
+        const reviewStage = React.useMemo(
+          () => projectStages.find(s => isReviewStage(s)) ?? null,
+          [projectStages],
+        )
+        const canMoveToReviewSnapshot = Boolean(
+          reviewStage
+          && currentStage?.id !== reviewStage.id
+          && !isClosedCategory(currentStage?.category)
+          && (project?.cwd || task.sessionIds.length > 0),
+        )
 
         React.useEffect(() => {
           setConfirmCancelOpen(false)
+          setPatchTarget(null)
+          setRightSidePane('chat')
         }, [task.id])
 
         const effectiveMode = !canEmbedChat
           ? 'details'
           : (drawerMode === 'split' && !isWide ? (task.sessionIds.length > 0 ? 'chat' : 'details') : drawerMode)
+
+        const openPatchInDrawer = React.useCallback(nextTarget => {
+          if (!nextTarget) return
+          setPatchTarget(nextTarget)
+          setRightSidePane('patch')
+        }, [])
+
+        const closePatchInDrawer = React.useCallback(() => {
+          setPatchTarget(null)
+          setRightSidePane('chat')
+        }, [])
+
+        const handleOpenPatchSidebar = React.useCallback((absPath, opts = {}) => {
+          const sid = opts.sessionId || activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
+          const ok = openNativeDocumentPreview(absPath, { ...opts, sessionId: sid })
+          if (ok) showToast(t('previewNativeOpened'))
+          else showToast(t('previewNativeUnavailable'), 'error')
+          return ok
+        }, [activeSessionId, task.primarySessionId, task.sessionIds, showToast])
+
+        const handleQuickSnapshotInDrawer = React.useCallback(async () => {
+          if (snapBusy) return
+          setSnapBusy(true)
+          try {
+            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
+            const res = await requestSnapshotPatch({ taskId: task.id, mode: 'auto', sessionId: sid })
+            if (res?.created && res.snapshot) {
+              showToast(tf('patchSnapshotCreated', { name: res.snapshot.fileName }))
+              openPatchInDrawer({
+                kind: 'file',
+                path: res.snapshot.displayPath || res.snapshot.path,
+                title: res.snapshot.title || res.snapshot.fileName,
+                isSnapshot: true,
+              })
+            } else {
+              showToast(t('patchEmptySnapshot'), 'info')
+            }
+          } catch (err) {
+            showToast(`${t('patchSnapshotFailed')}: ${err?.message || String(err)}`, 'error')
+          } finally {
+            setSnapBusy(false)
+          }
+        }, [snapBusy, activeSessionId, task.id, task.primarySessionId, task.sessionIds, showToast, openPatchInDrawer])
+
+        const handleMoveReviewSnapshotInDrawer = React.useCallback(async () => {
+          if (!reviewStage || snapBusy) return
+          setSnapBusy(true)
+          try {
+            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
+            const res = await execOp({
+              action: 'update_task',
+              taskId: task.id,
+              expectedVersion: task.version,
+              statusId: reviewStage.id,
+              snapshotPatch: true,
+              ...(sid ? { sessionId: sid } : {}),
+            })
+            if (!res.ok) {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+              return
+            }
+            const snap = res.data?.snapshot || null
+            if (snap) {
+              showToast(tf('patchMovedReviewSnapshot', { name: snap.fileName }))
+              openPatchInDrawer({
+                kind: 'file',
+                path: snap.displayPath || snap.path,
+                title: snap.title || snap.fileName,
+                isSnapshot: true,
+              })
+            } else {
+              showToast(t('patchMovedReviewNoDiff'))
+            }
+          } finally {
+            setSnapBusy(false)
+          }
+        }, [reviewStage, snapBusy, activeSessionId, task.id, task.version, task.primarySessionId, task.sessionIds, showToast, openPatchInDrawer])
 
         const taskRt = getTaskRuntime(task, runtime)
         const chatTabLabel = task.sessionIds.length > 0
@@ -13102,6 +13456,7 @@ window.__ModuleLoader__.load({
 
         const focusSessionInDrawer = sid => {
           onSelectSessionId?.(sid)
+          setRightSidePane('chat')
           if (effectiveMode !== 'split') onChangeDrawerMode?.('chat')
         }
 
@@ -13112,6 +13467,26 @@ window.__ModuleLoader__.load({
             icon: h(IconPlayOutlineRegular, { size: 13 }),
             onSelect: () => onOpenStartChat(task),
           },
+          (project?.cwd || task.sessionIds.length > 0) ? {
+            key: 'view-diff',
+            label: t('patchViewLiveDiff'),
+            icon: h(IconCompareSplitOutlineRegular, { size: 13 }),
+            onSelect: () => openPatchInDrawer({ kind: 'live', mode: 'auto', title: tf('patchLiveTitle', { id: identifier }) }),
+          } : null,
+          (project?.cwd || task.sessionIds.length > 0) ? {
+            key: 'snapshot-patch',
+            label: snapBusy ? t('patchSnapshotting') : t('patchSnapshotBtn'),
+            icon: h(IconPlusOutlineRegular, { size: 13 }),
+            disabled: snapBusy,
+            onSelect: () => void handleQuickSnapshotInDrawer(),
+          } : null,
+          canMoveToReviewSnapshot ? {
+            key: 'move-review-snapshot',
+            label: t('patchMoveReviewSnapshot'),
+            icon: h(StageIcon, { category: reviewStage.category, color: reviewStage.color, size: 12 }),
+            disabled: snapBusy,
+            onSelect: () => void handleMoveReviewSnapshotInDrawer(),
+          } : null,
           {
             key: 'copy-id',
             label: t('copyId'),
@@ -13168,7 +13543,9 @@ window.__ModuleLoader__.load({
           },
         ]
 
-        const drawerCls = `tbp-drawer${effectiveMode === 'split' ? ' is-split' : effectiveMode === 'chat' ? ' is-chat' : ''}`
+        const showDrawerPatch = Boolean(patchTarget) && (effectiveMode !== 'split' || rightSidePane === 'patch')
+        const showDrawerDock = effectiveMode === 'split' || Boolean(patchTarget)
+        const drawerCls = `tbp-drawer${showDrawerDock ? ' is-split' : effectiveMode === 'chat' ? ' is-chat' : ''}`
 
         return h('aside', { className: drawerCls, 'aria-label': identifier },
           h('div', { className: 'tbp-drawer-head' },
@@ -13275,7 +13652,7 @@ window.__ModuleLoader__.load({
                 type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'),
                 onClick: onClose,
               }, h(IconCloseOutlineRegular, { size: 14 }))))),
-          effectiveMode === 'split'
+          showDrawerDock
             ? (() => {
               const renderDetails = cls => h(TaskDetailsBody, {
                 task,
@@ -13303,6 +13680,10 @@ window.__ModuleLoader__.load({
                 primaryBusy,
                 onRunPrimary,
                 onCopyId: () => void copyIdentifier(),
+                onOpenPatch: openPatchInDrawer,
+                activePatchTarget: showDrawerPatch ? patchTarget : null,
+                onQuickSnapshotPatch: handleQuickSnapshotInDrawer,
+                snapshotPatchBusy: snapBusy,
                 showToast,
                 className: cls,
               })
@@ -13318,19 +13699,63 @@ window.__ModuleLoader__.load({
                 onOpenStartChat,
                 onLinkSession,
               })
+              const patchPane = patchTarget && detailKit?.PatchDockPane
+                ? h(detailKit.PatchDockPane, {
+                  target: patchTarget,
+                  task,
+                  identifier,
+                  projectCwd: project?.cwd ?? '',
+                  sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || '',
+                  fetchTaskDiff,
+                  fetchFilePreview,
+                  snapshotTaskPatch: requestSnapshotPatch,
+                  onSnapshotCreated: snap => {
+                    showToast(tf('patchSnapshotCreated', { name: snap.fileName }))
+                    openPatchInDrawer({
+                      kind: 'file',
+                      path: snap.displayPath || snap.path,
+                      title: snap.title || snap.fileName,
+                      isSnapshot: true,
+                    })
+                  },
+                  onOpenInSidebar: handleOpenPatchSidebar,
+                  canOpenInSidebar: canNativeDocumentPreview(),
+                  onSwitchToChat: effectiveMode === 'split' ? () => setRightSidePane('chat') : null,
+                  hasChatSplit: effectiveMode === 'split',
+                  onClose: closePatchInDrawer,
+                  showToast,
+                  t,
+                  tf,
+                  resolveAbsPath: (p, c) => resolveResourceAbsPath(p, c, capabilities?.homeDir || ''),
+                  Button,
+                  CodeBlock,
+                  Tag,
+                  Tooltip,
+                  IconBranchOutlineRegular,
+                  IconCloseOutlineRegular,
+                  IconCompareSplitOutlineRegular,
+                  IconEyeOutlineRegular,
+                  IconNewChatOutlineRegular,
+                  IconPlusOutlineRegular,
+                  IconRefreshOutlineRegular,
+                  IconRightUpOutlineRegular,
+                  IconWarningTriangleOutlineRegular,
+                })
+                : h('div', { className: 'tbp-embed-status' }, h('span', null, t('patchLoading')))
+              const activeRightPane = showDrawerPatch ? patchPane : chatPane
               return h(TaskDockSplit, {
                 id: 'tbp-drawer-panel',
                 leftKind: 'details',
                 leftTitle: t('dockTabDetails'),
                 leftIcon: h(IconSlidersTwoOutlineRegular, { size: 12 }),
-                rightKind: 'chat',
-                rightTitle: t('dockTabChat'),
-                rightIcon: h(IconNewChatOutlineRegular, { size: 12 }),
+                rightKind: 'side',
+                rightTitle: showDrawerPatch ? (patchTarget?.title || t('patchTabTitle')) : t('dockTabChat'),
+                rightIcon: h(showDrawerPatch ? IconCompareSplitOutlineRegular : IconNewChatOutlineRegular, { size: 12 }),
                 renderLeft: () => h('div', { className: 'tbp-dock-pane' }, renderDetails('tbp-drawer-body')),
-                renderRight: () => h('div', { className: 'tbp-dock-pane' }, chatPane),
+                renderRight: () => h('div', { className: 'tbp-dock-pane' }, activeRightPane),
                 fallback: h('div', { id: 'tbp-drawer-panel', className: 'tbp-drawer-split' },
                   renderDetails('tbp-drawer-split-details'),
-                  h('div', { className: 'tbp-drawer-split-chat' }, chatPane)),
+                  h('div', { className: 'tbp-drawer-split-chat' }, activeRightPane)),
               })
             })()
             : effectiveMode === 'chat'
@@ -13373,6 +13798,10 @@ window.__ModuleLoader__.load({
                 primaryBusy,
                 onRunPrimary,
                 onCopyId: () => void copyIdentifier(),
+                onOpenPatch: openPatchInDrawer,
+                activePatchTarget: null,
+                onQuickSnapshotPatch: handleQuickSnapshotInDrawer,
+                snapshotPatchBusy: snapBusy,
                 showToast,
                 className: 'tbp-drawer-body',
               }),
@@ -13475,6 +13904,101 @@ window.__ModuleLoader__.load({
         const [asBuiltBusy, setAsBuiltBusy] = React.useState(false)
         const [confirmCancelOpen, setConfirmCancelOpen] = React.useState(false)
         const [cancelBusy, setCancelBusy] = React.useState(false)
+        const [patchTarget, setPatchTarget] = React.useState(null)
+        const [rightSidePane, setRightSidePane] = React.useState('chat')
+        const [snapBusy, setSnapBusy] = React.useState(false)
+        const reviewStage = React.useMemo(
+          () => projectStages.find(s => isReviewStage(s)) ?? null,
+          [projectStages],
+        )
+        const canMoveToReviewSnapshot = Boolean(
+          reviewStage
+          && currentStage?.id !== reviewStage.id
+          && !isClosedCategory(currentStage?.category)
+          && (project?.cwd || task.sessionIds.length > 0),
+        )
+
+        React.useEffect(() => {
+          setPatchTarget(null)
+          setRightSidePane('chat')
+        }, [task.id])
+
+        const openPatchInSpec = React.useCallback(nextTarget => {
+          if (!nextTarget) return
+          setPatchTarget(nextTarget)
+          setRightSidePane('patch')
+        }, [])
+
+        const closePatchInSpec = React.useCallback(() => {
+          setPatchTarget(null)
+          setRightSidePane('chat')
+        }, [])
+
+        const handleOpenPatchSidebarInSpec = React.useCallback((absPath, opts = {}) => {
+          const sid = opts.sessionId || activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
+          const ok = openNativeDocumentPreview(absPath, { ...opts, sessionId: sid })
+          if (ok) showToast(t('previewNativeOpened'))
+          else showToast(t('previewNativeUnavailable'), 'error')
+          return ok
+        }, [activeSessionId, task.primarySessionId, task.sessionIds, showToast])
+
+        const handleQuickSnapshotInSpec = React.useCallback(async () => {
+          if (snapBusy) return
+          setSnapBusy(true)
+          try {
+            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
+            const res = await requestSnapshotPatch({ taskId: task.id, mode: 'auto', sessionId: sid })
+            if (res?.created && res.snapshot) {
+              showToast(tf('patchSnapshotCreated', { name: res.snapshot.fileName }))
+              openPatchInSpec({
+                kind: 'file',
+                path: res.snapshot.displayPath || res.snapshot.path,
+                title: res.snapshot.title || res.snapshot.fileName,
+                isSnapshot: true,
+              })
+            } else {
+              showToast(t('patchEmptySnapshot'), 'info')
+            }
+          } catch (err) {
+            showToast(`${t('patchSnapshotFailed')}: ${err?.message || String(err)}`, 'error')
+          } finally {
+            setSnapBusy(false)
+          }
+        }, [snapBusy, activeSessionId, task.id, task.primarySessionId, task.sessionIds, showToast, openPatchInSpec])
+
+        const handleMoveReviewSnapshotInSpec = React.useCallback(async () => {
+          if (!reviewStage || snapBusy) return
+          setSnapBusy(true)
+          try {
+            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
+            const res = await execOp({
+              action: 'update_task',
+              taskId: task.id,
+              expectedVersion: task.version,
+              statusId: reviewStage.id,
+              snapshotPatch: true,
+              ...(sid ? { sessionId: sid } : {}),
+            })
+            if (!res.ok) {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+              return
+            }
+            const snap = res.data?.snapshot || null
+            if (snap) {
+              showToast(tf('patchMovedReviewSnapshot', { name: snap.fileName }))
+              openPatchInSpec({
+                kind: 'file',
+                path: snap.displayPath || snap.path,
+                title: snap.title || snap.fileName,
+                isSnapshot: true,
+              })
+            } else {
+              showToast(t('patchMovedReviewNoDiff'))
+            }
+          } finally {
+            setSnapBusy(false)
+          }
+        }, [reviewStage, snapBusy, activeSessionId, task.id, task.version, task.primarySessionId, task.sessionIds, showToast, openPatchInSpec])
         const [topbarPublishSpec, setTopbarPublishSpec] = React.useState(null)
         const [topbarAsBuiltPreview, setTopbarAsBuiltPreview] = React.useState(null)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
@@ -13886,6 +14410,26 @@ window.__ModuleLoader__.load({
                 onSelect: () => void handleAsBuiltFromTopbar(),
               }]
             : []),
+          (project?.cwd || task.sessionIds.length > 0) ? {
+            key: 'view-diff',
+            label: t('patchViewLiveDiff'),
+            icon: h(IconCompareSplitOutlineRegular, { size: 13 }),
+            onSelect: () => openPatchInSpec({ kind: 'live', mode: 'auto', title: tf('patchLiveTitle', { id: identifier }) }),
+          } : null,
+          (project?.cwd || task.sessionIds.length > 0) ? {
+            key: 'snapshot-patch',
+            label: snapBusy ? t('patchSnapshotting') : t('patchSnapshotBtn'),
+            icon: h(IconPlusOutlineRegular, { size: 13 }),
+            disabled: snapBusy,
+            onSelect: () => void handleQuickSnapshotInSpec(),
+          } : null,
+          canMoveToReviewSnapshot ? {
+            key: 'move-review-snapshot',
+            label: t('patchMoveReviewSnapshot'),
+            icon: h(StageIcon, { category: reviewStage.category, color: reviewStage.color, size: 12 }),
+            disabled: snapBusy,
+            onSelect: () => void handleMoveReviewSnapshotInSpec(),
+          } : null,
           onSaveAsRoutine ? {
             key: 'save-routine',
             label: t('saveAsRoutine'),
@@ -14045,8 +14589,10 @@ window.__ModuleLoader__.load({
                 onOpenStartChat,
                 onLinkSession,
               }))
-            : effectiveMode === 'split' && canEmbedChat
+            : ((effectiveMode === 'split' && canEmbedChat) || Boolean(patchTarget))
               ? (() => {
+                const hasChatInSplit = effectiveMode === 'split' && canEmbedChat
+                const showSpecPatch = Boolean(patchTarget) && (!hasChatInSplit || rightSidePane === 'patch')
                 const specDetails = h(TaskDetailsBody, {
                   task,
                   state,
@@ -14068,7 +14614,10 @@ window.__ModuleLoader__.load({
                   canEmbedChat,
                   activeSessionId,
                   onSelectSessionId,
-                  onFocusEmbeddedSession: focusSessionInSpec,
+                  onFocusEmbeddedSession: sid => {
+                    setRightSidePane('chat')
+                    focusSessionInSpec(sid)
+                  },
                   onSelectTask: id => guardAction(() => onSelectTask(id)),
                   onOpenStartChat,
                   onOpenSession,
@@ -14081,9 +14630,13 @@ window.__ModuleLoader__.load({
                   primaryBusy,
                   onRunPrimary,
                   onCopyId: () => void copyIdentifier(),
+                  onOpenPatch: openPatchInSpec,
+                  activePatchTarget: showSpecPatch ? patchTarget : null,
+                  onQuickSnapshotPatch: handleQuickSnapshotInSpec,
+                  snapshotPatchBusy: snapBusy,
                   showToast,
                 })
-                const chatPane = h(EmbeddedSessionPane, {
+                const chatPane = hasChatInSplit ? h(EmbeddedSessionPane, {
                   task,
                   sessionId: activeSessionId,
                   onSelectSessionId,
@@ -14094,21 +14647,65 @@ window.__ModuleLoader__.load({
                   onOpenSession,
                   onOpenStartChat,
                   onLinkSession,
-                })
+                }) : null
+                const patchPane = patchTarget && detailKit?.PatchDockPane
+                  ? h(detailKit.PatchDockPane, {
+                    target: patchTarget,
+                    task,
+                    identifier,
+                    projectCwd: project?.cwd ?? '',
+                    sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || '',
+                    fetchTaskDiff,
+                    fetchFilePreview,
+                    snapshotTaskPatch: requestSnapshotPatch,
+                    onSnapshotCreated: snap => {
+                      showToast(tf('patchSnapshotCreated', { name: snap.fileName }))
+                      openPatchInSpec({
+                        kind: 'file',
+                        path: snap.displayPath || snap.path,
+                        title: snap.title || snap.fileName,
+                        isSnapshot: true,
+                      })
+                    },
+                    onOpenInSidebar: handleOpenPatchSidebarInSpec,
+                    canOpenInSidebar: canNativeDocumentPreview(),
+                    onSwitchToChat: hasChatInSplit ? () => setRightSidePane('chat') : null,
+                    hasChatSplit: hasChatInSplit,
+                    onClose: closePatchInSpec,
+                    showToast,
+                    t,
+                    tf,
+                    resolveAbsPath: (p, c) => resolveResourceAbsPath(p, c, capabilities?.homeDir || ''),
+                    Button,
+                    CodeBlock,
+                    Tag,
+                    Tooltip,
+                    IconBranchOutlineRegular,
+                    IconCloseOutlineRegular,
+                    IconCompareSplitOutlineRegular,
+                    IconEyeOutlineRegular,
+                    IconNewChatOutlineRegular,
+                    IconPlusOutlineRegular,
+                    IconRefreshOutlineRegular,
+                    IconRightUpOutlineRegular,
+                    IconWarningTriangleOutlineRegular,
+                  })
+                  : h('div', { className: 'tbp-embed-status' }, h('span', null, t('patchLoading')))
+                const activeRightPane = showSpecPatch ? patchPane : chatPane
                 return h(TaskDockSplit, {
                   id: 'tbp-spec-panel',
                   className: 'tbp-spec-dock',
                   leftKind: 'spec',
                   leftTitle: t('dockTabSpec'),
                   leftIcon: h(IconListPenOutlineRegular, { size: 12 }),
-                  rightKind: 'chat',
-                  rightTitle: t('dockTabChat'),
-                  rightIcon: h(IconNewChatOutlineRegular, { size: 12 }),
+                  rightKind: 'side',
+                  rightTitle: showSpecPatch ? (patchTarget?.title || t('patchTabTitle')) : t('dockTabChat'),
+                  rightIcon: h(showSpecPatch ? IconCompareSplitOutlineRegular : IconNewChatOutlineRegular, { size: 12 }),
                   renderLeft: () => h('div', { className: 'tbp-dock-pane' }, specDetails),
-                  renderRight: () => h('div', { className: 'tbp-dock-pane' }, chatPane),
+                  renderRight: () => h('div', { className: 'tbp-dock-pane' }, activeRightPane),
                   fallback: h('div', { id: 'tbp-spec-panel', className: 'tbp-spec-panel is-split' },
                     h('div', { className: 'tbp-spec-work-pane' }, specDetails),
-                    h('div', { className: 'tbp-spec-split-chat' }, chatPane)),
+                    h('div', { className: 'tbp-spec-split-chat' }, activeRightPane)),
                 })
               })()
               : h('div', { id: 'tbp-spec-panel', className: 'tbp-spec-panel' },
@@ -14147,6 +14744,10 @@ window.__ModuleLoader__.load({
                     primaryBusy,
                     onRunPrimary,
                     onCopyId: () => void copyIdentifier(),
+                    onOpenPatch: openPatchInSpec,
+                    activePatchTarget: null,
+                    onQuickSnapshotPatch: handleQuickSnapshotInSpec,
+                    snapshotPatchBusy: snapBusy,
                     showToast,
                   }))),
           confirmCancelOpen ? h(Modal, {
@@ -21164,6 +21765,16 @@ window.__ModuleLoader__.load({
           } finally { setBusy(false) }
         }
 
+        const onChangeSnapshotOnReview = async enabled => {
+          setBusy(true); setErr(''); setStatus('')
+          try {
+            await store.operate({ action: 'update_settings', snapshotPatchOnReview: Boolean(enabled) })
+            setStatus(t('setSaved'))
+          } catch (e) {
+            setErr(formatOpError(e, tr))
+          } finally { setBusy(false) }
+        }
+
         return h('div', { className: 'tbc-set' },
           h('div', { className: 'tbc-set-head' },
             h('h3', null, t('setTitle')),
@@ -21185,6 +21796,16 @@ window.__ModuleLoader__.load({
                 ],
                 onChange: v => void onChangeTurnEnd(v),
               }))),
+          h('div', { className: 'tbc-set-card tbp-set-row' },
+            h('div', { className: 'tbc-set-copy' },
+              h('strong', null, t('snapshotPatchOnReviewLabel')),
+              h('span', null, t('snapshotPatchOnReviewHint'))),
+            h(Switch, {
+              checked: state?.settings?.snapshotPatchOnReview === true,
+              disabled: busy || !loaded,
+              label: t('snapshotPatchOnReviewLabel'),
+              onChange: v => void onChangeSnapshotOnReview(v),
+            })),
           h(GenerateTaskSettings, {
             state,
             disabled: busy || !loaded,
@@ -21225,7 +21846,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.board.css': { text: () => `
-.tbp-root,.tbp-modal,.tbp-tpl-card,.tbp-lbl-pop,.tbc-set{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.tbp-root,.tbp-modal,.tbp-tpl-card,.tbp-lbl-pop,.tbp-hover-card,.tbc-set{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .tbc-set{container:tbc-settings / inline-size;--c1:var(--tbp-t1);--c2:var(--tbp-t2);--c3:var(--tbp-t3);--b1:var(--tbp-b1);--b2:var(--tbp-b2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--tbp-hv);--er:var(--tbp-er);display:flex;flex-direction:column;min-width:0;gap:14px;max-width:640px}
 .tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
 .tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
@@ -21772,7 +22393,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-date-input:focus{border-color:var(--tbp-ac);outline:none}
 @media (hover:hover){.tbp-date-input:hover:not(:disabled){border-color:var(--tbp-b3)}.tbp-date-input::-webkit-calendar-picker-indicator:hover{opacity:.85}}
 .tbp-labels-grid{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.tbp-label-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-label-toggle{display:inline-flex;align-items:center;gap:5px;min-height:24px;max-width:100%;padding:3px 9px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;line-height:1.35;text-align:left;overflow-wrap:anywhere;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-label-toggle[aria-pressed=true]{border-color:color-mix(in srgb,var(--lbl-c) 55%,transparent);background:color-mix(in srgb,var(--lbl-c) 16%,transparent);color:var(--tbp-t1);font-weight:500}
 .tbp-label-toggle.is-suggested{border-style:dashed;color:var(--tbp-t2)}
 .tbp-label-toggle.is-suggested[aria-pressed=true]{border-style:solid;border-color:color-mix(in srgb,var(--tbp-ac) 50%,transparent);background:var(--tbp-ac-bg);color:var(--tbp-ac)}
@@ -21990,13 +22611,13 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-preview-bin{display:flex;flex-direction:column;align-items:center;gap:10px}
 .tbp-inline-editor{width:100%;min-width:0}
 .tbp-pill-chip{height:24px;font-size:11.5px}
-.tbp-hover-card{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--dsw-alias-hovercard-label-primary)}
-.tbp-hover-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;line-height:15px;color:var(--dsw-alias-hovercard-label-tertiary)}
+.tbp-hover-card{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--tbp-t1)}
+.tbp-hover-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;line-height:15px;color:var(--tbp-t3)}
 .tbp-hover-id{font-family:var(--tbp-mono)}
-.tbp-hover-title{font-size:12.5px;line-height:18px;font-weight:600;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:anywhere}
-.tbp-hover-desc{margin:0;font-size:11.5px;line-height:17px;color:var(--dsw-alias-hovercard-label-secondary);overflow-wrap:anywhere}
-.tbp-hover-rt{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary)}
-.tbp-hover-links{display:flex;flex-direction:column;gap:2px;padding-top:2px;font-size:11px;line-height:16px;color:var(--dsw-alias-hovercard-label-tertiary)}
+.tbp-hover-title{font-size:12.5px;line-height:18px;font-weight:600;color:var(--tbp-t1);overflow-wrap:anywhere}
+.tbp-hover-desc{margin:0;font-size:11.5px;line-height:17px;color:var(--tbp-t2);overflow-wrap:anywhere}
+.tbp-hover-rt{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:16px;color:var(--tbp-t2)}
+.tbp-hover-links{display:flex;flex-direction:column;gap:2px;padding-top:2px;font-size:11px;line-height:16px;color:var(--tbp-t3)}
 .tbp-hover-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-vcol-scroll{max-height:min(74dvh,760px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .tbp-vlist-scroll{max-height:min(64dvh,640px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}

@@ -93,8 +93,9 @@ export const BOARD_SCHEMA_MD = [
   '- `schema/projects.yaml` [rw] - projects: `{ id, key (^[A-Z][A-Z0-9_]{1,11}$), name, color, cwd, nextNumber, staleGate? (off|warn|block, default block), requiredEvidences? (string[], max 8), version }`',
   '- `schema/stages.yaml` [rw] - global (`projectId: null`) & per-project stages: `{ id, projectId, name, category (unstarted|started|completed|cancelled), color, position, collapsedByDefault, version }`',
   '- `schema/labels.yaml` [rw] - global & per-project labels: `{ id, projectId, name, color, version }`',
-  '- `schema/settings.yaml` [rw] - `{ turnEndMove: "off"|"waiting"|"review", autoMoveToReviewOnTurnEnd?: boolean, kickoffPromptTemplate?: string, generateModel?: { provider, model, reasoningEffort? }, generateSubtasks?: boolean }`',
+  '- `schema/settings.yaml` [rw] - `{ turnEndMove: "off"|"waiting"|"review", autoMoveToReviewOnTurnEnd?: boolean, kickoffPromptTemplate?: string, generateModel?: { provider, model, reasoningEffort? }, generateSubtasks?: boolean, snapshotPatchOnReview?: boolean }`',
   '- `schema/assets.json` [ro] - image attachment metadata registry (`ctx.attachments`, max 400)',
+  '- `patches/<KEY>-<N>-<seq>.patch` [ro] - immutable task patch snapshots created via Task Board',
   '- `tasks/<KEY>-<N>.md` [rw] - one task per file (YAML frontmatter + Markdown spec; inline images reference `/task-board/asset?id=<attachmentId>`)',
   '- `tasks/<KEY>-<N>.notes.jsonl` [rw] - notes (max 20/task; editable/deletable by `id`): `{"id":"nte_...","ts":...,"author":"agent","sessionId":"...","body":"..."}`',
   '- `tasks/new-<slug>.md` [create-only] - omit `rev`, `uid`, `id`; host allocates `nextNumber` and assigns canonical `<KEY>-<N>.md`',
@@ -900,6 +901,7 @@ export function serializeSettingsYaml(settings) {
     ...(kickoffPromptTemplate ? { kickoffPromptTemplate } : {}),
     ...(generateModel ? { generateModel } : {}),
     generateSubtasks: settings?.generateSubtasks === true,
+    ...(settings?.snapshotPatchOnReview === true ? { snapshotPatchOnReview: true } : {}),
   })
 }
 
@@ -1181,6 +1183,7 @@ function hasDomainData(state) {
   if (state.settings?.kickoffPromptTemplate) return true
   if (state.settings?.generateModel) return true
   if (state.settings?.generateSubtasks === true) return true
+  if (state.settings?.snapshotPatchOnReview === true) return true
   if (state.projects.length !== 1) return true
   const only = state.projects[0]
   if (only && (
@@ -1291,6 +1294,7 @@ export function createBoardFsStore({
     if (rel === 'schema/labels.yaml') return { kind: 'schema_labels', canonicalTarget, rel }
     if (rel === 'schema/settings.yaml') return { kind: 'schema_settings', canonicalTarget, rel }
     if (rel === 'schema/assets.json') return { kind: 'read_only', canonicalTarget, rel }
+    if (rel === 'patches' || rel.startsWith('patches/')) return { kind: 'read_only', canonicalTarget, rel }
     if (rel.startsWith('tasks/')) {
       const name = rel.slice('tasks/'.length)
       if (name.includes('/')) return { kind: 'invalid_path', canonicalTarget, rel }
@@ -2248,6 +2252,14 @@ export function createBoardFsStore({
         hint: 'generateSubtasks must be a boolean.',
       })
     }
+    if (parsed.snapshotPatchOnReview !== undefined && typeof parsed.snapshotPatchOnReview !== 'boolean') {
+      return makeErr(path, 'invalid_field', {
+        field: 'snapshotPatchOnReview',
+        got: parsed.snapshotPatchOnReview,
+        allowed: [true, false],
+        hint: 'snapshotPatchOnReview must be a boolean.',
+      })
+    }
     const turnEndMove = normalizeTurnEndMove(parsed.turnEndMove, {
       legacyAutoReview: parsed.autoMoveToReviewOnTurnEnd === true,
     })
@@ -2257,6 +2269,7 @@ export function createBoardFsStore({
       kickoffPromptTemplate: rawTemplate,
       generateModel,
       generateSubtasks: parsed.generateSubtasks === true,
+      snapshotPatchOnReview: parsed.snapshotPatchOnReview === true,
     }
     return {
       ok: true,
@@ -4197,6 +4210,7 @@ export function createBoardFsStore({
           kickoffPromptTemplate: normalizeKickoffTemplate(parsed.kickoffPromptTemplate),
           generateModel: normalizeGenerateModel(parsed.generateModel),
           generateSubtasks: parsed.generateSubtasks === true,
+          snapshotPatchOnReview: parsed.snapshotPatchOnReview === true,
         }
         foundAny = true
       }
@@ -4572,6 +4586,7 @@ export function createBoardFsStore({
     get schemaFile() { return join(canonicalRoot, '_SCHEMA.md') },
     get tasksDir() { return canonicalSubdir('tasks') },
     get routinesDir() { return canonicalSubdir('routines') },
+    get patchesDir() { return canonicalSubdir('patches') },
     runtimeFile,
     createdLogFile,
     migratedFile,
