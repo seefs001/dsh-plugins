@@ -296,6 +296,13 @@ export class MessageEdit {
             source: { kind: 'user', rpcId: continuationRpcId, ...(clientTimeZone ? { clientTimeZone } : {}) },
           })
           agent.followup(continuation)
+          if (agent.inbox?.nextTurn?.length > 1
+            && agent.inbox.nextTurn.at(-1)?.id === continuation.id
+            && typeof agent.inbox.remove === 'function'
+            && typeof agent.inbox.splice === 'function') {
+            agent.inbox.remove(continuation.id)
+            agent.inbox.splice('next-turn', 0, 0, [continuation])
+          }
         }
         return {
           messageId: targetId,

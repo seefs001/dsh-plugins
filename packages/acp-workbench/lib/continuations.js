@@ -108,7 +108,7 @@ function filterContextDecision(native, agent, turn, step, provider, decision) {
     }
     kept.push(message)
   }
-  if (step === 1 && !kept.some(message => message?.source?.kind !== 'runtime-context' && message?.source?.kind !== 'dsh-fs')) {
+  if (step === 1 && !kept.some(message => !isPassiveContext(message))) {
     return { ...decision, messages: [] }
   }
   if (!dropped.length) return decision

@@ -442,6 +442,69 @@ const TEXT_FILE_EXTS = new Set([
   '.r', '.dart', '.scala', '.ex', '.exs', '.erl', '.clj', '.hs', '.vue', '.svelte', '.astro', '.mdx', '.diff', '.patch',
 ])
 const HUMAN_SOURCE_KINDS = new Set(['user', 'retry'])
+const RETRY_CONTINUE_FALLBACK = 'Continue generating your response from where you left off.'
+
+function isEmptyRetryMessage(message) {
+  if (message?.role !== 'user' || message.source?.kind !== 'retry') return false
+  const content = message.content ?? []
+  if (!content.length) return true
+  return content.every(block => block?.type === 'text' && (!block.text || !block.text.trim()))
+}
+
+function isPassiveRetrySkipMessage(message) {
+  if (!message) return true
+  if (message.role === 'system' || message.role === 'developer') return true
+  if (message.role !== 'user') return false
+  if (isEmptyRetryMessage(message)) return true
+  const kind = message.source?.kind
+  const form = message.source?.form
+  return kind === 'runtime-context'
+    || kind === 'skill-catalog'
+    || form === 'catalog'
+    || kind === 'agent-instructions'
+    || kind === 'time-context'
+    || kind === 'dsh-fs'
+    || kind === 'skill-invocation'
+}
+
+function messageContentSignature(content) {
+  return (content ?? []).map(block => {
+    if (block?.type === 'text') return `t:${block.text ?? ''}`
+    if (block?.type === 'image') return `i:${block.attachment?.id ?? block.attachment?.path ?? ''}`
+    if (block?.type === 'file') return `f:${block.attachment?.id ?? block.attachment?.path ?? block.attachment?.name ?? ''}`
+    return `o:${block?.type ?? ''}`
+  }).join('\u0000')
+}
+
+function describeRetryTarget(dshSession, message) {
+  if (!dshSession || typeof dshSession.snapshotEvents !== 'function' || !message?.id) {
+    return { replaced: false, edited: false, clearedLater: false }
+  }
+  const events = dshSession.snapshotEvents(0)
+  let latest = null
+  let first = null
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (event?.type !== 'user/message' || event.data?.id !== message.id) continue
+    if (!latest) latest = event
+    if (event.surfaceOp === 'append') {
+      first = event
+      break
+    }
+  }
+  if (!latest || !latest.surfaceOp || latest.surfaceOp === 'append' || latest.surfaceOp.op !== 'replace') {
+    return { replaced: false, edited: false, clearedLater: false }
+  }
+  const prevEvent = typeof dshSession.eventAt === 'function' ? dshSession.eventAt(latest.surfaceOp.startSeq) : null
+  const baseline = prevEvent?.type === 'user/message' ? prevEvent : first
+  const latestSig = messageContentSignature(latest.data?.content)
+  const edited = Boolean(
+    (baseline && messageContentSignature(baseline.data?.content) !== latestSig)
+    || (first && messageContentSignature(first.data?.content) !== latestSig),
+  )
+  const clearedLater = latest.surfaceOp.endSeq > latest.surfaceOp.startSeq
+  return { replaced: true, edited, clearedLater }
+}
 
 function inferTextMimeType(attachment) {
   const rawMime = typeof attachment?.mediaType === 'string' && attachment.mediaType.trim()
@@ -1776,6 +1839,7 @@ class AcpTurn {
         policy,
         suppressed,
         mcp,
+        dshSession: this.agent.session,
         systemPromptAppendApplied: Boolean(this.session.systemPromptAppendApplied),
         connectSystemSections: this.session.connectSystemSections,
         hostBridgePromptApplied: Boolean(this.session.hostBridgePromptApplied),
@@ -4257,7 +4321,14 @@ export class NativeAcp {
     const currentTextEntries = []
     const currentItems = []
     const currentInstructionTexts = new Set()
+    let hasEmptyRetry = false
+    let firstEmptyRetryBlockIndex = -1
     for (const message of current) {
+      if (isEmptyRetryMessage(message)) {
+        hasEmptyRetry = true
+        if (firstEmptyRetryBlockIndex < 0) firstEmptyRetryBlockIndex = currentBlocks.length
+        continue
+      }
       const kind = message.source?.kind ?? 'user'
       const isInjected = !HUMAN_SOURCE_KINDS.has(kind)
       const label = isInjected ? contextLabelOf(message) : ''
@@ -4325,6 +4396,86 @@ export class NativeAcp {
           if (ev.action !== 'sent' || ev.kind === 'nowledge-context') currentItems.push(ev)
         }
       }
+    }
+
+    const hasCurrentHumanBlock = currentBlocks.some(entry => !entry.isInjected)
+    if (hasEmptyRetry && !hasCurrentHumanBlock) {
+      const insertAt = firstEmptyRetryBlockIndex >= 0 ? firstEmptyRetryBlockIndex : currentBlocks.length
+      const firstCurrentIndex = messages.findIndex(message => currentIds.has(message.id))
+      let prevSubstantive = null
+      for (let i = firstCurrentIndex - 1; i >= 0; i--) {
+        const candidate = messages[i]
+        if (isPassiveRetrySkipMessage(candidate)) continue
+        prevSubstantive = candidate
+        break
+      }
+      const retryBlocks = []
+      const retryTextEntries = []
+      if (prevSubstantive?.role === 'user') {
+        const histIdx = historyMessages.findIndex(message => message.id === prevSubstantive.id)
+        if (histIdx >= 0) historyMessages.splice(histIdx, 1)
+        const remoteAlreadyActive = Boolean(session?.remoteId && !adopting)
+        const retryTarget = describeRetryTarget(meta.dshSession, prevSubstantive)
+        const wasAlreadySeen = remoteAlreadyActive && (histIdx < 0 || retryTarget.replaced)
+        let notice = ''
+        if (wasAlreadySeen) {
+          if (retryTarget.edited) {
+            notice = 'The user edited their previous message. Disregard the earlier unedited message and any cleared reply after it, and respond to this updated message instead:'
+          } else if (retryTarget.clearedLater || retryTarget.replaced) {
+            notice = 'The user requested to retry their previous message. Disregard the earlier interrupted or cleared reply and respond to this message again:'
+          } else {
+            notice = 'The previous attempt did not complete. Please respond to this request:'
+          }
+        }
+        const prevKind = prevSubstantive.source?.kind ?? 'user'
+        for (const block of prevSubstantive.content ?? []) {
+          signal?.throwIfAborted()
+          if (block.type === 'text') {
+            let rawText = block.text
+            if (prevKind === 'agent-instructions') {
+              rawText = compactAgentInstructionsDetailed(rawText, adapter).text
+            }
+            const sanitized = rawText ? sanitizeAcpTextDetailed(rawText, policy) : { text: '', events: [] }
+            if (sanitized.text) {
+              const outBlock = { type: 'text', text: sanitized.text }
+              const entry = { block: outBlock, isInjected: false, kind: 'retry', itemRef: null, trimmed: false }
+              retryBlocks.push(entry)
+              retryTextEntries.push(entry)
+            }
+          } else if (block.type === 'image') {
+            if (!session.capabilities?.promptCapabilities?.image) throw new Error('This ACP provider does not advertise image input')
+            const image = await this.ctx.attachments.readImage(block.attachment, signal)
+            retryBlocks.push({ block: { type: 'image', mimeType: image.ref.mediaType, data: Buffer.from(image.data).toString('base64') }, isInjected: false, kind: 'retry' })
+          } else if (block.type === 'file') {
+            retryBlocks.push({ block: await this.buildFilePromptBlock(block.attachment, session, signal), isInjected: false, kind: 'retry' })
+          } else throw new Error(`Unsupported native input block: ${block.type}`)
+        }
+        if (retryBlocks.length > 0 && notice) {
+          const existingRetryChars = joinedLengthOf(retryTextEntries.map(entry => entry.block.text))
+          if (existingRetryChars + notice.length + 2 <= MAX_HANDOFF) {
+            if (retryBlocks[0].block.type === 'text') {
+              retryBlocks[0].block.text = `${notice}\n\n${retryBlocks[0].block.text}`
+            } else {
+              const noticeEntry = { block: { type: 'text', text: notice }, isInjected: false, kind: 'retry', itemRef: null, trimmed: false }
+              retryBlocks.unshift(noticeEntry)
+              retryTextEntries.unshift(noticeEntry)
+            }
+          }
+        }
+      }
+      if (!retryBlocks.length) {
+        const fallbackEntry = {
+          block: { type: 'text', text: RETRY_CONTINUE_FALLBACK },
+          isInjected: false,
+          kind: 'retry',
+          itemRef: null,
+          trimmed: false,
+        }
+        retryBlocks.push(fallbackEntry)
+        retryTextEntries.push(fallbackEntry)
+      }
+      currentBlocks.splice(insertAt, 0, ...retryBlocks)
+      currentTextEntries.push(...retryTextEntries)
     }
 
     let lastNowledgeHistoryIndex = -1
