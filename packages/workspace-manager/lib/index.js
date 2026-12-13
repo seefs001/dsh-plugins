@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -8,6 +8,7 @@ import {
   isValidSessionId,
   isWithinDir,
   registerMultiProjectFeature,
+  resolveSessionCwd,
   safeSegment,
   writeRoAtomic,
 } from './projects.js'
@@ -120,6 +121,45 @@ function sendJson(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload))
 }
 
+async function listSessions(ctx) {
+  try {
+    const list = await ctx.get?.('sessionController')?.list?.({}, AbortSignal.timeout(10_000))
+    if (Array.isArray(list?.items) && list.items.every(s => isValidSessionId(s?.sessionId) && typeof s.running === 'boolean')) return list.items
+  } catch {}
+  return null
+}
+
+async function activeScope(ctx, sessions, currentSessionId) {
+  if (!sessions || !isValidSessionId(currentSessionId)) return null
+  const ids = new Set([currentSessionId])
+  for (const s of sessions) if (s.running) ids.add(s.sessionId)
+  try {
+    const roots = await mapPool([...ids], SCAN_CONCURRENCY, async id => {
+      const cwd = await resolveSessionCwd(ctx, id)
+      return cwd ? realpath(cwd) : null
+    })
+    return roots.every(Boolean) ? { ids, roots } : null
+  } catch {
+    return null
+  }
+}
+
+async function worktreeInUse(ctx, ws, currentWorkspaceId, scope) {
+  if (ws.id === currentWorkspaceId) return true
+  if (!scope) return null
+  const ids = ws.sessionIds ?? []
+  if (ids.some(id => scope.ids.has(id))) return true
+  try {
+    const root = await realpath(ws.path)
+    if (scope.roots.some(cwd => isWithinDir(root, cwd))) return true
+    const jobs = ctx.get?.('jobs')
+    if (jobs && ids.some(id => jobs.list(id).some(job => job.owner === id && job.status === 'running'))) return true
+    return false
+  } catch {
+    return null
+  }
+}
+
 async function collectIdleJobs(ctx, sessions, currentSessionId) {
   const jobs = ctx.get?.('jobs')
   if (!jobs || typeof jobs.list !== 'function') return []
@@ -134,15 +174,16 @@ async function collectIdleJobs(ctx, sessions, currentSessionId) {
       if (!job?.id || seen.has(job.id)) continue
       seen.add(job.id)
       if (job.status !== 'running') continue
-      const jobOwner = job.owner ?? owner ?? null
+      const jobOwner = job.owner ?? null
       if (jobOwner && (jobOwner === currentSessionId || runningIds.has(jobOwner))) continue
       const meta = jobOwner ? sessionMap.get(jobOwner) : null
       idleJobs.push({
         jobId: job.id,
         owner: jobOwner,
-        kind: job.kind || 'job',
-        label: job.label || job.command || job.description || job.id,
-        sessionTitle: meta?.displayTitle || meta?.title || jobOwner || '',
+        kind: job.kind?.trim() || '',
+        label: job.label?.trim() || '',
+        sessionTitle: '',
+        sessionAvailable: Boolean(meta?.agentAvailable),
         startedAt: job.startedAt ?? job.createdAt ?? 0,
       })
     }
@@ -150,6 +191,17 @@ async function collectIdleJobs(ctx, sessions, currentSessionId) {
   collectFor(undefined)
   for (const s of sessions) {
     if (s.sessionId) collectFor(s.sessionId)
+  }
+  const ownerIds = [...new Set(idleJobs.map(job => job.owner).filter(Boolean))]
+  if (ownerIds.length) {
+    try {
+      const snapshots = await ctx.get?.('sessionQuery')?.readTitleSnapshots?.(ownerIds, AbortSignal.timeout(10_000))
+      const titles = new Map()
+      for (const row of snapshots ?? []) {
+        if (row.status === 'fulfilled') titles.set(row.sessionId, row.value.title?.title?.trim() || '')
+      }
+      for (const job of idleJobs) job.sessionTitle = titles.get(job.owner) || ''
+    } catch {}
   }
   return idleJobs
 }
@@ -191,18 +243,9 @@ export function apply(ctx) {
         const currentWorkspaceId = url.searchParams.get('currentWorkspaceId') || ''
         const currentSessionId = url.searchParams.get('currentSessionId') || ''
         const workspaces = ctx.workspaceRegistry.list()
-        let sessions = []
-        let sessionsKnown = true
-        const controller = ctx.get?.('sessionController')
-        if (controller && typeof controller.list === 'function') {
-          try {
-            const listed = await controller.list({}, AbortSignal.timeout(10_000))
-            sessions = Array.isArray(listed?.items) ? listed.items : []
-          } catch {
-            sessionsKnown = false
-          }
-        }
-        const runningSessionIds = new Set(sessions.filter(s => s.running).map(s => s.sessionId))
+        const sessions = await listSessions(ctx)
+        const scope = await activeScope(ctx, sessions, currentSessionId)
+        let worktreesUnverified = !scope
         const invalidWorkspaces = []
         const cleanWorktrees = []
         const inspected = await mapPool(workspaces, SCAN_CONCURRENCY, async ws => {
@@ -210,12 +253,10 @@ export function apply(ctx) {
           if (check.status === 'missing' || check.status === 'not-directory') {
             return { ws, check, wt: null }
           }
-          if (!sessionsKnown || check.status !== 'directory' || ws.id === currentWorkspaceId) {
-            return { ws, check, wt: null }
-          }
-          const wsSessions = Array.isArray(ws.sessionIds) ? ws.sessionIds : []
-          const hasBusy = wsSessions.some(id => id === currentSessionId || runningSessionIds.has(id))
-          if (hasBusy) return { ws, check, wt: null }
+          if (check.status !== 'directory') return { ws, check, wt: null }
+          const inUse = await worktreeInUse(ctx, ws, currentWorkspaceId, scope)
+          if (inUse === null) worktreesUnverified = true
+          if (inUse !== false) return { ws, check, wt: null }
           return { ws, check, wt: await inspectWorktree(ws.path, gitCache) }
         })
         for (const { ws, check, wt } of inspected) {
@@ -241,7 +282,7 @@ export function apply(ctx) {
             })
           }
         }
-        const idleJobs = sessionsKnown ? await collectIdleJobs(ctx, sessions, currentSessionId) : []
+        const idleJobs = sessions ? await collectIdleJobs(ctx, sessions, currentSessionId) : []
         const headerSessionId = typeof req.headers?.['x-dsh-session-id'] === 'string'
           ? req.headers['x-dsh-session-id']
           : (typeof req.headers?.['x-session-id'] === 'string' ? req.headers['x-session-id'] : '')
@@ -254,6 +295,7 @@ export function apply(ctx) {
           invalidWorkspaces,
           idleJobs,
           cleanWorktrees,
+          worktreesUnverified,
         }
         const inventoryText = `${JSON.stringify(inventory, null, 2)}\n`
         const dshHome = getDshHomeDir()
@@ -269,7 +311,7 @@ export function apply(ctx) {
             void enqueueRoWrite(sessionInventoryPath, () => writeRoAtomic(sessionInventoryPath, inventoryText))
           }
         }
-        sendJson(res, 200, { invalidWorkspaces, idleJobs, cleanWorktrees })
+        sendJson(res, 200, { invalidWorkspaces, idleJobs, cleanWorktrees, worktreesUnverified })
       } catch (error) {
         sendJson(res, 503, { message: error.message ?? String(error) })
       }
@@ -294,6 +336,13 @@ export function apply(ctx) {
         if (!jobs || typeof jobs.kill !== 'function') return sendJson(res, 503, { message: 'Jobs service unavailable' })
         if (typeof body.jobId !== 'string' || !body.jobId) return sendJson(res, 400, { message: 'Missing jobId' })
         try {
+          if (body.owner) {
+            const sessions = await listSessions(ctx)
+            if (!sessions) return sendJson(res, 503, { message: 'Unable to verify active sessions; skipped for safety' })
+            if (body.owner === body.currentSessionId || sessions.some(s => s.sessionId === body.owner && s.running)) {
+              return sendJson(res, 409, { message: 'Job belongs to an active session' })
+            }
+          }
           const outcome = jobs.kill(body.jobId, body.owner || undefined, 'cleaned up by user')
           return sendJson(res, 200, { ok: true, outcome })
         } catch (error) {
@@ -305,43 +354,21 @@ export function apply(ctx) {
         const targetPath = typeof body.path === 'string' ? body.path : ''
         const listed = ctx.workspaceRegistry.list().find(ws => ws.path === targetPath)
         if (!listed) return sendJson(res, 404, { message: 'Workspace not found' })
-        if (typeof body.currentWorkspaceId === 'string' && body.currentWorkspaceId && listed.id === body.currentWorkspaceId) {
-          return sendJson(res, 409, { message: 'Cannot remove the active workspace' })
+        if (!isValidSessionId(body.currentSessionId) || typeof body.currentWorkspaceId !== 'string') {
+          return sendJson(res, 409, { message: 'Cannot verify the current session and workspace; skipped for safety' })
         }
-        const wsSessions = Array.isArray(listed.sessionIds) ? listed.sessionIds : []
-        if (typeof body.currentSessionId === 'string' && body.currentSessionId && wsSessions.includes(body.currentSessionId)) {
-          return sendJson(res, 409, { message: 'Worktree contains the active session; skipped for safety' })
-        }
-        const controller = ctx.get?.('sessionController')
-        if (controller && typeof controller.list === 'function' && wsSessions.length > 0) {
-          let runningIds
-          try {
-            const listedSessions = await controller.list({}, AbortSignal.timeout(10_000))
-            const items = Array.isArray(listedSessions?.items) ? listedSessions.items : []
-            runningIds = new Set(items.filter(s => s.running).map(s => s.sessionId))
-          } catch {
-            return sendJson(res, 503, { message: 'Unable to verify active sessions; skipped for safety' })
-          }
-          if (wsSessions.some(id => runningIds.has(id))) {
-            return sendJson(res, 409, { message: 'Worktree has an active session; skipped for safety' })
-          }
-        }
-        const jobs = ctx.get?.('jobs')
-        if (jobs && typeof jobs.list === 'function' && wsSessions.length > 0) {
-          for (const sid of wsSessions) {
-            try {
-              const rows = jobs.list(sid)
-              if (Array.isArray(rows) && rows.some(job => job?.status === 'running')) {
-                return sendJson(res, 409, { message: 'Worktree has a running background job; skipped for safety' })
-              }
-            } catch {}
-          }
-        }
+        if (listed.id === body.currentWorkspaceId) return sendJson(res, 409, { message: 'Cannot remove the active workspace' })
         gitCache.delete(targetPath)
         const wt = await inspectWorktree(targetPath, gitCache)
         if (!wt.linked) return sendJson(res, 400, { message: 'Directory is not a linked Git worktree' })
         if (!wt.clean) return sendJson(res, 409, { message: 'Worktree has uncommitted changes; skipped for safety' })
         try {
+          const scope = await activeScope(ctx, await listSessions(ctx), body.currentSessionId)
+          const current = ctx.workspaceRegistry.list().find(ws => ws.id === listed.id && ws.path === targetPath)
+          if (!current) return sendJson(res, 409, { message: 'Workspace changed; scan again' })
+          const inUse = await worktreeInUse(ctx, current, body.currentWorkspaceId, scope)
+          if (inUse === null) return sendJson(res, 503, { message: 'Unable to verify active sessions; skipped for safety' })
+          if (inUse) return sendJson(res, 409, { message: 'Worktree is in use by a session or background job' })
           await runGit(wt.mainRoot, ['worktree', 'remove', targetPath])
           gitCache.delete(targetPath)
           return sendJson(res, 200, { ok: true })

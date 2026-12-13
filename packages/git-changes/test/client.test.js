@@ -130,6 +130,30 @@ test('git-changes client loads, registers slots and locales, and exposes interna
   )
   assert.equal(plugin._internal.totals(null), null)
   assert.equal(plugin._internal.localAddress('s/1'), 'dsh-resource://forge-changes/s%2F1/local')
+
+  const { canSubmit, changedFiles } = plugin._internal
+  const preview = {
+    repoRoot: '/repo', branch: 'feature', head: 'abc', remote: 'origin', remoteBranch: 'feature',
+    pushable: true, pushId: 'target', reviewId: 'review',
+    files: [{ path: 'a', version: '1' }, { path: 'b', version: '2' }, { path: 'c', version: '3' }],
+  }
+  for (const phase of ['loading', 'failed', 'sending', 'diff', 'closed']) {
+    assert.equal(canSubmit({ phase, preview }), false)
+  }
+  const ready = { phase: 'ready', preview }
+  assert.equal(canSubmit(ready), true)
+  for (const change of [{ files: [] }, { reviewId: '' }, { pushable: false }, { empty: true }]) {
+    assert.equal(canSubmit({ ...ready, preview: { ...preview, ...change } }), false)
+  }
+  const delta = changedFiles(preview, { files: [preview.files[0], { path: 'b', version: '4' }, { path: 'd', version: '5' }] })
+  assert.deepEqual(Array.from(delta, file => file.path), ['b', 'd', 'c'])
+  assert.equal(delta[2].removedFromScope, true)
+
+  const retry = { phase: 'ready', preview: { ...preview, files: [] }, receipt: { ...preview, committed: true, pushed: false, commit: 'abc' } }
+  assert.equal(canSubmit(retry), true)
+  for (const change of [{ repoRoot: '/other' }, { head: 'def' }, { branch: 'other' }, { pushId: 'new' }, { remote: 'other' }]) {
+    assert.equal(canSubmit({ ...retry, preview: { ...retry.preview, ...change } }), false)
+  }
 })
 
 test('git-changes trigger handles non-origin remotes without remote HEAD and newly created never-pushed branches', () => {

@@ -1,4 +1,4 @@
-import { applyImport, buildExportBundle, inspectInventory, previewImport } from './bundle.js'
+import { applyImport, buildExportBundle, inspectInventory, prepareReplacement, previewImport } from './bundle.js'
 import { BackupError } from './crypto.js'
 
 export const name = 'config-backup'
@@ -43,7 +43,7 @@ function handleError(res, error) {
     sendJson(res, error.status, { code: error.code, message: error.message })
     return
   }
-  sendJson(res, 500, { code: 'INTERNAL_ERROR', message: error?.message ?? String(error) })
+  sendJson(res, 500, { code: 'INTERNAL_ERROR', message: 'Could not process backup' })
 }
 
 export function apply(ctx) {
@@ -71,7 +71,7 @@ export function apply(ctx) {
       if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
       try {
         const body = await readJsonBody(req)
-        sendJson(res, 200, await buildExportBundle(ctx, body))
+        sendJson(res, 200, body.prepareReplacement ? await prepareReplacement(ctx, body) : await buildExportBundle(ctx, body))
       } catch (error) {
         handleError(res, error)
       }

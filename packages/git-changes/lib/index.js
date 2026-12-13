@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { access, stat } from 'node:fs/promises'
+import { access } from 'node:fs/promises'
+import { digest, matchesStaged, OpError, readChanges } from './review.js'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -10,7 +11,6 @@ export const COMMIT_PUSH_PATH = '/git-changes/commit-push'
 export const STATUS_PATH = '/git-changes/status'
 
 const MAX_BODY_BYTES = 16 * 1024
-const MAX_STATUS_FILES = 30
 const GIT_MAX_BUFFER = 1024 * 1024
 const GIT_READ_TIMEOUT_MS = 10_000
 const GIT_WRITE_TIMEOUT_MS = 30_000
@@ -50,14 +50,6 @@ const COMMIT_SYSTEM_PROMPT = [
   'Rules: imperative mood, lowercase start after colon, at most 72 characters, no trailing period, no quotes, no markdown, no body, no co-author trailers.',
   'Output only the single subject line.',
 ].join('\n')
-
-class OpError extends Error {
-  constructor(status, message, extra = {}) {
-    super(message)
-    this.status = status
-    this.extra = extra
-  }
-}
 
 export function buildGitEnv(baseEnv = process.env) {
   const env = { ...baseEnv }
@@ -217,23 +209,84 @@ async function existsAsync(filePath) {
 }
 
 async function resolveSessionCwd(ctx, sessionId) {
-  const liveAgent = ctx.get?.('agents')?.get?.(sessionId)
-  if (liveAgent?.session) {
-    const liveCwd = ctx.get?.('workingDirectory')?.get?.(liveAgent.session) ?? liveAgent.session.header?.cwd ?? ''
-    if (typeof liveCwd === 'string' && liveCwd) return liveCwd
-  }
-  const sessionQuery = ctx.get?.('sessionQuery')
-  if (sessionQuery && typeof sessionQuery.readSession === 'function') {
-    const record = await sessionQuery.readSession(sessionId)
-    let cwd = typeof record?.header?.cwd === 'string' ? record.header.cwd : ''
-    for (const event of record?.events ?? []) {
-      if (event?.type === 'workspace-root/change' && typeof event.data?.cwd === 'string' && event.data.cwd) {
-        cwd = event.data.cwd
-      }
+  const live = ctx.get?.('sessions')?.get?.(sessionId) ?? ctx.get?.('agents')?.get?.(sessionId)?.session
+  const current = live && ctx.get?.('workingDirectory')?.get?.(live)
+  if (typeof current === 'string' && current) return current
+  const record = await ctx.get?.('sessionQuery')?.readSession?.(sessionId)
+  let cwd = record?.session?.cwd
+  for (const event of record?.events ?? []) {
+    if (event?.type === 'workspace-root/change' && typeof event.data?.cwd === 'string' && event.data.cwd) {
+      cwd = event.data.cwd
     }
-    if (cwd) return cwd
   }
+  if (typeof cwd === 'string' && cwd) return cwd
+  if (live?.header?.cwd) return live.header.cwd
   throw new OpError(404, 'Could not resolve working directory for session')
+}
+
+async function resolveTarget(git, branch, allowCreateUpstream) {
+  const unknown = { remote: null, remoteBranch: null, setUpstream: false, pushable: false }
+  if (!branch) return unknown
+  const get = async key => (await git(['config', '--get', `branch.${branch}.${key}`], { allowedCodes: [0, 1] })).stdout.trim()
+  const [configured, merge, remotes] = await Promise.all([get('remote'), get('merge'), git(['remote'])])
+  const names = remotes.stdout.split(/\r?\n/).filter(Boolean)
+  const remote = configured || (names.includes('origin') ? 'origin' : names.length === 1 ? names[0] : '')
+  if (!names.includes(remote) || remote.startsWith('-') || (merge && !merge.startsWith('refs/heads/'))) return unknown
+  const remoteBranch = merge ? merge.slice('refs/heads/'.length) : branch
+  const hasUpstream = configured && merge && (await git(['rev-parse', '--verify', '--quiet', '@{upstream}'], {
+    allowedCodes: [0, 1, 128],
+  })).exitCode === 0
+  const urls = await git(['remote', 'get-url', '--push', '--all', remote])
+  const endpoint = urls.stdout.trimEnd()
+  if (!endpoint || /[\r\n]/.test(endpoint)) return unknown
+  return {
+    remote, remoteBranch, setUpstream: !hasUpstream,
+    pushable: Boolean(hasUpstream || allowCreateUpstream),
+    endpointId: digest(endpoint),
+  }
+}
+
+async function readRepository(ctx, sessionId, cfg, signal) {
+  if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) throw new OpError(400, 'sessionId is required')
+  const cwd = await resolveSessionCwd(ctx, sessionId)
+  if (!path.isAbsolute(cwd)) throw new OpError(400, 'Session working directory must be an absolute path')
+  const rev = await runGit(cwd, [
+    'rev-parse', '--is-inside-work-tree', '--is-bare-repository', '--is-inside-git-dir',
+    '--absolute-git-dir', '--show-toplevel',
+  ], { signal })
+  const lines = rev.stdout.replace(/\r?\n$/, '').split(/\r?\n/)
+  const [inside, bare, internal, gitDir, repoRoot] = lines
+  if (lines.length !== 5 || inside !== 'true' || bare !== 'false' || internal !== 'false' || !gitDir || !repoRoot) {
+    throw new OpError(409, 'Current session directory is not inside a Git work tree')
+  }
+  const git = (args, opts) => runGit(repoRoot, args, { ...opts, signal })
+  const [ref, revision, markers] = await Promise.all([
+    git(['symbolic-ref', '--quiet', 'HEAD'], { allowedCodes: [0, 1] }),
+    git(['rev-parse', '--verify', '--quiet', 'HEAD'], { allowedCodes: [0, 1] }),
+    Promise.all(IN_PROGRESS_MARKERS.map(marker => existsAsync(path.join(gitDir, marker)))),
+  ])
+  const branch = ref.stdout.trim().replace(/^refs\/heads\//, '')
+  if (!branch || !ref.stdout.startsWith('refs/heads/')) {
+    throw new OpError(409, 'Cannot commit on a detached HEAD; switch to a branch first')
+  }
+  if (markers.some(Boolean)) {
+    throw new OpError(409, 'Finish or abort the in-progress Git merge, rebase, or cherry-pick before committing')
+  }
+  const head = revision.stdout.trim()
+  const { endpointId, ...target } = await resolveTarget(git, branch, cfg.allowCreateUpstream)
+  const identity = digest([sessionId, gitDir, repoRoot, branch, endpointId, target])
+  const pushId = digest([identity, head])
+  const info = { repoRoot, branch, head, ...target, pushId }
+  return { git, identity, info }
+}
+
+function stale(afterAdd = false) {
+  throw new OpError(409, 'The reviewed changes or destination changed. Review again.', { code: 'STALE_REVIEW', afterAdd })
+}
+
+async function readReview(repo) {
+  const changes = await readChanges(repo.info.repoRoot, repo.git)
+  return { ...changes, reviewId: digest([repo.info.pushId, changes.entries]) }
 }
 
 async function resolveUtilityRoute(llm, cfg, signal) {
@@ -353,221 +406,124 @@ export function apply(ctx, config = {}) {
 
   async function commitAndPush(body, callerSignal) {
     const signal = callerSignal ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal
-    const sessionId = body?.sessionId
-    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
-      throw new OpError(400, 'sessionId is required')
-    }
-    const shouldPush = body.push !== false
-    const allowSetUpstream = body.setUpstream === true || cfg.allowCreateUpstream
-    const explicitMessage = typeof body.message === 'string' && body.message.trim() ? sanitizeCommitMessage(body.message) : ''
-
-    const cwd = await resolveSessionCwd(ctx, sessionId)
-    if (!path.isAbsolute(cwd)) throw new OpError(400, 'Session working directory must be an absolute path')
-    let cwdStat
-    try { cwdStat = await stat(cwd) } catch {
-      throw new OpError(404, 'Session working directory does not exist')
-    }
-    if (!cwdStat.isDirectory()) throw new OpError(400, 'Session working directory is not a directory')
-
-    const rev = await runGit(cwd, [
-      'rev-parse',
-      '--is-inside-work-tree',
-      '--is-bare-repository',
-      '--is-inside-git-dir',
-      '--absolute-git-dir',
-      '--show-toplevel',
-    ], { signal })
-    const revLines = rev.stdout.trimEnd().split(/\r?\n/)
-    const [insideWorkTree, isBare, insideGitDir, gitDir, repoRoot] = revLines
-    if (revLines.length < 5 || insideWorkTree !== 'true' || isBare !== 'false' || insideGitDir !== 'false' || !gitDir || !repoRoot) {
-      throw new OpError(409, 'Current session directory is not inside a Git work tree')
-    }
-
-    const lockKey = path.resolve(repoRoot)
-    if (inFlightRepos.has(lockKey)) {
-      throw new OpError(409, 'A commit and push operation is already running for this repository')
-    }
-    inFlightRepos.add(lockKey)
+    const { sessionId } = body
+    const current = () => readRepository(ctx, sessionId, cfg, signal)
+    const repo = await current()
+    const { git, info } = repo
+    const { branch, repoRoot, remote, remoteBranch, setUpstream } = info
+    const pushOnly = body.pushOnly === true
+    const shouldPush = pushOnly || body.push !== false
+    if (inFlightRepos.has(repoRoot)) throw new OpError(409, 'A Git operation is already running for this repository')
+    inFlightRepos.add(repoRoot)
     try {
-      const markerChecks = await Promise.all(
-        IN_PROGRESS_MARKERS.map(marker => existsAsync(path.join(gitDir, marker))),
-      )
-      if (markerChecks.some(Boolean)) {
-        throw new OpError(409, 'Finish or abort the in-progress Git merge, rebase, or cherry-pick before committing')
+      if (shouldPush && !info.pushable) {
+        throw new OpError(409, 'No verified upstream. Configure a tracking branch first.', { code: 'NO_UPSTREAM' })
       }
 
-      const branchRes = await runGit(repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], {
-        allowedCodes: [0, 1],
-        signal,
-      })
-      const branch = branchRes.exitCode === 0 ? branchRes.stdout.trim() : ''
-      if (!branch) {
-        throw new OpError(409, 'Cannot commit on a detached HEAD; switch to a branch first')
-      }
-
-      const statusRes = await runGit(repoRoot, ['status', '--porcelain=v1'], { signal })
-      const entries = parsePorcelainEntries(statusRes.stdout)
-      if (entries.length === 0) {
-        throw new OpError(409, 'Working tree is clean; nothing to commit')
-      }
-      if (hasConflictedEntries(entries)) {
-        throw new OpError(409, 'Resolve merge conflicts before committing')
-      }
-
-      let hasUpstream = false
-      let remote = null
-      if (shouldPush) {
-        const upstreamRes = await runGit(repoRoot, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], {
-          allowedCodes: [0, 128],
-          signal,
-        })
-        const upstream = upstreamRes.exitCode === 0 ? upstreamRes.stdout.trim() : ''
-        if (upstream) {
-          hasUpstream = true
-          const remoteRes = await runGit(repoRoot, ['config', '--get', `branch.${branch}.remote`], {
-            allowedCodes: [0, 1],
-            signal,
+      async function push(receipt) {
+        const { commit, pushId } = receipt
+        try {
+          if (!commit || (await current()).info.pushId !== pushId) stale()
+          await git(['push', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `${commit}:refs/heads/${remoteBranch}`], {
+            timeoutMs: GIT_PUSH_TIMEOUT_MS,
           })
-          remote = remoteRes.exitCode === 0 && remoteRes.stdout.trim()
-            ? remoteRes.stdout.trim()
-            : upstream.split('/')[0]
-        } else if (!allowSetUpstream) {
-          throw new OpError(409, `Branch "${branch}" has no upstream tracking branch; push with -u first or enable allowCreateUpstream`, {
-            code: 'NO_UPSTREAM',
-            branch,
+        } catch (error) {
+          throw new OpError(502, 'Push failed. Check the remote before retrying.', {
+            ...receipt, code: error.extra?.code ?? 'PUSH_FAILED',
           })
-        } else {
-          const remotesRes = await runGit(repoRoot, ['remote'], { signal })
-          const remotes = remotesRes.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-          if (remotes.includes('origin')) remote = 'origin'
-          else if (remotes.length === 1) remote = remotes[0]
-          else throw new OpError(409, `Branch "${branch}" has no upstream tracking branch and no default remote`)
         }
+        let upstreamFailed = false
+        if (setUpstream) {
+          // external: Git push -u cannot associate a raw SHA source with a local branch.
+          try {
+            const { info: after } = await current()
+            if (after.setUpstream) {
+              if (after.pushId !== pushId) stale()
+              await git(['branch', `--set-upstream-to=refs/remotes/${remote}/${remoteBranch}`, '--', branch], {
+                timeoutMs: GIT_WRITE_TIMEOUT_MS,
+              })
+            } else if (after.branch !== branch || after.head !== commit || after.remote !== remote || after.remoteBranch !== remoteBranch) {
+              upstreamFailed = true
+            }
+          } catch { upstreamFailed = true }
+        }
+        return { ok: true, ...receipt, pushed: true, upstreamFailed }
       }
 
-      let commitMessage = explicitMessage
+      if (pushOnly) {
+        if (!info.head || body.commit !== info.head || body.pushId !== info.pushId) stale()
+        const subject = await git(['log', '-1', '--format=%s', info.head])
+        return await push({ ...info, committed: true, pushed: false, commit: info.head, message: subject.stdout.trim() })
+      }
+
+      if (!body.reviewId) stale()
+      const review = await readReview(repo)
+      if (review.reviewId !== body.reviewId) stale()
+      if (review.empty) throw new OpError(409, 'Nothing to commit after staging all changes')
+      let commitMessage = sanitizeCommitMessage(body.message)
       let usedFallback = false
       if (!commitMessage) {
         const [statusShortRes, unstagedStatRes, stagedStatRes, unstagedDiffRes, stagedDiffRes] = await Promise.all([
-          runGit(repoRoot, ['status', '--short'], { signal }).catch(() => ({ stdout: '' })),
-          runGit(repoRoot, ['diff', '--stat'], { signal }).catch(() => ({ stdout: '' })),
-          runGit(repoRoot, ['diff', '--cached', '--stat'], { signal }).catch(() => ({ stdout: '' })),
-          runGit(repoRoot, ['diff', '--no-color', '-U2'], { signal }).catch(() => ({ stdout: '' })),
-          runGit(repoRoot, ['diff', '--cached', '--no-color', '-U2'], { signal }).catch(() => ({ stdout: '' })),
-        ])
+          ['status', '--short'], ['diff', '--stat'], ['diff', '--cached', '--stat'],
+          ['diff', '--no-color', '-U2'], ['diff', '--cached', '--no-color', '-U2'],
+        ].map(args => git(args).catch(() => ({ stdout: '' }))))
         const combinedStat = [stagedStatRes.stdout.trim(), unstagedStatRes.stdout.trim()].filter(Boolean).join('\n')
         const combinedDiff = [stagedDiffRes.stdout.trim(), unstagedDiffRes.stdout.trim()].filter(Boolean).join('\n')
         const promptText = buildDiffPrompt(branch, statusShortRes.stdout.trim(), combinedStat, combinedDiff)
         commitMessage = await generateCommitMessage(ctx, cfg, promptText, signal)
         if (!commitMessage) {
-          commitMessage = fallbackCommitMessage(entries)
+          commitMessage = fallbackCommitMessage(review.entries)
           usedFallback = true
         }
       }
 
-      await runGit(repoRoot, ['add', '-A'], { timeoutMs: GIT_WRITE_TIMEOUT_MS, signal })
-      const stagedCheck = await runGit(repoRoot, ['diff', '--cached', '--quiet'], {
-        allowedCodes: [0, 1],
-        signal,
-      })
-      if (stagedCheck.exitCode === 0) {
-        throw new OpError(409, 'Nothing staged to commit after git add -A')
-      }
+      const fresh = await readReview(repo)
+      if (fresh.reviewId !== review.reviewId || (await current()).info.pushId !== info.pushId) stale()
+      await git(['add', '-A'], { timeoutMs: GIT_WRITE_TIMEOUT_MS })
+      const tree = (await git(['write-tree'])).stdout.trim()
+      const [matches, latest] = await Promise.all([matchesStaged(git, review.stagedId), current()])
+      if (!matches || latest.info.pushId !== info.pushId) stale(true)
+      await git(['commit', '-m', commitMessage], { timeoutMs: GIT_WRITE_TIMEOUT_MS })
 
-      await runGit(repoRoot, ['commit', '-m', commitMessage], { timeoutMs: GIT_WRITE_TIMEOUT_MS, signal })
-      const commit = (await runGit(repoRoot, ['rev-parse', '--short', 'HEAD'], { signal })).stdout.trim()
-
-      let pushed = false
-      if (shouldPush) {
-        try {
-          const pushArgs = hasUpstream ? ['push'] : ['push', '-u', remote, branch]
-          await runGit(repoRoot, pushArgs, { timeoutMs: GIT_PUSH_TIMEOUT_MS, signal })
-          pushed = true
-        } catch (pushError) {
-          const detail = pushError instanceof Error ? pushError.message : String(pushError)
-          throw new OpError(502, `Committed ${commit} ("${commitMessage}"), but git push failed: ${detail}`, {
-            committed: true,
-            pushed: false,
-            commit,
-            branch,
-            message: commitMessage,
-            remote,
-          })
-        }
+      const receipt = { ...info, committed: true, pushed: false, message: commitMessage, usedFallback, commit: null, pushId: null }
+      try {
+        const result = await runGit(repoRoot, ['log', '-1', '--format=%H%x00%P%x00%T%x00%s', 'HEAD'], { signal: lifetime.signal })
+        const [commit, parent, actualTree, subject] = result.stdout.trimEnd().split('\0')
+        if (!commit || actualTree !== tree || parent !== info.head) stale()
+        receipt.commit = commit
+        receipt.message = subject || commitMessage
+        receipt.pushId = digest([repo.identity, commit])
+      } catch {
+        throw new OpError(409, 'Committed, but could not verify the new commit. Check Git history.', receipt)
       }
-
-      return {
-        ok: true,
-        commit,
-        branch,
-        message: commitMessage,
-        pushed,
-        remote: shouldPush ? remote : null,
-        usedFallback,
-      }
+      return shouldPush ? await push(receipt) : { ok: true, ...receipt }
     } finally {
-      inFlightRepos.delete(lockKey)
+      inFlightRepos.delete(repoRoot)
     }
   }
 
-  async function readStatusSnapshot(sessionId, callerSignal) {
+  async function readStatusSnapshot(sessionId, callerSignal, pushOnly) {
     const signal = callerSignal ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal
-    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
-      throw new OpError(400, 'sessionId is required')
-    }
-    const cwd = await resolveSessionCwd(ctx, sessionId)
-    if (!path.isAbsolute(cwd)) throw new OpError(400, 'Session working directory must be an absolute path')
-    let cwdStat
-    try { cwdStat = await stat(cwd) } catch {
-      throw new OpError(404, 'Session working directory does not exist')
-    }
-    if (!cwdStat.isDirectory()) throw new OpError(400, 'Session working directory is not a directory')
-
-    const rev = await runGit(cwd, [
-      'rev-parse',
-      '--is-inside-work-tree',
-      '--is-bare-repository',
-      '--is-inside-git-dir',
-      '--absolute-git-dir',
-      '--show-toplevel',
-    ], { signal })
-    const revLines = rev.stdout.trimEnd().split(/\r?\n/)
-    const [insideWorkTree, isBare, insideGitDir, gitDir, repoRoot] = revLines
-    if (revLines.length < 5 || insideWorkTree !== 'true' || isBare !== 'false' || insideGitDir !== 'false' || !gitDir || !repoRoot) {
-      throw new OpError(409, 'Current session directory is not inside a Git work tree')
-    }
-
-    const [branchRes, statusRes, unstagedNumRes, stagedNumRes] = await Promise.all([
-      runGit(repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowedCodes: [0, 1], signal }),
-      runGit(repoRoot, ['status', '--porcelain=v1'], { signal }),
-      runGit(repoRoot, ['diff', '--numstat', '-z'], { signal }).catch(() => ({ stdout: '' })),
-      runGit(repoRoot, ['diff', '--cached', '--numstat', '-z'], { signal }).catch(() => ({ stdout: '' })),
+    const repo = await readRepository(ctx, sessionId, cfg, signal)
+    const { git, info } = repo
+    if (pushOnly) return { ok: true, ...info }
+    const [review, unstagedNumRes, stagedNumRes] = await Promise.all([
+      readReview(repo),
+      git(['diff', '--no-renames', '--numstat', '-z']),
+      git(['diff', '--cached', '--no-renames', '--numstat', '-z']),
     ])
-    const branch = branchRes.exitCode === 0 ? branchRes.stdout.trim() : ''
-    const entries = parsePorcelainEntries(statusRes.stdout)
     const stats = new Map()
     addNumstatZ(unstagedNumRes.stdout, stats)
     addNumstatZ(stagedNumRes.stdout, stats)
-    let untrackedCount = 0
-    for (const entry of entries) {
-      if (entry.code === '??') untrackedCount++
-    }
-    const files = entries.slice(0, MAX_STATUS_FILES).map(entry => {
-      const statEntry = stats.get(entry.path)
-      return {
-        path: entry.path,
-        status: formatPorcelainStatus(entry.code),
-        added: statEntry?.added ?? 0,
-        removed: statEntry?.removed ?? 0,
-      }
-    })
+    const files = review.entries.map(entry => ({
+      ...entry,
+      status: entry.code[1] === '?' ? '?' : formatPorcelainStatus(entry.code),
+      ...stats.get(entry.path),
+    }))
     return {
-      ok: true,
-      branch,
-      totalFiles: entries.length,
-      untrackedCount,
-      remainingCount: Math.max(0, entries.length - MAX_STATUS_FILES),
-      files,
+      ok: true, ...info, reviewId: review.reviewId, empty: review.empty, files,
+      totalFiles: files.length,
+      untrackedCount: files.filter(file => file.status === '?').length,
     }
   }
 
@@ -588,8 +544,8 @@ export function apply(ctx, config = {}) {
         const requestAbort = new AbortController()
         const onClose = () => { if (!res.writableEnded) requestAbort.abort() }
         res.on?.('close', onClose)
-        const sessionId = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('sessionId') ?? ''
-        const task = readStatusSnapshot(sessionId, requestAbort.signal)
+        const params = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+        const task = readStatusSnapshot(params.get('sessionId'), requestAbort.signal, params.get('pushOnly') === '1')
         tasks.add(task)
         try {
           sendJson(res, 200, await task)

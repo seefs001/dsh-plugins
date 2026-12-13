@@ -316,6 +316,15 @@ test('branch-switcher rejects bare-repository-shaped non-repo directories and su
     assert.equal(listed.current, 'feat/never-pushed')
     assert.deepEqual(listed.branches, ['feat/never-pushed', 'main'])
 
+    const compared = await switcher.run(makeRealAgent(repo), { action: 'check', branch: 'main' })
+    assert.equal(compared.comparisonAvailable, true)
+    assert.equal(compared.ahead, 0)
+    assert.equal(compared.behind, 0)
+    const unavailable = await switcher.run(makeRealAgent(repo), { action: 'check', branch: 'missing' })
+    assert.equal(unavailable.comparisonAvailable, false)
+    assert.equal(unavailable.ahead, null)
+    assert.equal(unavailable.behind, null)
+
     const switched = await switcher.run(makeRealAgent(repo), {
       action: 'switch', branch: 'main', root: listed.root, current: 'feat/never-pushed',
     })

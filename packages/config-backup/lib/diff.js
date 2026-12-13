@@ -254,6 +254,7 @@ function summarizeLeaf(value, isSecret) {
 
 export function diffValues(before, after, secretPaths = []) {
   const secretSet = new Set(secretPaths.map(path => path.join('.')))
+  const containsSecret = new Set(secretPaths.flatMap(path => path.map((_, i) => path.slice(0, i).join('.'))))
   const changes = []
   let truncated = 0
 
@@ -266,14 +267,14 @@ export function diffValues(before, after, secretPaths = []) {
     if (deepEqual(left, right)) return
     const joined = path.join('.')
     const isSecret = secretSet.has(joined)
-    if (isPlainObject(left) && isPlainObject(right)) {
+    if (!isSecret && isPlainObject(left) && isPlainObject(right)) {
       const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].toSorted()
       for (const key of keys) {
         const hasLeft = Object.hasOwn(left, key)
         const hasRight = Object.hasOwn(right, key)
         const childPath = [...path, key]
         const childJoined = childPath.join('.')
-        const childSecret = secretSet.has(childJoined)
+        const childSecret = secretSet.has(childJoined) || containsSecret.has(childJoined)
         if (!hasLeft && hasRight) {
           record({
             path: childJoined,
@@ -292,7 +293,9 @@ export function diffValues(before, after, secretPaths = []) {
       }
       return
     }
-    if (left === undefined) {
+    if (containsSecret.has(joined)) {
+      record({ path: joined || '$', kind: 'change', before: MASKED, after: MASKED })
+    } else if (left === undefined) {
       record({ path: joined || '$', kind: 'add', after: summarizeLeaf(right, isSecret) })
     } else if (right === undefined) {
       record({ path: joined || '$', kind: 'remove', before: summarizeLeaf(left, isSecret) })

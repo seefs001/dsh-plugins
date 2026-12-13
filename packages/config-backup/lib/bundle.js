@@ -21,6 +21,7 @@ import {
   diffValues,
   expandHomePaths,
   expandHomePathsInText,
+  getAtPath,
   isPlainObject,
   mergeLayers,
   normalizeHomePaths,
@@ -42,6 +43,7 @@ import {
   scanAllowlistedDshFs,
 } from './dsh-fs.js'
 import { diffCredentialKeys, mergeCredentialFile, sha256Hex } from './merge-files.js'
+import { checkCoverage, checkReview, configHash, domainHash, domainState, indexBundle, reviewId } from './review.js'
 
 const SELF_ENTRY_ID = 'config-backup'
 const STALE_MESSAGE = 'Changed on disk since preview; re-preview before applying'
@@ -161,8 +163,9 @@ function formatStamp(date) {
 }
 
 function resolveCredentialMode(request, tableMode) {
-  if (request.credentialMode === 'replace') return 'replace'
-  if (request.credentialMode === 'merge') return 'merge'
+  if (request.credentialMode !== undefined && request.credentialMode !== tableMode) {
+    throw new BackupError('INVALID_MODE', 'Credential mode must match table mode')
+  }
   return tableMode
 }
 
@@ -186,12 +189,6 @@ function resolveCredentialTarget(spec, current, backupContent, mode) {
       }
       : diffCredentialKeys(spec.id, current, backupContent, mode, spec.relPath),
   }
-}
-
-function expectedHashOf(expectedHashes, group, id) {
-  const map = isPlainObject(expectedHashes) ? expectedHashes[group] : undefined
-  if (!isPlainObject(map) || !Object.hasOwn(map, id)) return { checked: false }
-  return { checked: true, value: map[id] ?? null }
 }
 
 function isEmptyHomePatch(content) {
@@ -337,7 +334,7 @@ export async function inspectInventory(ctx) {
   }
 }
 
-export async function buildExportBundle(ctx, request = {}) {
+export async function buildExportBundle(ctx, request = {}, safety = null) {
   const home = resolveDshHome(ctx)
   const osHome = homedir()
   const includeSecrets = Boolean(request.includeSecrets)
@@ -357,9 +354,21 @@ export async function buildExportBundle(ctx, request = {}) {
   for (const { entry, inherited, override } of ctx.configEditor.configuration()) {
     const id = entry.options.id
     if (id === SELF_ENTRY_ID) continue
-    if (!hasEffectiveOverride(override, inherited)) continue
     if (selectedConfigs && !selectedConfigs.has(id)) continue
     const schema = schemaOf(entry)
+    const hasOverride = hasEffectiveOverride(override, inherited)
+    if (safety) {
+      const current = entry.options.config ?? {}
+      const { desired } = resolveDesiredConfig(safety.source.get(`config:${id}`), current, inherited, safety.expand)
+      const secrets = schema ? collectSecretPaths(schema, current) : []
+      safety.configs.set(id, {
+        hash: configHash(entry, current, inherited),
+        hasOverride,
+        hasSecrets: secrets.some(path => !deepEqual(getAtPath(current, path), getAtPath(desired, path))),
+      })
+      if (!schema) continue
+    }
+    if (!hasOverride) continue
     let exportedOverride = structuredClone(override)
     let redactedSecretPaths = []
     if (!includeSecrets && schema) {
@@ -445,6 +454,7 @@ export async function buildExportBundle(ctx, request = {}) {
     }
     const { payload } = readDomainSnapshot(domain, rule, { partialGlobalKeys })
     if (byteLength(payload) > MAX_DOMAIN_EXPORT_BYTES) {
+      if (safety) continue
       throw new BackupError('DOMAIN_TOO_LARGE', `Domain "${domainName}" exceeds the 2 MB export limit`, 400)
     }
     domains.push({
@@ -464,7 +474,7 @@ export async function buildExportBundle(ctx, request = {}) {
     if (selectedHomeFiles && !selectedHomeFiles.has(spec.id)) continue
     const content = await readOptionalUtf8(join(home, spec.relPath))
     if (content === null) continue
-    if (spec.id === 'home-patch' && isEmptyHomePatch(content)) continue
+    if (!safety && spec.id === 'home-patch' && isEmptyHomePatch(content)) continue
     homeFiles.push({
       id: spec.id,
       relPath: spec.relPath,
@@ -565,6 +575,7 @@ export async function previewImport(ctx, request = {}) {
   const expand = value => (shouldExpand ? expandHomePaths(value, osHome) : value)
   const home = resolveDshHome(ctx)
 
+  indexBundle(payload)
   const configMap = new Map()
   for (const row of ctx.configEditor.configuration()) {
     configMap.set(row.entry.options.id, row)
@@ -601,6 +612,7 @@ export async function previewImport(ctx, request = {}) {
     configs.push({
       id: item.id,
       name: live.entry.options.name,
+      baseSha256: configHash(live.entry, current, live.inherited),
       status: unchanged ? 'unchanged' : isNew ? 'new' : 'modified',
       changes: diff.changes,
       truncated: diff.truncated,
@@ -652,8 +664,9 @@ export async function previewImport(ctx, request = {}) {
     const changes = []
     let truncated = 0
     let hasGlobalDiff = false
-    if (item.hasGlobal && domainHasGlobal(live)) {
-      const currentGlobal = live.global.get()
+    const state = domainState(live, item)
+    if (state.hasGlobal) {
+      const currentGlobal = state.global
       const partialKeys = Array.isArray(item.partialGlobalKeys) && item.partialGlobalKeys.length > 0 ? item.partialGlobalKeys : null
       const expandedGlobal = expand(structuredClone(item.global))
       const nextGlobal = partialKeys && isPlainObject(currentGlobal) && isPlainObject(expandedGlobal)
@@ -667,14 +680,10 @@ export async function previewImport(ctx, request = {}) {
       }
     }
 
-    const availableTables = new Set(domainTableNames(live))
-    const beforeTables = {}
+    const beforeTables = state.tables
     const afterTables = {}
-    const backupTables = isPlainObject(item.tables) ? item.tables : {}
-    for (const [tableName, records] of Object.entries(backupTables)) {
-      if (!availableTables.has(tableName) || !isPlainObject(records)) continue
-      beforeTables[tableName] = Object.fromEntries(live.table(tableName).entries())
-      afterTables[tableName] = expand(structuredClone(records))
+    for (const tableName of Object.keys(beforeTables)) {
+      afterTables[tableName] = expand(structuredClone(item.tables[tableName]))
     }
     const tDiff = diffTables(beforeTables, afterTables, tableMode)
     const remainingSlots = Math.max(0, 80 - changes.length)
@@ -686,14 +695,16 @@ export async function previewImport(ctx, request = {}) {
     domains.push({
       name: item.name,
       version: itemVersion,
-      hasGlobal: Boolean(item.hasGlobal && domainHasGlobal(live)),
+      hasGlobal: state.hasGlobal,
+      baseSha256: domainHash(state),
+      plugin: areaForDomain(item.name)?.plugin,
       includedTables: Object.keys(afterTables).toSorted(),
       status: unchanged ? 'unchanged' : 'modified',
       changes,
       truncated,
       tableSummary: { added: tDiff.added, modified: tDiff.modified, removed: tDiff.removed },
       restartRecommended: Boolean(rule.restartRecommended),
-      defaultSelected: !unchanged,
+      defaultSelected: !unchanged && tDiff.removed === 0,
     })
   }
 
@@ -744,11 +755,11 @@ export async function previewImport(ctx, request = {}) {
         mergeSummary: target.summary,
         keyDiff: target.keyDiff ?? null,
       })
-    } catch (error) {
+    } catch {
       credentials.push({
         ...base,
         status: 'incompatible',
-        reason: error?.message ?? String(error),
+        reason: 'Cannot safely merge this credential file',
         mergeSummary: null,
         keyDiff: null,
       })
@@ -844,9 +855,14 @@ export async function previewImport(ctx, request = {}) {
 
   return {
     meta: {
+      reviewId: reviewId(ctx, request.bundle, tableMode, credentialMode),
       exportedAt: payload.exportedAt ?? null,
-      source: payload.source ?? null,
-      options: payload.options ?? {},
+      source: { profile: payload.source?.profile, platform: payload.source?.platform },
+      options: {
+        includeSecrets: payload.options?.includeSecrets,
+        includeCredentials: payload.options?.includeCredentials,
+        normalizeHome: shouldExpand,
+      },
       encrypted,
       tableMode,
       credentialMode,
@@ -860,21 +876,39 @@ export async function previewImport(ctx, request = {}) {
   }
 }
 
+export async function prepareReplacement(ctx, request) {
+  const { payload } = await unwrapBundle(request.bundle, request.passphrase)
+  if (request.tableMode !== 'replace') throw new BackupError('INVALID_MODE', 'Expected replace mode')
+  const { selected, source } = checkReview(ctx, request, payload, request.tableMode, resolveCredentialMode(request, request.tableMode), true)
+  const configs = new Map()
+  const snapshot = await buildExportBundle(ctx, {
+    configIds: [...selected('config')],
+    domainNames: [...selected('domain')],
+    homeFileIds: [...selected('homeFile')],
+    dshFsPaths: [...selected('dshFs')],
+    normalizeHome: false,
+    includeCredentials: false,
+    includeSecrets: false,
+  }, { configs, source, expand: value => payload.options?.normalizeHome === false ? value : expandHomePaths(value, homedir()) })
+  if (snapshot.bytes > 10 * 1024 * 1024) throw new BackupError('SNAPSHOT_TOO_LARGE', 'Select fewer items')
+  return { ...snapshot, ...checkCoverage(request, source, snapshot, configs) }
+}
+
 export async function applyImport(ctx, request = {}) {
   const { payload } = await unwrapBundle(request.bundle, request.passphrase)
   const tableMode = request.tableMode === 'replace' ? 'replace' : 'merge'
   const credentialMode = resolveCredentialMode(request, tableMode)
-  const expectedHashes = request.expectedHashes
+  const { selected, hashes } = checkReview(ctx, request, payload, tableMode, credentialMode)
   const shouldExpand = payload.options?.normalizeHome !== false
   const osHome = homedir()
   const expand = value => (shouldExpand ? expandHomePaths(value, osHome) : value)
   const home = resolveDshHome(ctx)
 
-  const selectedConfigs = new Set(Array.isArray(request.configIds) ? request.configIds : [])
-  const selectedDomains = new Set(Array.isArray(request.domainNames) ? request.domainNames : [])
-  const selectedHomeFiles = new Set(Array.isArray(request.homeFileIds) ? request.homeFileIds : [])
-  const selectedCredentials = new Set(Array.isArray(request.credentialIds) ? request.credentialIds : [])
-  const selectedDshFs = new Set(Array.isArray(request.dshFsPaths) ? request.dshFsPaths : [])
+  const selectedConfigs = selected('config')
+  const selectedDomains = selected('domain')
+  const selectedHomeFiles = selected('homeFile')
+  const selectedCredentials = selected('credential')
+  const selectedDshFs = selected('dshFs')
 
   const results = []
   const restartItems = []
@@ -885,16 +919,15 @@ export async function applyImport(ctx, request = {}) {
     const spec = allowedHomeMap.get(item.id)
     if (!spec) continue
     try {
-      const expected = expectedHashOf(expectedHashes, 'homeFiles', spec.id)
-      if (expected.checked && sha256Hex(await readOptionalUtf8(join(home, spec.relPath))) !== expected.value) {
+      if (sha256Hex(await readOptionalUtf8(join(home, spec.relPath))) !== hashes.get(`homeFile:${spec.id}`)) {
         results.push({ kind: 'homeFile', id: spec.id, status: 'stale', message: STALE_MESSAGE })
         continue
       }
       await writeAtomic(join(home, spec.relPath), item.content, 0o644)
       results.push({ kind: 'homeFile', id: spec.id, status: 'applied' })
       if (spec.id === 'home-patch') restartItems.push(spec.relPath)
-    } catch (error) {
-      results.push({ kind: 'homeFile', id: spec.id, status: 'failed', message: error?.message ?? String(error) })
+    } catch {
+      results.push({ kind: 'homeFile', id: spec.id, status: 'failed' })
     }
   }
 
@@ -907,12 +940,15 @@ export async function applyImport(ctx, request = {}) {
     }
     try {
       await ctx.configEditor.edit(entry, (current, inherited) => {
+        if (configHash(entry, current ?? {}, inherited) !== hashes.get(`config:${item.id}`)) {
+          throw new BackupError('STALE_CONFIG', STALE_MESSAGE)
+        }
         const { desired } = resolveDesiredConfig(item, current, inherited, expand)
         return desired
       })
       results.push({ kind: 'config', id: item.id, status: 'applied' })
     } catch (error) {
-      results.push({ kind: 'config', id: item.id, status: 'failed', message: error?.message ?? String(error) })
+      results.push({ kind: 'config', id: item.id, status: error?.code === 'STALE_CONFIG' ? 'stale' : 'failed' })
     }
   }
 
@@ -932,8 +968,13 @@ export async function applyImport(ctx, request = {}) {
       continue
     }
     try {
-      if (item.hasGlobal && domainHasGlobal(live) && item.global !== undefined) {
-        const currentGlobal = live.global.get()
+      const state = domainState(live, item)
+      if (domainHash(state) !== hashes.get(`domain:${item.name}`)) {
+        results.push({ kind: 'domain', id: item.name, status: 'stale', message: STALE_MESSAGE })
+        continue
+      }
+      if (state.hasGlobal && item.global !== undefined) {
+        const currentGlobal = state.global
         const partialKeys = Array.isArray(item.partialGlobalKeys) && item.partialGlobalKeys.length > 0 ? item.partialGlobalKeys : null
         const expandedGlobal = expand(structuredClone(item.global))
         const nextGlobal = partialKeys && isPlainObject(currentGlobal) && isPlainObject(expandedGlobal)
@@ -943,17 +984,20 @@ export async function applyImport(ctx, request = {}) {
           await live.global.set(nextGlobal)
         }
       }
-      const availableTables = new Set(domainTableNames(live))
-      const backupTables = isPlainObject(item.tables) ? item.tables : {}
-      for (const [tableName, records] of Object.entries(backupTables)) {
-        if (!availableTables.has(tableName) || !isPlainObject(records)) continue
+      for (const [tableName, before] of Object.entries(state.tables)) {
         const table = live.table(tableName)
-        const nextRecords = expand(structuredClone(records))
+        if (!deepEqual(before, Object.fromEntries(table.entries()))) {
+          throw new BackupError('STALE_DOMAIN', STALE_MESSAGE)
+        }
+        const nextRecords = expand(structuredClone(item.tables[tableName]))
         if (tableMode === 'replace') {
-          const toDelete = [...table.keys()].filter(key => !Object.hasOwn(nextRecords, key))
+          const toDelete = Object.keys(before).filter(key => !Object.hasOwn(nextRecords, key))
           if (toDelete.length > 0) await table.deleteMany(toDelete)
         }
         for (const [key, value] of Object.entries(nextRecords)) {
+          if (!deepEqual(table.get(key), Object.hasOwn(before, key) ? before[key] : undefined)) {
+            throw new BackupError('STALE_DOMAIN', STALE_MESSAGE)
+          }
           if (!deepEqual(table.get(key), value)) {
             await table.put(key, value)
           }
@@ -963,7 +1007,7 @@ export async function applyImport(ctx, request = {}) {
       const rule = classifyDomain(item.name)
       if (rule?.restartRecommended) restartItems.push(item.name)
     } catch (error) {
-      results.push({ kind: 'domain', id: item.name, status: 'failed', message: error?.message ?? String(error) })
+      results.push({ kind: 'domain', id: item.name, status: error?.code === 'STALE_DOMAIN' ? 'stale' : 'failed' })
     }
   }
 
@@ -975,8 +1019,7 @@ export async function applyImport(ctx, request = {}) {
     try {
       const filePath = join(home, spec.relPath)
       const current = await readOptionalUtf8(filePath)
-      const expected = expectedHashOf(expectedHashes, 'credentials', spec.id)
-      if (expected.checked && sha256Hex(current) !== expected.value) {
+      if (sha256Hex(current) !== hashes.get(`credential:${spec.id}`)) {
         results.push({ kind: 'credential', id: spec.id, status: 'stale', message: STALE_MESSAGE })
         continue
       }
@@ -984,8 +1027,8 @@ export async function applyImport(ctx, request = {}) {
       if (target.content !== current) await writeAtomic(filePath, target.content, 0o600)
       results.push({ kind: 'credential', id: spec.id, status: 'applied' })
       restartItems.push(spec.relPath)
-    } catch (error) {
-      results.push({ kind: 'credential', id: spec.id, status: 'failed', message: error?.message ?? String(error) })
+    } catch {
+      results.push({ kind: 'credential', id: spec.id, status: 'failed' })
     }
   }
 
@@ -1010,8 +1053,7 @@ export async function applyImport(ctx, request = {}) {
       try {
         const targetPath = await resolveSafeDshFsTarget(fsRoot, spec.relPath)
         const current = await readOptionalUtf8(targetPath)
-        const expected = expectedHashOf(expectedHashes, 'dshFs', spec.relPath)
-        if (expected.checked && sha256Hex(current) !== expected.value) {
+        if (sha256Hex(current) !== hashes.get(`dshFs:${spec.relPath}`)) {
           results.push({ kind: 'dshFs', id: spec.relPath, status: 'stale', message: STALE_MESSAGE })
           continue
         }
@@ -1026,8 +1068,8 @@ export async function applyImport(ctx, request = {}) {
           pendingByArea.set(spec.area, bucket)
         }
         bucket.push({ relPath: spec.relPath, targetPath, content: nextContent })
-      } catch (error) {
-        results.push({ kind: 'dshFs', id: spec.relPath, status: 'failed', message: error?.message ?? String(error) })
+      } catch {
+        results.push({ kind: 'dshFs', id: spec.relPath, status: 'failed' })
       }
     }
 
@@ -1046,10 +1088,10 @@ export async function applyImport(ctx, request = {}) {
               }
               break
             }
-          } catch (error) {
+          } catch {
             restoredViaBus = true
             for (const file of files) {
-              results.push({ kind: 'dshFs', id: file.relPath, status: 'failed', message: error?.message ?? String(error) })
+              results.push({ kind: 'dshFs', id: file.relPath, status: 'failed' })
             }
             break
           }
@@ -1062,8 +1104,8 @@ export async function applyImport(ctx, request = {}) {
             await writeDshFsAtomic(fsRoot, file.relPath, file.content)
             wroteAny = true
             results.push({ kind: 'dshFs', id: file.relPath, status: 'applied' })
-          } catch (error) {
-            results.push({ kind: 'dshFs', id: file.relPath, status: 'failed', message: error?.message ?? String(error) })
+          } catch {
+            results.push({ kind: 'dshFs', id: file.relPath, status: 'failed' })
           }
         }
         if (wroteAny) restartItems.push(`dsh-fs:${areaId}`)
@@ -1071,6 +1113,10 @@ export async function applyImport(ctx, request = {}) {
     }
   }
 
+  const reported = new Set(results.map(row => `${row.kind}:${row.id}`))
+  for (const { kind, id } of request.selection) {
+    if (!reported.has(`${kind}:${id}`)) results.push({ kind, id, status: 'skipped' })
+  }
   return {
     applied: results.filter(r => r.status === 'applied').length,
     skipped: results.filter(r => r.status === 'skipped').length,

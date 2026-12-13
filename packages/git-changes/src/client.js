@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
 
     const CSS_TEXT = `
 .dgc-anchor{min-width:0;max-width:100%;overflow:hidden;display:inline-flex;align-items:center;gap:2px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
-.dgc-pill,.dgc-commit{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
+.dgc-pill,.dgc-commit{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
   background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .dgc-pill{min-width:28px}
 .dgc-commit{flex:none;gap:4px;padding:1px 7px;color:var(--dsw-alias-label-secondary)}
@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
 .dgc-summary-omitted{color:var(--dsw-alias-label-secondary);font-size:12px}
 .dgc-diff-link{flex:none;margin:0;padding:0;border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;cursor:pointer}
 .dgc-diff-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:3px}
-.dgc-confirm-inline{display:inline-flex;align-items:center;gap:4px;flex:none}
+.dgc-resume{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dgc-omitted-only{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dgc-files-box{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .dgc-untracked-note{margin:0;padding:6px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-state-warn-secondary,color-mix(in srgb,var(--dsw-alias-state-warn-primary) 30%,transparent));border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-state-warn-tertiary,color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px}
@@ -64,7 +64,7 @@ window.__ModuleLoader__.load({
 .dgc-file-st[data-st="?"]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dgc-file-st[data-st="A"]{color:var(--dsw-alias-state-success-primary)}
 .dgc-file-st[data-st="D"],.dgc-file-st[data-st="U"]{color:var(--dsw-alias-state-error-primary)}
-.dgc-file-path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
+.dgc-file-path{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;color:var(--dsw-alias-label-primary)}
 .dgc-file-stat{flex:none;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .dgc-file-more{padding:5px 10px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
 .dgc-anchor[data-dock-narrow] .dgc-pill{gap:4px;padding:1px 6px}
@@ -107,13 +107,6 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
     const renderBtn = ({ variant = 'ghost', size = 'md', ...rest }, ...children) => (Button
       ? h(Button, { variant, size, ...rest }, ...children)
       : h('button', { type: 'button', ...rest }, ...children))
-    const repoLabel = root => {
-      if (typeof root !== 'string' || !root) return ''
-      const trimmed = root.replace(/[\\/]+$/, '')
-      const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
-      return idx >= 0 ? trimmed.slice(idx + 1) : trimmed
-    }
-
     const DICTS = {
       en: {
         files: '{n} files',
@@ -130,7 +123,35 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
         commitPushHint: 'Stage all changes, generate a commit message, commit and push',
         committing: 'Committing…',
         commitSuccess: 'Committed & pushed {commit}: {message}',
-        commitOnlySuccess: 'Committed {commit}: {message}',
+        retry: 'Retry',
+        back: 'Return to confirmation',
+        previewFailed: 'Could not verify this review.',
+        destination: 'Push to',
+        unknown: 'Unknown remote',
+        createUpstream: 'Set as new upstream',
+        noUpstream: 'No verified upstream. Configure the tracking branch before pushing.',
+        staged: 'Staged',
+        unstaged: 'Unstaged',
+        untracked: 'New',
+        stale: 'Review changed. Only differences since your last review are shown.',
+        stageDrift: 'Changes were staged, but not committed. Check the index before continuing.',
+        targetDrift: 'Repository, branch, HEAD or push destination changed. Recheck the target.',
+        removed: 'Left scope',
+        showAll: 'Review all files',
+        showDelta: 'Show changes since review',
+        pending: 'Committed, not pushed',
+        pendingHint: 'Check the remote. Only this commit will be pushed. No new commit will be made.',
+        pushOnly: 'Push only',
+        pushing: 'Pushing…',
+        pushFailed: 'Push failed',
+        mismatch: 'Repository, branch, commit or remote no longer matches. Push blocked.',
+        dismiss: 'Dismiss receipt',
+        checkRemote: 'Check remote',
+        setupFailed: 'Pushed, but upstream tracking was not set.',
+        verifyHistory: 'Check the commit in Git history.',
+        unknownResult: 'Result unknown. Check Git history and the remote before retrying.',
+        cancelOut: 'Staging everything would leave nothing to commit.',
+        previous: 'Last review',
         commitFailed: 'Commit & push failed:',
         confirmTitle: 'Commit & push changes?',
         confirmDesc: 'Stages all uncommitted changes (including untracked files), generates a commit message, commits, and pushes to the remote branch.',
@@ -142,7 +163,6 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
         confirmLoadingFiles: 'Loading changed files…',
         confirmUntrackedNote: 'This commit will also include {n} untracked files.',
         confirmUntrackedOne: 'This commit will also include 1 untracked file.',
-        confirmUntrackedTag: 'untracked',
         confirmMoreFiles: '+{n} more files',
         cancel: 'Cancel',
         close: 'Close',
@@ -162,7 +182,35 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
         commitPushHint: '暂存全部改动、自动生成提交信息并提交推送',
         committing: '正在提交…',
         commitSuccess: '已提交并推送 {commit}：{message}',
-        commitOnlySuccess: '已提交 {commit}：{message}',
+        retry: '重试',
+        back: '返回确认',
+        previewFailed: '无法核实本次改动。',
+        destination: '推送到',
+        unknown: '远端未知',
+        createUpstream: '将新建上游跟踪',
+        noUpstream: '未核实上游，请先设置远端跟踪分支。',
+        staged: '已暂存',
+        unstaged: '未暂存',
+        untracked: '新文件',
+        stale: '审阅内容已变化。下方仅列出上次审阅后的变化。',
+        stageDrift: '已暂存，未提交。请核对暂存内容。',
+        targetDrift: '仓库、分支、HEAD 或推送目标已变化，请重新核对。',
+        removed: '已移出',
+        showAll: '查看全部文件',
+        showDelta: '仅看新增差异',
+        pending: '已提交，未推送',
+        pendingHint: '请核对远端。只推送这次提交，不会重复提交。',
+        pushOnly: '仅推送',
+        pushing: '正在推送…',
+        pushFailed: '推送失败',
+        mismatch: '仓库、分支、提交或远端已不匹配，已禁止续推。',
+        dismiss: '移除收据',
+        checkRemote: '核对远端',
+        setupFailed: '已推送，但未能设置上游跟踪。',
+        verifyHistory: '请在 Git 历史中核实本次提交。',
+        unknownResult: '结果未知。请先核对 Git 历史和远端，再决定是否重试。',
+        cancelOut: '全量暂存后没有可提交的改动。',
+        previous: '上次审阅',
         commitFailed: '提交并推送失败：',
         confirmTitle: '确认提交并推送',
         confirmDesc: '将暂存全部未提交改动（含未跟踪文件），自动生成提交信息，提交并推送到远端分支。',
@@ -174,11 +222,118 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
         confirmLoadingFiles: '正在加载改动文件列表…',
         confirmUntrackedNote: '本次提交将同时纳入 {n} 个未跟踪文件。',
         confirmUntrackedOne: '本次提交将同时纳入 1 个未跟踪文件。',
-        confirmUntrackedTag: '未跟踪',
         confirmMoreFiles: '另有 {n} 个文件',
         cancel: '取消',
         close: '关闭',
       },
+    }
+
+    function canSubmit(flow) {
+      const { phase, preview, receipt } = flow
+      if (phase !== 'ready' || !preview?.pushable || !preview.remote || !preview.remoteBranch || !preview.branch) return false
+      if (receipt) {
+        return Boolean(receipt.committed && receipt.pushed === false && receipt.commit && receipt.pushId && receipt.commit === preview.head && receipt.pushId === preview.pushId
+          && receipt.branch === preview.branch && receipt.remote === preview.remote && receipt.remoteBranch === preview.remoteBranch
+          && receipt.repoRoot === preview.repoRoot)
+      }
+      return Boolean(preview.reviewId && preview.files?.length && !preview.empty)
+    }
+
+    function changedFiles(previous, preview, afterAdd) {
+      const key = afterAdd ? 'content' : 'version'
+      const before = new Map(previous.files.map(file => [file.path, file]))
+      const delta = []
+      for (const file of preview.files) {
+        if (before.get(file.path)?.[key] !== file[key]) delta.push(file)
+        before.delete(file.path)
+      }
+      for (const file of before.values()) delta.push({ ...file, removedFromScope: true })
+      return delta
+    }
+
+    function fileScope(file, t) {
+      if (file.removedFromScope) return t('removed')
+      const labels = []
+      if (file.code[0] !== ' ') labels.push(t('staged'))
+      if (file.code[1] !== ' ') labels.push(t(file.code[1] === '?' ? 'untracked' : 'unstaged'))
+      return labels.join(' · ')
+    }
+
+    function destination(info, t) {
+      if (!info.remote || !info.remoteBranch) return t('unknown')
+      const label = `${info.remote}/${info.remoteBranch}`
+      return info.setUpstream && info.pushable ? `${label} · ${t('createUpstream')}` : label
+    }
+
+    function summaryRow(label, value) {
+      return h('div', { className: 'dgc-summary-row' },
+        h('span', { className: 'dgc-summary-key' }, label),
+        h('span', { className: 'dgc-summary-val' }, h('span', { className: 'dgc-summary-text' }, value)))
+    }
+
+    function FileReview({ t, preview, previous, afterAdd, viewDiff }) {
+      const [showAll, setShowAll] = React.useState(false)
+      const [limit, setLimit] = React.useState(30)
+      const changed = previous && previous.reviewId !== preview.reviewId
+      const files = changed && !showAll ? changedFiles(previous, preview, afterAdd) : preview.files
+      const count = preview.files.length
+      const hint = count === 0 ? t('clean') : preview.empty ? t('cancelOut') : !preview.pushable ? t('noUpstream') : ''
+      const targetChanged = changed && previous.pushId !== preview.pushId
+      return h('div', { className: 'dgc-files-box' },
+        summaryRow(t('confirmChanges'), count === 1 ? t('file') : t('files').replace('{n}', String(count))),
+        afterAdd ? h('p', { className: 'dgc-untracked-note', role: 'alert' }, t('stageDrift')) : null,
+        targetChanged ? h(React.Fragment, null,
+          h('p', { className: 'dgc-untracked-note', role: 'alert' }, t('targetDrift')),
+          summaryRow(t('previous'), `${previous.repoRoot} · ${previous.branch} ${previous.head.slice(0, 8)} → ${destination(previous, t)}`)) : null,
+        changed ? h('div', { className: 'dgc-summary-row' },
+          h('span', { className: 'dgc-summary-text', role: 'status' }, showAll ? t('confirmChanges') : t('stale')),
+          renderBtn({ size: 'sm', onClick: () => setShowAll(!showAll) }, t(showAll ? 'showDelta' : 'showAll'))) : null,
+        preview.untrackedCount > 0
+          ? h('p', { className: 'dgc-untracked-note', role: 'status' },
+            preview.untrackedCount === 1 ? t('confirmUntrackedOne') : t('confirmUntrackedNote').replace('{n}', String(preview.untrackedCount)))
+          : null,
+        files.length > 0 ? h('div', { className: 'dgc-file-list' },
+          files.slice(0, limit).map(file => h('div', { key: file.path, className: 'dgc-file-row' },
+            h('span', { className: 'dgc-file-st', 'data-st': file.status }, file.removedFromScope ? '−' : file.status),
+            h('span', { className: 'dgc-file-path' }, file.path),
+            h('span', { className: 'dgc-file-stat' },
+              fileScope(file, t),
+              !file.removedFromScope && file.added > 0 ? h('span', { className: 'dgc-add' }, `+${file.added}`) : null,
+              !file.removedFromScope && file.removed > 0 ? h('span', { className: 'dgc-del' }, `−${file.removed}`) : null))),
+          files.length > limit ? renderBtn({ size: 'sm', onClick: () => setLimit(n => n + 30) },
+            t('confirmMoreFiles').replace('{n}', String(files.length - limit))) : null) : null,
+        hint ? h('span', { role: 'status' }, hint) : null,
+        count ? renderBtn({ size: 'sm', onClick: viewDiff }, t('confirmViewDiff')) : null)
+    }
+
+    function ReviewDialog({ flow, t, close, retry, dismiss, submit, viewDiff }) {
+      const { receipt, phase, preview, error, previous, afterAdd } = flow
+      const busy = phase === 'sending'
+      const sending = t(receipt ? 'pushing' : 'committing')
+      const action = t(receipt ? 'pushOnly' : 'confirmAction')
+      const title = t(receipt ? 'pending' : 'confirmTitle')
+      const description = t(receipt ? 'pendingHint' : 'confirmDesc')
+      const footer = h(React.Fragment, null,
+        renderBtn({ variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: close }, t('cancel')),
+        phase === 'failed' || (phase === 'ready' && !canSubmit(flow))
+          ? renderBtn({ variant: 'primary', onClick: retry }, t('retry'))
+          : renderBtn({ variant: 'primary', disabled: !canSubmit(flow), onClick: submit }, busy ? sending : action))
+      const content = h('div', { className: 'dgc-summary' },
+        receipt ? h(React.Fragment, null,
+          h('strong', { className: 'dgc-summary-text' }, receipt.commit ? `${receipt.commit.slice(0, 8)} · ${receipt.message}` : t('verifyHistory')),
+          summaryRow(t('previous'), `${receipt.repoRoot} · ${receipt.branch} → ${destination(receipt, t)}`),
+          renderBtn({ size: 'sm', disabled: busy, onClick: dismiss }, t('dismiss'))) : null,
+        phase === 'loading' ? h('span', { role: 'status' }, t(receipt ? 'checkRemote' : 'confirmLoadingFiles')) : null,
+        error ? h('p', { className: 'dgc-untracked-note dgc-summary-text', role: 'alert' }, error) : null,
+        preview ? h(React.Fragment, null,
+          summaryRow(t('confirmRepo'), preview.repoRoot),
+          summaryRow(t('confirmBranch'), `${preview.branch} · ${preview.head.slice(0, 8) || 'HEAD ∅'}`),
+          summaryRow(t('destination'), destination(preview, t)),
+          receipt ? phase === 'ready' && !canSubmit(flow) ? h('span', { role: 'alert' }, t('mismatch')) : null
+            : !busy ? h(FileReview, { t, preview, previous, afterAdd, viewDiff }) : null) : null)
+      return Modal ? h(Modal, {
+        open: true, onClose: close, title, tone: 'warning', closeLabel: t('close'), description, footer,
+      }, content) : h('span', { className: 'dgc-summary', role: 'group', 'aria-label': title }, title, description, content, footer)
     }
 
     function totals(files, omitted = 0) {
@@ -312,7 +467,6 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
 
         const usePanel = createFollower(ctx)
         const useUncommitted = createUncommitted(ctx)
-        const inFlight = new Set()
         const refreshPanel = sessionId => {
           try {
             const ret = ctx.remote.forgePanel.refresh?.(sessionId)
@@ -331,12 +485,131 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
           }
         }
 
+        const flows = new Map()
+        const listeners = new Map()
+        const receiptKey = id => `dsh:git-changes:pending:${id}`
+        const readReceipt = id => {
+          try {
+            const receipt = JSON.parse(window.localStorage?.getItem(receiptKey(id)) || 'null')
+            if (receipt?.committed && receipt.pushed === false) return receipt
+          } catch {}
+          return null
+        }
+        const remember = (id, receipt) => {
+          try { window.localStorage?.setItem(receiptKey(id), JSON.stringify(receipt)) } catch {}
+        }
+        const forget = (id, receipt) => {
+          if (!receipt) return
+          try {
+            if (readReceipt(id)?.pushId === receipt.pushId) window.localStorage?.removeItem(receiptKey(id))
+          } catch {}
+        }
+        const getFlow = id => flows.get(id) ?? { phase: 'closed', receipt: readReceipt(id) }
+        const update = (id, flow) => {
+          if (flow.phase === 'closed' && !flow.receipt) flows.delete(id)
+          else flows.set(id, flow)
+          for (const fn of listeners.get(id) ?? []) fn(flow)
+        }
+        function useFlow(id) {
+          const [flow, set] = React.useState(() => getFlow(id))
+          React.useEffect(() => {
+            const group = listeners.get(id) ?? new Set()
+            listeners.set(id, group)
+            group.add(set)
+            set(getFlow(id))
+            return () => {
+              group.delete(set)
+              if (!group.size) listeners.delete(id)
+            }
+          }, [id])
+          return flow
+        }
+
+        async function review(id, t, { receipt, previous, afterAdd, error } = {}) {
+          const controller = new AbortController()
+          const loading = { phase: 'loading', receipt, previous, afterAdd, controller, error }
+          update(id, loading)
+          try {
+            const response = await fetch(`${STATUS_PATH}?sessionId=${encodeURIComponent(id)}${receipt ? '&pushOnly=1' : ''}`, {
+              headers: { accept: 'application/json' }, cache: 'no-store', signal: controller.signal,
+            })
+            const preview = await response.json()
+            if (getFlow(id) !== loading) return
+            if (!response.ok || !preview?.ok || typeof preview.head !== 'string' || !preview.repoRoot || !preview.branch
+                || (!receipt && (!preview.reviewId || !Array.isArray(preview.files) || preview.totalFiles !== preview.files.length))) {
+              throw new Error(preview?.error || t('unavailable'))
+            }
+            update(id, { phase: 'ready', receipt, previous, afterAdd, preview, error })
+          } catch (cause) {
+            if (getFlow(id) !== loading) return
+            update(id, { phase: 'failed', receipt, previous, afterAdd, error: `${t('previewFailed')} ${cause?.message ?? cause}` })
+          }
+        }
+
+        async function submitReview(sessionId, t, flow) {
+          if (getFlow(sessionId) !== flow || !canSubmit(flow)) return
+          const { preview, receipt } = flow
+          const sending = { phase: 'sending', preview, receipt }
+          update(sessionId, sending)
+          const body = receipt
+            ? { sessionId, pushOnly: true, commit: receipt.commit, pushId: receipt.pushId }
+            : { sessionId, push: true, reviewId: preview.reviewId }
+          let response
+          let data
+          try {
+            response = await fetch(COMMIT_PUSH_PATH, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify(body),
+            })
+            data = await response.json()
+          } catch {}
+          if (getFlow(sessionId) !== sending) return
+          const notify = (label, success) => ctx.get?.('contextMenus')?.notify?.(label, success)
+          if (data?.committed) refreshPanel(sessionId)
+          if (data?.committed && data.pushed === false) {
+            const pending = {
+              committed: true, pushed: false, commit: data.commit, message: data.message || '',
+              branch: data.branch || preview.branch, repoRoot: data.repoRoot || preview.repoRoot,
+              remote: data.remote, remoteBranch: data.remoteBranch, pushId: data.pushId,
+              setUpstream: data.setUpstream, pushable: data.pushable,
+            }
+            remember(sessionId, pending)
+            const label = pending.commit ? `${pending.commit.slice(0, 8)} · ${pending.message}` : t('verifyHistory')
+            const error = `${t('pending')} · ${label} · ${t('pushFailed')}`
+            notify(error, false)
+            void review(sessionId, t, { receipt: pending, error })
+            return
+          }
+          if (!response?.ok || !data?.ok || !data.pushed) {
+            if (data?.code === 'STALE_REVIEW') {
+              void review(sessionId, t, { receipt, previous: preview, afterAdd: data.afterAdd })
+            } else {
+              const error = data?.error ? `${t(receipt ? 'pushFailed' : 'commitFailed')} ${data.error}` : t('unknownResult')
+              update(sessionId, { phase: 'failed', receipt, previous: preview, error })
+              refreshPanel(sessionId)
+            }
+            return
+          }
+          forget(sessionId, receipt)
+          update(sessionId, { phase: 'closed' })
+          const notice = t('commitSuccess').replace('{commit}', () => data.commit.slice(0, 8)).replace('{message}', () => data.message)
+          notify(data.upstreamFailed ? `${notice} · ${t('setupFailed')}` : notice, !data.upstreamFailed)
+          if (typeof BroadcastChannel === 'function') {
+            try {
+              const ch = new BroadcastChannel('dsh-github-panel')
+              BroadcastChannel.prototype.postMessage.call(ch, { type: 'refresh', sessionId })
+              ch.close()
+            } catch {}
+          }
+        }
+
         function GitChangesPill({ sessionId, t }) {
           const panel = usePanel(sessionId)
           const sum = useUncommitted(sessionId, trigger(panel))
-          const [busy, setBusy] = React.useState(false)
-          const [confirmOpen, setConfirmOpen] = React.useState(false)
-          const [preview, setPreview] = React.useState(null)
+          const flow = useFlow(sessionId)
+          const busy = flow.phase === 'sending'
+          const { receipt } = flow
           const useSafeRef = typeof React.useRef === 'function' ? React.useRef : init => ({ current: init })
           const anchorRef = useSafeRef(null)
           const [dockTier, setDockTier] = React.useState(0)
@@ -348,50 +621,14 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
             const dock = el.closest?.('[data-composer-dock]')
             const target = dock?.parentElement || dock || el.parentElement
             if (!target) return undefined
-            const update = w => {
+            const resizeDock = w => {
               if (w > 0) setDockTier(w <= 390 ? 3 : w <= 580 ? 2 : w <= 920 ? 1 : 0)
             }
-            update(target.clientWidth)
-            const ro = new ResizeObserver(entries => update(entries[0]?.contentRect?.width ?? target.clientWidth))
+            resizeDock(target.clientWidth)
+            const ro = new ResizeObserver(entries => resizeDock(entries[0]?.contentRect?.width ?? target.clientWidth))
             ro.observe(target)
             return () => ro.disconnect()
           }, [Boolean(checkout)])
-          React.useEffect(() => {
-            setBusy(inFlight.has(sessionId))
-            setConfirmOpen(false)
-            setPreview(null)
-          }, [sessionId])
-          React.useEffect(() => {
-            if (!confirmOpen || !sessionId) { setPreview(null); return undefined }
-            const controller = new AbortController()
-            setPreview({ loading: true, files: [], remainingCount: 0, untrackedCount: 0 })
-            fetch(`${STATUS_PATH}?sessionId=${encodeURIComponent(sessionId)}`, {
-              headers: { accept: 'application/json' },
-              cache: 'no-store',
-              signal: controller.signal,
-            })
-              .then(r => r.json().catch(() => null).then(data => ({ ok: r.ok, data })))
-              .then(({ ok, data }) => {
-                if (controller.signal.aborted) return
-                if (ok && data?.ok && Array.isArray(data.files)) {
-                  setPreview({
-                    loading: false,
-                    files: data.files,
-                    remainingCount: typeof data.remainingCount === 'number' ? data.remainingCount : 0,
-                    untrackedCount: typeof data.untrackedCount === 'number' ? data.untrackedCount : 0,
-                  })
-                } else {
-                  setPreview({ loading: false, files: [], remainingCount: 0, untrackedCount: 0 })
-                }
-              })
-              .catch(() => {
-                if (!controller.signal.aborted) setPreview({ loading: false, files: [], remainingCount: 0, untrackedCount: 0 })
-              })
-            return () => controller.abort()
-          }, [confirmOpen, sessionId])
-          React.useEffect(() => {
-            if (confirmOpen && (busy || !checkout?.branch || !hasChanges)) setConfirmOpen(false)
-          }, [confirmOpen, busy, checkout?.branch, hasChanges])
           if (checkout == null) return null
           const branch = checkout.branch || (checkout.commit ? checkout.commit.slice(0, 7) : t('detached'))
           const parts = []
@@ -412,173 +649,45 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
             parts.push(h('span', { key: 'omitted', className: sum.files > 0 ? 'dgc-omitted' : 'dgc-omitted-only' }, t('omitted').replace('{n}', String(sum.omitted))))
           }
 
-          const canCommitPush = Boolean(checkout.branch) && (hasChanges || busy)
-          const commitPush = async () => {
-            if (inFlight.has(sessionId)) return
-            inFlight.add(sessionId)
-            setBusy(true)
-            try {
-              const response = await fetch(COMMIT_PUSH_PATH, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json', accept: 'application/json' },
-                body: JSON.stringify({ sessionId, push: true }),
-              })
-              let data = null
-              try { data = await response.json() } catch {}
-              if (!response.ok || !data?.ok) {
-                if (data?.committed) refreshPanel(sessionId)
-                const detail = data?.error || data?.message || `HTTP ${response.status}`
-                ctx.get('contextMenus')?.notify?.(`${t('commitFailed')} ${detail}`, false)
-                return
-              }
-              const template = data.pushed ? t('commitSuccess') : t('commitOnlySuccess')
-              const notice = template.replace('{commit}', data.commit || '').replace('{message}', data.message || '')
-              ctx.get('contextMenus')?.notify?.(notice, true)
-              refreshPanel(sessionId)
-              if (typeof BroadcastChannel === 'function' && sessionId) {
-                try {
-                  const ch = new BroadcastChannel('dsh-github-panel')
-                  BroadcastChannel.prototype.postMessage.call(ch, { type: 'refresh', sessionId })
-                  ch.close()
-                } catch {}
-              }
-            } catch (error) {
-              ctx.get('contextMenus')?.notify?.(`${t('commitFailed')} ${error?.message ?? error}`, false)
-            } finally {
-              inFlight.delete(sessionId)
-              setBusy(false)
-            }
+          const paused = flow.phase === 'diff'
+          const canOpen = paused || receipt || busy || (checkout.branch && hasChanges)
+          const start = () => {
+            if (busy || getFlow(sessionId).phase === 'sending') return
+            void review(sessionId, t, { receipt, previous: paused ? flow.preview : flow.previous, afterAdd: flow.afterAdd })
           }
-
-          const openConfirm = () => {
-            if (busy || inFlight.has(sessionId) || !checkout.branch || !hasChanges) return
-            setConfirmOpen(true)
+          const close = (dismiss = false) => {
+            if (busy || getFlow(sessionId) !== flow) return
+            flow.controller?.abort()
+            if (dismiss) forget(sessionId, receipt)
+            update(sessionId, { phase: 'closed', receipt: dismiss ? null : receipt })
           }
-          const closeConfirm = () => {
-            setConfirmOpen(false)
-          }
-          const confirmCommitPush = () => {
-            if (busy || inFlight.has(sessionId)) return
-            setConfirmOpen(false)
-            void commitPush()
-          }
-          const viewDiffFromModal = () => {
-            setConfirmOpen(false)
+          const viewDiff = () => {
+            if (getFlow(sessionId) !== flow || flow.phase !== 'ready') return
+            update(sessionId, { phase: 'diff', scoped: new Set(), preview: flow.preview, back: t('back'), resume: () => review(sessionId, t, { previous: flow.preview }) })
             open(sessionId, t)
           }
-
-          const repoName = repoLabel(checkout.root)
-          const summaryChanges = []
-          if (sum == null) {
-            summaryChanges.push(h('span', { key: 'state' }, t(sum === undefined ? 'loading' : 'unavailable')))
-          } else {
-            if (sum.files > 0) {
-              summaryChanges.push(
-                h('span', { key: 'a', className: 'dgc-add' }, `+${sum.additions}`),
-                h('span', { key: 'd', className: 'dgc-del' }, `−${sum.deletions}`),
-                h('span', { key: 's', className: 'dgc-summary-sep', 'aria-hidden': true }, '·'),
-                h('span', { key: 'f' }, sum.files === 1 ? t('file') : t('files').replace('{n}', String(sum.files))),
-              )
-            }
-            if (sum.omitted > 0) {
-              if (sum.files > 0) summaryChanges.push(h('span', { key: 'os', className: 'dgc-summary-sep', 'aria-hidden': true }, '·'))
-              summaryChanges.push(h('span', { key: 'o', className: 'dgc-summary-omitted' }, t('omitted').replace('{n}', String(sum.omitted))))
-            }
-          }
-
-          const confirmDialog = confirmOpen && Modal
-            ? h(Modal, {
-              open: true,
-              onClose: closeConfirm,
-              title: t('confirmTitle'),
-              tone: 'warning',
-              closeLabel: t('close'),
-              description: t('confirmDesc'),
-              footer: h(React.Fragment, null,
-                renderBtn({ variant: 'outline', 'data-modal-autofocus': true, onClick: closeConfirm }, t('cancel')),
-                renderBtn({ variant: 'primary', disabled: busy, onClick: confirmCommitPush }, t('confirmAction'))),
-            },
-            h('div', { className: 'dgc-summary' },
-              h('div', { className: 'dgc-summary-row' },
-                h('span', { className: 'dgc-summary-key' }, t('confirmBranch')),
-                h('span', { className: 'dgc-summary-val', title: branch },
-                  h(IconBranch),
-                  h('span', { className: 'dgc-summary-text' }, branch))),
-              repoName
-                ? h('div', { className: 'dgc-summary-row' },
-                  h('span', { className: 'dgc-summary-key' }, t('confirmRepo')),
-                  h('span', { className: 'dgc-summary-val', title: checkout.root },
-                    h('span', { className: 'dgc-summary-text' }, repoName)))
-                : null,
-              h('div', { className: 'dgc-summary-row' },
-                h('span', { className: 'dgc-summary-key' }, t('confirmChanges')),
-                h('span', { className: 'dgc-summary-val dgc-summary-val-wrap' },
-                  ...summaryChanges,
-                  h('button', {
-                    type: 'button',
-                    className: 'dgc-diff-link',
-                    onClick: viewDiffFromModal,
-                  }, t('confirmViewDiff'))))),
-            preview?.loading
-              ? h('div', { className: 'dgc-files-box' },
-                h('span', { className: 'dgc-summary-omitted', role: 'status' }, t('confirmLoadingFiles')))
-              : preview?.files?.length > 0
-                ? h('div', { className: 'dgc-files-box' },
-                  preview.untrackedCount > 0
-                    ? h('p', { className: 'dgc-untracked-note', role: 'status' },
-                      preview.untrackedCount === 1
-                        ? t('confirmUntrackedOne')
-                        : t('confirmUntrackedNote').replace('{n}', () => String(preview.untrackedCount)))
-                    : null,
-                  h('div', { className: 'dgc-file-list' },
-                    preview.files.map(file => h('div', { key: `${file.status}:${file.path}`, className: 'dgc-file-row' },
-                      h('span', {
-                        className: 'dgc-file-st',
-                        'data-st': file.status,
-                        title: file.status === '?' ? t('confirmUntrackedTag') : file.status,
-                      }, file.status),
-                      h('span', { className: 'dgc-file-path', title: file.path }, file.path),
-                      h('span', { className: 'dgc-file-stat' },
-                        file.status === '?'
-                          ? t('confirmUntrackedTag')
-                          : h(React.Fragment, null,
-                            file.added > 0 ? h('span', { className: 'dgc-add' }, `+${file.added}`) : null,
-                            file.removed > 0 ? h('span', { className: 'dgc-del' }, `−${file.removed}`) : null)))),
-                    preview.remainingCount > 0
-                      ? h('div', { className: 'dgc-file-more' }, t('confirmMoreFiles').replace('{n}', () => String(preview.remainingCount)))
-                      : null))
-                : null)
-            : null
+          const confirmDialog = flow.phase !== 'closed' && !paused
+            ? h(ReviewDialog, {
+              flow, t, close: () => close(), dismiss: () => close(true), retry: start,
+              submit: () => submitReview(sessionId, t, flow), viewDiff,
+            }) : null
 
           const pillLabel = `${branch} · ${t('open')} (${t('scope')})`
-          const commitLabel = busy ? t('committing') : t('commitPush')
-          const commitButton = canCommitPush
-            ? (confirmOpen && !Modal
-              ? h('span', { className: 'dgc-confirm-inline', role: 'group', 'aria-label': t('confirmTitle') },
-                h('button', {
-                  type: 'button',
-                  className: 'dgc-commit',
-                  disabled: busy,
-                  onClick: confirmCommitPush,
-                }, t('confirmAction')),
-                h('button', {
-                  type: 'button',
-                  className: 'dgc-pill',
-                  disabled: busy,
-                  onClick: closeConfirm,
-                }, t('cancel')))
-              : wrapTip(busy ? t('committing') : `${t('commitPush')} · ${t('commitPushHint')}`,
-                h('button', {
-                  type: 'button',
-                  className: 'dgc-commit',
-                  disabled: busy,
-                  'aria-busy': busy,
-                  'aria-haspopup': 'dialog',
-                  'aria-label': commitLabel,
-                  onClick: openConfirm,
-                },
-                busy ? h(IconSpinner) : h(IconCommitPush),
-                h('span', { className: 'dgc-commit-label' }, commitLabel))))
+          const commitLabel = busy ? t(receipt ? 'pushing' : 'committing') : paused ? t('back') : receipt ? t('pending') : t('commitPush')
+          const commitHint = receipt ? `${commitLabel} · ${receipt.commit?.slice(0, 8) || ''} · ${receipt.message} · ${t('checkRemote')}`
+            : paused || busy ? commitLabel : `${commitLabel} · ${t('commitPushHint')}`
+          const commitButton = canOpen
+            ? wrapTip(commitHint, h('button', {
+              type: 'button',
+              className: 'dgc-commit',
+              disabled: busy,
+              'aria-busy': busy,
+              'aria-haspopup': 'dialog',
+              'aria-label': commitHint,
+              onClick: start,
+            },
+            busy ? h(IconSpinner) : h(IconCommitPush),
+            h('span', { className: receipt || paused ? 'dgc-resume' : 'dgc-commit-label' }, commitLabel)))
             : null
 
           return h('span', {
@@ -597,7 +706,7 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
               onClick: () => open(sessionId, t),
             },
             h(IconBranch),
-            h('span', { className: 'dgc-branch' }, branch),
+            h('span', { className: 'dgc-branch', title: branch }, branch),
             ...parts),
             commitButton,
             confirmDialog)
@@ -620,6 +729,8 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
         }
         function UncommittedFirst({ sessionId, target, form, useStore, actions }) {
           const isLocalBar = form === 'bar' && target?.source?.kind === 'local'
+          const flow = useFlow(sessionId)
+          const returning = isLocalBar && flow.phase === 'diff'
           const branchIds = useStore(store => {
             if (!isLocalBar) return ''
             const byTab = store?.byTab
@@ -643,7 +754,8 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
             for (const tabId of branchIds.split('\n')) {
               if (localTabIds !== null && !localTabIds.has(tabId)) continue
               const id = `${sessionId}:${tabId}`
-              if (seeded.has(id)) continue
+              if (seeded.has(id) && (!returning || flow.scoped.has(id))) continue
+              if (returning) flow.scoped.add(id)
               seeded.add(id)
               if (seeded.size > MAX_SEEDED) {
                 const oldest = seeded.values().next().value
@@ -651,8 +763,10 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
               }
               actions.scoped(tabId, 'uncommitted')
             }
-          }, [isLocalBar, branchIds, sessionId, actions])
-          return null
+          }, [isLocalBar, branchIds, sessionId, actions, returning, flow])
+          return returning ? renderBtn({
+            size: 'sm', onClick: () => { if (getFlow(sessionId) === flow) void flow.resume() },
+          }, flow.back) : null
         }
         ctx.slots.inject(TOOLBAR_SLOT, () => {
           const store = findChangesStore()
@@ -665,7 +779,7 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
           }
         })
       },
-      _internal: { totals, localAddress, trigger },
+      _internal: { totals, localAddress, trigger, canSubmit, changedFiles },
     }
   },
 })

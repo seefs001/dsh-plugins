@@ -43,9 +43,12 @@ window.__ModuleLoader__.load({
       sortStatus: 'Status (issues first)',
       sortName: 'Name',
       sortSessions: 'Most sessions',
-      selectAll: 'Select shown',
+      selectAll: 'Select only shown',
       clearSelection: 'Clear',
       selectedCount: '{n} selected',
+      selectedScope: 'Selected: {visible} shown, {hidden} hidden',
+      removeVisible: 'Remove shown selection ({n})',
+      removeIncludingHidden: 'Remove all selected, including hidden ({n})',
       copyPath: 'Copy path',
       copied: 'Copied',
       directory: 'Directory exists',
@@ -59,7 +62,7 @@ window.__ModuleLoader__.load({
       noneInvalid: 'All checked workspace directories exist.',
       skipped: '{n} entries could not be verified or changed and were kept.',
       scanFailed: 'Could not check directories',
-      removeFailed: 'Removal stopped before finishing',
+      removeFailed: 'Could not remove these records:',
       listFailed: 'Could not load workspaces',
       invalidFound: '{n} workspace directories appear missing or invalid.',
       selectRow: 'Select {title}',
@@ -88,6 +91,15 @@ window.__ModuleLoader__.load({
       cleanupDone: 'Cleaned up {n} items.',
       cleanupFailed: 'Clean up failed',
       cleanupJobOwner: 'Session: {title}',
+      cleanupJobUnnamed: 'Untitled background job',
+      cleanupJobUnknownKind: 'Unknown type',
+      cleanupJobStarted: 'Started {time}',
+      cleanupJobUnknownTime: 'Start time unknown',
+      cleanupJobNoOwner: 'No associated session',
+      cleanupJobUnavailable: 'Session unavailable',
+      cleanupJobUntitled: 'Untitled session',
+      cleanupJobRequested: 'Requested a stop for {n} jobs.',
+      cleanupUnverified: 'Skipped worktrees where active sessions could not be verified.',
       cleanupWorktreeBranch: 'Branch: {branch}',
       close: 'Close',
       mpTitle: 'Multi-project',
@@ -142,9 +154,12 @@ window.__ModuleLoader__.load({
       sortStatus: '状态优先',
       sortName: '按名称',
       sortSessions: '按会话数',
-      selectAll: '全选当前',
+      selectAll: '只选当前结果',
       clearSelection: '取消选择',
       selectedCount: '已选 {n} 项',
+      selectedScope: '已选：当前可见 {visible} 项，另选 {hidden} 项已隐藏',
+      removeVisible: '移除可见所选 ({n})',
+      removeIncludingHidden: '移除全部所选（含隐藏项，共 {n} 项）',
       copyPath: '复制路径',
       copied: '已复制',
       directory: '目录正常',
@@ -158,7 +173,7 @@ window.__ModuleLoader__.load({
       noneInvalid: '所有已检查的工作区目录均正常。',
       skipped: '有 {n} 条记录无法核实或路径已变更，已保留。',
       scanFailed: '检查目录失败',
-      removeFailed: '移除已中断，剩余记录未移除',
+      removeFailed: '以下记录移除失败：',
       listFailed: '加载工作区失败',
       invalidFound: '检测到 {n} 个工作区目录不存在或异常。',
       selectRow: '选择 {title}',
@@ -187,6 +202,15 @@ window.__ModuleLoader__.load({
       cleanupDone: '已清理 {n} 项闲置资源。',
       cleanupFailed: '清理失败',
       cleanupJobOwner: '所属会话：{title}',
+      cleanupJobUnnamed: '未命名后台任务',
+      cleanupJobUnknownKind: '类型未知',
+      cleanupJobStarted: '开始于 {time}',
+      cleanupJobUnknownTime: '开始时间未知',
+      cleanupJobNoOwner: '未关联会话',
+      cleanupJobUnavailable: '所属会话不可用',
+      cleanupJobUntitled: '未命名会话',
+      cleanupJobRequested: '已请求停止 {n} 个后台任务。',
+      cleanupUnverified: '无法确认使用情况的工作树已跳过。',
       cleanupWorktreeBranch: '分支：{branch}',
       close: '关闭',
       mpTitle: '多项目对话',
@@ -325,8 +349,8 @@ window.__ModuleLoader__.load({
         const currentScope = () => {
           const sessionsApi = ctx.get?.('sessions')
           const listSnap = sessionsApi?.list?.getSnapshot?.()
-          const mainSession = listSnap?.byId ? Object.values(listSnap.byId).find(s => (s.retainedBy?.mainView ?? 0) > 0) : null
-          const currentSessionId = mainSession?.id || ''
+          const mainSessions = Object.values(listSnap?.byId ?? {}).filter(s => (s.retainedBy?.mainView ?? 0) > 0)
+          const currentSessionId = mainSessions.length === 1 ? mainSessions[0].id || '' : ''
           const wsItems = ctx.workspaces.list.getSnapshot()?.items ?? []
           const currentWs = currentSessionId
             ? wsItems.find(item => Array.isArray(item.sessionIds) && item.sessionIds.includes(currentSessionId))
@@ -334,7 +358,7 @@ window.__ModuleLoader__.load({
           return { currentSessionId, currentWorkspaceId: currentWs?.workspaceId || '' }
         }
         async function openCleanupDialog() {
-          if (closed || cleanupState.loading) return
+          if (closed || cleanupState.loading || cleanupState.acting || cleanupState.open) return
           setCleanup({ loading: true, error: null })
           try {
             const { currentSessionId, currentWorkspaceId } = currentScope()
@@ -351,11 +375,12 @@ window.__ModuleLoader__.load({
               invalidWorkspaces: Array.isArray(body?.invalidWorkspaces) ? body.invalidWorkspaces : [],
               idleJobs: Array.isArray(body?.idleJobs) ? body.idleJobs : [],
               cleanWorktrees: Array.isArray(body?.cleanWorktrees) ? body.cleanWorktrees : [],
+              worktreesUnverified: Boolean(body?.worktreesUnverified),
             }
             const total = data.invalidWorkspaces.length + data.idleJobs.length + data.cleanWorktrees.length
             if (total === 0) {
               setCleanup({ open: false, loading: false, data })
-              flashCleanupNotice(t('cleanupNothing'))
+              flashCleanupNotice(t(data.worktreesUnverified ? 'cleanupUnverified' : 'cleanupNothing'), !data.worktreesUnverified)
               return
             }
             setCleanup({ open: true, loading: false, data, error: null, confirm: null })
@@ -368,83 +393,71 @@ window.__ModuleLoader__.load({
           const res = await fetch('workspace-manager/cleanup-action', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ ...payload, ...currentScope() }),
             signal: controller.signal,
           })
           const body = await res.json().catch(() => ({}))
-          if (!res.ok) throw new Error(body?.message || `HTTP ${res.status}`)
+          if (!res.ok || !body.ok) throw new Error(body?.message || `HTTP ${res.status}`)
           return body
         }
-        async function executeCleanupItem(kind, item) {
-          if (closed || cleanupState.acting) return false
-          setCleanup({ acting: true, error: null })
-          try {
-            if (kind === 'invalid') {
-              await ctx.workspaces.delete(item.workspaceId)
-              setCleanup({
-                data: {
-                  ...cleanupState.data,
-                  invalidWorkspaces: cleanupState.data.invalidWorkspaces.filter(row => row.workspaceId !== item.workspaceId),
-                },
-              })
-            } else if (kind === 'job') {
-              await postCleanupAction({ action: 'stop-job', jobId: item.jobId, owner: item.owner })
-              setCleanup({
-                data: {
-                  ...cleanupState.data,
-                  idleJobs: cleanupState.data.idleJobs.filter(row => row.jobId !== item.jobId),
-                },
-              })
-            } else if (kind === 'worktree') {
-              await postCleanupAction({ action: 'remove-worktree', path: item.path })
-              await ctx.workspaces.delete(item.workspaceId)
-              setCleanup({
-                data: {
-                  ...cleanupState.data,
-                  cleanWorktrees: cleanupState.data.cleanWorktrees.filter(row => row.workspaceId !== item.workspaceId),
-                },
-              })
-            }
-            const left = cleanupState.data.invalidWorkspaces.length + cleanupState.data.idleJobs.length + cleanupState.data.cleanWorktrees.length
-            if (left === 0) setCleanup({ open: false })
-            return true
-          } catch (error) {
-            setCleanup({ error: `${t('cleanupFailed')}: ${error?.message ?? error}` })
-            return false
-          } finally {
-            setCleanup({ acting: false })
-          }
+        const jobName = item => item.label || t('cleanupJobUnnamed')
+        const jobSummary = item => {
+          const started = new Date(item.startedAt)
+          const time = item.startedAt && Number.isFinite(started.getTime())
+            ? tf('cleanupJobStarted', { time: started.toLocaleString() }) : t('cleanupJobUnknownTime')
+          const owner = item.owner
+            ? tf('cleanupJobOwner', { title: item.sessionTitle || `${t('cleanupJobUntitled')} (${item.owner})` })
+            : t('cleanupJobNoOwner')
+          const unavailable = item.owner && !item.sessionAvailable ? t('cleanupJobUnavailable') : ''
+          return [item.kind || t('cleanupJobUnknownKind'), time, owner, unavailable].filter(Boolean).join(' · ')
         }
-        async function executeCleanupAll() {
+        async function executeCleanup(pending) {
           if (closed || cleanupState.acting) return
           setCleanup({ acting: true, error: null })
-          let done = 0
-          const snap = cleanupState.data
-          const remainingInvalid = []
-          const remainingJobs = []
-          const remainingWorktrees = []
-          let lastError = null
-          for (const item of snap.invalidWorkspaces) {
-            try { await ctx.workspaces.delete(item.workspaceId); done++ } catch (e) { remainingInvalid.push(item); lastError = e }
-          }
-          for (const item of snap.idleJobs) {
-            try { await postCleanupAction({ action: 'stop-job', jobId: item.jobId, owner: item.owner }); done++ } catch (e) { remainingJobs.push(item); lastError = e }
-          }
-          for (const item of snap.cleanWorktrees) {
+          const completed = new Set()
+          const errors = []
+          let requested = 0
+          const clean = async (kind, item) => {
+            if (closed) return
             try {
-              await postCleanupAction({ action: 'remove-worktree', path: item.path })
-              await ctx.workspaces.delete(item.workspaceId)
-              done++
-            } catch (e) { remainingWorktrees.push(item); lastError = e }
+              if (kind === 'job') {
+                const result = await postCleanupAction({ action: 'stop-job', jobId: item.jobId, owner: item.owner })
+                if (result.outcome === 'requested') requested++
+              } else {
+                if (kind === 'worktree') {
+                  await postCleanupAction({ action: 'remove-worktree', path: item.path })
+                }
+                await ctx.workspaces.delete(item.workspaceId)
+              }
+              completed.add(item)
+            } catch (error) {
+              const subject = kind === 'job' ? `${jobName(item)} · ${jobSummary(item)} · ${item.jobId}` : `${item.title} · ${item.path}`
+              errors.push(`${subject}: ${error?.message ?? error}`)
+            }
           }
-          const left = remainingInvalid.length + remainingJobs.length + remainingWorktrees.length
+          if (pending.kind === 'all') {
+            for (const item of pending.invalidWorkspaces) await clean('invalid', item)
+            for (const item of pending.idleJobs) await clean('job', item)
+            for (const item of pending.cleanWorktrees) await clean('worktree', item)
+          } else {
+            await clean(pending.kind, pending.item)
+          }
+          const remaining = item => !completed.has(item)
+          const snap = cleanupState.data
+          const invalidWorkspaces = snap.invalidWorkspaces.filter(remaining)
+          const idleJobs = snap.idleJobs.filter(remaining)
+          const cleanWorktrees = snap.cleanWorktrees.filter(remaining)
           setCleanup({
             acting: false,
-            open: left > 0,
-            error: lastError ? `${t('cleanupFailed')}: ${lastError?.message ?? lastError}` : null,
-            data: { invalidWorkspaces: remainingInvalid, idleJobs: remainingJobs, cleanWorktrees: remainingWorktrees },
+            open: invalidWorkspaces.length + idleJobs.length + cleanWorktrees.length > 0,
+            error: errors.length ? [t('cleanupFailed'), ...errors].join('\n') : null,
+            data: { ...snap, invalidWorkspaces, idleJobs, cleanWorktrees },
           })
-          if (done > 0) flashCleanupNotice(tf('cleanupDone', { n: done }))
+          const done = completed.size - requested
+          if (completed.size) flashCleanupNotice([
+            done ? tf('cleanupDone', { n: done }) : '',
+            requested ? tf('cleanupJobRequested', { n: requested }) : '',
+          ].filter(Boolean).join(' '))
         }
         const requestItemConfirm = (kind, item) => {
           if (closed || cleanupState.acting || !item) return
@@ -467,8 +480,7 @@ window.__ModuleLoader__.load({
           const pending = cleanupState.confirm
           setCleanup({ confirm: null })
           if (!ok || !pending) return
-          if (pending.kind === 'all') void executeCleanupAll()
-          else void executeCleanupItem(pending.kind, pending.item)
+          void executeCleanup(pending)
         }
         ctx.effect(() => () => { closed = true; controller.abort(); cleanupListeners.clear() }, 'workspace-manager: close')
 
@@ -542,15 +554,15 @@ window.__ModuleLoader__.load({
           const total = invalidWorkspaces.length + idleJobs.length + cleanWorktrees.length
           const pending = cu.confirm
           const renderJobDetail = item => h('li', { key: item.jobId },
-            h('div', { className: 'wm-cu-confirm-primary' }, item.label),
-            h('div', { className: 'wm-cu-confirm-sub' },
-              item.sessionTitle ? `${tf('cleanupJobOwner', { title: item.sessionTitle })} · ${item.jobId}` : item.jobId))
+            h('div', { className: 'wm-cu-confirm-primary' }, jobName(item)),
+            h('div', { className: 'wm-cu-confirm-sub' }, `${jobSummary(item)} · ${item.jobId}`))
           const renderInvalidDetail = item => h('li', { key: item.workspaceId },
             h('div', { className: 'wm-cu-confirm-primary' }, item.title),
             h('div', { className: 'wm-cu-confirm-sub' }, `${t(item.status)} · ${item.path}`))
           const renderWorktreeDetail = item => h('li', { key: item.workspaceId },
-            h('div', { className: 'wm-cu-confirm-primary' }, item.path),
-            item.branch ? h('div', { className: 'wm-cu-confirm-sub' }, tf('cleanupWorktreeBranch', { branch: item.branch })) : null)
+            h('div', { className: 'wm-cu-confirm-primary' }, item.title),
+            h('div', { className: 'wm-cu-confirm-sub' },
+              [item.branch ? tf('cleanupWorktreeBranch', { branch: item.branch }) : '', item.path].filter(Boolean).join(' · ')))
           const buildConfirmDialog = () => {
             if (!pending) return null
             if (pending.kind === 'invalid') {
@@ -633,6 +645,7 @@ window.__ModuleLoader__.load({
                 total > 0 ? h(Button, { variant: 'primary', className: 'wm-danger-fill', disabled: cu.acting, onClick: requestCleanupAll }, tf('cleanupAll', { n: total })) : null),
             }, h('div', { className: 'wm-cu' },
               cu.error ? h('p', { className: 'wm-cu-err', role: 'alert' }, cu.error) : null,
+              cu.data.worktreesUnverified ? h('p', { className: 'wm-cu-note' }, t('cleanupUnverified')) : null,
               invalidWorkspaces.length > 0 ? h('div', { className: 'wm-cu-block' },
                 h('div', { className: 'wm-cu-head' },
                   h('button', { type: 'button', className: 'wm-cu-head-btn', 'aria-expanded': openInvalid, onClick: () => setOpenInvalid(v => !v) },
@@ -670,10 +683,10 @@ window.__ModuleLoader__.load({
               idleJobs.length > 0 ? h('div', { className: 'wm-cu-cards' },
                 h('div', { className: 'wm-cu-sub' }, `${t('cleanupGroupJobs')} (${idleJobs.length})`),
                 idleJobs.map(item => {
-                  const subText = item.sessionTitle ? tf('cleanupJobOwner', { title: item.sessionTitle }) : item.jobId
+                  const subText = jobSummary(item)
                   return h('div', { key: item.jobId, className: 'wm-cu-card' },
                     h('div', { className: 'wm-cu-meta' },
-                      h('span', { className: 'wm-cu-name', title: item.label }, item.label),
+                      h('span', { className: 'wm-cu-name', title: jobName(item) }, jobName(item)),
                       h('span', { className: 'wm-cu-sub', title: subText }, subText)),
                     h('button', {
                       type: 'button', className: 'wm-cu-act', disabled: cu.acting,
@@ -939,7 +952,7 @@ window.__ModuleLoader__.load({
           const fallbackPrimaryWs = wsItems.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
           const primaryCwd = state.primaryCwd || fallbackPrimaryWs?.path || ''
           const primaryNorm = normDirPath(primaryCwd)
-          const primaryTitle = fallbackPrimaryWs?.title || dirNameOf(primaryCwd)
+          const primaryTitle = wsItems.find(item => item?.path && normDirPath(item.path) === primaryNorm)?.title || dirNameOf(primaryCwd)
           const attached = Array.isArray(state.projects) ? state.projects : []
           const attachedByNorm = new Map(attached.map(item => [normDirPath(item.path), item]))
           const busy = state.saving || picking
@@ -1210,7 +1223,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'wm-mp-trigger-ico', 'aria-hidden': true }, h(IconComp, { size: 15 })),
           count === 1
             ? h(React.Fragment, null,
-              h('span', { className: 'wm-mp-chip-name' }, projects[0].label || dirNameOf(projects[0].path)),
+              h('span', { className: 'wm-mp-chip-name', title: projects[0].path || projects[0].label }, projects[0].label || dirNameOf(projects[0].path)),
               h('span', { className: 'wm-mp-chip-short' }, tf('mpCountChip', { n: 1 })))
             : count > 1
               ? h('span', { className: 'wm-mp-chip-count' }, tf('mpCountChip', { n: count }))
@@ -1369,8 +1382,8 @@ window.__ModuleLoader__.load({
 .wm-cu-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-cu-item:first-child{border-top:0}
 .wm-cu-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.wm-cu-name{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wm-cu-sub{font-size:11.5px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wm-cu-name{min-width:0;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wm-cu-sub{min-width:0;font-size:11.5px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wm-cu-act{flex:none;min-width:64px;height:26px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .wm-cu-act:disabled{opacity:.5;cursor:default}
 @media (hover:hover){.wm-cu-act:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
@@ -1387,7 +1400,8 @@ window.__ModuleLoader__.load({
 .wm-cu-confirm-paths li+li{margin-top:6px;padding-top:6px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-cu-confirm-primary{font-weight:500;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .wm-cu-confirm-sub{margin-top:1px;font-size:11.5px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
-.wm-cu-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
+.wm-cu-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary);white-space:pre-line;overflow-wrap:anywhere;max-height:24dvh;overflow:auto}
+.wm-cu-card .wm-cu-sub{white-space:normal;overflow-wrap:anywhere}
 .wm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 [data-content-phase=hero] .wm-mp-composer{display:none}
 .wm-mp-trigger{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}

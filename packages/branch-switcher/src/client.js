@@ -25,8 +25,10 @@ window.__ModuleLoader__.load({
       confirmAction: 'Switch branch',
       dirtyWarn: '{n} uncommitted changes in this working tree. Conflicting changes will block switching.',
       dirtyWarnOne: '1 uncommitted change in this working tree. Conflicting changes will block switching.',
-      ahead: '↑{n} ahead',
-      behind: '↓{n} behind',
+      checking: 'Checking working tree and target…', unknown: 'Target comparison unavailable', clean: 'No uncommitted changes',
+      dirtyUnknown: 'Working tree status unknown', acceptUnknown: 'Switch despite unknown status', tvList: 'List branches',
+      ahead: '↑{n} ahead of target',
+      behind: '↓{n} behind target',
       branchSynced: 'Up to date with target',
       hint: 'Switches the shared working directory for all sessions using it.',
       local: 'Local branches only.',
@@ -43,8 +45,10 @@ window.__ModuleLoader__.load({
       confirmAction: '确认切换',
       dirtyWarn: '当前工作区有 {n} 项未提交改动，若与目标分支冲突会阻止切换。',
       dirtyWarnOne: '当前工作区有 1 项未提交改动，若与目标分支冲突会阻止切换。',
-      ahead: '领先 ↑{n}',
-      behind: '落后 ↓{n}',
+      checking: '正在检查工作区并比较目标分支…', unknown: '与目标分支的差异未知', clean: '无未提交改动',
+      dirtyUnknown: '工作区改动未知', acceptUnknown: '接受未知状态并切换', tvList: '列出分支',
+      ahead: '相对目标领先 ↑{n}',
+      behind: '相对目标落后 ↓{n}',
       branchSynced: '与目标分支提交一致',
       hint: '切换当前共享目录的分支，共用该目录的会话会同步变更。',
       local: '仅限已有本地分支。',
@@ -185,40 +189,34 @@ window.__ModuleLoader__.load({
             if (target === listed.current) { close(); return }
             setError(null)
             setWorktreeError(null)
-            const initial = {
-              target,
-              root: listed.root,
-              current: listed.current,
-              dirtyCount: typeof listed.dirtyCount === 'number' ? listed.dirtyCount : 0,
-              ahead: typeof listed.ahead === 'number' ? listed.ahead : 0,
-              behind: typeof listed.behind === 'number' ? listed.behind : 0,
-              checked: false,
-            }
-            setConfirmTarget(initial)
+            const { root, cwd, current } = listed
+            setConfirmTarget({ target, root, cwd, current, checked: false })
             close()
             checkAbort.current?.abort()
             const controller = new AbortController()
             checkAbort.current = controller
             void request(props.sessionId, { action: 'check', branch: target }, controller.signal)
+              .catch(() => null)
               .then(info => {
                 if (!mounted.current || controller.signal.aborted) return
-                setConfirmTarget(prev => (prev && prev.target === target ? {
-                  ...prev,
-                  dirtyCount: typeof info.dirtyCount === 'number' ? info.dirtyCount : prev.dirtyCount,
-                  ahead: typeof info.ahead === 'number' ? info.ahead : prev.ahead,
-                  behind: typeof info.behind === 'number' ? info.behind : prev.behind,
-                  checked: true,
-                } : prev))
+                const valid = info != null && info.root === root && info.cwd === cwd && info.current === current && info.branch === target
+                const compared = valid && info.comparisonAvailable === true
+                  && [info.ahead, info.behind].every(n => Number.isSafeInteger(n) && n >= 0)
+                setConfirmTarget(prev => prev?.target === target ? {
+                  ...prev, checked: true,
+                  dirtyCount: valid ? info.dirtyCount : null,
+                  ahead: compared ? info.ahead : null,
+                  behind: compared ? info.behind : null,
+                } : prev)
               })
-              .catch(() => {})
           }
-          async function switchBranch(target, snapshot = listed) {
-            if (!target || !snapshot || pending || readonly) return
+          async function switchBranch(target, snapshot) {
+            if (!target || !snapshot?.checked || pending || readonly) return
             if (target === snapshot.current) { setConfirmTarget(null); close(); return }
             setPending(true); setError(null)
             let switched = false
             try {
-              const result = await request(props.sessionId, { action: 'switch', branch: target, root: snapshot.root, current: snapshot.current })
+              const result = await request(props.sessionId, { action: 'switch', branch: target, root: snapshot.root, cwd: snapshot.cwd, current: snapshot.current })
               switched = true
               if (mounted.current) setListed(null)
               try {
@@ -275,13 +273,26 @@ window.__ModuleLoader__.load({
               renderBtn({ variant: 'outline', size: 'sm', disabled: pending || loading, onClick: () => void load() }, t('retry'))) : null,
             h('p', { className: 'dbs-hint' }, readonly ? t('readonly') : t('hint')),
             h('p', { className: 'dbs-hint dbs-small' }, t('local')))
-          const fromBranch = confirmTarget ? (confirmTarget.current ?? branch ?? t('detached')) : ''
+          const fromBranch = confirmTarget ? (confirmTarget.current ?? t('detached')) : ''
           const renderTag = (tone, text) => (Tag
             ? h(Tag, { tone }, text)
             : h('span', { className: `dbs-badge is-${tone}` }, text))
-          const dirtyCount = confirmTarget?.dirtyCount ?? 0
-          const aheadCount = confirmTarget?.ahead ?? 0
-          const behindCount = confirmTarget?.behind ?? 0
+          const { dirtyCount, ahead, behind, checked, root, cwd } = confirmTarget ?? {}
+          const unknown = checked && (ahead == null || dirtyCount == null)
+          const directory = cwd && cwd !== root ? `${root} · ${cwd}` : root
+          const status = confirmTarget && h('span', { className: 'dbs-confirm-badges', role: 'status' },
+            !checked ? t('checking') : h(React.Fragment, null,
+              ahead == null ? renderTag('warning', t('unknown')) : null,
+              ahead > 0 ? renderTag('info', t('ahead').replace('{n}', String(ahead))) : null,
+              behind > 0 ? renderTag('warning', t('behind').replace('{n}', String(behind))) : null,
+              ahead === 0 && behind === 0 ? renderTag('quiet', t('branchSynced')) : null,
+              dirtyCount == null ? renderTag('warning', t('dirtyUnknown')) : dirtyCount === 0 ? renderTag('quiet', t('clean'))
+                : h('span', { className: 'dbs-confirm-warn' }, dirtyCount === 1 ? t('dirtyWarnOne') : t('dirtyWarn').replace('{n}', String(dirtyCount)))))
+          const actions = confirmTarget && h(React.Fragment, null,
+            renderBtn({ variant: 'outline', disabled: pending, 'data-modal-autofocus': true, onClick: cancelConfirm }, t('cancel')),
+            unknown && renderBtn({ variant: 'outline', disabled: pending, onClick: () => requestSwitchBranch(confirmTarget.target) }, t('retry')),
+            renderBtn({ variant: 'primary', disabled: pending || !checked, 'aria-busy': pending, onClick: () => void switchBranch(confirmTarget.target, confirmTarget) },
+              pending ? t('switching') : t(unknown ? 'acceptUnknown' : 'confirmAction')))
           const confirmModal = confirmTarget && Modal
             ? h(Modal, {
               open: true,
@@ -290,38 +301,27 @@ window.__ModuleLoader__.load({
               title: t('confirmTitle'),
               description: t('confirmDesc'),
               closeLabel: t('cancel'),
-              footer: h(React.Fragment, null,
-                renderBtn({ variant: 'outline', disabled: pending, 'data-modal-autofocus': true, onClick: cancelConfirm }, t('cancel')),
-                renderBtn({ variant: 'primary', disabled: pending, 'aria-busy': pending, onClick: () => void switchBranch(confirmTarget.target, confirmTarget) }, pending ? t('switching') : t('confirmAction'))),
+              footer: actions,
             }, h('div', { className: 'dbs-confirm' },
+              h('p', { className: 'dbs-hint' }, directory),
               h('div', { className: 'dbs-confirm-route' },
                 h('span', { className: 'dbs-confirm-branch', title: fromBranch }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, fromBranch)),
                 h('span', { className: 'dbs-confirm-arrow', 'aria-hidden': true }, '→'),
-                h('span', { className: 'dbs-confirm-branch is-target', title: confirmTarget.target }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, confirmTarget.target)),
-                (aheadCount > 0 || behindCount > 0 || confirmTarget.checked)
-                  ? h('span', { className: 'dbs-confirm-badges' },
-                    aheadCount > 0 ? renderTag('info', t('ahead').replace('{n}', () => String(aheadCount))) : null,
-                    behindCount > 0 ? renderTag('warning', t('behind').replace('{n}', () => String(behindCount))) : null,
-                    aheadCount === 0 && behindCount === 0 && confirmTarget.checked ? renderTag('quiet', t('branchSynced')) : null)
-                  : null),
-              dirtyCount > 0
-                ? h('p', { className: 'dbs-confirm-warn', role: 'status' },
-                  dirtyCount === 1 ? t('dirtyWarnOne') : t('dirtyWarn').replace('{n}', () => String(dirtyCount)))
-                : null,
+                h('span', { className: 'dbs-confirm-branch is-target', title: confirmTarget.target }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, confirmTarget.target))),
+              status,
               error ? h('p', { className: 'dbs-error', role: 'alert' }, error) : null))
             : null
           const inlineConfirm = confirmTarget && !Modal
             ? h('span', { className: 'dbs-confirm-inline', role: 'group', 'aria-label': t('confirmTitle') },
-              h('span', { className: 'dbs-confirm-inline-label', title: `${fromBranch} → ${confirmTarget.target}` }, `${fromBranch} → ${confirmTarget.target}`),
-              renderBtn({ variant: 'outline', size: 'sm', disabled: pending, onClick: cancelConfirm }, t('cancel')),
-              renderBtn({ variant: 'primary', size: 'sm', disabled: pending, onClick: () => void switchBranch(confirmTarget.target, confirmTarget) }, pending ? t('switching') : t('confirmAction')))
+              h('span', { className: 'dbs-confirm-inline-label', title: directory }, `${directory} · ${fromBranch} → ${confirmTarget.target}`),
+              status, actions)
             : null
           return h('span', { ref: rootRef, className: 'dbs-root', 'data-branch-switcher': '', 'data-compact': compact ? 'true' : undefined },
             h(Tip, { label: readonly ? t('readonly') : `${t('switch')}: ${label}`, side: 'top', disabled: open },
               renderBtn({
                 ref: button, variant: 'ghost', size: 'sm', className: 'dbs-chip', disabled: pending || readonly,
                 'aria-label': `${t('switch')}: ${label}`, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: toggleMenu,
-              }, h(BranchIcon), h('span', { className: 'dbs-label' }, label), h(ChevronDownIcon))),
+              }, h(BranchIcon), h('span', { className: 'dbs-label', title: label }, label), h(ChevronDownIcon))),
             h(Tip, { label: worktreeBlocked ? props.t(`worktree.blocked.${panel.worktree.blocker}`) : t('worktreeHint'), side: 'top' },
               renderBtn({
                 variant: 'ghost', size: 'sm', className: 'dbs-toggle', icon: h(PlusIcon),
@@ -383,7 +383,8 @@ window.__ModuleLoader__.load({
             const count = t('tvCount').replace('{n}', String(payload.branches.length))
             detail = payload.current ? `${payload.current} · ${count}` : count
           }
-          const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
+          const operation = action === 'list' ? t('tvList') : action === 'switch' ? t('switch') : ''
+          const summary = [operation, detail].filter(Boolean).join(' · ')
           const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(inputText || outputText)
@@ -401,7 +402,7 @@ window.__ModuleLoader__.load({
               onToggle: toggle,
               collapsedContent: state === 'preparing' || !summary ? null : h(React.Fragment, null,
                 h('span', { className: 'dbs-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `dbs-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+                h('span', { className: `dbs-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}`, title: summary },
                   h(TextShimmer, null, summary))),
             },
             open ? h('div', { className: 'dbs-tv-body' },
@@ -464,7 +465,7 @@ window.__ModuleLoader__.load({
 .dbs-err-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:4px 0}
 .dbs-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .dbs-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.dbs-done{display:inline-flex;align-items:center;gap:4px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-success-primary);font-size:12px}
+.dbs-done{min-width:0;display:inline-flex;align-items:center;gap:4px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-success-primary);font-size:12px}
 .dbs-confirm{display:flex;flex-direction:column;gap:10px}
 .dbs-confirm-route{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-markdown-code-block)}
 .dbs-confirm-branch{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
@@ -473,9 +474,9 @@ window.__ModuleLoader__.load({
 .dbs-confirm-text{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .dbs-confirm-arrow{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}
 .dbs-confirm-badges{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin-inline-start:auto}
-.dbs-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--dsw-radius-xs,6px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+.dbs-badge{display:inline-flex;align-items:center;flex:none;padding:1px 6px;border-radius:var(--dsw-radius-xs,6px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 .dbs-confirm-warn{margin:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill,var(--dsw-alias-markdown-code-block));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px;overflow-wrap:anywhere}
-.dbs-confirm-inline{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.dbs-confirm-inline{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .dbs-confirm-inline-label{max-width:200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;color:var(--dsw-alias-label-primary)}
 .dbs-root[data-compact="true"]{gap:1px}
 .dbs-root[data-compact="true"] .dbs-chip.dbs-chip{max-width:82px;padding:0 5px;gap:3px;font-size:12px}

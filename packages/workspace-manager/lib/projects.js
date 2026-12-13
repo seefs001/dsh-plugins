@@ -97,6 +97,19 @@ function isValidStoredPath(value) {
     && isAbsolute(value)
 }
 
+export async function resolveSessionCwd(ctx, sessionId, liveSession = null) {
+  const live = liveSession ?? ctx.get?.('sessions')?.get?.(sessionId)
+  if (live) {
+    const cwd = ctx.get?.('workingDirectory')?.get?.(live)
+    if (isValidStoredPath(cwd)) return cwd
+  }
+  const snapshot = await ctx.get?.('sessionQuery')?.readSession?.(sessionId)
+  if (!Array.isArray(snapshot?.events)) return ''
+  const change = snapshot.events.findLast(event => event?.type === 'workspace-root/change')
+  const cwd = change ? change.data?.cwd : snapshot.session?.cwd
+  return isValidStoredPath(cwd) ? cwd : ''
+}
+
 export function normalizeProjectsState(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new TypeError('workspace-manager projects state must be an object')
@@ -334,23 +347,13 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   }
 
   const resolveRawPrimaryCwd = async (sessionId, liveSession = null) => {
-    const live = liveSession ?? ctx.get?.('sessions')?.get?.(sessionId) ?? null
-    if (live) {
-      const fromWd = ctx.get?.('workingDirectory')?.get?.(live)
-      if (typeof fromWd === 'string' && fromWd) return fromWd
-      if (typeof live.header?.cwd === 'string' && live.header.cwd) return live.header.cwd
-    }
+    const cwd = await resolveSessionCwd(ctx, sessionId, liveSession).catch(() => '')
+    if (cwd) return cwd
+    const live = liveSession ?? ctx.get?.('sessions')?.get?.(sessionId)
+    if (isValidStoredPath(live?.header?.cwd)) return live.header.cwd
     const workspaces = ctx.workspaceRegistry?.list?.() ?? []
     const matched = workspaces.find(ws => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(sessionId))
-    if (typeof matched?.path === 'string' && matched.path) return matched.path
-    const query = ctx.get?.('sessionQuery')
-    if (query && typeof query.readSession === 'function') {
-      try {
-        const snap = await query.readSession(sessionId)
-        if (typeof snap?.header?.cwd === 'string' && snap.header.cwd) return snap.header.cwd
-      } catch {}
-    }
-    return ''
+    return isValidStoredPath(matched?.path) ? matched.path : ''
   }
 
   const resolvePrimaryInfo = async (sessionId, liveSession = null) => {

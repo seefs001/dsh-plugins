@@ -161,25 +161,6 @@ function hasStartedTurn(ctx, session, fallbackAgents) {
   return Array.isArray(events) && events.some(event => event.type === 'turn/start')
 }
 
-function parseWorktreeSummary(statusText) {
-  let dirtyCount = 0
-  let ahead = 0
-  let behind = 0
-  for (const line of String(statusText ?? '').split(/\r?\n/)) {
-    if (!line) continue
-    if (line.startsWith('# branch.ab ')) {
-      const match = /\+(\d+)\s+-(\d+)/.exec(line)
-      if (match) {
-        ahead = Number(match[1])
-        behind = Number(match[2])
-      }
-      continue
-    }
-    if (!line.startsWith('# ')) dirtyCount++
-  }
-  return { dirtyCount, ahead, behind }
-}
-
 export class BranchSwitcher {
   constructor(signal, agents) {
     this.signal = signal
@@ -256,21 +237,10 @@ export class BranchSwitcher {
       const ref = result.text.trim()
       return ref.startsWith(LOCAL_HEAD_PREFIX) ? ref.slice(LOCAL_HEAD_PREFIX.length) : null
     }
-    const readStatusSummary = async (targetBranch = null) => {
-      const statusRes = await git(['status', '--porcelain=v2', '--branch'], [0, 1])
-      if (statusRes.exitCode !== 0) return null
-      const summary = parseWorktreeSummary(statusRes.text)
-      if (typeof targetBranch === 'string' && targetBranch && !targetBranch.includes('\0')) {
-        const abRes = await git(['rev-list', '--left-right', '--count', `HEAD...refs/heads/${targetBranch}`], [0, 1, 128])
-        if (abRes.exitCode === 0) {
-          const match = /^(\d+)\s+(\d+)$/.exec(abRes.text.trim())
-          if (match) {
-            summary.ahead = Number(match[1])
-            summary.behind = Number(match[2])
-          }
-        }
-      }
-      return summary
+    const readStatusSummary = async () => {
+      const status = await git(['status', '--porcelain=v2', '--untracked-files=all'], [0, 1])
+      if (status.exitCode !== 0) return null
+      return { dirtyCount: status.text.split(/\r?\n/).filter(line => line && !line.startsWith('# ')).length }
     }
     const root = await resolveWorktreeRoot(git)
     if (args.action === 'list') {
@@ -289,17 +259,22 @@ export class BranchSwitcher {
     if (args.action === 'check') {
       const branch = await current()
       const target = typeof args.branch === 'string' && args.branch && !args.branch.includes('\0') ? args.branch : null
-      const summary = await readStatusSummary(target)
+      const summary = await readStatusSummary()
+      const counts = target && await git(['rev-list', '--left-right', '--count', `HEAD...refs/heads/${target}`, '--'], [0, 1, 128])
+      const match = counts?.exitCode === 0 && /^(\d+)\s+(\d+)$/.exec(counts.text.trim())
       return {
         root,
         cwd,
         current: branch,
         branch: target,
-        ...(summary ?? { dirtyCount: 0, ahead: 0, behind: 0 }),
+        dirtyCount: summary?.dirtyCount ?? null,
+        comparisonAvailable: Boolean(match),
+        ahead: match ? Number(match[1]) : null,
+        behind: match ? Number(match[2]) : null,
       }
     }
     if (typeof args.branch !== 'string' || !args.branch || args.branch.includes('\0')) throw new Error('An existing local branch is required')
-    if (typeof args.root !== 'string' || args.root !== root || !Object.hasOwn(args, 'current')) {
+    if (typeof args.root !== 'string' || args.root !== root || (args.cwd !== undefined && args.cwd !== cwd) || !Object.hasOwn(args, 'current')) {
       throw new Error('Refresh the branch list before switching')
     }
     return agent.runMaintenance(async maintenanceSignal => {

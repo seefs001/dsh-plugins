@@ -137,15 +137,23 @@ window.__ModuleLoader__.load({
                 driveNote: true,
               }
           if (!await askConfirm(confirmPayload)) return []
+          const failures = []
           for (const row of candidates) {
             if (closed) return removedIds
             const current = ctx.workspaces.list.getSnapshot().items.find(item => item.workspaceId === row.workspaceId)
             if (!current) continue
             if (current.path !== row.path) { skipped++; continue }
-            await ctx.workspaces.delete(row.workspaceId)
-            removedIds.push(row.workspaceId)
+            try {
+              await ctx.workspaces.delete(row.workspaceId)
+              removedIds.push(row.workspaceId)
+            } catch (error) {
+              failures.push(`${row.title} · ${row.path}: ${error?.message ?? error}`)
+            }
           }
-          update({ message: summary(tf('removed', { n: removedIds.length })) })
+          update({
+            message: summary(tf('removed', { n: removedIds.length })),
+            error: failures.length ? [t('removeFailed'), ...failures].join('\n') : null,
+          })
           return removedIds
         } catch (error) {
           update({
@@ -257,7 +265,8 @@ window.__ModuleLoader__.load({
         }, [focusIdx])
 
         React.useEffect(() => {
-          if (typeof window === 'undefined' || view.confirm || sortOpen) return undefined
+          const root = pageRef.current
+          if (!root || view.confirm || sortOpen) return undefined
           const onKey = e => {
             if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
             if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -265,8 +274,8 @@ window.__ModuleLoader__.load({
             if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], .ProseMirror, .xterm'))) {
               return
             }
-            const root = pageRef.current
-            if (!root || root.closest('[inert], [hidden], [aria-hidden="true"]') || !root.getClientRects().length) return
+            if (!root.contains(document.activeElement)) return
+            if (root.closest('[inert], [hidden], [aria-hidden="true"]') || !root.getClientRects().length) return
             if ((typeof isBehindModal === 'function' && isBehindModal(root)) || document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) {
               return
             }
@@ -304,12 +313,14 @@ window.__ModuleLoader__.load({
               toggleSelect(row.workspaceId, !selected.has(row.workspaceId), e.shiftKey)
             }
           }
-          window.addEventListener('keydown', onKey)
-          return () => window.removeEventListener('keydown', onKey)
+          root.addEventListener('keydown', onKey)
+          return () => root.removeEventListener('keydown', onKey)
         }, [selectedIds.length, selected, rows, focusIdx, query, disabled, view.confirm, sortOpen, anchorId])
 
-        const removeSelected = async () => {
-          const targets = list.items.filter(item => selected.has(item.workspaceId))
+        const visibleSelected = rows.filter(row => selected.has(row.workspaceId))
+        const hiddenCount = selectedIds.length - visibleSelected.length
+        const removeSelected = async (includeHidden = false) => {
+          const targets = includeHidden ? list.items.filter(row => selected.has(row.workspaceId)) : visibleSelected
           const removed = await run('remove-selected', targets)
           if (removed.length) {
             setSelected(prev => {
@@ -351,7 +362,7 @@ window.__ModuleLoader__.load({
           { key: 'unavailable', label: t('filterUnavailable'), value: counts.unavailable, dot: 'warning', tone: counts.unavailable > 0 ? 'warning' : undefined },
         ]
 
-        return h('section', { className: 'wm-page', ref: pageRef, 'aria-label': t('panel') },
+        return h('section', { className: 'wm-page', ref: pageRef, tabIndex: 0, 'aria-label': t('panel') },
           h('div', { className: 'wm-inner' },
             h('header', { className: 'wm-head' },
               h('div', { className: 'wm-head-copy' },
@@ -411,7 +422,7 @@ window.__ModuleLoader__.load({
                 h(IconWarningTriangleOutlineRegular, { size: 14 }),
                 h('span', { className: 'wm-banner-text' }, tf('invalidFound', { n: counts.invalid }), ' ', t('cleanupHint')))
               : null,
-            view.message && !view.error
+            view.message
               ? h('div', { className: 'wm-banner', role: 'status', 'aria-live': 'polite' },
                 h('span', { className: 'wm-banner-text' }, view.message))
               : null,
@@ -452,13 +463,19 @@ window.__ModuleLoader__.load({
 
             selectedIds.length > 0
               ? h('div', { className: 'wm-batch', role: 'region', 'aria-live': 'polite' },
-                h('span', { className: 'wm-batch-count' }, tf('selectedCount', { n: selectedIds.length })),
+                h('span', { className: 'wm-batch-count' }, hiddenCount
+                  ? tf('selectedScope', { visible: visibleSelected.length, hidden: hiddenCount })
+                  : tf('selectedCount', { n: visibleSelected.length })),
                 h(Button, { size: 'sm', variant: 'ghost', disabled, onClick: () => setSelected(new Set()) }, t('clearSelection')),
+                hiddenCount ? h(Button, {
+                  size: 'sm', variant: 'outline', disabled,
+                  onClick: () => void removeSelected(true),
+                }, tf('removeIncludingHidden', { n: selectedIds.length })) : null,
                 h(Button, {
-                  size: 'sm', variant: 'primary', className: 'wm-danger-fill', disabled,
+                  size: 'sm', variant: 'primary', className: 'wm-danger-fill', disabled: disabled || !visibleSelected.length,
                   icon: h(IconTrashOutlineRegular, { size: 13 }),
                   onClick: () => void removeSelected(),
-                }, tf('removeSelected', { n: selectedIds.length })))
+                }, tf(hiddenCount ? 'removeVisible' : 'removeSelected', { n: visibleSelected.length })))
               : null,
 
             list.phase !== 'ready' && list.state !== 'error'
@@ -601,7 +618,7 @@ window.__ModuleLoader__.load({
 .wm-stat[data-tone=warning] .wm-stat-val{color:var(--dsw-alias-state-warn-primary)}
 .wm-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .wm-banner>svg{flex:none}
-.wm-banner-text{flex:1;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.wm-banner-text{flex:1;min-width:0;white-space:pre-line;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .wm-banner[data-tone=error]{color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger)}
 .wm-banner[data-tone=warn]{background:var(--dsw-alias-state-warn-tertiary)}
 .wm-banner[data-tone=warn]>svg{color:var(--dsw-alias-state-warn-primary)}

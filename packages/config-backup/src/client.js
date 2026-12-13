@@ -4,8 +4,8 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'config-backup'
-    const EN = { panel: 'Config backup', loading: 'Loading…', loadFailed: 'Could not load backup page' }
-    const ZH = { panel: '配置备份', loading: '正在加载…', loadFailed: '加载配置备份页面失败' }
+    const EN = { panel: 'Config backup', loading: 'Loading…', loadFailed: 'Could not load backup page', retry: 'Retry' }
+    const ZH = { panel: '配置备份', loading: '正在加载…', loadFailed: '加载配置备份页面失败', retry: '重试加载' }
 
     function IconArchive({ size = 16 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -102,11 +102,11 @@ window.__ModuleLoader__.load({
         const loadPage = () => {
           if (PageComp) return Promise.resolve(PageComp)
           if (!pagePromise && typeof require.async === 'function') {
-            pagePromise = require.async('./client.page.js').then(mod => {
+            pagePromise = Promise.resolve().then(() => require.async('./client.page.js')).then(mod => {
               const comp = initPage(mod)
               for (const fn of listeners) fn()
               return comp
-            }, err => {
+            }).catch(err => {
               pagePromise = null
               throw err
             })
@@ -116,19 +116,26 @@ window.__ModuleLoader__.load({
         function PageLoader(props) {
           const [err, setErr] = React.useState(null)
           const [, setTick] = React.useState(0)
+          const retry = () => {
+            setErr(null)
+            loadPage()?.catch(() => setErr(t('loadFailed')))
+          }
           React.useEffect(() => {
             const onReady = () => setTick(n => n + 1)
             listeners.add(onReady)
-            if (!PageComp) loadPage()?.catch(e => setErr(e?.message || t('loadFailed')))
+            if (!PageComp) retry()
             return () => { listeners.delete(onReady) }
           }, [])
           if (PageComp) return h(PageComp, props)
-          if (err) return h('div', { style: { padding: 24, color: 'var(--dsw-alias-state-error-primary)' } }, err)
+          if (err) return h('div', { role: 'alert', style: { padding: 24 } }, err, ' ',
+            h(require('@deepseek-ai/dsh-client-ui-primitives').Button, { variant: 'outline', size: 'sm', onClick: retry }, t('retry')))
           return h('div', { style: { padding: 24, color: 'var(--dsw-alias-label-secondary)' } }, t('loading'))
         }
         function LazyConfigBackupPage(props) {
           if (typeof require.syncChunk === 'function') {
-            return initPage(require.syncChunk('./client.page.js'))(props)
+            let mod
+            try { mod = require.syncChunk('./client.page.js') } catch {}
+            if (mod) return initPage(mod)(props)
           }
           return PageComp ? h(PageComp, props) : h(PageLoader, props)
         }

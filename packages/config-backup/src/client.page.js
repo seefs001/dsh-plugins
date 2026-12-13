@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     const {
       Button, Checkbox, Input, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag,
       IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
-      IconDownloadOutlineRegular, IconInfoOutlineRegular, IconRefreshOutlineRegular,
+      IconDownloadOutlineRegular, IconRefreshOutlineRegular,
       IconUploadOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
       exportPlain: '{n} selected · Plaintext',
       exportEncrypted: '{n} selected · Encrypted',
       exporting: 'Exporting…',
-      exportDone: 'Exported {filename} ({size}) — {configs} configs, {domains} domains, {files} home files, {dshFs} DSH-FS files.',
+      exportDone: 'Download started: {filename} ({size}) — {configs} configs, {domains} domains, {files} home files, {dshFs} DSH-FS files.',
       exportFailed: 'Export failed',
       keysCount: '{n} keys',
       secretBadge: '{n} secret',
@@ -119,10 +119,17 @@ window.__ModuleLoader__.load({
       credMergeMeta: 'Key merge: +{added} new · ~{updated} updated · keeps {preserved} local-only (values masked)',
       credReplaceMeta: 'Key replace: +{added} new · ~{updated} updated · -{removed} removed (values masked)',
       credPreservedKeys: 'Local-only keys kept ({n}): {keys}',
-      driftedBadge: 'Changed on disk',
+      driftedBadge: 'Preview expired',
       confirmItemsTitle: 'Items to write ({n})',
-      confirmItemsMore: '…and {n} more items',
-      confirmSnapshotExcludesCreds: 'Automatic safety backup excludes credential files (.credentials.yaml / .env) and plugin secrets. Back them up separately before replacing.',
+      pendingDeletes: 'Deletes local-only records or credential keys · select individually',
+      retry: 'Preview again',
+      back: 'Return to',
+      uncovered: 'Not backed up · excluded',
+      excluded: 'No credentials or secrets',
+      recoverable: 'Restorable from copy',
+      noPrior: 'New · no prior value',
+      missing: '{n} items not backed up and deselected. They may exceed limits, have changed or be unavailable. Cancel to select fewer items or preview again.',
+      confirmSnapshotExcludesCreds: 'I separately backed up any credentials and plugin secrets I need.',
       applyBtn: 'Apply selected ({n})',
       applying: 'Applying…',
       confirmTitle: 'Apply backup to profile “{profile}”?',
@@ -132,13 +139,15 @@ window.__ModuleLoader__.load({
       confirmCredMergeWarn: 'Credential files (.credentials.yaml / .env) will be merged by key: backup keys override matching local keys, and local-only keys are kept.',
       confirmApply: 'Apply restore',
       confirmReplaceApply: 'Replace & overwrite {n} items',
-      confirmSnapshotNote: 'A safety backup of the affected local items will download before anything is replaced.',
-      snapshotSaved: 'Safety backup saved before replace: {filename}',
-      snapshotFailed: 'Safety backup failed, nothing was replaced',
+      confirmSnapshotNote: 'Download of prior values starts before replacement. Credentials and plugin secrets are excluded. Check your downloads.',
+      snapshotStarted: 'Copy download started: {filename}',
+      snapshotFailed: 'Could not prepare or download the copy. Nothing replaced. Try fewer items.',
       cancel: 'Cancel',
       applyDone: 'Restore finished: {applied} applied, {skipped} skipped, {failed} failed.',
-      applyFailed: 'Restore failed',
-      applyStale: '{n} item(s) changed on disk after the preview and were skipped. The preview has been refreshed; review it and apply again.',
+      applyFailed: 'Could not confirm restore. Preview again and verify local values.',
+      applyStale: 'Out of date. Review the latest changes and reselect.',
+      skippedHint: 'Skipped. Check installation and version.',
+      failedHint: 'Write failed. Check permissions and format, then preview again.',
       restartNotice: 'Restart DSH Host to reload in-memory caches for: {items}',
       noDiffMatches: 'No items match the current filter.',
       linesCount: '{n} lines',
@@ -185,7 +194,7 @@ window.__ModuleLoader__.load({
       exportPlain: '已选 {n} 项 · 明文',
       exportEncrypted: '已选 {n} 项 · 加密',
       exporting: '正在导出…',
-      exportDone: '已导出 {filename}（{size}）：{configs} 项配置、{domains} 个数据域、{files} 个全局文件、{dshFs} 个 DSH-FS 文件。',
+      exportDone: '已发起下载： {filename}（{size}）：{configs} 项配置、{domains} 个数据域、{files} 个全局文件、{dshFs} 个 DSH-FS 文件。',
       exportFailed: '导出失败',
       keysCount: '{n} 个配置键',
       secretBadge: '含 {n} 项密钥',
@@ -251,10 +260,17 @@ window.__ModuleLoader__.load({
       credMergeMeta: '按键合并：新增 {added} · 更新 {updated} · 保留本机独有 {preserved}（密钥值已脱敏）',
       credReplaceMeta: '按键替换：新增 {added} · 更新 {updated} · 删除 {removed}（密钥值已脱敏）',
       credPreservedKeys: '保留的本机独有键（{n}）：{keys}',
-      driftedBadge: '磁盘已变更',
+      driftedBadge: '预览已过期',
       confirmItemsTitle: '待写入项目（{n}）',
-      confirmItemsMore: '…其余 {n} 项未列出',
-      confirmSnapshotExcludesCreds: '注意：替换前自动下载的安全备份不包含凭据文件（.credentials.yaml / .env）与插件密钥，如需保留请另行备份。',
+      pendingDeletes: '将删除本机独有记录或凭据键，需单独勾选',
+      retry: '重新预览',
+      back: '退回',
+      uncovered: '未备份，已剔除',
+      excluded: '凭据或密钥不含',
+      recoverable: '可从副本恢复',
+      noPrior: '新增，无旧值',
+      missing: '{n} 项未纳入副本，已取消勾选。可能超出容量、内容已变化或无法完整导出。请取消后分批选择或重新预览。',
+      confirmSnapshotExcludesCreds: '我已另行备份需要保留的凭据和插件密钥。',
       applyBtn: '应用所选恢复 ({n})',
       applying: '正在恢复…',
       confirmTitle: '确认将备份恢复到 “{profile}”？',
@@ -264,13 +280,15 @@ window.__ModuleLoader__.load({
       confirmCredMergeWarn: '将按键合并凭据文件（.credentials.yaml / .env）：备份中的键覆盖本机同名键，本机独有的键会保留。',
       confirmApply: '确认恢复',
       confirmReplaceApply: '覆盖并替换 {n} 项',
-      confirmSnapshotNote: '替换前会先自动下载受影响本机项目的安全备份。',
-      snapshotSaved: '替换前已保存安全备份：{filename}',
-      snapshotFailed: '安全备份失败，未替换任何内容',
+      confirmSnapshotNote: '替换前将发起本机旧值副本下载，不含凭据文件和插件密钥。请核实下载结果。',
+      snapshotStarted: '已发起副本下载：{filename}',
+      snapshotFailed: '无法生成或下载副本，未执行替换。请减少所选项目后重试。',
       cancel: '取消',
       applyDone: '恢复完成：成功 {applied} 项，跳过 {skipped} 项，失败 {failed} 项。',
-      applyFailed: '恢复失败',
-      applyStale: '{n} 项在预览后已被修改，已跳过写入。预览已刷新，请核对后重新恢复。',
+      applyFailed: '无法确认恢复结果，请重新预览并核对本机内容。',
+      applyStale: '预览已过期，请核对最新差异后重新勾选。',
+      skippedHint: '已跳过，请核对插件安装状态和版本。',
+      failedHint: '写入失败，请检查权限和格式后重新预览。',
       restartNotice: '以下项目存在内存缓存，建议重启 DSH Host 使全部状态同步：{items}',
       noDiffMatches: '当前筛选条件下没有匹配项。',
       linesCount: '{n} 行',
@@ -377,20 +395,23 @@ window.__ModuleLoader__.load({
         const [tableMode, setTableMode] = React.useState('merge')
         const [modeMenuOpen, setModeMenuOpen] = React.useState(false)
         const modeBtnRef = React.useRef(null)
-        const [preview, setPreview] = React.useState(null)
+        const [lastPreview, setLastPreview] = React.useState(null)
         const [previewLoading, setPreviewLoading] = React.useState(false)
         const [importError, setImportError] = React.useState('')
         const [importFilter, setImportFilter] = React.useState('all')
         const [expanded, setExpanded] = React.useState(() => new Set())
-        const [impConfigs, setImpConfigs] = React.useState(() => new Set())
-        const [impDomains, setImpDomains] = React.useState(() => new Set())
-        const [impHomeFiles, setImpHomeFiles] = React.useState(() => new Set())
-        const [impDshFs, setImpDshFs] = React.useState(() => new Set())
-        const [impCredentials, setImpCredentials] = React.useState(() => new Set())
-        const [confirmOpen, setConfirmOpen] = React.useState(false)
+        const generation = React.useRef(0)
+        const locked = React.useRef(false)
+        const [selection, setSelection] = React.useState(() => new Set())
+        const [confirmation, setConfirmation] = React.useState(null)
+        const [acknowledged, setAcknowledged] = React.useState(false)
         const [applying, setApplying] = React.useState(false)
         const [applyResult, setApplyResult] = React.useState(null)
         const [driftedKeys, setDriftedKeys] = React.useState(() => new Set())
+        const preview = lastPreview?.generation === generation.current && lastPreview.meta.tableMode === tableMode
+          ? lastPreview : null
+        const isReplace = tableMode === 'replace'
+        const modeLabel = mode => t(mode === 'replace' ? 'tableModeReplace' : 'tableModeMerge')
 
         const loadInventory = React.useCallback(async () => {
           setLoadingInv(true)
@@ -484,158 +505,157 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const fetchPreview = React.useCallback(async (bundleObj, pass, mode, opts = {}) => {
+        const post = (path, data) => apiJson('config-backup/' + path, { method: 'POST', body: JSON.stringify(data) })
+        const groups = [
+          ['config', 'configs', 'Configs'],
+          ['domain', 'domains', 'Domains'],
+          ['homeFile', 'homeFiles', 'HomeFiles'],
+          ['dshFs', 'dshFs', 'DshFs'],
+          ['credential', 'credentials', 'Credentials'],
+        ]
+        const configName = item => item.name && item.name !== item.id ? `${item.name} · ${item.id}` : item.id
+        const rowKey = row => `${row.kind}:${row.id}`
+        const describe = (kind, group, item) => {
+          const id = kind === 'domain' ? item.name : kind === 'dshFs' ? item.relPath : item.id
+          const key = rowKey({ kind, id })
+          const path = item.relPath && `~/.dsh/${kind === 'dshFs' ? 'fs/' : ''}${item.relPath}`
+          const name = kind === 'config' ? configName(item) : [item.plugin, path || id].filter(Boolean).join(' · ')
+          const kd = item.keyDiff
+          const ts = item.tableSummary
+          const removed = ts?.removed || kd?.removedKeys?.length || 0
+          const delta = kd || ts
+            ? `+${ts?.added ?? kd.addedKeys.length} ~${ts?.modified ?? kd.updatedKeys.length}${removed ? ' -' + removed : ''}`
+            : item.lines ? `+${item.added} -${item.removed}` : item.changes?.length ? '~' + (item.changes.length + item.truncated) : ''
+          const actionable = item.status === 'modified' || item.status === 'new'
+          return { kind, id, key, item, group, name, delta, removed, actionable, label: t('stat' + group) + ' · ' + name }
+        }
+
+        const fetchPreview = async (bundle, pass, mode, drifted, fileGeneration) => {
+          const version = fileGeneration ?? ++generation.current
+          setConfirmation(null)
+          setTableMode(mode)
           setPreviewLoading(true)
           setImportError('')
-          if (!opts.keepApplyResult) setApplyResult(null)
+          if (!drifted) setApplyResult(null)
           try {
-            const data = await apiJson('config-backup/preview', {
-              method: 'POST',
-              body: JSON.stringify({ bundle: bundleObj, passphrase: pass, tableMode: mode }),
+            const data = await post('preview', { bundle, passphrase: pass, tableMode: mode })
+            if (version !== generation.current) return
+            if (!data.meta?.reviewId || data.meta.tableMode !== mode || data.meta.credentialMode !== mode) throw new Error()
+            const rows = groups.flatMap(([kind, list, group]) => data[list].map(item => describe(kind, group, item)))
+            const previous = fileGeneration ? null : lastPreview
+            const priorDeletes = new Map(previous?.rows.filter(row => row.removed).map(row => [row.key, row.item.baseSha256]))
+            const next = rows.filter(({ key, item, actionable, removed }) => {
+              if (!actionable || drifted?.has(key)) return false
+              if (!previous) return item.defaultSelected && !removed
+              return selection.has(key) && (!removed || priorDeletes.get(key) === item.baseSha256)
             })
-            setPreview(data)
+            setSelection(new Set(next.map(row => row.key)))
+            setLastPreview({ ...data, rows, generation: version, bundle, pass })
             setNeedsUnlock(false)
-            setImpConfigs(new Set(data.configs.filter(i => i.defaultSelected).map(i => i.id)))
-            setImpDomains(new Set(data.domains.filter(i => i.defaultSelected).map(i => i.name)))
-            setImpHomeFiles(new Set(data.homeFiles.filter(i => i.defaultSelected).map(i => i.id)))
-            setImpDshFs(new Set((data.dshFs ?? []).filter(i => i.defaultSelected).map(i => i.relPath)))
-            setImpCredentials(new Set())
-            if (opts.expandKeys && opts.expandKeys.size > 0) setExpanded(new Set(opts.expandKeys))
-            else setExpanded(new Set())
-            if (!opts.keepApplyResult) setDriftedKeys(new Set())
+            setExpanded(new Set(drifted))
+            setDriftedKeys(new Set(drifted))
+            if (drifted?.size || mode === 'replace') setImportFilter('all')
           } catch (error) {
-            if (error.code === 'PASSPHRASE_REQUIRED' || error.code === 'WRONG_PASSPHRASE') {
-              setNeedsUnlock(true)
-            }
-            setImportError(`${t('previewFailed')}: ${error.message}`)
+            if (version !== generation.current) return
+            if (error.code === 'PASSPHRASE_REQUIRED' || error.code === 'WRONG_PASSPHRASE') setNeedsUnlock(true)
+            setImportError(t('previewFailed'))
           } finally {
-            setPreviewLoading(false)
+            if (version === generation.current) setPreviewLoading(false)
           }
-        }, [])
+        }
 
         const handleBackupFile = async file => {
-          if (!file) return
+          if (!file || locked.current) return
+          const version = ++generation.current
           setImportError('')
           setApplyResult(null)
-          setDriftedKeys(new Set())
-          setPreview(null)
+          setConfirmation(null)
+          setLastPreview(null)
+          setSelection(new Set())
+          setImportFilter('all')
+          setRawBundle(null)
+          setNeedsUnlock(false)
+          setPreviewLoading(true)
           setUnlockPass('')
           setImportFilename(file.name)
-          let parsed
           try {
-            parsed = JSON.parse(await file.text())
+            const parsed = JSON.parse(await file.text())
+            if (version !== generation.current) return
+            if (!parsed || typeof parsed !== 'object') throw new Error()
+            setRawBundle(parsed)
+            if (parsed.encrypted === true) setNeedsUnlock(true)
+            else await fetchPreview(parsed, '', tableMode, null, version)
           } catch {
-            setImportError(t('invalidFile'))
-            setRawBundle(null)
-            setNeedsUnlock(false)
-            return
-          }
-          setRawBundle(parsed)
-          if (parsed?.encrypted === true) {
-            setNeedsUnlock(true)
-            return
-          }
-          setNeedsUnlock(false)
-          await fetchPreview(parsed, '', tableMode)
-        }
-
-        const handleTableModeChange = async nextMode => {
-          setTableMode(nextMode)
-          if (rawBundle && preview) {
-            await fetchPreview(rawBundle, unlockPass, nextMode)
+            if (version === generation.current) setImportError(t('invalidFile'))
+          } finally {
+            if (version === generation.current) setPreviewLoading(false)
           }
         }
 
-        const selectedImportCount = impConfigs.size + impDomains.size + impHomeFiles.size + impDshFs.size + impCredentials.size
-        const isReplace = tableMode === 'replace'
-        const replaceCount = !preview ? 0
-          : preview.configs.filter(i => impConfigs.has(i.id) && i.status === 'modified').length
-            + preview.homeFiles.filter(i => impHomeFiles.has(i.id) && i.status === 'modified').length
-            + (preview.dshFs ?? []).filter(i => impDshFs.has(i.relPath) && i.status === 'modified').length
-            + (preview.credentials ?? []).filter(i => impCredentials.has(i.id) && i.status === 'modified').length
-            + preview.domains.filter(i => impDomains.has(i.name)).reduce((n, i) => n + (i.tableSummary
-              ? i.tableSummary.modified + i.tableSummary.removed
-              : i.status === 'modified' ? 1 : 0), 0)
+        const setBusy = busy => {
+          locked.current = busy
+          setApplying(busy)
+        }
+
+        const prepare = async () => {
+          if (locked.current || !preview || preview.generation !== generation.current || !selection.size) return
+          setBusy(true)
+          setImportError('')
+          setApplyResult(null)
+          setAcknowledged(false)
+          try {
+            const rows = preview.rows.filter(row => selection.has(row.key))
+            const request = {
+              bundle: preview.bundle, passphrase: preview.pass, tableMode, reviewId: preview.meta.reviewId,
+              selection: rows.map(({ kind, id, item }) => ({ kind, id, baseSha256: item.baseSha256 })),
+            }
+            const snapshot = isReplace ? await post('export', { ...request, prepareReplacement: true }) : null
+            if (preview.generation !== generation.current) return
+            if (isReplace && !snapshot?.snapshotToken) throw new Error()
+            const missing = new Set(snapshot?.missing)
+            const next = new Set(rows.filter(row => !missing.has(row.key)).map(row => row.key))
+            request.selection = request.selection.filter(row => next.has(rowKey(row)))
+            request.snapshotToken = snapshot?.snapshotToken
+            setSelection(next)
+            setConfirmation({ preview, rows, request, selection: next, snapshot })
+          } catch {
+            setImportError(t('snapshotFailed'))
+          } finally {
+            setBusy(false)
+          }
+        }
 
         const runApply = async () => {
-          if (!rawBundle) return
-          setConfirmOpen(false)
-          setApplying(true)
-          setImportError('')
-          let safetyFile = null
-          if (isReplace) {
-            try {
-              const snapshot = await apiJson('config-backup/export', {
-                method: 'POST',
-                body: JSON.stringify({
-                  configIds: [...impConfigs],
-                  domainNames: [...impDomains],
-                  homeFileIds: [...impHomeFiles],
-                  dshFsPaths: [...impDshFs],
-                  credentialIds: [],
-                  includeSecrets: false,
-                  includeCredentials: false,
-                  normalizeHome: true,
-                  passphrase: '',
-                }),
-              })
+          if (locked.current || !preview || preview.generation !== generation.current || confirmation?.preview !== preview
+            || confirmation.selection !== selection || !selection.size || (confirmation.snapshot?.separate.length && !acknowledged)) return
+          const { request, rows, snapshot } = confirmation
+          setConfirmation(null)
+          setBusy(true)
+          let safetyFile
+          try {
+            if (snapshot && Object.values(snapshot.stats).some(Boolean)) {
               downloadBundle(snapshot)
               safetyFile = snapshot.filename
-            } catch (error) {
-              setImportError(`${t('snapshotFailed')}: ${error.message}`)
-              setApplying(false)
-              return
             }
+          } catch {
+            setImportError(t('snapshotFailed'))
+            setBusy(false)
+            return
           }
           try {
-            const result = await apiJson('config-backup/apply', {
-              method: 'POST',
-              body: JSON.stringify({
-                bundle: rawBundle,
-                passphrase: unlockPass,
-                tableMode,
-                configIds: [...impConfigs],
-                domainNames: [...impDomains],
-                homeFileIds: [...impHomeFiles],
-                dshFsPaths: [...impDshFs],
-                credentialIds: [...impCredentials],
-                expectedHashes: {
-                  homeFiles: Object.fromEntries((preview?.homeFiles ?? [])
-                    .filter(i => impHomeFiles.has(i.id) && Object.hasOwn(i, 'baseSha256'))
-                    .map(i => [i.id, i.baseSha256])),
-                  dshFs: Object.fromEntries((preview?.dshFs ?? [])
-                    .filter(i => impDshFs.has(i.relPath) && Object.hasOwn(i, 'baseSha256'))
-                    .map(i => [i.relPath, i.baseSha256])),
-                  credentials: Object.fromEntries((preview?.credentials ?? [])
-                    .filter(i => impCredentials.has(i.id) && Object.hasOwn(i, 'baseSha256'))
-                    .map(i => [i.id, i.baseSha256])),
-                },
-              }),
-            })
-            setApplyResult({ ...result, safetyFile })
-            const staleRows = (result.results ?? []).filter(r => r.status === 'stale')
-            const nextDrifted = new Set(staleRows.map(r => `${r.kind}:${r.id}`))
-            const expandDrifted = new Set(staleRows.map(r => (
-              r.kind === 'homeFile'
-                ? `file:${r.id}`
-                : r.kind === 'dshFs'
-                  ? `dshfs:${r.id}`
-                  : r.kind === 'credential'
-                    ? `cred:${r.id}`
-                    : ''
-            )).filter(Boolean))
-            setDriftedKeys(nextDrifted)
-            await Promise.all([
-              loadInventory(),
-              fetchPreview(rawBundle, unlockPass, tableMode, { keepApplyResult: true, expandKeys: expandDrifted }),
-            ])
-          } catch (error) {
-            setImportError(`${t('applyFailed')}: ${error.message}`)
+            const result = await post('apply', request)
+            const labels = new Map(rows.map(row => [row.key, row.label]))
+            const issues = result.results.filter(r => r.status !== 'applied').map(r => ({ ...r, label: labels.get(rowKey(r)) }))
+            setApplyResult({ ...result, issues, safetyFile })
+            const stale = new Set(issues.filter(r => r.status === 'stale').map(rowKey))
+            await Promise.all([loadInventory(), fetchPreview(preview.bundle, preview.pass, tableMode, stale)])
+          } catch {
+            generation.current++
+            setImportError(t('applyFailed'))
           } finally {
-            setApplying(false)
+            setBusy(false)
           }
         }
-
         const matchesFilter = item => {
           if (importFilter === 'all') return true
           if (importFilter === 'actionable') return item.status === 'new' || item.status === 'modified'
@@ -805,13 +825,13 @@ window.__ModuleLoader__.load({
                   const checked = selConfigs.has(item.id)
                   return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined },
                     h('div', { className: 'cb-row-main' },
-                      h(Checkbox, { checked, label: h('span', { className: 'cb-sr-only' }, item.id), onChange: next => toggleSet(setSelConfigs, item.id, next) }),
+                      h(Checkbox, { checked, label: h('span', { className: 'cb-sr-only' }, configName(item)), onChange: next => toggleSet(setSelConfigs, item.id, next) }),
                       h('div', { className: 'cb-row-copy' },
                         h('div', { className: 'cb-row-top' },
-                          h('span', { className: 'cb-row-name' }, item.id),
+                          h('span', { className: 'cb-row-name' }, configName(item)),
                           h(Tag, { tone: 'quiet' }, tf('keysCount', { n: item.keys.length })),
                           item.secretCount > 0 ? h(Tag, { tone: 'warning' }, tf('secretBadge', { n: item.secretCount })) : null),
-                        h('div', { className: 'cb-row-sub cb-mono' }, `${item.name} · ${item.keys.join(', ')}`)),
+                        h('div', { className: 'cb-row-sub cb-mono' }, item.keys.join(', '))),
                       h('span', { className: 'cb-note' }, formatBytes(item.bytes))))
                 }))),
 
@@ -994,14 +1014,54 @@ window.__ModuleLoader__.load({
               }, exporting ? t('exporting') : t('exportBtn'))))
         }
 
-        const renderImportTab = () => {
-          const filteredConfigs = (preview?.configs ?? []).filter(matchesFilter)
-          const filteredDomains = (preview?.domains ?? []).filter(matchesFilter)
-          const filteredHomeFiles = (preview?.homeFiles ?? []).filter(matchesFilter)
-          const filteredDshFs = (preview?.dshFs ?? []).filter(matchesFilter)
-          const filteredCredentials = (preview?.credentials ?? []).filter(matchesFilter)
-          const totalFiltered = filteredConfigs.length + filteredDomains.length + filteredHomeFiles.length + filteredDshFs.length + filteredCredentials.length
+        const renderRow = ({ key, name, label, item, delta, actionable, removed, kind }) => {
+          const checked = selection.has(key)
+          const open = expanded.has(key)
+          const stale = driftedKeys.has(key)
+          const kd = item.keyDiff
+          const changes = kd ? kd.addedKeys.length + kd.updatedKeys.length + kd.removedKeys.length
+            : item.changes?.length ?? item.lines?.length
+          let sub = item.reason
+          if (!sub && kind === 'credential') {
+            sub = isReplace && kd
+              ? tf('credReplaceMeta', { added: kd.addedKeys.length, updated: kd.updatedKeys.length, removed })
+              : item.mergeSummary ? tf('credMergeMeta', item.mergeSummary)
+                : tf('credMeta', { local: item.currentLines, backup: item.backupLines })
+          }
+          return h('li', { key, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': !actionable || undefined, 'data-drifted': stale || undefined },
+            h('div', { className: 'cb-row-main' },
+              h(Checkbox, {
+                checked, disabled: applying || !actionable,
+                label: h('span', { className: 'cb-sr-only' }, name),
+                onChange: next => toggleSet(setSelection, key, next),
+              }),
+              h('div', { className: 'cb-row-copy' },
+                h('div', { className: 'cb-row-top' },
+                  h('span', { className: 'cb-row-name' }, removed ? label : name),
+                  h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
+                  stale ? h(Tag, { tone: 'warning' }, t('driftedBadge')) : null,
+                  delta ? h(Tag, { tone: 'quiet' }, delta) : null,
+                  item.preservedSecrets > 0 ? h(Tag, { tone: 'quiet' }, tf('preservedSecrets', { n: item.preservedSecrets })) : null,
+                  item.restartRecommended && actionable ? h(Tag, { tone: 'outline' }, t('restartBadge')) : null),
+                sub ? h('div', { className: 'cb-row-sub' }, sub) : null),
+              changes || kd?.preservedKeys.length
+                ? h('div', { className: 'cb-row-right' },
+                  h(Button, {
+                    size: 'sm', variant: 'ghost',
+                    icon: h(open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
+                    onClick: () => toggleExpand(key),
+                  }, open ? t('hideDiff') : t('showDiff') + (changes ? ' (' + (changes + (item.truncated || 0)) + ')' : '')))
+                : null),
+            !open ? null : kd ? renderCredKeyDiff(kd)
+              : item.lines ? renderTextDiff(item.lines, item.truncated)
+                : item.changes ? renderDiffLines(item.changes, item.truncated) : null)
+        }
 
+        const renderImportTab = () => {
+          const filtered = (preview?.rows ?? []).filter(row => matchesFilter(row.item))
+          const section = (key, rows) => rows.length ? h('section', { key, className: 'cb-card' },
+            h('h2', { className: 'cb-card-title' }, t(key)),
+            h('ul', { className: 'cb-list' }, rows.map(renderRow))) : null
           return h(React.Fragment, null,
             h('input', {
               ref: fileInputRef,
@@ -1040,7 +1100,7 @@ window.__ModuleLoader__.load({
                     preview?.meta?.encrypted || rawBundle?.encrypted ? h(Tag, { tone: 'warning' }, t('encryptedTag')) : null,
                     preview?.meta?.options?.includeSecrets === false ? h(Tag, { tone: 'quiet' }, t('redactedTag')) : null),
                   h('div', { className: 'cb-card-actions' },
-                    h(Button, { size: 'sm', variant: 'outline', onClick: () => fileInputRef.current?.click() }, t('changeFile')))),
+                    h(Button, { size: 'sm', variant: 'outline', disabled: applying, onClick: () => fileInputRef.current?.click() }, t('changeFile')))),
                 preview?.meta
                   ? h('p', { className: 'cb-note' }, tf('sourceMeta', {
                     profile: preview.meta.source?.profile ?? '?',
@@ -1059,11 +1119,12 @@ window.__ModuleLoader__.load({
                     type: 'password',
                     className: 'cb-unlock-input',
                     value: unlockPass,
+                    disabled: previewLoading,
                     placeholder: t('unlockPlaceholder'),
                     'aria-label': t('unlockPlaceholder'),
                     onChange: event => setUnlockPass(event.target.value),
                     onKeyDown: event => {
-                      if (!event.nativeEvent?.isComposing && event.keyCode !== 229 && event.key === 'Enter' && unlockPass) {
+                      if (!event.nativeEvent?.isComposing && event.keyCode !== 229 && event.key === 'Enter' && unlockPass && !previewLoading) {
                         void fetchPreview(rawBundle, unlockPass, tableMode)
                       }
                     },
@@ -1078,38 +1139,34 @@ window.__ModuleLoader__.load({
             importError
               ? h('div', { className: 'cb-banner', 'data-tone': 'error', role: 'alert' },
                 h(IconWarningTriangleOutlineRegular, { size: 15 }),
-                h('span', { className: 'cb-banner-text' }, importError))
+                h('div', { className: 'cb-banner-text' },
+                  h('div', null, importError),
+                  rawBundle && !needsUnlock ? h(Button, {
+                    variant: 'outline', size: 'sm', disabled: applying || previewLoading,
+                    onClick: () => void fetchPreview(rawBundle, unlockPass, tableMode),
+                  }, t('retry') + ' · ' + modeLabel(tableMode)) : null,
+                  lastPreview && lastPreview.meta.tableMode !== tableMode ? h(Button, {
+                    variant: 'ghost', size: 'sm', disabled: applying || previewLoading,
+                    onClick: () => void fetchPreview(lastPreview.bundle, lastPreview.pass, lastPreview.meta.tableMode),
+                  }, t('back') + ' · ' + modeLabel(lastPreview.meta.tableMode)) : null))
               : null,
 
             applyResult
-              ? h('div', { className: 'cb-banner', 'data-tone': applyResult.failed > 0 || applyResult.stale > 0 ? 'warn' : 'success', role: 'status' },
-                applyResult.failed > 0 || applyResult.stale > 0
-                  ? h(IconWarningTriangleOutlineRegular, { size: 15 })
-                  : h(IconCheckOutlineRegular, { size: 15 }),
+              ? h('div', { className: 'cb-banner', 'data-tone': applyResult.issues.length ? 'warn' : 'success', role: 'status' },
+                h(applyResult.issues.length ? IconWarningTriangleOutlineRegular : IconCheckOutlineRegular, { size: 15 }),
                 h('div', { className: 'cb-banner-text' },
                   h('div', null, tf('applyDone', {
                     applied: applyResult.applied,
-                    skipped: applyResult.skipped,
+                    skipped: applyResult.skipped + applyResult.stale,
                     failed: applyResult.failed,
                   })),
-                  applyResult.stale > 0
-                    ? h('div', { style: { marginTop: 4 } }, tf('applyStale', { n: applyResult.stale }))
-                    : null,
-                  applyResult.safetyFile
-                    ? h('div', { style: { marginTop: 4 } }, tf('snapshotSaved', { filename: applyResult.safetyFile }))
-                    : null,
-                  applyResult.restartRecommended
-                    ? h('div', { style: { marginTop: 4 } }, tf('restartNotice', { items: applyResult.restartItems.join(', ') }))
-                    : null,
-                  applyResult.results.some(r => r.status === 'failed' || r.status === 'stale')
-                    ? h('div', { className: 'cb-results' },
-                      applyResult.results.filter(r => r.status === 'failed' || r.status === 'stale').map(r =>
-                        h('div', { key: `${r.kind}:${r.id}`, className: 'cb-result-line' },
-                          h(Tag, { tone: r.status === 'stale' ? 'warning' : 'danger' }, r.id),
-                          h('span', null, r.message))))
-                    : null))
+                  applyResult.safetyFile ? h('div', null, tf('snapshotStarted', { filename: applyResult.safetyFile })) : null,
+                  applyResult.restartRecommended ? h('div', null, tf('restartNotice', { items: applyResult.restartItems.join(', ') })) : null,
+                  h('div', { className: 'cb-results' }, applyResult.issues.map(r =>
+                    h('div', { key: rowKey(r), className: 'cb-result-line' },
+                      h('span', null, r.label),
+                      h('span', null, t(r.status === 'stale' ? 'applyStale' : r.status === 'skipped' ? 'skippedHint' : 'failedHint')))))))
               : null,
-
             previewLoading && !preview
               ? h('div', { className: 'cb-empty', role: 'status' },
                 h(StateDot, { state: 'ongoing', size: 16 }),
@@ -1159,225 +1216,31 @@ window.__ModuleLoader__.load({
                         ],
                         onSelect: nextMode => {
                           setModeMenuOpen(false)
-                          if (nextMode !== tableMode) void handleTableModeChange(nextMode)
+                          if (!locked.current && nextMode !== tableMode) void fetchPreview(rawBundle, unlockPass, nextMode)
                         },
                         onClose: () => setModeMenuOpen(false),
                       })
                       : null,
                     h(Button, {
-                      size: 'sm',
-                      variant: 'ghost',
-                      onClick: () => {
-                        setImpConfigs(new Set(preview.configs.filter(i => i.defaultSelected).map(i => i.id)))
-                        setImpDomains(new Set(preview.domains.filter(i => i.defaultSelected).map(i => i.name)))
-                        setImpHomeFiles(new Set(preview.homeFiles.filter(i => i.defaultSelected).map(i => i.id)))
-                        setImpDshFs(new Set((preview.dshFs ?? []).filter(i => i.defaultSelected).map(i => i.relPath)))
-                      },
-                    }, t('selectChanged')),
+                      size: 'sm', variant: 'ghost', disabled: applying,
+                      onClick: () => void fetchPreview(preview.bundle, preview.pass, tableMode),
+                    }, t('retry')),
                     h(Button, {
-                      size: 'sm',
-                      variant: 'ghost',
-                      onClick: () => {
-                        setImpConfigs(new Set())
-                        setImpDomains(new Set())
-                        setImpHomeFiles(new Set())
-                        setImpDshFs(new Set())
-                        setImpCredentials(new Set())
-                      },
-                    }, t('clearAll')))),
+                      size: 'sm', variant: 'ghost', disabled: applying,
+                      onClick: () => setSelection(new Set(preview.rows.filter(r => r.item.defaultSelected && !r.removed).map(r => r.key))),
+                    }, t('selectChanged')),
+                    h(Button, { size: 'sm', variant: 'ghost', disabled: applying, onClick: () => setSelection(new Set()) }, t('clearAll')))),
 
-                totalFiltered === 0
-                  ? h('div', { className: 'cb-empty' }, h('p', null, t('noDiffMatches')))
-                  : null,
-
-                filteredConfigs.length > 0
-                  ? h('section', { className: 'cb-card' },
-                    h('h2', { className: 'cb-card-title' }, t('sectionConfigs')),
-                    h('ul', { className: 'cb-list' }, filteredConfigs.map(item => {
-                      const disabled = item.status === 'uninstalled' || item.status === 'incompatible'
-                      const checked = !disabled && impConfigs.has(item.id)
-                      const expKey = `cfg:${item.id}`
-                      const isOpen = expanded.has(expKey)
-                      return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined },
-                        h('div', { className: 'cb-row-main' },
-                          h(Checkbox, { checked, disabled, label: h('span', { className: 'cb-sr-only' }, item.id), onChange: next => toggleSet(setImpConfigs, item.id, next) }),
-                          h('div', { className: 'cb-row-copy' },
-                            h('div', { className: 'cb-row-top' },
-                              h('span', { className: 'cb-row-name' }, item.id),
-                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
-                              item.preservedSecrets > 0 ? h(Tag, { tone: 'quiet' }, tf('preservedSecrets', { n: item.preservedSecrets })) : null),
-                            h('div', { className: 'cb-row-sub cb-mono' }, item.reason ? `${item.name} · ${item.reason}` : item.name)),
-                          item.changes.length > 0
-                            ? h('div', { className: 'cb-row-right' },
-                              h(Button, {
-                                size: 'sm',
-                                variant: 'ghost',
-                                icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
-                                onClick: () => toggleExpand(expKey),
-                              }, isOpen ? t('hideDiff') : `${t('showDiff')} (${item.changes.length + item.truncated})`))
-                            : null),
-                        isOpen && item.changes.length > 0 ? renderDiffLines(item.changes, item.truncated) : null)
-                    })))
-                  : null,
-
-                filteredDomains.length > 0
-                  ? h('section', { className: 'cb-card' },
-                    h('h2', { className: 'cb-card-title' }, t('sectionDomains')),
-                    h('ul', { className: 'cb-list' }, filteredDomains.map(item => {
-                      const disabled = item.status === 'uninstalled' || item.status === 'incompatible'
-                      const checked = !disabled && impDomains.has(item.name)
-                      const expKey = `dom:${item.name}`
-                      const isOpen = expanded.has(expKey)
-                      const ts = item.tableSummary
-                      const tableDelta = ts && (ts.added || ts.modified || ts.removed)
-                        ? `+${ts.added} ~${ts.modified}${ts.removed ? ` -${ts.removed}` : ''}`
-                        : null
-                      return h('li', { key: item.name, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined },
-                        h('div', { className: 'cb-row-main' },
-                          h(Checkbox, { checked, disabled, label: h('span', { className: 'cb-sr-only' }, item.name), onChange: next => toggleSet(setImpDomains, item.name, next) }),
-                          h('div', { className: 'cb-row-copy' },
-                            h('div', { className: 'cb-row-top' },
-                              h('span', { className: 'cb-row-name' }, item.name),
-                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
-                              tableDelta ? h(Tag, { tone: 'quiet' }, tableDelta) : null,
-                              item.restartRecommended && !disabled ? h(Tag, { tone: 'outline' }, t('restartBadge')) : null),
-                            item.reason ? h('div', { className: 'cb-row-sub' }, item.reason) : null),
-                          item.changes.length > 0
-                            ? h('div', { className: 'cb-row-right' },
-                              h(Button, {
-                                size: 'sm',
-                                variant: 'ghost',
-                                icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
-                                onClick: () => toggleExpand(expKey),
-                              }, isOpen ? t('hideDiff') : `${t('showDiff')} (${item.changes.length + item.truncated})`))
-                            : null),
-                        isOpen && item.changes.length > 0 ? renderDiffLines(item.changes, item.truncated) : null)
-                    })))
-                  : null,
-
-                filteredHomeFiles.length > 0
-                  ? h('section', { className: 'cb-card' },
-                    h('h2', { className: 'cb-card-title' }, t('sectionHomeFiles')),
-                    h('ul', { className: 'cb-list' }, filteredHomeFiles.map(item => {
-                      const checked = impHomeFiles.has(item.id)
-                      const expKey = `file:${item.id}`
-                      const isOpen = expanded.has(expKey)
-                      const isDrifted = driftedKeys.has(`homeFile:${item.id}`)
-                      return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined, 'data-drifted': isDrifted || undefined },
-                        h('div', { className: 'cb-row-main' },
-                          h(Checkbox, { checked, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/${item.relPath}`), onChange: next => toggleSet(setImpHomeFiles, item.id, next) }),
-                          h('div', { className: 'cb-row-copy' },
-                            h('div', { className: 'cb-row-top' },
-                              h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/${item.relPath}`),
-                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
-                              isDrifted ? h(Tag, { tone: 'warning' }, t('driftedBadge')) : null,
-                              item.added || item.removed ? h(Tag, { tone: 'quiet' }, `+${item.added} -${item.removed}`) : null)),
-                          item.lines.length > 0
-                            ? h('div', { className: 'cb-row-right' },
-                              h(Button, {
-                                size: 'sm',
-                                variant: 'ghost',
-                                icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
-                                onClick: () => toggleExpand(expKey),
-                              }, isOpen ? t('hideDiff') : t('showDiff')))
-                            : null),
-                        isOpen && item.lines.length > 0 ? renderTextDiff(item.lines, item.truncated) : null)
-                    })))
-                  : null,
-
-                filteredDshFs.length > 0
-                  ? h('section', { className: 'cb-card' },
-                    h('h2', { className: 'cb-card-title' }, t('sectionDshFs')),
-                    h('ul', { className: 'cb-list' }, filteredDshFs.map(item => {
-                      const disabled = item.status === 'uninstalled' || item.status === 'incompatible'
-                      const checked = !disabled && impDshFs.has(item.relPath)
-                      const expKey = `dshfs:${item.relPath}`
-                      const isOpen = expanded.has(expKey)
-                      const isDrifted = driftedKeys.has(`dshFs:${item.relPath}`)
-                      return h('li', { key: item.relPath, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined, 'data-drifted': isDrifted || undefined },
-                        h('div', { className: 'cb-row-main' },
-                          h(Checkbox, { checked, disabled, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/fs/${item.relPath}`), onChange: next => toggleSet(setImpDshFs, item.relPath, next) }),
-                          h('div', { className: 'cb-row-copy' },
-                            h('div', { className: 'cb-row-top' },
-                              h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/fs/${item.relPath}`),
-                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
-                              isDrifted ? h(Tag, { tone: 'warning' }, t('driftedBadge')) : null,
-                              item.plugin && item.plugin !== 'unknown' ? h(Tag, { tone: 'quiet' }, item.plugin) : null,
-                              item.added || item.removed ? h(Tag, { tone: 'quiet' }, `+${item.added} -${item.removed}`) : null),
-                            item.reason ? h('div', { className: 'cb-row-sub' }, item.reason) : null),
-                          item.lines.length > 0
-                            ? h('div', { className: 'cb-row-right' },
-                              h(Button, {
-                                size: 'sm',
-                                variant: 'ghost',
-                                icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
-                                onClick: () => toggleExpand(expKey),
-                              }, isOpen ? t('hideDiff') : t('showDiff')))
-                            : null),
-                        isOpen && item.lines.length > 0 ? renderTextDiff(item.lines, item.truncated) : null)
-                    })))
-                  : null,
-
-                filteredCredentials.length > 0
-                  ? h('section', { className: 'cb-card' },
-                    h('h2', { className: 'cb-card-title' }, t('sectionCredentials')),
-                    h('ul', { className: 'cb-list' }, filteredCredentials.map(item => {
-                      const disabled = item.status === 'incompatible'
-                      const checked = !disabled && impCredentials.has(item.id)
-                      const expKey = `cred:${item.id}`
-                      const isOpen = expanded.has(expKey)
-                      const isDrifted = driftedKeys.has(`credential:${item.id}`)
-                      const kd = item.keyDiff
-                      const keyChangesCount = kd
-                        ? (kd.addedKeys?.length ?? 0) + (kd.updatedKeys?.length ?? 0) + (kd.removedKeys?.length ?? 0)
-                        : 0
-                      const hasKeyDiff = Boolean(kd && (keyChangesCount > 0 || (kd.preservedKeys?.length ?? 0) > 0))
-                      const credSub = item.reason
-                        ? item.reason
-                        : item.mode === 'replace' && kd
-                          ? tf('credReplaceMeta', {
-                            added: kd.addedKeys?.length ?? 0,
-                            updated: kd.updatedKeys?.length ?? 0,
-                            removed: kd.removedKeys?.length ?? 0,
-                          })
-                          : item.mergeSummary
-                            ? tf('credMergeMeta', item.mergeSummary)
-                            : tf('credMeta', { local: item.currentLines, backup: item.backupLines })
-                      return h('li', { key: item.id, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined, 'data-drifted': isDrifted || undefined },
-                        h('div', { className: 'cb-row-main' },
-                          h(Checkbox, { checked, disabled, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/${item.relPath}`), onChange: next => toggleSet(setImpCredentials, item.id, next) }),
-                          h('div', { className: 'cb-row-copy' },
-                            h('div', { className: 'cb-row-top' },
-                              h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/${item.relPath}`),
-                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
-                              isDrifted ? h(Tag, { tone: 'warning' }, t('driftedBadge')) : null,
-                              kd && keyChangesCount > 0
-                                ? h(Tag, { tone: 'quiet' }, `+${kd.addedKeys?.length ?? 0} ~${kd.updatedKeys?.length ?? 0}${kd.removedKeys?.length ? ` -${kd.removedKeys.length}` : ''}`)
-                                : null),
-                            h('div', { className: 'cb-row-sub' }, credSub)),
-                          hasKeyDiff
-                            ? h('div', { className: 'cb-row-right' },
-                              h(Button, {
-                                size: 'sm',
-                                variant: 'ghost',
-                                icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
-                                onClick: () => toggleExpand(expKey),
-                              }, isOpen ? t('hideDiff') : `${t('showDiff')}${keyChangesCount > 0 ? ` (${keyChangesCount})` : ''}`))
-                            : null),
-                        isOpen && hasKeyDiff ? renderCredKeyDiff(kd) : null)
-                    })))
-                  : null,
+                !filtered.length ? h('div', { className: 'cb-empty' }, h('p', null, t('noDiffMatches'))) : null,
+                section('pendingDeletes', filtered.filter(row => row.removed)),
+                groups.map(([, , group]) => section('section' + group, filtered.filter(row => !row.removed && row.group === group))),
 
                 h('div', { className: 'cb-footer-bar' },
-                  h('span', { className: 'cb-note' },
-                    h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
-                      h(IconInfoOutlineRegular, { size: 14 }),
-                      t('dropHint'))),
+                  h('span', { className: 'cb-note' }, t('dropHint')),
                   h(Button, {
-                    variant: 'primary',
-                    disabled: applying || previewLoading || selectedImportCount === 0,
-                    onClick: () => setConfirmOpen(true),
-                  }, applying ? t('applying') : tf('applyBtn', { n: selectedImportCount }))))
+                    variant: 'primary', disabled: applying || previewLoading || !selection.size,
+                    onClick: () => void prepare(),
+                  }, applying ? t('applying') : tf('applyBtn', { n: selection.size }))))
               : null)
         }
 
@@ -1451,96 +1314,54 @@ window.__ModuleLoader__.load({
               className: 'cb-tabpanel',
             }, tab === 'export' ? renderExportTab() : renderImportTab())),
 
-          confirmOpen
+          confirmation && confirmation.preview === preview && confirmation.selection === selection
             ? (() => {
-              const confirmItems = []
-              for (const item of preview?.configs ?? []) {
-                if (!impConfigs.has(item.id)) continue
-                const totalChanges = (item.changes?.length ?? 0) + (item.truncated ?? 0)
-                confirmItems.push({ key: `cfg:${item.id}`, label: item.id, status: item.status, delta: totalChanges > 0 ? `~${totalChanges}` : '' })
-              }
-              for (const item of preview?.domains ?? []) {
-                if (!impDomains.has(item.name)) continue
-                const ts = item.tableSummary
-                const delta = ts && (ts.added || ts.modified || ts.removed)
-                  ? `+${ts.added} ~${ts.modified}${ts.removed ? ` -${ts.removed}` : ''}`
-                  : ''
-                confirmItems.push({ key: `dom:${item.name}`, label: item.name, status: item.status, delta })
-              }
-              for (const item of preview?.homeFiles ?? []) {
-                if (!impHomeFiles.has(item.id)) continue
-                confirmItems.push({ key: `file:${item.id}`, label: `~/.dsh/${item.relPath}`, status: item.status, delta: item.added || item.removed ? `+${item.added} -${item.removed}` : '' })
-              }
-              for (const item of preview?.dshFs ?? []) {
-                if (!impDshFs.has(item.relPath)) continue
-                confirmItems.push({ key: `dshfs:${item.relPath}`, label: `~/.dsh/fs/${item.relPath}`, status: item.status, delta: item.added || item.removed ? `+${item.added} -${item.removed}` : '' })
-              }
-              for (const item of preview?.credentials ?? []) {
-                if (!impCredentials.has(item.id)) continue
-                const kd = item.keyDiff
-                const delta = kd
-                  ? `+${kd.addedKeys?.length ?? 0} ~${kd.updatedKeys?.length ?? 0}${kd.removedKeys?.length ? ` -${kd.removedKeys.length}` : ''}`
-                  : ''
-                confirmItems.push({ key: `cred:${item.id}`, label: `~/.dsh/${item.relPath}`, status: item.status, delta })
-              }
-              const visibleConfirm = confirmItems.slice(0, 12)
-              const extraConfirm = Math.max(0, confirmItems.length - visibleConfirm.length)
+              const { rows, snapshot } = confirmation
+              const separate = new Set(snapshot?.separate)
+              const missing = new Set(snapshot?.missing)
+              const chosen = rows.filter(row => selection.has(row.key))
+              const count = kind => chosen.filter(row => row.kind === kind).length
+              const coverage = row => missing.has(row.key) ? 'uncovered'
+                : separate.has(row.key) ? 'excluded'
+                  : row.item.status === 'new' ? 'noPrior' : 'recoverable'
               return h(Modal, {
                 open: true,
                 tone: 'warning',
                 className: 'cb-confirm-modal',
                 contentClassName: 'cb-confirm-body',
-                onClose: () => setConfirmOpen(false),
+                onClose: () => setConfirmation(null),
                 title: tf('confirmTitle', { profile: inventory?.profile ?? 'current' }),
                 closeLabel: t('cancel'),
                 footer: h(React.Fragment, null,
-                  h(Button, { variant: 'outline', className: 'cb-modal-cancel', 'data-modal-autofocus': true, onClick: () => setConfirmOpen(false) }, t('cancel')),
-                  h(Button, { variant: 'primary', className: isReplace ? 'cb-confirm cb-danger-btn' : 'cb-confirm', onClick: () => void runApply() }, isReplace ? tf('confirmReplaceApply', { n: replaceCount }) : t('confirmApply'))),
+                  h(Button, { variant: 'outline', className: 'cb-modal-cancel', 'data-modal-autofocus': true, onClick: () => setConfirmation(null) }, t('cancel')),
+                  h(Button, {
+                    variant: 'primary', className: isReplace ? 'cb-confirm cb-danger-btn' : 'cb-confirm',
+                    disabled: !selection.size || (separate.size > 0 && !acknowledged), onClick: () => void runApply(),
+                  }, isReplace ? tf('confirmReplaceApply', { n: selection.size }) : t('confirmApply'))),
               },
               h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+                h('strong', null, importFilename, ' · ', modeLabel(tableMode)),
                 h('p', { style: { margin: 0 } }, tf('confirmBody', {
-                  configs: impConfigs.size,
-                  domains: impDomains.size,
-                  files: impHomeFiles.size,
-                  dshFs: impDshFs.size,
-                  creds: impCredentials.size,
+                  configs: count('config'), domains: count('domain'), files: count('homeFile'),
+                  dshFs: count('dshFs'), creds: count('credential'),
                 })),
-                confirmItems.length > 0
-                  ? h('div', { className: 'cb-confirm-items' },
-                    h('div', { className: 'cb-confirm-items-head' }, tf('confirmItemsTitle', { n: confirmItems.length })),
-                    h('ul', { className: 'cb-confirm-list' },
-                      visibleConfirm.map(entry => h('li', { key: entry.key, className: 'cb-confirm-item' },
-                        h('span', { className: 'cb-confirm-name cb-mono' }, entry.label),
-                        h('span', { className: 'cb-confirm-tags' },
-                          entry.delta ? h('span', { className: 'cb-confirm-delta cb-mono' }, entry.delta) : null,
-                          h(Tag, { tone: statusTagTone(entry.status) }, statusLabel(entry.status)))))),
-                    extraConfirm > 0 ? h('div', { className: 'cb-note' }, tf('confirmItemsMore', { n: extraConfirm })) : null)
-                  : null,
-                tableMode === 'replace' && impDomains.size > 0
-                  ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
-                    h(IconWarningTriangleOutlineRegular, { size: 15 }),
-                    h('span', { className: 'cb-banner-text' }, t('confirmReplaceWarn')))
-                  : null,
-                isReplace
-                  ? h('div', { className: 'cb-banner' },
-                    h(IconInfoOutlineRegular, { size: 15 }),
-                    h('span', { className: 'cb-banner-text' }, t('confirmSnapshotNote')))
-                  : null,
-                impCredentials.size > 0 && isReplace
-                  ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
-                    h(IconWarningTriangleOutlineRegular, { size: 15 }),
-                    h('span', { className: 'cb-banner-text' }, t('confirmSnapshotExcludesCreds')))
-                  : null,
-                impCredentials.size > 0 && isReplace
-                  ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
-                    h(IconWarningTriangleOutlineRegular, { size: 15 }),
-                    h('span', { className: 'cb-banner-text' }, t('confirmCredWarn')))
-                  : null,
-                impCredentials.size > 0 && !isReplace
-                  ? h('div', { className: 'cb-banner' },
-                    h(IconInfoOutlineRegular, { size: 15 }),
-                    h('span', { className: 'cb-banner-text' }, t('confirmCredMergeWarn')))
-                  : null))
+                missing.size ? h('div', { className: 'cb-banner', 'data-tone': 'warn', role: 'alert' },
+                  tf('missing', { n: missing.size })) : null,
+                snapshot?.warnings.map((msg, index) => h('div', { key: index, className: 'cb-note' }, msg)),
+                h('div', { className: 'cb-confirm-items' },
+                  h('div', { className: 'cb-confirm-items-head' }, tf('confirmItemsTitle', { n: selection.size })),
+                  h('ul', { className: 'cb-confirm-list' },
+                    rows.toSorted((a, b) => Number(missing.has(b.key)) - Number(missing.has(a.key)))
+                      .map(row => h('li', { key: row.key, className: 'cb-confirm-item' },
+                      h('span', { className: 'cb-confirm-name' }, row.label),
+                      h('span', { className: 'cb-confirm-tags' },
+                        row.delta ? h('span', { className: 'cb-confirm-delta cb-mono' }, row.delta) : null,
+                        h(Tag, { tone: missing.has(row.key) ? 'danger' : separate.has(row.key) ? 'warning' : 'quiet' },
+                          isReplace ? t(coverage(row)) : statusLabel(row.item.status))))))),
+                isReplace && count('domain') ? h('div', { className: 'cb-banner', 'data-tone': 'warn' }, t('confirmReplaceWarn')) : null,
+                isReplace ? h('div', { className: 'cb-note' }, t('confirmSnapshotNote')) : null,
+                count('credential') ? h('div', { className: 'cb-banner', 'data-tone': 'warn' }, t(isReplace ? 'confirmCredWarn' : 'confirmCredMergeWarn')) : null,
+                separate.size ? h(Checkbox, { checked: acknowledged, onChange: setAcknowledged, label: t('confirmSnapshotExcludesCreds') }) : null))
             })()
             : null)
       }
@@ -1605,7 +1426,7 @@ window.__ModuleLoader__.load({
 .cb-row[data-drifted=true]{border-color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary) 45%,var(--dsw-alias-bg-base))}
 .cb-row-main{display:flex;align-items:flex-start;gap:10px}
 .cb-row-main>.cb-note{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
-@media (max-width:600px){.cb-row-main{flex-wrap:wrap}.cb-row-copy{flex:1 1 180px}.cb-row-right,.cb-row-main>.cb-note{margin-left:auto}}
+@media (max-width:600px){.cb-row-main{flex-wrap:wrap}.cb-row-copy{flex:1 1 180px;min-width:0}.cb-row-right,.cb-row-main>.cb-note{margin-left:auto}}
 .cb-row-copy{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
 .cb-row-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .cb-row-name{font-weight:500;word-break:break-word}
@@ -1642,8 +1463,8 @@ window.__ModuleLoader__.load({
 .cb-confirm-items{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
 .cb-confirm-items-head{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .cb-confirm-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:180px;overflow-y:auto;overscroll-behavior:contain}
-.cb-confirm-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.cb-confirm-name{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
+.cb-confirm-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.cb-confirm-name{flex:1 1 0;min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
 .cb-confirm-tags{display:inline-flex;align-items:center;gap:6px;flex:none}
 .cb-confirm-delta{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .cb-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 20px;text-align:center;color:var(--dsw-alias-label-tertiary)}
@@ -1657,7 +1478,7 @@ window.__ModuleLoader__.load({
 }
 @media (prefers-reduced-motion:reduce){.cb-page *,.cb-page *::before,.cb-page *::after{transition:none!important;animation:none!important}}
 .cb-results{display:flex;flex-direction:column;gap:4px;margin-top:6px}
-.cb-result-line{display:flex;align-items:center;gap:8px;font-size:12px}
+.cb-result-line{display:flex;flex-wrap:wrap;overflow-wrap:anywhere;align-items:center;gap:8px;font-size:12px}
 ` },
     },
   }),
