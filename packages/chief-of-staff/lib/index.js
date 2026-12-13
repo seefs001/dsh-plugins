@@ -5781,7 +5781,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_dispatch',
-      description: 'Dispatch a deliverable task, verification, or standalone read-only fault investigation from the current Chief of Staff desk into a fresh task-bound DSH session routed to project or desk cwd (with logical desk ownership across shifts). Pass concise context pointers in brief rather than pasting full docs.',
+      description: 'Dispatch a task-bound Kanban worker for deliverable changes, verifications, fault/bug root-cause analysis, repo source research, UI/interaction/architecture design, or cross-tool/multi-config/host resource inventory from the current Chief of Staff desk (routed to project or desk cwd with logical desk ownership across shifts). Never substitute dsh_agents (spawn_agent) for these workloads; pass concise context pointers in brief rather than pasting full docs.',
       parameters: {
         type: 'object',
         properties: {
