@@ -8,11 +8,18 @@ test('normalizeEfforts keeps provider/model keys with string efforts', () => {
   assert.deepEqual(normalizeEfforts('nope'), {})
 })
 
-test('isTopLevelSession', () => {
-  const root = {}; const child = {}
-  const agents = { get: id => ({ r: root, c: child })[id], roots: () => [root] }
-  assert.equal(isTopLevelSession(agents, 'r'), true)
-  assert.equal(isTopLevelSession(agents, 'c'), false)
-  assert.equal(isTopLevelSession(agents, 'unknown'), true)
-  assert.equal(isTopLevelSession(undefined, 'r'), true)
+test('isTopLevelSession checks the session itself before agent registration', () => {
+  const selection = { type: 'model/selection' }
+  const descriptor = { type: 'subagent/descriptor' }
+  const root = { header: { id: 'r' }, ownEvents: () => [selection] }
+  assert.equal(isTopLevelSession(root), true)
+  assert.equal(isTopLevelSession({ ...root, header: { id: 'c', origin: 'subagent' } }), false)
+  assert.equal(isTopLevelSession({ ...root, ownEvents: () => [descriptor, selection] }), false)
+  assert.equal(isTopLevelSession({
+    header: { id: 'f', origin: 'rewind', parentSession: 'c' },
+    inheritedEventCount: 1,
+    ownEvents: () => [descriptor, selection].slice(1),
+  }), true)
+  assert.equal(isTopLevelSession({ header: root.header }), false)
+  assert.equal(isTopLevelSession(undefined), false)
 })

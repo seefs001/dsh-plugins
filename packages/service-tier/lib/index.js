@@ -147,10 +147,14 @@ export async function apply(ctx, config) {
     hook = null
   }, 'service-tier: pi-ai request transform')
   const hooked = addPiAiRequestTransform(serviceTierTransform(() => tiers))
-  const catalogResponses = catalogProvidersWithApi(RESPONSES_API).catch(error => {
-    ctx.logger?.warn?.(`service-tier: cannot read the pi-ai catalog; catalog routes show no toggle (${error instanceof Error ? error.message : error})`)
-    return new Set()
-  })
+  let pendingCatalog
+  const catalogResponses = () => {
+    pendingCatalog ??= catalogProvidersWithApi(RESPONSES_API).catch(error => {
+      ctx.logger?.warn?.(`service-tier: cannot read the pi-ai catalog; catalog routes show no toggle (${error instanceof Error ? error.message : error})`)
+      return new Set()
+    }).finally(() => { pendingCatalog = undefined })
+    return pendingCatalog
+  }
 
   const rejected = (res, peer) => {
     if (peer?.principal?.kind === 'owner') return false
@@ -165,7 +169,8 @@ export async function apply(ctx, config) {
     handler: async (req, res, peer) => {
       if (rejected(res, peer)) return
       if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      sendJson(res, 200, { tiers, responsesProviders: responsesProviders(ctx.get('configEditor'), await catalogResponses), ultrafastModels: ULTRAFAST_MODELS })
+      const catalog = await catalogResponses()
+      sendJson(res, 200, { tiers, responsesProviders: responsesProviders(ctx.get('configEditor'), catalog), ultrafastModels: ULTRAFAST_MODELS })
     },
   }), `service-tier: GET ${STATE_PATH}`)
 

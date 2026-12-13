@@ -113,17 +113,20 @@ window.__ModuleLoader__.load({
         if (!m) return undefined
         const data = { provider: m[1], model: m[2], fast: m[4] !== undefined }
         if (m[3] !== undefined) data.effort = m[3]
+        if (m[4] !== undefined) data.tier = m[4]
         return { id: 'model', start: m.index, end: m.index + m[0].length, data }
       },
     }
 
-    function chipLabel(data, groups) {
+    function chipLabel(data, groups, t) {
       const group = groups?.find(g => g.id === data.provider)
       const baseModel = data.model.replace(/\[[^[\]]*\]$/u, '')
       const model = group?.models.find(m => m.id === data.model)
         ?? (baseModel !== data.model ? group?.models.find(m => m.id === baseModel) : undefined)
       const effortName = data.effort === undefined ? undefined : model?.reasoning?.efforts.find(e => e.id === data.effort)?.name ?? data.effort
-      return `#${model?.name ?? data.model}${effortName ? ` · ${effortName}` : ''}${data.fast ? ' ⚡' : ''}`
+      return formatModelLabels({
+        ...data, name: model?.name, providerName: group?.name, effortName,
+      }, modelNameCounts(groups), t).label
     }
 
     const prefs = {
@@ -160,7 +163,7 @@ window.__ModuleLoader__.load({
       if (effort !== undefined) params.set('effort', effort)
       if (fast) params.set('tier', tier)
       const qs = params.toString()
-      return { ...item, effort, effortName, fast, ref: qs ? `${key}?${qs}` : key }
+      return { ...item, effort, effortName, fast, tier: fast ? tier : undefined, ref: qs ? `${key}?${qs}` : key }
     }
 
     function restoreEffort(selection, state, efforts) {
@@ -193,28 +196,24 @@ window.__ModuleLoader__.load({
       return /^(?:cli\s+)?default$/iu.test(String(name ?? '').trim())
     }
 
-    function formatHashItemLabels(decorated, duplicateNames) {
-      const rawName = String(decorated.name ?? '').trim()
-      const providerName = String(decorated.providerName ?? '').trim()
-      const generic = isGenericModelName(rawName)
-      const needsProvider = generic || duplicateNames.has(rawName.toLowerCase())
-      if (!needsProvider || !providerName) return { name: rawName || decorated.model, desc: providerName }
-      const acp = /^(.+?)\s*·\s*(ACP)$/iu.exec(providerName)
-      if (acp) {
-        const lead = acp[1].trim()
-        if (lead && lead.toLowerCase() !== rawName.toLowerCase() && (generic || !rawName.toLowerCase().includes(lead.toLowerCase()))) {
-          return { name: `${lead} · ${rawName}`, desc: acp[2] }
-        }
-        return { name: rawName, desc: providerName }
+    function modelNameCounts(groups) {
+      const counts = new Map()
+      for (const group of groups ?? []) for (const model of group.models) {
+        const key = (model.name?.trim() || model.id).toLowerCase()
+        counts.set(key, (counts.get(key) ?? 0) + 1)
       }
-      if (providerName.toLowerCase() !== rawName.toLowerCase() && (generic || !rawName.toLowerCase().includes(providerName.toLowerCase()))) {
-        return { name: `${providerName} · ${rawName}`, desc: '' }
-      }
-      return { name: rawName, desc: providerName }
+      return counts
     }
 
-    const Bolt = () => h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true },
-      h('path', { d: 'M9.2 1.5 3.5 9h4l-.8 5.5L12.5 7h-4z', fill: 'currentColor', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round' }))
+    function formatModelLabels(item, counts, t) {
+      const model = item.name?.trim() || item.model
+      const provider = item.providerName?.trim() || item.provider
+      const qualify = !item.name || isGenericModelName(model) || counts.get(model.toLowerCase()) > 1
+      const name = qualify ? `${model} (${provider})` : model
+      const speed = item.tier === 'ultrafast' ? t('ultrafast') : item.tier === 'priority' ? t('fast') : ''
+      const meta = [item.effortName, speed].filter(Boolean).join(' · ')
+      return { name, desc: qualify ? '' : provider, meta, label: [`#${name}`, meta].filter(Boolean).join(' · ') }
+    }
 
     const ModelGlyph = () => h('svg', {
       viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor',
@@ -230,8 +229,8 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const { ModelDirectory } = require('@deepseek-ai/dsh-client-ui-model-selection')
         ctx.effect(() => installEffortMemory(ModelDirectory), 'model-reference: restore model efforts')
-        ctx.effect(() => ctx.locale.register(NS, 'en', { title: 'Reference a model', aria: 'Models', fast: 'Fast' }), 'model-reference: en')
-        ctx.effect(() => ctx.locale.register(NS, 'zh', { title: '引用模型', aria: '模型', fast: '快速' }), 'model-reference: zh')
+        ctx.effect(() => ctx.locale.register(NS, 'en', { title: 'Reference a model', aria: 'Models', fast: 'Fast', ultrafast: 'Ultra-fast' }), 'model-reference: en')
+        ctx.effect(() => ctx.locale.register(NS, 'zh', { title: '引用模型', aria: '模型', fast: '快速', ultrafast: '极速' }), 'model-reference: zh')
         const t = ctx.locale.bind(NS)
 
         ctx.effect(() => ctx.inputTriggers.registerSource({
@@ -252,7 +251,8 @@ window.__ModuleLoader__.load({
             const s = directory?.store.getSnapshot()
             if (s && s.groups.length === 0 && s.status !== 'loading') directory.load().catch(() => {})
           }, [directory])
-          return h(ReferenceChip, { label: chipLabel(node.data, groups), title: raw })
+          const label = chipLabel(node.data, groups, t)
+          return h(ReferenceChip, { label, title: `${label}\n${raw}` })
         }
         ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({
           name: 'conversation.user.text.node', key: 'model', priority: 100,
@@ -292,30 +292,22 @@ window.__ModuleLoader__.load({
               const dir = directoryFor(sessionId)?.store.getSnapshot()
               if (!dir) return []
               const p = prefs.get()
-              const matches = match(dir.groups, query)
-              const counts = new Map()
-              for (const it of matches) {
-                const key = String(it.name ?? '').trim().toLowerCase()
-                if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
-              }
-              const duplicateNames = new Set([...counts.entries()].filter(([, n]) => n > 1).map(([k]) => k))
-              return matches.map(it => {
+              const counts = modelNameCounts(dir.groups)
+              return match(dir.groups, query).map(it => {
                 const decorated = decorate(it, p, dir.current)
-                const labels = formatHashItemLabels(decorated, duplicateNames)
+                const labels = formatModelLabels(decorated, counts, t)
                 return {
                   key: `model:${decorated.provider}/${decorated.model}`,
                   prefix: h(ModelGlyph),
                   name: labels.name,
-                  meta: decorated.effortName,
-                  fast: decorated.fast,
+                  meta: labels.meta,
                   desc: labels.desc,
-                  raw: decorated,
+                  raw: { ...decorated, label: labels.label },
                 }
               })
             },
             pick(item, { sessionId, span, inputActions }) {
-              const ref = item.ref
-              const label = `#${item.name}${item.effortName ? ` · ${item.effortName}` : ''}${item.fast ? ' ⚡' : ''}`
+              const { ref, label } = item
               const reference = { source: SOURCE, ref, label, clipboardText: `#${item.provider}/${item.model}` }
               const actx = ctx.sessions.scope(sessionId)
               const ok = actx?.bail(actx, 'slash/input-insert-reference', { reference, span }) === true
@@ -519,9 +511,7 @@ window.__ModuleLoader__.load({
               },
               h('span', { className: 'mh-hash', 'aria-hidden': true }, it.prefix ?? '#'),
               h('span', { className: 'mh-name', title: it.name }, it.name),
-              it.meta || it.fast ? h('span', { className: 'mh-meta' },
-                it.meta ? h('span', null, it.meta) : null,
-                it.fast ? h('span', { className: 'mh-bolt', role: 'img', 'aria-label': t('fast') }, h(Bolt)) : null) : null,
+              it.meta ? h('span', { className: 'mh-meta' }, it.meta) : null,
               it.desc ? h('span', { className: 'mh-desc', title: it.desc }, it.desc) : null)
             }))))
           const menuStyle = maxHeight > 0 ? { maxHeight } : undefined
@@ -569,7 +559,6 @@ window.__ModuleLoader__.load({
 .mh-hash,.mh-menu .mh-hash{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;font-size:13px;line-height:1;color:var(--dsw-alias-menu-icon)}
 .mh-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
-.mh-bolt{display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
 .mh-desc{flex:0 1 auto;min-width:0;max-width:45%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 [data-composer-card] span[title^="#"]>span[aria-hidden="true"]{display:none}
 ` },

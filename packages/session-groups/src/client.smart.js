@@ -76,6 +76,33 @@ window.__ModuleLoader__.load({
       modelFollowTitle: 'Follow title model (recommended)',
       effortLabel: 'Reasoning effort',
       effortDefault: 'Default',
+      unavailableValue: 'Unavailable · {value}',
+      missingGroup: 'Unavailable group · {value}',
+      completeRules: 'Choose at least one value for each rule.',
+      'value.main': 'Main session',
+      'value.side': 'Side chat',
+      'value.schedule': 'Scheduled',
+      'value.paseo': 'Paseo',
+      'value.approval': 'Approval',
+      'value.plan': 'Plan review',
+      'value.question': 'Question',
+      'value.unstarted': 'Not started',
+      'value.started': 'In progress',
+      'value.completed': 'Completed',
+      'value.cancelled': 'Cancelled',
+      'value.urgent': 'Urgent',
+      'value.high': 'High',
+      'value.medium': 'Medium',
+      'value.low': 'Low',
+      'value.none': 'None',
+      'value.failed': 'Failed',
+      'value.pending': 'Pending',
+      'value.passed': 'Passed',
+      'value.needs-decision': 'Needs decision',
+      'value.unread': 'Unread',
+      'value.done': 'Done',
+      'value.running': 'Running',
+      'value.finished': 'Finished',
       thresholdLabel: 'Auto-assign confidence threshold',
       opEq: 'is',
       opNeq: 'is not',
@@ -210,6 +237,33 @@ window.__ModuleLoader__.load({
       modelFollowTitle: '跟随标题模型（推荐）',
       effortLabel: '推理强度',
       effortDefault: '默认',
+      unavailableValue: '不可用 · {value}',
+      missingGroup: '分组不可用 · {value}',
+      completeRules: '请为每条规则至少选择一个值。',
+      'value.main': '主会话',
+      'value.side': '侧聊',
+      'value.schedule': '定时任务',
+      'value.paseo': 'Paseo',
+      'value.approval': '待审批',
+      'value.plan': '计划待审',
+      'value.question': '待回答',
+      'value.unstarted': '未开始',
+      'value.started': '进行中',
+      'value.completed': '已完成',
+      'value.cancelled': '已取消',
+      'value.urgent': '紧急',
+      'value.high': '高',
+      'value.medium': '中',
+      'value.low': '低',
+      'value.none': '无',
+      'value.failed': '失败',
+      'value.pending': '等待中',
+      'value.passed': '通过',
+      'value.needs-decision': '待拍板',
+      'value.unread': '未读',
+      'value.done': '已处理',
+      'value.running': '运行中',
+      'value.finished': '已结束',
       thresholdLabel: '自动归入置信度阈值',
       opEq: '等于',
       opNeq: '不等于',
@@ -355,7 +409,7 @@ window.__ModuleLoader__.load({
           'aria-haspopup': 'menu', 'aria-expanded': shown,
           onClick: () => setOpen(v => !v),
         },
-        h('span', { className: 'sgs-opt-lbl' }, label),
+        h('span', { className: 'sgs-opt-lbl', title: label }, label),
         h('span', { className: 'sgs-opt-chev', 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: 12 }))),
         items,
         selectedId: value,
@@ -368,7 +422,8 @@ window.__ModuleLoader__.load({
     function createSmartModule(env) {
       const {
         ctx, op, postSmartOp, refreshSmart, applyGroups, notifyUndo, removeWithUndo,
-        dirName, relativeTime, countLabel, pendingKindOf, pendingLabelOf, isFailedSession, failedLabel, openLinkedTask, store,
+        dirName, relativeTime, countLabel, pendingKindOf, isFailedSession, statusDot, statusTag, store,
+        TaskLink, sessionTitle, useMemberFilters,
       } = env
 
       ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'session-groups-smart: en')
@@ -379,6 +434,41 @@ window.__ModuleLoader__.load({
       const fieldLabel = key => (FIELD_LABEL_KEYS[key] ? t(FIELD_LABEL_KEYS[key]) : key)
       const opLabel = code => (OP_LABEL_KEYS[code] ? t(OP_LABEL_KEYS[code]) : code)
       const nsLabel = ns => (NS_LABEL_KEYS[ns] ? t(NS_LABEL_KEYS[ns]) : ns)
+      const missingGroup = id => tf('missingGroup', { value: id.slice(-6) })
+      const splitValues = value => value.split(',').map(v => v.trim()).filter(Boolean)
+      function ruleChoices(def, catalog) {
+        if (def.type === 'boolean') return [{ id: 'true', label: t('boolTrue') }, { id: 'false', label: t('boolFalse') }]
+        if (def.options) return def.options.map(id => ({ id, label: EN[`value.${id}`] ? t(`value.${id}`) : id }))
+        const items = catalog?.[def.key]
+        return Array.isArray(items) ? items.map(item => typeof item === 'string'
+          ? { id: item, label: item } : { id: item.value, label: item.label || item.value }) : []
+      }
+
+      function RuleSet({ choices, value, onChange }) {
+        const [open, setOpen] = React.useState(false)
+        const selected = new Set(splitValues(value))
+        const labels = new Map(choices.map(c => [c.id, c.label]))
+        for (const id of selected) if (!labels.has(id)) labels.set(id, tf('unavailableValue', { value: id }))
+        const label = [...selected].map(id => labels.get(id)).join(', ') || t('ruleValue')
+        return h('div', { className: 'sgs-rule-set' },
+          h(Button, {
+            variant: 'outline', size: 'sm', className: 'sgs-opt-btn',
+            'aria-expanded': open, 'aria-label': `${t('ruleValue')}: ${label}`,
+            onClick: () => setOpen(v => !v),
+          },
+          h('span', { className: 'sgs-opt-lbl', title: label }, label),
+          h('span', { className: 'sgs-opt-chev', 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: 12 }))),
+          open && h('div', { role: 'group', 'aria-label': t('ruleValue') },
+            [...labels].map(([id, name]) => h(Checkbox, {
+              key: id, checked: selected.has(id), label: name,
+              onChange: checked => {
+                const next = new Set(selected)
+                if (checked) next.add(id)
+                else next.delete(id)
+                onChange([...next].join(','))
+              },
+            }))))
+      }
 
       function FacetBadges({ facets }) {
         if (!facets) return null
@@ -512,6 +602,8 @@ window.__ModuleLoader__.load({
                     : ''
                 }
               }
+            } else if (patch.op && patch.op !== 'in' && row.op === 'in') {
+              next.value = splitValues(row.value)[0] ?? ''
             }
             return next
           }))
@@ -523,6 +615,7 @@ window.__ModuleLoader__.load({
           const exprs = rows
             .filter(r => r.field && r.op && String(r.value ?? '').trim())
             .map(r => `${r.field} ${r.op} ${String(r.value).trim()}`)
+          if (exprs.length !== rows.length) { setError(t('completeRules')); return }
           if (exprs.length === 0) { setError(t('errorNeedRule')); return }
           setBusy(true)
           setError('')
@@ -589,13 +682,8 @@ window.__ModuleLoader__.load({
             rows.map((row, idx) => {
               const def = defByKey.get(row.field) ?? { key: row.field, type: 'string', ops: ['='] }
               const opItems = def.ops.map(code => ({ id: code, label: opLabel(code) }))
-              const catOpts = Array.isArray(catalog[def.key]) ? catalog[def.key] : []
-              const valueChoices = def.type === 'boolean'
-                ? [{ id: 'true', label: t('boolTrue') }, { id: 'false', label: t('boolFalse') }]
-                : def.options
-                  ? def.options.map(v => ({ id: v, label: v }))
-                  : catOpts.map(item => typeof item === 'string' ? { id: item, label: item } : { id: item.value, label: item.label || item.value })
-              const useValueMenu = valueChoices.length > 0 && row.op !== 'in' && row.op !== 'contains' && row.op !== 'not_contains'
+              const valueChoices = ruleChoices(def, catalog)
+              const useValueMenu = valueChoices.length > 0 && row.op !== 'contains' && row.op !== 'not_contains'
               return h('div', { key: idx, className: 'sgs-rule-row' },
                 h(OptionMenu, {
                   value: row.field,
@@ -611,7 +699,9 @@ window.__ModuleLoader__.load({
                   items: opItems,
                   onSelect: nextOp => updateRow(idx, { op: nextOp }),
                 }),
-                useValueMenu
+                useValueMenu && row.op === 'in'
+                  ? h(RuleSet, { choices: valueChoices, value: row.value, onChange: value => updateRow(idx, { value }) })
+                  : useValueMenu
                   ? h(OptionMenu, {
                     value: row.value,
                     label: valueChoices.find(c => c.id === row.value)?.label ?? (row.value || t('ruleValue')),
@@ -654,11 +744,11 @@ window.__ModuleLoader__.load({
                       preview.data.addedTotal > 0 ? h('span', { className: 'sgs-delta-add' }, `+${preview.data.addedTotal}`) : null,
                       preview.data.removedTotal > 0 ? h('span', { className: 'sgs-delta-rem' }, `-${preview.data.removedTotal}`) : null)),
                 (preview.data.added?.length > 0 || preview.data.removed?.length > 0) ? h('div', { className: 'sgs-preview-badges' },
-                  (preview.data.added ?? []).map(item => h(Tag, { key: `+${item.id}`, tone: 'success', title: item.title }, `+ ${item.title}`)),
+                  (preview.data.added ?? []).map(item => h(Tag, { key: `+${item.id}`, tone: 'success', title: sessionTitle(item) }, `+ ${sessionTitle(item)}`)),
                   preview.data.addedTotal > (preview.data.added?.length ?? 0)
                     ? h(Tag, { tone: 'quiet' }, tf('previewMore', { n: preview.data.addedTotal - preview.data.added.length }))
                     : null,
-                  (preview.data.removed ?? []).map(item => h(Tag, { key: `-${item.id}`, tone: 'danger', title: item.title }, `- ${item.title}`)),
+                  (preview.data.removed ?? []).map(item => h(Tag, { key: `-${item.id}`, tone: 'danger', title: sessionTitle(item) }, `- ${sessionTitle(item)}`)),
                   preview.data.removedTotal > (preview.data.removed?.length ?? 0)
                     ? h(Tag, { tone: 'quiet' }, tf('previewMore', { n: preview.data.removedTotal - preview.data.removed.length }))
                     : null) : null)
@@ -784,7 +874,7 @@ window.__ModuleLoader__.load({
                 targetGroupId: item.targetGroupId || '',
                 proposedGroupName: item.proposedGroupName || '',
                 label: item.targetGroupId
-                  ? (groupById.get(item.targetGroupId)?.name ?? item.targetGroupId)
+                  ? (groupById.get(item.targetGroupId)?.name ?? missingGroup(item.targetGroupId))
                   : (renamedNew[item.proposedGroupName] ?? item.proposedGroupName),
                 entries: [],
               })
@@ -889,19 +979,20 @@ window.__ModuleLoader__.load({
                           'aria-label': t('organizeEditNewName'),
                           onChange: e => setRenamedNew(prev => ({ ...prev, [bucket.proposedGroupName]: e.target.value })),
                         })
-                        : h('strong', { className: 'sgs-org-bname' }, bucket.label),
+                        : h('strong', { className: 'sgs-org-bname', title: bucket.label }, bucket.label),
                       h('span', { className: 'sgs-org-bcount' },
                         `${beforeCount} → ${afterCount}`,
                         selectedCount > 0 ? h('span', { className: 'sgs-delta-add' }, ` (+${selectedCount})`) : null)),
                     h('div', { className: 'sgs-org-list' },
                       bucket.entries.map(entry => {
                         const s = list.byId[entry.sessionId]
-                        const title = s?.displayTitle || s?.title || entry.sessionId
+                        const title = sessionTitle(s, entry.sessionId, entry.sessionTitle)
+                        const context = dirName(s?.cwd) || (s?.updatedAt ? relativeTime(s.updatedAt, locale) : '')
                         const checked = selected.has(entry.sessionId)
                         return h('div', { key: entry.sessionId, className: 'sgs-org-item' },
                           h(Checkbox, {
                             checked,
-                            label: h('span', { className: 'sgs-org-ititle' }, title),
+                            label: h('span', { className: 'sgs-org-ititle', title }, context ? `${title} · ${context}` : title),
                             onChange: next => setSelected(prev => {
                               const copy = new Set(prev)
                               if (next) copy.add(entry.sessionId); else copy.delete(entry.sessionId)
@@ -950,7 +1041,7 @@ window.__ModuleLoader__.load({
           const out = [{ id: '', label: t('modelFollowTitle') }]
           for (const grp of modelGroups) {
             for (const m of grp.models ?? []) {
-              out.push({ id: `${grp.id}\0${m.id}`, label: `${grp.label || grp.id} / ${m.label || m.id}` })
+              out.push({ id: `${grp.id}\0${m.id}`, label: `${grp.name || grp.id} / ${m.name || m.id}` })
             }
           }
           return out
@@ -962,9 +1053,10 @@ window.__ModuleLoader__.load({
         }, [modelGroups, provider, model])
 
         const efforts = selectedModelObj?.reasoning?.efforts ?? []
+        const selectedEffort = efforts.find(e => e.id === reasoningEffort)
         const selectedRouteId = provider && model ? `${provider}\0${model}` : ''
         const selectedRouteLabel = modelItems.find(it => it.id === selectedRouteId)?.label
-          ?? (provider && model ? `${provider} / ${model}` : t('modelFollowTitle'))
+          ?? tf('unavailableValue', { value: `${provider} / ${model}` })
 
         const save = async () => {
           setSaving(true)
@@ -1018,13 +1110,14 @@ window.__ModuleLoader__.load({
                 setReasoningEffort('')
               },
             })),
-          efforts.length > 0 ? h('div', { className: 'sgs-field' },
+          efforts.length > 0 || reasoningEffort ? h('div', { className: 'sgs-field' },
             h('span', { className: 'sgs-field-lbl' }, t('effortLabel')),
             h(OptionMenu, {
               value: reasoningEffort,
-              label: efforts.find(e => e.id === reasoningEffort)?.label ?? t('effortDefault'),
+              label: !reasoningEffort ? t('effortDefault')
+                : selectedEffort ? selectedEffort.name || selectedEffort.id : tf('unavailableValue', { value: reasoningEffort }),
               ariaLabel: t('effortLabel'),
-              items: [{ id: '', label: t('effortDefault') }, ...efforts.map(e => ({ id: e.id, label: e.label || e.id }))],
+              items: [{ id: '', label: t('effortDefault') }, ...efforts.map(e => ({ id: e.id, label: e.name || e.id }))],
               onSelect: val => setReasoningEffort(val || ''),
             })) : null,
           mode === 'auto' ? h('div', { className: 'sgs-field' },
@@ -1038,9 +1131,7 @@ window.__ModuleLoader__.load({
       }
 
       function SmartGroupWorkspace({ group, index, groups, list, statuses, locale, smart, taskBySession, onEditRules }) {
-        const [query, setQuery] = React.useState('')
         const [refreshing, setRefreshing] = React.useState(false)
-        React.useEffect(() => { setQuery('') }, [group.id])
 
         const matchedIds = React.useMemo(() => {
           const raw = smart?.matchesByGroup?.[group.id] ?? []
@@ -1050,12 +1141,8 @@ window.__ModuleLoader__.load({
         }, [smart, group.id, list.byId])
 
         const unavailable = smart?.unavailableByGroup?.[group.id] ?? []
-        const q = query.trim().toLowerCase()
-        const filtered = React.useMemo(() => matchedIds.filter(id => {
-          if (!q) return true
-          const s = list.byId[id]
-          return `${s?.displayTitle ?? ''} ${s?.title ?? ''} ${dirName(s?.cwd)} ${id}`.toLowerCase().includes(q)
-        }), [matchedIds, list.byId, q])
+        const { query, setQuery, reset, controls, filtered, hasFilters } =
+          useMemberFilters(matchedIds, list, statuses, taskBySession)
 
         const handleRefresh = async () => {
           setRefreshing(true)
@@ -1108,7 +1195,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'sgs-rule-chips' },
               (group.rules ?? []).map((expr, i) => {
                 const parsed = parseExprClient(expr)
-                const valLabel = parsed.value === 'true' ? t('boolTrue') : parsed.value === 'false' ? t('boolFalse') : parsed.value
+                const def = smart?.fieldDefs?.find(d => d.key === parsed.field)
+                const choices = def ? ruleChoices(def, smart?.catalog) : []
+                const values = parsed.op === 'in' ? splitValues(parsed.value) : [parsed.value]
+                const valLabel = values.map(v => choices.find(c => c.id === v)?.label ?? v).join(', ')
                 return h(Tag, { key: `${expr}-${i}`, tone: 'quiet' }, `${fieldLabel(parsed.field)} ${opLabel(parsed.op)} ${valLabel}`)
               }))),
 
@@ -1116,7 +1206,7 @@ window.__ModuleLoader__.load({
             h(IconWarningTriangleOutlineRegular, { size: 14 }),
             h('span', { className: 'sg-banner-text' }, tf('unavailableBanner', { list: unavailable.map(nsLabel).join(', ') }))) : null,
 
-          matchedIds.length > 0 ? h('div', { className: 'sg-bar' },
+          matchedIds.length > 0 || hasFilters ? h('div', { className: 'sg-bar' },
             h(Input, {
               type: 'search', className: 'sg-bar-search',
               icon: h(IconSearchOutlineRegular, { size: 14 }),
@@ -1124,7 +1214,7 @@ window.__ModuleLoader__.load({
               placeholder: t('filterSmart'),
               'aria-label': t('filterSmart'),
               onChange: e => setQuery(e.target.value),
-            })) : null,
+            }), controls) : null,
 
           matchedIds.length === 0
             ? h('div', { className: 'sg-empty' },
@@ -1134,35 +1224,29 @@ window.__ModuleLoader__.load({
             : filtered.length === 0
               ? h('div', { className: 'sg-empty' },
                 h('p', null, t('noFilterMatches')),
-                h(Button, { size: 'sm', variant: 'ghost', onClick: () => setQuery('') }, t('resetFilters')))
+                h(Button, { size: 'sm', variant: 'ghost', onClick: reset }, t('resetFilters')))
               : h('div', { className: 'sg-list' },
                 filtered.map(id => {
                   const s = list.byId[id]
                   const st = statuses.get(id)
-                  const title = s?.displayTitle || s?.title || id
+                  const title = sessionTitle(s, id)
                   const dir = dirName(s?.cwd)
                   const pendingKind = pendingKindOf(st)
                   const running = Boolean(st?.running ?? s?.running)
                   const task = taskBySession?.get(id) ?? null
-                  const failed = typeof isFailedSession === 'function' ? isFailedSession(st, task) : Boolean(st?.completionFailed || task?.runtimeError)
+                  const failed = isFailedSession(st, task)
                   const facets = smart?.facetsBySession?.[id] ?? null
                   return h('div', {
                     key: id, className: 'sg-row', role: 'button', tabIndex: 0, title,
                     onClick: () => ctx.uiWorkspace.openSession(id),
                     onKeyDown: e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); ctx.uiWorkspace.openSession(id) } },
                   },
-                  h('span', { className: 'sg-lead' },
-                    failed ? h(StateDot, { state: 'error', size: 11 }) : pendingKind ? h(StateDot, { state: 'warning', size: 11 }) : running ? h(StateDot, { state: 'ongoing' }) : null),
+                  h('span', { className: 'sg-lead' }, statusDot(failed, pendingKind, running)),
                   h('div', { className: 'sg-row-body' },
                     h('div', { className: 'sg-row-top' },
                       h('span', { className: 'sg-rtitle' }, title),
-                      task ? h('button', {
-                        type: 'button', className: 'sg-task-pill',
-                        title: `${task.ident} · ${task.title}`,
-                        'aria-label': `${task.ident} · ${task.title}`,
-                        onClick: e => { e.stopPropagation(); openLinkedTask(task.id) },
-                      }, h('span', { className: 'sg-task-dot', style: { background: task.stageColor }, 'aria-hidden': true }), task.ident) : null,
-                      failed ? h(Tag, { tone: 'danger' }, typeof failedLabel === 'function' ? failedLabel() : 'Interrupted') : pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null,
+                      task ? h(TaskLink, { task }) : null,
+                      statusTag(failed, pendingKind),
                       h(FacetBadges, { facets }),
                       dir ? h(Tag, { tone: 'quiet' }, dir) : null),
                     s?.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(s.updatedAt, locale)) : null))
@@ -1216,7 +1300,7 @@ window.__ModuleLoader__.load({
               buckets.set(key, {
                 key,
                 isNew: !item.targetGroupId,
-                label: item.targetGroupId ? (existing?.name ?? item.targetGroupId) : item.proposedGroupName,
+                label: item.targetGroupId ? (existing?.name ?? missingGroup(item.targetGroupId)) : item.proposedGroupName,
                 before: existing?.sessionIds?.length ?? 0,
                 added: 0,
               })
@@ -1293,7 +1377,7 @@ window.__ModuleLoader__.load({
               deltaRows.map(row => h('div', { key: row.key, className: 'sgs-delta-row' },
                 h(Tag, { tone: row.isNew ? 'info' : 'neutral' },
                   row.isNew ? t('organizeNewGroupBadge') : t('organizeExistingBadge')),
-                h('strong', { className: 'sgs-org-bname' }, row.label),
+                h('strong', { className: 'sgs-org-bname', title: row.label }, row.label),
                 h('span', { className: 'sgs-org-bcount' },
                   row.isNew
                     ? h('span', { className: 'sgs-delta-add' }, tf('applyAllDelta', { n: row.added }))
@@ -1347,6 +1431,8 @@ body[data-ds-dark-theme] .sgs-seg-btn[aria-pressed=true]{background:var(--dsw-sp
 .sgs-opt-lbl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sgs-opt-chev{flex:0 0 auto;display:inline-flex;color:var(--dsw-alias-label-tertiary)}
 .sgs-val-input{flex:1 1 130px;min-width:0;width:100%}
+.sgs-rule-set [aria-expanded=true] .sgs-opt-chev{transform:rotate(180deg)}
+.sgs-rule-set>div{display:grid;gap:6px;max-height:180px;overflow:auto;padding:6px;overflow-wrap:anywhere}
 .sgs-add-rule{align-self:flex-start}
 @media (max-width:520px){.sgs-rule-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.sgs-rule-row>:nth-child(3){grid-column:1/3}}
 @media (pointer:coarse){.sgs-seg-btn{min-height:36px}}

@@ -47,6 +47,11 @@ window.__ModuleLoader__.load({
         sessionInUse: 'This session is currently in use by another DSH instance.',
         tvTitle: 'Favorite models',
         tvCount: '{count} starred',
+        tvStarred: 'Added to favorites',
+        tvUnstarred: 'Removed from favorites',
+        tvMoved: 'Moved to position {position}',
+        tvReordered: 'Reordered favorites',
+        tvCleared: 'Cleared favorites',
         tvStopped: 'Stopped',
         tvInspect: 'Inspect',
         tvInput: 'IN',
@@ -71,6 +76,11 @@ window.__ModuleLoader__.load({
         sessionInUse: '当前会话已被其他 DSH 实例占用。',
         tvTitle: '收藏模型',
         tvCount: '{count} 个收藏',
+        tvStarred: '已收藏',
+        tvUnstarred: '已取消收藏',
+        tvMoved: '移到第 {position} 位',
+        tvReordered: '已调整收藏顺序',
+        tvCleared: '已清空收藏',
         tvStopped: '已中止',
         tvInspect: '查看',
         tvInput: '输入',
@@ -84,7 +94,7 @@ window.__ModuleLoader__.load({
 .mf-label-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mf-badged{display:inline-flex;align-items:center;max-width:100%;gap:4px;vertical-align:baseline;white-space:nowrap}
 .mf-badged-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.mf-badge{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis}
+.mf-badge{min-width:0;flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis}
 .mf-star{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-left:-3px;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;opacity:.48;transition:opacity .12s,color .12s,background-color .12s}
 .mf-star[data-favorited="true"]{color:var(--dsw-alias-state-warn-primary);opacity:1}
 [role="menuitemradio"][data-highlighted] .mf-star,[role="menuitemradio"]:focus-visible .mf-star{opacity:.85}
@@ -100,7 +110,7 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.mf-opt:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
 .mf-opt-copy{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px}
 .mf-opt-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mf-opt-provider{flex:0 1 auto;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.mf-opt-provider{min-width:0;flex:0 1 auto;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .mf-check{display:grid;place-items:center;flex:0 0 14px;color:var(--dsw-alias-label-primary)}
 .mf-check svg{width:14px;height:14px}
 .mf-section{display:flex;flex-direction:column;min-height:0;flex:0 1 auto;margin-block:3px;padding-block:3px;border-block:.5px solid var(--dsw-alias-border-l1)}
@@ -122,7 +132,7 @@ window.__ModuleLoader__.load({
 .mf-pane-pick:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
 .mf-pane-pick:focus-visible{box-shadow:inset 0 0 0 1.5px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .mf-pane-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
-.mf-pane-sub{font-size:11px;line-height:14px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mf-pane-sub{min-width:0;font-size:11px;line-height:14px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mf-pane-actions{flex:none;display:inline-flex;align-items:center;gap:1px;padding-right:3px}
 .mf-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;outline:none}
 .mf-icon-btn:disabled{opacity:.3;cursor:default}
@@ -559,7 +569,7 @@ window.__ModuleLoader__.load({
         ? h(Tag, { className: 'mf-badge', tone: model.badge.tone }, resolveBadgeText(ctx, model.badge.text))
         : h('span', { className: 'mf-badge' }, resolveBadgeText(ctx, model.badge.text))
       return h('span', { className: 'mf-badged' },
-        h('span', { className: 'mf-badged-text' }, model.name),
+        h('span', { className: 'mf-badged-text', title: model.name }, model.name),
         ' ',
         badgeEl)
     }
@@ -710,23 +720,16 @@ window.__ModuleLoader__.load({
                 }
                 return
               }
-              if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End' && key !== 'Enter') return
+              if (isSearch || menuEl.querySelector?.('input[role="searchbox"]')) return
+              if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return
               const items = Array.from(groupsEl.querySelectorAll?.('button[role="menuitemradio"]:not([disabled])') ?? [])
               if (items.length === 0) return
               const currentIndex = items.indexOf(target)
-              if (!isSearch && currentIndex < 0) return
-              if (key === 'Enter') {
-                if (!isSearch) return
-                event.preventDefault()
-                items[0]?.click()
-                return
-              }
-              if (isSearch && (key === 'Home' || key === 'End')) return
+              if (currentIndex < 0) return
               event.preventDefault()
               let nextIndex = 0
               if (key === 'Home') nextIndex = 0
               else if (key === 'End') nextIndex = items.length - 1
-              else if (isSearch) nextIndex = key === 'ArrowUp' ? items.length - 1 : 0
               else nextIndex = (currentIndex + (key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
               const nextEl = items[nextIndex]
               nextEl?.focus?.()
@@ -799,7 +802,7 @@ window.__ModuleLoader__.load({
               }, h(StarIcon, { filled: true })),
               h('span', { className: 'mf-opt-copy' },
                 h('span', { className: 'mf-opt-name' }, renderBadgeName(ctx, entry.model, 'option')),
-                h('span', { className: 'mf-opt-provider' }, entry.provider.name)),
+                h('span', { className: 'mf-opt-provider', title: entry.provider.name }, entry.provider.name)),
               h('span', { className: 'mf-check' },
                 isPending
                   ? (StateDot ? h(StateDot, { state: 'ongoing' }) : '…')
@@ -945,8 +948,8 @@ window.__ModuleLoader__.load({
                     },
                     h('span', { className: 'mf-quick-star', 'aria-hidden': true }, h(StarIcon, { filled: true, size: 12 })),
                     h('span', { className: 'mf-opt-copy' },
-                      h('span', { className: 'mf-opt-name' }, entry.model.name),
-                      nameCounts.get(entry.model.name) > 1 ? h('span', { className: 'mf-opt-provider' }, entry.provider.name) : null),
+                      h('span', { className: 'mf-opt-name', title: entry.model.name }, entry.model.name),
+                      nameCounts.get(entry.model.name) > 1 ? h('span', { className: 'mf-opt-provider', title: entry.provider.name }, entry.provider.name) : null),
                     h('span', { className: 'mf-check' },
                       pending
                         ? (StateDot ? h(StateDot, { state: 'ongoing' }) : '…')
@@ -1060,7 +1063,7 @@ window.__ModuleLoader__.load({
                       onClick: () => { void selectEntry(entry) },
                     },
                     h('span', { className: 'mf-pane-meta' },
-                      h('span', { className: 'mf-opt-name' }, entry.model.name),
+                      h('span', { className: 'mf-opt-name', title: entry.model.name }, entry.model.name),
                       h('span', { className: 'mf-pane-sub' },
                         entry.available ? entry.provider.name : `${entry.provider.name} · ${t('unavailable')}`)),
                     h('span', { className: 'mf-check' },
@@ -1171,12 +1174,25 @@ window.__ModuleLoader__.load({
               : block?.error?.code === 'interrupted' ? 'stopped'
                 : block?.isError ? 'error' : 'ok'
           const running = state === 'preparing' || state === 'running'
-          const target = args.provider && args.model ? `${args.provider}/${args.model}` : ''
-          const count = Array.isArray(payload?.favorites) ? payload.favorites.length : null
+          const provider = typeof args.provider === 'string' ? args.provider.trim() : ''
+          const model = typeof args.model === 'string' ? args.model.trim() : ''
+          const target = provider && model ? `${provider}/${model}` : ''
+          const favorites = Array.isArray(payload?.favorites) ? payload.favorites : null
+          const count = favorites?.length ?? null
+          let outcome = action
+          if (state === 'ok') {
+            if (typeof payload?.favorited === 'boolean') outcome = t(payload.favorited ? 'tvStarred' : 'tvUnstarred')
+            else if (action === 'move' && favorites && target) {
+              const index = favorites.findIndex(item => item?.provider === provider && item.model === model)
+              if (index >= 0) outcome = t('tvMoved', { position: index + 1 })
+            } else if (action === 'reorder' && favorites) outcome = t('tvReordered')
+            else if (action === 'clear' && count === 0) outcome = t('tvCleared')
+            else if (action === 'list' && favorites) outcome = ''
+          }
           const detail = state === 'stopped' ? t('tvStopped')
             : state === 'error' ? (text.split('\n')[0] || '')
               : [target, count !== null ? t('tvCount', { count }) : ''].filter(Boolean).join(' · ')
-          const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
+          const summary = state === 'error' || state === 'stopped' ? detail : [outcome, detail].filter(Boolean).join(' · ')
           const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(inputText || outputText)
@@ -1206,7 +1222,7 @@ window.__ModuleLoader__.load({
               onToggle: toggle,
               collapsedContent: state === 'preparing' || !summary ? null : h(React.Fragment, null,
                 h('span', { className: 'mf-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `mf-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+                h('span', { className: `mf-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}`, title: summary },
                   TextShimmer ? h(TextShimmer, null, summary) : summary)),
             }, body))
         }

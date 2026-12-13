@@ -9,13 +9,15 @@ window.__ModuleLoader__.load({
     const NS = 'subagent-model'
     const DICTS = {
       en: {
-        label: 'Subagent model',
+        label: 'Recorded subagent model',
+        scope: 'Record only',
         readOnly: 'Read-only: controlled by the parent agent.',
         unrecorded: 'Model not recorded yet',
         providerDefault: 'Provider default',
       },
       zh: {
-        label: '子代理模型',
+        label: '子代理模型记录',
+        scope: '仅记录',
         readOnly: '只读：由主代理决定。',
         unrecorded: '尚未记录模型',
         providerDefault: '提供方默认',
@@ -60,7 +62,7 @@ window.__ModuleLoader__.load({
             : reasoning === undefined ? undefined : t('providerDefault')
           const text = effortLabel === undefined ? modelName : `${modelName} · ${effortLabel}`
           const route = selection ? `${selection.provider}/${selection.model}` : ''
-          const title = [text, route, t('readOnly')].filter(Boolean).join('\n')
+          const title = [t('scope'), text, route, t('readOnly')].filter(Boolean).join('\n')
 
           const indicator = h('button', {
             type: 'button',
@@ -69,7 +71,7 @@ window.__ModuleLoader__.load({
             title: Tooltip ? undefined : title,
             'aria-label': `${t('label')}: ${text}. ${t('readOnly')}`,
           }, h(ModelIcon),
-          h('span', { className: 'dsh-subagent-model__name' }, modelName),
+          h('span', { className: 'dsh-subagent-model__name' }, `${t('scope')} · ${modelName}`),
           effortLabel === undefined ? null
             : h('span', { className: 'dsh-subagent-model__effort' }, effortLabel))
 

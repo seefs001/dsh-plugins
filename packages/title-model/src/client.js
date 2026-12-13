@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button, DisclosureRow, IconChevronDownOutlineRegular, IconRefreshOutlineRegular,
-      IconSettingsOutlineRegular, InspectButton, Menu, TextShimmer,
+      IconSettingsOutlineRegular, Input, InspectButton, Menu, TextShimmer,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'title-model'
@@ -12,26 +12,32 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Title model',
         hint: 'Pick a separate model for session titles. Conversation model and title cadence stay unchanged.',
-        first: 'First-prompt titles', all: 'Conversation-following titles', model: 'Model',
+        first: 'First-prompt titles', all: 'Conversation-following titles', model: 'Background title model',
+        unsaved: 'Unsaved changes', tvGet: 'View', tvSet: 'Change', tvGenerator: 'Title generator',
+        tvFailed: 'Failed', tvDetails: 'Technical details',
+        searchModels: 'Filter by provider or model', noMatches: 'No matching models',
         same: 'Same as session', missing: '(unavailable)', loading: 'Loading…',
         reload: 'Reload', retry: 'Retry', save: 'Save', saving: 'Saving…', saved: 'Saved.',
         loadFailed: 'Could not load title settings: ', saveFailed: 'Save failed: ',
         catalogFailed: 'Could not load models: ', partial: 'Some providers failed to load their models.',
         empty: 'No active title generator. Enable first-prompt or conversation-following titles in DSH settings, then reload.',
         note: 'Writes directly to the native title generator config (persists if this plugin is disabled) and applies to new titles only.',
-        tvStopped: 'Stopped', tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT', tvCount: '{n} generators',
+        tvStopped: 'Stopped', tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT',
       },
       zh: {
         title: '标题模型',
         hint: '单独指定标题生成模型，不影响主对话模型和触发规则。',
-        first: '首条消息标题', all: '随对话更新标题', model: '模型',
+        first: '首条消息标题', all: '随对话更新标题', model: '后台标题模型',
+        unsaved: '未保存', tvGet: '查看', tvSet: '更改', tvGenerator: '标题生成器',
+        tvFailed: '失败', tvDetails: '技术详情',
+        searchModels: '按供应商或模型筛选', noMatches: '无匹配模型',
         same: '跟随会话', missing: '（不可用）', loading: '加载中…',
         reload: '重新加载', retry: '重试', save: '保存', saving: '保存中…', saved: '已保存。',
         loadFailed: '无法加载标题设置：', saveFailed: '保存失败：',
         catalogFailed: '无法加载模型：', partial: '部分供应商的模型加载失败。',
         empty: '未启用标题生成器。先在 DSH 设置中开启「首条消息标题」或「随对话更新标题」，再点重新加载。',
         note: '直接写入原生标题生成器配置（停用插件不会还原），仅对后续生成的标题生效。',
-        tvStopped: '已中止', tvInspect: '查看', tvInput: '输入', tvOutput: '输出', tvCount: '{n} 个生成器',
+        tvStopped: '已中止', tvInspect: '查看', tvInput: '输入', tvOutput: '输出',
       },
     }
     const routeKey = (provider, model) => provider === '' ? '' : JSON.stringify([provider, model])
@@ -55,26 +61,37 @@ window.__ModuleLoader__.load({
         const subscribeLocale = listener => ctx.locale.subscribe(listener)
         const localeSnapshot = () => ctx.locale.getSnapshot()
 
-        function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+        const strategyLabel = strategy => t(strategy === 'first-prompt' ? 'first' : strategy === 'all-prompts' ? 'all' : 'tvGenerator')
+        const savedRoute = generator => routeKey(generator.provider, generator.model)
+
+        function NativeSelect({ value, options, onChange, disabled, ariaLabel, searchLabel, noMatches, maxVisibleRows = 10 }) {
           const [open, setOpen] = React.useState(false)
           const triggerRef = React.useRef(null)
-          const shown = open && !disabled
-          const list = Array.isArray(options) ? options : []
-          const items = list.map((opt, idx) => (
-            opt.type === 'separator' || opt.type === 'label'
-              ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
-              : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
-          ))
+          const [search, setSearch] = React.useState('')
+          const searchable = searchLabel && options.filter(opt => !opt.type && !opt.disabled).length > 4
+          const query = searchable ? search.trim().toLowerCase() : ''
+          const items = []
+          let heading = []
+          for (const opt of options) {
+            if (opt.type === 'separator') heading = [opt]
+            else if (opt.type === 'label') heading.push(opt)
+            else if (!query || [opt.triggerLabel, opt.label, opt.value].join(' ').toLowerCase().includes(query)) {
+              items.push(...heading, { id: String(opt.value), label: opt.label, disabled: opt.disabled })
+              heading = []
+            }
+          }
+          const shown = open && !disabled && items.length > 0
           const selectedId = value == null ? '' : String(value)
-          const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
-          const displayLabel = active ? active.label : (placeholder ?? selectedId)
-          return h(Menu, {
+          const active = options.find(opt => !opt.type && String(opt.value) === selectedId)
+          const displayLabel = active?.triggerLabel ?? active?.label ?? selectedId
+          const menu = h(Menu, {
             open: shown,
             onClose: () => setOpen(false),
             items,
             selectedId,
             onSelect: id => {
               setOpen(false)
+              setSearch('')
               triggerRef.current?.focus({ preventScroll: true })
               if (id !== selectedId && typeof onChange === 'function') onChange(id)
             },
@@ -88,25 +105,38 @@ window.__ModuleLoader__.load({
               variant: 'outline',
               size: 'sm',
               className: 'dtm-select-btn',
-              disabled: Boolean(disabled),
-              'aria-label': ariaLabel,
+              disabled: Boolean(disabled) || !items.length,
+              'aria-label': `${ariaLabel}: ${displayLabel}`,
               'aria-haspopup': 'menu',
               'aria-expanded': shown,
               onClick: () => setOpen(prev => !prev),
             },
-            h('span', { className: 'dtm-select-label' }, displayLabel),
+            h('span', { className: 'dtm-select-label', title: displayLabel }, displayLabel),
             h(IconChevronDownOutlineRegular, { size: 14, className: 'dtm-select-chev', 'aria-hidden': true })),
           })
+          if (!searchable) return menu
+          return h('div', { className: 'dtm-filter' },
+            h(Input, {
+              type: 'search', disabled, value: search, placeholder: searchLabel,
+              'aria-label': [ariaLabel, searchLabel].join(' · '), onChange: e => setSearch(e.target.value),
+            }),
+            items.length ? null : h('span', { role: 'status' }, noMatches),
+            menu)
         }
 
-        function Generator({ generator, value, catalog, disabled, onChange }) {
-          const savedValue = routeKey(generator.provider, generator.model)
+        function Generator({ generator, value, catalog, disabled, onChange, outcome }) {
+          const savedValue = savedRoute(generator)
+          const strategy = strategyLabel(generator.strategy)
           const options = [{ value: '', label: t('same') }]
           for (const group of catalog.groups) {
             if (group.models.length === 0) continue
             options.push({ type: 'separator', id: `sep-${group.id}` })
-            options.push({ type: 'label', id: `grp-${group.id}`, text: group.name })
-            for (const model of group.models) options.push({ value: routeKey(group.id, model.id), label: model.name })
+            const provider = group.name && !catalog.groups.some(g => g !== group && g.name === group.name) ? group.name : group.id
+            options.push({ type: 'label', id: `grp-${group.id}`, text: provider })
+            for (const model of group.models) {
+              const label = model.name || model.id
+              options.push({ value: routeKey(group.id, model.id), label, triggerLabel: `${provider} · ${label}` })
+            }
           }
           const known = key => key === '' || catalog.groups.some(group => group.models.some(model => routeKey(group.id, model.id) === key))
           for (const key of new Set([savedValue, value])) {
@@ -118,36 +148,52 @@ window.__ModuleLoader__.load({
           }
 
           return h('section', { className: 'dsh-title-model__form' },
-            h('h3', null, t(generator.strategy === 'first-prompt' ? 'first' : 'all')),
+            h('h3', null, strategy),
             h('div', { className: 'dsh-title-model__card' },
               h('div', { className: 'dsh-title-model__row' }, h('span', null, t('model')),
                 h(NativeSelect, {
                   value,
                   options,
                   disabled,
-                  ariaLabel: t('model'),
+                  ariaLabel: `${strategy} · ${t('model')}`,
+                  searchLabel: t('searchModels'), noMatches: t('noMatches'),
                   onChange,
-                }))))
+                }))),
+            outcome?.kind === 'error'
+              ? h('p', { className: 'error', role: 'alert' }, `${t('saveFailed')}${outcome.message}`)
+              : outcome || value !== savedValue
+                ? h('p', { className: outcome?.kind === 'saved' ? 'success' : '', role: 'status' }, t(outcome?.kind ?? 'unsaved'))
+                : null)
         }
 
         function Settings() {
           React.useSyncExternalStore(subscribeLocale, localeSnapshot)
           const [state, setState] = React.useState({ status: 'loading', generators: [] })
           const [drafts, setDrafts] = React.useState({})
-          const [saveStatus, setSaveStatus] = React.useState({ kind: 'idle' })
+          const [saving, setSaving] = React.useState(false)
+          const [outcomes, setOutcomes] = React.useState({})
           const [catalog, setCatalog] = React.useState({ groups: [], partial: false, error: '' })
           const [epoch, setEpoch] = React.useState(0)
+
+          const acceptSnapshot = generators => {
+            setState({ status: 'ready', generators })
+            setDrafts(current => {
+              const next = { ...current }
+              for (const g of generators) {
+                if (next[g.id] === savedRoute(g)) delete next[g.id]
+              }
+              return next
+            })
+          }
 
           React.useEffect(() => {
             let alive = true
             setState(current => ({ ...current, status: 'loading' }))
-            setSaveStatus({ kind: 'idle' })
+            setOutcomes({})
             request('title-model/state').then(value => {
-              if (!alive) return
-              setState({ status: 'ready', generators: value.generators })
-              setDrafts(Object.fromEntries(value.generators.map(g => [g.id, routeKey(g.provider, g.model)])))
+              if (alive) acceptSnapshot(value.generators)
             }).catch(error => {
-              if (alive) setState({ status: 'error', generators: [], error: error.message })
+              if (alive) setState(current => ({ ...current, status: 'error', error: error.message }))
             })
             let catalogRequest = 0
             const loadCatalog = async () => {
@@ -166,31 +212,27 @@ window.__ModuleLoader__.load({
           }, [epoch])
 
           const known = key => key === '' || catalog.groups.some(group => group.models.some(model => routeKey(group.id, model.id) === key))
-          const draftOf = generator => drafts[generator.id] ?? routeKey(generator.provider, generator.model)
-          const dirtyGenerators = state.status === 'ready'
-            ? state.generators.filter(generator => draftOf(generator) !== routeKey(generator.provider, generator.model))
-            : []
-          const saving = saveStatus.kind === 'saving'
-          const canSave = dirtyGenerators.length > 0 && dirtyGenerators.every(generator => known(draftOf(generator)))
+          const draftOf = generator => drafts[generator.id] ?? savedRoute(generator)
+          const dirtyGenerators = state.generators.filter(g => draftOf(g) !== savedRoute(g))
+          const canSave = state.status === 'ready' && dirtyGenerators.length > 0 && dirtyGenerators.every(g => known(draftOf(g)))
 
           const save = async () => {
             if (!canSave || saving) return
-            setSaveStatus({ kind: 'saving' })
-            let latest = state.generators
-            try {
-              for (const generator of dirtyGenerators) {
+            setSaving(true)
+            for (const generator of dirtyGenerators) {
+              const report = outcome => setOutcomes(current => ({ ...current, [generator.id]: outcome }))
+              report({ kind: 'saving' })
+              try {
                 const nextKey = draftOf(generator)
                 const [provider, model] = nextKey === '' ? ['', ''] : JSON.parse(nextKey)
                 const result = await request('title-model/set', { generator: generator.id, provider, model })
-                latest = result.generators
+                acceptSnapshot(result.generators)
+                report({ kind: 'saved' })
+              } catch (error) {
+                report({ kind: 'error', message: error.message })
               }
-              setState({ status: 'ready', generators: latest })
-              setDrafts(Object.fromEntries(latest.map(g => [g.id, routeKey(g.provider, g.model)])))
-              setSaveStatus({ kind: 'ok' })
-            } catch (error) {
-              setState({ status: 'ready', generators: latest })
-              setSaveStatus({ kind: 'error', message: error.message })
             }
+            setSaving(false)
           }
 
           return h('div', { className: 'dsh-title-model' },
@@ -210,29 +252,35 @@ window.__ModuleLoader__.load({
                   disabled: saving || state.status !== 'ready' || !canSave,
                   onClick: save,
                 }, t(saving ? 'saving' : 'save')))),
-            saveStatus.kind === 'ok' ? h('p', { className: 'success', role: 'status' }, t('saved')) : null,
-            saveStatus.kind === 'error' ? h('p', { className: 'error', role: 'alert' }, `${t('saveFailed')}${saveStatus.message}`) : null,
             state.status === 'loading' ? h('p', { role: 'status' }, t('loading')) : null,
             state.status === 'error' ? h('p', { className: 'error', role: 'alert' }, `${t('loadFailed')}${state.error}`) : null,
             state.status === 'ready' && state.generators.length === 0 ? h('p', { role: 'status' }, t('empty')) : null,
             catalog.error ? h('p', { className: 'error', role: 'alert' }, `${t('catalogFailed')}${catalog.error}`) : null,
             catalog.partial ? h('p', { className: 'warn', role: 'status' }, t('partial')) : null,
-            state.status !== 'ready' ? null : state.generators.map(generator => h(Generator, {
-              key: `${epoch}:${generator.id}`,
+            state.generators.map(generator => h(Generator, {
+              key: generator.id,
               generator,
               value: draftOf(generator),
               catalog,
-              disabled: saving,
+              disabled: saving || state.status !== 'ready',
+              outcome: outcomes[generator.id],
               onChange: next => {
-                setDrafts(current => ({ ...current, [generator.id]: next }))
-                setSaveStatus({ kind: 'idle' })
+                setDrafts(current => {
+                  const edited = { ...current }
+                  if (next === savedRoute(generator)) delete edited[generator.id]
+                  else edited[generator.id] = next
+                  return edited
+                })
+                setOutcomes(current => ({ ...current, [generator.id]: undefined }))
               },
             })),
             h('p', null, t('note')))
         }
 
         function TitleModelToolRow({ phase, block, inspect, useDisclosure }) {
+          React.useSyncExternalStore(subscribeLocale, localeSnapshot)
           const { expanded, toggle } = useDisclosure()
+          const [technicalOpen, setTechnicalOpen] = React.useState(false)
           const settled = phase === 'result' && block && 'kind' in block
           const call = settled ? block.call : block
           let args = {}
@@ -250,23 +298,32 @@ window.__ModuleLoader__.load({
               : block.error?.code === 'interrupted' ? 'stopped'
                 : block.isError ? 'error' : 'ok'
           const running = state === 'preparing' || state === 'running'
-          let detail = ''
-          if (state === 'stopped') detail = t('tvStopped')
-          else if (state === 'error') detail = text.split('\n')[0] || ''
-          else if (action === 'set') {
-            const fmtRoute = r => (r?.provider && r?.model ? `${r.provider}/${r.model}` : t('same'))
-            const nextLabel = fmtRoute(args)
-            detail = payload?.previous && typeof payload.previous === 'object'
-              ? `${fmtRoute(payload.previous)} → ${nextLabel}`
-              : nextLabel
-          } else if (Array.isArray(payload?.generators)) {
-            detail = t('tvCount', { n: payload.generators.length })
+          const generators = Array.isArray(payload?.generators) ? payload.generators : []
+          const target = payload?.generator ?? (args.generator
+            ? generators.find(g => g.id === args.generator)
+            : generators.length === 1 ? generators[0] : null)
+          const formatRoute = route => route?.provider && route?.model ? `${route.provider}/${route.model}`
+            : route?.provider === '' && route?.model === '' ? t('same') : ''
+          const label = generator => {
+            const strategy = strategyLabel(generator?.strategy)
+            const duplicate = generator && generators.some(g => g.strategy === generator.strategy && g.id !== generator.id)
+            return duplicate || !generator?.strategy ? [strategy, generator?.id ?? args.generator].filter(Boolean).join(' · ') : strategy
           }
-          const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
-          const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
-          const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
-          const expandable = state !== 'preparing' && Boolean(inputText || outputText)
+          let lines = []
+          if (action === 'set') {
+            const route = [formatRoute(payload?.previous), formatRoute(target ?? args)].filter(Boolean).join(' → ')
+            lines = [[label(target), route].filter(Boolean).join(': ')]
+          } else if (action === 'get') {
+            lines = generators.map(g => `${label(g)}: ${formatRoute(g)}`)
+            if (state === 'ok' && !lines.length && Array.isArray(payload?.generators)) lines.push(t('empty'))
+          }
+          const operation = action === 'set' ? t('tvSet') : action === 'get' ? t('tvGet') : ''
+          const status = state === 'error' ? t('tvFailed') : state === 'stopped' ? t('tvStopped') : ''
+          const summary = [status, operation, ...lines].filter(Boolean).join(' · ')
+          const expandable = state !== 'preparing' && Boolean(Object.keys(args).length || text)
           const open = expanded && expandable
+          const inputText = open && technicalOpen && Object.keys(args).length ? JSON.stringify(args, null, 2) : ''
+          const outputText = open && technicalOpen && payload !== null ? JSON.stringify(payload, null, 2) : text
           return h('div', { className: 'dtm-tv', 'data-inspect-scope': '', 'data-tool': 'title_model', 'data-state': state },
             h(DisclosureRow, {
               rowClassName: 'dtm-tv-row',
@@ -280,18 +337,29 @@ window.__ModuleLoader__.load({
               onToggle: toggle,
               collapsedContent: state === 'preparing' || !summary ? null : h(React.Fragment, null,
                 h('span', { className: 'dtm-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `dtm-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+                h('span', { className: `dtm-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}`, title: summary },
                   h(TextShimmer, null, summary))),
             },
             open ? h('div', { className: 'dtm-tv-body' },
-              h('div', { className: 'dtm-tv-io' },
-                inputText ? h('div', { className: 'dtm-tv-io-sec' },
-                  h('span', { className: 'dtm-tv-io-label' }, t('tvInput')),
-                  h('span', { className: 'dtm-tv-io-text' }, inputText)) : null,
-                inputText && outputText ? h('span', { className: 'dtm-tv-io-div', 'aria-hidden': true }) : null,
-                outputText ? h('div', { className: 'dtm-tv-io-sec' },
-                  h('span', { className: 'dtm-tv-io-label' }, t('tvOutput')),
-                  h('span', { className: 'dtm-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
+              ...lines.map((line, i) => h('div', { key: i, className: 'dtm-tv-line' }, line)),
+              h(DisclosureRow, {
+                icon: h(IconChevronDownOutlineRegular, { size: 14 }),
+                title: t('tvDetails'),
+                open: technicalOpen,
+                expandable: true,
+                expandOnRowClick: true,
+                previewChevron: true,
+                keepContentWhenOpen: true,
+                onToggle: () => setTechnicalOpen(current => !current),
+              },
+                technicalOpen ? h('div', { className: 'dtm-tv-io' },
+                  inputText ? h('div', { className: 'dtm-tv-io-sec' },
+                    h('span', { className: 'dtm-tv-io-label' }, t('tvInput')),
+                    h('span', { className: 'dtm-tv-io-text' }, inputText)) : null,
+                  inputText && outputText ? h('span', { className: 'dtm-tv-io-div', 'aria-hidden': true }) : null,
+                  outputText ? h('div', { className: 'dtm-tv-io-sec' },
+                    h('span', { className: 'dtm-tv-io-label' }, t('tvOutput')),
+                    h('span', { className: 'dtm-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null) : null),
               inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
@@ -337,6 +405,7 @@ window.__ModuleLoader__.load({
 .dsh-title-model__form h3{margin:4px 0 6px;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .dsh-title-model__card{padding:14px 16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
 .dsh-title-model__row{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,55%);gap:12px;align-items:center}
+.dtm-filter{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0}
 .dtm-select-menu{width:100%;min-width:0}
 .dtm-select-btn.dtm-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .dtm-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -353,6 +422,7 @@ window.__ModuleLoader__.load({
 .dtm-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
 .dtm-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dtm-tv-body{display:flex;flex-direction:column;min-width:0}
+.dtm-tv-line{overflow-wrap:anywhere}
 .dtm-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .dtm-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
 .dtm-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}

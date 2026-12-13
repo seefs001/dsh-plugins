@@ -99,9 +99,16 @@ export function normalizeEfforts(raw) {
   return out
 }
 
-export function isTopLevelSession(agents, sessionId) {
-  const agent = agents?.get(sessionId)
-  return agent === undefined || agents.roots().includes(agent)
+export function isTopLevelSession(session, subagents) {
+  const header = session?.header
+  if (!header || ![undefined, 'side', 'rewind'].includes(header.origin) || header.delegationDepth > 0) return false
+  try {
+    if (typeof subagents?.isSubagentSession === 'function') return subagents.isSubagentSession(session) === false
+    const events = session.ownEvents?.()
+    return Array.isArray(events) && !events.some(event => event.type === 'subagent/descriptor')
+  } catch {
+    return false
+  }
 }
 
 function getDshHomeDir() {
@@ -155,7 +162,7 @@ export function apply(ctx, config) {
     const { provider, model, reasoningEffort } = event.data ?? {}
     if (typeof provider !== 'string' || typeof model !== 'string') return
     if (reasoningEffort !== undefined && (typeof reasoningEffort !== 'string' || reasoningEffort === '')) return
-    if (!isTopLevelSession(ctx.get('agents'), session.id)) return
+    if (!isTopLevelSession(session, ctx.get('subagents'))) return
     const key = `${provider}/${model}`
     if (efforts[key] === reasoningEffort) return
     efforts = { ...efforts }

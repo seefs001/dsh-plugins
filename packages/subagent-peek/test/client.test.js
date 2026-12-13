@@ -82,6 +82,36 @@ test('subagent-peek aligns dictionaries and builds multi-level descendant tree i
   assert.equal(rows[1].failed, true)
   assert.equal(rows[2].done, true)
   assert.equal(rows[2].unseenDone, true)
+
+  const { buildDescendantTree, selectVisibleRows, selectWaitingDockState } = plugin._internal
+  const missing = 'session-123456abcdef'
+  const catalog = {
+    byId: {
+      root: list.byId.root,
+      c1: {
+        ...list.byId.c1, displayTitle: '  ', title: 'Renamed',
+        projectionValues: { subagentTiming: { lastTurnCompleted: false } },
+      },
+      [missing]: { id: missing, parentId: 'root', origin: 'subagent', displayTitle: missing },
+    },
+    projectionsBySession: {
+      root: { values: { subagentCatalog: [
+        { id: 'c1', name: 'Original' },
+        { id: 'c2', name: 'Snapshot' },
+        { id: 'external', mode: 'external', name: 'Outside' },
+      ] } },
+    },
+  }
+  const next = buildDescendantTree('root', catalog, statuses, new Map(), now)
+  assert.deepEqual(Array.from(next, row => row.name), ['Renamed', 'Snapshot', 'Outside', 'Unavailable · abcdef'])
+  assert.equal(next[3].parentName, 'Main')
+  assert.equal(selectVisibleRows(next, 'attention', '')[0].id, 'c1')
+  assert.equal(selectVisibleRows(next, 'running', '').length, 0)
+  assert.equal(selectVisibleRows(next, 'failed', '')[0].id, 'c1')
+  const dock = selectWaitingDockState(next)
+  assert.equal(dock.active.length, 1)
+  assert.equal(dock.failed.length, 0)
+  assert.equal(dock.tone, 'warn')
 })
 
 test('subagent-peek registers conversation.session.header.actions slot and renders count pill', () => {

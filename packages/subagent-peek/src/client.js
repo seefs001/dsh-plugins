@@ -11,9 +11,8 @@ window.__ModuleLoader__.load({
     const NS = 'subagent-peek'
     const SUBAGENT_CHAT_PREFIX = 'dsh-resource://subagentchat/session/'
     const ATTENTION_KINDS = new Set(['approval', 'plan-review', 'question'])
-    const NARROW_MEDIA = '(max-width: 600px)'
+    const COMPACT_WIDTH = 760
     const SEARCH_THRESHOLD = 8
-    const DESKTOP_FILTER_THRESHOLD = 6
     const MAX_WAIT_CHIPS = 4
 
     const COPY = {
@@ -28,6 +27,9 @@ window.__ModuleLoader__.load({
         'plan-review': 'Plan',
         question: 'Input',
         failed: 'Failed',
+        lastFailed: 'Last turn failed',
+        unavailable: 'Unavailable',
+        openFailed: 'Could not open the conversation. Try again.',
         done: 'Done',
         external: 'External',
         openAside: 'Open in right sidebar',
@@ -67,6 +69,9 @@ window.__ModuleLoader__.load({
         'plan-review': '审阅计划',
         question: '等待回答',
         failed: '失败',
+        lastFailed: '上次失败',
+        unavailable: '不可用',
+        openFailed: '未能打开对话，请重试。',
         done: '已完成',
         external: '外部任务',
         openAside: '在右侧栏打开',
@@ -160,7 +165,7 @@ window.__ModuleLoader__.load({
 
     function matchesFilter(row, filter) {
       if (filter === 'attention') return Boolean(row.attention)
-      if (filter === 'running') return row.running
+      if (filter === 'running') return !row.attention && row.running
       if (filter === 'failed') return row.failed
       if (filter === 'unseen') return row.unseenDone
       return true
@@ -179,26 +184,39 @@ window.__ModuleLoader__.load({
       return filtered
     }
 
-    function useNarrowViewport() {
-      const read = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        && window.matchMedia(NARROW_MEDIA).matches
-      const [narrow, setNarrow] = React.useState(read)
+    function useCompact(ref, visible, sessionId, nativeCompact) {
+      const [compact, setCompact] = React.useState(false)
       React.useEffect(() => {
-        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
-        const mq = window.matchMedia(NARROW_MEDIA)
-        const onChange = e => setNarrow(Boolean(e.matches))
-        setNarrow(mq.matches)
-        if (typeof mq.addEventListener === 'function') {
-          mq.addEventListener('change', onChange)
-          return () => mq.removeEventListener('change', onChange)
+        const anchor = ref.current
+        if (nativeCompact != null || !visible || !anchor) return
+        let signal = anchor.closest('[data-dsh-compact],[data-composer-dock],[data-composer-card]')
+        const pane = anchor.closest('[data-session-id],main,[role="main"]')
+        if (!signal && pane) {
+          const docks = pane.querySelectorAll('[data-composer-dock]')
+          if (docks.length === 1) signal = docks[0]
         }
-        if (typeof mq.addListener === 'function') {
-          mq.addListener(onChange)
-          return () => mq.removeListener(onChange)
+        const container = signal?.hasAttribute('data-composer-dock') ? signal.parentElement
+          : signal ?? anchor.closest('header') ?? pane ?? anchor.parentElement
+        if (!container) return
+        const seat = signal?.closest?.('[data-composer-seat]')
+        const update = () => {
+          if (seat?.hasAttribute('data-composer-compact')) return setCompact(true)
+          if (seat?.querySelector('[data-composer-tools]')) return setCompact(false)
+          const value = signal?.getAttribute('data-dsh-compact')
+          setCompact(value == null ? container.clientWidth <= COMPACT_WIDTH : value === 'true')
         }
-        return undefined
-      }, [])
-      return narrow
+        update()
+        const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
+        resize?.observe(container)
+        const attributes = signal && typeof MutationObserver === 'function' ? new MutationObserver(update) : null
+        attributes?.observe(signal, { attributes: true, attributeFilter: ['data-dsh-compact'] })
+        if (seat) attributes?.observe(seat, { attributes: true, attributeFilter: ['data-composer-compact'] })
+        return () => {
+          resize?.disconnect()
+          attributes?.disconnect()
+        }
+      }, [ref, visible, sessionId, nativeCompact])
+      return nativeCompact ?? compact
     }
 
     const subagentIndexCache = new WeakMap()
@@ -243,7 +261,7 @@ window.__ModuleLoader__.load({
       for (const row of extras) {
         if (seen.has(row.id)) continue
         seen.add(row.id)
-        entries.push({ id: row.id, name: row.displayTitle || row.id, mode: 'continuable', createdAt: row.createdAt ?? row.updatedAt ?? 0 })
+        entries.push({ id: row.id, mode: 'continuable', createdAt: row.createdAt ?? row.updatedAt ?? 0 })
       }
       return entries
     }
@@ -266,7 +284,7 @@ window.__ModuleLoader__.load({
       return id && id !== 'default' ? id : ''
     }
 
-    function buildDescendantTree(rootId, list, statuses, seenDoneAt, now = Date.now(), archivedIds) {
+    function buildDescendantTree(rootId, list, statuses, seenDoneAt, now = Date.now(), archivedIds, unavailable = COPY.en.unavailable) {
       const rows = []
       const visited = new Set([rootId])
       const walk = (parentId, depth, parentName) => {
@@ -275,7 +293,9 @@ window.__ModuleLoader__.load({
           visited.add(entry.id)
           const external = entry.mode === 'external'
           const summary = list?.byId?.[entry.id]
-          const name = summary?.displayTitle || entry.name || entry.id
+          const title = [summary?.displayTitle, summary?.title, entry.name]
+            .find(value => typeof value === 'string' && value.trim() && value.trim() !== entry.id)?.trim()
+          const name = title || `${unavailable} · ${entry.id.replace(/^session-/, '').slice(-6)}`
           if (!external && archivedIds?.has(entry.id)) {
             walk(entry.id, depth, parentName)
             continue
@@ -286,9 +306,9 @@ window.__ModuleLoader__.load({
           const acpAttention = Boolean(attention && status?.pendingInteraction?.acpInteraction === true)
           const timing = summary?.projectionValues?.subagentTiming
           const settledMs = Number.isFinite(timing?.settledMs) ? timing.settledMs : 0
-          const failed = !external && !running && timing?.lastTurnCompleted === false
+          const failed = !external && timing?.lastTurnCompleted === false
           const done = !external && !running && !failed && timing?.lastTurnCompleted === true
-          const finishedAt = Math.max(timing?.active?.through ?? 0, summary?.updatedAt ?? 0)
+          const finishedAt = timing?.lastTurnEndedAt ?? Math.max(timing?.active?.through ?? 0, summary?.updatedAt ?? 0)
           const unseenDone = done && finishedAt > (seenDoneAt.get(entry.id) ?? 0)
           const since = timing?.active?.since ?? entry.createdAt ?? summary?.updatedAt ?? now
           const durationMs = running ? settledMs + Math.max(0, now - since) : 0
@@ -296,7 +316,8 @@ window.__ModuleLoader__.load({
           rows.push({
             id: entry.id,
             parentId,
-            parentName: depth > 0 ? parentName : '',
+            parentName: depth > 0 || !title ? parentName : '',
+            unnamed: !title,
             name,
             depth,
             mode: entry.mode ?? 'continuable',
@@ -317,7 +338,8 @@ window.__ModuleLoader__.load({
           if (!external) walk(entry.id, depth + 1, name)
         }
       }
-      walk(rootId, 0, '')
+      const root = list?.byId?.[rootId]
+      walk(rootId, 0, [root?.displayTitle, root?.title].find(value => typeof value === 'string' && value.trim() && value !== rootId) || '')
       return rows
     }
 
@@ -373,6 +395,7 @@ window.__ModuleLoader__.load({
           || left.parentId !== right.parentId
           || left.parentName !== right.parentName
           || left.name !== right.name
+          || left.unnamed !== right.unnamed
           || left.depth !== right.depth
           || left.mode !== right.mode
           || left.external !== right.external
@@ -435,20 +458,38 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const openSubagent = (row, aside = false) => {
-          if (row.external) return
-          markSeenDone(row.id, Math.max(Date.now(), row.finishedAt || 0))
+        const openSubagent = (row, aside) => {
           const sidebarRight = ctx.get?.('sidebarRight')
           const mode = row.mode === 'one-shot' || row.mode === 'continuable' ? row.mode : 'unknown'
-          if (aside && typeof sidebarRight?.openResource === 'function') {
+          if (aside) {
             const qs = row.parentId ? `?${new URLSearchParams({ parent: row.parentId, mode })}` : ''
-            sidebarRight.openResource(`${SUBAGENT_CHAT_PREFIX}${encodeURIComponent(row.id)}${qs}`, {
+            return sidebarRight.openResource(`${SUBAGENT_CHAT_PREFIX}${encodeURIComponent(row.id)}${qs}`, {
               kind: 'subagentchat',
               preferNewPane: true,
             })
-            return
           }
-          ctx.uiWorkspace.openSession(row.parentId ? { parentSessionId: row.parentId, childSessionId: row.id, mode } : row.id)
+          return ctx.uiWorkspace.openSession(row.parentId ? { parentSessionId: row.parentId, childSessionId: row.id, mode } : row.id)
+        }
+
+        function useOpenSubagent(sessionId) {
+          const [failure, setFailure] = React.useState(null)
+          const open = async (row, aside = false) => {
+            if (row.external) return false
+            setFailure(null)
+            try {
+              const result = await openSubagent(row, aside)
+              if (result !== false) {
+                markSeenDone(row.id, Math.max(Date.now(), row.finishedAt || 0))
+                return true
+              }
+            } catch {}
+            setFailure({ sessionId, name: row.name })
+            return false
+          }
+          const error = failure && failure.sessionId === sessionId
+            ? h('div', { className: 'sp-empty', role: 'status' }, `${failure.name} · ${t('openFailed')}`)
+            : null
+          return { open, error, clear: () => setFailure(null) }
         }
 
         function useParentStatus(sessionId) {
@@ -479,6 +520,7 @@ window.__ModuleLoader__.load({
         }
 
         function useSubagentRows(sessionId, seenVersion, archivedIds) {
+          const unavailable = t('unavailable')
           const cacheRef = React.useRef({
             sessionId: null,
             seenVersion: -1,
@@ -496,11 +538,13 @@ window.__ModuleLoader__.load({
                 cache.rows !== null
                 && cache.sessionId === sessionId
                 && cache.seenVersion === seenVersion
+                && cache.unavailable === unavailable
                 && cache.archivedIds === archivedIds
                 && cache.list === list
                 && cache.statuses === statuses
               ) return cache.rows
-              const next = buildDescendantTree(sessionId, list, statuses, seenDoneAt, 0, archivedIds)
+              const next = buildDescendantTree(sessionId, list, statuses, seenDoneAt, 0, archivedIds, unavailable)
+              cache.unavailable = unavailable
               cache.archivedIds = archivedIds
               cache.sessionId = sessionId
               cache.seenVersion = seenVersion
@@ -519,20 +563,21 @@ window.__ModuleLoader__.load({
           const archivedSessionIds = useWorkspaces?.(state => state.archivedSessionIds)
           const archivedIds = React.useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])
           const rows = useSubagentRows(sessionId, seenVersion, archivedIds)
-          const narrow = useNarrowViewport()
+          const navigation = useOpenSubagent(sessionId)
           const [menuOpen, setMenuOpen] = React.useState(false)
           const [filter, setFilter] = React.useState('all')
           const [query, setQuery] = React.useState('')
           const [, bump] = React.useReducer(n => n + 1, 0)
           const btnRef = React.useRef(null)
+          const narrow = useCompact(btnRef, rows.length > 0, sessionId)
 
           let runningCount = 0
           let attentionCount = 0
           let failedCount = 0
           let unseenCount = 0
           for (const row of rows) {
-            if (row.running) runningCount++
             if (row.attention) attentionCount++
+            else if (row.running) runningCount++
             if (row.failed) failedCount++
             if (row.unseenDone) unseenCount++
           }
@@ -593,27 +638,27 @@ window.__ModuleLoader__.load({
           if (rows.length === 0) return null
 
           const filterTabs = [{ id: 'all', label: t('filterAll'), count: rows.length }]
-          if (attentionCount > 0) filterTabs.push({ id: 'attention', label: t('filterAttention'), count: attentionCount, tone: 'warn' })
-          if (runningCount > 0) filterTabs.push({ id: 'running', label: t('filterRunning'), count: runningCount, tone: 'run' })
-          if (failedCount > 0) filterTabs.push({ id: 'failed', label: t('filterFailed'), count: failedCount, tone: 'error' })
-          if (unseenCount > 0) filterTabs.push({ id: 'unseen', label: t('filterUnseen'), count: unseenCount, tone: 'done' })
+          if (attentionCount > 0 || filter === 'attention') filterTabs.push({ id: 'attention', label: t('filterAttention'), count: attentionCount, tone: 'warn' })
+          if (runningCount > 0 || filter === 'running') filterTabs.push({ id: 'running', label: t('filterRunning'), count: runningCount, tone: 'run' })
+          if (failedCount > 0 || filter === 'failed') filterTabs.push({ id: 'failed', label: t('filterFailed'), count: failedCount, tone: 'error' })
+          if (unseenCount > 0 || filter === 'unseen') filterTabs.push({ id: 'unseen', label: t('filterUnseen'), count: unseenCount, tone: 'done' })
 
-          const effectiveFilter = filterTabs.some(tab => tab.id === filter) ? filter : 'all'
-          const visibleRows = menuOpen ? selectVisibleRows(rows, effectiveFilter, query) : rows
-          const hasActiveFilter = effectiveFilter !== 'all' || query.trim().length > 0
-          const showSearch = rows.length >= SEARCH_THRESHOLD
+          const visibleRows = menuOpen ? selectVisibleRows(rows, filter, query) : rows
+          const hasActiveFilter = filter !== 'all' || query.trim().length > 0
+          const showSearch = rows.length >= SEARCH_THRESHOLD || query.length > 0
 
-          const tone = attentionCount > 0 ? 'warn' : failedCount > 0 ? 'error' : undefined
+          const tone = attentionCount > 0 ? 'warn' : !runningCount && failedCount > 0 ? 'error' : undefined
           const summaryParts = [
             tf('pillTitle', { count: rows.length }),
-            runningCount > 0 ? tf('pillRunning', { n: runningCount }) : '',
             attentionCount > 0 ? tf('pillAttention', { n: attentionCount }) : '',
+            runningCount > 0 ? tf('pillRunning', { n: runningCount }) : '',
             failedCount > 0 ? tf('pillFailed', { n: failedCount }) : '',
           ].filter(Boolean)
           const tooltip = summaryParts.join(' · ')
           const sidebarRight = ctx.get?.('sidebarRight')
 
           const closeMenu = () => {
+            navigation.clear()
             setMenuOpen(false)
             setFilter('all')
             setQuery('')
@@ -630,26 +675,25 @@ window.__ModuleLoader__.load({
             setMenuOpen(true)
           }
 
-          const openRow = (row, aside = false) => {
-            if (row.external) return
-            openSubagent(row, aside)
+          const openRow = async (row, aside = false) => {
+            if (!(await navigation.open(row, aside))) return
             markSeen()
             closeMenu()
           }
 
           const rowPresentation = row => {
             const dotClass = row.attention ? 'sp-dot-warn'
-              : row.failed ? 'sp-dot-err'
-                : row.running ? 'sp-dot-run'
+              : row.running ? 'sp-dot-run'
+                : row.failed ? 'sp-dot-err'
                   : row.unseenDone ? 'sp-dot-done' : 'sp-dot-idle'
             const metaText = row.external ? t('external')
               : row.attention ? t(row.attention)
-                : row.failed ? t('failed')
-                  : row.running ? formatElapsed(row.since ? Math.max(0, now - row.since) : row.durationMs)
+                : row.running ? rowElapsedText(row, now)
+                  : row.failed ? t('failed')
                     : formatAge(row.idleAt, now)
             const metaTone = row.attention ? 'warn'
-              : row.failed ? 'error'
-                : row.running ? 'run' : undefined
+              : row.running ? 'run'
+                : row.failed ? 'error' : undefined
             return { dotClass, metaText, metaTone }
           }
 
@@ -661,11 +705,11 @@ window.__ModuleLoader__.load({
             key: tab.id,
             type: 'button',
             role: 'tab',
-            'aria-selected': effectiveFilter === tab.id,
+            'aria-selected': filter === tab.id,
             className: 'sp-chip',
-            'data-active': effectiveFilter === tab.id || undefined,
+            'data-active': filter === tab.id || undefined,
             'data-tone': tab.tone,
-            onClick: () => setFilter(tab.id),
+            onClick: () => setFilter(filter === tab.id ? 'all' : tab.id),
           },
           tab.tone ? h('span', { className: `sp-chip-dot is-${tab.tone}`, 'aria-hidden': true }) : null,
           h('span', null, tab.label),
@@ -697,8 +741,8 @@ window.__ModuleLoader__.load({
             'aria-expanded': menuOpen,
             onClick: toggle,
           },
-          runningCount > 0
-            ? h('span', { className: 'sp-dot-run', 'aria-hidden': true })
+          attentionCount > 0 || runningCount > 0
+            ? h('span', { className: attentionCount > 0 ? 'sp-dot-warn' : 'sp-dot-run', 'aria-hidden': true })
             : h(IconTree, { size: 12 }),
           h('span', null, rows.length))
 
@@ -740,7 +784,8 @@ window.__ModuleLoader__.load({
               'aria-label': t('close'),
               onClick: closeMenu,
             }, IconCloseOutlineRegular ? h(IconCloseOutlineRegular, { size: 16 }) : '×')),
-          rows.length >= 2 && filterTabs.length > 1 ? renderFilters(false) : null,
+          navigation.error,
+          filterTabs.length > 1 ? renderFilters(false) : null,
           showSearch ? h('div', { className: 'sp-search-wrap' },
             Input
               ? h(Input, {
@@ -783,7 +828,8 @@ window.__ModuleLoader__.load({
                 onClick: () => openRow(row, false),
               },
               h('span', { className: `${dotClass} sp-srow-dot`, 'aria-hidden': true }),
-              h('span', { className: 'sp-srow-name' }, row.name),
+              h('span', { className: 'sp-srow-name', title: rowDisplayName(row) }, row.unnamed ? rowDisplayName(row) : row.name),
+              lastFailure(row),
               metaText
                 ? (metaTone && Tag
                   ? h(Tag, { tone: tagTone, className: 'sp-srow-tag' }, metaText)
@@ -811,10 +857,11 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sp-menu-head' },
             h('span', null, t('menuHeader')),
             h('span', null, hasActiveFilter ? `${visibleRows.length}/${rows.length}` : rows.length)),
-          rows.length >= DESKTOP_FILTER_THRESHOLD && filterTabs.length > 1 ? renderFilters(true) : null,
+          navigation.error,
+          filterTabs.length > 1 ? renderFilters(true) : null,
           visibleRows.length === 0 ? renderEmpty() : visibleRows.map(row => {
             const { dotClass, metaText, metaTone } = rowPresentation(row)
-            const asideBtn = !row.external && typeof sidebarRight?.openResource === 'function' ? h('button', {
+            const asideBtn = !narrow && !row.external && typeof sidebarRight?.openResource === 'function' ? h('button', {
               type: 'button',
               className: 'sp-row-aside',
               title: Tooltip ? undefined : t('openAside'),
@@ -835,7 +882,8 @@ window.__ModuleLoader__.load({
               onClick: () => openRow(row, false),
             },
             h('span', { className: dotClass, 'aria-hidden': true }),
-            h('span', { className: 'sp-row-name', title: row.name }, row.name),
+            h('span', { className: 'sp-row-name', title: rowDisplayName(row) }, row.unnamed ? rowDisplayName(row) : row.name),
+            lastFailure(row),
             metaText && h('span', { className: 'sp-row-meta', 'data-tone': metaTone }, metaText)),
             asideBtn && (Tooltip ? h(Tooltip, { label: t('openAside'), side: 'left', delayMs: 400, portal: true }, asideBtn) : asideBtn))
           })) : null
@@ -848,18 +896,18 @@ window.__ModuleLoader__.load({
 
         function renderGlyph(row, ongoingSize = 14) {
           if (StateDot) {
-            const state = row.attention ? 'warning' : row.failed ? 'error' : row.running ? 'ongoing' : 'done'
+            const state = row.attention ? 'warning' : row.running ? 'ongoing' : row.failed ? 'error' : 'done'
             const size = state === 'ongoing' ? ongoingSize : Math.max(8, ongoingSize - 4)
             return h(StateDot, { state, size })
           }
-          const cls = row.attention ? 'sp-dot-warn' : row.failed ? 'sp-dot-err' : row.running ? 'sp-dot-run' : 'sp-dot-done'
+          const cls = row.attention ? 'sp-dot-warn' : row.running ? 'sp-dot-run' : row.failed ? 'sp-dot-err' : 'sp-dot-done'
           return h('span', { className: cls, 'aria-hidden': true })
         }
 
         function renderLeadText(text, shimmer) {
           return TextShimmer
             ? h(TextShimmer, { active: shimmer, className: 'sp-wait-lead', contentClassName: 'sp-wait-lead-content' }, text)
-            : h('span', { className: 'sp-wait-lead sp-wait-lead-content' }, text)
+            : h('span', { className: 'sp-wait-lead sp-wait-lead-content', title: text }, text)
         }
 
         function renderChevron(expanded) {
@@ -869,8 +917,15 @@ window.__ModuleLoader__.load({
           return IconChevronUpOutlineRegular ? h(IconChevronUpOutlineRegular, { size: 14 }) : '▴'
         }
 
+        function lastFailure(row) {
+          return row.failed && (row.running || row.attention)
+            ? h('span', { className: 'sp-wait-stat', 'data-tone': 'error' }, t('lastFailed'))
+            : null
+        }
+
         function rowDisplayName(row) {
-          return row.parentName ? `${row.parentName} › ${row.name}` : row.name
+          if (!row.parentName) return row.name
+          return row.unnamed ? `${row.name} · ${row.parentName}` : `${row.parentName} › ${row.name}`
         }
 
         function rowElapsedText(row, now) {
@@ -878,7 +933,7 @@ window.__ModuleLoader__.load({
           return row.durationMs > 0 ? formatElapsed(row.durationMs) : ''
         }
 
-        function SubagentWaitingDock({ sessionId, session, useSession, useWorkspaces }) {
+        function SubagentWaitingDock({ sessionId, session, useSession, useWorkspaces, compact }) {
           React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
           const useReadSession = typeof useSession === 'function' ? useSession : () => Boolean(session?.running)
           const sessionRunning = useReadSession(s => s?.running === true)
@@ -886,12 +941,14 @@ window.__ModuleLoader__.load({
           const archivedSessionIds = useWorkspaces?.(state => state.archivedSessionIds)
           const archivedIds = React.useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])
           const rows = useSubagentRows(sessionId, 0, archivedIds)
-          const narrow = useNarrowViewport()
+          const dockRef = React.useRef(null)
+          const navigation = useOpenSubagent(sessionId)
           const [expanded, setExpanded] = React.useState(false)
           const [, bump] = React.useReducer(n => n + 1, 0)
 
           const waitState = React.useMemo(() => selectWaitingDockState(rows), [rows])
           const visible = !sessionRunning && !parentStatus.running && !parentStatus.pending && waitState.visible
+          const narrow = useCompact(dockRef, visible, sessionId, compact)
           const hasClock = visible && (waitState.running.length > 0 || waitState.earliestSince > 0)
 
           React.useEffect(() => {
@@ -948,7 +1005,7 @@ window.__ModuleLoader__.load({
               className: 'sp-wait-aside',
               title: Tooltip ? undefined : t('openAside'),
               'aria-label': `${t('openAside')}: ${row.name}`,
-              onClick: e => { e.preventDefault(); e.stopPropagation(); openSubagent(row, true) },
+              onClick: e => { e.preventDefault(); e.stopPropagation(); navigation.open(row, true) },
             }, h(IconPanelLeftOutlineRegular, { size: 13 }))
             return Tooltip ? h(Tooltip, { label: t('openAside'), side: 'top', delayMs: 400, portal: true }, btn) : btn
           }
@@ -956,18 +1013,19 @@ window.__ModuleLoader__.load({
           const renderDetailRow = row => {
             const label = rowDisplayName(row)
             const elapsed = row.running ? rowElapsedText(row, now) : ''
-            const metaText = row.attention ? t(row.attention) : row.failed ? t('failed') : elapsed
-            const metaTone = row.attention ? 'warn' : row.failed ? 'error' : row.running ? 'run' : undefined
+            const metaText = row.attention ? t(row.attention) : row.running ? elapsed : t('failed')
+            const metaTone = row.attention ? 'warn' : row.running ? 'run' : 'error'
             return h('div', { key: row.id, className: 'sp-wait-row' },
               h('button', {
                 type: 'button',
                 className: 'sp-wait-row-main',
                 'aria-label': tf('waitOpenAria', { name: label }),
-                onClick: () => openSubagent(row, false),
+                onClick: () => navigation.open(row),
               },
               h('span', { className: 'sp-wait-row-glyph', 'aria-hidden': true }, renderGlyph(row, 14)),
               h('span', { className: 'sp-wait-row-name', title: label }, label),
-              row.model ? h('span', { className: 'sp-wait-model' }, row.model) : null,
+              row.model ? h('span', { className: 'sp-wait-model', title: row.model }, row.model) : null,
+              lastFailure(row),
               metaText ? h('span', { className: 'sp-wait-row-meta', 'data-tone': metaTone }, metaText) : null),
               renderAsideAction(row))
           }
@@ -986,6 +1044,7 @@ window.__ModuleLoader__.load({
             const elapsed = rowElapsedText(row, now)
             const hasFailed = waitState.failed.length > 0
             return h('section', {
+              ref: dockRef,
               className: 'sp-dock',
               'aria-label': t('waitRegion'),
               'data-subagent-waiting-dock': '',
@@ -1002,7 +1061,7 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'sp-wait-single-main',
                 'aria-label': tf('waitOpenAria', { name: label }),
-                onClick: () => openSubagent(row, false),
+                onClick: () => navigation.open(row),
               },
               h('span', { className: 'sp-wait-glyph', 'aria-hidden': true }, renderGlyph(row, 14)),
               h('span', { className: 'sp-wait-copy' },
@@ -1010,13 +1069,14 @@ window.__ModuleLoader__.load({
                   renderLeadText(headline, !row.attention),
                   h('span', { className: 'sp-wait-sep', 'aria-hidden': true }, '·'),
                   h('span', { className: 'sp-wait-name', title: label }, label),
-                  row.model ? h('span', { className: 'sp-wait-model' }, row.model) : null),
+                  row.model ? h('span', { className: 'sp-wait-model', title: row.model }, row.model) : null),
                 h('span', { className: 'sp-wait-line2' },
                   row.attention
                     ? (Tag
                       ? h(Tag, { tone: 'warning', className: 'sp-wait-ptag' }, t(row.attention))
                       : h('span', { className: 'sp-wait-tag', 'data-tone': 'warn' }, t(row.attention)))
-                    : h('span', { className: 'sp-wait-hint' }, t('waitAutoResume')),
+                    : h('span', { className: 'sp-wait-hint', title: t('waitAutoResume') }, t('waitAutoResume')),
+                  lastFailure(row),
                   waitState.doneCount > 0 ? h('span', { className: 'sp-wait-stat' }, tf('waitDoneSummary', { n: waitState.doneCount })) : null,
                   hasFailed ? h('span', { className: 'sp-wait-stat', 'data-tone': 'error' }, tf('waitFailedSummary', { n: waitState.failed.length })) : null)),
               elapsed ? h('span', { className: 'sp-wait-time', 'data-tone': row.attention ? 'warn' : 'run' }, elapsed) : null),
@@ -1029,6 +1089,7 @@ window.__ModuleLoader__.load({
                   onClick: toggleExpand,
                 }, renderChevron(expanded)) : null,
                 renderAsideAction(row))),
+            navigation.error,
             hasFailed && expanded ? h('div', { className: 'sp-wait-list' }, waitState.failed.map(renderDetailRow)) : null))
           }
 
@@ -1038,11 +1099,12 @@ window.__ModuleLoader__.load({
               ? tf('waitAttentionMany', { n: waitState.attention.length })
               : tf('waitMany', { n: waitState.active.length })
           const totalElapsed = waitState.earliestSince > 0 ? formatElapsed(Math.max(0, now - waitState.earliestSince)) : ''
-          const inlineRows = waitState.active.slice(0, MAX_WAIT_CHIPS)
+          const inlineRows = waitState.active.slice(0, narrow ? 2 : MAX_WAIT_CHIPS)
           const overflowCount = Math.max(0, waitState.active.length - inlineRows.length)
           const detailRows = [...waitState.active, ...waitState.failed]
 
           return h('section', {
+            ref: dockRef,
             className: 'sp-dock',
             'aria-label': t('waitRegion'),
             'data-subagent-waiting-dock': '',
@@ -1067,6 +1129,7 @@ window.__ModuleLoader__.load({
           waitState.failed.length > 0 ? h('span', { className: 'sp-wait-head-stat', 'data-tone': 'error' }, tf('waitFailedSummary', { n: waitState.failed.length })) : null,
           totalElapsed ? h('span', { className: 'sp-wait-time sp-wait-head-time', 'data-tone': waitState.attention.length > 0 ? 'warn' : 'run' }, totalElapsed) : null,
           h('span', { className: 'sp-wait-chev', 'aria-hidden': true }, renderChevron(expanded))),
+          navigation.error,
           !expanded ? h('div', { className: 'sp-wait-chips' },
             inlineRows.map(row => {
               const label = rowDisplayName(row)
@@ -1079,10 +1142,10 @@ window.__ModuleLoader__.load({
                 'data-tone': chipTone,
                 title: Tooltip ? undefined : label,
                 'aria-label': tf('waitOpenAria', { name: label }),
-                onClick: () => openSubagent(row, false),
+                onClick: () => navigation.open(row),
               },
               h('span', { className: row.attention ? 'sp-dot-warn' : 'sp-dot-run', 'aria-hidden': true }),
-              h('span', { className: 'sp-wait-chip-name' }, row.name),
+              h('span', { className: 'sp-wait-chip-name', title: row.name }, row.name),
               meta ? h('span', { className: 'sp-wait-chip-meta' }, meta) : null)
               const tip = [label, row.model, meta].filter(Boolean).join(' · ')
               return Tooltip && !narrow
@@ -1172,7 +1235,7 @@ window.__ModuleLoader__.load({
 .sp-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 12px 10px 16px;flex:none}
 .sp-sheet-title-wrap{display:flex;align-items:center;gap:8px;min-width:0}
 .sp-sheet-title{margin:0;font-size:15px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary)}
-.sp-sheet-count{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.sp-sheet-count{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:22px;height:20px;padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
 .sp-sheet-close{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .sp-sheet-close:active{background:var(--dsw-alias-interactive-bg-hover)}
 .sp-search-wrap{position:relative;display:flex;align-items:center;margin:0 14px 10px;flex:none}
@@ -1222,7 +1285,7 @@ window.__ModuleLoader__.load({
 .sp-wait-sep{flex:none;color:var(--dsw-alias-label-tertiary)}
 .sp-wait-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--dsw-alias-label-primary)}
 .sp-wait-model{flex:0 1 auto;min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px}
-.sp-wait-line2{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.sp-wait-line2{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .sp-wait-hint{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp-wait-ptag{flex:none}
 .sp-wait-tag{flex:none;padding:0 6px;border-radius:999px;font-size:11px;font-weight:500;line-height:18px;white-space:nowrap}

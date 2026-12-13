@@ -425,10 +425,15 @@ export function apply(ctx, config) {
     void writeRoAtomic(join(dir, 'prompt.md'), promptBody).catch(() => {})
   }
 
-  const exportSessionLogMirror = (sessionId, entries) => {
-    const target = join(getDshHomeDir(), 'ro', 'logs', 'auto-review', `${safeSegment(sessionId)}.jsonl`)
-    const body = entries.map(item => JSON.stringify(item)).join('\n') + (entries.length > 0 ? '\n' : '')
-    void writeRoAtomic(target, body).catch(() => {})
+  const logMirrorPath = sessionId => join(getDshHomeDir(), 'ro', 'logs', 'auto-review', `${safeSegment(sessionId)}.jsonl`)
+  const exportSessionLogMirror = (sessionId, entries) =>
+    writeRoAtomic(logMirrorPath(sessionId), entries.map(item => JSON.stringify(item)).join('\n') + '\n')
+  const removeSessionLogMirror = async sessionId => {
+    const target = logMirrorPath(sessionId)
+    if (process.platform === 'win32') await chmod(target, 0o644).catch(() => {})
+    try { await unlink(target) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
   }
 
   exportConfigMirrors(config)
@@ -462,45 +467,47 @@ export function apply(ctx, config) {
   }
 
   const serial = task => {
+    if (closed) return Promise.reject(new Error('review log is unloading'))
     const run = tail.then(task)
     tail = run.catch(error => ctx.logger?.warn?.(`auto-review-model: review log write failed: ${error?.message ?? error}`))
     return run
   }
 
   const append = (sessionId, entry) => serial(async () => {
-    if (closed) return
     const table = (await ready).table('sessions')
     const current = table.get(sessionId) ?? { updatedAt: 0, entries: [] }
     const next = { updatedAt: entry.at, entries: [...current.entries, entry].slice(-MAX_ENTRIES) }
     await table.put(sessionId, next)
-    exportSessionLogMirror(sessionId, next.entries)
     notify(sessionId, next)
     if (table.size > MAX_SESSIONS) {
-      const stale = [...table.entries()].toSorted((a, b) => a[1].updatedAt - b[1].updatedAt)
-        .slice(0, table.size - MAX_SESSIONS).map(([key]) => key).filter(key => key !== sessionId)
-      if (stale.length > 0) await table.deleteMany(stale)
+      const stale = [...table.entries()].filter(([key]) => key !== sessionId)
+        .toSorted((a, b) => a[1].updatedAt - b[1].updatedAt)
+        .slice(0, table.size - MAX_SESSIONS).map(([key]) => key)
+      await table.deleteMany(stale)
+      for (const key of stale) {
+        notify(key, { updatedAt: Date.now(), entries: [] })
+        await removeSessionLogMirror(key).catch(error => ctx.logger?.warn?.(`auto-review-model: cannot remove review log mirror: ${error.message}`))
+      }
     }
+    await exportSessionLogMirror(sessionId, next.entries)
   })
 
   const clear = sessionId => serial(async () => {
-    if (closed) throw new Error('review log is unloading')
     const table = (await ready).table('sessions')
-    if (await table.delete(sessionId)) {
-      exportSessionLogMirror(sessionId, [])
-      notify(sessionId, { updatedAt: Date.now(), entries: [] })
-    }
+    await table.delete(sessionId)
+    notify(sessionId, { updatedAt: Date.now(), entries: [] })
+    await removeSessionLogMirror(sessionId)
   })
 
   const settle = (sessionId, id, effective) => serial(async () => {
-    if (closed) return
     const table = (await ready).table('sessions')
     const current = table.get(sessionId)
     const index = current?.entries.findIndex(e => e.id === id) ?? -1
     if (index < 0) return
     const next = { updatedAt: current.updatedAt, entries: current.entries.with(index, { ...current.entries[index], effective }) }
     await table.put(sessionId, next)
-    exportSessionLogMirror(sessionId, next.entries)
     notify(sessionId, next)
+    await exportSessionLogMirror(sessionId, next.entries)
   })
 
   // external: DSH auto-review triggers llm/stream inside tools/pre-execute without passing callId

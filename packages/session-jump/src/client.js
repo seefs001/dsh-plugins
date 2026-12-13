@@ -454,12 +454,12 @@ window.__ModuleLoader__.load({
 
           const content = h('div', { className: 'dsj-hc' },
             h('div', { className: 'dsj-hc-hd' },
-              h('span', { className: 'dsj-hc-ttl' }, fullTitle),
+              h('span', { className: 'dsj-hc-ttl', title: fullTitle }, fullTitle),
               h('span', { className: 'dsj-hc-st' }, hcDot, h('span', null, statusLabel))),
             h('div', { className: 'dsj-hc-meta' },
               h('span', { className: 'dsj-hc-id' }, shortId),
               cwdBase ? h('span', { className: 'dsj-hc-sep', 'aria-hidden': true }, '·') : null,
-              cwdBase ? h('span', { className: 'dsj-hc-cwd' }, cwdBase) : null),
+              cwdBase ? h('span', { className: 'dsj-hc-cwd', title: record.cwd || record.workspacePath || record.workspace?.path || cwdBase }, cwdBase) : null),
             h('div', { className: 'dsj-hc-acts' },
               actionBtn(tr('inlineOpen'), 'outline', e => {
                 e.stopPropagation()

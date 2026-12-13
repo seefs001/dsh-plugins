@@ -90,7 +90,7 @@ function formatBtwThreadMarkdown(sessionId, thread) {
     }
     lines.push(String(turn.question ?? '').trimEnd(), '')
     lines.push('### Answer', '')
-    lines.push(String(turn.reply ?? '').trimEnd(), '')
+    if (turn.reply) lines.push(turn.reply.trimEnd(), '')
     const notes = []
     if (turn.toolBlocked) notes.push('tool calls blocked in /btw')
     if (turn.truncated) notes.push('reply truncated at output token limit')
@@ -347,14 +347,15 @@ export class BtwRuntime {
       if (thread.turns.length >= MAX_TURNS) {
         throw new Error(`This /btw thread reached ${MAX_TURNS} turns; clear it or continue in Side Chat`)
       }
-      const isFirstTurn = thread.turns.length === 0
+      const answered = thread.turns.filter(turn => turn.assistantMessage)
+      const isFirstTurn = answered.length === 0
       const userMessage = {
         role: 'user',
         content: [{ type: 'text', text: buildBtwUserText(cleanQuestion, cleanQuote, isFirstTurn) }],
       }
       const history = [
         ...thread.baseMessages,
-        ...thread.turns.flatMap(turn => [turn.userMessage, turn.assistantMessage]),
+        ...answered.flatMap(turn => [turn.userMessage, turn.assistantMessage]),
         userMessage,
       ]
       const request = {
@@ -474,16 +475,15 @@ export class BtwRuntime {
         createdAt: Date.now(),
       }
 
-      if (orderedText.trim()) {
-        thread.turns.push(turn)
-        thread.updatedAt = Date.now()
-        this.touch(id, thread)
-        this.exportThreadArchive(id, thread)
-      }
+      const result = publicTurn(turn)
+      thread.turns.push(orderedText.trim() ? turn : result)
+      thread.updatedAt = Date.now()
+      this.touch(id, thread)
+      this.exportThreadArchive(id, thread)
 
       emit({
         type: 'done',
-        turn: publicTurn(turn),
+        turn: result,
         thread: this.summarize(thread, session),
       })
     } finally {

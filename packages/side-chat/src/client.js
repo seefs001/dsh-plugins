@@ -64,7 +64,13 @@ window.__ModuleLoader__.load({
       btwAsk: 'Quick /btw', btwPlaceholder: 'Ask a quick side question…',
       btwIntro: 'Ask a quick side question without interrupting, saving to this conversation, or running tools.',
       btwSend: 'Ask', btwStop: 'Stop', btwClear: 'Clear', btwClose: 'Close /btw',
-      btwSync: 'Sync & clear', btwSyncPending: 'Will sync & clear',
+      btwSync: 'Sync & clear', btwSyncPending: 'Next question clears {n} turns',
+      btwLongQuestion: 'Shorten the question to 32,000 characters or fewer.',
+      btwLongQuote: 'Select at most 16,000 characters.',
+      btwLongBody: 'Shorten the question or selection (128 KiB limit).',
+      btwFull: 'Reached 24 turns. Clear /btw before asking again.',
+      btwIncomplete: 'The reply was interrupted. Try again.',
+      btwRecover: 'Swap with unsent draft',
       btwSyncTip: 'Sync latest main chat on next question (clears current /btw turns)',
       btwSyncPendingTip: 'Next question will clear current /btw turns and sync latest main chat. Click to cancel.',
       btwCancel: 'Cancel',
@@ -93,7 +99,13 @@ window.__ModuleLoader__.load({
       btwAsk: '插问 /btw', btwPlaceholder: '问一个临时小问题…',
       btwIntro: '复用当前主聊前缀缓存快速追问，不写入主聊记录，也不调用工具。',
       btwSend: '提问', btwStop: '停止', btwClear: '清空', btwClose: '关闭 /btw',
-      btwSync: '同步并清空', btwSyncPending: '下轮将同步并清空',
+      btwSync: '同步并清空', btwSyncPending: '下轮清空 {n} 轮',
+      btwLongQuestion: '请将问题缩短至 32000 字以内。',
+      btwLongQuote: '请重新选择 16000 字以内的引用。',
+      btwLongBody: '问题和引用合计超过 128 KiB，请缩短后再试。',
+      btwFull: '已达 24 轮，请先清空插问记录再提问。',
+      btwIncomplete: '回复中断，请重试。',
+      btwRecover: '与未发送的草稿交换',
       btwSyncTip: '下一问将清空当前 /btw 历史并同步最新主聊上下文',
       btwSyncPendingTip: '下一问将清空当前 /btw 历史并同步最新主聊。点击取消。',
       btwCancel: '取消',
@@ -230,7 +242,7 @@ window.__ModuleLoader__.load({
       focusToken: 0,
     })
 
-    function createBtwStore() {
+    function createBtwStore(t) {
       const states = new Map()
       const listeners = new Map()
       const aborters = new Map()
@@ -263,7 +275,8 @@ window.__ModuleLoader__.load({
       }
 
       async function hydrate(id) {
-        if (typeof fetch !== 'function' || !id) return
+        if (typeof fetch !== 'function' || !id || get(id).streaming) return
+        const before = get(id).turns
         try {
           const res = await fetch(`${BTW_PATH}?sessionId=${encodeURIComponent(id)}`, {
             headers: { accept: 'application/json' },
@@ -274,6 +287,7 @@ window.__ModuleLoader__.load({
             return
           }
           const data = await res.json()
+          if (get(id).streaming || get(id).turns !== before) return
           const thread = data?.thread
           patch(id, prev => ({
             ...prev,
@@ -349,6 +363,11 @@ window.__ModuleLoader__.load({
         if (!question || current.streaming) return
         const quote = current.quote.trim()
         const syncLatest = current.syncNext
+        const body = JSON.stringify({ action: 'ask', sessionId: id, question, quote, syncLatest })
+        if (question.length > 32_000) return patch(id, { error: t('btwLongQuestion') })
+        if (quote.length > 16_000) return patch(id, { error: t('btwLongQuote') })
+        if (!syncLatest && current.turns.length >= 24) return patch(id, { error: t('btwFull') })
+        if (new TextEncoder().encode(body).length > 128 * 1024) return patch(id, { error: t('btwLongBody') })
         const controller = new AbortController()
         aborters.set(id, controller)
         patch(id, {
@@ -364,6 +383,7 @@ window.__ModuleLoader__.load({
           notice: '',
         })
 
+        let finished = false
         let bufferedText = ''
         let bufferedReasoning = ''
         let rafId = 0
@@ -390,7 +410,7 @@ window.__ModuleLoader__.load({
           const res = await fetch(BTW_PATH, {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
-            body: JSON.stringify({ action: 'ask', sessionId: id, question, quote, syncLatest }),
+            body,
             signal: controller.signal,
           })
           if (!res.ok) {
@@ -405,8 +425,8 @@ window.__ModuleLoader__.load({
           const reader = res.body.getReader()
           const decoder = new TextDecoder()
           let carry = ''
-          let finished = false
           const handleLine = line => {
+            if (finished || controller.signal.aborted) return
             if (!line.trim()) return
             const ev = JSON.parse(line)
             if (ev.type === 'meta') {
@@ -455,11 +475,9 @@ window.__ModuleLoader__.load({
           }
           carry += decoder.decode()
           if (carry.trim()) handleLine(carry)
-          if (!finished) {
-            flushStream()
-            patch(id, { streaming: false })
-          }
+          if (!finished) throw new Error(t('btwIncomplete'))
         } catch (error) {
+          if (finished || !get(id).streaming) return
           if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
           const aborted = error?.name === 'AbortError' || controller.signal.aborted
           patch(id, prev => ({
@@ -469,8 +487,9 @@ window.__ModuleLoader__.load({
             streamReasoning: '',
             streamQuestion: '',
             streamQuote: '',
-            draft: aborted ? (prev.draft || question) : prev.draft,
-            quote: aborted ? (prev.quote || quote) : prev.quote,
+            ...(prev.draft || prev.quote
+              ? { unsent: { draft: current.draft, quote: current.quote } }
+              : { draft: current.draft, quote: current.quote }),
             error: aborted ? '' : (error?.message ?? String(error)),
           }))
         } finally {
@@ -491,7 +510,8 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'sessions'],
       apply(ctx) {
-        const btw = createBtwStore()
+        const translate = ctx.locale.bind(NS)
+        const btw = createBtwStore(translate)
         ctx.effect(() => () => btw.disposeAll(), 'side-chat: btw store')
         ctx.effect(() => ctx.locale.register(NS, { en: EN, zh: ZH }), 'side-chat: locale')
         ctx.effect(() => {
@@ -507,7 +527,6 @@ window.__ModuleLoader__.load({
           }
         }, 'side-chat: visibility')
 
-        const translate = ctx.locale.bind(NS)
         const canOpen = id => Boolean(id)
           && ctx.sessions.list.getSnapshot()?.byId?.[id]?.origin !== 'side'
           && !ctx.sessions.subagentAddress(id)
@@ -519,30 +538,37 @@ window.__ModuleLoader__.load({
           )
         }
 
-        function Trigger({ sessionId, useSessions, t }) {
+        function Trigger({ sessionId, useSessions, t, compact }) {
           const btwState = useBtw(sessionId)
           const eligible = useSessions(s => Boolean(sessionId) && s.byId?.[sessionId]?.origin !== 'side' && !ctx.sessions.subagentAddress(sessionId))
           const anchorRef = React.useRef(null)
           const [dockNarrow, setDockNarrow] = React.useState(false)
           React.useEffect(() => {
+            if (compact != null) return undefined
             const el = anchorRef.current
             if (!el || typeof ResizeObserver !== 'function') return undefined
             const dock = el.closest?.('[data-composer-dock]')
-            const target = dock?.parentElement || dock || el.parentElement
+            const target = dock?.parentElement || el.closest?.('[data-composer-card]') || el.parentElement
             if (!target) return undefined
-            const update = w => { if (w > 0) setDockNarrow(w <= 760) }
-            update(target.clientWidth)
-            const ro = new ResizeObserver(entries => update(entries[0]?.contentRect?.width ?? target.clientWidth))
+            const update = () => {
+              const signal = el.closest?.('[data-dsh-compact]')?.getAttribute('data-dsh-compact')
+              setDockNarrow(signal == null ? target.clientWidth > 0 && target.clientWidth <= 760 : signal === 'true')
+            }
+            update()
+            const ro = new ResizeObserver(update)
             ro.observe(target)
-            return () => ro.disconnect()
-          }, [eligible])
+            const observer = typeof MutationObserver === 'function' ? new MutationObserver(update) : null
+            observer?.observe(dock || target, { attributes: true, attributeFilter: ['data-dsh-compact'] })
+            return () => { ro.disconnect(); observer?.disconnect() }
+          }, [eligible, compact])
           if (!eligible) return null
           const btwCount = btwState.turns.length
           return h('span', {
             ref: anchorRef,
             className: 'sc-anchor',
             'data-side-chat': '',
-            'data-dock-narrow': dockNarrow ? '' : undefined,
+            'data-composer-auxiliary': '',
+            'data-dock-narrow': (compact ?? dockNarrow) ? '' : undefined,
           },
           withTip(t('btwTitle'), h('button', {
             type: 'button',
@@ -761,20 +787,17 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'sc-btw-meta' },
                   state.route?.model && h('span', { className: 'sc-btw-pill', 'data-hide-narrow': '', title: `${state.route.provider}/${state.route.model}` }, state.route.model),
                   latestStat?.badge && h('span', { className: 'sc-btw-pill', 'data-tone': 'cached', title: latestStat.detail }, latestStat.badge),
-                  state.mainAdvanced && !state.syncNext && h('span', { className: 'sc-btw-pill', 'data-tone': 'warn', 'data-hide-narrow': '' }, t('btwMainUpdated'))),
+                  state.mainAdvanced && !state.syncNext && h('span', { className: 'sc-btw-pill', 'data-tone': 'warn', 'data-hide-narrow': '', title: t('btwMainUpdated') }, t('btwMainUpdated'))),
                 h('div', { className: 'sc-btw-actions' },
-                  state.turns.length > 0 && state.mainAdvanced && actionBtn({
-                    variant: state.syncNext ? 'outline' : 'ghost',
+                  state.turns.length > 0 && state.mainAdvanced && !state.syncNext && actionBtn({
+                    variant: 'ghost',
                     className: 'sc-btw-mini',
                     icon: h(SyncIcon),
                     disabled: state.streaming,
-                    tip: t(state.syncNext ? 'btwSyncPendingTip' : 'btwSyncTip'),
-                    onClick: () => {
-                      if (state.syncNext) btw.patch(sessionId, { syncNext: false })
-                      else if (state.turns.length > 0) setConfirmAction('sync')
-                      else btw.patch(sessionId, { syncNext: true })
-                    },
-                  }, h('span', { className: 'sc-btw-btn-label' }, t(state.syncNext ? 'btwSyncPending' : 'btwSync'))),
+                    tip: t('btwSyncTip'),
+                    'aria-label': t('btwSync'),
+                    onClick: () => setConfirmAction('sync'),
+                  }, h('span', { className: 'sc-btw-btn-label' }, t('btwSync'))),
                   state.turns.length > 0 && iconBtn({
                     label: t('btwClear'),
                     icon: h(TrashIcon),
@@ -847,8 +870,17 @@ window.__ModuleLoader__.load({
                     disabled: state.streaming,
                     onClick: confirmMeta.onConfirm,
                   }, confirmMeta.confirmLabel))),
+              state.syncNext && h('div', { className: 'sc-btw-confirm' },
+                h('span', { className: 'sc-btw-confirm-text', role: 'status' }, t('btwSyncPending').replace('{n}', String(turnCount))),
+                actionBtn({ variant: 'outline', tip: t('btwSyncPendingTip'), onClick: () => btw.patch(sessionId, { syncNext: false }) }, t('btwCancel'))),
               state.notice && h('div', { className: 'sc-notice', 'data-tone': 'info', role: 'status' }, h('span', null, state.notice)),
               state.error && h('div', { className: 'sc-btw-err', role: 'alert' }, state.error),
+              state.unsent && !state.streaming && actionBtn({
+                onClick: () => btw.patch(sessionId, {
+                  ...state.unsent,
+                  unsent: state.draft || state.quote ? { draft: state.draft, quote: state.quote } : null,
+                }),
+              }, t('btwRecover')),
               h('form', { className: 'sc-btw-form', onSubmit },
                 state.quote && h('div', { className: 'sc-quote sc-btw-quote' },
                   h('blockquote', { className: 'sc-quote-text' }, state.quote),
@@ -921,7 +953,7 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .sc-anchor{flex:none;display:inline-flex;align-items:center;gap:2px;max-width:100%;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
-.sc-trigger{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
+.sc-trigger{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
   background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .sc-trigger svg{flex:none;width:14px;height:14px}
 .sc-trigger[data-compact]{padding:1px 4px}
@@ -929,7 +961,7 @@ window.__ModuleLoader__.load({
 .sc-anchor[data-dock-narrow] .sc-trigger{gap:4px;padding:1px 5px}
 .sc-anchor[data-dock-narrow] .sc-trigger[data-compact]{padding:1px 4px}
 .sc-trigger[data-active]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-@media (max-width:600px){.sc-anchor{flex:none}.sc-trigger{min-height:22px;gap:4px;padding:1px 5px}.sc-label{display:none}}
+.sc-anchor[data-dock-narrow] .sc-trigger{min-height:22px}
 @media (hover:hover){.sc-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
 .sc-trigger:focus-visible,.sc-btw :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .sc-selbtn{padding:5px 10px;border:0;border-inline-start:.5px solid var(--dsw-alias-border-l3);border-radius:0;background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer}
@@ -999,7 +1031,7 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .sc-btw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px}
 .sc-btw-stat{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.sc-btw-turn-actions{display:inline-flex;align-items:center;gap:2px}
+.sc-btw-turn-actions{display:inline-flex;align-items:center;gap:2px;flex:none}
 .sc-btw-mini.sc-btw-mini{height:22px;padding:0 7px;font-size:11px;line-height:16px}
 
 .sc-btw-form{display:flex;flex-direction:column;gap:6px;padding:8px 10px 9px;border-top:.5px solid var(--dsw-alias-border-l1);

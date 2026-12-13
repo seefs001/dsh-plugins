@@ -245,7 +245,9 @@ async function scanBoardFacets(dshHome) {
     available: true,
     bySession,
     catalog: {
-      'board.project': [...new Set(projects.map(p => p.key).filter(Boolean))],
+      'board.project': projects.filter(p => p.key).map(p => ({
+        value: p.key, label: p.name && p.name !== p.key ? `${p.name} (${p.key})` : p.key,
+      })),
       'board.stage': [...new Set(stages.map(s => s.name).filter(Boolean))],
       'board.label': [...new Set(labels.map(l => l.name).filter(Boolean))],
     },

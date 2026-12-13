@@ -54,8 +54,8 @@ window.__ModuleLoader__.load({
       pinnedBadge: '{n} pinned',
       runningBadge: '{n} running',
       waitingBadge: '{n} waiting',
-      failedBadge: '{n} interrupted',
-      statusFailed: 'Interrupted',
+      failedBadge: '{n} last failed',
+      statusFailed: 'Last run failed',
       pendingApproval: 'Approval',
       pendingPlanReview: 'Plan review',
       pendingQuestion: 'Answer',
@@ -66,6 +66,7 @@ window.__ModuleLoader__.load({
       addToPick: 'Add to group…',
       menuNewGroup: 'New group…',
       unknownSession: 'Unavailable session',
+      groupMatches: 'Matching grouped sessions',
       loadFailed: 'Session groups are not syncing.',
       loading: 'Loading session groups…',
       synced: 'Synced',
@@ -142,8 +143,8 @@ window.__ModuleLoader__.load({
       pinnedBadge: '{n} 置顶',
       runningBadge: '{n} 运行中',
       waitingBadge: '{n} 待处理',
-      failedBadge: '{n} 异常中断',
-      statusFailed: '异常中断',
+      failedBadge: '{n} 上次失败',
+      statusFailed: '上次失败',
       pendingApproval: '待审批',
       pendingPlanReview: '计划待审',
       pendingQuestion: '待回答',
@@ -154,6 +155,7 @@ window.__ModuleLoader__.load({
       addToPick: '加入分组…',
       menuNewGroup: '新建分组…',
       unknownSession: '不可用的会话',
+      groupMatches: '分组内匹配的会话',
       loadFailed: '会话分组未同步。',
       loading: '正在加载会话分组…',
       synced: '已同步',
@@ -594,14 +596,60 @@ window.__ModuleLoader__.load({
         const isFailedSession = (status, task) => Boolean(status?.completionFailed || task?.runtimeError)
         const failedLabel = () => t('statusFailed')
         const statusDot = (failed, pendingKind, running, size = 11) => (
-          failed ? h(StateDot, { state: 'error', size })
-            : pendingKind ? h(StateDot, { state: 'warning', size })
-              : running ? h(StateDot, { state: 'ongoing' }) : null
+          pendingKind ? h(StateDot, { state: 'warning', size })
+            : running ? h(StateDot, { state: 'ongoing', size })
+              : failed ? h(StateDot, { state: 'error', size }) : null
         )
-        const statusTag = (failed, pendingKind) => (
-          failed ? h(Tag, { tone: 'danger' }, failedLabel())
-            : pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null
-        )
+        const statusTag = (failed, pendingKind) => h(React.Fragment, null,
+          pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null,
+          failed ? h(Tag, { tone: 'danger' }, failedLabel()) : null)
+        const sessionTitle = (s, id = s?.id, snapshot) => s?.displayTitle?.trim() || s?.title?.trim()
+          || snapshot?.trim() || `${t('unknownSession')} · ${id.replace(/^session-/, '').slice(-6)}`
+
+        function TaskLink({ task, compact }) {
+          const label = [task.ident, task.title, task.stageName].filter(Boolean).join(' · ')
+          return h('button', {
+            type: 'button', className: compact ? 'sgs-task-dot' : 'sg-task-pill',
+            title: label, 'aria-label': label,
+            onClick: e => { e.stopPropagation(); openLinkedTask(task.id) },
+          },
+          h('span', { className: 'sg-task-dot', style: { background: task.stageColor }, 'aria-hidden': true }),
+          compact ? null : h(React.Fragment, null, task.ident,
+            task.title ? h('span', { className: 'sg-task-title' }, task.title) : null,
+            task.stageName ? h('span', { className: 'sg-task-stage' }, task.stageName) : null))
+        }
+
+        function useMemberFilters(ids, list, statuses, taskBySession, pinned) {
+          const [filter, setFilter] = React.useState('all')
+          const [query, setQuery] = React.useState('')
+          const waiting = id => Boolean(pendingKindOf(statuses.get(id)))
+          const running = id => Boolean(statuses.get(id)?.running ?? list.byId[id]?.running)
+          const failed = id => isFailedSession(statuses.get(id), taskBySession?.get(id))
+          const waitingCount = ids.filter(waiting).length
+          const runningCount = ids.filter(running).length
+          const chips = [
+            ['all', t('filterAll'), ids.length],
+            ['waiting', t('filterWaiting'), waitingCount, waiting],
+            ['failed', failedLabel(), ids.filter(failed).length, failed],
+            ['running', t('filterRunning'), runningCount, running],
+            ['pinned', t('filterPinned'), pinned?.size, id => pinned?.has(id)],
+          ].filter(([key, , count]) => key === 'all' || count || filter === key)
+          const test = chips.find(([key]) => key === filter)?.[3]
+          const q = query.trim().toLowerCase()
+          const filtered = ids.filter(id => {
+            if (test && !test(id)) return false
+            if (!q) return true
+            const s = list.byId[id]
+            return `${s?.displayTitle ?? ''} ${s?.title ?? ''} ${dirName(s?.cwd)} ${id}`.toLowerCase().includes(q)
+          })
+          const controls = chips.length > 1 ? h('div', { className: 'sg-chips', role: 'group', 'aria-label': t('filterGroupSessions') },
+            chips.map(([key, label, n]) => h('button', {
+              key, type: 'button', className: 'sg-chip', 'aria-pressed': filter === key,
+              onClick: () => setFilter(filter === key ? 'all' : key),
+            }, label, h('span', { className: 'sg-chip-n' }, n)))) : null
+          const reset = () => { setQuery(''); setFilter('all') }
+          return { query, setQuery, reset, controls, filtered, waitingCount, runningCount, hasFilters: Boolean(q) || filter !== 'all' }
+        }
         const EMPTY_STATUS_MAP = new Map()
         const subscribeLocale = fn => ctx.locale.subscribe(fn)
         const getLocaleSnapshot = () => ctx.locale.getSnapshot()
@@ -628,7 +676,8 @@ window.__ModuleLoader__.load({
           if (typeof mod?.createSmartModule !== 'function') return null
           smartModCache = mod.createSmartModule({
             ctx, op, postSmartOp, refreshSmart: fetchSmart, applyGroups, notifyUndo, removeWithUndo,
-            dirName, relativeTime, countLabel, pendingKindOf, pendingLabelOf, isFailedSession, failedLabel, openLinkedTask, store,
+            dirName, relativeTime, countLabel, pendingKindOf, isFailedSession, statusDot, statusTag, store,
+            TaskLink, sessionTitle, useMemberFilters,
           })
           return smartModCache
         }
@@ -935,7 +984,7 @@ window.__ModuleLoader__.load({
           pageModCache = factory({
             ctx, store, t, tf, op, addMany, connect, fetchSmart, postSmartOp, applyGroups,
             isSmartGroup, orderedMembers, dirName, relativeTime, countLabel, pendingKindOf,
-            isFailedSession, statusDot, statusTag, openLinkedTask, groupMenuItems, hasType,
+            isFailedSession, statusDot, statusTag, TaskLink, sessionTitle, useMemberFilters, removeWithUndo, groupMenuItems, hasType,
             useLocale, useGroups, useSmart, useSmartMod, useSessions, useSessionStatuses,
             useTaskBySession, useDocumentDragging, useSessionDrop, useRangeSelect,
             GroupName, IconGroups, IconUngroup, GROUP_MIME, UNGROUPED_KEY,
@@ -982,29 +1031,83 @@ window.__ModuleLoader__.load({
           getConversationActiveSnapshot,
         )
 
-        function useSidebarSearching() {
-          const [searching, setSearching] = React.useState(() => {
-            const input = document.querySelector?.('[data-sidebar-workspace-header] input')
-            return Boolean(input?.value?.trim())
-          })
+        const search = ctx.uiWorkspace.sidebarSearching
+        const nativeSearch = typeof search?.subscribe === 'function' && typeof search.getSnapshot === 'function'
+        const subscribeSearch = fn => search.subscribe(fn)
+        const useSidebarSearch = nativeSearch
+          ? () => React.useSyncExternalStore(subscribeSearch, () => search.getSnapshot())
+          : useSidebarQuery
+
+        function SearchGroup({ sessionId }) {
+          const group = groupOf(useGroups().groups, sessionId)
+          return group ? h('span', { className: 'sgs-match-name', title: group.name }, group.name) : null
+        }
+
+        function useSidebarQuery() {
+          const read = () => document.querySelector?.('[data-sidebar-workspace-header] input')?.value?.trim() ?? ''
+          const [query, setQuery] = React.useState(read)
+          const searching = Boolean(query)
           React.useEffect(() => {
-            const sync = () => {
-              const input = document.querySelector?.('[data-sidebar-workspace-header] input')
-              setSearching(Boolean(input?.value?.trim()))
-            }
+            const sync = () => setQuery(read())
             const onInput = e => {
-              if (e?.target?.closest?.('[data-sidebar-workspace-header]')) sync()
+              if (e.target?.closest?.('[data-sidebar-workspace-header]')) sync()
             }
             sync()
-            const offInput = listen(document, 'input', onInput)
-            const offReset = listen(document, 'change', onInput)
-            return () => { offInput(); offReset() }
-          }, [])
-          return searching
+            const off = [listen(document, 'input', onInput), listen(document, 'change', onInput)]
+            if (searching) {
+              let frame
+              const afterAction = () => {
+                cancelAnimationFrame(frame)
+                frame = requestAnimationFrame(sync)
+              }
+              document.addEventListener('click', afterAction, true)
+              document.addEventListener('keydown', afterAction, true)
+              off.push(() => {
+                document.removeEventListener('click', afterAction, true)
+                document.removeEventListener('keydown', afterAction, true)
+                cancelAnimationFrame(frame)
+              })
+            }
+            return () => off.forEach(fn => fn())
+          }, [searching])
+          return query
+        }
+
+        function GroupMatches({ query, groups, byId }) {
+          const [contentIds, setContentIds] = React.useState(null)
+          React.useEffect(() => {
+            if (typeof ctx.sessions.search !== 'function') return undefined
+            const controller = new AbortController()
+            const timer = setTimeout(async () => {
+              try {
+                const result = await ctx.sessions.search(query, controller.signal)
+                if (!controller.signal.aborted && result.ok && Array.isArray(result.value?.items)) {
+                  setContentIds(new Set(result.value.items.map(item => item.sessionId)))
+                }
+              } catch {}
+            }, 300)
+            return () => { clearTimeout(timer); controller.abort() }
+          }, [query])
+          const q = query.toLowerCase()
+          const matches = groups.flatMap(group => group.sessionIds.flatMap(id => {
+            const s = byId[id]
+            if (!s || s.origin === 'subagent') return []
+            const title = sessionTitle(s, id)
+            if (!contentIds?.has(id) && !title.toLowerCase().includes(q)) return []
+            return [{ id, title, name: group.name, updatedAt: s.updatedAt ?? 0 }]
+          })).toSorted((a, b) => b.updatedAt - a.updatedAt)
+          if (!matches.length) return null
+          return h('section', { className: 'sgs-root', 'aria-label': t('groupMatches') },
+            h('div', { className: 'sgs-hint' }, t('groupMatches')),
+            h('div', { className: 'sgs-matches' }, matches.map(({ id, title, name }) =>
+              h('button', {
+                key: id, type: 'button', className: 'sgs-row', title: `${title} · ${name}`,
+                onClick: () => ctx.uiWorkspace.openSession(id),
+              }, h('span', { className: 'sgs-title' }, title), h('span', { className: 'sgs-match-name' }, name)))))
         }
 
         const SidebarMember = React.memo(function SidebarMember({ id, summary, group, pinned, current, bulkSelected, hasBulkSelection, onBulkToggle, locale, task, readOnly }) {
-          const title = summary.displayTitle || summary.title || id
+          const title = sessionTitle(summary, id)
           const stop = fn => e => { e.preventDefault(); e.stopPropagation(); fn() }
           const open = () => ctx.uiWorkspace.openSession(id)
           const failed = Boolean(summary.failed || task?.runtimeError)
@@ -1028,29 +1131,18 @@ window.__ModuleLoader__.load({
             onContextMenu: e => {
               e.preventDefault()
               e.stopPropagation()
-              ctx.contextMenus.open({ kind: 'session', value: { sessionId: id, displayTitle: summary.title ?? '' } }, { x: e.clientX, y: e.clientY })
+              ctx.contextMenus.open({ kind: 'session', value: { sessionId: id, displayTitle: title } }, { x: e.clientX, y: e.clientY })
             },
           },
-          h('span', { className: 'sgs-slot' },
-            failed
-              ? h(StateDot, { state: 'error', size: 8 })
-              : summary.pendingKind
-                ? h(StateDot, { state: 'warning', size: 8 })
-                : summary.running ? h('span', { className: 'sgs-running', 'aria-hidden': true }) : null),
-          h('span', { className: 'sgs-title' }, title),
+          h('span', { className: 'sgs-slot' }, summary.running && !summary.pendingKind
+            ? h('span', { className: 'sgs-running', role: 'img', 'aria-label': t('filterRunning') })
+            : statusDot(failed, summary.pendingKind, false, 8)),
+          h('span', { className: 'sgs-title', title }, title),
+          task ? h(TaskLink, { task, compact: true }) : null,
           h('span', { className: 'sgs-rest' },
-            task ? h('button', {
-              type: 'button', className: 'sgs-task-dot',
-              style: { background: task.stageColor },
-              tabIndex: -1,
-              title: `${task.ident} · ${task.title}${task.stageName ? ` (${task.stageName})` : ''}`,
-              'aria-label': `${task.ident} · ${task.title}`,
-              onClick: stop(() => openLinkedTask(task.id)),
-            }) : null,
-            failed
-              ? h('span', { className: 'sgs-time sgs-failed' }, failedLabel())
-              : summary.pendingKind
-                ? h('span', { className: 'sgs-time sgs-pending' }, pendingLabelOf(summary.pendingKind))
+            summary.pendingKind
+              ? h('span', { className: 'sgs-time sgs-pending', title: failed ? failedLabel() : undefined }, pendingLabelOf(summary.pendingKind))
+              : failed ? h('span', { className: 'sgs-time sgs-failed' }, failedLabel())
                 : h('span', { className: 'sgs-time' }, relativeTime(summary.updatedAt, locale)),
             pinned ? h('span', { className: 'sgs-pinmark', title: t('unpin') }, h(IconPinFillRegular, { size: 12 })) : null),
           readOnly ? null : h('span', { className: 'sgs-actions' },
@@ -1132,7 +1224,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'sgs-chev' }, h(IconChevron, { size: 12, open: !collapsed }))),
             editing
               ? h(GroupName, { group, className: 'sgs-rename' })
-              : h('span', { className: 'sgs-title sgs-gname' }, group.name),
+              : h('span', { className: 'sgs-title sgs-gname', title: group.name }, group.name),
             editing ? null : h('span', { className: 'sgs-rest' },
               collapsed ? statusDot(failedCount > 0, waitingCount > 0, false, 8) : null,
               h('span', { className: 'sgs-count' }, members.length)),
@@ -1181,7 +1273,8 @@ window.__ModuleLoader__.load({
         }
 
         function SidebarGroups({ wide = true }) {
-          const searching = useSidebarSearching()
+          const query = useSidebarSearch()
+          const searching = Boolean(query)
           const loc = useLocale()
           const { groups } = useGroups()
           const smart = useSmart()
@@ -1209,12 +1302,7 @@ window.__ModuleLoader__.load({
           const removeBulk = () => runBulk(() => removeWithUndo(activeBulkIds))
           const hideCss = React.useMemo(() => {
             const safe = id => /^[\w.:-]+$/.test(id)
-            if (searching) {
-              return manualGroups.filter(g => g.sessionIds.some(safe)).map(g => {
-                const label = `"${g.name.replace(/[\\"]/g, '\\$&').replace(/[\r\n]+/g, ' ')}"`
-                return `${g.sessionIds.filter(safe).map(id => `[data-sidebar-list-area] [data-row-key="session:${id}"]::after`).join(',')}{content:${label}}`
-              }).join('\n')
-            }
+            if (searching) return ''
             const hidden = manualGroups.flatMap(g => g.sessionIds).filter(safe)
             return hidden.length === 0 ? ''
               : `${hidden.map(id => `[data-sidebar-list-area] [data-row-key="session:${id}"]`).join(',')}{display:none!important}`
@@ -1241,7 +1329,7 @@ window.__ModuleLoader__.load({
             hideStyleRef.current = null
           }, [])
           React.useEffect(() => {
-            if (!wide || !dragging) return undefined
+            if (!wide || !dragging || searching) return undefined
             const outside = e => hasType(e, MEMBER_MIME) && Boolean(e.target?.closest?.('[data-sidebar-list-area]')) && !rootRef.current?.contains(e.target)
             const over = e => { if (outside(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move' } }
             const drop = e => {
@@ -1253,15 +1341,16 @@ window.__ModuleLoader__.load({
             }
             const a = listen(document, 'dragover', over), b = listen(document, 'drop', drop)
             return () => { a(); b() }
-          }, [wide, dragging])
+          }, [wide, dragging, searching])
           const newDrop = useSessionDrop(null, sessionId => {
             void op({ action: 'create', name: t('defaultName'), sessionId })
               .then(({ groupId }) => store.setView({ editing: `sidebar:${groupId}` }))
               .catch(() => {})
           })
           if (!wide) return null
-          const showDropNew = !searching && (dragging || newDrop.over)
-          if (searching || (groups.length === 0 && !showDropNew)) return null
+          if (searching) return typeof query === 'string' && manualGroups.length ? h(GroupMatches, { key: query, query, groups: manualGroups, byId }) : null
+          const showDropNew = dragging || newDrop.over
+          if (groups.length === 0 && !showDropNew) return null
           return h('div', {
             ref: rootRef,
             className: 'sgs-root', role: 'tree', 'aria-label': t('panel'),
@@ -1287,6 +1376,11 @@ window.__ModuleLoader__.load({
             h('span', { className: 'sgs-title' }, t('dropNew'))) : null)
         }
 
+        if (nativeSearch) {
+          ctx.slots.inject('sidebar.session.search.meta', () => ctx.slots.register({
+            name: 'sidebar.session.search.meta', id: PANEL_ID, order: 20,
+          }, SearchGroup))
+        }
         ctx.slots.inject('sidebar.sections', () => ctx.slots.register({
           name: 'sidebar.sections', id: PANEL_ID, order: 20, locale: NS,
         }, SidebarGroups))
@@ -1347,7 +1441,7 @@ window.__ModuleLoader__.load({
               onToggle: toggle,
               collapsedContent: state === 'preparing' || !summary ? null : h(React.Fragment, null,
                 h('span', { className: 'sg-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `sg-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+                h('span', { className: `sg-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}`, title: summary },
                   h(TextShimmer, null, summary))),
             },
             open ? h('div', { className: 'sg-tv-body' },
@@ -1375,7 +1469,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.sgs-root,.sg-tv,.sgs-modal{--sg-t1:var(--dsw-alias-label-primary);--sg-t2:var(--dsw-alias-label-secondary);--sg-t3:var(--dsw-alias-label-tertiary);--sg-hv:var(--dsw-alias-interactive-bg-hover);--sg-b1:var(--dsw-alias-border-l1);--sg-b2:var(--dsw-alias-border-l2);--sg-ac:var(--dsw-alias-state-business-primary);--sg-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));--sg-er:var(--dsw-alias-state-error-primary);--sg-wn:var(--dsw-alias-state-warn-label);--sg-mp:var(--dsw-alias-bg-layer-1);--sg-cf:var(--dsw-alias-card-fill);--sg-act:var(--dsw-specific-sidebar-nav-item-active);--sg-rs:var(--dsw-radius-sm);--sg-rm:var(--dsw-radius-md);--sg-rx:var(--dsw-radius-xl)}.sg-tv,.sg-tv-body{display:flex;flex-direction:column}.sg-tv-row,.sg-tv-body{min-width:0}.sgs-row,.sgs-bulk{display:flex;align-items:center}.sgs-bulk-actions,.sgs-slot,.sgs-rest,.sgs-btn{display:inline-flex;align-items:center}.sgs-bulk-actions,.sgs-slot,.sgs-rest,.sgs-task-dot,.sgs-actions,.sg-tv-sep{flex:none}.sgs-bulk-count,.sg-tv-summary{flex:1 1 auto}.sgs-bulk-count,.sgs-title,.sg-tv-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sgs-bulk-count{font-variant-numeric:tabular-nums;font-weight:500}.sgs-slot,.sgs-btn{justify-content:center}.sg-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.sg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.sgs-root{margin-bottom:10px;padding-bottom:8px;border-bottom:.5px solid var(--sg-b1)}.sgs-root>*+*,.sgs-folder>*+*{margin-top:2px}.sgs-folder{border-radius:var(--sg-rm);transition:box-shadow .12s var(--ds-ease-in-out,ease)}.sgs-folder.sgs-dropping{box-shadow:inset 0 0 0 1.5px var(--sg-ac)}.sgs-row,.sgs-bulk{position:relative;height:32px;border-radius:var(--sg-rm);border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background-clip:padding-box;box-sizing:border-box}.sgs-row{padding:0 8px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));cursor:pointer;user-select:none;-webkit-user-select:none;color:var(--sg-t1);outline:none}.sgs-row:focus-visible{box-shadow:inset 0 0 0 1.5px var(--sg-ring)}.sgs-row.sgs-selected{background-color:var(--sg-hv)}.sgs-row.sgs-bulk-selected{background-color:color-mix(in srgb,var(--sg-ac) 10%,var(--sg-hv));box-shadow:inset 2px 0 0 var(--sg-ac)}.sgs-bulk{gap:4px;padding:0 6px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));background-color:var(--sg-mp);color:var(--sg-t2);font-size:12px;line-height:18px}.sgs-bulk-actions{gap:2px}.sgs-slot{width:16px;height:20px;color:var(--sg-t3)}.sgs-folder-icon.sgs-active{color:var(--sg-ac)}.sgs-chev{display:none;align-items:center}.sgs-glyph{display:inline-flex}.sgs-title{flex:1;margin:0 6px 0 var(--dsh-sidebar-label-gap,6px);font-size:14px;line-height:20px}.sgs-member .sgs-title{color:var(--sg-t1)}.sgs-rest{gap:4px}.sgs-time,.sgs-count{font-size:10px;line-height:16px;color:var(--sg-t3)}.sgs-pending,.sgs-failed{font-weight:500}.sgs-pending{color:var(--sg-wn)}.sgs-failed{color:var(--sg-er)}.sgs-count{font-size:12px;line-height:20px}.sgs-pinmark{display:inline-flex;color:var(--dsw-alias-label-caption)}.sgs-task-dot{width:7px;height:7px;padding:0;border:0;border-radius:50%;cursor:pointer}.sgs-task-dot:focus-visible,.sgs-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--sg-ring);outline-offset:1px}.sgs-actions{display:none;align-items:center;gap:2px;margin-right:-4px}.sgs-btn{width:22px;height:22px;padding:0;border:0;border-radius:var(--sg-rs);background:0 0;color:var(--sg-t3);cursor:pointer}.sgs-btn:disabled{opacity:.4;cursor:default}.sgs-btn[aria-pressed=true]{color:var(--sg-t1)}.sgs-running{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--sg-ac);animation:sgs-pulse 1.4s ease-in-out infinite}@keyframes sgs-pulse{50%{opacity:.35}}.sgs-rename{flex:1;min-width:0;height:24px;margin:0 0 0 var(--dsh-sidebar-label-gap,6px);padding:0 6px;border:.5px solid var(--sg-ring);border-radius:var(--sg-rs);background:var(--dsw-alias-bg-base);color:var(--sg-t1);font:inherit;font-size:14px;line-height:20px;outline:none}.sgs-hint{height:28px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) + 16px + var(--dsh-sidebar-label-gap,6px));font-size:12px;line-height:28px;color:var(--sg-t3)}.sgs-dropnew{border:.5px dashed var(--dsw-alias-border-l4);color:var(--sg-t3)}.sgs-dropnew .sgs-title{color:inherit;font-size:13px}.sgs-dropnew.sgs-dropping{border-color:var(--sg-ac);color:var(--sg-t1);background:var(--sg-hv)}[data-sidebar-list-area] [data-row-key^="session:"]::after{flex:0 1 auto;max-width:40%;margin-inline:6px 2px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}.sg-tv-sep{width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.sg-tv-summary{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0))}.sg-tv-summary.is-err,.sg-tv-io-text[data-error]{color:var(--sg-er)}.sg-tv-summary.is-stop{color:var(--sg-wn)}.sg-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--sg-b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.sg-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.sg-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--sg-rs)}.sg-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.sg-tv-io-div{grid-column:1/-1;height:.5px;background:var(--sg-b2)}.sg-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.sg-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--sg-t2)}@media(hover:hover){.sgs-row:hover{background:var(--sg-hv)}.sgs-head:hover .sgs-chev{display:inline-flex}.sgs-head:hover .sgs-glyph{display:none}.sgs-row:hover .sgs-actions,.sgs-row:focus-within .sgs-actions{display:inline-flex}.sgs-row:hover .sgs-rest,.sgs-row:focus-within .sgs-rest{display:none}.sgs-btn:hover{color:var(--sg-t1);background:var(--sg-hv)}.sgs-btn.sgs-danger:hover{color:var(--sg-er)}}@media(hover:none){.sgs-member .sgs-actions{display:inline-flex}.sgs-member .sgs-time:not(.sgs-pending):not(.sgs-failed),.sgs-member .sgs-pinmark{display:none}.sgs-member .sgs-pending,.sgs-member .sgs-failed,.sgs-member .sgs-task-dot{margin-right:4px}}@media(pointer:coarse),(max-width:768px){.sgs-head.sgs-row .sgs-actions{display:none}.sgs-head.sgs-row .sgs-rest{display:inline-flex}}@media(pointer:coarse){.sgs-rename{font-size:16px}.sgs-row{min-height:38px;height:auto;padding-block:4px}.sgs-btn{width:30px;height:30px}}@media(prefers-reduced-motion:reduce){.sgs-running{animation:none}.sgs-folder{transition:none}}html[data-sgs-h] .sgs-running{animation-play-state:paused}` },
+      'client.css': { text: () => `.sgs-root,.sg-tv,.sgs-modal{--sg-t1:var(--dsw-alias-label-primary);--sg-t2:var(--dsw-alias-label-secondary);--sg-t3:var(--dsw-alias-label-tertiary);--sg-hv:var(--dsw-alias-interactive-bg-hover);--sg-b1:var(--dsw-alias-border-l1);--sg-b2:var(--dsw-alias-border-l2);--sg-ac:var(--dsw-alias-state-business-primary);--sg-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));--sg-er:var(--dsw-alias-state-error-primary);--sg-wn:var(--dsw-alias-state-warn-label);--sg-mp:var(--dsw-alias-bg-layer-1);--sg-cf:var(--dsw-alias-card-fill);--sg-act:var(--dsw-specific-sidebar-nav-item-active);--sg-rs:var(--dsw-radius-sm);--sg-rm:var(--dsw-radius-md);--sg-rx:var(--dsw-radius-xl)}.sg-tv,.sg-tv-body{display:flex;flex-direction:column}.sg-tv-row,.sg-tv-body{min-width:0}.sgs-row,.sgs-bulk{display:flex;align-items:center}.sgs-bulk-actions,.sgs-slot,.sgs-rest,.sgs-btn{display:inline-flex;align-items:center}.sgs-bulk-actions,.sgs-slot,.sgs-rest,.sgs-task-dot,.sgs-actions,.sg-tv-sep{flex:none}.sgs-bulk-count,.sg-tv-summary{flex:1 1 auto}.sgs-bulk-count,.sgs-title,.sg-tv-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sgs-bulk-count{font-variant-numeric:tabular-nums;font-weight:500}.sgs-slot,.sgs-btn{justify-content:center}.sg-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.sg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.sgs-root{margin-bottom:10px;padding-bottom:8px;border-bottom:.5px solid var(--sg-b1)}.sgs-root>*+*,.sgs-folder>*+*{margin-top:2px}.sgs-folder{border-radius:var(--sg-rm);transition:box-shadow .12s var(--ds-ease-in-out,ease)}.sgs-folder.sgs-dropping{box-shadow:inset 0 0 0 1.5px var(--sg-ac)}.sgs-row,.sgs-bulk{position:relative;height:32px;border-radius:var(--sg-rm);border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background-clip:padding-box;box-sizing:border-box}.sgs-row{padding:0 8px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));cursor:pointer;user-select:none;-webkit-user-select:none;color:var(--sg-t1);outline:none}.sgs-row:focus-visible{box-shadow:inset 0 0 0 1.5px var(--sg-ring)}.sgs-row.sgs-selected{background-color:var(--sg-hv)}.sgs-row.sgs-bulk-selected{background-color:color-mix(in srgb,var(--sg-ac) 10%,var(--sg-hv));box-shadow:inset 2px 0 0 var(--sg-ac)}.sgs-bulk{gap:4px;padding:0 6px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));background-color:var(--sg-mp);color:var(--sg-t2);font-size:12px;line-height:18px}.sgs-bulk-actions{gap:2px}.sgs-slot{width:16px;height:20px;color:var(--sg-t3)}.sgs-folder-icon.sgs-active{color:var(--sg-ac)}.sgs-chev{display:none;align-items:center}.sgs-glyph{display:inline-flex}.sgs-title{flex:1;margin:0 6px 0 var(--dsh-sidebar-label-gap,6px);font-size:14px;line-height:20px}.sgs-member .sgs-title{color:var(--sg-t1)}.sgs-rest{gap:4px}.sgs-time,.sgs-count{font-size:10px;line-height:16px;color:var(--sg-t3)}.sgs-pending,.sgs-failed{font-weight:500}.sgs-pending{color:var(--sg-wn)}.sgs-failed{color:var(--sg-er)}.sgs-count{font-size:12px;line-height:20px}.sgs-pinmark{display:inline-flex;color:var(--dsw-alias-label-caption)}.sgs-task-dot{display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;background:none;border-radius:50%;cursor:pointer}.sgs-task-dot>.sg-task-dot{width:7px;height:7px;border-radius:50%}.sgs-task-dot:focus-visible,.sgs-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--sg-ring);outline-offset:1px}.sgs-actions{display:none;align-items:center;gap:2px;margin-right:-4px}.sgs-btn{width:22px;height:22px;padding:0;border:0;border-radius:var(--sg-rs);background:0 0;color:var(--sg-t3);cursor:pointer}.sgs-btn:disabled{opacity:.4;cursor:default}.sgs-btn[aria-pressed=true]{color:var(--sg-t1)}.sgs-running{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--sg-ac);animation:sgs-pulse 1.4s ease-in-out infinite}@keyframes sgs-pulse{50%{opacity:.35}}.sgs-rename{flex:1;min-width:0;height:24px;margin:0 0 0 var(--dsh-sidebar-label-gap,6px);padding:0 6px;border:.5px solid var(--sg-ring);border-radius:var(--sg-rs);background:var(--dsw-alias-bg-base);color:var(--sg-t1);font:inherit;font-size:14px;line-height:20px;outline:none}.sgs-hint{height:28px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) + 16px + var(--dsh-sidebar-label-gap,6px));font-size:12px;line-height:28px;color:var(--sg-t3)}.sgs-dropnew{border:.5px dashed var(--dsw-alias-border-l4);color:var(--sg-t3)}.sgs-dropnew .sgs-title{color:inherit;font-size:13px}.sgs-dropnew.sgs-dropping{border-color:var(--sg-ac);color:var(--sg-t1);background:var(--sg-hv)}.sgs-matches{max-height:150px;overflow-y:auto}.sgs-matches>.sgs-row{width:100%;font:inherit;text-align:start;border-block:0;background-color:transparent}.sgs-match-name{flex:0 1 auto;max-width:40%;margin-inline:6px 2px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}.sg-tv-sep{width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.sg-tv-summary{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0))}.sg-tv-summary.is-err,.sg-tv-io-text[data-error]{color:var(--sg-er)}.sg-tv-summary.is-stop{color:var(--sg-wn)}.sg-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--sg-b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.sg-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.sg-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--sg-rs)}.sg-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.sg-tv-io-div{grid-column:1/-1;height:.5px;background:var(--sg-b2)}.sg-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.sg-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--sg-t2)}@media(hover:hover){.sgs-row:hover{background:var(--sg-hv)}.sgs-head:hover .sgs-chev{display:inline-flex}.sgs-head:hover .sgs-glyph{display:none}.sgs-row:hover .sgs-actions,.sgs-row:focus-within .sgs-actions{display:inline-flex}.sgs-row:hover .sgs-rest,.sgs-row:focus-within .sgs-rest{display:none}.sgs-btn:hover{color:var(--sg-t1);background:var(--sg-hv)}.sgs-btn.sgs-danger:hover{color:var(--sg-er)}}@media(hover:none){.sgs-member .sgs-actions{display:inline-flex}.sgs-member .sgs-time:not(.sgs-pending):not(.sgs-failed),.sgs-member .sgs-pinmark{display:none}.sgs-member .sgs-pending,.sgs-member .sgs-failed,.sgs-member .sgs-task-dot{margin-right:4px}}@media(pointer:coarse),(max-width:768px){.sgs-head.sgs-row .sgs-actions{display:none}.sgs-head.sgs-row .sgs-rest{display:inline-flex}}@media(pointer:coarse){.sgs-rename{font-size:16px}.sgs-row{min-height:38px;height:auto;padding-block:4px}.sgs-btn{width:30px;height:30px}}@media(prefers-reduced-motion:reduce){.sgs-running{animation:none}.sgs-folder{transition:none}}html[data-sgs-h] .sgs-running{animation-play-state:paused}` },
     },
   }),
 })

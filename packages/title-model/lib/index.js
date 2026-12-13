@@ -104,7 +104,7 @@ export function createController(editor, onChange) {
       throw new Error('The title generator did not activate the requested model; reload its configuration')
     }
     onChange?.(saved)
-    return { ...saved, previous }
+    return { ...saved, generator: accepted, previous }
   }
   return { state, set }
 }
@@ -181,6 +181,7 @@ export function apply(ctx) {
           type: 'object',
           properties: {
             generators: { type: 'array', items: { type: 'object' } },
+            generator: { type: 'object', description: 'Verified active generator after set, including its id, strategy, provider and model.' },
             previous: { type: 'object', properties: { provider: { type: 'string' }, model: { type: 'string' } } },
           },
           required: ['generators'],

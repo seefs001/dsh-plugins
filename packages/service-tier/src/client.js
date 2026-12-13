@@ -17,11 +17,30 @@ window.__ModuleLoader__.load({
       subscribe(fn) { store.listeners.add(fn); return () => store.listeners.delete(fn) },
       set(patch) { store.state = { ...store.state, ...patch }; store.listeners.forEach(fn => fn()) },
       loading: null,
-      load() {
-        store.loading ??= fetch('service-tier/state', { headers: { accept: 'application/json' } })
+      reload: false,
+      load(invalidate = false) {
+        if (store.loading) {
+          if (invalidate) store.reload = true
+          return store.loading
+        }
+        const tiers = store.state.tiers
+        store.loading = fetch('service-tier/state', { cache: 'no-store', headers: { accept: 'application/json' } })
           .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
-          .then(d => store.set({ tiers: d.tiers ?? {}, providers: d.responsesProviders ?? [], ultrafastModels: d.ultrafastModels ?? [] }))
-          .catch(() => { store.loading = null })
+          .then(d => {
+            if (store.reload) return
+            store.set({
+              tiers: store.state.tiers === tiers ? d.tiers ?? {} : store.state.tiers,
+              providers: d.responsesProviders ?? [], ultrafastModels: d.ultrafastModels ?? [], readFailed: false,
+            })
+          })
+          .catch(() => store.set({ readFailed: true }))
+          .finally(() => {
+            store.loading = null
+            if (store.reload) {
+              store.reload = false
+              return store.load()
+            }
+          })
         return store.loading
       },
       async setTier(provider, model, tier) {
@@ -119,8 +138,8 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'modelDirectories'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'en', { label: 'Fast', fastOn: 'Fast: On ({model})', fastOff: 'Fast: Off ({model})', speed: 'Service tier', default: 'Default speed', ultrafast: 'Ultrafast', saving: 'Saving service tier…', failed: 'Could not save service tier: ' }), 'service-tier: en')
-        ctx.effect(() => ctx.locale.register(NS, 'zh', { label: '快速', fastOn: '快速模式：已开启（{model}）', fastOff: '快速模式：已关闭（{model}）', speed: '服务档位', default: '默认速度', ultrafast: '超快', saving: '正在保存服务档位…', failed: '服务档位保存失败：' }), 'service-tier: zh')
+        ctx.effect(() => ctx.locale.register(NS, 'en', { label: 'Fast', fastOn: 'Fast: On ({model})', fastOff: 'Fast: Off ({model})', speed: 'Service tier · all sessions using this provider and model', retry: 'Could not load service tiers. Retry', default: 'Default speed', ultrafast: 'Ultrafast', saving: 'Saving service tier…', failed: 'Could not save service tier: ' }), 'service-tier: en')
+        ctx.effect(() => ctx.locale.register(NS, 'zh', { label: '快速', fastOn: '快速模式：已开启（{model}）', fastOff: '快速模式：已关闭（{model}）', speed: '服务档位 · 使用此提供商和模型的所有会话', retry: '服务档位读取失败，点击重试', default: '默认速度', ultrafast: '超快', saving: '正在保存服务档位…', failed: '服务档位保存失败：' }), 'service-tier: zh')
         const t = ctx.locale.bind(NS)
         ctx.effect(() => {
           store.report = message => {
@@ -134,21 +153,28 @@ window.__ModuleLoader__.load({
 
         function FastToggle({ directory }) {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
-          const { tiers, providers, ultrafastModels, saving, failure } = useTiers()
+          const { tiers, providers, ultrafastModels, saving, failure, readFailed } = useTiers()
           const dir = React.useSyncExternalStore(directory.subscribe.bind(directory), directory.getSnapshot.bind(directory))
-          React.useEffect(() => { store.load() }, [])
+          const catalog = React.useRef(dir?.groups)
+          React.useEffect(() => {
+            store.load(catalog.current !== dir?.groups)
+            catalog.current = dir?.groups
+          }, [directory, dir?.groups])
           React.useEffect(() => {
             if (!failure) return undefined
             const timer = setTimeout(() => store.set({ failure: null }), 5000)
             return () => clearTimeout(timer)
           }, [failure])
           const current = dir?.current
-          if (!current || !providers.includes(current.provider)) return null
+          if (!current) return null
+          if (readFailed) return h(Tip, { label: t('retry') },
+            renderBtn({ className: 'st-btn', 'aria-label': t('retry'), onClick: () => store.load() }, '↻'))
+          if (!providers.includes(current.provider)) return null
           const route = `${current.provider}/${current.model}`
           const tier = tiers[route]
           const on = tier !== undefined
           const setTier = value => store.setTier(current.provider, current.model, value)
-          const stateLabel = t(on ? 'fastOn' : 'fastOff', { model: current.model })
+          const stateLabel = `${t('speed')}: ${t(on ? 'fastOn' : 'fastOff', { model: current.model })}`
           const errorNode = failure?.provider === current.provider && failure.model === current.model
             ? h('span', { role: 'alert', className: 'st-error' }, t('failed') + failure.message)
             : null

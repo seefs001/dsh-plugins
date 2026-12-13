@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loadClient } from '../../../test-utils/load-client.js'
+import { BtwRuntime } from '../lib/btw.js'
 
 const clientPath = fileURLToPath(new URL('../lib/client.js', import.meta.url))
 
@@ -129,4 +130,37 @@ test('side-chat registers pure /btw slots, commands, locales, and excludes nativ
 
   const BtwDock = slots.get('conversation.input.dock:btw').component
   assert.equal(BtwDock({ sessionId: 'main-1', t }), null)
+})
+
+test('tool-only /btw results stay visible but do not enter the next model request', async () => {
+  const session = {
+    id: 'main-1',
+    surface: { contentGeneration: 1 },
+    requestHeader: () => ({ config: { provider: 'demo', model: 'test' } }),
+    deriveMessages: () => [{ role: 'assistant', content: [{ type: 'text', text: 'main' }] }],
+    toolHistory: () => [],
+  }
+  const requests = []
+  const runtime = new BtwRuntime({
+    sessions: { get: () => session },
+    llm: {
+      async *stream({ messages }) {
+        requests.push(messages)
+        if (requests.length === 1) yield { type: 'tool-call-delta' }
+        else yield { type: 'text-delta', index: 0, text: 'reply' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  runtime.exportThreadArchive = () => {}
+  const events = []
+  await runtime.ask({ sessionId: session.id, question: 'blocked', quote: 'selection' }, null, event => events.push(event))
+  const done = events.at(-1)
+  assert.equal(done.type, 'done')
+  assert.equal(done.turn.toolBlocked, true)
+  assert.deepEqual(done.thread.turns, [done.turn])
+  await runtime.ask({ sessionId: session.id, question: 'next' }, null, () => {})
+  assert.deepEqual(runtime.getThread(session.id).turns.map(turn => turn.question), ['blocked', 'next'])
+  assert.equal(requests[1].length, 2)
+  assert.match(requests[1][1].content[0].text, /^<system-reminder>[\s\S]*next$/)
 })

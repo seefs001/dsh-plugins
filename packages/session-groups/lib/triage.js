@@ -52,6 +52,7 @@ const suggestionRecordSchema = validator(value => {
   }
   return {
     sessionId: value.sessionId,
+    sessionTitle: typeof value.sessionTitle === 'string' ? value.sessionTitle.slice(0, 140) : '',
     targetGroupId: typeof value.targetGroupId === 'string' ? value.targetGroupId : '',
     proposedGroupName: typeof value.proposedGroupName === 'string' ? value.proposedGroupName.slice(0, MAX_PROPOSED_NAME) : '',
     confidence: Number.isFinite(value.confidence) ? Math.max(0, Math.min(1, value.confidence)) : 0,
@@ -535,6 +536,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
           proposedGroupName,
           confidence,
           reason,
+          sessionTitle: digestBySid.get(sid).card.title,
           fingerprint: digestBySid.get(sid).fingerprint,
           createdAt: now,
         })
@@ -742,6 +744,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
         proposedGroupName: '',
         confidence,
         reason,
+        sessionTitle: digest.card.title,
         fingerprint: digest.fingerprint,
         createdAt: Date.now(),
       })

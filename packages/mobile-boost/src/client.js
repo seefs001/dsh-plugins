@@ -12,25 +12,75 @@ window.__ModuleLoader__.load({
 [data-sidebar-drawer] [data-sidebar-list-area] [data-row-key],[data-sidebar-drawer] [data-sidebar-list-area] .sgs-row{content-visibility:auto;contain-intrinsic-size:auto 32px}
 [data-composer-card],[data-composer-input],[data-sidebar-list-area] [data-row-key]{touch-action:manipulation}
 [data-composer-card]{box-shadow:0 0 0 .5px var(--dsw-elevation-stroke-color,var(--dsw-alias-border-l2))}
-[data-composer-dock]{justify-content:flex-start;width:fit-content;max-width:100%;gap:6px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-inline:2px}
-[data-composer-dock]::-webkit-scrollbar{display:none}
-[data-composer-dock] [data-composer-stat],[data-composer-dock]>[data-slot="conversation.composer.dock"]>[data-slot-item]>*{flex:none}
-[data-composer-dock] [data-composer-stat]>:is(button,span){padding:1px 6px;gap:4px}
 }
-@media (max-width:600px){
-[data-composer-dock]{gap:4px}
-[data-composer-card]>div:has(>div>[data-slot="conversation.input.left"]){flex-wrap:nowrap;gap:6px;padding:4px 8px 6px}
-[data-composer-card]>div>div:has(>[data-slot="conversation.input.left"]){flex:1 1 auto;min-width:0;gap:4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-[data-composer-card]>div>div:has(>[data-slot="conversation.input.left"])::-webkit-scrollbar{display:none}
-[data-composer-card]>div>div:has(>[data-slot="conversation.input.left"])>*:not([data-slot]),[data-composer-card]>div>div:has(>[data-slot="conversation.input.left"])>[data-slot]>[data-slot-item]>*{flex-shrink:0}
-[data-composer-card]>div>div:has(>[data-slot="conversation.input.left"])>div:has(>[data-slot="conversation.input.permission"]){gap:4px}
-[data-composer-card]>div:has(>div>[data-slot="conversation.input.left"])>div:has(>div>[data-slot="conversation.input.right"]){gap:6px}
-[data-composer-card]>div>div>div:has(>[data-slot="conversation.input.right"]){gap:4px}
-[data-composer-card] [data-slot="conversation.input.model"] button{max-width:min(104px,28vw)}
-}
+[data-composer-dock][data-dsh-compact="true"]{justify-content:flex-start;max-width:100%;gap:4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;-webkit-overflow-scrolling:touch;padding-inline:2px}
+[data-composer-dock][data-dsh-compact="true"] [data-composer-stat],[data-composer-dock][data-dsh-compact="true"]>[data-slot="conversation.composer.dock"]>[data-slot-item]>*{flex:none}
+[data-composer-dock][data-dsh-compact="true"] [data-composer-stat]>:is(button,span){padding:1px 6px;gap:4px}
+[data-composer-card][data-dsh-compact="true"]>div:has(>div>[data-slot="conversation.input.left"]){flex-wrap:nowrap;gap:6px;padding:4px 8px 6px}
+[data-composer-card][data-dsh-compact="true"]>div>div:has(>[data-slot="conversation.input.left"]){flex:1 1 auto;min-width:0;gap:4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+[data-composer-card][data-dsh-compact="true"]>div>div:has(>[data-slot="conversation.input.left"])>*:not([data-slot]),[data-composer-card][data-dsh-compact="true"]>div>div:has(>[data-slot="conversation.input.left"])>[data-slot]>[data-slot-item]>*{flex-shrink:0}
+[data-composer-card][data-dsh-compact="true"]>div>div:has(>[data-slot="conversation.input.left"])>div:has(>[data-slot="conversation.input.permission"]){gap:4px}
+[data-composer-card][data-dsh-compact="true"]>div:has(>div>[data-slot="conversation.input.left"])>div:has(>div>[data-slot="conversation.input.right"]){gap:6px}
+[data-composer-card][data-dsh-compact="true"]>div>div>div:has(>[data-slot="conversation.input.right"]){gap:4px}
+[data-composer-card][data-dsh-compact="true"] [data-slot="conversation.input.model"] button{max-width:104px}
 @media (prefers-reduced-motion:reduce){
 [data-sidebar-drawer],[data-sidebar-drawer] *,[data-chat-flow]>*{transition:none!important;animation:none!important}
 }`
+
+    const COMPOSER = '[data-composer-card],[data-composer-dock]'
+    function observeComposers(doc = typeof document !== 'undefined' ? document : null) {
+      const view = doc?.defaultView
+      if (!doc?.body || !view?.ResizeObserver || !view.MutationObserver) return undefined
+      const observers = new Map()
+      const attach = node => {
+        const container = node.hasAttribute('data-composer-dock') ? node.parentElement : node
+        const seat = node.closest?.('[data-composer-seat]')
+        const previous = observers.get(node)
+        if (!container || !node.isConnected || (previous?.container === container && previous.seat === seat)) return
+        previous?.dispose()
+        const publish = compact => {
+          if (node.dataset.dshCompact !== String(compact)) node.dataset.dshCompact = String(compact)
+        }
+        const native = seat && (seat.hasAttribute('data-composer-compact') || seat.querySelector('[data-composer-tools]'))
+        const sync = () => publish(seat.hasAttribute('data-composer-compact'))
+        const observer = native ? new view.MutationObserver(sync) : new view.ResizeObserver(([entry]) => {
+          const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width
+          if (width > 0) publish(width <= 760)
+        })
+        if (native) {
+          sync()
+          observer.observe(seat, { attributes: true, attributeFilter: ['data-composer-compact'] })
+        } else observer.observe(container, { box: 'border-box' })
+        observers.set(node, {
+          container, seat,
+          dispose() {
+            observer.disconnect()
+            delete node.dataset.dshCompact
+          },
+        })
+      }
+      const changes = new view.MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1 || !node.isConnected) continue
+            if (node.matches(COMPOSER)) attach(node)
+            if (node.childElementCount) node.querySelectorAll(COMPOSER).forEach(attach)
+          }
+        }
+        for (const [node, entry] of observers) {
+          if (node.isConnected) continue
+          entry.dispose()
+          observers.delete(node)
+        }
+      })
+      doc.body.querySelectorAll(COMPOSER).forEach(attach)
+      changes.observe(doc.body, { childList: true, subtree: true })
+      return () => {
+        changes.disconnect()
+        for (const entry of observers.values()) entry.dispose()
+        observers.clear()
+      }
+    }
 
     function mountStyles(doc = typeof document !== 'undefined' ? document : null) {
       if (!doc?.head) return undefined
@@ -79,13 +129,15 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           const removeStyles = mountStyles()
           const removePatch = patchStartSession(ctx)
+          const disconnect = observeComposers()
           return () => {
+            disconnect?.()
             removePatch?.()
             removeStyles?.()
           }
         }, 'mobile-boost: styles and drawer handoff')
       },
-      _internal: { STYLE_ATTR, CSS, mountStyles, patchStartSession },
+      _internal: { STYLE_ATTR, CSS, mountStyles, patchStartSession, observeComposers },
     }
   },
 })

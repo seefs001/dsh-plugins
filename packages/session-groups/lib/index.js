@@ -766,7 +766,7 @@ export function apply(ctx, config) {
             const sessionById = new Map(facetData.sessions.map(s => [s.id, s]))
             const titleOf = id => {
               const s = sessionById.get(id)
-              return { id, title: s?.displayTitle || s?.title || id }
+              return { id, title: s?.displayTitle || s?.title || '' }
             }
             const added = nextMatched.filter(id => !prevSet.has(id)).map(titleOf)
             const removed = prevMatched.filter(id => !nextSet.has(id)).map(titleOf)

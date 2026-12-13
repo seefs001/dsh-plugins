@@ -25,6 +25,20 @@ window.__ModuleLoader__.load({
     const PACKAGE = 'dsh-auto-review-model'
     const SEP = '\u0000'
 
+    function modelLabels(groups) {
+      const counts = new Map()
+      const providers = new Map()
+      for (const group of groups) {
+        providers.set(group.name, (providers.get(group.name) ?? 0) + 1)
+        for (const m of group.models) counts.set(m.name, (counts.get(m.name) ?? 0) + 1)
+      }
+      return (group, model) => {
+        if (counts.get(model.name) < 2) return model.name
+        const provider = group.name && providers.get(group.name) === 1 ? group.name : group.id
+        return `${provider} · ${model.name}`
+      }
+    }
+
     const en = {
       title: 'Auto review model',
       modelGroup: 'Model selection',
@@ -36,6 +50,10 @@ window.__ModuleLoader__.load({
       unavailable: '(unavailable)',
       loading: 'Loading models…',
       loadFailed: 'Could not load the model list.',
+      configLoading: 'Loading review settings…',
+      configFailed: 'Could not load review settings.',
+      stale: 'Showing the last known settings. They may be out of date.',
+      retrySave: 'Retry save',
       partial: 'Some providers failed to load their models.',
       retry: 'Retry',
       save: 'Save',
@@ -134,6 +152,10 @@ window.__ModuleLoader__.load({
       unavailable: '（不可用）',
       loading: '正在加载模型…',
       loadFailed: '无法加载模型列表。',
+      configLoading: '正在读取审查设置…',
+      configFailed: '无法读取审查设置。',
+      stale: '上次读取的设置可能已过期。',
+      retrySave: '重试保存',
       partial: '部分供应商的模型加载失败。',
       retry: '重试',
       save: '保存',
@@ -234,16 +256,11 @@ window.__ModuleLoader__.load({
     const MODES = ['default', 'append', 'replace']
     const RULE_MODES = ['off', 'shadow', 'enforce']
     function normalize(s) {
-      const text = v => (typeof v === 'string' ? v : '')
-      return {
-        provider: text(s?.provider),
-        model: text(s?.model),
-        reasoningEffort: text(s?.reasoningEffort),
-        promptMode: MODES.includes(s?.promptMode) ? s.promptMode : 'default',
-        prompt: text(s?.prompt),
-        ruleMode: RULE_MODES.includes(s?.ruleMode) ? s.ruleMode : 'shadow',
-        defaultPrompt: text(s?.defaultPrompt),
+      if (!MODES.includes(s?.promptMode) || !RULE_MODES.includes(s?.ruleMode)
+        || ['provider', 'model', 'reasoningEffort', 'prompt'].some(key => typeof s[key] !== 'string')) {
+        throw new Error('Invalid review settings')
       }
+      return s
     }
 
 
@@ -253,7 +270,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'auto-review-model: dictionaries')
         const t = ctx.locale.bind(NS)
 
-        let shared = { config: null, groups: [] }
+        let shared = { config: null, configStatus: 'loading', groups: [], modelLabel: modelLabels([]), catalogStatus: 'loading', partial: false }
         const listeners = new Set()
         const publish = next => { shared = { ...shared, ...next }; listeners.forEach(fn => fn()) }
         let configRead = 0
@@ -262,21 +279,32 @@ window.__ModuleLoader__.load({
           const id = ++configRead
           try {
             const raw = await getJson('auto-review-model/state')
-            if (id === configRead) publish({ config: normalize(raw) })
-          } catch {}
+            if (id === configRead) publish({ config: normalize(raw), configStatus: 'ready' })
+          } catch {
+            if (id === configRead) publish({ configStatus: 'error' })
+          }
         }
         const refreshCatalog = async () => {
           const id = ++catalogRead
           try {
             const res = await ctx.remote.models.catalog()
-            if (res.ok && id === catalogRead) publish({ groups: res.value.groups })
-          } catch {}
+            if (id !== catalogRead) return
+            if (!res.ok) throw res.error ?? new Error('catalog')
+            const { groups, failures } = res.value
+            publish({ groups, modelLabel: modelLabels(groups), catalogStatus: 'ready', partial: failures.length > 0 })
+          } catch {
+            if (id === catalogRead) publish({ catalogStatus: 'error' })
+          }
         }
         const refreshAll = () => { refreshConfig(); refreshCatalog() }
         const subscribe = fn => {
           if (listeners.size === 0) refreshAll()
           listeners.add(fn)
           return () => listeners.delete(fn)
+        }
+        const subscribeSettings = fn => {
+          if (listeners.size > 0) refreshAll()
+          return subscribe(fn)
         }
         ctx.effect(() => {
           const offs = [
@@ -416,7 +444,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'arm-log-line' },
               h('button', { type: 'button', className: 'arm-log-head', onClick: () => setOpen(!open), 'aria-expanded': open },
                 h('span', { className: 'arm-log-time' }, fmtTime(entry.at)),
-                h('span', { className: 'arm-log-tool' }, entry.tool || '?', entry.mode === 'ptc-inner' ? h('span', { className: 'arm-log-dim' }, ' (PTC)') : null),
+                h('span', { className: 'arm-log-tool', title: entry.tool || '?' }, entry.tool || '?', entry.mode === 'ptc-inner' ? h('span', { className: 'arm-log-dim' }, ' (PTC)') : null),
                 h('span', { className: `arm-log-verdict ${v.tone}` }, v.text)),
               target ? h(Tooltip, { label: jumpLabel, side: 'top', portal: true },
                 h(Button, {
@@ -429,7 +457,7 @@ window.__ModuleLoader__.load({
                 })) : null),
             missing ? h('div', { className: 'arm-log-reason warn' }, t('logJumpMissing')) : null,
             disagree ? h('div', { className: 'arm-log-reason warn' }, t('logRuleDisagree')) : null,
-            detail === undefined || open ? null : h('div', { className: 'arm-log-reason' }, detail),
+            detail === undefined || open ? null : h('div', { className: 'arm-log-reason', title: detail }, detail),
             open ? h('div', { className: 'arm-log-detail' },
               detail === undefined ? null : h('div', { className: 'arm-log-reason full' }, detail),
               h('div', { className: 'arm-log-meta' },
@@ -555,8 +583,10 @@ window.__ModuleLoader__.load({
           const group = data.groups.find(g => g.id === provider)
           const found = group?.models.find(m => m.id === model)
           const missing = provider !== '' && data.groups.length > 0 && group === undefined
-          const name = provider === '' ? t('chipSession') : (found?.name ?? model) + (reasoningEffort ? ` · ${reasoningEffort}` : '')
+          const modelName = found ? data.modelLabel(group, found) : `${provider}/${model}`
+          const name = provider === '' ? t('chipSession') : modelName + (reasoningEffort ? ` · ${reasoningEffort}` : '')
           const lines = [provider === '' ? t('chipTitleSession') : t('chipTitle', { model: `${group?.name ?? provider} / ${found?.name ?? model}${reasoningEffort ? ` (${reasoningEffort})` : ''}` })]
+          if (data.configStatus === 'error') lines.push(t('stale'))
           if (missing) lines.push(t('chipMissing', { provider }))
           if (promptMode !== 'default') lines.push(t('chipPrompt', { mode: t(promptMode === 'append' ? 'modeAppend' : 'modeReplace') }))
           if (ruleMode === 'enforce') lines.push(t('chipRule'))
@@ -569,7 +599,7 @@ window.__ModuleLoader__.load({
             h(Tooltip, { label: lines.join('\n'), side: 'top', portal: true, disabled: open },
               h('button', {
                 ref: anchor, type: 'button', onClick: () => setOpen(!open), 'aria-expanded': open, 'aria-haspopup': 'dialog',
-                className: missing ? 'arm-chip warn' : 'arm-chip', 'aria-label': lines.join(' '),
+                className: missing || data.configStatus === 'error' ? 'arm-chip warn' : 'arm-chip', 'aria-label': lines.join(' '),
               },
               h('span', { className: 'arm-chip-prefix' }, t('chipPrefix')),
               h('b', null, name),
@@ -618,54 +648,44 @@ window.__ModuleLoader__.load({
               size: 'sm',
               className: 'arm-select-btn',
               disabled: Boolean(disabled),
-              'aria-label': ariaLabel,
+              'aria-label': `${ariaLabel}: ${displayLabel}`,
               'aria-haspopup': 'menu',
               'aria-expanded': shown,
               onClick: () => setOpen(prev => !prev),
             },
-            h('span', { className: 'arm-select-label' }, displayLabel),
+            h('span', { className: 'arm-select-label', title: displayLabel }, displayLabel),
             h(IconChevronDownOutlineRegular, { size: 14, className: 'arm-select-chev', 'aria-hidden': true })),
           })
         }
 
         function Settings() {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
-          const [catalog, setCatalog] = React.useState({ status: 'loading', groups: [], partial: false })
-          const [saved, setSaved] = React.useState(null)
+          const { config: saved, configStatus, groups, modelLabel, catalogStatus, partial } = React.useSyncExternalStore(subscribeSettings, () => shared)
           const [draft, setDraft] = React.useState(null)
           const [status, setStatus] = React.useState({ kind: 'idle' })
           const [showDiff, setShowDiff] = React.useState(false)
           const [diffBase, setDiffBase] = React.useState('saved')
           const [confirmLoadDefault, setConfirmLoadDefault] = React.useState(false)
 
-          const loadCatalog = React.useCallback(async () => {
-            setCatalog(c => ({ ...c, status: 'loading' }))
-            try {
-              const res = await ctx.remote.models.catalog()
-              if (!res.ok) throw res.error ?? new Error('catalog')
-              setCatalog({ status: 'ready', groups: res.value.groups, partial: res.value.failures.length > 0 })
-            } catch {
-              setCatalog(c => ({ ...c, status: 'error' }))
-            }
-          }, [])
+          const retry = action => h(Button, {
+            variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: action,
+          }, t('retry'))
+          const configNotice = configStatus === 'error'
+            ? h('div', { className: 'arm-note err', role: 'alert' }, t('configFailed'), ' ', saved ? t('stale') : null, ' ', retry(refreshConfig))
+            : null
+          const catalogNotice = catalogStatus === 'error'
+            ? h('div', { className: 'arm-note err', role: 'alert' }, t('loadFailed'), ' ', retry(refreshCatalog))
+            : partial ? h('div', { className: 'arm-note warn' }, t('partial'), ' ', retry(refreshCatalog)) : null
+          if (saved === null) return h('div', { className: 'arm' },
+            h('h2', { className: 'arm-title' }, t('title')),
+            configNotice ?? h('div', { className: 'arm-note', role: 'status' }, t('configLoading')),
+            catalogNotice)
 
-          React.useEffect(() => {
-            loadCatalog()
-            getJson('auto-review-model/state')
-              .then(raw => { const s = normalize(raw); setSaved(s); setDraft(s) })
-              .catch(e => setStatus({ kind: 'err', message: e.message }))
-            const offs = [
-              ctx.remote.$on('llm/adapters-updated', loadCatalog),
-              ctx.remote.$on('settings/document-updated', loadCatalog),
-            ]
-            return () => offs.forEach(off => { try { off() } catch {} })
-          }, [loadCatalog])
-
-          const value = draft ?? { provider: '', model: '', reasoningEffort: '', promptMode: 'default', prompt: '', ruleMode: 'shadow' }
+          const value = draft ?? saved
           const key = value.provider === '' ? '' : `${value.provider}${SEP}${value.model}`
-          const found = catalog.groups.find(g => g.id === value.provider)?.models.find(m => m.id === value.model)
+          const found = groups.find(g => g.id === value.provider)?.models.find(m => m.id === value.model)
           const efforts = found?.reasoning?.efforts ?? []
-          const dirty = saved !== null && ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt', 'ruleMode'].some(f => saved[f] !== value[f])
+          const dirty = ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt', 'ruleMode'].some(f => saved[f] !== value[f])
           const replaceEmpty = value.promptMode === 'replace' && value.prompt.trim() === ''
 
           const onModel = next => {
@@ -736,10 +756,9 @@ window.__ModuleLoader__.load({
                 ruleMode: value.ruleMode,
               }
               const s = normalize(await getJson('auto-review-model/set', { method: 'POST', body: JSON.stringify(body) }))
-              setSaved(s)
-              setDraft(s)
+              setDraft(null)
               configRead++
-              publish({ config: s })
+              publish({ config: s, configStatus: 'ready' })
               setStatus({ kind: 'ok' })
             } catch (e) {
               setStatus({ kind: 'err', message: e.message })
@@ -747,11 +766,11 @@ window.__ModuleLoader__.load({
           }
 
           const modelOptions = [{ value: '', label: t('sameAsSession') }]
-          for (const g of catalog.groups) {
+          for (const g of groups) {
             if (g.models.length === 0) continue
             modelOptions.push({ type: 'separator', id: `sep-${g.id}` })
             modelOptions.push({ type: 'label', id: `grp-${g.id}`, text: g.name })
-            for (const m of g.models) modelOptions.push({ value: `${g.id}${SEP}${m.id}`, label: m.name })
+            for (const m of g.models) modelOptions.push({ value: `${g.id}${SEP}${m.id}`, label: modelLabel(g, m) })
           }
           if (key !== '' && found === undefined) {
             modelOptions.push({ type: 'separator', id: 'sep-missing' })
@@ -773,7 +792,7 @@ window.__ModuleLoader__.load({
             { value: 'enforce', label: t('ruleEnforce') },
           ]
 
-          const busy = status.kind === 'saving' || saved === null
+          const busy = status.kind === 'saving' || configStatus !== 'ready'
           return h('div', { className: 'arm' },
             h('header', { className: 'arm-header' },
               h('div', null,
@@ -782,7 +801,8 @@ window.__ModuleLoader__.load({
               h(Tooltip, { label: t('replaceHint'), side: 'top', portal: true, disabled: !replaceEmpty },
                 h('span', { className: 'arm-tip-wrap' },
                   h(Button, { className: 'arm-save', variant: 'primary', size: 'sm', disabled: busy || !dirty || replaceEmpty, onClick: save },
-                    status.kind === 'saving' ? t('saving') : t('save'))))),
+                    status.kind === 'saving' ? t('saving') : status.kind === 'err' ? t('retrySave') : t('save'))))),
+            configNotice,
             status.kind === 'ok' ? h('span', { className: 'arm-note ok', role: 'status' }, t('saved')) : null,
             status.kind === 'err' ? h('span', { className: 'arm-note err', role: 'alert' }, t('saveFailed') + status.message) : null,
             h('section', { className: 'arm-group' },
@@ -794,10 +814,8 @@ window.__ModuleLoader__.load({
                 value.provider === '' ? null : h('div', { className: 'arm-row' },
                   h('span', null, t('effort')),
                   h(NativeSelect, { value: value.reasoningEffort, options: effortOptions, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === ''), ariaLabel: t('effort') })),
-                catalog.status === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
-                catalog.status === 'error' ? h('div', { className: 'arm-note err', role: 'alert' }, t('loadFailed'), ' ',
-                  h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
-                catalog.partial ? h('div', { className: 'arm-note warn' }, t('partial')) : null,
+                catalogStatus === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
+                catalogNotice,
                 value.provider === '' ? null : h('div', { className: 'arm-note warn' }, t('warning')))),
             h('section', { className: 'arm-group' },
               h('h3', { className: 'arm-group-title' }, t('ruleTitle')),
@@ -962,12 +980,12 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 @keyframes arm-flash{0%,40%{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary)}100%{box-shadow:0 0 0 2px transparent}}
 .arm-log-head{display:grid;grid-template-columns:58px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:5px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .arm-log-time,.arm-log-dim{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
-.arm-log-tool{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arm-log-tool{min-width:0;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .arm-log-verdict{white-space:nowrap}
 .arm-log-verdict.ok{color:var(--dsw-alias-state-success-primary)}
 .arm-log-verdict.warn{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 .arm-log-verdict.err{color:var(--dsw-alias-state-error-primary)}
-.arm-log-reason{padding:0 8px 4px 74px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arm-log-reason{min-width:0;padding:0 8px 4px 74px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .arm-log-reason.full{padding:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .arm-log-detail{display:flex;flex-direction:column;gap:4px;padding:2px 8px 8px 74px}
 .arm-log-meta{color:var(--dsw-alias-label-secondary)}
