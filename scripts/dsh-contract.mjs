@@ -731,6 +731,7 @@ function createSmokeContext() {
       fork: async () => 'smoke-fork',
     },
     uiWorkspace: {
+      sidebarSearching: snapshotOf(false),
       openSession() {},
       openWorkspace: async () => {},
       startSession() {},

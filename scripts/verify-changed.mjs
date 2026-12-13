@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
-import { transform } from '../packages/canvas/node_modules/esbuild/lib/main.js'
 import {
   CLIENT_SIZE_BUDGETS,
   CLIENT_SRC_RE,
@@ -16,13 +16,71 @@ import {
   validateClientBundleHeader,
 } from './dsh-contract.mjs'
 
+const oxlint = join(ROOT, 'node_modules', '.bin', 'oxlint')
+const defaultBuilder = join(PACKAGES, 'canvas')
+
+function preflight(targets, noBuild) {
+  const errors = []
+  const dependencies = new Map()
+  const lockPath = join(ROOT, 'pnpm-lock.yaml')
+  const lock = existsSync(lockPath) ? readFileSync(lockPath, 'utf8').replaceAll('\r\n', '\n') : ''
+  if (!lock) errors.push('missing or empty pnpm-lock.yaml')
+  const add = (dir, name) => dependencies.set(join(dir, 'node_modules', name), { dir, name })
+  add(ROOT, 'oxlint')
+  for (const target of targets) {
+    const dir = join(PACKAGES, target)
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) {
+      if (name !== 'esbuild') add(dir, name)
+    }
+    if (noBuild || !pkg.dsh?.client) continue
+    const script = CUSTOM_CLIENT_BUILDS.get(target)
+    if (script && !existsSync(script)) {
+      errors.push(`missing ${relative(ROOT, script)}`)
+      continue
+    }
+    if (!script) {
+      add(defaultBuilder, 'esbuild')
+      continue
+    }
+    const entry = readFileSync(script, 'utf8').match(/from ['"](?:esbuild|([^'"]+)\/node_modules\/esbuild\/lib\/main\.js)['"]/)
+    if (!entry) errors.push(`cannot resolve esbuild entry in ${relative(ROOT, script)}`)
+    else add(entry[1] ? join(dirname(script), entry[1]) : dir, 'esbuild')
+  }
+
+  for (const [base, { dir, name }] of dependencies) {
+    const importer = relative(ROOT, dir).replaceAll('\\', '/') || '.'
+    const block = lock.split(`\n  ${importer}:\n`)[1]?.split(/\n  \S/)[0]
+    const key = name.startsWith('@') ? `'${name}'` : name
+    const version = block?.split(`\n      ${key}:\n`)[1]?.match(/^        specifier: [^\n]+\n        version: ([^\s(]+)/)?.[1]
+    const manifest = join(base, 'package.json')
+    if (!existsSync(manifest)) {
+      errors.push(`missing ${relative(ROOT, manifest)}`)
+      continue
+    }
+    const installed = JSON.parse(readFileSync(manifest, 'utf8')).version
+    if (!version || version !== installed) errors.push(`${importer}: ${name} ${installed}, pnpm-lock.yaml expects ${version ?? 'a locked version'}`)
+    if (name !== 'oxlint' && name !== 'esbuild') continue
+    if (name === 'esbuild' && !existsSync(join(base, 'lib/main.js'))) errors.push(`missing ${relative(ROOT, base)}/lib/main.js`)
+    const bin = name === 'oxlint' ? oxlint : join(base, 'bin/esbuild')
+    const res = spawnSync(bin, ['--version'], { cwd: ROOT, encoding: 'utf8', timeout: 5000 })
+    if (res.status !== 0 || res.stdout.trim().replace(/^Version:\s*/, '') !== installed) {
+      errors.push(`${relative(ROOT, bin)} --version failed (expected ${installed}): ${res.error?.code || res.stderr.trim() || res.stdout.trim()}`)
+    }
+  }
+  if (errors.length) throw new Error(`Worktree preflight blocked:\n  ${errors.join('\n  ')}\nNo dependencies installed. Restore local dependencies with approval before retrying.`)
+}
+
 function parseArgs(argv) {
   const pkgs = []
+  let preflightOnly = false
   let checkOnly = false
   let noBuild = false
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
-    if (arg === '--check-only' || arg === '--check') {
+    if (arg === '--preflight') {
+      preflightOnly = true
+    } else if (arg === '--check-only' || arg === '--check') {
       checkOnly = true
     } else if (arg === '--no-build') {
       noBuild = true
@@ -44,7 +102,7 @@ function parseArgs(argv) {
       throw new Error(`Unknown option: ${arg}`)
     }
   }
-  return { pkgs: [...new Set(pkgs)], checkOnly, noBuild }
+  return { pkgs: [...new Set(pkgs)], checkOnly, noBuild, preflightOnly }
 }
 
 function discoverChangedClientPackages() {
@@ -115,6 +173,7 @@ async function buildOrCheckPackage(dir, { checkOnly, noBuild }) {
       let rebuilt = false
 
       if (!noBuild) {
+        const { transform } = await import(pathToFileURL(join(defaultBuilder, 'node_modules/esbuild/lib/main.js')))
         const result = await transform(srcText, {
           loader: 'js',
           minify: true,
@@ -158,11 +217,8 @@ async function buildOrCheckPackage(dir, { checkOnly, noBuild }) {
 }
 
 function runOxlint(dirs) {
-  const localBin = join(ROOT, 'node_modules', '.bin', 'oxlint')
-  const bin = existsSync(localBin) ? localBin : 'npx'
-  const baseArgs = existsSync(localBin) ? [] : ['oxlint']
   const targets = dirs.map(dir => join('packages', dir))
-  const res = spawnSync(bin, [...baseArgs, '--deny-warnings', ...targets], {
+  const res = spawnSync(oxlint, ['--deny-warnings', ...targets], {
     cwd: ROOT,
     encoding: 'utf8',
   })
@@ -183,7 +239,7 @@ function runValidate(targetDirs) {
   const errorLines = output.split(/\r?\n/).filter(line => line.startsWith('✖ '))
   const targetErrors = errorLines.filter(line => targetPrefixes.some(prefix => line.includes(prefix)))
   return {
-    ok: targetErrors.length === 0,
+    ok: errorLines.length > 0 && targetErrors.length === 0,
     targetFailed: targetErrors.length > 0,
     unrelatedCount: errorLines.length - targetErrors.length,
     output,
@@ -212,16 +268,21 @@ function runPackageTests(dir) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
-  const targets = opts.pkgs.length > 0 ? opts.pkgs : discoverChangedClientPackages()
-  if (targets.length === 0) {
-    console.log('No modified packages/*/src/client*.js found. Pass --pkg <name> to verify a specific package.')
-    return
-  }
+  const targets = opts.pkgs.length || opts.preflightOnly ? opts.pkgs : discoverChangedClientPackages()
 
   for (const dir of targets) {
     if (!existsSync(join(PACKAGES, dir, 'package.json'))) {
       throw new Error(`Unknown package "${dir}" (expected packages/${dir}/package.json)`)
     }
+  }
+
+  const scope = targets.length ? targets : readdirSync(PACKAGES).filter(dir => existsSync(join(PACKAGES, dir, 'package.json')))
+  preflight(scope, opts.noBuild)
+  console.log(`Worktree preflight passed for ${scope.length} package(s)`)
+  if (opts.preflightOnly) return
+  if (!targets.length) {
+    console.log('No modified packages/*/src/client*.js found. Pass --pkg <name> to verify a specific package.')
+    return
   }
 
   let failed = false

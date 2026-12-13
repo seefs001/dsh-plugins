@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { parseArgs } from 'node:util'
 import {
   CLIENT_SIZE_BUDGETS,
   DEFAULT_CLIENT_MAX_BYTES,
@@ -8,11 +9,14 @@ import {
   ROOT,
 } from './dsh-contract.mjs'
 
-const args = new Set(process.argv.slice(2))
-const jsonMode = args.has('--json')
-const strictMode = args.has('--strict')
-const pkgIdx = process.argv.indexOf('--pkg')
-const filterPkg = pkgIdx >= 0 ? process.argv[pkgIdx + 1] : null
+const { values: { json: jsonMode, strict: strictMode, pkg: packages = [] } } = parseArgs({
+  options: {
+    json: { type: 'boolean' },
+    strict: { type: 'boolean' },
+    pkg: { type: 'string', multiple: true },
+  },
+})
+const filters = new Set(packages.flatMap(value => value.split(',').map(name => name.trim())))
 
 function listFiles(dir, matcher, out = []) {
   if (!existsSync(dir)) return out
@@ -40,7 +44,11 @@ function extractBalancedWindow(src, start, maxLen = 1400) {
 const packageDirs = readdirSync(PACKAGES)
   .toSorted()
   .filter(dir => existsSync(join(PACKAGES, dir, 'package.json')))
-  .filter(dir => !filterPkg || dir === filterPkg)
+  .filter(dir => !filters.size || filters.has(dir))
+
+for (const name of filters) {
+  if (!packageDirs.includes(name)) throw new Error(`Unknown package "${name}"`)
+}
 
 const findings = {
   nativeDialog: [],
