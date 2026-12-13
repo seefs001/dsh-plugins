@@ -54,9 +54,9 @@ window.__ModuleLoader__.load({
         opCmdD: 'Switch to this desk active chat',
         syCmd: 'Send updates to "{name}"',
         syCmdD: 'Send unread updates to this desk chat',
-        dkN: '{n} task updates',
-        dkU: '{n} need attention',
-        dkUM: '{u} need attention · {n} updates',
+        staleTask: 'Task changed. Refresh and check the target.',
+        createdOnly: 'Task created, but could not start',
+        alreadyAt: 'Already in {stage}',
         unShort: '{n} unread',
         dkSy: 'Send to Desk',
         dkSyT: 'Send updates to this desk chat and clear reminder',
@@ -67,8 +67,8 @@ window.__ModuleLoader__.load({
         rTag: 'Retro',
         idleD: 'No session started',
         cadD: 'Every {n}d',
-        stRd: 'Just finished',
-        stFn: 'Work finished',
+        stRd: 'Ready for review',
+        stFn: 'Needs checking',
         sg_todo: 'Todo',
         sg_prog: 'In Progress',
         sg_wait: 'Needs Me',
@@ -124,6 +124,21 @@ window.__ModuleLoader__.load({
         tvIns: 'Inspect',
         tvStp: 'Stopped',
         tvRun: 'Running…',
+        tvFind: 'Looking up task',
+        tvFail: 'Failed · Check details',
+        tvOk: 'Completed',
+        tvSent: 'Sent',
+        tvQueue: 'Queued',
+        tvInbox: 'In inbox',
+        tvWake: 'Desk woken',
+        tvDup: 'Not repeated',
+        tvIdle: 'Already idle',
+        tvStop: 'Interrupted',
+        tvDis: 'Dispatched',
+        tvUnknown: 'Result unavailable',
+        wt_default: 'Primary',
+        wt_fast: 'Fast',
+        wt_custom: 'Custom',
         opWrk: 'Open session',
         opBd: 'Open in Task Board',
         opMm: 'Open Memorial',
@@ -190,9 +205,9 @@ window.__ModuleLoader__.load({
         opCmdD: '直达该席位正在值班的总控会话',
         syCmd: '将「{name}」未读动态发给总控',
         syCmdD: '把待读动态发给总控汇总并清空提醒',
-        dkN: '{n} 条任务动态',
-        dkU: '{n} 项待处理',
-        dkUM: '{u} 项待处理 · 共 {n} 条动态',
+        staleTask: '任务已变化，请刷新并核对目标',
+        createdOnly: '任务已创建，启动失败',
+        alreadyAt: '已在「{stage}」',
         unShort: '{n} 待读',
         dkSy: '发给总控',
         dkSyT: '将动态发给当前总控对话汇总，并清空提醒',
@@ -203,8 +218,8 @@ window.__ModuleLoader__.load({
         rTag: '待复盘',
         idleD: '尚未启动会话',
         cadD: '每 {n} 天',
-        stRd: '刚完成',
-        stFn: '工作已结束',
+        stRd: '可验收',
+        stFn: '待核实',
         sg_todo: '待办',
         sg_prog: '进行中',
         sg_wait: '待我处理',
@@ -251,15 +266,30 @@ window.__ModuleLoader__.load({
         tv_cos_overview: '读取席位态势',
         tv_cos_steer: '跟进任务',
         tv_cos_shift: '席位换班',
-        tv_cos_wiki: '更新席位 Wiki',
+        tv_cos_wiki: '席位 Wiki',
         tv_cos_memorial: '创建决策简报',
-        tv_cos_worker_inspect: '诊断 worker',
+        tv_cos_worker_inspect: '检查工作会话',
         tv_cos_desk_send: '跨席位发信',
         tvIn: '输入',
         tvOut: '输出',
         tvIns: '查看',
         tvStp: '已中止',
         tvRun: '执行中…',
+        tvFind: '正在查找任务',
+        tvFail: '失败 · 请展开查看',
+        tvOk: '已完成',
+        tvSent: '已发送',
+        tvQueue: '已排队',
+        tvInbox: '已入收件箱',
+        tvWake: '已唤醒',
+        tvDup: '未重复执行',
+        tvIdle: '本来空闲',
+        tvStop: '已中断',
+        tvDis: '已派发',
+        tvUnknown: '结果未知',
+        wt_default: '主力',
+        wt_fast: '轻量',
+        wt_custom: '自定义',
         opWrk: '打开会话',
         opBd: '在看板中打开',
         opMm: '打开奏折',
@@ -371,7 +401,8 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    const inboxTitle = (tr, it) => (it.identifier && it.title ? `${it.identifier} · ${it.title}` : (it.title || it.identifier || trLookup(tr, 'kd_', it.kind) || it.summary || ''))
+    const clippedText = (className, text, style) => h('span', { className, style, title: text }, text)
+    const inboxTitle = (tr, it) => [it.title || it.subject, it.identifier].filter(Boolean).join(' · ') || trLookup(tr, 'kd_', it.kind) || tr('kd_needs_attention')
 
     const inboxDetail = (tr, it) => {
       const reason = it.kind === 'retro_candidate'
@@ -381,14 +412,10 @@ window.__ModuleLoader__.load({
       return parts.join(' · ') || ''
     }
 
-    const reviewDetail = (tr, r) => {
-      const stg = stageLabel(tr, r.stage)
-      const statusText = r.state === 'ready'
-        ? tr('stRd')
-        : (r.settledAt ? (r.stage === 'Review' ? stg : tr('stFn')) : stg)
-      const extraStage = r.state === 'ready' && stg && r.stage !== 'Review' ? stg : ''
-      return [r.identifier, statusText, extraStage, relTime(tr, r.settledAt || r.updatedAt)].filter(Boolean).join(' · ')
-    }
+    const reviewDetail = (tr, r) => [
+      r.identifier, tr((r.reviewStatus ?? r.state) === 'ready' ? 'stRd' : 'stFn'),
+      stageLabel(tr, r.stage), relTime(tr, r.settledAt || r.updatedAt),
+    ].filter(Boolean).join(' · ')
 
     const retroDetail = (tr, q) => [q.identifier, trLookup(tr, 'rr_', q.attentionReason) || tr('rTag'), relTime(tr, q.ts)].filter(Boolean).join(' · ')
 
@@ -578,8 +605,8 @@ window.__ModuleLoader__.load({
             body: opts.body ? JSON.stringify(opts.body) : undefined,
           })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok || data?.ok === false) throw new Error(data?.message || data?.error || `HTTP ${res.status}`)
-          if (method.toUpperCase() !== 'GET') {
+          if (!res.ok || data?.ok === false) throw Object.assign(new Error(data?.message || data?.error || `HTTP ${res.status}`), { status: res.status })
+          if (method.toUpperCase() !== 'GET' && !opts.readOnly) {
             mutationSeq += 1
             lastStateEtag = null
           }
@@ -734,7 +761,10 @@ window.__ModuleLoader__.load({
         const toastOk = msg => pushToast(msg, 'success')
         const toastErr = err => pushToast(tf(t, 'err', { msg: err?.message ?? String(err) }), 'error')
 
-        const findViewBySession = (s, sid) => (sid ? s.desks.find(v => v?.desk?.activeSessionId === sid) ?? null : null)
+        const findViewBySession = (s, sid, includeHistory = false) => {
+          const entry = s.sessionMap.get(sid)
+          return entry && (includeHistory || entry.role === 'active') ? s.desks.find(v => v.desk.id === entry.deskId) ?? null : null
+        }
         const findViewById = (s, id) => (id ? s.desks.find(v => v?.desk?.id === id) : null) ?? s.desks.find(v => v?.desk?.id === s.defaultDeskId) ?? s.desks[0] ?? null
         const resolveDeskIdForProject = (s, pid) => (pid && s.projectClaimMap?.[pid]?.deskId) || s.defaultDeskId || 'default'
 
@@ -907,13 +937,15 @@ window.__ModuleLoader__.load({
           ? { projectId: desk.defaultProjectId }
           : (desk?.scope === 'projects' && desk.projectIds?.length === 1 ? { projectId: desk.projectIds[0] } : null))
 
-        const openBoardTask = (r, sid = '') => openBoard({
+        const openBoardTask = (r, sid = '', source) => openBoard({
+          source,
           ...(r?.taskId || r?.identifier ? { taskId: r.taskId || r.identifier } : {}),
           ...(r?.projectId ? { projectId: r.projectId } : {}),
           ...(sid ? { sessionId: sid } : {}),
         })
 
-        const openBoardRoutine = (r, sid = '') => openBoard({
+        const openBoardRoutine = (r, sid = '', source) => openBoard({
+          source,
           layout: 'routines',
           ...(r?.routineId || r?.identifier ? { routineId: r.routineId || r.identifier } : {}),
           ...(r?.projectId ? { projectId: r.projectId } : {}),
@@ -926,11 +958,11 @@ window.__ModuleLoader__.load({
           if (switchPanel) ctx.get('layout')?.selectPanel?.(PANEL_ID)
         }
 
-        const openItemTarget = (it, deskId, sid = '') => {
+        const openItemTarget = (it, deskId, sid = '', source) => {
           const fromId = deskId || findViewBySession(snap, sid)?.desk?.id || null
           if (it?.sessionId) openSession(it.sessionId, fromId)
-          else if (it?.kind === 'routine_due' && (it.routineId || it.identifier)) openBoardRoutine(it, sid)
-          else if (it?.taskId || it?.identifier) openBoardTask(it, sid)
+          else if (it?.kind === 'routine_due' && (it.routineId || it.identifier)) openBoardRoutine(it, sid, source)
+          else if (it?.taskId || it?.identifier) openBoardTask(it, sid, source)
           else openDeskPanel(deskId)
         }
 
@@ -940,6 +972,7 @@ window.__ModuleLoader__.load({
           const str = v => (isStr(v) && v ? v : null)
           const deskId = str(tg.deskId) || (str(tg.projectId) ? resolveDeskIdForProject(snap, tg.projectId) : null)
           const wikiPage = str(tg.wikiPage)
+          if (tg.filters || snap.pendingReturn) setSnap({ pendingReturn: tg.filters ? tg : null })
           openDeskPanel(deskId, str(tg.modal), str(tg.tab) || (wikiPage ? 'wiki' : null), wikiPage, switchPanel)
           return true
         }
@@ -1034,7 +1067,10 @@ window.__ModuleLoader__.load({
         const runTaskAction = (body, okMsg) => runBusy(async () => {
           const res = await fetchJson('/chief-of-staff/task-action', { method: 'POST', body })
           await refresh()
-          if (okMsg) toastOk(okMsg)
+          if (okMsg) {
+            const status = res.alreadyAtTarget ? tf(t, 'alreadyAt', { stage: stageLabel(t, res.stage) }) : okMsg
+            pushToast([res.taskTitle || res.title, res.identifier, res.autoStartError ? t('createdOnly') : status].filter(Boolean).join(' · '), res.autoStartError ? 'error' : 'success')
+          }
           return res
         })
 
@@ -1157,7 +1193,7 @@ window.__ModuleLoader__.load({
             onClick: () => { void openDeskChat(item.id) },
           },
           h('span', { className: 'cos-sb-ic', style: { '--cos-c': item.color }, 'aria-hidden': true }, h(IconCompass, { size: 14 })),
-          h('span', { className: 'cos-sb-n' }, item.name),
+          h('span', { className: 'cos-sb-n', title: item.name }, item.name),
           h('span', { className: 'cos-sb-m' },
             item.runningCount > 0
               ? h('span', { className: 'cos-sb-c is-run' }, h(StateDot, { state: 'ongoing', size: 6 }), h('span', null, String(item.runningCount)))
@@ -1221,19 +1257,15 @@ window.__ModuleLoader__.load({
           if (count <= 0) return null
 
           const sorted = sortInboxItems(items)
-          const urgentCount = sorted.filter(e => e.kind === 'needs_attention').length
-          const hasBlocked = urgentCount > 0
-          const single = count === 1 ? sorted[0] : null
-          const primary = single
-            ? (single.identifier || trLookup(tr, 'kd_', single.kind))
-            : (urgentCount === count ? tf(tr, 'dkU', { n: count }) : (urgentCount > 0 ? tf(tr, 'dkUM', { u: urgentCount, n: count }) : tf(tr, 'dkN', { n: count })))
-          const preview = single
-            ? `${single.title ? `${single.title} · ` : ''}${inboxDetail(tr, single)}`
-            : sorted.slice(0, 3).map(e => e.identifier || e.title || trLookup(tr, 'kd_', e.kind)).filter(Boolean).join('、')
+          const first = sorted[0]
+          const hasBlocked = first.kind === 'needs_attention'
+          const single = count === 1 ? first : null
+          const primary = inboxTitle(tr, first)
+          const preview = inboxDetail(tr, first)
 
           return h('section', {
             className: 'cos-dk', 'data-urgent': hasBlocked ? '' : undefined, 'data-cos-dock': deskId,
-            'aria-label': single ? inboxTitle(tr, single) : primary,
+            'aria-label': primary,
           },
           h('div', { className: 'cos-dk-c' },
             h('div', { className: 'cos-dk-h' },
@@ -1245,8 +1277,9 @@ window.__ModuleLoader__.load({
                 },
               },
               single ? h('span', { className: 'cos-dk-ic', 'aria-hidden': true }, inboxIcon(single, 9)) : h(StateDot, { state: hasBlocked ? 'warning' : 'done', size: 10 }),
-              h('span', { className: 'cos-dk-t' }, primary),
-              preview ? h('span', { className: 'cos-dk-p' }, preview) : null,
+              clippedText('cos-dk-t', primary),
+              preview ? clippedText('cos-dk-p', preview) : null,
+              !single ? h('span', null, `+${count - 1}`) : null,
               !single ? h('span', { className: 'cos-dk-ch', 'aria-hidden': true },
                 expanded && IconChevronUpOutlineRegular ? h(IconChevronUpOutlineRegular, { size: 14 }) : h(IconChevronDownOutlineRegular, { size: 14 })) : null),
               h('div', { className: 'cos-dk-a' },
@@ -1265,8 +1298,8 @@ window.__ModuleLoader__.load({
                   onClick: () => openItemTarget(it, deskId, sessionId),
                 },
                 h('span', { className: 'cos-dk-ic', 'aria-hidden': true }, inboxIcon(it, 8)),
-                h('span', { className: 'cos-dk-it-t' }, inboxTitle(tr, it)),
-                h('span', { className: 'cos-dk-it-m' }, inboxDetail(tr, it))),
+                clippedText('cos-dk-it-t', inboxTitle(tr, it)),
+                clippedText('cos-dk-it-m', inboxDetail(tr, it))),
                 wrapTip(tr('dkDmI'), h('button', {
                   type: 'button', className: 'cos-dk-x', disabled: busy,
                   'aria-label': tr('dkDmI'), onClick: () => void syncInbox(deskId, { dismiss: true, ids: [it.id] }),
@@ -1278,6 +1311,19 @@ window.__ModuleLoader__.load({
           const [confirmDel, setConfirmDel] = React.useState(null)
           const seqRef = React.useRef(0)
           const deskId = desk?.id ?? defaultDeskId
+          const currentTask = item => {
+            if (sessionId && snap.sessionMap.get(sessionId)?.role === 'history') return false
+            const buckets = snap.desks.find(v => v.desk.id === (item.deskId || deskId))?.buckets
+            return item.taskId && item.statusId && buckets && Object.values(buckets).some(rows =>
+              Array.isArray(rows) && rows.some(r => r.taskId === item.taskId &&
+                ['projectId', 'statusId', 'title', 'version', 'sessionId', 'state'].every(k => r[k] === item[k])))
+          }
+          const perform = (item, action, msg, extra) => {
+            if (!currentTask(item)) return toastErr(tr('staleTask'))
+            void runTaskAction({ action, deskId: item.deskId || deskId, taskId: item.taskId, ...extra }, msg)
+          }
+          const canFinish = (item, stages) => item.category !== 'completed' && stages.some(s => s.category === 'completed')
+          const markDone = item => perform(item, 'mark_done', tr('okDn'))
 
           const openAt = (e, kind, item) => {
             e.preventDefault()
@@ -1318,12 +1364,13 @@ window.__ModuleLoader__.load({
                 if (item.sessionId) g({ id: 'sess', label: tr('opWrk'), icon: chatIcon }, () => goSession(item.sessionId, item.deskId || deskId))
                 g({ id: 'board', label: tr('opBd'), icon: h(IconBoardMini, { size: 13 }) }, () => goBoard(item))
               })
+              if (!currentTask(item)) return { items, handlers }
               const stages = stagesForProject(allBoardStages, item.projectId)
               const isClosed = item.category === 'completed' || item.category === 'cancelled'
               const canAck = item.sessionId && (item.state === 'ready' || (item.state === 'needs_attention' && (item.reason === 'blocked' || item.reason === 'max_tokens')))
               group(g => {
-                if (item.category !== 'completed' && stages.some(s => s.category === 'completed')) {
-                  g({ id: 'done', label: tr('mDone'), icon: mkIcon(IconCheckOutlineRegular) }, () => void runTaskAction({ action: 'mark_done', deskId, taskId: item.taskId }, tr('okDn')))
+                if (canFinish(item, stages)) {
+                  g({ id: 'done', label: tr('mDone'), icon: mkIcon(IconCheckOutlineRegular) }, () => markDone(item))
                 }
                 if (stages.length > 0) {
                   g({
@@ -1332,24 +1379,24 @@ window.__ModuleLoader__.load({
                       const id = `stg:${st.id}`
                       const cur = st.id === item.statusId
                       const lbl = stageLabel(tr, st.name)
-                      handlers.set(id, () => void runTaskAction({ action: 'set_stage', deskId, taskId: item.taskId, statusId: st.id }, tf(tr, 'okMv', { stage: lbl })))
+                      handlers.set(id, () => perform(item, 'set_stage', tf(tr, 'okMv', { stage: lbl }), { statusId: st.id }))
                       return { id, label: cur ? `${lbl} ✓` : lbl, icon: colorDot(st.color || '#6b7280'), disabled: cur }
                     }),
                   })
                 }
                 if (canAck) {
-                  g({ id: 'ack', label: tr('mAck'), icon: mkIcon(IconCloseOutlineRegular) }, () => void runTaskAction({ action: 'acknowledge', deskId, taskId: item.taskId, sessionId: item.sessionId }, tr('okDm')))
+                  g({ id: 'ack', label: tr('mAck'), icon: mkIcon(IconCloseOutlineRegular) }, () => perform(item, 'acknowledge', tr('okDm'), { sessionId: item.sessionId }))
                 }
                 if (!isClosed && stages.some(s => s.category === 'cancelled')) {
-                  g({ id: 'canc', label: tr('mCanc'), icon: mkIcon(IconCloseOutlineRegular) }, () => void runTaskAction({ action: 'cancel_task', deskId, taskId: item.taskId }, tr('okCn')))
+                  g({ id: 'canc', label: tr('mCanc'), icon: mkIcon(IconCloseOutlineRegular) }, () => perform(item, 'cancel_task', tr('okCn')))
                 }
               })
               group(g => {
-                if (item.sessionId && item.state !== 'running') g({ id: 'retro', label: tr('rRun'), icon: mkIcon(IconSparkleRegular) }, () => void triggerRetro(deskId, item))
+                if (item.sessionId && item.state !== 'running') g({ id: 'retro', label: tr('rRun'), icon: mkIcon(IconSparkleRegular) }, () => void triggerRetro(item.deskId || deskId, item))
                 if (item.identifier) g({ id: 'copy', label: tf(tr, 'mCp', { id: item.identifier }), icon: mkIcon(IconCopyOutlineRegular) }, () => void copyIdText(item.identifier).then(ok => { if (ok) toastOk(tf(tr, 'okCp', { id: item.identifier })) }))
               })
               group(g => {
-                g({ id: 'del', label: tr('mDel'), icon: mkIcon(IconTrashOutlineRegular), danger: true }, () => setConfirmDel(item))
+                g({ id: 'del', label: tr('mDel'), icon: mkIcon(IconTrashOutlineRegular), danger: true }, () => setConfirmDel({ ...item, deskId: item.deskId || deskId }))
               })
             } else if (kind === 'retro') {
               group(g => {
@@ -1373,12 +1420,12 @@ window.__ModuleLoader__.load({
             onClick: e => openFromBtn(e, kind, item),
           }, IconEllipsisOutlineRegular ? h(IconEllipsisOutlineRegular, { size: 14 }) : h('span', null, '···')), 'left')
 
-          const doneBtn = item => wrapTip(tr('mDone'), h('button', {
+          const doneBtn = item => item.taskId && item.statusId && canFinish(item, stagesForProject(allBoardStages, item.projectId)) && wrapTip(tr('mDone'), h('button', {
             type: 'button', className: btnCls, disabled: busy,
             'aria-label': tr('mDone'),
             onClick: e => {
               e.stopPropagation()
-              void runTaskAction({ action: 'mark_done', deskId, taskId: item.taskId }, tr('okDn'))
+              markDone(item)
             },
           }, IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 13 }) : h('span', null, '✓')), 'left')
 
@@ -1402,7 +1449,7 @@ window.__ModuleLoader__.load({
                   btn({ variant: 'primary', className: 'cos-db', disabled: busy, onClick: () => {
                     const target = confirmDel
                     setConfirmDel(null)
-                    void runTaskAction({ action: 'delete_task', deskId, taskId: target.taskId }, tr('okDlT'))
+                    perform(target, 'delete_task', tr('okDlT'))
                   } }, tr('delOk')))),
             },
             h('div', { className: 'cos-fm' },
@@ -1466,7 +1513,6 @@ window.__ModuleLoader__.load({
           const { buckets, retroQueue, wiki } = view
           const { needsAttention, running, ready, idleTasks, dueRoutines, settledDispatched } = buckets
           const awaitingReview = buckets.awaitingReview ?? []
-          const reviewRows = [...ready, ...awaitingReview]
           const jump = (sid, fallbackTask = null) => {
             dismissOverlay?.()
             if (sid) openSession(sid, desk.id)
@@ -1489,7 +1535,7 @@ window.__ModuleLoader__.load({
               (hidden > 0 || open) ? foldRow(open ? tr('less') : tf(tr, 'moreN', { n: hidden }), open, () => setExp(p => ({ ...p, [key]: !p[key] }))) : null)
           }
 
-          const hasLive = needsAttention.length + running.length + reviewRows.length + retroQueue.length + idleTasks.length + dueRoutines.length > 0
+          const hasLive = needsAttention.length + running.length + ready.length + awaitingReview.length + retroQueue.length + idleTasks.length + dueRoutines.length > 0
 
           return h('div', { className: 'cos-rd', 'data-cos-radar': desk.id },
             !hasLive ? h('div', { className: 'cos-se' }, tr('empR')) : null,
@@ -1511,15 +1557,15 @@ window.__ModuleLoader__.load({
               onContextMenu: e => rowCtx.openAt(e, 'task', r),
               menu: rowCtx.menuBtn('task', r),
             }))),
-            group('rev', tr('ready'), reviewRows, r => h('div', { key: `${r.taskId}:${r.sessionId || 'r'}` }, panelRow({
-              icon: r.state === 'ready' ? h(StateDot, { state: 'done', size: 10 }) : colorDot(r.stageColor || '#16a34a'),
+            [ready, awaitingReview].map((rows, i) => group('rev' + i, tr(i ? 'stFn' : 'stRd'), rows, r => h('div', { key: r.taskId }, panelRow({
+              icon: h(StateDot, { state: i ? 'warning' : 'done', size: 10 }),
               title: r.title,
               detail: reviewDetail(tr, r),
               onClick: () => jump(r.sessionId, r),
               onContextMenu: e => rowCtx.openAt(e, 'task', r),
-              trail: rowCtx.doneBtn(r),
+              trail: i ? null : rowCtx.doneBtn(r),
               menu: rowCtx.menuBtn('task', r),
-            }))),
+            })))),
             group('ret', tr('retQ'), retroQueue, q => h('div', { key: `q:${q.id}` }, panelRow({
               icon: h(IconSparkleRegular, { size: 14 }),
               title: q.title || q.identifier || tr('rTag'),
@@ -1551,7 +1597,7 @@ window.__ModuleLoader__.load({
             }))),
             settledDispatched.length > 0 ? h('div', { className: 'cos-sg' },
               foldRow(`${tr('settled')} (${settledDispatched.length})`, showSettled, () => setShowSettled(v => !v)),
-              showSettled ? h('div', { className: 'cos-sl' }, settledDispatched.slice(0, 12).map(r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
+              showSettled ? h('div', { className: 'cos-sl' }, settledDispatched.map(r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
                 cls: 'cos-sm',
                 icon: colorDot(r.stageColor || '#16a34a'),
                 title: r.title,
@@ -1586,11 +1632,33 @@ window.__ModuleLoader__.load({
           if (text) { try { payload = JSON.parse(text) } catch {} }
           const st = phase === 'preparing' ? 'preparing' : !settled ? 'running' : block?.error?.code === 'interrupted' ? 'stopped' : (block?.isError || payload?.ok === false) ? 'error' : 'ok'
           const title = tr(`tv_${toolName}`) || tr('tv_cos_memorial')
-          let summary = ''
-          if (st === 'stopped') summary = tr('tvStp')
-          else if (st === 'error') summary = payload?.message || payload?.error || text.split('\n')[0] || ''
-          else if (st === 'running' || st === 'preparing') summary = args.identifier || args.taskId || args.subject || args.title || args.page || tr('tvRun')
-          else summary = [payload?.identifier || args.identifier || args.taskId || payload?.toDeskId, payload?.subject || payload?.title || payload?.path || payload?.desk?.name || payload?.deskId].filter(Boolean).join(' · ')
+          const result = payload || {}
+          const modelSource = settled ? result : args
+          const model = modelSource.modelSelection
+          const dispTag = toolName === 'cos_dispatch' && [
+            trLookup(tr, 'wt_', modelSource.workerTier),
+            model?.model && `${model.model}${model.reasoningEffort ? ` (${model.reasoningEffort})` : ''}`,
+          ].filter(Boolean).join(' · ')
+          const display = result.display
+          const ref = toolName !== 'cos_memorial' && (display?.identifier || result.identifier || result.dispatch?.identifier || args.identifier || args.taskId)
+          const identifier = isStr(ref) && /^\w{2,12}-\d+$/.test(ref) ? ref : ''
+          const page = toolName === 'cos_wiki' && String(result.path || args.page || '').split(/[\\/]/).pop().replace(/\.md$/, '')
+          const name = display ? display.title || (display.kind === 'desk' && display.deskName) : result.title || result.dispatch?.title || result.subject || result.desk?.name || page || args.title || args.subject
+          const subject = isStr(name) && !/(?:^|[\s"'(=：:])(?:~?\/|\w:[\\/])|:\/\/|[\p{Cc}\p{Cf}]|(?:token|secret|password|api[_-]?key)\s*[:=]/iu.test(name) ? name : ''
+          const pending = !settled && !subject && ref
+          let state = tr('tvOk')
+          if (st === 'stopped') state = tr('tvStp')
+          else if (st === 'error') state = tr('tvFail')
+          else if (!settled) state = tr(pending ? 'tvFind' : 'tvRun')
+          else if (!payload) state = tr('tvUnknown')
+          else if (result.deduplicated) state = tr('tvDup')
+          else if (toolName === 'cos_dispatch') state = tr('tvDis')
+          else if (toolName === 'cos_desk_send') state = tr(result.wokeSessionId ? 'tvWake' : 'tvInbox')
+          else if (toolName === 'cos_steer') state = [
+            result.cancelled ? tr('tvStop') : result.alreadyIdle ? tr('tvIdle') : '',
+            result.prompted ? tr(result.mode === 'queue' ? 'tvQueue' : 'tvSent') : '',
+          ].filter(Boolean).join(' · ') || state
+          const summary = [pending ? state : subject, identifier, dispTag].filter(Boolean).join(' · ')
 
           const targetSid = payload?.sessionId || ''
           const inText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
@@ -1601,13 +1669,16 @@ window.__ModuleLoader__.load({
           const mkLk = (lbl, fn) => h('button', { type: 'button', className: 'cos-tv-lk', onClick: e => { e.stopPropagation(); fn() } }, lbl, h(IconRightUpOutlineRegular, { size: 12 }))
           let accessory = null
           if (st === 'ok') {
-            if (targetSid) accessory = mkLk(tr('opWrk'), () => openSession(targetSid, toolName === 'cos_shift' ? null : (payload?.deskId || findViewBySession(snap, sessionId)?.desk?.id || null)))
+            if (targetSid) accessory = mkLk(tr('opWrk'), () => openSession(targetSid, toolName === 'cos_shift' ? null : (payload?.deskId || snap.sessionMap.get(sessionId)?.deskId || null)))
             else if (toolName === 'cos_memorial' && payload?.memId) accessory = mkLk(tr('opMm'), () => navigatePanel('memorial', { memorialId: payload.memId, ...(sessionId ? { sessionId } : {}) }))
             else if (toolName === 'cos_wiki' && (payload?.deskId || payload?.path || args?.page)) accessory = mkLk(tr('opWk'), () => openDeskPanel(payload?.deskId || null, null, 'wiki', payload?.path || args?.page || 'index.md'))
             else if (payload?.taskId || payload?.identifier) accessory = mkLk(tr('opBd'), () => openBoardTask(payload, sessionId))
             else if (toolName === 'cos_overview' && payload?.desk?.id) accessory = mkLk(tr('opDk'), () => openDeskPanel(payload.desk.id))
           }
-          const collapsed = summary ? h(React.Fragment, null, h('span', { className: 'cos-tv-sp', 'aria-hidden': true, 'data-shimmer-decoration': '' }), h('span', { className: `cos-tv-sm${st === 'error' ? ' is-e' : ''}` }, summary)) : null
+          const collapsed = h(React.Fragment, null,
+            h('span', { className: 'cos-tv-sp', 'aria-hidden': true, 'data-shimmer-decoration': '' }),
+            summary && clippedText('cos-tv-sm', summary),
+            !pending && clippedText(`cos-tv-sm${st === 'error' ? ' is-e' : ''}`, summary ? ` · ${state}` : state, { flexShrink: 0 }))
 
           if (!isComp(DisclosureRow)) return h('div', { className: 'cos-tv' }, h('span', { className: 'cos-tv-t' }, title), collapsed, accessory)
           return h('div', { className: 'cos-tv' },
@@ -1632,12 +1703,12 @@ window.__ModuleLoader__.load({
         const chatListeners = new Set()
 
         const chatApi = {
-          t, tf, trLookup, stageLabel, reviewDetail, deskAlertStats, deskBoardTarget,
+          t, tf, trLookup, stageLabel, stagesForProject, fetchJson, reviewDetail, deskAlertStats, deskBoardTarget,
           extractToolText, wrapTip, colorDot, isFn, isComp, isStr,
           IconCompass, IconShift, IconBoardMini,
           useLocaleRev, useSlice, useRowContextMenu,
           findViewBySession, findViewById,
-          refresh, openSession, navigatePanel, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
+          refresh, loadModelCatalog, openSession, navigatePanel, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
           openDeskChat, triggerShift, togglePauseDesk, runTaskAction,
           registerChatLocale(ns, copy) {
             offChatLocale?.()
@@ -1729,7 +1800,7 @@ window.__ModuleLoader__.load({
         }
 
         function TurnReceiptSlot(props) {
-          const isCos = useSlice(s => Boolean(findViewBySession(s, props.sessionId)))
+          const isCos = useSlice(s => s.sessionMap.has(props.sessionId))
           const turnNum = typeof props.turn === 'number' ? props.turn : props.turn?.turn
           const hasReceipt = isFn(props.useChat)
             ? props.useChat(snapshot => turnHasCosTool(snapshot, turnNum, isCos))
@@ -1925,7 +1996,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.cos-bd,.cos-dk,.cos-rd,.cos-spm,.cos-tv,.cos-md-dlg,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl{font-variant-numeric:tabular-nums}.cos-bd,.cos-dk-x,.cos-rb{display:inline-flex;align-items:center;justify-content:center}.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-dt{display:inline-block;border-radius:999px;flex:none;width:8px;height:8px}.cos-dk-p,.cos-dk-it-t,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l,.cos-dk-ib{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:5px 8px}.cos-dk-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--c3)}.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:none;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-dk-p{flex:1 1 auto;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-ch{flex:none;color:var(--c3)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}.cos-dk-x,.cos-rb{padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-dk-x{width:24px;height:24px}.cos-rb{width:22px;height:22px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-ls{list-style:none;margin:0;padding:4px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:2px;max-height:184px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:30px;border-radius:var(--rs);padding-right:4px}.cos-dk-it.is-w{background:color-mix(in srgb,var(--wn) 9%,transparent)}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}@container (max-width:460px){.cos-dk-p{display:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}[role="presentation"]:has(>.cos-md-dlg){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}.cos-md-dlg{width:min(520px,100%);max-height:100%;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.cos-del-dlg{width:min(420px,100%)}.cos-md-ct{flex:1 1 auto;min-height:0;overflow:hidden}.cos-md-ct>:first-child{flex:none}.cos-md-ct>:not(:first-child):last-child{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-block:2px}.cos-md-ct+*{flex:none}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-rb:hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-rb:hover{color:var(--c1)}}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}.cos-sb-h,.cos-sb-r{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box}.cos-sb-h{height:26px;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-r{height:32px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}.cos-sb-r.is-ps{opacity:.72}.cos-sb-h:focus-visible,.cos-sb-r:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht,.cos-sb-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-sb-m{flex:none;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.cos-sb-c{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-secondary)}.cos-sb-c.is-al{color:var(--dsw-alias-state-warn-primary)}.cos-sb-p,.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.cos-sb-l{display:flex;flex-direction:column;gap:1px}@media (hover:hover){.cos-sb-h:hover,.cos-sb-r:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:32px}.cos-sb-r{min-height:36px}}@media (max-width:600px){[role="presentation"]:has(>.cos-md-dlg){padding:max(12px,var(--dsh-frame-overlay-top,12px),env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}}`,
+        text: () => `.cos-bd,.cos-dk,.cos-rd,.cos-spm,.cos-tv,.cos-md-dlg,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd,.cos-dk-it-m,.cos-spm,.cos-sc,.cos-fl{font-variant-numeric:tabular-nums}.cos-bd,.cos-dk-x,.cos-rb{display:inline-flex;align-items:center;justify-content:center}.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-dt{display:inline-block;border-radius:999px;flex:none;width:8px;height:8px}.cos-dk-p,.cos-dk-it-t,.cos-dk-it-m,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l,.cos-dk-ib{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-dk-l{gap:8px;padding:0}.cos-dk-ib{gap:8px;padding:5px 8px}.cos-dk-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--c3)}.cos-dk-l:focus-visible,.cos-dk-x:focus-visible,.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-dk-p{flex:1 0 auto;max-width:40%;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-ch{flex:none;color:var(--c3)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}.cos-dk-x,.cos-rb{padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-dk-x{width:24px;height:24px}.cos-rb{width:22px;height:22px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-ls{list-style:none;margin:0;padding:4px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:2px;max-height:184px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:30px;border-radius:var(--rs);padding-right:4px}.cos-dk-it.is-w{background:color-mix(in srgb,var(--wn) 9%,transparent)}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;max-width:45%;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-tv,.cos-tv-b,.cos-tv-c,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-fl{color:var(--c3);font:var(--dsw-font-xxs-12)}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}[role="presentation"]:has(>.cos-md-dlg){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}.cos-md-dlg{width:min(520px,100%);max-height:100%;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.cos-del-dlg{width:min(420px,100%)}.cos-md-ct{flex:1 1 auto;min-height:0;overflow:hidden}.cos-md-ct>:first-child{flex:none}.cos-md-ct>:not(:first-child):last-child{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-block:2px}.cos-md-ct+*{flex:none}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}@media (hover:hover){.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover,.cos-rb:hover{background:var(--hv)}.cos-dk-x:hover:not(:disabled),.cos-rb:hover{color:var(--c1)}}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}.cos-sb-h,.cos-sb-r{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box}.cos-sb-h{height:26px;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-r{height:32px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}.cos-sb-r.is-ps{opacity:.72}.cos-sb-h:focus-visible,.cos-sb-r:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht,.cos-sb-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-sb-m{flex:none;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.cos-sb-c{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-secondary)}.cos-sb-c.is-al{color:var(--dsw-alias-state-warn-primary)}.cos-sb-p,.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.cos-sb-l{display:flex;flex-direction:column;gap:1px}@media (hover:hover){.cos-sb-h:hover,.cos-sb-r:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:32px}.cos-sb-r{min-height:36px}}@media (max-width:600px){[role="presentation"]:has(>.cos-md-dlg){padding:max(12px,var(--dsh-frame-overlay-top,12px),env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}}`,
       },
     },
   }),

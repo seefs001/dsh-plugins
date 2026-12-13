@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
@@ -16,6 +16,7 @@ import {
   normalizeInboxEntry,
   normalizeRegistry,
   renderNumberedWikiIndex,
+  sanitizeDisplay,
   shortHash,
   validateAndApplyTidyUpPlan,
 } from './state.js'
@@ -128,6 +129,18 @@ function parseLegacyDeskYaml(text) {
   return normalizeDesk(out, DEFAULT_DESK_ID)
 }
 
+function displayKey(...parts) {
+  if (parts.some(part => typeof part !== 'string' || !part.trim())) throw new TypeError('Missing action display key')
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+}
+
+function actionDisplayPair(entry) {
+  const current = entry?.current && sanitizeDisplay(entry.current)
+  if (!current) return null
+  const related = entry.related && sanitizeDisplay(entry.related)
+  return related ? { current, related } : { current }
+}
+
 function safeDeskId(deskId) {
   const clean = typeof deskId === 'string' ? deskId.trim() : ''
   if (!clean || !DESK_ID_RE.test(clean)) return DEFAULT_DESK_ID
@@ -180,6 +193,7 @@ export function createCosStore({ dshHome } = {}) {
   const ensuredDeskDirs = new Set()
   const inboxCache = new Map()
   const dispatchesCache = new Map()
+  const dispatchPendingCache = new Map()
   const wikiIndexCache = new Map()
   let stateRev = 0
   let registryRev = 0
@@ -214,6 +228,35 @@ export function createCosStore({ dshHome } = {}) {
   const deskWikiDirOf = deskId => join(deskDirOf(deskId), 'wiki')
   const deskInboxPathOf = deskId => join(deskDirOf(deskId), 'inbox.jsonl')
   const deskDispatchesPathOf = deskId => join(deskDirOf(deskId), 'dispatches.json')
+  const dispatchPendingPathOf = deskId => join(deskDirOf(deskId), 'dispatch-pending.json')
+  const actionDisplayDir = sessionId => join(home, 'chief-of-staff', 'action-displays', displayKey(sessionId))
+
+  async function actionDisplays(sessionId, cardId, entries, record) {
+    const path = join(actionDisplayDir(sessionId), `${displayKey(cardId)}.json`)
+    let stored = {}
+    try {
+      stored = JSON.parse(await readFile(path, 'utf8'))
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err
+    }
+    const result = Object.create(null)
+    let changed = false
+    for (const entry of entries) {
+      const key = displayKey(entry.itemId, entry.fingerprint)
+      if (Object.hasOwn(stored, key)) {
+        const pair = actionDisplayPair(stored[key])
+        if (pair) result[entry.itemId] = pair
+      } else if (record) {
+        const pair = actionDisplayPair(entry)
+        if (!pair) continue
+        stored[key] = pair
+        result[entry.itemId] = pair
+        changed = true
+      }
+    }
+    if (changed) await writeFileAtomic(path, `${JSON.stringify(stored)}\n`)
+    return result
+  }
 
   async function ensureDeskDirs(deskId, deskName = '') {
     const id = safeDeskId(deskId)
@@ -300,11 +343,10 @@ export function createCosStore({ dshHome } = {}) {
     let records = []
     try {
       const parsed = JSON.parse(await readFile(deskDispatchesPathOf(id), 'utf8'))
-      if (Array.isArray(parsed)) {
-        records = parsed.map(item => normalizeDispatchRecord({ ...item, deskId: id })).filter(Boolean).slice(-MAX_DISPATCH_RECORDS)
-      }
-    } catch {
-      records = []
+      if (!Array.isArray(parsed)) throw new Error('Invalid dispatch ledger')
+      records = parsed.map(item => normalizeDispatchRecord({ ...item, deskId: id })).filter(Boolean).slice(-MAX_DISPATCH_RECORDS)
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err
     }
     dispatchesCache.set(id, structuredClone(records))
     return records
@@ -319,6 +361,46 @@ export function createCosStore({ dshHome } = {}) {
     return trimmed
   }
 
+  async function readPendingRaw(id) {
+    if (!dispatchPendingCache.has(id)) {
+      let entries = []
+      try {
+        entries = JSON.parse(await readFile(dispatchPendingPathOf(id), 'utf8'))
+        if (!Array.isArray(entries) || entries.some(e => !e?.dispatchId || !e.taskId || (e.record && !e.record.sessionId))) {
+          throw new Error('Invalid pending dispatch ledger')
+        }
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err
+      }
+      dispatchPendingCache.set(id, entries)
+    }
+    return dispatchPendingCache.get(id)
+  }
+
+  async function writePendingRaw(id, entries) {
+    await writeFileAtomic(dispatchPendingPathOf(id), `${JSON.stringify(entries)}\n`)
+    dispatchPendingCache.set(id, entries)
+  }
+
+  async function recoverDispatches(id) {
+    const pending = await readPendingRaw(id)
+    const records = await readDispatchesRaw(id)
+    const started = pending.filter(entry => entry.record)
+    if (!started.length) return records
+    const saved = new Set(records.map(rec => rec.sessionId))
+    const missing = started.filter(e => !saved.has(e.record.sessionId))
+    if (missing.length) {
+      const merged = records.concat(missing.map(e => normalizeDispatchRecord({ ...e.record, deskId: id })))
+      try {
+        await writeDispatchesRaw(id, merged)
+      } catch {
+        return records.concat(merged.slice(records.length).map(rec => ({ ...rec, bookkeepingPending: true })))
+      }
+    }
+    await writePendingRaw(id, pending.filter(entry => !entry.record)).catch(() => {})
+    return readDispatchesRaw(id)
+  }
+
   return {
     home,
     boardRoot,
@@ -331,6 +413,28 @@ export function createCosStore({ dshHome } = {}) {
     deskWikiDirOf,
     deskInboxPathOf,
     deskDispatchesPathOf,
+
+    readActionDisplays(sessionId, cardId, entries) {
+      return actionDisplays(sessionId, cardId, entries, false)
+    },
+
+    recordActionDisplays(sessionId, cardId, entries) {
+      return serialize(() => actionDisplays(sessionId, cardId, entries, true))
+    },
+
+    removeActionDisplays(sessionId) {
+      return serialize(async () => {
+        const dir = actionDisplayDir(sessionId)
+        const removed = `${dir}.removed.${randomUUID()}`
+        try {
+          await rename(dir, removed)
+        } catch (err) {
+          if (err.code === 'ENOENT') return
+          throw err
+        }
+        await rm(removed, { recursive: true, force: true })
+      })
+    },
 
     async initialize() {
       await mkdir(desksRoot, { recursive: true })
@@ -386,6 +490,7 @@ export function createCosStore({ dshHome } = {}) {
         ensuredDeskDirs.delete(id)
         inboxCache.delete(id)
         dispatchesCache.delete(id)
+        dispatchPendingCache.delete(id)
         wikiIndexCache.delete(id)
         const src = deskDirOf(id)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -456,11 +561,12 @@ export function createCosStore({ dshHome } = {}) {
           })
           if (dup) return { entry: dup, deduplicated: true }
         }
-        const coalesceable = (normalized.kind === 'turn_ready' || normalized.kind === 'needs_attention')
+        const coalesceable = !normalized.dedupeKey && (normalized.kind === 'turn_ready' || normalized.kind === 'needs_attention')
           && (normalized.taskId || normalized.sessionId)
         if (coalesceable) {
           const matchIdx = cur.findLastIndex(item =>
-            !item.consumedAt
+            !item.dedupeKey
+            && !item.consumedAt
             && !item.dismissedAt
             && item.kind === normalized.kind
             && (normalized.taskId ? item.taskId === normalized.taskId : true)
@@ -515,7 +621,30 @@ export function createCosStore({ dshHome } = {}) {
       })
     },
 
-    markInboxConsumed(deskId, ids, { dismiss = false } = {}) {
+    markWorkerRelay(deskId, ids, { relayOutcome, delivered = false } = {}) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const selected = new Set(ids)
+        const cur = await readInboxRaw(id)
+        const now = Date.now()
+        let changed = false
+        for (const item of cur) {
+          if (!selected.has(item.id) || (item.kind !== 'turn_ready' && item.kind !== 'needs_attention')) continue
+          if (delivered && !item.deliveredAt) {
+            item.deliveredAt = now
+            changed = true
+          }
+          if (relayOutcome && item.relayOutcome !== relayOutcome) {
+            item.relayOutcome = relayOutcome
+            changed = true
+          }
+        }
+        if (changed) await writeInboxRaw(id, cur)
+        return cur
+      })
+    },
+
+    markInboxConsumed(deskId, ids, { dismiss = false, acknowledge = false } = {}) {
       return serialize(async () => {
         const id = safeDeskId(deskId)
         const idSet = new Set(Array.isArray(ids) ? ids : [])
@@ -527,6 +656,10 @@ export function createCosStore({ dshHome } = {}) {
           if (!idSet.has(item.id)) return item
           const curConsumed = item.consumedAt && item.consumedAt > 0 ? item.consumedAt : null
           const curDismissed = item.dismissedAt && item.dismissedAt > 0 ? item.dismissedAt : null
+          if (acknowledge && !item.acknowledgedAt && (item.kind === 'turn_ready' || item.kind === 'needs_attention')) {
+            item = { ...item, acknowledgedAt: now }
+            changed = true
+          }
           if (dismiss) {
             if (curDismissed && curConsumed) return item
             changed = true
@@ -605,22 +738,66 @@ export function createCosStore({ dshHome } = {}) {
       })
     },
 
-    async getDispatches(deskId) {
-      return readDispatchesRaw(deskId)
+    getDispatches(deskId) {
+      return serialize(() => recoverDispatches(safeDeskId(deskId)))
     },
 
-    async getAllDispatches(registry) {
-      const reg = registry ?? await readRegistryRaw()
-      const lists = await Promise.all(reg.desks.map(d => readDispatchesRaw(d.id)))
-      return lists.flat()
+    getAllDispatches(registry) {
+      return serialize(async () => {
+        const reg = registry ?? await readRegistryRaw()
+        const lists = await Promise.all(reg.desks.map(d => recoverDispatches(safeDeskId(d.id))))
+        return lists.flat()
+      })
+    },
+
+    getPendingDispatches(deskId) {
+      return serialize(async () => structuredClone(await readPendingRaw(safeDeskId(deskId))))
+    },
+
+    prepareDispatch(deskId, intent) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const pending = await readPendingRaw(id)
+        if (pending.length >= MAX_DISPATCH_RECORDS) throw new Error('Too many unresolved dispatches')
+        await writePendingRaw(id, [...pending, structuredClone(intent)])
+      })
+    },
+
+    bindPreparedDispatch(deskId, dispatchId, sessionId) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const pending = await readPendingRaw(id)
+        const entry = pending.find(e => e.dispatchId === dispatchId)
+        if (!entry || entry.sessionId) throw new Error('Dispatch reservation lost')
+        await writePendingRaw(id, pending.map(e => e === entry ? { ...entry, sessionId } : e))
+      })
+    },
+
+    cancelPreparedDispatch(deskId, dispatchId) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const pending = await readPendingRaw(id)
+        await writePendingRaw(id, pending.filter(e => e.dispatchId !== dispatchId || e.record))
+      })
     },
 
     recordDispatch(deskId, record) {
       return serialize(async () => {
         const id = safeDeskId(deskId)
-        await ensureDeskDirs(id)
         const norm = normalizeDispatchRecord({ ...record, deskId: id })
         if (!norm) return null
+        if (record.dispatchId) {
+          const pending = await readPendingRaw(id)
+          const next = pending.map(e => e.dispatchId === record.dispatchId ? { ...e, record: norm } : e)
+          if (next.some(e => e.record === norm)) {
+            dispatchPendingCache.set(id, next)
+            bumpRev('dispatches')
+            await writePendingRaw(id, next).catch(() => {})
+            const recovered = await recoverDispatches(id)
+            return recovered.find(r => r.sessionId === norm.sessionId)
+          }
+        }
+        await ensureDeskDirs(id)
         const cur = await readDispatchesRaw(id)
         const filtered = cur.filter(item => item.sessionId !== norm.sessionId)
         filtered.push(norm)
@@ -629,19 +806,20 @@ export function createCosStore({ dshHome } = {}) {
       })
     },
 
-    markDispatchSettled(deskId, sessionId) {
+    markDispatchSettled(deskId, sessionId, turnKey = null) {
       return serialize(async () => {
         const id = safeDeskId(deskId)
-        const cur = await readDispatchesRaw(id)
+        const cur = await recoverDispatches(id)
         let changed = false
         const now = Date.now()
         const next = cur.map(item => {
-          if (item.sessionId !== sessionId || (item.settledAt && item.settledAt > 0)) return item
+          if (item.sessionId !== sessionId) return item
+          if (turnKey ? item.latestCompletedTurnKey === turnKey : item.settledAt) return item
           changed = true
-          return { ...item, settledAt: now }
+          return { ...item, settledAt: item.settledAt ?? now, ...(turnKey ? { latestCompletedTurnKey: turnKey } : {}) }
         })
         if (changed) await writeDispatchesRaw(id, next)
-        return next
+        return turnKey ? changed : next
       })
     },
 

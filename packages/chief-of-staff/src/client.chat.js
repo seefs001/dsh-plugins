@@ -4,8 +4,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, InspectButton, Menu, StateDot, Tag, TextShimmer,
-      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCodeOutlineRegular,
+      Button, Checkbox, InspectButton, Menu, StateDot, Tag, TextShimmer,
+      IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCodeOutlineRegular,
       IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular,
       IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -68,6 +68,151 @@ window.__ModuleLoader__.load({
       if (v === 'interrupt' || v === 'steer' || v === 'followup') return v
       return 'followup'
     }
+    const normalizeWorkerTier = raw => {
+      const v = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+      if (v === 'fast' || v === 'default') return v
+      return ''
+    }
+    const normalizeResolvedTier = raw => {
+      const v = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+      if (v === 'fast' || v === 'default' || v === 'custom') return v
+      return ''
+    }
+    const normalizeModelSel = raw => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+      const provider = typeof raw.provider === 'string' ? raw.provider.trim() : ''
+      const model = typeof raw.model === 'string' ? raw.model.trim() : ''
+      if (!provider || !model) return null
+      const reasoningEffort = typeof raw.reasoningEffort === 'string' && raw.reasoningEffort.trim()
+        ? raw.reasoningEffort.trim()
+        : undefined
+      return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+    }
+    const parseModelCatalog = value => {
+      const fallback = normalizeModelSel(value?.default)
+      const groups = Array.isArray(value?.groups) ? value.groups : []
+      const modelMap = new Map()
+      for (const group of groups) {
+        if (!group?.id || !Array.isArray(group.models) || group.models.length === 0) continue
+        const groupName = group.name || group.id
+        for (const model of group.models) {
+          if (!model?.id) continue
+          const key = JSON.stringify({ provider: group.id, model: model.id })
+          modelMap.set(key, { ...model, name: model.name || model.id, providerName: groupName })
+        }
+      }
+      return { fallback, modelMap }
+    }
+    const formatModelSel = (sel, catalog = null) => {
+      const norm = normalizeModelSel(sel)
+      if (!norm) return ''
+      const key = JSON.stringify({ provider: norm.provider, model: norm.model })
+      const info = catalog?.modelMap?.get(key) ?? null
+      const name = info?.name || norm.model
+      const effortName = norm.reasoningEffort
+        ? (info?.reasoning?.efforts?.find(e => e.id === norm.reasoningEffort)?.name ?? norm.reasoningEffort)
+        : ''
+      return effortName ? `${name} (${effortName})` : name
+    }
+    const formatModelFull = (sel, catalog = null) => {
+      const norm = normalizeModelSel(sel)
+      if (!norm) return ''
+      const key = JSON.stringify({ provider: norm.provider, model: norm.model })
+      const info = catalog?.modelMap?.get(key) ?? null
+      const name = info?.name || norm.model
+      const providerName = info?.providerName || norm.provider
+      const effortName = norm.reasoningEffort
+        ? (info?.reasoning?.efforts?.find(e => e.id === norm.reasoningEffort)?.name ?? norm.reasoningEffort)
+        : ''
+      const base = providerName && providerName !== name ? `${name} · ${providerName}` : name
+      return effortName ? `${base} (${effortName})` : base
+    }
+    const formatModelRaw = sel => {
+      const norm = normalizeModelSel(sel)
+      if (!norm) return ''
+      return `${norm.provider}/${norm.model}${norm.reasoningEffort ? ` (${norm.reasoningEffort})` : ''}`
+    }
+    const buildActionGroupInfo = actions => {
+      const counts = new Map()
+      for (const item of actions) {
+        if (item?.group) counts.set(item.group, (counts.get(item.group) ?? 0) + 1)
+      }
+      const groupOf = new Map()
+      const groups = []
+      const seenGroups = new Set()
+      for (const item of actions) {
+        if (item?.id && item?.group && (counts.get(item.group) ?? 0) >= 2) {
+          groupOf.set(item.id, item.group)
+          if (!seenGroups.has(item.group)) {
+            seenGroups.add(item.group)
+            groups.push(item.group)
+          }
+        }
+      }
+      return { groupOf, groups, multiGroup: groups.length > 1 }
+    }
+    const computeSupersededSet = (actions, groupOf, rawResults, serverSupersededIds) => {
+      const completedGroups = new Set()
+      for (const item of actions) {
+        if (rawResults[item.id]?.ok === true && groupOf.has(item.id)) {
+          completedGroups.add(groupOf.get(item.id))
+        }
+      }
+      const out = new Set()
+      if (Array.isArray(serverSupersededIds)) {
+        for (const id of serverSupersededIds) {
+          if (typeof id === 'string' && rawResults[id]?.ok !== true) out.add(id)
+        }
+      }
+      for (const item of actions) {
+        if (rawResults[item.id]?.ok !== true && groupOf.has(item.id) && completedGroups.has(groupOf.get(item.id))) {
+          out.add(item.id)
+        }
+      }
+      return out
+    }
+    const computeDefaultSelectedSet = (actions, groupOf, rawResults, supersededSet) => {
+      const hasExplicitRec = actions.some(a => typeof a.recommended === 'boolean')
+      const out = new Set()
+      const pickedGroups = new Set()
+      for (const item of actions) {
+        if (rawResults[item.id]?.ok === true || supersededSet.has(item.id)) continue
+        const g = groupOf.get(item.id)
+        if (g) {
+          if (item.recommended === true && !pickedGroups.has(g)) {
+            out.add(item.id)
+            pickedGroups.add(g)
+          }
+        } else if (!hasExplicitRec || item.recommended === true) {
+          out.add(item.id)
+        }
+      }
+      return out
+    }
+    const sameIdList = (a, b) => a.length === b.length && a.every((v, idx) => v === b[idx])
+    const resolveClientDispatchTier = (item, desk, result = null, tierOverride = '') => {
+      const resTier = normalizeResolvedTier(result?.workerTier)
+      const resModel = normalizeModelSel(result?.modelSelection)
+      const itemModel = normalizeModelSel(item?.modelSelection)
+      const deskDef = normalizeModelSel(desk?.defaultWorkerModelSelection)
+      const deskFast = normalizeModelSel(desk?.fastWorkerModelSelection)
+      if (result?.ok === true && (resTier || resModel)) {
+        const tier = resTier || (resModel ? 'custom' : 'default')
+        const fallback = result.workerTierFallback === true
+        const modelSelection = resModel ?? (tier === 'fast' ? deskFast : (tier === 'default' ? deskDef : null))
+        return { tier, modelSelection, fallback }
+      }
+      if (itemModel) {
+        return { tier: 'custom', modelSelection: itemModel, fallback: false }
+      }
+      const req = normalizeWorkerTier(tierOverride) || normalizeWorkerTier(item?.workerTier)
+        || normalizeWorkerTier(item?.recommendedWorkerTier) || 'default'
+      if (req === 'fast') {
+        if (deskFast) return { tier: 'fast', modelSelection: deskFast, fallback: false }
+        return { tier: 'default', modelSelection: deskDef, fallback: true }
+      }
+      return { tier: 'default', modelSelection: deskDef, fallback: false }
+    }
 
     const CHAT_COPY = {
       en: {
@@ -99,8 +244,9 @@ window.__ModuleLoader__.load({
         ntTierL3: 'L3 Read-only',
         rcHead: 'Coordination Receipts',
         rcCount: '{n} items',
+        rcSuccesses: '{n} successful',
         rc_dispatch: 'Dispatched',
-        rc_steer: 'Steered',
+        rc_steer: 'Follow-up queued',
         rc_steer_interrupt: 'Interrupted',
         rc_steer_steer: 'Steered',
         rcSteerPureAbort: 'Active turn stopped',
@@ -118,13 +264,81 @@ window.__ModuleLoader__.load({
         rcLiveDone: 'Done',
         tvRaw: 'Raw JSON',
         tvRawHide: 'Hide JSON',
+        rcTaskMissing: 'Task unavailable',
+        rcMemMissing: 'Memorial unavailable',
+        rcNow: 'Now',
+        rcUnknown: 'Current status unknown',
+        rcCheck: 'Check the tool details before retrying',
+        rcStopUnconfirmed: 'Stop not confirmed',
+        rcQueued: 'New instruction queued',
+        rcBoard_create: 'Task created',
+        rcBoard_bulk_create: 'Tasks created',
+        rcBoard_update: 'Task updated',
+        rcBoard_bulk_update: 'Tasks updated',
+        rcBoard_add_subtask: 'Subtask added',
+        rcBoard_move: 'Task moved',
+        rcBoard_delete: 'Task deleted',
+        rcBoard_run_routine: 'Routine task created',
+        rcStartFailed: 'Task created, start failed. Open the task to retry.',
+        rcStarted: 'Task created and started',
+        tvDeskMissing: 'Desk unavailable',
+        tvUnlinked: 'Task not linked',
+        tvStartup: 'Starting up',
+        tvIdleState: 'Idle',
+        tvArchived: 'Archived',
+        tvCheckRaw: 'Check the target and permissions. See raw output for details.',
+        tvNotify: 'Notify the desk on completion',
+        tvInboxOnly: 'Inbox only',
+        tvRequestWake: 'Request one wake-up',
+        tvMail_handoff: 'Handoff',
+        tvMail_consult: 'Consultation',
+        tvMail_reply: 'Reply',
+        tvMail_escalation: 'Escalation',
+        tvMail_fyi: 'For information',
+        tvReason_reply_silent_inbox: 'Replies do not wake the desk',
+        tvReason_hop_gt_1: 'Forwarded more than once',
+        tvReason_kind_not_wakeable: 'This message type cannot wake the desk',
+        tvReason_caller_in_relay: 'Sent during a relay',
+        tvReason_desk_paused: 'Desk paused',
+        tvReason_router_quiet: 'Quiet mode',
+        tvReason_pair_quota_exceeded: 'Wake-up limit reached',
+        tvReason_no_active_session: 'No active session',
+        tvReason_wake_enqueue_failed: 'Wake-up could not be queued',
+        tvReason_deduplicated: 'Duplicate message',
+        tvWiki_index: 'Browse index',
+        tvWiki_read: 'Read page',
+        tvWiki_ingest: 'Save entry',
+        tvWiki_lint_preview: 'Preview cleanup',
+        tvWiki_apply_tidy_up: 'Apply cleanup',
         tvTask: 'Task',
         tvProj: 'Project / Desk',
         tvCwd: 'Directory',
         tvWorker: 'Worker Session',
+        tvModel: 'Model Tier',
         tvWatch: 'Watch',
         tvWt: 'Worktree',
+        acRole: 'Worker role',
+        acReadPaths: 'Planned reads',
+        acWritePaths: 'Planned edits',
+        acBase: 'Requested base',
+        acSuggested: 'Suggested tier',
+        acTier_risk: 'High risk or broad scope',
+        acTier_unclear: 'Scope or acceptance criteria unclear',
+        acTier_local: 'Local edit with explicit verification',
+        acTier_control: 'Primary model for comparison',
+        acPendingRecord: 'Worker started. Dispatch record pending. Do not dispatch again.',
+        acDispatchUnknown: 'Worker launch unconfirmed. Check the task and session before dispatching again.',
+        acPrecondition: 'Worker not started. Check the launch requirements.',
+        acReuseTask: 'Review and dispatch the existing task: {id}',
+        acRequested: 'Requested',
         tvBrief: 'Brief',
+        wtDefault: 'Primary',
+        wtFast: 'Fast',
+        wtCustom: 'Custom',
+        wtWsDef: 'Workspace default',
+        wtFallback: 'Fast tier unset, falling back to primary',
+        wtFbTag: 'fallback',
+        wtSwitchTip: 'Switch worker tier (Primary / Fast)',
         tvTarget: 'Target Session',
         tvBehavior: 'Mode',
         tvBh_followup: 'Queue',
@@ -164,19 +378,133 @@ window.__ModuleLoader__.load({
         tvStatFmt: '{turns} turns · {tools} tools · {msgs} replies',
         tvApplyFmt: '{applied} applied · {rejected} skipped',
         acHeading: 'Chief of Staff Proposal',
+        adVerify: 'Checking target…',
+        adWaitDesk: 'Confirm the desk first',
+        adChanged: 'Review the updated target before running',
+        adRefresh: 'Refresh targets',
+        adForbidden: 'Access denied',
+        adUnavailable: 'Service unavailable',
+        adMissing: 'Target not found',
+        adStageMissing: 'Stage not found in this project. Check the target stage.',
+        adDeskMissing: 'Original desk unavailable',
+        adConflict: 'Conflicting references. Check the proposal.',
+        adHint: 'Unverified',
+        adFirst: 'As proposed: {value}',
+        adNow: 'Now: {value}',
+        adRelated: 'Related',
+        adIntent: 'Proposed action',
+        adAlias: 'Alias',
+        adRefs: 'References',
+        adTotals: '{done} executed · {skipped} skipped',
+        adTask: 'Task',
+        adWorker: 'Worker',
+        adDesk: 'Desk',
+        adSchedule: 'Schedule',
+        adLoop: 'Loop',
+        adWaitStage: 'Stage not confirmed',
+        adAlready: 'Already in {value}',
+        adNewTask: 'New task',
+        adWaitProject: 'Project not confirmed',
+        adWaitWorkspace: 'Workspace not confirmed',
+        adConflictDir: 'Another worker uses this directory',
+        adForce: 'Ignore unfinished prerequisites',
+        adDuplicate: 'Allow another worker on the same task',
+        adNotify: 'Notify on completion',
+        adInbox: 'Report to desk only',
+        adP_urgent: 'Urgent',
+        adP_high: 'High priority',
+        adP_medium: 'Medium priority',
+        adP_low: 'Low priority',
+        adP_none: 'No priority',
+        adAndSend: 'Interrupt, then send a message',
+        adAuto: 'Start worker automatically',
+        adNoAuto: 'Create task only',
+        adNewSession: 'New session',
+        adWithNote: 'Includes handoff note',
+        adS_needs_decision: 'Awaiting decision',
+        adS_unread: 'Unread',
+        adS_done: 'Reviewed',
+        adS_idle: 'Idle',
+        adS_running: 'Running',
+        adS_needs_attention: 'Needs attention',
+        adS_archived: 'Archived',
+        adUnknown: 'Current state unknown',
+        adOn: 'Enabled',
+        adOff: 'Paused',
+        adCreate: 'New',
+        adUpdate: 'Update',
+        adSyncLoop: 'Also changes the linked loop',
+        adSyncSchedule: 'Also changes the linked schedule',
+        adRemoveSchedule: 'Also remove the linked schedule',
+        adRemovedSchedule: 'Linked schedule deleted',
+        adKeptSchedule: 'Linked schedule not deleted',
+        adKeep: 'Keep the playbook',
+        adKept: 'Playbook retained',
+        adNext: 'Next: {value}',
+        adEvery: 'Every {value} s',
+        adAfter: 'After {value} s',
+        adDaily: 'Daily {value}',
+        adWeekly: 'Weekly {value}',
+        adSuccess: 'Completed',
+        adO_dispatched: 'Dispatched',
+        adO_already_dispatched: 'Already dispatched',
+        adO_closed: 'Task already closed',
+        adO_already_at_target: 'Already at target',
+        adO_stage_changed: 'Stage changed',
+        adO_task_created: 'Task created',
+        adO_start_failed: 'Task created. Start failed. Open the task to start it.',
+        adO_started: 'Task created and started',
+        adO_available: 'Ready to view',
+        adO_idle: 'Already idle',
+        adO_interrupted: 'Interrupted',
+        adO_sent: 'Message sent',
+        adO_not_sent: 'Message not sent',
+        adO_shifted: 'Handed off to a new session',
+        adO_created: 'Created',
+        adO_updated: 'Updated',
+        adO_enabled: 'Enabled',
+        adO_paused: 'Paused',
+        adO_deleted: 'Loop deleted',
+        adO_skipped: 'Skipped',
+        adO_failed: 'Failed. Check the target and retry.',
+        adRoutine: 'Routine',
+        adMemorial: 'Memorial',
+        adReviewed: 'I have reviewed the changes',
+        adSession: 'Target session',
+        adViewTask: 'View task',
+        adViewSession: 'View session',
+        adCurrent: 'Current',
+        adNotRecorded: 'Not recorded',
+        adGroup: 'Group {n}',
+        adMinute: 'Every minute',
+        adMinutes: 'Every {value} min',
+        adHours: 'Every {value} h',
+        adHourly: 'Every hour',
+        adSessionCode: 'Worker session {value}',
+        adWithoutNote: 'Handoff without a note',
         acItems: '{n} actions',
         acProg: '{done}/{total}',
         acOp_dispatch: 'Dispatch',
         acOp_mark_done: 'Mark Done',
         acOp_set_stage: 'Set Stage',
         acOp_steer: 'Steer',
-        acOp_steer_followup: 'Queue',
+        acOp_steer_followup: 'Follow up',
         acOp_steer_steer: 'Steer',
         acOp_steer_interrupt: 'Interrupt',
-        acSteerPureAbort: 'Stop active turn only',
+        acSteerPureAbort: 'Stop the current turn',
+        acKeepQueue: 'Keep queued messages. The worker may start again.',
+        acClearQueue: 'Stop and remove {n} queued messages',
+        acCleared: 'Removed {n} queued messages',
+        acQueueUnknown: 'Queue unavailable. Refresh before clearing it.',
+        acQueueLocked: 'Cannot clear the {n} queued messages here.',
+        acStopUnavailable: 'Cannot stop this turn. Refresh to check again.',
+        acSendOnly: 'Resend only',
+        acSendFailed: 'Message not sent. Retrying will only send the message.',
+        acSendUnknown: 'Delivery unconfirmed. Check the worker session before sending again.',
+        acStopUnknown: 'Stop unconfirmed. Check the worker session first.',
         acOp_shift: 'Shift',
-        acOp_run_routine: 'Routine',
-        acOp_open_memorial: 'Memorial',
+        acOp_run_routine: 'Run routine',
+        acOp_open_memorial: 'View memorial',
         acOp_upsert_schedule: 'Schedule',
         acOp_toggle_schedule: 'Toggle Schedule',
         acOp_upsert_loop: 'Loop',
@@ -191,22 +519,65 @@ window.__ModuleLoader__.load({
         acDismiss: 'Not now',
         acExecOne: 'Execute',
         acExecAll: 'Execute All',
+        acExecSel: 'Execute {n} selected',
         acRunRem: 'Run remaining ({n})',
+        acRec: 'Recommended',
+        acGroupSingle: 'Pick 1',
+        acGroupNamed: 'Pick 1 · {group}',
+        acSuperseded: 'Superseded',
+        acSelCount: 'Selected {sel}/{total}',
+        acSelRec: 'Recommended',
+        acSelAll: 'Select all',
+        acSelClear: 'Clear',
+        acExpShow: 'Show details',
+        acExpHide: 'Hide details',
+        acExpReason: 'Rationale',
+        acExpProj: 'Project',
+        acExpTask: 'Task',
+        acExpWt: 'Worktree',
+        acExpWtIso: 'Isolated Worktree',
+        acExpWtMain: 'Main workspace',
+        acExpAutoBranch: 'Auto branch ({prefix}*)',
+        acExpAutoBranchDef: 'Auto branch',
+        acExpBaseRef: 'base {ref}',
+        acExpModel: 'Worker Model',
+        acExpCfgFast: 'Desk Settings',
+        acExpSkills: 'Skills',
+        acExpInherited: 'desk default',
+        acExpFlags: 'Options',
+        acExpDesc: 'Description',
+        acExpPrompt: 'Prompt',
+        acExpCron: 'Schedule',
+        acExpTz: 'Time Zone',
+        acExpActive: 'Status',
+        acExpAllowed: 'Allowed Projects',
+        acExpMaxDisp: 'Max Dispatches / Run',
+        acExpReqWt: 'Require Worktree',
+        acExpPlaybook: 'Playbook',
+        acExpYes: 'Yes',
+        acExpNo: 'No',
         acWorking: 'Working…',
         acRunningProg: 'Running {done}/{total}',
         acRunningBtn: 'Running ({done}/{total})…',
         acQueued: 'Queued',
         acPreparing: 'Preparing proposal…',
         acParsed: '{n} actions parsed',
-        acStreamHint: 'Ready to execute once finished',
-        acScope: 'Runs directly on this desk without waiting for the model',
+        acStreamHint: 'Ready after generation and target verification',
+        acScope: 'Runs on the target desk without waiting for the model',
         acDismissed: 'Dismissed',
         acDone: 'All actions completed',
         acPartial: 'Completed {done} of {total} actions',
         acFailed: 'Execution failed',
-        acErrTransport: 'Connection interrupted. Refresh to check the latest status.',
+        acErrTransport: 'Execution unconfirmed. Check the result before retrying.',
+        acCheck: 'Check this execution',
+        acChecking: 'Checking…',
+        acUnchecked: 'Result still unknown. Do not repeat this action.',
+        acNotRun: 'Not executed',
+        acRan: 'Executed',
+        acCheckDismiss: 'Dismissal unconfirmed. Refresh the conversation to check.',
         acErrReadOnly: 'Blocked while session sandbox is read-only.',
         acErrUnavailable: 'This action is no longer available.',
+        acErrInvalidSel: 'Selected actions contain conflicting or unavailable items. Review your selection.',
         acErrNotRoot: 'Only an active top-level session can run this action.',
         acErrAccess: 'Owner access is required to run this action.',
         gSw: 'Switch Desk',
@@ -245,8 +616,9 @@ window.__ModuleLoader__.load({
         ntTierL3: 'L3 只读',
         rcHead: '本轮协同回执',
         rcCount: '{n} 项',
+        rcSuccesses: '成功 {n} 项',
         rc_dispatch: '已派发',
-        rc_steer: '已跟进',
+        rc_steer: '跟进指令已排队',
         rc_steer_interrupt: '已中断',
         rc_steer_steer: '已转向',
         rcSteerPureAbort: '仅中止当前回合',
@@ -264,13 +636,81 @@ window.__ModuleLoader__.load({
         rcLiveDone: '已完成',
         tvRaw: '原始 JSON',
         tvRawHide: '隐藏 JSON',
+        rcTaskMissing: '任务暂不可用',
+        rcMemMissing: '奏折暂不可用',
+        rcNow: '当前',
+        rcUnknown: '当前状态未知',
+        rcCheck: '请先查看工具详情再重试',
+        rcStopUnconfirmed: '未确认中断',
+        rcQueued: '新指令已排队',
+        rcBoard_create: '已创建任务',
+        rcBoard_bulk_create: '已批量创建任务',
+        rcBoard_update: '已更新任务',
+        rcBoard_bulk_update: '已批量更新任务',
+        rcBoard_add_subtask: '已添加子任务',
+        rcBoard_move: '已移动任务',
+        rcBoard_delete: '已删除任务',
+        rcBoard_run_routine: '已创建巡检任务',
+        rcStartFailed: '已建任务，启动失败。请打开任务重试启动',
+        rcStarted: '已建任务并启动',
+        tvDeskMissing: '席位暂不可用',
+        tvUnlinked: '未关联任务',
+        tvStartup: '启动中',
+        tvIdleState: '空闲',
+        tvArchived: '已归档',
+        tvCheckRaw: '请核对目标和权限，详情见原始输出',
+        tvNotify: '完成后通知总控',
+        tvInboxOnly: '仅写入收件箱',
+        tvRequestWake: '请求唤醒一次',
+        tvMail_handoff: '交接',
+        tvMail_consult: '咨询',
+        tvMail_reply: '回复',
+        tvMail_escalation: '上报',
+        tvMail_fyi: '知会',
+        tvReason_reply_silent_inbox: '回复不唤醒席位',
+        tvReason_hop_gt_1: '多次转发不唤醒席位',
+        tvReason_kind_not_wakeable: '该类消息不唤醒席位',
+        tvReason_caller_in_relay: '转达中不再唤醒其他席位',
+        tvReason_desk_paused: '席位已暂停',
+        tvReason_router_quiet: '静默模式',
+        tvReason_pair_quota_exceeded: '已达唤醒次数上限',
+        tvReason_no_active_session: '无活动会话',
+        tvReason_wake_enqueue_failed: '唤醒请求未入队',
+        tvReason_deduplicated: '重复消息，未再次投递',
+        tvWiki_index: '查看索引',
+        tvWiki_read: '阅读页面',
+        tvWiki_ingest: '写入记录',
+        tvWiki_lint_preview: '预览整理方案',
+        tvWiki_apply_tidy_up: '应用整理方案',
         tvTask: '任务',
         tvProj: '项目 / 席位',
         tvCwd: '工作目录',
         tvWorker: 'Worker 会话',
+        tvModel: '模型档位',
         tvWatch: '关注策略',
         tvWt: '工作树',
+        acRole: '工作角色',
+        acReadPaths: '计划读取',
+        acWritePaths: '计划修改',
+        acBase: '指定基线',
+        acSuggested: '建议档位',
+        acTier_risk: '高风险或跨范围',
+        acTier_unclear: '范围或验收条件不明确',
+        acTier_local: '单文件局部改动，验证方式明确',
+        acTier_control: '本次用主力档作对照',
+        acPendingRecord: '工作会话已启动，派发记录待补齐，请勿重派。',
+        acDispatchUnknown: '启动结果未知，请先核对任务和工作会话，勿重复派发。',
+        acPrecondition: '未启动工作会话，请核对启动条件。',
+        acReuseTask: '核对后请按已有任务编号重新派发：{id}',
+        acRequested: '原请求',
         tvBrief: '派发简报',
+        wtDefault: '主力',
+        wtFast: '轻量',
+        wtCustom: '自定义',
+        wtWsDef: '全局默认',
+        wtFallback: '未配置轻量档，已回退主力档',
+        wtFbTag: '回退主力',
+        wtSwitchTip: '切换 Worker 档位（主力 / 轻量）',
         tvTarget: '目标会话',
         tvBehavior: '模式',
         tvBh_followup: '排队',
@@ -310,19 +750,133 @@ window.__ModuleLoader__.load({
         tvStatFmt: '{turns} 轮 · {tools} 次工具 · {msgs} 条回复',
         tvApplyFmt: '已应用 {applied} 条 · 跳过 {rejected} 条',
         acHeading: '总控执行提案',
+        adVerify: '正在核对目标',
+        adWaitDesk: '总控待确认',
+        adChanged: '目标有变化，请核对后再执行',
+        adRefresh: '重新核对',
+        adForbidden: '无权访问',
+        adUnavailable: '服务不可用',
+        adMissing: '未找到目标',
+        adStageMissing: '项目中未找到该阶段，请核对目标阶段',
+        adDeskMissing: '原总控不可用',
+        adConflict: '引用不一致，请检查提案',
+        adHint: '未核实',
+        adFirst: '提案时：{value}',
+        adNow: '现在：{value}',
+        adRelated: '关联对象',
+        adIntent: '提案内容',
+        adAlias: '别名',
+        adRefs: '原始引用',
+        adTotals: '已执行 {done} · 已跳过 {skipped}',
+        adTask: '任务',
+        adWorker: '工作会话',
+        adDesk: '总控',
+        adSchedule: '日程',
+        adLoop: '循环',
+        adWaitStage: '目标阶段待确认',
+        adAlready: '已在「{value}」',
+        adNewTask: '将创建任务',
+        adWaitProject: '项目待确认',
+        adWaitWorkspace: '工作区待确认',
+        adConflictDir: '同目录已有工作会话',
+        adForce: '强制跳过未完成的依赖',
+        adDuplicate: '允许重复派发',
+        adNotify: '完成后通知',
+        adInbox: '完成后只回报总控',
+        adP_urgent: '紧急',
+        adP_high: '高优先级',
+        adP_medium: '中优先级',
+        adP_low: '低优先级',
+        adP_none: '无优先级',
+        adAndSend: '中断后再发送消息',
+        adAuto: '自动启动工作会话',
+        adNoAuto: '只创建任务',
+        adNewSession: '新会话',
+        adWithNote: '含交接说明',
+        adS_needs_decision: '待决策',
+        adS_unread: '未读',
+        adS_done: '已处理',
+        adS_idle: '空闲中',
+        adS_running: '运行中',
+        adS_needs_attention: '待处理',
+        adS_archived: '已归档',
+        adUnknown: '当前状态未知',
+        adOn: '已启用',
+        adOff: '已暂停',
+        adCreate: '新增',
+        adUpdate: '更新',
+        adSyncLoop: '同步影响关联循环',
+        adSyncSchedule: '同步影响关联日程',
+        adRemoveSchedule: '同时移除关联日程',
+        adRemovedSchedule: '关联日程已删除',
+        adKeptSchedule: '关联日程未删除',
+        adKeep: '保留执行手册',
+        adKept: '已保留执行手册',
+        adNext: '下次：{value}',
+        adEvery: '每 {value} 秒',
+        adAfter: '{value} 秒后',
+        adDaily: '每天 {value}',
+        adWeekly: '每周 {value}',
+        adSuccess: '已完成',
+        adO_dispatched: '已派发',
+        adO_already_dispatched: '此前已派发',
+        adO_closed: '任务此前已结束',
+        adO_already_at_target: '原已在目标阶段',
+        adO_stage_changed: '已改阶段',
+        adO_task_created: '已建任务',
+        adO_start_failed: '已建任务，启动失败，请打开任务后启动',
+        adO_started: '已建任务并启动',
+        adO_available: '可查看',
+        adO_idle: '原已空闲',
+        adO_interrupted: '已中断',
+        adO_sent: '已发送消息',
+        adO_not_sent: '消息未发送',
+        adO_shifted: '已交接至新会话',
+        adO_created: '已新增',
+        adO_updated: '已更新',
+        adO_enabled: '已启用',
+        adO_paused: '已暂停',
+        adO_deleted: '已删除循环',
+        adO_skipped: '已跳过',
+        adO_failed: '执行失败，请核对目标后重试',
+        adRoutine: '巡检模板',
+        adMemorial: '奏折',
+        adReviewed: '已核对变更',
+        adSession: '目标会话',
+        adViewTask: '看任务',
+        adViewSession: '看会话',
+        adCurrent: '当前',
+        adNotRecorded: '未记录',
+        adGroup: '第 {n} 组',
+        adMinute: '每分钟',
+        adMinutes: '每 {value} 分钟',
+        adHours: '每 {value} 小时',
+        adHourly: '每小时',
+        adSessionCode: '工作会话 {value}',
+        adWithoutNote: '未附交接说明',
         acItems: '{n} 项操作',
         acProg: '{done}/{total}',
         acOp_dispatch: '派发',
         acOp_mark_done: '标完成',
         acOp_set_stage: '改阶段',
         acOp_steer: '跟进',
-        acOp_steer_followup: '排队',
+        acOp_steer_followup: '追问',
         acOp_steer_steer: '转向',
         acOp_steer_interrupt: '立即中断',
-        acSteerPureAbort: '仅中止当前回合',
+        acSteerPureAbort: '中止当前回合',
+        acKeepQueue: '保留待发消息，后续可能继续运行。',
+        acClearQueue: '中止并清除 {n} 条待发消息',
+        acCleared: '已清除 {n} 条待发消息',
+        acQueueUnknown: '尚未查到待发消息，清除前请刷新。',
+        acQueueLocked: '当前无法清除 {n} 条待发消息。',
+        acStopUnavailable: '暂时无法中止本轮，请刷新核对。',
+        acSendOnly: '仅补发',
+        acSendFailed: '消息未发出，重试只会补发消息。',
+        acSendUnknown: '发送结果未知，请先查看工作会话。',
+        acStopUnknown: '中止结果未知，请先查看工作会话。',
         acOp_shift: '换班',
-        acOp_run_routine: '巡检',
-        acOp_open_memorial: '奏折',
+        acOp_run_routine: '运行巡检',
+        acOp_open_memorial: '查看奏折',
         acOp_upsert_schedule: '定时任务',
         acOp_toggle_schedule: '启停日程',
         acOp_upsert_loop: '定时循环',
@@ -337,22 +891,65 @@ window.__ModuleLoader__.load({
         acDismiss: '暂不',
         acExecOne: '一键执行',
         acExecAll: '全部执行',
+        acExecSel: '执行已选 {n} 项',
         acRunRem: '继续执行 ({n})',
+        acRec: '推荐',
+        acGroupSingle: '单选',
+        acGroupNamed: '单选 · {group}',
+        acSuperseded: '同组已执行',
+        acSelCount: '已选 {sel}/{total}',
+        acSelRec: '仅推荐',
+        acSelAll: '全选',
+        acSelClear: '清空',
+        acExpShow: '展开详情',
+        acExpHide: '收起详情',
+        acExpReason: '推荐理由',
+        acExpProj: '目标项目',
+        acExpTask: '关联任务',
+        acExpWt: '工作树',
+        acExpWtIso: '独立工作树',
+        acExpWtMain: '主工作区',
+        acExpAutoBranch: '自动分支（{prefix}*）',
+        acExpAutoBranchDef: '自动分支',
+        acExpBaseRef: '基线 {ref}',
+        acExpModel: 'Worker 模型',
+        acExpCfgFast: '前往席位设置',
+        acExpSkills: '技能',
+        acExpInherited: '继承席位',
+        acExpFlags: '附加选项',
+        acExpDesc: '任务说明',
+        acExpPrompt: '执行指令',
+        acExpCron: '调度周期',
+        acExpTz: '时区',
+        acExpActive: '状态',
+        acExpAllowed: '允许项目',
+        acExpMaxDisp: '单次派发上限',
+        acExpReqWt: '强制 Worktree',
+        acExpPlaybook: '循环剧本',
+        acExpYes: '是',
+        acExpNo: '否',
         acWorking: '执行中…',
         acRunningProg: '执行中 {done}/{total}',
         acRunningBtn: '执行中 ({done}/{total})…',
         acQueued: '排队中',
         acPreparing: '正在整理提案…',
         acParsed: '已解析 {n} 项',
-        acStreamHint: '生成完成后即可一键执行',
-        acScope: '直接作用于当前席位，无需等待模型回复',
+        acStreamHint: '生成完成并核对目标后可执行',
+        acScope: '直接在目标席位执行，无需等待模型回复',
         acDismissed: '已暂不执行',
         acDone: '已全部执行完成',
         acPartial: '已完成 {done}/{total} 项',
         acFailed: '执行失败',
-        acErrTransport: '连接中断，请刷新查看最新状态。',
+        acErrTransport: '执行结果尚未确认，请先查询再重试。',
+        acCheck: '查询这次执行结果',
+        acChecking: '查询中…',
+        acUnchecked: '结果仍未知，请勿重复执行。',
+        acNotRun: '未执行',
+        acRan: '已执行',
+        acCheckDismiss: '尚未确认是否已忽略，请刷新会话核对。',
         acErrReadOnly: '当前会话处于只读沙箱模式，无法执行。',
         acErrUnavailable: '该操作当前不可用或已失效。',
+        acErrInvalidSel: '所选操作包含互斥冲突或已失效项，请重新选择。',
         acErrNotRoot: '仅活跃主会话支持执行该卡片。',
         acErrAccess: '需要所有者权限才能执行该操作。',
         gSw: '切换席位',
@@ -771,7 +1368,39 @@ window.__ModuleLoader__.load({
       return {}
     }
 
-    const looksLikeIdent = s => typeof s === 'string' && /^[A-Z][A-Z0-9]{1,8}-\d+$/.test(s.trim())
+    const looksLikeIdent = s => typeof s === 'string' && /^[A-Z][A-Z0-9_]{1,11}-\d+$/i.test(s.trim())
+    const receiptTitle = raw => typeof raw === 'string' && !/(?:^|\s)(?:~?\/|\w:[\\/])|[\r\n]/.test(raw) ? cleanStr(raw, 160) : ''
+
+    const resultDisplay = (raw, kind, id) => (
+      raw?.v === 1 && raw.kind === kind && (!id || !raw.id || id === raw.id) ? raw : null
+    )
+
+    const taskSnapshot = (p, args, linked = false) => {
+      const task = p?.task
+      const ref = String((linked ? p?.linkedTask : task?.id || p?.taskId || p?.dispatch?.taskId) || args.taskId || '')
+      const taskId = looksLikeIdent(ref) ? '' : ref
+      const worker = resultDisplay(p?.display, 'worker', p?.sessionId)
+      const display = resultDisplay(linked || worker ? p?.related : p?.display, 'task', taskId)
+      const identifier = display?.identifier || (!linked && (task?.identifier || p?.identifier || p?.dispatch?.identifier || args.identifier))
+      return {
+        taskId,
+        identifier: looksLikeIdent(identifier) ? identifier.trim() : looksLikeIdent(ref) ? ref : '',
+        title: receiptTitle(display?.title || (!linked && (task?.title || p?.title || p?.dispatch?.title || worker?.title || args.title))),
+        projectId: cleanStr(display?.projectId || task?.projectId || p?.dispatch?.projectId || (!linked && (p?.projectId || args.projectId))),
+        projectName: cleanStr(display?.projectName, 100),
+        statusId: cleanStr(display?.statusId || task?.statusId),
+        stage: cleanStr(display?.stageName || task?.stage || (!linked && p?.stage), 100),
+      }
+    }
+
+    const pathList = value => Array.isArray(value) ? value.filter(p => typeof p === 'string' && p.trim()).join('\n') : ''
+    const isInterrupt = it => it.op === 'steer' && it.behavior === 'interrupt'
+    const unknownResult = res => res?.unknown === true || res?.code === 'dispatch_outcome_unknown'
+      || res?.stopStatus === 'unknown' || res?.sendStatus === 'unknown'
+    const retryBlocked = res => unknownResult(res) || (res?.code === 'dispatch_precondition_failed' && Boolean(res.taskId))
+    const resendOnly = res => res?.sendStatus === 'failed' && !unknownResult(res)
+    const successfulReceipt = r => r.status === 'ok' && !r.startFailed && !r.bookkeepingPending && !unknownResult(r)
+      && (r.kind !== 'steer' || r.behavior !== 'interrupt' || r.cancelled || r.alreadyIdle)
 
     function collectTurnCosReceipts(snapshot, turn, isCosSession = false, extractToolTextFn = null) {
       const turnNum = typeof turn === 'number' ? turn : turn?.turn
@@ -805,133 +1434,79 @@ window.__ModuleLoader__.load({
           }
           const isError = settled && !interrupted && (block.isError === true || payload?.ok === false)
           const status = !settled ? 'running' : (interrupted ? 'stopped' : (isError ? 'error' : 'ok'))
-          const errMsg = isError
-            ? cleanStr(payload?.message || payload?.error || block.error?.reason || text.split('\n')[0] || '', 160)
-            : ''
+          const deskId = String(payload?.deskId || payload?.desk?.id || args.deskId || '')
+          const base = { callId, status, deskId }
 
           if (tool === 'board_write') {
-            const action = typeof args.action === 'string' ? args.action.trim() : ''
+            const action = cleanStr(args.action)
             if (BOARD_MUTATING_ACTIONS.has(action)) {
-              const taskObj = payload?.result?.task ?? payload?.task ?? null
-              const taskId = String(taskObj?.id || payload?.taskId || args.taskId || '')
-              const identifier = String(taskObj?.identifier || payload?.identifier || args.identifier || (looksLikeIdent(args.taskId) ? args.taskId : ''))
-              const title = String(taskObj?.title || payload?.title || args.title || '')
-              const stage = String(taskObj?.stage || payload?.stage || args.stage || '')
-              if (taskId || identifier || title || errMsg) {
-                rawList.push({
-                  key: callId || `board:${taskId || identifier}:${action}`,
-                  dedupeKey: taskId || identifier ? `board:${taskId || identifier}:${action}` : '',
-                  kind: 'board',
-                  status,
-                  callId,
-                  deskId: '',
-                  taskId,
-                  identifier,
-                  title,
-                  sessionId: '',
-                  memId: '',
-                  stage,
-                  action,
-                  detail: errMsg || stage || action,
-                  error: errMsg,
-                })
-              }
-            }
-          } else if (tool === 'cos_dispatch') {
-            const taskId = String(payload?.taskId || args.taskId || '')
-            const identifier = String(payload?.identifier || args.identifier || (looksLikeIdent(args.taskId) ? args.taskId : ''))
-            const title = String(payload?.title || args.title || '')
-            const targetSid = String(payload?.sessionId || '')
-            if (status !== 'stopped' && (taskId || identifier || title || targetSid || errMsg)) {
+              const result = payload?.result ?? payload
+              const batch = action === 'bulk_create' ? result?.created : action === 'bulk_update' ? result?.updated : null
+              const task = taskSnapshot(Array.isArray(batch) ? { task: batch[0] } : result, args)
+              const target = task.taskId || task.identifier
               rawList.push({
-                key: callId || `dispatch:${targetSid || taskId || identifier}`,
-                dedupeKey: targetSid || taskId || identifier ? `dispatch:${targetSid || taskId || identifier}` : '',
-                kind: 'dispatch',
-                status,
-                callId,
-                deskId: String(payload?.deskId || args.deskId || ''),
-                taskId,
-                identifier,
-                title,
-                sessionId: targetSid,
-                memId: '',
-                stage: '',
-                action: 'dispatch',
-                detail: errMsg || cleanStr(args.brief || args.prompt || payload?.cwd || '', 120),
-                error: errMsg,
+                ...base, ...task, kind: 'board', action,
+                key: callId || `board:${target}:${action}`,
+                dedupeKey: target && !batch ? `board:${target}:${action}` : '',
+                count: Array.isArray(batch) ? batch.length : 0,
+                sessionId: String(result?.sessionId || ''),
+                autoStarted: result?.autoStarted === true,
+                startFailed: Boolean(result?.autoStartError),
               })
             }
-          } else if (tool === 'cos_steer') {
-            const targetSid = String(payload?.sessionId || args.sessionId || '')
-            const taskId = String(payload?.taskId || args.taskId || '')
-            const identifier = String(payload?.identifier || args.identifier || (looksLikeIdent(args.taskId) ? args.taskId : ''))
-            const behavior = normalizeSteerBehavior(payload?.behavior ?? args.behavior)
-            const alreadyIdle = payload?.alreadyIdle === true
-            if (status !== 'stopped' && (targetSid || taskId || identifier || errMsg)) {
-              rawList.push({
-                key: callId || `steer:${targetSid || taskId}`,
-                dedupeKey: targetSid || taskId ? `steer:${targetSid || taskId}:${behavior}:${cleanStr(args.message || '', 40)}` : '',
-                kind: 'steer',
-                status,
-                callId,
-                deskId: String(payload?.deskId || ''),
-                taskId,
-                identifier,
-                title: String(payload?.title || ''),
-                sessionId: targetSid,
-                memId: '',
-                stage: '',
-                action: 'steer',
-                behavior,
-                alreadyIdle,
-                detail: errMsg || cleanStr(args.message || '', 120),
-                error: errMsg,
-              })
-            }
-          } else if (tool === 'cos_memorial') {
+          } else if (status !== 'stopped' && tool === 'cos_dispatch') {
+            const task = taskSnapshot(payload, args)
+            const sessionId = String(payload?.sessionId || '')
+            const target = sessionId || task.taskId || task.identifier
+            rawList.push({
+              ...base, ...task, kind: 'dispatch', sessionId,
+              key: callId || `dispatch:${target}`,
+              dedupeKey: target ? `dispatch:${deskId}:${target}` : '',
+              workerTier: settled ? normalizeResolvedTier(payload?.workerTier) : normalizeWorkerTier(args.workerTier),
+              modelSelection: normalizeModelSel(settled ? payload?.modelSelection : args.modelSelection),
+              workerTierFallback: payload?.workerTierFallback === true,
+              useWorktree: payload?.useWorktree,
+              branchName: cleanStr(payload?.branchName, 128),
+              roleId: cleanStr(payload?.roleId, 128),
+              bookkeepingPending: payload?.bookkeepingPending === true,
+              unknown: payload?.unknown === true,
+              code: payload?.code,
+            })
+          } else if (status !== 'stopped' && tool === 'cos_steer') {
+            const task = taskSnapshot(payload, args)
+            const sessionId = String(payload?.sessionId || args.sessionId || '')
+            rawList.push({
+              ...base, ...task, kind: 'steer', sessionId,
+              key: callId || `steer:${sessionId || task.taskId}:${rawList.length}`,
+              behavior: normalizeSteerBehavior(payload?.behavior ?? args.behavior),
+              alreadyIdle: payload?.alreadyIdle === true,
+              cancelled: payload?.cancelled === true,
+              prompted: payload?.prompted === true,
+              stopStatus: payload?.stopStatus,
+              sendStatus: payload?.sendStatus,
+              clearedCount: payload?.clearedCount,
+            })
+          } else if (status !== 'stopped' && tool === 'cos_memorial') {
             const memId = String(payload?.memId || '')
-            const title = String(args.title || '')
-            const linkedTask = String(payload?.linkedTask || args.taskId || '')
-            if (status !== 'stopped' && (memId || title || errMsg)) {
-              rawList.push({
-                key: callId || `memorial:${memId || title}`,
-                dedupeKey: memId ? `memorial:${memId}` : '',
-                kind: 'memorial',
-                status,
-                callId,
-                deskId: String(payload?.deskId || ''),
-                taskId: linkedTask,
-                identifier: looksLikeIdent(linkedTask) ? linkedTask : '',
-                title,
-                sessionId: '',
-                memId,
-                stage: '',
-                action: 'memorial',
-                detail: errMsg || cleanStr(args.summary || '', 120),
-                error: errMsg,
-              })
-            }
-          } else if (tool === 'cos_shift') {
-            const newSid = String(payload?.sessionId || '')
-            if (status !== 'stopped' && (newSid || status === 'running' || errMsg)) {
-              rawList.push({
-                key: callId || `shift:${newSid || 'pending'}`,
-                dedupeKey: newSid ? `shift:${newSid}` : '',
-                kind: 'shift',
-                status,
-                callId,
-                deskId: String(payload?.deskId || payload?.desk?.id || ''),
-                taskId: '',
-                identifier: '',
-                title: String(payload?.desk?.name || payload?.deskId || ''),
-                sessionId: newSid,
-                memId: '',
-                stage: '',
-                action: 'shift',
-                detail: errMsg || cleanStr(args.handoffNote || '', 120),
-                error: errMsg,
-              })
-            }
+            const display = resultDisplay(payload?.display, 'memorial', memId)
+            rawList.push({
+              ...base, kind: 'memorial', memId,
+              key: callId || `memorial:${memId || rawList.length}`,
+              dedupeKey: memId ? `memorial:${memId}` : '',
+              title: receiptTitle(display?.title || payload?.title || args.title),
+              related: payload?.linkedTask ? taskSnapshot(payload, args, true) : null,
+            })
+          } else if (status !== 'stopped' && tool === 'cos_shift') {
+            const sessionId = String(payload?.sessionId || '')
+            const display = resultDisplay(payload?.display, 'desk', deskId)
+            rawList.push({
+              ...base, kind: 'shift', sessionId,
+              key: callId || `shift:${sessionId || 'pending'}`,
+              dedupeKey: sessionId ? `shift:${sessionId}` : '',
+              title: receiptTitle(display?.deskName || display?.title || payload?.desk?.name),
+              handedOver: payload?.handedOverWorkers,
+              queued: payload?.carriedQueuedMessages,
+            })
           }
         }
 
@@ -951,13 +1526,11 @@ window.__ModuleLoader__.load({
       const deduped = []
       const idxByDedupe = new Map()
       for (const item of rawList) {
-        if (item.dedupeKey && idxByDedupe.has(item.dedupeKey)) {
-          const prevIdx = idxByDedupe.get(item.dedupeKey)
-          if (deduped[prevIdx].status !== 'ok' || item.status === 'ok') {
-            deduped[prevIdx] = item
-          }
+        const key = successfulReceipt(item) && item.dedupeKey
+        if (key && idxByDedupe.has(key)) {
+          deduped[idxByDedupe.get(key)] = item
         } else {
-          if (item.dedupeKey) idxByDedupe.set(item.dedupeKey, deduped.length)
+          if (key) idxByDedupe.set(key, deduped.length)
           deduped.push(item)
         }
       }
@@ -982,12 +1555,33 @@ window.__ModuleLoader__.load({
         const op = cleanRawStr(item.op, 32)
         if (!COS_ACTION_OPS.has(op)) return null
         const label = cleanRawStr(item.label, 120)
-        const base = { id, op, label }
+        const reason = cleanRawStr(item.reason, 180)
+        const group = cleanRawStr(item.group, 48)
+        const base = {
+          id,
+          op,
+          label,
+          hint: item.display?.v === 1 ? cleanStr(item.display.title, 160) : '',
+          ...(typeof item.recommended === 'boolean' ? { recommended: item.recommended } : {}),
+          ...(reason ? { reason } : {}),
+          ...(group ? { group } : {}),
+        }
         if (op === 'dispatch') {
           const taskId = cleanRawStr(item.taskId, 128)
           const identifier = cleanRawStr(item.identifier, 64)
           const title = cleanRawStr(item.title, 200)
           if (!taskId && !identifier && !title) return null
+          const rawTier = cleanRawStr(item.workerTier, 16).toLowerCase()
+          if (rawTier && rawTier !== 'default' && rawTier !== 'fast') return null
+          let modelSelection = null
+          if (item.modelSelection !== undefined && item.modelSelection !== null) {
+            modelSelection = normalizeModelSel(item.modelSelection)
+            if (!modelSelection) return null
+          }
+          const skills = Array.isArray(item.skills)
+            ? item.skills.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()).slice(0, 16)
+            : undefined
+          const watch = item.watch === 'notify' ? 'notify' : (item.watch === 'inbox' ? 'inbox' : '')
           actions.push({
             ...base,
             taskId,
@@ -996,8 +1590,21 @@ window.__ModuleLoader__.load({
             description: cleanRawStr(item.description, 4000),
             projectId: cleanRawStr(item.projectId ?? item.project, 128),
             brief: cleanRawStr(item.brief ?? item.prompt, 4000),
+            priority: cleanRawStr(item.priority, 16),
+            ...(watch ? { watch } : {}),
             ...(typeof item.useWorktree === 'boolean' ? { useWorktree: item.useWorktree } : {}),
+            ...(item.force === true ? { force: true } : {}),
+            ...(item.allowDuplicate === true ? { allowDuplicate: true } : {}),
             branchName: cleanRawStr(item.branchName, 128),
+            baseRef: cleanRawStr(item.baseRef, 128),
+            roleId: cleanRawStr(item.roleId, 128),
+            readPaths: item.readPaths,
+            writePaths: item.writePaths,
+            recommendedWorkerTier: normalizeWorkerTier(item.recommendedWorkerTier),
+            workerTierReason: cleanRawStr(item.workerTierReason, 32),
+            ...(skills !== undefined ? { skills } : {}),
+            ...(rawTier ? { workerTier: rawTier } : {}),
+            ...(modelSelection ? { modelSelection } : {}),
           })
         } else if (op === 'mark_done') {
           const taskId = cleanRawStr(item.taskId, 128)
@@ -1023,7 +1630,12 @@ window.__ModuleLoader__.load({
           if (behavior !== 'interrupt' && !message) return null
           actions.push({ ...base, sessionId, taskId, identifier, message, behavior })
         } else if (op === 'shift') {
-          actions.push({ ...base, handoffNote: cleanRawStr(item.handoffNote, 400) })
+          const modelSelection = normalizeModelSel(item.modelSelection)
+          actions.push({
+            ...base,
+            handoffNote: cleanRawStr(item.handoffNote, 400),
+            ...(modelSelection ? { modelSelection } : {}),
+          })
         } else if (op === 'run_routine') {
           const routineId = cleanRawStr(item.routineId, 128)
           if (!routineId) return null
@@ -1037,6 +1649,7 @@ window.__ModuleLoader__.load({
           const key = cleanRawStr(item.key ?? item.scheduleKey, 64)
           const title = cleanRawStr(item.title, 120)
           const cron = cleanRawStr(item.cron, 120)
+          const timeZone = cleanRawStr(item.timeZone ?? item.time_zone, 64)
           const prompt = cleanRawStr(item.prompt, 4000)
           if (!scheduleId && !key && !title) return null
           actions.push({
@@ -1045,6 +1658,7 @@ window.__ModuleLoader__.load({
             key,
             title,
             cron,
+            timeZone,
             prompt,
             ...(typeof item.active === 'boolean' ? { active: item.active } : {}),
           })
@@ -1065,15 +1679,24 @@ window.__ModuleLoader__.load({
           const loopId = cleanRawStr(item.loopId, 48)
           const name = cleanRawStr(item.name ?? item.title, 80)
           const cron = cleanRawStr(item.cron, 120)
+          const timeZone = cleanRawStr(item.timeZone ?? item.time_zone, 64)
           const mode = cleanRawStr(item.mode, 32)
           if (!loopId && !name) return null
+          const maxDispatchesPerRun = typeof item.maxDispatchesPerRun === 'number' && Number.isInteger(item.maxDispatchesPerRun)
+            ? item.maxDispatchesPerRun
+            : undefined
+          const playbookContent = typeof item.playbookContent === 'string' ? item.playbookContent.slice(0, 4000) : ''
           actions.push({
             ...base,
             loopId,
             name,
             cron,
+            timeZone,
             mode,
             ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+            ...(typeof item.requireWorktree === 'boolean' ? { requireWorktree: item.requireWorktree } : {}),
+            ...(maxDispatchesPerRun !== undefined ? { maxDispatchesPerRun } : {}),
+            ...(playbookContent ? { playbookContent } : {}),
             ...(Array.isArray(item.allowedProjects) ? { allowedProjects: item.allowedProjects.filter(p => typeof p === 'string' && p.trim()).slice(0, 16) } : {}),
           })
         } else if (op === 'toggle_loop') {
@@ -1097,9 +1720,13 @@ window.__ModuleLoader__.load({
     }
 
     const STREAM_ACTION_FIELDS = new Set([
-      'id', 'op', 'label', 'taskId', 'identifier', 'title', 'name', 'stage', 'statusId',
+      'id', 'op', 'label', 'reason', 'group', 'taskId', 'identifier', 'title', 'name', 'stage', 'statusId',
       'sessionId', 'routineId', 'memId', 'scheduleId', 'key', 'scheduleKey', 'loopId', 'mode',
-      'cron', 'branchName', 'brief', 'prompt', 'message', 'behavior', 'handoffNote',
+      'cron', 'timeZone', 'projectId', 'project', 'branchName', 'baseRef', 'priority', 'watch',
+      'workerTier', 'recommendedWorkerTier', 'roleId', 'message', 'behavior', 'handoffNote',
+    ])
+    const STREAM_BOOL_FIELDS = new Set([
+      'recommended', 'useWorktree', 'active', 'enabled', 'requireWorktree', 'force', 'allowDuplicate',
     ])
 
     const readJsonString = (src, start) => {
@@ -1141,13 +1768,20 @@ window.__ModuleLoader__.load({
 
     const normalizeStreamAction = (raw, partial) => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+      const skills = Array.isArray(raw.skills)
+        ? raw.skills.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()).slice(0, 16)
+        : undefined
       const item = {
         id: cleanRawStr(raw.id, 64),
         op: cleanRawStr(raw.op, 32),
         label: cleanRawStr(raw.label, 120),
+        ...(typeof raw.recommended === 'boolean' ? { recommended: raw.recommended } : {}),
+        reason: cleanRawStr(raw.reason, 180),
+        group: cleanRawStr(raw.group, 48),
         taskId: cleanRawStr(raw.taskId, 128),
         identifier: cleanRawStr(raw.identifier, 64),
         title: cleanRawStr(raw.title, 200),
+        projectId: cleanRawStr(raw.projectId ?? raw.project, 128),
         stage: cleanRawStr(raw.stage, 64),
         statusId: cleanRawStr(raw.statusId, 128),
         sessionId: cleanRawStr(raw.sessionId, 128),
@@ -1160,12 +1794,23 @@ window.__ModuleLoader__.load({
         mode: cleanRawStr(raw.mode, 32),
         cron: cleanRawStr(raw.cron, 120),
         branchName: cleanRawStr(raw.branchName, 128),
+        baseRef: cleanRawStr(raw.baseRef, 128),
+        ...(typeof raw.useWorktree === 'boolean' ? { useWorktree: raw.useWorktree } : {}),
+        ...(skills !== undefined ? { skills } : {}),
+        workerTier: normalizeWorkerTier(raw.workerTier),
+        recommendedWorkerTier: normalizeWorkerTier(raw.recommendedWorkerTier),
+        roleId: cleanRawStr(raw.roleId, 128),
+        ...(normalizeModelSel(raw.modelSelection) ? { modelSelection: normalizeModelSel(raw.modelSelection) } : {}),
         ...(typeof raw.active === 'boolean' ? { active: raw.active } : {}),
         ...(typeof raw.enabled === 'boolean' ? { enabled: raw.enabled } : {}),
-        brief: cleanRawStr(raw.brief ?? raw.prompt, 300),
-        message: cleanRawStr(raw.message, 300),
+        timeZone: cleanRawStr(raw.timeZone, 64),
+        priority: cleanRawStr(raw.priority, 16),
+        watch: cleanRawStr(raw.watch, 16),
+        force: raw.force === true,
+        allowDuplicate: raw.allowDuplicate === true,
+        message: Boolean(cleanRawStr(raw.message)),
         behavior: normalizeSteerBehavior(raw.behavior),
-        handoffNote: cleanRawStr(raw.handoffNote, 300),
+        handoffNote: Boolean(cleanRawStr(raw.handoffNote)),
         partial: Boolean(partial),
       }
       const hasAny = Boolean(
@@ -1194,8 +1839,30 @@ window.__ModuleLoader__.load({
               while (j < slice.length && /\s/.test(slice[j])) j += 1
               if (slice[j] === '"') {
                 const val = readJsonString(slice, j)
-                if (STREAM_ACTION_FIELDS.has(str.value)) out[str.value] = val.value
+                if (val.closed && STREAM_ACTION_FIELDS.has(str.value)) out[str.value] = val.value
                 i = val.end
+              } else if (STREAM_BOOL_FIELDS.has(str.value)) {
+                if (slice.startsWith('true', j) && (j + 4 >= slice.length || /[\s,}\]]/.test(slice[j + 4]))) {
+                  out[str.value] = true
+                  i = j + 4
+                } else if (slice.startsWith('false', j) && (j + 5 >= slice.length || /[\s,}\]]/.test(slice[j + 5]))) {
+                  out[str.value] = false
+                  i = j + 5
+                }
+              } else if (str.value === 'skills' && slice[j] === '[') {
+                const arr = []
+                let k = j + 1
+                while (k < slice.length && slice[k] !== ']') {
+                  if (slice[k] === '"') {
+                    const elem = readJsonString(slice, k)
+                    if (elem.closed && elem.value.trim()) arr.push(elem.value.trim())
+                    k = elem.end
+                    continue
+                  }
+                  k += 1
+                }
+                if (arr.length > 0 || slice[k] === ']') out.skills = arr
+                i = slice[k] === ']' ? k + 1 : k
               }
             }
           }
@@ -1297,7 +1964,7 @@ window.__ModuleLoader__.load({
 
     const receiptListSig = list => {
       if (!list || list.length === 0) return ''
-      return list.map(r => `${r.key}|${r.kind}|${r.status}|${r.sessionId}|${r.taskId}|${r.identifier}|${r.memId}|${r.title}|${r.detail}|${r.error}`).join('\n')
+      return JSON.stringify(list)
     }
 
     function createChatViews(api) {
@@ -1306,13 +1973,52 @@ window.__ModuleLoader__.load({
         extractToolText, wrapTip, colorDot, isFn, isComp, isStr,
         IconCompass, IconShift, IconBoardMini,
         useLocaleRev, useSlice, useRowContextMenu,
-        findViewBySession, findViewById,
-        refresh, openSession, navigatePanel, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
-        openDeskChat, triggerShift, togglePauseDesk, runTaskAction, registerChatLocale, bindChatLocale,
+        findViewBySession,
+        refresh, loadModelCatalog, openSession, navigatePanel, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
+        openDeskChat, triggerShift, togglePauseDesk, registerChatLocale, bindChatLocale,
       } = api
 
       registerChatLocale(CHAT_NS, CHAT_COPY)
       const ct = bindChatLocale(CHAT_NS)
+      let cachedChatCatalog = null
+
+      function useChatModelCatalog(enabled = true) {
+        const [catalog, setCatalog] = React.useState(cachedChatCatalog)
+        React.useEffect(() => {
+          if (!enabled || cachedChatCatalog || typeof loadModelCatalog !== 'function') return undefined
+          let alive = true
+          void loadModelCatalog().then(val => {
+            if (!alive || !val) return
+            const parsed = parseModelCatalog(val)
+            cachedChatCatalog = parsed
+            setCatalog(parsed)
+          }).catch(() => {})
+          return () => { alive = false }
+        }, [enabled])
+        return cachedChatCatalog ?? catalog
+      }
+
+      const tierLabelOf = tier => (tier === 'fast' ? ct('wtFast') : (tier === 'custom' ? ct('wtCustom') : ct('wtDefault')))
+      const modelLabelOf = (sel, catalog) => formatModelSel(sel, catalog) || formatModelSel(catalog?.fallback, catalog) || ct('wtWsDef')
+      const modelTitleOf = (sel, fallback) => {
+        const raw = formatModelRaw(sel)
+        if (fallback) return raw ? `${raw} · ${ct('wtFallback')}` : ct('wtFallback')
+        return raw || ct('wtWsDef')
+      }
+
+      const dispatchModelInfo = (item, desk, result, pending, catalog) => {
+        const { tier, modelSelection, fallback } = pending ? resolveClientDispatchTier(item, desk) : {
+          tier: normalizeResolvedTier(result?.workerTier),
+          modelSelection: normalizeModelSel(result?.modelSelection),
+          fallback: result?.workerTierFallback === true,
+        }
+        if (!tier && !modelSelection && !fallback) return null
+        const tierLabel = fallback ? ct('wtFbTag') : tier && tierLabelOf(tier)
+        const model = pending ? modelLabelOf(modelSelection, catalog) : formatModelSel(modelSelection)
+        const label = [tierLabel, model].filter(Boolean).join(' · ')
+        const title = pending || modelSelection || fallback ? modelTitleOf(modelSelection, fallback) : undefined
+        return { tier, modelSelection, fallback, label, title }
+      }
 
       const mkLinkBtn = (label, onClick) => h('button', {
         type: 'button',
@@ -1332,63 +2038,227 @@ window.__ModuleLoader__.load({
         return COS_ACTION_OPS.has(it.op) ? ct(`acOp_${it.op}`) : (it.op || '…')
       }
 
-      const formatActionLabel = (it, tr, deskName, deskId) => {
-        if (it.label) return it.label
-        if (it.op === 'dispatch') return [it.identifier || it.taskId, it.title].filter(Boolean).join(' · ') || ct('acOp_dispatch')
-        if (it.op === 'mark_done') return it.identifier || it.taskId || ct('acOp_mark_done')
-        if (it.op === 'set_stage') {
-          const targetStage = stageLabel(tr, it.stage) || it.stage || it.statusId
-          return targetStage ? `${it.identifier || it.taskId} → ${targetStage}` : (it.identifier || it.taskId || ct('acOp_set_stage'))
+      const displayQueue = new Map()
+      const enqueueDisplay = (sessionId, cardId, deliver) => {
+        let batch = displayQueue.get(sessionId)
+        if (!batch) {
+          batch = new Map()
+          displayQueue.set(sessionId, batch)
+          void Promise.resolve().then(async () => {
+            displayQueue.delete(sessionId)
+            const ids = [...batch.keys()]
+            for (let i = 0; i < ids.length; i += 32) {
+              const cardIds = ids.slice(i, i + 32).filter(id => batch.get(id)?.size)
+              if (!cardIds.length) continue
+              let cards
+              try {
+                const data = await api.fetchJson('/chief-of-staff/action-displays', {
+                  method: 'POST', readOnly: true, body: { sessionId, cardIds },
+                })
+                cards = data?.cards
+              } catch (err) {
+                if (err?.status === 403) cards = Object.fromEntries(cardIds.map(id => [id, { code: 'forbidden' }]))
+              }
+              for (const id of cardIds) {
+                for (const notify of batch.get(id)) notify(cards?.[id] ?? null)
+              }
+            }
+          })
         }
-        if (it.op === 'steer') {
-          return it.identifier || it.taskId || (it.sessionId ? shortSid(it.sessionId) : formatActionOpLabel(it))
-        }
-        if (it.op === 'shift') return deskName || deskId || ct('acOp_shift')
-        if (it.op === 'run_routine') return it.routineId || ct('acOp_run_routine')
-        if (it.op === 'open_memorial') return it.memId || ct('acOp_open_memorial')
-        if (it.op === 'upsert_schedule') return it.title || it.key || it.scheduleId || ct('acOp_upsert_schedule')
-        if (it.op === 'toggle_schedule') return it.key || it.scheduleId || ct('acOp_toggle_schedule')
-        if (it.op === 'upsert_loop') return it.name || it.title || it.loopId || ct('acOp_upsert_loop')
-        if (it.op === 'toggle_loop') return it.loopId || ct('acOp_toggle_loop')
-        if (it.op === 'delete_loop') return it.loopId || ct('acOp_delete_loop')
-        return it.title || it.identifier || it.taskId || it.op || '…'
+        if (!batch.has(cardId)) batch.set(cardId, new Set())
+        batch.get(cardId).add(deliver)
+        return () => { batch.get(cardId).delete(deliver) }
       }
 
-      const formatActionDetail = (it, tr) => {
+      function useActionDisplays(sessionId, cardId, deskCtx, needsLookup, phase) {
+        const [revision, setRevision] = React.useState(0)
+        const [result, setResult] = React.useState(null)
+        const request = React.useMemo(() => (
+          needsLookup && sessionId && cardId
+            ? { sessionId, cardId, deskId: deskCtx.fromId }
+            : null
+        ), [sessionId, cardId, deskCtx.fromId, deskCtx.live, needsLookup, phase, revision])
+        React.useEffect(() => {
+          if (!request) return
+          return enqueueDisplay(request.sessionId, request.cardId, card => {
+            setResult({ request, card: request.deskId && card?.deskId && card.deskId !== request.deskId ? null : card })
+          })
+        }, [request])
+        return {
+          card: request && result?.request === request ? result.card : null,
+          loading: Boolean(request && result?.request !== request),
+          reload: () => setRevision(n => n + 1),
+        }
+      }
+
+      function useActionDesk(deskId, sessionId) {
+        return useSlice(s => {
+          const live = getLiveIndex(s.desks)
+          const owner = sessionId && findViewBySession(s, sessionId, true)?.desk?.id
+          const id = deskId || (sessionId ? owner || s.defaultDeskId : '')
+          const forbidden = Boolean(owner && deskId && deskId !== owner)
+          const desk = !forbidden && id ? live.view(id)?.desk : null
+          return {
+            live, name: desk?.name || '', fromId: id || '', desk, forbidden, loaded: s.loaded,
+            missing: Boolean(!forbidden && s.loaded && deskId && !desk),
+            skillsHint: Array.isArray(desk?.skillsHint) ? desk.skillsHint : EMPTY_ARR,
+            allBoardProjects: s.allBoardProjects ?? EMPTY_ARR,
+            allBoardStages: s.allBoardStages ?? EMPTY_ARR,
+            defaultWorkerModelSelection: desk?.defaultWorkerModelSelection ?? null,
+            fastWorkerModelSelection: desk?.fastWorkerModelSelection ?? null,
+          }
+        })
+      }
+
+      const actionKind = it => {
+        if (it.op === 'steer') return 'Worker'
+        if (it.op === 'run_routine') return 'Routine'
+        if (it.op === 'open_memorial') return 'Memorial'
+        if (it.op === 'shift') return 'Desk'
+        if (it.op.endsWith('_schedule')) return 'Schedule'
+        if (it.op.endsWith('_loop')) return 'Loop'
+        return 'Task'
+      }
+
+      const ACTION_PATH = /(?:^|[\s"'(\x60=：:])(?:[a-z]:[\\/]|~?\/[^\s/]|\\\\)|:\/\/|(?:^|\s)at .+:\d+:\d+/i
+      const ACTION_SECRET = /-----BEGIN |(?:api[_-]?key|token|secret|password|authorization|密码|密钥)\s*[:=：]|\bbearer\s+|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\./i
+      const ACTION_INSTRUCTION = /\{\{|\$\{|<\||<\/?(?:system|assistant|user|prompt|instructions?)>|(?:system|user|assistant|developer|prompt)\s*:|ignore (?:all |the )?(?:previous|prior)|(?:忽略|无视).{0,8}(?:指令|提示)|(?:你是|你必须|请执行)|\x60{3}/i
+      const actionText = value => {
+        if (typeof value !== 'string' || /[\r\n]/.test(value)) return ''
+        const text = value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
+        return ACTION_PATH.test(text) || ACTION_SECRET.test(text) || ACTION_INSTRUCTION.test(text) ? '' : cleanStr(text, 160)
+      }
+      const parts = (...values) => [...new Set(values.filter(Boolean))].join(' · ')
+      const change = (from, to) => from && to && from !== to ? from + ' → ' + to : to || from || ''
+      const actionValue = (key, value) => tf(ct, 'ad' + key, { value })
+      const actionGroup = (info, group) => !group ? '' : !info.multiGroup ? ct('acGroupSingle')
+        : tf(ct, 'acGroupNamed', { group: tf(ct, 'adGroup', { n: info.groups.indexOf(group) + 1 }) })
+      const actionError = code => ({
+        missing: ct('adMissing'), unavailable: ct('adUnavailable'), forbidden: ct('adForbidden'),
+        desk_missing: ct('adDeskMissing'), conflict: ct('adConflict'), changed: ct('adChanged'),
+      })[code] || ct('adO_failed')
+      const launchWarning = result => result?.bookkeepingPending ? ct('acPendingRecord')
+        : result?.code === 'dispatch_precondition_failed' ? parts(ct('acPrecondition'), result.taskId &&
+          tf(ct, 'acReuseTask', { id: result.identifier || result.taskId }))
+          : result?.unknown || result?.code === 'dispatch_outcome_unknown' ? ct('acDispatchUnknown') : ''
+      const suggestedTier = info => {
+        const tier = normalizeWorkerTier(info?.recommendedWorkerTier)
+        return tier ? parts(tierLabelOf(tier), trLookup(ct, 'acTier_', info.workerTierReason)) : ''
+      }
+      const actionState = enabled => typeof enabled === 'boolean' ? ct(enabled ? 'adOn' : 'adOff') : ''
+      const actionMode = mode => mode === 'autonomy_l2' ? ct('acLoopL2') : mode === 'report_only' ? ct('acLoopReport') : ''
+      const actionFlags = it => parts(
+        it.force && ct('adForce'), it.allowDuplicate && ct('adDuplicate'),
+        !it.taskId && !it.identifier && trLookup(ct, 'adP_', it.priority),
+        it.watch === 'notify' ? ct('adNotify') : it.watch === 'inbox' ? ct('adInbox') : '',
+      )
+      const actionTime = (raw, kind, zone) => {
+        if (!raw) return ''
+        let value = actionText(raw)
+        if (!value) return ''
+        if (kind === 'daily') value = actionValue('Daily', value)
+        else if (kind === 'weekly') value = actionValue('Weekly', value)
+        else if (kind === 'every' || kind === 'after') value = actionValue(kind === 'every' ? 'Every' : 'After', value)
+        else if (kind === 'cron') {
+          const daily = /^(\d\d?) (\d\d?) \* \* \*$/.exec(value)
+          const mins = /^\*\/(\d+) \* \* \* \*$/.exec(value)
+          const hours = /^0 \*\/(\d+) \* \* \*$/.exec(value)
+          if (daily) value = actionValue('Daily', daily[2].padStart(2, '0') + ':' + daily[1].padStart(2, '0'))
+          else if (mins) value = actionValue('Minutes', mins[1])
+          else if (hours) value = actionValue('Hours', hours[1])
+          else if (value === '* * * * *') value = ct('adMinute')
+          else if (value === '0 * * * *') value = ct('adHourly')
+        }
+        return [value, zone].filter(Boolean).join(' ')
+      }
+      const nextActionTime = d => {
+        if (!(d.nextRunAt > 0)) return ''
+        try {
+          return actionValue('Next', new Date(d.nextRunAt).toLocaleString(undefined, {
+            month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: d.timezone || undefined, timeZoneName: 'short',
+          }))
+        } catch { return '' }
+      }
+
+      const liveAction = (it, ctx, known) => {
+        if (!ctx.desk || it.partial) return null
+        const deskId = ctx.fromId
+        const view = ctx.live.view(deskId)
+        const kind = actionKind(it)
+        if (kind === 'Desk') return { title: ctx.name, id: deskId }
+        if (kind === 'Memorial') return null
+        if (kind === 'Loop') {
+          const row = view?.loops?.find(r => r.id === (known?.id || it.loopId))
+          return row && { id: row.id, title: row.name, enabled: row.enabled, mode: row.mode, scheduleId: row.scheduleId }
+        }
+        if (kind === 'Schedule') {
+          const id = known?.id || it.scheduleId
+          const row = view?.schedules?.find(r => (id ? r.id === id : it.key && r.key === it.key))
+          if (row && (!it.key || it.key === row.key)) return { id: row.id, title: row.title, enabled: row.active, loopId: row.loopId }
+          return null
+        }
+        if (kind === 'Routine') {
+          const row = view?.buckets?.dueRoutines?.find(r => r.id === it.routineId)
+          return row && { id: row.id, title: row.title }
+        }
+        const worker = kind === 'Worker'
+        const row = ctx.live.task({
+          deskId, taskId: (worker ? known?.taskId : known?.id) || it.taskId,
+          identifier: known?.identifier || it.identifier, projectId: known?.projectId,
+          sessionId: worker ? known?.id || it.sessionId : '',
+        })
+        if (!row) return null
+        const stages = api.stagesForProject(ctx.allBoardStages, row.projectId)
+        const target = it.op === 'mark_done' ? stages.find(s => s.category === 'completed')
+          : stages.find(s => s.id === it.statusId) || stages.find(s => it.stage &&
+            [s.name, s.category].some(v => v?.toLowerCase() === it.stage.toLowerCase()))
+        return {
+          id: worker ? row.sessionId : row.taskId, title: row.title, identifier: row.identifier,
+          projectName: row.projectName, stageName: row.stage, state: row.state,
+          statusId: row.statusId, targetStageName: target?.name, targetStatusId: target?.id,
+        }
+      }
+
+      const actionSummary = (it, d, tr, intent) => {
+        const project = d.projectName
+        if (it.op === 'set_stage' || it.op === 'mark_done') {
+          const from = stageLabel(tr, d.stageName)
+          const to = stageLabel(tr, d.targetStageName)
+          if (!intent) return parts(project, from)
+          return parts(project, d.statusId && d.statusId === d.targetStatusId && from
+            ? actionValue('Already', from) : change(from, to || ct('adWaitStage')))
+        }
         if (it.op === 'dispatch') {
-          const parts = []
-          if (it.label && (it.identifier || it.taskId)) parts.push(it.identifier || it.taskId)
-          if (it.useWorktree) parts.push(it.branchName ? `worktree:${it.branchName}` : 'worktree')
-          if (it.brief) parts.push(cleanStr(it.brief, 110))
-          return parts.join(' · ')
+          const isolated = d.useWorktree ?? (intent ? it.useWorktree : undefined)
+          return parts(intent && d.isNew && ct('adNewTask'), project || (intent && ct('adWaitProject')),
+            isolated === true ? ct('acExpWtIso') : isolated === false ? ct('acExpWtMain') : intent && ct('adWaitWorkspace'),
+            actionText(d.workspaceName), isolated && actionText(d.branchName),
+            actionText(d.roleId || (intent && it.roleId)),
+            isolated && actionText(d.baseRef) && tf(ct, 'acExpBaseRef', { ref: actionText(d.baseRef) }),
+            intent && d.workspaceConflict && ct('adConflictDir'), intent && actionFlags(it))
         }
-        if (it.op === 'set_stage' && it.label) return [it.identifier || it.taskId, stageLabel(tr, it.stage) || it.stage || it.statusId].filter(Boolean).join(' → ')
-        if (it.op === 'mark_done' && it.label) return it.identifier || it.taskId
         if (it.op === 'steer') {
-          const bh = normalizeSteerBehavior(it.behavior)
-          const msgText = cleanStr(it.message, 110)
-          if (msgText) return msgText
-          if (bh === 'interrupt') return ct('acSteerPureAbort')
-          return ''
+          return parts(project, d.id && actionValue('SessionCode', shortSid(d.id)),
+            intent && (trLookup(ct, 'adS_', d.state) || ct('adUnknown')),
+            intent && it.behavior === 'interrupt' && ct(it.message ? 'adAndSend' : 'acSteerPureAbort'))
         }
-        if (it.op === 'shift') return cleanStr(it.handoffNote || '', 110)
-        if (it.op === 'run_routine' && it.label) return it.routineId
-        if (it.op === 'open_memorial' && it.label) return it.memId
-        if (it.op === 'upsert_schedule') return [it.key, it.cron].filter(Boolean).join(' · ')
-        if (it.op === 'toggle_schedule') {
-          const stateTxt = typeof it.active === 'boolean' ? ct(it.active ? 'acSchResume' : 'acSchPause') : ''
-          return [stateTxt, it.scheduleId].filter(Boolean).join(' · ')
-        }
-        if (it.op === 'upsert_loop') {
-          const modeTxt = it.mode === 'autonomy_l2' ? ct('acLoopL2') : (it.mode ? ct('acLoopReport') : '')
-          const projTxt = Array.isArray(it.allowedProjects) && it.allowedProjects.length > 0 ? it.allowedProjects.join(', ') : ''
-          return [modeTxt, it.cron, projTxt].filter(Boolean).join(' · ')
-        }
-        if (it.op === 'toggle_loop') {
-          return typeof it.enabled === 'boolean' ? ct(it.enabled ? 'acSchResume' : 'acSchPause') : ''
-        }
-        if (it.op === 'delete_loop' && it.label) return it.loopId
-        return ''
+        if (it.op === 'shift') return intent ? parts(change(d.deskName || d.title, ct('adNewSession')), ct(it.handoffNote ? 'adWithNote' : 'adWithoutNote')) : ''
+        if (it.op === 'run_routine') return parts(project, intent && typeof d.autoStart === 'boolean' && ct(d.autoStart ? 'adAuto' : 'adNoAuto'))
+        if (it.op === 'open_memorial') return parts(trLookup(ct, 'adS_', d.state), actionText(d.summary))
+        const save = it.op.startsWith('upsert_')
+        const remove = it.op === 'delete_loop'
+        const timing = actionTime(d.timing, d.timingKind, d.timezone)
+        const target = intent && save && actionTime(d.targetTiming || it.cron, d.targetTimingKind || 'cron', d.targetTimezone || it.timeZone || d.timezone)
+        const state = actionState(d.enabled)
+        const next = intent && !remove && actionState(d.targetEnabled ?? it.active ?? it.enabled)
+        const sync = d.loopId && it.op.endsWith('_schedule') ? ct('adSyncLoop')
+          : d.scheduleId && it.op.endsWith('_loop') ? ct('adSyncSchedule') : ''
+        return parts(intent && save && typeof d.isNew === 'boolean' && ct(d.isNew ? 'adCreate' : 'adUpdate'),
+          intent && save && d.targetTitle !== d.title && actionText(d.targetTitle),
+          change(state, next), intent && (remove ? parts(d.scheduleId && ct('adRemoveSchedule'), ct('adKeep')) : sync),
+          change(timing, target), !remove && nextActionTime(d),
+          change(actionMode(d.mode), intent && actionMode(d.targetMode || it.mode)),
+          change(d.projectNames?.join(', '), intent && d.targetProjectNames?.join(', ')))
       }
 
       function ContextNoticeRow({ role, node, defaultModel, disclosure, inBatch, sessionId, renderFactorySlot, t: stT }) {
@@ -1397,8 +2267,8 @@ window.__ModuleLoader__.load({
         const payload = node?.source ? node : node?.data
         const notice = React.useMemo(() => parseCosContextNotice(payload), [payload])
         const deskCtx = useSlice(s => ({
-          name: notice?.deskId ? (findViewById(s, notice.deskId)?.desk?.name || '') : '',
-          fromId: notice?.deskId || findViewBySession(s, sessionId)?.desk?.id || '',
+          name: notice?.deskId ? (getLiveIndex(s.desks).view(notice.deskId)?.desk?.name || '') : '',
+          fromId: notice?.deskId || findViewBySession(s, sessionId, true)?.desk?.id || '',
         }))
         if (!notice || !isFn(renderFactorySlot)) return null
 
@@ -1462,35 +2332,14 @@ window.__ModuleLoader__.load({
         if (sourceTagLabel && statusKind !== 'source') metadata.push({ label: ct('ntSrc'), value: sourceTagLabel })
         if (tierTagLabel && statusKind !== 'tier') metadata.push({ label: ct('ntTier'), value: tierTagLabel })
 
-        let summary = ''
-        if (items.length === 1) {
-          const only = items[0]
-          summary = only.identifier && only.title && only.title !== only.identifier
-            ? `${only.identifier} · ${only.title}`
-            : (only.title || only.identifier)
-        } else if (items.length > 1) {
-          const refs = [...new Set(items.map(it => it.identifier || cleanStr(it.title, 24)).filter(Boolean))].slice(0, 3)
-          if (statusKind === 'attn' || statusKind === 'count') {
-            summary = refs.join('、') || (urgentCount > 0 ? tf(ct, 'ntCount', { n: items.length }) : '')
-          } else {
-            const head = tf(ct, 'ntCount', { n: items.length })
-            summary = refs.length > 0 ? `${head} · ${refs.join('、')}` : head
-          }
-        } else if (notice.handoffNote) {
-          summary = cleanStr(notice.handoffNote, 90)
-        } else if (notice.allClear) {
-          summary = ct('ntClear')
-        } else if (notice.scopedProjects) {
-          summary = cleanStr(notice.scopedProjects, 80)
-        } else {
-          summary = notice.sourceSummary || ct('ntEmpty')
-        }
+        const hasTaskLink = it => looksLikeIdent(it.identifier)
+          && !['desk_mail', 'router_event', 'paseo_event', 'loop_playbook', 'routine_due'].includes(it.kind)
 
         const openNoticeItem = it => {
           if (it.kind === 'loop_playbook' && it.playbookPath) openDeskPanel(notice.deskId || fromDeskId || null, null, 'wiki', it.playbookPath)
           else if (it.sessionId) openSession(it.sessionId, fromDeskId)
           else if (it.kind === 'routine_due' && it.identifier) openBoardRoutine({ routineId: it.identifier }, sessionId)
-          else if (it.identifier) openBoardTask({ identifier: it.identifier }, sessionId)
+          else if (hasTaskLink(it)) openBoardTask({ identifier: it.identifier }, sessionId)
           else if (notice.deskId) openDeskPanel(notice.deskId)
         }
 
@@ -1508,7 +2357,7 @@ window.__ModuleLoader__.load({
             quickAction = { id: 'cos-worker', label: tr('opWrk'), icon: 'agent', onClick: () => openSession(only.sessionId, fromDeskId) }
           } else if (only.kind === 'routine_due' && only.identifier) {
             quickAction = { id: 'cos-routine', label: ct('ntOpenRt'), icon: 'schedule', onClick: () => openBoardRoutine({ routineId: only.identifier }, sessionId) }
-          } else if (only.identifier) {
+          } else if (hasTaskLink(only)) {
             quickAction = { id: 'cos-task', label: ct('ntOpenTask'), icon: 'goal', onClick: () => openBoardTask({ identifier: only.identifier }, sessionId) }
           }
         } else if (notice.kind === 'shift_handoff' && notice.wikiIndex) {
@@ -1521,14 +2370,39 @@ window.__ModuleLoader__.load({
         }
 
         const formatItemDetail = it => {
-          if (!it.detail) return ''
           if (it.kind === 'loop_playbook') return it.detail === 'autonomy_l2' ? ct('ntLoopL2') : ct('ntLoopReport')
-          if (it.kind === 'needs_attention') return trLookup(tr, 'rs_', it.detail) || tr('attn')
+          if (it.kind === 'desk_mail') return trLookup(ct, 'tvMail_', it.detail) || ct('ntSrcDeskMail')
+          if (it.kind === 'needs_attention') return it.detail === 'needs_attention' ? tr('attn') : trLookup(tr, 'rs_', it.detail) || tr('attn')
           if (it.kind === 'running') return tr('run')
-          if (it.kind === 'ready') return tr('stRd')
+          if (it.kind === 'ready' || it.kind === 'turn_ready') return tr('stRd')
           if (it.kind === 'routine_due') return tr('kd_routine_due')
           if (it.kind === 'retro_candidate') return trLookup(tr, 'rr_', it.detail) || tr('rTag')
-          return stageLabel(tr, it.detail) || trLookup(tr, 'kd_', it.detail) || it.detail
+          if (it.kind === 'awaiting_review' || it.kind === 'no_session') return stageLabel(tr, it.detail) || tr('idle')
+          if (it.status === 'error') return tr('rs_error')
+          if (it.status === 'warning') return tr('attn')
+          if (it.status === 'done') return ct('rcLiveDone')
+          return trLookup(tr, 'kd_', it.detail)
+        }
+
+        let summary
+        if (items.length) {
+          const priority = { error: 4, warning: 3, ongoing: 2, done: 1, idle: 0 }
+          const first = items.reduce((best, item) => priority[item.status] > priority[best.status] ? item : best)
+          const brief = cleanStr(first.title || first.identifier, 64)
+          summary = [
+            brief,
+            items.length === 1 && first.identifier !== brief && looksLikeIdent(first.identifier) ? first.identifier : '',
+            formatItemDetail(first),
+            items.length > 1 ? tf(ct, 'ntMore', { n: items.length - 1 }) : '',
+          ].filter(Boolean).join(' · ')
+        } else if (notice.handoffNote) {
+          summary = ct('ntNote')
+        } else if (notice.allClear) {
+          summary = ct('ntClear')
+        } else if (notice.scopedProjects) {
+          summary = cleanStr(notice.scopedProjects, 80)
+        } else {
+          summary = notice.sourceSummary || ct('ntEmpty')
         }
 
         const mdLines = []
@@ -1546,17 +2420,17 @@ window.__ModuleLoader__.load({
         const body = h('div', { className: 'cos-cn-b', 'data-cos-notice': notice.kind },
           notice.handoffNote ? h('div', { className: 'cos-cn-meta' },
             h('span', { className: 'cos-cn-mk' }, ct('ntNote')),
-            h('span', { className: 'cos-cn-mv' }, notice.handoffNote)) : null,
+            h('span', { className: 'cos-cn-mv', title: notice.handoffNote }, notice.handoffNote)) : null,
           notice.scopedProjects ? h('div', { className: 'cos-cn-meta' },
             h('span', { className: 'cos-cn-mk' }, ct('ntProj')),
-            h('span', { className: 'cos-cn-mv' }, notice.scopedProjects)) : null,
+            h('span', { className: 'cos-cn-mv', title: notice.scopedProjects }, notice.scopedProjects)) : null,
           items.length > 0 ? h('div', { className: 'cos-cn-ls' }, items.map((it, idx) => {
             const det = formatItemDetail(it)
-            const clickable = Boolean(it.sessionId || it.identifier || notice.deskId)
+            const clickable = Boolean(it.sessionId || hasTaskLink(it) || (it.kind === 'routine_due' && it.identifier) || it.playbookPath || notice.deskId)
             const rowInner = h(React.Fragment, null,
               h(StateDot, { state: it.status, size: 9 }),
               it.identifier ? h('span', { className: 'cos-cn-id' }, it.identifier) : null,
-              h('span', { className: 'cos-cn-tx' }, it.title),
+              h('span', { className: 'cos-cn-tx', title: it.title }, it.title),
               det ? h('span', { className: 'cos-cn-dt' }, det) : null,
               clickable && isComp(IconRightUpOutlineRegular) ? h('span', { className: 'cos-cn-go', 'aria-hidden': true }, h(IconRightUpOutlineRegular, { size: 12 })) : null)
             return clickable
@@ -1568,6 +2442,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'cos-cn-wlk',
+              title: notice.wikiIndex,
               onClick: () => openDeskPanel(notice.deskId || null, null, 'wiki', 'index.md'),
             }, notice.wikiIndex)) : null)
 
@@ -1580,7 +2455,7 @@ window.__ModuleLoader__.load({
               return h('li', { key: `${it.identifier || idx}:${idx}`, className: 'cos-cn-hvr' },
                 h(StateDot, { state: it.status, size: 7 }),
                 it.identifier ? h('span', { className: 'cos-cn-id' }, it.identifier) : null,
-                h('span', { className: 'cos-cn-tx' }, it.title),
+                h('span', { className: 'cos-cn-tx', title: it.title }, it.title),
                 det ? h('span', { className: 'cos-cn-dt' }, det) : null)
             })) : null,
             items.length > 6 ? h('div', { className: 'cos-cn-hvmr' }, tf(ct, 'ntMore', { n: items.length - 6 })) : null)
@@ -1627,11 +2502,74 @@ window.__ModuleLoader__.load({
         })
       }
 
+      const taskCaption = (task, live) => {
+        const title = task.title || live?.title || ct('rcTaskMissing')
+        const ident = task.identifier || live?.identifier || shortSid(task.taskId)
+        return ident && ident !== title ? `${title} · ${ident}` : title
+      }
+
+      const steerOutcome = result => {
+        if (result.behavior !== 'interrupt') return ct(result.behavior === 'steer' ? 'rc_steer_steer' : 'rc_steer')
+        const stopped = result.stopStatus === 'unknown' ? ct('acStopUnknown')
+          : result.alreadyIdle || result.stopStatus === 'idle' ? ct('rcSteerAlreadyIdle')
+            : result.cancelled || result.stopStatus === 'stopped' ? ct('rc_steer_interrupt') : ct('rcStopUnconfirmed')
+        return parts(stopped, result.clearedCount > 0 && tf(ct, 'acCleared', { n: result.clearedCount }),
+          result.sendStatus === 'unknown' ? ct('acSendUnknown') : resendOnly(result) ? ct('acSendFailed')
+            : (result.prompted || result.sendStatus === 'queued') && ct('rcQueued'))
+      }
+
+      const liveIndexes = new WeakMap()
+      function getLiveIndex(desks) {
+        const source = desks ?? EMPTY_ARR
+        const cached = liveIndexes.get(source)
+        if (cached) return cached
+        const views = new Map()
+        const rows = new Map()
+        const put = (map, key, value) => {
+          if (key) map.set(key, map.has(key) ? null : value)
+        }
+        for (const view of source) {
+          const deskId = view?.desk?.id
+          if (!deskId) continue
+          views.set(deskId, view)
+          const byId = new Map()
+          const byIdent = new Map()
+          const bySession = new Map()
+          rows.set(deskId, { byId, byIdent, bySession })
+          for (const bucket of ['needsAttention', 'running', 'ready', 'awaitingReview', 'idleTasks', 'unblockedTodo', 'settledDispatched']) {
+            for (const row of view.buckets?.[bucket] ?? []) {
+              if (!row?.taskId || (row.deskId && row.deskId !== deskId)) continue
+              const live = { ...row, deskId, bucket }
+              put(byId, row.taskId, live)
+              put(byIdent, row.identifier?.toLowerCase(), live)
+              put(bySession, row.sessionId, live)
+            }
+          }
+        }
+        const index = {
+          view: deskId => views.get(deskId) ?? null,
+          task({ deskId, taskId, identifier, projectId, sessionId }) {
+            const scoped = rows.get(deskId)
+            if (!scoped) return null
+            const uid = looksLikeIdent(taskId) ? '' : taskId
+            const ident = (identifier || (!uid && taskId) || '').toLowerCase()
+            const row = uid ? scoped.byId.get(uid) : ident ? scoped.byIdent.get(ident) : scoped.bySession.get(sessionId)
+            if (!row || (sessionId && scoped.bySession.get(sessionId) !== row)) return null
+            if (ident && scoped.byIdent.has(ident) && scoped.byIdent.get(ident) !== row) return null
+            if (projectId && row.projectId !== projectId) return null
+            if (!uid && ident && row.projectKey && !ident.startsWith(row.projectKey.toLowerCase() + '-')) return null
+            return row
+          },
+        }
+        liveIndexes.set(source, index)
+        return index
+      }
+
       function TurnReceiptCard({ turn, sessionId, useChat, t: stT }) {
         useLocaleRev()
         const tr = stT ?? t
         const storeSlice = useSlice(s => {
-          const view = findViewBySession(s, sessionId)
+          const view = findViewBySession(s, sessionId, true)
           return {
             isCos: Boolean(view),
             desk: view?.desk ?? null,
@@ -1642,33 +2580,7 @@ window.__ModuleLoader__.load({
           }
         })
 
-        const liveIdx = React.useMemo(() => {
-          const bySession = new Map()
-          const byTask = new Map()
-          const byIdent = new Map()
-          const addRow = (row, bucket, deskId) => {
-            if (!row || typeof row !== 'object') return
-            const enriched = { ...row, bucket, deskId: row.deskId || deskId }
-            if (row.sessionId && !bySession.has(row.sessionId)) bySession.set(row.sessionId, enriched)
-            if (row.taskId && !byTask.has(row.taskId)) byTask.set(row.taskId, enriched)
-            if (row.identifier) {
-              const lower = row.identifier.toLowerCase()
-              if (!byIdent.has(lower)) byIdent.set(lower, enriched)
-            }
-          }
-          for (const view of storeSlice.desks ?? []) {
-            const did = view?.desk?.id || ''
-            const b = view?.buckets
-            if (!b) continue
-            for (const r of b.needsAttention ?? []) addRow(r, 'needsAttention', did)
-            for (const r of b.running ?? []) addRow(r, 'running', did)
-            for (const r of b.ready ?? []) addRow(r, 'ready', did)
-            for (const r of b.awaitingReview ?? []) addRow(r, 'awaitingReview', did)
-            for (const r of b.idleTasks ?? []) addRow(r, 'idleTasks', did)
-            for (const r of b.settledDispatched ?? []) addRow(r, 'settledDispatched', did)
-          }
-          return { bySession, byTask, byIdent }
-        }, [storeSlice.desks])
+        const liveIdx = getLiveIndex(storeSlice.desks)
 
         const selCacheRef = React.useRef({ snap: null, turn: null, isCos: false, sig: '', list: EMPTY_ARR })
         const turnNum = typeof turn === 'number' ? turn : turn?.turn
@@ -1701,33 +2613,35 @@ window.__ModuleLoader__.load({
           sessionId,
           btnCls: 'cos-rc-ib',
         })
+        const hasRunningDispatch = Array.isArray(receipts) && receipts.some(r => r.kind === 'dispatch' && r.status === 'running')
+        const modelCatalog = useChatModelCatalog(hasRunningDispatch)
+        const [expandedTurn, setExpandedTurn] = React.useState(null)
 
         if (!receipts || receipts.length === 0) return null
 
-        const resolveLive = r => (
-          (r.sessionId && liveIdx.bySession.get(r.sessionId))
-          || (r.taskId && liveIdx.byTask.get(r.taskId))
-          || (r.identifier && liveIdx.byIdent.get(r.identifier.toLowerCase()))
-          || null
-        )
+        const successCount = receipts.filter(successfulReceipt).length
+        const grouped = successCount > 1
+        const expanded = expandedTurn?.turnNum === turnNum && expandedTurn?.sessionId === sessionId
+        const visible = grouped && !expanded ? receipts.filter(r => !successfulReceipt(r)) : receipts
 
         const renderReceiptRow = r => {
-          const live = resolveLive(r)
-          const effTaskId = live?.taskId || r.taskId || ''
-          const effIdent = live?.identifier || r.identifier || ''
-          const effTitle = live?.title || r.title || ''
+          const effDeskId = r.deskId || storeSlice.desk?.id || ''
+          const targetDesk = liveIdx.view(effDeskId)?.desk
+          const isTask = r.kind === 'dispatch' || r.kind === 'steer' || r.kind === 'board'
+          const live = isTask && r.action !== 'delete' ? liveIdx.task({ ...r, deskId: effDeskId }) : null
+          const effTaskId = r.taskId || live?.taskId || ''
+          const effIdent = r.identifier || live?.identifier || ''
+          const stageName = r.stage || (r.statusId && storeSlice.allBoardStages?.find(stage => stage.id === r.statusId)?.name)
           const effSid = r.sessionId || live?.sessionId || ''
-          const effDeskId = r.deskId || live?.deskId || storeSlice.desk?.id || storeSlice.defaultDeskId
+          const taskTarget = { taskId: effTaskId, identifier: effIdent, projectId: live?.projectId || r.projectId }
+          const dispatchTierInfo = r.kind === 'dispatch' && r.status !== 'error'
+            ? dispatchModelInfo(r, targetDesk, r, r.status === 'running', modelCatalog)
+            : null
 
           let dotState = 'done'
-          let statusLabel = r.kind === 'steer'
-            ? (r.behavior === 'interrupt'
-                ? ct('rc_steer_interrupt')
-                : (r.behavior === 'steer' ? ct('rc_steer_steer') : ct('rc_steer')))
-            : ct(`rc_${r.kind}`)
+          let statusLabel = ct(`rc_${r.kind}`)
           let isWarn = false
           let isErr = false
-
           if (r.status === 'error') {
             dotState = 'error'
             statusLabel = ct('rcErr')
@@ -1738,82 +2652,67 @@ window.__ModuleLoader__.load({
           } else if (r.status === 'running') {
             dotState = 'ongoing'
             statusLabel = ct('rcRunning')
-          } else if (live && (r.kind === 'dispatch' || r.kind === 'steer' || r.kind === 'board')) {
-            if (live.bucket === 'needsAttention') {
-              dotState = live.reason === 'error' ? 'error' : 'warning'
-              statusLabel = trLookup(tr, 'rs_', live.reason) || ct('rcLiveAttn')
-              isWarn = live.reason !== 'error'
-              isErr = live.reason === 'error'
-            } else if (live.bucket === 'running') {
-              dotState = 'ongoing'
-              statusLabel = ct('rcLiveRun')
-            } else if (live.bucket === 'ready' || live.bucket === 'awaitingReview') {
-              dotState = 'done'
-              statusLabel = reviewDetail(tr, live) || ct('rcLiveReady')
-            } else if (live.bucket === 'settledDispatched') {
-              dotState = 'done'
-              statusLabel = stageLabel(tr, live.stage) || ct('rcLiveDone')
-            } else {
-              dotState = 'idle'
-              statusLabel = stageLabel(tr, live.stage) || ct(`rc_${r.kind}`)
-            }
-          } else if (r.kind === 'dispatch') {
-            dotState = 'ongoing'
-          }
-
-          let primaryTitle = ''
-          if (r.kind === 'memorial') {
-            primaryTitle = effTitle || r.memId || ct('rc_memorial')
-          } else if (r.kind === 'shift') {
-            primaryTitle = effTitle ? `${ct('rc_shift')} · ${effTitle}` : ct('rc_shift')
-          } else {
-            primaryTitle = effIdent && effTitle && effTitle !== effIdent
-              ? `${effIdent} · ${effTitle}`
-              : (effTitle || effIdent || (effSid ? shortSid(effSid) : ct(`rc_${r.kind}`)))
+          } else if (r.kind === 'steer') {
+            statusLabel = steerOutcome(r)
+          } else if (r.kind === 'board') {
+            statusLabel = ct(`rcBoard_${r.action}`)
+            if (r.startFailed) {
+              statusLabel = ct('rcStartFailed')
+              dotState = 'warning'
+              isWarn = true
+            } else if (r.autoStarted) statusLabel = ct('rcStarted')
           }
 
           const subParts = [statusLabel]
-          if (r.status === 'error' && r.error) {
-            subParts.push(r.error)
-          } else if (r.kind === 'dispatch' || r.kind === 'steer') {
-            if (r.kind === 'steer') {
-              const bh = normalizeSteerBehavior(r.behavior)
-              if (bh !== 'followup') subParts.push(ct(`tvBh_${bh}`))
-              if (r.detail) subParts.push(r.detail)
-              else if (bh === 'interrupt') subParts.push(r.alreadyIdle ? ct('rcSteerAlreadyIdle') : ct('rcSteerPureAbort'))
-              else if (effSid) subParts.push(shortSid(effSid))
-            } else if (live?.stage && !statusLabel.includes(stageLabel(tr, live.stage))) {
-              subParts.push(stageLabel(tr, live.stage))
-            } else if (effSid) {
-              subParts.push(shortSid(effSid))
+          if (isErr) subParts.push(r.kind === 'steer' && r.stopStatus ? steerOutcome(r) : launchWarning(r) || ct('rcCheck'))
+          if (r.status === 'ok') {
+            if (stageName) subParts.push(stageLabel(tr, stageName))
+            if (r.related) {
+              const related = liveIdx.task({ ...r.related, deskId: effDeskId })
+              subParts.push(`${ct('tvLinked')}: ${taskCaption(r.related, related)}`)
             }
-          } else if (r.kind === 'memorial') {
-            if (r.memId) subParts.push(r.memId)
-            if (effIdent) subParts.push(effIdent)
-          } else if (r.kind === 'shift') {
-            if (r.detail) subParts.push(r.detail)
-            else if (effSid) subParts.push(shortSid(effSid))
-          } else if (r.kind === 'board') {
-            if (r.stage) subParts.push(stageLabel(tr, r.stage))
-            else if (r.action) subParts.push(r.action)
-          }
-          const subText = subParts.filter(Boolean).join(' · ')
-
-          const taskMenuObj = (r.kind === 'dispatch' || r.kind === 'steer' || r.kind === 'board') && (effTaskId || effIdent)
-            ? {
-                taskId: effTaskId,
-                identifier: effIdent,
-                title: effTitle,
-                projectId: live?.projectId ?? null,
-                statusId: live?.statusId ?? null,
-                stage: live?.stage ?? r.stage ?? '',
-                stageColor: live?.stageColor ?? null,
-                category: live?.category ?? 'started',
-                sessionId: effSid,
-                state: live?.state ?? (r.status === 'running' ? 'running' : 'idle'),
-                reason: live?.reason ?? null,
+            if (r.handedOver > 0) subParts.push(`${ct('tvHandover')}: ${r.handedOver}`)
+            if (r.queued > 0) subParts.push(`${ct('tvQueued')}: ${r.queued}`)
+            if (r.kind === 'dispatch') {
+              if (launchWarning(r)) {
+                isWarn = true
+                dotState = 'warning'
+                subParts.push(launchWarning(r))
               }
-            : null
+              if (typeof r.useWorktree === 'boolean') subParts.push(ct(r.useWorktree ? 'acExpWtIso' : 'acExpWtMain'))
+              if (r.useWorktree && r.branchName) subParts.push(r.branchName)
+              if (r.roleId) subParts.push(`${ct('acRole')}: ${r.roleId}`)
+              if (!live) subParts.push(ct('rcUnknown'))
+            }
+            if (live) {
+              const current = []
+              if (r.title && live.title !== r.title) current.push(live.title)
+              if (r.identifier && live.identifier !== r.identifier) current.push(live.identifier)
+              if (live.bucket === 'needsAttention') {
+                dotState = live.reason === 'error' ? 'error' : 'warning'
+                current.push(trLookup(tr, 'rs_', live.reason) || ct('rcLiveAttn'))
+                isWarn = live.reason !== 'error'
+                isErr = live.reason === 'error'
+              } else if (live.bucket === 'running') {
+                dotState = 'ongoing'
+                current.push(ct('rcLiveRun'))
+              } else if (live.bucket === 'ready' || live.bucket === 'awaitingReview') {
+                current.push(reviewDetail(tr, live) || ct('rcLiveReady'))
+              } else if (live.bucket !== 'settledDispatched') {
+                dotState = 'idle'
+              }
+              const stage = stageLabel(tr, live.stage)
+              if (stage && !current.some(s => s?.includes(stage)) && stage !== stageLabel(tr, stageName)) current.push(stage)
+              if (current.length) subParts.push(`${ct('rcNow')}: ${current.filter(Boolean).join(' · ')}`)
+            }
+          }
+          if (r.projectName) subParts.push(r.projectName)
+          const subText = subParts.filter(Boolean).join(' · ')
+          const primaryTitle = isTask
+            ? r.title || live?.title || ct('rcTaskMissing')
+            : r.title || (r.kind === 'shift' ? targetDesk?.name || ct('tvDesk') : ct('rcMemMissing'))
+          const activeDesk = sessionId && storeSlice.desk?.activeSessionId === sessionId && storeSlice.desk.id === effDeskId
+          const taskMenuObj = activeDesk && live?.statusId && r.status === 'ok' && (r.taskId || r.sessionId) && !r.count ? live : null
 
           const onPrimaryClick = () => {
             if (r.kind === 'memorial' && r.memId) {
@@ -1823,22 +2722,12 @@ window.__ModuleLoader__.load({
             } else if (effSid) {
               openSession(effSid, effDeskId)
             } else if (effTaskId || effIdent) {
-              openBoardTask({ taskId: effTaskId, identifier: effIdent, projectId: live?.projectId }, sessionId)
-            } else if (effDeskId) {
-              openDeskPanel(effDeskId)
+              openBoardTask(taskTarget, sessionId)
             }
           }
 
-          const canOpenPrimary = Boolean(
-            (r.kind === 'memorial' && r.memId)
-            || effSid
-            || effTaskId
-            || effIdent
-            || effDeskId,
-          )
-          const isTaskClosed = live?.category === 'completed' || live?.category === 'cancelled'
-          const showQuickDone = Boolean(taskMenuObj && effTaskId && !isTaskClosed && r.status !== 'error')
-          const showQuickBoard = Boolean(taskMenuObj && (effTaskId || effIdent))
+          const canOpenPrimary = r.action !== 'delete' && Boolean(r.memId || effSid || effTaskId || effIdent)
+          const showQuickBoard = isTask && (effTaskId || effIdent) && r.action !== 'delete'
 
           const leadIcon = r.kind === 'shift'
             ? h(IconShift, { size: 15 })
@@ -1861,10 +2750,17 @@ window.__ModuleLoader__.load({
           },
           h('span', { className: 'cos-rc-ic', 'aria-hidden': true }, leadIcon),
           h('span', { className: 'cos-rc-bd' },
-            h('span', { className: 'cos-rc-t' }, primaryTitle),
+            h('span', { className: 'cos-rc-t' }, primaryTitle,
+              effIdent && effIdent !== primaryTitle ? h('small', { className: 'cos-rc-id' }, effIdent) : null,
+              r.count > 1 ? ` · ${tf(ct, 'ntMore', { n: r.count - 1 })}` : null),
             h('span', { className: 'cos-rc-s' },
               r.kind !== 'dispatch' && r.kind !== 'steer' ? h(StateDot, { state: dotState, size: 8 }) : null,
-              h('span', { className: 'cos-rc-st' }, subText)))),
+              h('span', { className: 'cos-rc-st' }, subText),
+              dispatchTierInfo ? h('span', {
+                className: `cos-rc-tm${dispatchTierInfo.tier === 'fast' ? ' is-fast' : ''}`,
+                title: dispatchTierInfo.title,
+              }, dispatchTierInfo.label) : null,
+            ))),
           h('div', { className: 'cos-rc-tr' },
             r.kind === 'memorial' && r.memId ? h(Button, {
               size: 'sm', variant: 'outline', className: 'cos-rc-ob',
@@ -1874,23 +2770,14 @@ window.__ModuleLoader__.load({
               size: 'sm', variant: 'outline', className: 'cos-rc-ob',
               onClick: () => openSession(effSid),
             }, ct('rcNewShift')) : null,
-            showQuickDone ? wrapTip(tr('mDone'), h('button', {
-              type: 'button',
-              className: 'cos-rc-ib',
-              disabled: storeSlice.busy,
-              'aria-label': tr('mDone'),
-              onClick: e => {
-                e.stopPropagation()
-                void runTaskAction({ action: 'mark_done', deskId: effDeskId, taskId: effTaskId }, tr('okDn'))
-              },
-            }, isComp(IconCheckOutlineRegular) ? h(IconCheckOutlineRegular, { size: 13 }) : h('span', null, '✓')), 'top') : null,
+            taskMenuObj && live.category !== 'cancelled' ? rowCtx.doneBtn(taskMenuObj) : null,
             showQuickBoard ? wrapTip(tr('opBd'), h('button', {
               type: 'button',
               className: 'cos-rc-ib',
               'aria-label': tr('opBd'),
               onClick: e => {
                 e.stopPropagation()
-                openBoardTask({ taskId: effTaskId, identifier: effIdent, projectId: live?.projectId }, sessionId)
+                openBoardTask(taskTarget, sessionId)
               },
             }, h(IconBoardMini, { size: 13 })), 'top') : null,
             taskMenuObj ? rowCtx.menuBtn('task', taskMenuObj) : null))
@@ -1901,22 +2788,38 @@ window.__ModuleLoader__.load({
           'data-cos-receipt': String(turnNum ?? ''),
           'aria-label': ct('rcHead'),
         },
-        receipts.length > 1 ? h('div', { className: 'cos-rc-hd' },
+        receipts.length > 1 ? h(grouped ? 'button' : 'div', {
+          className: 'cos-rc-hd',
+          ...(grouped ? {
+            type: 'button', 'aria-expanded': expanded,
+            onClick: () => setExpandedTurn(expanded ? null : { turnNum, sessionId }),
+          } : {}),
+        },
           h('span', { className: 'cos-rc-hl' },
             h(IconCompass, { size: 13 }),
             h('span', null, ct('rcHead'))),
-          h('span', { className: 'cos-rc-hc' }, tf(ct, 'rcCount', { n: receipts.length }))) : null,
-        h('div', { className: 'cos-rc-ls' }, receipts.map(renderReceiptRow)),
+          h('span', { className: 'cos-rc-hc' }, grouped
+            ? tf(ct, 'rcSuccesses', { n: successCount })
+            : tf(ct, 'rcCount', { n: receipts.length })),
+          grouped ? h('span', { 'aria-hidden': true }, expanded ? '▾' : '▸') : null) : null,
+        h('div', { className: 'cos-rc-ls' }, visible.map(renderReceiptRow)),
         rowCtx.overlay)
       }
 
-      function CosToolExpandedBody({ toolName, st, args, payload, text, inText, outText, inspect, sessionId, t: stT }) {
+      function CosToolExpandedBody({ toolName, st, args, payload, inText, outText, inspect, sessionId, t: stT }) {
         useLocaleRev()
         const tr = stT ?? t
-        const fromDeskId = useSlice(s => findViewBySession(s, sessionId)?.desk?.id || '')
-        const [showRaw, setShowRaw] = React.useState(false)
         const a = args && typeof args === 'object' ? args : {}
         const p = payload && typeof payload === 'object' ? payload : null
+        const { liveIdx, fromDeskId } = useSlice(s => ({
+          liveIdx: getLiveIndex(s.desks),
+          fromDeskId: p?.deskId || p?.fromDeskId || p?.desk?.id || a.deskId || findViewBySession(s, sessionId, true)?.desk?.id || '',
+        }))
+        const deskCtx = liveIdx.view(fromDeskId)?.desk
+        const deskName = p?.display?.deskName || p?.desk?.name || p?.fromDeskName || deskCtx?.name
+        const pendingDispatch = toolName === 'cos_dispatch' && (st === 'running' || st === 'preparing')
+        const modelCatalog = useChatModelCatalog(pendingDispatch)
+        const [showRaw, setShowRaw] = React.useState(false)
 
         const rows = []
         const add = (label, value, opts = {}) => {
@@ -1924,28 +2827,51 @@ window.__ModuleLoader__.load({
           rows.push({ label, value: String(value), ...opts })
         }
 
-        if (toolName === 'cos_dispatch') {
-          const ident = p?.identifier || a.identifier || (looksLikeIdent(a.taskId) ? a.taskId : '')
-          const taskText = [ident, a.title || p?.title].filter(Boolean).join(' · ') || p?.taskId || a.taskId || ''
-          add(ct('tvTask'), taskText, (p?.taskId || ident || a.taskId) ? {
-            onClick: () => openBoardTask({ taskId: p?.taskId || a.taskId, identifier: ident }, sessionId),
+        const addTask = (label, task, sid = '') => {
+          const live = liveIdx.task({ ...task, deskId: fromDeskId, sessionId: sid })
+          const target = live || task
+          add(label, taskCaption(task, live), target.taskId || target.identifier ? {
+            onClick: () => openBoardTask(target, sessionId),
           } : {})
-          add(ct('tvProj'), [a.project, p?.deskId].filter(Boolean).join(' · '))
+          if (task.title && live?.title && task.title !== live.title) add(ct('rcNow'), taskCaption(live))
+          return live
+        }
+
+        if (toolName === 'cos_dispatch' || toolName === 'cos_steer' || toolName === 'cos_worker_inspect') {
+          const sid = p?.sessionId || a.sessionId || ''
+          const task = taskSnapshot(p, a)
+          const live = addTask(ct('tvTask'), task, sid)
+          if (sid) {
+            const workerName = p?.display?.kind === 'worker' && p.display.title
+            const workerLabel = [workerName || task.title || live?.title || tr('opWrk'), shortSid(sid)].join(' · ')
+            add(ct(toolName === 'cos_dispatch' ? 'tvWorker' : 'tvTarget'), workerLabel, {
+              onClick: () => openSession(sid, fromDeskId),
+            })
+          }
+          add(ct('tvProj'), [task.projectName || live?.projectName || a.project, deskName].filter(Boolean).join(' · '))
+        }
+
+        if (toolName === 'cos_dispatch') {
+          const model = dispatchModelInfo(a, deskCtx, p, pendingDispatch, modelCatalog)
+          if (model) add(ct('tvModel'), model.label, { title: model.title })
           add(ct('tvCwd'), p?.cwd, { mono: true })
-          add(ct('tvWorker'), p?.sessionId, p?.sessionId ? { mono: true, onClick: () => openSession(p.sessionId, p?.deskId || fromDeskId) } : { mono: true })
-          add(ct('tvWatch'), p?.watch || a.watch)
-          if (a.useWorktree) add(ct('tvWt'), a.branchName || 'worktree', { mono: true })
+          add(ct('tvWatch'), ct((p?.watch || a.watch) === 'notify' ? 'tvNotify' : 'tvInboxOnly'))
+          const launch = pendingDispatch ? a : p
+          if (typeof launch?.useWorktree === 'boolean') add(ct('tvWt'), launch.useWorktree
+            ? parts(ct('acExpWtIso'), launch.branchName, launch.baseRef && tf(ct, 'acExpBaseRef', { ref: launch.baseRef }))
+            : ct('acExpWtMain'))
+          add(ct('acRole'), launch?.roleId)
+          if (!pendingDispatch) add(ct('acRequested'), parts(p?.requestedRoleId, formatModelFull(p?.requestedModelSelection)))
+          add(ct('acSuggested'), suggestedTier(launch))
+          if (p?.requestedBaseRef && p.requestedBaseRef !== p.baseRef) add(ct('acBase'), p.requestedBaseRef)
+          add(ct('acReadPaths'), pathList(p?.readPaths || a.readPaths), { multiline: true, mono: true })
+          add(ct('acWritePaths'), pathList(p?.writePaths || a.writePaths), { multiline: true, mono: true })
+          add(ct('tvPhase'), launchWarning(p))
           add(ct('tvBrief'), a.brief || a.prompt, { multiline: true })
         } else if (toolName === 'cos_steer') {
-          const sid = p?.sessionId || a.sessionId || ''
           const bh = normalizeSteerBehavior(p?.behavior ?? a.behavior)
-          add(ct('tvTarget'), sid, sid ? { mono: true, onClick: () => openSession(sid, p?.deskId || fromDeskId) } : {})
-          const taskRef = p?.identifier || p?.taskId || a.taskId || ''
-          add(ct('tvTask'), taskRef, taskRef ? { onClick: () => openBoardTask({ taskId: p?.taskId || a.taskId, identifier: p?.identifier }, sessionId) } : {})
           add(ct('tvBehavior'), ct(`tvBh_${bh}`))
-          if (bh === 'interrupt' && p && (typeof p.cancelled === 'boolean' || typeof p.alreadyIdle === 'boolean')) {
-            add(ct('tvAbortState'), p.alreadyIdle ? ct('tvAbortIdle') : ct('tvAbortCancelled'))
-          }
+          if (bh === 'interrupt' && (st === 'ok' || p?.stopStatus)) add(ct('tvAbortState'), steerOutcome({ ...p, behavior: bh }))
           const msgText = typeof a.message === 'string' && a.message.trim() ? a.message : ''
           if (msgText) {
             add(ct('tvMsg'), msgText, { multiline: true })
@@ -1953,17 +2879,18 @@ window.__ModuleLoader__.load({
             add(ct('tvMsg'), ct('acSteerPureAbort'))
           }
         } else if (toolName === 'cos_memorial') {
-          add(ct('tvTitle'), a.title)
-          add(ct('tvMemId'), p?.memId, p?.memId ? { mono: true, onClick: () => navigatePanel('memorial', { memorialId: p.memId, ...(sessionId ? { sessionId } : {}) }) } : {})
-          const linked = p?.linkedTask || a.taskId || ''
-          add(ct('tvLinked'), linked, linked ? { onClick: () => openBoardTask({ taskId: linked }, sessionId) } : {})
+          const memorial = resultDisplay(p?.display, 'memorial', p?.memId)
+          add(ct('tvTitle'), memorial?.title || p?.title || a.title || ct('rcMemMissing'), p?.memId ? {
+            onClick: () => navigatePanel('memorial', { memorialId: p.memId, ...(sessionId ? { sessionId } : {}) }),
+          } : {})
+          if (p?.linkedTask || (st !== 'ok' && a.taskId)) addTask(ct('tvLinked'), taskSnapshot(p, a, true))
+          else if (a.taskId) add(ct('tvLinked'), ct('tvUnlinked'))
           add(ct('tvSummary'), a.summary, { multiline: true })
           if (Array.isArray(a.options) && a.options.length > 0) {
             add(ct('tvOptions'), a.options.map(o => (typeof o === 'string' ? o : o?.title)).filter(Boolean).join(' · '))
           }
         } else if (toolName === 'cos_overview') {
-          const deskName = p?.desk?.name || p?.desk?.id || ''
-          add(ct('tvDesk'), deskName, p?.desk?.id ? { onClick: () => openDeskPanel(p.desk.id) } : {})
+          add(ct('tvDesk'), deskName || ct('tvDeskMissing'), p?.desk?.id ? { onClick: () => openDeskPanel(p.desk.id) } : {})
           const b = p?.buckets
           if (b) {
             const counts = [
@@ -1981,7 +2908,7 @@ window.__ModuleLoader__.load({
             add(ct('tvWiki'), tf(tr, 'wikiN', { n: p.wiki.pages.length }), p?.desk?.id ? { onClick: () => openDeskPanel(p.desk.id, null, 'wiki') } : {})
           }
         } else if (toolName === 'cos_wiki') {
-          add(ct('tvAction'), a.action)
+          add(ct('tvAction'), trLookup(ct, 'tvWiki_', a.action))
           const page = p?.path || a.page || ''
           add(ct('tvPage'), page, page ? { mono: true, onClick: () => openDeskPanel(p?.deskId || null, null, 'wiki', page) } : {})
           add(ct('tvTitle'), a.title)
@@ -1990,17 +2917,15 @@ window.__ModuleLoader__.load({
             add(ct('tvApplied'), tf(ct, 'tvApplyFmt', { applied: p.applied.length, rejected: Array.isArray(p.rejected) ? p.rejected.length : 0 }))
           }
         } else if (toolName === 'cos_shift') {
-          add(ct('tvDesk'), p?.desk?.name || p?.deskId)
-          add(ct('tvNewSess'), p?.sessionId, p?.sessionId ? { mono: true, onClick: () => openSession(p.sessionId) } : {})
+          add(ct('tvDesk'), deskName || ct('tvDeskMissing'))
+          if (p?.sessionId) add(ct('tvNewSess'), [deskName, ct('rcNewShift')].filter(Boolean).join(' · '), {
+            onClick: () => openSession(p.sessionId),
+          })
           if (typeof p?.handedOverWorkers === 'number') add(ct('tvHandover'), String(p.handedOverWorkers))
           if (typeof p?.carriedQueuedMessages === 'number' && p.carriedQueuedMessages > 0) add(ct('tvQueued'), String(p.carriedQueuedMessages))
           add(ct('tvNote'), a.handoffNote, { multiline: true })
         } else if (toolName === 'cos_worker_inspect') {
-          const sid = p?.sessionId || a.sessionId || ''
-          add(ct('tvTarget'), sid, sid ? { mono: true, onClick: () => openSession(sid, p?.deskId || fromDeskId) } : {})
-          const ident = p?.identifier || a.taskId || ''
-          add(ct('tvTask'), ident, ident ? { onClick: () => openBoardTask({ taskId: p?.taskId || a.taskId, identifier: p?.identifier }, sessionId) } : {})
-          add(ct('tvPhase'), p?.phase)
+          if (p?.phase) add(ct('tvPhase'), p.phase === 'startup' ? ct('tvStartup') : ct('rcLiveRun'))
           if (typeof p?.turnsCount === 'number' || typeof p?.toolCallsCount === 'number') {
             add(ct('tvStats'), tf(ct, 'tvStatFmt', {
               turns: p?.turnsCount ?? 0,
@@ -2008,32 +2933,50 @@ window.__ModuleLoader__.load({
               msgs: p?.assistantMessagesCount ?? 0,
             }))
           }
+          const stateLabel = state => {
+            if (state === 'needs_attention') return ct('rcLiveAttn')
+            if (state === 'ready') return ct('rcLiveReady')
+            if (state === 'running') return ct('rcLiveRun')
+            if (state === 'idle') return ct('tvIdleState')
+            if (state === 'archived') return ct('tvArchived')
+            if (state === 'error') return tr('rs_error')
+            return ''
+          }
           const stateText = [
-            p?.runtime?.state,
-            p?.acp?.state ? `ACP:${p.acp.state}` : '',
-            p?.acp?.lastError || p?.acp?.lastTurnError || '',
+            stateLabel(p?.runtime?.state || p?.display?.state),
+            p?.acp?.state ? `ACP: ${stateLabel(p.acp.state) || p.acp.state}` : '',
+            p?.acp?.lastError || p?.acp?.lastTurnError ? tr('rs_error') : '',
           ].filter(Boolean).join(' · ')
           add(ct('tvState'), stateText, { tone: (p?.acp?.lastError || p?.acp?.lastTurnError) ? 'error' : '' })
         } else if (toolName === 'cos_desk_send') {
           const targetDesk = p?.toDeskId || a.toDeskId || ''
-          add(ct('tvToDesk'), targetDesk, targetDesk ? { onClick: () => openDeskPanel(targetDesk) } : {})
-          add(ct('tvMailKind'), p?.kind || a.kind)
+          const recipient = p?.toDeskName || liveIdx.view(targetDesk)?.desk?.name
+          add(ct('tvToDesk'), recipient || ct('tvDeskMissing'), recipient && targetDesk ? { onClick: () => openDeskPanel(targetDesk) } : {})
+          add(ct('tvMailKind'), trLookup(ct, 'tvMail_', p?.kind || a.kind))
           add(ct('tvSubject'), p?.subject || a.subject)
           if (p?.hop !== undefined && p?.hop !== null) add(ct('tvHop'), String(p.hop))
-          const delivParts = [
-            p?.effectiveDelivery || p?.delivery || a.delivery || 'inbox',
-            p?.downgradeReason ? `(${p.downgradeReason})` : '',
-            p?.deduplicated ? '(deduplicated)' : '',
-          ].filter(Boolean)
-          add(ct('tvDelivery'), delivParts.join(' '))
-          const refsObj = p?.refs || a.refs || null
-          if (refsObj) {
-            const refList = [
-              ...(refsObj.memorialIds ?? []),
-              ...(refsObj.taskIds ?? []),
-              ...(refsObj.wikiPages ?? []),
-            ]
-            if (refList.length > 0) add(ct('tvRefs'), refList.join(', '), { mono: true })
+          const delivered = p?.effectiveDelivery || p?.delivery || a.delivery
+          const reason = p?.deduplicated ? 'deduplicated' : p?.downgradeReason
+          const delivery = st === 'ok'
+            ? tr(delivered === 'wake_once' ? 'tvWake' : 'tvInbox')
+            : ct(delivered === 'wake_once' ? 'tvRequestWake' : 'tvInboxOnly')
+          add(ct('tvDelivery'), [!p?.deduplicated && delivery, trLookup(ct, 'tvReason_', reason)].filter(Boolean).join(' · '))
+          const refs = p?.refs || a.refs
+          const refList = key => Array.isArray(refs?.[key]) ? refs[key] : EMPTY_ARR
+          refList('memorialIds').forEach((memorialId, idx) => {
+            if (!isStr(memorialId)) return
+            const ref = resultDisplay(p?.refDisplays?.memorialIds?.[idx], 'memorial', memorialId)
+            add(tr('opMm'), ref?.title || `${ct('rcMemMissing')} · ${shortSid(memorialId)}`, {
+              onClick: () => navigatePanel('memorial', { memorialId, ...(sessionId ? { sessionId } : {}) }),
+            })
+          })
+          refList('taskIds').forEach((taskId, idx) => {
+            if (isStr(taskId)) addTask(ct('tvLinked'), taskSnapshot({ taskId, display: p?.refDisplays?.taskIds?.[idx] }, {}))
+          })
+          for (const page of refList('wikiPages')) {
+            if (!isStr(page)) continue
+            const name = page.split(/[\\/]/).pop().replace(/\.md$/i, '')
+            add(ct('tvWiki'), name || ct('tvPage'), fromDeskId ? { onClick: () => openDeskPanel(fromDeskId, null, 'wiki', page) } : {})
           }
           add(ct('tvBody'), a.body, { multiline: true })
         }
@@ -2041,9 +2984,7 @@ window.__ModuleLoader__.load({
         const recentEvents = toolName === 'cos_worker_inspect' && Array.isArray(p?.recentEvents)
           ? p.recentEvents.slice(-5)
           : []
-        const errLine = st === 'error'
-          ? (p?.message || p?.error || (isStr(text) ? text.split('\n')[0] : ''))
-          : ''
+        const errLine = st === 'error' ? ct('tvCheckRaw') : ''
 
         return h('div', { className: 'cos-tv-s' },
           errLine ? h('div', { className: 'cos-tv-err', role: 'alert' },
@@ -2051,7 +2992,7 @@ window.__ModuleLoader__.load({
             h('span', null, errLine)) : null,
           rows.length > 0 ? h('dl', { className: 'cos-tv-kv' }, rows.map((row, idx) => h(React.Fragment, { key: `${row.label}:${idx}` },
             h('dt', { className: 'cos-tv-k' }, row.label),
-            h('dd', { className: `cos-tv-v${row.mono ? ' is-m' : ''}${row.multiline ? ' is-ml' : ''}${row.tone === 'error' ? ' is-e' : ''}` },
+            h('dd', { className: `cos-tv-v${row.mono ? ' is-m' : ''}${row.multiline ? ' is-ml' : ''}${row.tone === 'error' ? ' is-e' : ''}`, title: row.title || undefined },
               row.onClick
                 ? h('button', { type: 'button', className: 'cos-tv-vlk', onClick: row.onClick }, row.value, isComp(IconRightUpOutlineRegular) ? h(IconRightUpOutlineRegular, { size: 11 }) : null)
                 : row.value)))) : null,
@@ -2059,7 +3000,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'cos-tv-k' }, ct('tvEvents')),
             h('ul', { className: 'cos-tv-evl' }, recentEvents.map((ev, idx) => h('li', { key: `${ev.seq ?? idx}:${idx}`, className: 'cos-tv-evi' },
               h('span', { className: 'cos-tv-evt' }, ev.type || 'event'),
-              ev.summary ? h('span', { className: 'cos-tv-evs' }, ev.summary) : null)))) : null,
+              ev.summary ? h('span', { className: 'cos-tv-evs', title: ev.summary }, ev.summary) : null)))) : null,
           h('div', { className: 'cos-tv-ft' },
             (inText || outText) ? h(Button, {
               size: 'sm',
@@ -2075,108 +3016,566 @@ window.__ModuleLoader__.load({
             outText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvOut')), h('pre', { className: `cos-tv-p${st === 'error' ? ' is-e' : ''}` }, outText)) : null) : null)
       }
 
-      function CosActionCardBody({ proposal, decision, sessionId, summary, fallback, act, t: stT }) {
+      const actionReference = it => it.identifier || it.taskId || it.sessionId || it.routineId || it.memId || it.loopId || it.scheduleId || it.key || ''
+      const actionOutcome = (it, snapshot, res) => {
+        if (res?.ok !== true) return ''
+        if (isInterrupt(it)) return steerOutcome({ ...res, behavior: it.behavior })
+        if (it.op === 'delete_loop') {
+          return parts(ct('adO_deleted'), res.deletedScheduleId ? ct('adRemovedSchedule') : snapshot?.before?.scheduleId && ct('adKeptSchedule'),
+            res.playbookPreserved && ct('adKept'))
+        }
+        if (it.op === 'open_memorial') return snapshot?.outcome === 'available' ? ct('adO_available') : ct('adSuccess')
+        if (it.op === 'run_routine' && res.autoStartError) return ct('adO_start_failed')
+        if (it.op === 'dispatch' && launchWarning(res)) return launchWarning(res)
+        if (!snapshot?.outcome && it.op === 'dispatch') return ct(res.reconciled ? 'adO_already_dispatched' : 'adO_dispatched')
+        if (res.alreadyAtTarget) return ct('adO_already_at_target')
+        return trLookup(ct, 'adO_', snapshot?.outcome) || ct('adSuccess')
+      }
+
+      const actionPresentation = (it, ctx, tr, { record, snapshot, res, skipped, loading, streaming } = {}) => {
+        const kind = actionKind(it)
+        const ok = res?.ok === true
+        const failed = res?.ok === false && !skipped
+        const code = ctx.forbidden ? 'forbidden' : ctx.missing ? 'desk_missing' : record?.code
+        const denied = code === 'forbidden' || code === 'desk_missing'
+        const historic = snapshot?.after || snapshot?.before
+        const first = !denied && record?.first
+        const trusted = !denied && record?.current
+        const live = !code && !trusted && liveAction(it, ctx, ok ? historic || first : first)
+        const current = trusted || live
+        const settled = ok || failed || skipped
+        const source = (settled ? historic || first : current || first) || {}
+        const related = settled ? snapshot?.related : !denied && record?.related
+        const title = actionText(source.title) || (ok && kind !== 'Routine' && actionText(res.title)) || actionText(current?.title) || first?.title
+        const hint = actionText(it.hint || it.name || it.title)
+        const ref = actionReference(it)
+        const label = title || (!denied && hint) || ct('ad' + kind)
+        const ident = source.identifier || (ok && kind !== 'Routine' && res.identifier)
+          || current?.identifier || first?.identifier || it.identifier || (looksLikeIdent(it.taskId) ? it.taskId : '')
+        const number = actionText(ident) || (!title && actionText(ref) && shortSid(ref))
+        const subject = parts(label, number)
+        const alias = actionText(it.label)
+        const detail = ok && it.op === 'dispatch' ? actionSummary(it, { ...res, projectName: source.projectName }, tr, false)
+          : settled && (!historic || (ok && it.op === 'delete_loop')) ? ''
+          : ok && snapshot?.before && snapshot?.after && (it.op === 'set_stage' || it.op === 'mark_done')
+            ? parts(source.projectName, change(stageLabel(tr, snapshot.before.stageName), stageLabel(tr, source.stageName)))
+            : actionSummary(it, source, tr, !settled)
+        const intent = actionSummary(it, snapshot?.before || first || source, tr, true)
+        const relatedName = related && (related.kind === 'worker'
+          ? actionValue('SessionCode', shortSid(related.id))
+          : parts(related.title !== label && related.title, related.identifier !== ident && related.identifier))
+        const then = !settled && first && parts(first.title, first.identifier, actionSummary(it, first, tr, true))
+        const now = current && parts(actionText(current.title), current.identifier, actionSummary(it, current, tr, !ok && !skipped))
+        const changed = !code && current && first && (
+          ['id', 'taskId', 'deskId', 'projectId', 'title', 'statusId', 'targetStatusId', 'enabled', 'targetEnabled', 'isNew',
+            'useWorktree', 'workspaceName', 'workspaceConflict', 'branchName', 'baseRef', 'scheduleId', 'loopId', 'mode', 'timing', 'timezone']
+            .some(key => first[key] !== current[key]))
+        const showCurrent = now && (failed || (ok && (!historic ||
+          ['title', 'identifier', 'stageName', 'enabled', 'projectName', 'mode', 'timing'].some(key =>
+            current[key] != null && current[key] !== historic[key]))))
+        const intentDiff = then && now && then !== now && parts(actionValue('First', then), actionValue('Now', now))
+        const verified = Boolean(!code && trusted && record.token)
+        const missingStage = code === 'missing' && trusted?.id && (it.op === 'mark_done' || it.op === 'set_stage')
+        const error = missingStage ? ct('adStageMissing')
+          : code && !(ok && it.op === 'delete_loop' && code === 'missing') ? actionError(code)
+            : !ok && !skipped && !verified && !streaming && !loading && !historic ? ct('adUnavailable') : ''
+        const note = !settled && actionText(it.reason)
+        const extra = [alias, note].filter(s => s && s !== label && s !== ident && !detail.includes(s))
+        const meta = parts(
+          skipped ? ct('adO_skipped') : actionOutcome(it, snapshot, res),
+          error || (loading && !ok && !skipped && ct('adVerify')),
+          !denied && (!title && hint || !verified && !ok && !historic && !error && !loading) && ct('adHint'),
+          intentDiff || detail, relatedName, showCurrent && actionValue('Now', now), ...(!settled ? extra : []))
+        const task = kind === 'Task' ? source : related?.kind === 'task' ? related : null
+        const hasReceipt = ok || (it.op === 'dispatch' && Boolean(launchWarning(res)))
+        const canJump = !denied && !code && (hasReceipt || verified)
+        const target = ok ? historic || trusted : trusted
+        const taskId = canJump && ((hasReceipt && res.taskId) || (kind === 'Worker' && target?.taskId)
+          || (kind === 'Task' ? target?.id : task?.id))
+        const sid = canJump && ((hasReceipt && res.sessionId) || (kind === 'Worker' && target?.id))
+        const memId = ok && canJump && kind === 'Memorial' && (res.memId || target?.id)
+        return {
+          label, number, subject, meta, intent, relatedName, source, task, taskId, sid, memId, verified,
+          canInspect: !denied && Boolean(record || historic),
+          failedReason: failed && ((it.op === 'dispatch' && launchWarning(res)) || (unknownResult(res) && ct('acUnchecked'))
+            || (snapshot?.code && snapshot.code !== 'failed' ? actionError(snapshot.code) : ct('adO_failed'))),
+          needsReview: !ok && !skipped && verified && (changed || snapshot?.code === 'changed'),
+          token: verified ? record.token : '',
+        }
+      }
+
+      function CosActionCardBody(props) {
+        const raw = props.proposal?.details
+        const details = React.useMemo(() => parseCosActionDetails(raw), [raw])
+        const deskCtx = useActionDesk(details?.deskId, props.sessionId)
+        return h(ActionCardContent, {
+          ...props, details, deskCtx, key: JSON.stringify([props.sessionId, props.proposal?.cardId, deskCtx.fromId, deskCtx.forbidden]),
+        })
+      }
+
+      const executionStatus = (decision, executionId, id) => {
+        const result = decision?.data?.results?.[id]
+        if (result?.executionId !== executionId || unknownResult(result)) return 'acUnchecked'
+        if (result.ok === true) return 'acRan'
+        return result.ok === false && ['failed', 'partial'].includes(decision.phase) ? 'acNotRun' : 'acUnchecked'
+      }
+
+      function ActionCardContent({ proposal, decision: projected, sessionId, summary, fallback, act, details, deskCtx, t: stT }) {
         useLocaleRev()
         const tr = stT ?? t
         const [pending, setPending] = React.useState(null)
+        const [pendingBatchIds, setPendingBatchIds] = React.useState(EMPTY_ARR)
         const [error, setError] = React.useState('')
+        const [tierState, setTierState] = React.useState(null)
+        const [selectedState, setSelectedState] = React.useState(null)
+        const [expandedState, setExpandedState] = React.useState(null)
 
-        const details = React.useMemo(() => parseCosActionDetails(proposal?.details), [proposal?.details])
-        const deskCtx = useSlice(s => ({
-          name: details?.deskId ? (findViewById(s, details.deskId)?.desk?.name || '') : '',
-          fromId: details?.deskId || findViewBySession(s, sessionId)?.desk?.id || '',
-        }))
-        const deskName = deskCtx.name
-        const fromDeskId = deskCtx.fromId
+        const cardIdKey = typeof proposal?.cardId === 'string' ? proposal.cardId : ''
+        const tierOverrides = tierState && tierState.cardId === cardIdKey ? tierState.map : {}
+        const actions = details?.actions ?? EMPTY_ARR
+        const [check, setCheck] = React.useState(null)
+        const [checking, setChecking] = React.useState(false)
+        const operation = React.useRef(null)
+        React.useEffect(() => () => { operation.current = null }, [])
+        const checkedDecision = check?.deskId === deskCtx.fromId && !deskCtx.forbidden && !deskCtx.missing && check?.decision
+        const projectedId = projected?.data?.executionId
+        const decision = checkedDecision && projected?.phase !== 'dismissed' && projected?.phase !== 'done'
+          && (projectedId === check.priorId || (projectedId === check.executionId && projected?.phase === 'running'))
+          ? checkedDecision : projected
+        const unconfirmed = Boolean(check && !check.resolved)
+
+        const rawResults = React.useMemo(() => (
+          decision?.data?.results && typeof decision.data.results === 'object' && !Array.isArray(decision.data.results)
+            ? decision.data.results
+            : {}
+        ), [decision?.data?.results])
+        const serverSupersededIds = Array.isArray(decision?.data?.supersededIds) ? decision.data.supersededIds : EMPTY_ARR
+        const groupInfo = React.useMemo(() => buildActionGroupInfo(actions), [actions])
+        const supersededSet = React.useMemo(
+          () => computeSupersededSet(actions, groupInfo.groupOf, rawResults, serverSupersededIds),
+          [actions, groupInfo.groupOf, rawResults, serverSupersededIds],
+        )
+        const runnableActions = React.useMemo(
+          () => actions.filter(a => rawResults[a.id]?.ok !== true && !supersededSet.has(a.id)),
+          [actions, rawResults, supersededSet],
+        )
+        const defaultSelectedSet = React.useMemo(
+          () => computeDefaultSelectedSet(actions, groupInfo.groupOf, rawResults, supersededSet),
+          [actions, groupInfo.groupOf, rawResults, supersededSet],
+        )
+        const effectiveSelectedIds = React.useMemo(() => {
+          const baseSet = selectedState && selectedState.cardId === cardIdKey ? selectedState.ids : defaultSelectedSet
+          const out = []
+          const seenGroups = new Set()
+          for (const a of runnableActions) {
+            if (!baseSet.has(a.id)) continue
+            const g = groupInfo.groupOf.get(a.id)
+            if (g) {
+              if (seenGroups.has(g)) continue
+              seenGroups.add(g)
+            }
+            out.push(a.id)
+          }
+          return out
+        }, [selectedState, cardIdKey, defaultSelectedSet, runnableActions, groupInfo.groupOf])
+        const effectiveSelectedSet = React.useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds])
+        const recommendedTargetIds = React.useMemo(() => {
+          const out = []
+          const seenGroups = new Set()
+          for (const a of runnableActions) {
+            if (a.recommended !== true) continue
+            const g = groupInfo.groupOf.get(a.id)
+            if (g) {
+              if (seenGroups.has(g)) continue
+              seenGroups.add(g)
+            }
+            out.push(a.id)
+          }
+          return out
+        }, [runnableActions, groupInfo.groupOf])
+        const selectAllTargetIds = React.useMemo(() => {
+          const currentGroupChoice = new Map()
+          for (const a of runnableActions) {
+            const g = groupInfo.groupOf.get(a.id)
+            if (g && effectiveSelectedSet.has(a.id) && !currentGroupChoice.has(g)) {
+              currentGroupChoice.set(g, a.id)
+            }
+          }
+          const groupPick = new Map(currentGroupChoice)
+          for (const a of runnableActions) {
+            const g = groupInfo.groupOf.get(a.id)
+            if (!g || currentGroupChoice.has(g)) continue
+            if (!groupPick.has(g)) {
+              groupPick.set(g, a.id)
+            } else if (a.recommended === true) {
+              const curId = groupPick.get(g)
+              const curItem = runnableActions.find(x => x.id === curId)
+              if (curItem?.recommended !== true) groupPick.set(g, a.id)
+            }
+          }
+          const out = []
+          for (const a of runnableActions) {
+            const g = groupInfo.groupOf.get(a.id)
+            if (!g || groupPick.get(g) === a.id) out.push(a.id)
+          }
+          return out
+        }, [runnableActions, groupInfo.groupOf, effectiveSelectedSet])
+
+        const hasDispatch = runnableActions.some(a => a.op === 'dispatch')
+        const modelCatalog = useChatModelCatalog(hasDispatch && Boolean(deskCtx.desk) && decision?.phase !== 'dismissed')
+        const snapshots = decision?.data?.displays
+        const needsLookup = actions.some(it => {
+          const display = snapshots?.[it.id]
+          return !(display?.after || display?.before) || (
+            rawResults[it.id]?.ok !== true && !supersededSet.has(it.id)
+            && decision?.phase !== 'dismissed' && decision?.phase !== 'done' && decision?.phase !== 'running'
+          )
+        })
+        const lookup = useActionDisplays(sessionId, cardIdKey, deskCtx, needsLookup && deskCtx.loaded, decision?.phase)
+        const [approved, setApproved] = React.useState(null)
+        const [clearQueues, setClearQueues] = React.useState({})
 
         if (!details) return fallback ?? null
 
-        const actions = details.actions
+        const presentation = new Map(actions.map(it => [it.id, actionPresentation(it, deskCtx, tr, {
+          record: lookup.card?.items?.[it.id] || lookup.card, snapshot: snapshots?.[it.id],
+          res: rawResults[it.id], skipped: supersededSet.has(it.id), loading: lookup.loading || !deskCtx.loaded,
+        })]))
+        const approvalKey = id => JSON.stringify([sessionId, cardIdKey, id, presentation.get(id).token])
+        const needsReview = id => presentation.get(id).needsReview && !approved?.has(approvalKey(id))
+        const stops = new Map(actions.filter(a => isInterrupt(a) && !resendOnly(rawResults[a.id])).map(a => {
+          const preview = lookup.card?.items?.[a.id]
+          const allowed = preview?.canStop === true && Boolean(preview.turnId)
+          const token = allowed && preview.queueCount > 0 && preview.queueToken
+          const checked = Boolean(token && clearQueues[a.id] === token)
+          return [a.id, { ...preview, allowed, token, checked }]
+        }))
+        const canExecute = id => presentation.get(id).verified && !needsReview(id) && !retryBlocked(rawResults[id])
+          && (!stops.has(id) || stops.get(id).allowed)
+        const deskName = deskCtx.forbidden ? ct('adForbidden') : deskCtx.missing ? ct('adDeskMissing') : deskCtx.name
+        const fromDeskId = deskCtx.fromId
+        const hasFastTier = Boolean(deskCtx.fastWorkerModelSelection)
+        const expandedSet = expandedState && expandedState.cardId === cardIdKey ? expandedState.ids : null
         const phase = decision?.phase
-        const rawResults = decision?.data?.results && typeof decision.data.results === 'object' && !Array.isArray(decision.data.results)
-          ? decision.data.results
-          : {}
         const isDismissed = phase === 'dismissed'
         const isServerRunning = phase === 'running'
         const runningItemId = isServerRunning && typeof decision?.data?.runningItemId === 'string'
           ? decision.data.runningItemId
           : ''
+        const serverRunningItemIds = isServerRunning && Array.isArray(decision?.data?.runningItemIds)
+          ? decision.data.runningItemIds.filter(id => typeof id === 'string')
+          : null
         const runningVerb = isServerRunning && typeof decision?.data?.runningVerb === 'string'
           ? decision.data.runningVerb
           : ''
         const completedCount = actions.filter(a => rawResults[a.id]?.ok === true).length
-        const failedCount = actions.filter(a => rawResults[a.id]?.ok === false).length
+        const failedCount = runnableActions.filter(a => rawResults[a.id]?.ok === false).length
         const totalCount = actions.length
-        const remainingCount = totalCount - completedCount
+        const runnableCount = runnableActions.length
         const busy = pending !== null
-        const isRunning = busy || isServerRunning
+        const isRunning = busy || isServerRunning || unconfirmed
         const isRunningAction = (busy && pending !== 'dismiss') || isServerRunning
         const isBatchRunning = isRunningAction && (pending === 'execute' || runningVerb === 'execute')
-        const canInteract = !isDismissed && remainingCount > 0 && (phase === undefined || phase === 'partial' || phase === 'failed')
-        const showFooter = canInteract || isRunning
-        const firstPendingId = actions.find(a => rawResults[a.id]?.ok !== true && rawResults[a.id]?.ok !== false)?.id
-          || actions.find(a => rawResults[a.id]?.ok !== true)?.id
-          || ''
+        const activeBatchIds = serverRunningItemIds !== null
+          ? serverRunningItemIds
+          : (pending === 'execute' ? pendingBatchIds : EMPTY_ARR)
+        const activeBatchSet = new Set(activeBatchIds)
+        const batchTotal = isServerRunning && Number.isInteger(decision?.data?.runningCount) && decision.data.runningCount > 0
+          ? decision.data.runningCount
+          : (activeBatchIds.length > 0 ? activeBatchIds.length : (runningVerb === 'execute_item' || (busy && pending !== 'execute') ? 1 : totalCount))
+        const batchDone = isServerRunning && Number.isInteger(decision?.data?.runningBatchDone) && decision.data.runningBatchDone >= 0
+          ? decision.data.runningBatchDone
+          : (serverRunningItemIds !== null ? Math.max(0, batchTotal - serverRunningItemIds.length) : 0)
+        const canInteract = !isDismissed && runnableCount > 0 && (phase === undefined || phase === 'partial' || phase === 'failed')
+        const showSelectionUi = totalCount > 1 && (runnableCount > 1 || Boolean(check)) && canInteract
+        const showFooter = !unconfirmed && (canInteract || isRunning)
+        const activeTargetIds = showSelectionUi ? effectiveSelectedIds : runnableActions.map(a => a.id)
+        const firstQueuedId = activeBatchIds[0] || ''
+        const executable = activeTargetIds.length > 0 && activeTargetIds.every(canExecute)
+        const skippedCount = totalCount - completedCount - runnableCount
+        const totals = tf(ct, 'adTotals', { done: completedCount, skipped: skippedCount })
+        const canRefresh = canInteract && !lookup.loading && runnableActions.some(a =>
+          !presentation.get(a.id).verified || snapshots?.[a.id]?.code === 'changed' || stops.has(a.id))
+
+        const updateSelection = nextIds => {
+          setSelectedState({ cardId: cardIdKey, ids: new Set(nextIds) })
+          setError('')
+        }
+        const toggleMultiItem = (itemId, nextChecked) => {
+          const next = new Set(effectiveSelectedIds)
+          if (nextChecked) next.add(itemId)
+          else next.delete(itemId)
+          updateSelection(next)
+        }
+        const toggleGroupItem = (itemId, groupName) => {
+          const next = new Set(effectiveSelectedIds)
+          const wasOn = next.has(itemId)
+          for (const a of actions) {
+            if (groupInfo.groupOf.get(a.id) === groupName) next.delete(a.id)
+          }
+          if (!wasOn) next.add(itemId)
+          updateSelection(next)
+        }
+        const toggleExpanded = itemId => {
+          setExpandedState(prev => {
+            const base = prev && prev.cardId === cardIdKey ? new Set(prev.ids) : new Set()
+            if (base.has(itemId)) base.delete(itemId)
+            else base.add(itemId)
+            return { cardId: cardIdKey, ids: base }
+          })
+        }
 
         const mapRefusal = reason => {
           if (reason === 'read-only') return ct('acErrReadOnly')
           if (reason === 'access-denied') return ct('acErrAccess')
           if (reason === 'not-live-root') return ct('acErrNotRoot')
+          if (reason === 'invalid_selection') return ct('acErrInvalidSel')
           return ct('acErrUnavailable')
         }
 
-        const runVerb = async (verb, payloadArg, itemHint = null) => {
-          setPending(verb === 'execute_item' ? (payloadArg?.itemId || 'execute_item') : verb)
-          setError('')
-          try {
-            const res = await act(verb, payloadArg)
-            if (res === undefined) {
-              setError(ct('acErrTransport'))
-            } else if (res.status === 'refused' || res.status === 'unconfirmed') {
-              setError(mapRefusal(res.reason))
-            } else if (res.status === 'settled') {
-              void refresh()
-              if (itemHint?.op === 'open_memorial' && itemHint.memId) {
-                navigatePanel('memorial', { memorialId: itemHint.memId, ...(sessionId ? { sessionId } : {}) })
-              } else if (verb === 'execute' && actions.length === 1 && actions[0].op === 'open_memorial' && actions[0].memId) {
-                navigatePanel('memorial', { memorialId: actions[0].memId, ...(sessionId ? { sessionId } : {}) })
-              }
-            }
-          } catch {
-            setError(ct('acErrTransport'))
-          } finally {
-            setPending(null)
+        const afterExecution = (ids, result) => {
+          void refresh()
+          const only = ids.length === 1 ? actions.find(a => a.id === ids[0]) : null
+          const item = only && result?.data?.results?.[only.id]
+          if (only?.op === 'open_memorial' && item?.ok === true && item.memId) {
+            navigatePanel('memorial', { memorialId: item.memId, ...(sessionId ? { sessionId } : {}) })
+          }
+          if (ids.some(id => result?.data?.displays?.[id]?.code === 'changed')) {
+            setApproved(null)
+            lookup.reload()
           }
         }
 
-        const primaryLabel = completedCount > 0 || failedCount > 0
-          ? tf(ct, 'acRunRem', { n: remainingCount })
-          : (totalCount === 1 ? ct('acExecOne') : ct('acExecAll'))
+        const queryExecution = async () => {
+          if (!unconfirmed || operation.current || check.deskId !== fromDeskId || deskCtx.forbidden || deskCtx.missing) return
+          operation.current = check
+          setChecking(true)
+          setError('')
+          try {
+            const response = await api.fetchJson('/chief-of-staff/action-displays', {
+              method: 'POST', readOnly: true, body: { sessionId, cardIds: [cardIdKey], includeDecision: true },
+            })
+            if (operation.current !== check) return
+            const card = response?.cards?.[cardIdKey]
+            const result = card?.deskId === fromDeskId && card?.decision
+            if (result?.data?.executionId !== check.executionId) {
+              setError(ct('acUnchecked'))
+              return
+            }
+            const resolved = result.phase !== 'running' && check.ids.every(id =>
+              executionStatus(result, check.executionId, id) !== 'acUnchecked')
+            setCheck({ ...check, decision: result, resolved })
+            if (resolved) afterExecution(check.ids, result)
+            else setError(ct('acUnchecked'))
+          } catch {
+            setError(ct('acUnchecked'))
+          } finally {
+            if (operation.current === check) {
+              operation.current = null
+              setChecking(false)
+            }
+          }
+        }
+
+        const runVerb = async (verb, payloadArg, itemHint = null, batchIds = EMPTY_ARR) => {
+          const ids = verb === 'execute_item' ? [itemHint.id] : batchIds
+          if (operation.current || isRunning || (verb !== 'dismiss' && (!ids.length || !ids.every(canExecute)))) return
+          const executionId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
+          operation.current = executionId
+          const uncertain = () => {
+            if (verb === 'dismiss') return setError(ct('acCheckDismiss'))
+            setSelectedState({ cardId: cardIdKey, ids: effectiveSelectedSet })
+            setCheck({ ids, executionId, priorId: projectedId, deskId: fromDeskId })
+            setError(ct('acErrTransport'))
+          }
+          setPending(verb === 'execute_item' ? (payloadArg?.itemId || 'execute_item') : verb)
+          setPendingBatchIds(verb === 'execute' ? batchIds : EMPTY_ARR)
+          setError('')
+          try {
+            const stopIds = ids.filter(id => stops.has(id))
+            const payload = verb === 'dismiss' ? payloadArg : {
+              ...payloadArg, executionId, displayTokens: Object.fromEntries(ids.map(id => [id, presentation.get(id).token])),
+              ...(stopIds.length ? {
+                turnIds: Object.fromEntries(stopIds.map(id => [id, stops.get(id).turnId])),
+                clearQueues: Object.fromEntries(stopIds.filter(id => stops.get(id).checked).map(id => [id, stops.get(id).token])),
+              } : {}),
+            }
+            const res = await act(verb, payload)
+            if (operation.current !== executionId) return
+            if (res?.status === 'refused') {
+              setError(mapRefusal(res.reason))
+            } else if (res?.status === 'settled') {
+              setCheck(null)
+              afterExecution(ids, res.decision)
+            } else uncertain()
+          } catch {
+            uncertain()
+          } finally {
+            if (operation.current === executionId) operation.current = null
+            setPending(null)
+            setPendingBatchIds(EMPTY_ARR)
+          }
+        }
+
+        const primaryLabel = activeTargetIds.length === 1 && resendOnly(rawResults[activeTargetIds[0]])
+          ? ct('acSendOnly') : showSelectionUi
+          ? tf(ct, 'acExecSel', { n: effectiveSelectedIds.length })
+          : (totalCount === 1
+            ? (failedCount > 0 ? ct('acRetry') : ct('acExecOne'))
+            : (runnableActions[0] && rawResults[runnableActions[0].id]?.ok === false ? ct('acRetry') : tf(ct, 'acRunRem', { n: runnableCount })))
 
         const statusMessage = isDismissed
           ? ct('acDismissed')
           : (phase === 'done'
-            ? ct('acDone')
+            ? (skippedCount ? '' : ct('acDone'))
             : (phase === 'partial'
               ? tf(ct, 'acPartial', { done: completedCount, total: totalCount })
               : (phase === 'failed' ? ct('acFailed') : '')))
 
+        const buildExecutePayload = targetIds => {
+          const idSet = new Set(targetIds)
+          const overrides = {}
+          for (const a of actions) {
+            if (idSet.has(a.id) && a.op === 'dispatch' && !a.modelSelection && rawResults[a.id]?.ok !== true && tierOverrides[a.id]) {
+              overrides[a.id] = { workerTier: tierOverrides[a.id] }
+            }
+          }
+          return {
+            itemIds: targetIds,
+            ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
+          }
+        }
+
+        const buildItemPayload = it => (
+          it.op === 'dispatch' && !it.modelSelection && tierOverrides[it.id]
+            ? { itemId: it.id, workerTier: tierOverrides[it.id] }
+            : { itemId: it.id }
+        )
+
+        const buildExpandedData = (it, res, resolvedTier, view) => {
+          const rows = []
+          const blocks = []
+          const d = view.source
+          const add = (label, value, onClick, mono = false) => {
+            if (value) rows.push({ label, value, onClick, mono })
+          }
+          add(ct('adIntent'), parts(formatActionOpLabel(it), view.subject, view.intent))
+          if (!view.canInspect) return { rows, blocks }
+          if (it.label !== view.label) add(ct('adAlias'), it.label)
+          add(ct('acExpReason'), it.reason)
+          add(ct('adRefs'), parts(it.taskId, it.identifier, it.sessionId, it.routineId, it.memId, it.loopId, it.scheduleId, it.key,
+            it.statusId, it.stage, d.id, d.taskId, d.statusId, d.targetStatusId, d.scheduleId, d.loopId), null, true)
+          if (view.taskId) {
+            add(ct('adViewTask'), parts(view.task?.title, view.task?.identifier || res?.identifier, view.taskId),
+              () => openBoardTask({ taskId: view.taskId }, sessionId))
+          }
+          if (view.sid) add(ct('adViewSession'), view.sid, () => openSession(view.sid, it.op === 'shift' ? null : d.deskId || fromDeskId), true)
+          if (view.relatedName && !view.taskId && !view.sid) add(ct('adRelated'), view.relatedName)
+          if (view.memId) {
+            add(tr('opMm'), view.label, () => navigatePanel('memorial', { memorialId: view.memId, ...(sessionId ? { sessionId } : {}) }))
+          }
+          if (it.op === 'dispatch') {
+            const project = !res?.ok && view.verified && deskCtx.allBoardProjects.find(p => p.id === d.projectId)
+            rows.push({
+              label: ct('acExpProj'), value: d.projectName || it.projectId || ct('adWaitProject'),
+              sub: project?.cwd || '', subMono: true,
+            })
+            const defaults = view.verified && !res?.ok && deskCtx.desk?.dispatchDefaults
+            const effWt = res?.ok ? res.useWorktree : d.useWorktree ?? it.useWorktree
+            const effBaseRef = res?.ok ? res.baseRef : d.baseRef || it.baseRef || defaults?.baseRef
+            const branchPrefix = defaults?.branchPrefix || ''
+            const wtVal = effWt
+              ? parts(ct('acExpWtIso'), d.workspaceName, res?.ok ? res.branchName : d.branchName || it.branchName ||
+                (branchPrefix ? tf(ct, 'acExpAutoBranch', { prefix: branchPrefix }) : ct('acExpAutoBranchDef')),
+                effBaseRef && tf(ct, 'acExpBaseRef', { ref: effBaseRef }))
+              : effWt === false ? parts(ct('acExpWtMain'), d.workspaceName) : ct('adNotRecorded')
+            add(ct('acExpWt'), wtVal)
+            add(ct('acRole'), res?.ok ? res.roleId || (it.roleId && ct('adNotRecorded')) : d.roleId || it.roleId)
+            add(ct('acSuggested'), suggestedTier(res?.ok ? res : it))
+            add(ct('acRequested'), parts(res?.requestedRoleId, formatModelFull(res?.requestedModelSelection)))
+            if (res?.requestedBaseRef && res.requestedBaseRef !== res.baseRef) add(ct('acBase'), res.requestedBaseRef)
+            add(ct('acReadPaths'), pathList(res?.readPaths || it.readPaths), null, true)
+            add(ct('acWritePaths'), pathList(res?.writePaths || it.writePaths), null, true)
+            if (resolvedTier) {
+              const fullModel = res?.ok ? formatModelFull(resolvedTier.modelSelection)
+                : formatModelFull(resolvedTier.modelSelection || modelCatalog?.fallback, modelCatalog) || ct('wtWsDef')
+              const modelVal = parts(resolvedTier.tier && tierLabelOf(resolvedTier.tier), fullModel) || ct('wtFbTag')
+              rows.push({
+                label: ct('acExpModel'),
+                value: modelVal,
+                sub: resolvedTier.fallback ? ct('wtFallback') : '',
+                actionLabel: resolvedTier.fallback && !res?.ok ? ct('acExpCfgFast') : '',
+                onAction: resolvedTier.fallback && !res?.ok
+                  ? () => openDeskPanel(details.deskId || fromDeskId || null, null, 'settings')
+                  : null,
+              })
+            }
+            const effSkills = Array.isArray(it.skills)
+              ? it.skills
+              : (!res?.ok && view.verified ? deskCtx.skillsHint : [])
+            if (effSkills.length > 0) {
+              const skillsVal = Array.isArray(it.skills)
+                ? effSkills.join(', ')
+                : `${effSkills.join(', ')} (${ct('acExpInherited')})`
+              rows.push({ label: ct('acExpSkills'), value: skillsVal, mono: true })
+            }
+            add(ct('acExpFlags'), actionFlags(it))
+            if (it.description) blocks.push({ label: ct('acExpDesc'), text: it.description })
+            if (it.brief) blocks.push({ label: ct('tvBrief'), text: it.brief })
+          } else if (it.op === 'steer') {
+            rows.push({ label: ct('tvBehavior'), value: ct(`tvBh_${normalizeSteerBehavior(it.behavior)}`) })
+            if (it.message) blocks.push({ label: ct('tvMsg'), text: it.message })
+          } else if (it.op === 'shift') {
+            if (!res?.ok && it.modelSelection) rows.push({ label: ct('acExpModel'), value: formatModelFull(it.modelSelection, modelCatalog) })
+            if (it.handoffNote) blocks.push({ label: ct('tvNote'), text: it.handoffNote })
+          } else if (it.op === 'upsert_schedule') {
+            if (it.key || it.scheduleId) rows.push({ label: ct('tvAction'), value: it.key || it.scheduleId, mono: true })
+            if (it.cron) rows.push({ label: ct('acExpCron'), value: it.cron, mono: true })
+            if (it.timeZone) rows.push({ label: ct('acExpTz'), value: it.timeZone, mono: true })
+            if (typeof it.active === 'boolean') rows.push({ label: ct('acExpActive'), value: ct(it.active ? 'acSchResume' : 'acSchPause') })
+            if (it.prompt) blocks.push({ label: ct('acExpPrompt'), text: it.prompt })
+          } else if (it.op === 'upsert_loop') {
+            if (it.loopId) rows.push({ label: ct('tvAction'), value: it.loopId, mono: true })
+            if (it.mode) rows.push({ label: ct('ntMode'), value: it.mode === 'autonomy_l2' ? ct('acLoopL2') : ct('acLoopReport') })
+            if (it.cron) rows.push({ label: ct('acExpCron'), value: it.cron, mono: true })
+            if (it.timeZone) rows.push({ label: ct('acExpTz'), value: it.timeZone, mono: true })
+            if (Array.isArray(it.allowedProjects) && it.allowedProjects.length > 0) {
+              rows.push({ label: ct('acExpAllowed'), value: (d.targetProjectNames || d.projectNames)?.join(', ') || ct('adNotRecorded'), sub: it.allowedProjects.join(', '), subMono: true })
+            }
+            if (typeof it.requireWorktree === 'boolean') {
+              rows.push({ label: ct('acExpReqWt'), value: ct(it.requireWorktree ? 'acExpYes' : 'acExpNo') })
+            }
+            if (it.maxDispatchesPerRun !== undefined) {
+              rows.push({ label: ct('acExpMaxDisp'), value: String(it.maxDispatchesPerRun), mono: true })
+            }
+            if (typeof it.enabled === 'boolean') {
+              rows.push({ label: ct('acExpActive'), value: ct(it.enabled ? 'acSchResume' : 'acSchPause') })
+            }
+            if (it.playbookContent) blocks.push({ label: ct('acExpPlaybook'), text: it.playbookContent })
+          }
+          return rows.length > 0 || blocks.length > 0 ? { rows, blocks } : null
+        }
+
         const onCardKeyDown = e => {
-          if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !canInteract || isRunning) return
+          if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !canInteract || isRunning || !executable) return
           if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === 'Enter') {
             const target = e.target
             if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, .xterm'))) return
             if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
             e.preventDefault()
             e.stopPropagation()
-            void runVerb('execute')
+            void runVerb('execute', buildExecutePayload(activeTargetIds), null, activeTargetIds)
           }
         }
+
+        const recMatches = sameIdList(effectiveSelectedIds, recommendedTargetIds)
+        const allMatches = sameIdList(effectiveSelectedIds, selectAllTargetIds)
+        const pureSingleGroup = showSelectionUi && groupInfo.groups.length === 1 && actions.every(a => groupInfo.groupOf.has(a.id))
 
         return h('div', {
           className: 'cos-ac',
           tabIndex: canInteract && !isRunning ? 0 : undefined,
-          'aria-busy': isRunning || undefined,
+          'aria-busy': busy || checking || isServerRunning || undefined,
           'data-cos-action-card': details.deskId || 'default',
           onKeyDown: canInteract && !isRunning ? onCardKeyDown : undefined,
         },
@@ -2189,72 +3588,238 @@ window.__ModuleLoader__.load({
               isRunningAction
                 ? h('span', { className: 'cos-ac-run', role: 'status' },
                   h(StateDot, { state: 'ongoing', size: 12 }),
-                  renderShimmer(tf(ct, 'acRunningProg', { done: completedCount, total: totalCount }), 'cos-ac-rt'))
+                  renderShimmer(tf(ct, 'acRunningProg', { done: batchDone, total: batchTotal }), 'cos-ac-rt'))
                 : h('span', { className: 'cos-ac-bg' },
                   completedCount > 0 || phase === 'done'
-                    ? tf(ct, 'acProg', { done: completedCount, total: totalCount })
+                    ? (skippedCount ? totals : tf(ct, 'acProg', { done: completedCount, total: totalCount }))
                     : tf(ct, 'acItems', { n: totalCount })))),
           h('div', { className: 'cos-ac-b' },
             summary,
-            h('ul', { className: 'cos-ac-ls' }, actions.map(it => {
+            showSelectionUi ? h('div', { className: 'cos-ac-sel', 'data-cos-selbar': '' },
+              h('span', { className: 'cos-ac-sel-c' }, tf(ct, 'acSelCount', { sel: effectiveSelectedIds.length, total: runnableCount })),
+              h('div', { className: 'cos-ac-sel-a' },
+                recommendedTargetIds.length > 0 ? h(Button, {
+                  size: 'sm', variant: 'ghost',
+                  disabled: isRunning || recMatches,
+                  onClick: () => updateSelection(recommendedTargetIds),
+                }, ct('acSelRec')) : null,
+                h(Button, {
+                  size: 'sm', variant: 'ghost',
+                  disabled: isRunning || allMatches,
+                  onClick: () => updateSelection(selectAllTargetIds),
+                }, ct('acSelAll')),
+                h(Button, {
+                  size: 'sm', variant: 'ghost',
+                  disabled: isRunning || effectiveSelectedIds.length === 0,
+                  onClick: () => updateSelection(EMPTY_ARR),
+                }, ct('acSelClear')))) : null,
+            h('ul', {
+              className: `cos-ac-ls${showSelectionUi ? ' has-sel' : ''}`,
+              ...(pureSingleGroup ? { role: 'radiogroup', 'aria-label': ct('acGroupSingle') } : {}),
+            }, actions.map(it => {
               const res = rawResults[it.id] && typeof rawResults[it.id] === 'object' ? rawResults[it.id] : null
               const ok = res?.ok === true
-              const isThisRunning = !ok && isRunningAction && (
+              const superseded = !ok && supersededSet.has(it.id)
+              const effectiveGroup = groupInfo.groupOf.get(it.id) || ''
+              const isSelected = !ok && !superseded && effectiveSelectedSet.has(it.id)
+              const isThisRunning = !ok && !superseded && isRunningAction && (
                 runningItemId
                   ? runningItemId === it.id
-                  : (pending === it.id || (pending === 'execute' && it.id === firstPendingId))
+                  : (pending === it.id || (pending === 'execute' && it.id === firstQueuedId))
               )
-              const isQueued = !ok && !isThisRunning && isBatchRunning
-              const failed = !ok && !isThisRunning && !isQueued && res?.ok === false
-              const detail = formatActionDetail(it, tr)
-              const jumpSid = res?.sessionId || it.sessionId || ''
-              const jumpMem = res?.memId || it.memId || ''
-              const jumpTaskId = res?.taskId || it.taskId || ''
-              const jumpIdent = res?.identifier || it.identifier || ''
-              const jumpTask = jumpTaskId || jumpIdent
+              const isQueued = !ok && !superseded && !isThisRunning && isBatchRunning && activeBatchSet.has(it.id)
+              const failed = !ok && !superseded && !isThisRunning && !isQueued && res?.ok === false
+              const view = presentation.get(it.id)
+              const stop = !ok && !superseded && canInteract && !lookup.loading && view.verified && stops.get(it.id)
+              const retryLabel = ct(resendOnly(res) ? 'acSendOnly' : 'acRetry')
+              const itemLabel = parts(formatActionOpLabel(it), view.subject, view.meta)
+              const record = lookup.card?.items?.[it.id]
+              const plan = it.op === 'dispatch' && record?.recommendedWorkerTier
+                ? { ...it, recommendedWorkerTier: record.recommendedWorkerTier, workerTierReason: record.workerTierReason } : it
+              const resolvedTier = it.op !== 'dispatch' || superseded || isDismissed ? null
+                : ok ? dispatchModelInfo(it, null, res, false, null)
+                  : deskCtx.desk || it.modelSelection ? resolveClientDispatchTier(plan, deskCtx, res, tierOverrides[it.id]) : null
+              const canToggleTier = Boolean(
+                resolvedTier && !ok && !superseded && !isThisRunning && !isQueued && canInteract && !isRunning && !it.modelSelection && hasFastTier,
+              )
+              const expandedData = buildExpandedData(plan, res, resolvedTier, view)
+              const isExpanded = Boolean(expandedData && expandedSet?.has(it.id))
+              const expId = `cos-ac-exp-${cardIdKey || 'c'}-${it.id}`
+              const groupHintText = actionGroup(groupInfo, effectiveGroup)
               const jumpPlaybook = res?.playbookPath || ''
-              const quickLink = jumpSid
-                ? mkLinkBtn(tr('opWrk'), () => openSession(jumpSid, it.op === 'shift' ? null : fromDeskId))
-                : jumpMem
-                  ? mkLinkBtn(tr('opMm'), () => navigatePanel('memorial', { memorialId: jumpMem, ...(sessionId ? { sessionId } : {}) }))
-                  : jumpPlaybook
-                    ? mkLinkBtn(ct('ntOpenPlaybook'), () => openDeskPanel(details.deskId || fromDeskId || null, null, 'wiki', jumpPlaybook))
-                    : jumpTask
-                      ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: jumpTaskId || undefined, identifier: jumpIdent || undefined }, sessionId))
+              const quickLink = view.sid
+                ? mkLinkBtn(tr('opWrk'), () => openSession(view.sid, it.op === 'shift' ? null : view.source.deskId || fromDeskId))
+                : view.memId
+                  ? mkLinkBtn(tr('opMm'), () => navigatePanel('memorial', { memorialId: view.memId, ...(sessionId ? { sessionId } : {}) }))
+                  : jumpPlaybook && view.canInspect && !deskCtx.missing
+                    ? mkLinkBtn(ct('ntOpenPlaybook'), () => openDeskPanel(view.source.deskId || fromDeskId, null, 'wiki', jumpPlaybook))
+                    : view.taskId && it.op !== 'open_memorial'
+                      ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: view.taskId }, sessionId))
                       : null
+              const tierStrip = resolvedTier
+                ? h('div', { className: 'cos-ac-tm' },
+                  ok ? h('span', { className: 'cos-ac-md', title: resolvedTier.title }, resolvedTier.label)
+                    : canToggleTier
+                    ? wrapTip(ct('wtSwitchTip'), h('button', {
+                        type: 'button',
+                        className: `cos-ac-tg${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`,
+                        'aria-pressed': resolvedTier.tier === 'fast',
+                        'aria-label': ct('wtSwitchTip'),
+                        'data-cos-tier-toggle': it.id,
+                        onClick: e => {
+                          e.stopPropagation()
+                          const nextTier = resolvedTier.tier === 'fast' ? 'default' : 'fast'
+                          setTierState(prev => ({
+                            cardId: cardIdKey,
+                            map: { ...(prev && prev.cardId === cardIdKey ? prev.map : {}), [it.id]: nextTier },
+                          }))
+                        },
+                      },
+                      h('span', { className: `cos-ac-tgo${resolvedTier.tier !== 'fast' ? ' is-on' : ''}` }, ct('wtDefault')),
+                      h('span', { className: `cos-ac-tgo${resolvedTier.tier === 'fast' ? ' is-on' : ''}` }, ct('wtFast'))), 'top')
+                    : h('span', {
+                        className: `cos-ac-tb${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`,
+                        title: resolvedTier.fallback ? ct('wtFallback') : undefined,
+                      }, `${tierLabelOf(resolvedTier.tier)}${resolvedTier.fallback ? ` (${ct('wtFbTag')})` : ''}`),
+                  !ok && h('span', {
+                    className: 'cos-ac-md',
+                    title: modelTitleOf(resolvedTier.modelSelection, resolvedTier.fallback),
+                  }, modelLabelOf(resolvedTier.modelSelection, modelCatalog)))
+                : null
+              const selectionCtrl = showSelectionUi
+                ? (effectiveGroup
+                  ? (() => {
+                    const checked = ok || isSelected
+                    const radioDisabled = ok || superseded || isRunning
+                    const btn = h('button', {
+                      type: 'button',
+                      role: 'radio',
+                      className: `cos-ac-rd${checked ? ' is-on' : ''}`,
+                      'aria-checked': checked,
+                      'aria-label': itemLabel,
+                      disabled: radioDisabled,
+                      'data-cos-radio': it.id,
+                      'data-cos-radio-group': effectiveGroup,
+                      onClick: e => {
+                        e.stopPropagation()
+                        if (!radioDisabled) toggleGroupItem(it.id, effectiveGroup)
+                      },
+                    }, h('span', { className: 'cos-ac-rdd', 'aria-hidden': true }))
+                    return pureSingleGroup
+                      ? btn
+                      : h('span', { className: 'cos-ac-rg', role: 'radiogroup', 'aria-label': groupHintText }, btn)
+                  })()
+                  : (isComp(Checkbox)
+                    ? h(Checkbox, {
+                        className: 'cos-ac-cb',
+                        checked: ok || isSelected,
+                        disabled: ok || superseded || isRunning,
+                        label: itemLabel,
+                        onChange: next => {
+                          if (!ok && !superseded && !isRunning) toggleMultiItem(it.id, Boolean(next))
+                        },
+                      })
+                    : null))
+                : null
+              const expandBtn = expandedData
+                ? wrapTip(isExpanded ? ct('acExpHide') : ct('acExpShow'), h('button', {
+                    type: 'button',
+                    className: 'cos-ac-eb',
+                    'aria-expanded': isExpanded,
+                    'aria-controls': expId,
+                    'aria-label': parts(isExpanded ? ct('acExpHide') : ct('acExpShow'), itemLabel),
+                    'data-cos-expand': it.id,
+                    onClick: e => {
+                      e.stopPropagation()
+                      toggleExpanded(it.id)
+                    },
+                  },
+                  h('span', { className: 'cos-ac-ec', 'aria-hidden': true },
+                    isComp(IconChevronRightOutlineRegular)
+                      ? h(IconChevronRightOutlineRegular, { size: 14 })
+                      : (isExpanded ? '▾' : '▸'))), 'top')
+                : null
               return h('li', {
                 key: it.id,
-                className: `cos-ac-it${ok ? ' is-ok' : ''}${isThisRunning ? ' is-run' : ''}${failed ? ' is-e' : ''}`,
+                className: `cos-ac-it${ok ? ' is-ok' : ''}${superseded ? ' is-sup' : ''}${isThisRunning ? ' is-run' : ''}${failed ? ' is-e' : ''}${isExpanded ? ' is-exp' : ''}`,
               },
-                h('div', { className: 'cos-ac-im' },
-                  h(Tag, { tone: ok ? 'success' : (isThisRunning || failed ? 'neutral' : 'outline'), className: 'cos-ac-op' }, formatActionOpLabel(it)),
-                  h('div', { className: 'cos-ac-ic' },
-                    h('span', { className: 'cos-ac-il' }, formatActionLabel(it, tr, deskName, details.deskId)),
-                    detail ? h('span', { className: 'cos-ac-id' }, detail) : null,
-                    failed && res?.error ? h('span', { className: 'cos-ac-ie', role: 'alert' }, res.error) : null)),
-                h('div', { className: 'cos-ac-ia' },
-                  ok ? h(React.Fragment, null,
-                    h(StateDot, { state: 'done', size: 9 }),
-                    quickLink) : null,
-                  isThisRunning ? h('span', { className: 'cos-ac-run', role: 'status' },
-                    h(StateDot, { state: 'ongoing', size: 13 }),
-                    renderShimmer(ct('acWorking'), 'cos-ac-rs')) : null,
-                  isQueued ? h('span', { className: 'cos-ac-q' }, ct('acQueued')) : null,
-                  failed ? h(React.Fragment, null,
-                    h(StateDot, { state: 'error', size: 9 }),
-                    !isRunning && canInteract ? h(Button, {
-                      size: 'sm', variant: 'ghost', disabled: isRunning,
-                      onClick: () => void runVerb('execute_item', { itemId: it.id }, it),
-                    }, ct('acRetry')) : null) : null,
-                  !ok && !isThisRunning && !isQueued && !failed ? h(React.Fragment, null,
-                    quickLink,
-                    !isRunning && canInteract && totalCount > 1 ? h(Button, {
-                      size: 'sm', variant: 'ghost', disabled: isRunning,
-                      onClick: () => void runVerb('execute_item', { itemId: it.id }, it),
-                    }, ct('acRunOne')) : null) : null))
+                h('div', { className: 'cos-ac-row' },
+                  h('div', { className: 'cos-ac-im' },
+                    selectionCtrl,
+                    h(Tag, { tone: ok ? 'success' : (isThisRunning || failed ? 'neutral' : 'outline'), className: 'cos-ac-op' }, formatActionOpLabel(it)),
+                    h('div', { className: 'cos-ac-ic' },
+                      h('div', { className: 'cos-ac-top' },
+                        h('span', { className: 'cos-ac-il' }, view.label), view.number ? h('span', { className: 'cos-ac-number' }, view.number) : null,
+                        it.recommended === true ? h(Tag, { tone: 'info', className: 'cos-ac-rec' }, ct('acRec')) : null,
+                        groupHintText ? h('span', { className: 'cos-ac-grp' }, groupHintText) : null),
+                      tierStrip,
+                      view.meta ? h('span', { className: 'cos-ac-id' }, view.meta) : null,
+                      checkedDecision && check.ids.includes(it.id) && !resendOnly(res) ? h('span', { className: 'cos-ac-id' },
+                        ct(executionStatus(checkedDecision, check.executionId, it.id))) : null,
+                      stop && !unknownResult(res) ? h('div', { className: 'cos-ac-stop' },
+                        stop.token ? h(Checkbox, {
+                          checked: stop.checked, disabled: isRunning,
+                          label: tf(ct, 'acClearQueue', { n: stop.queueCount }),
+                          onChange: checked => setClearQueues(prev => ({ ...prev, [it.id]: checked ? stop.token : null })),
+                        }) : null,
+                        !stop.allowed ? ct('acStopUnavailable') : !stop.checked && parts(ct('acKeepQueue'),
+                          stop.queueCount == null && ct('acQueueUnknown'),
+                          stop.queueCount > 0 && !stop.token && tf(ct, 'acQueueLocked', { n: stop.queueCount }))) : null,
+                      failed ? h('span', { className: 'cos-ac-ie', role: 'alert' },
+                        isInterrupt(it) && (res.stopStatus || res.sendStatus) ? steerOutcome({ ...res, behavior: it.behavior }) : view.failedReason) : null,
+                      canInteract && needsReview(it.id) ? h('div', { className: 'cos-ac-review' },
+                        failed ? null : h('span', null, ct('adChanged')),
+                        h(Button, {
+                          size: 'sm', variant: 'ghost', disabled: isRunning,
+                          'aria-label': parts(ct('adReviewed'), itemLabel),
+                          onClick: () => setApproved(previous => new Set(previous).add(approvalKey(it.id))),
+                        }, ct('adReviewed'))) : null)),
+                  h('div', { className: 'cos-ac-ia' },
+                    expandBtn,
+                    ok ? h(React.Fragment, null,
+                      h(StateDot, { state: 'done', size: 9 }),
+                      quickLink) : null,
+                    superseded ? h('span', { className: 'cos-ac-sup' }, ct('acSuperseded')) : null,
+                    isThisRunning ? h('span', { className: 'cos-ac-run', role: 'status' },
+                      h(StateDot, { state: 'ongoing', size: 13 }),
+                      renderShimmer(ct('acWorking'), 'cos-ac-rs')) : null,
+                    isQueued ? h('span', { className: 'cos-ac-q' }, ct('acQueued')) : null,
+                    failed ? h(React.Fragment, null,
+                      h(StateDot, { state: 'error', size: 9 }),
+                      retryBlocked(res) ? quickLink : !isRunning && canInteract ? h(Button, {
+                        size: 'sm', variant: 'ghost', disabled: !canExecute(it.id),
+                        'aria-label': parts(retryLabel, itemLabel),
+                        onClick: () => void runVerb('execute_item', buildItemPayload(it), it),
+                      }, retryLabel) : null) : null,
+                    !ok && !superseded && !isThisRunning && !isQueued && !failed ? quickLink : null)),
+                isExpanded && expandedData ? h('div', { id: expId, className: 'cos-ac-exp', 'data-cos-expanded': it.id },
+                  expandedData.rows.length > 0 ? h('dl', { className: 'cos-ac-kv' }, expandedData.rows.map((row, rIdx) => h(React.Fragment, { key: `${row.label}-${rIdx}` },
+                    h('dt', { className: 'cos-ac-k' }, row.label),
+                    h('dd', { className: `cos-ac-v${row.mono ? ' is-m' : ''}` },
+                      row.onClick
+                        ? h('button', { type: 'button', className: 'cos-ac-exp-lk', onClick: e => { e.stopPropagation(); row.onClick() } },
+                          row.value,
+                          isComp(IconRightUpOutlineRegular) ? h(IconRightUpOutlineRegular, { size: 12 }) : null)
+                        : h('span', null, row.value),
+                      row.sub ? h('span', { className: `cos-ac-vsub${row.subMono ? ' is-m' : ''}` }, row.sub) : null,
+                      row.actionLabel && row.onAction
+                        ? h('button', { type: 'button', className: 'cos-ac-exp-lk', onClick: e => { e.stopPropagation(); row.onAction() } },
+                          row.actionLabel,
+                          isComp(IconRightUpOutlineRegular) ? h(IconRightUpOutlineRegular, { size: 12 }) : null)
+                        : null)))) : null,
+                  expandedData.blocks.map((blk, bIdx) => h('div', { key: `${blk.label}-${bIdx}`, className: 'cos-ac-blk' },
+                    h('span', { className: 'cos-ac-blkl' }, blk.label),
+                    h('pre', { className: 'cos-ac-pre' }, blk.text)))) : null)
             })),
             statusMessage ? h('p', { role: 'status', className: 'cos-ac-st' }, statusMessage) : null,
             error ? h('p', { role: 'alert', className: 'cos-ac-err' }, error) : null,
+            unconfirmed ? h(Button, {
+              size: 'sm', variant: 'outline', disabled: checking || check.deskId !== fromDeskId || deskCtx.forbidden || deskCtx.missing,
+              onClick: () => void queryExecution(),
+            }, ct(checking ? 'acChecking' : 'acCheck')) : canRefresh ? h(Button, {
+              size: 'sm', variant: 'ghost', disabled: isRunning,
+              onClick: () => { lookup.reload(); void refresh() },
+            }, ct('adRefresh')) : null,
             showFooter ? h('footer', { className: 'cos-ac-ft' },
               h('span', { className: 'cos-ac-sc' }, ct('acScope')),
               h('div', { className: 'cos-ac-acts' },
@@ -2263,12 +3828,13 @@ window.__ModuleLoader__.load({
                   onClick: () => void runVerb('dismiss'),
                 }, pending === 'dismiss' ? ct('acWorking') : ct('acDismiss')),
                 h(Button, {
-                  size: 'sm', variant: 'primary', disabled: isRunning,
-                  onClick: () => void runVerb('execute'),
+                  size: 'sm', variant: 'primary',
+                  disabled: isRunning || !executable,
+                  onClick: () => void runVerb('execute', buildExecutePayload(activeTargetIds), null, activeTargetIds),
                 }, isRunningAction
                   ? h(React.Fragment, null,
                     h(StateDot, { state: 'ongoing', size: 12 }),
-                    totalCount > 1 ? tf(ct, 'acRunningBtn', { done: completedCount, total: totalCount }) : ct('acWorking'))
+                    batchTotal > 1 ? tf(ct, 'acRunningBtn', { done: batchDone, total: batchTotal }) : ct('acWorking'))
                   : primaryLabel))) : null))
       }
 
@@ -2276,10 +3842,10 @@ window.__ModuleLoader__.load({
         useLocaleRev()
         const tr = stT ?? t
         const parsed = React.useMemo(() => parseStreamingCosActions(typeof code === 'string' ? code : ''), [code])
-        const deskName = useSlice(s => {
-          if (!parsed.deskId) return ''
-          return findViewById(s, parsed.deskId)?.desk?.name || ''
-        })
+        const deskCtx = useActionDesk(parsed.deskId)
+        const modelCatalog = useChatModelCatalog(false)
+        const groupInfo = React.useMemo(() => buildActionGroupInfo(parsed.actions), [parsed.actions])
+        const deskName = deskCtx.name || ct(deskCtx.missing ? 'adDeskMissing' : 'adWaitDesk')
         const actions = parsed.actions
         const fallbackSummary = !summary && (draft?.title || draft?.brief)
           ? h('div', { className: 'cos-ac-ss' },
@@ -2305,20 +3871,30 @@ window.__ModuleLoader__.load({
             summary ?? fallbackSummary,
             actions.length > 0
               ? h('ul', { className: 'cos-ac-ls' }, actions.map((it, idx) => {
-                const detail = formatActionDetail(it, tr)
+                const view = actionPresentation(it, deskCtx, tr, { streaming: true })
                 const opLabel = formatActionOpLabel(it)
+                const groupHintText = actionGroup(groupInfo, groupInfo.groupOf.get(it.id))
+                const resolvedTier = it.op === 'dispatch' && (deskCtx.desk || it.modelSelection)
+                  ? resolveClientDispatchTier(it, deskCtx) : null
                 return h('li', {
                   key: it.id || `s-${idx}`,
                   className: `cos-ac-it${it.partial ? ' is-run' : ''}`,
                 },
-                  h('div', { className: 'cos-ac-im' },
-                    h(Tag, { tone: it.partial ? 'neutral' : 'outline', className: 'cos-ac-op' }, opLabel),
-                    h('div', { className: 'cos-ac-ic' },
-                      h('span', { className: 'cos-ac-il' }, formatActionLabel(it, tr, deskName, parsed.deskId)),
-                      detail ? h('span', { className: 'cos-ac-id' }, detail) : null)),
-                  it.partial
-                    ? h('div', { className: 'cos-ac-ia' }, h(StateDot, { state: 'ongoing', size: 12 }))
-                    : null)
+                  h('div', { className: 'cos-ac-row' },
+                    h('div', { className: 'cos-ac-im' },
+                      h(Tag, { tone: it.partial ? 'neutral' : 'outline', className: 'cos-ac-op' }, opLabel),
+                      h('div', { className: 'cos-ac-ic' },
+                        h('div', { className: 'cos-ac-top' },
+                          h('span', { className: 'cos-ac-il' }, view.label), view.number ? h('span', { className: 'cos-ac-number' }, view.number) : null,
+                          it.recommended === true ? h(Tag, { tone: 'info', className: 'cos-ac-rec' }, ct('acRec')) : null,
+                          groupHintText ? h('span', { className: 'cos-ac-grp' }, groupHintText) : null),
+                        resolvedTier ? h('div', { className: 'cos-ac-tm' },
+                          h('span', { className: `cos-ac-tb${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`, title: resolvedTier.fallback ? ct('wtFallback') : undefined }, `${tierLabelOf(resolvedTier.tier)}${resolvedTier.fallback ? ` (${ct('wtFbTag')})` : ''}`),
+                          h('span', { className: 'cos-ac-md', title: modelTitleOf(resolvedTier.modelSelection, resolvedTier.fallback) }, modelLabelOf(resolvedTier.modelSelection, modelCatalog))) : null,
+                        view.meta ? h('span', { className: 'cos-ac-id' }, view.meta) : null)),
+                    it.partial
+                      ? h('div', { className: 'cos-ac-ia' }, h(StateDot, { state: 'ongoing', size: 12 }))
+                      : null))
               }))
               : h('div', { className: 'cos-ac-sk', 'aria-hidden': true },
                 h('span', { className: 'cos-ac-skb', style: { width: '56px' } }),
@@ -2380,7 +3956,7 @@ window.__ModuleLoader__.load({
               onClick: () => setOpen(v => !v),
             },
             colorDot(desk.color),
-            h('span', { className: 'cos-hn' }, desk.name),
+            h('span', { className: 'cos-hn', title: desk.name }, desk.name),
             desk.paused ? h('span', { className: 'cos-hp' }, tr('paused')) : cnt,
             IconChevronDownOutlineRegular ? h(IconChevronDownOutlineRegular, { size: 13 }) : null),
             items,
@@ -2449,7 +4025,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.chat.css': {
-        text: () => `.cos-ha,.cos-bk,.cos-ch-lk,.cos-cn-b,.cos-cn-hv,.cos-rc,.cos-tv-s,.cos-ac{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ha{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hc{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-hn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-bk{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;height:28px;min-width:28px;max-width:196px;padding:0 9px 0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--rs);background:transparent;color:var(--c2);font-size:12px;font-weight:500;line-height:18px;white-space:nowrap;cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-bk:disabled{opacity:.55;cursor:default}.cos-bk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-2px;background:var(--hv);color:var(--c1)}.cos-bk-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--c3)}.cos-bk-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c1)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color 120ms ease}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn-tx,.cos-cn-mv,.cos-cn-hvm,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box;transition:background-color 120ms ease}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-hv{display:flex;flex-direction:column;gap:4px;min-width:0}.cos-cn-hvm{font-size:11.5px;line-height:16px;color:var(--c2)}.cos-cn-hvl{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;list-style:none}.cos-cn-hvr{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px}.cos-cn-hvmr{font-size:11px;line-height:16px;color:var(--c3);font-variant-numeric:tabular-nums}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 4px;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c3)}.cos-rc-hc{font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-height:42px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:30px;height:30px;border-radius:var(--rs);background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c3)}.cos-rc-bd{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-st{flex:1 1 auto;font-variant-numeric:tabular-nums}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:6px}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-variant-numeric:tabular-nums;color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1);border-radius:var(--rm)}.cos-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500;color:var(--c1)}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-ls{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;border-top:.5px solid var(--b1)}.cos-ac-it{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:7px 4px;border-bottom:.5px solid var(--b1);box-sizing:border-box;transition:background-color 120ms ease}.cos-ac-it.is-ok{background:color-mix(in srgb,var(--ok) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-run{background:color-mix(in srgb,var(--pr) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-e{background:color-mix(in srgb,var(--er) 7%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-run{display:inline-flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}.cos-ac-rt,.cos-ac-rs{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-q{font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}.cos-ac-sk{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 4px;border-top:.5px solid var(--b1)}.cos-ac-skb{display:inline-block;height:12px;border-radius:var(--rx);background:var(--dsw-alias-bg-skeleton)}.cos-ac-ss{display:flex;flex-direction:column;gap:4px}.cos-ac-st-t{font-size:16px;line-height:1.5;font-weight:500;color:var(--c1)}.cos-ac-st-b{margin:0;font-size:13px;line-height:1.7;color:var(--c2)}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-il{font-size:13px;line-height:19px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c1)}.cos-ac-id{font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-bk:hover:not(:disabled),.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover{background:var(--hv)}.cos-bk:hover:not(:disabled),.cos-bk:hover:not(:disabled) .cos-bk-ic,.cos-rc-ib:hover:not(:disabled){color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-ac-it:hover{background:var(--hv)}.cos-cn-wlk:hover,.cos-tv-vlk:hover{text-decoration:underline}}@container (max-width:460px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}}@media (max-width:600px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}.cos-cn-act{display:none}.cos-hi{display:none}.cos-hn{max-width:96px}.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-it{flex-wrap:wrap}}@media (prefers-reduced-motion:reduce){.cos-bk,.cos-ch-lk,.cos-cn-row,.cos-rc-row,.cos-rc-ib,.cos-ac-it{transition:none}}`,
+        text: () => `.cos-ha,.cos-bk,.cos-ch-lk,.cos-cn-b,.cos-cn-hv,.cos-rc,.cos-tv-s,.cos-ac{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ha{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hc{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-hn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-bk{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;height:28px;min-width:28px;max-width:196px;padding:0 9px 0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--rs);background:transparent;color:var(--c2);font-size:12px;font-weight:500;line-height:18px;white-space:nowrap;cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-bk:disabled{opacity:.55;cursor:default}.cos-bk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-2px;background:var(--hv);color:var(--c1)}.cos-bk-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--c3)}.cos-bk-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c1)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color 120ms ease}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn-tx,.cos-cn-mv,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box;transition:background-color 120ms ease}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-hv{display:flex;flex-direction:column;gap:4px;min-width:0}.cos-cn-hvm{min-width:0;font-size:11.5px;line-height:16px;color:var(--c2);overflow-wrap:anywhere}.cos-cn-hvl{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;list-style:none}.cos-cn-hvr{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px}.cos-cn-hvmr{font-size:11px;line-height:16px;color:var(--c3);font-variant-numeric:tabular-nums}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 4px;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c3)}button.cos-rc-hd{border:0;background:transparent;cursor:pointer;font-family:inherit;min-height:28px}button.cos-rc-hd:focus-visible{outline:2px solid var(--rg);outline-offset:-2px}.cos-ac-stop{font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-stop label{display:flex;align-items:center;gap:6px;min-height:28px;color:var(--c1)}.cos-rc-hc{margin-inline-start:auto;font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-width:0;min-height:42px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:30px;height:30px;border-radius:var(--rs);background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c3)}.cos-rc-bd{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;min-width:0;font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-id{margin-inline-start:6px;color:var(--c3);font-weight:400;user-select:text}.cos-rc-st{flex:1 1 9em;font-variant-numeric:tabular-nums}.cos-rc-bd .cos-rc-st,.cos-rc-bd .cos-rc-t{white-space:normal;overflow-wrap:anywhere}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:6px}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-variant-numeric:tabular-nums;color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1);border-radius:var(--rm)}.cos-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500;color:var(--c1)}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-sel{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding:6px 4px;border-top:.5px solid var(--b1)}.cos-ac-sel-c{font-size:12px;line-height:18px;color:var(--c3);font-variant-numeric:tabular-nums;white-space:nowrap}.cos-ac-sel-a{display:inline-flex;align-items:center;gap:2px;flex-wrap:wrap}.cos-ac-ls{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;border-top:.5px solid var(--b1)}.cos-ac-ls.has-sel{margin-top:0}.cos-ac-it{display:flex;flex-direction:column;min-width:0;padding:7px 4px;border-bottom:.5px solid var(--b1);box-sizing:border-box;transition:background-color 120ms ease}.cos-ac-it.is-ok{background:color-mix(in srgb,var(--ok) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-run{background:color-mix(in srgb,var(--pr) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-e{background:color-mix(in srgb,var(--er) 7%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-sup .cos-ac-im{opacity:.56}.cos-ac-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:24px}.cos-ac-cb{flex:none;gap:0}.cos-ac-cb>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cos-ac-rg{display:inline-flex;align-items:center;flex:none}.cos-ac-rd{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:16px;height:16px;padding:0;border:1.5px solid var(--b3);border-radius:999px;background:var(--bg1);cursor:pointer;flex:none;transition:border-color 120ms ease,background-color 120ms ease}.cos-ac-rd.is-on{border-color:var(--pr);background:var(--pr)}.cos-ac-rdd{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-label-on-color);opacity:0;transform:scale(.5);transition:opacity 120ms ease,transform 120ms ease}.cos-ac-rd.is-on .cos-ac-rdd{opacity:1;transform:scale(1)}.cos-ac-rd:disabled{opacity:.5;cursor:default}.cos-ac-rd:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:2px}.cos-ac-run{display:inline-flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}.cos-ac-rt,.cos-ac-rs{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-q,.cos-ac-sup{font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}.cos-ac-sk{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 4px;border-top:.5px solid var(--b1)}.cos-ac-skb{display:inline-block;height:12px;border-radius:var(--rx);background:var(--dsw-alias-bg-skeleton)}.cos-ac-ss{display:flex;flex-direction:column;gap:4px}.cos-ac-st-t{font-size:16px;line-height:1.5;font-weight:500;color:var(--c1)}.cos-ac-st-b{margin:0;font-size:13px;line-height:1.7;color:var(--c2)}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-row{flex-wrap:wrap}.cos-ac-row>.cos-ac-im{flex-basis:220px}.cos-ac-ia{margin-inline-start:auto;flex-wrap:wrap;max-width:100%}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-top{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;min-width:0}.cos-ac .cos-ac-il,.cos-ac .cos-ac-id,.cos-ac .cos-ac-dk{white-space:normal;overflow-wrap:anywhere}.cos-ac-number{font-size:11px;color:var(--c2);user-select:text;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.cos-ac-review{display:flex;flex-wrap:wrap;align-items:center;gap:4px;color:var(--er);font-size:12px}.cos-ac-hr,.cos-ac-hd,.cos-ac-acts{flex-wrap:wrap}.cos-ac-il{flex:0 1 auto;font-size:13px;line-height:19px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c1)}.cos-ac-rec{flex:none}.cos-ac-grp{flex:none;max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--c3);padding:0 5px;border-radius:999px;background:var(--bg1);border:.5px solid var(--b1)}.cos-ac-tm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;margin-top:2px}.cos-ac-tb{display:inline-flex;align-items:center;padding:0 6px;height:18px;border-radius:999px;border:.5px solid var(--b2);background:var(--cf);color:var(--c2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;flex:none}.cos-ac-tb.is-fast{border-color:color-mix(in srgb,var(--pr) 36%,transparent);background:color-mix(in srgb,var(--pr) 10%,transparent);color:var(--pr)}.cos-ac-tg{display:inline-flex;align-items:center;gap:1px;padding:1px;height:20px;border-radius:999px;border:.5px solid var(--b2);background:var(--bg1);color:var(--c3);font-size:11px;font-weight:500;line-height:1;cursor:pointer;flex:none;transition:border-color 120ms ease,background-color 120ms ease}.cos-ac-tgo{display:inline-flex;align-items:center;padding:0 6px;height:16px;border-radius:999px;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.cos-ac-tgo.is-on{background:var(--cf);color:var(--c1);box-shadow:0 0 0 .5px var(--b1)}.cos-ac-tg.is-fast .cos-ac-tgo.is-on{background:color-mix(in srgb,var(--pr) 14%,transparent);color:var(--pr);box-shadow:none}.cos-ac-md{font-size:11.5px;line-height:16px;color:var(--c2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(260px,100%)}.cos-rc-tm{display:inline-flex;align-items:center;padding:0 5px;height:16px;border-radius:999px;border:.5px solid var(--b2);background:var(--bg1);color:var(--c2);font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap;flex:none;max-width:min(220px,100%);overflow:hidden;text-overflow:ellipsis}.cos-rc-tm.is-fast{border-color:color-mix(in srgb,var(--pr) 36%,transparent);background:color-mix(in srgb,var(--pr) 10%,transparent);color:var(--pr)}.cos-ac-id{font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-eb{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-ac-ec{display:inline-flex;align-items:center;justify-content:center;transition:transform 140ms ease}.cos-ac-eb[aria-expanded="true"] .cos-ac-ec{transform:rotate(90deg)}.cos-ac-exp{display:flex;flex-direction:column;gap:8px;margin:8px 0 2px 4px;padding:8px 10px;border-left:1.5px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1);min-width:0}.cos-ac-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-ac-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-ac-v{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-size:12px;line-height:18px;color:var(--c1);min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.cos-ac-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-ac-vsub{font-size:11.5px;color:var(--c3);overflow-wrap:anywhere}.cos-ac-vsub.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px}.cos-ac-exp-lk{display:inline-flex;align-items:center;gap:3px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;font-weight:500;cursor:pointer;text-align:left;max-width:100%;overflow-wrap:anywhere}.cos-ac-blk{display:flex;flex-direction:column;gap:4px;min-width:0}.cos-ac-blkl{font-size:11px;line-height:16px;font-weight:500;color:var(--c3)}.cos-ac-pre{margin:0;padding:8px 10px;border:.5px solid var(--b1);border-radius:var(--rx);background:var(--cf);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;line-height:1.5;color:var(--c2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;overscroll-behavior:contain}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible,.cos-ac-tg:focus-visible,.cos-ac-eb:focus-visible,.cos-ac-exp-lk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-bk:hover:not(:disabled),.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover,.cos-ac-eb:hover{background:var(--hv)}.cos-bk:hover:not(:disabled),.cos-bk:hover:not(:disabled) .cos-bk-ic,.cos-rc-ib:hover:not(:disabled),.cos-ac-eb:hover{color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-ac-it:hover{background:var(--hv)}.cos-ac-tg:hover,.cos-ac-rd:hover:not(:disabled){border-color:var(--pr)}.cos-cn-wlk:hover,.cos-tv-vlk:hover,.cos-ac-exp-lk:hover{text-decoration:underline}}@media (pointer:coarse){.cos-ac-eb{width:32px;height:32px}.cos-ac-rd::after{content:"";position:absolute;inset:-8px}}@container (max-width:460px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}}@media (max-width:600px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}.cos-cn-act{display:none}.cos-hi{display:none}.cos-hn{max-width:96px}.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-sel{flex-wrap:wrap}.cos-ac-row{flex-wrap:wrap}.cos-ac-kv{grid-template-columns:minmax(0,1fr);gap:2px}}@media (prefers-reduced-motion:reduce){.cos-bk,.cos-ch-lk,.cos-cn-row,.cos-rc-row,.cos-rc-ib,.cos-ac-it,.cos-ac-tg,.cos-ac-tgo,.cos-ac-rd,.cos-ac-rdd,.cos-ac-eb,.cos-ac-ec{transition:none}}`,
       },
     },
   }),
