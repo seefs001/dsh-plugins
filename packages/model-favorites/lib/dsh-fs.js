@@ -27,8 +27,6 @@ const PROTECTED_BASENAMES = new Set([
   'decision.json',
 ])
 
-const mainRepoCache = new Map()
-
 export function getDshHomeDir() {
   const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
   return custom ? resolve(custom) : join(homedir(), '.dsh')
@@ -159,54 +157,72 @@ export async function writeFileAtomic(targetPath, content, options = {}) {
   }
 }
 
+function fallbackRepoRoot(key) {
+  const marker = `${sep}.agents${sep}worktrees${sep}`
+  const idx = key.indexOf(marker)
+  return idx > 0 ? key.slice(0, idx) : key
+}
+
+async function worktreeIdentity(cwd) {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    try {
+      const info = await stat(join(dir, '.git'), { bigint: true })
+      return `${dir}:${info.dev}:${info.ino}:${info.isFile() ? info.ctimeNs : ''}`
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || dirname(dir) === dir) return null
+    }
+  }
+}
+
+async function refreshMainRepoRoot(cwd, entry) {
+  const identity = await worktreeIdentity(cwd)
+  if (identity && entry.identity === identity) return entry.root
+  entry.root = null
+  const fallback = fallbackRepoRoot(cwd)
+  try {
+    const options = { cwd, timeout: 2000 }
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--git-common-dir'], options)
+    const common = stdout.trim()
+    if (!common) return fallback
+    const resolvedCommon = resolve(cwd, common)
+    let root = dirname(resolvedCommon)
+    if (basename(resolvedCommon) !== '.git') {
+      const { stdout: topOut } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], options)
+      const top = topOut.trim()
+      if (!top) return fallback
+      root = resolve(cwd, top)
+    }
+    if (identity !== await worktreeIdentity(cwd)) return fallbackRepoRoot(cwd)
+    entry.identity = identity
+    entry.root = root
+    return root
+  } catch {
+    return fallback
+  }
+}
+
 export async function resolveMainRepoRoot(cwd) {
   if (typeof cwd !== 'string' || !cwd || !isAbsolute(cwd)) return cwd ?? ''
   const key = resolve(cwd)
-  if (mainRepoCache.has(key)) return mainRepoCache.get(key)
-  let root = key
-  try {
-    const { stdout } = await execFileAsync('git', ['rev-parse', '--git-common-dir'], {
-      cwd: key,
-      timeout: 2000,
-    })
-    const common = stdout.trim()
-    if (common) {
-      const resolvedCommon = isAbsolute(common) ? resolve(common) : resolve(key, common)
-      if (basename(resolvedCommon) === '.git') {
-        root = dirname(resolvedCommon)
-      } else {
-        try {
-          const { stdout: topOut } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
-            cwd: key,
-            timeout: 2000,
-          })
-          const top = topOut.trim()
-          root = top ? resolve(key, top) : dirname(resolvedCommon)
-        } catch {
-          root = dirname(resolvedCommon)
-        }
-      }
-    }
-  } catch {
-    const marker = `${sep}.agents${sep}worktrees${sep}`
-    const idx = key.indexOf(marker)
-    if (idx > 0) root = key.slice(0, idx)
+  const cache = getDshFsBus().hostRuntime.mainRepoCache ??= new Map()
+  let entry = cache.get(key)
+  if (entry?.pending) return entry.pending
+  if (!entry) {
+    if (cache.size >= MAX_REPO_CACHE) cache.delete(cache.keys().next().value)
+    entry = {}
+    cache.set(key, entry)
   }
-  if (mainRepoCache.size >= MAX_REPO_CACHE) {
-    const first = mainRepoCache.keys().next().value
-    if (first !== undefined) mainRepoCache.delete(first)
-  }
-  mainRepoCache.set(key, root)
-  return root
+  entry.pending = refreshMainRepoRoot(key, entry).finally(() => {
+    entry.pending = null
+    if (!entry.root && cache.get(key) === entry) cache.delete(key)
+  })
+  return entry.pending
 }
 
 export function peekMainRepoRoot(cwd) {
   if (typeof cwd !== 'string' || !cwd) return ''
   const key = resolve(cwd)
-  if (mainRepoCache.has(key)) return mainRepoCache.get(key)
-  const marker = `${sep}.agents${sep}worktrees${sep}`
-  const idx = key.indexOf(marker)
-  return idx > 0 ? key.slice(0, idx) : key
+  return getDshFsBus().hostRuntime.mainRepoCache?.get(key)?.root ?? fallbackRepoRoot(key)
 }
 
 export function resolveDshFsRoots({ sessionId, cwd, mainRepoRoot } = {}) {
