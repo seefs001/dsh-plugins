@@ -1185,8 +1185,7 @@ window.__ModuleLoader__.load({
       return { kind: 'matches', files: [...files.values()], total: matchCount, truncated }
     }
 
-    const SUBAGENT_CONTEXT_KINDS = new Set(['subagent-settled', 'agent-message', 'acp-delivery'])
-    const isSubagentContextData = data => SUBAGENT_CONTEXT_KINDS.has(data?.source?.kind)
+    const selectAcpDeliveryNotice = owner => (owner?.node?.source?.kind === 'acp-delivery' ? owner.node.source : null)
     const memoComp = fn => (typeof React.memo === 'function' ? React.memo(fn) : fn)
 
     function booleanSelectPair(choices) {
@@ -4018,10 +4017,10 @@ window.__ModuleLoader__.load({
         let noticePromise = null
         const noticeListeners = new Set()
         const initNotice = mod => {
-          if (!NoticeComp && mod?.createSubagentNotice) {
-            NoticeComp = mod.createSubagentNotice({
-              ctx, useT, useDiffLabels, shallowEqual, openSubagentAside,
-            }).SubagentNoticeCard
+          if (!NoticeComp && mod?.createAcpEventNotice) {
+            NoticeComp = mod.createAcpEventNotice({
+              ctx, useT, useDiffLabels, shallowEqual,
+            }).AcpEventNotice
           }
           return NoticeComp
         }
@@ -4046,65 +4045,35 @@ window.__ModuleLoader__.load({
           return noticePromise
         }
 
-        const SubagentContextRouter = memoComp(function SubagentContextRouter(props) {
-          const isSubagentNotice = isSubagentContextData(props.node?.data)
+        function AcpEventNoticeSlot(props) {
           const [Comp, setComp] = React.useState(() => {
-            if (!isSubagentNotice) return null
             if (!NoticeComp && typeof require.syncChunk === 'function') {
               try { initNotice(require.syncChunk('./client.notice.js')) } catch {}
             }
             return NoticeComp
           })
           React.useEffect(() => {
-            if (!isSubagentNotice || Comp) return undefined
+            if (Comp) return undefined
             if (NoticeComp) { setComp(() => NoticeComp); return undefined }
             let alive = true
             const onReady = () => { if (alive && NoticeComp) setComp(() => NoticeComp) }
             noticeListeners.add(onReady)
             loadNotice().then(c => { if (alive && c) setComp(() => c) }, () => {})
             return () => { alive = false; noticeListeners.delete(onReady) }
-          }, [isSubagentNotice, Comp])
+          }, [Comp])
 
-          const localeRev = React.useSyncExternalStore(
-            listener => ctx.locale.subscribe(listener),
-            () => ctx.locale.getSnapshot()?.revision ?? 0,
-          )
-          const nativeDelegated = React.useMemo(() => {
-            if (isSubagentNotice && Comp) return null
-            const base = props.nativeBase
-            if (!base) {
-              const entry = ctx.slots.entries?.('conversation.chat.node')?.find(
-                item => item.options?.key === 'context' && (item.options?.priority ?? 0) >= 0 && item.component !== SubagentContextRouter,
-              )
-              if (!entry) return null
-              const injectFn = entry.inject ?? entry.options?.inject
-              const injected = typeof injectFn === 'function' ? injectFn(props.sessionId) : undefined
-              const baseLocale = entry.locale ?? entry.options?.locale ?? 'chat'
-              const boundBaseT = ctx.locale.bind(baseLocale)
-              return {
-                comp: entry.component,
-                extra: {
-                  ...(injected && typeof injected === 'object' ? injected : undefined),
-                  t: (key, params) => boundBaseT(key, params),
-                },
-              }
-            }
-            const baseLocale = props.nativeBaseLocale ?? 'chat'
-            const boundBaseT = ctx.locale.bind(baseLocale)
-            return {
-              comp: base,
-              extra: {
-                ...props.nativeProps,
-                t: (key, params) => boundBaseT(key, params),
-              },
-            }
-          }, [isSubagentNotice, Comp, props.nativeBase, props.nativeBaseLocale, props.nativeProps, props.sessionId, localeRev])
-
-          const { nativeBase: _nb, nativeBaseLocale: _nbl, nativeProps: _np, ...rest } = props
-          if (isSubagentNotice && Comp) return h(Comp, rest)
-          if (!nativeDelegated) return null
-          return h(nativeDelegated.comp, { ...rest, ...nativeDelegated.extra })
-        })
+          if (Comp) return h(Comp, props)
+          if (typeof props.renderFactorySlot === 'function' && props.defaultModel && props.node) {
+            return props.renderFactorySlot('conversation.chat.event-notice.shell', {
+              role: props.role,
+              node: props.node,
+              model: props.defaultModel,
+              disclosure: props.disclosure,
+              inBatch: props.inBatch,
+            })
+          }
+          return null
+        }
 
         const WAIT_DELAY_MS = 2000
         const WAIT_CHUNK_THROTTLE_MS = 500
@@ -5348,22 +5317,12 @@ window.__ModuleLoader__.load({
         }, AcpBackgroundTaskContent))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-run' }, NativeNode))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-wait' }, AcpWaitNode))
-        ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
-          name: 'conversation.chat.node',
-          key: 'context',
+        ctx.slots.inject('conversation.chat.event-notice', () => ctx.slots.register({
+          name: 'conversation.chat.event-notice',
           priority: -10,
           locale: NS,
-          inject: sessionId => {
-            const base = ctx.slots.entries?.('conversation.chat.node')?.find(
-              entry => entry.options?.key === 'context' && (entry.options?.priority ?? 0) >= 0,
-            )
-            return base ? {
-              nativeBase: base.component,
-              nativeBaseLocale: base.locale ?? base.options?.locale ?? 'chat',
-              nativeProps: { ...base.inject?.(sessionId) },
-            } : {}
-          },
-        }, SubagentContextRouter))
+          select: selectAcpDeliveryNotice,
+        }, AcpEventNoticeSlot))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
           name: 'conversation.chat.node',
           key: 'question-reply',

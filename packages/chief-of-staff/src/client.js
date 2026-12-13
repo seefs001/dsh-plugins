@@ -1697,57 +1697,21 @@ window.__ModuleLoader__.load({
           return chatViews || views
         }
 
-        const findNextChatNodeEntry = (slotKey, selfComp) => {
-          const list = (ctx.slots.entries?.('conversation.chat.node') ?? [])
-            .filter(entry => entry.options?.key === slotKey && (entry.options?.priority ?? 0) > -15 && entry.component !== selfComp)
-          if (list.length === 0) return null
-          list.sort((a, b) => (a.options?.priority ?? 0) - (b.options?.priority ?? 0))
-          return list[0]
-        }
+        const selectCosNotice = owner => (isCosNoticeData(owner?.node) ? owner.node.source : null)
 
-        const createNoticeRouter = slotKey => {
-          function NoticeRouter(props) {
-            const matched = isCosNoticeData(props.node?.data)
-            const views = useChatViews(matched)
-            const localeRev = useLocaleRev()
-            const delegated = React.useMemo(() => {
-              if (matched && views?.ContextNoticeRow) return null
-              const base = props.nativeBase
-              if (!base) {
-                const entry = findNextChatNodeEntry(slotKey, NoticeRouter)
-                if (!entry) return null
-                const injectFn = entry.inject ?? entry.options?.inject
-                const injected = typeof injectFn === 'function' ? injectFn(props.sessionId) : undefined
-                const baseLocale = entry.locale ?? entry.options?.locale ?? 'chat'
-                const boundT = ctx.locale.bind(baseLocale)
-                return {
-                  comp: entry.component,
-                  extra: {
-                    ...(injected && typeof injected === 'object' ? injected : undefined),
-                    t: (key, params) => boundT(key, params),
-                  },
-                }
-              }
-              const baseLocale = props.nativeBaseLocale ?? 'chat'
-              const boundT = ctx.locale.bind(baseLocale)
-              return {
-                comp: base,
-                extra: {
-                  ...props.nativeProps,
-                  t: (key, params) => boundT(key, params),
-                },
-              }
-            }, [matched, views, props.nativeBase, props.nativeBaseLocale, props.nativeProps, props.sessionId, localeRev])
-
-            const rest = { ...props }
-            delete rest.nativeBase
-            delete rest.nativeBaseLocale
-            delete rest.nativeProps
-            if (matched && views?.ContextNoticeRow) return h(views.ContextNoticeRow, rest)
-            if (!delegated) return null
-            return h(delegated.comp, { ...rest, ...delegated.extra })
+        function CosEventNoticeSlot(props) {
+          const views = useChatViews(true)
+          if (views?.ContextNoticeRow) return h(views.ContextNoticeRow, props)
+          if (isFn(props.renderFactorySlot) && props.defaultModel && props.node) {
+            return props.renderFactorySlot('conversation.chat.event-notice.shell', {
+              role: props.role,
+              node: props.node,
+              model: props.defaultModel,
+              disclosure: props.disclosure,
+              inBatch: props.inBatch,
+            })
           }
-          return NoticeRouter
+          return null
         }
 
         function HeaderActionsSlot(props) {
@@ -1876,26 +1840,11 @@ window.__ModuleLoader__.load({
         for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_memorial', 'cos_worker_inspect', 'cos_desk_send']) {
           regSlot('tool.call.toolview', { key: toolKey, locale: NS, priority: -10 }, CosToolRow)
         }
-        const registerNoticeSlot = slotKey => {
-          const Router = createNoticeRouter(slotKey)
-          regSlot('conversation.chat.node', {
-            key: slotKey,
-            priority: -15,
-            locale: NS,
-            inject: sessionId => {
-              const base = findNextChatNodeEntry(slotKey, Router)
-              if (!base) return {}
-              const injectFn = base.inject ?? base.options?.inject
-              return {
-                nativeBase: base.component,
-                nativeBaseLocale: base.locale ?? base.options?.locale ?? 'chat',
-                nativeProps: typeof injectFn === 'function' ? { ...injectFn(sessionId) } : {},
-              }
-            },
-          }, Router)
-        }
-        registerNoticeSlot('context')
-        registerNoticeSlot('turn-trigger')
+        regSlot('conversation.chat.event-notice', {
+          priority: -15,
+          locale: NS,
+          select: selectCosNotice,
+        }, CosEventNoticeSlot)
         regSlot('conversation.chat.turnTail', {
           id: 'chief-of-staff-receipt',
           order: 20,
