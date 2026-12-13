@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 export const BOT_QUIET_MARKER = 'NO_REPLY'
 export const DEFAULT_DESK_ID = 'default'
+export const DEFAULT_PROJECT_ID = 'prj_general'
 export const DESK_SCOPES = ['all', 'projects', 'standalone']
 export const DESK_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 export const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -628,6 +629,7 @@ export function normalizeRegistry(raw = {}) {
     }
     if (d.scope === 'projects') {
       d.projectIds = d.projectIds.filter(pid => {
+        if (pid === DEFAULT_PROJECT_ID) return true
         if (claimedProjects.has(pid)) return false
         claimedProjects.add(pid)
         return true
@@ -675,6 +677,7 @@ export function projectClaimOwners(registry, excludeDeskId = null) {
   for (const desk of registry?.desks ?? []) {
     if (desk.id === excludeDeskId || desk.scope !== 'projects') continue
     for (const pid of desk.projectIds ?? []) {
+      if (pid === DEFAULT_PROJECT_ID) continue
       if (!owners.has(pid)) owners.set(pid, desk)
     }
   }
@@ -687,7 +690,7 @@ export function resolveDeskForEvent(registry, { deskId = null, projectId = null 
     const exact = registry.desks.find(d => d.id === deskId)
     if (exact) return exact
   }
-  if (projectId) {
+  if (projectId && projectId !== DEFAULT_PROJECT_ID) {
     const owner = registry.desks.find(d => d.scope === 'projects' && d.projectIds.includes(projectId))
     if (owner) return owner
     const standOwner = registry.desks.find(d => d.scope === 'standalone' && d.defaultProjectId === projectId)
@@ -695,7 +698,14 @@ export function resolveDeskForEvent(registry, { deskId = null, projectId = null 
   }
   const fallbackAll = registry.desks.find(d => d.id === registry.defaultDeskId && d.scope === 'all')
     ?? registry.desks.find(d => d.scope === 'all')
-  return fallbackAll ?? findDeskById(registry, registry.defaultDeskId)
+  if (fallbackAll) return fallbackAll
+  if (projectId) {
+    const owner = registry.desks.find(d => d.scope === 'projects' && d.projectIds.includes(projectId))
+    if (owner) return owner
+    const standOwner = registry.desks.find(d => d.scope === 'standalone' && d.defaultProjectId === projectId)
+    if (standOwner) return standOwner
+  }
+  return findDeskById(registry, registry.defaultDeskId)
 }
 
 export function resolveDeskForProject(registry, projectId) {
@@ -1284,7 +1294,7 @@ export function taskBelongsToDesk(desk, registry, task, sessionDeskMap) {
   }
   const claimed = projectClaimOwners(registry, desk.id)
   if (claimed.has(task.projectId)) return false
-  const standaloneClaimed = (registry?.desks ?? []).some(
+  const standaloneClaimed = task.projectId !== DEFAULT_PROJECT_ID && (registry?.desks ?? []).some(
     d => d.id !== desk.id && d.scope === 'standalone' && d.defaultProjectId && d.defaultProjectId === task.projectId,
   )
   return !standaloneClaimed
@@ -1598,16 +1608,32 @@ export function resolveActionDisplay(item, desk, idx) {
     }, target ? undefined : 'missing')
   }
   const projectRef = item.projectId ?? desk.defaultProjectId
-  const project = task ? idx.projects.get(task.projectId)
-    : projectRef ? projectByRef(projectRef) : idx.projects.values().next().value
+  let project
+  if (task) {
+    project = idx.projects.get(task.projectId)
+    if (item.projectId && projectByRef(item.projectId)?.id !== project?.id) return finish({}, 'conflict')
+  } else if (projectRef) {
+    project = projectByRef(projectRef)
+  } else {
+    const allProjects = [...idx.projects.values()]
+    project = allProjects.find(p => p.id === DEFAULT_PROJECT_ID && inScope(p.id))
+      ?? allProjects.find(p => inScope(p.id))
+      ?? allProjects[0]
+  }
   if (!task && project && !inScope(project.id)) return finish({}, 'forbidden')
   const defaults = desk.dispatchDefaults
   const useWorktree = item.useWorktree ?? (defaults?.useWorktree === true)
-  const cwd = normalizedCwd(project?.cwd || desk.cwd)
+  const reqCwd = normalizedCwd(item.cwd)
+  if (reqCwd) {
+    if (project?.cwd && reqCwd !== normalizedCwd(project.cwd)) return finish({}, 'conflict')
+    const cwdProj = [...idx.projects.values()].find(p => p?.cwd && normalizedCwd(p.cwd) === reqCwd)
+    if (cwdProj && cwdProj.id !== project?.id && !inScope(cwdProj.id)) return finish({}, 'forbidden')
+  }
+  const cwd = normalizedCwd(item.cwd || project?.cwd || desk.cwd)
   return finish({
     ...(task ? taskDisplay(task, idx) : { title: item.title, projectId: project?.id, projectName: project?.name }),
     isNew: !task, workspaceName: cwd?.split(/[\\/]/).pop(), useWorktree,
-    workspaceConflict: !useWorktree && idx.busy.has(cwd),
+    workspaceConflict: !useWorktree && Boolean(cwd) && idx.busy.has(cwd),
     branchName: useWorktree ? item.branchName : undefined,
     baseRef: useWorktree ? item.baseRef ?? defaults?.baseRef : undefined,
   }, !task && !project && projectRef ? (project === null ? 'conflict' : 'missing') : undefined)

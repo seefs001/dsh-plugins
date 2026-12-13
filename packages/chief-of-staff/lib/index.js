@@ -9,6 +9,7 @@ import {
   AUTO_WAKE_POLICIES,
   BOT_QUIET_MARKER,
   DEFAULT_DESK_ID,
+  DEFAULT_PROJECT_ID,
   DESK_COLORS,
   DESK_ID_RE,
   DESK_MAIL_BODY_MAX,
@@ -86,6 +87,7 @@ import {
   shortHash,
   slugifyDeskId,
   staggeredNightlyCron,
+  taskBelongsToDesk,
 } from './state.js'
 import { createCosStore } from './store.js'
 
@@ -484,6 +486,10 @@ function parseCosActionDetails(raw) {
       }
       const description = cleanOptStr(item.description, 4000)
       const projectId = cleanOptStr(item.projectId ?? item.project, 128)
+      if (typeof item.cwd === 'string' && /[\r\n\0]/.test(item.cwd)) {
+        return { success: false, error: new Error('dispatch cwd must be a single-line path') }
+      }
+      const cwd = cleanOptStr(item.cwd, 512)
       const brief = cleanOptStr(item.brief ?? item.prompt, 4000)
       const priority = cleanOptStr(item.priority, 16)
       const watch = item.watch === 'notify' ? 'notify' : (item.watch === 'inbox' ? 'inbox' : '')
@@ -532,6 +538,7 @@ function parseCosActionDetails(raw) {
         ...(title ? { title } : {}),
         ...(description ? { description } : {}),
         ...(projectId ? { projectId } : {}),
+        ...(cwd ? { cwd } : {}),
         ...(brief ? { brief } : {}),
         ...(priority ? { priority } : {}),
         ...(watch ? { watch } : {}),
@@ -1663,9 +1670,10 @@ export function apply(ctx) {
       validDeskIds.add(d.id)
       if (d.scope === 'projects') {
         for (const pid of d.projectIds) {
+          if (pid === DEFAULT_PROJECT_ID) continue
           projectClaimMap[pid] = { deskId: d.id, deskName: d.name, deskColor: d.color }
         }
-      } else if (d.scope === 'standalone' && d.defaultProjectId) {
+      } else if (d.scope === 'standalone' && d.defaultProjectId && d.defaultProjectId !== DEFAULT_PROJECT_ID) {
         projectClaimMap[d.defaultProjectId] = { deskId: d.id, deskName: d.name, deskColor: d.color }
       }
     }
@@ -4282,9 +4290,14 @@ export function apply(ctx) {
     if (isExistingTask && !preMatched) throw new CosHttpError('Task unavailable or ambiguous', 409, 'changed')
     const canonicalTaskId = preMatched?.task.id ?? null
     const projectRef = opts.projectId ?? opts.project ?? targetDesk.defaultProjectId
+    const emptySessionDeskMap = new Map()
     const initialProject = isExistingTask
       ? projects.find(p => p.id === preMatched.task.projectId)
-      : projectRef ? resolveBoardProjectByRef(projects, projectRef) : projects[0]
+      : projectRef
+        ? resolveBoardProjectByRef(projects, projectRef)
+        : (projects.find(p => p.id === DEFAULT_PROJECT_ID && taskBelongsToDesk(targetDesk, registry, { projectId: p.id }, emptySessionDeskMap))
+          ?? projects.find(p => taskBelongsToDesk(targetDesk, registry, { projectId: p.id }, emptySessionDeskMap))
+          ?? projects[0])
     if (!initialProject || [opts.projectId, opts.project].some(ref =>
       ref != null && resolveBoardProjectByRef(projects, ref)?.id !== initialProject.id)) {
       throw new CosHttpError('Task and requested project must match', 409, 'project_mismatch')
@@ -6687,7 +6700,7 @@ export function apply(ctx) {
     display.title, display.isNew, display.statusId, display.targetStatusId, display.enabled, display.targetEnabled,
     display.scheduleId, display.loopId, display.useWorktree, display.workspaceName, display.branchName,
     display.baseRef, display.workspaceConflict, display.mode, display.timing, display.timezone,
-    ...(item.op === 'dispatch' ? [item.modelSelection ?? item.workerTier ?? recommendWorkerTier(item).recommendedWorkerTier] : []),
+    ...(item.op === 'dispatch' ? [item.cwd ?? null, item.modelSelection ?? item.workerTier ?? recommendWorkerTier(item).recommendedWorkerTier] : []),
   ])
 
   const cardDisplays = async (sid, cardId, details, desk, indexes, capture = false) => {
@@ -6918,6 +6931,7 @@ export function apply(ctx) {
           ...(item.title ? { title: item.title } : {}),
           ...(item.description ? { description: item.description } : {}),
           ...(item.projectId ? { projectId: item.projectId } : {}),
+          ...(item.cwd ? { cwd: item.cwd } : {}),
           ...(item.brief ? { brief: item.brief } : {}),
           ...(item.priority ? { priority: item.priority } : {}),
           ...(item.watch ? { watch: item.watch } : {}),
@@ -6940,6 +6954,7 @@ export function apply(ctx) {
           sessionId: res.sessionId || null,
           taskId: res.taskId || null,
           identifier: res.identifier || null,
+          ...(res.cwd ? { cwd: res.cwd } : {}),
           workerTier: res.workerTier || 'default',
           requestedWorkerTier: res.requestedWorkerTier ?? effectiveTier ?? res.recommendedWorkerTier,
           recommendedWorkerTier: res.recommendedWorkerTier,
@@ -8148,7 +8163,12 @@ export function apply(ctx) {
 
   const proposeActionCard = async (opts = {}, callerSessionId = null) => {
     await ensureReady()
-    const targetDesk = resolveTargetDesk({ deskId: opts.deskId }, callerSessionId)
+    const firstAction = Array.isArray(opts.actions) ? opts.actions[0] : null
+    const hintProjectId = cleanOptStr(opts.projectId ?? firstAction?.projectId ?? firstAction?.project, 128)
+    const targetDesk = resolveTargetDesk({
+      deskId: opts.deskId,
+      ...(hintProjectId ? { projectId: hintProjectId } : {}),
+    }, callerSessionId)
     const title = cleanOptStr(opts.title, 160)
     const brief = cleanOptStr(opts.brief ?? opts.summary, 600)
     if (!title || !brief) {
@@ -8163,9 +8183,24 @@ export function apply(ctx) {
       throw new CosHttpError('Desk unavailable', 403, 'forbidden')
     }
     const indexes = await readDisplaySources(parsed.data.actions, [targetDesk])
+    const deskIndex = indexes.get(targetDesk.id)
     for (const item of parsed.data.actions) {
-      const { current, code } = resolveActionDisplay(item, targetDesk, indexes.get(targetDesk.id))
-      if (current && !code) item.display = current
+      const { current, code } = resolveActionDisplay(item, targetDesk, deskIndex)
+      if (current && !code) {
+        item.display = current
+        if (!item.identifier && current.identifier) item.identifier = current.identifier
+        if (item.op === 'dispatch') {
+          if (!item.projectId && current.projectId) item.projectId = current.projectId
+          if (!item.cwd) {
+            const projCwd = current.projectId ? deskIndex?.projects?.get(current.projectId)?.cwd : null
+            const effCwd = cleanOptStr(projCwd || targetDesk.cwd, 512)
+            if (effCwd) item.cwd = effCwd
+          }
+          if ((!item.label || item.label === `Dispatch ${item.taskId}` || item.label === item.taskId) && current.title) {
+            item.label = cleanOptStr(current.title, 120)
+          }
+        }
+      }
     }
     const proposal = {
       action: 'cos_action',
@@ -8176,12 +8211,14 @@ export function apply(ctx) {
     const cardBlock = `\`\`\`action-card\n${JSON.stringify(proposal)}\n\`\`\``
     const origin = cleanOptStr(opts.origin, 64) || 'external'
     const correlationId = cleanOptStr(opts.correlationId, 128) || null
+    const primaryAction = parsed.data.actions[0]
     const inboxEntry = await store.appendInbox(targetDesk.id, {
       kind: 'action_proposal',
       deskId: targetDesk.id,
       audience: 'owner',
-      taskId: parsed.data.actions[0]?.taskId ?? null,
-      identifier: parsed.data.actions[0]?.identifier ?? null,
+      taskId: primaryAction?.taskId ?? primaryAction?.display?.id ?? null,
+      identifier: primaryAction?.identifier ?? primaryAction?.display?.identifier ?? null,
+      projectId: primaryAction?.projectId ?? primaryAction?.display?.projectId ?? null,
       title,
       summary: `[${origin}] ${title}: ${cleanSingleLine(brief, 160)}`,
       watch: 'notify',

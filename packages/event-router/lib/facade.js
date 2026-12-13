@@ -132,19 +132,86 @@ export function createFacade(ctx, router) {
     }
   }
 
-  const buildProposedActionItem = (op, target, params, taskId) => {
+  const normalizeModelOverride = raw => {
+    if (!isRecord(raw)) return null
+    const nested = isRecord(raw.modelSelection)
+      ? raw.modelSelection
+      : (isRecord(raw.model_selection) ? raw.model_selection : null)
+    if (nested) {
+      const provider = cleanStr(nested.provider)
+      const model = cleanStr(nested.model)
+      if (provider && model) {
+        const reasoningEffort = cleanStr(nested.reasoningEffort || nested.reasoning_effort || nested.thinkingEffort || nested.effort)
+        return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+      }
+    }
+    const provider = cleanStr(raw.provider)
+    const model = cleanStr(raw.model)
+    const reasoningEffort = cleanStr(raw.reasoningEffort || raw.reasoning_effort || raw.thinkingEffort || raw.effort)
+    if (provider && model) {
+      return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+    }
+    if (!provider && model && model.includes('/')) {
+      const slash = model.indexOf('/')
+      const splitProvider = model.slice(0, slash).trim()
+      const splitModel = model.slice(slash + 1).trim()
+      if (splitProvider && splitModel) {
+        return { provider: splitProvider, model: splitModel, ...(reasoningEffort ? { reasoningEffort } : {}) }
+      }
+    }
+    return null
+  }
+
+  const normalizeWorkerTier = raw => {
+    const tier = cleanStr(raw).toLowerCase()
+    return tier === 'fast' || tier === 'default' ? tier : ''
+  }
+
+  const buildProposedActionItem = (op, target, params, taskId, dispatch = null, idempotencyKey = '') => {
     if (op === 'dispatch_task') {
+      const resolvedTaskId = cleanStr(dispatch?.taskId || taskId || params.taskId)
+      const resolvedIdentifier = cleanStr(dispatch?.identifier || params.identifier)
+      const resolvedTitle = cleanStr(params.title || dispatch?.task?.title)
+      const resolvedProjectId = cleanStr(dispatch?.project?.id || params.projectId || params.project)
+      const resolvedCwd = cleanStr(dispatch?.cwd || params.cwd)
+      const modelSelection = normalizeModelOverride(params)
+      const workerTier = normalizeWorkerTier(params.workerTier ?? params.worker_tier)
+      const readableLabel = clipText(singleLine(resolvedTitle || resolvedIdentifier || cleanStr(target) || 'task'), 120)
+      const rawPriority = cleanStr(params.priority).toLowerCase()
+      const priority = ['urgent', 'high', 'medium', 'low', 'none'].includes(rawPriority) ? rawPriority : ''
+      const rawWatch = cleanStr(params.watch).toLowerCase()
+      const watch = rawWatch === 'notify' ? 'notify' : (rawWatch === 'inbox' ? 'inbox' : '')
+      const skills = Array.isArray(params.skills)
+        ? params.skills.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()).slice(0, 16)
+        : undefined
+      const readPaths = Array.isArray(params.readPaths) ? params.readPaths : undefined
+      const writePaths = Array.isArray(params.writePaths) ? params.writePaths : undefined
+      const resolvedIdemKey = cleanStr(params.idempotencyKey || idempotencyKey)
       return {
         id: 'act_dispatch',
         op: 'dispatch',
-        label: `Dispatch ${cleanStr(target || params.taskId || params.title) || 'task'}`,
-        ...(taskId ? { taskId } : {}),
-        ...(cleanStr(params.title) ? { title: cleanStr(params.title) } : {}),
+        label: readableLabel,
+        ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
+        ...(resolvedIdentifier ? { identifier: resolvedIdentifier } : {}),
+        ...(resolvedTitle ? { title: resolvedTitle } : {}),
         ...(cleanStr(params.description) ? { description: cleanStr(params.description) } : {}),
-        ...(cleanStr(params.project || params.projectId) ? { project: cleanStr(params.project || params.projectId) } : {}),
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+        ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
         ...(cleanStr(params.brief || params.prompt) ? { brief: cleanStr(params.brief || params.prompt) } : {}),
-        ...(params.useWorktree === true ? { useWorktree: true } : {}),
+        ...(priority ? { priority } : {}),
+        ...(watch ? { watch } : {}),
+        ...(typeof params.useWorktree === 'boolean' ? { useWorktree: params.useWorktree } : {}),
+        ...(cleanStr(params.branchName) ? { branchName: cleanStr(params.branchName) } : {}),
+        ...(cleanStr(params.baseRef) ? { baseRef: cleanStr(params.baseRef) } : {}),
+        ...(cleanStr(params.roleId) ? { roleId: cleanStr(params.roleId) } : {}),
+        ...(skills !== undefined ? { skills } : {}),
+        ...(readPaths !== undefined ? { readPaths } : {}),
+        ...(writePaths !== undefined ? { writePaths } : {}),
+        ...(resolvedIdemKey ? { idempotencyKey: resolvedIdemKey } : {}),
         ...(params.force === true ? { force: true } : {}),
+        ...(params.allowDuplicate === true ? { allowDuplicate: true } : {}),
+        ...(workerTier ? { workerTier } : {}),
+        ...(modelSelection ? { modelSelection } : {}),
       }
     }
     if (op === 'steer_worker') {
@@ -188,16 +255,26 @@ export function createFacade(ctx, router) {
     correlationId,
     hop,
     callerSessionId,
+    dispatch = null,
+    idempotencyKey = '',
   }) => {
     const { chiefOfStaff, memorial } = resolveBridges(ctx)
-    const title = `[L3 Approval] ${op}${target ? ` · ${target}` : ''}`
+    const displayTarget = cleanStr(dispatch?.identifier || target)
+    const displayTaskTitle = cleanStr(dispatch?.task?.title || params.title)
+    const titleSuffix = displayTarget && displayTaskTitle && displayTarget !== displayTaskTitle
+      ? `${displayTarget} · ${clipText(singleLine(displayTaskTitle), 80)}`
+      : (displayTarget || clipText(singleLine(displayTaskTitle), 80))
+    const title = `[L3 Approval] ${op}${titleSuffix ? ` · ${titleSuffix}` : ''}`
     const summary = `Blocked "${op}" at L3 guardrail (${reason}). Owner approval is required before execution.`
     const body = [
       summary,
       '',
       `- Origin: ${origin}`,
       `- Operation: \`${op}\``,
-      ...(target ? [`- Target: \`${target}\``] : []),
+      ...(displayTarget ? [`- Target: \`${displayTarget}\``] : []),
+      ...(displayTaskTitle ? [`- Title: ${singleLine(displayTaskTitle)}`] : []),
+      ...(dispatch?.project?.id ? [`- Project: \`${dispatch.project.id}\``] : []),
+      ...(dispatch?.cwd ? [`- Directory: \`${dispatch.cwd}\``] : []),
       `- Correlation ID: \`${correlationId}\``,
       `- Hop: ${hop}`,
       `- Reason: ${reason}`,
@@ -212,11 +289,12 @@ export function createFacade(ctx, router) {
     let actionCardId = null
     let memorialId = null
 
-    const mappedAction = buildProposedActionItem(op, target, params, linkedTaskId)
+    const mappedAction = buildProposedActionItem(op, target, params, linkedTaskId, dispatch, idempotencyKey)
     if (mappedAction && typeof chiefOfStaff?.proposeActionCard === 'function') {
       try {
         const res = await chiefOfStaff.proposeActionCard({
           deskId,
+          ...(dispatch?.project?.id ? { projectId: dispatch.project.id } : {}),
           title,
           brief: summary,
           summary,
@@ -299,15 +377,16 @@ export function createFacade(ctx, router) {
       entityRef: {
         kind: proposalRef.kind === 'memorial' ? 'memorial' : 'proposal',
         id: proposalRef.id,
-        identifier: target || op,
+        identifier: displayTarget || op,
         taskId: linkedTaskId || null,
+        ...(dispatch?.project?.id ? { projectId: dispatch.project.id } : {}),
       },
       discriminator: `${op}:${proposalRef.id}`,
       summary,
       payload: {
         origin,
         op,
-        target: target || null,
+        target: displayTarget || null,
         reason,
         proposalRef,
         actionCardQueued,
@@ -668,11 +747,12 @@ export function createFacade(ctx, router) {
     const idempotencyKey = cleanStr(args.idempotencyKey)
     const origin = cleanStr(args.origin) || 'grok-bot'
     const correlationId = cleanStr(args.correlationId) || createEventId('corr')
-    const deskId = cleanStr(params.deskId || args.deskId) || 'default'
+    const explicitDeskId = cleanStr(params.deskId || args.deskId)
+    const deskId = explicitDeskId || 'default'
     const action = {
       op, target, params, idempotencyKey, origin, correlationId, deskId, callerSessionId,
       hop: args.hop,
-      requestedDeskId: args.deskId,
+      requestedDeskId: explicitDeskId,
     }
     if (idempotencyKey && (op === 'create_task' || op === 'append_note')) {
       action.params = structuredClone(params)
@@ -693,9 +773,16 @@ export function createFacade(ctx, router) {
     }
     const { chiefOfStaff, taskBoard } = resolveBridges(ctx)
     const dispatch = op === 'dispatch_task'
-      ? await resolveDispatchTarget({ taskBoard, chiefOfStaff, deskId, target, params })
+      ? await resolveDispatchTarget({
+          taskBoard,
+          chiefOfStaff,
+          deskId: action.requestedDeskId ? deskId : '',
+          target,
+          params,
+        })
       : null
     if (dispatch?.error) return { ok: false, ...dispatch, correlationId }
+    const effectiveDeskId = action.requestedDeskId || dispatch?.deskId || deskId
     const effectiveHop = router.loopGuard.resolveIncomingHop({ hop, correlationId })
     const mode = router.loopGuard.getModeState().mode
     const policy = router.store.getRules().policy
@@ -715,12 +802,14 @@ export function createFacade(ctx, router) {
       target,
       params: dispatch?.params ?? params,
       reason,
-      deskId,
+      deskId: effectiveDeskId,
       linkedTaskId,
       origin,
       correlationId,
       hop: effectiveHop,
       callerSessionId,
+      dispatch,
+      idempotencyKey,
     })
 
     if (ALWAYS_L3_OPS.has(op) || ALWAYS_L3_OP_RE.test(op) || !SUPPORTED_ACT_OPS.has(op)) {
@@ -1059,7 +1148,7 @@ export function createFacade(ctx, router) {
 
     if (op === 'dispatch_task') {
       const { taskId: linkedTaskId, project, projects } = dispatch
-      const taskRef = target || linkedTaskId
+      const taskRef = dispatch.identifier || target || linkedTaskId
       if (params.force === true) {
         return escalate('dispatch_task with force=true bypasses prerequisite dependencies and requires L3 approval')
       }
@@ -1073,9 +1162,22 @@ export function createFacade(ctx, router) {
         return { ok: false, error: 'chief_of_staff_unavailable', message: 'chief-of-staff bridge is not available', correlationId }
       }
       try {
+        const modelSelection = normalizeModelOverride(dispatch.params)
+        const workerTier = normalizeWorkerTier(dispatch.params.workerTier ?? dispatch.params.worker_tier)
+        const dispatchPayload = { ...dispatch.params }
+        delete dispatchPayload.provider
+        delete dispatchPayload.model
+        delete dispatchPayload.reasoningEffort
+        delete dispatchPayload.reasoning_effort
+        delete dispatchPayload.thinkingEffort
+        delete dispatchPayload.effort
+        delete dispatchPayload.model_selection
+        delete dispatchPayload.worker_tier
+        if (modelSelection) dispatchPayload.modelSelection = modelSelection
+        if (workerTier) dispatchPayload.workerTier = workerTier
         const res = await chiefOfStaff.dispatchTask({
-          ...dispatch.params,
-          deskId,
+          ...dispatchPayload,
+          deskId: effectiveDeskId,
           force: false,
           ...(idempotencyKey ? { idempotencyKey } : {}),
         }, callerSessionId)
@@ -1091,7 +1193,7 @@ export function createFacade(ctx, router) {
         router.ingestEnvelope(createEnvelope({
           type: 'grok.act.executed',
           source: origin,
-          ownerDeskId: cleanStr(res?.deskId) || deskId,
+          ownerDeskId: cleanStr(res?.deskId) || effectiveDeskId,
           correlationId,
           hop: effectiveHop,
           attention: 'digest',

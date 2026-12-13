@@ -58,10 +58,35 @@ export function requestedProject(projects, params) {
   return project
 }
 
+const DEFAULT_PROJECT_ID = 'prj_general'
+
+function resolveOwningDesk(desks, projectId) {
+  if (!Array.isArray(desks) || desks.length === 0) return null
+  if (projectId && projectId !== DEFAULT_PROJECT_ID) {
+    const owner = desks.find(d => d?.scope === 'projects' && Array.isArray(d.projectIds) && d.projectIds.includes(projectId))
+    if (owner) return owner
+    const standOwner = desks.find(d => d?.scope === 'standalone' && d.defaultProjectId === projectId)
+    if (standOwner) return standOwner
+  }
+  const fallbackAll = desks.find(d => d?.isDefault && d.scope === 'all')
+    ?? desks.find(d => d?.scope === 'all')
+  if (fallbackAll) return fallbackAll
+  if (projectId) {
+    const owner = desks.find(d => d?.scope === 'projects' && Array.isArray(d.projectIds) && d.projectIds.includes(projectId))
+    if (owner) return owner
+    const standOwner = desks.find(d => d?.scope === 'standalone' && d.defaultProjectId === projectId)
+    if (standOwner) return standOwner
+  }
+  return desks.find(d => d?.isDefault) ?? desks[0] ?? null
+}
+
 export async function resolveDispatchTarget({ taskBoard, chiefOfStaff, deskId, target, params }) {
   const rawRefs = [target, params.taskId, params.task, params.target]
   if (rawRefs.some(ref => ref != null && typeof ref !== 'string')) {
     return { error: 'invalid_params', message: 'Task references must be strings.' }
+  }
+  if (params.cwd != null && typeof params.cwd !== 'string') {
+    return { error: 'invalid_params', message: 'Working directory must be a string.' }
   }
   const refs = rawRefs.map(cleanStr).filter(Boolean)
   if (!refs.length && !cleanStr(params.title)) {
@@ -69,18 +94,22 @@ export async function resolveDispatchTarget({ taskBoard, chiefOfStaff, deskId, t
   }
   const state = await taskBoard?.getState?.()
   const projects = state?.projects ?? []
+  let task = null
   let taskId = null
+  let identifier = null
   let project = null
   if (refs.length) {
     const hit = findTaskInState(state, refs[0])
     if (!hit?.project?.id) {
       return { error: 'task_not_found', message: 'Cannot resolve a unique task and its current project.' }
     }
+    task = hit.task
     taskId = hit.task.id
     if (refs.slice(1).some(ref => findTaskInState(state, ref)?.task.id !== taskId)) {
       return { error: 'task_mismatch', message: 'Task references do not identify the same task.' }
     }
     project = hit.project
+    identifier = taskIdentifierOf(hit.task, hit.project)
   }
   if (cleanStr(params.projectId) || cleanStr(params.project)) {
     const requested = requestedProject(projects, params)
@@ -88,15 +117,28 @@ export async function resolveDispatchTarget({ taskBoard, chiefOfStaff, deskId, t
       return { error: 'project_mismatch', message: 'The requested project is ambiguous, missing, or differs from the current task project.' }
     }
     project = requested
-  } else if (!taskId && typeof chiefOfStaff?.listDesks === 'function') {
-    const desks = await chiefOfStaff.listDesks()
-    const desk = desks.find(d => d.id === deskId)
+  }
+  const explicitDeskId = cleanStr(deskId)
+  const desks = typeof chiefOfStaff?.listDesks === 'function'
+    ? await Promise.resolve(chiefOfStaff.listDesks()).catch(() => [])
+    : []
+  const desk = explicitDeskId
+    ? (desks.find(d => d?.id === explicitDeskId) ?? null)
+    : resolveOwningDesk(desks, project?.id ?? null)
+  if (!taskId && !project) {
     project = projects.find(p => p.id === desk?.defaultProjectId) ?? null
+    if (!project && (!desk || desk.scope === 'all' || (Array.isArray(desk.projectIds) && desk.projectIds.includes(DEFAULT_PROJECT_ID)))) {
+      project = projects.find(p => p.id === DEFAULT_PROJECT_ID) ?? null
+    }
+    if (!project && desk?.scope === 'projects' && Array.isArray(desk.projectIds) && desk.projectIds.length > 0) {
+      project = projects.find(p => desk.projectIds.includes(p.id)) ?? null
+    }
   }
   const cwd = cleanStr(params.cwd)
   if (cwd && (!project?.cwd || cwd.replace(/[\\/]+$/u, '') !== project.cwd.replace(/[\\/]+$/u, ''))) {
     return { error: 'project_mismatch', message: 'The requested directory differs from the project directory.' }
   }
+  const resolvedCwd = cleanStr(project?.cwd || desk?.cwd) || null
   const canonical = { ...params }
   delete canonical.task
   delete canonical.target
@@ -109,5 +151,17 @@ export async function resolveDispatchTarget({ taskBoard, chiefOfStaff, deskId, t
     canonical.project = project.id
     canonical.projectId = project.id
   }
-  return { taskId, project, projects, params: canonical }
+  if (resolvedCwd && project?.cwd) {
+    canonical.cwd = resolvedCwd
+  }
+  return {
+    task,
+    taskId,
+    identifier,
+    project,
+    projects,
+    deskId: desk?.id ?? null,
+    cwd: resolvedCwd,
+    params: canonical,
+  }
 }

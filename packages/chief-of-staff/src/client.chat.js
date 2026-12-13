@@ -25,6 +25,8 @@ window.__ModuleLoader__.load({
     h('line', { x1: 19, y1: 12, x2: 5, y2: 12 }),
     h('polyline', { points: '12 19 5 12 12 5' }))
     const EMPTY_ARR = Object.freeze([])
+    const EMPTY_OBJ = Object.freeze({})
+    const DEFAULT_PROJECT_ID = 'prj_general'
     const COS_SOURCE_KINDS = new Set([
       'chief-of-staff',
       'chief-of-staff-auto-relay',
@@ -1589,6 +1591,7 @@ window.__ModuleLoader__.load({
             title,
             description: cleanRawStr(item.description, 4000),
             projectId: cleanRawStr(item.projectId ?? item.project, 128),
+            cwd: cleanRawStr(item.cwd, 512),
             brief: cleanRawStr(item.brief ?? item.prompt, 4000),
             priority: cleanRawStr(item.priority, 16),
             ...(watch ? { watch } : {}),
@@ -1722,7 +1725,7 @@ window.__ModuleLoader__.load({
     const STREAM_ACTION_FIELDS = new Set([
       'id', 'op', 'label', 'reason', 'group', 'taskId', 'identifier', 'title', 'name', 'stage', 'statusId',
       'sessionId', 'routineId', 'memId', 'scheduleId', 'key', 'scheduleKey', 'loopId', 'mode',
-      'cron', 'timeZone', 'projectId', 'project', 'branchName', 'baseRef', 'priority', 'watch',
+      'cron', 'timeZone', 'projectId', 'project', 'cwd', 'branchName', 'baseRef', 'priority', 'watch',
       'workerTier', 'recommendedWorkerTier', 'roleId', 'message', 'behavior', 'handoffNote',
     ])
     const STREAM_BOOL_FIELDS = new Set([
@@ -1782,6 +1785,7 @@ window.__ModuleLoader__.load({
         identifier: cleanRawStr(raw.identifier, 64),
         title: cleanRawStr(raw.title, 200),
         projectId: cleanRawStr(raw.projectId ?? raw.project, 128),
+        cwd: cleanRawStr(raw.cwd, 512),
         stage: cleanRawStr(raw.stage, 64),
         statusId: cleanRawStr(raw.statusId, 128),
         sessionId: cleanRawStr(raw.sessionId, 128),
@@ -2104,6 +2108,7 @@ window.__ModuleLoader__.load({
             skillsHint: Array.isArray(desk?.skillsHint) ? desk.skillsHint : EMPTY_ARR,
             allBoardProjects: s.allBoardProjects ?? EMPTY_ARR,
             allBoardStages: s.allBoardStages ?? EMPTY_ARR,
+            projectClaimMap: s.projectClaimMap ?? EMPTY_OBJ,
             defaultWorkerModelSelection: desk?.defaultWorkerModelSelection ?? null,
             fastWorkerModelSelection: desk?.fastWorkerModelSelection ?? null,
           }
@@ -2180,6 +2185,32 @@ window.__ModuleLoader__.load({
         } catch { return '' }
       }
 
+      const resolveClientProject = (projects, ref) => {
+        if (!Array.isArray(projects) || !ref) return null
+        const exact = projects.find(p => p?.id === ref)
+        if (exact) return exact
+        const lower = String(ref).trim().toLowerCase()
+        if (!lower) return null
+        return projects.find(p => {
+          if (!p) return false
+          if (p.id?.toLowerCase() === lower || p.key?.toLowerCase() === lower || p.name?.toLowerCase() === lower) return true
+          if (typeof p.cwd === 'string' && p.cwd.trim()) {
+            const base = p.cwd.trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop() || ''
+            if (base.toLowerCase() === lower) return true
+          }
+          return false
+        }) ?? null
+      }
+
+      const clientProjectInScope = (desk, projectClaimMap, projectId) => {
+        if (!desk || !projectId) return false
+        if (desk.scope === 'projects') return Array.isArray(desk.projectIds) && desk.projectIds.includes(projectId)
+        if (desk.scope === 'standalone') return Boolean(desk.defaultProjectId && desk.defaultProjectId === projectId)
+        if (projectId === DEFAULT_PROJECT_ID) return true
+        const claim = projectClaimMap?.[projectId]
+        return !claim || claim.deskId === desk.id
+      }
+
       const liveAction = (it, ctx, known) => {
         if (!ctx.desk || it.partial) return null
         const deskId = ctx.fromId
@@ -2200,6 +2231,49 @@ window.__ModuleLoader__.load({
         if (kind === 'Routine') {
           const row = view?.buckets?.dueRoutines?.find(r => r.id === it.routineId)
           return row && { id: row.id, title: row.title }
+        }
+        if (it.op === 'dispatch') {
+          const row = (known?.id || it.taskId || known?.identifier || it.identifier)
+            ? ctx.live.task({
+                deskId, taskId: known?.id || it.taskId,
+                identifier: known?.identifier || it.identifier, projectId: known?.projectId,
+              })
+            : null
+          const projects = ctx.allBoardProjects ?? EMPTY_ARR
+          const projectRef = row?.projectId || known?.projectId || it.projectId || (!row && !it.taskId && !it.identifier ? ctx.desk.defaultProjectId : '')
+          let project = projectRef ? resolveClientProject(projects, projectRef) : null
+          if (!project && !row && !it.taskId && !it.identifier && !projectRef) {
+            project = projects.find(p => p.id === DEFAULT_PROJECT_ID && clientProjectInScope(ctx.desk, ctx.projectClaimMap, p.id))
+              ?? projects.find(p => clientProjectInScope(ctx.desk, ctx.projectClaimMap, p.id))
+              ?? projects[0]
+              ?? null
+          }
+          if (project && !row && !clientProjectInScope(ctx.desk, ctx.projectClaimMap, project.id)) return null
+          const defaults = ctx.desk.dispatchDefaults
+          const useWorktree = typeof it.useWorktree === 'boolean' ? it.useWorktree : defaults?.useWorktree === true
+          const rawCwd = it.cwd || project?.cwd || row?.cwd || ctx.desk.cwd || ''
+          const normCwd = typeof rawCwd === 'string' ? rawCwd.trim().replace(/[\\/]+$/, '') : ''
+          const workspaceName = normCwd ? normCwd.split(/[\\/]/).filter(Boolean).pop() : undefined
+          const baseFields = {
+            isNew: !row && !it.taskId && !it.identifier,
+            useWorktree,
+            ...(workspaceName ? { workspaceName } : {}),
+            ...(useWorktree && it.branchName ? { branchName: it.branchName } : {}),
+            ...(useWorktree && (it.baseRef || defaults?.baseRef) ? { baseRef: it.baseRef || defaults.baseRef } : {}),
+            ...(it.roleId || ctx.desk.defaultRoleId ? { roleId: it.roleId || ctx.desk.defaultRoleId } : {}),
+          }
+          if (row) {
+            return {
+              ...baseFields,
+              id: row.taskId, title: row.title, identifier: row.identifier,
+              projectId: row.projectId || project?.id, projectName: row.projectName || project?.name,
+              stageName: row.stage, state: row.state, statusId: row.statusId,
+            }
+          }
+          return {
+            ...baseFields,
+            ...(project ? { projectId: project.id, projectName: project.name } : {}),
+          }
         }
         const worker = kind === 'Worker'
         const row = ctx.live.task({
@@ -3055,12 +3129,13 @@ window.__ModuleLoader__.load({
         const number = actionText(ident) || (!title && actionText(ref) && shortSid(ref))
         const subject = parts(label, number)
         const alias = actionText(it.label)
+        const emptyBlocked = !settled && (denied || (Boolean(code) && !source.id && !source.projectId && !source.title))
         const detail = ok && it.op === 'dispatch' ? actionSummary(it, { ...res, projectName: source.projectName }, tr, false)
           : settled && (!historic || (ok && it.op === 'delete_loop')) ? ''
           : ok && snapshot?.before && snapshot?.after && (it.op === 'set_stage' || it.op === 'mark_done')
             ? parts(source.projectName, change(stageLabel(tr, snapshot.before.stageName), stageLabel(tr, source.stageName)))
-            : actionSummary(it, source, tr, !settled)
-        const intent = actionSummary(it, snapshot?.before || first || source, tr, true)
+            : emptyBlocked ? '' : actionSummary(it, source, tr, !settled)
+        const intent = emptyBlocked && !snapshot?.before && !first ? '' : actionSummary(it, snapshot?.before || first || source, tr, true)
         const relatedName = related && (related.kind === 'worker'
           ? actionValue('SessionCode', shortSid(related.id))
           : parts(related.title !== label && related.title, related.identifier !== ident && related.identifier))
@@ -3475,10 +3550,11 @@ window.__ModuleLoader__.load({
             add(tr('opMm'), view.label, () => navigatePanel('memorial', { memorialId: view.memId, ...(sessionId ? { sessionId } : {}) }))
           }
           if (it.op === 'dispatch') {
-            const project = !res?.ok && view.verified && deskCtx.allBoardProjects.find(p => p.id === d.projectId)
+            const project = !res?.ok && view.verified && resolveClientProject(deskCtx.allBoardProjects, d.projectId || it.projectId)
+            const effCwd = res?.ok ? (res.cwd || it.cwd || '') : (it.cwd || project?.cwd || (view.verified ? deskCtx.desk?.cwd : '') || '')
             rows.push({
-              label: ct('acExpProj'), value: d.projectName || it.projectId || ct('adWaitProject'),
-              sub: project?.cwd || '', subMono: true,
+              label: ct('acExpProj'), value: d.projectName || project?.name || it.projectId || ct('adWaitProject'),
+              sub: effCwd, subMono: true,
             })
             const defaults = view.verified && !res?.ok && deskCtx.desk?.dispatchDefaults
             const effWt = res?.ok ? res.useWorktree : d.useWorktree ?? it.useWorktree
