@@ -12,6 +12,10 @@ window.__ModuleLoader__.load({
     const PAGE_DICTS = {
       en: {
         dirtyBadge: 'Modified',
+        catalog: 'Model picker · does not change the current session',
+        catalogSummary: '{count} selectable · {pending} unsaved changes',
+        saveConfig: 'Save connection settings',
+        saveCatalog: 'Save visibility',
         cmdChangedNote: 'Changing command or arguments will clear cached probe results until re-probed.',
         templateApplied: 'Template "{label}" applied to command and arguments.',
         revertTemplate: 'Revert template',
@@ -27,6 +31,10 @@ window.__ModuleLoader__.load({
       },
       zh: {
         dirtyBadge: '已修改',
+        catalog: '可选模型目录 · 不切换当前会话模型',
+        catalogSummary: '可选 {count} · 待保存 {pending}',
+        saveConfig: '保存连接设置',
+        saveCatalog: '保存显隐',
         cmdChangedNote: '修改命令或参数后会清除缓存的探测结果，需重新检测。',
         templateApplied: '已将模板「{label}」应用到命令与参数。',
         revertTemplate: '撤销模板覆盖',
@@ -74,6 +82,7 @@ window.__ModuleLoader__.load({
                     if (!response.ok) throw new Error(`HTTP ${response.status}`)
                     const next = await response.json()
                     if (controller.signal.aborted) return
+                    if (again) continue
                     setData(next)
                     setReady(true)
                     setError('')
@@ -112,7 +121,13 @@ window.__ModuleLoader__.load({
               kick.current = null
             }
           }, [])
-          return { data, ready, error, refresh: () => kick.current?.() }
+          const applyProvider = provider => setData(old => ({
+            ...old,
+            providers: old.providers.some(p => p.id === provider.id)
+              ? old.providers.map(p => p.id === provider.id ? provider : p)
+              : [...old.providers, provider],
+          }))
+          return { data, ready, error, applyProvider, refresh: () => kick.current?.() }
         }
 
         const defaultTimeContextFor = (providerId, command) => {
@@ -324,7 +339,7 @@ window.__ModuleLoader__.load({
                   : win.status === 'allowed_warning' ? tt('quotaStatusWarn') : ''
                 return h('div', { key: win.id, className: 'aw-quota-item' },
                   h('div', { className: 'aw-quota-top' },
-                    h('span', { className: 'aw-quota-label' }, formatQuotaWindowLabel(win, tt)),
+                    h('span', { className: 'aw-quota-label', title: formatQuotaWindowLabel(win, tt) }, formatQuotaWindowLabel(win, tt)),
                     pct !== null ? h('span', { className: 'aw-quota-pct', 'data-tone': tone }, `${pct}%`) : null),
                   pct !== null ? h('div', { className: 'aw-quota-track', role: 'progressbar', 'aria-label': formatQuotaWindowLabel(win, tt), 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 },
                     h('span', { className: 'aw-quota-fill', 'data-tone': tone, style: { width: `${pct}%` } })) : null,
@@ -462,7 +477,38 @@ window.__ModuleLoader__.load({
             h(Json, { label: tt('rawResult'), payload: info }))
         }
 
-        function ProviderForm({ saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd, knownMcp = EMPTY, templateBackup, onToggleMcp, onApplyTemplate, onRevertTemplate, onRevertDraft, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
+        function connectionChanges(savedDraft, draft) {
+          const excluded = draft.excludedMcpServers
+          const policy = normalizePolicyDraft(draft.contextPolicy, draft.id, draft.command)
+          const savedPolicy = savedDraft ? normalizePolicyDraft(savedDraft.contextPolicy, savedDraft.id, savedDraft.command) : null
+          if (!savedDraft) return {}
+          const savedArgs = parseArgsText(savedDraft.args) ?? []
+          const draftArgs = parseArgsText(draft.args)
+          const normLines = text => String(text ?? '').split(/\r?\n/u).map(l => l.trim()).filter(Boolean).join('\n')
+          return {
+            label: draft.label !== savedDraft.label,
+            command: draft.command.trim() !== savedDraft.command.trim(),
+            args: draftArgs === null || JSON.stringify(draftArgs) !== JSON.stringify(savedArgs),
+            extraDirs: normLines(draft.additionalDirectoriesText) !== normLines(savedDraft.additionalDirectoriesText),
+            excludedMcp: JSON.stringify([...excluded].toSorted()) !== JSON.stringify([...(savedDraft.excludedMcpServers ?? [])].toSorted()),
+            systemPromptAppend: String(draft.systemPromptAppend ?? '').trim() !== String(savedDraft.systemPromptAppend ?? '').trim(),
+            policy: Boolean(savedPolicy && ['agentInstructions', 'timeContext', 'nowledgeContext', 'systemPromptAppend'].some(k => policy[k] !== savedPolicy[k])),
+          }
+        }
+
+        function useProviderDraft(id, fallback) {
+          const [drafts, setDrafts] = React.useState(() => new Map())
+          const update = change => setDrafts(current => {
+            const next = new Map(current)
+            const value = typeof change === 'function' ? change(current.get(id) ?? fallback) : change
+            if (value == null || value === fallback) next.delete(id)
+            else next.set(id, value)
+            return next
+          })
+          return [drafts.get(id) ?? fallback, update]
+        }
+
+        function ProviderForm({ saved, draft, dirtyFields = {}, templates, existingIds, busy, notice, probeCwd, defaultCwd, knownMcp = EMPTY, templateBackup, onToggleMcp, onApplyTemplate, onRevertTemplate, onRevertDraft, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
           const tt = useT()
           const pt = usePageT()
           const diffLabels = useDiffLabels?.()
@@ -477,22 +523,6 @@ window.__ModuleLoader__.load({
           }
           const policy = normalizePolicyDraft(draft.contextPolicy, draft.id, draft.command)
           const savedDraft = React.useMemo(() => (saved ? providerToDraft(saved) : null), [saved])
-          const savedPolicy = savedDraft ? normalizePolicyDraft(savedDraft.contextPolicy, savedDraft.id, savedDraft.command) : null
-          const dirtyFields = React.useMemo(() => {
-            if (!savedDraft) return {}
-            const savedArgs = parseArgsText(savedDraft.args) ?? []
-            const draftArgs = parseArgsText(draft.args)
-            const normLines = text => String(text ?? '').split(/\r?\n/u).map(l => l.trim()).filter(Boolean).join('\n')
-            return {
-              label: draft.label !== savedDraft.label,
-              command: draft.command.trim() !== savedDraft.command.trim(),
-              args: draftArgs === null || JSON.stringify(draftArgs) !== JSON.stringify(savedArgs),
-              extraDirs: normLines(draft.additionalDirectoriesText) !== normLines(savedDraft.additionalDirectoriesText),
-              excludedMcp: JSON.stringify([...excluded].toSorted()) !== JSON.stringify([...(savedDraft.excludedMcpServers ?? [])].toSorted()),
-              systemPromptAppend: String(draft.systemPromptAppend ?? '').trim() !== String(savedDraft.systemPromptAppend ?? '').trim(),
-              policy: Boolean(savedPolicy && ['agentInstructions', 'timeContext', 'nowledgeContext', 'systemPromptAppend'].some(k => policy[k] !== savedPolicy[k])),
-            }
-          }, [savedDraft, savedPolicy, draft, excluded, policy])
           const cmdOrArgsDirty = Boolean(dirtyFields.command || dirtyFields.args)
           const anyDirty = Boolean(savedDraft && Object.values(dirtyFields).some(Boolean))
           const configDiffs = React.useMemo(() => {
@@ -539,9 +569,9 @@ window.__ModuleLoader__.load({
                     onClick: () => onApplyTemplate(template),
                   },
                   h('span', { className: 'aw-template-top' },
-                    h('span', { className: 'aw-strong aw-ellipsis aw-grow' }, template.label),
+                    h('span', { className: 'aw-strong aw-ellipsis aw-grow', title: template.label }, template.label),
                     added ? h(Tag, { tone: 'quiet' }, tt('templateAdded')) : null),
-                  h('span', { className: 'aw-template-cmd aw-mono aw-ellipsis' }, preview))
+                  h('span', { className: 'aw-template-cmd aw-mono aw-ellipsis', title: preview }, preview))
                 })),
               saved && templateBackup ? h('div', { className: 'aw-dirty', role: 'status' },
                 h('span', { className: 'aw-grow' }, pt('templateApplied', { label: templateBackup.templateLabel })),
@@ -579,12 +609,12 @@ window.__ModuleLoader__.load({
                       className: 'aw-check',
                       checked: excluded.includes(name),
                       disabled: busy,
-                      label: h('span', { className: 'aw-mono aw-ellipsis' }, name),
+                      label: h('span', { className: 'aw-mono aw-ellipsis', title: name }, name),
                       onChange: checked => onToggleMcp?.(name, checked),
                     })
                     : h('label', { key: name, className: 'aw-check' },
                       h('input', { type: 'checkbox', checked: excluded.includes(name), disabled: busy, onChange: event => onToggleMcp?.(name, event.target.checked) }),
-                      h('span', { className: 'aw-mono aw-ellipsis' }, name)))) : null,
+                      h('span', { className: 'aw-mono aw-ellipsis', title: name }, name)))) : null,
                 h('div', { className: 'aw-check-add' },
                   h(Input, { className: 'aw-input aw-mono', value: mcpName, spellCheck: false, placeholder: tt('fieldExcludedMcpPlaceholder'), 'aria-label': tt('fieldExcludedMcpPlaceholder'), disabled: busy, onChange: event => setMcpName(event.target.value), onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing && event.keyCode !== 229) { event.preventDefault(); addMcp() } } }),
                   h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !mcpName.trim(), onClick: addMcp }, tt('excludedMcpAdd'))),
@@ -614,7 +644,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'aw-templates-title' }, pt('diffHeading')),
               h(DiffBlock, { diffs: configDiffs, labels: diffLabels, maxLines: 10 })) : null,
             h('div', { className: 'aw-row aw-form-foot' },
-              h(Button, { type: 'submit', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy }, tt('save')),
+              h(Button, { type: 'submit', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy || (!!saved && !anyDirty) }, saved ? pt('saveConfig') : tt('save')),
               !saved && onCancel ? h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: onCancel }, tt('cancelNew')) : null,
               saved && anyDirty && onRevertDraft ? h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: onRevertDraft }, pt('revertDraft')) : null,
               saved ? h(Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'aw-danger-text', disabled: busy, onClick: onRemove }, tt('remove')) : null,
@@ -659,8 +689,6 @@ window.__ModuleLoader__.load({
           const templates = providerTemplates?.length ? providerTemplates : FALLBACK_PROVIDER_TEMPLATES
           const existingIds = React.useMemo(() => new Set(providers.map(provider => provider.id)), [providers])
           const [editing, setEditing] = React.useState(providers[0]?.id ?? '')
-          const [draft, setDraft] = React.useState(() => providerToDraft(providers[0]))
-          const [templateBackup, setTemplateBackup] = React.useState(null)
           const [showConfig, setShowConfig] = React.useState(false)
           const [usageRefreshing, setUsageRefreshing] = React.useState(false)
           const [authBusy, setAuthBusy] = React.useState('')
@@ -668,27 +696,30 @@ window.__ModuleLoader__.load({
           const [statusBanner, setStatusBanner] = React.useState('')
           const [probeCwd, setProbeCwd] = React.useState('')
           const [report, setReport] = React.useState(null)
-          const [hiddenModels, setHiddenModels] = React.useState(() => providers[0]?.hiddenModels ?? [])
           const [modelQuery, setModelQuery] = React.useState('')
           const [modelFilter, setModelFilter] = React.useState('all')
           const saved = creating ? null : providers.find(provider => provider.id === editing) ?? providers[0] ?? null
+          const draftKey = saved?.id ?? ''
+          const savedDraft = React.useMemo(() => providerToDraft(saved), [saved])
+          const [draft, setDraft] = useProviderDraft(draftKey, savedDraft)
+          const [templateBackup, setTemplateBackup] = useProviderDraft(draftKey, null)
+          const [hiddenModels, setHiddenModels] = useProviderDraft(draftKey, saved?.hiddenModels ?? EMPTY)
+          const dirtyFields = React.useMemo(() => saved ? connectionChanges(savedDraft, draft) : {}, [saved, savedDraft, draft])
+          const configChanges = Object.values(dirtyFields).filter(Boolean).length
           const activeWorkspacePath = ctx.workspaces?.list?.getSnapshot?.().items?.[0]?.path || ''
           const effectiveCwd = probeCwd.trim() || activeWorkspacePath || defaultCwd || ''
 
           const selectProvider = provider => {
             setCreating(false)
             setEditing(provider?.id ?? '')
-            setDraft(providerToDraft(provider))
-            setTemplateBackup(null)
             setShowConfig(false)
             setNotice(''); setStatusBanner(''); setReport(null)
-            setHiddenModels(provider?.hiddenModels ?? [])
             setModelQuery(''); setModelFilter('all')
           }
 
           React.useEffect(() => {
             if (creating) {
-              setDraft(blankProvider()); setTemplateBackup(null); setNotice(''); setStatusBanner(''); setReport(null)
+              setNotice(''); setStatusBanner(''); setReport(null)
             } else if (!editing && providers[0]) {
               selectProvider(providers[0])
             }
@@ -765,7 +796,7 @@ window.__ModuleLoader__.load({
           }
           const revertDraft = () => {
             if (!saved) return
-            setDraft(providerToDraft(saved))
+            setDraft(null)
             setTemplateBackup(null)
             setNotice('')
           }
@@ -804,7 +835,6 @@ window.__ModuleLoader__.load({
                 command: draft.command,
                 args,
                 models: saved?.models ?? [],
-                hiddenModels: saved?.hiddenModels ?? [],
                 contextPolicy: normalizePolicyDraft(draft.contextPolicy, draft.id, draft.command),
                 additionalDirectories: extraDirs,
                 excludedMcpServers: excludedMcp,
@@ -814,16 +844,16 @@ window.__ModuleLoader__.load({
             if (value) {
               setCreating(false)
               setEditing(value.id)
-              setDraft(providerToDraft(value))
+              setDraft(old => old === draft ? null : old)
               setTemplateBackup(null)
-              setHiddenModels(value.hiddenModels ?? [])
               setNotice(tt('saved'))
               setStatusBanner(tt('saved'))
             }
           }
           const removeProvider = async () => {
-            if (!saved || !await askConfirm(tt('removeConfirm'), { title: tt('remove'), confirmLabel: tt('remove'), danger: true })) return
+            if (!saved || !await askConfirm(tt('removeConfirm', { label: saved.label === saved.id ? saved.label : `${saved.label} (${saved.id})` }), { title: tt('remove'), confirmLabel: tt('remove'), danger: true })) return
             if (await run({ action: 'provider-remove', providerId: saved.id })) {
+              setDraft(null); setTemplateBackup(null); setHiddenModels(null)
               selectProvider(providers.find(provider => provider.id !== saved.id) ?? null)
             }
           }
@@ -874,9 +904,9 @@ window.__ModuleLoader__.load({
           }
           const saveVisibility = async () => {
             if (!saved) return
-            const value = await run({ action: 'provider-save', provider: { ...saved, hiddenModels } })
+            const value = await run({ action: 'provider-save', scope: 'visibility', provider: { id: saved.id, hiddenModels } })
             if (value) {
-              setHiddenModels(value.hiddenModels ?? [])
+              setHiddenModels(old => old === hiddenModels ? null : old)
               setStatusBanner(tt('modelsSaved'))
             }
           }
@@ -938,11 +968,12 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'aw-hero-top' },
                       h('div', { className: 'aw-hero-title' },
                         h('h2', null, saved.label),
+                        h('span', { className: 'aw-note' }, pt('catalogSummary', { count: visibleCount, pending: configChanges + visibilityDelta.total })),
                         h(EngineStatusRow, { provider: saved, active: activeByProvider?.[saved.id], probe: probeByProvider?.[saved.id], detail: true })),
                       h('div', { className: 'aw-hero-actions' },
                         h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: refreshModels }, tt('refreshModels')),
                         h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: checkCapabilities }, tt('diagnose')),
-                        h(Button, { size: 'sm', variant: 'outline', 'aria-expanded': showConfig, disabled: busy, onClick: () => setShowConfig(v => !v) }, tt(showConfig ? 'hideConfig' : 'providerConfig')))),
+                        h(Button, { size: 'sm', variant: 'outline', 'aria-expanded': showConfig, disabled: busy, onClick: () => setShowConfig(v => !v) }, tt(showConfig ? 'hideConfig' : 'providerConfig') + (configChanges ? ` (${configChanges})` : '')))),
                     h('code', { className: 'aw-hero-cmd aw-mono' }, [saved.command, ...saved.args].join(' ')),
                     heroProbeError ? h('div', { className: 'aw-engine-error-row', role: 'status' },
                       h('span', { className: 'aw-engine-error', title: probeByProvider?.[saved.id]?.error }, heroProbeError),
@@ -969,7 +1000,7 @@ window.__ModuleLoader__.load({
                     onLogout: logoutProvider,
                   }),
                   showConfig ? h(ProviderForm, {
-                    saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd, knownMcp, templateBackup, onToggleMcp: toggleExcludedMcp,
+                    saved, draft, dirtyFields, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd, knownMcp, templateBackup, onToggleMcp: toggleExcludedMcp,
                     onApplyTemplate: applyTemplate, onRevertTemplate: revertTemplate, onRevertDraft: revertDraft, onResetBlank: resetBlank,
                     onChange: changeField, onPolicyChange: changePolicy, onProbeCwd: setProbeCwd, onSave: saveProvider, onRemove: removeProvider,
                     onCancel: () => setShowConfig(false),
@@ -978,13 +1009,13 @@ window.__ModuleLoader__.load({
                   h('section', { className: 'aw-box', 'aria-label': tt('visibleModels') },
                     h('div', { className: 'aw-catalog-head' },
                       h('div', { className: 'aw-row' },
-                        h('strong', { className: 'aw-grow' }, tt('visibleModels')),
+                        h('strong', { className: 'aw-grow' }, pt('catalog')),
                         allModels.length ? h('div', { className: 'aw-row', style: { gap: 6 } },
                           h('span', { className: 'aw-note', style: { whiteSpace: 'nowrap' } }, tt('modelCountShown', { shown: visibleCount, total: allModels.length })),
                           h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !hiddenCount, onClick: () => setHiddenModels([]) }, tt('showAllModels')),
                           h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !visibleCount, onClick: () => setHiddenModels(allModels.map(m => m.id)) }, tt('hideAllModels'))) : null),
                       allModels.length ? h('div', { className: 'aw-catalog-bar' },
-                        h(Input, { type: 'search', className: 'aw-input', value: modelQuery, placeholder: tt('modelSearch'), 'aria-label': tt('modelSearch'), onChange: event => setModelQuery(event.target.value) }),
+                        allModels.length > 4 || modelQuery ? h(Input, { type: 'search', className: 'aw-input', value: modelQuery, placeholder: tt('modelSearch'), 'aria-label': tt('modelSearch'), onChange: event => setModelQuery(event.target.value) }) : null,
                         h('div', { className: 'aw-chips', role: 'group', 'aria-label': tt('visibleModels') },
                           filterChips.map(([key, label, count]) => h('button', {
                             key, type: 'button', className: 'aw-chip', 'aria-pressed': modelFilter === key,
@@ -992,8 +1023,8 @@ window.__ModuleLoader__.load({
                           }, label, h('span', { className: 'aw-muted' }, String(count)))))) : null,
                       isDirty ? h('div', { className: 'aw-dirty', role: 'status' },
                         h('span', { className: 'aw-grow aw-delta-summary' }, deltaSummary),
-                        h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy, onClick: () => setHiddenModels(savedHidden) }, tt('revertChanges')),
-                        h(Button, { type: 'button', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy, onClick: saveVisibility }, tt('saveChanges'))) : null),
+                        h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy, onClick: () => setHiddenModels(null) }, tt('revertChanges')),
+                        h(Button, { type: 'button', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy, onClick: saveVisibility }, pt('saveCatalog'))) : null),
                     !allModels.length
                       ? h('div', { className: 'aw-empty-card' },
                         h('p', null, tt('noModelsYet')),
@@ -1027,7 +1058,12 @@ window.__ModuleLoader__.load({
             if (inFlight.current) return null
             inFlight.current = true
             setBusy(true); setError('')
-            try { const result = await api(op); view.refresh(); return result }
+            try {
+              const result = await api(op)
+              if (op.action === 'provider-save' && result) view.applyProvider(result)
+              view.refresh()
+              return result
+            }
             catch (failure) { setError(failure.message); return null }
             finally { inFlight.current = false; setBusy(false) }
           }
@@ -1124,7 +1160,7 @@ window.__ModuleLoader__.load({
 .aw-hero-actions button[aria-expanded=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}
 .aw-catalog-head{display:flex;flex-direction:column;gap:10px}
 .aw-catalog-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.aw-catalog-bar .aw-input{flex:1 1 220px}
+.aw-catalog-bar .aw-input{flex:1 1 220px;min-width:0}
 .aw-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .aw-chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}
 @media (hover:hover){.aw-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
@@ -1147,7 +1183,7 @@ window.__ModuleLoader__.load({
 .aw-sub-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .aw-sub-head h3{font-size:13px;font-weight:500;line-height:20px}
 .aw-sub-account{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:18px}
-.aw-quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.aw-quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}
 .aw-quota-item{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);min-width:0}
 .aw-quota-top{display:flex;flex-direction:column;gap:4px;min-width:0}
 .aw-quota-label{font-size:12px;color:var(--dsw-alias-label-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1169,7 +1205,7 @@ window.__ModuleLoader__.load({
 .aw-templates{display:flex;flex-direction:column;gap:8px;min-width:0}
 .aw-templates-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .aw-templates-title{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.aw-template-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.aw-template-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr));gap:8px}
 .aw-template{display:flex;flex-direction:column;gap:3px;min-width:0;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
 @media (hover:hover){.aw-template:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}}
 .aw-template:disabled{opacity:.55;cursor:default}

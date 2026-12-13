@@ -495,6 +495,68 @@ test('Workbench tracks Antigravity background tasks across deferred end_turn, ti
   await manager.close()
 })
 
+test('Antigravity deferred completion settles if cancel is interrupted or fails', { timeout: 5000 }, async t => {
+  for (const reason of ['disconnect', 'exit', 'persistence', 'notify', 'cancel']) {
+    await t.test(reason, async () => {
+      const subprocess = createFakeSubprocess((msg, send) => {
+        const reply = result => send({ jsonrpc: '2.0', id: msg.id, result })
+        if (msg.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} })
+        if (msg.method === 'session/new') reply({ sessionId: 'agy-1' })
+        if (msg.method === 'session/prompt') {
+          send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'agy-1', update: {
+            sessionUpdate: 'tool_call', toolCallId: 'bg', name: 'run_command', kind: 'execute', status: 'in_progress',
+            rawInput: { CommandLine: 'npm install', WaitMsBeforeAsync: 10000 },
+          } } })
+          reply({ stopReason: 'end_turn' })
+        }
+      })
+      const manager = new Workbench({ domain: createMemoryDomain(), subprocess, changed() {}, modelsChanged() {} })
+      await manager.initialize()
+      const detail = await manager.create({ providerId: 'antigravity', cwd: process.cwd(), connect: false })
+      const session = manager.session(detail.id)
+      await manager.connect(session)
+      await manager.prompt(session, 'Install')
+      await new Promise(resolve => setImmediate(resolve))
+      const runtime = manager.runtimes.get(session.id)
+      assert.ok(runtime.deferredEnd)
+      const pause = Promise.withResolvers()
+      const flush = manager.store.flush.bind(manager.store)
+      manager.store.flush = () => {
+        manager.store.flush = flush
+        return pause.promise
+      }
+      if (reason === 'notify') runtime.connection.notify = () => { throw new Error('notify failed') }
+      const cancel = manager.cancel(session)
+      if (reason === 'disconnect') await manager.disconnect(session)
+      if (reason === 'exit') await manager.failed(session, runtime, new Error('process exited'))
+      if (reason === 'persistence') pause.reject(new Error('save failed'))
+      else pause.resolve()
+      if (reason === 'notify' || reason === 'persistence') await assert.rejects(cancel, /failed/u)
+      else await cancel
+      if (reason === 'cancel') assert.equal((await runtime.completion).stopReason, 'cancelled')
+      else await assert.rejects(runtime.completion, /disconnected|exited|failed/u)
+      assert.equal(runtime.deferredEnd, null)
+      await manager.close()
+    })
+  }
+})
+
+test('saving visibility uses the current provider and saving connection settings preserves visibility', async () => {
+  const manager = new Workbench({ domain: createMemoryDomain(), changed() {}, modelsChanged() {} })
+  await manager.initialize()
+  const provider = { id: 'custom', label: 'Custom', command: 'cli', args: ['acp'], models: [] }
+  await manager.saveProvider(provider)
+  const visible = await manager.operate({
+    action: 'provider-save', scope: 'visibility',
+    provider: { id: provider.id, command: 'stale', hiddenModels: ['model-a'] },
+  })
+  assert.equal(visible.command, 'cli')
+  const updated = await manager.operate({ action: 'provider-save', provider: { ...provider, args: ['new'] } })
+  assert.deepEqual(updated.hiddenModels, ['model-a'])
+  assert.deepEqual(updated.args, ['new'])
+  await manager.close()
+})
+
 test('Workbench maps legacyModes on resume and configure without failing with invalid_params, and records probe latency', async () => {
   const receivedCalls = []
   let shouldFailProbe = false

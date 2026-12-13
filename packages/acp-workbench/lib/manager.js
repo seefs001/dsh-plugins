@@ -851,7 +851,13 @@ export class Workbench {
     if (this.closed) throw new Error('ACP Workbench is unloading')
     switch (op.action) {
       case 'list': return this.snapshot()
-      case 'provider-save': return this.saveProvider(op.provider)
+      case 'provider-save': {
+        const provider = op.provider
+        if (op.scope === 'visibility') {
+          return this.saveProvider({ ...this.provider(provider?.id), hiddenModels: provider.hiddenModels })
+        }
+        return this.saveProvider(provider)
+      }
       case 'provider-remove': {
         const provider = this.provider(op.providerId)
         if ([...this.store.sessions.values()].some(s => s.providerId === provider.id && this.runtimes.has(s.id))) throw new Error('Disconnect this provider’s sessions first')
@@ -2944,13 +2950,13 @@ export class Workbench {
     if (session.state === 'starting') return this.disconnect(session)
     if (!runtime.turnId) return
     const turnId = runtime.turnId
-    const deferred = runtime.deferredEnd
     runtime.canceling = true
-    this.clearDeferredEnd(runtime)
+    this.clearDeferredTimers(runtime.deferredEnd)
     this.expire(session, runtime, 'user-cancel')
     try { await this.transition(session, 'canceling') } catch (error) { await this.disconnect(session, 'cancel-persistence-failed'); throw error }
     if (!this.isCurrent(session, runtime) || !runtime.canceling || runtime.turnId !== turnId) return
     try { runtime.connection.notify('session/cancel', { sessionId: session.remoteId }) } catch (error) { await this.failed(session, runtime, error); throw error }
+    const deferred = runtime.deferredEnd
     if (deferred) {
       await deferred.finish({ ...deferred.result, stopReason: 'cancelled' })
       return
@@ -2970,7 +2976,6 @@ export class Workbench {
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
     this.clearRetryWatch(runtime)
-    this.clearDeferredEnd(runtime)
     this.expire(session, runtime, 'connection-failed')
     this.clearBackgroundTaskTimers(runtime)
     runtime.openCallMeta = null
@@ -3005,7 +3010,6 @@ export class Workbench {
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
     this.clearRetryWatch(runtime)
-    this.clearDeferredEnd(runtime)
     this.expire(session, runtime, reason)
     this.clearBackgroundTaskTimers(runtime)
     runtime.openCallMeta = null

@@ -137,6 +137,25 @@ test('acp-workbench client registers background tasks panel slots, keeps en/zh k
   assert.equal(slots.get('conversation.session.panel.section:acp-background-tasks'), undefined)
   assert.equal(slots.get('conversation.session.panel.section.actions:acp-background-tasks'), undefined)
 
+  const taskRow = (toolName, args) => {
+    const { component } = slots.get('tool.call.toolview:' + toolName)
+    return component({
+      toolName, sessionId: 'chat', phase: 'running',
+      block: { argsRaw: JSON.stringify(args) },
+      useDisclosure: () => ({ expanded: false, toggle: noop }),
+    }).children[0].props
+  }
+  const update = taskRow('TaskUpdate', { taskId: '12', title: 'Review', status: 'in_progress' })
+  assert.equal(update.title, 'Update task')
+  const summary = update.collapsedContent.children[1]
+  assert.equal(summary.children[0].children[0], 'Review → In progress')
+  assert.equal(summary.props.title, 'Review · 12')
+  active = 'zh'
+  assert.equal(taskRow('TaskGet', { taskId: '12' }).title, '查看任务')
+  assert.equal(taskRow('TaskStop', { task_id: '12' }).title, '停止任务')
+  assert.equal(taskRow('TaskList', { Prompt: 'private', ConversationIds: ['raw'] }).collapsedContent, null)
+  active = 'en'
+
   const permissionGuard = slots.get('conversation.input.left:acp-permission-guard')
   assert.ok(permissionGuard)
   assert.equal(permissionGuard.component({ useProjection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }), null)

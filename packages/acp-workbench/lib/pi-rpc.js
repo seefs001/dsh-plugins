@@ -678,13 +678,11 @@ export class PiRpcConnection {
         const sub = event.assistantMessageEvent
         if (!sub || typeof sub !== 'object') return
         if (sub.type === 'text_delta' && typeof sub.delta === 'string' && sub.delta) {
-          if (this.activeTurn) this.activeTurn.produced = true
           this.emitUpdate(sid, {
             sessionUpdate: 'agent_message_chunk',
             content: { type: 'text', text: sub.delta },
           })
         } else if (sub.type === 'thinking_delta' && typeof sub.delta === 'string' && sub.delta) {
-          if (this.activeTurn) this.activeTurn.produced = true
           this.emitUpdate(sid, {
             sessionUpdate: 'agent_thought_chunk',
             content: { type: 'text', text: sub.delta },
@@ -692,7 +690,6 @@ export class PiRpcConnection {
         } else if (sub.type === 'toolcall_start' && typeof sub.id === 'string' && sub.id) {
           const toolName = typeof sub.toolName === 'string' ? sub.toolName : ''
           this.toolTrack.set(sub.id, { toolName, args: null, streamedLen: 0, started: false })
-          if (this.activeTurn) this.activeTurn.produced = true
           this.emitUpdate(sid, {
             sessionUpdate: 'tool_call',
             toolCallId: sub.id,
@@ -731,7 +728,6 @@ export class PiRpcConnection {
         const existing = this.toolTrack.get(callId)
         const tracked = { toolName, args, streamedLen: 0, started: true }
         this.toolTrack.set(callId, tracked)
-        if (this.activeTurn) this.activeTurn.produced = true
         const isShell = SHELL_TOOLS.has(toolName)
         const locations = toolLocationsFor(toolName, args)
         const parentMeta = typeof event.parentToolCallId === 'string' && event.parentToolCallId
@@ -835,6 +831,8 @@ export class PiRpcConnection {
           this.activeTurn.errorMessage = typeof msg.errorMessage === 'string' && msg.errorMessage.trim()
             ? msg.errorMessage.trim()
             : 'Pi model request failed'
+        } else if (this.activeTurn && ['stop', 'length', 'toolUse'].includes(msg.stopReason)) {
+          this.activeTurn.errorMessage = null
         }
         if (msg.stopReason === 'aborted' && this.activeTurn) {
           this.activeTurn.aborted = true
@@ -1050,13 +1048,13 @@ export class PiRpcConnection {
       })
     }
     await this.notificationTail.catch(() => {})
-    if (turn.errorMessage && !turn.produced && !aborted && !turn.canceling) {
+    const cancelled = aborted || turn.aborted || turn.canceling
+    if (turn.errorMessage && !cancelled) {
       turn.reject(new RpcError(turn.errorMessage, -32603))
       return
     }
-    const stopReason = aborted || turn.aborted || turn.canceling ? 'cancelled' : 'end_turn'
     turn.resolve({
-      stopReason,
+      stopReason: cancelled ? 'cancelled' : 'end_turn',
       ...(turn.hasUsage ? { usage: turn.usage } : {}),
     })
   }
@@ -2033,7 +2031,6 @@ export class PiRpcConnection {
           reject: rejectTurn,
           canceling: false,
           aborted: false,
-          produced: false,
           errorMessage: null,
           hasUsage: false,
           usage: {

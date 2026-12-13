@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -187,6 +187,11 @@ export async function createChildWorktree(sourceCwd, { name, branch, baseRef } =
   const dirSlug = chosenBranch.replace(/[^a-zA-Z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 64) || `agent-${suffix}`
   const poolDir = join(repoRoot, '.agents', 'worktrees')
   await mkdir(poolDir, { recursive: true })
+  try {
+    await writeFile(join(poolDir, '.gitignore'), '*\n', { flag: 'wx' })
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error
+  }
   const targetPath = resolve(poolDir, `${dirSlug}-${suffix}`)
   let branchExists = false
   try {

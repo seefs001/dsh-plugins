@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough, Writable } from 'node:stream'
 import { test } from 'node:test'
+import { PiRpcConnection } from '../lib/pi-rpc.js'
 import { AcpConnection } from '../lib/transport.js'
 
 function createMockChild({ onStdinWrite, onTerminate, waitForExit } = {}) {
@@ -44,6 +45,33 @@ function createMockChild({ onStdinWrite, onTerminate, waitForExit } = {}) {
   })
   return child
 }
+
+test('Pi RPC uses the last assistant outcome even after partial output, with cancellation taking precedence', async () => {
+  const child = createMockChild()
+  const conn = new PiRpcConnection(child)
+  conn.sendRpc = async () => ({})
+  const end = (stopReason, errorMessage) => conn.receive({ type: 'message_end', message: { role: 'assistant', stopReason, errorMessage } })
+  const prompt = () => {
+    const result = conn.request('session/prompt', { prompt: [{ type: 'text', text: 'start' }] })
+    conn.receive({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta: 'thinking' } })
+    end('error', 'first failure')
+    return result
+  }
+  const failed = prompt()
+  conn.receive({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'partial' } })
+  end('error', 'last failure')
+  conn.receive({ type: 'agent_settled' })
+  await assert.rejects(failed, /last failure/u)
+  const retried = prompt()
+  end('stop')
+  conn.receive({ type: 'agent_settled' })
+  assert.equal((await retried).stopReason, 'end_turn')
+  const aborted = prompt()
+  end('aborted')
+  conn.receive({ type: 'agent_settled' })
+  assert.equal((await aborted).stopReason, 'cancelled')
+  child.finish()
+})
 
 test('AcpConnection isolates async EPIPE and ERR_IPC_CHANNEL_CLOSED on stdin without crashing', async () => {
   const exitErrors = []

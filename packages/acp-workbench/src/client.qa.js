@@ -490,7 +490,7 @@ window.__ModuleLoader__.load({
             collapsedContent: h(React.Fragment, null,
               summaryText ? h(React.Fragment, null,
                 h('span', { className: 'aw-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: rowState === 'stopped' ? 'aw-tv-summary aw-tv-stopped' : 'aw-tv-summary' }, h(TextShimmer, null, summaryText))) : null,
+                h('span', { className: rowState === 'stopped' ? 'aw-tv-summary aw-tv-stopped' : 'aw-tv-summary', title: summaryText }, h(TextShimmer, null, summaryText))) : null,
               hasReview ? h('button', {
                 type: 'button',
                 className: 'aw-qa-row-btn',
@@ -846,7 +846,7 @@ window.__ModuleLoader__.load({
         h('header', { className: 'aw-q-head' },
           mergedEyebrow || minimized ? h('div', { className: 'aw-q-heading' },
             mergedEyebrow ? h('div', { className: 'aw-q-eyebrow' }, mergedEyebrow) : null,
-            minimized ? h('h2', { className: 'aw-q-title', id: headingId }, titleText) : null) : null,
+            minimized ? h('h2', { className: 'aw-q-title', id: headingId, title: titleText }, titleText) : null) : null,
           h('div', { className: 'aw-q-head-actions' },
             headerMeta?.total > 1 ? h('div', { className: 'aw-approval-pager' },
               h('button', { type: 'button', className: 'aw-icon-btn', 'aria-label': tt('prevRequest'), title: tt('prevRequest'), disabled: headerMeta.index <= 0, onClick: headerMeta.onPrev }, h(IconChevronLeftOutlineRegular, { size: 14 })),
@@ -872,7 +872,7 @@ window.__ModuleLoader__.load({
         !minimized ? h(React.Fragment, null,
           h('div', { ref: bodyRef, className: 'aw-q-body' },
             h('div', { className: 'aw-q-title-wrap' },
-              h('h2', { className: 'aw-q-title', id: headingId }, titleText)),
+              h('h2', { className: 'aw-q-title', id: headingId, title: titleText }, titleText)),
             descriptionText ? h('p', { className: 'aw-q-desc' }, descriptionText) : null,
             page ? h('div', {
               className: 'aw-q-options',
@@ -1098,7 +1098,7 @@ window.__ModuleLoader__.load({
 .aw-qr-time{padding-right:2px;font-size:13px;line-height:24px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .aw-qr-pill{display:inline-flex;align-items:center;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l1);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease,border-color 120ms ease}
 @media (hover:hover){.aw-qr-pill:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}}
-.aw-qr-act{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
+.aw-qr-act{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
 @media (hover:hover){.aw-qr-act:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
 .aw-qa-hist{container-type:inline-size;display:flex;flex-direction:column;gap:4px;min-width:0}
 .aw-qa-hist-row{display:flex;align-items:center;gap:6px;width:100%;min-height:26px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer;min-width:0;transition:background-color 120ms ease,color 120ms ease}
