@@ -274,6 +274,55 @@ test('workspace file lifecycle: canvas_write, revision diff, restore, persistent
     await sseHandler(sseReq, sseRes, { principal: { kind: 'owner' } })
     sseRes.emit('close')
     assert.ok(sseChunks.some(c => c.includes('latency-audit.canvas.tsx')))
+
+    const post = payload => h.request('POST', OP_PATH, { sessionId: 's1', cwd, ...payload })
+    const save = { action: 'save', path: writeRes.path, source: UPDATED_CANVAS, generation: 4 }
+    const stale = await post({ ...save, baseDigest: getRes.json.canvases[0].digest })
+    assert.equal(stale.status, 409)
+    assert.equal(stale.json.code, 'disk_changed')
+    assert.equal(await readFile(writeRes.path, 'utf8'), VALID_CANVAS)
+    const baseline = (await post({ action: 'detail', path: writeRes.path })).json
+    assert.equal(baseline.revisions.at(-1).reasonCode, 'restored')
+    const saved = await post({ ...save, baseDigest: baseline.digest })
+    assert.equal(saved.status, 200)
+    assert.deepEqual(saved.json.saved, { path: writeRes.path, generation: 4, digest: saved.json.canvases[0].digest })
+    assert.notEqual(saved.json.saved.digest, baseline.digest)
+    assert.equal(await readFile(writeRes.path, 'utf8'), UPDATED_CANVAS)
+    assert.equal((await post({ ...save, source: VALID_CANVAS, generation: 5, baseDigest: baseline.digest })).status, 409)
+
+    const source = '<title>Batch</title>' + 'a'.repeat(180 * 1024)
+    const paths = []
+    for (const name of ['a', 'b', 'c']) {
+      const created = await post({ action: 'create', name, kind: 'html', source })
+      assert.equal(created.status, 200)
+      paths.push(created.json.created)
+    }
+    await post({ action: 'setState', path: paths[1], key: 'count', value: 8 })
+    const deleted = await post({ action: 'delete', paths })
+    assert.equal(deleted.status, 200)
+    assert.deepEqual(deleted.json.deleted, paths)
+    const undo = { action: 'restoreDeleted', undoToken: deleted.json.undoToken }
+    assert.ok(undo.undoToken)
+    assert.equal((await post({ ...undo, sessionId: 's2' })).status, 410)
+    const replacement = '<title>New</title>'
+    assert.equal((await post({ sessionId: 's2', action: 'create', path: paths[1], source: replacement })).status, 200)
+    await post({ sessionId: 's2', action: 'setState', path: paths[1], key: 'count', value: 99 })
+    const conflict = await post(undo)
+    assert.equal(conflict.status, 409)
+    assert.equal(conflict.json.code, 'path_conflict')
+    await assert.rejects(readFile(paths[0]), { code: 'ENOENT' })
+    const recovered = await post({ ...undo, asCopy: true })
+    assert.equal(recovered.status, 200)
+    const copies = recovered.json.restored
+    assert.equal(copies.length, 3)
+    assert.equal(copies[0], paths[0])
+    assert.notEqual(copies[1], paths[1])
+    assert.equal(copies[2], paths[2])
+    for (const path of copies) assert.equal(await readFile(path, 'utf8'), source)
+    assert.equal(await readFile(paths[1], 'utf8'), replacement)
+    assert.equal(recovered.json.canvases.find(c => c.path === paths[1]).state.count, 99)
+    assert.equal(recovered.json.canvases.find(c => c.path === copies[1]).state.count, 8)
+    assert.equal((await post(undo)).status, 410)
   } finally {
     await h.dispose()
     await rm(cwd, { recursive: true, force: true })

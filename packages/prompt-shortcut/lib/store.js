@@ -12,6 +12,13 @@ import {
 } from './dsh-fs.js'
 
 export const MAX_ITEMS = 200
+
+export class SnippetLimitError extends Error {
+  constructor() {
+    super(`Maximum ${MAX_ITEMS} snippets reached. Delete an existing snippet first.`)
+  }
+}
+
 export const MAX_ID = 64
 export const MAX_TITLE = 120
 export const MAX_BODY = 16_000
@@ -522,6 +529,13 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
 
   const findExistingBySafeId = safeId => state.items.find(item => toSafeId(item.id) === safeId) ?? null
 
+  const limitError = canonicalPath => makeError(canonicalPath, 'size_limit_exceeded', {
+    field: 'items',
+    got: state.items.length + 1,
+    allowed: `1..${MAX_ITEMS}`,
+    hint: new SnippetLimitError().message,
+  })
+
   const errorSidecarPath = stem => join(canonicalRoot, `${stem}.error.json`)
   const conflictSidecarPath = stem => join(canonicalRoot, `${stem}.conflict.md`)
 
@@ -775,14 +789,7 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
       }
       nextRev = currentRev + 1
     } else {
-      if (state.items.length >= MAX_ITEMS) {
-        return makeError(canonicalPath, 'size_limit_exceeded', {
-          field: 'items',
-          got: state.items.length + 1,
-          allowed: `1..${MAX_ITEMS}`,
-          hint: `Maximum ${MAX_ITEMS} snippets reached. Delete an existing snippet first.`,
-        })
-      }
+      if (state.items.length >= MAX_ITEMS) return limitError(canonicalPath)
       if (fm.rev !== undefined) {
         if (typeof fm.rev !== 'number' || !Number.isSafeInteger(fm.rev) || fm.rev < 1) {
           return makeError(canonicalPath, 'invalid_field', {
@@ -1335,7 +1342,7 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
 
       const { item, rev: nextRev, isNew } = validation.meta
       if (isNew) {
-        state = { ...state, items: [item, ...state.items].slice(0, MAX_ITEMS) }
+        state = { ...state, items: [item, ...state.items] }
         metaNeedsRewrite = true
       } else {
         state = {
@@ -1603,19 +1610,12 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
             items: state.items.map(cur => (toSafeId(cur.id) === safeId ? item : cur)),
           }
         } else {
-          const combined = [item, ...state.items]
-          const evicted = combined.slice(MAX_ITEMS)
-          state = {
-            ...state,
-            items: combined.slice(0, MAX_ITEMS),
+          if (state.items.length >= MAX_ITEMS) {
+            const failure = limitError(resolvedPath)
+            await writeErrorSidecar(safeId, failure.error)
+            return failure
           }
-          for (const dropped of evicted) {
-            const droppedSafeId = toSafeId(dropped.id)
-            const droppedPath = await assertRealpathWithin(canonicalRoot, join(canonicalRoot, `${droppedSafeId}.md`))
-            await unlink(droppedPath).catch(() => {})
-            await clearErrorSidecar(droppedSafeId)
-            revBySafeId.delete(droppedSafeId)
-          }
+          state = { ...state, items: [item, ...state.items] }
           await writeMetaFile(state)
         }
         revBySafeId.set(safeId, nextRev)
@@ -1647,6 +1647,7 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
       if (closed) throw new Error('prompt-shortcut is unloading')
       const prev = state
       const rawNext = changeFn(prev)
+      if (rawNext.items.length > MAX_ITEMS) throw new SnippetLimitError()
       const next = rawNext === prev ? prev : normalizeState(rawNext)
       if (next !== prev && !itemsEqual(prev, next)) {
         await syncDiffToDisk(prev, next)

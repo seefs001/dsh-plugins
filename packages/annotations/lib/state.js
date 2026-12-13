@@ -16,7 +16,7 @@ export const CONTEXT_SUMMARY_MAX_CHARS = 120
 
 export const INTENTS = ['note', 'fix', 'question', 'revise', 'constraint']
 export const STATUSES = ['draft', 'consumed', 'resolved', 'outdated']
-export const ACTIONS = ['list', 'add', 'update', 'remove', 'toggle', 'requeue', 'clear', 'setAllEnabled']
+export const ACTIONS = ['list', 'add', 'update', 'remove', 'restore', 'toggle', 'requeue', 'clear', 'setAllEnabled']
 
 export class OpError extends Error {
   constructor(message) {
@@ -32,6 +32,14 @@ const clampText = (value, max) => {
   const trimmed = value.replace(/\r\n?/g, '\n').trim()
   return trimmed.length <= max ? trimmed : trimmed.slice(0, max)
 }
+
+function validateNote(value) {
+  if (typeof value !== 'string' || !value.trim()) throw new OpError('annotation note must not be empty')
+  if (value.length > MAX_NOTE_CHARS) throw new OpError(`annotation note exceeds ${MAX_NOTE_CHARS} UTF-16 code units`)
+  return value.replace(/\r\n?/g, '\n').trim()
+}
+
+const nextVersion = (item, now) => Math.max(now, item.updatedAt + 1)
 
 const clampRaw = (value, max) => {
   if (typeof value !== 'string') return ''
@@ -113,6 +121,7 @@ export function normalizeItem(raw) {
     note,
     intent,
     enabled,
+    ...(!enabled && status === 'draft' && raw.held === true ? { held: true } : {}),
     status,
     ...(consumedAtTurn !== undefined ? { consumedAtTurn } : {}),
     createdAt,
@@ -197,7 +206,7 @@ function withBucket(state, sessionId, bucket) {
   return { version: 1, sessions: pruneSessions(nextSessions) }
 }
 
-export function applyOp(state, op, now = Date.now()) {
+export function applyOp(state, op, now = Date.now(), { undo, initialSeq = 1 } = {}) {
   if (!isRecord(op) || typeof op.action !== 'string') {
     throw new OpError(`action must be one of ${ACTIONS.join(', ')}`)
   }
@@ -205,7 +214,7 @@ export function applyOp(state, op, now = Date.now()) {
     throw new OpError('sessionId must be a non-empty string')
   }
   const sessionId = op.sessionId.trim()
-  const existing = state.sessions[sessionId] ?? { nextSeq: 1, updatedAt: 0, items: [] }
+  const existing = state.sessions[sessionId] ?? { nextSeq: initialSeq, updatedAt: 0, items: [] }
 
   switch (op.action) {
     case 'list':
@@ -214,8 +223,7 @@ export function applyOp(state, op, now = Date.now()) {
     case 'add': {
       const anchor = normalizeAnchor(op.anchor)
       if (!anchor) throw new OpError('valid anchor is required')
-      const note = clampText(op.note ?? '', MAX_NOTE_CHARS)
-      if (!note) throw new OpError('annotation note must not be empty')
+      const note = validateNote(op.note)
       const intent = INTENTS.includes(op.intent) ? op.intent : 'note'
       const item = {
         id: randomUUID(),
@@ -243,7 +251,7 @@ export function applyOp(state, op, now = Date.now()) {
       const idx = existing.items.findIndex(item => item.id === id)
       if (idx < 0) throw new OpError('annotation not found')
       const current = existing.items[idx]
-      const nextNote = op.note !== undefined ? clampText(op.note, MAX_NOTE_CHARS) : current.note
+      const nextNote = op.note !== undefined ? validateNote(op.note) : current.note
       if (!nextNote) throw new OpError('annotation note must not be empty')
       const nextIntent = op.intent !== undefined
         ? (INTENTS.includes(op.intent) ? op.intent : current.intent)
@@ -258,8 +266,9 @@ export function applyOp(state, op, now = Date.now()) {
         intent: nextIntent,
         status: nextStatus,
         enabled: nextEnabled,
-        updatedAt: now,
+        updatedAt: nextVersion(current, now),
       }
+      if (nextEnabled || nextStatus !== 'draft') delete updated.held
       const nextItems = existing.items.with(idx, updated)
       const nextState = withBucket(state, sessionId, { ...existing, updatedAt: now, items: nextItems })
       return { state: nextState, result: { sessionId, item: updated, items: getSessionItems(nextState, sessionId), updatedAt: now } }
@@ -270,7 +279,11 @@ export function applyOp(state, op, now = Date.now()) {
       const idx = existing.items.findIndex(item => item.id === id)
       if (idx < 0) throw new OpError('annotation not found')
       const current = existing.items[idx]
-      const updated = { ...current, enabled: !current.enabled, updatedAt: now }
+      if (current.status !== 'draft') throw new OpError('annotation is no longer a draft')
+      const { held: _held, ...rest } = current
+      const enabled = typeof op.enabled === 'boolean' ? op.enabled : !current.enabled
+      if (enabled === current.enabled) return { state, result: { sessionId, item: current, items: existing.items, updatedAt: existing.updatedAt } }
+      const updated = { ...rest, enabled, updatedAt: nextVersion(current, now) }
       const nextItems = existing.items.with(idx, updated)
       const nextState = withBucket(state, sessionId, { ...existing, updatedAt: now, items: nextItems })
       return { state: nextState, result: { sessionId, item: updated, items: getSessionItems(nextState, sessionId), updatedAt: now } }
@@ -281,8 +294,8 @@ export function applyOp(state, op, now = Date.now()) {
       const idx = existing.items.findIndex(item => item.id === id)
       if (idx < 0) throw new OpError('annotation not found')
       const current = existing.items[idx]
-      const { consumedAtTurn: _dropped, ...rest } = current
-      const updated = { ...rest, status: 'draft', enabled: true, updatedAt: now }
+      const { consumedAtTurn: _dropped, held: _held, ...rest } = current
+      const updated = { ...rest, status: 'draft', enabled: true, updatedAt: nextVersion(current, now) }
       const nextItems = existing.items.with(idx, updated)
       const nextState = withBucket(state, sessionId, { ...existing, updatedAt: now, items: nextItems })
       return { state: nextState, result: { sessionId, item: updated, items: getSessionItems(nextState, sessionId), updatedAt: now } }
@@ -295,6 +308,21 @@ export function applyOp(state, op, now = Date.now()) {
       const nextItems = existing.items.toSpliced(idx, 1)
       const nextState = withBucket(state, sessionId, { ...existing, updatedAt: now, items: nextItems })
       return { state: nextState, result: { sessionId, removed: true, items: getSessionItems(nextState, sessionId), updatedAt: now } }
+    }
+
+    case 'restore': {
+      if (!undo || undo.sessionId !== sessionId) throw new OpError('undo expired')
+      const items = [...existing.items]
+      if (items.length + undo.items.length > MAX_PER_SESSION) throw new OpError('annotation limit reached')
+      for (const [i, item] of undo.items.entries()) {
+        if (items.some(entry => entry.id === item.id || entry.shortId === item.shortId)) {
+          throw new OpError('annotation already exists')
+        }
+        items.splice(undo.indices[i], 0, item)
+      }
+      const nextSeq = Math.max(existing.nextSeq, undo.nextSeq)
+      const nextState = withBucket(state, sessionId, { nextSeq, updatedAt: now, items })
+      return { state: nextState, result: { sessionId, items, updatedAt: now } }
     }
 
     case 'clear': {
@@ -315,7 +343,8 @@ export function applyOp(state, op, now = Date.now()) {
       const nextItems = existing.items.map(item => {
         if (item.status !== 'draft' || item.enabled === enabled) return item
         changed = true
-        return { ...item, enabled, updatedAt: now }
+        const { held: _held, ...rest } = item
+        return { ...rest, enabled, updatedAt: nextVersion(item, now) }
       })
       if (!changed) return { state, result: { sessionId, items: existing.items, updatedAt: existing.updatedAt } }
       const nextState = withBucket(state, sessionId, { ...existing, updatedAt: now, items: nextItems })
@@ -327,26 +356,34 @@ export function applyOp(state, op, now = Date.now()) {
   }
 }
 
-export function markConsumed(state, sessionId, ids, turn, now = Date.now()) {
-  if (!validSessionId(sessionId) || !Array.isArray(ids) || ids.length === 0) return state
-  const sid = sessionId.trim()
-  const existing = state.sessions[sid]
-  if (!existing) return state
-  const target = new Set(ids)
+export function applyReceipt(items, ids, turn, versions, now = Date.now()) {
+  if (!Array.isArray(ids) || !ids.length || !isRecord(versions)) return items
+  const sent = new Set(ids)
   let changed = false
-  const nextItems = existing.items.map(item => {
-    if (!target.has(item.id) || item.status !== 'draft') return item
+  const next = items.map(item => {
+    if (!item.enabled || item.status !== 'draft' || versions[item.id] !== item.updatedAt) return item
     changed = true
+    const updatedAt = nextVersion(item, now)
+    if (!sent.has(item.id)) return { ...item, held: true, enabled: false, updatedAt }
     return {
       ...item,
       status: 'consumed',
       enabled: false,
       ...(positiveInt(turn) !== undefined ? { consumedAtTurn: turn } : {}),
-      updatedAt: now,
+      updatedAt,
     }
   })
-  if (!changed) return state
-  return withBucket(state, sid, { ...existing, updatedAt: now, items: nextItems })
+  return changed ? next : items
+}
+
+export function markConsumed(state, sessionId, ids, turn, versions, now = Date.now()) {
+  if (!validSessionId(sessionId)) return state
+  const sid = sessionId.trim()
+  const existing = state.sessions[sid]
+  if (!existing) return state
+  const items = applyReceipt(existing.items, ids, turn, versions, now)
+  if (items === existing.items) return state
+  return withBucket(state, sid, { ...existing, updatedAt: now, items })
 }
 
 export function pendingDraftItems(state, sessionId) {
@@ -389,10 +426,9 @@ export function formatAnnotationsContext(items, turn) {
   const selected = items.slice(0, MAX_INJECT_ITEMS)
   const blocks = []
   const includedIds = []
-  let usedBytes = 0
-  const header = `<user-annotations count="${selected.length}"${positiveInt(turn) !== undefined ? ` turn="${turn}"` : ''}>`
+  const header = (count, seq) => `<user-annotations count="${count}"${positiveInt(seq) !== undefined ? ` turn="${seq}"` : ''}>`
   const footer = '</user-annotations>'
-  usedBytes += Buffer.byteLength(`${header}\n${footer}`, 'utf8')
+  let usedBytes = Buffer.byteLength(`${header(selected.length, Number.MAX_SAFE_INTEGER)}\n${footer}`, 'utf8')
 
   for (const item of selected) {
     const { anchor } = item
@@ -425,13 +461,15 @@ export function formatAnnotationsContext(items, turn) {
       return parts.join('\n')
     }
 
+    const staleReserve = item.status !== 'outdated' && anchor.kind === 'git-diff' && anchor.source === 'local'
+      && anchor.side === 'R' && anchor.snippet ? ' status="outdated"'.length : 0
     let block = buildBlock(excerptRaw)
-    let blockBytes = Buffer.byteLength(`${block}\n`, 'utf8')
+    let blockBytes = Buffer.byteLength(`${block}\n`, 'utf8') + staleReserve
     if (usedBytes + blockBytes > MAX_INJECT_BYTES && excerptRaw.length > 240) {
       block = buildBlock(`${excerptRaw.slice(0, 240)}…`)
-      blockBytes = Buffer.byteLength(`${block}\n`, 'utf8')
+      blockBytes = Buffer.byteLength(`${block}\n`, 'utf8') + staleReserve
     }
-    if (usedBytes + blockBytes > MAX_INJECT_BYTES && blocks.length > 0) break
+    if (usedBytes + blockBytes > MAX_INJECT_BYTES) break
     usedBytes += blockBytes
     blocks.push(block)
     includedIds.push(item.id)
@@ -442,7 +480,7 @@ export function formatAnnotationsContext(items, turn) {
   const labels = includedItems.slice(0, 4).map(item => `${item.shortId} ${shortAnchorLabel(item)}`)
   const extra = includedItems.length > 4 ? ` +${includedItems.length - 4}` : ''
   const summary = boundSummary(`${includedItems.length} annotation${includedItems.length === 1 ? '' : 's'}: ${labels.join(', ')}${extra}`)
-  const text = `${header}\n${blocks.join('\n')}\n${footer}`
+  const text = `${header(blocks.length, turn)}\n${blocks.join('\n')}\n${footer}`
   return { text, summary, annotationIds: includedIds, count: includedItems.length }
 }
 

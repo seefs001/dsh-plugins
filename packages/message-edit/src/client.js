@@ -74,7 +74,14 @@ window.__ModuleLoader__.load({
       clearLaterHint: 'Hide later messages, clear later model context, and generate a new reply immediately.',
       textOnlyHint: 'Only replace this message text while keeping later messages and history.',
       keepUnavailable: 'This message is no longer in model context and cannot be edited in place.',
-      forkUnavailable: 'There is no earlier history to branch from.',
+      forkUnavailable: 'No completed turn to branch from before this message.',
+      forkUnknown: 'Could not confirm that the session was created. Check the session list before starting another fork.',
+      forkPending: 'Session created. The message was not sent. Retry in the same session.',
+      forkCheck: 'Session created. Open it to check whether the message was sent before trying again.',
+      forkSent: 'Message sent. The session could not be opened.',
+      openChild: 'Open created session',
+      sendChild: 'Retry send',
+      verifiedSend: 'I checked: not sent. Retry',
       submitOptions: 'Submit mode',
       submitOptionsHint: 'Choose how to submit this edit',
       submitClear: 'Fork & send',
@@ -119,7 +126,9 @@ window.__ModuleLoader__.load({
       editedDiffTitle: 'Original vs edited message',
       editedHint: 'Click to compare with original message',
       clearedTurnsTitle: 'Later turns to be cleared ({n})',
-      clearedTurnsMore: '…and {n} more turns',
+      clearedTurnsMore: 'Show the other {n} turns',
+      clearedTurnsLess: 'Show fewer turns',
+      turnLoadFailed: 'Could not load this message. Collapse and reopen to retry.',
       clearedTurnItem: 'Turn {n}',
       clearedTurnEmpty: '(empty message)',
       diffChangesLabel: 'Changes to this message',
@@ -143,7 +152,14 @@ window.__ModuleLoader__.load({
       clearLaterHint: '隐藏后续消息、清空后续模型上下文并立即重新生成回复。',
       textOnlyHint: '仅改写这条消息正文，保留后续界面消息与对话历史。',
       keepUnavailable: '这条消息已被压缩或移出上下文，无法在当前会话原处改写。',
-      forkUnavailable: '这条消息之前没有可分支的历史。',
+      forkUnavailable: '这条消息之前没有可分叉的已完成回合。',
+      forkUnknown: '无法确认是否已创建会话，请先检查会话列表，避免重复分叉。',
+      forkPending: '已创建会话，消息尚未发送。可向同一会话补发。',
+      forkCheck: '已创建会话，发送结果不明。请先打开会话，核对消息是否已发送。',
+      forkSent: '消息已发送，但未能打开会话。',
+      openChild: '打开已建会话',
+      sendChild: '补发消息',
+      verifiedSend: '已核对未发送，补发',
       submitOptions: '提交方式',
       submitOptionsHint: '选择提交修改的方式',
       submitClear: '分叉并发送',
@@ -188,7 +204,9 @@ window.__ModuleLoader__.load({
       editedDiffTitle: '原文与修改后对比',
       editedHint: '点击查看与原文的差异',
       clearedTurnsTitle: '将被清空的后续对话（{n} 轮）',
-      clearedTurnsMore: '…其余 {n} 轮未列出',
+      clearedTurnsMore: '查看其余 {n} 轮',
+      clearedTurnsLess: '收起列表',
+      turnLoadFailed: '消息读取失败，请收起后再次展开。',
       clearedTurnItem: '第 {n} 轮',
       clearedTurnEmpty: '（空消息）',
       diffChangesLabel: '本条消息改动',
@@ -200,7 +218,11 @@ window.__ModuleLoader__.load({
       })
       let data
       try { data = await response.json() } catch { throw new Error(`HTTP ${response.status}`) }
-      if (!data.ok) throw new Error(data.message || `HTTP ${response.status}`)
+      if (!data.ok) {
+        const error = new Error(data.message || `HTTP ${response.status}`)
+        error.notSent = data.ok === false && !data.sendUnknown
+        throw error
+      }
       return data.value
     }
 
@@ -691,13 +713,13 @@ window.__ModuleLoader__.load({
     function getSubmitMeta(editState, draft, running, t) {
       if (!editState) return { canSubmit: false, disabledReason: '', label: '', hint: '', activeId: 'trim' }
       const activeId = editState.mode === 'clear' ? 'fork' : editState.clearLater ? 'trim' : 'text'
-      const hint = t(activeId === 'fork' ? 'clearHint' : activeId === 'trim' ? 'clearLaterHint' : 'textOnlyHint')
+      const hint = editState.fork ? t(editState.fork.status) : t(activeId === 'fork' ? 'clearHint' : activeId === 'trim' ? 'clearLaterHint' : 'textOnlyHint')
       if (editState.busy) return { canSubmit: false, disabledReason: '', label: t('working'), hint, activeId }
       if (editState.loading || !editState.info) return { canSubmit: false, disabledReason: '', label: t('loading'), hint, activeId }
       const info = editState.info
       const canKeep = Boolean(info.inContext)
       const canClear = info.forkAt !== null && info.forkAt !== undefined
-      const label = t(activeId === 'fork' ? 'submitClear' : activeId === 'trim' ? 'submitTrim' : 'submitKeep')
+      const label = editState.fork ? t('sendChild') : t(activeId === 'fork' ? 'submitClear' : activeId === 'trim' ? 'submitTrim' : 'submitKeep')
       if (!draft.trim()) return { canSubmit: false, disabledReason: t('empty'), label, hint, activeId }
       if (editState.mode === 'clear') {
         return canClear
@@ -740,11 +762,13 @@ window.__ModuleLoader__.load({
       const idx = state.inContextUserIds.indexOf(messageId)
       if (idx < 0) return []
       return state.inContextUserIds.slice(idx + 1).map((id, offset) => {
-        const raw = state.edited[id]?.text ?? store.messageTexts.get(id) ?? state.userSnippets?.[id] ?? ''
+        const text = state.edited[id]?.text ?? store.messageTexts.get(id)
         return {
           id,
+          sessionId,
           turnNumber: idx + offset + 2,
-          snippet: compactSnippet(raw),
+          text,
+          snippet: compactSnippet(text ?? state.userSnippets?.[id]),
         }
       })
     }
@@ -764,19 +788,39 @@ window.__ModuleLoader__.load({
           ? h(DiffBlock, { diffs, labels, maxLines, className: 'dme-diff-block' })
           : h('pre', { className: 'dme-diff-fallback' }, `- ${oldText ?? ''}\n+ ${newText ?? ''}`))
     }
-    function renderClearedTurns(turns, t) {
-      if (!turns || turns.length === 0) return null
-      const visible = turns.slice(0, 6)
-      const extra = turns.length - visible.length
+    function ClearedTurn({ item, t }) {
+      const [open, setOpen] = React.useState(false)
+      const [detail, setDetail] = React.useState(null)
+      function toggle() {
+        setOpen(!open)
+        if (!open && item.text == null) {
+          setDetail(null)
+          op({ action: 'inspect', sessionId: item.sessionId, messageId: item.id })
+            .then(info => setDetail(info.text), () => setDetail(t('turnLoadFailed')))
+        }
+      }
+      const text = item.text ?? detail
+      return h('li', null,
+        h('button', { type: 'button', className: 'dme-turns-item', 'aria-expanded': open, onClick: toggle },
+          h(ChevronDownIcon),
+          PrimTag
+            ? h(PrimTag, { tone: 'quiet' }, t('clearedTurnItem', { n: item.turnNumber }))
+            : h('span', { className: 'dme-turn-num' }, t('clearedTurnItem', { n: item.turnNumber })),
+          h('span', { className: 'dme-turn-snippet', title: item.text || item.snippet || t('clearedTurnEmpty') }, item.snippet || t('clearedTurnEmpty'))),
+        open && h('div', { className: 'dme-turn-text' }, text == null ? t('loading') : text || t('clearedTurnEmpty')))
+    }
+    function ClearedTurns({ turns, t }) {
+      const [all, setAll] = React.useState(false)
+      const extra = turns.length - 6
+      const visible = all || extra <= 0 ? turns : [...turns.slice(0, 5), turns.at(-1)]
       return h('div', { className: 'dme-turns-box' },
         h('div', { className: 'dme-turns-head' }, t('clearedTurnsTitle', { n: turns.length })),
-        h('ul', { className: 'dme-turns-list' },
-          visible.map(item => h('li', { key: item.id, className: 'dme-turns-item' },
-            PrimTag
-              ? h(PrimTag, { tone: 'quiet' }, t('clearedTurnItem', { n: item.turnNumber }))
-              : h('span', { className: 'dme-turn-num' }, t('clearedTurnItem', { n: item.turnNumber })),
-            h('span', { className: 'dme-turn-snippet' }, item.snippet || t('clearedTurnEmpty'))))),
-        extra > 0 ? h('div', { className: 'dme-turns-more' }, t('clearedTurnsMore', { n: extra })) : null)
+        h('ul', { className: 'dme-turns-list' }, visible.map(item => h(ClearedTurn, { key: item.id, item, t }))),
+        extra > 0 && renderBtn({ variant: 'ghost', size: 'sm', 'aria-expanded': all, onClick: () => setAll(!all) },
+          all ? t('clearedTurnsLess') : t('clearedTurnsMore', { n: extra })))
+    }
+    function renderClearedTurns(turns, t) {
+      return turns.length ? h(ClearedTurns, { turns, t }) : null
     }
 
     return {
@@ -918,33 +962,35 @@ window.__ModuleLoader__.load({
           setEditValue(sessionId, { ...cur, ...(resetConfirm ? { confirming: false } : {}), ...patch })
         }
 
-        async function submitEdit(sessionId, running, { confirmed = false } = {}) {
+        async function openChild(sessionId) {
+          const cur = editSessions.get(sessionId)?.value
+          if (!cur?.fork?.childId || cur.busy) return
+          setEditValue(sessionId, { ...cur, busy: true })
+          try {
+            await ctx.uiWorkspace.openSession(cur.fork.childId)
+            if (cur.fork.status === 'forkSent') {
+              setEditValue(sessionId, null)
+              getSessionInput(ctx, sessionId)?.setDraft(cur.savedDraft)
+            } else {
+              setEditValue(sessionId, { ...cur, fork: { ...cur.fork, opened: true } })
+            }
+          } catch (error) {
+            setEditValue(sessionId, { ...cur, error: error.message })
+          }
+        }
+
+        async function submitEdit(sessionId, running, { confirmed = false, verified = false } = {}) {
           const cur = editSessions.get(sessionId)?.value
           if (!cur || cur.busy || cur.loading || !cur.info) return
           if (!confirmed && cur.confirming) return
+          if (cur.fork && cur.fork.status !== 'forkPending'
+            && !(verified && cur.fork.status === 'forkCheck' && cur.fork.opened)) return
           const sessionInput = getSessionInput(ctx, sessionId)
           const draft = sessionInput?.state?.getSnapshot?.()?.draft ?? ''
-          if (!draft.trim()) {
-            setEditValue(sessionId, { ...cur, confirming: false, error: t('empty') })
-            focusComposer(sessionInput)
-            return
-          }
-          const canKeep = Boolean(cur.info.inContext)
-          const canClear = cur.info.forkAt !== null && cur.info.forkAt !== undefined
-          if (cur.mode === 'keep' && !canKeep) {
-            setEditValue(sessionId, { ...cur, confirming: false, error: t('keepUnavailable') })
-            return
-          }
-          if (cur.mode === 'clear' && !canClear) {
-            setEditValue(sessionId, { ...cur, confirming: false, error: t('forkUnavailable') })
-            return
-          }
-          if (cur.mode === 'keep' && !cur.clearLater && draft === cur.info.text) {
-            setEditValue(sessionId, { ...cur, confirming: false, error: t('unchanged') })
-            return
-          }
-          if (cur.mode === 'keep' && running) {
-            setEditValue(sessionId, { ...cur, confirming: false, error: t('agentBusy') })
+          const { canSubmit, disabledReason } = getSubmitMeta(cur, draft, running, t)
+          if (!canSubmit && !(verified && draft.trim())) {
+            patchEdit(sessionId, { confirming: false, error: disabledReason })
+            if (!draft.trim()) focusComposer(sessionInput)
             return
           }
           const storeState = lists.get(sessionId)?.value
@@ -955,6 +1001,7 @@ window.__ModuleLoader__.load({
             setEditValue(sessionId, { ...cur, confirming: true, confirmCount: laterUserCount, error: '' })
             return
           }
+          let fork = cur.fork
           setEditValue(sessionId, { ...cur, confirming: false, busy: true, error: '' })
           try {
             if (cur.mode === 'keep') {
@@ -967,31 +1014,34 @@ window.__ModuleLoader__.load({
                 autoContinue: cur.clearLater,
               })
               applyMutationResult(ctx, sessionId, cur.messageId, draft, cur.info.originalText, result)
-              const entry = editSessions.get(sessionId)
-              if (entry?.value?.messageId === cur.messageId) {
-                entry.inspectController?.abort()
-                entry.inspectController = null
-                setEditValue(sessionId, null)
-                const liveInput = getSessionInput(ctx, sessionId)
-                if (liveInput) liveInput.setDraft(cur.savedDraft)
-              }
             } else {
-              const childId = await ctx.sessions.fork({ sessionId, atSeq: cur.info.forkAt, increaseTitle: true })
-              await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, messageId: cur.messageId, text: draft })
-              const entry = editSessions.get(sessionId)
-              if (entry?.value?.messageId === cur.messageId) {
-                entry.inspectController?.abort()
-                entry.inspectController = null
-                setEditValue(sessionId, null)
-                const liveInput = getSessionInput(ctx, sessionId)
-                if (liveInput) liveInput.setDraft(cur.savedDraft)
+              if (!fork) {
+                fork = { status: 'forkUnknown' }
+                const childId = await ctx.sessions.fork({
+                  sessionId, atSeq: cur.info.forkAt, increaseTitle: true,
+                  onCreated: id => { fork = { childId: id, status: 'forkPending' } },
+                })
+                if (childId) fork = { childId }
               }
-              ctx.uiWorkspace.openSession(childId)
+              const { childId } = fork
+              if (!childId) throw new Error(t('forkUnknown'))
+              fork = { childId, status: 'forkCheck' }
+              await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, messageId: cur.messageId, text: draft })
+              fork = { childId, status: 'forkSent' }
+              await ctx.uiWorkspace.openSession(childId)
+            }
+            const entry = editSessions.get(sessionId)
+            if (entry?.value?.messageId === cur.messageId) {
+              entry.inspectController?.abort()
+              entry.inspectController = null
+              setEditValue(sessionId, null)
+              getSessionInput(ctx, sessionId)?.setDraft(cur.savedDraft)
             }
           } catch (error) {
             const latest = editSessions.get(sessionId)?.value
             if (latest && latest.messageId === cur.messageId) {
-              setEditValue(sessionId, { ...latest, busy: false, error: error.message })
+              if (fork?.status === 'forkCheck' && error.notSent) fork = { ...fork, status: 'forkPending' }
+              setEditValue(sessionId, { ...latest, fork, busy: false, error: error.message })
             }
           }
         }
@@ -1231,7 +1281,7 @@ window.__ModuleLoader__.load({
             const canKeep = Boolean(info?.inContext)
             const canClear = info?.forkAt !== null && info?.forkAt !== undefined
             const submitMeta = getSubmitMeta(editState, draft, running, t)
-            const menuReady = !editState.busy && !editState.loading && Boolean(info)
+            const menuReady = !editState.fork && !editState.busy && !editState.loading && Boolean(info)
             const menuItems = info
               ? [
                 { type: 'label', id: 'header', text: t('submitOptions') },
@@ -1307,7 +1357,8 @@ window.__ModuleLoader__.load({
             const confirmEditSubmit = () => {
               void submitEdit(sessionId, running, { confirmed: true })
             }
-            const confirmCount = editState.confirmCount || editState.info?.laterUserCount || 0
+            const confirmTurns = editState.confirming ? getLaterTurns(sessionId, editState.messageId) : []
+            const confirmCount = confirmTurns.length || editState.confirmCount || editState.info?.laterUserCount || 0
             const confirmDesc = confirmCount === 1
               ? t('editConfirmDescOne')
               : t('editConfirmDesc', { n: confirmCount })
@@ -1320,7 +1371,6 @@ window.__ModuleLoader__.load({
               : []
             const composerStats = hasComposerDiff ? readDiffStats(composerDiffs) : null
             const confirmTextChanged = Boolean(info && draft !== info.text)
-            const confirmTurns = editState.confirming ? getLaterTurns(sessionId, editState.messageId) : []
             const modalBtn = (props, label) => (Button
               ? h(Button, props, label)
               : h('button', { type: 'button', className: props.className, disabled: props.disabled, onClick: props.onClick }, label))
@@ -1347,6 +1397,7 @@ window.__ModuleLoader__.load({
             const confirmFallback = editState.confirming && !Modal
               ? h('div', { className: 'dme-confirm-fallback', role: 'dialog', 'aria-label': t('editConfirmTitle') },
                 h('span', { className: 'dme-confirm-fallback-text' }, confirmDesc),
+                renderClearedTurns(confirmTurns, t),
                 h('div', { className: 'dme-bar-actions' },
                   renderBtn({ variant: 'outline', size: 'sm', disabled: editState.busy, onClick: closeConfirm }, t('cancel')),
                   renderBtn({ variant: 'primary', size: 'sm', className: 'dme-danger', disabled: editState.busy || running, onClick: confirmEditSubmit }, editState.busy ? t('working') : t('editConfirmBtn'))))
@@ -1367,7 +1418,7 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'dme-head-icon', 'aria-hidden': true }, h(EditIcon, { size: 14 })),
                       h('span', { className: 'dme-head-title' }, t('editingTitle')),
                       editState.snippet
-                        ? h('span', { className: 'dme-head-snippet' }, editState.snippet)
+                        ? h('span', { className: 'dme-head-snippet', title: editState.snippet }, editState.snippet)
                         : null)),
                     h('div', { className: 'dme-bar-actions' },
                       hasComposerDiff
@@ -1387,7 +1438,7 @@ window.__ModuleLoader__.load({
                               h('span', { className: 'dme-stat-del' }, `−${composerStats.removed}`))
                             : null))
                         : null,
-                      h('div', { ref: splitRef, className: 'dme-split' },
+                      (!editState.fork || editState.fork.status === 'forkPending') && h('div', { ref: splitRef, className: 'dme-split' },
                         h(Tip, { label: mainTip, side: 'top', disabled: menuOpen || !mainTip },
                           h('span', { className: 'dme-tip-wrap' },
                             renderBtn({
@@ -1449,6 +1500,13 @@ window.__ModuleLoader__.load({
                         : h('pre', { className: 'dme-diff-fallback' }, `- ${baseForComposer ?? ''}\n+ ${draft}`))
                     : null,
                   confirmFallback,
+                  editState.fork && h('div', { className: 'dme-confirm-fallback' },
+                    h('span', { className: 'dme-confirm-fallback-text', role: 'status' }, t(editState.fork.status)),
+                    editState.fork.childId && renderBtn({ disabled: editState.busy, onClick: () => void openChild(sessionId) }, t('openChild')),
+                    editState.fork.status === 'forkCheck' && editState.fork.opened && renderBtn({
+                      disabled: editState.busy || !draft.trim(),
+                      onClick: () => void submitEdit(sessionId, running, { verified: true }),
+                    }, t('verifiedSend'))),
                   editState.error
                     ? h('p', { className: 'dme-error dme-dock-error', role: 'alert' }, editState.error)
                     : null)),
@@ -1481,7 +1539,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dme-bar-head' },
                 h('div', { className: 'dme-failure-lead' },
                   h('span', { className: 'dme-failure-icon', 'aria-hidden': true }, h(WarningIcon, { size: 14 })),
-                  h('span', { className: 'dme-failure-text' }, t('failureBanner')),
+                  h('span', { className: 'dme-failure-text', title: t('failureBanner') }, t('failureBanner')),
                   latestFailure.code && latestFailure.code !== 'UNKNOWN'
                     ? h('code', { className: 'dme-failure-code' }, latestFailure.code)
                     : null),
@@ -1608,6 +1666,7 @@ window.__ModuleLoader__.load({
           if (confirming && !Modal) {
             return h('span', { ref: wrapRef, className: 'dme-retry-confirm', role: 'group', 'aria-label': promptText },
               h('span', { className: 'dme-retry-confirm-text' }, promptText),
+              renderClearedTurns(getLaterTurns(sessionId, messageId), t),
               renderBtn({
                 variant: 'primary',
                 size: 'sm',
@@ -1900,10 +1959,14 @@ window.__ModuleLoader__.load({
 .dme-turns-box{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1)}
 .dme-turns-head{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .dme-turns-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;max-height:160px;overflow-y:auto;overscroll-behavior:contain}
-.dme-turns-item{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px}
+.dme-turns-item{display:flex;align-items:center;gap:8px;min-width:0;width:100%;padding:3px 0;border:0;background:none;color:inherit;font:inherit;font-size:12px;text-align:start;cursor:pointer}
+.dme-turns-item>svg{flex:none}
+.dme-turns-item[aria-expanded="false"]>svg{transform:rotate(-90deg)}
+.dme-turn-text{padding:4px 0 8px 21px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
 .dme-turn-num{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .dme-turn-snippet{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
-.dme-turns-more{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
+.dme-confirm-fallback .dme-turns-box,.dme-retry-confirm .dme-turns-box{width:100%;min-width:0}
+.dme-turns-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .dme-action:focus-visible,.dme-head-jump:focus-visible,.dme-badge-btn:focus-visible,.dme-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dme-head-jump:hover,.dme-badge-btn:hover,.dme-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dme-danger.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}

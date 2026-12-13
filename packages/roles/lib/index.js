@@ -129,6 +129,14 @@ export class OpError extends Error {
   }
 }
 
+class RoleConflict extends OpError {}
+
+const roleVersions = new WeakMap()
+function roleVersion(role) {
+  if (!roleVersions.has(role)) roleVersions.set(role, randomUUID())
+  return roleVersions.get(role)
+}
+
 const str = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
 const isSessionId = v => typeof v === 'string' && v.length > 0 && v.length <= 200
 
@@ -326,13 +334,13 @@ export function applyOp(library, op, now = Date.now()) {
     case 'create': {
       if (library.roles.length >= MAX_ROLES) throw new OpError(`at most ${MAX_ROLES} roles`)
       const role = normalizeRole({ ...parseDraft(op.role), id: newRoleId(), updatedAt: now })
-      return { library: { ...library, roles: [...library.roles, role] }, result: { roleId: role.id } }
+      return { library: { ...library, roles: [...library.roles, role] }, result: { roleId: role.id, roleName: role.name } }
     }
     case 'update': {
       const current = requireRole(library, op.roleId)
       const role = normalizeRole({ ...current, ...parseDraft(op.role, current), updatedAt: now })
       const { diffs, changes } = diffRoles(current, role)
-      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id, diffs, changes } }
+      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id, roleName: role.name, diffs, changes } }
     }
     case 'duplicate': {
       if (library.roles.length >= MAX_ROLES) throw new OpError(`at most ${MAX_ROLES} roles`)
@@ -342,26 +350,26 @@ export function applyOp(library, op, now = Date.now()) {
       const at = library.roles.indexOf(source) + 1
       const roles = [...library.roles]
       roles.splice(at, 0, role)
-      return { library: { ...library, roles }, result: { roleId: role.id } }
+      return { library: { ...library, roles }, result: { roleId: role.id, roleName: role.name, sourceRoleName: source.name } }
     }
     case 'delete': {
       const role = requireRole(library, op.roleId)
-      return { library: { ...library, roles: library.roles.filter(r => r !== role) }, result: {} }
+      return { library: { ...library, roles: library.roles.filter(r => r !== role) }, result: { roleId: role.id, roleName: role.name } }
     }
     case 'move': {
       const role = requireRole(library, op.roleId)
       if (op.beforeRoleId !== undefined && op.beforeRoleId !== null) requireRole(library, op.beforeRoleId)
-      if (op.beforeRoleId === role.id) return { library, result: {} }
+      if (op.beforeRoleId === role.id) return { library, result: { roleName: role.name, position: library.roles.indexOf(role) + 1 } }
       const rest = library.roles.filter(r => r !== role)
       const at = op.beforeRoleId ? rest.findIndex(r => r.id === op.beforeRoleId) : rest.length
       rest.splice(at, 0, role)
-      return { library: { ...library, roles: rest }, result: {} }
+      return { library: { ...library, roles: rest }, result: { roleName: role.name, position: at + 1 } }
     }
     case 'select': {
       if (!isSessionId(op.sessionId)) throw new OpError('sessionId must be a non-empty string')
       const roleId = op.roleId ?? null
-      if (roleId !== null) requireRole(library, roleId)
-      return { library, result: { sessionId: op.sessionId, roleId }, select: { sessionId: op.sessionId, roleId } }
+      const roleName = roleId === null ? null : requireRole(library, roleId).name
+      return { library, result: { sessionId: op.sessionId, roleId, roleName }, select: { sessionId: op.sessionId, roleId } }
     }
     case 'reset': {
       const current = requireRole(library, op.roleId)
@@ -369,13 +377,13 @@ export function applyOp(library, op, now = Date.now()) {
       if (!source) throw new OpError(`role "${current.id}" is not a built-in role`)
       const role = { ...builtinRole(source, now), id: current.id }
       const { diffs, changes } = diffRoles(current, role)
-      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id, diffs, changes } }
+      return { library: { ...library, roles: library.roles.map(r => r === current ? role : r) }, result: { roleId: role.id, roleName: role.name, diffs, changes } }
     }
     case 'restore_builtins': {
       const present = new Set(library.roles.flatMap(r => [r.id, r.builtin]))
       const missing = BUILTIN_ROLES.filter(b => !present.has(b.builtin)).map(b => builtinRole(b, now))
       if (missing.length === 0) return { library, result: { restored: [] } }
-      return { library: { ...library, roles: [...library.roles, ...missing] }, result: { restored: missing.map(r => r.id) } }
+      return { library: { ...library, roles: [...library.roles, ...missing] }, result: { restored: missing.map(r => r.id), restoredNames: missing.map(r => r.name) } }
     }
     default:
       throw new OpError(`action must be one of ${ACTIONS.join(', ')}`)
@@ -715,7 +723,7 @@ export function apply(ctx) {
   const snapshot = () => {
     const current = currentLibrary()
     return {
-      roles: current.roles,
+      roles: current.roles.map(role => ({ ...role, version: roleVersion(role) })),
       sessions: Object.fromEntries([...sessions].map(([id, s]) => [id, s.roleId])),
       builtinModified: current.roles.filter(r => r.builtin && isModifiedBuiltin(r)).map(r => r.id),
       builtinMissing: BUILTIN_ROLES.filter(b => !current.roles.some(r => r.id === b.builtin || r.builtin === b.builtin)).length,
@@ -769,6 +777,12 @@ export function apply(ctx) {
       const domain = await ready
       const effective = op?.action === 'select' && op.sessionId === undefined ? { ...op, sessionId: callerSessionId } : op
       const current = library
+      if (!fromTool && (op?.action === 'update' || op?.expectedVersion !== undefined)) {
+        const role = current.roles.find(r => r.id === op.roleId)
+        if (!role || op.expectedVersion !== roleVersion(role)) {
+          throw new RoleConflict('Role changed or was deleted. Review the latest version before saving.')
+        }
+      }
       const { library: next, result, select } = applyOp(current, effective)
       let changed = false
       if (next !== current) {
@@ -869,6 +883,7 @@ export function apply(ctx) {
       try {
         sendJson(res, 200, await run(op))
       } catch (error) {
+        if (error instanceof RoleConflict) return sendJson(res, 409, { ...snapshot(), message: error.message })
         sendJson(res, error instanceof OpError ? 400 : 500, { message: error?.message ?? String(error) })
       }
     },

@@ -102,6 +102,11 @@ window.__ModuleLoader__.load({
         tvInput: 'IN',
         tvOutput: 'OUT',
         tvPinsCount: '{n} pinned',
+        tvStickyCount: '{n} sticky',
+        tvMuteCount: '{n} muted',
+        tvRecipeCount: '{n} recipes',
+        menuSkip: 'Skipping: {names}',
+        retryPage: 'Retry loading this page',
         tvPinned: 'pinned',
         tvUnpinned: 'unpinned',
         tvStickyOn: 'sticky on',
@@ -150,6 +155,11 @@ window.__ModuleLoader__.load({
         tvInput: '输入',
         tvOutput: '输出',
         tvPinsCount: '{n} 个置顶',
+        tvStickyCount: '{n} 个常驻',
+        tvMuteCount: '{n} 个静默',
+        tvRecipeCount: '{n} 个配方',
+        menuSkip: '将跳过：{names}',
+        retryPage: '重试加载此页',
         tvPinned: '已置顶',
         tvUnpinned: '已取消置顶',
         tvStickyOn: '已设常驻',
@@ -202,14 +212,8 @@ window.__ModuleLoader__.load({
       const existing = extractExplicitTokens(text)
       const toAdd = []
       const seen = new Set()
-      for (const name of stickyList ?? []) {
-        if (seen.has(name) || existing.has(name)) continue
-        if (catalogSet && catalogSet.size > 0 && !catalogSet.has(name)) continue
-        seen.add(name)
-        toAdd.push(name)
-      }
-      for (const name of oneShotList ?? []) {
-        if (seen.has(name) || existing.has(name)) continue
+      for (const name of [...(stickyList ?? []), ...(oneShotList ?? [])]) {
+        if (seen.has(name) || existing.has(name) || (catalogSet && !catalogSet.has(name))) continue
         seen.add(name)
         toAdd.push(name)
       }
@@ -797,11 +801,25 @@ window.__ModuleLoader__.load({
         } catch {}
       }
 
+      const previewRecipe = (sessionId, recipe) => {
+        const catalog = catalogs.get(sessionId)
+        if (catalog?.phase !== 'ready' || catalog.error || catalog.inflight) return null
+        const available = []
+        const missing = []
+        for (const name of recipe.skills) {
+          if (catalog.skills.some(skill => skill.name === name)) available.push(name)
+          else missing.push(name)
+        }
+        return { available, missing }
+      }
+
       const applyRecipe = (sessionId, recipe) => {
         const sid = sessionId || getActiveSessionId()
         if (!sid || !recipe) return false
+        const preview = previewRecipe(sid, recipe)
+        if (!preview?.available.length) return false
         const activeSticky = new Set(effectiveSticky(state, sid))
-        const toAttach = (recipe.skills ?? []).filter(name => !activeSticky.has(name))
+        const toAttach = preview.available.filter(name => !activeSticky.has(name))
         if (toAttach.length > 0) addOneShot(sid, toAttach)
         if (recipe.prompt) insertPromptText(sid, recipe.prompt)
         focusSession(sid)
@@ -871,6 +889,7 @@ window.__ModuleLoader__.load({
         getActiveSessionId,
         insertPromptText,
         focusSession,
+        previewRecipe,
         applyRecipe,
         openHub,
         consumePendingFocus,
@@ -913,8 +932,8 @@ window.__ModuleLoader__.load({
         const pageListeners = new Set()
         const loadPage = () => {
           if (PageComp) return Promise.resolve(PageComp)
-          if (!pagePromise && typeof require.async === 'function') {
-            pagePromise = require.async('./client.page.js').then(mod => {
+          if (!pagePromise) {
+            pagePromise = Promise.resolve().then(() => require.async('./client.page.js')).then(mod => {
               if (!PageComp) {
                 const built = mod.createPage(ctx, store)
                 PageComp = built.Page
@@ -922,7 +941,7 @@ window.__ModuleLoader__.load({
               }
               for (const fn of pageListeners) fn()
               return PageComp
-            }, err => {
+            }).catch(err => {
               pagePromise = null
               throw err
             })
@@ -933,16 +952,20 @@ window.__ModuleLoader__.load({
         function LazyHubPage(props) {
           const [, setTick] = React.useState(0)
           const [err, setErr] = React.useState(null)
+          const retry = React.useCallback(() => {
+            setErr(null)
+            loadPage().catch(e => setErr(e?.message || 'Error'))
+          }, [])
           React.useEffect(() => {
             const onReady = () => setTick(n => n + 1)
             pageListeners.add(onReady)
-            if (!PageComp) {
-              loadPage()?.catch(e => setErr(e?.message ?? 'Error'))
-            }
+            if (!PageComp) retry()
             return () => { pageListeners.delete(onReady) }
-          }, [])
+          }, [retry])
           if (PageComp) return h(PageComp, props)
-          if (err) return h('div', { className: 'dcs-page-msg', 'data-error': true }, t('loadFailed', { message: err }))
+          if (err) return h('div', { className: 'dcs-page-msg', 'data-error': true },
+            h('p', { role: 'alert' }, t('loadFailed', { message: err })),
+            h(Button, { variant: 'outline', onClick: retry }, t('retryPage')))
           return h('div', { className: 'dcs-page-msg' }, t('loadingPage'))
         }
 
@@ -995,7 +1018,8 @@ window.__ModuleLoader__.load({
           const availableRecipes = [
             ...(state?.recipes ?? []).map(r => ({ ...r, label: r.title })),
             ...DEFAULT_RECIPES.map(r => ({ ...r, label: t(r.titleKey) })),
-          ].filter(r => skillSet.size === 0 || r.skills.some(s => skillSet.has(s))).slice(0, 5)
+          ].map(r => ({ ...r, preview: store.previewRecipe(sessionId, r) }))
+            .filter(r => r.preview?.available.length).slice(0, 5)
 
           const menuItems = []
           if (stickyToggleCandidates.length > 0) {
@@ -1012,7 +1036,7 @@ window.__ModuleLoader__.load({
                   : h('span', { className: 'dcs-mi-spacer', 'aria-hidden': true }),
                 label: h('span', { className: 'dcs-mi-row' },
                   h('span', { className: 'dcs-mi-mono' }, `/${name}`),
-                  statusTxt ? h('span', { className: `dcs-mi-meta${isOn ? ' is-on' : ''}` }, statusTxt) : null),
+                  statusTxt ? h('span', { className: `dcs-mi-meta${isOn ? ' is-on' : ''}`, title: statusTxt }, statusTxt) : null),
               })
             }
           }
@@ -1020,12 +1044,16 @@ window.__ModuleLoader__.load({
             if (menuItems.length > 0) menuItems.push({ type: 'separator', id: 'sep-rec' })
             menuItems.push({ type: 'label', id: 'grp-recipes', text: t('menuRecipesGroup') })
             for (const recipe of availableRecipes) {
+              const { available, missing } = recipe.preview
+              const meta = missing.length
+                ? t('menuSkip', { names: missing.map(s => `/${s}`).join(' ') })
+                : available.map(s => `/${s}`).join(' ')
               menuItems.push({
                 id: `recipe:${recipe.id}`,
                 icon: h(IconRightUpOutlineRegular, { size: 14 }),
                 label: h('span', { className: 'dcs-mi-row' },
-                  h('span', { className: 'dcs-mi-txt' }, recipe.label),
-                  h('span', { className: 'dcs-mi-meta dcs-mi-mono' }, recipe.skills.map(s => `/${s}`).join(' '))),
+                  h('span', { className: 'dcs-mi-txt', title: recipe.label }, recipe.label),
+                  h('span', { className: `dcs-mi-meta dcs-mi-mono${missing.length ? ' is-skip' : ''}`, title: meta }, meta)),
               })
             }
           }
@@ -1363,7 +1391,6 @@ window.__ModuleLoader__.load({
             ? block.content.filter(item => item.type === 'text').map(item => item.text).join('\n') : ''
           let payload = null
           if (text) { try { payload = JSON.parse(text) } catch {} }
-          const action = typeof args.action === 'string' ? args.action : block?.args?.text?.('action') ?? ''
           const state = phase === 'preparing' ? 'preparing'
             : !settled ? 'running'
               : block.error?.code === 'interrupted' ? 'stopped'
@@ -1379,9 +1406,11 @@ window.__ModuleLoader__.load({
                   : ''
             detail = suffix ? `${args.name} · ${suffix}` : args.name
           } else if (Array.isArray(payload?.pinned)) {
-            detail = tr('tvPinsCount', { n: payload.pinned.length })
+            detail = [['pinned', 'tvPinsCount'], ['sticky', 'tvStickyCount'], ['muted', 'tvMuteCount'], ['recipes', 'tvRecipeCount']]
+              .filter(([key]) => Array.isArray(payload[key]))
+              .map(([key, label]) => tr(label, { n: payload[key].length })).join(' · ')
           }
-          const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
+          const summary = detail
           const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(inputText || outputText)
@@ -1399,7 +1428,7 @@ window.__ModuleLoader__.load({
               onToggle: toggle,
               collapsedContent: state === 'preparing' || !summary ? null : h(React.Fragment, null,
                 h('span', { className: 'dcs-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `dcs-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+                h('span', { className: `dcs-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}`, title: summary },
                   h(TextShimmer, null, summary))),
             },
             open ? h('div', { className: 'dcs-tv-body' },
@@ -1480,8 +1509,8 @@ window.__ModuleLoader__.load({
               const state = store.getState()
               const stickyList = effectiveSticky(state, sid)
               const oneShotList = store.getOneShot(sid)
-              const catalogSkills = store.getCatalog(sid).skills
-              const catalogSet = catalogSkills.length > 0 ? new Set(catalogSkills.map(s => s.name)) : null
+              const catalog = store.getCatalog(sid)
+              const catalogSet = catalog.phase === 'ready' ? new Set(catalog.skills.map(s => s.name)) : null
               const finalText = buildSendText(text, stickyList, oneShotList, catalogSet)
               const res = originalSend.call(this, session, finalText, attachmentIds, mode, signal, accept)
               if (res && typeof res.then === 'function') {
@@ -1583,11 +1612,12 @@ window.__ModuleLoader__.load({
       'client.css': { text: () => `
 .dcs-trigger.dcs-trigger{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
 .dcs-trigger.has-active{color:var(--dsw-alias-state-business-primary)}
-.dcs-trigger-badge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.dcs-trigger-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:16px;height:16px;padding:0 5px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums}
 .dcs-mi-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:160px;max-width:260px;width:100%}
 .dcs-mi-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dcs-mi-mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
 .dcs-mi-meta{flex:0 1 auto;min-width:0;max-width:130px;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dcs-mi-meta.is-skip{white-space:normal;overflow-wrap:anywhere;color:var(--dsw-alias-state-warn-primary)}
 .dcs-mi-meta.is-on{color:var(--dsw-alias-state-business-primary);font-weight:500}
 .dcs-mi-check{display:inline-flex;color:var(--dsw-alias-state-business-primary)}
 .dcs-mi-spacer{display:inline-block;width:14px;height:14px}
@@ -1607,6 +1637,8 @@ window.__ModuleLoader__.load({
 .dcs-dock-more{box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;height:22px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}
 .dcs-trigger:focus-visible,.dcs-chip:focus-visible,.dcs-dock-more:focus-visible,.dcs-sp-row:focus-visible,.dcs-sp-act:focus-visible,.dcs-sp-fold:focus-visible,.dcs-sp-head-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dcs-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-trigger.has-active:hover{color:var(--dsw-alias-state-business-primary)}.dcs-chip-sticky.is-paused:hover,.dcs-dock-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-chip-sticky:not(.is-paused):hover{background:var(--dsw-alias-interactive-bg-hover-accent,var(--dsw-alias-state-business-tertiary))}.dcs-chip-oneshot:hover{background:var(--dsw-alias-interactive-bg-hover-danger);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);color:var(--dsw-alias-state-error-primary)}.dcs-chip-suggest:hover{background:var(--dsw-alias-state-business-tertiary)}.dcs-sp-item:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-sp-item:hover .dcs-sp-act,.dcs-sp-item:focus-within .dcs-sp-act{opacity:1}.dcs-sp-act:hover,.dcs-sp-head-btn:hover,.dcs-sp-fold:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+[data-dsh-compact="true"] .dcs-trigger.dcs-trigger{width:28px;padding:0}
+[data-dsh-compact="true"] .dcs-trigger-label,[data-dsh-compact="true"] .dcs-trigger-badge{display:none}
 @media(max-width:768px){.dcs-trigger.dcs-trigger{width:28px;padding:0}.dcs-trigger-label,.dcs-trigger-badge{display:none}.dcs-dock{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}.dcs-dock-more-lbl{display:none}}
 @container (max-width:460px){.dcs-trigger.dcs-trigger{width:28px;padding:0}.dcs-trigger-label,.dcs-trigger-badge{display:none}.dcs-dock-more-lbl{display:none}}
 @media(pointer:coarse){.dcs-trigger.dcs-trigger{width:auto;height:auto;min-height:32px;min-width:32px}.dcs-dock{padding:4px 8px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}.dcs-chip{min-height:28px;padding:0 9px}.dcs-dock-more{min-height:32px;min-width:32px;justify-content:center}.dcs-sp-act{opacity:1;min-width:36px;min-height:36px}}

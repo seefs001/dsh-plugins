@@ -759,7 +759,7 @@ window.__ModuleLoader__.load({
 
       const content = h('div', { className: 'dsh-diagram-lightbox-shell' },
         h('div', { className: 'dsh-diagram-lightbox-bar' },
-          h('h2', { className: 'dsh-diagram-lightbox-title' }, title),
+          h('h2', { className: 'dsh-diagram-lightbox-title', title }, title),
           h('div', { className: 'dsh-diagram-lightbox-tools' },
             actionBtn(t('copyImage'), primitives?.IconCopyOutlineRegular, 'PNG', copyPng),
             actionBtn(t('downloadPng'), primitives?.IconDownloadOutlineRegular, 'PNG', downloadPng, 'PNG'),
@@ -1795,7 +1795,7 @@ window.__ModuleLoader__.load({
             h('header', { className: 'dsh-diagram-header', 'data-text-interaction-exclude': '' },
               h('div', { className: 'dsh-diagram-title-row' },
                 h('span', { className: 'dsh-diagram-title' }, lang),
-                h('span', { className: 'dsh-diagram-meta' }, summary)),
+                h('span', { className: 'dsh-diagram-meta', title: summary }, summary)),
               h('div', { className: 'dsh-diagram-actions' },
                 h('div', { className: 'dsh-diagram-segment', role: 'group', 'aria-label': t('jsonInspect') },
                   h('button', { type: 'button', className: 'dsh-diagram-seg-btn', 'aria-pressed': !source, onClick: () => setSource(false) }, t('tree')),
@@ -1845,6 +1845,7 @@ window.__ModuleLoader__.load({
           return h(ui.DshUiBlock, {
             code,
             children,
+            cwd,
             openFile: (pathStr, opts) => openSessionFile(sessionId, cwd, pathStr, opts),
             t,
             key: code,

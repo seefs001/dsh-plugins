@@ -18,7 +18,10 @@ const primitives = {
 test('image-gen client parses multi-image results and publishes turn-tail gallery data', () => {
   const { id, plugin } = loadClient(clientPath, { '@deepseek-ai/dsh-client-ui-primitives': primitives })
   assert.equal(id, 'dsh-image-gen')
-  const { parseImageBlock, imageGenTurnDefinition, selectTurnImages } = plugin._internal
+  const { parseImageBlock, imageGenTurnDefinition, selectTurnImages, imageTopic } = plugin._internal
+  assert.equal(imageTopic('Please generate an image of a cat on Mars. In watercolor.'), 'a cat on Mars')
+  assert.equal(imageTopic('风格：水彩\n主题：火星上的猫\n构图：居中'), '火星上的猫')
+  assert.equal(imageTopic('生成一张云海。横构图'), '云海')
 
   const parsed = parseImageBlock('result', {
     kind: 'tool-result',
@@ -36,6 +39,7 @@ test('image-gen client parses multi-image results and publishes turn-tail galler
   assert.equal(parsed.state, 'ok')
   assert.equal(parsed.prompt, 'A cat on Mars')
   assert.equal(parsed.images.length, 2)
+  assert.equal(parsed.model, 'gpt-image-1')
   assert.equal(parsed.images[0].revisedPrompt, 'Detailed cat on Mars')
 
   const startEvent = { type: 'turn/start', seq: 1, data: { turn: 3 } }
@@ -93,5 +97,6 @@ test('image-gen client registers toolviews and conversation.chat.turnTail', () =
   const tail = slots.find(s => s.options.name === 'conversation.chat.turnTail')
   assert.ok(tail)
   assert.equal(tail.options.id, 'image-gen-gallery')
+  assert.equal(tail.options.inject('s1').sessionId, 's1')
   assert.ok('image-gen.tail.images' in tail.options.children)
 })

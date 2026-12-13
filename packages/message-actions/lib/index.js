@@ -63,6 +63,10 @@ export function sourceOf(events, messageId) {
   throw new Error('The selected reply no longer exists in this session')
 }
 
+function sourcePreview(message) {
+  return message.trim().replace(/\s+/g, ' ').replace(/^(.{100}).+$/u, '$1…')
+}
+
 export function renderPrompt(source) {
   return WAIT_WHAT_PROMPT.replace(/\{\{(message|user)\}\}/g, (_, key) => source[key])
 }
@@ -222,9 +226,8 @@ export class MessageActions {
       case 'inspect': {
         const source = await this.source(sessionId, op.messageId, signal)
         const cached = this.domain.table('results').get(keyOf(sessionId, op.messageId, source)) ?? null
-        if (!cached) return { source, result: null }
-        const cachePath = await exportExplanationView(cached)
-        return { source, result: cached, ...(cachePath ? { cachePath } : {}) }
+        const cachePath = cached ? await exportExplanationView(cached) : undefined
+        return { source, sourcePreview: sourcePreview(source.message), result: cached, cached: Boolean(cached), ...(cachePath ? { cachePath } : {}) }
       }
       case 'generate': {
         const prompt = WAIT_WHAT_PROMPT
@@ -235,7 +238,7 @@ export class MessageActions {
         const cached = table.get(key)
         if (cached && !op.force) {
           const cachePath = await exportExplanationView(cached)
-          return { result: cached, cached: true, ...(cachePath ? { cachePath } : {}) }
+          return { sourcePreview: sourcePreview(source.message), result: cached, cached: true, ...(cachePath ? { cachePath } : {}) }
         }
         if (this.pending.has(key)) throw new Error('This explanation is already generating; try again when they finish')
         this.pending.add(key)
@@ -266,7 +269,7 @@ export class MessageActions {
             await table.deleteMany(oldest.slice(0, Math.max(0, oldest.length - MAX_RESULTS)).map(([id]) => id))
           })
           const cachePath = await exportExplanationView(result)
-          return { result, cached: false, ...(cachePath ? { cachePath } : {}) }
+          return { sourcePreview: sourcePreview(source.message), result, cached: false, ...(cachePath ? { cachePath } : {}) }
         } finally { this.pending.delete(key) }
       }
       default: throw new Error('Unknown message action')

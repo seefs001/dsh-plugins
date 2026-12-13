@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
         computePopoverStyle,
         intentLabel,
         sentDeleteDesc,
+        MAX_NOTE_CHARS,
         QUICK_INTENTS,
       } = api
 
@@ -172,19 +173,20 @@ window.__ModuleLoader__.load({
         const originalNote = liveItem?.note ?? request.initialNote ?? ''
         const originalIntent = liveItem?.intent ?? request.initialIntent ?? 'note'
         const cleanNote = note.trim()
+        const overLimit = note.length > MAX_NOTE_CHARS
+        const cannotSave = busy || !cleanNote || overLimit
         const sentNoteChanged = Boolean(request.mode === 'edit' && isConsumed && cleanNote && cleanNote !== originalNote.trim())
         const sentHasChanges = Boolean(sentNoteChanged || intent !== originalIntent)
 
         const commitUpdate = async () => {
-          const clean = note.trim()
-          if (!clean || busy) return
+          if (cannotSave) return
           setBusy(true)
           setErr('')
           try {
             if (request.mode === 'edit' && request.itemId) {
-              await store.operate({ sessionId: request.sessionId, action: 'update', id: request.itemId, note: clean, intent })
+              await store.operate({ sessionId: request.sessionId, action: 'update', id: request.itemId, note: cleanNote, intent })
             } else {
-              await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: clean, intent })
+              await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: cleanNote, intent })
             }
             setConfirmOverwrite(false)
             uiBus.dropDraft(draftKey)
@@ -196,12 +198,11 @@ window.__ModuleLoader__.load({
         }
 
         const copyAsDraft = async () => {
-          const clean = note.trim()
-          if (!clean || busy) return
+          if (cannotSave) return
           setBusy(true)
           setErr('')
           try {
-            await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: clean, intent })
+            await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: cleanNote, intent })
             uiBus.dropDraft(draftKey)
             uiBus.revealDock(request.sessionId)
             onClose()
@@ -212,8 +213,7 @@ window.__ModuleLoader__.load({
         }
 
         const submit = async () => {
-          const clean = note.trim()
-          if (!clean || busy) return
+          if (cannotSave) return
           if (request.mode === 'edit' && isConsumed) {
             if (!sentHasChanges) return
             setErr('')
@@ -228,7 +228,7 @@ window.__ModuleLoader__.load({
           setBusy(true)
           setErr('')
           try {
-            await removeWithUndo(request.sessionId, [{ anchor: request.anchor, note: request.initialNote ?? note, intent: request.initialIntent ?? intent }], { sessionId: request.sessionId, action: 'remove', id: request.itemId })
+            await removeWithUndo({ sessionId: request.sessionId, action: 'remove', id: request.itemId })
             setConfirmDelete(false)
             uiBus.dropDraft(draftKey)
             onClose()
@@ -259,7 +259,7 @@ window.__ModuleLoader__.load({
                 },
               })
               : h(QuotePreview, { text: excerpt }))
-          : h('p', { className: 'dann-excerpt', 'data-code': request.anchor.kind === 'git-diff' ? 'true' : undefined }, excerpt)
+          : h('p', { className: 'dann-excerpt', title: excerpt, 'data-code': request.anchor.kind === 'git-diff' ? 'true' : undefined }, excerpt)
 
         const body = h('div', { className: 'dann-modal-body', 'data-dann-ui': '' },
           request.mode === 'edit' && isConsumed
@@ -276,6 +276,7 @@ window.__ModuleLoader__.load({
             placeholder: t('notePlaceholder'),
             'aria-label': t('noteLabel'),
             'aria-describedby': 'dann-enter-hint',
+            'aria-invalid': overLimit || undefined,
             disabled: busy,
             onChange: event => setNote(event.target.value),
             onKeyDown: event => {
@@ -285,7 +286,9 @@ window.__ModuleLoader__.load({
               }
             },
           }),
-          h('p', { id: 'dann-enter-hint', className: 'dann-pop-hint' }, t('enterHint')),
+          h('div', { id: 'dann-enter-hint', className: 'dann-pop-hint dann-count' },
+            overLimit ? h('span', { className: 'dann-pop-err', role: 'alert' }, t('noteTooLong')) : t('enterHint'),
+            h('span', null, t('noteCount', { n: note.length, max: MAX_NOTE_CHARS }))),
           sentNoteChanged ? renderSentDiff(t, originalNote, cleanNote, 8) : null,
           err ? h('div', { className: 'dann-pop-err', role: 'alert' }, err) : null,
           h('div', { className: 'dann-intent-group', role: 'group' },
@@ -326,14 +329,14 @@ window.__ModuleLoader__.load({
               renderBtn({
                 size: 'sm',
                 variant: 'outline',
-                disabled: busy || !cleanNote || !sentHasChanges,
+                disabled: cannotSave || !sentHasChanges,
                 onClick: () => void submit(),
               }, t('overwriteSent')),
               renderBtn({
                 size: 'sm',
                 variant: 'primary',
                 icon: IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined,
-                disabled: busy || !cleanNote,
+                disabled: cannotSave,
                 onClick: () => void copyAsDraft(),
               }, t('copyAsDraft')))
             : renderBtn({
@@ -342,14 +345,14 @@ window.__ModuleLoader__.load({
               icon: request.mode === 'edit'
                 ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 14 }) : undefined)
                 : (IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined),
-              disabled: busy || !cleanNote,
+              disabled: cannotSave,
               onClick: () => void submit(),
             }, request.mode === 'edit' ? t('save') : t('add')))
 
         const confirmEl = confirmDelete
           ? h(ConfirmDialog, {
             title: t('deleteSentTitle'),
-            description: sentDeleteDesc(t, consumedTurn),
+            description: sentDeleteDesc(t, consumedTurn, request.anchor, originalNote),
             confirmLabel: t('remove'),
             busy,
             error: err,
@@ -412,7 +415,8 @@ window.__ModuleLoader__.load({
 .dann-modal.dann-modal{width:min(440px,100%)}
 .dann-modal-wide.dann-modal-wide{width:min(540px,100%);max-height:100%}
 .dann-modal-scroll{min-height:0;overflow-y:auto}
-.dann-confirm-modal.dann-confirm-modal{width:min(420px,100%)}
+.dann-confirm-modal.dann-confirm-modal{width:min(420px,100%);overflow-wrap:anywhere}
+.dann-count{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;font-variant-numeric:tabular-nums}
 .dann-confirm-body{display:flex;flex-direction:column;gap:10px}
 .dann-confirm-desc{margin:0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}
 .dann-sent-warn{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);line-height:1.45}

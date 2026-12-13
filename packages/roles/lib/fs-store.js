@@ -112,7 +112,7 @@ export function serializeRoleMd(role, rev = 1) {
     `icon: ${formatYamlString(role.icon ?? '', { alwaysQuote: true })}`,
     `description: ${formatYamlString(role.description ?? '')}`,
     `builtin: ${isBuiltin ? 'true' : 'false'}`,
-    `localSkills: [${localSkills.join(', ')}]`,
+    `localSkills: [${localSkills.map(name => JSON.stringify(name)).join(', ')}]`,
     `updatedAt: ${updatedAt}`,
     '---',
     '',
@@ -125,7 +125,7 @@ export function serializeSkillMd(skill) {
   const body = typeof skill.content === 'string' ? skill.content.replaceAll('\r\n', '\n') : ''
   const lines = [
     '---',
-    `name: ${skill.name}`,
+    `name: ${JSON.stringify(skill.name)}`,
     `description: ${formatYamlString(skill.description)}`,
   ]
   if (typeof skill.whenToUse === 'string' && skill.whenToUse.trim()) {
@@ -167,8 +167,9 @@ function parseSingleQuoted(raw, line) {
   return { ok: true, value: inner.replaceAll("''", "'") }
 }
 
-function parseYamlScalar(raw, line) {
+function parseYamlScalar(raw, line, key) {
   const trimmed = raw.trim()
+  if (key === 'localSkills' && SKILL_NAME_RE.test(trimmed)) return { ok: true, value: trimmed }
   if (trimmed === '') return { ok: true, value: null }
   if (trimmed.startsWith('"')) {
     if (!trimmed.endsWith('"') || trimmed.length < 2) {
@@ -180,7 +181,7 @@ function parseYamlScalar(raw, line) {
     return parseSingleQuoted(trimmed, line)
   }
   if (trimmed.startsWith('[')) {
-    return parseFlowArray(trimmed, line)
+    return parseFlowArray(trimmed, line, key)
   }
   if (trimmed === 'true') return { ok: true, value: true }
   if (trimmed === 'false') return { ok: true, value: false }
@@ -189,7 +190,7 @@ function parseYamlScalar(raw, line) {
   return { ok: true, value: trimmed }
 }
 
-function parseFlowArray(raw, line) {
+function parseFlowArray(raw, line, key) {
   if (!raw.endsWith(']')) return { ok: false, line, hint: 'Unterminated YAML flow array (missing "]").' }
   const inner = raw.slice(1, -1).trim()
   if (!inner) return { ok: true, value: [] }
@@ -242,7 +243,7 @@ function parseFlowArray(raw, line) {
       if (!token) return { ok: false, line, hint: 'Empty item in YAML flow array.' }
       i = j < inner.length ? j + 1 : j
     }
-    const parsed = parseYamlScalar(token, line)
+    const parsed = parseYamlScalar(token, line, key)
     if (!parsed.ok) return parsed
     items.push(parsed.value)
   }
@@ -340,7 +341,7 @@ function parseFlatYamlMapping(yamlText, startLine = 1) {
             if (indentLen === 0) break
             return { ok: false, line: itemLineNum, hint: `Expected "- <item>" in YAML list for "${key}".` }
           }
-          const parsedItem = parseYamlScalar(seqMatch[1], itemLineNum)
+          const parsedItem = parseYamlScalar(seqMatch[1], itemLineNum, key)
           if (!parsedItem.ok) return parsedItem
           arr.push(parsedItem.value)
           i++
@@ -352,7 +353,7 @@ function parseFlatYamlMapping(yamlText, startLine = 1) {
       continue
     }
 
-    const parsed = parseYamlScalar(rest, lineNum)
+    const parsed = parseYamlScalar(rest, lineNum, trimmedRest.startsWith('[') ? key : undefined)
     if (!parsed.ok) return parsed
     data[key] = parsed.value
     i++
@@ -883,7 +884,11 @@ function validateSkillContent(roleId, skillName, text, targetPath, { roles }) {
     }
   }
 
-  if (data.name === undefined || data.name === null || typeof data.name !== 'string' || !data.name.trim()) {
+  if (fieldLines.name && typeof data.name !== 'string') {
+    const token = text.split('\n', fieldLines.name).at(-1).slice('name:'.length).trim()
+    if (token === skillName) data.name = token
+  }
+  if (typeof data.name !== 'string' || !data.name.trim()) {
     return makeError('missing_field', targetPath, {
       line: fieldLines.name ?? 2,
       field: 'name',

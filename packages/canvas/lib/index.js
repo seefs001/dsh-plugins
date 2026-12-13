@@ -130,9 +130,12 @@ function relativeDisplayPath(cwd, fullPath) {
 }
 
 export class OpError extends Error {
-  constructor(message) {
+  constructor(message, status = 400, code, conflicts) {
     super(message)
     this.name = 'OpError'
+    this.status = status
+    this.code = code
+    this.conflicts = conflicts
   }
 }
 
@@ -176,6 +179,16 @@ async function openDomain(ctx) {
 export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
+  const undoBatches = new Map()
+  function forgetBatch(token) {
+    clearTimeout(undoBatches.get(token)?.timer)
+    undoBatches.delete(token)
+  }
+  function enqueue(fn) {
+    const task = tail.then(fn)
+    tail = task.catch(() => {})
+    return task
+  }
   let dataTick = 0
   let cursor = Date.now()
 
@@ -259,7 +272,7 @@ export function apply(ctx) {
     if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined
     const resolvedFilePath = resolve(workspaceCwd, rel)
     clearCompileCache(resolvedFilePath)
-    const record = await buildCanvasRecord(workspaceCwd, resolvedFilePath, 'File edit')
+    const record = await buildCanvasRecord(workspaceCwd, resolvedFilePath, { reason: 'File edit', reasonCode: 'file' })
     if (isSessionId(input?.sessionId) && isEnabled(input.sessionId)) {
       await saveSessionEntry(input.sessionId, { cwd: workspaceCwd, activePath: record.path })
     }
@@ -521,10 +534,14 @@ export function apply(ctx) {
     return next
   }
 
+  function revisionReason(summary, reason, reasonCode) {
+    return typeof summary === 'string' && summary.trim() ? { reason: summary } : { reason, reasonCode }
+  }
+
   async function recordRevision(filePath, source, reason, errorCount) {
     const domain = await ready
     const existing = revisionMap.get(filePath)
-    const { changed, entry } = appendRevision(existing, { source, reason, errorCount })
+    const { changed, entry } = appendRevision(existing, { source, ...reason, errorCount })
     if (changed) {
       const stored = { ...entry, path: filePath, updatedAt: Date.now() }
       await domain.table('revisions').put(storageKeyOf(filePath), stored)
@@ -576,6 +593,8 @@ export function apply(ctx) {
       revision: entry.revision,
       time: entry.time,
       reason: entry.reason,
+      reasonCode: entry.reasonCode,
+      reasonValue: entry.reasonValue,
       errorCount: entry.errorCount,
       diff: computeLineDiff(idx > 0 ? entries[idx - 1].source : '', entry.source),
     }))
@@ -600,7 +619,7 @@ export function apply(ctx) {
     const kind = file.kind ?? getArtifactKind(file.path)
     const { result: compiled, compiledAt } = compileCached(file.path, file.source, kind)
     const errorCount = compiled.diagnostics.filter(d => d.severity === 'error').length
-    const revEntry = await recordRevision(file.path, file.source, reason ?? 'Disk sync', errorCount)
+    const revEntry = await recordRevision(file.path, file.source, reason ?? { reason: 'Disk sync', reasonCode: 'disk' }, errorCount)
     const stateEntry = stateMap.get(file.path)
     const state = stateEntry?.values ?? {}
     const stateVersion = stateEntry?.updatedAt ?? 0
@@ -640,6 +659,7 @@ export function apply(ctx) {
       name: file.name,
       kind,
       title: file.title,
+      digest: sha256(file.source),
       ...(detail ? { source: file.source, compiled: preview, previewRevision } : {}),
       ok: compiled.ok,
       diagnostics: compiled.diagnostics,
@@ -674,7 +694,7 @@ export function apply(ctx) {
         for (const filePath of files) {
           if (closed) return
           try {
-            await buildCanvasRecord(cwd, filePath, 'Disk sync')
+            await buildCanvasRecord(cwd, filePath)
           } catch {}
         }
         if (closed) return
@@ -767,7 +787,7 @@ export function apply(ctx) {
     map.delete(fromPath)
   }
 
-  async function queryHostSource(source, params, cwd) {
+  async function queryHostSource(source, params, cwd, sessionFilter) {
     if (source === 'git') {
       const targetCwd = typeof params?.cwd === 'string' && isAbsolute(params.cwd) ? params.cwd : cwd
       return { ok: true, data: await readGitHostData(targetCwd), error: '' }
@@ -813,6 +833,7 @@ export function apply(ctx) {
         const rawItems = Array.isArray(res?.items) ? res.items : []
         const filterCwd = typeof params?.cwd === 'string' && params.cwd.trim() ? resolve(params.cwd.trim()) : ''
         const items = rawItems
+          .filter(s => !sessionFilter || (s.id ?? s.sessionId) === sessionFilter)
           .filter(s => !filterCwd || (typeof s.cwd === 'string' && resolve(s.cwd) === filterCwd))
           .slice(0, 60)
           .map(s => ({
@@ -911,10 +932,13 @@ export function apply(ctx) {
           const targetSid = exec?.agent?.session?.id ?? agent.session?.id
           const cwd = agentCwd(exec?.agent ?? agent) || resolveSessionCwd(targetSid)
           if (!cwd) throw new Error('Session has no workspace directory (cwd).')
-          const saved = await writeCanvasFile(cwd, args.path, args.source)
-          clearCompileCache(saved.path)
-          const record = await buildCanvasRecord(cwd, saved.path, args.reason ?? 'Agent update')
-          await saveSessionEntry(targetSid, { cwd, activePath: saved.path })
+          const record = await enqueue(async () => {
+            const saved = await writeCanvasFile(cwd, args.path, args.source)
+            clearCompileCache(saved.path)
+            const next = await buildCanvasRecord(cwd, saved.path, revisionReason(args.reason, 'Agent update', 'agent'))
+            await saveSessionEntry(targetSid, { cwd, activePath: saved.path })
+            return next
+          })
           broadcastSession(targetSid)
           emitBusChange(cwd, record.revision, record.relativePath)
           const revs = record.revisions ?? []
@@ -1161,6 +1185,57 @@ export function apply(ctx) {
     },
   })
 
+  async function sessionTarget(id) {
+    const signal = AbortSignal.timeout(10_000)
+    const query = ctx.get('sessionQuery')
+    const live = ctx.get('sessions')?.get?.(id)
+    const title = (await query?.readTitle?.(id, signal))?.title
+    const cwd = live && ctx.get('workingDirectory')?.get(live)
+    if (cwd) return { title: title || live.header?.title || id, cwd }
+    const snapshot = await query?.readSession?.(id)
+    if (snapshot?.session) {
+      const change = snapshot.events?.findLast(event => event.type === 'workspace-root/change')
+      return { title: title || snapshot.session.title || id, cwd: change?.data?.cwd ?? snapshot.session.cwd ?? '' }
+    }
+    const result = await queryHostSource('sessions', {}, '', id)
+    const match = result.data?.find(item => item.id === id)
+    if (!match) throw new OpError('Session not found.', 404, 'missing_session')
+    return { title: title || match.title || id, cwd: match.cwd }
+  }
+
+  async function resolveTarget(op) {
+    const schedule = op.action === 'resolveTarget' ? op.taskId !== undefined : op.action === 'triggerSchedule'
+    const field = schedule ? op.taskId : op.targetSessionId
+    const id = typeof field === 'string' ? field.trim() : ''
+    if (!id) throw new OpError('A destination is required.')
+    let target
+    if (schedule) {
+      const sched = ctx.get('schedule')
+      if (!sched?.run) throw new OpError('Schedule service is unavailable on this host.')
+      const task = sched.view ? await sched.view({ id }) : (await sched.catalog()).find(item => item.id === id)
+      if (!task?.target || task.id !== id || typeof task.prompt !== 'string') {
+        throw new OpError('Schedule not found.', 404, 'missing_schedule')
+      }
+      const { kind, sessionId, create } = task.target
+      const session = kind === 'session' ? await sessionTarget(sessionId) : null
+      target = {
+        id, title: task.title, prompt: task.prompt, targetKind: kind,
+        targetSessionId: sessionId, targetTitle: session?.title, cwd: session?.cwd || create?.cwd,
+        agentPreset: create?.agentPreset, updatedAt: task.updatedAt,
+      }
+    } else {
+      if (!ctx.get('sessionController')?.prompt) throw new OpError('Session controller is unavailable on this host.')
+      const prompt = typeof op.prompt === 'string' ? op.prompt.trim() : ''
+      if (!prompt) throw new OpError('prompt is required')
+      target = { id, ...await sessionTarget(id), prompt, mode: op.mode === 'steer' ? 'steer' : 'queue' }
+    }
+    const confirmation = sha256(JSON.stringify([op.sessionId, schedule, target]))
+    if (op.action !== 'resolveTarget' && confirmation !== op.confirmation) {
+      throw new OpError('Target changed. Review again.', 409, 'target_changed')
+    }
+    return { target, confirmation }
+  }
+
   async function runOp(op) {
     if (!op || typeof op !== 'object') throw new OpError('Invalid operation payload')
     if (op.action === 'sdk') return { declarations: getSdkDeclarations() }
@@ -1192,6 +1267,8 @@ export function apply(ctx) {
 
     if (!hasSession) throw new OpError('sessionId is required')
 
+    if (op.action === 'resolveTarget') return resolveTarget(op)
+
     if (op.action === 'previewPatchData') {
       await ready
       const cwd = resolveSessionCwd(sessionId, op.cwd)
@@ -1207,7 +1284,7 @@ export function apply(ctx) {
       let entries = revisionMap.get(full)?.entries ?? []
       if (entries.length === 0) {
         const file = await asOpError(() => readCanvasFile(cwd, full))
-        entries = [{ revision: 1, time: file.mtimeMs ?? Date.now(), reason: 'Current file', errorCount: 0, source: file.source }]
+        entries = [{ revision: 1, time: file.mtimeMs ?? Date.now(), reason: 'Current file', reasonCode: 'current', errorCount: 0, source: file.source }]
       }
       const parseRev = value => {
         if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 1 ? value : null
@@ -1230,7 +1307,7 @@ export function apply(ctx) {
       let toSide
       if (op.toRevision === 'draft') {
         if (typeof op.draftSource !== 'string') throw new OpError('draftSource must be a string')
-        toSide = { revision: 'draft', time: Date.now(), reason: 'Unsaved draft', errorCount: 0, isDraft: true, source: op.draftSource }
+        toSide = { revision: 'draft', time: Date.now(), reason: 'Unsaved draft', reasonCode: 'draft', errorCount: 0, isDraft: true, source: op.draftSource }
       } else {
         const toNum = parseRev(op.toRevision)
         if (toNum === null) throw new OpError(`Invalid revision: ${String(op.toRevision)}`)
@@ -1248,6 +1325,8 @@ export function apply(ctx) {
           revision: fromSide.revision,
           time: fromSide.time ?? null,
           reason: fromSide.reason ?? '',
+          reasonCode: fromSide.reasonCode,
+          reasonValue: fromSide.reasonValue,
           errorCount: fromSide.errorCount ?? 0,
           empty: Boolean(fromSide.empty),
         },
@@ -1255,6 +1334,8 @@ export function apply(ctx) {
           revision: toSide.revision,
           time: toSide.time ?? null,
           reason: toSide.reason ?? '',
+          reasonCode: toSide.reasonCode,
+          reasonValue: toSide.reasonValue,
           errorCount: toSide.errorCount ?? 0,
           isDraft: Boolean(toSide.isDraft),
         },
@@ -1264,7 +1345,7 @@ export function apply(ctx) {
       }
     }
 
-    const task = tail.then(async () => {
+    return enqueue(async () => {
       if (closed) throw new OpError('canvas plugin is unloading')
       await ready
 
@@ -1283,31 +1364,24 @@ export function apply(ctx) {
       }
 
       if (op.action === 'sendToSession') {
-        const targetSessionId = typeof op.targetSessionId === 'string' ? op.targetSessionId.trim() : ''
-        const text = typeof op.prompt === 'string' ? op.prompt.trim() : ''
-        if (!targetSessionId) throw new OpError('targetSessionId is required')
-        if (!text) throw new OpError('prompt is required')
-        const ctrl = ctx.get('sessionController')
-        if (!ctrl?.prompt) throw new OpError('Session controller is unavailable on this host.')
-        const mode = op.mode === 'steer' ? 'steer' : 'queue'
-        await ctrl.prompt({
+        const { target } = await resolveTarget(op)
+        const result = await ctx.get('sessionController').prompt({
           requestId: `canvas-${randomUUID()}`,
-          sessionId: targetSessionId,
-          mode,
-          content: [{ type: 'text', text }],
+          sessionId: target.id,
+          mode: target.mode,
+          content: [{ type: 'text', text: target.prompt }],
         }, AbortSignal.timeout(30_000))
-        return { ok: true, sessionId: targetSessionId, mode }
+        if (!result?.accepted) throw new OpError('Message was not accepted.')
+        return { ok: true, sessionId: target.id, mode: target.mode }
       }
 
       if (op.action === 'triggerSchedule') {
-        const taskId = typeof op.taskId === 'string' ? op.taskId.trim() : ''
-        if (!taskId) throw new OpError('taskId is required')
-        const sched = ctx.get('schedule')
-        if (!sched?.run) throw new OpError('Schedule service is unavailable on this host.')
-        const result = await sched.run({ id: taskId }, AbortSignal.timeout(15_000))
+        const { target } = await resolveTarget(op)
+        const result = await ctx.get('schedule').run({ id: target.id }, AbortSignal.timeout(15_000))
+        if (!result || result.code) throw new OpError('Schedule did not run.', 409, result?.code)
         dataTick += 1
         broadcastDataTick()
-        return { ok: true, result, dataTick }
+        return { ok: true, sessionId: result.lastDelivery?.targetSessionId || result.target?.sessionId, dataTick }
       }
 
       if (op.action === 'toggle') {
@@ -1389,9 +1463,9 @@ export function apply(ctx) {
         if (op.overwrite !== true && await canvasFileExists(cwd, targetPath)) {
           throw new OpError(`Canvas "${basename(targetPath)}" already exists.`)
         }
-        const saved = await writeCanvasFile(cwd, targetPath, source, kind)
+        const saved = await writeCanvasFile(cwd, targetPath, source, kind, { exclusive: op.overwrite !== true })
         clearCompileCache(saved.path)
-        const record = await buildCanvasRecord(cwd, saved.path, 'Created')
+        const record = await buildCanvasRecord(cwd, saved.path, { reason: 'Created', reasonCode: 'created' })
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
@@ -1402,9 +1476,17 @@ export function apply(ctx) {
       if (op.action === 'save') {
         if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
         if (typeof op.source !== 'string') throw new OpError('source must be a string')
-        const saved = await writeCanvasFile(cwd, op.path, op.source)
+        if (!Number.isSafeInteger(op.generation) || op.generation < 0 || !op.baseDigest) throw new OpError('Missing editor baseline.')
+        const conflict = () => new OpError('Canvas changed on disk. Compare before saving.', 409, 'disk_changed')
+        const saved = await writeCanvasFile(cwd, op.path, op.source, undefined, {
+          checkSource: current => { if (sha256(current) !== op.baseDigest) throw conflict() },
+        }).catch(error => {
+          if (error.code === 'ENOENT') throw conflict()
+          throw error
+        })
+        if (saved.source !== op.source) throw conflict()
         clearCompileCache(saved.path)
-        const record = await buildCanvasRecord(cwd, saved.path, op.reason ?? 'Edited in Canvas')
+        const record = await buildCanvasRecord(cwd, saved.path, revisionReason(op.reason, 'Edited in Canvas', 'edited'))
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const rel = relativeDisplayPath(cwd, saved.path)
         const summary = `User edited canvas ${rel}${record.errorCount > 0 ? ` (${record.errorCount} compile errors)` : ''}`
@@ -1416,7 +1498,9 @@ export function apply(ctx) {
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastSession(sessionId)
         emitBusChange(cwd, record.revision, record.relativePath)
-        return snap
+        const digest = sha256(op.source)
+        if (record.digest !== digest || !snap.canvases.some(c => c.path === saved.path && c.digest === digest)) throw conflict()
+        return { ...snap, saved: { path: saved.path, generation: op.generation, digest } }
       }
 
       if (op.action === 'restore') {
@@ -1428,7 +1512,7 @@ export function apply(ctx) {
         if (!target) throw new OpError(`Revision ${revNum} not found`)
         await writeCanvasFile(cwd, full, target.source)
         clearCompileCache(full)
-        const restoredRecord = await buildCanvasRecord(cwd, full, `Restored revision ${revNum}`)
+        const restoredRecord = await buildCanvasRecord(cwd, full, { reason: `Restored revision ${revNum}`, reasonCode: 'restored', reasonValue: revNum })
         const rel = relativeDisplayPath(cwd, full)
         const summary = `User restored canvas ${rel} to revision ${revNum}`
         injectCanvasNotice(sessionId, summary, `The user restored canvas "${rel}" to revision ${revNum}.`)
@@ -1453,51 +1537,82 @@ export function apply(ctx) {
         }))]
         if (targets.length === 0) throw new OpError('Canvas path is required.')
         const domain = await ready
-        const deleted = []
+        const items = []
+        let bytes = 0
+        const reserved = [...undoBatches.values()].reduce((sum, b) => sum + b.bytes, 0)
         for (const target of targets) {
-          const full = await asOpError(() => deleteCanvasFile(cwd, target))
-          clearCompileCache(full)
-          clearDiffCache(full)
-          await domain.table('states').delete(storageKeyOf(full))
-          await domain.table('revisions').delete(storageKeyOf(full))
-          stateMap.delete(full)
-          revisionMap.delete(full)
-          const rel = relativeCanvasPath(cwd, full)
-          if (rel) await metaWriter.removeCanvasMeta(cwd, rel)
-          await retargetSessions(full, '')
-          deleted.push(full)
+          const file = await asOpError(() => readCanvasFile(cwd, target))
+          const state = stateMap.get(target)?.values
+          bytes += Buffer.byteLength(file.source) + Buffer.byteLength(JSON.stringify(state ?? {}))
+          if (reserved + bytes > 64 * 1024 * 1024 || undoBatches.size >= 64) {
+            throw new OpError('Not enough undo space. Delete fewer files or retry in five minutes.', 409, 'undo_full')
+          }
+          items.push({ path: file.path, source: file.source, kind: file.kind, state })
         }
+        const deleted = []
+        let failure
+        for (const item of items) {
+          try {
+            const full = await deleteCanvasFile(cwd, item.path)
+            deleted.push(full)
+            clearCompileCache(full)
+            clearDiffCache(full)
+            await domain.table('states').delete(storageKeyOf(full))
+            await domain.table('revisions').delete(storageKeyOf(full))
+            stateMap.delete(full)
+            revisionMap.delete(full)
+            const rel = relativeCanvasPath(cwd, full)
+            if (rel) await metaWriter.removeCanvasMeta(cwd, rel)
+            await retargetSessions(full, '')
+          } catch (error) {
+            if (!deleted.length) throw error
+            failure = error.message
+            break
+          }
+        }
+        const undoToken = randomUUID()
+        const ttl = 5 * 60_000
+        const expiresAt = Date.now() + ttl
+        const timer = setTimeout(() => forgetBatch(undoToken), ttl)
+        timer.unref?.()
+        undoBatches.set(undoToken, { sessionId, cwd, items: items.slice(0, deleted.length), bytes, expiresAt, timer, restored: [] })
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
         emitBusChange(cwd, cursor)
-        return { ...snap, deleted }
+        return { ...snap, deleted, undoToken, expiresAt, failure }
       }
 
       if (op.action === 'restoreDeleted') {
-        if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
-        if (!Array.isArray(op.items) || op.items.length === 0 || op.items.length > MAX_BATCH_ITEMS) {
-          throw new OpError(`items must be an array of 1 to ${MAX_BATCH_ITEMS} canvases.`)
+        const batch = undoBatches.get(op.undoToken)
+        if (!batch || batch.sessionId !== sessionId || batch.cwd !== cwd || batch.expiresAt <= Date.now()) {
+          throw new OpError('This undo is no longer available.', 410, 'undo_expired')
         }
-        const restored = []
-        for (const item of op.items) {
-          if (!item || typeof item !== 'object') continue
-          if (typeof item.path !== 'string' || !item.path.trim() || typeof item.source !== 'string') continue
-          try {
-            resolveCanvasPath(cwd, item.path)
-          } catch {
-            continue
+        const { items, restored } = batch
+        const occupied = paths => new OpError('A canvas already exists at this path.', 409, 'path_conflict',
+          paths.map(path => relativeDisplayPath(cwd, path)))
+        if (!op.asCopy) {
+          const conflicts = []
+          for (const item of items) {
+            if (await canvasFileExists(cwd, item.path)) conflicts.push(item.path)
           }
-          const saved = await asOpError(() => writeCanvasFile(cwd, item.path, item.source))
+          if (conflicts.length) throw occupied(conflicts)
+        }
+        while (items.length) {
+          const item = items[0]
+          const path = op.asCopy ? await uniqueCanvasPath(cwd, item.path, item.kind) : item.path
+          const saved = await writeCanvasFile(cwd, path, item.source, item.kind, { exclusive: true }).catch(error => {
+            if (error.code === 'EEXIST') throw occupied([path])
+            throw error
+          })
           clearCompileCache(saved.path)
-          await buildCanvasRecord(cwd, saved.path, 'Restored after delete')
-          if (item.state && typeof item.state === 'object' && !Array.isArray(item.state) && Object.keys(item.state).length > 0) {
-            await saveStateEntry(saved.path, item.state, cwd)
-          }
+          await buildCanvasRecord(cwd, saved.path, { reason: 'Restored after delete', reasonCode: 'undeleted' })
+          if (item.state && Object.keys(item.state).length > 0) await saveStateEntry(saved.path, item.state, cwd)
           restored.push(saved.path)
+          items.shift()
         }
-        if (restored.length === 0) throw new OpError('No valid canvas items to restore.')
         await saveSessionEntry(sessionId, { cwd, activePath: restored[0] })
         const snap = await snapshotForSession(sessionId, cwd)
+        forgetBatch(op.undoToken)
         broadcastForCwd(cwd)
         emitBusChange(cwd, cursor)
         return { ...snap, restored }
@@ -1519,7 +1634,7 @@ export function apply(ctx) {
           const oldRel = relativeCanvasPath(cwd, oldPath)
           if (oldRel) await metaWriter.removeCanvasMeta(cwd, oldRel)
           await retargetSessions(oldPath, newPath)
-          const renamedRecord = await buildCanvasRecord(cwd, newPath, 'Renamed')
+          const renamedRecord = await buildCanvasRecord(cwd, newPath, { reason: 'Renamed', reasonCode: 'renamed' })
           emitBusChange(cwd, renamedRecord.revision, renamedRecord.relativePath)
         }
         const snap = await snapshotForSession(sessionId, cwd)
@@ -1535,9 +1650,9 @@ export function apply(ctx) {
           ? op.name.trim()
           : `${stripCanvasExtension(file.name)}-copy`
         const targetPath = await asOpError(() => uniqueCanvasPath(cwd, copyName, file.kind, { dir: dirname(file.path) }))
-        const saved = await writeCanvasFile(cwd, targetPath, file.source, file.kind)
+        const saved = await writeCanvasFile(cwd, targetPath, file.source, file.kind, { exclusive: true })
         clearCompileCache(saved.path)
-        const dupRecord = await buildCanvasRecord(cwd, saved.path, `Duplicated from ${file.name}`)
+        const dupRecord = await buildCanvasRecord(cwd, saved.path, { reason: `Duplicated from ${file.name}`, reasonCode: 'duplicated', reasonValue: file.name })
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
@@ -1567,9 +1682,6 @@ export function apply(ctx) {
 
       throw new OpError(`Unknown action: ${String(op.action)}`)
     })
-
-    tail = task.catch(() => {})
-    return task
   }
 
   const rejected = (res, peer) => {
@@ -1616,7 +1728,10 @@ export function apply(ctx) {
       try {
         sendJson(res, 200, await runOp(op))
       } catch (error) {
-        sendJson(res, error instanceof OpError ? 400 : 500, { message: error?.message ?? String(error) })
+        sendJson(res, error instanceof OpError ? error.status : 500, {
+          message: error?.message ?? String(error),
+          ...(error instanceof OpError ? { code: error.code, conflicts: error.conflicts } : {}),
+        })
       }
     },
   }), `canvas: POST ${OP_PATH}`)
@@ -1689,6 +1804,7 @@ export function apply(ctx) {
     watchers.clear()
     dataWatcher.close()
     await tail
+    for (const token of undoBatches.keys()) forgetBatch(token)
     await metaWriter.drain()
     const domain = await ready.catch(() => null)
     await domain?.close()

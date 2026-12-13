@@ -239,7 +239,8 @@ window.__ModuleLoader__.load({
 
           const lang = localeSnap?.active ?? 'en'
           const preferredName = resolveAppName(preferred, lang)
-          const openLabel = tf('openIn', { app: preferredName })
+          const openLabel = `${tf('openIn', { app: preferredName })} · ${path}`
+          const folder = path.split(/[\\/]/).filter(Boolean).pop() || path
           const hasMenu = apps.length > 1
           const wrapTooltip = (label, node, disabled = false) => (Tooltip
             ? h(Tooltip, { label, side: 'bottom', delayMs: 500, disabled, portal: true }, node)
@@ -254,7 +255,7 @@ window.__ModuleLoader__.load({
             onClick: () => void launch(preferred, path),
           },
           h(AppIcon, { appId: preferred, size: 14 }),
-          h('span', { className: 'oid-label' }, preferredName)))
+          h('span', { className: 'oid-label' }, `${preferredName} · ${folder}`)))
 
           const arrowBtn = hasMenu ? wrapTooltip(t('chooseDefault'), h('button', {
             type: 'button',
@@ -268,6 +269,7 @@ window.__ModuleLoader__.load({
           }, h(IconChevronDownOutlineRegular, { size: 12 })), menuOpen) : null
 
           const menuItems = [
+            { type: 'label', id: 'path', text: path },
             { type: 'label', id: 'hint', text: t('menuHint') },
             ...apps.map(appId => ({
               id: appId,
@@ -318,7 +320,7 @@ window.__ModuleLoader__.load({
 .oid-main:focus-visible,.oid-arrow:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}
 @media (hover:hover){.oid-main:hover:not(:disabled),.oid-arrow:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
 .oid-arrow[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.oid-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oid-label{max-width:16em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @container (max-width:460px){.oid-label{display:none}}
 .oid-icon{width:14px;height:14px;flex:none;border-radius:calc(var(--dsw-radius-xs,4px) * 0.5);object-fit:contain}
 @media (max-width:768px),(pointer:coarse){.oid-split{display:none}}

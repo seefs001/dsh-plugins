@@ -485,11 +485,12 @@ window.__ModuleLoader__.load({
         function RoleEditor({ roleKey, stored, roles, sessions, limits, builtinModified, builtinDefaults, onSaved, onDeleted }) {
           const { drafts, tab } = useUi()
           const draft = drafts[roleKey]
-          const isNew = isNewKey(roleKey)
+          const isNew = !stored
+          const recovering = isNew && !isNewKey(roleKey)
           const base = React.useMemo(() => stored ? formOf(stored) : null, [stored])
           const form = draft?.form ?? base
           const dirty = isNew || (draft !== undefined && !sameForm(draft.form, base))
-          const conflict = !isNew && dirty && stored && draft.baseAt !== stored.updatedAt
+          const conflict = !isNew && dirty && draft.baseVersion !== stored.version
           const draftPayload = React.useMemo(() => payloadOf(form), [form])
           const basePayload = React.useMemo(() => (base ? payloadOf(base) : null), [base])
           const builtinDefault = stored?.builtin ? builtinDefaults?.[stored.builtin] ?? null : null
@@ -509,12 +510,12 @@ window.__ModuleLoader__.load({
           const update = patch => {
             const next = { ...form, ...patch }
             if (!isNew && sameForm(next, base)) ui.setDraft(roleKey, undefined)
-            else ui.setDraft(roleKey, { form: next, baseAt: draft?.baseAt ?? stored?.updatedAt ?? 0 })
+            else ui.setDraft(roleKey, { form: next, baseVersion: draft?.baseVersion ?? stored?.version })
             if (status.kind !== 'idle') setStatus({ kind: 'idle' })
           }
           const set = field => e => update({ [field]: e.target.value })
 
-          const run = async (body, after) => {
+          const run = async (body, after, onConflict) => {
             setBusy(true)
             setStatus({ kind: 'idle' })
             try {
@@ -522,19 +523,40 @@ window.__ModuleLoader__.load({
               await after?.(result)
               return result
             } catch (e) {
-              setStatus({ kind: 'err', text: t('failed', { message: e.message }) })
+              if (e.conflict && onConflict) onConflict(e.conflict)
+              else setStatus({ kind: 'err', text: e.conflict ? t('reviewAgain') : t('failed', { message: e.message }) })
               return null
             } finally {
               setBusy(false)
             }
           }
-          const persistSave = () => {
-            const role = payloadOf(form)
-            if (isNew) {
-              void run({ action: 'create', role }, r => { ui.setDraft(roleKey, undefined); onSaved(r.roleId, t('saved')) })
-            } else {
-              void run({ action: 'update', roleId: roleKey, role }, () => { ui.setDraft(roleKey, undefined); setStatus({ kind: 'ok', text: t('saved') }) })
-            }
+          const review = (latest, previous) => {
+            setConfirmState({
+              title: t('overwriteTitle'),
+              description: t('overwriteConfirm', { name: latest.name }),
+              confirmLabel: t('overwriteAction'),
+              danger: true,
+              wide: true,
+              content: h(RoleDiffPanel, {
+                before: previous ?? latest, after: previous ? latest : draftPayload,
+                caption: previous ? t('diffNewChanges') : t('diffSavedToDraft'), includeDescInDiff: true, maxLines: 10,
+              }),
+              onConfirm: () => persistSave(latest),
+            })
+          }
+          const persistSave = reviewed => {
+            const body = reviewed
+              ? { action: 'update', roleId: roleKey, role: draftPayload, expectedVersion: reviewed.version }
+              : { action: 'create', role: draftPayload }
+            void run(body, result => {
+              if (ui.state.drafts[roleKey] !== draft) return
+              ui.setDraft(roleKey, undefined)
+              if (isNew && ui.state.selected === roleKey) onSaved(result.roleId, t('saved'))
+              else setStatus({ kind: 'ok', text: t('saved') })
+            }, snapshot => {
+              const latest = snapshot.roles.find(r => r.id === roleKey)
+              if (latest && ui.state.drafts[roleKey] === draft) review(latest, reviewed)
+            })
           }
           const save = () => {
             if (busy || !dirty || confirmState) return
@@ -548,19 +570,8 @@ window.__ModuleLoader__.load({
               setStatus({ kind: 'err', text: errors.name?.message ?? errors.prompt?.message ?? errors.description?.message ?? t('errSkills') })
               return
             }
-            if (conflict) {
-              setConfirmState({
-                title: t('overwriteTitle'),
-                description: t('overwriteConfirm', { name: stored?.name || form.name.trim() || t('newRoleName') }),
-                confirmLabel: t('overwriteAction'),
-                danger: true,
-                wide: true,
-                content: h(RoleDiffPanel, { before: stored, after: draftPayload, caption: t('diffSavedToDraft'), includeDescInDiff: true, maxLines: 10 }),
-                onConfirm: persistSave,
-              })
-              return
-            }
-            persistSave()
+            if (conflict) review(stored)
+            else persistSave(stored)
           }
           const discard = () => {
             ui.setDraft(roleKey, undefined)
@@ -623,7 +634,7 @@ window.__ModuleLoader__.load({
           const modified = stored?.builtin && builtinModified.includes(stored.id)
           const duplicate = () => {
             const key = `new:${++newSeq}`
-            ui.setDraft(key, { form: { ...formOf(payloadOf(form)), name: `${form.name.trim()} ${t('copySuffix')}`.slice(0, limits.name) }, baseAt: 0 })
+            ui.setDraft(key, { form: { ...formOf(payloadOf(form)), name: `${form.name.trim()} ${t('copySuffix')}`.slice(0, limits.name) } })
             onSaved(key)
           }
           const menu = [
@@ -640,7 +651,7 @@ window.__ModuleLoader__.load({
                 danger: false,
                 wide: Boolean(builtinDefault),
                 content: builtinDefault ? h(RoleDiffPanel, { before: draftPayload, after: builtinDefault, caption: t('diffCurrentToBuiltin'), includeDescInDiff: true, maxLines: 10 }) : null,
-                onConfirm: () => run({ action: 'reset', roleId: stored.id }, () => ui.setDraft(roleKey, undefined)),
+                onConfirm: () => run({ action: 'reset', roleId: stored.id, expectedVersion: stored.version }, () => ui.setDraft(roleKey, undefined)),
               }) }] : []),
             '-',
             isNew
@@ -651,7 +662,7 @@ window.__ModuleLoader__.load({
                   description: used ? t('deleteConfirmUsed', { name: stored.name, n: used }) : t('deleteConfirm', { name: stored.name }),
                   confirmLabel: t('delete'),
                   danger: true,
-                  onConfirm: () => run({ action: 'delete', roleId: stored.id }, () => { ui.setDraft(roleKey, undefined); onDeleted(roleKey) }),
+                  onConfirm: () => run({ action: 'delete', roleId: stored.id, expectedVersion: stored.version }, () => { ui.setDraft(roleKey, undefined); onDeleted(roleKey) }),
                 }) },
           ]
 
@@ -703,7 +714,7 @@ window.__ModuleLoader__.load({
                     stored?.builtin ? h(Tag, { tone: 'neutral' }, t('builtin')) : null,
                     modified ? h(Tag, { tone: 'outline' }, t('modified')) : null,
                     isNew
-                      ? h(Tag, { tone: 'warning' }, t('unsavedNew'))
+                      ? h(Tag, { tone: 'warning' }, t(recovering ? 'roleDeleted' : 'unsavedNew'))
                       : h(Tag, { tone: used ? 'success' : 'quiet' }, used ? t('usedBy', { n: used }) : t('unused')))),
                 h(MoreMenu, { items: menu }))),
 
@@ -719,10 +730,10 @@ window.__ModuleLoader__.load({
               'data-tone': status.kind === 'err' ? 'err' : !dirty && status.kind === 'ok' ? 'ok' : undefined,
               role: 'status', 'aria-live': 'polite',
             },
-            h('span', { className: 'rlp-dirty-msg' }, status.kind !== 'idle' ? status.text : isNew ? t('unsavedNew') : t('unsaved')),
+            h('span', { className: 'rlp-dirty-msg' }, status.kind !== 'idle' ? status.text : recovering ? t('recoverHint') : isNew ? t('unsavedNew') : t('unsaved')),
             dirty ? h('span', { className: 'rlp-kbd' }, t('saveShortcut')) : null,
             dirty ? h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: confirmDiscard }, isNew ? t('discardNew') : t('discard')) : null,
-            dirty ? h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: save }, busy ? t('saving') : isNew ? t('create') : t('save')) : null) : null,
+            dirty ? h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: save }, busy ? t('saving') : recovering ? t('saveAs') : isNew ? t('create') : t('save')) : null) : null,
 
             h(SegmentedTabs, {
               size: 'sm',
@@ -799,13 +810,14 @@ window.__ModuleLoader__.load({
             if (nav.roleId) ui.set({ selected: nav.roleId, query: '', filter: 'all', ...(nav.tab ? { tab: nav.tab } : {}) })
           }, [navSeq])
 
-          const newKeys = Object.keys(drafts).filter(isNewKey)
-          const exists = key => isNewKey(key) ? drafts[key] !== undefined : roles.some(r => r.id === key)
+          const liveIds = new Set(roles.map(role => role.id))
+          const draftKeys = Object.keys(drafts).filter(key => !liveIds.has(key))
+          const exists = key => liveIds.has(key) || Object.hasOwn(drafts, key)
           React.useEffect(() => {
             if (status !== 'ready') return
             if (selected !== null && exists(selected)) return
             if (nav.waitingFetch && selected !== null && selected === nav.roleId) return
-            const fallback = roles[0]?.id ?? newKeys[0] ?? null
+            const fallback = roles[0]?.id ?? draftKeys[0] ?? null
             if (fallback !== selected) ui.set({ selected: fallback })
           })
 
@@ -814,7 +826,7 @@ window.__ModuleLoader__.load({
 
           const allRows = [
             ...roles.map(role => ({ key: role.id, role, form: drafts[role.id]?.form ?? role })),
-            ...newKeys.map(key => ({ key, role: null, form: drafts[key].form })),
+            ...draftKeys.map(key => ({ key, role: null, form: drafts[key].form })),
           ]
           const activeCount = allRows.filter(r => (usage[r.key] ?? 0) > 0).length
           const builtinCount = allRows.filter(r => Boolean(r.role?.builtin)).length
@@ -823,6 +835,7 @@ window.__ModuleLoader__.load({
           const needle = query.trim().toLocaleLowerCase()
           const matches = item => !needle || [item.name, item.description, ...item.skills.map(s => s.name), ...(item.localSkills ?? [])].join('\n').toLocaleLowerCase().includes(needle)
           const rows = allRows.filter(row => {
+            if (!row.role && !isNewKey(row.key)) return true
             if (filter === 'active' && !(usage[row.key] > 0)) return false
             if (filter === 'builtin' && !row.role?.builtin) return false
             if (filter === 'custom' && Boolean(row.role?.builtin)) return false
@@ -831,7 +844,7 @@ window.__ModuleLoader__.load({
 
           const newRole = () => {
             const key = `new:${++newSeq}`
-            ui.setDraft(key, { form: { name: t('newRoleName'), icon: '🎭', description: '', prompt: '', skills: [], localSkills: [] }, baseAt: 0 })
+            ui.setDraft(key, { form: { name: t('newRoleName'), icon: '🎭', description: '', prompt: '', skills: [], localSkills: [] } })
             ui.set({ selected: key, tab: 'prompt', query: '', filter: 'all' })
           }
           const restore = async () => {
@@ -842,7 +855,7 @@ window.__ModuleLoader__.load({
               setNote(t('failed', { message: e.message }))
             }
           }
-          const atLimit = roles.length + newKeys.length >= limits.roles
+          const atLimit = roles.length + draftKeys.filter(isNewKey).length >= limits.roles
           const filterChips = [
             ['all', t('filterAll'), allRows.length],
             ...(activeCount ? [['active', t('filterActive'), activeCount]] : []),
@@ -851,7 +864,7 @@ window.__ModuleLoader__.load({
           ]
 
           const stored = selected && !isNewKey(selected) ? roles.find(r => r.id === selected) ?? null : null
-          const editable = selected && (stored || (isNewKey(selected) && drafts[selected]))
+          const editable = selected && exists(selected)
 
           return h('section', { className: 'rlp-page', 'aria-label': t('panel') },
             h('div', { className: 'rlp-inner' },
@@ -906,9 +919,10 @@ window.__ModuleLoader__.load({
                             ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => ui.set({ query: '', filter: 'all' }) }, t('resetFilters'))
                             : null)
                         : h('ul', { className: 'rlp-list', role: 'list' }, rows.map(({ key, role, form }) => {
-                          const dirty = isNewKey(key) || (drafts[key] !== undefined && !sameForm(drafts[key].form, formOf(role)))
+                          const dirty = !role || (drafts[key] !== undefined && !sameForm(drafts[key].form, formOf(role)))
                           const skills = form.skills.length + (form.localSkills?.length ?? 0)
-                          const meta = [skills ? t('skillsCount', { n: skills }) : null, usage[key] ? t('usedBy', { n: usage[key] }) : null].filter(Boolean).join(' · ')
+                          const recovering = !role && !isNewKey(key)
+                          const meta = recovering ? t('roleDeleted') : [skills ? t('skillsCount', { n: skills }) : null, usage[key] ? t('usedBy', { n: usage[key] }) : null].filter(Boolean).join(' · ')
                           return h('li', { key },
                             h('button', {
                               type: 'button', className: 'rlp-item',
@@ -922,12 +936,12 @@ window.__ModuleLoader__.load({
                                 usage[key] ? h(StateDot, { state: 'done', size: 6 }) : null,
                                 dirty ? h(StateDot, { state: 'warning', size: 6 }) : null),
                               form.description ? h('span', { className: 'rlp-item-desc', title: form.description }, form.description) : null,
-                              meta ? h('span', { className: 'rlp-item-meta' }, meta) : null)))
+                              meta ? h('span', { className: 'rlp-item-meta', 'data-recovery': recovering || undefined, title: meta }, meta) : null)))
                         }))),
 
                     editable
                       ? h(RoleEditor, {
-                        key: selected, roleKey: selected, stored, roles, sessions, limits, builtinModified, builtinDefaults,
+                        key: stored ? selected : `draft:${selected}`, roleKey: selected, stored, roles, sessions, limits, builtinModified, builtinDefaults,
                         onSaved: (id, message) => { ui.set({ selected: id }); setNote(message ?? null) },
                         onDeleted: key => {
                           const keys = rows.map(r => r.key)
@@ -983,8 +997,8 @@ window.__ModuleLoader__.load({
 .rlp-item-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .rlp-item-top{display:flex;align-items:center;gap:6px;min-width:0}
 .rlp-item-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:13px;line-height:18px}
-.rlp-item-desc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:17px}
-.rlp-item-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rlp-item-desc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:17px}
+.rlp-item-meta{min-width:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rlp-stack{display:flex;flex-direction:column;gap:14px;min-width:0;border:0;margin:0;padding:0}
 .rlp-hero{display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
 .rlp-hero-top{display:flex;align-items:flex-start;gap:14px}
@@ -1041,7 +1055,7 @@ window.__ModuleLoader__.load({
 .rlp-ref-x{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border:0;border-radius:999px;background:transparent;color:inherit;cursor:pointer;opacity:.7}
 @media (hover:hover){.rlp-ref-x:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover)}}
 .rlp-local-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
-.rlp-local-tools .rlp-field{flex:1 1 200px}
+.rlp-local-tools .rlp-field{flex:1 1 200px;min-width:0}
 .rlp-local-list{max-height:280px;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-base)}
 .rlp-local-option{display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .rlp-local-option:first-child{border-top:0}
@@ -1084,7 +1098,7 @@ body[data-ds-dark-theme] .rlp-pop{--dsw-elevation-stroke-color:var(--dsw-alias-b
 .rlp-danger-text.rlp-danger-text{color:var(--dsw-alias-state-error-primary)}
 .rlp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 .rlp-mono-input input{font-family:var(--rlp-mono);font-size:12.5px}
-@media (max-width:768px){.rlp-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.rlp-head-copy{display:contents}.rlp-head-actions{grid-column:2;grid-row:1}.rlp-note{grid-column:1/-1;grid-row:2}.rlp-list{flex-direction:row;align-items:center;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 20px 2px 2px;border:0;background:transparent;gap:6px;mask-image:linear-gradient(to right,currentColor calc(100% - 24px),transparent);-webkit-mask-image:linear-gradient(to right,currentColor calc(100% - 24px),transparent)}.rlp-list::-webkit-scrollbar{display:none}.rlp-list>li{flex:none}.rlp-item{flex:none;width:auto;max-width:220px;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 8px;border-color:var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-card-fill)}.rlp-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}.rlp-item-icon{flex:0 0 20px;height:20px;background:transparent;font-size:15px}.rlp-item-desc,.rlp-item-meta{display:none}.rlp-hero,.rlp-box{padding:14px}.rlp-hero-top{gap:10px}.rlp-icon-btn{width:44px;height:44px;font-size:22px}.rlp-page textarea{resize:none}.rlp-page textarea.rlp-prompt{min-height:220px}}
+@media (max-width:768px){.rlp-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.rlp-head-copy{display:contents}.rlp-head-actions{grid-column:2;grid-row:1}.rlp-note{grid-column:1/-1;grid-row:2}.rlp-list{flex-direction:row;align-items:center;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 20px 2px 2px;border:0;background:transparent;gap:6px;mask-image:linear-gradient(to right,currentColor calc(100% - 24px),transparent);-webkit-mask-image:linear-gradient(to right,currentColor calc(100% - 24px),transparent)}.rlp-list::-webkit-scrollbar{display:none}.rlp-list>li{flex:none}.rlp-item{flex:none;width:auto;max-width:220px;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 8px;border-color:var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-card-fill)}.rlp-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}.rlp-item-icon{flex:0 0 20px;height:20px;background:transparent;font-size:15px}.rlp-item-desc,.rlp-item-meta:not([data-recovery]){display:none}.rlp-hero,.rlp-box{padding:14px}.rlp-hero-top{gap:10px}.rlp-icon-btn{width:44px;height:44px;font-size:22px}.rlp-page textarea{resize:none}.rlp-page textarea.rlp-prompt{min-height:220px}}
 @media (hover:none),(pointer:coarse){.rlp-kbd{display:none}}
 @media (pointer:coarse){.rlp-page input,.rlp-page textarea,.rlp-mono-input input,.rlp-emoji input{font-size:16px}.rlp-page textarea{resize:none}.rlp-chip{min-height:36px;padding:0 12px}.rlp-item{min-height:38px}.rlp-skill-fold{min-height:38px}.rlp-ref-pill{min-height:32px}.rlp-ref-x{width:28px;height:28px}.rlp-emoji{width:min(280px,calc(100vw - 32px))}.rlp-emoji-grid{grid-template-columns:repeat(6,1fr);gap:4px}.rlp-emoji-grid button{height:38px}}
 @media (prefers-reduced-motion:reduce){.rlp-chip,.rlp-item,.rlp-icon-btn,.rl-chev{transition:none}}

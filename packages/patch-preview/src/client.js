@@ -363,6 +363,8 @@ window.__ModuleLoader__.load({
           patch: text,
           wrap,
           eof: content.eof !== false,
+          paged: true,
+          onLoadMore: props.onLoadMore ?? content.onLoadMore,
           embedded: false,
           locale: langFromHost,
           emptyMessage: t ? t('emptyPatch') : translate(langFromHost, 'emptyPatch'),

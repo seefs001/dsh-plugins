@@ -10,6 +10,7 @@ import {
   IconSlidersTwoOutlineRegular,
   IconSparkleRegular,
   IconStopFillRegular,
+  Input,
   InspectButton,
   Menu,
   Modal,
@@ -29,12 +30,14 @@ const EN = {
   result: 'Explanation',
   stopped: 'Stopped', copy: 'Copy', copied: 'Copied', copyFailed: 'Copy failed. Select the text and copy it manually.',
   settingsTitle: 'Explanation model', settingsHint: 'Choose a separate model for “Wait, what?” and other message actions.', modelGroup: 'Model selection',
-  followOriginal: 'Use each original reply’s model', selectModel: 'Model', effort: 'Reasoning effort', modelDefault: 'Model default',
+  followOriginal: 'Use each original reply’s model', effort: 'Reasoning effort', modelDefault: 'Model default',
   unavailable: '(unavailable)', save: 'Save model', saveAndExplain: 'Save and explain', saving: 'Saving…', saved: 'Model saved',
+  searchModels: 'Filter by provider or model', noMatches: 'No matching models',
   refresh: 'Refresh models', unsaved: 'Unsaved changes',
   tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT',
   tvGetSettings: 'View model settings', tvSaveSettings: 'Save model settings', tvInspectReply: 'View reply',
-  tvRegenerate: 'Regenerate explanation',
+  tvRegenerate: 'Regenerate explanation', tvDetails: 'Technical details', tvOriginal: 'Original reply',
+  tvCached: 'Reused saved explanation', tvGenerated: 'New explanation', tvNoResult: 'No saved explanation',
 }
 const ZH = {
   action: '没看懂？', title: '没看懂？', close: '关闭', settings: '模型设置', hideSettings: '收起设置',
@@ -44,12 +47,14 @@ const ZH = {
   result: '解释',
   stopped: '已停止', copy: '复制', copied: '已复制', copyFailed: '复制失败，请选中文字手动复制。',
   settingsTitle: '解释模型', settingsHint: '为「没看懂？」等消息操作指定独立模型。', modelGroup: '模型选择',
-  followOriginal: '沿用每条原回复的模型', selectModel: '模型', effort: '推理强度', modelDefault: '模型默认',
+  followOriginal: '沿用每条原回复的模型', effort: '推理强度', modelDefault: '模型默认',
   unavailable: '（不可用）', save: '保存模型', saveAndExplain: '保存并解释', saving: '正在保存…', saved: '模型已保存',
+  searchModels: '按供应商或模型筛选', noMatches: '无匹配模型',
   refresh: '刷新模型列表', unsaved: '未保存',
   tvInspect: '查看', tvInput: '输入', tvOutput: '输出',
   tvGetSettings: '查看模型设置', tvSaveSettings: '保存模型设置', tvInspectReply: '查看回复',
-  tvRegenerate: '重新生成解释',
+  tvRegenerate: '重新生成解释', tvDetails: '技术详情', tvOriginal: '原回复',
+  tvCached: '已复用上次解释', tvGenerated: '新生成的解释', tvNoResult: '暂无已保存的解释',
 }
 
 async function request(body, signal, onDelta = () => {}) {
@@ -83,26 +88,34 @@ async function request(body, signal, onDelta = () => {}) {
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
 }
 
-function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+function NativeSelect({ value, options, onChange, disabled, ariaLabel, searchLabel, noMatches, maxVisibleRows = 10 }) {
   const [open, setOpen] = React.useState(false)
   const triggerRef = React.useRef(null)
-  const shown = open && !disabled
-  const list = Array.isArray(options) ? options : []
-  const items = list.map((opt, idx) => (
-    opt.type === 'separator' || opt.type === 'label'
-      ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
-      : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
-  ))
+  const [search, setSearch] = React.useState('')
+  const searchable = searchLabel && options.filter(opt => !opt.type && !opt.disabled).length > 4
+  const query = searchable ? search.trim().toLowerCase() : ''
+  const items = []
+  let heading = []
+  for (const opt of options) {
+    if (opt.type === 'separator') heading = [opt]
+    else if (opt.type === 'label') heading.push(opt)
+    else if (!query || [opt.triggerLabel, opt.label, opt.value].join(' ').toLowerCase().includes(query)) {
+      items.push(...heading, { id: String(opt.value), label: opt.label, disabled: opt.disabled })
+      heading = []
+    }
+  }
+  const shown = open && !disabled && items.length > 0
   const selectedId = value == null ? '' : String(value)
-  const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
-  const displayLabel = active ? active.label : (placeholder ?? selectedId)
-  return h(Menu, {
+  const active = options.find(opt => !opt.type && String(opt.value) === selectedId)
+  const displayLabel = active?.triggerLabel ?? active?.label ?? selectedId
+  const menu = h(Menu, {
     open: shown,
     onClose: () => setOpen(false),
     items,
     selectedId,
     onSelect: id => {
       setOpen(false)
+      setSearch('')
       triggerRef.current?.focus({ preventScroll: true })
       if (id !== selectedId && typeof onChange === 'function') onChange(id)
     },
@@ -116,15 +129,23 @@ function NativeSelect({ value, options, onChange, disabled, ariaLabel, placehold
       variant: 'outline',
       size: 'sm',
       className: 'dma-select-btn',
-      disabled: Boolean(disabled),
-      'aria-label': ariaLabel,
+      disabled: Boolean(disabled) || !items.length,
+      'aria-label': `${ariaLabel}: ${displayLabel}`,
       'aria-haspopup': 'menu',
       'aria-expanded': shown,
       onClick: () => setOpen(prev => !prev),
     },
-    h('span', { className: 'dma-select-label' }, displayLabel),
+    h('span', { className: 'dma-select-label', title: displayLabel }, displayLabel),
     h(IconChevronDownOutlineRegular, { size: 14, className: 'dma-select-chev', 'aria-hidden': true })),
   })
+  if (!searchable) return menu
+  return h('div', { className: 'dma-filter' },
+    h(Input, {
+      type: 'search', disabled, value: search, placeholder: searchLabel,
+      'aria-label': [ariaLabel, searchLabel].join(' · '), onChange: e => setSearch(e.target.value),
+    }),
+    items.length ? null : h('span', { role: 'status' }, noMatches),
+    menu)
 }
 
 const markdownComponents = {
@@ -224,6 +245,7 @@ export default {
       const key = draft?.provider ? JSON.stringify([draft.provider, draft.model]) : ''
       const selected = draft ? groups.find(g => g.id === draft.provider)?.models.find(m => m.id === draft.model) : undefined
       const efforts = selected?.reasoning?.efforts ?? []
+      const missingEffort = Boolean(draft?.reasoningEffort && !efforts.some(e => e.id === draft.reasoningEffort))
       const dirty = Boolean(draft && data && ['provider', 'model', 'reasoningEffort'].some(f => data.settings[f] !== draft[f]))
       const edit = patch => { setDraft(v => ({ ...v, ...patch })); setError(''); setNotice('') }
       const save = async () => {
@@ -250,7 +272,7 @@ export default {
           h(Button, {
             variant: 'primary',
             size: 'sm',
-            disabled: !draft || busy || !dirty || Boolean(key && !selected),
+            disabled: !draft || busy || !dirty || Boolean(key && !selected) || missingEffort,
             onClick: save,
           }, t(phase === 'saving' ? 'saving' : onSaved ? 'saveAndExplain' : 'save'))))
       if (!draft) return h('section', { className: 'dma-settings', 'aria-busy': busy },
@@ -261,17 +283,21 @@ export default {
       for (const g of groups) {
         if (g.models.length === 0) continue
         modelOptions.push({ type: 'separator', id: `sep-${g.id}` })
-        modelOptions.push({ type: 'label', id: `grp-${g.id}`, text: g.name })
-        for (const m of g.models) modelOptions.push({ value: JSON.stringify([g.id, m.id]), label: m.name })
+        const provider = g.name && !groups.some(group => group !== g && group.name === g.name) ? g.name : g.id
+        modelOptions.push({ type: 'label', id: `grp-${g.id}`, text: provider })
+        for (const m of g.models) {
+          const label = m.name || m.id
+          modelOptions.push({ value: JSON.stringify([g.id, m.id]), label, triggerLabel: `${provider} · ${label}` })
+        }
       }
       if (key && !selected) {
         modelOptions.push({ type: 'separator', id: 'sep-missing' })
-        modelOptions.push({ value: key, label: `${draft.provider}/${draft.model} ${t('unavailable')}` })
+        modelOptions.push({ value: key, disabled: true, label: `${draft.provider}/${draft.model} ${t('unavailable')}` })
       }
       const effortOptions = [{ value: '', label: t('modelDefault') }]
         .concat(efforts.map(e => ({ value: e.id, label: e.name })))
-      if (draft.reasoningEffort && !efforts.some(e => e.id === draft.reasoningEffort)) {
-        effortOptions.push({ value: draft.reasoningEffort, label: `${draft.reasoningEffort} ${t('unavailable')}` })
+      if (missingEffort) {
+        effortOptions.push({ value: draft.reasoningEffort, disabled: true, label: `${draft.reasoningEffort} ${t('unavailable')}` })
       }
       return h('section', { className: 'dma-settings', 'aria-busy': busy },
         header,
@@ -279,11 +305,12 @@ export default {
         h('section', { className: 'dma-settings-group' },
           h('h3', null, t('modelGroup')),
           h('div', { className: 'dma-fields' },
-            h('div', { className: 'dma-field' }, h('span', null, t('selectModel')), h(NativeSelect, {
+            h('div', { className: 'dma-field' }, h('span', null, t('settingsTitle')), h(NativeSelect, {
               value: key,
               options: modelOptions,
               disabled: busy,
-              ariaLabel: t('selectModel'),
+              ariaLabel: t('settingsTitle'),
+              searchLabel: t('searchModels'), noMatches: t('noMatches'),
               onChange: next => { const [provider = '', model = ''] = next ? JSON.parse(next) : []; edit({ provider, model, reasoningEffort: '' }) },
             })),
             hasEffort ? h('div', { className: 'dma-field' }, h('span', null, t('effort')), h(NativeSelect, {
@@ -330,7 +357,7 @@ export default {
         try {
           const value = await op({ action: 'generate', force }, delta => { if (alive.current) setStream(v => v + delta) })
           if (!alive.current || !value) return
-          setData(v => ({ ...v, result: value.result }))
+          setData(v => ({ ...v, result: value.result, cached: value.cached, sourcePreview: value.sourcePreview }))
         } catch (e) {
           if (!alive.current) return
           if (e.name === 'AbortError') setNotice(t('stopped'))
@@ -383,7 +410,7 @@ export default {
       const displayText = phase === 'generating' ? stream : result?.text
       const status = phase === 'loading' ? t('loading') : phase === 'generating' ? t('generating') : saving ? t('saving') : notice
       const route = result ?? data?.source?.route
-      const modelMeta = route?.model ? [route.model, route.reasoningEffort].filter(Boolean).join(' · ') : ''
+      const modelMeta = route?.model ? [result && t(data.cached ? 'tvCached' : 'tvGenerated'), route.provider, route.model, route.reasoningEffort].filter(Boolean).join(' · ') : ''
       const footer = showSettings ? undefined : (
         phase === 'generating'
           ? h(Button, { variant: 'primary', size: 'sm', icon: h(IconStopFillRegular, { size: 14 }), onClick: () => active.current?.abort() }, t('stop'))
@@ -490,6 +517,7 @@ export default {
     function MessageActionsToolRow({ phase, block, inspect, useDisclosure }) {
       useLocale()
       const { expanded, toggle } = useDisclosure()
+      const [technicalOpen, setTechnicalOpen] = React.useState(false)
       const settled = phase === 'result' && block && 'kind' in block
       const call = settled ? block.call : block
       let args = {}
@@ -512,15 +540,20 @@ export default {
         : action === 'inspect' ? t('tvInspectReply')
           : action === 'get_settings' ? t('tvGetSettings')
             : action === 'save_settings' ? t('tvSaveSettings') : ''
-      const model = payload?.result?.model ?? payload?.source?.route?.model ?? payload?.settings?.model ?? payload?.model ?? args.model
-      const modelLabel = model === '' ? t('followOriginal') : typeof model === 'string' ? model : ''
-      const summary = state === 'stopped' ? status
-        : state === 'error' ? text.trim().split('\n', 1)[0] || status
-          : [operation, modelLabel].filter(Boolean).join(' · ')
-      const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
-      const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
-      const expandable = state !== 'preparing' && Boolean(inputText || outputText)
+      const result = payload?.result
+      const route = result ?? payload?.source?.route ?? payload?.settings ?? args
+      const modelLabel = route.model === '' ? t('followOriginal')
+        : typeof route.model === 'string' ? [route.provider, route.model, route.reasoningEffort].filter(Boolean).join(' · ') : ''
+      const source = payload?.sourcePreview ?? payload?.source?.message
+      const preview = typeof source === 'string' ? source.trim().replace(/\s+/g, ' ').replace(/^(.{100}).+$/u, '$1…') : ''
+      const cached = action === 'inspect' && state === 'ok'
+        ? t(result ? 'tvCached' : 'tvNoResult')
+        : typeof payload?.cached === 'boolean' ? t(payload.cached ? 'tvCached' : 'tvGenerated') : ''
+      const summary = [state === 'stopped' || state === 'error' ? status : '', operation, cached, preview, modelLabel].filter(Boolean).join(' · ')
+      const expandable = state !== 'preparing' && Boolean(Object.keys(args).length || text)
       const open = expanded && expandable
+      const inputText = open && technicalOpen && Object.keys(args).length ? JSON.stringify(args, null, 2) : ''
+      const outputText = open && technicalOpen && payload !== null ? JSON.stringify(payload, null, 2) : text
       return h('div', { className: 'dma-tv', 'data-inspect-scope': '', 'data-tool': 'message_actions', 'data-state': state },
         status && status !== summary ? h('span', {
           style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' },
@@ -541,14 +574,27 @@ export default {
               h(TextShimmer, null, summary))),
         },
         open ? h('div', { className: 'dma-tv-body' },
-          h('div', { className: 'dma-tv-io' },
-            inputText ? h('div', { className: 'dma-tv-io-sec' },
-              h('span', { className: 'dma-tv-io-label' }, t('tvInput')),
-              h('span', { className: 'dma-tv-io-text' }, inputText)) : null,
-            inputText && outputText ? h('span', { className: 'dma-tv-io-div', 'aria-hidden': true }) : null,
-            outputText ? h('div', { className: 'dma-tv-io-sec' },
-              h('span', { className: 'dma-tv-io-label' }, t('tvOutput')),
-              h('span', { className: 'dma-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
+          preview ? h('p', { className: 'dma-note' }, `${t('tvOriginal')}: ${preview}`) : null,
+          cached || modelLabel ? h('p', { className: 'dma-note' }, [cached, modelLabel].filter(Boolean).join(' · ')) : null,
+          typeof result?.text === 'string' ? h(Markdown, { text: result.text }) : null,
+          h(DisclosureRow, {
+            icon: h(IconChevronDownOutlineRegular, { size: 14 }),
+            title: t('tvDetails'),
+            open: technicalOpen,
+            expandable: true,
+            expandOnRowClick: true,
+            previewChevron: true,
+            keepContentWhenOpen: true,
+            onToggle: () => setTechnicalOpen(current => !current),
+          },
+            technicalOpen ? h('div', { className: 'dma-tv-io' },
+              inputText ? h('div', { className: 'dma-tv-io-sec' },
+                h('span', { className: 'dma-tv-io-label' }, t('tvInput')),
+                h('span', { className: 'dma-tv-io-text' }, inputText)) : null,
+              inputText && outputText ? h('span', { className: 'dma-tv-io-div', 'aria-hidden': true }) : null,
+              outputText ? h('div', { className: 'dma-tv-io-sec' },
+                h('span', { className: 'dma-tv-io-label' }, t('tvOutput')),
+                h('span', { className: 'dma-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null) : null),
           inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
     }
 

@@ -61,6 +61,9 @@ window.__ModuleLoader__.load({
       stopped: 'Stopped',
       inspect: 'Inspect',
       output: 'OUT',
+      originalPrompt: 'Original prompt',
+      locateImage: 'Show image',
+      manualCopy: 'Couldn’t copy. Select and copy the path below.',
       revisedPrompt: 'Prompt used',
       openFile: 'Open image file',
       copyPath: 'Copy path',
@@ -98,6 +101,9 @@ window.__ModuleLoader__.load({
       stopped: '已中止',
       inspect: '查看',
       output: '输出',
+      originalPrompt: '原始提示词',
+      locateImage: '定位成品',
+      manualCopy: '复制失败，请选择下方路径手动复制。',
       revisedPrompt: '实际提示词',
       openFile: '打开图片文件',
       copyPath: '复制路径',
@@ -163,6 +169,16 @@ window.__ModuleLoader__.load({
 
     const KINDS = ['openai', 'grok']
     const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+    const imageTopic = prompt => {
+      if (typeof prompt !== 'string') return ''
+      const subject = prompt.match(/^\s*(?:主题|主体|subject|topic)\s*[:：]\s*([^\n]+)/im)?.[1] ?? prompt
+      const text = subject.trim()
+        .replace(/^(?:(?:please\s+)?(?:draw|generate|create|render)\s+(?:(?:an?\s+)?(?:image|photo|picture|illustration)\s+of\s+)?|(?:请)?(?:画|绘制|生成)(?:一[张幅个])?[:：]?)\s*/i, '')
+        .replace(/\s+/g, ' ').trim()
+      const phrase = text.split(/[。；;!?！？]|\.\s/, 1)[0] || text
+      const chars = Array.from(phrase)
+      return chars.length > 48 ? chars.slice(0, 48).join('').trimEnd() + '…' : phrase
+    }
     const firstLine = text => {
       if (typeof text !== 'string') return ''
       const index = text.indexOf('\n')
@@ -307,28 +323,75 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'image-gen: dictionaries')
         const t = ctx.locale.bind(NS)
 
+        const targets = new Map()
+        const listeners = new Map()
+        const subscribe = (keys, listener) => {
+          for (const key of keys) {
+            if (!listeners.has(key)) listeners.set(key, new Set())
+            listeners.get(key).add(listener)
+          }
+          return () => {
+            for (const key of keys) {
+              const group = listeners.get(key)
+              group?.delete(listener)
+              if (!group?.size) listeners.delete(key)
+            }
+          }
+        }
+        const targetKey = (sessionId, image) => [sessionId, image.path, image.attachment?.attachmentId].join(SEP)
+        function TailChip({ image, target, openFile }) {
+          const ref = React.useRef(null)
+          React.useLayoutEffect(() => {
+            if (!target) return undefined
+            const node = ref.current
+            if (!node) return undefined
+            targets.set(target, node)
+            for (const notify of listeners.get(target) ?? []) notify()
+            return () => {
+              if (targets.get(target) !== node) return
+              targets.delete(target)
+              for (const notify of listeners.get(target) ?? []) notify()
+            }
+          }, [target])
+          const label = `${t('openFile')}: ${image.path}`
+          return h(Tooltip, { label, side: 'top', portal: true },
+            h('button', {
+              ref,
+              type: 'button',
+              className: 'ig-tail-chip',
+              'aria-label': label,
+              onClick: () => openFile(image.path),
+            }, h(FileTypeIcon, { path: image.path, size: 12 }), h('span', null, baseName(image.path))))
+        }
+
         function ImageRow({ toolName, phase, block, cwd, home, sessionId, openFile, loadImage, inspect, renderSlot, useDisclosure, useContextMenu }) {
           const { expanded, toggle } = useDisclosure()
           const { getTriggerProps } = useContextMenu()
           const parsed = parseImageBlock(phase, block)
           const title = toolName === 'grok_image' ? t('rowGrok') : t('rowOpenai')
           const running = parsed.state === 'preparing' || parsed.state === 'running'
-          const gallery = parsed.images.filter(image => isRecord(image.attachment)).map(image => ({ attachment: image.attachment }))
-          const hasBody = (parsed.state === 'ok' && parsed.images.length > 0) || (parsed.state === 'error' && parsed.text.length > 0)
+          const attached = parsed.images.filter(image => isRecord(image.attachment))
+          const gallery = attached.map(image => ({ attachment: image.attachment }))
+          const hasBody = (!running && Boolean(parsed.prompt)) || parsed.images.length > 0 || (parsed.state === 'error' && parsed.text.length > 0)
+          const keys = attached.map(image => targetKey(sessionId, image))
+          const hasTail = () => keys.length > 0 && keys.every(key => targets.has(key))
+          const inTail = React.useSyncExternalStore(listener => subscribe(keys, listener), hasTail)
           const open = expanded && hasBody
           const sawPending = React.useRef(parsed.state !== 'ok')
-          const [copied, setCopied] = React.useState(-1)
+          const [copy, setCopy] = React.useState(null)
+          const [promptOpen, setPromptOpen] = React.useState(false)
           const autoOpen = sawPending.current && parsed.state === 'ok' && parsed.images.length > 0
           React.useEffect(() => {
             if (!autoOpen) return
             sawPending.current = false
-            if (!expanded) toggle()
+            if (!expanded && !hasTail()) toggle()
           }, [autoOpen])
-          const copyPath = (path, index) => {
-            void copyToClipboard(path).then(ok => { if (ok) setCopied(index) })
+          const copyPath = async path => {
+            const ok = await copyToClipboard(path).catch(() => false)
+            setCopy({ path, ok })
           }
 
-          let summary = firstLine(parsed.prompt)
+          let summary = imageTopic(parsed.prompt)
           if (parsed.state === 'stopped') summary = t('stopped')
           else if (parsed.state === 'error' && parsed.text) summary = firstLine(parsed.text)
           const countLabel = parsed.state === 'ok' && parsed.images.length > 0
@@ -349,29 +412,47 @@ window.__ModuleLoader__.load({
               collapsedContent: parsed.state === 'preparing' ? null : h(React.Fragment, null,
                 summary ? h(React.Fragment, null,
                   h('span', { className: 'ig-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                  h('span', { className: `ig-summary${parsed.state === 'error' ? ' ig-err' : parsed.state === 'stopped' ? ' ig-stop' : ''}` },
+                  h('span', { className: `ig-summary${parsed.state === 'error' ? ' ig-err' : parsed.state === 'stopped' ? ' ig-stop' : ''}`, title: summary },
                     h(TextShimmer, null, summary))) : null,
-                countLabel ? h(TextShimmer, { className: 'ig-suffix' }, summary ? `· ${countLabel}` : countLabel) : null),
+                countLabel ? h(TextShimmer, { className: 'ig-suffix' }, summary ? `· ${countLabel}` : countLabel) : null,
+                parsed.model ? h('span', { className: 'ig-suffix ig-model', title: parsed.model }, '· ', parsed.model) : null),
             },
             open ? h('div', { className: 'ig-body' },
+              parsed.model ? h('div', { className: 'ig-revised' },
+                h('span', { className: 'ig-revised-label' }, t('model')), parsed.model) : null,
+              parsed.prompt ? h(DisclosureRow, {
+                title: t('originalPrompt'),
+                open: promptOpen,
+                expandable: true,
+                expandOnRowClick: true,
+                onToggle: () => setPromptOpen(value => !value),
+              }, promptOpen ? h('div', { className: 'ig-revised' }, parsed.prompt) : null) : null,
               parsed.images.length > 0 ? h('div', { className: 'ig-image-body' },
-                gallery.length > 0 && renderSlot && loadImage
+                !inTail && gallery.length > 0 && renderSlot && loadImage
                   ? renderSlot(`image-gen.${toolName}.images`, { images: gallery, loadImage, align: 'start' })
                   : null,
                 h('div', { className: 'ig-meta-list' },
                   parsed.images.map((image, index) => {
                     const dims = formatDimensions(image)
-                    const fileLabel = `${t('openFile')}: ${image.path}`
+                    const locate = inTail && image.attachment
+                    const copied = copy?.path === image.path && copy.ok
+                    const fileLabel = `${t(locate ? 'locateImage' : 'openFile')}: ${image.path}`
                     const fileLink = h('button', {
                       type: 'button',
                       className: 'ig-file-link',
                       title: Tooltip ? undefined : fileLabel,
                       'aria-label': fileLabel,
                       ...getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: image.path } })),
-                      onClick: event => { event.stopPropagation(); openFile(image.path) },
+                      onClick: event => {
+                        event.stopPropagation()
+                        const target = locate && targets.get(targetKey(sessionId, image))
+                        if (!target?.isConnected) return openFile(image.path)
+                        target.scrollIntoView({ block: 'center', inline: 'nearest' })
+                        target.focus({ preventScroll: true })
+                      },
                     },
                     h(FileTypeIcon, { path: image.path, size: 14 }),
-                    h('span', { className: 'ig-file-path' }, shortPath(image.path, cwd, home)),
+                    h('span', { className: 'ig-file-path', title: image.path }, locate ? t('locateImage') : shortPath(image.path, cwd, home)),
                     dims ? h('span', { className: 'ig-file-size' }, dims) : null)
                     return h('div', { key: `${image.path}:${index}`, className: 'ig-meta-item' },
                       h('div', { className: 'ig-meta-line' },
@@ -381,9 +462,16 @@ window.__ModuleLoader__.load({
                             variant: 'outline',
                             size: 'sm',
                             className: 'ig-copy',
-                            icon: h(copied === index ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 12 }),
-                            onClick: event => { event.stopPropagation(); copyPath(image.path, index) },
-                          }, copied === index ? t('copiedPath') : t('copyPath')))),
+                            icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 12 }),
+                            onClick: event => { event.stopPropagation(); void copyPath(image.path) },
+                          }, copied ? t('copiedPath') : t('copyPath')))),
+                      copy?.path === image.path && !copy.ok ? h('label', { className: 'ig-manual' },
+                        h('span', { role: 'status' }, t('manualCopy')),
+                        h('input', {
+                          readOnly: true, value: image.path,
+                          onFocus: event => event.currentTarget.select(),
+                          onClick: event => { event.stopPropagation(); event.currentTarget.select() },
+                        })) : null,
                       image.revisedPrompt ? h('div', { className: 'ig-revised' },
                         h('span', { className: 'ig-revised-label' }, t('revisedPrompt')),
                         image.revisedPrompt) : null)
@@ -408,24 +496,19 @@ window.__ModuleLoader__.load({
 
         if (ctx.uiConversation?.events?.register) {
           ctx.effect(() => ctx.uiConversation.events.register(imageGenTurnDefinition), 'image-gen: turn data')
-          function ImageTurnTail({ turn, seq, openFile, renderSlot, loadImage }) {
+          function ImageTurnTail({ sessionId, turn, seq, openFile, renderSlot, loadImage }) {
             const images = selectTurnImages({ turn, seq })
             if (images.length === 0) return null
             const gallery = images.map(image => ({ attachment: image.attachment }))
+            const preview = renderSlot && loadImage ? renderSlot('image-gen.tail.images', { images: gallery, loadImage, align: 'start' }) : null
             return h('div', { className: 'ig-tail', 'aria-label': t('generatedHeading') },
-              renderSlot && loadImage ? renderSlot('image-gen.tail.images', { images: gallery, loadImage, align: 'start' }) : null,
+              preview,
               h('div', { className: 'ig-tail-files' },
-                images.map((image, index) => h(Tooltip, {
+                images.map((image, index) => h(TailChip, {
                   key: `${image.path}:${index}`,
-                  label: `${t('openFile')}: ${image.path}`,
-                  side: 'top',
-                  portal: true,
-                }, h('button', {
-                  type: 'button',
-                  className: 'ig-tail-chip',
-                  'aria-label': `${t('openFile')}: ${image.path}`,
-                  onClick: () => openFile(image.path),
-                }, h(FileTypeIcon, { path: image.path, size: 12 }), h('span', null, baseName(image.path)))))))
+                  image, openFile,
+                  target: preview && sessionId ? targetKey(sessionId, image) : null,
+                }))))
           }
           ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
             name: 'conversation.chat.turnTail',
@@ -433,6 +516,7 @@ window.__ModuleLoader__.load({
             order: 15,
             locale: NS,
             inject: sessionId => ({
+              sessionId,
               loadImage: attachment => ctx.uiConversation.imageUrl(sessionId, attachment),
             }),
             children: { 'image-gen.tail.images': { kind: 'single', scope: 'session' } },
@@ -479,7 +563,7 @@ window.__ModuleLoader__.load({
               'aria-expanded': shown,
               onClick: () => setOpen(prev => !prev),
             },
-            h('span', { className: 'ig-select-label' }, displayLabel),
+            h('span', { className: 'ig-select-label', title: displayLabel }, displayLabel),
             h(IconChevronDownOutlineRegular, { size: 14, className: 'ig-select-chev', 'aria-hidden': true })),
           })
         }
@@ -622,7 +706,7 @@ window.__ModuleLoader__.load({
           id: NS,
         }, SettingsIcon))
       },
-      _internal: { parseImageBlock, imageGenTurnDefinition, selectTurnImages },
+      _internal: { parseImageBlock, imageGenTurnDefinition, selectTurnImages, imageTopic },
     }
   },
   meta: () => ({
@@ -650,7 +734,7 @@ label.ig-row:has(:disabled){cursor:default}
 .ig-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ig-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
 @media (max-width:767px){.ig-header{flex-wrap:wrap}.ig-row{grid-template-columns:minmax(0,1fr);gap:6px}}
-@media (pointer:coarse){.ig button:not([role=switch]),label.ig-row{min-height:44px}.ig-settings-card input,.ig-select-btn.ig-select-btn{font-size:16px}.ig-settings-card input{min-height:44px}.ig-copy.ig-copy,.ig-tail-chip,.ig-file-link{min-height:36px;height:auto}}
+@media (pointer:coarse){.ig button:not([role=switch]),label.ig-row{min-height:44px}.ig-settings-card input,.ig-select-btn.ig-select-btn{font-size:16px}.ig-settings-card input{min-height:44px}}
 .ig-card{display:flex;flex-direction:column}
 .ig-tool-row{min-width:0}
 .ig-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-caption)}
@@ -658,19 +742,22 @@ label.ig-row:has(:disabled){cursor:default}
 .ig-summary.ig-err{color:var(--dsw-alias-state-error-primary)}
 .ig-summary.ig-stop{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 .ig-suffix{flex:none;margin-left:4px;white-space:nowrap;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.ig-model{flex:0 1 auto;min-width:0;max-width:35%;overflow:hidden;text-overflow:ellipsis}
 .ig-body{display:flex;flex-direction:column;min-width:0}
+.ig-manual{display:flex;flex-direction:column;gap:4px;min-width:0;color:var(--dsw-alias-state-error-primary)}
+.ig-manual input{min-width:0;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font:inherit;user-select:text}
 .ig-image-body{margin:4px 0 4px 4px}
 .ig-meta-list{margin-top:4px;display:flex;flex-direction:column;gap:4px;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-tertiary)}
 .ig-meta-item{display:flex;flex-direction:column;gap:2px}
-.ig-meta-line{display:flex;align-items:center;gap:8px;min-width:0}
+.ig-meta-line{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 .ig-meta-line .ig-file-link{min-width:0}
 .ig-copy.ig-copy{flex:none;height:22px;padding:0 8px;font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .ig-file-link{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}
 .ig-file-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.ig-file-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ig-file-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ig-file-size{flex:none;color:var(--dsw-alias-label-caption)}
 @media (hover:hover){.ig-file-link:hover{color:var(--dsw-alias-label-primary)}.ig-file-link:hover .ig-file-path{text-decoration:underline;text-underline-offset:3px}}
-.ig-revised{margin-top:2px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13);overflow-wrap:anywhere}
+.ig-revised{white-space:pre-wrap;margin-top:2px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13);overflow-wrap:anywhere}
 .ig-revised-label{color:var(--dsw-alias-label-caption);margin-right:6px}
 .ig-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .ig-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
@@ -680,9 +767,10 @@ label.ig-row:has(:disabled){cursor:default}
 .ig-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-state-error-primary)}
 .ig-tail{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .ig-tail-files{display:flex;flex-wrap:wrap;gap:6px}
-.ig-tail-chip{display:inline-flex;align-items:center;gap:5px;max-width:300px;height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer}
-.ig-tail-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.ig-tail-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ig-tail-chip{display:inline-flex;align-items:center;gap:5px;max-width:min(100%,300px);height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer}
+.ig-tail-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ig-tail-chip:focus{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media (pointer:coarse){.ig-copy.ig-copy,.ig-tail-chip,.ig-file-link{min-height:36px;height:auto}.ig-manual input{min-height:36px;font-size:16px}}
 @media (hover:hover){.ig-tail-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
 ` },
     },

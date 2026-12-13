@@ -5,7 +5,6 @@ window.__ModuleLoader__.load({
     let primitives = null
     try { primitives = require('@deepseek-ai/dsh-client-ui-primitives') } catch {}
     const h = React.createElement
-    const copyToClipboard = text => primitives.writeClipboard(text)
     const KEY = 'dsh-canvas'
     const NS = 'canvas'
     const VIEWS = ['preview', 'source', 'history', 'inspect']
@@ -19,12 +18,10 @@ window.__ModuleLoader__.load({
         aiHint: 'Allow the agent to create and edit canvases in this session',
         newCanvas: 'New',
         newTitle: 'New Canvas',
-        create: 'Create',
         cancel: 'Cancel',
         more: 'More actions',
         manageAll: 'Manage all canvases ({n})',
         rename: 'Rename',
-        renamed: 'Renamed',
         duplicate: 'Duplicate',
         duplicated: 'Duplicated',
         select: 'Select',
@@ -36,26 +33,15 @@ window.__ModuleLoader__.load({
         search: 'Filter canvases',
         noMatch: 'No matches.',
         justNow: 'just now',
-        format: 'Format',
         tplStarter: 'React Starter',
         tplRadar: 'Repo Radar',
         tplHtml: 'HTML Prototype',
         tplSvg: 'SVG Diagram',
-        nameLabel: 'Name',
-        nameTaken: 'Name already exists.',
-        confirmDeleteN: 'Delete {n} canvases from disk?',
-        moreN: '+{n} more',
         deletedN: 'Deleted {n} canvas(es)',
         undo: 'Undo',
+        undoLimit: 'Not enough undo space. Delete fewer files or retry in five minutes.',
         restored: 'Restored',
-        discard: 'Discard',
-        discardTitle: 'Discard unsaved edits?',
-        discardBody: 'Your edits have not been saved.',
-        discardGo: 'Discard & Continue',
-        diskChanged: 'File changed on disk.',
-        compareDisk: 'Compare with disk',
         reload: 'Reload',
-        stateReset: 'State reset',
         refresh: 'Refresh',
         openFile: 'Open file',
         splitView: 'Split view',
@@ -68,29 +54,7 @@ window.__ModuleLoader__.load({
         source: 'Source',
         history: 'History',
         inspect: 'Diagnostics',
-        save: 'Save changes',
-        saving: 'Saving…',
-        copy: 'Copy',
         delete: 'Delete',
-        deleteTitle: 'Delete Canvas',
-        confirmDelete: 'Delete {name} from disk?',
-        deleteWarning: 'This permanently removes the file from disk.',
-        restore: 'Restore',
-        restoreTitle: 'Restore Rev {n}?',
-        restoreBody: 'Overwrites the canvas file on disk with revision {n}.',
-        restoreBodyDirty: 'Overwrites the canvas file on disk with revision {n} and discards unsaved edits.',
-        resetState: 'Reset state',
-        resetStateTitle: 'Reset canvas state?',
-        resetStateBody: 'Permanently clears saved interaction state.',
-        patchDataTitle: 'Modify local data?',
-        patchDataBody: 'Canvas wants to modify local workspace/bot data on disk.',
-        patchDataGo: 'Modify',
-        sendSessionTitle: 'Send to session?',
-        sendSessionBody: 'Canvas wants to send a message and run this session.',
-        sendSessionGo: 'Send',
-        triggerSchedTitle: 'Run scheduled task?',
-        triggerSchedBody: 'Canvas wants to run this scheduled job immediately.',
-        triggerSchedGo: 'Run now',
         askFix: 'Draft a fix request',
         noWorkspace: 'This session has no workspace directory yet.',
         emptyTitle: 'No canvases yet',
@@ -103,18 +67,15 @@ window.__ModuleLoader__.load({
         tsErrors: '{n} errors',
         typeWarnings: '{n} type warnings',
         lastPreview: 'Showing runnable revision {n}.',
-        noDiagnostics: 'No problems found.',
-        persistedState: 'Saved interactions',
-        noState: 'No saved interactions yet.',
         revLabel: 'Rev {n}',
         activeCount: '{n} canvases',
         dockOpen: 'Open Canvas panel',
-        unsaved: 'Unsaved edits',
         diff: 'Diff',
         actionNotice: 'Copied to clipboard',
-        dataPatched: 'Updated data file',
-        sessionSent: 'Message sent to session',
-        scheduleTriggered: 'Triggered scheduled task',
+        paste: 'Copied. Paste into the chat draft.',
+        copyFailed: 'Copy failed. Try again.',
+        retry: 'Retry',
+        dockError: 'Could not load Canvas controls.',
         iteratePlaceholder: 'What would you like to change?',
         insertedToChat: 'Inserted into chat draft',
         draftUnavailable: 'The chat draft cannot be edited right now.',
@@ -135,12 +96,10 @@ window.__ModuleLoader__.load({
         aiHint: '允许智能体在当前会话创建和修改画布',
         newCanvas: '新建',
         newTitle: '新建画布',
-        create: '创建',
         cancel: '取消',
         more: '更多操作',
         manageAll: '管理画布（{n}）',
         rename: '重命名',
-        renamed: '已重命名',
         duplicate: '创建副本',
         duplicated: '已复制',
         select: '批量管理',
@@ -152,26 +111,15 @@ window.__ModuleLoader__.load({
         search: '筛选画布',
         noMatch: '无匹配画布',
         justNow: '刚刚',
-        format: '格式',
         tplStarter: 'React 入门',
         tplRadar: '仓库雷达',
         tplHtml: 'HTML 原型',
         tplSvg: 'SVG 图示',
-        nameLabel: '名称',
-        nameTaken: '名称已存在',
-        confirmDeleteN: '从磁盘删除 {n} 个画布？',
-        moreN: '另有 {n} 个',
         deletedN: '已删除 {n} 个画布',
         undo: '撤销',
+        undoLimit: '撤销空间不足，请减少删除数量或五分钟后重试。',
         restored: '已恢复',
-        discard: '放弃改动',
-        discardTitle: '放弃未保存改动？',
-        discardBody: '改动尚未保存。',
-        discardGo: '放弃并继续',
-        diskChanged: '文件已在磁盘上变更',
-        compareDisk: '对比磁盘最新版',
         reload: '重新加载',
-        stateReset: '状态已重置',
         refresh: '刷新',
         openFile: '打开文件',
         splitView: '分屏布局',
@@ -184,29 +132,7 @@ window.__ModuleLoader__.load({
         source: '源码',
         history: '历史',
         inspect: '诊断',
-        save: '保存改动',
-        saving: '保存中…',
-        copy: '复制',
         delete: '删除',
-        deleteTitle: '删除画布',
-        confirmDelete: '确定从磁盘删除 {name}？',
-        deleteWarning: '将从磁盘移除该文件。',
-        restore: '恢复此版本',
-        restoreTitle: '恢复版本 {n}？',
-        restoreBody: '用版本 {n} 覆盖磁盘画布文件。',
-        restoreBodyDirty: '用版本 {n} 覆盖磁盘文件并丢弃未保存改动。',
-        resetState: '重置状态',
-        resetStateTitle: '重置画布状态？',
-        resetStateBody: '永久清除已保存的交互状态。',
-        patchDataTitle: '修改本地数据？',
-        patchDataBody: '画布请求修改本地磁盘数据。',
-        patchDataGo: '允许修改',
-        sendSessionTitle: '发送到会话？',
-        sendSessionBody: '画布请求向此会话发消息并运行。',
-        sendSessionGo: '发送',
-        triggerSchedTitle: '运行定时任务？',
-        triggerSchedBody: '画布请求立即运行此定时任务。',
-        triggerSchedGo: '立即运行',
         askFix: '起草修复请求',
         noWorkspace: '当前会话还没有关联工作区目录。',
         emptyTitle: '暂无画布',
@@ -219,18 +145,15 @@ window.__ModuleLoader__.load({
         tsErrors: '{n} 处错误',
         typeWarnings: '{n} 条类型警告',
         lastPreview: '当前显示可运行的修订 {n}。',
-        noDiagnostics: '没有发现问题。',
-        persistedState: '已保存的交互状态',
-        noState: '尚无已保存的交互状态。',
         revLabel: '版本 {n}',
         activeCount: '{n} 个画布',
         dockOpen: '打开画布面板',
-        unsaved: '有未保存改动',
         diff: '对比改动',
         actionNotice: '已复制到剪贴板',
-        dataPatched: '已更新数据文件',
-        sessionSent: '已发送消息到目标会话',
-        scheduleTriggered: '已触发定时任务',
+        paste: '已复制，请粘贴到聊天草稿',
+        copyFailed: '复制失败，请重试',
+        retry: '重试',
+        dockError: '画布控件加载失败',
         iteratePlaceholder: '希望怎样调整这张画布？',
         insertedToChat: '已填入聊天草稿',
         draftUnavailable: '暂时无法编辑聊天草稿。',
@@ -496,7 +419,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!needed || mod) return
         let alive = true
-        dockChunk.load().then(m => { if (alive) setMod(m) }, () => {})
+        dockChunk.load().then(m => { if (alive) setMod(m) }, () => { if (alive) setMod({ retry: () => setMod(null) }) })
         return () => { alive = false }
       }, [needed, mod])
       return mod
@@ -527,7 +450,7 @@ window.__ModuleLoader__.load({
     async function readJsonResponse(response) {
       let data = null
       try { data = await response.json() } catch {}
-      if (!response.ok) throw new Error(data?.message ?? `HTTP ${response.status}`)
+      if (!response.ok) throw Object.assign(new Error(data?.message ?? `HTTP ${response.status}`), { code: data?.code, conflicts: data?.conflicts })
       if (!data || typeof data !== 'object') throw new Error(`HTTP ${response.status}`)
       return data
     }
@@ -1162,11 +1085,10 @@ window.__ModuleLoader__.load({
           const n = canvases.length
 
           const [view, setView] = React.useState('preview')
-          const [draft, setDraft] = React.useState('')
-          const [dirty, setDirty] = React.useState(false)
-          const [diskChanged, setDiskChanged] = React.useState(false)
+          const [drafts, setDrafts] = React.useState({})
           const [saving, setSaving] = React.useState(false)
-          const [busy, setBusy] = React.useState(false)
+          const [running, setBusy] = React.useState(false)
+          const busy = running || saving
           const [runtimeErr, setRuntimeErr] = React.useState('')
           const [toast, setToast] = React.useState(null)
           const [initialCompare, setInitialCompare] = React.useState(null)
@@ -1182,23 +1104,34 @@ window.__ModuleLoader__.load({
           const [menuOpen, setMenuOpen] = React.useState(false)
           const [dialog, setDialog] = React.useState(null)
           const [actionQueue, setActionQueue] = React.useState([])
-          const [undo, setUndo] = React.useState(null)
+          const [batches, setBatches] = React.useState([])
           const [iterateText, setIterateText] = React.useState('')
           const liveDataRef = React.useRef(null)
           const framePortRef = React.useRef(null)
           const toastSeqRef = React.useRef(0)
-          const seenRef = React.useRef({ path: '', source: '' })
+          const lock = React.useRef(false)
           const handledNavigation = React.useRef(null)
 
-          const summary = canvases.find(c => c.path === snapshot.activePath) ?? canvases[0] ?? null
+          const owner = `${sessionId}:${snapshot.cwd}`
+          const edit = drafts[owner]
+          const setEdit = fn => setDrafts(prev => ({ ...prev, [owner]: fn(prev[owner]) }))
+          const dirty = !!edit && !edit.saved
+          const summary = canvases.find(c => c.path === (dirty ? edit.path : snapshot.activePath)) ?? (dirty ? edit.original : canvases[0])
           const [detail, setDetail] = React.useState(null)
           const [detailError, setDetailError] = React.useState('')
-          const owner = `${sessionId}:${snapshot.cwd}`
+          const [detailAttempt, retryDetail] = React.useState(0)
           const active = summary && detail?.path === summary.path && detail.owner === owner
             ? { ...detail, state: summary.state, stateVersion: summary.stateVersion }
-            : null
+            : dirty ? edit.original : null
+          const draft = edit && edit.path === active?.path ? edit.source : active?.source
           React.useEffect(() => {
-            if (!visible || (active && active.revision === summary.revision && active.mtimeMs === summary.mtimeMs)) return
+            if (edit?.saved && (edit.path !== summary?.path ||
+              (active && active.digest === summary?.digest && (active.digest === edit.saved || active.digest !== edit.baseDigest || active.mtimeMs !== edit.original.mtimeMs)))) {
+              setEdit(prev => prev === edit ? null : prev)
+            }
+          }, [edit, active?.digest, active?.mtimeMs, summary?.path, summary?.digest])
+          React.useEffect(() => {
+            if (!visible || (active && active.digest === summary.digest && active.revision === summary.revision && active.mtimeMs === summary.mtimeMs)) return
             let current = true
             setDetailError('')
             liveDataRef.current = null
@@ -1213,13 +1146,13 @@ window.__ModuleLoader__.load({
               }).catch(err => { if (current) setDetailError(err.message) })
             } else setDetail(null)
             return () => { current = false }
-          }, [visible, op, owner, summary?.path, summary?.revision, summary?.mtimeMs])
+          }, [visible, op, owner, summary?.path, summary?.revision, summary?.digest, summary?.mtimeMs, detailAttempt])
           const showManager = managing && n > 0
-          const flash = React.useCallback((text, tone = 'success') => {
+          const flash = React.useCallback((text, tone = 'error', action) => {
             if (!text) return
-            setToast({ id: ++toastSeqRef.current, text: String(text), tone })
+            setToast({ id: ++toastSeqRef.current, text: String(text), tone, action })
           }, [])
-          const guard = fn => { if (dirty) setDialog({ type: 'discard', onConfirm: fn }); else fn() }
+          const guard = fn => { if (busy) return; if (dirty) setDialog({ type: 'discard', onConfirm: fn }); else fn() }
           const ago = ms => {
             const s = (Date.now() - Number(ms)) / 1000
             if (!ms || !(s >= 0)) return ''
@@ -1232,11 +1165,6 @@ window.__ModuleLoader__.load({
             return () => clearTimeout(id)
           }, [toast])
 
-          React.useEffect(() => {
-            if (!undo || primitives?.Toast) return undefined
-            const id = setTimeout(() => setUndo(null), 10000)
-            return () => clearTimeout(id)
-          }, [undo])
 
           React.useEffect(() => {
             setSelected(prev => {
@@ -1276,55 +1204,36 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             const navigation = tab?.navigation
-            if (!visible || !navigation || handledNavigation.current === navigation.revision) return
+            if (!visible || busy || !navigation || handledNavigation.current === navigation.revision) return
             handledNavigation.current = navigation.revision
             const cmp = navigation.params?.compare
             const targetPath = navigation.params?.path
             switchTo(targetPath, cmp ? () => openDiff(cmp.fromRev, cmp.toRev, targetPath) : undefined)
-          }, [visible, tab?.navigation?.revision])
+          }, [visible, busy, tab?.navigation?.revision])
 
           React.useEffect(() => {
-            const seen = seenRef.current
-            seenRef.current = { path: active?.path ?? '', source: active?.source ?? '' }
-            if (!active) {
-              setDraft('')
-              setDirty(false)
-              setDiskChanged(false)
-              setInitialCompare(prev => (prev?.path ? prev : null))
-              setRuntimeErr('')
-              setActionQueue([])
-              return
-            }
-            if (seen.path !== active.path) {
-              setDraft(active.source)
-              setDirty(false)
-              setDiskChanged(false)
-              setInitialCompare(prev => (prev?.path === active.path ? prev : null))
-              setActionQueue([])
-            } else if (!dirty) {
-              setDraft(active.source)
-            } else if (seen.source !== active.source && active.source !== draft) {
-              setDiskChanged(true)
-            }
-          }, [active?.path, active?.revision, active?.mtimeMs])
+            setInitialCompare(prev => (!active || prev?.path === active.path ? prev : null))
+            setRuntimeErr('')
+            setActionQueue([])
+            setDialog(null)
+          }, [owner, active?.path])
 
           const run = async (fn, ok) => {
+            if (lock.current) return
+            lock.current = true
             setBusy(true)
             try {
               await fn()
-              if (ok) flash(ok)
+              if (ok) flash(ok, 'success')
             } catch (err) {
-              flash(err.message)
+              flash(err.code === 'undo_full' ? t('undoLimit') : err.message, 'error')
             } finally {
+              lock.current = false
               setBusy(false)
             }
           }
 
-          const discardEdits = () => {
-            if (active) setDraft(active.source)
-            setDirty(false)
-            setDiskChanged(false)
-          }
+          const discardEdits = () => setEdit(() => null)
 
           const handleToggle = () => run(() => op({ action: 'toggle', enabled: !snapshot.enabled }))
           const quickCreate = template => run(async () => {
@@ -1338,49 +1247,19 @@ window.__ModuleLoader__.load({
             else go()
           }
           const duplicate = c => guard(() => run(() => op({ action: 'duplicate', path: c.path }), t('duplicated')))
-          const askDelete = targets => setDialog({ type: 'delete', targets })
+          const askDelete = (targets, filtered) => {
+            if (!busy && targets.length) setDialog({ type: 'delete', targets, visible: filtered, key: ++toastSeqRef.current })
+          }
           const pick = c => switchTo(c.path)
 
           const doDelete = targets => run(async () => {
-            const items = []
-            for (const c of targets) {
-              const file = await op({ action: 'detail', path: c.path })
-              items.push({ path: file.path, source: file.source, state: file.state })
-            }
-            await op(items.length === 1 ? { action: 'delete', path: items[0].path } : { action: 'delete', paths: items.map(i => i.path) })
-            if (items.some(i => i.path === active?.path)) {
-              setDirty(false)
-              setRuntimeErr('')
-            }
+            const { deleted, undoToken, expiresAt, failure } = await op({ action: 'delete', paths: targets.map(c => c.path) })
+            if (deleted.includes(active?.path)) discardEdits()
             setDialog(null)
             setBatchMode(false)
             setSelected(new Set())
-            setUndo({ id: ++toastSeqRef.current, items })
+            setBatches(prev => [...prev, { owner, undoToken, expiresAt, n: deleted.length, failure }])
           })
-
-          const handleUndo = () => {
-            const items = undo?.items
-            setUndo(null)
-            if (items) run(async () => {
-              await op({ action: 'restoreDeleted', items })
-              setManaging(false)
-            }, t('restored'))
-          }
-
-          const handleSave = async () => {
-            if (!active) return
-            setSaving(true)
-            try {
-              await op({ action: 'save', path: active.path, source: draft, reason: 'Edited in Canvas' })
-              setDirty(false)
-              setDiskChanged(false)
-              setRuntimeErr('')
-            } catch (err) {
-              flash(err.message)
-            } finally {
-              setSaving(false)
-            }
-          }
 
           const handleRestore = revNumber => setDialog({ type: 'restore', revision: revNumber })
 
@@ -1394,7 +1273,7 @@ window.__ModuleLoader__.load({
                 active.kind === 'react' ? loadRuntime() : Promise.resolve(''),
               ])
               dockMod.exportCanvas(active, runtime, readHostTheme(scheme), liveDataRef.current, SANDBOX_UTILITY_CSS)
-              flash(t('exported'))
+              flash(t('exported'), 'success')
             } catch (err) {
               flash(err.message)
             }
@@ -1404,14 +1283,14 @@ window.__ModuleLoader__.load({
             if (!text || !inputActions) return
             try {
               const span = inputActions.captureInsertion?.() ?? { start: 0, end: 0 }
-              if (inputActions.insertText(text, span) === false) { flash(t('draftUnavailable')); return false }
-              flash(t('insertedToChat'))
+              if (inputActions.insertText(text, span) === false) throw new Error()
+              flash(t('insertedToChat'), 'success')
               requestAnimationFrame(() => {
                 const editor = document.querySelector('[data-composer-card] [contenteditable="true"]') ?? document.querySelector('[data-composer-card] textarea')
                 editor?.focus({ preventScroll: true })
               })
               return true
-            } catch { flash(t('draftUnavailable')); return false }
+            } catch { flash(t('draftUnavailable'), 'error', { label: t('retry'), onClick: () => insertPrompt(text) }); return false }
           }
 
           const handleAskFix = () => {
@@ -1461,11 +1340,15 @@ window.__ModuleLoader__.load({
                 flash(action.text.slice(0, 240), action.tone === 'warning' ? 'warning' : 'success')
               } else if (action.type === 'inspectJson') {
                 setJsonInspect({ title: String(action.title ?? ''), data: action.data })
-              } else if (action.type === 'askInChat' && typeof action.prompt === 'string') {
-                if (inputActions) insertPrompt(action.prompt)
-                else void copyToClipboard(action.prompt).then(ok => { if (ok) flash(t('actionNotice')) })
-              } else if (action.type === 'copyText' && typeof action.text === 'string') {
-                if (await copyToClipboard(action.text)) flash(t('actionNotice'))
+              } else if (action.type === 'askInChat' || action.type === 'copyText') {
+                const ask = action.type === 'askInChat'
+                const value = ask ? action.prompt : action.text
+                if (typeof value !== 'string') return
+                if (ask && inputActions) return insertPrompt(value)
+                let ok = false
+                try { ok = await primitives.writeClipboard(value) } catch {}
+                if (ok) flash(t(ask ? 'paste' : 'actionNotice'), 'success')
+                else flash(t('copyFailed'), 'error', { label: t('retry'), onClick: () => handleAction(action) })
               } else if (
                 (action.type === 'patchData' && typeof action.uri === 'string')
                 || (action.type === 'sendToSession' && typeof action.sessionId === 'string' && typeof action.prompt === 'string')
@@ -1473,7 +1356,8 @@ window.__ModuleLoader__.load({
                 || (action.type === 'confirmAction' && typeof action.title === 'string')
               ) {
                 setFullscreen(false)
-                setActionQueue(prev => (prev.length < 8 ? [...prev, action] : prev))
+                const request = { type: 'action', action, key: ++toastSeqRef.current, source: active }
+                setActionQueue(prev => (prev.length < 8 ? [...prev, request] : prev))
               } else if (action.type === 'openCanvas' && typeof action.path === 'string') {
                 switchTo(action.path)
               }
@@ -1488,7 +1372,7 @@ window.__ModuleLoader__.load({
           const hasErrors = Boolean(active && (active.errorCount > 0 || runtimeErr))
           const warningCount = active?.diagnostics.filter(d => d.severity === 'warning').length ?? 0
 
-          const activeDialog = dialog ?? (actionQueue.length > 0 ? { type: 'action', action: actionQueue[0] } : null)
+          const activeDialog = dialog ?? (actionQueue[0]?.source?.owner === owner ? actionQueue[0] : null)
           const needsDockMod = Boolean(dockMode || fullscreen || view === 'inspect' || view === 'source' || lightbox || jsonInspect || activeDialog)
           const loadedDock = useDockModule(needsDockMod)
 
@@ -1665,7 +1549,7 @@ window.__ModuleLoader__.load({
                   ? h(React.Fragment, null,
                     h('span', { className: 'cv-grow' }, t('selectedCount', { n: selected.size })),
                     textBtn(t(allOn ? 'clearSel' : 'selectAll'), () => setSelected(allOn ? new Set() : new Set(list.map(c => c.path))), { variant: 'ghost' }),
-                    textBtn(t('deleteSelected', { n: selected.size }), () => askDelete(canvases.filter(c => selected.has(c.path))), { danger: true, disabled: busy || selected.size === 0 }),
+                    textBtn(t('deleteSelected', { n: selected.size }), () => askDelete(canvases.filter(c => selected.has(c.path)), list), { danger: true, disabled: busy || selected.size === 0 }),
                     textBtn(t('done'), endBatch, { variant: 'ghost' }))
                   : h(React.Fragment, null,
                     h('span', { className: 'cv-grow' }, t('activeCount', { n })),
@@ -1714,14 +1598,14 @@ window.__ModuleLoader__.load({
 
           const renderModals = () => {
             if (!activeDialog || !loadedDock?.CanvasDialogs) return null
-            const isAction = !dialog && activeDialog.type === 'action'
+            const isAction = activeDialog.type === 'action'
             const dismiss = () => {
               if (isAction) {
                 const act = activeDialog.action
                 if (act?.type === 'confirmAction' && act.id) {
                   framePortRef.current?.postMessage({ type: 'host/confirmResult', id: act.id, confirmed: false })
                 }
-                setActionQueue(prev => prev.slice(1))
+                setActionQueue(prev => prev.filter(x => x !== activeDialog))
               } else {
                 setDialog(null)
               }
@@ -1729,7 +1613,10 @@ window.__ModuleLoader__.load({
             const close = () => { if (!busy) dismiss() }
             const runClose = (fn, ok) => () => run(async () => { await fn(); dismiss() }, ok)
             return h(loadedDock.CanvasDialogs, {
+              key: activeDialog.key ?? activeDialog.type,
               activeDialog,
+              flash,
+              openSession: id => ctx.get('uiWorkspace').openSession(id),
               active,
               canvases,
               dirty,
@@ -1748,8 +1635,7 @@ window.__ModuleLoader__.load({
                 setManaging(false)
               },
               onRestored: () => {
-                setDirty(false)
-                setDiskChanged(false)
+                discardEdits()
                 setView('preview')
               },
               op,
@@ -1782,13 +1668,17 @@ window.__ModuleLoader__.load({
               draft,
               dirty,
               saving,
-              diskChanged,
-              onChange: v => { setDraft(v); setDirty(true) },
-              onSave: handleSave,
+              busy,
+              edit,
+              setEdit,
+              setSaving,
+              lock,
+              op,
+              flash,
+              summary,
+              nextId: () => ++toastSeqRef.current,
               onCopy: () => handleAction({ type: 'copyText', text: draft }),
               onDiff: () => openDiff(active.revision, 'draft'),
-              onCompareDisk: () => openDiff(active.revision, 'draft'),
-              onReload: () => guard(discardEdits),
               onDiscard: () => guard(discardEdits),
               t,
             })
@@ -1800,11 +1690,12 @@ window.__ModuleLoader__.load({
             draft,
             busy,
             initialCompare,
+            edit, setEdit, onResume: () => setView('source'),
             onClearInitialCompare: () => setInitialCompare(null),
             compareRevisions,
             onRestore: handleRestore,
             onFullscreen: () => setFullscreen(true),
-            onCopyNotice: () => flash(t('actionNotice')),
+            onCopyNotice: ok => flash(t(ok ? 'actionNotice' : 'copyFailed'), ok ? 'success' : 'error'),
             t,
             ago,
           })
@@ -1880,29 +1771,28 @@ window.__ModuleLoader__.load({
             toast && ToastComp && h(ToastComp, {
               key: `cv-toast-${toast.id}`,
               text: toast.text,
-              tone: toast.tone === 'warning' ? undefined : 'success',
-              icon: toast.tone === 'warning' ? ic('WarningTriangle', '!', 16) : undefined,
+              tone: toast.tone,
+              actions: toast.action ? [toast.action] : undefined,
               onDone: () => setToast(null),
             }),
-            toast && !ToastComp && h('div', { className: 'cv-notice', role: 'status' }, toast.text),
-            undo && ToastComp && h(ToastComp, {
-              key: `cv-undo-${undo.id}`,
-              text: t('deletedN', { n: undo.items.length }),
-              holdMs: 8000,
-              actions: [{ prefix: ' · ', label: t('undo'), onClick: handleUndo }],
-              onDone: () => setUndo(null),
-            }),
-            undo && !ToastComp && h('div', { className: 'cv-notice cv-inline', role: 'status' },
-              h('span', { className: 'cv-ellipsis' }, t('deletedN', { n: undo.items.length })),
-              textBtn(t('undo'), handleUndo, { disabled: busy })),
-            snapshot.error && h('div', { className: 'cv-banner', role: 'alert' }, h('span', null, snapshot.error)),
+            toast && !ToastComp && h('div', { className: 'cv-notice', role: 'status' }, toast.text,
+              toast.action && textBtn(toast.action.label, toast.action.onClick)),
+            loadedDock?.CanvasUndo && batches.map(batch => batch.owner === owner && h(loadedDock.CanvasUndo, {
+              key: batch.undoToken, batch, busy, op, t, flash, run,
+              dismiss: () => setBatches(prev => prev.filter(x => x !== batch)),
+            })),
+            needsDockMod && loadedDock?.retry && h('div', { className: 'cv-banner', role: 'alert' },
+              t('dockError'), textBtn(t('retry'), loadedDock.retry)),
+            (snapshot.error || detailError) && h('div', { className: 'cv-banner', role: 'alert' },
+              h('span', null, snapshot.error || detailError),
+              textBtn(t('retry'), snapshot.error ? menuActions.refresh : () => retryDetail(count => count + 1), { disabled: busy })),
 
             !effectiveCwd
               ? h('div', { className: 'cv-empty' }, h(CanvasIcon, { size: 28 }), h('p', null, t('noWorkspace')))
               : showManager
                 ? renderManager()
                 : summary && !active
-                  ? h('div', { className: 'cv-empty', role: 'status' }, detailError || t('loadingRuntime'))
+                  ? h('div', { className: 'cv-empty', role: 'status' }, detailError ? null : t('loadingRuntime'))
                 : !active
                   ? h('div', { className: 'cv-empty' },
                     h(CanvasIcon, { size: 30 }),
@@ -1987,6 +1877,7 @@ window.__ModuleLoader__.load({
           const dock = useDockModule(!streaming)
           const cwd = useCwd(useSessions, sessionId)
           const scheme = useScheme(useTheme)
+          if (!streaming && dock?.retry) return h(React.Fragment, null, children, h(primitives?.Button ?? 'button', { onClick: dock.retry }, t('retry')))
           if (streaming || !dock?.CanvasInlineCard) return children
           return h(dock.CanvasInlineCard, {
             code,

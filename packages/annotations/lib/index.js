@@ -13,6 +13,7 @@ import {
   INLINE_THRESHOLD_BYTES,
   MAX_PER_SESSION,
   OpError,
+  applyReceipt,
   applyOp,
   formatAnnotationsContext,
   formatAnnotationsPointer,
@@ -31,6 +32,14 @@ export const SOURCE_KIND = 'annotations'
 
 const MAX_BODY_BYTES = 128 * 1024
 const MAX_STALE_CHECK_BYTES = 512 * 1024
+const MAX_UNDO_BATCHES = 32
+const UNDO_TTL_MS = 60_000
+
+function withPreview(result) {
+  const pending = result.items.filter(item => item.status === 'draft' && item.enabled)
+  const included = formatAnnotationsContext(pending)?.annotationIds ?? []
+  return { ...result, included }
+}
 
 async function annotateOutdatedItems(items, cwd, signal) {
   if (!cwd || !Array.isArray(items) || items.length === 0) return items
@@ -92,7 +101,7 @@ function deepFreeze(value) {
   return value
 }
 
-function buildInjectedMessage(formatted, turn) {
+function buildInjectedMessage(formatted, turn, pending) {
   return deepFreeze(structuredClone({
     id: randomUUID(),
     role: 'user',
@@ -102,6 +111,7 @@ function buildInjectedMessage(formatted, turn) {
       form: 'notice',
       summary: formatted.summary,
       annotationIds: formatted.annotationIds,
+      annotationVersions: Object.fromEntries(pending.map(item => [item.id, item.updatedAt])),
       ...(Number.isInteger(turn) && turn > 0 ? { turn } : {}),
     },
   }))
@@ -149,12 +159,14 @@ function sessionIdFromQuery(req) {
 export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
+  const undoBatches = new Map()
   const ready = openDomain(ctx)
   ready.catch(error => ctx.logger?.warn?.(`annotations: cannot open storage: ${error?.message ?? error}`))
 
   ctx.effect(() => async () => {
     closed = true
     await tail
+    undoBatches.clear()
     const domain = await ready.catch(() => null)
     await domain?.close()
   }, 'annotations: storage domain')
@@ -178,27 +190,52 @@ export function apply(ctx) {
       if (closed) throw new OpError('annotations plugin is unloading')
       const domain = await ready
       const current = domain.global.get()
-      const { state, result } = applyOp(current, op)
+      const now = Date.now()
+      const undo = undoBatches.get(op?.undoToken)
+      let initialSeq = 1
+      if (op?.action === 'add' && validSessionId(op.sessionId)) {
+        const sessionId = op.sessionId.trim()
+        for (const batch of undoBatches.values()) {
+          if (batch.sessionId === sessionId) initialSeq = Math.max(initialSeq, batch.nextSeq)
+        }
+      }
+      const { state, result } = applyOp(current, op, now, { undo, initialSeq })
       if (state !== current) {
         await domain.global.set(state)
-        await syncSessionProjection(result.sessionId, state, result.updatedAt)
+        const sid = result.sessionId
+        if (op.action === 'restore') undoBatches.delete(op.undoToken)
+        if (op.action === 'remove' || op.action === 'clear') {
+          const bucket = current.sessions[sid]
+          const kept = new Set(result.items.map(item => item.id))
+          const indices = bucket.items.flatMap((item, i) => kept.has(item.id) ? [] : [i])
+          const token = randomUUID()
+          if (undoBatches.size >= MAX_UNDO_BATCHES) undoBatches.delete(undoBatches.keys().next().value)
+          undoBatches.set(token, { sessionId: sid, nextSeq: bucket.nextSeq, indices, items: indices.map(i => bucket.items[i]) })
+          setTimeout(() => undoBatches.delete(token), UNDO_TTL_MS).unref()
+          result.undoToken = token
+          result.removedCount = indices.length
+        }
+        await syncSessionProjection(sid, state, result.updatedAt)
       }
-      return result
+      return withPreview(result)
     })
     tail = task.catch(() => {})
     return task
   }
 
-  const consumeIds = (sessionId, ids, turn) => {
+  const consumeIds = (sessionId, ids, turn, versions) => {
     const task = tail.then(async () => {
       if (closed) return
       const domain = await ready
       const current = domain.global.get()
-      const next = markConsumed(current, sessionId, ids, turn)
+      const sid = sessionId.trim()
+      const next = markConsumed(current, sid, ids, turn, versions)
       if (next !== current) {
         await domain.global.set(next)
-        const sid = sessionId.trim()
         await syncSessionProjection(sid, next, next.sessions[sid]?.updatedAt ?? Date.now())
+      }
+      for (const undo of undoBatches.values()) {
+        if (undo.sessionId === sid) undo.items = applyReceipt(undo.items, ids, turn, versions)
       }
     })
     tail = task.catch(() => {})
@@ -227,7 +264,7 @@ export function apply(ctx) {
     if (source?.kind !== SOURCE_KIND || !Array.isArray(source.annotationIds) || source.annotationIds.length === 0) return
     const sessionId = typeof session?.id === 'string' ? session.id : ''
     if (!sessionId) return
-    void consumeIds(sessionId, source.annotationIds, source.turn)
+    void consumeIds(sessionId, source.annotationIds, source.turn, source.annotationVersions)
   }, { global: true })
 
   ctx.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
@@ -275,7 +312,7 @@ export function apply(ctx) {
       ? formatAnnotationsPointer(batchItems, snapshot.batch, snapshot.path)
       : formatted.text
 
-    const injected = buildInjectedMessage({ ...formatted, text }, turn)
+    const injected = buildInjectedMessage({ ...formatted, text }, turn, pending)
     const messages = [
       ...decision.messages.slice(0, firstUserIndex),
       injected,
@@ -304,11 +341,11 @@ export function apply(ctx) {
         const domain = await ready
         const state = domain.global.get()
         const bucket = state.sessions[sessionId.trim()]
-        sendJson(res, 200, {
+        sendJson(res, 200, withPreview({
           sessionId: sessionId.trim(),
           items: getSessionItems(state, sessionId),
           updatedAt: bucket?.updatedAt ?? 0,
-        })
+        }))
       } catch (error) {
         sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
       }

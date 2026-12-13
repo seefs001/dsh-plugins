@@ -7,6 +7,8 @@ window.__ModuleLoader__.load({
     const {
       Modal,
       Button,
+      Menu,
+      IconChevronDownOutlineRegular,
       DiffBlock,
       Input,
       Tooltip,
@@ -25,6 +27,7 @@ window.__ModuleLoader__.load({
       IconWarningTriangleOutlineRegular,
     } = prim
     const { createElement: h, useState, useRef, useLayoutEffect, useEffect, useId } = React
+    const MAX_ITEMS = 200
     const NS = 'prompt-shortcut'
     const KEY = 'dsh-prompt-shortcut:library:v1'
     const SAMPLE_HIDDEN_KEY = 'dsh-prompt-shortcut:sample-hidden:v1'
@@ -36,7 +39,8 @@ window.__ModuleLoader__.load({
       zh: {
         title: '常用片段', new: '新建', edit: '编辑片段', close: '关闭', search: '搜索名称或正文', clear: '清除搜索',
         pinned: '置顶', recent: '最近使用', yours: '我的片段', more: '更多：{title}', pin: '置顶', unpin: '取消置顶',
-        remove: '删除', removeConfirm: '确认删除「{title}」？', removeConfirmDesc: '删除后可在当前面板底部点击「撤销」恢复。', confirmRemove: '确认删除', removed: '已删除「{title}」。', undo: '撤销', save: '保存片段', cancel: '取消',
+        remove: '删除', removed: '已删除「{title}」。', undo: '撤销', save: '保存片段', cancel: '取消',
+        deletedCount: '已删除 {n} 项', full: '已达到 200 条上限。请先腾出位置，再保存或恢复。',
         name: '名称', nameHint: '默认使用正文首句', body: '片段正文', bodyHint: '写下你经常会说的话…',
         first: '写下我的第一条', fromDraft: '把这段话存下来', fromDraftShort: '从当前草稿保存', empty: '有些话不用每次重写。',
         removeSample: '移除示例', sampleRemoved: '已移除示例。', sample: '示例 · 点一下试试', sampleTitle: '先说结论', sampleBody: '先告诉我该不该改，再解释最重要的原因。',
@@ -62,7 +66,8 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Prompt shortcuts', new: 'New', edit: 'Edit snippet', close: 'Close', search: 'Search names or text', clear: 'Clear search',
         pinned: 'Pinned', recent: 'Recently used', yours: 'My snippets', more: 'More: {title}', pin: 'Pin', unpin: 'Unpin',
-        remove: 'Delete', removeConfirm: 'Delete “{title}”?', removeConfirmDesc: 'You can restore it using Undo at the bottom of this panel.', confirmRemove: 'Confirm delete', removed: 'Deleted “{title}”.', undo: 'Undo', save: 'Save snippet', cancel: 'Cancel',
+        remove: 'Delete', removed: 'Deleted “{title}”.', undo: 'Undo', save: 'Save snippet', cancel: 'Cancel',
+        deletedCount: '{n} deleted', full: 'The 200-snippet limit has been reached. Free up a slot before saving or restoring.',
         name: 'Name', nameHint: 'Defaults to the first sentence', body: 'Snippet text', bodyHint: 'Something you often say…',
         first: 'Write my first snippet', fromDraft: 'Save this draft as a snippet', fromDraftShort: 'Save from draft', empty: 'Keep a phrase for next time.',
         removeSample: 'Remove example', sampleRemoved: 'Example removed.', sample: 'Example · try it', sampleTitle: 'Start with the conclusion', sampleBody: 'Tell me whether to make the change, then explain the most important reason.',
@@ -99,11 +104,9 @@ window.__ModuleLoader__.load({
     }
 
     function writeLocalLibrary(items, sampleHidden) {
-      try {
-        localStorage.setItem(KEY, JSON.stringify(items))
-        if (sampleHidden) localStorage.setItem(SAMPLE_HIDDEN_KEY, '1')
-        else localStorage.removeItem(SAMPLE_HIDDEN_KEY)
-      } catch {}
+      localStorage.setItem(KEY, JSON.stringify(items))
+      if (sampleHidden) localStorage.setItem(SAMPLE_HIDDEN_KEY, '1')
+      else localStorage.removeItem(SAMPLE_HIDDEN_KEY)
     }
 
     function makeId() {
@@ -229,7 +232,7 @@ window.__ModuleLoader__.load({
         body: JSON.stringify(payload),
       })
       const data = await res.json().catch(() => null)
-      if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`)
+      if (!res.ok) throw Object.assign(new Error(data?.message || `HTTP ${res.status}`), { code: data?.code })
       return data
     }
 
@@ -397,13 +400,11 @@ window.__ModuleLoader__.load({
       }) ?? null
     }
 
-    function Panel({ t, span, focusSnippetId, focusSeq, useInput, inputActions, dismiss }) {
+    function Panel({ t, span, history, setHistory, focusSnippetId, focusSeq, useInput, inputActions, dismiss }) {
       const primary = useRef(null)
       const bodyField = useRef(null)
       const fileInput = useRef(null)
-      const cancelConfirmRef = useRef(null)
       const rowRefs = useRef(new Map())
-      const moreRefs = useRef(new Map())
       const didInitialFocusRef = useRef(false)
       const channelRef = useRef(null)
       const aliveRef = useRef(true)
@@ -418,9 +419,13 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [form, setForm] = useState(null)
       const [more, setMore] = useState(null)
-      const [confirmRemove, setConfirmRemove] = useState(null)
       const [confirmOverwrite, setConfirmOverwrite] = useState(false)
-      const [deleted, setDeleted] = useState(null)
+      const deletedAnchor = useRef(null)
+      const [historyOpen, setHistoryOpen] = useState(false)
+      const [selected, setSelected] = useState(null)
+      const deletedItems = history.filter(item => item.hostSynced === hostSynced)
+      const deleted = deletedItems.includes(selected) ? selected : deletedItems[0]
+      const deletionTitle = entry => entry.sample ? t('sampleTitle') : entry.row.title
       const [sampleHidden, setSampleHidden] = useState(false)
       const [saved, setSaved] = useState('')
       const [statusMsg, setStatusMsg] = useState('')
@@ -577,16 +582,6 @@ window.__ModuleLoader__.load({
         if (typeof focusWithoutRing === 'function') focusWithoutRing(el, { preventScroll: true })
         else el.focus?.({ preventScroll: true })
       }
-      const closeConfirmRemove = (rowId = confirmRemove) => {
-        setConfirmRemove(null)
-        if (!rowId) return
-        const restore = () => {
-          const btn = moreRefs.current.get(rowId)
-          if (btn?.isConnected) focusQuiet(btn)
-        }
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore)
-        else restore()
-      }
       const prevEditingRef = useRef(editing)
       useLayoutEffect(() => {
         const switchedToEditor = editing && !prevEditingRef.current
@@ -623,31 +618,6 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [statusMsg])
 
-      useEffect(() => {
-        if (!Modal && confirmRemove) cancelConfirmRef.current?.focus()
-      }, [confirmRemove])
-
-      useEffect(() => {
-        if (confirmRemove && (more !== confirmRemove || !(rows ?? []).some(r => r.id === confirmRemove))) {
-          setConfirmRemove(null)
-        }
-      }, [confirmRemove, more, rows])
-
-      useEffect(() => {
-        if (Modal || !confirmRemove) return undefined
-        const onKey = e => {
-          if (e.isComposing || e.keyCode === 229) return
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            e.stopPropagation()
-            e.stopImmediatePropagation()
-            closeConfirmRemove(confirmRemove)
-          }
-        }
-        window.addEventListener('keydown', onKey, true)
-        return () => window.removeEventListener('keydown', onKey, true)
-      }, [confirmRemove])
-
       async function mutate(payload, localTransform) {
         if (aliveRef.current) {
           setSaved('')
@@ -658,8 +628,8 @@ window.__ModuleLoader__.load({
             const next = await hostOp(payload)
             applySyncedState(next, true)
             return next
-          } catch {
-            if (aliveRef.current) setError('failed')
+          } catch (err) {
+            if (aliveRef.current) setError(err?.code === 'snippet_limit' ? 'full' : 'failed')
             return null
           }
         }
@@ -667,6 +637,10 @@ window.__ModuleLoader__.load({
           const current = rows ?? readLocalLibrary()
           const next = localTransform(current, sampleHidden)
           if (!next) { if (aliveRef.current) setError('missing'); return null }
+          if (next.items.length > MAX_ITEMS && next.items.length > current.length) {
+            if (aliveRef.current) setError('full')
+            return null
+          }
           writeLocalLibrary(next.items, next.sampleHidden)
           applySyncedState(next, true)
           return next
@@ -677,7 +651,7 @@ window.__ModuleLoader__.load({
       }
 
       function begin(row, text = '') {
-        setMore(null); setConfirmRemove(null); setConfirmOverwrite(false); setSaved(''); setStatusMsg(''); setError('')
+        setMore(null); setConfirmOverwrite(false); setSaved(''); setStatusMsg(''); setError('')
         setForm({
           id: row?.id,
           title: row?.title ?? null,
@@ -779,38 +753,49 @@ window.__ModuleLoader__.load({
         })
       }
 
-      async function remove(row) {
-        const index = (rows ?? []).findIndex(r => r.id === row.id)
-        if (index < 0) { setConfirmRemove(null); setError('missing'); return }
-        const ok = await mutate(
-          { action: 'remove', id: row.id },
-          (items, hidden) => ({ items: items.filter(r => r.id !== row.id), sampleHidden: hidden }),
-        )
-        if (ok) { setConfirmRemove(null); setDeleted({ row, index }); setMore(null); primary.current?.focus() }
+      function rememberDeletion(entry) {
+        setHistory(prev => [{ ...entry, hostSynced }, ...prev])
+        setSelected(null)
+        setMore(null)
+        primary.current?.focus()
       }
 
-      async function hideSample(hidden) {
-        const ok = await mutate(
-          { action: 'sample', hidden },
-          items => ({ items, sampleHidden: hidden }),
+      async function remove(row) {
+        const result = await mutate(
+          { action: 'remove', id: row.id },
+          (items, hidden) => {
+            const index = items.findIndex(r => r.id === row.id)
+            if (index < 0) return null
+            return { items: items.toSpliced(index, 1), sampleHidden: hidden, removed: { row: items[index], index } }
+          },
         )
-        if (ok) {
-          setDeleted(hidden ? { sample: true } : null)
-          primary.current?.focus()
-        }
+        if (result) rememberDeletion(result.removed ?? { row, index: rows.indexOf(row) })
+      }
+
+      async function hideSample() {
+        const ok = await mutate(
+          { action: 'sample', hidden: true },
+          items => ({ items, sampleHidden: true }),
+        )
+        if (ok) rememberDeletion({ sample: true })
       }
 
       async function undoDelete() {
-        if (deleted.sample) { await hideSample(false); return }
         const { row, index } = deleted
-        const ok = await mutate(
-          { action: 'restore', item: row, index },
-          (items, hidden) => ({
-            items: items.some(r => r.id === row.id) ? items : items.toSpliced(Math.min(index, items.length), 0, row),
-            sampleHidden: hidden,
-          }),
-        )
-        if (ok) { setDeleted(null); setQuery(''); primary.current?.focus() }
+        const ok = deleted.sample
+          ? await mutate({ action: 'sample', hidden: false }, items => ({ items, sampleHidden: false }))
+          : await mutate(
+            { action: 'restore', item: row, index },
+            (items, hidden) => ({
+              items: items.some(r => r.id === row.id) ? items : items.toSpliced(Math.min(index, items.length), 0, row),
+              sampleHidden: hidden,
+            }),
+          )
+        if (!ok) return
+        setHistoryOpen(false)
+        setHistory(prev => prev.filter(item => item !== deleted))
+        setQuery('')
+        primary.current?.focus()
       }
 
       function exportJson() {
@@ -851,7 +836,7 @@ window.__ModuleLoader__.load({
               const toAdd = []
               let skipped = 0
               for (const item of incoming) {
-                if (seen.has(item.id)) { skipped += 1; continue }
+                if (seen.has(item.id) || items.length + toAdd.length >= MAX_ITEMS) { skipped += 1; continue }
                 seen.add(item.id)
                 toAdd.push(item)
               }
@@ -874,7 +859,6 @@ window.__ModuleLoader__.load({
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !active) return
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault(); e.stopPropagation()
-          setConfirmRemove(null)
           const next = (visible.indexOf(active) + (e.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length
           rowRefs.current.get(visible[next].id)?.focus()
         } else if (e.key === 'Enter') {
@@ -905,21 +889,14 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ps-row-icon', 'aria-hidden': true }, row.pinnedAt ? h(PinIcon, { size: 13 }) : h(SnippetIcon, { size: 13 })),
             h('span', { className: 'ps-row-text' }, h('strong', null, row.title), preview && h('small', null, preview)))),
           example
-            ? renderBtn({ variant: 'ghost', size: 'sm', icon: h(CloseIcon, { size: 13 }), onClick: () => void hideSample(true) }, t('removeSample'))
+            ? renderBtn({ variant: 'ghost', size: 'sm', icon: h(CloseIcon, { size: 13 }), onClick: () => void hideSample() }, t('removeSample'))
             : h(Tip, { label: t('more', { title: row.title }), side: 'top' },
               renderBtn({
-                ref: el => { if (el) moreRefs.current.set(row.id, el); else moreRefs.current.delete(row.id) },
                 variant: 'ghost', size: 'sm', className: 'ps-more',
                 'aria-label': t('more', { title: row.title }), 'aria-expanded': more === row.id,
-                onClick: () => { setConfirmRemove(null); setMore(more === row.id ? null : row.id) },
+                onClick: () => setMore(more === row.id ? null : row.id),
               }, h(MoreIcon, { size: 14 })))),
-          !example && more === row.id && (!Modal && confirmRemove === row.id
-            ? h('div', { className: 'ps-actions ps-confirm', role: 'group', 'aria-label': t('removeConfirm', { title: row.title }) },
-              h('span', { className: 'ps-confirm-text' }, t('removeConfirm', { title: row.title })),
-              h('div', { className: 'ps-confirm-btns' },
-                renderBtn({ ref: cancelConfirmRef, variant: 'outline', size: 'sm', onClick: () => closeConfirmRemove(row.id) }, t('cancel')),
-                renderBtn({ variant: 'primary', size: 'sm', className: 'ps-danger-fill', onClick: () => void remove(row) }, t('confirmRemove'))))
-            : h('div', { className: 'ps-actions' },
+          !example && more === row.id && h('div', { className: 'ps-actions' },
               renderBtn({
                 variant: 'ghost', size: 'sm', icon: h(PinIcon, { size: 13 }),
                 onClick: async () => {
@@ -928,11 +905,11 @@ window.__ModuleLoader__.load({
                     { action: 'pin', id: row.id, pinned },
                     (items, hidden) => ({ items: items.map(r => (r.id === row.id ? { ...r, pinnedAt: pinned ? Date.now() : 0 } : r)), sampleHidden: hidden }),
                   )
-                  if (ok) { setConfirmRemove(null); setMore(null); primary.current?.focus() }
+                  if (ok) { setMore(null); primary.current?.focus() }
                 },
               }, t(row.pinnedAt ? 'unpin' : 'pin')),
               renderBtn({ variant: 'ghost', size: 'sm', icon: h(EditIcon, { size: 13 }), onClick: () => begin(row) }, t('edit')),
-              renderBtn({ variant: 'ghost', size: 'sm', className: 'ps-danger', icon: h(TrashIcon, { size: 13 }), onClick: () => setConfirmRemove(row.id) }, t('remove')))))
+              renderBtn({ variant: 'ghost', size: 'sm', className: 'ps-danger', icon: h(TrashIcon, { size: 13 }), onClick: () => void remove(row) }, t('remove'))))
       }
 
       const list = rows === null
@@ -948,7 +925,7 @@ window.__ModuleLoader__.load({
               value: query,
               placeholder: t('search'),
               'aria-label': t('search'),
-              onChange: e => { setQuery(e.target.value); setMore(null); setConfirmRemove(null); setHighlight(null) },
+              onChange: e => { setQuery(e.target.value); setMore(null); setHighlight(null) },
               onKeyDown: onListKey,
             }),
             renderBtn({ variant: 'primary', size: 'sm', icon: h(PlusIcon, { size: 14 }), onClick: () => begin(null) }, t('new'))),
@@ -969,7 +946,22 @@ window.__ModuleLoader__.load({
           saved && h('div', { className: 'ps-feedback', role: 'status' }, t('saved', { title: saved })),
           statusMsg && h('div', { className: 'ps-feedback', role: 'status' }, statusMsg),
           deleted && h('div', { className: 'ps-feedback' },
-            h('span', { role: 'status' }, deleted.sample ? t('sampleRemoved') : t('removed', { title: deleted.row.title })),
+            deletedItems.length === 1
+              ? h('span', { role: 'status' }, deleted.sample ? t('sampleRemoved') : t('removed', { title: deleted.row.title }))
+              : h('div', { className: 'ps-deleted', ref: deletedAnchor },
+                h('span', { role: 'status' }, t('deletedCount', { n: deletedItems.length })),
+                renderBtn({
+                  'aria-haspopup': 'menu', 'aria-expanded': historyOpen,
+                  onClick: () => Menu ? setHistoryOpen(!historyOpen) : setSelected(deletedItems[(deletedItems.indexOf(deleted) + 1) % deletedItems.length]),
+                }, h('span', { className: 'ps-deleted-title' }, deletionTitle(deleted)),
+                IconChevronDownOutlineRegular && h(IconChevronDownOutlineRegular, { size: 13 })),
+                Menu && h(Menu, {
+                  open: historyOpen, portal: true, anchorRef: deletedAnchor, side: 'top', align: 'end', autoFocus: true,
+                  items: deletedItems.map((entry, i) => ({ id: String(i), label: deletionTitle(entry) })),
+                  selectedId: String(deletedItems.indexOf(deleted)),
+                  onSelect: id => { setSelected(deletedItems[id]); setHistoryOpen(false) },
+                  onClose: () => setHistoryOpen(false),
+                })),
             renderBtn({ variant: 'outline', size: 'sm', onClick: () => void undoDelete() }, t('undo'))))
 
       const editor = editing && h('form', { id: formId, className: 'ps-editor', onSubmit: e => void save(e) },
@@ -1041,14 +1033,9 @@ window.__ModuleLoader__.load({
               hasItems && !draft.trim() && h('span', { className: 'ps-keys ps-foot-note' }, t(replace ? 'replaceHint' : 'shortcutHint'))))
           : undefined)
 
-      const confirmRow = confirmRemove ? (rows ?? []).find(r => r.id === confirmRemove) ?? null : null
       const handleClose = () => {
         if (confirmOverwrite) {
           setConfirmOverwrite(false)
-          return
-        }
-        if (confirmRow) {
-          closeConfirmRemove(confirmRow.id)
           return
         }
         if (editing) {
@@ -1096,23 +1083,12 @@ window.__ModuleLoader__.load({
             renderBtn({ variant: 'primary', size: 'md', className: 'ps-danger-fill', onClick: () => void persistSave() }, t('overwriteConfirm'))),
         }, conflictDiffs.length > 0 && DiffBlock ? h('div', { className: 'ps-diff-box' },
           h('span', { className: 'ps-diff-cap' }, t('diffLatestToDraft')),
-          h(DiffBlock, { diffs: conflictDiffs, labels: diffLabels, maxLines: 10 })) : null) : null,
-        confirmRow ? h(Modal, {
-          open: true,
-          tone: 'warning',
-          backdropBlur: false,
-          onClose: () => closeConfirmRemove(confirmRow.id),
-          title: t('removeConfirm', { title: confirmRow.title }),
-          description: t('removeConfirmDesc'),
-          closeLabel: t('cancel'),
-          footer: h(React.Fragment, null,
-            renderBtn({ variant: 'outline', size: 'md', 'data-modal-autofocus': true, onClick: () => closeConfirmRemove(confirmRow.id) }, t('cancel')),
-            renderBtn({ variant: 'primary', size: 'md', className: 'ps-danger-fill', onClick: () => void remove(confirmRow) }, t('confirmRemove'))),
-        }) : null)
+          h(DiffBlock, { diffs: conflictDiffs, labels: diffLabels, maxLines: 10 })) : null) : null)
     }
 
     function Launcher(props) {
       const [span, setSpan] = useState(null)
+      const [history, setHistory] = useState([])
       const [focusTarget, setFocusTarget] = useState({ id: '', seq: 0 })
       const anchor = useRef(null)
       const pressed = useRef(null)
@@ -1147,7 +1123,7 @@ window.__ModuleLoader__.load({
               pressed.current = null
             },
           }, h('span', { className: 'ps-trigger-label' }, props.t('title')))),
-        span && h(Panel, { ...props, span, focusSnippetId: focusTarget.id, focusSeq: focusTarget.seq, dismiss: () => { setSpan(null); setFocusTarget({ id: '', seq: 0 }) } }))
+        span && h(Panel, { ...props, span, history, setHistory, focusSnippetId: focusTarget.id, focusSeq: focusTarget.seq, dismiss: () => { setSpan(null); setFocusTarget({ id: '', seq: 0 }) } }))
     }
 
     return {
@@ -1204,15 +1180,16 @@ window.__ModuleLoader__.load({
       .ps-row:focus-visible,.ps-editor textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
       .ps-row-icon{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-label-tertiary)}
       .ps-row-text{display:flex;flex:1;flex-direction:column;align-items:flex-start;min-width:0;text-align:left;gap:1px}
-      .ps-row-text>*{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .ps-row-text>*{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .ps-row-text strong{font-size:13px;font-weight:500}
       .ps-row-text small{color:var(--dsw-alias-label-secondary);font-size:12px}
       .ps-more.ps-more{width:28px;height:28px;padding:0;flex:none;color:var(--dsw-alias-label-tertiary)}
       .ps-more svg{flex:none}
       .ps-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:2px 8px 6px 28px}
-      .ps-confirm{justify-content:space-between;gap:8px;padding:6px 8px;margin:2px 8px 6px 28px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base)}
-      .ps-confirm-text{flex:1 1 auto;min-width:0;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
-      .ps-confirm-btns{display:flex;align-items:center;gap:6px;flex:none}
+      .ps-deleted{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
+      .ps-deleted>span{flex:none}
+      .ps-deleted button{min-width:0}
+      .ps-deleted-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .ps-danger.ps-danger{color:var(--dsw-alias-state-error-primary)}
       .ps-danger-fill.ps-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
       .ps-error{margin:4px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
@@ -1246,7 +1223,7 @@ window.__ModuleLoader__.load({
       @container (max-width:460px){.ps-trigger.ps-trigger{width:28px;padding:0}.ps-trigger-label{display:none}}
       @media(max-width:600px){.ps-keys,.ps-foot-sep{display:none}.ps-row{min-height:40px}.ps-footer{align-items:flex-start}.ps-foot-tools{margin-left:auto;justify-content:flex-end}}
       @media(hover:none),(pointer:coarse){.ps-keys,.ps-foot-sep{display:none}}
-      @media(pointer:coarse){.ps-row{min-height:42px}.ps-more.ps-more{width:36px;height:36px}.ps-trigger.ps-trigger{width:auto;min-width:32px;min-height:32px}.ps-actions button,.ps-confirm-btns button{min-height:36px;height:auto}.ps-editor textarea,.ps-search-input,.ps-search-input input,.ps-name-input,.ps-name-input input{font-size:16px}}
+      @media(pointer:coarse){.ps-row{min-height:42px}.ps-more.ps-more{width:36px;height:36px}.ps-trigger.ps-trigger{width:auto;min-width:32px;min-height:32px}.ps-actions button,.ps-deleted button{min-height:36px;height:auto}.ps-editor textarea,.ps-search-input,.ps-search-input input,.ps-name-input,.ps-name-input input{font-size:16px}}
       @media(prefers-reduced-motion:reduce){.ps-row,.ps-trigger.ps-trigger,.ps-danger.ps-danger{transition:none}}
     ` },
     },

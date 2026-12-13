@@ -11,6 +11,66 @@ window.__ModuleLoader__.load({
 
     const DOCK_DICTS = {
       en: {
+        create: 'Create',
+        renamed: 'Renamed',
+        format: 'Format',
+        nameLabel: 'Name',
+        nameTaken: 'Name already exists.',
+        confirmDeleteN: 'Delete {n} canvases from disk?',
+        discard: 'Discard',
+        discardTitle: 'Discard unsaved edits?',
+        discardBody: 'Your edits have not been saved.',
+        discardGo: 'Discard & Continue',
+        diskChanged: 'File changed on disk.',
+        compareDisk: 'Compare with disk',
+        stateReset: 'State reset',
+        save: 'Save changes',
+        saving: 'Saving…',
+        copy: 'Copy',
+        deleteTitle: 'Delete Canvas',
+        confirmDelete: 'Delete {name} from disk?',
+        deleteWarning: 'Version history is permanently deleted. Undo restores only source and saved interactions for five minutes.',
+        outside: '{n} selected outside the current filter',
+        hidden: 'Outside filter',
+        review: 'Back to review',
+        conflict: 'Files already exist. Keep them and restore the deleted versions under new names?',
+        asCopy: 'Restore conflicts as copies',
+        undoExpired: 'Undo expired.',
+        loadingTarget: 'Checking destination…',
+        changed: 'Destination changed. Review again before confirming.',
+        unavailable: 'Could not verify the destination.',
+        pending: 'Another run is still in progress.',
+        queue: 'Queue message',
+        steer: 'Insert immediately',
+        queued: 'Message queued',
+        new: 'New session on each run',
+        new_once: 'Dedicated session',
+        session: 'Session',
+        jump: 'Open session',
+        fullText: 'Full message',
+        task: 'Schedule',
+        saved: 'Changes saved',
+        restore: 'Restore',
+        restoreTitle: 'Restore Rev {n}?',
+        restoreBody: 'Overwrites the canvas file on disk with revision {n}.',
+        restoreBodyDirty: 'Overwrites the canvas file on disk with revision {n} and discards unsaved edits.',
+        resetState: 'Reset state',
+        resetStateTitle: 'Reset canvas state?',
+        resetStateBody: 'Permanently clears saved interaction state.',
+        patchDataTitle: 'Modify local data?',
+        patchDataBody: 'Canvas wants to modify local workspace/bot data on disk.',
+        patchDataGo: 'Modify',
+        sendSessionTitle: 'Send to session?',
+        sendSessionGo: 'Send',
+        triggerSchedTitle: 'Run scheduled task?',
+        triggerSchedGo: 'Run now',
+        noDiagnostics: 'No problems found.',
+        persistedState: 'Saved interactions',
+        noState: 'No saved interactions yet.',
+        unsaved: 'Unsaved edits',
+        dataPatched: 'Updated data file',
+        sessionSent: 'Message sent to session',
+        scheduleTriggered: 'Triggered scheduled task',
         emptyPane: 'Select a view or canvas',
         splitPane: 'Split pane',
         splitPaneDisabled: 'Pane limit reached',
@@ -78,6 +138,66 @@ window.__ModuleLoader__.load({
         cardRetry: 'Retry',
       },
       zh: {
+        create: '创建',
+        renamed: '已重命名',
+        format: '格式',
+        nameLabel: '名称',
+        nameTaken: '名称已存在',
+        confirmDeleteN: '从磁盘删除 {n} 个画布？',
+        discard: '放弃改动',
+        discardTitle: '放弃未保存改动？',
+        discardBody: '改动尚未保存。',
+        discardGo: '放弃并继续',
+        diskChanged: '文件已在磁盘上变更',
+        compareDisk: '对比磁盘最新版',
+        stateReset: '状态已重置',
+        save: '保存改动',
+        saving: '保存中…',
+        copy: '复制',
+        deleteTitle: '删除画布',
+        confirmDelete: '确定从磁盘删除 {name}？',
+        deleteWarning: '版本历史将永久删除，无法恢复。5 分钟内撤销仅能还原源码和已保存的互动状态。',
+        outside: '含 {n} 项不在当前筛选',
+        hidden: '筛选外',
+        review: '返回核对',
+        conflict: '以下位置已有新文件。保留新文件，将冲突的旧画布另存为副本？',
+        asCopy: '冲突项另存为副本',
+        undoExpired: '撤销期限已过',
+        loadingTarget: '正在核对目标…',
+        changed: '目标已变化，请重新核对后确认。',
+        unavailable: '无法核对目标',
+        pending: '上一次运行尚未结束。',
+        queue: '排队发送',
+        steer: '立即插入',
+        queued: '消息已排队',
+        new: '每次新建会话',
+        new_once: '专用会话',
+        session: '会话',
+        jump: '打开会话',
+        fullText: '消息全文',
+        task: '日程',
+        saved: '改动已保存',
+        restore: '恢复此版本',
+        restoreTitle: '恢复版本 {n}？',
+        restoreBody: '用版本 {n} 覆盖磁盘画布文件。',
+        restoreBodyDirty: '用版本 {n} 覆盖磁盘文件并丢弃未保存改动。',
+        resetState: '重置状态',
+        resetStateTitle: '重置画布状态？',
+        resetStateBody: '永久清除已保存的交互状态。',
+        patchDataTitle: '修改本地数据？',
+        patchDataBody: '画布请求修改本地磁盘数据。',
+        patchDataGo: '允许修改',
+        sendSessionTitle: '发送到会话？',
+        sendSessionGo: '发送',
+        triggerSchedTitle: '运行定时任务？',
+        triggerSchedGo: '立即运行',
+        noDiagnostics: '没有发现问题。',
+        persistedState: '已保存的交互状态',
+        noState: '尚无已保存的交互状态。',
+        unsaved: '有未保存改动',
+        dataPatched: '已更新数据文件',
+        sessionSent: '已发送消息到目标会话',
+        scheduleTriggered: '已触发定时任务',
         emptyPane: '选择视图或画布',
         splitPane: '分屏窗格',
         splitPaneDisabled: '已达分屏上限',
@@ -149,9 +269,9 @@ window.__ModuleLoader__.load({
     const useTd = t => {
       const lang = t?.('title') === '画布' ? 'zh' : 'en'
       return React.useCallback((key, vars) => {
-        const raw = DOCK_DICTS[lang]?.[key] ?? DOCK_DICTS.en[key] ?? key
+        const raw = DOCK_DICTS[lang]?.[key] ?? DOCK_DICTS.en[key] ?? t(key, vars)
         return vars ? raw.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? '')) : raw
-      }, [lang])
+      }, [lang, t])
     }
 
     const buildDiffLabels = td => ({
@@ -212,16 +332,55 @@ window.__ModuleLoader__.load({
       draft,
       dirty,
       saving,
-      diskChanged,
-      onChange,
-      onSave,
+      edit,
+      setEdit,
+      setSaving,
+      nextId,
+      busy,
+      lock,
+      op,
+      flash,
+      summary,
       onCopy,
       onDiff,
-      onCompareDisk,
-      onReload,
       onDiscard,
       t,
     }) {
+      const td = useTd(t)
+      const unavailable = edit?.original === summary || active.digest !== summary.digest
+      const diskChanged = dirty && (unavailable || edit.conflict || edit.baseDigest !== active.digest)
+      const canSave = dirty && !busy && !diskChanged && !!active.digest
+      const onChange = source => {
+        if (lock.current || busy) return
+        const generation = nextId()
+        setEdit(prev => ({
+          ...(prev?.path === active.path && !prev.saved ? prev : {
+            path: active.path, original: active, baseDigest: prev?.saved || active.digest,
+          }),
+          generation, source, saved: null,
+        }))
+      }
+      const onSave = async () => {
+        if (!canSave || lock.current || edit.path !== active.path) return
+        lock.current = true
+        setSaving(true)
+        const { path, source, generation, baseDigest } = edit
+        try {
+          const { saved } = await op({ action: 'save', path, source, generation, baseDigest })
+          if (saved?.path !== path || saved.generation !== generation || !saved.digest) throw new Error(td('diskChanged'))
+          setEdit(prev => prev === edit ? { ...edit, saved: saved.digest } : prev)
+          flash(td('saved'), 'success')
+        } catch (error) {
+          if (error.code === 'disk_changed') {
+            setEdit(prev => prev === edit ? { ...edit, conflict: true } : prev)
+            flash(td('diskChanged'), 'error')
+            await op({ action: 'refresh' }).catch(err => flash(err.message, 'error'))
+          } else flash(error.message, 'error')
+        } finally {
+          lock.current = false
+          setSaving(false)
+        }
+      }
       const Button = primitives?.Button
       const Tag = primitives?.Tag
       const PathLabel = primitives?.PathLabel
@@ -235,32 +394,33 @@ window.__ModuleLoader__.load({
       }
       return h('div', { className: 'cv-scroll' },
         diskChanged && h('div', { className: 'cv-notice cv-inline', role: 'status' },
-          h('span', null, t('diskChanged')),
+          h('span', null, td('diskChanged')),
           h('div', { className: 'cv-row-wrap' },
-            btn(t('compareDisk'), onCompareDisk, { variant: 'ghost', icon: ic('FilesDiff', '') }),
-            btn(t('reload'), onReload, { icon: ic('Refresh', '') }))),
+            btn(td('compareDisk'), onDiff, { disabled: unavailable, variant: 'ghost', icon: ic('FilesDiff', '') }),
+            btn(t('reload'), onDiscard, { disabled: busy, icon: ic('Refresh', '') }))),
         h('div', { className: 'cv-editor-bar' },
           h('span', { className: 'cv-row' },
             FileTypeIcon && active.relativePath ? h(FileTypeIcon, { path: active.relativePath, size: 15, className: 'cv-ft-icon' }) : null,
             PathLabel && active.relativePath
               ? h(PathLabel, { path: active.relativePath, className: 'cv-editor-path' })
-              : h('span', { className: 'cv-editor-path cv-ellipsis' }, active.relativePath)),
+              : h('span', { className: 'cv-editor-path cv-ellipsis', title: active.relativePath }, active.relativePath)),
           h('div', { className: 'cv-row-wrap' },
-            dirty && (Tag ? h(Tag, { tone: 'warning' }, t('unsaved')) : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('unsaved'))),
+            dirty && (Tag ? h(Tag, { tone: 'warning' }, td('unsaved')) : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, td('unsaved'))),
             dirty && btn(t('diff'), onDiff, { variant: 'ghost', icon: ic('FilesDiff', '') }),
-            dirty && btn(t('discard'), onDiscard, { variant: 'ghost' }),
-            btn(t('copy'), onCopy, { icon: ic('Copy', '') }),
-            btn(saving ? t('saving') : t('save'), onSave, { primary: true, icon: ic('Save', ''), disabled: saving || !dirty }))),
+            dirty && btn(td('discard'), onDiscard, { disabled: busy, variant: 'ghost' }),
+            btn(td('copy'), onCopy, { icon: ic('Copy', '') }),
+            btn(saving ? td('saving') : td('save'), onSave, { primary: true, icon: ic('Save', ''), disabled: !canSave }))),
         h('textarea', {
           className: 'cv-textarea',
           'aria-label': t('source'),
           value: draft,
+          readOnly: busy,
           spellCheck: false,
           onChange: e => onChange(e.target.value),
           onKeyDown: e => {
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
               e.preventDefault()
-              if (dirty && !saving) onSave()
+              if (canSave) onSave()
             }
           },
         }))
@@ -276,17 +436,17 @@ window.__ModuleLoader__.load({
       const stateKeys = Object.keys(active?.state ?? {})
       const resetBtn = stateKeys.length > 0
         ? (Button
-          ? h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: onResetState }, t('resetState'))
-          : h('button', { type: 'button', disabled: busy, onClick: onResetState }, t('resetState')))
+          ? h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: onResetState }, td('resetState'))
+          : h('button', { type: 'button', disabled: busy, onClick: onResetState }, td('resetState')))
         : null
       return h('div', { className: 'cv-scroll' },
         h('div', { className: 'cv-editor-bar' },
           h('strong', null, t('inspect')),
           active.diagnostics.length === 0 && !runtimeErr
-            ? (Tag ? h(Tag, { tone: 'success' }, t('noDiagnostics')) : null)
+            ? (Tag ? h(Tag, { tone: 'success' }, td('noDiagnostics')) : null)
             : (Tag ? h(Tag, { tone: runtimeErr || active.errorCount > 0 ? 'danger' : 'warning' }, `${active.diagnostics.length + (runtimeErr ? 1 : 0)}`) : null)),
         active.diagnostics.length === 0 && !runtimeErr
-          ? (Tag ? null : h('p', { className: 'cv-muted' }, t('noDiagnostics')))
+          ? (Tag ? null : h('p', { className: 'cv-muted' }, td('noDiagnostics')))
           : h('ul', { className: 'cv-diag-list' },
             runtimeErr && h('li', { className: 'cv-diag' },
               h('div', { className: 'cv-diag-meta', 'data-severity': 'error' },
@@ -299,15 +459,15 @@ window.__ModuleLoader__.load({
                 `L${d.line}:${d.column} · ${d.code}`),
               h('div', null, d.message)))),
         h('div', { className: 'cv-editor-bar', style: { marginTop: 8 } },
-          h('strong', null, t('persistedState')),
+          h('strong', null, td('persistedState')),
           resetBtn),
         stateKeys.length === 0
-          ? h('p', { className: 'cv-muted' }, t('noState'))
+          ? h('p', { className: 'cv-muted' }, td('noState'))
           : (JsonTree
             ? h('div', { className: 'cvk-json-box' },
               h(JsonTree, {
                 data: active.state,
-                label: t('persistedState'),
+                label: td('persistedState'),
                 expandTopLevel: true,
                 copyable: true,
                 labels: jsonLabels,
@@ -351,7 +511,7 @@ window.__ModuleLoader__.load({
         h('header', { className: 'cv-dialog-head' },
           h('div', { className: 'cv-row' },
             FileTypeIcon && canvas.relativePath ? h(FileTypeIcon, { path: canvas.relativePath, size: 16, className: 'cv-ft-icon' }) : null,
-            h('strong', { className: 'cv-ellipsis' }, canvas.title),
+            h('strong', { className: 'cv-ellipsis', title: canvas.title }, canvas.title),
             canvas.relativePath && PathLabel ? h(PathLabel, { path: canvas.relativePath, className: 'cvk-fs-path' }) : null,
             Tag
               ? h(Tag, { tone: 'neutral' }, (canvas.kind || 'react').toUpperCase())
@@ -391,6 +551,7 @@ window.__ModuleLoader__.load({
       description,
       acknowledgeLabel,
       confirmLabel,
+      cancelLabel,
       busy,
       className,
       children,
@@ -404,7 +565,6 @@ window.__ModuleLoader__.load({
       const Button = primitives?.Button
       const Checkbox = primitives?.Checkbox
       const [acknowledged, setAcknowledged] = React.useState(false)
-      React.useEffect(() => { setAcknowledged(false) }, [open, title, description])
       if (!open) return null
       if (!children && RiskConfirmation) {
         return h(RiskConfirmation, {
@@ -434,7 +594,7 @@ window.__ModuleLoader__.load({
         contentClassName: 'cvk-risk-body',
         onClose: onCancel,
         footer: h('div', { className: 'cv cv-foot' },
-          h(Button ?? 'button', Button ? { variant: 'outline', size: 'sm', disabled: busy, onClick: onCancel } : { type: 'button', disabled: busy, onClick: onCancel }, t('cancel')),
+          h(Button ?? 'button', Button ? { variant: 'outline', size: 'sm', disabled: busy, onClick: onCancel } : { type: 'button', disabled: busy, onClick: onCancel }, cancelLabel || t('cancel')),
           h(Button ?? 'button', Button ? { variant: 'primary', size: 'sm', className: 'cv-danger-fill', disabled: busy || !acknowledged, onClick: onConfirm } : { type: 'button', disabled: busy || !acknowledged, onClick: onConfirm }, confirmLabel || td('confirmContinue'))),
       },
       children,
@@ -837,6 +997,103 @@ window.__ModuleLoader__.load({
     }
     const pickName = (tp, canvases) => pickAvailableName(tp.slug, tp.kind, canvases)
 
+    function CanvasUndo({ batch, busy, op, run, t, flash, dismiss }) {
+      const td = useTd(t)
+      const [conflicts, setConflicts] = React.useState(null)
+      const [error, setError] = React.useState(batch.failure)
+      React.useEffect(() => {
+        const timer = setTimeout(dismiss, Math.max(0, batch.expiresAt - Date.now()))
+        return () => clearTimeout(timer)
+      }, [batch])
+      const restore = asCopy => run(async () => {
+        try {
+          const result = await op({ action: 'restoreDeleted', undoToken: batch.undoToken, asCopy })
+          dismiss()
+          flash([t('restored'), asCopy && result.restored.map(path => path.split(/[\\/]/).pop()).join(', ')].filter(Boolean).join(' · '), 'success')
+        } catch (err) {
+          if (err.code === 'path_conflict') setConflicts(err.conflicts)
+          else if (err.code === 'undo_expired') {
+            flash(td('undoExpired'), 'error')
+            dismiss()
+          } else setError(err.message)
+        }
+      })
+      const btn = (label, onClick) => h(primitives?.Button ?? 'button', { size: 'sm', disabled: busy, onClick }, label)
+      return h('div', { className: 'cv-notice', role: 'status' },
+        h('div', { className: 'cv-row-wrap' }, t('deletedN', { n: batch.n }),
+          btn(t('undo'), () => restore(false)), btn(t('close'), dismiss)),
+        error && h('div', { className: 'cv-warn', role: 'alert' }, error),
+        conflicts && h('div', null,
+          h('p', null, td('conflict')),
+          h('ul', { className: 'cvk-review' }, conflicts.map(path => h('li', { key: path }, path))),
+          btn(td('asCopy'), () => restore(true))))
+    }
+
+    function ReviewDestination({ request, busy, onClose, onRunClose, op, flash, openSession, t, td }) {
+      const { source, action: act } = request
+      const send = act.type === 'sendToSession'
+      const payload = React.useMemo(() => send
+        ? { targetSessionId: act.sessionId, prompt: act.prompt, mode: act.mode }
+        : { taskId: act.taskId }, [act, send])
+      const [attempt, retry] = React.useReducer(n => n + 1, 0)
+      const [review, setReview] = React.useState(null)
+      const [problem, setProblem] = React.useState('')
+      React.useEffect(() => {
+        let live = true
+        setProblem('')
+        op({ action: 'resolveTarget', ...payload }).then(data => {
+          if (live && data.target && data.confirmation) setReview(data)
+          else if (live) setProblem(td('unavailable'))
+        }).catch(err => { if (live) setProblem(err.message) })
+        return () => { live = false }
+      }, [op, payload, attempt, td])
+      const title = td(send ? 'sendSessionTitle' : 'triggerSchedTitle')
+      const { target, confirmation } = review ?? {}
+      if (!target || !confirmation) {
+        return h(primitives?.Modal ?? 'div', {
+          open: true, title, closeLabel: t('close'), onClose,
+          footer: h('div', { className: 'cv cv-foot' },
+            h(primitives?.Button ?? 'button', { onClick: onClose }, t('cancel')),
+            problem && h(primitives?.Button ?? 'button', { onClick: retry }, t('retry'))),
+        }, h('p', { role: problem ? 'alert' : 'status' }, problem || td('loadingTarget')))
+      }
+      const execute = async () => {
+        let result
+        try {
+          result = await op({ action: act.type, ...payload, confirmation })
+          if (!result.ok) throw new Error(td('unavailable'))
+        } catch (error) {
+          setReview(null)
+          const message = error.code === 'target_changed' ? td('changed')
+            : error.code === 'schedule_execution_pending' ? td('pending') : error.message
+          setProblem(message)
+          throw new Error(message, { cause: error })
+        }
+        const jump = result.sessionId && {
+          label: td('jump'),
+          onClick: async () => {
+            try { await openSession(result.sessionId) } catch (err) { flash(err.message, 'error') }
+          },
+        }
+        flash(td(!send ? 'scheduleTriggered' : result.mode === 'queue' ? 'queued' : 'sessionSent'), 'success', jump)
+      }
+      const mode = td(send ? target.mode : 'triggerSchedGo')
+      return h(CanvasRiskModal, {
+        key: attempt, open: true, title,
+        description: `${source.title} (${source.relativePath}) → ${td(send ? 'session' : 'task')} · ${mode}`,
+        acknowledgeLabel: td(send ? 'ackSendSession' : 'ackTriggerSchedule'),
+        confirmLabel: mode,
+        busy, onCancel: onClose, onConfirm: onRunClose(execute), t,
+      },
+      h('div', { className: 'cvk-review' },
+        h('strong', null, target.title || target.id),
+        target.title && target.title !== target.id && h('div', null, target.id),
+        !send && h('div', null, [td(target.targetKind), target.targetTitle, target.targetSessionId, target.agentPreset].filter(Boolean).join(' · ')),
+        target.cwd && h('div', null, target.cwd)),
+      h('p', null, td('fullText')),
+      h('pre', { className: 'cvk-review', tabIndex: 0 }, target.prompt))
+    }
+
     function CanvasDialogs({
       activeDialog,
       active,
@@ -848,6 +1105,8 @@ window.__ModuleLoader__.load({
       onRunClose,
       onDiscardEdits,
       onDoDelete,
+      flash,
+      openSession,
       onConfirmAction,
       onCreated,
       onRestored,
@@ -862,31 +1121,39 @@ window.__ModuleLoader__.load({
 
       if (activeDialog.type === 'delete') {
         const list = activeDialog.targets
+        const outside = list.filter(c => activeDialog.visible && !activeDialog.visible.includes(c))
         const desc = list.length === 1
-          ? `${t('confirmDelete', { name: list[0].name })} ${t('deleteWarning')}`
-          : `${t('confirmDeleteN', { n: list.length })} ${t('deleteWarning')}`
+          ? `${td('confirmDelete', { name: list[0].name })} ${td('deleteWarning')}`
+          : `${td('confirmDeleteN', { n: list.length })} ${td('deleteWarning')}`
         return h(CanvasRiskModal, {
           open: true,
-          title: t('deleteTitle'),
+          title: td('deleteTitle'),
           description: desc,
           acknowledgeLabel: td('ackDelete'),
           confirmLabel: t('delete'),
           busy,
           onCancel: onClose,
+          cancelLabel: td('review'),
           onConfirm: () => onDoDelete(list),
           t,
-        })
+        },
+        dirty && list.some(c => c.path === active?.path) && h('p', { className: 'cv-warn' }, td('restoreDraftWarn')),
+        outside.length > 0 && h('strong', null, td('outside', { n: outside.length })),
+        h('ul', { className: 'cvk-review' }, list.map(c => h('li', { key: c.path },
+          h('strong', null, c.title || c.name),
+          outside.includes(c) && h('span', { className: 'cv-warn' }, ' · ', td('hidden')),
+          h('div', null, c.relativePath || c.name)))))
       }
       if (activeDialog.type === 'resetState') {
         return h(CanvasRiskModal, {
           open: true,
-          title: t('resetStateTitle'),
-          description: t('resetStateBody'),
+          title: td('resetStateTitle'),
+          description: td('resetStateBody'),
           acknowledgeLabel: td('ackResetState'),
-          confirmLabel: t('resetState'),
+          confirmLabel: td('resetState'),
           busy,
           onCancel: onClose,
-          onConfirm: onRunClose(() => active && op({ action: 'resetState', path: active.path }), t('stateReset')),
+          onConfirm: onRunClose(() => active && op({ action: 'resetState', path: active.path }), td('stateReset')),
           t,
         })
       }
@@ -908,41 +1175,17 @@ window.__ModuleLoader__.load({
         if (act.type === 'patchData') {
           return h(CanvasRiskModal, {
             open: true,
-            title: t('patchDataTitle'),
-            description: `${t('patchDataBody')} (${act.uri})`,
+            title: td('patchDataTitle'),
+            description: `${td('patchDataBody')} (${act.uri})`,
             acknowledgeLabel: td('ackPatchData'),
-            confirmLabel: t('patchDataGo'),
+            confirmLabel: td('patchDataGo'),
             busy,
             onCancel: onClose,
-            onConfirm: onRunClose(() => op({ ...act, action: 'patchData' }), t('dataPatched')),
+            onConfirm: onRunClose(() => op({ ...act, action: 'patchData' }), td('dataPatched')),
             t,
           }, h(PatchDataDiffPreview, { act, op, td }))
         }
-        if (act.type === 'sendToSession') {
-          const preview = act.prompt.length > 160 ? `${act.prompt.slice(0, 160)}…` : act.prompt
-          return h(CanvasRiskModal, {
-            open: true,
-            title: t('sendSessionTitle'),
-            description: `${t('sendSessionBody')} (${act.sessionId}): ${preview}`,
-            acknowledgeLabel: td('ackSendSession'),
-            confirmLabel: t('sendSessionGo'),
-            busy,
-            onCancel: onClose,
-            onConfirm: onRunClose(() => op({ action: 'sendToSession', targetSessionId: act.sessionId, prompt: act.prompt, mode: act.mode }), t('sessionSent')),
-            t,
-          })
-        }
-        return h(CanvasRiskModal, {
-          open: true,
-          title: t('triggerSchedTitle'),
-          description: `${t('triggerSchedBody')} (${act.taskId})`,
-          acknowledgeLabel: td('ackTriggerSchedule'),
-          confirmLabel: t('triggerSchedGo'),
-          busy,
-          onCancel: onClose,
-          onConfirm: onRunClose(() => op({ action: 'triggerSchedule', taskId: act.taskId }), t('scheduleTriggered')),
-          t,
-        })
+        return h(ReviewDestination, { request: activeDialog, busy, onClose, onRunClose, op, flash, openSession, t, td })
       }
 
       if (!ModalComp) return null
@@ -962,15 +1205,15 @@ window.__ModuleLoader__.load({
           onClick: onClose,
         }, t('cancel'))
       const nameField = (value, onChange) => (InputComp
-        ? h(InputComp, { value, 'aria-label': t('nameLabel'), 'data-modal-autofocus': true, disabled: busy, onChange: e => onChange(e.target.value) })
-        : h('input', { value, 'aria-label': t('nameLabel'), 'data-modal-autofocus': true, disabled: busy, onChange: e => onChange(e.target.value) }))
+        ? h(InputComp, { value, 'aria-label': td('nameLabel'), 'data-modal-autofocus': true, disabled: busy, onChange: e => onChange(e.target.value) })
+        : h('input', { value, 'aria-label': td('nameLabel'), 'data-modal-autofocus': true, disabled: busy, onChange: e => onChange(e.target.value) }))
       const hint = x => h('code', { className: 'cv-hint' }, x)
       const form = (submit, ...children) => h('form', { className: 'cv cv-form', onSubmit: e => { e.preventDefault(); submit() } }, ...children)
 
-      let title = t('discardTitle')
-      let description = t('discardBody')
+      let title = td('discardTitle')
+      let description = td('discardBody')
       let body
-      let action = btn(t('discardGo'), () => {
+      let action = btn(td('discardGo'), () => {
         const next = activeDialog.onConfirm
         onDiscardEdits()
         setDialog(null)
@@ -992,7 +1235,7 @@ window.__ModuleLoader__.load({
         title = t('newTitle')
         description = undefined
         body = form(submit,
-          h('div', { className: 'cv-chips', role: 'radiogroup', 'aria-label': t('format') }, TEMPLATES.map(x => h('button', {
+          h('div', { className: 'cv-chips', role: 'radiogroup', 'aria-label': td('format') }, TEMPLATES.map(x => h('button', {
             key: x.id,
             type: 'button',
             role: 'radio',
@@ -1002,8 +1245,8 @@ window.__ModuleLoader__.load({
           }, h('strong', null, t(x.key)), h('span', null, KIND[x.kind])))),
           nameField(curName, name => setDialog({ ...activeDialog, name, touched: true })),
           hint(`${DIR}/${slug || '…'}${EXT[tp.kind]}`),
-          clash && h('p', { className: 'cv-warn', role: 'alert' }, t('nameTaken')))
-        action = btn(t('create'), submit, 'primary', !ok)
+          clash && h('p', { className: 'cv-warn', role: 'alert' }, td('nameTaken')))
+        action = btn(td('create'), submit, 'primary', !ok)
       } else if (activeDialog.type === 'rename') {
         const c = activeDialog.target
         const ext = extOf(c)
@@ -1012,20 +1255,20 @@ window.__ModuleLoader__.load({
         const next = `${rel.slice(0, rel.length - String(c.name).length)}${slug}${ext}`
         const clash = Boolean(slug) && next.toLowerCase() !== rel && isTaken(canvases, next)
         const ok = Boolean(slug) && !clash && `${slug}${ext}` !== c.name
-        const submit = () => { if (ok) onRunClose(() => op({ action: 'rename', path: c.path, name: slug }), t('renamed'))() }
+        const submit = () => { if (ok) onRunClose(() => op({ action: 'rename', path: c.path, name: slug }), td('renamed'))() }
         title = t('rename')
         description = undefined
         body = form(submit,
           nameField(activeDialog.name, name => setDialog({ ...activeDialog, name })),
           hint(`${slug || '…'}${ext}`),
-          clash && h('p', { className: 'cv-warn', role: 'alert' }, t('nameTaken')))
+          clash && h('p', { className: 'cv-warn', role: 'alert' }, td('nameTaken')))
         action = btn(t('rename'), submit, 'primary', !ok)
       } else if (activeDialog.type === 'restore') {
         const rev = activeDialog.revision
-        title = t('restoreTitle', { n: rev })
-        description = t(dirty ? 'restoreBodyDirty' : 'restoreBody', { n: rev })
+        title = td('restoreTitle', { n: rev })
+        description = td(dirty ? 'restoreBodyDirty' : 'restoreBody', { n: rev })
         body = active ? h(RestoreDiffPreview, { active, revision: rev, dirty, op, td }) : null
-        action = btn(t('restore'), onRunClose(async () => {
+        action = btn(td('restore'), onRunClose(async () => {
           if (!active) return
           await op({ action: 'restore', path: active.path, revision: rev })
           onRestored()
@@ -1206,8 +1449,8 @@ window.__ModuleLoader__.load({
         return () => { alive = false }
       }, [needsDetail, bridge, resolvedPath, spec?.path, effectiveCwd, sessionId, attempt, td])
 
-      const flash = React.useCallback((text, tone) => {
-        setToast({ id: ++toastSeqRef.current, text, tone })
+      const flash = React.useCallback((text, tone, action) => {
+        setToast({ id: ++toastSeqRef.current, text, tone, action })
       }, [])
 
       const handleHeight = React.useCallback(next => {
@@ -1246,16 +1489,14 @@ window.__ModuleLoader__.load({
           setJsonInspect({ title: String(action.title ?? ''), data: action.data })
         } else if (action.type === 'showToast' && typeof action.text === 'string') {
           flash(action.text.slice(0, 240), action.tone === 'warning' ? 'warning' : 'success')
-        } else if (action.type === 'copyText' && typeof action.text === 'string') {
-          try {
-            await primitives?.writeClipboard?.(action.text)
-            flash(t('actionNotice'), 'success')
-          } catch {}
-        } else if (action.type === 'askInChat' && typeof action.prompt === 'string') {
-          try {
-            await primitives?.writeClipboard?.(action.prompt)
-            flash(t('actionNotice'), 'success')
-          } catch {}
+        } else if (action.type === 'copyText' || action.type === 'askInChat') {
+          const ask = action.type === 'askInChat'
+          const value = ask ? action.prompt : action.text
+          if (typeof value !== 'string') return
+          let copied = false
+          try { copied = await primitives?.writeClipboard?.(value) } catch {}
+          if (copied) flash(t(ask ? 'paste' : 'actionNotice'), 'success')
+          else flash(td('copyFailed'), 'error', { label: t('retry'), onClick: () => handleAction(action) })
         } else if (action.type === 'openCanvas' && typeof action.path === 'string') {
           openSidebar?.(action.path)
         }
@@ -1346,7 +1587,7 @@ window.__ModuleLoader__.load({
             FileTypeIcon
               ? h(FileTypeIcon, { path: spec.path, size: 15, className: 'cv-ft-icon' })
               : h('span', { className: 'cv-ft-icon' }, ic('Layers', '◫', 15)),
-            h('span', { className: 'cvk-card-title cv-ellipsis' }, displayTitle),
+            h('span', { className: 'cvk-card-title cv-ellipsis', title: displayTitle }, displayTitle),
             Tag
               ? h(Tag, { tone: 'neutral' }, kindBadge)
               : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, kindBadge),
@@ -1375,8 +1616,8 @@ window.__ModuleLoader__.load({
         !(spec.frameless && !showCode) && !showCode && h('div', { className: 'cvk-card-sub', 'data-text-interaction-exclude': '' },
           PathLabel
             ? h(PathLabel, { path: spec.path, className: 'cvk-card-path' })
-            : h('span', { className: 'cvk-card-path cv-ellipsis' }, spec.path),
-          spec.summary && h('span', { className: 'cvk-card-summary' }, spec.summary)),
+            : h('span', { className: 'cvk-card-path cv-ellipsis', title: spec.path }, spec.path),
+          spec.summary && h('span', { className: 'cvk-card-summary', title: spec.summary }, spec.summary)),
         spec.frameless && !showCode && h('div', { className: 'cvk-float-acts', 'data-text-interaction-exclude': '' },
           iconBtn(td('cardOpenSidebar'), 'RightUp', '↗', () => openSidebar?.(detail?.path || resolvedPath)),
           iconBtn(td('cardFullscreen'), 'Fullscreen', '⤢', () => setFullscreen(true)),
@@ -1406,17 +1647,20 @@ window.__ModuleLoader__.load({
           onCloseJson: () => setJsonInspect(null),
           t,
         }),
+        toast && !ToastComp && h('div', { role: 'status' }, toast.text,
+          toast.action && actBtn(toast.action.label, 'Refresh', '↻', 'ghost', toast.action.onClick)),
         toast && ToastComp && h(ToastComp, {
           key: `cvk-card-toast-${toast.id}`,
           text: toast.text,
-          tone: toast.tone === 'warning' ? undefined : 'success',
-          icon: toast.tone === 'warning' ? ic('WarningTriangle', '!', 16) : undefined,
+          tone: toast.tone,
+          actions: toast.action ? [toast.action] : undefined,
           onDone: () => setToast(null),
         }))
     }
 
     return {
       CanvasSourceView,
+      CanvasUndo,
       CanvasInspectView,
       CanvasFullscreenModal,
       CanvasRiskModal,
@@ -1430,7 +1674,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative;--dsh-dockkit-strip-inline-start:10px}.cvk-dock-root [data-dockkit-host=dock][data-dockkit-column='0']{--dsh-dockkit-strip-inline-start:10px;border-left:0}.cvk-dock-root :is([data-dockkit-strip],[data-dockkit-tab]){box-sizing:content-box}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-ic{display:inline-flex;margin-right:5px}.cvk-json-box{border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-card-fill);overflow:hidden;max-height:420px;display:flex;flex-direction:column}.cvk-json-box>*{min-height:0}.cvk-json-modal-body,.cvk-risk-body{min-height:0;overflow-y:auto}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cv.cvk-risk-modal{width:min(640px,100%);max-height:100%}.cvk-risk-ack{margin-top:10px}.cvk-risk-ack-fallback{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px;cursor:pointer}.cvk-restore-box{gap:8px}.cvk-diff-box{display:flex;flex-direction:column;gap:8px;min-width:0}.cvk-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}.cvk-diff-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}.cvk-diff-uri{word-break:break-all}.cvk-rev-pair{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}.cvk-diff-stats{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}.cvk-diff-toggle{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:0;background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cvk-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvk-diff-block{max-width:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}.cvk-card{position:relative;margin:12px 0;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}.cvk-card.is-frameless{margin:8px 0;border:0;border-radius:0;background:transparent;overflow:visible}.cvk-float-acts{position:absolute;top:4px;right:4px;z-index:7;display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l1);opacity:0;pointer-events:none;transition:opacity 120ms ease}.cvk-card.is-frameless:focus-within>.cvk-float-acts{opacity:1;pointer-events:auto}.cvk-card-body.is-frameless{border-top:0;background:transparent}.cvk-card-frame.is-frameless{min-height:60px}@media (hover:hover){.cvk-card.is-frameless:hover>.cvk-float-acts{opacity:1;pointer-events:auto}}@media (hover:none){.cvk-float-acts{opacity:.78;pointer-events:auto}}@media (prefers-reduced-motion:reduce){.cvk-dock-root *,.cvk-card *,.cvk-float-acts{transition:none!important;animation:none!important}}.cvk-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px 8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}.cvk-card-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 240px;overflow:hidden}.cvk-card-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-card-actions{display:inline-flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}@container (max-width:560px){.cvk-card-actions .cvk-act-lbl{display:none}.cvk-card-actions .cvk-act-sec.cvk-act-sec{min-width:28px;padding:0 7px;gap:0;justify-content:center}}.cvk-card-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:6px 12px;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}.cvk-card-path{max-width:100%;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-card-summary{min-width:0;color:var(--dsw-alias-label-secondary)}.cvk-card-body{display:flex;flex-direction:column;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvk-card-frame{display:flex;flex-direction:column;width:100%;min-height:180px;overflow:hidden}.cvk-card-status{display:flex;align-items:center;justify-content:center;gap:8px;padding:24px 16px;font-size:12px;color:var(--dsw-alias-label-tertiary)}.cvk-card-err{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px;color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger)}.cvk-card-err-text{min-width:0;overflow-wrap:anywhere}.cvk-card-code .md-code-block{margin:0!important;border-radius:0!important}.cvk-card-code [data-code-block-banner],.cvk-card-code .md-code-block>div:has(>[data-code-block-banner]){display:none!important}@media (hover:hover){.cvk-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:max(calc(8px + env(safe-area-inset-top)),var(--dsh-frame-overlay-top,8px)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
+      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative;--dsh-dockkit-strip-inline-start:10px}.cvk-dock-root [data-dockkit-host=dock][data-dockkit-column='0']{--dsh-dockkit-strip-inline-start:10px;border-left:0}.cvk-dock-root :is([data-dockkit-strip],[data-dockkit-tab]){box-sizing:content-box}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-ic{display:inline-flex;margin-right:5px}.cvk-json-box{border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-card-fill);overflow:hidden;max-height:420px;display:flex;flex-direction:column}.cvk-json-box>*{min-height:0}.cvk-json-modal-body,.cvk-risk-body{min-height:0;overflow-y:auto}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cv.cvk-risk-modal{width:min(640px,100%);max-height:100%}.cvk-review{overflow-wrap:anywhere;white-space:pre-wrap;max-height:32vh;overflow:auto;user-select:text}.cvk-review li+li{margin-top:6px}.cvk-risk-ack{margin-top:10px}.cvk-risk-ack-fallback{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px;cursor:pointer}.cvk-restore-box{gap:8px}.cvk-diff-box{display:flex;flex-direction:column;gap:8px;min-width:0}.cvk-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}.cvk-diff-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}.cvk-diff-uri{word-break:break-all}.cvk-rev-pair{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}.cvk-diff-stats{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}.cvk-diff-toggle{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:0;background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cvk-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvk-diff-block{max-width:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}.cvk-card{position:relative;margin:12px 0;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}.cvk-card.is-frameless{margin:8px 0;border:0;border-radius:0;background:transparent;overflow:visible}.cvk-float-acts{position:absolute;top:4px;right:4px;z-index:7;display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l1);opacity:0;pointer-events:none;transition:opacity 120ms ease}.cvk-card.is-frameless:focus-within>.cvk-float-acts{opacity:1;pointer-events:auto}.cvk-card-body.is-frameless{border-top:0;background:transparent}.cvk-card-frame.is-frameless{min-height:60px}@media (hover:hover){.cvk-card.is-frameless:hover>.cvk-float-acts{opacity:1;pointer-events:auto}}@media (hover:none){.cvk-float-acts{opacity:.78;pointer-events:auto}}@media (prefers-reduced-motion:reduce){.cvk-dock-root *,.cvk-card *,.cvk-float-acts{transition:none!important;animation:none!important}}.cvk-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px 8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}.cvk-card-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 240px;overflow:hidden}.cvk-card-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-card-actions{display:inline-flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}@container (max-width:560px){.cvk-card-actions .cvk-act-lbl{display:none}.cvk-card-actions .cvk-act-sec.cvk-act-sec{min-width:28px;padding:0 7px;gap:0;justify-content:center}}.cvk-card-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:6px 12px;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}.cvk-card-path{max-width:100%;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-card-summary{min-width:0;color:var(--dsw-alias-label-secondary)}.cvk-card-body{display:flex;flex-direction:column;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvk-card-frame{display:flex;flex-direction:column;width:100%;min-height:180px;overflow:hidden}.cvk-card-status{display:flex;align-items:center;justify-content:center;gap:8px;padding:24px 16px;font-size:12px;color:var(--dsw-alias-label-tertiary)}.cvk-card-err{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px;color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger)}.cvk-card-err-text{min-width:0;overflow-wrap:anywhere}.cvk-card-code .md-code-block{margin:0!important;border-radius:0!important}.cvk-card-code [data-code-block-banner],.cvk-card-code .md-code-block>div:has(>[data-code-block-banner]){display:none!important}@media (hover:hover){.cvk-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:max(calc(8px + env(safe-area-inset-top)),var(--dsh-frame-overlay-top,8px)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
     },
   }),
 })

@@ -343,7 +343,11 @@ export class MessageEdit {
       content: editedContent(original.content, text),
       source: { kind: 'user', rpcId: randomUUID(), ...(clientTimeZone ? { clientTimeZone } : {}) },
     }))
-    agent.followup(message)
+    try {
+      await agent.followup(message)
+    } catch (error) {
+      throw Object.assign(new Error(error.message, { cause: error }), { sendUnknown: true })
+    }
     return { sessionId }
   }
 
@@ -396,7 +400,7 @@ export function apply(ctx) {
         body = { ok: true, value: await service.run(await readBody(req)) }
       } catch (error) {
         status = 400
-        body = { ok: false, message: error.message }
+        body = { ok: false, message: error.message, sendUnknown: error.sendUnknown }
       }
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(body))

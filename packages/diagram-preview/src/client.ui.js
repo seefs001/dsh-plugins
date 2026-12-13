@@ -220,7 +220,7 @@ window.__ModuleLoader__.load({
         collapsedContent: summary
           ? h(React.Fragment, null,
             h('span', { className: 'dsh-ui-sep', 'aria-hidden': 'true' }),
-            h('span', { className: 'dsh-ui-disc-sum' }, summary))
+            h('span', { className: 'dsh-ui-disc-sum', title: summary }, summary))
           : undefined,
         headerAccessory: accessory,
       }, hasBody && open ? h('div', { className: 'dsh-ui-disc-body' }, renderChild(rawChildren)) : null)
@@ -309,6 +309,12 @@ window.__ModuleLoader__.load({
         }))
     }
 
+    function displayPath(path, cwd) {
+      const normalized = path.replace(/\\/g, '/')
+      const base = cwd && String(cwd).replace(/\\/g, '/').replace(/\/+$/, '') + '/'
+      return base && normalized.startsWith(base) ? normalized.slice(base.length) || '.' : path
+    }
+
     function FileRow({ item, ctx }) {
       const FileTypeIcon = primitives?.FileTypeIcon
       const PathLabel = primitives?.PathLabel
@@ -321,17 +327,21 @@ window.__ModuleLoader__.load({
       const label = isObj && typeof item.label === 'string' ? item.label.trim() : ''
       const summary = isObj && typeof item.summary === 'string' ? item.summary.trim() : ''
       const tagEl = isObj && item.tag ? renderTagBadge(item.tag, 'tag') : null
+      const pathLabel = displayPath(pathStr, ctx.cwd)
+      const location = lineNum == null ? '' : ':' + lineNum + (colNum == null ? '' : ':' + colNum)
       return h('div', { className: 'dsh-ui-file-row', 'data-text-interaction-exclude': '' },
         h('button', {
           type: 'button',
           className: 'dsh-ui-file-btn',
+          title: pathStr + location,
           onClick: () => ctx.openFile(pathStr, { line: lineNum, column: colNum, destination: dest }),
         },
         FileTypeIcon ? h(FileTypeIcon, { path: pathStr, size: 15, className: 'dsh-ui-file-ic' }) : null,
-        label
-          ? h('span', { className: 'dsh-ui-file-lbl' }, label)
-          : (PathLabel ? h(PathLabel, { path: pathStr, className: 'dsh-ui-file-path' }) : h('span', { className: 'dsh-ui-file-path' }, pathStr)),
-        lineNum ? h('span', { className: 'dsh-ui-line' }, `:${lineNum}${colNum ? `:${colNum}` : ''}`) : null),
+        label && label !== pathLabel ? h('span', { className: 'dsh-ui-file-lbl', title: label }, label) : null,
+        !label && PathLabel
+          ? h(PathLabel, { path: pathLabel, className: 'dsh-ui-file-path' })
+          : h('span', { className: 'dsh-ui-file-path' }, pathLabel),
+        location ? h('span', { className: 'dsh-ui-line' }, location) : null),
         tagEl,
         summary ? h('span', { className: 'dsh-ui-file-sum' }, summary) : null)
     }
@@ -391,7 +401,7 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function DshUiBlock({ code, children, openFile, t }) {
+    function DshUiBlock({ code, children, cwd, openFile, t }) {
       const spec = React.useMemo(() => parseUiSpec(code), [code])
       const [showCode, setShowCode] = React.useState(false)
       const [copiedCode, setCopiedCode] = React.useState(false)
@@ -476,12 +486,13 @@ window.__ModuleLoader__.load({
       }, [flash, handleOpenFile, t])
 
       const renderCtx = React.useMemo(() => ({
+        cwd,
         openFile: handleOpenFile,
         runAction,
         jsonLabels,
         readLabels,
         t,
-      }), [handleOpenFile, runAction, jsonLabels, readLabels, t])
+      }), [cwd, handleOpenFile, runAction, jsonLabels, readLabels, t])
 
       if (!spec) return children
 
@@ -910,6 +921,21 @@ window.__ModuleLoader__.load({
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.dsh-ui-file-lbl + .dsh-ui-file-path {
+  color: var(--dsw-alias-label-secondary);
+}
+@media (pointer:coarse) {
+  .dsh-ui-file-btn {
+    height: auto;
+    min-height: 36px;
+    flex-wrap: wrap;
+    text-align: start;
+  }
+  .dsh-ui-file-btn .dsh-ui-file-path {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .dsh-ui-line {
   flex: none;
   font-family: var(--ds-font-family-code, ui-monospace, monospace);
@@ -958,7 +984,7 @@ window.__ModuleLoader__.load({
 }
 .dsh-ui-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
   gap: 8px;
   min-width: 0;
 }

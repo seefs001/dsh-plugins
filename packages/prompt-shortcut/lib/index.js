@@ -4,6 +4,7 @@ import {
   isRecord,
   MAX_BODY_BYTES,
   MAX_ITEMS,
+  SnippetLimitError,
   normalizeItem,
   normalizeState,
 } from './store.js'
@@ -64,7 +65,7 @@ function applyOp(state, op) {
       const items = state.items.map((r, i) => (i === idx ? { ...r, title: item.title, body: item.body } : r))
       return { ...state, items }
     }
-    const items = [item, ...state.items].slice(0, MAX_ITEMS)
+    const items = [item, ...state.items]
     return { ...state, items }
   }
   if (op.action === 'remove') {
@@ -78,7 +79,7 @@ function applyOp(state, op) {
     if (state.items.some(r => r.id === item.id)) return state
     const rawIndex = Number.isInteger(op.index) ? op.index : 0
     const index = Math.max(0, Math.min(rawIndex, state.items.length))
-    const items = state.items.toSpliced(index, 0, item).slice(0, MAX_ITEMS)
+    const items = state.items.toSpliced(index, 0, item)
     return { ...state, items }
   }
   if (op.action === 'pin') {
@@ -202,10 +203,19 @@ export function apply(ctx) {
               summary = result.summary
               return result.state
             }
+            if (body?.action === 'remove') {
+              const index = state.items.findIndex(item => item.id === body.id)
+              if (index < 0) throw new InputError('Snippet not found')
+              summary = { removed: { row: state.items[index], index } }
+            }
             return applyOp(state, body)
           })
           sendJson(res, 200, summary ? { ...next, ...summary } : next)
         } catch (error) {
+          if (error instanceof SnippetLimitError) {
+            sendJson(res, 409, { code: 'snippet_limit', message: error.message })
+            return
+          }
           sendJson(res, error instanceof InputError ? 400 : 500, { message: error instanceof Error ? error.message : String(error) })
         }
       },

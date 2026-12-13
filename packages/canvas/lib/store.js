@@ -73,6 +73,7 @@ export function normalizeRevisionsEntry(raw) {
       revision: item.revision,
       time: Number.isFinite(item.time) ? item.time : 0,
       reason: typeof item.reason === 'string' ? item.reason.slice(0, 200) : '',
+      ...(typeof item.reasonCode === 'string' ? { reasonCode: item.reasonCode, reasonValue: item.reasonValue } : {}),
       source: item.source,
       errorCount: Number.isSafeInteger(item.errorCount) && item.errorCount >= 0 ? item.errorCount : 0,
     })
@@ -84,7 +85,7 @@ export function normalizeRevisionsEntry(raw) {
   }
 }
 
-export function appendRevision(existing, { source, reason, errorCount, time = Date.now() }) {
+export function appendRevision(existing, { source, reason, reasonCode, reasonValue, errorCount, time = Date.now() }) {
   const entries = existing?.entries ? [...existing.entries] : []
   const last = entries[entries.length - 1]
   if (last && last.source === source) {
@@ -95,6 +96,7 @@ export function appendRevision(existing, { source, reason, errorCount, time = Da
     revision: nextRevision,
     time,
     reason: typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 200) : 'Saved',
+    ...(reasonCode ? { reasonCode, reasonValue } : {}),
     source,
     errorCount: Number.isSafeInteger(errorCount) ? errorCount : 0,
   })

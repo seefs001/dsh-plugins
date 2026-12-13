@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
     const HL_JUMP = 'dsh-ann-jump'
     const JUMP_MS = 1600
     const WAKE_COOLDOWN_MS = 10_000
+    const MAX_NOTE_CHARS = 2000
     const AFFIX_CHARS = 48
     const PREFIX_FALLBACK = 44
     const QUICK_INTENTS = ['note', 'fix', 'question']
@@ -48,7 +49,19 @@ window.__ModuleLoader__.load({
         add: 'Add',
         cancel: 'Cancel',
         close: 'Close',
-        dockPending: '{n} annotations attached to next message',
+        dockPending: 'Attaching {n}',
+        dockHeld: '{n} over limit, held',
+        dockPaused: '{n} paused',
+        held: 'Over limit',
+        paused: 'Paused',
+        attach: 'Attach',
+        pause: 'Pause',
+        oldSide: 'Old',
+        newSide: 'New',
+        userQuote: 'Your message',
+        assistantQuote: 'Assistant reply',
+        noteTooLong: 'Over the limit. Shorten the note before saving.',
+        noteCount: '{n}/{max} UTF-16 units',
         dockTitle: 'Annotations',
         dockExpand: 'Expand annotations',
         dockCollapse: 'Collapse annotations',
@@ -56,11 +69,11 @@ window.__ModuleLoader__.load({
         dockSendHint: 'Send annotations now without extra text',
         dockDefaultPrompt: 'Please address the attached annotations.',
         dockClear: 'Clear all',
-        clearTitle: 'Clear all pending annotations?',
-        clearDesc: 'This removes {n} pending annotations from your next message.',
+        clearTitle: 'Clear all draft annotations?',
+        clearDesc: 'This deletes all {n} drafts, including held and paused annotations.',
         deleteSentTitle: 'Delete sent annotation?',
-        deleteSentDesc: 'This annotation was already sent. Deleting it permanently removes its sent record.',
-        deleteSentTurnDesc: 'This annotation was already sent in turn {n}. Deleting it permanently removes its sent record.',
+        deleteSentDesc: 'Already sent. Delete this record from history?',
+        deleteSentTurnDesc: 'Sent in turn {n}. Delete this record from history?',
         intentNote: 'Note',
         intentFix: 'Fix',
         intentQuestion: 'Question',
@@ -71,7 +84,7 @@ window.__ModuleLoader__.load({
         sentTurn: 'Turn {n}',
         jump: 'Jump to target',
         edit: 'Edit',
-        requeue: 'Add again',
+        requeue: 'Queue for next message',
         remove: 'Delete',
         notFound: 'Target is not in the loaded view',
         toolbarLabel: 'Annotations ({n})',
@@ -118,7 +131,19 @@ window.__ModuleLoader__.load({
         add: '添加',
         cancel: '取消',
         close: '关闭',
-        dockPending: '下条消息附带 {n} 条标注',
+        dockPending: '本次附带 {n} 条',
+        dockHeld: '超限留存 {n} 条',
+        dockPaused: '已暂停 {n} 条',
+        held: '超限留存',
+        paused: '已暂停',
+        attach: '附带',
+        pause: '暂停',
+        oldSide: '旧版',
+        newSide: '新版',
+        userQuote: '你的消息',
+        assistantQuote: '助手回复',
+        noteTooLong: '已超出长度限制，请缩短后再保存。',
+        noteCount: '{n}/{max} UTF-16 单元',
         dockTitle: '标注',
         dockExpand: '展开标注列表',
         dockCollapse: '收起标注列表',
@@ -126,11 +151,11 @@ window.__ModuleLoader__.load({
         dockSendHint: '不写补充说明，直接把待发标注发给 Agent',
         dockDefaultPrompt: '请处理附带的标注。',
         dockClear: '清空',
-        clearTitle: '清空所有待发标注？',
-        clearDesc: '将移除下条消息附带的 {n} 条待发标注。',
+        clearTitle: '清空所有标注草稿？',
+        clearDesc: '将删除全部 {n} 条草稿，包括超限留存和已暂停的标注。',
         deleteSentTitle: '删除已发送标注？',
-        deleteSentDesc: '该标注已发送。删除后将永久移除这条已发送记录。',
-        deleteSentTurnDesc: '该标注已在第 {n} 轮发送。删除后将永久移除这条已发送记录。',
+        deleteSentDesc: '该标注已发送。确认删除这条历史记录？',
+        deleteSentTurnDesc: '该标注已在第 {n} 轮发送。确认删除这条历史记录？',
         intentNote: '说明',
         intentFix: '修改',
         intentQuestion: '追问',
@@ -141,7 +166,7 @@ window.__ModuleLoader__.load({
         sentTurn: '第 {n} 轮',
         jump: '定位原文',
         edit: '编辑',
-        requeue: '再次加入',
+        requeue: '再次加入待发标注',
         remove: '删除',
         notFound: '原文不在当前已加载视图中',
         toolbarLabel: '标注 ({n})',
@@ -593,7 +618,7 @@ window.__ModuleLoader__.load({
         const range = anchor.endLine && anchor.endLine !== anchor.startLine
           ? `${anchor.startLine}-${anchor.endLine}`
           : String(anchor.startLine)
-        return `${base}:${range}`
+        return `${base}:${anchor.side}${range}`
       }
       const line = oneLine(anchor.quote)
       return line.length <= 28 ? line : `${line.slice(0, 27)}…`
@@ -605,6 +630,17 @@ window.__ModuleLoader__.load({
         ? `${anchor.startLine}-${anchor.endLine}`
         : String(anchor.startLine)
       return `${anchor.path}:${anchor.side}${range}`
+    }
+
+    function targetLabel(t, anchor) {
+      if (anchor.kind === 'git-diff') {
+        if (anchor.side === 'file') return anchor.path
+        return `${t(anchor.side === 'L' ? 'oldSide' : 'newSide')} · ${formatDiffPlace(anchor)}`
+      }
+      const speaker = t(anchor.speaker === 'user' ? 'userQuote' : 'assistantQuote')
+      const turn = anchor.turnSeq ? ` · ${t('sentTurn', { n: anchor.turnSeq })}` : ''
+      const quote = [...oneLine(anchor.quote)]
+      return `${speaker}${turn} · “${quote.slice(0, 96).join('')}${quote.length > 96 ? '…' : ''}”`
     }
 
     function computePopoverStyle(rect) {
@@ -659,7 +695,7 @@ window.__ModuleLoader__.load({
     }
 
     const MAX_STORED_SESSIONS = 32
-    const EMPTY_SESSION = Object.freeze({ items: [], loaded: false, loading: false, saving: false, error: null, fetchedAt: 0 })
+    const EMPTY_SESSION = Object.freeze({ items: [], included: [], loaded: false, loading: false, saving: false, error: null, fetchedAt: 0 })
 
     function createStore() {
       const sessions = new Map()
@@ -699,9 +735,9 @@ window.__ModuleLoader__.load({
         return next
       }
 
-      const postSync = (sessionId, items, updatedAt) => {
+      const postSync = (sessionId, items, included, updatedAt) => {
         if (!channel || typeof BroadcastChannel !== 'function') return
-        try { BroadcastChannel.prototype.postMessage.call(channel, { type: 'sync', sessionId, items, updatedAt }) } catch {}
+        try { BroadcastChannel.prototype.postMessage.call(channel, { type: 'sync', sessionId, items, included, updatedAt }) } catch {}
       }
 
       const load = (sessionId, force = false) => {
@@ -719,7 +755,7 @@ window.__ModuleLoader__.load({
             if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`)
             const items = Array.isArray(data.items) ? data.items : []
             if (generations.get(sessionId) !== gen) return get(sessionId).items
-            setSession(sessionId, { items, loaded: true, loading: false, error: null, fetchedAt: Date.now() })
+            setSession(sessionId, { items, included: data.included ?? [], loaded: true, loading: false, error: null, fetchedAt: Date.now() })
             return items
           })
           .catch(error => {
@@ -750,8 +786,8 @@ window.__ModuleLoader__.load({
           if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`)
           bumpGen(sessionId)
           const items = Array.isArray(data.items) ? data.items : get(sessionId).items
-          setSession(sessionId, { items, loaded: true, saving: false, error: null, fetchedAt: Date.now() })
-          postSync(sessionId, items, data.updatedAt ?? Date.now())
+          setSession(sessionId, { items, included: data.included ?? [], loaded: true, saving: false, error: null, fetchedAt: Date.now() })
+          postSync(sessionId, items, data.included, data.updatedAt ?? Date.now())
           return data
         } catch (error) {
           setSession(sessionId, { saving: false, error: error?.message ?? String(error) })
@@ -778,7 +814,7 @@ window.__ModuleLoader__.load({
               const msg = event?.data
               if (msg?.type === 'sync' && typeof msg.sessionId === 'string' && Array.isArray(msg.items)) {
                 bumpGen(msg.sessionId)
-                setSession(msg.sessionId, { items: msg.items, loaded: true, loading: false, error: null, fetchedAt: Date.now() })
+                setSession(msg.sessionId, { items: msg.items, included: msg.included ?? [], loaded: true, loading: false, error: null, fetchedAt: Date.now() })
               }
             })
           } catch {
@@ -879,21 +915,18 @@ window.__ModuleLoader__.load({
           return false
         }
 
-        const removeWithUndo = (sessionId, items, payload) => store.operate(payload).then(() => {
+        const removeWithUndo = async payload => {
+          const { undoToken, removedCount, sessionId } = await store.operate(payload)
           const menus = ctx.get?.('contextMenus')
-          if (typeof menus?.notify !== 'function' || items.length === 0) return
+          if (typeof menus?.notify !== 'function' || !undoToken) return
           const t = bindT()
-          menus.notify(items.length > 1 ? t('clearedMany', { n: items.length }) : t('removed'), true, {
+          menus.notify(removedCount > 1 ? t('clearedMany', { n: removedCount }) : t('removed'), true, {
             label: t('undo'),
             failureLabel: t('undoFailed'),
-            run: async () => {
-              for (const item of items) {
-                await store.operate({ sessionId, action: 'add', anchor: item.anchor, note: item.note, intent: item.intent })
-              }
-            },
+            run: async () => { await store.operate({ sessionId, action: 'restore', undoToken }) },
           })
-        })
-        const removeItemWithUndo = (sessionId, item) => removeWithUndo(sessionId, [item], { sessionId, action: 'remove', id: item.id })
+        }
+        const removeItemWithUndo = (sessionId, item) => removeWithUndo({ sessionId, action: 'remove', id: item.id })
 
         const openDiffTarget = (sessionId, anchor) => {
           const forge = ctx.get('forgeChanges')
@@ -909,7 +942,11 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const sentDeleteDesc = (t, turn) => (turn ? t('deleteSentTurnDesc', { n: turn }) : t('deleteSentDesc'))
+        const sentDeleteDesc = (t, turn, anchor, note) => {
+          const prompt = turn ? t('deleteSentTurnDesc', { n: turn }) : t('deleteSentDesc')
+          const text = [...oneLine(note)]
+          return `${prompt} ${targetLabel(t, anchor)} · ${text.slice(0, 80).join('')}${text.length > 80 ? '…' : ''}`
+        }
 
         let composerViews = null
         let composerPromise = null
@@ -928,6 +965,7 @@ window.__ModuleLoader__.load({
               computePopoverStyle,
               intentLabel,
               sentDeleteDesc,
+              MAX_NOTE_CHARS,
               QUICK_INTENTS,
             })
           }
@@ -1248,13 +1286,33 @@ window.__ModuleLoader__.load({
 
           const composerEmpty = typeof inputState?.draft !== 'string' || inputState.draft.trim() === ''
           const handleSendNow = () => {
-            if (!inputActions) return
+            if (!inputActions || !snap.included.length || snap.saving) return
             if (composerEmpty && typeof inputActions.setDraft === 'function') {
               inputActions.setDraft(t('dockDefaultPrompt'))
             }
             inputActions.submit?.()
           }
 
+          const held = item => item.held || (item.enabled && !snap.included.includes(item.id))
+          const retained = drafts.filter(held).length
+          const paused = drafts.length - snap.included.length - retained
+          const summary = [
+            t('dockPending', { n: snap.included.length }),
+            retained && t('dockHeld', { n: retained }),
+            paused && t('dockPaused', { n: paused }),
+          ].filter(Boolean).join(' · ')
+          const toggle = item => renderBtn({
+            variant: item.enabled ? 'ghost' : 'outline',
+            size: 'sm',
+            disabled: snap.saving,
+            'aria-label': `${t(item.enabled ? 'pause' : 'attach')} · ${shortTargetText(item.anchor)}`,
+            onClick: () => store.operate({ sessionId, action: 'toggle', id: item.id, enabled: !item.enabled })
+              .catch(error => setNotice(error?.message || t('saveFailed'))),
+          }, t(item.enabled ? 'pause' : 'attach'))
+          const sendNow = composerEmpty && inputActions && snap.included.length
+            ? h(Tip, { label: t('dockSendHint'), side: 'top', delayMs: 500 },
+              renderBtn({ size: 'sm', variant: 'outline', disabled: snap.saving, onClick: handleSendNow }, t('dockSendNow')))
+            : null
           const single = drafts.length === 1 ? drafts[0] : null
           const liveHovered = hoverCard && !activeComposer
             ? drafts.find(item => item.id === hoverCard.item.id) ?? null
@@ -1327,7 +1385,7 @@ window.__ModuleLoader__.load({
             setClearing(true)
             setClearErr('')
             try {
-              await removeWithUndo(sessionId, drafts, { sessionId, action: 'clear', scope: 'draft' })
+              await removeWithUndo({ sessionId, action: 'clear', scope: 'draft' })
               setConfirmClear(false)
             } catch (error) {
               setClearErr(error?.message || t('saveFailed'))
@@ -1356,11 +1414,13 @@ window.__ModuleLoader__.load({
                 single
                   ? h('div', { className: 'dann-dock-bar' },
                     h('span', { className: 'dann-lead', 'aria-hidden': true }, h(IconPin, { size: 15 })),
+                    h('span', { className: 'dann-summary' }, summary),
                     h('div', { className: 'dann-dock-single' },
-                      h(Tip, { label: t('jump'), side: 'top', delayMs: 500 },
+                      h(Tip, { label: targetLabel(t, single.anchor), side: 'top', delayMs: 500 },
                         h('button', {
                           type: 'button',
                           className: 'dann-single-quote',
+                          'aria-label': `${t('jump')} · ${targetLabel(t, single.anchor)}`,
                           onClick: () => handleJump(single),
                         }, shortTargetText(single.anchor))),
                       single.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, single.intent)) : null,
@@ -1371,10 +1431,8 @@ window.__ModuleLoader__.load({
                           onClick: () => openEdit(single),
                         }, oneLine(single.note)))),
                     h('div', { className: 'dann-dock-right' },
-                      composerEmpty && inputActions
-                        ? h(Tip, { label: t('dockSendHint'), side: 'top', delayMs: 500 },
-                          renderBtn({ size: 'sm', variant: 'outline', onClick: handleSendNow }, t('dockSendNow')))
-                        : null,
+                      sendNow,
+                      toggle(single),
                       h(Tip, { label: t('edit'), side: 'top', delayMs: 500 },
                         renderBtn({
                           variant: 'ghost',
@@ -1398,16 +1456,13 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         className: 'dann-dock-header-btn',
                         'aria-expanded': expanded,
-                        'aria-label': expanded ? t('dockCollapse') : t('dockExpand'),
+                        'aria-label': `${expanded ? t('dockCollapse') : t('dockExpand')} · ${summary}`,
                         onClick: () => setExpanded(v => !v),
                       },
                       h('span', { className: 'dann-lead', 'aria-hidden': true }, h(IconPin, { size: 15 })),
-                      h('span', null, t('dockPending', { n: drafts.length }))),
+                      h('span', { className: 'dann-summary' }, summary)),
                       h('div', { className: 'dann-dock-right' },
-                        composerEmpty && inputActions
-                          ? h(Tip, { label: t('dockSendHint'), side: 'top', delayMs: 500 },
-                            renderBtn({ size: 'sm', variant: 'outline', onClick: handleSendNow }, t('dockSendNow')))
-                          : null,
+                        sendNow,
                         h(Tip, { label: expanded ? t('dockCollapse') : t('dockExpand'), side: 'top', delayMs: 500 },
                           renderBtn({
                             variant: 'ghost',
@@ -1424,10 +1479,12 @@ window.__ModuleLoader__.load({
                             h('div', { className: 'dann-row-main' },
                               h('div', { className: 'dann-row-top' },
                                 item.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, item.intent)) : null,
-                                h(Tip, { label: t('jump'), side: 'top', delayMs: 500 },
+                                held(item) || !item.enabled ? h(Tag, { tone: 'neutral' }, t(held(item) ? 'held' : 'paused')) : null,
+                                h(Tip, { label: targetLabel(t, item.anchor), side: 'top', delayMs: 500 },
                                   h('button', {
                                     type: 'button',
                                     className: 'dann-row-target',
+                                    'aria-label': `${t('jump')} · ${targetLabel(t, item.anchor)}`,
                                     onClick: () => handleJump(item),
                                   }, item.anchor.kind === 'git-diff' ? formatDiffPlace(item.anchor) : `“${oneLine(item.anchor.quote)}”`))),
                               h(Tip, { label: t('edit'), side: 'top', delayMs: 500 },
@@ -1437,6 +1494,7 @@ window.__ModuleLoader__.load({
                                   onClick: () => openEdit(item),
                                 }, item.note))),
                             h('div', { className: 'dann-row-acts' },
+                              toggle(item),
                               h(Tip, { label: t('edit'), side: 'bottom', delayMs: 500 },
                                 renderBtn({
                                   variant: 'ghost',
@@ -1469,7 +1527,9 @@ window.__ModuleLoader__.load({
           const t = useLocaleT()
           const onClick = () => {
             send(async body => {
-              const clean = String(body ?? '').trim()
+              const raw = String(body ?? '')
+              if (raw.length > MAX_NOTE_CHARS) return t('noteTooLong') + ' ' + t('noteCount', { n: raw.length, max: MAX_NOTE_CHARS })
+              const clean = raw.trim()
               if (!clean) return undefined
               try {
                 await store.operate({
@@ -1527,7 +1587,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dann-forge-head' },
               h('div', { className: 'dann-forge-meta' },
                 item.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, item.intent)) : null,
-                h(Tag, { tone: isDraft ? 'warning' : 'neutral' }, isDraft ? t('statusDraft') : (item.consumedAtTurn ? t('sentTurn', { n: item.consumedAtTurn }) : t('statusConsumed')))),
+                h(Tag, { tone: isDraft ? 'warning' : 'neutral' }, isDraft ? t(item.held ? 'held' : item.enabled ? 'statusDraft' : 'paused') : (item.consumedAtTurn ? t('sentTurn', { n: item.consumedAtTurn }) : t('statusConsumed')))),
               h('div', { className: 'dann-forge-acts' },
                 h(Tip, { label: isDraft ? t('edit') : t('editSentHint'), side: 'bottom', delayMs: 500 },
                   renderBtn({
@@ -1574,7 +1634,7 @@ window.__ModuleLoader__.load({
             card,
             h(ConfirmDialog, {
               title: t('deleteSentTitle'),
-              description: sentDeleteDesc(t, item.consumedAtTurn),
+              description: sentDeleteDesc(t, item.consumedAtTurn, item.anchor, item.note),
               confirmLabel: t('remove'),
               busy: deleting,
               error: deleteErr,
@@ -1739,6 +1799,7 @@ window.__ModuleLoader__.load({
 .dann-dock-bar{box-sizing:border-box;display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 8px 4px 12px}
 .dann-dock-header-btn{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;padding:2px 0;border:none;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:500;font-variant-numeric:tabular-nums;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .dann-dock-header-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dann-summary{white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .dann-lead{display:grid;flex:none;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
 .dann-dock-single{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
 .dann-single-quote{flex:0 1 42%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:var(--dsw-radius-xs);border:none;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);cursor:pointer;text-align:left}
@@ -1790,9 +1851,9 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion:reduce){.dann-hover{animation:none}.dann-return{transition:none}[data-dann-flash]{animation:none}}
 @media (pointer:coarse){.dann-icon-btn.dann-icon-btn{width:36px;height:36px}.dann-selbtn.dann-selbtn,.dann-return{min-height:36px;height:auto}}
 @media (max-width:600px),(hover:none),(pointer:coarse){.dann-return-kbd{display:none}}
-@container (max-width:460px){.dann-dock-bar{flex-wrap:wrap;row-gap:4px}.dann-dock-single{flex:1 1 160px}}
+@container (max-width:460px){.dann-dock-bar{flex-wrap:wrap;row-gap:4px}.dann-dock-single{flex:1 1 160px;min-width:0}}
 @media (max-width:768px){.dann-return{top:max(calc(84px + env(safe-area-inset-top,0px)),var(--dann-ret-top,84px))}}
-@media (max-width:600px){.dann-dock-bar{flex-wrap:wrap;row-gap:4px;padding:4px 6px 4px 10px;gap:4px 6px}.dann-dock-single{flex:1 1 160px}.dann-single-quote{max-width:42%}}
+@media (max-width:600px){.dann-dock-bar{flex-wrap:wrap;row-gap:4px;padding:4px 6px 4px 10px;gap:4px 6px}.dann-dock-single{flex:1 1 160px;min-width:0}.dann-single-quote{max-width:42%}}
 ` },
     },
   }),

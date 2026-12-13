@@ -358,6 +358,11 @@ window.__ModuleLoader__.load({
       conflict: 'This role changed elsewhere after you started editing. Saving overwrites it.',
       loadLatest: 'Load latest',
       loadLatestConfirm: 'Load the latest saved version of “{name}” and permanently discard your unsaved changes?',
+      roleDeleted: 'Original role deleted',
+      recoverHint: 'Save this draft as a new role or discard it.',
+      saveAs: 'Save as new role',
+      reviewAgain: 'The role changed elsewhere. Review it and try again.',
+      diffNewChanges: 'Changes since your last review',
       overwriteTitle: 'Overwrite newer changes?',
       overwriteConfirm: '“{name}” was updated elsewhere after you started editing. Saving now will overwrite those newer changes.',
       overwriteAction: 'Overwrite & save',
@@ -384,6 +389,17 @@ window.__ModuleLoader__.load({
       tvOutput: 'OUT',
       tvOpen: 'Open role',
       tvCount: '{n} roles',
+      tvList: 'List roles',
+      tvGet: 'View role',
+      tvCatalog: 'Skill catalog',
+      tvUpdate: 'Update',
+      tvMove: 'Move',
+      tvPosition: 'Position {n}',
+      tvSelect: 'Select',
+      tvClear: 'Clear role',
+      tvCleared: 'Role cleared',
+      tvRestore: 'Restore built-in roles',
+      retryPage: 'Retry loading this page',
       hashTitle: 'Mention role (this message)',
       clearRole: 'No role / Clear',
       hashAria: 'Roles',
@@ -503,6 +519,11 @@ window.__ModuleLoader__.load({
       conflict: '该角色在别处已被更新，保存会覆盖新内容。',
       loadLatest: '载入最新',
       loadLatestConfirm: '载入“{name}”的最新已保存版本，并永久放弃当前未保存的修改？',
+      roleDeleted: '原角色已删除',
+      recoverHint: '可将草稿另存为新角色，或放弃草稿。',
+      saveAs: '另存为新角色',
+      reviewAgain: '角色已在别处更新，请重新核对后再操作。',
+      diffNewChanges: '上次核对后的新增修改',
       overwriteTitle: '覆盖最新修改？',
       overwriteConfirm: '“{name}”在你开始编辑后已在别处被更新。现在保存将覆盖那些最新修改。',
       overwriteAction: '覆盖并保存',
@@ -529,6 +550,17 @@ window.__ModuleLoader__.load({
       tvOutput: '输出',
       tvOpen: '打开角色',
       tvCount: '{n} 个角色',
+      tvList: '列出角色',
+      tvGet: '查看角色',
+      tvCatalog: '技能目录',
+      tvUpdate: '更新',
+      tvMove: '移动',
+      tvPosition: '第 {n} 位',
+      tvSelect: '选择',
+      tvClear: '取消角色',
+      tvCleared: '已取消角色',
+      tvRestore: '恢复内置角色',
+      retryPage: '重试加载此页',
       hashTitle: '本条消息引用角色',
       clearRole: '无角色 / 清除',
       hashAria: '角色',
@@ -551,6 +583,10 @@ window.__ModuleLoader__.load({
       })
       let data = null
       try { data = await r.json() } catch {}
+      if (r.status === 409 && Array.isArray(data?.roles)) {
+        store.set(readyState(data))
+        throw Object.assign(new Error(data.message), { conflict: data })
+      }
       if (!r.ok) throw new Error(data?.message ?? `HTTP ${r.status}`)
       if (data?.roles && body.action !== 'preview') {
         store.set(readyState(data))
@@ -983,11 +1019,11 @@ window.__ModuleLoader__.load({
                     onMouseMove: i === activeIndex ? undefined : () => setIndex(i),
                   },
                   h('span', { className: 'mh-hash', 'aria-hidden': true }, it.prefix ?? '#'),
-                  h('span', { className: 'mh-name' }, it.name),
+                  h('span', { className: 'mh-name', title: it.name }, it.name),
                   it.meta || it.fast ? h('span', { className: 'mh-meta' },
                     it.meta ? h('span', null, it.meta) : null,
                     it.fast ? h('span', { className: 'mh-bolt', role: 'img', 'aria-label': t('fast') }, h(Bolt)) : null) : null,
-                  it.desc ? h('span', { className: 'mh-desc' }, it.desc) : null)
+                  it.desc ? h('span', { className: 'mh-desc', title: it.desc }, it.desc) : null)
                 })))) : null)
         }
 
@@ -1049,7 +1085,7 @@ window.__ModuleLoader__.load({
                 disabled: busy, title: role.description || role.name, onClick: () => select(role.id),
               },
               h('span', { className: 'rl-opt-icon' }, role.icon),
-              h('span', { className: 'rl-opt-name' }, role.name),
+              h('span', { className: 'rl-opt-name', title: role.name }, role.name),
               role.id === currentId ? h('span', { className: 'rl-check' }, h(IconCheckOutlineRegular, { size: 14 })) : null)),
               h('button', {
                 type: 'button', role: 'menuitem', className: 'rl-cell rl-manage',
@@ -1172,7 +1208,7 @@ window.__ModuleLoader__.load({
         const loadPage = () => {
           if (PageComp) return Promise.resolve(PageComp)
           if (!pagePromise) {
-            pagePromise = require.async('./client.page.js').then(mod => {
+            pagePromise = Promise.resolve().then(() => require.async('./client.page.js')).then(mod => {
               const comp = initPage(mod)
               pageListeners.forEach(fn => fn())
               return comp
@@ -1187,6 +1223,7 @@ window.__ModuleLoader__.load({
           useLocale()
           const [Comp, setComp] = React.useState(() => PageComp)
           const [failed, setFailed] = React.useState(false)
+          const [attempt, setAttempt] = React.useState(0)
           React.useEffect(() => {
             if (PageComp) { setComp(() => PageComp); return undefined }
             let alive = true
@@ -1194,14 +1231,15 @@ window.__ModuleLoader__.load({
             pageListeners.add(onReady)
             loadPage().then(c => { if (alive) setComp(() => c) }, () => { if (alive) setFailed(true) })
             return () => { alive = false; pageListeners.delete(onReady) }
-          }, [])
+          }, [attempt])
           if (Comp) return h(Comp, props)
           return h('div', { style: { padding: 28, color: 'var(--dsw-alias-label-tertiary)', fontSize: 13 } },
-            failed ? t('errLoad') : t('loading'))
+            failed ? h(React.Fragment, null, t('errLoad'), ' ',
+              h(Button, { size: 'sm', variant: 'outline', onClick: () => { setFailed(false); setAttempt(attempt + 1) } }, t('retryPage'))) : t('loading'))
         }
         function LazyRolesPage(props) {
           if (!PageComp && typeof require.syncChunk === 'function') {
-            PageComp = initPage(require.syncChunk('./client.page.js'))
+            try { PageComp = initPage(require.syncChunk('./client.page.js')) } catch {}
           }
           if (PageComp) return typeof require.syncChunk === 'function' ? PageComp(props) : h(PageComp, props)
           return h(RolesPageLoader, props)
@@ -1231,7 +1269,13 @@ window.__ModuleLoader__.load({
           expand: n => t('diffExpand', { n }),
         })
 
+        const actionLabels = {
+          list: 'tvList', get: 'tvGet', catalog: 'tvCatalog', preview: 'tabPreview', create: 'create',
+          update: 'tvUpdate', duplicate: 'duplicate', delete: 'delete', move: 'tvMove', select: 'tvSelect',
+          reset: 'reset', restore_builtins: 'tvRestore',
+        }
         function RolesToolRow({ phase, block, inspect, useDisclosure }) {
+          useLocale()
           const { expanded, toggle } = useDisclosure()
           const settled = phase === 'result' && block && 'kind' in block
           const call = settled ? block.call : block
@@ -1250,15 +1294,25 @@ window.__ModuleLoader__.load({
               : block.error?.code === 'interrupted' ? 'stopped'
                 : block.isError ? 'error' : 'ok'
           const running = state === 'preparing' || state === 'running'
+          let label = Object.hasOwn(actionLabels, action) ? t(actionLabels[action]) : action
           let detail = ''
           if (state === 'stopped') detail = t('tvStopped')
           else if (state === 'error') detail = text.split('\n')[0] || ''
-          else {
-            const target = args.role?.name || args.roleId || payload?.role?.name || payload?.roleId
+          else if (action === 'select' && (payload ? payload.roleId === null : args.roleId == null)) {
+            label = t(state === 'ok' ? 'tvCleared' : 'tvClear')
+          } else if (action === 'restore_builtins' && Array.isArray(payload?.restored)) {
+            detail = Array.isArray(payload.restoredNames) && payload.restoredNames.length ? payload.restoredNames.join(' · ') : t('tvCount', { n: payload.restored.length })
+          } else if (action === 'catalog' && Array.isArray(payload?.skills)) {
+            detail = t('skillsCount', { n: payload.skills.length })
+          } else {
+            const currentName = running && args.roleId ? store.get().roles.find(role => role.id === args.roleId)?.name : null
+            const target = payload?.roleName || payload?.role?.name || args.role?.name || currentName || args.roleId || payload?.roleId
             if (typeof target === 'string' && target) detail = target
             else if (Array.isArray(payload?.roles)) detail = t('tvCount', { n: payload.roles.length })
+            if (action === 'duplicate' && payload?.sourceRoleName) detail = `${payload.sourceRoleName} → ${detail}`
+            if (action === 'move' && payload?.position) detail += ` → ${t('tvPosition', { n: payload.position })}`
           }
-          const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
+          const summary = state === 'error' || state === 'stopped' ? detail : [label, detail].filter(Boolean).join(' · ')
           const diffs = state === 'ok' && Array.isArray(payload?.diffs) && payload.diffs.length > 0 ? payload.diffs : null
           const totals = React.useMemo(() => {
             if (!diffs) return null
@@ -1280,11 +1334,8 @@ window.__ModuleLoader__.load({
             }
             return out
           }, [payload])
-          const targetRoleId = typeof args.roleId === 'string' && args.roleId
-            ? args.roleId
-            : (typeof payload?.role?.id === 'string' && payload.role.id
-              ? payload.role.id
-              : (typeof payload?.roleId === 'string' && payload.roleId ? payload.roleId : ''))
+          const targetRoleId = action === 'delete' && state === 'ok' ? null
+            : [payload?.roleId, payload?.role?.id, args.roleId].find(id => typeof id === 'string' && id)
           const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(diffs || changeNotes.length || inputText || outputText)
@@ -1303,7 +1354,7 @@ window.__ModuleLoader__.load({
               collapsedContent: state === 'preparing' || (!summary && !totals) ? null : h(React.Fragment, null,
                 summary ? h(React.Fragment, null,
                   h('span', { className: 'rl-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                  h('span', { className: `rl-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}` },
+                  h('span', { className: `rl-tv-summary${state === 'error' ? ' is-err' : state === 'stopped' ? ' is-stop' : ''}`, title: summary },
                     h(TextShimmer, null, summary))) : null,
                 totals ? h(TextShimmer, { className: 'rl-tv-stat' },
                   h('span', { className: 'rl-tv-add' }, `+${totals.added}`), ' ',
@@ -1381,7 +1432,7 @@ body[data-ds-dark-theme] .mh-menu{--dsw-elevation-stroke-color:var(--dsw-alias-b
 .mh-item[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover)}
 .mh-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .mh-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon)}
-.mh-name{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.mh-name{flex:none;min-width:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 .mh-bolt{display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
 .mh-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}

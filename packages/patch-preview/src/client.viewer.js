@@ -44,6 +44,13 @@ window.__ModuleLoader__.load({
       collapseAll: 'Collapse all',
       expandAll: 'Expand all',
       copyPatch: 'Copy raw patch',
+      copyFragment: 'Copy loaded fragment',
+      fullScope: 'Full patch',
+      partialScope: 'Partial patch',
+      continueLoad: 'Load more',
+      openSource: 'Open full source',
+      sourceNote: 'Preview incomplete. Check the original changes for the full patch.',
+      manualCopy: 'Copy failed. Select and copy manually.',
       copied: 'Copied',
       copyPath: 'Copy file path',
       openFile: 'Open file',
@@ -88,6 +95,13 @@ window.__ModuleLoader__.load({
       collapseAll: '全部折叠',
       expandAll: '全部展开',
       copyPatch: '复制原始补丁',
+      copyFragment: '复制已加载片段',
+      fullScope: '完整补丁',
+      partialScope: '部分补丁',
+      continueLoad: '加载更多',
+      openSource: '前往完整来源',
+      sourceNote: '预览不完整，请到原始变更查看完整补丁。',
+      manualCopy: '复制失败，请手动复制所选内容。',
       copied: '已复制',
       copyPath: '复制文件路径',
       openFile: '打开文件',
@@ -847,6 +861,19 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function ManualCopy({ text, t }) {
+      const select = React.useCallback(node => {
+        if (node) {
+          node.focus()
+          node.select()
+        }
+      }, [])
+      return h('label', { className: 'dsh-pp-manual' },
+        h('span', { role: 'alert' }, t('manualCopy')),
+        h('textarea', { ref: select, value: text, readOnly: true, rows: 2, onClick: event => event.currentTarget.select() }),
+      )
+    }
+
     function PatchFileSection({
       file,
       mode,
@@ -865,6 +892,7 @@ window.__ModuleLoader__.load({
 
       const [lineBudget, setLineBudget] = React.useState(INITIAL_VISIBLE_LINES)
       const [copiedPath, setCopiedPath] = React.useState(false)
+      const [manualPath, setManualPath] = React.useState(null)
       const timerRef = React.useRef(null)
 
       React.useEffect(() => () => {
@@ -905,15 +933,17 @@ window.__ModuleLoader__.load({
 
       const handleCopyPath = React.useCallback(event => {
         event.stopPropagation()
-        Promise.resolve(writeClipboard(displayPath)).then(ok => {
-          if (ok === false) return
+        setCopiedPath(false)
+        setManualPath(null)
+        Promise.resolve().then(() => writeClipboard(displayPath)).then(ok => {
+          if (ok === false) return setManualPath(displayPath)
           setCopiedPath(true)
           if (timerRef.current !== null) clearTimeout(timerRef.current)
           timerRef.current = setTimeout(() => {
             timerRef.current = null
             setCopiedPath(false)
           }, 1600)
-        }).catch(() => {})
+        }).catch(() => setManualPath(displayPath))
       }, [displayPath])
 
       const handleOpen = React.useCallback(event => {
@@ -1043,6 +1073,7 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+        manualPath === displayPath ? h(ManualCopy, { text: displayPath, t }) : null,
         !collapsed
           ? h(
             'div',
@@ -1089,6 +1120,10 @@ window.__ModuleLoader__.load({
       defaultWrap = false,
       embedded = false,
       eof = true,
+      paged = false,
+      onLoadMore,
+      onOpenFullSource,
+      fullSourceHint,
       emptyMessage = '',
       locale = 'en',
       headerActions = null,
@@ -1105,7 +1140,13 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = React.useState('')
       const [navOpen, setNavOpen] = React.useState(false)
       const [preambleOpen, setPreambleOpen] = React.useState(false)
-      const [copiedPatch, setCopiedPatch] = React.useState(false)
+      const [copiedText, setCopiedText] = React.useState(null)
+      const [manualText, setManualText] = React.useState(null)
+      const copiedPatch = copiedText === patch
+      const archivedPartial = /^# Partial snapshot: \d+\/\d+/.test(patch)
+      const partial = eof === false || archivedPartial
+      const copyLabel = copiedPatch ? t('copied') : t(partial ? 'copyFragment' : 'copyPatch')
+      const canPage = eof === false && (paged || typeof onLoadMore === 'function')
       const [activeFileKey, setActiveFileKey] = React.useState('')
       const [collapseOverrides, setCollapseOverrides] = React.useState(() => new Map())
 
@@ -1199,15 +1240,17 @@ window.__ModuleLoader__.load({
       }, [onFileSelect])
 
       const handleCopyPatch = React.useCallback(() => {
-        Promise.resolve(writeClipboard(String(patch ?? ''))).then(ok => {
-          if (ok === false) return
-          setCopiedPatch(true)
+        setCopiedText(null)
+        setManualText(null)
+        Promise.resolve().then(() => writeClipboard(patch)).then(ok => {
+          if (ok === false) return setManualText(patch)
+          setCopiedText(patch)
           if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
           copyTimerRef.current = setTimeout(() => {
             copyTimerRef.current = null
-            setCopiedPatch(false)
+            setCopiedText(null)
           }, 1600)
-        }).catch(() => {})
+        }).catch(() => setManualText(patch))
       }, [patch])
 
       const handleFilterKeyDown = React.useCallback(event => {
@@ -1307,23 +1350,27 @@ window.__ModuleLoader__.load({
                   }),
                 )
                 : null,
-              hasPatchText
-                ? h(
-                  Tooltip,
-                  { label: copiedPatch ? t('copied') : t('copyPatch'), side: 'bottom', portal: true },
-                  h(Button, {
-                    variant: 'ghost',
-                    size: 'sm',
-                    className: 'dsh-pp-icon-btn',
-                    'aria-label': copiedPatch ? t('copied') : t('copyPatch'),
-                    icon: h(copiedPatch ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
-                    onClick: handleCopyPatch,
-                  }),
-                )
-                : null,
+              hasPatchText ? h('span', { className: 'dsh-pp-subtitle' }, t(partial ? 'partialScope' : 'fullScope')) : null,
+              hasPatchText ? h(Button, {
+                variant: 'ghost',
+                size: 'sm',
+                'aria-label': copyLabel,
+                title: copyLabel,
+                icon: h(copiedPatch ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
+                onClick: handleCopyPatch,
+              }, partial ? copyLabel : null) : null,
               headerActions,
             ),
           ),
+          manualText === patch ? h(ManualCopy, { text: patch, t }) : null,
+          partial ? h('div', { className: 'dsh-pp-bar-row dsh-pp-partial-note' },
+            canPage ? t('partialLoadNote') : fullSourceHint || t('sourceNote'),
+            canPage && typeof onLoadMore === 'function'
+              ? h(Button, { variant: 'secondary', size: 'sm', onClick: () => onLoadMore() }, t('continueLoad'))
+              : !canPage && typeof onOpenFullSource === 'function'
+                ? h(Button, { variant: 'secondary', size: 'sm', onClick: onOpenFullSource }, t('openSource'))
+                : null,
+          ) : null,
           parsed.fileCount >= 3
             ? h(
               'div',
@@ -1411,7 +1458,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setPreambleOpen(v => !v),
                 },
                 h(preambleOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 14 }),
-                h('span', { className: 'dsh-pp-preamble-label' }, parsed.preambleMeta?.subject || t('patchHeader')),
+                h('span', { className: 'dsh-pp-preamble-label', title: parsed.preambleMeta?.subject || t('patchHeader') }, parsed.preambleMeta?.subject || t('patchHeader')),
               ),
               preambleOpen
                 ? h('pre', { className: 'dsh-pp-preamble-body' }, parsed.preamble)
@@ -1446,9 +1493,6 @@ window.__ModuleLoader__.load({
                     t,
                   })),
                 ),
-          eof === false
-            ? h('p', { className: 'dsh-pp-banner-note dsh-pp-partial-note' }, t('partialLoadNote'))
-            : null,
         ),
       )
     }
@@ -1480,6 +1524,16 @@ window.__ModuleLoader__.load({
   min-height: 0;
   overflow: hidden;
   background: var(--dsw-alias-bg-document-preview, var(--dsw-alias-bg-base));
+}
+.dsh-pp-manual {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-pp-manual textarea {
+  min-width: 0;
+  user-select: text;
 }
 .dsh-pp-toolbar {
   position: sticky;

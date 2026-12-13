@@ -31,6 +31,11 @@ window.__ModuleLoader__.load({
         recipesEmpty: 'No recipes available for skills in this session.',
         recipeBuiltin: 'Built-in',
         recipeApply: 'Apply',
+        recipeMissing: '/{name} is unavailable in this session.',
+        recipeSkip: 'Will skip: {names}',
+        recipeFix: 'Replace or remove in “{title}”',
+        recipeBusy: 'Another change is being saved. Try again shortly.',
+        catalogUnavailable: 'Skills unavailable. Refresh to try again.',
         recipeEdit: 'Edit',
         recipeDelete: 'Delete',
         stagesTitle: 'Skills by Stage',
@@ -141,6 +146,11 @@ window.__ModuleLoader__.load({
         recipesEmpty: '当前会话暂无可用的内置或自定义配方。',
         recipeBuiltin: '内置',
         recipeApply: '应用',
+        recipeMissing: '当前会话没有技能 /{name}。',
+        recipeSkip: '将跳过：{names}',
+        recipeFix: '在「{title}」中替换或移除',
+        recipeBusy: '正在保存其他修改，请稍后重试。',
+        catalogUnavailable: '暂时无法获取技能，请刷新重试。',
         recipeEdit: '编辑',
         recipeDelete: '删除',
         stagesTitle: '按工作阶段浏览',
@@ -273,7 +283,7 @@ window.__ModuleLoader__.load({
         return prim.Tooltip && tip ? h(prim.Tooltip, { label: tip, side: 'top', portal: true }, el) : el
       }
 
-      function RecipeModal({ initial, skills, descriptions, onSave, onClose }) {
+      function RecipeModal({ initial, skills, descriptions, busy, onSave, onClose }) {
         const [title, setTitle] = React.useState(initial?.title ?? '')
         const [stage, setStage] = React.useState(initial?.stage ?? 'plan')
         const [picked, setPicked] = React.useState(() => [...(initial?.skills ?? [])])
@@ -281,6 +291,8 @@ window.__ModuleLoader__.load({
         const [filter, setFilter] = React.useState('')
         const [error, setError] = React.useState(null)
         const [saving, setSaving] = React.useState(false)
+        const pending = React.useRef(false)
+        const close = () => { if (!pending.current) onClose() }
 
         const filteredSkills = React.useMemo(() => {
           const q = filter.trim().toLowerCase()
@@ -297,9 +309,11 @@ window.__ModuleLoader__.load({
         }
 
         const submit = async () => {
+          if (pending.current || busy) return
           const cleanTitle = title.trim()
           if (!cleanTitle) { setError(t('errNeedTitle')); return }
           if (picked.length === 0) { setError(t('errNeedSkills')); return }
+          pending.current = true
           setSaving(true)
           setError(null)
           try {
@@ -310,11 +324,13 @@ window.__ModuleLoader__.load({
               skills: picked,
               ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
             }
-            await onSave(recipe)
-            onClose()
+            const result = await onSave(recipe)
+            if (result?.ok === true) onClose()
+            else setError(result?.error || t('recipeBusy'))
           } catch (err) {
             setError(err?.message ?? 'Error')
           } finally {
+            pending.current = false
             setSaving(false)
           }
         }
@@ -323,7 +339,7 @@ window.__ModuleLoader__.load({
           if (e.nativeEvent?.isComposing || e.keyCode === 229) return
           if (e.key === 'Escape') {
             e.preventDefault()
-            onClose()
+            close()
           }
         }
 
@@ -335,9 +351,10 @@ window.__ModuleLoader__.load({
               className: 'dcs-icon-btn',
               icon: h(Glyph, { Comp: prim.IconCloseOutlineRegular, fallback: '×' }),
               'aria-label': t('cancel'),
-              onClick: onClose,
+              disabled: saving,
+              onClick: close,
             })),
-          h('div', { className: 'dcs-rm-fields' },
+          h('fieldset', { className: 'dcs-rm-fields', disabled: saving },
             h('label', { className: 'dcs-rm-field' },
               h('span', { className: 'dcs-rm-label' }, t('fieldTitle')),
               prim.Input
@@ -374,7 +391,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dcs-pill-btn is-active',
                   onClick: () => toggleSkill(name),
-                }, `/${name} ×`))) : null,
+                }, `${skills.some(skill => skill.name === name) ? `/${name}` : t('recipeMissing', { name })} ×`))) : null,
               prim.Input
                 ? h(prim.Input, {
                   icon: h(Glyph, { Comp: prim.IconSearchOutlineRegular, fallback: '⌕' }),
@@ -412,11 +429,11 @@ window.__ModuleLoader__.load({
                 placeholder: t('fieldPromptPlaceholder'),
                 onChange: e => setPrompt(e.target.value),
                 onKeyDown: onInputKey,
-              })),
-            error ? h('p', { className: 'dcs-rm-err', role: 'alert' }, error) : null),
+              }))),
           h('div', { className: 'dcs-rm-foot' },
-            actionBtn({ variant: 'outline', onClick: onClose, disabled: saving }, t('cancel')),
-            actionBtn({ variant: 'primary', onClick: () => { void submit() }, disabled: saving }, t('save'))))
+            error ? h('p', { className: 'dcs-rm-err', role: 'alert' }, error) : null,
+            actionBtn({ variant: 'outline', onClick: close, disabled: saving }, t('cancel')),
+            actionBtn({ variant: 'primary', onClick: () => { void submit() }, disabled: saving || busy }, t('save'))))
 
         if (prim.Modal) {
           return h(prim.Modal, {
@@ -424,7 +441,7 @@ window.__ModuleLoader__.load({
             headless: true,
             title: t(initial ? 'modalEditTitle' : 'modalCreateTitle'),
             className: 'dcs-rm-modal',
-            onClose,
+            onClose: close,
           }, content)
         }
         return h('div', { className: 'dcs-rm-backdrop', role: 'dialog', 'aria-modal': true },
@@ -442,6 +459,7 @@ window.__ModuleLoader__.load({
         const [mobileView, setMobileView] = React.useState('list')
         const [bodyMode, setBodyMode] = React.useState('rendered')
         const [busyKey, setBusyKey] = React.useState(null)
+        const mutating = React.useRef(false)
         const [feedback, setFeedback] = React.useState(null)
         const [copiedPath, setCopiedPath] = React.useState(false)
         const [recipeModal, setRecipeModal] = React.useState(null)
@@ -492,7 +510,7 @@ window.__ModuleLoader__.load({
           for (const sk of catalog.skills ?? []) {
             map.set(sk.name, sk)
           }
-          if (map.size === 0 && state) {
+          if (!activeSessionId && state) {
             const names = new Set([
               ...(state.pinned ?? []),
               ...(state.sticky ?? []),
@@ -585,9 +603,9 @@ window.__ModuleLoader__.load({
           })
         }, [skills, filter, sort, query])
 
-        const currentSkill = (selected && skillMap.get(selected))
-          || (tab === 'library' ? filteredLibrary[0] : defaultSkill)
-          || defaultSkill
+        const currentSkill = selected !== null
+          ? skillMap.get(selected)
+          : (tab === 'library' ? filteredLibrary[0] : null) ?? defaultSkill
 
         React.useEffect(() => {
           const name = currentSkill?.name
@@ -618,14 +636,19 @@ window.__ModuleLoader__.load({
         }, [currentSkill?.name, activeSessionId])
 
         const runMutate = async (key, op, fb) => {
-          if (busyKey) return
+          if (mutating.current) return { ok: false, error: t('recipeBusy') }
+          mutating.current = true
           setBusyKey(key)
           try {
             await store.mutate(op)
             if (fb) setFeedback(fb)
+            return { ok: true }
           } catch (err) {
-            setFeedback(err?.message ?? 'Error')
+            const error = err?.message || 'Error'
+            if (op.action !== 'upsert_recipe') setFeedback(error)
+            return { ok: false, error }
           } finally {
+            mutating.current = false
             setBusyKey(null)
           }
         }
@@ -642,7 +665,8 @@ window.__ModuleLoader__.load({
         const recipes = [
           ...(state?.recipes ?? []).map(r => ({ ...r, displayTitle: r.title, builtin: false })),
           ...store.DEFAULT_RECIPES.map(r => ({ ...r, displayTitle: t(r.titleKey), builtin: true })),
-        ].filter(r => !r.builtin || r.skills.some(name => skillMap.has(name)))
+        ].map(r => ({ ...r, preview: store.previewRecipe(activeSessionId, r) }))
+          .filter(r => !r.builtin || r.preview?.available.length)
 
         const stageGroups = store.STAGE_DEFS
           .filter(st => st.id !== 'custom')
@@ -670,12 +694,13 @@ window.__ModuleLoader__.load({
               icon: h(Glyph, { Comp: prim.IconAppsAddOutlineRegular, fallback: '+' }),
               onClick: () => setRecipeModal({ mode: 'create', initial: null }),
             }, t('newRecipe'))),
+          catalog.error ? h('p', { className: 'dcs-empty-txt', role: 'alert' }, t('catalogUnavailable')) : null,
           recipes.length === 0
             ? h('p', { className: 'dcs-empty-txt' }, t('recipesEmpty'))
             : h('div', { className: 'dcs-recipe-grid' },
               recipes.map(recipe => h('div', { key: recipe.id, className: 'dcs-recipe-card' },
                 h('div', { className: 'dcs-recipe-top' },
-                  h('span', { className: 'dcs-recipe-name' }, recipe.displayTitle),
+                  h('span', { className: 'dcs-recipe-name', title: recipe.displayTitle }, recipe.displayTitle),
                   h('span', { className: 'dcs-tag' }, recipe.builtin ? t('recipeBuiltin') : t(STAGE_TITLE_KEY[recipe.stage] ?? 'stageCustom'))),
                 h('div', { className: 'dcs-recipe-skills' },
                   recipe.skills.map(name => h('button', {
@@ -684,14 +709,16 @@ window.__ModuleLoader__.load({
                     className: 'dcs-mini-chip',
                     onClick: () => { setSelected(name); setMobileView('detail') },
                   }, `/${name}`))),
-                recipe.prompt ? h('p', { className: 'dcs-recipe-prompt' }, recipe.prompt) : null,
+                recipe.preview?.missing.length ? h('p', { className: 'dcs-recipe-skip' },
+                  t('recipeSkip', { names: recipe.preview.missing.map(name => `/${name}`).join(' ') })) : null,
+                recipe.prompt ? h('p', { className: 'dcs-recipe-prompt', title: recipe.prompt }, recipe.prompt) : null,
                 h('div', { className: 'dcs-recipe-acts' },
                   actionBtn({
                     variant: 'outline',
                     size: 'sm',
                     className: 'dcs-recipe-apply',
                     icon: h(Glyph, { Comp: prim.IconRightUpOutlineRegular, fallback: '↗', size: 13 }),
-                    disabled: !activeSessionId,
+                    disabled: !recipe.preview?.available.length,
                     onClick: () => {
                       if (store.applyRecipe(activeSessionId, recipe)) {
                         setFeedback(t('feedbackRecipeApplied', { title: recipe.displayTitle }))
@@ -736,7 +763,7 @@ window.__ModuleLoader__.load({
                     onClick: () => { setSelected(sk.name); setMobileView('detail') },
                   },
                   h('div', { className: 'dcs-stage-card-head' },
-                    h('span', { className: 'dcs-mono-name' }, `/${sk.name}`),
+                    h('span', { className: 'dcs-mono-name', title: `/${sk.name}` }, `/${sk.name}`),
                     sk.sticky ? h('span', { className: 'dcs-tag is-accent' }, t('badgeSticky')) : null,
                     countStr ? h('span', { className: 'dcs-stat-mini' }, countStr) : null),
                   h('p', { className: 'dcs-stage-card-desc' }, sk.summary || sk.description)),
@@ -837,12 +864,12 @@ window.__ModuleLoader__.load({
                     onClick: () => { setSelected(sk.name); setMobileView('detail') },
                   },
                   h('div', { className: 'dcs-lib-row-top' },
-                    h('span', { className: 'dcs-mono-name' }, `/${sk.name}`),
+                    h('span', { className: 'dcs-mono-name', title: `/${sk.name}` }, `/${sk.name}`),
                     sk.sticky ? h('span', { className: 'dcs-tag is-accent' }, t('badgeSticky')) : null,
                     sk.modelInvocable === false ? h('span', { className: 'dcs-tag' }, t('badgeManualOnly')) : null,
                     sk.muted ? h('span', { className: 'dcs-tag' }, t('badgeMuted')) : null,
                     countStr ? h('span', { className: 'dcs-lib-counts' }, countStr) : null),
-                  h('div', { className: 'dcs-lib-row-desc' }, sk.summary || sk.description)),
+                  h('div', { className: 'dcs-lib-row-desc', title: sk.summary || sk.description }, sk.summary || sk.description)),
                   h('div', { className: 'dcs-lib-row-acts' },
                     actionBtn({
                       variant: 'ghost',
@@ -905,9 +932,9 @@ window.__ModuleLoader__.load({
                       className: 'dcs-sess-row-main',
                       onClick: () => { setSelected(name); setMobileView('detail') },
                     },
-                    h('span', { className: 'dcs-mono-name' }, `/${name}`),
+                    h('span', { className: 'dcs-mono-name', title: `/${name}` }, `/${name}`),
                     statusLabel ? h('span', { className: `dcs-tag${isOn ? ' is-accent' : ''}` }, statusLabel) : null,
-                    descriptions[name] ? h('span', { className: 'dcs-sess-desc' }, descriptions[name]) : null),
+                    descriptions[name] ? h('span', { className: 'dcs-sess-desc', title: descriptions[name] }, descriptions[name]) : null),
                     prim.Switch
                       ? h(prim.Switch, {
                         checked: isOn,
@@ -933,7 +960,7 @@ window.__ModuleLoader__.load({
                     onClick: () => { setSelected(ev.name); setMobileView('detail') },
                   },
                   h('div', { className: 'dcs-lib-row-top' },
-                    h('span', { className: 'dcs-mono-name' }, `/${ev.name}`),
+                    h('span', { className: 'dcs-mono-name', title: `/${ev.name}` }, `/${ev.name}`),
                     h('span', { className: `dcs-tag${ev.mode === 'manual' ? ' is-accent' : ''}` }, t(ev.mode === 'manual' ? 'sessionModeManual' : 'sessionModeAuto')),
                     h('span', { className: 'dcs-lib-counts' }, t('sessionTimes', { n: ev.count }))),
                   h('div', { className: 'dcs-lib-row-desc' },
@@ -958,7 +985,12 @@ window.__ModuleLoader__.load({
           if (!currentSkill) {
             return h('section', { className: 'dcs-detail', 'aria-label': t('detailTitle') },
               backBtn,
-              h('p', { className: 'dcs-empty-txt' }, t('selectHint')))
+              h('p', { className: 'dcs-empty-txt' }, selected === null ? t('selectHint')
+                : catalog.error ? t('catalogUnavailable')
+                  : catalog.phase !== 'ready' ? t('loading') : t('recipeMissing', { name: selected })),
+              recipes.filter(recipe => !recipe.builtin && recipe.preview?.missing.includes(selected)).map(recipe =>
+                actionBtn({ key: recipe.id, onClick: () => setRecipeModal({ mode: 'edit', initial: recipe }) },
+                  t('recipeFix', { title: recipe.displayTitle }))))
           }
 
           const detail = detailState.name === currentSkill.name ? detailState.data : null
@@ -1122,6 +1154,7 @@ window.__ModuleLoader__.load({
               renderDetailPane()),
           recipeModal ? h(RecipeModal, {
             initial: recipeModal.initial,
+            busy: busyKey !== null,
             skills,
             descriptions,
             onClose: () => setRecipeModal(null),
@@ -1157,7 +1190,7 @@ window.__ModuleLoader__.load({
 .dcs-sec-spaced{margin-top:22px}
 .dcs-sec-title{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .dcs-sec-sub{margin:-4px 0 12px;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.dcs-recipe-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.dcs-recipe-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:10px}
 .dcs-recipe-card{display:flex;flex-direction:column;gap:8px;padding:12px 13px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1);transition:border-color .15s,background-color .15s}
 .dcs-recipe-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
 .dcs-recipe-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13px}
@@ -1168,7 +1201,7 @@ window.__ModuleLoader__.load({
 .dcs-recipe-manage{display:flex;align-items:center;gap:2px}
 .dcs-stage-block{margin-bottom:18px}
 .dcs-stage-name{margin:0 0 8px;font-size:11.5px;font-weight:500;letter-spacing:.03em;color:var(--dsw-alias-label-tertiary);text-transform:uppercase}
-.dcs-stage-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.dcs-stage-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:8px}
 .dcs-stage-card{display:flex;align-items:stretch;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);overflow:hidden;transition:border-color .15s,background-color .15s}
 .dcs-stage-card.is-selected{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,transparent);background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-bg-layer-2))}
 .dcs-stage-card-main{flex:1 1 auto;min-width:0;padding:9px 10px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
@@ -1232,14 +1265,15 @@ window.__ModuleLoader__.load({
 .dcs-rm-body{display:flex;flex-direction:column;max-height:85dvh}
 .dcs-rm-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 10px}
 .dcs-rm-title{margin:0;font-size:16px;font-weight:600}
-.dcs-rm-fields{display:flex;flex-direction:column;gap:12px;padding:4px 20px 16px;overflow-y:auto}
+.dcs-rm-fields{min-width:0;min-height:0;margin:0;border:0;display:flex;flex-direction:column;gap:12px;padding:4px 20px 16px;overflow-y:auto}
 .dcs-rm-field{display:flex;flex-direction:column;gap:6px}
 .dcs-rm-label{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .dcs-rm-stages,.dcs-rm-picked,.dcs-rm-skill-grid{display:flex;flex-wrap:wrap;gap:6px}
 .dcs-rm-skill-grid{max-height:160px;overflow-y:auto;padding:8px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1)}
 .dcs-raw-input,.dcs-rm-textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
 .dcs-rm-textarea{resize:vertical;min-height:68px}
-.dcs-rm-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
+.dcs-recipe-skip{margin:0;overflow-wrap:anywhere;font-size:12px;color:var(--dsw-alias-state-warn-primary)}
+.dcs-rm-err{flex:1;min-width:0;overflow-wrap:anywhere;margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .dcs-rm-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .dcs-hub :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dcs-recipe-card:hover,.dcs-stage-card:hover{border-color:var(--dsw-alias-border-l3)}.dcs-stage-card:hover .dcs-stage-attach{opacity:1}.dcs-lib-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-lib-row:hover .dcs-icon-btn.is-subtle,.dcs-lib-row:focus-within .dcs-icon-btn.is-subtle,.dcs-lib-row.is-selected .dcs-icon-btn.is-subtle{opacity:1}.dcs-pill-btn:hover,.dcs-mini-chip:hover,.dcs-stage-attach:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}

@@ -1,5 +1,5 @@
 import { watch } from 'node:fs'
-import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export const CANVAS_EXT = '.canvas.tsx'
@@ -230,12 +230,29 @@ export async function readCanvasFile(cwd, filePath) {
   }
 }
 
-export async function writeCanvasFile(cwd, inputPath, source, kind) {
+export async function writeCanvasFile(cwd, inputPath, source, kind, { exclusive, checkSource } = {}) {
   const full = resolveCanvasPath(cwd, inputPath, kind)
   await assertRealpathWithin(cwd, full, { allowMissingLeaf: true })
   await mkdir(dirname(full), { recursive: true })
   await assertRealpathWithin(cwd, dirname(full), { allowEqual: true })
-  await writeFile(full, source, 'utf8')
+  if (checkSource) {
+    const file = await open(full, 'r+')
+    try {
+      checkSource(await file.readFile('utf8'))
+      const bytes = Buffer.from(source)
+      let offset = 0
+      while (offset < bytes.length) {
+        const { bytesWritten } = await file.write(bytes, offset, bytes.length - offset, offset)
+        if (!bytesWritten) throw new Error('Incomplete canvas write')
+        offset += bytesWritten
+      }
+      await file.truncate(bytes.length)
+    } finally {
+      await file.close()
+    }
+  } else {
+    await writeFile(full, source, { encoding: 'utf8', flag: exclusive ? 'wx' : 'w' })
+  }
   return readCanvasFile(cwd, full)
 }
 

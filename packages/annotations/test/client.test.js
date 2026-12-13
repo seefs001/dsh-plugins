@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -121,7 +122,15 @@ test('annotations client registers slots, locales, Forge source, and renders sel
   assert.equal(InputDock({ sessionId: 's1', inputState: { phase: 'plain', draft: '' }, inputActions: {} }), null)
 })
 
-test('annotations server injects pending annotations on pre-step and marks them consumed on session/event', async () => {
+test('annotations server injects pending annotations on pre-step and marks them consumed on session/event', async t => {
+  const previousHome = process.env.DSH_HOME
+  const home = await mkdtemp(fileURLToPath(new URL('.annotations-test-', import.meta.url)))
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true })
+  })
   let stored = { version: 1, sessions: {} }
   const routes = new Map()
   const listeners = new Map()
@@ -220,6 +229,71 @@ test('annotations server injects pending annotations on pre-step and marks them 
   const afterEvent = await invoke(`${STATE_PATH}?sessionId=sess-1`, 'GET')
   assert.equal(afterEvent.body.items.filter(i => i.status === 'consumed').length, 2)
   assert.equal(afterEvent.body.items[0].consumedAtTurn, 3)
+
+  const post = op => invoke(OP_PATH, 'POST', { sessionId: 'sess-1', ...op })
+  const send = turn => preStep({ agent: { session: { id: 'sess-1' } }, turn },
+    async () => ({ kind: 'enter', messages: [userMsg] }))
+  const receipt = step => onSessionEvent({ id: 'sess-1' }, { type: 'user/message', data: step.messages[0] })
+  const sent = afterEvent.body.items[0]
+  const { body: removed } = await post({ action: 'remove', id: sent.id })
+  const undo = { action: 'restore', undoToken: removed.undoToken }
+  assert.equal((await post({ ...undo, sessionId: 'other' })).status, 400)
+  assert.deepEqual((await post(undo)).body.items[0], sent)
+  assert.equal((await post(undo)).status, 400)
+  assert.equal((await send(4)).messages.length, 1)
+
+  const max = '😀'.repeat(1000)
+  const draft = { action: 'add', anchor: sent.anchor, note: max }
+  assert.equal((await post({ ...draft, note: max + 'a' })).status, 400)
+  const { body: added } = await post(draft)
+  assert.equal(added.item.note, max)
+  const edit = { action: 'update', id: added.item.id }
+  assert.equal((await post({ ...edit, note: max + 'a' })).status, 400)
+  const old = await send(5)
+  assert.deepEqual(old.messages[0].source.annotationIds, added.included)
+  await post({ ...edit, note: 'edited after pre-step' })
+  receipt(old)
+  const next = await send(6)
+  assert.match(next.messages[0].content[0].text, /edited after pre-step/)
+  receipt(next)
+
+  const paused = (await post({ ...draft, enabled: false })).body.item
+  for (let i = 0; i < 21; i++) await post({ ...draft, note: String(i) })
+  const preview = (await post({ action: 'list' })).body
+  assert.equal(preview.included.length, 20)
+  assert.ok(!preview.included.includes(paused.id))
+  const batch = await send(7)
+  assert.deepEqual(batch.messages[0].source.annotationIds, preview.included)
+  receipt(batch)
+  assert.equal((await send(8)).messages.length, 1)
+  const { body: cleared } = await post({ action: 'clear', scope: 'draft' })
+  const { body: restored } = await post({ action: 'restore', undoToken: cleared.undoToken })
+  assert.deepEqual(restored.included, [])
+  const held = restored.items.find(item => item.held)
+  assert.equal(held.note, '20')
+  assert.equal(held.enabled, false)
+  assert.deepEqual(restored.items.find(item => item.id === paused.id), paused)
+  assert.deepEqual((await post({ action: 'toggle', id: held.id })).body.included, [held.id])
+  for (let i = 0; i < 6; i++) await post(draft)
+  const bytePreview = (await post({ action: 'list' })).body
+  assert.ok(bytePreview.included.length > 1 && bytePreview.included.length < 7)
+  const byteBatch = await send(9)
+  assert.deepEqual(byteBatch.messages[0].source.annotationIds, bytePreview.included)
+  receipt(byteBatch)
+  assert.equal((await send(10)).messages.length, 1)
+
+  const last = (await post({ action: 'clear', scope: 'all' })).body
+  const fresh = (await post(draft)).body.item
+  assert.notEqual(fresh.shortId, 'A1')
+  const combined = (await post({ action: 'restore', undoToken: last.undoToken })).body
+  assert.deepEqual(combined.items[0], sent)
+  assert.deepEqual(combined.included, [fresh.id])
+  const inflight = await send(11)
+  const deleted = (await post({ action: 'remove', id: fresh.id })).body
+  receipt(inflight)
+  const undone = (await post({ action: 'restore', undoToken: deleted.undoToken })).body
+  assert.deepEqual(undone.included, [])
+  assert.equal(undone.items.find(item => item.id === fresh.id).consumedAtTurn, 11)
 
   for (const dispose of disposers) await dispose()
 })
