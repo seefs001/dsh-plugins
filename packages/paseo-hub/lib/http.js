@@ -2,7 +2,7 @@ import { ApiError, apiFailure } from './api.js'
 import { resolveModes } from './catalog.js'
 import { HubHttpError } from './hub.js'
 import { waitForHostMachineKind } from './machine.js'
-import { formatError, hasActiveSubagents, hasPendingInbox, stopActiveSubagents } from './shared.js'
+import { formatError, stopRun } from './shared.js'
 
 export const STATE_PATH = '/paseo-hub/state'
 export const RUNS_PATH = '/paseo-hub/runs'
@@ -104,12 +104,7 @@ export function registerHttpRoutes(ctx, {
     const archived = ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId) === true
     switch (action) {
       case 'cancel': {
-        const agent = ctx.agents.get(sessionId)
-        const active = agent !== undefined && (agent.status === 'running' || hasPendingInbox(agent) || hasActiveSubagents(ctx, agent))
-        if (active) {
-          ctx.sessionController.cancel({ sessionId })
-          if (hasActiveSubagents(ctx, agent)) await stopActiveSubagents(ctx, agent)
-        }
+        await stopRun(ctx, sessionId)
         journal.add({ kind: 'op.cancel', level: 'warn', message: 'Run stopped from the page', sessionId })
         onFacetsChange?.()
         break
@@ -138,7 +133,7 @@ export function registerHttpRoutes(ctx, {
         await secrets?.delete(sessionId).catch(() => {})
         onSessionArchived?.(sessionId)
         connector?.clearSessionState(sessionId)
-        journal.add({ kind: 'op.forget', message: `Run removed from the list (the DSH session stays): ${run.title ?? sessionId}`, sessionId })
+        journal.add({ kind: 'op.forget', message: 'Run removed from the list (the DSH session stays)', sessionId, run })
         onFacetsChange?.()
         return { ok: true }
     }
@@ -227,7 +222,7 @@ export function registerHttpRoutes(ctx, {
         const q = params.get('q')
         const all = store.list().map(runView)
         const filtered = all.filter(run => matchesStatusFilter(run, status)
-          && matches(q, run.title, run.sessionId, run.cwd, run.model, run.modeId))
+          && matches(q, run.title, run.projectSlug, run.trigger, run.sessionId, run.cwd, run.model, run.modeId))
         sendJson(res, 200, { ...paginate(filtered, params.get('page'), params.get('pageSize')), stats: runStats(all) })
       } catch (error) {
         sendJson(res, 503, { message: `Paseo Hub storage is unavailable: ${formatError(error)}` })
@@ -252,7 +247,7 @@ export function registerHttpRoutes(ctx, {
         const filtered = journal.list().filter(event => (level === 'all' || (level === 'problems' ? event.level !== 'info' : event.level === level))
           && (group === 'all' || event.kind.startsWith(`${group}.`))
           && (!sessionId || event.sessionId === sessionId)
-          && matches(q, event.message, event.kind, event.sessionId))
+          && matches(q, event.message, event.kind, event.sessionId, event.run?.title, event.run?.projectSlug, event.run?.trigger))
         sendJson(res, 200, paginate(filtered, params.get('page'), params.get('pageSize')))
       } catch (error) {
         sendJson(res, 503, { message: `Paseo Hub storage is unavailable: ${formatError(error)}` })

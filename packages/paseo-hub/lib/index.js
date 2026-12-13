@@ -23,7 +23,7 @@ import {
   formatError,
   resolveHubRunSessionId,
 } from './shared.js'
-import { DOMAIN_SPEC, Journal, RunSecretStore, RunStore, openDomain } from './store.js'
+import { DOMAIN_SPEC, Journal, RunSecretStore, RunStore, openDomain, runIdentity } from './store.js'
 
 export {
   API_PATH,
@@ -516,9 +516,10 @@ export function apply(ctx, config) {
 
   const runView = run => {
     const live = liveOf(run)
+    const attention = connector?.latestAttention(run.sessionId)
     return {
       sessionId: run.sessionId,
-      title: run.title,
+      ...runIdentity(run),
       background: run.background === true,
       cwd: run.cwd,
       model: run.model,
@@ -526,7 +527,6 @@ export function apply(ctx, config) {
       modeId: run.modeId,
       preset: run.preset ?? null,
       worktree: run.worktree ?? null,
-      createdAt: run.createdAt,
       archivedAt: run.archivedAt,
       lastActivityAt: run.lastActivityAt ?? null,
       finishedAt: run.finishedAt ?? null,
@@ -535,8 +535,9 @@ export function apply(ctx, config) {
       hubTools: run.hub != null,
       status: runStatus(run, live),
       running: live.running,
-      requiresAttention: connector?.hasPendingAttention(run.sessionId) === true,
-      attentionTitle: connector?.attentionTitle(run.sessionId) ?? null,
+      requiresAttention: Boolean(attention),
+      attentionKind: attention?.kind ?? null,
+      attentionTitle: attention?.title ?? null,
     }
   }
 
@@ -558,7 +559,7 @@ export function apply(ctx, config) {
     await secrets.hydrate()
     store = new RunStore(domain, secrets)
     await store.scrubLegacySecrets(ctx.workspaceRegistry?.archivedSessionIds ?? [])
-    journal = new Journal(domain, log)
+    journal = new Journal(domain, log, store)
     await journal.trim().catch(error => log('warn', `journal trim failed: ${formatError(error)}`))
     connector = new Connector(ctx, config, domain, store, journal, {
       secrets,
@@ -828,7 +829,8 @@ export function apply(ctx, config) {
     const reason = pickNonEmptyString(request?.reason) ?? pickNonEmptyString(request?.description)
     const detail = pickNonEmptyString(request?.detail) ?? reason
     connector?.openAttention(sid, { kind, requestId, toolName, title, reason, detail })
-    journal?.add({ kind: 'run.attention', level: 'warn', message: title ? `Waiting for approval: ${title}` : 'Run is waiting for approval', sessionId: sid })
+    const waiting = kind === 'question' ? 'Waiting for an answer' : 'Waiting for approval'
+    journal?.add({ kind: 'run.attention', level: 'warn', message: title ? `${waiting}: ${title}` : waiting, sessionId: sid })
     let closed = false
     const finish = resolution => {
       if (closed) return

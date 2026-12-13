@@ -11,12 +11,23 @@ import {
 } from './primitives.js'
 import {
   apiRequest, buildDefaultInputs, diffFileLists, parseTriggerYamlMeta,
-  randomUuid, readStorage, resolveMcpEndpoint, writeStorage,
+  randomUuid, request, resolveMcpEndpoint,
 } from './utils.js'
 
 const h = React.createElement
 
-export function ApiConsole({ data, initial }) {
+const emptyDraft = {
+  actor: 'automation', input: '', inputJson: false, projectSlug: '', expectedVersionId: '', intent: null,
+}
+
+function inputSummary(input, tf) {
+  if (typeof input === 'string') return tf('dispatchChars', { n: input.length })
+  if (Array.isArray(input)) return tf('dispatchItems', { n: input.length })
+  if (input && typeof input === 'object') return tf('dispatchFields', { n: Object.keys(input).length })
+  return typeof input
+}
+
+export function ApiConsole({ data, initial, drafts, setDrafts }) {
   const { t, tf, confirm, copy, nonce, goto, diffLabels } = useApp()
   const formatBad = React.useCallback(status => tf('badResponse', { status }), [tf])
   const callApi = React.useCallback(args => apiRequest(args, formatBad), [formatBad])
@@ -52,14 +63,13 @@ export function ApiConsole({ data, initial }) {
   const [schemaJson, setSchemaJson] = React.useState(null)
   const [resource, setResource] = React.useState(null)
   const [projects, setProjects] = React.useState([])
-  const [projectSlug, setProjectSlug] = React.useState('')
   const [trigger, setTrigger] = React.useState('')
-  const [actor, setActor] = React.useState('automation')
-  const [input, setInput] = React.useState('')
-  const [inputJson, setInputJson] = React.useState(false)
-  const [expectedVersionId, setExpectedVersionId] = React.useState('')
-  const [deliveryKey, setDeliveryKey] = React.useState(() => readStorage('session', 'paseo-hub:deliveryKey', ''))
-  React.useEffect(() => { writeStorage('session', 'paseo-hub:deliveryKey', deliveryKey || null) }, [deliveryKey])
+  const hub = saved.origin
+  const { actor, input, inputJson, projectSlug, expectedVersionId, intent } = drafts[hub] ?? emptyDraft
+  const updateDraft = patch => setDrafts(prev => ({
+    ...prev, [hub]: { ...(prev[hub] ?? emptyDraft), ...patch },
+  }))
+  const setProjectSlug = value => updateDraft({ projectSlug: value })
   const [bundle, setBundle] = React.useState('{\n  "projectSlug": "default",\n  "files": []\n}')
   const [baseBundle, setBaseBundle] = React.useState(null)
   const [showBundleDiff, setShowBundleDiff] = React.useState(false)
@@ -69,6 +79,12 @@ export function ApiConsole({ data, initial }) {
   const clearWorkspaceState = React.useCallback(() => {
     setSelectedTrigger(null)
     setTriggerRevisionId(null)
+    setTrigger('')
+    setApiKey('')
+    setJournalRunId('')
+    setPendingTrigger(null)
+    setError(null)
+    setNotice('')
     setEditor(false)
     setYaml('')
     setBaseYaml(null)
@@ -131,7 +147,7 @@ export function ApiConsole({ data, initial }) {
     if (!saved.configured) { setList(null); return }
     let alive = true
     callApi({ action: 'triggers', query: search, page, pageSize }).then(value => {
-      if (alive) setList(value)
+      if (alive && value.origin === saved.origin) setList(value)
     }).catch(e => { if (alive) setError(e.message) })
     return () => { alive = false }
   }, [saved, search, page, pageSize, nonce, callApi])
@@ -145,7 +161,8 @@ export function ApiConsole({ data, initial }) {
   }, [t])
 
   const reloadList = React.useCallback(async () => {
-    setList(await callApi({ action: 'triggers', query: search, page, pageSize }))
+    const value = await callApi({ action: 'triggers', query: search, page, pageSize })
+    if (value.origin === prevApiOriginRef.current) setList(value)
   }, [callApi, search, page, pageSize])
 
   const makeTemplate = () => {
@@ -161,6 +178,7 @@ export function ApiConsole({ data, initial }) {
 
   const openTrigger = React.useCallback(item => job(async () => {
     const value = await callApi({ action: 'get-trigger', name: item.id })
+    if (value.origin !== prevApiOriginRef.current) return
     const loadedYaml = value.trigger?.yaml ?? ''
     const loadedName = value.trigger?.name ?? item.name ?? item.id
     setSelectedTrigger(value.trigger ?? item)
@@ -275,35 +293,77 @@ export function ApiConsole({ data, initial }) {
     })
   }
 
-  const dispatch = e => {
+  const trimmedTrigger = trigger.trim()
+  const submission = React.useMemo(() => {
+    try {
+      const args = {
+        action: 'dispatch', expectedOrigin: hub,
+        projectSlug: projectSlug.trim() || 'default', trigger: trimmedTrigger,
+        actor: actor.trim(), input: inputJson ? JSON.parse(input) ?? '' : input,
+        ...(expectedVersionId.trim() ? { expectedVersionId: expectedVersionId.trim() } : {}),
+      }
+      return { args, signature: JSON.stringify(args) }
+    } catch (err) {
+      return { error: err.message }
+    }
+  }, [hub, projectSlug, trimmedTrigger, actor, input, inputJson, expectedVersionId])
+  const previous = intent && intent.signature === submission.signature ? intent : null
+  const uncertain = previous?.status === 'unknown'
+  const accepted = previous?.status === 'accepted'
+
+  const checkDispatch = () => job(async () => {
+    const events = await request('paseo-hub/events?group=api&pageSize=100')
+    if (prevApiOriginRef.current !== hub) return
+    const match = events.items.find(event => event.kind === 'api.dispatch' && event.detail?.deliveryKey === previous.args.deliveryKey)
+    if (!match) { setNotice(t('dispatchNoRecord')); return }
+    updateDraft({ intent: { ...previous, status: 'accepted' } })
+    setJournalRunId(match.detail.triggerRunId ?? '')
+    setResult({ triggerRunId: match.detail.triggerRunId })
+    setNotice(t('apiDispatched'))
+  })
+
+  const dispatch = (e, separate = false) => {
     e.preventDefault()
-    if (!trigger.trim()) return
-    let parsed = input
-    if (inputJson) {
-      try { parsed = JSON.parse(input) } catch (parseError) { setError(parseError.message); return }
+    if (!trimmedTrigger || !actor.trim() || !hub || busy || intent?.status === 'sending') return
+    if (submission.error) { setError(submission.error); return }
+    const fresh = separate || accepted
+    const frozen = !fresh && previous ? previous : {
+      signature: submission.signature,
+      args: { ...submission.args, deliveryKey: `dsh-${randomUuid()}` },
     }
-    const trimmedSlug = projectSlug.trim()
-    const trimmedKey = deliveryKey.trim()
-    const trimmedTrigger = trigger.trim()
-    const args = {
-      action: 'dispatch',
-      trigger: trimmedTrigger,
-      actor: actor.trim(),
-      input: parsed,
-      ...(trimmedSlug ? { projectSlug: trimmedSlug } : {}),
-      ...(trimmedKey ? { deliveryKey: trimmedKey } : {}),
-      ...(expectedVersionId.trim() ? { expectedVersionId: expectedVersionId.trim() } : {}),
-    }
-    const targetLine = [trimmedSlug, trimmedTrigger].filter(Boolean).join(' / ')
+    const { args } = frozen
+    const action = fresh ? 'dispatchAgain' : uncertain ? 'dispatchRetry' : 'apiDispatch'
+    const facts = [
+      ['runProject', args.projectSlug], ['apiTrigger', args.trigger],
+      ['apiActor', args.actor], ['dispatchVersion', args.expectedVersionId || t('dispatchCurrent')],
+      ['apiInput', inputSummary(args.input, tf)],
+    ]
     confirm({
       title: t('apiDispatchTitle'),
-      text: `${saved.origin}\n${targetLine}\n${t('apiDispatchText')}`,
-      confirmLabel: t('apiDispatch'),
+      text: fresh ? t('dispatchDuplicate') : t('apiDispatchText'),
+      content: h('div', { className: 'ph-stack' },
+        h('strong', { className: 'ph-banner-body' }, hub),
+        h('dl', { className: 'ph-detail-grid' }, facts.map(([key, value]) =>
+          h('div', { key, className: 'ph-fact' }, h('dt', null, t(key)), h('dd', null, value))))),
+      confirmLabel: t(action),
+      destructive: fresh,
       onConfirm: () => job(async () => {
-        const dispatched = await callApi(args)
-        if (dispatched.triggerRunId) setJournalRunId(dispatched.triggerRunId)
-        setResult(dispatched)
-        setNotice(t('apiDispatched'))
+        if (prevApiOriginRef.current !== hub) throw new Error(t('dispatchHubChanged'))
+        setResult(null)
+        setJournalRunId('')
+        updateDraft({ intent: { ...frozen, status: 'sending' } })
+        try {
+          const dispatched = await callApi(args)
+          updateDraft({ intent: { ...frozen, status: 'accepted' } })
+          if (prevApiOriginRef.current !== hub) return
+          if (dispatched.triggerRunId) setJournalRunId(dispatched.triggerRunId)
+          setResult(Object.fromEntries(Object.entries(dispatched).filter(([key]) => key !== 'deliveryKey')))
+          setNotice(t('apiDispatched'))
+        } catch (err) {
+          const rejected = err.status >= 400 && err.status < 500 && ![408, 499].includes(err.status)
+          updateDraft({ intent: { ...frozen, status: rejected && !uncertain ? 'rejected' : 'unknown' } })
+          if (prevApiOriginRef.current === hub) setError(err.message)
+        }
       }),
     })
   }
@@ -319,12 +379,12 @@ export function ApiConsole({ data, initial }) {
   const readResource = action => job(async () => {
     const value = await callApi({ action, pageSize: 100 })
     setResource(value)
-    if (action === 'projects' && Array.isArray(value.items)) setProjects(value.items)
+    if (action === 'projects' && value.origin === prevApiOriginRef.current && Array.isArray(value.items)) setProjects(value.items)
   })
 
   const loadProjectsForDispatch = () => job(async () => {
     const value = await callApi({ action: 'projects', pageSize: 100 })
-    if (Array.isArray(value.items)) setProjects(value.items)
+    if (value.origin === prevApiOriginRef.current && Array.isArray(value.items)) setProjects(value.items)
   })
 
   const loadSchema = () => job(async () => {
@@ -337,7 +397,7 @@ export function ApiConsole({ data, initial }) {
     if (section !== 'dispatch' || !saved.configured) return
     let alive = true
     callApi({ action: 'triggers', page: 1, pageSize: 100 }).then(value => {
-      if (!alive) return
+      if (!alive || value.origin !== saved.origin) return
       setManualTriggers((value.items ?? []).filter(item => item.enabled !== false))
     }).catch(() => { if (alive) setManualTriggers([]) })
     return () => { alive = false }
@@ -361,7 +421,6 @@ export function ApiConsole({ data, initial }) {
     }).toSorted((a, b) => Number(b.isManual === true) - Number(a.isManual === true))
   }, [manualTriggers, triggerYamlCache])
 
-  const trimmedTrigger = trigger.trim()
   const knownTriggerItem = React.useMemo(
     () => triggerOptions.find(item => item.name === trimmedTrigger)
       ?? list?.items?.find(item => item.name === trimmedTrigger)
@@ -374,7 +433,7 @@ export function ApiConsole({ data, initial }) {
     if (Object.hasOwn(triggerYamlCache, knownTriggerItem.name)) return
     let alive = true
     callApi({ action: 'get-trigger', name: knownTriggerItem.id || knownTriggerItem.name }).then(value => {
-      if (!alive) return
+      if (!alive || value.origin !== saved.origin) return
       setTriggerYamlCache(prev => ({ ...prev, [knownTriggerItem.name]: value.trigger?.yaml ?? '' }))
     }).catch(() => {})
     return () => { alive = false }
@@ -569,10 +628,10 @@ export function ApiConsole({ data, initial }) {
                   h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void loadProjectsForDispatch() }, t('apiLoadProjects')))),
               h('div', { className: 'ph-field' },
                 h('label', { htmlFor: 'ph-disp-actor' }, t('apiActor')),
-                h(Input, { id: 'ph-disp-actor', required: true, value: actor, onChange: e => setActor(e.target.value) })),
+                h(Input, { id: 'ph-disp-actor', required: true, value: actor, onChange: e => updateDraft({ actor: e.target.value }) })),
               h('div', { className: 'ph-field' },
                 h('label', { htmlFor: 'ph-disp-rev' }, t('apiRevision')),
-                h(Input, { id: 'ph-disp-rev', className: 'ph-mono-input', value: expectedVersionId, onChange: e => setExpectedVersionId(e.target.value) }))),
+                h(Input, { id: 'ph-disp-rev', className: 'ph-mono-input', value: expectedVersionId, onChange: e => updateDraft({ expectedVersionId: e.target.value }) }))),
             dispatchMeta.inputs.length > 0 || dispatchMeta.targetChoices ? h('div', { className: 'ph-input-meta' },
               dispatchMeta.inputs.length > 0 ? h(React.Fragment, null,
                 h('div', { className: 'ph-input-meta-head' },
@@ -581,8 +640,7 @@ export function ApiConsole({ data, initial }) {
                     size: 'sm',
                     variant: 'outline',
                     onClick: () => {
-                      setInputJson(true)
-                      setInput(JSON.stringify(buildDefaultInputs(dispatchMeta.inputs), null, 2))
+                      updateDraft({ inputJson: true, input: JSON.stringify(buildDefaultInputs(dispatchMeta.inputs), null, 2) })
                     },
                   }, t('apiInputFillDefaults'))),
                 h('ul', { className: 'ph-input-list' }, dispatchMeta.inputs.map(field => h('li', { key: field.name, className: 'ph-input-item' },
@@ -600,18 +658,19 @@ export function ApiConsole({ data, initial }) {
                   h('span', { className: 'ph-note' }, [choice.daemon, choice.cwd].filter(Boolean).join(' · ')))))) : null) : null,
             h('div', { className: 'ph-field' },
               h('label', { htmlFor: 'ph-disp-input' }, t('apiInput')),
-              h('textarea', { id: 'ph-disp-input', className: 'ph-editor ph-editor-short', value: input, onChange: e => setInput(e.target.value) })),
+              h('textarea', { id: 'ph-disp-input', className: 'ph-editor ph-editor-short', value: input, onChange: e => updateDraft({ input: e.target.value }) })),
             h('div', { className: 'ph-switch-row' },
               h('div', { className: 'ph-switch-copy' }, h('strong', null, t('apiInputJson'))),
-              h(Switch, { checked: inputJson, onChange: setInputJson, label: t('apiInputJson') })),
-            h('div', { className: 'ph-field' },
-              h('label', { htmlFor: 'ph-disp-dk' }, t('apiDeliveryKey')),
-              h('div', { className: 'ph-inline-row' },
-                h(Input, { id: 'ph-disp-dk', className: 'ph-mono-input', value: deliveryKey, placeholder: t('apiDeliveryPlaceholder'), onChange: e => setDeliveryKey(e.target.value) }),
-                h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => { setDeliveryKey(randomUuid()); setResult(null) } }, t('apiNewDeliveryKey'))),
-              h('p', { className: 'ph-note' }, t('apiDeliveryHint'))),
+              h(Switch, { checked: inputJson, onChange: value => updateDraft({ inputJson: value }), label: t('apiInputJson') })),
+            uncertain ? h('p', { className: 'ph-banner-body', role: 'alert' }, t('dispatchUnknown')) : null,
             h('div', { className: 'ph-actions' },
-              h(Button, { type: 'submit', size: 'sm', variant: 'primary', 'data-primary': true, disabled: busy || !trigger.trim() }, t('apiDispatch')))),
+              uncertain ? h(Button, { type: 'button', size: 'sm', variant: 'primary', 'data-primary': true, disabled: busy, onClick: () => void checkDispatch() }, t('dispatchCheck')) : null,
+              h(Button, {
+                type: 'submit', size: 'sm', variant: uncertain || accepted ? 'outline' : 'primary',
+                'data-primary': !uncertain && !accepted ? true : undefined,
+                disabled: busy || intent?.status === 'sending' || !trimmedTrigger || !actor.trim(),
+              }, t(accepted ? 'dispatchAgain' : uncertain ? 'dispatchRetry' : 'apiDispatch')),
+              uncertain ? h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy, onClick: e => dispatch(e, true) }, t('dispatchAgain')) : null)),
           h('form', { className: 'ph-form', onSubmit: readRunJournal, style: { paddingTop: 12, marginTop: 12, borderTop: '.5px solid var(--dsw-alias-border-l1)' } },
             h('strong', null, t('apiRunJournal')),
             h('p', { className: 'ph-note' }, t('apiRunJournalHint')),

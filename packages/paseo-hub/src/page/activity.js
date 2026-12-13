@@ -8,12 +8,14 @@ import {
   GROUPS, Pager, SearchBox, SelectMenu,
   useApp, useDebounced, useResource, useSlashFocus,
 } from './primitives.js'
-import { readStorage, writeStorage } from './utils.js'
+import { readStorage, runLabel, writeStorage } from './utils.js'
 
 const h = React.createElement
 
 export function EventRow({ event }) {
   const { t, fmt, ago, openSession, canOpen, goto } = useApp()
+  const label = event.sessionId && runLabel(event.run, event.sessionId, t, fmt)
+  const followUp = event.kind === 'run.message'
   const dotState = event.level === 'error' ? 'error' : event.level === 'warn' ? 'warning' : 'idle'
   const prefix = typeof event.kind === 'string' ? event.kind.split('.')[0] : ''
   const groupKey = `group_${prefix}`
@@ -21,21 +23,23 @@ export function EventRow({ event }) {
   return h('div', { className: 'ph-event', 'data-level': event.level },
     h('span', { className: 'ph-event-dot' }, h(StateDot, { state: dotState, size: 7 })),
     h('div', { className: 'ph-event-main' },
-      h('p', { className: 'ph-event-msg' }, event.message),
+      h('p', { className: 'ph-event-msg' }, followUp && !event.detail ? t('followUp') : event.message),
       h('div', { className: 'ph-event-meta' },
         h('span', null, groupLabel),
         event.sessionId ? h(React.Fragment, null,
           h('span', { className: 'ph-sep', 'aria-hidden': true }, '·'),
-          h('button', { type: 'button', className: 'ph-textlink', title: t('runActivity'), onClick: () => goto('activity', { sessionId: event.sessionId }) }, event.sessionId.replace(/^session-/, '').slice(0, 8)),
+          h('button', { type: 'button', className: 'ph-textlink', title: t('runActivity'), onClick: () => goto('activity', { sessionId: event.sessionId, label }) }, label),
           canOpen() ? h('button', { type: 'button', className: 'ph-textlink', onClick: () => openSession(event.sessionId) }, t('openSession')) : null) : null),
-      event.kind === 'api.dispatch' && event.detail
-        ? h(JsonBlock, { label: t('apiResult'), payload: event.detail, defaultOpen: false, truncatedLabel: t('truncated') })
-        : null),
+      followUp || (event.kind === 'api.dispatch' && event.detail)
+        ? h(JsonBlock, {
+          label: t(followUp ? 'followUp' : 'apiResult'), payload: event.detail ?? { preview: event.message },
+          defaultOpen: false, truncatedLabel: t('truncated'),
+        }) : null),
     h('time', { className: 'ph-event-time', dateTime: event.at, title: fmt(event.at) }, ago(event.at)))
 }
 
 export function ActivityTab({ initial }) {
-  const { t, op, confirm, nonce } = useApp()
+  const { t, op, confirm, nonce, fmt } = useApp()
   const [q, setQ] = React.useState('')
   const [level, setLevel] = React.useState('all')
   const [group, setGroup] = React.useState('all')
@@ -78,8 +82,8 @@ export function ActivityTab({ initial }) {
         }),
       }, t('clearActivity'))),
     sessionId ? h('div', { className: 'ph-chips' },
-      h('button', { type: 'button', className: 'ph-chip', 'aria-pressed': true, onClick: () => setSessionId(''), title: t('clearFilters') },
-        `${t('session')}: ${sessionId.replace(/^session-/, '').slice(0, 8)}`,
+      h('button', { type: 'button', className: 'ph-chip ph-run-filter', 'aria-pressed': true, onClick: () => setSessionId(''), title: t('clearFilters') },
+        initial?.label ?? runLabel(null, sessionId, t, fmt),
         h(IconCloseOutlineRegular, { size: 10 }))) : null,
     res.error ? h('div', { className: 'ph-banner', 'data-tone': 'error', role: 'alert' },
       h(IconWarningTriangleOutlineRegular, { size: 14 }),

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HubBridge } from '../lib/bridge.js'
+import { stopRun } from '../lib/shared.js'
+import { RunStore } from '../lib/store.js'
 import { validateAgent } from '../lib/catalog.js'
 
 const CATALOG = {
@@ -111,6 +113,51 @@ function makeHarness(overrides = {}) {
 
   return { bridge, sent, calls, agents, archivedSessionIds, runs }
 }
+
+test('a transient lookup error preserves the cold run; only explicit not-found allows replacement', async () => {
+  const run = { key: 'stable', sessionId: 'cold' }
+  const { bridge, runs } = makeHarness({
+    runs: [['cold', run]],
+    resolveAgent: () => ({ error: { code: 'session/writer-held' } }),
+  })
+  await assert.rejects(bridge.createSession({ config: { provider: 'dsh' } }, 'stable'), { code: 'session/writer-held' })
+  assert.equal(runs.get('cold'), run)
+  const missing = makeHarness({ resolveAgent: () => ({ error: { code: 'session/not-found' } }) })
+  assert.equal(await missing.bridge.sessionExists('cold'), false)
+})
+
+test('stopping a run removes both pending placements before canceling the active turn', async () => {
+  const agent = { status: 'running', inbox: { nextTurn: [{ id: 'one' }], nextStep: [{ id: 'two' }] } }
+  const removed = []
+  const controller = {
+    state: () => ({ queue: [...agent.inbox.nextTurn, ...agent.inbox.nextStep] }),
+    updateQueue({ itemId, action }) {
+      assert.equal(action.kind, 'remove')
+      removed.push(itemId)
+      for (const name of ['nextTurn', 'nextStep']) agent.inbox[name] = agent.inbox[name].filter(e => e.id !== itemId)
+    },
+    cancel() {
+      assert.deepEqual(removed, ['one', 'two'])
+      agent.status = 'idle'
+    },
+  }
+  const ctx = { agents: new Map([['sid', agent]]), sessionController: controller }
+  await stopRun(ctx, 'sid')
+  assert.equal(agent.status, 'idle')
+  agent.inbox.nextTurn.push({ id: 'queued-while-idle' })
+  await stopRun(ctx, 'sid')
+  assert.deepEqual(removed, ['one', 'two', 'queued-while-idle'])
+  assert.equal(agent.inbox.nextTurn.length, 0)
+})
+
+test('a failed key lock releases the key without a second rejection', async () => {
+  const store = new RunStore({ table: () => new Map() })
+  const failed = store.withKeyLock('key', () => { throw new Error('write failed') })
+  const recovered = store.withKeyLock('key', () => 'ok')
+  await assert.rejects(failed, /write failed/)
+  assert.equal(await recovered, 'ok')
+  assert.equal(store.keyLocks.size, 0)
+})
 
 test('hello / serverInfo emits real hostname and detected machineKind', async () => {
   const { bridge, sent } = makeHarness({ hostname: 'studio-box', machineKind: 'workstation' })

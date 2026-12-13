@@ -406,15 +406,18 @@ export function formatAcpInteractionNotification(ctx, payload, includeContent) {
 export function formatRouterOwnerNotification(payload, includeContent, baseOpenUrl = '') {
   const rawTitle = singleLine(payload?.title || '')
   const ident = singleLine(payload?.entityRef?.identifier || payload?.identifier || '')
-  const title = clip(rawTitle || (ident ? `[DSH] 需要拍板 · ${ident}` : '[DSH] 需要拍板'), 100)
+  const display = payload?.display
+  const status = { error: '执行出错', approval: '需审批', attention: '需处理', cancelled: '已取消' }[display?.status]
+  const named = display?.title ? singleLine(`${display.title}｜${status || '需处理'}`) : ''
+  const title = clip(named || rawTitle || (ident ? `[DSH] 需要拍板 · ${ident}` : '[DSH] 需要拍板'), 100)
   let openUrl = baseOpenUrl || ''
   if (typeof payload?.openUrl === 'string' && payload.openUrl.trim() !== '') {
     try { openUrl = normalizeOpenUrl(payload.openUrl) } catch {}
   }
   if (!includeContent) {
-    return { title, content: '收到来自事件路由的提醒，请回 DSH 查看', openUrl }
+    return { title: '[DSH] 有待处理事项', content: '收到来自事件路由的提醒，请回 DSH 查看', openUrl }
   }
-  const detail = singleLine(payload?.content || payload?.body || payload?.summary || '')
+  const detail = singleLine(display?.subtitle || payload?.content || payload?.body || payload?.summary || '')
   return { title, content: clip(detail || '有待处理事项，请回 DSH 查看', 240), openUrl }
 }
 
@@ -797,10 +800,15 @@ export async function apply(ctx, config) {
   })
 
   ctx.on('event-router/notify-owner', payload => {
-    if (closed || !settings.enabled || !isRecord(payload)) return
+    if (closed || !isRecord(payload)) return
+    const report = status => {
+      if (!payload.eventId || closed) return
+      try { ctx.emit?.('bark-notify/owner-result', { eventId: payload.eventId, status }) } catch {}
+    }
+    if (!settings.enabled) return report('skipped')
     const rawDedupe = str(payload.dedupeKey || payload.eventId || '')
     const dedupeKey = rawDedupe ? `er:${rawDedupe}` : ''
-    if (shouldDedupe(dedupeKey)) return
+    if (shouldDedupe(dedupeKey)) return report('skipped')
     const sid = str(payload.sessionId || payload.entityRef?.sessionId || '')
     const eventName = str(payload.type || payload.event || 'event-router') || 'event-router'
     const overrideSound = str(payload.sound) ? clip(singleLine(payload.sound), 128) : settings.sound
@@ -811,8 +819,10 @@ export async function apply(ctx, config) {
     const sendNow = () => {
       if (closed) return
       let body
-      try { body = formatRouterOwnerNotification(payload, settings.includeContent, settings.openUrl) } catch { return }
-      void pushBark(body, effectiveSettings, '', { event: eventName, sessionId: sid }).catch(error => {
+      if (!settings.enabled) return report('skipped')
+      try { body = formatRouterOwnerNotification(payload, settings.includeContent, settings.openUrl) } catch { return report('failed') }
+      void pushBark(body, effectiveSettings, '', { event: eventName, sessionId: sid }).then(() => report('accepted'), error => {
+        report('failed')
         if (!closed && error?.name !== 'AbortError') {
           ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
         }

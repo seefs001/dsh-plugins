@@ -13,6 +13,7 @@ import {
   sanitizeEnv,
   sanitizeHeaders,
   stopActiveSubagents,
+  stopRun,
 } from './shared.js'
 
 export { HUB_SERVER }
@@ -673,7 +674,7 @@ export class HubBridge {
         await this.ensureHubMcp(sessionId, agent)
       }
       await this.listWorkspace(record.cwd)
-      this.journal.add({ kind: 'run.created', message: `Run started: ${record.title ?? sessionId} (${modeId}${record.model ? `, ${record.model}` : ''})`, sessionId })
+      this.journal.add({ kind: 'run.created', message: `Run started (${modeId}${record.model ? `, ${record.model}` : ''})`, sessionId })
       this.onFacetsChange?.()
       return sessionId
     } catch (error) {
@@ -685,7 +686,9 @@ export class HubBridge {
         }
       }
       await this.secrets?.delete(sessionId).catch(() => {})
-      await this.store.remove(record.key, { expectedSessionId: sessionId }).catch(() => {})
+      await this.store.remove(record.key, { expectedSessionId: sessionId, restore: existing }).catch(failure => {
+        this.log('warn', `could not roll back failed Hub creation: ${formatError(failure)}`)
+      })
       throw error
     }
   }
@@ -702,19 +705,20 @@ export class HubBridge {
   async sessionExists(sessionId) {
     if (this.ctx.agents?.get?.(sessionId) !== undefined) return true
     const sessionQuery = this.ctx.get?.('sessionQuery')
-    if (typeof sessionQuery?.readSession === 'function') {
-      try {
-        const record = await sessionQuery.readSession(sessionId)
-        return Boolean(record && (record.header || record.session || Array.isArray(record.events)))
-      } catch {
-        return false
-      }
-    }
     try {
-      const found = await this.ctx.sessionController.resolveAgent(sessionId)
-      return !('error' in found)
-    } catch {
-      return false
+      if (typeof sessionQuery?.readSession === 'function') {
+        const record = await sessionQuery.readSession(sessionId)
+        if (record?.error) throw record.error
+        if (record?.header || record?.session || Array.isArray(record?.events)) return true
+      } else {
+        const found = await this.ctx.sessionController.resolveAgent(sessionId)
+        if (found?.error) throw found.error
+        if (found?.agent) return true
+      }
+      throw new RpcError('Cannot verify the existing Hub session', 'session_query_failed')
+    } catch (error) {
+      if (error?.code === 'session/not-found') return false
+      throw error
     }
   }
 
@@ -796,7 +800,10 @@ export class HubBridge {
         : mode === 'steer'
           ? 'DSH accepted next-step input for the running turn. This does not confirm that a running model received it.'
           : 'DSH accepted the follow-up for a turn after any current one. This does not confirm execution.'
-    this.journal.add({ kind: 'run.message', message: `Hub follow-up (${mode}): ${guidance} ${String(message.text ?? '').slice(0, 160)}`, sessionId: message.agentId })
+    this.journal.add({
+      kind: 'run.message', message: `Hub follow-up (${mode}): ${guidance}`, sessionId: message.agentId,
+      detail: { preview: String(message.text ?? '').slice(0, 160) },
+    })
     const responsePayload = { agentId: message.agentId, accepted: true, deliveryStatus: 'queued', activeTurnBehavior: mode, guidance, error: null }
     if (messageId !== null) this.recordMessageId(message.agentId, messageId, responsePayload)
     return responsePayload
@@ -847,12 +854,7 @@ export class HubBridge {
   }
 
   async cancel(message) {
-    const agent = this.ctx.agents.get(message.agentId)
-    const active = agent !== undefined && (agent.status === 'running' || hasPendingInbox(agent) || hasActiveSubagents(this.ctx, agent))
-    if (active) {
-      this.ctx.sessionController.cancel({ sessionId: message.agentId })
-      if (hasActiveSubagents(this.ctx, agent)) await stopActiveSubagents(this.ctx, agent)
-    }
+    await stopRun(this.ctx, message.agentId)
     this.journal.add({ kind: 'run.canceled', level: 'warn', message: 'Hub canceled the run', sessionId: message.agentId })
     this.onFacetsChange?.()
     this.reply('cancel_agent_response', message.requestId, { agentId: message.agentId, success: true, error: null })

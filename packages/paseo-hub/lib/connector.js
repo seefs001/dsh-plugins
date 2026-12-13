@@ -82,14 +82,9 @@ export class Connector {
     return (this.pendingAttention.get(sessionId)?.size ?? 0) > 0
   }
 
-  attentionTitle(sessionId) {
+  latestAttention(sessionId) {
     const entries = this.pendingAttention.get(sessionId)
-    if (!entries || entries.size === 0) return null
-    let lastTitle = null
-    for (const entry of entries.values()) {
-      if (typeof entry?.title === 'string' && entry.title.trim()) lastTitle = entry.title.trim()
-    }
-    return lastTitle
+    return entries ? [...entries.values()].at(-1) : null
   }
 
   openAttention(sessionId, info) {

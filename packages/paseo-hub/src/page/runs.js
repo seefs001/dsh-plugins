@@ -8,7 +8,7 @@ import {
   ActionMenu, Pager, RUN_FILTERS, STATUS_DOT, STATUS_TONE, SearchBox, StatusTag,
   useApp, useDebounced, useResource, useSlashFocus,
 } from './primitives.js'
-import { readStorage, writeStorage } from './utils.js'
+import { readStorage, runLabel, writeStorage } from './utils.js'
 
 const h = React.createElement
 
@@ -25,29 +25,32 @@ export function RunRow({ run, compact }) {
   const [open, setOpen] = React.useState(false)
   const archived = run.status === 'archived'
   const needsAttention = run.requiresAttention === true
-  const meta = [ago(run.createdAt), run.modeId, run.model, run.cwd].filter(Boolean)
+  const label = runLabel(run, run.sessionId, t, fmt)
+  const attention = t(run.attentionKind === 'question' ? 'waitingAnswer' : 'waitingAttention')
+  const perform = action => runOp(action, run.sessionId, label)
+  const meta = [ago(run.createdAt), ...(run.title ? [run.projectSlug, run.trigger] : []), run.modeId, run.model, run.cwd].filter(Boolean)
   return h('li', { className: 'ph-row' },
     h('div', { className: 'ph-rowline' },
       h('div', { className: 'ph-rowmain' },
-        h('button', { type: 'button', className: 'ph-rowtitle', 'aria-expanded': open, onClick: () => setOpen(v => !v), title: run.title || run.sessionId },
+        h('button', { type: 'button', className: 'ph-rowtitle', 'aria-expanded': open, onClick: () => setOpen(v => !v), title: label },
           h(open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 12 }),
-          h('span', null, run.title || run.sessionId)),
+          h('span', null, label)),
         h('div', { className: 'ph-rowmeta', title: fmt(run.createdAt) }, meta.flatMap((part, i) => [
           i ? h('span', { key: `s${i}`, className: 'ph-sep', 'aria-hidden': true }, '·') : null,
           h('span', { key: i }, part),
         ]))),
       h('div', { className: 'ph-rowend' },
-        needsAttention ? h(StatusTag, { tone: 'warning', dotState: 'ongoing', title: run.attentionTitle || t('waitingAttention') }, t('waitingAttention')) : null,
+        needsAttention ? h(StatusTag, { tone: 'warning', dotState: 'ongoing', title: run.attentionTitle || attention }, attention) : null,
         h(StatusTag, { tone: STATUS_TONE[run.status], dotState: STATUS_DOT[run.status] }, t(`status_${run.status}`)),
         run.running ? h(Button, {
           size: 'sm',
           variant: 'outline',
           onClick: () => confirm({
             title: t('stopTitle'),
-            text: tf('stopText', { run: run.title || run.sessionId }),
+            text: tf('stopText', { run: label }),
             confirmLabel: t('stop'),
             destructive: true,
-            onConfirm: () => runOp('cancel-run', run.sessionId),
+            onConfirm: () => perform('cancel-run'),
           }),
         }, t('stop')) : null,
         canOpen() ? h(Button, {
@@ -59,35 +62,37 @@ export function RunRow({ run, compact }) {
         compact ? null : h(ActionMenu, { items: [
           { label: t('copyId'), onSelect: () => copy(run.sessionId) },
           { label: t('copyPath'), onSelect: () => copy(run.cwd) },
-          { label: t('runActivity'), onSelect: () => goto('activity', { sessionId: run.sessionId }) },
+          { label: t('runActivity'), onSelect: () => goto('activity', { sessionId: run.sessionId, label }) },
           '-',
           archived
-            ? { label: t('restore'), onSelect: () => void runOp('restore-run', run.sessionId) }
+            ? { label: t('restore'), onSelect: () => void perform('restore-run') }
             : {
               label: t('archive'),
               danger: run.running || undefined,
               onSelect: () => (run.running
                 ? confirm({
                   title: t('archiveRunningTitle'),
-                  text: tf('archiveRunningText', { run: run.title || run.sessionId }),
+                  text: tf('archiveRunningText', { run: label }),
                   confirmLabel: t('archive'),
                   destructive: true,
-                  onConfirm: () => runOp('archive-run', run.sessionId),
+                  onConfirm: () => perform('archive-run'),
                 })
-                : void runOp('archive-run', run.sessionId)),
+                : void perform('archive-run')),
             },
           archived ? { label: t('forget'), danger: true, onSelect: () => confirm({
-            title: t('forgetTitle'), text: t('forgetText'), confirmLabel: t('forget'), destructive: true,
-            onConfirm: () => runOp('forget-run', run.sessionId),
+            title: t('forgetTitle'), text: tf('forgetText', { run: label }), confirmLabel: t('forget'), destructive: true,
+            onConfirm: () => perform('forget-run'),
           }) } : null,
         ] }))),
-    needsAttention && run.attentionTitle && !open ? h('p', { className: 'ph-rowattention' }, `${t('waitingAttention')}: ${run.attentionTitle}`) : null,
+    needsAttention && run.attentionTitle && !open ? h('p', { className: 'ph-rowattention' }, `${attention}: ${run.attentionTitle}`) : null,
     run.lastError && !open ? h('p', { className: 'ph-rowerror' }, run.lastError) : null,
     open ? h('div', { className: 'ph-detail' },
       h('dl', { className: 'ph-detail-grid' },
         needsAttention ? h('div', { className: 'ph-fact ph-detail-span' },
-          h('dt', null, t('waitingAttention')),
-          h('dd', null, run.attentionTitle || t('waitingAttention'))) : null,
+          h('dt', null, attention),
+          h('dd', null, run.attentionTitle || attention)) : null,
+        run.projectSlug ? h('div', { className: 'ph-fact' }, h('dt', null, t('runProject')), h('dd', null, run.projectSlug)) : null,
+        run.trigger ? h('div', { className: 'ph-fact' }, h('dt', null, t('apiTrigger')), h('dd', null, run.trigger)) : null,
         h('div', { className: 'ph-fact' },
           h('dt', null, t('sessionId')),
           h('dd', null,

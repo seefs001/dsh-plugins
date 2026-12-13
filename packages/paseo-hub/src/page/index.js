@@ -83,6 +83,7 @@ export function createHubPage(pluginCtx, IconHub, navApi = null) {
       : ((data?.stats?.running ?? 0) > 0 || (data?.stats?.waitingAttention ?? 0) > 0 ? 3_000 : 10_000)
     React.useEffect(() => setPollMs(targetPollMs), [targetPollMs])
     const [tab, setTab] = React.useState(() => readStorage('session', 'paseo-hub:tab', 'overview') || 'overview')
+    const [drafts, setDrafts] = React.useState({})
     const [tabArgs, setTabArgs] = React.useState(null)
     const navSeq = React.useSyncExternalStore(
       fn => (navApi?.navStore ? navApi.navStore.subscribe(fn) : () => {}),
@@ -113,13 +114,13 @@ export function createHubPage(pluginCtx, IconHub, navApi = null) {
     const refresh = React.useCallback(() => setNonce(n => n + 1), [])
     const app = React.useMemo(() => {
       const showToast = (tone, text) => setToast({ id: ++toastSeq, tone, text })
-      const op = async payload => {
+      const op = async (payload, label) => {
         try {
           await request('paseo-hub/op', { method: 'POST', body: JSON.stringify(payload) })
           refresh()
           return null
         } catch (error) {
-          const message = String(error?.message ?? error)
+          const message = [label, String(error?.message ?? error)].filter(Boolean).join(': ')
           showToast('error', `${t('opFailed')}: ${message}`)
           return message
         }
@@ -134,7 +135,11 @@ export function createHubPage(pluginCtx, IconHub, navApi = null) {
         diffLabels,
         nonce,
         op,
-        runOp: async (action, sessionId) => { const failed = await op({ action, sessionId }); if (!failed) showToast('ok', t('done')); return failed },
+        runOp: async (action, sessionId, label) => {
+          const failed = await op({ action, sessionId }, label)
+          if (!failed) showToast('ok', `${t(`result_${action}`)}: ${label}`)
+          return failed
+        },
         confirm: setDialog,
         copy: async text => {
           if (await copyToClipboard(text)) showToast('ok', t('copied'))
@@ -191,7 +196,7 @@ export function createHubPage(pluginCtx, IconHub, navApi = null) {
           current === 'overview' && enrolled ? h(Overview, { data, goto: app.goto }) : null,
           current === 'runs' ? h(RunsTab, { initial: tabArgs }) : null,
           current === 'activity' ? h(ActivityTab, { initial: tabArgs }) : null,
-          current === 'api' ? h(ApiConsole, { data, initial: tabArgs }) : null,
+          current === 'api' ? h(ApiConsole, { data, initial: tabArgs, drafts, setDrafts }) : null,
           current === 'setup' ? h(SetupTab, { data }) : null) : null,
         toast && Toast ? h(Toast, {
           key: toast.id,

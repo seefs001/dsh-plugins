@@ -292,7 +292,7 @@ window.__ModuleLoader__.load({
               collapsedContent: parsed.state === 'preparing' || (!summary && !totals) ? null : h(React.Fragment, null,
                 summary ? h(React.Fragment, null,
                   h('span', { className: 'ph-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                  h('span', { className: `ph-tv-summary${parsed.state === 'error' ? ' is-err' : parsed.state === 'stopped' ? ' is-stop' : ''}` },
+                  h('span', { className: `ph-tv-summary${parsed.state === 'error' ? ' is-err' : parsed.state === 'stopped' ? ' is-stop' : ''}`, title: summary },
                     h(TextShimmer, null, summary))) : null,
                 totals ? h(TextShimmer, { className: 'ph-tv-stat' },
                   h('span', { className: 'ph-tv-add' }, `+${totals.added}`), ' ',

@@ -484,6 +484,16 @@ export function normalizeDeskRoute(raw) {
   }
 }
 
+export function patchRuleMatch(current, patch) {
+  if (!isRecord(patch)) return current
+  const match = { ...current, ...patch }
+  if (Object.hasOwn(patch, 'triggers') || Object.hasOwn(patch, 'triggerNames')) {
+    match.triggers = patch.triggers
+    match.triggerNames = patch.triggerNames
+  }
+  return match
+}
+
 export function normalizeRule(raw, idx = 0) {
   if (!isRecord(raw)) return null
   const id = singleLine(raw.id || `rule_${idx + 1}`)
@@ -619,9 +629,10 @@ export function normalizeSnooze(raw) {
   if (!isRecord(raw)) return null
   const expiresAt = cleanStr(raw.expiresAt)
   const expMs = expiresAt ? Date.parse(expiresAt) : NaN
-  if (!Number.isFinite(expMs)) return null
+  if (!Number.isFinite(expMs) || (raw.scope === 'entity' && !cleanStr(raw.entityId))) return null
   return {
     id: cleanStr(raw.id) || `snz_${randomUUID().slice(0, 8)}`,
+    ...(raw.scope === 'entity' ? { scope: 'entity' } : {}),
     ruleId: cleanStr(raw.ruleId) || null,
     type: cleanStr(raw.type) || null,
     source: cleanStr(raw.source) || null,
@@ -734,6 +745,7 @@ function matchesSnooze(envelope, matchedRuleId, snooze) {
   if (snooze.type && snooze.type !== envelope.type) return false
   if (snooze.source && snooze.source !== envelope.source) return false
   if (snooze.deskId && snooze.deskId !== envelope.ownerDeskId) return false
+  if (snooze.scope === 'entity') return Boolean(snooze.entityId) && envelope.entityRef?.id === snooze.entityId
   if (snooze.entityId) {
     const ref = envelope.entityRef ?? {}
     const matchesEntity = ref.id === snooze.entityId
@@ -743,6 +755,26 @@ function matchesSnooze(envelope, matchedRuleId, snooze) {
     if (!matchesEntity) return false
   }
   return true
+}
+
+export function resolveDeskDelivery({ policy, mode, ruleResult, requestedDelivery, hop, maxHop, hopLimitReached }) {
+  const route = ruleResult?.deskRoute
+  let downgradeReason = null
+  if (mode === 'quiet') downgradeReason = 'mode_quiet'
+  else if (hop >= maxHop || hopLimitReached === true) downgradeReason = 'hop_limit_exceeded'
+  else if (ruleResult?.quietHoursApplied === true) downgradeReason = 'quiet_hours'
+  const effectiveDelivery = downgradeReason || route?.delivery === 'inbox' || requestedDelivery === 'inbox'
+    ? 'inbox'
+    : 'wake_once'
+  const canMintL2 = Boolean(
+    route && ruleResult.matchedRuleId
+    && policy?.allowPaseoCosDispatchL2 === true
+    && route.allowCosDispatchL2 === true
+    && Array.isArray(route.allowedProjects) && route.allowedProjects.length > 0
+    && effectiveDelivery === 'wake_once' && mode === 'normal'
+    && hop < maxHop && !ruleResult.snoozedBy,
+  )
+  return { effectiveDelivery, downgradeReason, canMintL2 }
 }
 
 export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now()) {
@@ -1084,6 +1116,7 @@ export function createRouterStore(ctx, options = {}) {
   }
 
   const addSnooze = async ({
+    scope = null,
     ruleId = null,
     type = null,
     source = null,
@@ -1093,6 +1126,9 @@ export function createRouterStore(ctx, options = {}) {
     reason = '',
     createdBy = 'owner',
   } = {}) => {
+    if (scope === 'entity' && !cleanStr(entityId)) {
+      return { ok: false, code: 'missing_entity', message: 'An entity is required for this snooze' }
+    }
     const hasSelector = Boolean(cleanStr(ruleId) || cleanStr(type) || cleanStr(source) || cleanStr(entityId) || cleanStr(deskId))
     if (!hasSelector) {
       return { ok: false, code: 'missing_selector', message: 'Snooze requires at least one selector (ruleId, type, source, entityId, or deskId)' }
@@ -1111,6 +1147,7 @@ export function createRouterStore(ctx, options = {}) {
     const now = Date.now()
     const entry = {
       id: `snz_${randomUUID().slice(0, 8)}`,
+      ...(scope === 'entity' ? { scope } : {}),
       ruleId: cleanStr(ruleId) || null,
       type: cleanStr(type) || null,
       source: cleanStr(source) || null,

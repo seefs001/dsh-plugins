@@ -481,6 +481,9 @@ export class HubApi {
       }
       body = { triggerId: text(triggerId, 'triggerId', 100) }
     } else if (action === 'dispatch') {
+      if (args.expectedOrigin != null && args.expectedOrigin !== saved.origin) {
+        throw new ApiError('Hub changed. Select the trigger again before dispatching.', 409)
+      }
       const projectSlug = typeof args.projectSlug === 'string' && args.projectSlug.trim()
         ? text(args.projectSlug, 'projectSlug', 100)
         : 'default'

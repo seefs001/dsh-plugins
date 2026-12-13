@@ -204,6 +204,53 @@ function normalizeEntityRef(raw) {
   return ref
 }
 
+function displayLabel(value, extraSecrets) {
+  const text = cleanStr(value)
+  if (!text || /[\p{Cc}\p{Cf}]|(?:^|[\s:(])(?:[~.]?\/|[A-Za-z]:\\)|:\/\/|\\|(?:password|token|secret|api[_-]?key)\s*[:=]|\[redacted\]/iu.test(text)) return ''
+  const safe = redactString(text, extraSecrets)
+  return safe === text ? clipText(singleLine(safe), 96) : ''
+}
+
+function shortLabel(id, cwd) {
+  const base = cleanStr(cwd).split(/[\\/]/u).filter(Boolean).at(-1)
+  const directory = base && !base.startsWith('.') ? clipText(displayLabel(base), 48) : ''
+  const code = displayLabel(id).replace(/^(?:session|sess|run|task)[_-]/iu, '').slice(0, 8)
+  return [directory, code].filter(Boolean).join(' · ')
+}
+
+function attentionStatus(reason) {
+  if (reason === 'error' || reason === 'failed') return 'error'
+  if (['approval', 'permission', 'request_permission'].includes(reason)) return 'approval'
+  return 'attention'
+}
+
+function taskDisplay(raw, status = '') {
+  const identifier = clipText(displayLabel(raw.identifier), 32)
+  const title = clipText(displayLabel(raw.title), identifier ? 93 - identifier.length : 96)
+  return {
+    title: [...new Set([title, identifier].filter(Boolean))].join(' · ') || shortLabel(raw.taskId || raw.id || raw.sessionId, raw.cwd),
+    subtitle: raw.projectName || raw.project?.name || raw.projectSlug || raw.project?.slug,
+    status,
+  }
+}
+
+function sessionDisplay(raw, sid) {
+  const session = raw.session || raw.agent?.session || raw.request?.agent?.session
+  const title = displayLabel(raw.sessionTitle || session?.header?.title || session?.title)
+  const cwd = session?.header?.cwd || session?.cwd || raw.cwd
+  return {
+    title: title && title !== sid ? title : shortLabel(sid, cwd),
+    subtitle: raw.projectName || session?.projectName || raw.projectSlug,
+  }
+}
+
+function runDisplay(raw, projectSlug, triggerName, status) {
+  const title = displayLabel(raw.sessionTitle) || shortLabel(raw.runId || raw.sessionId, raw.cwd)
+  const project = clipText(displayLabel(raw.projectName || raw.project?.name || projectSlug), 46)
+  const trigger = clipText(displayLabel(triggerName), 46)
+  return { title, subtitle: [project, trigger].filter(Boolean).join(' · '), status }
+}
+
 export function createEnvelope(input, extraSecrets = []) {
   const raw = isRecord(input) ? input : {}
   const source = singleLine(raw.source || 'event-router') || 'event-router'
@@ -230,6 +277,13 @@ export function createEnvelope(input, extraSecrets = []) {
     attention: normalizeAttentionLevel(raw.attention, 'digest'),
     summary: clipText(redactString(singleLine(raw.summary || `${source}: ${type}`), extraSecrets), MAX_SUMMARY_LEN),
     payload: clampPayloadObject(raw.payload, extraSecrets),
+  }
+  if (isRecord(raw.display)) {
+    envelope.display = {
+      title: displayLabel(raw.display.title, extraSecrets),
+      subtitle: displayLabel(raw.display.subtitle, extraSecrets),
+      status: ['error', 'approval', 'attention', 'cancelled'].includes(raw.display.status) ? raw.display.status : '',
+    }
   }
   return deepFreeze(envelope)
 }
@@ -276,6 +330,7 @@ export function normalizeTaskBoardStateChanged(raw = {}) {
     ts: raw.ts,
     attention: type === 'board.session.needs_attention' ? 'wake_owner' : type === 'board.session.ready' ? 'digest' : 'silent',
     summary,
+    display: taskDisplay(raw, type === 'board.session.needs_attention' ? attentionStatus(attentionReason) : ''),
     payload: {
       title: cleanStr(raw.title) || null,
       prev: raw.prev ?? null,
@@ -314,6 +369,7 @@ export function normalizeTaskBoardCompleted(raw = {}) {
     ts: raw.ts,
     attention: outcome === 'error' ? 'wake_owner' : 'digest',
     summary: `${label} completed (${outcome})`,
+    display: taskDisplay(raw, ['error', 'failed'].includes(outcome) ? 'error' : ['cancelled', 'canceled'].includes(outcome) ? 'cancelled' : ''),
     payload: {
       title: cleanStr(raw.title) || null,
       outcome,
@@ -328,6 +384,7 @@ export function normalizeTaskBoardUnblocked(raw = {}) {
   const label = cleanStr(raw.identifier || raw.title || raw.taskId || raw.id) || 'task'
   return createEnvelope({
     type: 'board.task.unblocked',
+    display: taskDisplay(raw),
     source: 'task-board',
     entityRef: {
       kind: 'task',
@@ -354,6 +411,7 @@ export function normalizeTaskBoardRoutineDue(raw = {}) {
   const label = cleanStr(raw.title || raw.name || raw.routineId || raw.id) || 'routine'
   return createEnvelope({
     type: 'board.routine.due',
+    display: taskDisplay({ title: label, projectName: raw.projectName, projectSlug: raw.projectSlug }),
     source: 'task-board',
     entityRef: {
       kind: 'routine',
@@ -420,6 +478,7 @@ export function normalizePaseoRunSettled(raw = {}) {
     ts: raw.ts,
     attention: failed || unconfirmedInfo.flag ? 'wake_owner' : 'digest',
     summary,
+    display: runDisplay(raw, projectSlug, triggerName, status === 'canceled' ? 'cancelled' : failed ? 'error' : unconfirmedInfo.flag ? 'attention' : ''),
     payload: {
       runId,
       projectSlug,
@@ -451,6 +510,7 @@ export function normalizePaseoRunAttention(raw = {}) {
   const summary = singleLine(raw.summary) || `Paseo run ${label} waiting for ${kind}`
   return createEnvelope({
     type: 'paseo.run.attention',
+    display: runDisplay(raw, projectSlug, triggerName, attentionStatus(kind)),
     source: 'paseo-hub',
     entityRef: {
       kind: 'run',
@@ -605,6 +665,7 @@ export function normalizeAcpInteraction(eventKind, raw = {}) {
   return createEnvelope({
     type,
     source: 'acp-workbench',
+    display: { ...sessionDisplay(raw, sid), status: isClose ? '' : attentionStatus(kind) },
     entityRef: {
       kind: 'session',
       id: cleanStr(raw.id || acpSession.id) || null,
@@ -668,11 +729,13 @@ export function normalizeHerdrEvent(eventKind, raw = {}) {
 
 export function normalizeSessionLifecycleEvent(eventKind, raw = {}) {
   const sid = cleanStr(raw.sessionId)
+  const display = sessionDisplay(raw, sid)
   if (eventKind === 'attention/open') {
     const kind = cleanStr(raw.kind || raw.reason) || 'approval'
     const detail = singleLine(raw.detail || '')
     return createEnvelope({
       type: 'session.attention.open',
+      display: { ...display, status: attentionStatus(kind) },
       source: 'session-lifecycle',
       entityRef: {
         kind: 'session',
@@ -697,6 +760,7 @@ export function normalizeSessionLifecycleEvent(eventKind, raw = {}) {
   if (eventKind === 'attention/close') {
     return createEnvelope({
       type: 'session.attention.close',
+      display,
       source: 'session-lifecycle',
       entityRef: {
         kind: 'session',
@@ -721,6 +785,7 @@ export function normalizeSessionLifecycleEvent(eventKind, raw = {}) {
     const detail = singleLine(raw.detail || raw.payload?.error?.message || '')
     return createEnvelope({
       type: 'session.turn.error',
+      display: { ...display, status: 'error' },
       source: 'session-lifecycle',
       entityRef: {
         kind: 'session',
@@ -744,6 +809,7 @@ export function normalizeSessionLifecycleEvent(eventKind, raw = {}) {
   if (eventKind === 'turn/start') {
     return createEnvelope({
       type: 'session.turn.start',
+      display,
       source: 'session-lifecycle',
       entityRef: {
         kind: 'session',
@@ -762,6 +828,7 @@ export function normalizeSessionLifecycleEvent(eventKind, raw = {}) {
   }
   return createEnvelope({
     type: 'session.turn.ready',
+    display,
     source: 'session-lifecycle',
     entityRef: {
       kind: 'session',

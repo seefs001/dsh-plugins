@@ -17,9 +17,9 @@ import {
 import {
   ConfirmDialog,
   DEDUPE_PRESETS,
+  DEFAULT_RULE_IDS,
   DELAY_PRESETS,
   DISPATCH_LIMIT_PRESETS,
-  EVENT_TO_SOURCE,
   EVENTS_BY_SOURCE,
   formatRemaining,
   HOP_PRESETS,
@@ -41,74 +41,130 @@ function splitCsv(text) {
   return [...new Set(String(text || '').split(/[,，\n]/u).map(s => s.trim()).filter(Boolean))]
 }
 
-function extractRuleForm(rule, defaultDeskId = 'default') {
-  if (!rule) {
-    return {
-      id: null,
-      title: '',
-      source: 'task-board',
-      eventType: 'board.session.needs_attention',
-      attention: 'digest',
-      stageCategory: 'any',
-      dispatched: 'any',
-      keyword: '',
-      triggersText: '',
-      projectSlugsText: '',
-      extraTypes: [],
-      deskRouteEnabled: false,
-      deskId: defaultDeskId || 'default',
-      deskDelivery: 'wake_once',
-      deskAllowL2: false,
-      deskAllowedProjectsText: '',
-      deskMaxDispatches: 1,
-      deskRequireWorktree: true,
-    }
-  }
-  const m = rule.match ?? {}
-  const types = Array.isArray(m.types) ? m.types : []
-  const firstType = types[0] || 'any'
-  const firstSource = Array.isArray(m.sources) && m.sources.length > 0
-    ? m.sources[0]
-    : (firstType !== 'any' && EVENT_TO_SOURCE[firstType] ? EVENT_TO_SOURCE[firstType] : 'all')
-  const stageCategory = Array.isArray(m.stageCategories) && m.stageCategories.length > 0 ? m.stageCategories[0] : 'any'
-  const dispatched = m.isDispatched === true ? 'yes' : (m.isDispatched === false ? 'no' : 'any')
-  const triggers = Array.isArray(m.triggers) ? m.triggers : (Array.isArray(m.triggerNames) ? m.triggerNames : [])
-  const projectSlugs = Array.isArray(m.projectSlugs) ? m.projectSlugs : []
-  const dr = rule.deskRoute && typeof rule.deskRoute === 'object' ? rule.deskRoute : null
+function extractRuleForm(rule, defaultDeskId) {
+  const m = rule?.match ?? {}
+  const dr = rule?.deskRoute
   return {
-    id: rule.id,
-    title: typeof rule.title === 'string' ? rule.title : '',
-    source: firstSource,
-    eventType: firstType,
-    attention: LEVEL_VALUES.includes(rule.attention) ? rule.attention : 'digest',
-    stageCategory,
-    dispatched,
-    keyword: typeof m.summaryContains === 'string' ? m.summaryContains : '',
-    triggersText: triggers.join(', '),
-    projectSlugsText: projectSlugs.join(', '),
-    extraTypes: types.slice(1),
+    id: rule?.id,
+    title: rule?.title ?? '',
+    sources: rule ? m.sources ?? [] : ['task-board'],
+    types: rule ? m.types ?? [] : ['board.session.needs_attention'],
+    attention: rule?.attention ?? 'digest',
+    stageCategories: m.stageCategories ?? [],
+    dispatched: m.isDispatched === true ? 'yes' : m.isDispatched === false ? 'no' : 'any',
+    keyword: m.summaryContains ?? '',
+    triggersText: (m.triggers ?? m.triggerNames ?? []).join(', '),
+    projectSlugsText: (m.projectSlugs ?? []).join(', '),
     deskRouteEnabled: Boolean(dr),
-    deskId: dr?.deskId || defaultDeskId || 'default',
-    deskDelivery: dr?.delivery === 'inbox' ? 'inbox' : 'wake_once',
+    deskId: dr?.deskId || defaultDeskId,
+    deskDelivery: dr?.delivery ?? 'inbox',
     deskAllowL2: dr?.allowCosDispatchL2 === true,
-    deskAllowedProjectsText: Array.isArray(dr?.allowedProjects) ? dr.allowedProjects.join(', ') : '',
-    deskMaxDispatches: typeof dr?.maxDispatchesPerTurn === 'number' ? dr.maxDispatchesPerTurn : 1,
-    deskRequireWorktree: dr ? dr.requireWorktree !== false : true,
+    deskAllowedProjectsText: (dr?.allowedProjects ?? []).join(', '),
+    deskMaxDispatches: dr?.maxDispatchesPerTurn ?? 1,
+    deskRequireWorktree: dr?.requireWorktree !== false,
   }
 }
 
-function buildScopeTags(t, tf, rule, policy = {}) {
-  const m = rule?.match ?? {}
-  const tags = []
+function matchPatch(form, initial) {
+  const patch = {}
+  for (const key of ['sources', 'types', 'stageCategories']) {
+    const prev = initial?.[key] ?? []
+    if (prev.length !== form[key].length || prev.some(v => !form[key].includes(v))) patch[key] = form[key]
+  }
+  if (form.dispatched !== (initial?.dispatched ?? 'any')) {
+    patch.isDispatched = form.dispatched === 'any' ? null : form.dispatched === 'yes'
+  }
+  const keyword = form.keyword.trim().slice(0, 120)
+  if (keyword !== (initial?.keyword ?? '')) patch.summaryContains = keyword || null
+  for (const key of ['triggers', 'projectSlugs']) {
+    const field = `${key}Text`
+    if (form[field] !== (initial?.[field] ?? '')) patch[key] = splitCsv(form[field])
+  }
+  return patch
+}
+
+function deskRouteFromForm(form) {
+  if (!form.deskRouteEnabled) return null
+  return {
+    deskId: form.deskId,
+    delivery: form.deskDelivery,
+    allowCosDispatchL2: form.deskAllowL2,
+    allowedProjects: splitCsv(form.deskAllowedProjectsText),
+    maxDispatchesPerTurn: form.deskMaxDispatches,
+    requireWorktree: form.deskRequireWorktree,
+  }
+}
+
+function ScopeSelect({ values, choices, anyLabel, labelOf, onChange, ...props }) {
+  const summary = values.length ? values.map(labelOf).join(' / ') : anyLabel
+  return h(NativeSelect, {
+    ...props,
+    value: '',
+    placeholder: summary,
+    ariaLabel: `${props.ariaLabel}: ${summary}`,
+    options: [
+      { value: 'reset', label: anyLabel },
+      ...[...new Set([...choices, ...values])].map(v => ({
+        value: `item:${v}`,
+        label: `${values.includes(v) ? '✓ ' : ''}${labelOf(v)}`,
+      })),
+    ],
+    onChange: id => {
+      if (id === 'reset') return onChange([])
+      const next = id.slice(5)
+      onChange(values.includes(next) ? values.filter(v => v !== next) : [...values, next])
+    },
+  })
+}
+
+function deskLabel(data, id) {
+  return data.desks?.find(d => d.id === id)?.name || id
+}
+
+function projectLabel(projects, ref, byId = false) {
+  const project = projects.find(p => p.id === ref) ?? (!byId && projects.find(p => p.key === ref))
+  if (!project) return ref
+  const key = project.key || project.id
+  return project.name && project.name !== key ? `${project.name} (${key})` : key
+}
+
+function stageLabel(t, value) {
+  const key = `stage_${value}`
+  return t(key) === key ? value : t(key)
+}
+
+function scopeTitle(t, tf, match = {}) {
+  const source = match.sources?.length ? match.sources.map(s => humanizeSource(t, s)).join(' / ') : t('src_all')
+  const event = match.types?.length ? match.types.map(type => humanizeEventType(t, type)).join(' / ') : t('ev_any')
+  return tf('ruleTitlePattern', { source, event })
+}
+
+function ruleTitle(t, tf, rule) {
+  return rule.title || DEFAULT_RULE_IDS.has(rule.id)
+    ? humanizeRuleTitle(t, tf, rule)
+    : scopeTitle(t, tf, rule.match)
+}
+
+function readonlyScope(t, tf, m, data, projects) {
+  const labels = []
+  if (m.projectIds?.length) labels.push(tf('scopeTagProject', { val: m.projectIds.map(id => projectLabel(projects, id, true)).join(', ') }))
+  if (m.deskIds?.length) labels.push(tf('scopeTagDesk', { val: m.deskIds.map(id => deskLabel(data, id)).join(', ') }))
+  if (m.attentionReasons?.length) labels.push(tf('scopeTagReason', { val: m.attentionReasons.join(', ') }))
+  if (m.outcomes?.length) labels.push(tf('scopeTagOutcome', { val: m.outcomes.join(', ') }))
+  if (typeof m.unconfirmedOutputs === 'boolean') labels.push(t(m.unconfirmedOutputs ? 'scopeTagUnconfirmed' : 'scopeTagConfirmed'))
+  return labels
+}
+
+function buildScopeTags(t, tf, rule, data, projects) {
+  const m = rule.match ?? {}
+  const tags = readonlyScope(t, tf, m, data, projects).map(text => ({ text, tone: 'quiet' }))
+  if (rule.title || DEFAULT_RULE_IDS.has(rule.id)) tags.unshift({ text: scopeTitle(t, tf, m), tone: 'quiet' })
   if (Array.isArray(m.stageCategories) && m.stageCategories.length > 0) {
-    const labels = m.stageCategories.map(s => t(`stage_${s}`)).join(' / ')
+    const labels = m.stageCategories.map(s => stageLabel(t, s)).join(' / ')
     tags.push({ text: tf('scopeTagStage', { val: labels }), tone: 'quiet' })
   }
   if (m.isDispatched === true) tags.push({ text: t('scopeTagDispatched'), tone: 'quiet' })
   if (m.isDispatched === false) tags.push({ text: t('scopeTagNonDispatched'), tone: 'quiet' })
-  if (Array.isArray(m.projectIds) && m.projectIds.length > 0) {
-    tags.push({ text: tf('scopeTagProject', { val: m.projectIds.join(', ') }), tone: 'quiet' })
-  }
   const triggers = Array.isArray(m.triggers) ? m.triggers : (Array.isArray(m.triggerNames) ? m.triggerNames : [])
   if (triggers.length > 0) {
     tags.push({ text: tf('scopeTagTriggers', { val: triggers.join(', ') }), tone: 'quiet' })
@@ -123,12 +179,12 @@ function buildScopeTags(t, tf, rule, policy = {}) {
   if (dr && typeof dr === 'object') {
     const delivLabel = t(dr.delivery === 'inbox' ? 'deskDeliv_inbox' : 'deskDeliv_wake_once')
     tags.push({
-      text: tf('scopeTagDeskRoute', { desk: dr.deskId || 'default', delivery: delivLabel }),
+      text: tf('scopeTagDeskRoute', { desk: deskLabel(data, dr.deskId || 'default'), delivery: delivLabel }),
       tone: 'neutral',
     })
     const projectsCount = Array.isArray(dr.allowedProjects) ? dr.allowedProjects.length : 0
-    if (dr.allowCosDispatchL2 === true && projectsCount > 0) {
-      if (policy?.allowPaseoCosDispatchL2 === true) {
+    if (dr.delivery !== 'inbox' && dr.allowCosDispatchL2 === true && projectsCount > 0) {
+      if (data.policy?.allowPaseoCosDispatchL2 === true) {
         tags.push({ text: tf('scopeTagDeskL2', { n: projectsCount }), tone: 'warning' })
       } else {
         tags.push({ text: t('scopeTagDeskL2Pending'), tone: 'neutral' })
@@ -140,12 +196,79 @@ function buildScopeTags(t, tf, rule, policy = {}) {
   return tags
 }
 
-function RuleEditorModal({ rule, data, app, onClose }) {
+function ScopeSummary({ t, tf, rule, data, projects }) {
+  const labels = [scopeTitle(t, tf, rule.match), ...buildScopeTags(t, tf, { match: rule.match }, data, projects).map(tag => tag.text)]
+  return labels.join(' · ')
+}
+
+function DeskPreview({ app, data, projects, route, enabled, attention, exampleType }) {
+  const { api, t, tf } = app
+  const request = JSON.stringify({ action: 'preview', exampleType, rule: { enabled, attention, deskRoute: route } })
+  const [preview, setPreview] = React.useState(null)
+  const [retry, setRetry] = React.useState(0)
+  const key = JSON.stringify([request, data.enabled, data.mode, data.policy?.allowPaseoCosDispatchL2,
+    data.policy?.quietHours, data.bridges?.chiefOfStaff, Math.floor(Date.now() / 60000), retry])
+  const invalid = route.allowCosDispatchL2 && (!route.allowedProjects.length || route.allowedProjects.includes('*'))
+  React.useEffect(() => {
+    if (invalid) return
+    let active = true
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api('event-router/rules', JSON.parse(request))
+        if (active) setPreview({ key, result })
+      } catch {
+        if (active) setPreview({ key, error: true })
+      }
+    }, 150)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [api, key, request, invalid])
+
+  if (invalid) return h('div', { className: 'erp-hint' }, t('formDeskAllowedProjectsErr'))
+  if (preview?.key !== key) return h('div', { className: 'erp-hint' }, t('loading'))
+  if (!preview.result) return h('div', { className: 'erp-actions-row' },
+    t('formDeskPreviewFailed'),
+    h(Button, { size: 'sm', variant: 'outline', onClick: () => setRetry(n => n + 1) }, t('retry')))
+  const result = preview.result
+  const desk = data.desks?.find(item => item.id === route.deskId)
+  const reasons = {
+    disabled: 'formDeskDisabled',
+    freeze: 'formDeskFrozen',
+    unavailable: 'formDeskUnavailable',
+    mode_quiet: 'formDeskQuiet',
+    quiet_hours: 'formDeskNight',
+  }
+  const reason = reasons[result.reason || result.downgradeReason]
+  const unresolved = route.allowedProjects.filter(ref => !projects.some(p => p.id === ref || p.key === ref))
+  let outcome
+  if (reason) outcome = t(reason)
+  else if (result.effectiveDelivery === 'inbox') outcome = t('formDeskInbox')
+  else if (desk?.paused) outcome = t('formDeskPaused')
+  else if (!desk) outcome = t('formDeskMissing')
+  else if (result.canMintL2 && unresolved.length === route.allowedProjects.length) outcome = t('formDeskUnverified')
+  else if (result.canMintL2) outcome = tf('formDeskDispatch', {
+    projects: route.allowedProjects.filter(ref => !unresolved.includes(ref)).map(ref => projectLabel(projects, ref)).join(', '),
+  })
+  else outcome = t('formDeskReport')
+  return h('div', { className: 'erp-field', role: 'status' },
+    h('span', { className: 'erp-label' }, t('formDeskPreview')),
+    h('div', null, [exampleType && humanizeEventType(t, exampleType), desk?.name || route.deskId, outcome].filter(Boolean).join(' · ')),
+    route.allowCosDispatchL2 && unresolved.length > 0
+      ? h('div', { className: 'erp-hint' }, tf('formDeskUnknownProjects', { projects: unresolved.join(', ') })) : null,
+    route.allowCosDispatchL2 && result.dispatchEnabled === false
+      ? h('div', { className: 'erp-hint' }, t('formDeskL2GlobalOff')) : null,
+    h('div', { className: 'erp-hint' }, t('formDeskRuntime')))
+}
+
+function RuleEditorModal({ rule, data, projects, app, onClose }) {
   const { t, tf, postRules, toast } = app
   const isEdit = Boolean(rule)
   const policy = data?.policy ?? {}
   const defaultDeskId = policy.defaultPaseoDeskId || 'default'
-  const [form, setForm] = React.useState(() => extractRuleForm(rule, defaultDeskId))
+  const [initial] = React.useState(() => extractRuleForm(rule, defaultDeskId))
+  const [form, setForm] = React.useState(initial)
   const [scopeOpen, setScopeOpen] = React.useState(() => Boolean(
     rule?.match?.stageCategories?.length
     || typeof rule?.match?.isDispatched === 'boolean'
@@ -163,27 +286,9 @@ function RuleEditorModal({ rule, data, app, onClose }) {
     setForm(prev => ({ ...prev, ...changes }))
   }
 
-  const sourceOptions = [
-    { value: 'all', label: t('src_all') },
-    ...SOURCES.map(src => ({ value: src, label: humanizeSource(t, src) })),
-  ]
-
-  const availableEvents = form.source === 'all'
-    ? Object.values(EVENTS_BY_SOURCE).flat()
-    : (EVENTS_BY_SOURCE[form.source] ?? [])
-
-  const eventOptions = [
-    { value: 'any', label: t('ev_any') },
-    ...availableEvents.map(ev => ({ value: ev, label: humanizeEventType(t, ev) })),
-    ...(form.eventType !== 'any' && !availableEvents.includes(form.eventType)
-      ? [{ value: form.eventType, label: humanizeEventType(t, form.eventType) }]
-      : []),
-  ]
-
-  const stageOptions = ['any', 'unstarted', 'started', 'completed', 'cancelled'].map(v => ({
-    value: v,
-    label: t(`stage_${v}`),
-  }))
+  const availableEvents = form.sources.length
+    ? form.sources.flatMap(source => EVENTS_BY_SOURCE[source] ?? [])
+    : Object.values(EVENTS_BY_SOURCE).flat()
 
   const dispatchOptions = ['any', 'yes', 'no'].map(v => ({
     value: v,
@@ -205,66 +310,36 @@ function RuleEditorModal({ rule, data, app, onClose }) {
     label: tf('dispatchLimitFmt', { n }),
   }))
 
-  const showPaseoFilters = form.source === 'paseo-hub'
-    || form.source === 'all'
-    || form.eventType.startsWith('paseo.')
-    || Boolean(form.triggersText.trim())
-    || Boolean(form.projectSlugsText.trim())
+  const showPaseoFilters = !form.sources.length || form.sources.includes('paseo-hub')
+    || form.types.some(type => type.startsWith('paseo.'))
+    || Boolean(form.triggersText.trim() || form.projectSlugsText.trim())
 
-  const onSourceChange = nextSource => {
-    const nextEvents = nextSource === 'all'
-      ? Object.values(EVENTS_BY_SOURCE).flat()
-      : (EVENTS_BY_SOURCE[nextSource] ?? [])
-    const keepEvent = form.eventType === 'any' || nextEvents.includes(form.eventType)
-    patch({
-      source: nextSource,
-      eventType: keepEvent ? form.eventType : (nextEvents[0] ?? 'any'),
-      extraTypes: [],
-    })
-  }
+  const match = matchPatch(form, isEdit ? initial : null)
+  const matchChanged = Object.keys(match).length > 0
+  const nextMatch = { ...rule?.match, ...match }
+  const retained = readonlyScope(t, tf, nextMatch, data, projects)
+  const deskRoute = deskRouteFromForm(form)
+  const routeChanged = JSON.stringify(deskRoute) !== JSON.stringify(deskRouteFromForm(initial))
+  const allowedProjects = deskRoute?.allowedProjects ?? []
 
   const submit = async () => {
     if (busy) return
     setErr('')
-    const allowedProjects = splitCsv(form.deskAllowedProjectsText)
-    if (form.deskRouteEnabled && form.deskAllowL2) {
-      if (allowedProjects.length === 0 || allowedProjects.includes('*')) {
-        setErr(t('formDeskAllowedProjectsErr'))
-        return
-      }
+    if (routeChanged && deskRoute?.allowCosDispatchL2 && (!allowedProjects.length || allowedProjects.includes('*'))) {
+      setErr(t('formDeskAllowedProjectsErr'))
+      return
     }
     setBusy(true)
     try {
-      const match = {}
-      if (form.source !== 'all') match.sources = [form.source]
-      if (form.eventType !== 'any') match.types = [form.eventType, ...form.extraTypes]
-      if (form.stageCategory !== 'any') match.stageCategories = [form.stageCategory]
-      if (form.dispatched === 'yes') match.isDispatched = true
-      if (form.dispatched === 'no') match.isDispatched = false
-      if (form.keyword.trim()) match.summaryContains = form.keyword.trim()
-      const triggers = splitCsv(form.triggersText)
-      if (triggers.length > 0) match.triggers = triggers
-      const projectSlugs = splitCsv(form.projectSlugsText)
-      if (projectSlugs.length > 0) match.projectSlugs = projectSlugs
-      const deskRoute = form.deskRouteEnabled
-        ? {
-            deskId: form.deskId || 'default',
-            delivery: form.deskDelivery === 'inbox' ? 'inbox' : 'wake_once',
-            allowCosDispatchL2: form.deskAllowL2 === true,
-            allowedProjects: form.deskAllowL2 ? allowedProjects : [],
-            maxDispatchesPerTurn: form.deskMaxDispatches,
-            requireWorktree: form.deskRequireWorktree !== false,
-          }
-        : null
       const payload = isEdit
         ? {
             action: 'update',
             id: form.id,
             rule: {
-              title: form.title.trim(),
-              attention: form.attention,
-              match,
-              deskRoute,
+              ...(form.title !== initial.title ? { title: form.title.trim() } : {}),
+              ...(form.attention !== initial.attention ? { attention: form.attention } : {}),
+              ...(matchChanged ? { match } : {}),
+              ...(routeChanged ? { deskRoute } : {}),
             },
           }
         : {
@@ -310,21 +385,28 @@ function RuleEditorModal({ rule, data, app, onClose }) {
     err ? h('div', { className: 'erp-err-box', role: 'alert' }, err) : null,
     h('div', { className: 'erp-field' },
       h('span', { className: 'erp-label' }, t('formWhenSource')),
-      h(NativeSelect, {
-        value: form.source,
-        options: sourceOptions,
+      h(ScopeSelect, {
+        values: form.sources,
+        choices: SOURCES,
+        anyLabel: t('src_all'),
+        labelOf: source => humanizeSource(t, source),
         disabled: busy,
         ariaLabel: t('formWhenSource'),
-        onChange: onSourceChange,
+        onChange: sources => {
+          const resetDefault = !isEdit && form.types === initial.types && sources.length && !sources.includes('task-board')
+          patch({ sources, ...(resetDefault ? { types: [] } : {}) })
+        },
       })),
     h('div', { className: 'erp-field' },
       h('span', { className: 'erp-label' }, t('formWhenEvent')),
-      h(NativeSelect, {
-        value: form.eventType,
-        options: eventOptions,
+      h(ScopeSelect, {
+        values: form.types,
+        choices: availableEvents,
+        anyLabel: t('ev_any'),
+        labelOf: type => humanizeEventType(t, type),
         disabled: busy,
         ariaLabel: t('formWhenEvent'),
-        onChange: eventType => patch({ eventType, extraTypes: [] }),
+        onChange: types => patch({ types }),
       })),
     h('div', { className: 'erp-field' },
       h('span', { className: 'erp-label' }, t('formAction')),
@@ -380,12 +462,14 @@ function RuleEditorModal({ rule, data, app, onClose }) {
       h('div', { className: 'erp-two-col' },
         h('div', { className: 'erp-field' },
           h('span', { className: 'erp-label' }, t('formStage')),
-          h(NativeSelect, {
-            value: form.stageCategory,
-            options: stageOptions,
+          h(ScopeSelect, {
+            values: form.stageCategories,
+            choices: ['unstarted', 'started', 'completed', 'cancelled'],
+            anyLabel: t('stage_any'),
+            labelOf: value => stageLabel(t, value),
             disabled: busy,
             ariaLabel: t('formStage'),
-            onChange: stageCategory => patch({ stageCategory }),
+            onChange: stageCategories => patch({ stageCategories }),
           })),
         h('div', { className: 'erp-field' },
           h('span', { className: 'erp-label' }, t('formDispatch')),
@@ -406,6 +490,9 @@ function RuleEditorModal({ rule, data, app, onClose }) {
           onChange: e => patch({ keyword: e.target.value }),
           onKeyDown: onInputKeyDown,
         }))) : null),
+    retained.length ? h('div', { className: 'erp-field' },
+      h('span', { className: 'erp-label' }, t('formScopeReadonly')),
+      h('div', { className: 'erp-hint' }, retained.join(' · '))) : null,
     h(DisclosureRow, {
       icon: h(IconSlidersTwoOutlineRegular, { size: 14 }),
       title: t('formDeskRoute'),
@@ -445,21 +532,31 @@ function RuleEditorModal({ rule, data, app, onClose }) {
             items: ['wake_once', 'inbox'].map(v => ({ value: v, label: t(`deskDeliv_${v}`) })),
           })),
         h('div', { className: 'erp-divider' }),
-        h('label', { className: 'erp-switch-row' },
-          h('span', { className: 'erp-label' }, t('formDeskL2')),
-          h(Switch, {
-            checked: form.deskAllowL2,
-            disabled: busy,
-            label: t('formDeskL2'),
-            onChange: checked => patch({ deskAllowL2: checked }),
-          })),
-        h('div', { className: 'erp-hint' }, t('formDeskL2Hint')),
-        form.deskAllowL2 && policy.allowPaseoCosDispatchL2 !== true
-          ? h('div', { className: 'erp-hint' }, t('formDeskL2GlobalOff'))
-          : null,
+        h('div', { className: 'erp-field' },
+          h('span', { className: 'erp-label' }, t('formDeskPermission')),
+          h(SegmentedTabs, {
+            size: 'sm',
+            label: t('formDeskPermission'),
+            value: form.deskAllowL2 ? 'dispatch' : 'report',
+            onChange: value => patch({ deskAllowL2: value === 'dispatch' }),
+            items: [
+              { value: 'report', label: t('scopeTagDeskL3') },
+              { value: 'dispatch', label: t('formDeskL2') },
+            ],
+          }),
+          h('div', { className: 'erp-hint' }, t('formDeskL2Hint'))),
         form.deskAllowL2 ? h(React.Fragment, null,
           h('div', { className: 'erp-field' },
             h('label', { className: 'erp-label', htmlFor: 'erp-desk-projects' }, t('formDeskAllowedProjects')),
+            projects.length ? h(ScopeSelect, {
+              values: allowedProjects,
+              choices: projects.map(p => allowedProjects.includes(p.key) ? p.key : p.id),
+              anyLabel: t('formDeskProjectsNone'),
+              labelOf: ref => projectLabel(projects, ref),
+              disabled: busy,
+              ariaLabel: t('formDeskAllowedProjects'),
+              onChange: refs => patch({ deskAllowedProjectsText: refs.join(', ') }),
+            }) : null,
             h(Input, {
               id: 'erp-desk-projects',
               value: form.deskAllowedProjectsText,
@@ -484,11 +581,29 @@ function RuleEditorModal({ rule, data, app, onClose }) {
               disabled: busy,
               label: t('formDeskWorktree'),
               onChange: checked => patch({ deskRequireWorktree: checked }),
-            }))) : null) : null) : null)))
+            }))) : null) : null) : null),
+    isEdit && matchChanged ? h('div', { className: 'erp-field' },
+      h('span', { className: 'erp-label' }, t('formScopeBefore')),
+      h('div', { className: 'erp-hint' }, h(ScopeSummary, { t, tf, rule, data, projects }))) : null,
+    h('div', { className: 'erp-field' },
+      h('span', { className: 'erp-label' }, t('formScopeAfter')),
+      h('div', null, h(ScopeSummary, { t, tf, rule: { match: nextMatch }, data, projects }))),
+    deskRoute ? h(DeskPreview, {
+      app, data, projects, route: deskRoute, enabled: rule?.enabled !== false,
+      attention: form.attention, exampleType: form.types.find(type => availableEvents.includes(type)),
+    }) : h('div', { className: 'erp-hint' }, t('formDeskNone'))))
 }
 
 export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKeyHandlerRef }) {
-  const { t, tf, postRules, postSnooze, toast } = app
+  const { t, tf, api, postRules, postSnooze, toast } = app
+  const [projects, setProjects] = React.useState([])
+  React.useEffect(() => {
+    let active = true
+    void api('event-router/rules', { action: 'projects' }).then(result => {
+      if (active && Array.isArray(result?.projects)) setProjects(result.projects)
+    }).catch(() => {  })
+    return () => { active = false }
+  }, [api])
   const [editorState, setEditorState] = React.useState(null)
   const [deleteTarget, setDeleteTarget] = React.useState(null)
   const [busyId, setBusyId] = React.useState('')
@@ -543,12 +658,12 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
   const visibleRules = React.useMemo(() => {
     if (!needle) return rules
     return rules.filter(rule => {
-      const title = humanizeRuleTitle(t, tf, rule)
-      const scopes = buildScopeTags(t, tf, rule, policy).map(s => s.text).join(' ')
+      const title = ruleTitle(t, tf, rule)
+      const scopes = buildScopeTags(t, tf, rule, data, projects).map(s => s.text).join(' ')
       const hay = `${title} ${rule.id || ''} ${rule.attention || ''} ${scopes} ${rule.match?.summaryContains || ''}`.toLowerCase()
       return hay.includes(needle)
     })
-  }, [rules, needle, t, tf, policy])
+  }, [rules, needle, t, tf, data, projects])
 
   React.useEffect(() => {
     setFocusIdx(prev => (visibleRules.length === 0 ? -1 : prev >= visibleRules.length ? visibleRules.length - 1 : prev))
@@ -696,7 +811,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
           h(Tag, { tone: 'warning' }, String(snoozes.length)))),
       h('div', { className: 'erp-list' }, snoozes.map(item => h('div', { key: item.id, className: 'erp-snooze-row' },
         h('div', { className: 'erp-snooze-main' },
-          h('span', { className: 'erp-snooze-name' }, humanizeSnoozeTarget(t, item)),
+          h('span', { className: 'erp-snooze-name', title: humanizeSnoozeTarget(t, item) }, humanizeSnoozeTarget(t, item)),
           h('span', { className: 'erp-snooze-meta' }, [
             tf('snoozeRemaining', { time: formatRemaining(t, tf, item.expiresAt) }),
             item.reason || '',
@@ -743,8 +858,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
           h('p', { className: 'erp-empty-title' }, t(rules.length > 0 ? 'noRulesFiltered' : 'noRules')),
           rules.length === 0 ? h('p', { className: 'erp-empty-hint' }, t('noRulesHint')) : null)
         : h('div', { className: 'erp-list', ref: listRef }, visibleRules.map((rule, idx) => {
-            const title = humanizeRuleTitle(t, tf, rule)
-            const scopes = buildScopeTags(t, tf, rule, policy)
+            const title = ruleTitle(t, tf, rule)
+            const scopes = buildScopeTags(t, tf, rule, data, projects)
             const isBusy = busyId === rule.id
             return h('div', {
               key: rule.id,
@@ -882,6 +997,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     editorState ? h(RuleEditorModal, {
       rule: editorState.rule,
       data,
+      projects,
       app,
       onClose: () => setEditorState(null),
     }) : null,
@@ -889,7 +1005,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     h(ConfirmDialog, {
       open: deleteTarget !== null,
       title: t('deleteRuleTitle'),
-      description: deleteTarget ? tf('deleteRuleDesc', { title: humanizeRuleTitle(t, tf, deleteTarget) }) : '',
+      description: deleteTarget ? tf('deleteRuleDesc', { title: ruleTitle(t, tf, deleteTarget) }) : '',
       confirmLabel: t('deleteConfirm'),
       cancelLabel: t('cancel'),
       danger: true,

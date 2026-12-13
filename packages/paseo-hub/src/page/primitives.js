@@ -253,7 +253,7 @@ export function SelectMenu({ id, value, options, placeholder, label, size = 'sm'
     'aria-expanded': open,
     onClick: () => setOpen(v => !v),
   },
-  h('span', { className: 'ph-select-label' }, text),
+  h('span', { className: 'ph-select-label', title: text }, text),
   h(IconChevronDownOutlineRegular, { size: 12 }))
   if (!Menu) return trigger
   return h(Menu, {

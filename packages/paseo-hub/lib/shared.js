@@ -23,6 +23,32 @@ export function hasActiveSubagents(ctx, agent) {
   }
 }
 
+export async function stopRun(ctx, sessionId) {
+  const agent = ctx.agents.get(sessionId)
+  if (!agent) return
+  const controller = ctx.sessionController
+  let queueError
+  if (hasPendingInbox(agent)) {
+    try {
+      const state = await controller.state({ sessionId }, AbortSignal.timeout(5000))
+      const removals = await Promise.allSettled((state.queue ?? []).map(({ id }) =>
+        controller.updateQueue({ sessionId, itemId: id, action: { kind: 'remove' } })))
+      queueError = removals.find(result => result.status === 'rejected')?.reason
+    } catch (error) {
+      queueError = error
+    }
+  }
+  if (agent.status === 'running') await controller.cancel({ sessionId })
+  if (hasActiveSubagents(ctx, agent)) await stopActiveSubagents(ctx, agent)
+  if (hasPendingInbox(agent)) throw queueError ?? new Error('The run still has queued input')
+  const deadline = Date.now() + 5000
+  while (agent.status === 'running' || hasActiveSubagents(ctx, agent)) {
+    if (Date.now() >= deadline) throw new Error('The run has not stopped yet')
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  if (hasPendingInbox(agent)) throw new Error('The run received new queued input')
+}
+
 export async function stopActiveSubagents(ctx, agent) {
   if (!agent || agent.session?.header?.origin === 'subagent') return
   const subagents = ctx.get?.('subagents')

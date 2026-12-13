@@ -12,6 +12,15 @@ import {
 } from './envelope.js'
 import { MAX_HOP, MODE_RANK, isValidRouterMode } from './loop-guard.js'
 import { DESK_ID_RE } from './rules.js'
+import { withBoardReceipt } from './board-receipts.js'
+import {
+  findTaskInState,
+  matchProjectWhitelist,
+  requestedProject,
+  resolveDispatchTarget,
+  taskBindings,
+  taskIdentifierOf,
+} from './board-targets.js'
 
 export const CHIEF_OF_STAFF_BRIDGE_KEY = Symbol.for('dsh-plugins.chief-of-staff.v1')
 export const TASK_BOARD_BRIDGE_KEY = Symbol.for('dsh-plugins.task-board.v1')
@@ -64,47 +73,6 @@ export function resolveBridges(ctx) {
   const taskBoard = ctx?.get?.('taskBoard') ?? globalThis[TASK_BOARD_BRIDGE_KEY] ?? null
   const memorial = ctx?.get?.('memorial') ?? globalThis[MEMORIAL_BRIDGE_KEY] ?? null
   return { chiefOfStaff, taskBoard, memorial }
-}
-
-function matchProjectWhitelist(projectRef, taskProject, allowedList) {
-  if (!Array.isArray(allowedList) || allowedList.length === 0) return false
-  if (allowedList.includes('*')) return true
-  const candidates = [
-    cleanStr(projectRef),
-    cleanStr(taskProject?.id),
-    cleanStr(taskProject?.key),
-    cleanStr(taskProject?.name),
-  ].filter(Boolean).map(v => v.toLowerCase())
-  if (candidates.length === 0) return false
-  const allowed = new Set(allowedList.map(v => cleanStr(v).toLowerCase()).filter(Boolean))
-  return candidates.some(c => allowed.has(c))
-}
-
-function findTaskInState(state, ref) {
-  const needle = cleanStr(ref)
-  if (!needle || !isRecord(state)) return null
-  const tasks = Array.isArray(state.tasks) ? state.tasks : []
-  const projectsById = new Map((state.projects ?? []).map(p => [p.id, p]))
-  const lower = needle.toLowerCase()
-  for (const task of tasks) {
-    if (!task) continue
-    if (task.id === needle) return { task, project: projectsById.get(task.projectId) ?? null }
-    const proj = projectsById.get(task.projectId)
-    const ident = proj?.key && typeof task.number === 'number' ? `${proj.key}-${task.number}` : ''
-    if (ident && ident.toLowerCase() === lower) return { task, project: proj ?? null }
-  }
-  return null
-}
-
-function resolveStageOfTask(state, task) {
-  if (!task || !isRecord(state) || !Array.isArray(state.stages)) return null
-  return state.stages.find(s => s?.id === task.stageId) ?? null
-}
-
-function taskIdentifierOf(task, project) {
-  if (!task) return null
-  if (project?.key && typeof task.number === 'number') return `${project.key}-${task.number}`
-  return cleanStr(task.identifier || task.id) || null
 }
 
 function normalizeOptionsList(options, recommendedOption) {
@@ -474,23 +442,21 @@ export function createFacade(ctx, router) {
       if (!hit) {
         return { ok: false, error: 'not_found', message: `Task "${ref}" not found`, recentEvents, redacted: true }
       }
-      const { task, project } = hit
-      const stage = resolveStageOfTask(state, task)
+      const { task, project, stage } = hit
+      const bindings = taskBindings(task)
       const snap = typeof taskBoard.getRuntimeSnapshot === 'function' ? await taskBoard.getRuntimeSnapshot() : null
-      const linkedSessions = Array.isArray(task.sessions) ? task.sessions : (task.sessionId ? [task.sessionId] : [])
       const runtimeBySession = {}
-      for (const sid of linkedSessions) {
+      for (const sid of bindings.sessions) {
         if (snap?.sessions?.[sid]) runtimeBySession[sid] = snap.sessions[sid]
       }
       const deps = Array.isArray(task.dependsOn)
         ? task.dependsOn.map(depId => {
             const depHit = findTaskInState(state, depId)
-            const depStage = depHit ? resolveStageOfTask(state, depHit.task) : null
             return {
               id: depId,
               identifier: depHit ? taskIdentifierOf(depHit.task, depHit.project) : depId,
               title: depHit?.task?.title ?? null,
-              stageCategory: depStage?.category ?? null,
+              stageCategory: depHit?.stage?.category ?? null,
             }
           })
         : []
@@ -515,12 +481,11 @@ export function createFacade(ctx, router) {
           projectId: task.projectId,
           projectKey: project?.key ?? null,
           priority: task.priority ?? 'none',
-          stageId: task.stageId,
+          ...bindings,
           stageName: stage?.name ?? null,
           description: clipText(task.description || '', 800),
           notesCount: Array.isArray(task.notes) ? task.notes.length : 0,
           recentNotes: Array.isArray(task.notes) ? task.notes.slice(-3) : [],
-          sessions: linkedSessions,
         },
         status: stage?.name || 'unknown',
         stageCategory: stage?.category ?? null,
@@ -704,23 +669,51 @@ export function createFacade(ctx, router) {
     const origin = cleanStr(args.origin) || 'grok-bot'
     const correlationId = cleanStr(args.correlationId) || createEventId('corr')
     const deskId = cleanStr(params.deskId || args.deskId) || 'default'
-    const effectiveHop = router.loopGuard.resolveIncomingHop({
+    const action = {
+      op, target, params, idempotencyKey, origin, correlationId, deskId, callerSessionId,
       hop: args.hop,
-      correlationId,
-    })
-    const mode = router.loopGuard.getModeState().mode
-    const policy = router.store.getRules().policy
+      requestedDeskId: args.deskId,
+    }
+    if (idempotencyKey && (op === 'create_task' || op === 'append_note')) {
+      action.params = structuredClone(params)
+      return withBoardReceipt({ ...action, rootDir: router.store.rootDir }, runWrite => executeAct(action, runWrite))
+    }
+    return executeAct(action)
+  }
 
+  const executeAct = async (action, runWrite = write => write()) => {
+    const { op, target, params, idempotencyKey, origin, correlationId, deskId, callerSessionId, hop } = action
     if (!op) {
       return { ok: false, error: 'missing_op', message: 'op is required', correlationId }
     }
 
+    if ((op === 'dispatch_task' || op === 'create_task')
+      && [params.projectId, params.project].some(ref => ref != null && typeof ref !== 'string')) {
+      return { ok: false, error: 'invalid_params', message: 'Project references must be strings.', correlationId }
+    }
     const { chiefOfStaff, taskBoard } = resolveBridges(ctx)
+    const dispatch = op === 'dispatch_task'
+      ? await resolveDispatchTarget({ taskBoard, chiefOfStaff, deskId, target, params })
+      : null
+    if (dispatch?.error) return { ok: false, ...dispatch, correlationId }
+    const effectiveHop = router.loopGuard.resolveIncomingHop({ hop, correlationId })
+    const mode = router.loopGuard.getModeState().mode
+    const policy = router.store.getRules().policy
 
-    const escalate = async (reason, linkedTaskId = null) => createApprovalProposal({
+    const writeTask = (input, level) => runWrite(async () => {
+      const res = await taskBoard.runOp(input, { author: 'agent', sessionId: callerSessionId ?? '' })
+      const result = res?.result ?? res
+      if (result == null) return { ok: false, error: 'task_write_unknown', correlationId }
+      if (res?.ok === false || result?.ok === false) {
+        return redactValue({ ok: false, error: res?.error || result?.error || 'task_write_failed', correlationId })
+      }
+      return redactValue({ ok: true, level, result, correlationId })
+    })
+
+    const escalate = async (reason, linkedTaskId = dispatch?.taskId ?? null) => createApprovalProposal({
       op,
       target,
-      params,
+      params: dispatch?.params ?? params,
       reason,
       deskId,
       linkedTaskId,
@@ -744,12 +737,13 @@ export function createFacade(ctx, router) {
         return { ok: false, error: 'task_board_unavailable', message: 'task-board bridge is not available', correlationId }
       }
       const prefixedBody = rawBody.startsWith(`[${origin}]`) ? rawBody : `[${origin}] ${rawBody}`
-      const res = await taskBoard.runOp({
+      const reply = await writeTask({
         action: 'add_note',
         taskId: taskRef,
         body: prefixedBody,
         author: 'agent',
-      }, { author: 'agent', sessionId: callerSessionId ?? '' })
+      }, 'L1')
+      if (!reply.ok) return reply
       router.loopGuard.registerCorrelation({ correlationId, hop: effectiveHop, origin, taskId: taskRef })
       router.ingestEnvelope(createEnvelope({
         type: 'grok.act.executed',
@@ -763,7 +757,7 @@ export function createFacade(ctx, router) {
         summary: `${origin} appended note to ${taskRef}`,
         payload: { origin, op, target: taskRef },
       }))
-      return redactValue({ ok: true, level: 'L1', result: res?.result ?? res, correlationId })
+      return reply
     }
 
     if (op === 'ack_alert') {
@@ -873,7 +867,7 @@ export function createFacade(ctx, router) {
       const eventType = /^paseo\.event\.[a-z0-9][a-z0-9._-]{0,63}$/u.test(rawType)
         ? rawType
         : (/^[a-z0-9][a-z0-9._-]{0,48}$/u.test(rawType) ? `paseo.event.${rawType}` : 'paseo.event.custom')
-      const rawDesk = cleanStr(params.deskId || args.deskId || target)
+      const rawDesk = cleanStr(params.deskId || action.requestedDeskId || target)
       const requestedDeskId = rawDesk && DESK_ID_RE.test(rawDesk) ? rawDesk : null
       const requestedDelivery = params.delivery === 'inbox'
         ? 'inbox'
@@ -1019,29 +1013,34 @@ export function createFacade(ctx, router) {
       if (typeof taskBoard?.runOp !== 'function') {
         return { ok: false, error: 'task_board_unavailable', message: 'task-board bridge is not available', correlationId }
       }
-      const projectRef = cleanStr(params.projectId || params.project)
-      if (Array.isArray(policy.allowedCreateProjects) && policy.allowedCreateProjects.length > 0) {
-        const tbState = typeof taskBoard.getState === 'function' ? await taskBoard.getState() : null
-        const matchedProj = (tbState?.projects ?? []).find(p => p?.id === projectRef || p?.key === projectRef || p?.name === projectRef) ?? null
-        if (!matchProjectWhitelist(projectRef, matchedProj, policy.allowedCreateProjects)) {
-          return escalate(`project "${projectRef || '(default)'}" is outside allowedCreateProjects whitelist`)
-        }
+      const projectRef = cleanStr(params.projectId) || cleanStr(params.project)
+      const restricted = policy.allowedCreateProjects?.length > 0 && !policy.allowedCreateProjects.includes('*')
+      const state = projectRef ? await taskBoard.getState?.() : null
+      const projects = state?.projects ?? []
+      const project = requestedProject(projects, params)
+      if (projectRef && !project) {
+        return { ok: false, error: 'project_mismatch', message: 'Cannot resolve a unique project.', correlationId }
+      }
+      if (restricted && !matchProjectWhitelist(projects, project, policy.allowedCreateProjects)) {
+        return escalate(`project "${projectRef || '(default)'}" is outside allowedCreateProjects whitelist`)
       }
       const title = cleanStr(params.title || target)
       if (!title) {
         return { ok: false, error: 'invalid_params', message: 'create_task requires title', correlationId }
       }
-      const res = await taskBoard.runOp({
+      const statusId = cleanStr(params.stageId) || cleanStr(params.statusId)
+      const reply = await writeTask({
         action: 'create_task',
         title,
         ...(cleanStr(params.description) ? { description: cleanStr(params.description) } : {}),
-        ...(projectRef ? { projectId: projectRef, project: projectRef } : {}),
+        ...(project ? { projectId: project.id } : {}),
         ...(cleanStr(params.priority) ? { priority: cleanStr(params.priority) } : {}),
-        ...(cleanStr(params.stageId) ? { stageId: cleanStr(params.stageId) } : {}),
-      }, { author: 'agent', sessionId: callerSessionId ?? '' })
-      const createdTask = res?.result?.task ?? res?.task ?? null
+        ...(statusId ? { statusId } : {}),
+      }, 'L2')
+      if (!reply.ok) return reply
+      const createdTask = reply.result?.task
       const taskId = cleanStr(createdTask?.id) || null
-      const ident = cleanStr(res?.result?.identifier || createdTask?.identifier || taskId) || title
+      const ident = cleanStr(reply.result?.identifier || createdTask?.identifier || taskId) || title
       router.loopGuard.registerCorrelation({ correlationId, hop: effectiveHop, origin, taskId })
       router.ingestEnvelope(createEnvelope({
         type: 'grok.act.executed',
@@ -1055,43 +1054,32 @@ export function createFacade(ctx, router) {
         summary: `${origin} created task ${ident}`,
         payload: { origin, op, taskId, identifier: ident },
       }))
-      return redactValue({ ok: true, level: 'L2', result: res?.result ?? res, correlationId })
+      return reply
     }
 
     if (op === 'dispatch_task') {
-      const taskRef = cleanStr(target || params.taskId || params.task)
-      let resolvedTask = null
-      let resolvedProject = null
-      if (taskRef && typeof taskBoard?.getState === 'function') {
-        try {
-          const hit = findTaskInState(await taskBoard.getState(), taskRef)
-          resolvedTask = hit?.task ?? null
-          resolvedProject = hit?.project ?? null
-        } catch {}
-      }
-      const linkedTaskId = cleanStr(resolvedTask?.id || taskRef) || null
+      const { taskId: linkedTaskId, project, projects } = dispatch
+      const taskRef = target || linkedTaskId
       if (params.force === true) {
-        return escalate('dispatch_task with force=true bypasses prerequisite dependencies and requires L3 approval', linkedTaskId)
+        return escalate('dispatch_task with force=true bypasses prerequisite dependencies and requires L3 approval')
       }
       if (policy.allowGrokDispatchL2 !== true) {
-        return escalate('3A policy active (allowGrokDispatchL2=false): dispatch_task requires owner approval', linkedTaskId)
+        return escalate('3A policy active (allowGrokDispatchL2=false): dispatch_task requires owner approval')
       }
-      const projectRef = cleanStr(params.projectId || params.project || resolvedProject?.id || resolvedProject?.key)
-      if (!matchProjectWhitelist(projectRef, resolvedProject, policy.allowedDispatchProjects)) {
-        return escalate(`project "${projectRef || '(unspecified)'}" is not in policy.allowedDispatchProjects`, linkedTaskId)
+      if (!matchProjectWhitelist(projects, project, policy.allowedDispatchProjects)) {
+        return escalate(`project "${project?.id || '(unspecified)'}" is not in policy.allowedDispatchProjects`)
       }
       if (typeof chiefOfStaff?.dispatchTask !== 'function') {
         return { ok: false, error: 'chief_of_staff_unavailable', message: 'chief-of-staff bridge is not available', correlationId }
       }
       try {
         const res = await chiefOfStaff.dispatchTask({
-          ...params,
-          ...(taskRef ? { taskId: taskRef } : {}),
+          ...dispatch.params,
           deskId,
           force: false,
           ...(idempotencyKey ? { idempotencyKey } : {}),
         }, callerSessionId)
-        const canonicalTaskId = cleanStr(resolvedTask?.id || res?.taskId || linkedTaskId) || null
+        const canonicalTaskId = linkedTaskId || cleanStr(res?.taskId) || null
         router.loopGuard.registerCorrelation({
           correlationId,
           hop: effectiveHop,
@@ -1120,7 +1108,8 @@ export function createFacade(ctx, router) {
         }))
         return redactValue({ ok: true, level: 'L2', result: res, correlationId })
       } catch (error) {
-        if (error?.code === 'unmet_dependencies' || error?.code === 'duplicate_active_dispatch') {
+        if (['unmet_dependencies', 'duplicate_active_dispatch', 'changed', 'project_mismatch',
+          'dispatch_precondition_failed', 'dispatch_outcome_unknown'].includes(error?.code)) {
           return redactValue({
             ok: false,
             error: error.code,
@@ -1447,7 +1436,7 @@ export function createFacade(ctx, router) {
           },
           target: { type: 'string', description: 'Optional target task ID/identifier, session ID, rule ID, alert ID, or mode.' },
           params: { type: 'object', description: 'Operation-specific parameters (for steer_worker: sessionId/taskId, optional behavior followup|steer|interrupt, and message — omit message with interrupt for pure abort).' },
-          idempotencyKey: { type: 'string', description: 'Optional idempotency key for write/dispatch operations.' },
+          idempotencyKey: { type: 'string', description: 'Optional retry key. create_task and append_note replay a successful result for the same caller, desk, operation and arguments; changed arguments conflict. Also forwarded for dispatch and desk event deduplication.' },
           correlationId: { type: 'string', description: 'Optional correlation ID to chain causation and prevent echo loops.' },
           hop: { type: 'integer', minimum: 0, maximum: 10, description: 'Current cross-system hop count.' },
         },

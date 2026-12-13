@@ -317,7 +317,7 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
           className: 'erp-stack',
         },
         currentTab === 'rules' ? h(RulesTab, { data, app, newRuleNonce, onConsumeNewRule: () => setNewRuleNonce(0), tabKeyHandlerRef }) : null,
-        currentTab === 'activity' ? h(ActivityTab, { initial: tabArgs, app, tabKeyHandlerRef }) : null,
+        currentTab === 'activity' ? h(ActivityTab, { data, initial: tabArgs, app, tabKeyHandlerRef }) : null,
         currentTab === 'webhook' ? h(WebhookTab, { data, app }) : null) : (!snap.error ? h('div', { className: 'erp-empty' }, h('p', { className: 'erp-empty-hint' }, t('loading'))) : null),
 
         toastState && Toast ? h(Toast, {

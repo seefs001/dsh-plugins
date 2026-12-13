@@ -40,7 +40,7 @@ export const PAGE_CSS = `
 .erp-snooze-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:var(--rs);border-bottom:.5px solid var(--b1);background:transparent;min-width:0;transition:background-color 120ms ease}
 .erp-snooze-row:last-child{border-bottom:0}
 .erp-snooze-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 220px}
-.erp-snooze-name{font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.erp-snooze-name{min-width:0;font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .erp-snooze-meta{font-size:12px;color:var(--c2);font-variant-numeric:tabular-nums}
 .erp-filter-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
 .erp-filter-bar>[role="tablist"]{flex:none}

@@ -72,8 +72,20 @@ export function stripRunSecrets(run) {
   return clean
 }
 
+export function runIdentity(run) {
+  if (!run) return null
+  const field = value => typeof value === 'string' ? value.trim().slice(0, 200) || null : null
+  return {
+    title: field(run.title),
+    projectSlug: field(run.projectSlug),
+    trigger: field(run.trigger),
+    createdAt: run.createdAt,
+  }
+}
+
 export class Journal {
-  constructor(domain, log) {
+  constructor(domain, log, runs) {
+    this.runs = runs
     this.table = domain.table('events')
     this.log = log
     this.seq = 0
@@ -86,10 +98,11 @@ export class Journal {
     return next
   }
 
-  add({ kind, level = 'info', message, sessionId = null, detail = null }) {
+  add({ kind, level = 'info', message, sessionId = null, detail = null, run }) {
     const at = new Date().toISOString()
     const id = `${Date.now().toString(36)}-${(this.seq++ % 1296).toString(36).padStart(2, '0')}-${randomBytes(3).toString('hex')}`
     const event = { id, at, kind, level, message: String(message).slice(0, 2000), sessionId, detail }
+    if (sessionId) event.run = runIdentity(run ?? this.runs?.bySession(sessionId))
     void this.enqueue(async () => {
       await this.table.put(id, event)
       await this.trimLocked()
@@ -98,7 +111,10 @@ export class Journal {
   }
 
   list() {
-    return [...this.table.entries()].map(([, event]) => event).toSorted((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+    return [...this.table.entries()].map(([, event]) => {
+      if (!event.sessionId || event.run) return event
+      return { ...event, run: runIdentity(this.runs?.bySession(event.sessionId)) }
+    }).toSorted((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
   }
 
   async trimLocked() {
@@ -271,9 +287,10 @@ export class RunStore {
     const prev = this.keyLocks.get(key) ?? Promise.resolve()
     const next = prev.catch(() => {}).then(task)
     this.keyLocks.set(key, next)
-    void next.finally(() => {
+    const cleanup = () => {
       if (this.keyLocks.get(key) === next) this.keyLocks.delete(key)
-    })
+    }
+    void next.then(cleanup, cleanup)
     return next
   }
 
@@ -346,12 +363,13 @@ export class RunStore {
     return this.update(sessionId, fn)
   }
 
-  async remove(key, { expectedSessionId } = {}) {
+  async remove(key, { expectedSessionId, restore } = {}) {
     return this.withKeyLock(key, async () => {
       const run = this.table.get(key)
       if (run === undefined) return false
       if (expectedSessionId !== undefined && run.sessionId !== expectedSessionId) return false
-      await this.table.delete(key)
+      if (restore && restore.key === key) await this.writeLocked(restore)
+      else await this.table.delete(key)
       if (this.index.get(run.sessionId)?.key === key) {
         this.index.delete(run.sessionId)
       }

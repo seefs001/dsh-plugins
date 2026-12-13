@@ -14,6 +14,7 @@ import {
 import {
   formatRelTime,
   humanizeEventType,
+  humanizeRuleTitle,
   humanizeSource,
   LEVEL_DOT_CLASS,
   LEVEL_TONE,
@@ -36,7 +37,10 @@ function formatDeliverySummary(delivery) {
   return parts.join(' · ')
 }
 
-function EventRow({ ev, app, busyKey, onQuickRule, onSnooze2h, idx, focused, onFocus, detailOpen, onToggleDetail }) {
+const STATUS_LABEL = { error: 'actError', approval: 'actApproval', attention: 'actAttention', cancelled: 'stage_cancelled' }
+const PROTECTED_EVENTS = new Set(['router.mode.changed', 'router.webhook.health', 'grok.act.approval_required'])
+
+function EventRow({ ev, app, snoozes, isBusy, onQuickRule, onSnooze, idx, focused, onFocus, detailOpen, onToggleDetail }) {
   const { t, tf, openEntity } = app
   const dotCls = LEVEL_DOT_CLASS[ev.attention] || 'is-silent'
   const ref = ev.entityRef ?? {}
@@ -50,7 +54,24 @@ function EventRow({ ev, app, busyKey, onQuickRule, onSnooze2h, idx, focused, onF
           ? { label: t('actOpenChat'), action: () => openEntity('session', ref) }
           : null
   const showSessionLink = Boolean(ref.sessionId && app.canOpenSession() && entityLink && ref.kind !== 'session')
-  const isBusy = busyKey === ev.eventId
+  const statusLabel = STATUS_LABEL[ev.display?.status]
+  const eventLabel = statusLabel ? t(statusLabel) : humanizeEventType(t, ev.type)
+  const headline = ev.display
+    ? [ev.display.title, eventLabel].filter(Boolean).join(' ｜ ')
+    : ev.summary || eventLabel
+  const barkStatus = ev.barkStatus || (ev.barkNotified ? 'handed' : '')
+  const canSnooze = ev.type && ev.source && !PROTECTED_EVENTS.has(ev.type)
+  const hasEntity = Boolean(ref.id && ref.kind !== 'system')
+  const matching = snoozes.filter(item => item.type === ev.type && item.source === ev.source
+    && (!item.entityId || (item.scope === 'entity' && item.entityId === ref.id)))
+  const allSnoozed = matching.some(item => !item.entityId)
+  const snoozeButton = scope => h(Button, {
+    variant: 'outline',
+    size: 'sm',
+    icon: h(IconClockOutlineRegular, { size: 13 }),
+    disabled: isBusy,
+    onClick: () => void onSnooze(ev, scope),
+  }, t(scope === 'entity' ? 'actSnooze2h' : 'actSnoozeType'))
 
   return h('div', {
     className: `erp-ev-row${focused ? ' is-focus' : ''}`,
@@ -60,42 +81,38 @@ function EventRow({ ev, app, busyKey, onQuickRule, onSnooze2h, idx, focused, onF
     h('span', { className: `erp-dot ${dotCls}`, 'aria-hidden': true }),
     h('div', { className: 'erp-ev-main' },
       h('div', { className: 'erp-ev-head' },
-        h('span', { className: 'erp-ev-summary' }, ev.summary || humanizeEventType(t, ev.type)),
+        h('span', { className: 'erp-ev-summary' }, headline),
         h('span', { className: 'erp-ev-time' }, formatRelTime(t, tf, ev.ts))),
+      ev.subtitle ? h('div', { className: 'erp-hint' }, ev.subtitle) : null,
       h('div', { className: 'erp-ev-tags' },
         h(Tag, { tone: LEVEL_TONE[ev.attention] ?? 'quiet' }, t(`lvl_${ev.attention}`)),
         h(Tag, { tone: 'neutral' }, humanizeSource(t, ev.source)),
-        h(Tag, { tone: 'quiet' }, humanizeEventType(t, ev.type)),
+        !ev.display ? h(Tag, { tone: 'quiet' }, eventLabel) : null,
         ev.snoozedBy ? h(Tag, { tone: 'warning' }, t('snoozedBadge')) : null,
-        ev.barkNotified ? h(Tag, { tone: 'success' }, t('barkSent')) : null,
+        barkStatus ? h(Tag, {
+          tone: barkStatus === 'failed' ? 'danger' : barkStatus === 'accepted' ? 'success' : 'neutral',
+        }, t(`bark_${barkStatus}`)) : null,
         ev.deskRoute?.queued
           ? h(Tag, { tone: ev.deskRoute.grantIssued ? 'warning' : 'info' },
-            tf('deskRoutedBadge', { desk: ev.deskRoute.deskId || 'default', tier: ev.deskRoute.grantMode || 'L3' }))
+            tf('deskRoutedBadge', { desk: ev.deskName, tier: ev.deskRoute.grantMode || 'L3' }))
           : null,
         ev.delivery
           ? h(Tag, { tone: ev.delivery.status === 'ok' ? 'success' : 'danger' },
             t(ev.delivery.status === 'ok' ? 'delivOk' : 'delivErr'))
           : (ev.webhookQueued ? h(Tag, { tone: 'neutral' }, t('delivQueued')) : null)),
-      h('div', { className: 'erp-ev-actions' },
-        ev.attention !== 'digest' ? h(Button, {
-          variant: 'outline',
-          size: 'sm',
-          disabled: isBusy,
-          onClick: () => void onQuickRule(ev, 'digest'),
-        }, t('actToDigest')) : null,
-        ev.attention !== 'silent' ? h(Button, {
-          variant: 'outline',
-          size: 'sm',
-          disabled: isBusy,
-          onClick: () => void onQuickRule(ev, 'silent'),
-        }, t('actToSilent')) : null,
+      matching.map(item => h('div', { key: item.id, className: 'erp-ev-actions' },
+        h('span', { className: 'erp-hint' }, tf('actUntil', {
+          target: item.entityId ? [t('actEntity'), ev.display ? ev.display.title : ref.identifier || ref.id].filter(Boolean).join(' · ') : t('actSameType'),
+          time: item.expiryLabel,
+        })),
         h(Button, {
           variant: 'outline',
           size: 'sm',
-          icon: h(IconClockOutlineRegular, { size: 13 }),
           disabled: isBusy,
-          onClick: () => void onSnooze2h(ev),
-        }, t('actSnooze2h')),
+          onClick: () => void onSnooze(ev, 'remove', item.id),
+        }, t('actUndo')))),
+      h('div', { className: 'erp-ev-actions' },
+        canSnooze && !matching.length ? snoozeButton(hasEntity ? 'entity' : 'type') : null,
         entityLink ? h(Button, {
           variant: 'ghost',
           size: 'sm',
@@ -117,13 +134,27 @@ function EventRow({ ev, app, busyKey, onQuickRule, onSnooze2h, idx, focused, onF
         keepContentWhenOpen: true,
         onToggle: onToggleDetail,
       },
+      detailOpen ? h('div', { className: 'erp-ev-actions' },
+        canSnooze && hasEntity && !allSnoozed ? snoozeButton('type') : null,
+        ev.attention !== 'digest' ? h(Button, {
+          variant: 'outline',
+          size: 'sm',
+          disabled: isBusy,
+          onClick: () => void onQuickRule(ev, 'digest'),
+        }, t('actToDigest')) : null,
+        ev.attention !== 'silent' ? h(Button, {
+          variant: 'outline',
+          size: 'sm',
+          disabled: isBusy,
+          onClick: () => void onQuickRule(ev, 'silent'),
+        }, t('actToSilent')) : null) : null,
       detailOpen ? h('div', { className: 'erp-ev-detail' },
         h('span', { className: 'erp-dk' }, t('detEventId')),
         h('span', { className: 'erp-dv' }, ev.eventId || t('detNone')),
         h('span', { className: 'erp-dk' }, t('detType')),
         h('span', { className: 'erp-dv' }, ev.type || t('detNone')),
         h('span', { className: 'erp-dk' }, t('detRule')),
-        h('span', { className: 'erp-dv' }, ev.matchedRuleId || t('detNone')),
+        h('span', { className: 'erp-dv' }, ev.ruleName || t('detNone')),
         h('span', { className: 'erp-dk' }, t('detReason')),
         h('span', { className: 'erp-dv' }, ev.guardReason || t('detNone')),
         h('span', { className: 'erp-dk' }, t('detCausation')),
@@ -141,22 +172,24 @@ function EventRow({ ev, app, busyKey, onQuickRule, onSnooze2h, idx, focused, onF
         ev.deskRoute ? h(React.Fragment, null,
           h('span', { className: 'erp-dk' }, t('detDeskRoute')),
           h('span', { className: 'erp-dv' }, [
-            ev.deskRoute.deskId || 'default',
+            ev.deskName,
             ev.deskRoute.effectiveDelivery || ev.deskRoute.delivery || (ev.deskRoute.queued ? 'queued' : 'blocked'),
             ev.deskRoute.grantMode || 'L3',
             ev.deskRoute.downgradeReason || ev.deskRoute.reason || ev.deskRoute.error || '',
           ].filter(Boolean).join(' · '))) : null) : null)))
 }
 
-export function ActivityTab({ initial, app, tabKeyHandlerRef }) {
-  const { t, api, postRules, postSnooze, toast, refreshNonce } = app
+export function ActivityTab({ data, initial, app, tabKeyHandlerRef }) {
+  const { t, tf, api, postRules, postSnooze, toast, refreshNonce } = app
+  const [projectNames, setProjectNames] = React.useState(() => new Map())
+  const [clock, setClock] = React.useState(Date.now)
   const [level, setLevel] = React.useState(() => initial?.attention || 'all')
   const [source, setSource] = React.useState(() => initial?.source || 'all')
   const [query, setQuery] = React.useState('')
   const [result, setResult] = React.useState(null)
   const [loading, setLoading] = React.useState(true)
   const [err, setErr] = React.useState('')
-  const [busyKey, setBusyKey] = React.useState('')
+  const [isBusy, setBusy] = React.useState(false)
   const [localNonce, setLocalNonce] = React.useState(0)
   const [focusIdx, setFocusIdx] = React.useState(-1)
   const coarse = useCoarsePointer()
@@ -193,7 +226,7 @@ export function ActivityTab({ initial, app, tabKeyHandlerRef }) {
   }, [api, level, source, refreshNonce, localNonce])
 
   const onQuickRule = async (ev, attention) => {
-    setBusyKey(ev.eventId)
+    setBusy(true)
     try {
       await postRules({
         action: 'from_event',
@@ -206,27 +239,28 @@ export function ActivityTab({ initial, app, tabKeyHandlerRef }) {
     } catch (error) {
       toast('error', t('errPrefix') + (error?.message ?? String(error)))
     } finally {
-      setBusyKey('')
+      setBusy(false)
     }
   }
 
-  const onSnooze2h = async ev => {
-    setBusyKey(ev.eventId)
+  const onSnooze = async (ev, scope, id) => {
+    setBusy(true)
     try {
-      await postSnooze({
+      await postSnooze(scope === 'remove' ? { action: 'remove', id } : {
         action: 'add',
         eventId: ev.eventId,
         type: ev.type,
         source: ev.source,
+        scope,
+        ...(scope === 'entity' ? { entityId: ev.entityRef.id } : {}),
         ttlMinutes: 120,
         reason: humanizeEventType(t, ev.type),
       })
-      toast('ok', t('snoozeAdded'))
-      setLocalNonce(n => n + 1)
+      toast('ok', t(scope === 'remove' ? 'snoozeEnded' : 'snoozeAdded'))
     } catch (error) {
       toast('error', t('errPrefix') + (error?.message ?? String(error)))
     } finally {
-      setBusyKey('')
+      setBusy(false)
     }
   }
 
@@ -237,15 +271,49 @@ export function ActivityTab({ initial, app, tabKeyHandlerRef }) {
   ]
 
   const items = Array.isArray(result?.items) ? result.items : []
+  const needsProjects = items.some(ev => ev.entityRef?.projectId && !ev.entityRef.projectSlug)
+  React.useEffect(() => {
+    if (!needsProjects) return
+    let alive = true
+    api('event-router/rules', { action: 'projects' }).then(res => {
+      if (alive && Array.isArray(res?.projects)) {
+        setProjectNames(new Map(res.projects.map(project => [project.id, project.name || project.key])))
+      }
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [api, needsProjects])
+
+  const snoozes = React.useMemo(() => (data?.snoozes ?? [])
+    .filter(item => item.type && item.source && !item.ruleId && !item.deskId && Date.parse(item.expiresAt) > clock)
+    .map(item => ({
+      ...item,
+      expiryLabel: new Date(item.expiresAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    })), [data?.snoozes, clock])
+  const nextExpiry = Math.min(...snoozes.map(item => Date.parse(item.expiresAt)))
+  React.useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return
+    const timer = setTimeout(() => setClock(Date.now()), Math.max(0, nextExpiry - Date.now()))
+    return () => clearTimeout(timer)
+  }, [nextExpiry])
+
   const needle = query.trim().toLowerCase()
-  const visibleItems = React.useMemo(() => {
-    if (!needle) return items
-    return items.filter(ev => {
-      const ref = ev.entityRef ?? {}
-      const hay = `${ev.summary || ''} ${ev.eventId || ''} ${ev.type || ''} ${ev.source || ''} ${ev.matchedRuleId || ''} ${ref.identifier || ''} ${ref.id || ''}`.toLowerCase()
-      return hay.includes(needle)
-    })
-  }, [items, needle])
+  const visibleItems = items.map(ev => {
+    const deskId = ev.deskRoute?.deskId || 'default'
+    const desk = data?.desks?.find(d => d.id === deskId)?.name || deskId
+    const deskName = desk === 'default' ? t('actDefaultDesk') : desk
+    const rule = ev.matchedRuleId && data?.rules?.find(r => r.id === ev.matchedRuleId)
+    const ruleName = ev.matchedRuleTitle || (rule ? humanizeRuleTitle(t, tf, rule) : ev.matchedRuleId)
+    const project = projectNames.get(ev.entityRef?.projectId)
+    const subtitle = ev.entityRef?.kind === 'run' && project && !ev.entityRef.projectSlug
+      ? [...new Set([project, ev.display?.subtitle].filter(Boolean))].join(' · ')
+      : ev.display?.subtitle || project
+    return { ...ev, ruleName, deskName, subtitle }
+  }).filter(ev => {
+    if (!needle) return true
+    const ref = ev.entityRef ?? {}
+    return [ev.display?.title, ev.subtitle, ev.summary, ev.eventId, ev.type, ev.source, ev.matchedRuleId,
+      ev.ruleName, ev.deskRoute && ev.deskName, ref.identifier, ref.id].join(' ').toLowerCase().includes(needle)
+  })
   const filtered = level !== 'all' || source !== 'all' || Boolean(needle)
 
   const toggleDetail = React.useCallback(eventId => {
@@ -354,9 +422,10 @@ export function ActivityTab({ initial, app, tabKeyHandlerRef }) {
             key: ev.eventId,
             ev,
             app,
-            busyKey,
+            snoozes,
+            isBusy,
             onQuickRule,
-            onSnooze2h,
+            onSnooze,
             idx,
             focused: focusIdx === idx,
             onFocus: () => setFocusIdx(idx),

@@ -71,28 +71,40 @@ export function capAuditLines(lines, maxLines = AUDIT_LOG_MAX_LINES, maxBytes = 
   return kept.length > 0 ? `${kept.join('\n')}\n` : ''
 }
 
-export async function resolveWebhookCredentials(ctx) {
+function webhookOrigin(url) {
+  try { return new URL(url).origin } catch { return '' }
+}
+
+export async function resolveWebhookCredentials(ctx, initialOrigin = '') {
   const creds = ctx?.get?.('credentials') ?? null
   let signingSecret = ''
   let bearerToken = ''
   let headerName = ''
   let headerValue = ''
-  let source = 'none'
+  let origin = initialOrigin
+  let useEnvironment = true
+  const sources = {}
 
   if (typeof creds?.readRecord === 'function') {
     try {
       const record = await creds.readRecord(WEBHOOK_CREDENTIAL_KEY)
       if (record?.kind === 'grant' && isRecord(record.payload)) {
+        if (typeof record.payload.origin === 'string') origin = record.payload.origin
+        useEnvironment = record.payload.useEnvironment !== false
         signingSecret = cleanStr(record.payload.signingSecret)
         bearerToken = cleanStr(record.payload.bearerToken || record.payload.token)
         headerName = cleanStr(record.payload.headerName)
         headerValue = cleanStr(record.payload.headerValue)
-        if (signingSecret || bearerToken || headerValue) source = 'credentials'
+        if (signingSecret) sources.signingSecret = 'credentials'
+        if (bearerToken) sources.bearerToken = 'credentials'
+        if (headerValue) sources.headerValue = 'credentials'
       }
-    } catch {}
+    } catch {
+      return { unavailable: true, sources, source: 'none' }
+    }
   }
 
-  if (!signingSecret) {
+  if (useEnvironment && !signingSecret) {
     let envVal = ''
     if (typeof creds?.resolve === 'function') {
       try {
@@ -103,11 +115,11 @@ export async function resolveWebhookCredentials(ctx) {
     if (!envVal) envVal = cleanStr(process.env[ENV_SIGNING_SECRET])
     if (envVal) {
       signingSecret = envVal
-      if (source === 'none') source = 'env'
+      sources.signingSecret = 'env'
     }
   }
 
-  if (!bearerToken) {
+  if (useEnvironment && !bearerToken) {
     let envVal = ''
     if (typeof creds?.resolve === 'function') {
       try {
@@ -118,21 +130,29 @@ export async function resolveWebhookCredentials(ctx) {
     if (!envVal) envVal = cleanStr(process.env[ENV_BEARER_TOKEN])
     if (envVal) {
       bearerToken = envVal
-      if (source === 'none') source = 'env'
+      sources.bearerToken = 'env'
     }
   }
 
-  return { signingSecret, bearerToken, headerName, headerValue, source }
+  const source = Object.values(sources).includes('credentials') ? 'credentials' : (sources.bearerToken || sources.signingSecret || 'none')
+  return { signingSecret, bearerToken, headerName, headerValue, source, sources, origin, useEnvironment }
 }
 
-export async function saveWebhookCredentials(ctx, patch = {}) {
+export async function saveWebhookCredentials(ctx, patch = {}, binding) {
   const creds = ctx?.get?.('credentials') ?? null
-  if (typeof creds?.modifyRecord !== 'function') {
+  if (typeof creds?.modifyRecord !== 'function' || typeof creds?.readRecord !== 'function') {
     throw new Error('DSH credentials service is unavailable')
   }
   await creds.modifyRecord(WEBHOOK_CREDENTIAL_KEY, async current => {
     const prev = current?.kind === 'grant' && isRecord(current.payload) ? current.payload : {}
-    const next = { ...prev }
+    if (binding && !binding.replace && typeof prev.origin === 'string' && prev.origin !== binding.origin) {
+      throw new Error('Webhook recipient changed. Refresh and try again.')
+    }
+    const next = binding?.replace ? {} : { ...prev }
+    if (binding) {
+      next.origin = binding.origin
+      next.useEnvironment = binding.useEnvironment
+    }
     for (const key of ['signingSecret', 'bearerToken', 'headerName', 'headerValue']) {
       if (patch[key] !== undefined) {
         const val = cleanStr(patch[key])
@@ -144,12 +164,36 @@ export async function saveWebhookCredentials(ctx, patch = {}) {
   })
 }
 
-export async function clearWebhookCredentials(ctx) {
-  const creds = ctx?.get?.('credentials') ?? null
-  if (typeof creds?.deleteRecord !== 'function') {
-    throw new Error('DSH credentials service is unavailable')
+export async function clearWebhookCredentials(ctx, origin = '') {
+  await saveWebhookCredentials(ctx, {}, { origin, replace: true, useEnvironment: false })
+}
+
+function invalidWebhook(message) {
+  return Object.assign(new Error(message), { code: 'INVALID_WEBHOOK' })
+}
+
+function draftCredentials(saved, currentUrl, url, authMode, draft, clearing = false) {
+  if (saved.unavailable) throw new Error('Unable to read webhook credentials')
+  const origin = webhookOrigin(url)
+  const currentOrigin = webhookOrigin(currentUrl)
+  const replace = origin !== currentOrigin || saved.origin !== currentOrigin
+  const patch = {}
+  const keys = authMode === 'custom_header' ? ['headerValue']
+    : authMode === 'hmac+bearer' ? ['signingSecret', 'bearerToken']
+      : [authMode === 'bearer' ? 'bearerToken' : 'signingSecret']
+  for (const key of keys) {
+    if (cleanStr(draft[key])) patch[key] = cleanStr(draft[key])
   }
-  await creds.deleteRecord(WEBHOOK_CREDENTIAL_KEY)
+  if (authMode === 'custom_header') {
+    const name = cleanStr(draft.headerName ?? draft.authHeader ?? draft.webhookAuthHeader)
+    if (name) patch.headerName = name
+  }
+  if (replace && saved.source !== 'none' && !clearing && keys.some(key => !patch[key])) {
+    throw invalidWebhook('Webhook recipient changed. Enter new credentials for the selected authentication method.')
+  }
+  if (!origin && keys.some(key => patch[key])) throw invalidWebhook('Configure a webhook URL before saving credentials')
+  const credentials = replace ? patch : { ...saved, ...patch }
+  return { credentials, patch, binding: { origin, replace, useEnvironment: !replace && saved.useEnvironment } }
 }
 
 function getByPath(obj, pathStr) {
@@ -305,6 +349,8 @@ export async function readWebhookLogs({ limit = 50, status = 'all' } = {}) {
   try { raw = await readFile(path, 'utf8') } catch { return { total: 0, items: [], path } }
   const lines = raw.split(/\r?\n/u).filter(Boolean)
   const parsed = []
+  let lastDelivery = null
+  let lastTest = null
   for (const line of lines) {
     try {
       const obj = JSON.parse(line)
@@ -313,12 +359,16 @@ export async function readWebhookLogs({ limit = 50, status = 'all' } = {}) {
       for (const [k, v] of Object.entries(obj)) {
         safe[k] = typeof v === 'string' ? redactString(v) : v
       }
+      if (safe.test ?? (safe.type === 'router.webhook.test')) lastTest = safe
+      else lastDelivery = safe
       if (filterStatus === 'ok' && safe.status !== 'ok') continue
       if (filterStatus === 'error' && safe.status !== 'error') continue
       parsed.push(safe)
     } catch {}
   }
   return {
+    lastDelivery,
+    lastTest,
     total: parsed.length,
     items: parsed.slice(-maxItems).toReversed(),
     path,
@@ -339,6 +389,10 @@ export function createWebhookDispatcher(ctx, options = {}) {
   const onHealthAlert = typeof options.onHealthAlert === 'function' ? options.onHealthAlert : () => {}
   const onDeliveryResult = typeof options.onDeliveryResult === 'function' ? options.onDeliveryResult : () => {}
 
+  const initialOrigin = webhookOrigin(getPolicy().webhookUrl)
+  const readCredentials = () => resolveWebhookCredentials(ctx, initialOrigin)
+  let updating = false
+  let revision = 0
   const life = new AbortController()
   const queue = []
   const activeTimers = new Set()
@@ -347,6 +401,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
   let consecutiveFailures = 0
   let lastError = ''
   let lastSuccessAt = null
+  let lastDelivery = null
   let totalDelivered = 0
   let totalFailed = 0
   let auditTail = Promise.resolve()
@@ -356,6 +411,10 @@ export function createWebhookDispatcher(ctx, options = {}) {
     const safeEntry = {}
     for (const [k, v] of Object.entries(entry)) {
       safeEntry[k] = typeof v === 'string' ? redactString(v, secrets) : v
+    }
+    if (!entry.test) {
+      const { status, ts, targetHost } = safeEntry
+      lastDelivery = { status, ts, targetHost }
     }
     try { onDeliveryResult(safeEntry) } catch {}
     const line = JSON.stringify(safeEntry)
@@ -382,7 +441,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
     activeTimers.add(timer)
   })
 
-  const deliverOnce = async ({ url, authMode, authHeader, template, routeMap, credentials, envelope, attempt }) => {
+  const deliverOnce = async ({ url, authMode, authHeader, template, routeMap, credentials, envelope, attempt, test = false }) => {
     const secrets = [
       credentials.signingSecret,
       credentials.bearerToken,
@@ -423,6 +482,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
         eventId: envelope.eventId,
         type: envelope.type,
         dedupeKey: envelope.dedupeKey,
+        test,
         status: 'error',
         attempt,
         latencyMs,
@@ -439,6 +499,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
         eventId: envelope.eventId,
         type: envelope.type,
         dedupeKey: envelope.dedupeKey,
+        test,
         status: 'ok',
         httpStatus: response.status,
         attempt,
@@ -458,6 +519,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
       eventId: envelope.eventId,
       type: envelope.type,
       dedupeKey: envelope.dedupeKey,
+      test,
       status: 'error',
       httpStatus: response.status,
       attempt,
@@ -477,12 +539,15 @@ export function createWebhookDispatcher(ctx, options = {}) {
   const processItem = async item => {
     const policy = getPolicy()
     const url = cleanStr(policy.webhookUrl)
-    if (!policy.webhookEnabled || !url || getPaused()) return
-    const credentials = await resolveWebhookCredentials(ctx)
+    if (!policy.webhookEnabled || !url || url !== item.url || getPaused()) return
+    const version = revision
+    const credentials = await readCredentials()
+    if (credentials.unavailable || (credentials.source !== 'none' && credentials.origin !== webhookOrigin(url))) return
     const maxAttempts = 1 + retryDelays.length
     let lastResult = null
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      if (closed || getPaused()) return
+      const current = getPolicy()
+      if (closed || updating || revision !== version || getPaused() || !current.webhookEnabled || current.webhookUrl !== url) return
       try {
         lastResult = await deliverOnce({
           url,
@@ -518,17 +583,17 @@ export function createWebhookDispatcher(ctx, options = {}) {
   }
 
   const drain = async () => {
-    if (processing) return
+    if (processing || updating) return
     processing = true
     try {
       while (queue.length > 0) {
-        if (closed || getPaused()) break
+        if (closed || updating || getPaused()) break
         const next = queue.shift()
         await processItem(next)
       }
     } finally {
       processing = false
-      if (!closed && queue.length > 0 && !getPaused()) {
+      if (!closed && !updating && queue.length > 0 && !getPaused()) {
         void drain()
       }
     }
@@ -546,26 +611,51 @@ export function createWebhookDispatcher(ctx, options = {}) {
     if (queue.length >= queueMax) {
       queue.shift()
     }
-    queue.push({ envelope, enqueuedAt: Date.now() })
+    queue.push({ envelope, url: policy.webhookUrl, enqueuedAt: Date.now() })
     void drain()
     return { queued: true, queueLength: queue.length }
   }
 
+  const configure = async (body, policyPatch) => {
+    const policy = getPolicy()
+    const version = revision
+    const url = policyPatch.webhookUrl ?? policy.webhookUrl
+    const authMode = normalizeWebhookAuthMode(policyPatch.webhookAuthMode ?? policy.webhookAuthMode)
+    const saved = await readCredentials()
+    const { patch, binding } = draftCredentials(saved, policy.webhookUrl, url, authMode, body, body.clearCredentials === true)
+    if (closed || updating || version !== revision || policy.webhookUrl !== getPolicy().webhookUrl) {
+      throw invalidWebhook('Webhook settings changed. Refresh and try again.')
+    }
+    updating = true
+    revision += 1
+    try {
+      if (body.clearCredentials === true) {
+        await clearWebhookCredentials(ctx, binding.origin)
+      } else if (Object.keys(patch).length > 0) {
+        await saveWebhookCredentials(ctx, patch, binding)
+      }
+      if (closed || policy.webhookUrl !== getPolicy().webhookUrl) throw new Error('Webhook recipient changed. Refresh and try again.')
+      if (Object.keys(policyPatch).length > 0) await options.updatePolicy(policyPatch)
+    } finally {
+      updating = false
+      if (!closed && queue.length > 0 && !getPaused()) void drain()
+    }
+  }
+
   const sendTest = async (envelope, override = {}) => {
     const policy = getPolicy()
-    const saved = await resolveWebhookCredentials(ctx)
-    const url = cleanStr(override.url ?? override.webhookUrl ?? policy.webhookUrl)
+    const version = revision
+    const url = normalizeWebhookUrl(override.url ?? override.webhookUrl ?? policy.webhookUrl)
     if (!url) throw new Error('webhookUrl is not configured')
     const authMode = normalizeWebhookAuthMode(override.authMode ?? override.webhookAuthMode ?? policy.webhookAuthMode)
     const authHeader = singleLine(override.authHeader ?? override.webhookAuthHeader ?? policy.webhookAuthHeader ?? 'Authorization')
     const template = override.template !== undefined ? override.template : policy.webhookTemplate
-    const credentials = {
-      signingSecret: override.signingSecret !== undefined ? cleanStr(override.signingSecret) : saved.signingSecret,
-      bearerToken: override.bearerToken !== undefined ? cleanStr(override.bearerToken) : saved.bearerToken,
-      headerName: override.headerName !== undefined ? cleanStr(override.headerName) : saved.headerName,
-      headerValue: override.headerValue !== undefined ? cleanStr(override.headerValue) : saved.headerValue,
+    const saved = await readCredentials()
+    const { credentials } = draftCredentials(saved, policy.webhookUrl, url, authMode, override)
+    if (closed || updating || revision !== version || policy.webhookUrl !== getPolicy().webhookUrl) {
+      throw new Error('Webhook recipient changed. Refresh and try again.')
     }
-    const result = await deliverOnce({
+    return deliverOnce({
       url,
       authMode,
       authHeader,
@@ -574,24 +664,19 @@ export function createWebhookDispatcher(ctx, options = {}) {
       credentials,
       envelope,
       attempt: 1,
+      test: true,
     })
-    if (result.ok) {
-      consecutiveFailures = 0
-      lastError = ''
-      lastSuccessAt = new Date().toISOString()
-    }
-    return result
   }
 
   const getStatus = async () => {
     const policy = getPolicy()
-    const creds = await resolveWebhookCredentials(ctx)
+    const creds = await readCredentials()
     const hasSecret = Boolean(creds.signingSecret || creds.bearerToken || creds.headerValue)
     return {
       enabled: policy.webhookEnabled === true,
       url: cleanStr(policy.webhookUrl),
       authMode: normalizeWebhookAuthMode(policy.webhookAuthMode),
-      authHeader: policy.webhookAuthHeader || 'Authorization',
+      authHeader: creds.headerName || policy.webhookAuthHeader || 'Authorization',
       hasCredentials: hasSecret,
       hasSigningSecret: Boolean(creds.signingSecret),
       maskedSigningSecret: maskSecret(creds.signingSecret),
@@ -603,11 +688,15 @@ export function createWebhookDispatcher(ctx, options = {}) {
       hasTemplate: isRecord(policy.webhookTemplate),
       template: isRecord(policy.webhookTemplate) ? policy.webhookTemplate : null,
       credentialSource: creds.source,
+      credentialSources: creds.sources,
+      credentialsUnavailable: creds.unavailable === true,
+      credentialsDetached: hasSecret && creds.origin !== webhookOrigin(policy.webhookUrl),
       paused: getPaused(),
       queueLength: queue.length,
       consecutiveFailures,
       lastError,
       lastSuccessAt,
+      lastDelivery,
       totalDelivered,
       totalFailed,
     }
@@ -625,6 +714,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
 
   return {
     enqueue,
+    configure,
     sendTest,
     getStatus,
     flushAudit,

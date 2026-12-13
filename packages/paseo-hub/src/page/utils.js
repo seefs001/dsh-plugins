@@ -3,6 +3,12 @@ import { diffTotals, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitive
 export const MACHINE_KINDS = new Set(['laptop', 'desktop', 'mini', 'workstation', 'cloud', 'container', 'board', 'server'])
 export const PLATFORM_LABELS = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }
 
+export function runLabel(run, sessionId, t, fmt) {
+  const title = run?.title || [run?.projectSlug, run?.trigger].filter(Boolean).join(' / ')
+  const fallback = `${t('unnamedRun')} · ${sessionId.replace(/^session-/, '').slice(-6)}`
+  return [title || fallback, run?.createdAt && fmt(run.createdAt)].filter(Boolean).join(' · ')
+}
+
 export function readStorage(kind, key, fallback = null) {
   try {
     const store = kind === 'local'
@@ -80,12 +86,14 @@ export async function apiRequest(args, formatBadResponse) {
   }
   if (!res.ok) {
     const issues = (result.issues ?? []).map(issue => `${(issue.path ?? []).join('.')}: ${issue.message}`)
-    throw new Error([
+    const error = new Error([
       result.message ?? `HTTP ${res.status}`,
       result.requiredScope,
       ...issues,
       result.requestId ? `requestId: ${result.requestId}` : '',
     ].filter(Boolean).join('\n'))
+    error.status = res.status
+    throw error
   }
   return result
 }

@@ -19,10 +19,13 @@ import {
 
 const h = React.createElement
 
-function credStatusText(t, tf, hasVal, masked, source) {
-  if (!hasVal) return t('whCredNone')
-  if (source === 'env') return tf('whCredEnv', { masked: masked || '••••' })
-  return tf('whCredSaved', { masked: masked || '••••' })
+function recipientOrigin(value) {
+  if (!value?.trim()) return ''
+  try {
+    const url = new URL(value)
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.origin
+  } catch {}
+  return null
 }
 
 export function WebhookTab({ data, app }) {
@@ -38,7 +41,7 @@ export function WebhookTab({ data, app }) {
   const [headerValue, setHeaderValue] = React.useState('')
   const [templateText, setTemplateText] = React.useState(() => (wh.template ? JSON.stringify(wh.template, null, 2) : ''))
   const [templateOpen, setTemplateOpen] = React.useState(() => Boolean(wh.template))
-  const [busy, setBusy] = React.useState(false)
+  const [saving, setBusy] = React.useState(false)
   const [testing, setTesting] = React.useState(false)
   const [confirmClear, setConfirmClear] = React.useState(false)
   const [formErr, setFormErr] = React.useState('')
@@ -47,11 +50,38 @@ export function WebhookTab({ data, app }) {
   const [logsLoading, setLogsLoading] = React.useState(true)
   const [logNonce, setLogNonce] = React.useState(0)
 
+  const busy = saving || testing
+  const savedOrigin = recipientOrigin(wh.url)
+  const origin = recipientOrigin(url)
+  const detached = wh.hasCredentials && (origin !== savedOrigin || wh.credentialsDetached)
+  const showSigning = authMode === 'hmac' || authMode === 'hmac+bearer'
+  const showBearer = authMode === 'bearer' || authMode === 'hmac+bearer'
+  const showCustom = authMode === 'custom_header'
+  const missing = (showSigning && !signingSecret.trim()) || (showBearer && !bearerToken.trim()) || (showCustom && !headerValue.trim())
+  const blocked = busy || wh.credentialsUnavailable || origin === null || (detached && (!origin || missing))
+
+  const resetSecrets = () => {
+    setSigningSecret('')
+    setBearerToken('')
+    setHeaderValue('')
+  }
+
+  const credentialStatus = (key, value) => {
+    if (value.trim()) return t('whCredDraft')
+    if (wh.credentialsUnavailable || detached) return t('whCredDetached')
+    const fallback = key === 'headerValue' && !wh.hasHeaderValue && wh.hasBearerToken
+    const source = wh.credentialSources?.[fallback ? 'bearerToken' : key]
+    if (!source) return t('whCredNone')
+    const label = t(source === 'env' ? 'whCredEnv' : 'whCredSaved')
+    return fallback ? tf('whCredFromBearer', { source: label }) : label
+  }
+
   const savedTemplateStr = wh.template ? JSON.stringify(wh.template, null, 2) : ''
 
   React.useEffect(() => {
     setEnabled(wh.enabled === true)
     setUrl(wh.url || '')
+    resetSecrets()
     setAuthMode(wh.authMode || 'hmac')
     setAuthHeader(wh.authHeader || 'Authorization')
     setTemplateText(savedTemplateStr)
@@ -73,9 +103,9 @@ export function WebhookTab({ data, app }) {
     || url.trim() !== (wh.url || '')
     || authMode !== (wh.authMode || 'hmac')
     || authHeader.trim() !== (wh.authHeader || 'Authorization')
-    || signingSecret.trim() !== ''
-    || bearerToken.trim() !== ''
-    || headerValue.trim() !== ''
+    || (showSigning && signingSecret.trim() !== '')
+    || (showBearer && bearerToken.trim() !== '')
+    || (showCustom && headerValue.trim() !== '')
     || templateText.trim() !== savedTemplateStr.trim()
 
   const parseTemplate = () => {
@@ -92,6 +122,16 @@ export function WebhookTab({ data, app }) {
     }
   }
 
+  const webhookDraft = template => ({
+    url: url.trim(),
+    authMode,
+    authHeader: authHeader.trim() || 'Authorization',
+    template,
+    ...(showSigning && signingSecret.trim() ? { signingSecret: signingSecret.trim() } : {}),
+    ...(showBearer && bearerToken.trim() ? { bearerToken: bearerToken.trim() } : {}),
+    ...(showCustom && headerValue.trim() ? { headerValue: headerValue.trim() } : {}),
+  })
+
   const saveWebhook = async () => {
     setFormErr('')
     const tpl = parseTemplate()
@@ -101,22 +141,9 @@ export function WebhookTab({ data, app }) {
     }
     setBusy(true)
     try {
-      const body = {
-        enabled,
-        url: url.trim(),
-        authMode,
-        authHeader: authHeader.trim() || 'Authorization',
-        template: tpl.value,
-      }
-      if (signingSecret.trim()) body.signingSecret = signingSecret.trim()
-      if (bearerToken.trim()) body.bearerToken = bearerToken.trim()
-      if (authMode === 'custom_header' && authHeader.trim()) body.headerName = authHeader.trim()
-      if (headerValue.trim()) body.headerValue = headerValue.trim()
-      const nextState = await api('event-router/webhook', body)
+      const nextState = await api('event-router/webhook', { ...webhookDraft(tpl.value), enabled })
       applyState(nextState)
-      setSigningSecret('')
-      setBearerToken('')
-      setHeaderValue('')
+      resetSecrets()
       toast('ok', t('whSaved'))
     } catch (error) {
       setFormErr(error?.message ?? String(error))
@@ -151,9 +178,7 @@ export function WebhookTab({ data, app }) {
     try {
       const nextState = await api('event-router/webhook', { clearCredentials: true })
       applyState(nextState)
-      setSigningSecret('')
-      setBearerToken('')
-      setHeaderValue('')
+      resetSecrets()
       toast('ok', t('done'))
     } catch (error) {
       setFormErr(error?.message ?? String(error))
@@ -171,16 +196,7 @@ export function WebhookTab({ data, app }) {
     }
     setTesting(true)
     try {
-      const body = {
-        url: url.trim() || undefined,
-        authMode,
-        authHeader: authHeader.trim() || 'Authorization',
-        template: tpl.value,
-      }
-      if (signingSecret.trim()) body.signingSecret = signingSecret.trim()
-      if (bearerToken.trim()) body.bearerToken = bearerToken.trim()
-      if (headerValue.trim()) body.headerValue = headerValue.trim()
-      const res = await api('event-router/test-webhook', body)
+      const res = await api('event-router/test-webhook', webhookDraft(tpl.value))
       toast('ok', tf('whTestOk', { ms: res?.latencyMs ?? 0 }))
       setLogNonce(n => n + 1)
     } catch (error) {
@@ -200,12 +216,18 @@ export function WebhookTab({ data, app }) {
     { value: 'hmac+bearer', label: t('auth_hmac_bearer') },
   ]
 
-  const showSigning = authMode === 'hmac' || authMode === 'hmac+bearer'
-  const showBearer = authMode === 'bearer' || authMode === 'hmac+bearer'
-  const showCustom = authMode === 'custom_header'
-  const statusTone = wh.paused ? 'danger' : wh.enabled ? 'success' : 'quiet'
-  const statusKey = wh.paused ? 'whStatusPaused' : wh.enabled ? 'whStatusOn' : 'whStatusOff'
+  const needsAuthorization = wh.credentialsUnavailable || wh.credentialsDetached
+  const statusTone = wh.paused ? 'danger' : !wh.enabled ? 'quiet' : needsAuthorization ? 'warning' : 'success'
+  const statusKey = wh.paused ? 'whStatusPaused' : !wh.enabled ? 'whStatusOff' : needsAuthorization ? 'whStatusBlocked' : 'whStatusOn'
   const logItems = Array.isArray(logs?.items) ? logs.items : []
+  const resultRow = (label, entry) => h('div', { className: 'erp-field' },
+    h('span', { className: 'erp-label' }, label),
+    entry ? h('div', { className: 'erp-titlerow' },
+      h(Tag, { tone: entry.status === 'ok' ? 'success' : 'danger' }, t(entry.status === 'ok' ? 'whLogStatusOk' : 'whLogStatusErr')),
+      h('span', { className: 'erp-hint' }, [entry.targetHost, formatRelTime(t, tf, entry.ts)].filter(Boolean).join(' · ')))
+      : h('span', { className: 'erp-hint' }, t(logsLoading ? 'loading' : 'whNoResult')))
+
+  const recipient = origin === null ? t('whInvalidUrl') : origin || t('whCredNone')
 
   return h('div', { className: 'erp-stack' },
     wh.paused ? h('div', { className: 'erp-banner', role: 'alert' },
@@ -224,6 +246,11 @@ export function WebhookTab({ data, app }) {
           wh.lastSuccessAt ? tf('whLastSuccess', { time: formatRelTime(t, tf, wh.lastSuccessAt) }) : '',
         ].filter(Boolean).join(' · '))),
 
+      h('div', { className: 'erp-two-col' },
+        resultRow(t('whLastDelivery'), wh.lastDelivery ?? logs?.lastDelivery),
+        resultRow(t('whTestResult'), logs?.lastTest)),
+      h('div', { className: 'erp-hint' }, t('whTestNote')),
+
       formErr ? h('div', { className: 'erp-err-box', role: 'alert' }, formErr) : null,
 
       h('label', { className: 'erp-switch-row' },
@@ -238,8 +265,17 @@ export function WebhookTab({ data, app }) {
           value: url,
           disabled: busy,
           placeholder: t('whUrlPh'),
-          onChange: e => setUrl(e.target.value),
-        })),
+          onChange: e => {
+            if (recipientOrigin(e.target.value) !== origin) resetSecrets()
+            setUrl(e.target.value)
+            setFormErr('')
+          },
+        }),
+        h('div', { className: 'erp-hint', role: 'status' },
+          tf('whRecipient', { recipient: origin !== savedOrigin && savedOrigin ? `${savedOrigin} → ${recipient}` : recipient }),
+          origin && origin === savedOrigin && url.trim() !== wh.url && !detached ? t('whSameOrigin') : null),
+        wh.credentialsUnavailable || detached ? h('div', { className: 'erp-banner', role: 'alert' },
+          t(wh.credentialsUnavailable ? 'whUnavailable' : !origin ? 'whDisconnectFirst' : 'whRecipientChanged')) : null),
 
       h('div', { className: 'erp-field-row' },
         h('span', { className: 'erp-label' }, t('whAuthMode')),
@@ -254,30 +290,30 @@ export function WebhookTab({ data, app }) {
       showSigning ? h('div', { className: 'erp-field' },
         h('div', { className: 'erp-field-head' },
           h('label', { className: 'erp-label', htmlFor: 'erp-wh-hmac' }, t('whSigningSecret')),
-          h(Tag, { tone: wh.hasSigningSecret ? 'neutral' : 'quiet' },
-            credStatusText(t, tf, wh.hasSigningSecret, wh.maskedSigningSecret, wh.credentialSource))),
+          h(Tag, { tone: detached && !signingSecret.trim() ? 'warning' : 'neutral' },
+            credentialStatus('signingSecret', signingSecret))),
         h(Input, {
           id: 'erp-wh-hmac',
           type: 'password',
           autoComplete: 'new-password',
           value: signingSecret,
-          disabled: busy,
-          placeholder: wh.hasSigningSecret ? t('whSecretPhSet') : t('whSecretPhEmpty'),
+          disabled: busy || !origin,
+          placeholder: !detached && wh.hasSigningSecret ? t('whSecretPhSet') : t('whSecretPhEmpty'),
           onChange: e => setSigningSecret(e.target.value),
         })) : null,
 
       showBearer ? h('div', { className: 'erp-field' },
         h('div', { className: 'erp-field-head' },
           h('label', { className: 'erp-label', htmlFor: 'erp-wh-bearer' }, t('whBearerToken')),
-          h(Tag, { tone: wh.hasBearerToken ? 'neutral' : 'quiet' },
-            credStatusText(t, tf, wh.hasBearerToken, wh.maskedBearerToken, wh.credentialSource))),
+          h(Tag, { tone: detached && !bearerToken.trim() ? 'warning' : 'neutral' },
+            credentialStatus('bearerToken', bearerToken))),
         h(Input, {
           id: 'erp-wh-bearer',
           type: 'password',
           autoComplete: 'new-password',
           value: bearerToken,
-          disabled: busy,
-          placeholder: wh.hasBearerToken ? t('whSecretPhSet') : t('whSecretPhEmpty'),
+          disabled: busy || !origin,
+          placeholder: !detached && wh.hasBearerToken ? t('whSecretPhSet') : t('whSecretPhEmpty'),
           onChange: e => setBearerToken(e.target.value),
         })) : null,
 
@@ -294,15 +330,15 @@ export function WebhookTab({ data, app }) {
         h('div', { className: 'erp-field' },
           h('div', { className: 'erp-field-head' },
             h('label', { className: 'erp-label', htmlFor: 'erp-wh-hval' }, t('whHeaderValue')),
-            h(Tag, { tone: wh.hasHeaderValue ? 'neutral' : 'quiet' },
-              credStatusText(t, tf, wh.hasHeaderValue, wh.maskedHeaderValue, wh.credentialSource))),
+            h(Tag, { tone: detached && !headerValue.trim() ? 'warning' : 'neutral' },
+              credentialStatus('headerValue', headerValue))),
           h(Input, {
             id: 'erp-wh-hval',
             type: 'password',
             autoComplete: 'new-password',
             value: headerValue,
-            disabled: busy,
-            placeholder: wh.hasHeaderValue ? t('whSecretPhSet') : t('whSecretPhEmpty'),
+            disabled: busy || !origin,
+            placeholder: !detached && (wh.hasHeaderValue || wh.hasBearerToken) ? t('whSecretPhSet') : t('whSecretPhEmpty'),
             onChange: e => setHeaderValue(e.target.value),
           }))) : null,
 
@@ -332,13 +368,13 @@ export function WebhookTab({ data, app }) {
         h(Button, {
           variant: 'primary',
           size: 'sm',
-          disabled: busy || !dirty,
+          disabled: blocked || !dirty,
           onClick: () => void saveWebhook(),
-        }, busy ? t('saving') : t('whSave')),
+        }, saving ? t('saving') : t('whSave')),
         h(Button, {
           variant: 'outline',
           size: 'sm',
-          disabled: busy || testing || !url.trim(),
+          disabled: blocked || !origin,
           onClick: () => void sendTest(),
         }, testing ? t('whTesting') : t('whTest')),
         wh.hasCredentials ? h(Button, {
@@ -383,7 +419,7 @@ export function WebhookTab({ data, app }) {
             h('div', { className: 'erp-log-left' },
               h(Tag, { tone: entry.status === 'ok' ? 'success' : 'danger' },
                 entry.httpStatus ? `HTTP ${entry.httpStatus}` : (entry.status === 'ok' ? t('whLogStatusOk') : t('whLogStatusErr'))),
-              h('span', null, humanizeEventType(t, entry.type)),
+              h('span', null, (entry.test ?? (entry.type === 'router.webhook.test')) ? t('whTestResult') : humanizeEventType(t, entry.type)),
               entry.targetHost ? h(Tag, { tone: 'quiet' }, entry.targetHost) : null,
               entry.attempt > 1 ? h(Tag, { tone: 'warning' }, tf('whLogAttempt', { n: entry.attempt })) : null),
             h('div', { className: 'erp-log-right' },
