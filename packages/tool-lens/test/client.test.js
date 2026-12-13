@@ -14,7 +14,7 @@ const primitives = {
   TextShimmer: noop,
 }
 
-test('tool-lens extracts grep line jumps, lsp locations, hosted search links, and extended subagents', () => {
+test('tool-lens extracts grep line jumps, lsp locations, hosted search links, GitHub summaries and extended subagents', async () => {
   const { id, plugin } = loadClient(clientPath, { '@deepseek-ai/dsh-client-ui-primitives': primitives })
   assert.equal(id, 'dsh-tool-lens')
   const { AUGMENTED, fileAddressFor, searchFiles, lspLocations, webLinks, subagentChild } = plugin._internal
@@ -56,6 +56,38 @@ test('tool-lens extracts grep line jumps, lsp locations, hosted search links, an
     meta: { sources: [{ url: 'https://example.com/a', title: 'Example' }, { url: 'javascript:alert(1)' }] },
   })
   assert.deepEqual(structuredClone(grokLinks), [{ url: 'https://example.com/a', title: 'Example' }])
+
+  const { githubFetchSummary, resolveSubagentAddress } = plugin._internal
+  const t = key => key
+  assert.equal(githubFetchSummary({ kind: 'pr', number: 12 }, {
+    repo: 'github.com/org/project', summary: 'PR #12: Fix layout\nmore details',
+  }, t), 'PR #12 · org/project · Fix layout')
+  assert.equal(githubFetchSummary({ kind: 'issue', number: 3, repo: 'org/project' }, {
+    title: 'Focus', summary: 'extra details',
+  }, t), 'Issue #3 · org/project · Focus')
+  assert.equal(githubFetchSummary({ kind: 'log', number: 5, jobId: 123 }, {
+    repo: 'org/project',
+  }, t), 'PR #5 githubFetch.log · org/project')
+
+  const refreshed = []
+  const children = [{ name: 'outside', id: 'external', mode: 'external' }]
+  const sessions = {
+    list: { getSnapshot: () => ({ byId: { root: { projectionValues: { subagentCatalog: children } } } }) },
+    subagentAddress: sessionId => sessionId === 'me' ? { parentSessionId: 'root' } : undefined,
+    refreshProjections: async sessionId => {
+      refreshed.push(sessionId)
+      if (sessionId === 'root') children.push({ name: 'worker', id: 'child', mode: 'continuable' })
+    },
+  }
+  assert.equal((await resolveSubagentAddress(sessions, 'me', 'outside')).mode, 'external')
+  assert.deepEqual(refreshed, [])
+  assert.deepEqual(structuredClone(await resolveSubagentAddress(sessions, 'me', 'worker')), {
+    parentSessionId: 'root', childSessionId: 'child', mode: 'continuable',
+  })
+  assert.deepEqual(structuredClone(await resolveSubagentAddress(sessions, 'me', 'worker/missing')), {
+    parentSessionId: 'child',
+  })
+  assert.deepEqual(refreshed, ['root', 'child'])
 
   assert.equal(subagentChild('subagent_fork', { kind: 'tool-result', isError: false, meta: { name: 'worker-1' } }), 'worker-1')
   assert.equal(subagentChild('spawn_teammate', { kind: 'tool-result', isError: false, call: { argsRaw: JSON.stringify({ name: 'reviewer' }) } }), 'reviewer')

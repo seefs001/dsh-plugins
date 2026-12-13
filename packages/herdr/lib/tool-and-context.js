@@ -104,7 +104,16 @@ function clipTail(text, maxChars) {
 function findTerminalInSnapshot(coreClient, addr) {
   const snap = coreClient.getSnapshot()
   const list = Array.isArray(snap.terminals) ? snap.terminals : []
-  return list.find(t => t.address === addr || t.name === addr) ?? null
+  return list.find(t => t.address === addr) ?? list.find(t => t.name === addr) ?? null
+}
+
+function toolTarget(term) {
+  if (!term) return {}
+  return {
+    name: term.name || term.title || term.foreground?.name || '',
+    machine: term.machine || '',
+    cwd: term.foreground?.cwd || term.cwd || '',
+  }
 }
 
 function statusSummary(term) {
@@ -354,6 +363,7 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
             ok: { type: 'boolean' },
             action: { type: 'string' },
             terminal: { type: 'string' },
+            name: { type: 'string' },
             state: { type: 'string' },
             status: { type: 'string' },
             machine: { type: 'string' },
@@ -425,13 +435,16 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
           if (Object.keys(mergedLabels).length > 0) params.labels = mergedLabels
 
           const res = await coreClient.rpc('terminal.run', params)
-          const addr = typeof res?.address === 'string' ? res.address : (typeof res?.terminal === 'string' ? res.terminal : '')
+          const id = res?.addr || res?.address || res?.terminal?.addr || res?.terminal?.address || res?.terminal?.id || (typeof res?.terminal === 'string' ? res.terminal : '') || res?.id || ''
+          const addr = id && machine && !String(id).includes('/') ? `${machine}/${id}` : String(id)
+          const target = toolTarget(addr ? findTerminalInSnapshot(coreClient, addr) : null)
           return {
             ok: true,
             action,
             terminal: addr,
-            machine: machine || res?.machine || '',
-            cwd: res?.cwd || cwd || '',
+            name: target.name || res?.name || res?.terminal?.name || params.name || res?.title || '',
+            machine: machine || res?.machine || target.machine || '',
+            cwd: res?.cwd || target.cwd || cwd || '',
             state: res?.state || 'live',
             result: res,
           }
@@ -450,6 +463,7 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
             terminal: readRes.terminal,
             state: readRes.meta?.state || '',
             status: readRes.meta?.status || '',
+            name: readRes.meta?.name || readRes.meta?.title || readRes.meta?.foreground || '',
             machine: readRes.meta?.machine || '',
             cwd: readRes.meta?.cwd || '',
             screenPath: readRes.screenPath || '',
@@ -458,9 +472,10 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
           }
         }
 
+        const existing = addr ? findTerminalInSnapshot(coreClient, addr) : null
+        const target = { terminal: existing?.address || addr, ...toolTarget(existing) }
         if (action === 'send') {
           if (typeof args?.text !== 'string') throw new Error('Parameter "text" is required for action "send".')
-          const existing = findTerminalInSnapshot(coreClient, addr)
           const word = existing?.status?.state ?? existing?.status?.word ?? null
           const force = typeof args?.force === 'boolean' ? args.force : (word === 'blocked' || word === 'error')
           const res = await coreClient.rpc('terminal.send', {
@@ -468,7 +483,7 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
             text: args.text,
             ...(force ? { force: true } : {}),
           })
-          return { ok: true, action, terminal: existing?.address || addr, result: res }
+          return { ok: true, action, ...target, result: res }
         }
 
         if (action === 'keys') {
@@ -476,12 +491,12 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
             throw new Error('Non-empty array "keys" is required for action "keys".')
           }
           const res = await coreClient.rpc('terminal.keys', { terminal: addr, keys: args.keys.map(String) })
-          return { ok: true, action, terminal: addr, result: res }
+          return { ok: true, action, ...target, result: res }
         }
 
         if (action === 'interrupt') {
           const res = await coreClient.rpc('terminal.interrupt', { terminal: addr })
-          return { ok: true, action, terminal: addr, result: res }
+          return { ok: true, action, ...target, result: res }
         }
 
         if (action === 'wait') {
@@ -498,7 +513,14 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
           return {
             ok: true,
             action,
-            terminal: targetAddr,
+            ...target,
+            terminal: tail?.terminal || targetAddr,
+            ...(tail?.meta ? {
+              name: tail.meta.name || tail.meta.title || tail.meta.foreground || '',
+              machine: tail.meta.machine,
+              cwd: tail.meta.cwd,
+            } : {}),
+            truncated: Boolean(tail?.truncated),
             state: tail?.meta?.state || '',
             status: tail?.meta?.status || '',
             screenPath: tail?.screenPath || '',
@@ -512,16 +534,16 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
             throw new Error('Non-empty object "labels" is required for action "label".')
           }
           const res = await coreClient.rpc('terminal.label', { terminal: addr, labels: args.labels })
-          return { ok: true, action, terminal: addr, result: res }
+          return { ok: true, action, ...target, result: res }
         }
 
         if (action === 'keep') {
           const res = await coreClient.rpc('terminal.keep', { terminal: addr, keep: args?.keep !== false })
-          return { ok: true, action, terminal: addr, result: res }
+          return { ok: true, action, ...target, result: res }
         }
 
         const res = await coreClient.rpc('terminal.kill', { terminal: addr })
-        return { ok: true, action, terminal: addr, result: res }
+        return { ok: true, action, ...target, result: res }
       },
     }), 'herdr: tool')
   }

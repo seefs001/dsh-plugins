@@ -653,7 +653,6 @@ export function apply(ctx, config) {
   }
 
   const added = new WeakMap()
-  let cachedReady = new Set()
   const registry = {
     get(toolName, scope) {
       if (scope !== undefined && !added.get(scope)?.has(toolName)) return undefined
@@ -702,23 +701,26 @@ export function apply(ctx, config) {
     return { readyNames, replacesSearch }
   }
   const ensureReady = () => {
-    if (!readyDirty && readyState !== null) return Promise.resolve(readyState)
     if (readyInFlight) return readyInFlight
-    readyDirty = false
-    const task = computeReady().then(result => {
-      if (!disposed) {
-        readyState = result
-        cachedReady = result.readyNames
+    if (!readyDirty && readyState !== null) return Promise.resolve(readyState)
+    readyInFlight = (async () => {
+      try {
+        let result
+        do {
+          readyDirty = false
+          result = await computeReady()
+          if (disposed) break
+        } while (readyDirty)
+        if (!disposed) readyState = result
+        return result
+      } catch (error) {
+        readyDirty = true
+        throw error
+      } finally {
+        readyInFlight = null
       }
-      return result
-    }, error => {
-      readyDirty = true
-      throw error
-    }).finally(() => {
-      if (readyInFlight === task) readyInFlight = null
-    })
-    readyInFlight = task
-    return task
+    })()
+    return readyInFlight
   }
   const applyRestriction = (agent, replacesSearch) => {
     if (!replacesSearch) restore(agent)
@@ -732,14 +734,9 @@ export function apply(ctx, config) {
   }
   const syncAgent = ({ agent, signal }) => {
     if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
-    if (!readyDirty && readyState !== null) {
+    if (!readyInFlight && !readyDirty && readyState !== null) {
       applyReadyToAgent(agent, readyState)
       return Promise.resolve()
-    }
-    if (!added.has(agent) && cachedReady.size > 0) {
-      added.set(agent, new Set(cachedReady))
-      const replaces = configured.some(item => item.replacesSearch && cachedReady.has(item.definition.name))
-      applyRestriction(agent, replaces)
     }
     const prev = agentTails.get(agent) ?? Promise.resolve()
     const run = async () => {
@@ -755,11 +752,6 @@ export function apply(ctx, config) {
   }
   const syncAll = () => {
     readyDirty = true
-    const list = ctx.get('agents')?.list?.() ?? []
-    if (list.length === 0) {
-      void ensureReady().catch(() => {})
-      return
-    }
     void ensureReady().then(result => {
       if (disposed) return
       for (const agent of ctx.get('agents')?.list?.() ?? []) {
@@ -775,7 +767,7 @@ export function apply(ctx, config) {
   ctx.on('agent-preset/selected', syncAgent)
   ctx.on('agent/pre-step', async (payload, next) => {
     const provider = payload?.modelSelection?.provider
-    if (!(typeof provider === 'string' && provider.startsWith('acp-')) && (readyDirty || !added.has(payload?.agent))) {
+    if (!(typeof provider === 'string' && provider.startsWith('acp-')) && (readyInFlight || readyDirty || !added.has(payload?.agent))) {
       await syncAgent(payload)
     }
     return next()

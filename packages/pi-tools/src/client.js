@@ -134,7 +134,10 @@ window.__ModuleLoader__.load({
 
     function isPiCall(owner) {
       if (DIRECT_KEYS.includes(owner.toolName)) return true
-      if (owner.phase === 'result') return typeof owner.block?.meta?.piVersion === 'string' && owner.block.meta.piVersion.length > 0
+      if (owner.phase === 'result') {
+        if (owner.block?.isError && DSH_FS_ENVELOPE_TOOLS.has(owner.toolName) && resultText(owner.block).includes(DSH_FS_ERROR_PREFIX)) return true
+        return typeof owner.block?.meta?.piVersion === 'string' && owner.block.meta.piVersion.length > 0
+      }
       const args = owner.block?.args
       if (!args) return false
       if (owner.toolName === 'edit' || owner.toolName === 'write' || owner.toolName === 'read') {
@@ -407,6 +410,20 @@ window.__ModuleLoader__.load({
       return { cleaned: kept.join('\n'), commits, errors }
     }
 
+    function receiptTitle(commit, lang) {
+      if (typeof commit?.title !== 'string' || !commit.title) return ''
+      const isZh = lang?.startsWith('zh')
+      const verb = {
+        created: isZh ? '已创建' : 'Created',
+        completed: isZh ? '已完成' : 'Completed',
+        moved: isZh ? '已移至' : 'Moved to',
+        renamed: isZh ? '已更名' : 'Renamed',
+        updated: isZh ? '已更新' : 'Updated',
+      }[commit.change]
+      const id = commit.identifier || commit.id
+      return [verb, commit.stageName, id, commit.title === id ? '' : commit.title].filter(Boolean).join(' · ')
+    }
+
     function formatDshFsCommit(commit, lang, t) {
       if (!commit || typeof commit !== 'object') return ''
       const id = typeof commit.id === 'string' && commit.id ? commit.id
@@ -415,6 +432,8 @@ window.__ModuleLoader__.load({
           : typeof commit.safeId === 'string' && commit.safeId ? commit.safeId : ''
       const ver = Number.isInteger(commit.version) ? commit.version
         : Number.isInteger(commit.rev) ? commit.rev : null
+      const title = receiptTitle(commit, lang)
+      if (title) return [title, ver === null ? '' : `v${ver}`, commit.renamedFrom ? `← ${[commit.renamedFrom, commit.previousTitle].filter(Boolean).join(' · ')}` : ''].filter(Boolean).join(' · ')
       if (id && ver !== null) return `${id} · v${ver}`
       if (ver !== null) return `rev ${ver}`
       if (id) return id
@@ -597,13 +616,16 @@ window.__ModuleLoader__.load({
       const visibleText = envelopes.errors.length > 0
         ? formatDshFsErrorBody(envelopes.errors, envelopes.cleaned, t)
         : envelopes.cleaned
-      const commitPill = state === 'ok' && envelopes.commits.length > 0
-        ? (() => {
-            const label = formatDshFsCommit(envelopes.commits[0], resolvedLang, t)
-            if (!label) return ''
-            return envelopes.commits.length > 1 ? `${label} +${envelopes.commits.length - 1}` : label
-          })()
-        : ''
+      const nested = toolName === 'codemode' && block?.subCalls?.map(call => !call.isError && call.meta?.dshFsCommit).filter(Boolean)
+      const commits = nested?.length ? nested : state === 'ok' && !envelopes.errors.length
+        ? meta.dshFsCommit ? [meta.dshFsCommit] : envelopes.commits : []
+      const receipts = commits.map(item => formatDshFsCommit(item, resolvedLang, t)).filter(Boolean)
+      const receipt = commits[0]
+      const entity = toolName !== 'codemode' && receiptTitle(receipt, resolvedLang)
+      const version = receipt?.version ?? receipt?.rev
+      const commitPill = [entity ? (Number.isInteger(version) ? `v${version}` : '') : receipts[0],
+        receipts.length > 1 ? `+${receipts.length - 1}` : ''].filter(Boolean).join(' ')
+      const receiptTip = receipts.join('\n')
       const labels = React.useMemo(() => convLabels(ct), [ct])
 
       const path = typeof file?.path === 'string' ? file.path
@@ -658,7 +680,7 @@ window.__ModuleLoader__.load({
         }
       }, [subCalls, t])
       const codemodeDiffStat = steps?.diffStat
-      const proposedDiffs = toolName === 'edit' && state === 'error' && !diffs
+      const proposedDiffs = toolName === 'edit' && state === 'error' && !diffs && !envelopes.errors.length
         ? proposedEditDiffs(args, displayPathLabel(path || 'edit', cwd, home, resolvedLang))
         : null
       const diffOmittedNote = toolName === 'write' && typeof meta.diffOmitted === 'string'
@@ -727,7 +749,7 @@ window.__ModuleLoader__.load({
       const settledWithCue = state === 'error' || state === 'stopped'
       const isFileTool = (toolName === 'edit' || toolName === 'write' || toolName === 'read') && Boolean(path) && !settledWithCue
       const hasBody = state !== 'preparing' && Boolean(
-        diffs || proposedDiffs || diffOmittedNote || readLines || images?.length || searchMatches || searchPaths || (toolName === 'bash' && (commandInput || text))
+        receipts.length || diffs || proposedDiffs || diffOmittedNote || readLines || images?.length || searchMatches || searchPaths || (toolName === 'bash' && (commandInput || text))
         || codeInput || queryInput || loaded.length || typeof details.diff === 'string' || visibleText,
       )
       const open = expanded && hasBody
@@ -735,7 +757,10 @@ window.__ModuleLoader__.load({
         ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path, ...(line ? { line } : {}) } }))
         : undefined
 
-      const fileTip = isFileTool ? `${t('open')}: ${path}${line ? `:${line}` : ''}` : ''
+      const fileLabel = isFileTool && displayPathLabel(path, cwd, home, resolvedLang)
+      const documentTitle = meta.documentTitle || (toolName === 'read' && /\/\.dsh\/fs\/(board\/tasks|memorials)\//.test(path)
+        ? /^---\r?\n(?:(?!---)[^\n]*\n)*?title:[ \t]*["']?([^\n\r]+?)["']?\r?$/m.exec(text)?.[1] : '')
+      const fileTip = isFileTool ? [receiptTip || documentTitle, `${t('open')}: ${path}${line ? `:${line}` : ''}`].filter(Boolean).join('\n') : ''
       const fileButton = isFileTool ? h('button', {
         type: 'button',
         className: 'pi-tools-file',
@@ -746,7 +771,7 @@ window.__ModuleLoader__.load({
           if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
           fileContextProps?.onKeyDown?.(event)
         },
-      }, h(TextShimmer, null, `${displayPathLabel(path, cwd, home, resolvedLang)}${line && toolName !== 'write' ? `:${line}` : ''}`)) : null
+      }, h(TextShimmer, null, entity || [`${fileLabel}${line && toolName !== 'write' ? `:${line}` : ''}`, documentTitle].filter(Boolean).join(' · '))) : null
 
       const collapsedContent = state === 'preparing' ? null : h(React.Fragment, null,
         isFileTool ? h(React.Fragment, null,
@@ -762,7 +787,7 @@ window.__ModuleLoader__.load({
         readNote && !open ? h(React.Fragment, null,
           h('span', { className: 'pi-tools-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
           h('span', { className: 'pi-tools-summary', title: readNote }, readNote)) : null,
-        !settledWithCue && commitPill ? h(Tag, { tone: 'neutral', className: 'pi-tools-commit-tag', title: commitPill }, commitPill) : null,
+        !settledWithCue && commitPill ? h(Tag, { tone: 'neutral', className: 'pi-tools-commit-tag', title: receiptTip }, commitPill) : null,
         !settledWithCue && kb !== null ? h(TextShimmer, { className: 'pi-tools-suffix' }, t('streamingKb', { kb })) : null,
         !settledWithCue && totals && state === 'ok' ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
           h('span', { className: 'pi-tools-diff-added' }, `+${totals.added}`), ' ',
@@ -868,6 +893,7 @@ window.__ModuleLoader__.load({
         collapsedContent,
       },
       open ? h('div', { className: 'pi-tools-body' },
+        receipts.length > 1 || receipt?.renamedFrom || settledWithCue ? receipts.map((item, key) => h('div', { key, className: 'pi-tools-note' }, item)) : null,
         body,
         inspect ? h(InspectButton, { label: t('inspect'), onClick: inspect }) : null) : null))
     }
@@ -1137,7 +1163,7 @@ window.__ModuleLoader__.load({
           key: section.id, rows: section.tools, selected: selectedSet, disabled: locked, onChange: setMany,
           label: h(React.Fragment, null,
             h('span', { className: 'pi-tools-section-family', 'aria-hidden': true }, t(section.family)),
-            h('span', { className: 'pi-tools-section-label' }, section.label),
+            h('span', { className: 'pi-tools-section-label', title: section.label }, section.label),
             h('span', { className: 'pi-tools-section-count' }, t('sectionCount', { selected: count, total: section.tools.length }))),
         })
       }
@@ -1469,7 +1495,7 @@ window.__ModuleLoader__.load({
 @media(prefers-reduced-motion:reduce){.pi-tools-section-chevron,.pi-tools-proposed-chev{transition:none}}
 @media(max-width:600px){.pi-tools-options-count{margin-left:0;flex-basis:100%}.pi-tools-option-label.pi-tools-option-label{padding-left:12px}.pi-tools-section-family{display:none}.pi-tools-options-list{max-height:min(46dvh,520px)}}
 .pi-tools-card[data-pi-tool=codemode]{container-type:inline-size}
-@container(max-width:460px){.pi-tools-card[data-pi-tool=codemode] .pi-tools-suffix{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}}
+@container(max-width:460px){.pi-tools-card[data-pi-tool=codemode] .pi-tools-suffix{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
 @media(pointer:coarse){.pi-tools-check-wrap{min-width:44px;min-height:44px;margin:0 0 0 -10px}.pi-tools-section-toggle,.pi-tools-simple-row.pi-tools-simple-row{min-height:44px}.pi-tools-option-label.pi-tools-option-label{min-height:44px;padding-top:8px;padding-bottom:8px}.pi-tools-options-filter input{font-size:16px}}
 ` },
     },

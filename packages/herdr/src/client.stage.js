@@ -141,7 +141,24 @@ window.__ModuleLoader__.load({
       viewOutput: 'Output',
       closePane: 'Close pane',
       cancel: 'Cancel',
-      clearFinished: 'Remove all',
+      clearFinished: 'Review removal ({n})',
+      confirmRemoval: 'Remove {n} records',
+      removeWarning: 'Remove these finished terminals? Their saved output will no longer be available. Active terminals are not affected.',
+      cleanupResult: '{ok} removed · {failed} failed',
+      retryFailed: 'Retry failed ({n})',
+      cleanupTitle: 'Remove finished terminals',
+      removedRecords: 'Removed records',
+      cleanupBusy: 'Removing records…',
+      targetChanged: 'The target changed or is no longer available. Check the terminal list.',
+      endWarning: 'Ending this terminal interrupts its running processes. To keep them running, close only the view.',
+      endTitle: 'End terminal?',
+      unknownCwd: 'Unknown directory',
+      sendingTo: 'Send to {target}',
+      screenLabel: 'Screen output',
+      screenClipped: 'Only the latest output was returned.',
+      truncated: 'Showing the first 4000 characters',
+      showFull: 'Show full text',
+      showLess: 'Show less',
       reattach: 'Reattach',
       emptyScreen: 'No output yet.',
       emptyStageTitle: 'No active terminals',
@@ -215,7 +232,24 @@ window.__ModuleLoader__.load({
       viewOutput: '查看输出',
       closePane: '关闭分栏',
       cancel: '取消',
-      clearFinished: '清空记录',
+      clearFinished: '核对清理范围（{n}）',
+      confirmRemoval: '移除 {n} 条记录',
+      removeWarning: '移除以下已结束终端后，将无法再查看留存的输出。运行中的终端不受影响。',
+      cleanupResult: '成功移除 {ok} 条，失败 {failed} 条',
+      retryFailed: '仅重试失败项（{n}）',
+      cleanupTitle: '清理已结束终端',
+      removedRecords: '已移除记录',
+      cleanupBusy: '正在移除记录…',
+      targetChanged: '目标已变化或不可用，请重新核对终端列表。',
+      endWarning: '结束终端会中断其中正在运行的进程。若要保留进程，请只关闭视图。',
+      endTitle: '结束终端？',
+      unknownCwd: '目录未知',
+      sendingTo: '发送至 {target}',
+      screenLabel: '屏幕输出',
+      screenClipped: '仅返回了最近的输出。',
+      truncated: '仅显示前 4000 个字符',
+      showFull: '显示全文',
+      showLess: '收起全文',
       reattach: '重新连接',
       emptyScreen: '暂无输出。',
       emptyStageTitle: '暂无活跃终端',
@@ -301,8 +335,8 @@ window.__ModuleLoader__.load({
 
       const menuRowLabel = (main, sub) => (sub
         ? h('span', { className: 'hrd-mi-row' },
-          h('span', { className: 'hrd-mi-main' }, main),
-          h('span', { className: 'hrd-mi-sub' }, sub))
+          h('span', { className: 'hrd-mi-main', title: main }, main),
+          h('span', { className: 'hrd-mi-sub', title: sub }, sub))
         : main)
 
       const buildTerminalMenuItems = (snap, t, opts = {}) => {
@@ -391,30 +425,77 @@ window.__ModuleLoader__.load({
               : h('pre', { className: 'hrd-reader-pre' }, lines || t('emptyScreen')))
       }
 
-      function MobileCommandDock({ terminalAddr, word, t, onToast }) {
-        const [draft, setDraft] = React.useState('')
-        const [sending, setSending] = React.useState(false)
-        const [interrupting, setInterrupting] = React.useState(false)
 
-        React.useEffect(() => {
-          setDraft('')
-        }, [terminalAddr])
-
-        const sendText = () => {
-          const text = draft.trim()
-          if (!text || !terminalAddr || sending) return
-          setSending(true)
-          const params = word === 'blocked'
-            ? { terminal: terminalAddr, text, force: true }
-            : { terminal: terminalAddr, text }
-          store.rpc('terminal.send', params).then(() => {
-            setDraft('')
-            setSending(false)
-          }, e => {
-            setSending(false)
-            onToast?.(e?.message || t('actionFailed'), 'error')
-          })
+      const drafts = new Map()
+      const draftListeners = new Set()
+      store.subscribe(() => {
+        if (!drafts.size) return
+        const state = store.getSnapshot()
+        if (!state.isReady) return
+        for (const [addr, entry] of drafts) {
+          const term = state.terminalsByAddr.get(addr)
+          if (!term || term.state === 'finished' || term.machine !== entry.machine || state.restartSeqByAddr[addr] !== entry.restart) drafts.delete(addr)
         }
+      })
+      const subscribeDrafts = fn => {
+        draftListeners.add(fn)
+        return () => draftListeners.delete(fn)
+      }
+      const publishDraft = (addr, entry) => {
+        if (entry.text || entry.sending) drafts.set(addr, entry)
+        else drafts.delete(addr)
+        for (const fn of draftListeners) fn()
+      }
+      const targetLabel = (term, t) => {
+        const title = terminalTitle(term)
+        return [term?.machine || t('localMachine'), title, title !== term?.addr && term?.addr].filter(Boolean).join(' · ')
+      }
+
+      function useCommandDraft(term, t) {
+        const addr = term?.addr
+        const snap = useSnap()
+        const machine = term?.machine
+        const restart = snap.restartSeqByAddr[addr]
+        const entry = React.useSyncExternalStore(subscribeDrafts, () => {
+          const record = drafts.get(addr)
+          return record?.machine === machine && record?.restart === restart ? record : undefined
+        })
+        const draft = entry?.text || ''
+        const sending = Boolean(entry?.sending)
+        const ready = snap.isReady && term && term.state !== 'finished'
+        const setDraft = text => publishDraft(addr, { machine, restart, text, sending: drafts.get(addr)?.sending })
+        const send = async () => {
+          const current = store.getSnapshot()
+          const target = current.terminalsByAddr.get(addr)
+          const text = draft.trim()
+          if (!text || sending || drafts.get(addr) !== entry) return
+          if (!current.isReady || !target || target.state === 'finished' || target.machine !== machine || current.restartSeqByAddr[addr] !== restart) {
+            store.toast(t('targetChanged'), 'error')
+            return
+          }
+          const submitted = { ...entry, sending: true }
+          publishDraft(addr, submitted)
+          let sent = false
+          try {
+            await store.rpc('terminal.send', { terminal: addr, text, ...(statusWord(target) === 'blocked' ? { force: true } : {}) })
+            sent = true
+          } catch (e) {
+            store.toast(`${targetLabel(term, t)}: ${e?.message || t('actionFailed')}`, 'error')
+          } finally {
+            const latest = drafts.get(addr)
+            if (latest?.machine === machine && latest.restart === restart) {
+              publishDraft(addr, { ...latest, sending: false, text: sent && latest === submitted ? '' : latest.text })
+            }
+          }
+          return sent
+        }
+        return { draft, setDraft, sending, send, ready }
+      }
+
+      function MobileCommandDock({ term, t, onToast }) {
+        const terminalAddr = term.addr
+        const { draft, setDraft, sending, send: sendText, ready } = useCommandDraft(term, t)
+        const [interrupting, setInterrupting] = React.useState(false)
 
         const sendKeys = keys => {
           if (!terminalAddr) return
@@ -436,6 +517,7 @@ window.__ModuleLoader__.load({
         }
 
         return h('div', { className: 'hrd-mobile-dock' },
+          h('div', { className: 'hrd-field-label hrd-review', role: 'status' }, t('sendingTo', { target: targetLabel(term, t) })),
           h('div', { className: 'hrd-key-strip', role: 'toolbar', 'aria-label': t('quickKeys') },
             ...MOBILE_KEYS.map(item => h('button', {
               key: item.id,
@@ -451,13 +533,13 @@ window.__ModuleLoader__.load({
             }, interrupting ? t('interrupting') : t('interrupt'))),
           h('div', { className: 'hrd-send-row' },
             h(Input, {
-              className: 'hrd-input hrd-send-input-wrap',
+              key: terminalAddr, className: 'hrd-input hrd-send-input-wrap',
               value: draft,
               placeholder: t('sendPlaceholder'),
               'aria-label': t('sendPlaceholder'),
               onChange: e => setDraft(e.target.value),
               onKeyDown: e => {
-                if (e.isComposing || e.keyCode === 229) return
+                if (e.repeat || e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   sendText()
@@ -468,7 +550,7 @@ window.__ModuleLoader__.load({
               size: 'md',
               variant: 'primary',
               className: 'hrd-send-btn',
-              disabled: sending || !draft.trim(),
+              disabled: !ready || sending || !draft.trim(),
               onClick: sendText,
               'aria-label': t('send'),
             }, h(IconSendOutlineRegular, { size: 15 }))))
@@ -561,10 +643,10 @@ window.__ModuleLoader__.load({
                 className: 'hrd-pane-picker',
                 onClick: e => { e.stopPropagation(); setPickerOpen(v => !v) },
               },
-              h('span', { className: 'hrd-pane-title' }, titleLabel),
+              h('span', { className: 'hrd-pane-title', title: titleLabel }, titleLabel),
               h(IconChevronDownOutlineRegular, { size: 12 })),
             })
-            : h('span', { className: 'hrd-pane-title' }, titleLabel)
+            : h('span', { className: 'hrd-pane-title', title: titleLabel }, titleLabel)
 
           return h('div', { className: 'hrd-pane-bar' },
             h('span', { className: statusDotClass(word) }),
@@ -596,7 +678,7 @@ window.__ModuleLoader__.load({
         const renderOverlayStrip = () => {
           if (isFinished) {
             return h('div', { className: 'hrd-pane-strip', role: 'status' },
-              h('span', { className: 'hrd-pane-strip-text' }, formatFinishedSummary(term, t)),
+              h('span', { className: 'hrd-pane-strip-text', title: formatFinishedSummary(term, t) }, formatFinishedSummary(term, t)),
               h('div', { className: 'hrd-pane-strip-actions' },
                 onToggleTextMode
                   ? h(Button, { size: 'sm', variant: 'outline', onClick: () => onToggleTextMode(true) }, t('viewPlainText'))
@@ -609,7 +691,7 @@ window.__ModuleLoader__.load({
           }
           if (streamErr) {
             return h('div', { className: 'hrd-pane-strip hrd-pane-strip-err', role: 'alert' },
-              h('span', { className: 'hrd-pane-strip-text' }, streamErr),
+              h('span', { className: 'hrd-pane-strip-text', title: streamErr }, streamErr),
               h('div', { className: 'hrd-pane-strip-actions' },
                 h(Button, { size: 'sm', variant: 'outline', onClick: () => { setStreamErr(''); setClosedReason(null); setRetryKey(n => n + 1) } }, t('retry')),
                 onToggleTextMode
@@ -636,7 +718,7 @@ window.__ModuleLoader__.load({
         } else if (isFinished && !hadLiveAttach) {
           body = h(React.Fragment, null,
             h('div', { className: 'hrd-pane-strip', role: 'status' },
-              h('span', { className: 'hrd-pane-strip-text' }, formatFinishedSummary(term, t)),
+              h('span', { className: 'hrd-pane-strip-text', title: formatFinishedSummary(term, t) }, formatFinishedSummary(term, t)),
               h('div', { className: 'hrd-pane-strip-actions' },
                 h(Button, { size: 'sm', variant: 'ghost', disabled: removing, onClick: removeThis }, t('remove')))),
             h(PlainTextReader, { terminalAddr, t }))
@@ -810,10 +892,7 @@ window.__ModuleLoader__.load({
             store.rpc('terminal.rm', { terminal: addr }).catch(e => store.toast(e?.message || t('actionFailed'), 'error'))
             return
           }
-          store.rpc('terminal.kill', { terminal: addr }).then(() => {
-            store.onTerminalKilled(addr)
-            store.toast(t('terminalEnded'))
-          }, e => store.toast(e?.message || t('actionFailed'), 'error'))
+          store.openModal({ kind: 'end', term: focusedTerm })
         }
 
         const startCore = () => {
@@ -911,7 +990,7 @@ window.__ModuleLoader__.load({
             },
             h('span', { className: statusDotClass(word) }),
             focusedTerm.machine ? h(Tag, { tone: 'outline' }, focusedTerm.machine) : null,
-            h('span', { className: 'hrd-stage-title' }, terminalTitle(focusedTerm)),
+            h('span', { className: 'hrd-stage-title', title: terminalTitle(focusedTerm) }, terminalTitle(focusedTerm)),
             switcherItems.length > 0 ? h(IconChevronDownOutlineRegular, { size: 13 }) : null),
           })
           : h('span', { className: 'hrd-stage-title' }, t('stageTitle'))
@@ -1091,7 +1170,7 @@ window.__ModuleLoader__.load({
           word === 'blocked' && detail
             ? h('div', { className: 'hrd-status-note', role: 'status' },
               h('span', { className: statusDotClass('blocked') }),
-              h('span', { className: 'hrd-status-note-text' }, detail))
+              h('span', { className: 'hrd-status-note-text', title: detail }, detail))
             : null,
           activeAddr
             ? h('div', { className: `hrd-canvas${secondaryAddr ? ' hrd-canvas-split' : ''}` },
@@ -1147,10 +1226,10 @@ window.__ModuleLoader__.load({
                 onClick: () => store.openPeek(child.addr),
               },
               h('span', { className: statusDotClass(statusWord(child)) }),
-              h('span', { className: 'hrd-child-name' }, terminalTitle(child)))))
+              h('span', { className: 'hrd-child-name', title: terminalTitle(child) }, terminalTitle(child)))))
             : null,
           (isNarrow || isCoarse) && focusedAddr && !focusedFinished && !focusedTextMode
-            ? h(MobileCommandDock, { terminalAddr: focusedAddr, word, t, onToast: store.toast })
+            ? h(MobileCommandDock, { term: focusedTerm, t, onToast: store.toast })
             : null)
       }
 
@@ -1249,10 +1328,10 @@ window.__ModuleLoader__.load({
                   className: 'hrd-pane-picker',
                   onClick: () => setPickerOpen(v => !v),
                 },
-                h('span', { className: 'hrd-pane-title' }, terminalTitle(term) || targetAddr || t('stageTitle')),
+                h('span', { className: 'hrd-pane-title', title: terminalTitle(term) || targetAddr || t('stageTitle') }, terminalTitle(term) || targetAddr || t('stageTitle')),
                 h(IconChevronDownOutlineRegular, { size: 12 })),
               })
-              : h('span', { className: 'hrd-pane-title' }, terminalTitle(term) || targetAddr || t('stageTitle')),
+              : h('span', { className: 'hrd-pane-title', title: terminalTitle(term) || targetAddr || t('stageTitle') }, terminalTitle(term) || targetAddr || t('stageTitle')),
             targetAddr && term
               ? h('div', { className: 'hrd-stage-actions' },
                 !isFinished
@@ -1313,18 +1392,17 @@ window.__ModuleLoader__.load({
                   h(IconPlusOutlineRegular, { size: 14 }),
                   h('span', null, t('quickShell')))),
           (isCoarse || isNarrow) && targetAddr && term && !isFinished && !textMode
-            ? h(MobileCommandDock, { terminalAddr: targetAddr, word, t, onToast: store.toast })
+            ? h(MobileCommandDock, { term, t, onToast: store.toast })
             : null)
       }
 
       function HerdrPeekModal({ terminalAddr, onClose }) {
         const t = useT()
         const snap = useSnap()
-        const [draft, setDraft] = React.useState('')
-        const [sending, setSending] = React.useState(false)
         const [textMode, setTextMode] = React.useState(false)
         const [removing, setRemoving] = React.useState(false)
         const term = snap.terminalsByAddr.get(terminalAddr) || null
+        const { draft, setDraft, sending, send, ready } = useCommandDraft(term, t)
         const word = statusWord(term)
         const detail = statusDetail(term)
         const isFinished = term?.state === 'finished'
@@ -1335,25 +1413,11 @@ window.__ModuleLoader__.load({
         }, [terminalAddr, word])
 
         React.useEffect(() => {
-          setDraft('')
           setTextMode(false)
         }, [terminalAddr])
 
-        const sendReply = () => {
-          const text = draft.trim()
-          if (!text || sending || isFinished) return
-          setSending(true)
-          const params = word === 'blocked'
-            ? { terminal: terminalAddr, text, force: true }
-            : { terminal: terminalAddr, text }
-          store.rpc('terminal.send', params).then(() => {
-            setDraft('')
-            setSending(false)
-            store.toast(t('sentToTerminal'))
-          }, e => {
-            setSending(false)
-            store.toast(e?.message || t('actionFailed'), 'error')
-          })
+        const sendReply = async () => {
+          if (await send()) store.toast(t('sentToTerminal'))
         }
 
         const sendQuickKey = keys => {
@@ -1437,26 +1501,144 @@ window.__ModuleLoader__.load({
                 : null,
               h('div', { className: 'hrd-send-row' },
                 h(Input, {
-                  className: 'hrd-input hrd-send-input-wrap',
+                  key: terminalAddr, className: 'hrd-input hrd-send-input-wrap',
                   value: draft,
                   placeholder: t('peekSendPlaceholder'),
                   'aria-label': t('peekSendPlaceholder'),
                   onChange: e => setDraft(e.target.value),
                   onKeyDown: e => {
-                    if (e.isComposing || e.keyCode === 229) return
+                    if (e.repeat || e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault()
                       sendReply()
                     }
                   },
                 }),
-                h(Button, { size: 'md', variant: 'primary', disabled: sending || !draft.trim() || !snap.isReady, onClick: sendReply },
+                h(Button, { size: 'md', variant: 'primary', disabled: !ready || sending || !draft.trim(), onClick: sendReply },
                   h(IconSendOutlineRegular, { size: 14 }),
                   h('span', null, t('send')))))
             : null))
       }
 
       function HerdrManageModal({ modal, onClose }) {
+        return modal.kind === 'end'
+          ? h(EndTerminalModal, { key: modal.term.addr, modal, onClose })
+          : h(ManageForm, { modal, onClose })
+      }
+
+      const cwdOf = term => term?.foreground?.cwd || term?.cwd || ''
+      function EndTerminalModal({ modal, onClose }) {
+        const t = useT()
+        const snap = useSnap()
+        const { term, restart, epoch } = modal
+        const inFlight = React.useRef(false)
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState('')
+
+        const valid = state => {
+          const current = state.terminalsByAddr.get(term.addr)
+          return state.isReady && state.readyEpoch === epoch && state.restartSeqByAddr[term.addr] === restart
+            && current && current.state !== 'finished' && current.machine === term.machine && cwdOf(current) === cwdOf(term)
+        }
+        const confirm = async () => {
+          const current = store.getSnapshot()
+          if (inFlight.current || current.modal !== modal || !valid(current)) return
+          inFlight.current = true
+          setBusy(true)
+          setError('')
+          try {
+            await store.rpc('terminal.kill', { terminal: term.addr })
+            store.onTerminalKilled(term.addr)
+            if (store.getSnapshot().modal === modal) onClose()
+            store.toast(t('terminalEnded'))
+          } catch (e) {
+            inFlight.current = false
+            setBusy(false)
+            setError(e?.message || t('actionFailed'))
+          }
+        }
+        return h(Modal, {
+          open: true,
+          title: t('endTitle'),
+          className: 'hrd-modal hrd-manage-modal',
+          contentClassName: 'hrd-manage-content',
+          closeLabel: t('cancel'),
+          onClose: () => { if (!inFlight.current) onClose() },
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, { variant: 'danger', disabled: busy || !valid(snap), onClick: confirm }, t('endTerminal'))),
+        },
+        h('div', { className: 'hrd-form hrd-review' },
+          h('strong', null, targetLabel(term, t)),
+          h('div', null, cwdOf(term) || t('unknownCwd')),
+          h('div', null, t('endWarning')),
+          !busy && (!valid(snap) || error)
+            ? h('p', { className: 'hrd-error-text', role: 'alert' }, !valid(snap) ? t('targetChanged') : error)
+            : null))
+      }
+
+      function CleanupModal({ targets, onClose }) {
+        const t = useT()
+        const snap = useSnap()
+        const inFlight = React.useRef(false)
+        const [busy, setBusy] = React.useState(false)
+        const [results, setResults] = React.useState(null)
+        const pending = results ? results.filter(row => row.error) : targets
+        const removed = results?.filter(row => !row.error) || []
+        const run = async () => {
+          if (inFlight.current || !pending.length || !store.getSnapshot().isReady) return
+          inFlight.current = true
+          setBusy(true)
+          const settled = await Promise.allSettled(pending.map(async item => {
+            const state = store.getSnapshot()
+            const current = state.terminalsByAddr.get(item.addr)
+            if (!state.isReady || current?.state !== 'finished' || current.machine !== item.machine
+              || state.restartSeqByAddr[item.addr] !== item.restart) throw new Error(t('targetChanged'))
+            return store.rpc('terminal.rm', { terminal: item.addr })
+          }))
+          const attempts = new Map(pending.map((item, i) => {
+            const result = settled[i]
+            const error = result.status === 'rejected' ? result.reason?.message || String(result.reason || t('actionFailed')) : ''
+            return [item.addr, { ...item, error }]
+          }))
+          setResults((results || targets).map(row => attempts.get(row.addr) || row))
+          inFlight.current = false
+          setBusy(false)
+        }
+        const grouped = new Map()
+        for (const row of pending) {
+          if (!grouped.has(row.machine)) grouped.set(row.machine, [])
+          grouped.get(row.machine).push(row)
+        }
+        return h(Modal, {
+          open: true,
+          title: t('cleanupTitle'),
+          closeLabel: t('close'),
+          className: 'hrd-modal hrd-manage-modal',
+          contentClassName: 'hrd-manage-content',
+          onClose: () => { if (!inFlight.current) onClose() },
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: onClose }, t(results ? 'close' : 'cancel')),
+            pending.length ? h(Button, {
+              variant: 'danger', disabled: busy || !snap.isReady, onClick: run,
+            }, t(results ? 'retryFailed' : 'confirmRemoval', { n: pending.length })) : null),
+        }, h('div', { className: 'hrd-form hrd-review' },
+          h('div', { role: 'status' }, busy ? t('cleanupBusy') : results
+            ? t('cleanupResult', { ok: targets.length - pending.length, failed: pending.length })
+            : t('removeWarning')),
+          !snap.isReady ? h('div', { className: 'hrd-error-text' }, t('bridgeReconnecting')) : null,
+          removed.length ? h(ToolDisclosure, {
+            title: t('removedRecords'),
+            text: removed.map(row => targetLabel({ ...row, name: row.title }, t)).join('\n'),
+          }) : null,
+          ...Array.from(grouped, ([machine, rows]) => h('div', { key: machine, className: 'hrd-field' },
+            h('strong', null, machine || t('localMachine'), ' (', rows.length, ')'),
+            ...rows.map(row => h('div', { key: row.addr },
+              row.title === row.addr ? row.addr : `${row.title} · ${row.addr}`,
+              row.error ? h('div', { className: 'hrd-error-text' }, row.error) : null))))))
+      }
+
+      function ManageForm({ modal, onClose }) {
         const t = useT()
         const snap = useSnap()
         const workspaces = readWorkspaces()
@@ -1480,6 +1662,7 @@ window.__ModuleLoader__.load({
         const [err, setErr] = React.useState('')
         const [focusIdx, setFocusIdx] = React.useState(-1)
         const manageBodyRef = React.useRef(null)
+        const [cleanup, setCleanup] = React.useState(null)
 
         const activeListLen = tab === 'machines' ? snap.machines.length : (tab === 'finished' ? snap.finishedTerminals.length : 0)
         React.useEffect(() => {
@@ -1492,7 +1675,7 @@ window.__ModuleLoader__.load({
         }, [focusIdx])
 
         React.useEffect(() => {
-          if (typeof window === 'undefined' || tab === 'new') return undefined
+          if (typeof window === 'undefined' || cleanup || tab === 'new') return undefined
           const onManageKeyDown = e => {
             if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
             if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
@@ -1538,7 +1721,7 @@ window.__ModuleLoader__.load({
           }
           window.addEventListener('keydown', onManageKeyDown)
           return () => window.removeEventListener('keydown', onManageKeyDown)
-        }, [tab, activeListLen, focusIdx, snap.finishedTerminals, snap.machines, onClose])
+        }, [cleanup, tab, activeListLen, focusIdx, snap.finishedTerminals, snap.machines, onClose])
 
         const selectMachine = nextMachine => {
           setMachine(nextMachine)
@@ -1654,13 +1837,17 @@ window.__ModuleLoader__.load({
           )
         }
 
-        const removeAllFinished = () => {
-          if (busyKey || snap.finishedTerminals.length === 0) return
-          setBusyKey('rmf:all')
+        if (cleanup) return h(CleanupModal, { targets: cleanup, onClose: () => setCleanup(null) })
+
+        const reviewCleanup = () => {
+          if (busyKey || !snap.finishedTerminals.length) return
           setErr('')
-          Promise.allSettled(snap.finishedTerminals.map(item => store.rpc('terminal.rm', { terminal: item.addr }))).then(() => {
-            setBusyKey('')
-          })
+          setCleanup(snap.finishedTerminals.map(term => ({
+            addr: term.addr,
+            title: terminalTitle(term),
+            machine: term.machine,
+            restart: snap.restartSeqByAddr[term.addr],
+          })))
         }
 
         const machineMenuItems = [
@@ -1722,7 +1909,8 @@ window.__ModuleLoader__.load({
               h(Button, { variant: 'primary', disabled: busy || !snap.isReady, onClick: submitNew }, t('launch')))
             : h(React.Fragment, null,
               tab === 'finished' && snap.finishedTerminals.length > 1
-                ? h(Button, { variant: 'outline', disabled: Boolean(busyKey), onClick: removeAllFinished }, t('clearFinished'))
+                ? h(Button, { variant: 'outline', disabled: Boolean(busyKey) || !snap.isReady, onClick: reviewCleanup },
+                  t('clearFinished', { n: snap.finishedTerminals.length }))
                 : null,
               h(Button, { variant: 'outline', onClick: onClose }, t('close'))),
         },
@@ -1760,7 +1948,7 @@ window.__ModuleLoader__.load({
                       className: 'hrd-picker-btn',
                       onClick: () => setMachineMenuOpen(v => !v),
                     },
-                    h('span', { className: 'hrd-picker-text' }, machine || t('localMachine')),
+                    h('span', { className: 'hrd-picker-text', title: machine || t('localMachine') }, machine || t('localMachine')),
                     h(IconChevronDownOutlineRegular, { size: 14 })),
                   }))
                 : null,
@@ -1782,7 +1970,7 @@ window.__ModuleLoader__.load({
                       className: 'hrd-picker-btn',
                       onClick: () => setTplMenuOpen(v => !v),
                     },
-                    h('span', { className: 'hrd-picker-text' }, template || t('noTemplate')),
+                    h('span', { className: 'hrd-picker-text', title: template || t('noTemplate') }, template || t('noTemplate')),
                     h(IconChevronDownOutlineRegular, { size: 14 })),
                   }))
                 : null,
@@ -1834,8 +2022,8 @@ window.__ModuleLoader__.load({
                     ...snap.machines.map((m, idx) => h('div', { key: m.name, 'data-hrd-idx': idx, 'data-focus': focusIdx === idx ? 'true' : undefined, className: 'hrd-list-row', onClick: () => setFocusIdx(idx) },
                       h('span', { className: m.connected ? 'hrd-dot hrd-dot-done' : 'hrd-dot hrd-dot-muted' }),
                       h('div', { className: 'hrd-list-main' },
-                        h('span', { className: 'hrd-list-title' }, m.name),
-                        h('span', { className: 'hrd-list-sub' }, m.target || m.host || '')),
+                        h('span', { className: 'hrd-list-title', title: m.name }, m.name),
+                        h('span', { className: 'hrd-list-sub', title: m.target || m.host || '' }, m.target || m.host || '')),
                       !m.connected
                         ? h(Button, { size: 'sm', variant: 'outline', disabled: Boolean(busyKey), onClick: () => connectMachine(m.name) }, t('connect'))
                         : null,
@@ -1849,8 +2037,8 @@ window.__ModuleLoader__.load({
                       className: 'hrd-list-main-btn',
                       onClick: () => { onClose(); store.openPeek(item.addr) },
                     },
-                    h('span', { className: 'hrd-list-title' }, terminalTitle(item)),
-                    h('span', { className: 'hrd-list-sub' }, item.addr)),
+                    h('span', { className: 'hrd-list-title', title: terminalTitle(item) }, terminalTitle(item)),
+                    h('span', { className: 'hrd-list-sub', title: item.addr }, item.addr)),
                     typeof item.exit_code === 'number'
                       ? h(Tag, { tone: item.exit_code === 0 ? 'outline' : 'danger' }, t('exitCode', { code: item.exit_code }))
                       : null,
@@ -1858,7 +2046,57 @@ window.__ModuleLoader__.load({
                     h(Button, { size: 'sm', variant: 'ghost', className: 'hrd-tb-icon', disabled: Boolean(busyKey), onClick: () => removeFinished(item.addr), 'aria-label': t('remove') }, h(IconTrashOutlineRegular, { size: 14 })))))))
       }
 
-      return { HerdrStagePage, HerdrRightTabPanel, HerdrPeekModal, HerdrManageModal }
+      function ToolText({ text }) {
+        const t = useT()
+        const [full, setFull] = React.useState(false)
+        const preview = text.length > 4000 ? Array.from(text.slice(0, 8000)).slice(0, 4000).join('') : text
+        return h(React.Fragment, null,
+          h('pre', { className: 'hrd-tv-pre' }, full ? text : preview),
+          preview.length < text.length
+            ? h('div', { className: 'hrd-tv-actions' },
+              !full ? t('truncated') : null,
+              h(Button, { size: 'sm', variant: 'ghost', onClick: () => setFull(!full) }, t(full ? 'showLess' : 'showFull')))
+            : null)
+      }
+
+      function ToolDisclosure({ title, text }) {
+        const [open, setOpen] = React.useState(false)
+        return h(primitives.DisclosureRow, {
+          title, open, expandable: true, expandOnRowClick: true, onToggle: () => setOpen(value => !value),
+        }, open ? h(ToolText, { text }) : null)
+      }
+
+      function ToolDetails({ summary, addr, args, payload, rawText }) {
+        const t = useT()
+        const term = useSnap().terminalsByAddr.get(addr)
+        React.useEffect(() => {
+          if (addr) store.probeIfIdle()
+        }, [addr])
+        return h('div', { className: 'hrd-tv-body' },
+          h('div', null, summary),
+          payload?.cwd ? h('div', null, payload.cwd) : null,
+          Array.isArray(payload?.terminals) && payload.terminals.length ? h(ToolText, {
+            text: payload.terminals.map(row => [
+              targetLabel({ ...row, addr: row.address, name: row.name || row.title || row.foreground }, t),
+              row.cwd,
+              row.state === 'finished' ? formatFinishedSummary(row, t) : row.status,
+            ].filter(Boolean).join(' · ')).join('\n'),
+          }) : null,
+          term ? h('div', { className: 'hrd-tv-actions' },
+            term.state !== 'finished'
+              ? h(Button, { size: 'sm', variant: 'outline', onClick: () => store.dockInRightSidebar(addr) }, t('dockRight'))
+              : null,
+            h(Button, { size: 'sm', variant: 'outline', onClick: () => store.openPeek(addr) }, t('peek')),
+            h(Button, { size: 'sm', variant: 'outline', onClick: () => store.openInStage(addr) }, t('openFullStage'))) : null,
+          typeof payload?.screen === 'string' ? h('div', null,
+            h('div', { className: 'hrd-field-label' }, t('screenLabel')),
+            payload.truncated ? h('div', null, t('screenClipped')) : null,
+            h(ToolText, { text: payload.screen || t('emptyScreen') })) : null,
+          h(ToolDisclosure, { title: 'IN', text: JSON.stringify(args, null, 2) }),
+          rawText ? h(ToolDisclosure, { title: 'OUT', text: rawText }) : null)
+      }
+
+      return { HerdrStagePage, HerdrRightTabPanel, HerdrPeekModal, HerdrManageModal, ToolDetails }
     }
 
     return { createStageViews }
@@ -1875,7 +2113,7 @@ window.__ModuleLoader__.load({
 .hrd-stage-switcher{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0;height:28px;padding:0 8px 0 6px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;transition:background-color 120ms ease;-webkit-app-region:no-drag}
 .hrd-stage-switcher>svg,.hrd-pane-picker>svg{flex-shrink:0}
 .hrd-stage-switcher:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-stage-title{font:var(--dsw-font-s-14);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-stage-title{min-width:0;font:var(--dsw-font-s-14);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-stage-cwd{flex:0 1 auto;min-width:0;max-width:420px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease;-webkit-app-region:no-drag}
 .hrd-stage-cwd:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-stage-actions{display:flex;align-items:center;gap:4px;flex-shrink:0;-webkit-app-region:no-drag}
@@ -1887,8 +2125,8 @@ window.__ModuleLoader__.load({
 .hrd-banner-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .hrd-status-note{display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;flex-shrink:0}
 .hrd-status-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-canvas{display:grid;grid-template-columns:1fr;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;background:var(--dsw-alias-bg-base)}
-.hrd-canvas-split{grid-template-columns:1fr 1fr;gap:1px;background:var(--dsw-alias-border-l1)}
+.hrd-canvas{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;overflow:hidden;background:var(--dsw-alias-bg-base)}
+.hrd-canvas-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px;background:var(--dsw-alias-border-l1)}
 .hrd-pane{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);position:relative}
 .hrd-canvas-split .hrd-pane-active .hrd-pane-bar{box-shadow:inset 0 2px 0 0 var(--dsw-alias-state-business-primary)}
 .hrd-canvas-split .hrd-pane-active .hrd-pane-title{color:var(--dsw-alias-label-primary)}
@@ -1918,14 +2156,14 @@ window.__ModuleLoader__.load({
 .hrd-child-label{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);flex-shrink:0}
 .hrd-child-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;cursor:pointer;flex-shrink:0;transition:background-color 120ms ease}
 .hrd-child-chip:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-child-name{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-child-name{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-right-panel{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}
 .hrd-right-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 10px;box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}
 .hrd-right-bar .hrd-stage-actions{margin-left:auto}
 .hrd-reader{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}
 .hrd-reader-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-shrink:0}
 .hrd-reader-hint{font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
-.hrd-reader-actions{display:flex;align-items:center;gap:4px}
+.hrd-reader-actions{display:flex;align-items:center;gap:4px;flex:none}
 .hrd-reader-pre{flex:1 1 0;min-height:0;margin:0;padding:12px 14px;overflow:auto;font:var(--dsw-font-markdown-code-block-small);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text}
 .hrd-mobile-dock{display:flex;flex-direction:column;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
 .hrd-key-strip{display:flex;align-items:center;gap:6px;overflow-x:auto}
@@ -1949,6 +2187,8 @@ window.__ModuleLoader__.load({
 .hrd-peek-footer-controls{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
 .hrd-peek-keys{display:flex;align-items:center;gap:6px;overflow-x:auto}
 .hrd-peek-blocked-hint{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-state-warn-label)}
+.hrd-tv-body{display:flex;flex-direction:column;gap:6px;padding:4px 0 2px;min-width:0;overflow-wrap:anywhere;font:var(--dsw-font-xxs-12)}.hrd-tv-actions{display:flex;flex-wrap:wrap;gap:6px}.hrd-tv-pre{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
+.hrd-review{overflow-wrap:anywhere;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}
 .hrd-manage-modal{width:min(540px,100%);max-height:100%}
 .hrd-manage-content{min-height:0;overflow-y:auto;box-sizing:border-box}
 .hrd-manage-body{display:flex;flex-direction:column;gap:14px}
@@ -1957,7 +2197,7 @@ window.__ModuleLoader__.load({
 .hrd-field{display:flex;flex-direction:column;gap:5px}
 .hrd-field-label{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-label-secondary)}
 .hrd-picker-btn{width:100%;justify-content:space-between}
-.hrd-picker-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-picker-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-cwd-row{display:flex;align-items:center;gap:8px;min-width:0}
 .hrd-cwd-input{flex:1 1 0;min-width:0}
 .hrd-cwd-pick-btn{flex:none;gap:5px;white-space:nowrap}
@@ -1967,7 +2207,7 @@ window.__ModuleLoader__.load({
 .hrd-switch-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-label-primary)}
 .hrd-switch-caption{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}
 .hrd-inline-add{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:8px;align-items:center}
-@media (max-width: 480px){.hrd-inline-add{grid-template-columns:1fr}}
+@media (max-width: 480px){.hrd-inline-add{grid-template-columns:minmax(0,1fr)}}
 .hrd-list{display:flex;flex-direction:column;gap:0;max-height:280px;overflow:auto;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill)}
 .hrd-list-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:0.5px solid var(--dsw-alias-border-l1);background:transparent;transition:background-color 120ms ease}
 .hrd-list-row:first-child{border-top:0}
@@ -1975,8 +2215,8 @@ window.__ModuleLoader__.load({
 .hrd-list-main{display:flex;flex-direction:column;flex:1 1 auto;min-width:0}
 .hrd-list-main-btn{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
 .hrd-list-main-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-list-title{font:var(--dsw-font-xs-13);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-list-sub{font:var(--dsw-font-xxxs-11);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-list-title{min-width:0;font:var(--dsw-font-xs-13);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-list-sub{min-width:0;font:var(--dsw-font-xxxs-11);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (hover: hover){.hrd-stage-switcher:hover,.hrd-stage-cwd:hover,.hrd-pane-picker:hover,.hrd-icon-btn:hover,.hrd-child-chip:hover,.hrd-key-pill:hover,.hrd-list-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.hrd-stage-cwd:hover,.hrd-icon-btn:hover{color:var(--dsw-alias-label-primary)}}
 @media (prefers-reduced-motion: reduce){.hrd-stage *,.hrd-modal *,.hrd-right-panel *{transition:none!important;animation:none!important}}`,
       },

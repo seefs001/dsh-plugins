@@ -23,6 +23,46 @@ function isAcpProvider(provider) {
   return typeof provider === 'string' && provider.startsWith('acp-')
 }
 
+function currentProvider(agent) {
+  const current = typeof agent?.model?.current === 'function' ? agent.model.current()?.provider : undefined
+  return current ?? agent?.session?.requestHeader?.()?.config?.provider ?? agent?.session?.header?.config?.provider
+}
+
+export function toolAccessor(name) {
+  return /^[a-zA-Z_$][\w$]*$/u.test(name) ? `tools.${name}` : `tools[${JSON.stringify(name)}]`
+}
+
+function matchingNames(requested, tools) {
+  const key = name => name.toLowerCase().replace(/[-_.]/gu, '')
+  const wanted = key(requested)
+  const exact = []
+  const related = []
+  for (const { name } of tools) {
+    const actual = key(name)
+    if (actual === wanted) exact.push(name)
+    else if (actual.startsWith(wanted)) related.push(name)
+  }
+  return (exact.length ? exact : related).slice(0, 10)
+}
+
+export function withToolNameGuidance(result, callable) {
+  if (!result.isError) return result
+  const missing = /^Script error:\nTypeError:\s*tools\.(\S+)\s+(?:does not exist|is a namespace, not a tool)/mu
+  const match = result.content.map(block => block.type === 'text' && missing.exec(block.text)).find(Boolean)
+  if (!match) return result
+  const matches = matchingNames(match[1], callable)
+  let text
+  if (matches.length) {
+    text = `Available tool names: ${matches.map(toolAccessor).join(', ')}`
+  } else {
+    if (!/^mcp[._]/iu.test(match[1])) return result
+    const namespaces = new Set(callable.map(tool => /^mcp__.+?(?=__)/u.exec(tool.name)?.[0]).filter(Boolean))
+    if (!namespaces.size) return result
+    text = `Available MCP namespaces (inspect with await api(name)): ${[...namespaces].slice(0, 10).join(', ')}`
+  }
+  return { ...result, content: [...result.content, { type: 'text', text }] }
+}
+
 const PI_SUPPRESSED_SECTION_EXACT = new Set([
   'harness:identity',
   'harness:source',
@@ -100,8 +140,9 @@ export class PiLoadout {
     this.guidelines = new Map(definitions.map(tool => [tool.name, tool.promptGuidelines ?? []]))
     this.outputs = new Map(definitions.map(tool => [tool.name, tool.outputSchema]))
     this.namespaces = new WeakMap()
-    this.stepProviders = new WeakMap()
+    this.steps = new WeakMap()
     ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+      this.captureStep(context.scope, context.toolStep, context.modelSelection)
       const presentation = await next()
       if (context.scope && !context.signal?.aborted && !this.disposed) {
         this.captureNamespaces(context.scope, presentation.sections)
@@ -132,9 +173,6 @@ export class PiLoadout {
     }
     ctx.on('agent/pre-step', async ({ agent, modelSelection }, next) => {
       const decision = await next()
-      if (decision.kind !== 'reject' && typeof modelSelection?.provider === 'string') {
-        this.stepProviders.set(agent, modelSelection.provider)
-      }
       if (isAcpProvider(modelSelection?.provider)) return decision
       const current = agent.session ? this.selection.stateOf(agent.session) : undefined
       if (decision.kind !== 'reject' && current?.tools === null && current.agentPreset && this.contains(agent)
@@ -145,28 +183,37 @@ export class PiLoadout {
     })
     ctx.on('tools/change', () => this.sync())
     ctx.tools.guard(exec => {
-      if (this.isAcpExecution(exec.agent)) return undefined
-      if (this.enabled(exec.name, exec.agent)) {
-        if (!exec.parent && this.isCodemodeOnly(exec.name, exec.agent)) {
-          return `Tool "${exec.name}" is exposed via codemode (inspect its signature with await api("${exec.name}") or tool_search, then call await tools.${exec.name}(args) inside codemode), not as a direct top-level tool.`
+      const { name, agent, toolStep } = exec
+      if (this.isAcpExecution(agent, toolStep)) return undefined
+      const tool = this.liveDefinition(name, agent, toolStep)
+      if (tool) {
+        if (!exec.parent && this.isCodemodeOnly(name, agent, tool, toolStep)) {
+          return `Tool "${name}" is exposed via codemode (inspect its signature with await api("${name}") or tool_search, then call await ${toolAccessor(name)}(args) inside codemode), not as a direct top-level tool.`
         }
         return undefined
       }
-      const lowercase = exec.name.toLowerCase()
-      if (lowercase !== exec.name && this.enabled(lowercase, exec.agent)
-        && this.directDefinitions(exec.agent).some(tool => tool.name === lowercase)) {
-        return `Tool names are case-sensitive. Use ${lowercase}, not ${exec.name}.`
+      if (toolStep && this.enabled(name, agent, toolStep)) {
+        return `Tool "${name}" changed or was disabled. Retry on the next step.`
       }
-      return `Tool is disabled for this Pi session: ${exec.name}`
+      const matches = matchingNames(name, this.directDefinitions(agent, toolStep))
+      if (matches.length) return `Tool names are case-sensitive. Available names: ${matches.join(', ')}.`
+      return `Tool is disabled for this Pi session: ${name}`
     })
   }
 
-  isAcpExecution(agent) {
-    if (!agent) return false
-    const active = this.stepProviders.get(agent)
-    if (active !== undefined) return isAcpProvider(active)
-    const current = typeof agent.model?.current === 'function' ? agent.model.current()?.provider : undefined
-    return isAcpProvider(current)
+  captureStep(scope, toolStep, modelSelection) {
+    if (!toolStep || this.steps.has(toolStep) || this.disposed) return
+    const agent = toolStep.agent ?? scope
+    const provider = modelSelection?.provider ?? currentProvider(agent)
+    const tools = new Map()
+    for (const tool of this.rawDefinitions(agent)) {
+      if (this.enabled(tool.name, agent)) tools.set(tool.name, tool)
+    }
+    this.steps.set(toolStep, { provider, tools, loaded: new Set(this.stateOf(agent).loaded) })
+  }
+
+  isAcpExecution(agent, toolStep) {
+    return isAcpProvider(toolStep ? this.steps.get(toolStep)?.provider : currentProvider(agent))
   }
 
   attachSource(source) {
@@ -191,7 +238,8 @@ export class PiLoadout {
     return !this.ownNames.has(name) && !RESOURCE_TOOLS.has(name) && this.isAllowedTool(name)
   }
 
-  enabled(name, agent) {
+  enabled(name, agent, toolStep) {
+    if (toolStep) return this.steps.get(toolStep)?.tools.has(name) ?? false
     const state = agent?.session ? this.selection.stateOf(agent.session) : undefined
     const selected = state?.tools ?? null
     if (selected !== null) {
@@ -297,7 +345,14 @@ export class PiLoadout {
     return tool && this.wrapResourceTool(tool)
   }
 
-  rawDefinitions(scope) {
+  liveDefinition(name, scope, toolStep) {
+    const live = this.rawDefinition(name, scope)
+    if (!live || (toolStep && this.steps.get(toolStep)?.tools.get(name) !== live)) return undefined
+    return this.enabled(name, scope) ? live : undefined
+  }
+
+  rawDefinitions(scope, toolStep) {
+    if (toolStep) return [...(this.steps.get(toolStep)?.tools.values() ?? [])]
     return this.sourceDefinitions(scope)
       .filter(tool => this.isAllowedTool(tool.name))
       .map(tool => this.wrapResourceTool(tool))
@@ -307,13 +362,13 @@ export class PiLoadout {
     return Boolean(tool) && !this.ownNames.has(tool.name) && !isMcpInputSchemaDeclarable(tool.parameters)
   }
 
-  isCodemodeOnly(name, scope, tool) {
-    if (this.isAcpExecution(scope)) return false
+  isCodemodeOnly(name, scope, tool, toolStep) {
+    if (this.isAcpExecution(scope, toolStep)) return false
     if (this.isMcp(name) && this.config.mcpExposure === 'codemode') return true
-    if (!this.config.codemode || !this.enabled('codemode', scope)) return false
+    if (!this.config.codemode || !this.enabled('codemode', scope, toolStep)) return false
     if (this.codemodeToolNames.has(name)) return true
     if (!this.ownNames.has(name)) {
-      const target = tool ?? this.rawDefinition(name, scope)
+      const target = tool ?? (toolStep ? this.steps.get(toolStep)?.tools.get(name) : this.rawDefinition(name, scope))
       if (this.isUndeclarableTool(target)) return true
     }
     if (this.isMcp(name)) return false
@@ -321,23 +376,24 @@ export class PiLoadout {
     return !this.ownNames.has(name) && !this.scopedNames.has(name) && !this.globalNames.has(name) && !this.optInNames.has(name)
   }
 
-  isDirect(tool, scope) {
-    if (!this.enabled(tool.name, scope)) return false
-    if (this.isAcpExecution(scope)) return true
+  isDirect(tool, scope, toolStep) {
+    if (!this.enabled(tool.name, scope, toolStep)) return false
+    if (this.isAcpExecution(scope, toolStep)) return true
     if (this.isUndeclarableTool(tool)) return false
-    if (this.isCodemodeOnly(tool.name, scope, tool)) return false
+    if (this.isCodemodeOnly(tool.name, scope, tool, toolStep)) return false
     if (!this.isMcp(tool.name)) return true
     if (this.isMcpLoader(tool.name)) return true
-    return this.config.mcpExposure === 'direct' || this.stateOf(scope).loaded.includes(tool.name)
+    if (this.config.mcpExposure === 'direct') return true
+    return toolStep ? this.steps.get(toolStep).loaded.has(tool.name) : this.stateOf(scope).loaded.includes(tool.name)
   }
 
-  directDefinitions(scope) {
-    return this.rawDefinitions(scope).filter(tool => this.isDirect(tool, scope))
+  directDefinitions(scope, toolStep) {
+    return this.rawDefinitions(scope, toolStep).filter(tool => this.isDirect(tool, scope, toolStep))
   }
 
-  callableDefinitions(scope) {
-    return this.rawDefinitions(scope).filter(tool =>
-      tool.name !== 'codemode' && tool.name !== 'tool_search' && this.enabled(tool.name, scope),
+  callableDefinitions(scope, toolStep) {
+    return this.rawDefinitions(scope, toolStep).filter(tool =>
+      tool.name !== 'codemode' && tool.name !== 'tool_search' && this.enabled(tool.name, scope, toolStep),
     )
   }
 
@@ -399,9 +455,13 @@ export class PiLoadout {
     if (!value || !Array.isArray(value.tools) || !value.tools.every(name => typeof name === 'string')) {
       throw new Error('Pi tool selection must contain a tools array of tool names')
     }
-    const available = new Set(this.catalog(undefined, scope).tools.map(tool => tool.name))
+    const { tools } = this.catalog(undefined, scope)
+    const available = new Set(tools.map(tool => tool.name))
     for (const name of value.tools) {
-      if (!available.has(name)) throw new Error(`Pi tool is no longer available: ${name}`)
+      if (available.has(name)) continue
+      const matches = matchingNames(name, tools)
+      const hint = matches.length ? `. Available names: ${matches.join(', ')}` : ''
+      throw new Error(`Pi tool is no longer available: ${name}${hint}`)
     }
     return { tools: [...new Set(value.tools)].toSorted() }
   }
@@ -514,8 +574,7 @@ export class PiLoadout {
       this.releaseAgent(agent)
       return false
     }
-    const provider = agent?.model?.current?.()?.provider ?? agent?.session?.requestHeader?.()?.config?.provider ?? ''
-    if (typeof provider === 'string' && provider.startsWith('acp-')) {
+    if (this.isAcpExecution(agent)) {
       const previous = record.releaseMask
       record.releaseMask = undefined
       record.maskKey = undefined
@@ -588,10 +647,10 @@ export class PiLoadout {
     }
   }
 
-  codemodeNamespaces(scope) {
+  codemodeNamespaces(scope, toolStep) {
     const byName = new Map()
-    for (const tool of this.callableDefinitions(scope)) {
-      const exp = this.exposure(tool.name, scope, tool)
+    for (const tool of this.callableDefinitions(scope, toolStep)) {
+      const exp = this.exposure(tool.name, scope, tool, toolStep)
       if (exp !== 'codemode' && exp !== 'deferred') continue
       const ns = this.namespace(tool.name, scope)
       if (ns && !byName.has(ns.name)) byName.set(ns.name, ns)
@@ -599,13 +658,13 @@ export class PiLoadout {
     return [...byName.values()]
   }
 
-  exposure(name, scope, tool) {
-    if (this.isCodemodeOnly(name, scope, tool)) return 'codemode'
+  exposure(name, scope, tool, toolStep) {
+    if (this.isCodemodeOnly(name, scope, tool, toolStep)) return 'codemode'
     if (this.isMcpLoader(name)) return 'direct'
     return this.isMcp(name) ? toToolExposure(this.config.mcpExposure) : 'direct'
   }
 
-  callable(definitions, scope) {
+  callable(definitions, scope, toolStep) {
     const result = new Map()
     for (const definition of definitions) {
       if (definition.name === 'codemode' || definition.name === 'tool_search') continue
@@ -617,7 +676,7 @@ export class PiLoadout {
         parameters: definition.parameters,
         ...(structured ? { outputSchema: structured } : {}),
         namespace: this.namespace(definition.name, scope),
-        exposure: this.exposure(definition.name, scope, definition),
+        exposure: this.exposure(definition.name, scope, definition, toolStep),
       })
     }
     return [...result.values()]

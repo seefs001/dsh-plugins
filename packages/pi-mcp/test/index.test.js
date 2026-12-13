@@ -211,8 +211,7 @@ test('reconcileServers isolates failing disposers and external registration conf
   const result = await reconcileServers(active, next, { register: (n, e) => manager.register(n, e), logger })
   assert.deepEqual(result.removed, ['broken'])
   assert.deepEqual(result.added, ['healthy'])
-  assert.equal(result.failed.length, 1)
-  assert.equal(result.failed[0].server, 'occupied')
+  assert.deepEqual(result.failed, [{ server: 'occupied', error: 'nameConflict' }])
   assert.equal(active.has('broken'), false)
   assert.equal(active.has('occupied'), false)
   assert.equal(active.has('healthy'), true)
@@ -287,12 +286,43 @@ test('pi-mcp apply reconciles hot-reload edits, /set toggles, invalid JSON, and 
     assert.deepEqual(manager.events.map(e => `${e.type}:${e.name}`), ['dispose:one'])
 
     manager.events.length = 0
+    const register = manager.register
+    manager.register = () => { throw new Error('Authorization: Bearer sensitive-test-value') }
+    const failedToggle = await invokeRoute(setRoute, { method: 'POST', body: { disabledServers: [] } })
+    const failed = [{ server: 'one', error: 'registrationRejected' }]
+    assert.deepEqual(failedToggle.json.diff.failed, failed)
+    const reopened = await invokeRoute(stateRoute)
+    assert.deepEqual(reopened.json.failed, failed)
+    const one = reopened.json.servers.find(item => item.name === 'one')
+    assert.equal(one.enabled, true)
+    assert.equal(one.active, false)
+    const failedReload = await invokeRoute(stateRoute, { url: `${STATE_PATH}?reload=1` })
+    assert.deepEqual(failedReload.json.diff, { added: [], removed: [], updated: [], failed })
+    assert.doesNotMatch(JSON.stringify([failedToggle, reopened, failedReload, harness.logs]), /sensitive-test-value/)
+
+    manager.register = register
+    const retry = await invokeRoute(stateRoute, { url: `${STATE_PATH}?reload=1` })
+    assert.deepEqual(retry.json.failed, [])
+    assert.deepEqual(retry.json.diff.added, ['one'])
+    assert.equal(retry.json.servers.find(item => item.name === 'one').active, true)
+    assert.deepEqual(manager.events.map(e => e.name), ['one'])
+
+    manager.events.length = 0
     await unlink(file)
     const missingRes = await invokeRoute(stateRoute, { url: `${STATE_PATH}?reload=1` })
     assert.equal(missingRes.status, 200)
     assert.equal(missingRes.json.exists, false)
     assert.deepEqual([...manager.live.keys()], [])
-    assert.deepEqual(manager.events.map(e => `${e.type}:${e.name}`), ['dispose:two_srv'])
+    assert.deepEqual(manager.events.map(e => `${e.type}:${e.name}`), ['dispose:two_srv', 'dispose:one'])
+
+    await writeFile(file, JSON.stringify({ mcpServers: { one: { command: 'node' } } }))
+    await invokeRoute(setRoute, { method: 'POST', body: { disabledServers: ['one'] } })
+    harness.ctx.fiber = { entry: {} }
+    harness.ctx.get = () => ({ edit: () => harness.dispose() })
+    const restarted = await invokeRoute(setRoute, { method: 'POST', body: { disabledServers: [] } })
+    assert.equal(restarted.json.reloading, true)
+    assert.equal(restarted.json.servers[0].enabled, true)
+    assert.equal(restarted.json.servers[0].active, null)
   } finally {
     harness.dispose()
     if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR

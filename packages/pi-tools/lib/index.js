@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
 import { createOperations } from './operations.js'
-import { compactBashFailure } from './bash-diagnostic.js'
+import { bashStatus, compactBashFailure } from './bash-diagnostic.js'
+import { checkEditBatch } from './edit-preflight.js'
 import { formatDirectRepeatNote } from './read-tracker.js'
 import { Config, normalizeConfig } from './harness.js'
 import { STATE_META, stateDefinition } from './state.js'
@@ -155,6 +156,23 @@ function readLinesMeta(path, buffer, text, offset, limit, truncation) {
   return { path, offset, lines, totalLines }
 }
 
+function shortField(value) {
+  if (typeof value !== 'string') return undefined
+  const line = value.replace(/\s+/g, ' ').trim()
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line
+}
+
+function visibleDocumentTitle(path, text) {
+  if (!/\/\.dsh\/fs\/(?:board\/tasks\/[^/]+\.md|memorials\/[^/]+\/brief\.md)$/.test(path.replaceAll('\\', '/'))) return
+  const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)(?:\r?\n---(?:\r?\n|$)|$)/.exec(text)?.[1]
+  const title = frontmatter?.match(/^title:[ \t]*(.+)$/m)?.[1]?.trim()
+  if (!title) return
+  if (title.startsWith('"')) {
+    try { return shortField(JSON.parse(title)) } catch { return }
+  }
+  return shortField(title.replace(/^'(.*)'$/, '$1').replaceAll("''", "'"))
+}
+
 export function createTools(ctx, config = normalizeConfig(), executor, toolOptions = {}) {
   const errors = new WeakMap()
   return piDefinitions(ctx.workingDirectory.defaultDirectory, config).map(definition => ({
@@ -200,6 +218,8 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         let capturedBeforeBytes = null
         let capturedAfter = null
         let capturedPaths = null
+        let editError
+        let editBatch
         let interceptedError = null
         let commitReceipt = null
         let committedPath = null
@@ -232,6 +252,18 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             cwd,
             validation,
           })
+          if (committed?.ok === false) {
+            const error = committed.error
+            const currentRev = error?.currentRev ?? committed.currentRev
+            interceptedError = {
+              path: finalPath,
+              code: committed.code ?? (currentRev == null ? 'commit_rejected' : 'rev_conflict'),
+              ...(typeof error === 'string' ? { hint: error } : error),
+              ...(currentRev == null ? {} : { currentRev }),
+              ok: false,
+            }
+            return
+          }
           committedPath = finalPath
           capturedAfter = capturedBefore !== null || finalText.length <= MAX_DIFF_SNAPSHOT_CHARS ? finalText : null
           const extra = {
@@ -239,6 +271,9 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             ...committed?.receipt,
           }
           if (finalPath !== canonicalPath || Object.keys(extra).length > 0) {
+            for (const key of ['title', 'stageName', 'renamedFrom', 'previousTitle']) {
+              if (key in extra) extra[key] = shortField(extra[key])
+            }
             commitReceipt = { canonicalPath: finalPath, ...extra }
           }
         }
@@ -255,6 +290,10 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             ...operations.edit,
             readFile: async path => {
               const buf = await origRead(path)
+              if (editBatch?.length) {
+                editError = checkEditBatch(buf, editBatch)
+                if (editError) throw new Error(editError.content[0].text)
+              }
               capturedBefore = buf.length <= MAX_EDIT_DIFF_BYTES && !buf.includes(0) ? buf.toString('utf8') : null
               return buf
             },
@@ -282,6 +321,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         try {
           const tool = definition.name === 'grep' ? definition : createDefinitions(cwd, operations, [definition.name])[0]
           const input = prepareArguments(tool, args, exec)
+          if (definition.name === 'edit') editBatch = input.edits
           if (definition.name === 'write' && typeof input.path === 'string') {
             try {
               const before = await operations.read.readTextForDiff(input.path, MAX_DIFF_CAPTURE_BYTES)
@@ -293,16 +333,23 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               capturedBefore = null
             }
           }
-          result = definition.name === 'grep'
-            ? await runGrep(input, operations.grep)
-            : await tool.execute(exec.callId, input, exec.signal)
+          try {
+            result = definition.name === 'grep'
+              ? await runGrep(input, operations.grep)
+              : await tool.execute(exec.callId, input, exec.signal)
+          } catch (error) {
+            if (exec.signal?.aborted) throw error
+            if (!editError && definition.name !== 'bash') throw error
+            result = { isError: true, content: [{ type: 'text', text: error?.message ?? String(error) }] }
+          }
+          if (editError) result = editError
           if (interceptedError) {
             result = {
               isError: true,
               content: [{ type: 'text', text: formatValidationError(interceptedError) }],
               structuredContent: { ok: false, ...interceptedError },
             }
-          } else if (commitReceipt) {
+          } else if (commitReceipt && !result.isError) {
             const receiptLine = formatCommitReceipt(commitReceipt)
             if (result.content.length === 1 && result.content[0].type === 'text') {
               result = { ...result, content: [{ type: 'text', text: `${result.content[0].text}\n${receiptLine}` }] }
@@ -310,26 +357,22 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               result = { ...result, content: [...result.content, { type: 'text', text: receiptLine }] }
             }
           }
-          if (definition.name === 'edit') {
+          if (!result.isError && definition.name === 'edit') {
             const origTarget = resolveToCwd(input.path, cwd)
             const target = committedPath ?? origTarget
-            if (!result.isError) {
-              executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
-              if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
-            }
+            executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
+            if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
             file = { path: target, line: result.details?.firstChangedLine ?? 1 }
             const diff = compactDiffEntry(target, capturedBefore, capturedAfter)
             meta = {
               path: target,
               ...(diff ? { diffs: [diff] } : {}),
             }
-          } else if (definition.name === 'write' && typeof input.path === 'string') {
+          } else if (!result.isError && definition.name === 'write' && typeof input.path === 'string') {
             const origTarget = resolveToCwd(input.path, cwd)
             const target = committedPath ?? origTarget
-            if (!result.isError) {
-              executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
-              if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
-            }
+            executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
+            if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
             file = { path: target, line: 1 }
             const canDiffWrite = capturedBeforeStatus === 'ok' || capturedBeforeStatus === 'missing'
             const diff = canDiffWrite ? compactDiffEntry(target, capturedBefore, capturedAfter ?? input.content) : null
@@ -378,6 +421,8 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 }
               }
             }
+            const documentTitle = offset === 1 && visibleDocumentTitle(target, text)
+            if (documentTitle) meta.documentTitle = documentTitle
           } else if (definition.name === 'grep' && result.meta) {
             meta = result.meta
           } else if ((definition.name === 'find' || definition.name === 'ls') && Array.isArray(capturedPaths)) {
@@ -391,8 +436,9 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             }
           } else if (definition.name === 'bash') {
             await compactBashFailure(result)
-            meta = { cwd }
+            meta = { cwd, ...bashStatus(result, input, operations.exitCode) }
           }
+          if (commitReceipt && !result.isError) meta.dshFsCommit = commitReceipt
         } finally {
           await operations.drain()
         }
@@ -550,7 +596,8 @@ function scheduleStaleRunDirCleanup(ctx) {
   }, 'pi-tools: stale run dir cleanup')
 }
 
-function isAcpContext(session, scope, loadout) {
+function isAcpContext(session, scope, loadout, toolStep) {
+  if (toolStep) return loadout.isAcpExecution(scope, toolStep)
   if (loadout.isAcpExecution(scope)) return true
   const current = typeof scope?.model?.current === 'function' ? scope.model.current()?.provider : undefined
   if (typeof current === 'string' && current) return current.startsWith('acp-')
@@ -596,8 +643,8 @@ export async function apply(ctx, rawConfig = {}) {
     let hooked = true
     const wrapped = function piExecute(input) {
       if (hooked && input?.agent && loadout.contains(input.agent) && Array.isArray(input.calls)) {
-        const available = (aliasName, target) => !executor.get(aliasName, input.agent)
-          && loadout.enabled(target, input.agent) && executor.get(target, input.agent) !== undefined
+        const available = (aliasName, target) => !executor.get(aliasName, input.agent, input.toolStep)
+          && loadout.enabled(target, input.agent, input.toolStep) && executor.get(target, input.agent, input.toolStep) !== undefined
         const calls = input.calls.map(block => aliasToolCall(block, available))
         const changed = calls.some((block, index) => block !== input.calls[index])
         const nextInput = changed || input.maxParallelToolCalls === undefined
@@ -619,8 +666,9 @@ export async function apply(ctx, rawConfig = {}) {
   ctx.systemPrompt.section({
     name: 'pi-tools:persona',
     order: 0,
-    text: ({ scope }) => {
-      const selected = definitions.filter(tool => loadout.enabled(tool.name, scope))
+    text: ({ scope, toolStep, modelSelection }) => {
+      loadout.captureStep(scope, toolStep, modelSelection)
+      const selected = definitions.filter(tool => loadout.enabled(tool.name, scope, toolStep))
       return toolPrompt(selected)
     },
     interpolate: false,
@@ -636,19 +684,25 @@ export async function apply(ctx, rawConfig = {}) {
     const cwd = agent?.session ? ctx.workingDirectory.get(agent.session) : ''
     if (cwd) void resolveMainRepoRoot(cwd)
   })
+  ctx.on('system-prompt/assemble', async (_assembly, { session, scope }, next) => {
+    const current = session ?? scope?.session
+    const cwd = current ? ctx.workingDirectory.get(current) : ctx.workingDirectory.defaultDirectory
+    if (cwd) await resolveMainRepoRoot(cwd)
+    return next()
+  })
   ctx.systemPrompt.context({
     name: 'dsh-fs:index',
     order: 214,
     interpolate: false,
-    text: ({ session, scope }) => {
-      if (isAcpContext(session, scope, loadout)) return ''
+    text: ({ session, scope, toolStep }) => {
+      if (isAcpContext(session, scope, loadout, toolStep)) return ''
       const cwd = session ? ctx.workingDirectory.get(session) : ctx.workingDirectory.defaultDirectory
       const mainRepoRoot = peekMainRepoRoot(cwd)
       return formatDshFsIndex({
         sessionId: session?.id,
         cwd,
         mainRepoRoot,
-        includeCodemodeNote: Boolean(config.codemode && loadout.enabled('codemode', scope)),
+        includeCodemodeNote: Boolean(config.codemode && loadout.enabled('codemode', scope, toolStep)),
       })
     },
   })
@@ -656,12 +710,12 @@ export async function apply(ctx, rawConfig = {}) {
     name: 'pi-tools:mcp-servers',
     order: 215,
     interpolate: false,
-    text: ({ scope }) => {
-      if (config.codemode && loadout.enabled('codemode', scope)) {
-        const namespaces = loadout.codemodeNamespaces(scope)
+    text: ({ scope, toolStep }) => {
+      if (config.codemode && loadout.enabled('codemode', scope, toolStep)) {
+        const namespaces = loadout.codemodeNamespaces(scope, toolStep)
         return codemodeSection({ tools: [], namespaces }, 0) ?? ''
       }
-      const servers = [...new Set(loadout.callableDefinitions(scope)
+      const servers = [...new Set(loadout.callableDefinitions(scope, toolStep)
         .map(tool => loadout.serverOf(tool.name))
         .filter(server => server !== undefined))].toSorted()
       return mcpServersContext(servers, config.mcpExposure)
@@ -671,9 +725,9 @@ export async function apply(ctx, rawConfig = {}) {
     name: 'pi-tools:codemode-tools',
     order: 216,
     interpolate: false,
-    text: ({ scope }) => {
-      const deferred = loadout.callableDefinitions(scope)
-        .filter(tool => !loadout.isMcp(tool.name) && loadout.isCodemodeOnly(tool.name, scope, tool))
+    text: ({ scope, toolStep }) => {
+      const deferred = loadout.callableDefinitions(scope, toolStep)
+        .filter(tool => !loadout.isMcp(tool.name) && loadout.isCodemodeOnly(tool.name, scope, tool, toolStep))
         .toSorted((a, b) => a.name.localeCompare(b.name))
       return formatCodemodeToolsContext(deferred)
     },

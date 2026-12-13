@@ -117,6 +117,7 @@ export class HerdrCoreClient extends EventEmitter {
   #reconnectAttempt = 0
   #reconnectTimer = null
   #refreshTimers = new Map()
+  #bootstrapRefreshes = new Map()
   #startPromise = null
   #startChild = null
   #startTimer = null
@@ -682,6 +683,9 @@ export class HerdrCoreClient extends EventEmitter {
       this.#removedDuringBootstrap = null
       this.#reconnectAttempt = 0
       this.#setStatus('ready', null)
+      if (!this.#isLiveFramedConnection(token)) return
+      for (const [key, fn] of this.#bootstrapRefreshes) this.#scheduleRefresh(key, fn)
+      this.#bootstrapRefreshes.clear()
     } catch (err) {
       if (token === this.#connToken) {
         this.#removedDuringBootstrap = null
@@ -1096,6 +1100,10 @@ export class HerdrCoreClient extends EventEmitter {
   }
 
   #scheduleRefresh(key, fn) {
+    if (this.#status === 'bootstrapping') {
+      this.#bootstrapRefreshes.set(key, fn)
+      return
+    }
     if (this.#status !== 'ready' || this.#refreshTimers.has(key)) return
     const token = this.#connToken
     const timer = setTimeout(async () => {
@@ -1193,6 +1201,7 @@ export class HerdrCoreClient extends EventEmitter {
       this.#handshakeTimer = null
     }
     this.#clearRefreshTimers()
+    this.#bootstrapRefreshes.clear()
 
     const sock = this.#socket
     this.#socket = null

@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
+import { withToolNameGuidance } from './loadout.js'
 import { borrowRunnerPool } from './moe-runner.js'
-import { codemodeSection, createDefinitions, invoke, offeredToolsLine, prepareArguments } from './pi.js'
+import { codemodeSection, createDefinitions, invoke, offeredToolsLine, prepareArguments, sliceHead } from './pi.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 
 export const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
@@ -40,6 +41,126 @@ function sanitizeMcpBlock(block) {
     return { type: 'image', data: block.data, mimeType: block.mimeType }
   }
   return { type: 'text', text: JSON.stringify(block) }
+}
+
+const MAX_CALL_SAMPLES = 10
+const MAX_SAMPLES = 3
+
+function preview(value, length = 240) {
+  return value.length > length ? `${sliceHead(value, length - 1)}…` : value
+}
+
+function outcomeFields(value, meta, bashArgs) {
+  const exitCode = value?.exitCode !== undefined ? value.exitCode : value?.exit_code ?? meta?.exitCode
+  const expectedProbe = value?.expectedProbe ?? meta?.expectedProbe ?? bashArgs?.expectedProbe
+  const retryOf = value?.retryOf ?? meta?.retryOf ?? bashArgs?.retryOf
+  return {
+    ...(Number.isInteger(exitCode) || exitCode === null ? { exitCode } : {}),
+    ...(typeof expectedProbe === 'boolean' ? { expectedProbe } : {}),
+    ...(typeof retryOf === 'string' ? { retryOf } : {}),
+  }
+}
+
+function acpOutput(ctx, parent, piTools) {
+  return {
+    counts: { texts: 0, images: 0, characters: 0 },
+    samples: [],
+    diagnostics: [],
+    truncated: false,
+    inspect(texts, images, characters, truncated) {
+      this.counts = { texts: texts.length, images, characters }
+      this.truncated = truncated
+      const last = texts.at(-1)
+      if (last?.startsWith('Script error:\n')) this.scriptError = preview(last.slice('Script error:\n'.length))
+      this.samples = texts.slice(0, MAX_SAMPLES).map(text => preview(text.replace(/^==> text \d+\/\d+ <==\n/, '')))
+      if (!truncated) return
+      for (const text of texts) {
+        for (const match of text.matchAll(/^[ \t]*(?:[\w.]*Error:|fatal:|FAIL\b|not ok\b|✖|.{1,160}:\d+(?::\d+)?: error\b).*/gim)) {
+          this.diagnostics.push(preview(match[0]))
+          if (this.diagnostics.length === MAX_SAMPLES) return
+        }
+      }
+    },
+    async canRead(path) {
+      if (!piTools.has('read') || !ctx.waterfall || parent.signal.aborted) return false
+      const exec = {
+        ...parent, name: 'read', arguments: { path }, callId: `${parent.callId}/output`,
+        parent: { token: parent.token }, token: Symbol('acp-codemode-output'),
+      }
+      const gate = await ctx.waterfall('tools/pre-execute', exec, () => Promise.resolve({ kind: 'allow' }))
+      if (gate?.kind !== 'allow') return false
+      const cwd = parent.agent
+        ? await ctx.workingDirectory.ensure(parent.agent, parent.signal)
+        : ctx.workingDirectory.defaultDirectory
+      const target = await ctx.fs.resolve(path, { cwd, signal: parent.signal })
+      const bytes = await ctx.fs.readByteRange(target, { offset: 0, length: 1 }, parent.signal)
+      return bytes.byteLength > 0 && !parent.signal.aborted
+    },
+  }
+}
+
+function acpResult(result, calls = [], output, aborted = false) {
+  const content = result.content.map(sanitizeMcpBlock)
+  const isError = result.isError === true
+  const counts = { ...output?.counts, total: calls.length, succeeded: 0, failed: 0, cancelled: 0, nonZeroExit: 0 }
+  const errors = []
+  if (isError) {
+    const error = content.find(block => block.type === 'text' && block.text.startsWith('Script error:\n'))
+    errors.push(output?.scriptError ?? preview(error?.text ?? content[0]?.text ?? 'Script failed'))
+  }
+  for (const call of calls) {
+    if (call.status === 'ok') counts.succeeded++
+    else if (call.status === 'cancelled') counts.cancelled++
+    else counts.failed++
+    if (call.exitCode) counts.nonZeroExit++
+    if (call.error && errors.length < MAX_SAMPLES) errors.push(preview(`${call.name}: ${call.error}`))
+  }
+  const partial = isError ? counts.succeeded > 0 : counts.failed + counts.cancelled > 0
+  const status = partial ? 'partial' : aborted ? 'cancelled' : isError ? 'error' : 'ok'
+  const important = call => call.name === 'edit' || call.name === 'write' || call.name === 'bash' || call.exitCode
+  const selected = calls.length <= MAX_CALL_SAMPLES
+    ? calls
+    : [...calls.filter(important), ...calls.filter(call => !important(call))].slice(0, MAX_CALL_SAMPLES)
+  const structuredContent = {
+    status, isError, counts, errors,
+    samples: output?.samples ?? [],
+    diagnostics: output?.diagnostics ?? [],
+    truncated: output?.truncated ?? false,
+    ...(result.details?.fullOutputPath ? { fullOutputPath: result.details.fullOutputPath } : {}),
+    calls: selected.map(call => ({
+      ...call, name: preview(call.name, 120),
+      ...(call.retryOf ? { retryOf: preview(call.retryOf, 120) } : {}),
+    })),
+    omittedCalls: calls.length - selected.length,
+  }
+  if (partial || structuredContent.truncated || counts.nonZeroExit) {
+    const { truncated, diagnostics, fullOutputPath, omittedCalls } = structuredContent
+    const summary = { status, isError, counts, errors, truncated, diagnostics, fullOutputPath }
+    if (partial || counts.nonZeroExit) {
+      summary.calls = structuredContent.calls.map(({ id, name, status: callStatus, path, exitCode, expectedProbe, retryOf }) => ({
+        id, name, status: callStatus, path, exitCode, expectedProbe, retryOf,
+      }))
+      summary.omittedCalls = omittedCalls
+    }
+    content.unshift({ type: 'text', text: JSON.stringify(summary) })
+    if (partial && counts.succeeded) content.push({ type: 'text', text: 'Do not replay successful calls. Check unreported or cancelled operations before retrying.' })
+  }
+  return { content, structuredContent, ...(isError ? { isError: true } : {}) }
+}
+
+async function executeWithTrace(params, run) {
+  try {
+    if (!run) throw new Error('DSH codemode bridge is unavailable.')
+    if (typeof params?.code !== 'string' || !params.code.trim()) {
+      throw new Error('Parameter "code" must be a non-empty JavaScript string.')
+    }
+    return await run(params)
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error)
+    return acpResult({ isError: true, content: [{ type: 'text', text }] })
+  } finally {
+    try { await params?.trace?.finish?.() } catch {}
+  }
 }
 
 async function resolvePreExecuteDecision(ctx, exec, gate) {
@@ -160,6 +281,7 @@ class AcpNestedCalls {
     this.running = new Set()
     this.exclusive = false
     this.nextId = 0
+    this.calls = []
   }
 
   isParallel(name) {
@@ -219,123 +341,80 @@ class AcpNestedCalls {
   }
 
   async execute({ callId, name, args, signal }) {
-    const argsObj = isPlainObject(args) ? args : {}
+    let argsObj = isPlainObject(args) ? args : {}
     const piTool = this.piTools.get(name)
-    if (piTool) {
-      const token = Symbol('acp-codemode-nested')
-      const exec = {
-        callId,
-        rootCallId: this.parentExec.rootCallId,
-        name,
-        arguments: argsObj,
-        parent: { token: this.parentExec.token },
-        ...(this.parentExec.agent ? { agent: this.parentExec.agent } : {}),
-        signal,
-        token,
-        deferContext() {},
-      }
+    const external = this.externalTools.get(name)
+    const token = Symbol('acp-codemode-nested')
+    let started = false
+    let content
+    let structuredContent
+    let meta
+    let isError
+    try {
+      if (external) argsObj = prepareArguments(external.scriptTool, argsObj, { callId })
       this.emitTraceStart(callId, name, argsObj)
-      if (typeof this.ctx?.waterfall === 'function') {
-        try {
+      started = true
+      signal.throwIfAborted()
+      let value
+      if (piTool) {
+        const exec = {
+          callId,
+          rootCallId: this.parentExec.rootCallId,
+          name,
+          arguments: argsObj,
+          parent: { token: this.parentExec.token },
+          ...(this.parentExec.agent ? { agent: this.parentExec.agent } : {}),
+          signal,
+          token,
+          deferContext() {},
+        }
+        if (typeof this.ctx?.waterfall === 'function') {
           const gate = await this.ctx.waterfall('tools/pre-execute', exec, () => Promise.resolve({ kind: 'allow' }))
           const decision = await resolvePreExecuteDecision(this.ctx, exec, gate)
           if (decision.kind === 'cancel' || decision.kind === 'deny') {
-            const reason = decision.reason ?? (decision.kind === 'cancel' ? 'Tool call cancelled.' : 'Tool call denied by DSH policy.')
-            const content = [{ type: 'text', text: reason }]
-            this.emitTraceFinish(callId, name, argsObj, { isError: true, content })
-            return {
-              toolCall: { id: callId, name, arguments: argsObj },
-              isError: true,
-              result: { content },
-            }
-          }
-        } catch (error) {
-          const reason = error instanceof Error ? error.message : String(error)
-          const content = [{ type: 'text', text: reason }]
-          this.emitTraceFinish(callId, name, argsObj, { isError: true, content })
-          return {
-            toolCall: { id: callId, name, arguments: argsObj },
-            isError: true,
-            result: { content },
+            throw new Error(decision.reason ?? (decision.kind === 'cancel' ? 'Tool call cancelled.' : 'Tool call denied by DSH policy.'))
           }
         }
+        signal.throwIfAborted()
+        value = await piTool.execute(argsObj, exec)
+        try { meta = piTool.output?.presentationMeta?.(argsObj, value) } catch {}
+      } else if (external && typeof this.executeExternalTool === 'function') {
+        value = await this.executeExternalTool(external, argsObj, signal)
+        if (isPlainObject(value?.meta)) meta = value.meta
+      } else {
+        throw new Error(`Unknown codemode tool: ${name}`)
       }
-      try {
-        const value = await piTool.execute(argsObj, exec)
-        const content = Array.isArray(value?.content) ? value.content : [{ type: 'text', text: JSON.stringify(value ?? null) }]
-        let meta
-        if (typeof piTool.output?.presentationMeta === 'function') {
-          try {
-            meta = piTool.output.presentationMeta(argsObj, value)
-          } catch {}
-        }
-        this.emitTraceFinish(callId, name, argsObj, { isError: false, content, meta })
-        return {
-          toolCall: { id: callId, name, arguments: argsObj },
-          isError: false,
-          result: {
-            content,
-            ...(value?.structuredContent !== undefined ? { structuredContent: value.structuredContent } : {}),
-          },
-        }
-      } catch (error) {
-        const authored = this.structuredErrors.get(token)
-        this.structuredErrors.delete(token)
-        const message = error instanceof Error ? error.message : String(error)
-        const content = authored?.content ?? [{ type: 'text', text: message }]
-        this.emitTraceFinish(callId, name, argsObj, { isError: true, content })
-        return {
-          toolCall: { id: callId, name, arguments: argsObj },
-          isError: true,
-          result: {
-            content,
-            ...(authored?.value !== undefined ? { structuredContent: authored.value } : {}),
-          },
-        }
-      }
+      content = Array.isArray(value?.content)
+        ? value.content
+        : [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value ?? null) }]
+      structuredContent = value?.structuredContent
+      isError = value?.isError === true
+    } catch (error) {
+      if (!started) this.emitTraceStart(callId, name, argsObj)
+      const authored = this.structuredErrors.get(token)
+      this.structuredErrors.delete(token)
+      const message = error instanceof Error ? error.message : String(error)
+      content = authored?.content ?? [{ type: 'text', text: message }]
+      structuredContent = authored?.value
+      meta = authored?.meta
+      isError = true
     }
 
-    const external = this.externalTools.get(name)
-    if (external && typeof this.executeExternalTool === 'function') {
-      let traceArgs = argsObj
-      let traceStarted = false
-      try {
-        const prepared = prepareArguments(external.scriptTool, argsObj, { callId })
-        traceArgs = prepared
-        this.emitTraceStart(callId, name, prepared)
-        traceStarted = true
-        const rawResult = await this.executeExternalTool(external, prepared, signal)
-        const content = Array.isArray(rawResult?.content)
-          ? rawResult.content
-          : [{ type: 'text', text: typeof rawResult === 'string' ? rawResult : JSON.stringify(rawResult ?? null) }]
-        const isError = rawResult?.isError === true
-        const meta = isPlainObject(rawResult?.meta) ? rawResult.meta : undefined
-        this.emitTraceFinish(callId, name, prepared, { isError, content, meta })
-        return {
-          toolCall: { id: callId, name, arguments: prepared },
-          isError,
-          result: {
-            content,
-            ...(rawResult?.structuredContent !== undefined ? { structuredContent: rawResult.structuredContent } : {}),
-          },
-        }
-      } catch (error) {
-        if (!traceStarted) this.emitTraceStart(callId, name, traceArgs)
-        const message = error instanceof Error ? error.message : String(error)
-        const content = [{ type: 'text', text: message }]
-        this.emitTraceFinish(callId, name, traceArgs, { isError: true, content })
-        return {
-          toolCall: { id: callId, name, arguments: traceArgs },
-          isError: true,
-          result: { content },
-        }
-      }
-    }
-
+    const fields = outcomeFields(structuredContent, meta, name === 'bash' ? argsObj : undefined)
+    const status = !isError ? 'ok' : signal.aborted ? 'cancelled' : 'error'
+    const error = isError && content.find(block => block?.type === 'text')?.text
+    this.calls.push({
+      id: callId, name, status, isError, ...fields,
+      ...((name === 'write' || name === 'edit') && typeof argsObj.path === 'string' ? { path: preview(argsObj.path) } : {}),
+      ...(error ? { error: preview(String(error)) } : {}),
+    })
+    this.emitTraceFinish(callId, name, argsObj, {
+      isError, content, meta: { ...meta, ...fields, isError },
+    })
     return {
       toolCall: { id: callId, name, arguments: argsObj },
-      isError: true,
-      result: { content: [{ type: 'text', text: `Unknown codemode tool: ${name}` }] },
+      isError,
+      result: { content, ...(structuredContent !== undefined ? { structuredContent } : {}) },
     }
   }
 
@@ -438,13 +517,8 @@ function buildRuntime(ctx, config, createDirectTools) {
     }
   }
 
-  const execute = async ({ code, caller, externalTools = [], executeExternalTool, signal, trace } = {}) => {
-    if (disposed) {
-      return { isError: true, content: [{ type: 'text', text: 'DSH codemode bridge is no longer active.' }] }
-    }
-    if (typeof code !== 'string' || !code.trim()) {
-      return { isError: true, content: [{ type: 'text', text: 'Parameter "code" must be a non-empty JavaScript string.' }] }
-    }
+  const run = async ({ code, caller, externalTools = [], executeExternalTool, signal, trace }) => {
+    if (disposed) throw new Error('DSH codemode bridge is no longer active.')
     const callId = `acp_cm_${randomBytes(8).toString('hex')}`
     const controller = new AbortController()
     const done = Promise.withResolvers()
@@ -456,7 +530,6 @@ function buildRuntime(ctx, config, createDirectTools) {
       session,
       mode: ctx.sandboxPolicy.resolve({ session }).mode,
     }
-    active.add(callRecord)
     const combinedSignal = signal
       ? AbortSignal.any([signal, controller.signal])
       : controller.signal
@@ -481,10 +554,11 @@ function buildRuntime(ctx, config, createDirectTools) {
       structuredErrors,
       trace,
     })
-    readTracker.beginBatch(callId)
+    const output = acpOutput(ctx, parentExec, piTools)
     let writes
     const store = stores.get(sessionId)
     const definition = createCodemodeToolDefinition({
+      output,
       runnerPool: (runnerPool ??= borrowRunnerPool()),
       getToolNamespace: name => namespaces.get(name),
       getToolGuidelines: () => new Map(),
@@ -498,9 +572,14 @@ function buildRuntime(ctx, config, createDirectTools) {
         getBranch: () => [{ type: 'custom', customType: 'codemode-store', data: { set: store, delete: [] } }],
       },
     }
+    let result
+    let aborted
+    readTracker.beginBatch(callId)
+    active.add(callRecord)
     try {
       const native = await invoke(definition, { code }, parentExec, context)
-      let result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal, code)
+      result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal, code)
+      result = withToolNameGuidance(result, callable)
       let droppedStoreKeys = []
       if (writes && !result.isError) {
         droppedStoreKeys = stores.applyWrites(sessionId, writes)
@@ -514,27 +593,18 @@ function buildRuntime(ctx, config, createDirectTools) {
         const note = formatBatchRepeatNote(repeatedReads)
         result = { ...result, content: appendTextNote(result.content, note) }
       }
-      const content = Array.isArray(result.content)
-        ? result.content.map(sanitizeMcpBlock)
-        : [{ type: 'text', text: '' }]
-      return {
-        content,
-        ...(result.isError ? { isError: true } : {}),
-      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        isError: true,
-        content: [{ type: 'text', text: message }],
-      }
+      const text = error instanceof Error ? error.message : String(error)
+      result = { isError: true, content: [{ type: 'text', text }] }
     } finally {
+      aborted = combinedSignal.aborted
       readTracker.takeBatch(callId)
       controller.abort(new Error('Script completed'))
       await nested.drain()
-      try { trace?.finish?.() } catch {}
       active.delete(callRecord)
       done.resolve()
     }
+    return acpResult(result, nested.calls, output, aborted)
   }
 
   ctx.on('workspace/session-archived', ({ sessionId }) => {
@@ -563,7 +633,7 @@ function buildRuntime(ctx, config, createDirectTools) {
     version: BRIDGE_VERSION,
     priority: config.presentationOnly ? 0 : 1,
     describe,
-    execute,
+    execute: params => executeWithTrace(params, run),
     dispose,
   }
 }
@@ -594,10 +664,7 @@ export function registerAcpCodemodeBridge(ctx, config, createDirectTools) {
       describe: params => selectActive()?.describe(params),
       execute: params => {
         const target = selectActive()
-        if (!target) {
-          return Promise.resolve({ isError: true, content: [{ type: 'text', text: 'DSH codemode bridge is unavailable.' }] })
-        }
-        return target.execute(params)
+        return target ? target.execute(params) : executeWithTrace(params)
       },
     }
   }

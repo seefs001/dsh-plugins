@@ -46,6 +46,14 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+function registrationFailure(error) {
+  if (/already configured or registered|already registered|already exists/i.test(errorMessage(error))) return 'nameConflict'
+  if (error?.code === 'EACCES' || error?.code === 'EPERM') return 'permissionDenied'
+  if (error?.code === 'ERR_INVALID_URL') return 'invalidUrl'
+  if (error?.code === 'ENOENT') return 'notFound'
+  return 'registrationRejected'
+}
+
 export async function reconcileServers(active, entries, { register, logger, isDisposed } = {}) {
   const removed = []
   const updated = []
@@ -93,8 +101,9 @@ export async function reconcileServers(active, entries, { register, logger, isDi
       else added.push(server)
       logger?.info?.(`pi-mcp: registered "${server}" (${entry.transport})`)
     } catch (error) {
-      failed.push({ server, error: errorMessage(error) })
-      logger?.warn?.(`pi-mcp: cannot register "${server}": ${errorMessage(error)}`)
+      const reason = registrationFailure(error)
+      failed.push({ server, error: reason })
+      logger?.warn?.(`pi-mcp: cannot register "${server}": ${reason}`)
     }
   }
   return { kept, added, updated, removed, failed }
@@ -204,7 +213,7 @@ export async function apply(ctx, config = {}) {
     return entries
   }
 
-  const emptyDiff = () => ({ added: [], removed: [], updated: [] })
+  const emptyDiff = () => ({ added: [], removed: [], updated: [], failed: [] })
   let reconciling = false
   const reconcile = async () => {
     if (disposed) return emptyDiff()
@@ -218,12 +227,13 @@ export async function apply(ctx, config = {}) {
         return emptyDiff()
       }
       if (disposed) return emptyDiff()
-      const res = await reconcileServers(active, entries, {
+      const { added, removed, updated, failed } = await reconcileServers(active, entries, {
         register: (server, entry) => ctx.mcpManager.register(server, entry),
         logger,
         isDisposed: () => disposed,
       })
-      return { added: res.added, removed: res.removed, updated: res.updated }
+      lastSnapshot.failed = failed
+      return { added, removed, updated, failed }
     } finally {
       reconciling = false
     }
@@ -240,6 +250,8 @@ export async function apply(ctx, config = {}) {
       return {
         ...lastSnapshot,
         disabledServers: overrideDisabled,
+        reloading: true,
+        failed: [],
         servers: lastSnapshot.servers.map(item => {
           const disabledByConfig = disabledSet.has(item.name)
           const enabled = !disabledByConfig && !item.disabledByEnv && !item.disabledInFile && !item.skippedReason
@@ -247,13 +259,14 @@ export async function apply(ctx, config = {}) {
             ...item,
             disabledByConfig,
             enabled,
-            active: enabled,
+            active: null,
           }
         }),
       }
     }
     return {
       ...lastSnapshot,
+      failed: lastSnapshot.failed ?? [],
       disabledServers: configDisabled,
       servers: lastSnapshot.servers.map(item => ({
         ...item,
@@ -359,8 +372,8 @@ export async function apply(ctx, config = {}) {
             return
           }
           clearTimeout(timer)
-          await enqueue()
-          sendJson(res, 200, statePayload())
+          const diff = await enqueue()
+          sendJson(res, 200, { ...statePayload(), diff })
         } catch (error) {
           sendJson(res, 400, { message: errorMessage(error) })
         }

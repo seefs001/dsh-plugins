@@ -133,17 +133,15 @@ window.__ModuleLoader__.load({
       const num = positiveInt(payload?.number ?? args?.number)
       const repoName = normalizeGitHubRepo(nonEmptyText(payload?.repo, args?.repo))
       let head = ''
-      let includeRepo = typeof args?.repo === 'string' && args.repo.trim() !== ''
+      let includeRepo = true
       if (kind === 'pr') head = num ? `PR #${num}` : 'PR'
       else if (kind === 'issue') head = num ? `Issue #${num}` : 'Issue'
       else if (kind === 'checks') head = num ? `${t('githubFetch.checks')} #${num}` : t('githubFetch.checks')
-      else if (kind === 'overview') { head = t('githubFetch.overview'); includeRepo = true }
+      else if (kind === 'overview') head = t('githubFetch.overview')
       else if (kind === 'diff' || kind === 'reviews') {
         head = `${num ? `PR #${num}` : 'PR'} ${t(kind === 'diff' ? 'githubFetch.diff' : 'githubFetch.reviews')}`
       } else if (kind === 'log') {
-        const rawJob = payload?.jobId ?? payload?.job_id ?? args?.jobId ?? args?.job_id
-        const jobId = positiveInt(rawJob) ? String(rawJob) : (typeof rawJob === 'string' ? rawJob.trim() : '')
-        head = [num ? `PR #${num}` : '', t('githubFetch.log'), jobId ? `#${jobId}` : ''].filter(Boolean).join(' ')
+        head = [num ? `PR #${num}` : '', t('githubFetch.log')].filter(Boolean).join(' ')
       } else if (kind === 'releases') {
         const tag = nonEmptyText(payload?.tag, payload?.release, args?.tag, args?.release)?.trim()
         head = tag ? `${t('githubFetch.release')} ${tag}` : t('githubFetch.releases')
@@ -157,7 +155,18 @@ window.__ModuleLoader__.load({
           : (sub ? loc : (repoRef ? `${repoRef} ${t('githubFetch.file')}` : t('githubFetch.file')))
         includeRepo = false
       } else head = kind
-      return [head, includeRepo ? repoName : ''].filter(Boolean).join(' · ')
+      let title = ''
+      if (kind === 'pr' || kind === 'issue') {
+        title = firstNonEmptyLine(nonEmptyText(payload?.title, payload?.summary))
+        for (const prefix of [repoName, head, num && `#${num}`]) {
+          if (prefix && title.startsWith(prefix) && !/\w/.test(title[prefix.length] || '')) {
+            title = title.slice(prefix.length).replace(/^[\s:·–-]+/u, '')
+          }
+        }
+        const chars = Array.from(title)
+        if (chars.length > 60) title = chars.slice(0, 59).join('') + '…'
+      }
+      return [head, includeRepo ? repoName : '', title].filter(Boolean).join(' · ')
     }
 
     function shortPaseoPath(raw, cwd, home) {
@@ -517,26 +526,37 @@ window.__ModuleLoader__.load({
       return typeof reference === 'string' && reference !== '' ? reference : undefined
     }
 
-    async function resolveSubagentAddress(sessions, parent, reference) {
+    function lookupSubagent(sessions, parent, reference) {
       if (reference === 'lead') return undefined
       let current = parent
       const visited = new Set()
-      for (let address = sessions.subagentAddress(current); address !== undefined; address = sessions.subagentAddress(current)) {
+      for (let address = sessions.subagentAddress?.(current); address; address = sessions.subagentAddress?.(current)) {
         if (visited.has(current)) return undefined
         visited.add(current)
         current = address.parentSessionId
       }
+      const list = sessions.list.getSnapshot()
       let target
       for (const name of reference.split('/')) {
-        const catalog = () => sessions.list.getSnapshot().projectionsBySession?.[current]?.values?.subagentCatalog ?? []
-        let entry = catalog().find(item => item.name === name)
-        if (entry === undefined) {
-          await sessions.refreshProjections(current)
-          entry = catalog().find(item => item.name === name)
-        }
-        if (entry === undefined || entry.mode === 'external') return undefined
+        const catalog = list.projectionsBySession?.[current]?.values?.subagentCatalog
+          ?? list.byId?.[current]?.projectionValues?.subagentCatalog
+        const entry = Array.isArray(catalog) && catalog.find(item => item?.name === name)
+        if (!entry?.id) return { parentSessionId: current }
         target = { parentSessionId: current, childSessionId: entry.id, mode: entry.mode }
+        if (entry.mode === 'external') break
         current = entry.id
+      }
+      return target
+    }
+
+    async function resolveSubagentAddress(sessions, parent, reference, refresh = false) {
+      const refreshed = new Set()
+      let target = lookupSubagent(sessions, parent, reference)
+      while (target && (refresh || !target.childSessionId) && !refreshed.has(target.parentSessionId)) {
+        refreshed.add(target.parentSessionId)
+        await sessions.refreshProjections(target.parentSessionId)
+        target = lookupSubagent(sessions, parent, reference)
+        refresh = false
       }
       return target
     }
@@ -1047,18 +1067,54 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const openSubagent = async (parent, reference) => {
-        try {
-          const address = await resolveSubagentAddress(ctx.sessions, parent, reference)
-          if (address === undefined || address.mode === 'external') return
-          const query = new URLSearchParams({ parent: address.parentSessionId, mode: address.mode })
-          ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(address.childSessionId)}?${query}`, {
-            kind: 'subagentchat',
-            preferNewPane: true,
-          })
-        } catch (error) {
-          console.error('[dsh-tool-lens] open subagent failed:', error)
+      const subscribeCatalog = notify => ctx.sessions.list.subscribe(notify)
+      function SubagentAction({ parent, reference }) {
+        const [status, setStatus] = React.useState('')
+        const [parentId, setParentId] = React.useState(parent)
+        const active = React.useRef(true)
+        React.useEffect(() => {
+          active.current = true
+          return () => { active.current = false }
+        }, [])
+        const external = React.useSyncExternalStore(subscribeCatalog, () =>
+          lookupSubagent(ctx.sessions, parent, reference)?.mode === 'external')
+        if (external) return h('span', { role: 'status', 'data-locate': status || undefined, className: 'dtl-chip' }, tt('lens.external'))
+
+        const open = async () => {
+          setStatus('locating')
+          try {
+            const address = await resolveSubagentAddress(ctx.sessions, parent, reference, status === 'failed')
+            if (!active.current) return
+            if (address) setParentId(address.parentSessionId)
+            if (!address?.childSessionId || address.mode === 'external') {
+              setStatus('failed')
+              return
+            }
+            const query = new URLSearchParams({ parent: address.parentSessionId, mode: address.mode || 'unknown' })
+            const opened = await ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(address.childSessionId)}?${query}`, {
+              kind: 'subagentchat',
+              preferNewPane: true,
+            })
+            setStatus(opened === false ? 'failed' : '')
+          } catch {
+            setStatus('failed')
+          }
         }
+
+        if (!status) return h(Action, { icon: IconChat, label: tt('lens.subagent'), title: tt('lens.subagentTitle'), onClick: open })
+        const workspace = ctx.get?.('uiWorkspace')
+        const back = async () => {
+          try {
+            const opened = await workspace.openSession(ctx.sessions.subagentAddress?.(parentId) ?? parentId)
+            setStatus(opened === false ? 'parentFailed' : '')
+          } catch {
+            setStatus('parentFailed')
+          }
+        }
+        return h(React.Fragment, null,
+          h('span', { role: 'status', 'data-locate': status }, tt(`lens.${status}`)),
+          status !== 'locating' ? h(Action, { label: tt('lens.refresh'), onClick: open }) : null,
+          status !== 'locating' && workspace?.openSession ? h(Action, { label: tt('lens.parent'), onClick: back }) : null)
       }
 
       const openGitChange = async (sessionId, cwd, rawPath) => {
@@ -1217,7 +1273,7 @@ window.__ModuleLoader__.load({
           }))
         }
         if (child !== undefined && child !== 'lead' && sessionId !== undefined) {
-          actions.push(h(Action, { key: 'sub', icon: IconChat, label: tt('lens.subagent'), title: tt('lens.subagentTitle'), onClick: () => openSubagent(sessionId, child) }))
+          actions.push(h(SubagentAction, { key: `sub:${sessionId}:${child}`, parent: sessionId, reference: child }))
         }
         if (files.length === 1 && !(files[0].lines?.length > 1)) {
           const single = files[0]
@@ -1292,6 +1348,12 @@ window.__ModuleLoader__.load({
         'lens.spill': 'Full output',
         'lens.spillTitle': 'The output was truncated. Open the full result in the side panel.',
         'lens.subagent': 'Conversation',
+        'lens.external': 'External agent',
+        'lens.locating': 'Locating conversation…',
+        'lens.failed': 'Cannot open conversation',
+        'lens.parentFailed': 'Cannot open parent session',
+        'lens.refresh': 'Refresh catalog',
+        'lens.parent': 'Back to parent',
         'lens.subagentTitle': "Open this subagent's conversation in the side panel",
         'lens.files': '{n} files',
         'lens.filesTitle': 'List the result files; click one to open it in the side panel',
@@ -1375,6 +1437,12 @@ window.__ModuleLoader__.load({
         'lens.spill': '完整输出',
         'lens.spillTitle': '输出被截断，在右侧打开完整内容',
         'lens.subagent': '对话',
+        'lens.external': '外部子代理',
+        'lens.locating': '定位对话中…',
+        'lens.failed': '无法打开对话',
+        'lens.parentFailed': '无法打开父会话',
+        'lens.refresh': '刷新目录',
+        'lens.parent': '回父会话',
         'lens.subagentTitle': '在右侧打开这个子代理的对话',
         'lens.files': '{n} 个文件',
         'lens.filesTitle': '列出结果文件，点击在右侧打开',
@@ -1668,7 +1736,7 @@ window.__ModuleLoader__.load({
             className: prominent ? 'dtl-doc-btn dtl-doc-btn-lg' : 'dtl-doc-btn',
             'data-tool-lens-panel': action.kind,
             'aria-label': action.title,
-            title: Tooltip ? undefined : action.title,
+            title: Tooltip && !prominent ? undefined : action.title,
             onClick: event => {
               event.stopPropagation()
               action.run()
@@ -2015,7 +2083,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.dtl-card{display:flex;flex-direction:column}.dtl-row{min-width:0}.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible,.dtl-link,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary,.dtl-doc-label{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-summary{flex:0 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error,.dtl-hint{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-link{gap:4px;flex:0 1 auto;min-width:0}.dtl-link .dtl-summary{text-decoration:underline dotted currentColor 1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity 120ms ease}.dtl-link-icon svg,.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-doc-btn:hover,.dtl-batch-tag:is(button):hover,.dtl-batch-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}.dtl-batch-err:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-hint{flex:none;margin-left:8px;font-size:12px;white-space:nowrap}.dtl-wrap{position:relative}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,var(--dsw-alias-bg-base) 18px);opacity:0;pointer-events:none;transition:opacity 120ms ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-chip svg,.dtl-doc-btn svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,12px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-err{flex:none;gap:4px;height:18px;padding:0 6px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color 120ms ease}.dtl-batch-err-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-batch-toggle{flex:none;gap:3px;height:18px;padding:0 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l1)}@container (max-width:460px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}}@media (max-width:600px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}}@media (max-width:768px),(hover:none),(pointer:coarse){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (pointer:coarse){.dtl-chip,.dtl-doc-btn-lg{min-height:36px}.dtl-chip{padding:0 12px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-chip,.dtl-doc-btn,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{transition:none}}` },
+      'client.css': { text: () => `.dtl-card{display:flex;flex-direction:column}.dtl-row{min-width:0}.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible,.dtl-link,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary,.dtl-doc-label{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-summary{flex:0 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error,.dtl-hint{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-link{gap:4px;flex:0 1 auto;min-width:0}.dtl-link .dtl-summary{text-decoration:underline dotted currentColor 1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity 120ms ease}.dtl-link-icon svg,.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-wrap>.dtl-float:has([data-locate]){position:static;opacity:1;pointer-events:auto;flex-wrap:wrap;height:auto;background:none;font-size:12px}.dtl-float span.dtl-chip{cursor:default}.dtl-doc-btn:hover,.dtl-batch-tag:is(button):hover,.dtl-batch-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}.dtl-batch-err:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-hint{flex:none;margin-left:8px;font-size:12px;white-space:nowrap}.dtl-wrap{position:relative}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,var(--dsw-alias-bg-base) 18px);opacity:0;pointer-events:none;transition:opacity 120ms ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-chip svg,.dtl-doc-btn svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,12px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-err{flex:none;gap:4px;height:18px;padding:0 6px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color 120ms ease}.dtl-batch-err-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-batch-toggle{flex:none;gap:3px;height:18px;padding:0 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l1)}@container (max-width:460px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}}@media (max-width:600px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}}@media (max-width:768px),(hover:none),(pointer:coarse){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (pointer:coarse){.dtl-chip,.dtl-doc-btn-lg{min-height:36px}.dtl-chip{padding:0 12px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-chip,.dtl-doc-btn,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{transition:none}}` },
     },
   }),
 })

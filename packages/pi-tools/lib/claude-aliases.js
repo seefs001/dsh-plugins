@@ -18,7 +18,12 @@ export const CLAUDE_CODE_ALIASES = {
   Bash: {
     target: 'bash',
     // external: Claude Code Bash timeout is in milliseconds whereas Pi bash uses seconds
-    map: args => compact({ command: args.command, timeout: number(args.timeout) === undefined ? undefined : Math.max(1, Math.ceil(number(args.timeout) / 1000)) }),
+    map: args => compact({
+      command: args.command,
+      timeout: number(args.timeout) === undefined ? undefined : Math.max(1, Math.ceil(number(args.timeout) / 1000)),
+      expectedProbe: args.expectedProbe,
+      retryOf: args.retryOf,
+    }),
   },
   Read: {
     target: 'read',

@@ -126,7 +126,7 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
       result,
       'Codemode JSON parse recovery\n'
         + 'JSON.parse() failed on runtime data rather than JavaScript source syntax. '
-        + 'Tool results may be plain text, truncated with a header/footer, or partially sliced via offset/limit. '
+        + 'Tool results may be plain text, truncated with a header/footer, or partially sliced via offset/limit. A “Script completed” transcript is display text, not JSON. Use structuredContent when available; samples are previews, not the full value. '
         + 'Inspect the actual prefix (for example text(raw.slice(0, 300))) or read the complete file/output before calling JSON.parse().',
     )
   }

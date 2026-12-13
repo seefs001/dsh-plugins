@@ -19,6 +19,20 @@ window.__ModuleLoader__.load({
     const NS = 'web-access'
     const SEP = '\u0000'
 
+    function modelLabels(groups) {
+      const counts = new Map()
+      const providers = new Map()
+      for (const group of groups) {
+        providers.set(group.name, (providers.get(group.name) ?? 0) + 1)
+        for (const m of group.models) counts.set(m.name, (counts.get(m.name) ?? 0) + 1)
+      }
+      return (group, model) => {
+        if (counts.get(model.name) < 2) return model.name
+        const provider = group.name && providers.get(group.name) === 1 ? group.name : group.id
+        return `${provider} · ${model.name}`
+      }
+    }
+
     const en = {
       searchGrok: 'Grok search',
       searchOpenai: 'OpenAI search',
@@ -288,12 +302,12 @@ window.__ModuleLoader__.load({
               size: 'sm',
               className: 'wa-select-btn',
               disabled: Boolean(disabled),
-              'aria-label': ariaLabel,
+              'aria-label': `${ariaLabel}: ${displayLabel}`,
               'aria-haspopup': 'menu',
               'aria-expanded': shown,
               onClick: () => setOpen(prev => !prev),
             },
-            h('span', { className: 'wa-select-label' }, displayLabel),
+            h('span', { className: 'wa-select-label', title: displayLabel }, displayLabel),
             h(IconChevronDownOutlineRegular, { size: 14, className: 'wa-select-chev', 'aria-hidden': true })),
           })
         }
@@ -335,6 +349,7 @@ window.__ModuleLoader__.load({
           const busy = status.kind === 'saving' || saved === null || draft === null
           const allowed = new Set(saved?.responsesProviders ?? [])
           const groups = catalog.groups.filter(g => allowed.has(g.id))
+          const modelLabel = modelLabels(groups)
           const dirty = saved !== null && draft !== null && KINDS.some(k => !same(saved[k], draft[k]))
 
           const patch = (kind, change) => { setDraft(d => ({ ...d, [kind]: { ...d[kind], ...change } })); setStatus({ kind: 'idle' }) }
@@ -359,7 +374,7 @@ window.__ModuleLoader__.load({
               if (g.models.length === 0) continue
               options.push({ type: 'separator', id: `sep-${g.id}` })
               options.push({ type: 'label', id: `grp-${g.id}`, text: g.name })
-              for (const m of g.models) options.push({ value: `${g.id}${SEP}${m.id}`, label: m.name })
+              for (const m of g.models) options.push({ value: `${g.id}${SEP}${m.id}`, label: modelLabel(g, m) })
             }
             if (key !== '' && (found === undefined || !allowed.has(value.provider))) {
               options.push({ type: 'separator', id: 'sep-missing' })
@@ -463,7 +478,7 @@ label.wa-row:has(:disabled){cursor:default}
 @media (pointer:coarse){.wa button:not([role=switch]),label.wa-row{min-height:44px}.wa-select-btn.wa-select-btn{font-size:16px}}
 .wa-card{display:flex;flex-direction:column}
 .wa-tool-row{min-width:0}
-.wa-row-status{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.wa-row-status{min-width:0;position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wa-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-caption)}
 .wa-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .wa-summary.wa-err{color:var(--dsw-alias-state-error-primary)}

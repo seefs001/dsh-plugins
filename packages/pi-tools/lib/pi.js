@@ -97,10 +97,29 @@ export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposur
 }
 
 export function createDefinitions(cwd, operations, names = Object.keys(factories)) {
-  return names.map(name => factories[name](cwd, {
-    ...(operations ? { operations: operations[name] } : {}),
-    ...(name === 'bash' ? { exposeSessionEnvironment: false } : {}),
-  }))
+  return names.map(name => {
+    const tool = factories[name](cwd, {
+      ...(operations ? { operations: operations[name] } : {}),
+      ...(name === 'bash' ? { exposeSessionEnvironment: false } : {}),
+    })
+    if (name !== 'bash') return tool
+    const status = {
+      expectedProbe: { type: 'boolean', description: 'Set true when a non-zero exit is an expected probe result.' },
+      retryOf: { type: 'string', description: 'Original call ID when retrying a command.' },
+    }
+    return {
+      ...tool,
+      parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, ...status } },
+      outputSchema: {
+        ...tool.outputSchema,
+        type: 'object',
+        properties: {
+          ...tool.outputSchema?.properties, ...status,
+          exitCode: { type: ['integer', 'null'] }, isError: { type: 'boolean' },
+        },
+      },
+    }
+  })
 }
 
 export function jsonValue(value) {

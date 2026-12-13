@@ -24,7 +24,15 @@ window.__ModuleLoader__.load({
         saveFailed: 'Could not update disabled servers: ',
         fileMissing: 'mcp.json was not found at the path above.',
         empty: 'No MCP servers configured in mcp.json.',
-        active: 'Active',
+        active: 'Registered',
+        unregistered: 'Enabled, not registered',
+        pending: 'Enabled, registration not yet confirmed',
+        retry: 'Reload and retry',
+        nameConflict: 'Another server already uses this name. Check for duplicates and retry.',
+        permissionDenied: 'Permission denied. Check access to the server files and retry.',
+        invalidUrl: 'Check the server URL in mcp.json and retry.',
+        notFound: 'Check the command and file paths in mcp.json and retry.',
+        registrationRejected: 'Registration failed. Check the server settings in mcp.json and retry.',
         disabled: 'Disabled',
         disabledEnv: 'Disabled by environment variable',
         disabledFile: 'Disabled in mcp.json',
@@ -45,7 +53,15 @@ window.__ModuleLoader__.load({
         saveFailed: '更新服务器开关失败：',
         fileMissing: '未在上方路径找到 mcp.json 文件。',
         empty: 'mcp.json 中暂未配置任何 MCP 服务器。',
-        active: '已启用',
+        active: '已注册',
+        unregistered: '配置已开启，未注册',
+        pending: '配置已开启，注册状态待确认',
+        retry: '重新加载并重试',
+        nameConflict: '服务名称已被占用，请检查重名配置后重试。',
+        permissionDenied: '权限不足，请检查服务文件的访问权限后重试。',
+        invalidUrl: '服务地址无效，请检查 mcp.json 中的网址后重试。',
+        notFound: '找不到文件，请检查 mcp.json 中的命令和路径后重试。',
+        registrationRejected: '注册失败，请检查 mcp.json 中的服务配置后重试。',
         disabled: '已禁用',
         disabledEnv: '由环境变量禁用',
         disabledFile: '在 mcp.json 中已禁用',
@@ -84,7 +100,8 @@ window.__ModuleLoader__.load({
             if (Array.isArray(diff.added) && diff.added.length > 0) parts.push(diff.added.map(n => `+${n}`).join(', '))
             if (Array.isArray(diff.updated) && diff.updated.length > 0) parts.push(diff.updated.map(n => `~${n}`).join(', '))
             if (Array.isArray(diff.removed) && diff.removed.length > 0) parts.push(diff.removed.map(n => `-${n}`).join(', '))
-            return parts.length > 0 ? t('reloadSynced').replace('{summary}', () => parts.join(' · ')) : t('reloadNoChange')
+            if (parts.length) return t('reloadSynced').replace('{summary}', () => parts.join(' · '))
+            return diff.failed?.length ? '' : t('reloadNoChange')
           }, [t])
 
           const load = React.useCallback(async (reload = false) => {
@@ -119,6 +136,7 @@ window.__ModuleLoader__.load({
                 body: JSON.stringify({ disabledServers: [...current] }),
               })
               setState(next)
+              if (next.reloading) await load()
             } catch (err) {
               setError(t('saveFailed') + (err instanceof Error ? err.message : String(err)))
             } finally {
@@ -126,6 +144,7 @@ window.__ModuleLoader__.load({
             }
           }
 
+          const failures = new Map((state?.failed ?? state?.diff?.failed ?? []).map(item => [item.server, item.error]))
           return h('div', { className: 'pm-wrap' },
             h('div', { className: 'pm-head' },
               h('div', null,
@@ -137,7 +156,7 @@ window.__ModuleLoader__.load({
                 icon: h(IconRefreshOutlineRegular, { size: 14 }),
                 disabled: busy,
                 onClick: () => void load(true),
-              }, t('reload'))),
+              }, t(failures.size || state?.reloading ? 'retry' : 'reload'))),
             state?.file && h('div', { className: 'pm-file' }, `${t('sourceFile')}: ${state.file}`),
             syncNotice && h('div', { className: 'pm-sync', role: 'status' }, syncNotice),
             error && h('div', { className: 'pm-error', role: 'alert' }, error),
@@ -150,18 +169,22 @@ window.__ModuleLoader__.load({
               h('div', { className: 'pm-list' }, state.servers.map(server => {
                 const locked = server.disabledByEnv || server.disabledInFile
                 const checked = !server.disabledByConfig && !locked
+                const unregistered = checked && !server.skippedReason && !server.active
                 return h('div', { key: server.name, className: 'pm-row' },
                   h('div', { className: 'pm-row-main' },
                     h('div', { className: 'pm-row-top' },
                       h('span', { className: 'pm-name' }, server.name),
                       server.transport && h('span', { className: 'pm-transport' }, server.transport),
                       server.active && h(Tag, { tone: 'success' }, t('active')),
+                      unregistered && h(Tag, { tone: state.reloading ? 'quiet' : 'danger' }, t(state.reloading ? 'pending' : 'unregistered')),
                       server.disabledByEnv && h(Tag, { tone: 'quiet' }, t('disabledEnv')),
                       server.disabledInFile && h(Tag, { tone: 'quiet' }, t('disabledFile')),
                       !server.active && server.disabledByConfig && h(Tag, { tone: 'quiet' }, t('disabled')),
                       server.skippedReason && h(Tag, { tone: 'danger' }, t('skipped'))),
                     server.disabledByEnv && h('div', { className: 'pm-lock' }, t('lockedEnv')),
                     !server.disabledByEnv && server.disabledInFile && h('div', { className: 'pm-lock' }, t('lockedFile')),
+                    unregistered && !state.reloading && h('div', { className: 'pm-reason is-error', role: 'alert' },
+                      t(failures.get(server.name) ?? 'registrationRejected')),
                     server.skippedReason && h('div', { className: 'pm-reason is-error' }, server.skippedReason)),
                   h(Tooltip, {
                     label: server.disabledByEnv ? t('disabledEnv') : t('disabledFile'),

@@ -94,25 +94,33 @@ export function formatBudgetedText(textItems, budget = TEXT_BUDGET) {
   return textItems.map((item, index) => truncateItem(item, limits[index])).join('\n')
 }
 
-export async function budgetCodemodeItems(items, explicitMaxTokens, fallbackTruncate, joinAdjacentText) {
-  if (explicitMaxTokens !== undefined) {
+export async function budgetCodemodeItems(items, explicitMaxTokens, fallbackTruncate, joinAdjacentText, output) {
+  if (explicitMaxTokens !== undefined && !output) {
     return fallbackTruncate(joinAdjacentText(items), explicitMaxTokens)
   }
   const textItems = items.filter(item => item.type === 'text').map(item => item.text)
-  if (textItems.length === 0) return { items }
   const combined = joinTextParts(textItems)
-  if (combined.length <= TEXT_BUDGET) return { items: joinAdjacentText(items) }
+  const budget = explicitMaxTokens === undefined ? TEXT_BUDGET : explicitMaxTokens * 4
+  output?.inspect(textItems, items.length - textItems.length, combined.length, combined.length > budget)
+  if (textItems.length === 0) return { items }
+  if (combined.length <= budget) return { items: joinAdjacentText(items) }
 
   let path
   let footer
   try {
-    path = await writeOutputFile('pi-codemode', '.txt', combined)
-    footer = `\n\n[Full output: ${path} (read with offset/limit)]`
+    const file = await writeOutputFile('pi-codemode', '.txt', combined)
+    if (!output || await output.canRead(file)) path = file
+    footer = path
+      ? `\n\n[Full output: ${path} (read with offset/limit)]`
+      : '\n\n[Full output unavailable under the current read policy.]'
   } catch (error) {
-    footer = `\n\n[Could not save the full output: ${error instanceof Error ? error.message : String(error)}]`
+    footer = output
+      ? '\n\n[Full output unavailable. Return a smaller selection.]'
+      : `\n\n[Could not save the full output: ${error instanceof Error ? error.message : String(error)}]`
   }
 
-  const preview = `${formatBudgetedText(textItems, TEXT_BUDGET)}${footer}`
+  const previewBudget = output ? Math.max(Math.floor(budget * 0.75) - footer.length, 2) : budget
+  const preview = `${formatBudgetedText(textItems, previewBudget)}${footer}`
   const images = items.filter(item => item.type === 'image')
   return {
     items: [{ type: 'text', text: preview }, ...images],
@@ -142,7 +150,9 @@ export function createCodemodeToolDefinition(options = {}) {
         return await executeCodemode(id, args, signal, onUpdate, ctx, {
           ...options,
           runnerPool,
-          truncateOutput: budgetCodemodeItems,
+          truncateOutput: options.output
+            ? (...items) => budgetCodemodeItems(...items, options.output)
+            : budgetCodemodeItems,
         })
       } finally {
         if (!options.runnerPool) await runnerPool.close()

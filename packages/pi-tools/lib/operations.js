@@ -71,6 +71,7 @@ export function createOperations(ctx, exec, cwd, config = {}) {
     return task
   }
   let listing
+  let exitCode
   const listedPaths = []
   return {
     drain: () => Promise.allSettled(pending),
@@ -115,8 +116,13 @@ export function createOperations(ctx, exec, cwd, config = {}) {
       // external: DSH fs.writeText creates parent directories inside its sandbox fence; no-op mkdir avoids bypassing it
       mkdir: async () => {},
     },
+    get exitCode() { return exitCode },
     bash: {
-      exec: (command, workdir, options) => runShell(ctx, command, workdir, options, policy),
+      async exec(command, workdir, options) {
+        const result = await runShell(ctx, command, workdir, options, policy)
+        exitCode = result.exitCode
+        return result
+      },
     },
   }
 }
