@@ -359,7 +359,7 @@ export function TaskCommandPalette({
             onClick: () => execute(item),
           },
           h('span', { className: 'tbd-cmd-ico', 'aria-hidden': true }, item.icon),
-          h('span', { className: 'tbd-cmd-lbl' }, item.label),
+          h('span', { className: 'tbd-cmd-lbl', title: item.label }, item.label),
           item.shortcut && ShortcutKeys
             ? h(ShortcutKeys, { keys: item.shortcut, className: 'tbd-cmd-kbd' })
             : (item.shortcut ? h('span', { className: 'tbd-cmd-kbd-txt' }, item.shortcut.join('')) : null)))))),

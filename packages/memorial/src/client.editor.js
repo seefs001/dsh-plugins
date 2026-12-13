@@ -1926,7 +1926,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
             h('span', { className: 'mme-slash-badge', 'aria-hidden': true }, h(IconEditorGlyph, { kind: item.glyph, size: 14 })),
             h('span', { className: 'mme-slash-meta' },
               h('span', { className: 'mme-slash-title' }, item.title),
-              h('span', { className: 'mme-slash-desc' }, item.desc)),
+              h('span', { className: 'mme-slash-desc', title: item.desc }, item.desc)),
             item.hint ? h('span', { className: 'mme-slash-kbd', 'aria-hidden': true }, item.hint) : null)))))) : null,
 
       blockMenu && mode === 'rich' ? h('div', {

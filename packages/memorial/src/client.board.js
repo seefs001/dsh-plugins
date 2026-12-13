@@ -131,7 +131,8 @@ window.__ModuleLoader__.load({
       uploading: 'Uploading…',
       fileTooLarge: '“{name}” exceeds the 10 MiB upload limit.',
       exportedToast: 'Board PNG exported',
-      sentToast: 'Sent board snapshot to conversation',
+      sentToast: 'Board sent to {title}',
+      queuedToast: 'Board queued for {title}',
       needContent: 'Add an image, note, or drawing before sending',
       boardPathTip: 'Synced to {path}',
       saving: 'Saving…',
@@ -215,7 +216,8 @@ window.__ModuleLoader__.load({
       uploading: '上传中…',
       fileTooLarge: '“{name}”超过 10 MiB 上传限制。',
       exportedToast: '已导出高清 PNG',
-      sentToast: '已将画布截图与结构化坐标发回对话',
+      sentToast: '画布已发至 {title}',
+      queuedToast: '画布已排队，等待发送至 {title}',
       needContent: '请先在画布添加图片、标注或补充说明',
       boardPathTip: '已同步至 {path}',
       saving: '同步中…',
@@ -1082,7 +1084,7 @@ window.__ModuleLoader__.load({
                   onKeyDown: e => { if (!isImeComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) actions.current.finishEditing(n.id) },
                   onPointerDown: e => e.stopPropagation(),
                 })
-              : h('span', { className: 'mmb-frame-title' }, n.title || t('frameTitle')),
+              : h('span', { className: 'mmb-frame-title', title: n.title || t('frameTitle') }, n.title || t('frameTitle')),
             canDispatch ? h('button', {
               type: 'button',
               className: 'mmb-frame-send',
@@ -1300,7 +1302,7 @@ window.__ModuleLoader__.load({
       const subscribeLocale = fn => ctx.locale.subscribe(fn)
       const localeRevision = () => ctx.locale.getSnapshot().revision
 
-      function BoardWorkspace({ memorial, onToast, onOpenCanvas }) {
+      function BoardWorkspace({ memorial, onToast, onOpenCanvas, feedback }) {
         const revision = React.useSyncExternalStore(subscribeLocale, localeRevision)
         const t = React.useMemo(() => ctx.locale.bind(NS_BOARD), [revision])
         const writer = React.useMemo(() => getWriter(memorial), [memorial.id])
@@ -1332,7 +1334,7 @@ window.__ModuleLoader__.load({
         const [dragFiles, setDragFiles] = React.useState(false)
         const [uploading, setUploading] = React.useState(false)
         const [syncState, setSyncState] = React.useState('idle')
-        const [promptText, setPromptText] = React.useState('')
+        const { replyText: promptText, setReplyText: setPromptText, clearReply, staleReply, targetLabel, recipient, stamp } = feedback
         const [sending, setSending] = React.useState(false)
         const [confirmSendFrame, setConfirmSendFrame] = React.useState(null)
         const [lightbox, setLightbox] = React.useState(null)
@@ -2346,6 +2348,7 @@ window.__ModuleLoader__.load({
         const handleDispatch = async (mode, overrideIds = null) => {
           if (!memorial?.sessionId) return
           const scopeSet = overrideIds ? new Set(overrideIds) : selectedIds
+          if (staleReply) return onToast?.(staleReply)
           const hasAnyContent = nodesRef.current.length > 0 || promptText.trim().length > 0
           if (!hasAnyContent) {
             onToast?.(t('needContent'))
@@ -2353,7 +2356,7 @@ window.__ModuleLoader__.load({
           }
           setSending(true)
           try {
-            if (!await writer.flush()) return
+            if (!await writer.flush() || !mounted.current) return
             const snap = renderBoardSnapshot(stageRef.current, nodesRef.current, scopeSet)
             const snapshots = snap ? [{
               mediaType: snap.mediaType,
@@ -2361,8 +2364,11 @@ window.__ModuleLoader__.load({
               name: `${(memorial.title || 'board').replace(/[^\w-]+/g, '-').slice(0, 40) || 'board'}-snapshot.${snap.ext}`,
               annotationShortIds: snap.shortIds,
             }] : []
-            await store.dispatch({
+            const result = await store.dispatch({
               memorialId: memorial.id,
+              ...stamp,
+              expectedSessionId: memorial.sessionId,
+              expectedBoardUpdatedAt: writer.board.updatedAt,
               mode,
               surface: 'board',
               extraNote: promptText.trim(),
@@ -2370,8 +2376,8 @@ window.__ModuleLoader__.load({
               selectedNodeIds: scopeSet.size > 0 ? [...scopeSet] : [],
               ...(snapshots.length > 0 ? { snapshots } : {}),
             })
-            setPromptText('')
-            onToast?.(t('sentToast'), 'success', {
+            clearReply()
+            onToast?.(tf(t, result.queued ? 'queuedToast' : 'sentToast', { title: recipient }), 'success', {
               label: t('openConversation'),
               onClick: () => store.openSession(memorial.sessionId, 'chat'),
             })
@@ -2714,7 +2720,8 @@ window.__ModuleLoader__.load({
           wrapTip(t('exportPng'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('exportPng'), icon: h(IconBoard, { kind: 'download', size: 14 }), onClick: handleExportPng }))),
 
         memorial?.sessionId ? h('div', { className: 'mmb-ai-bar', onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
-          h('span', { className: 'mmb-ai-scope' }, selectedIds.size > 0 ? tf(t, 'sendSelection', { n: selectedIds.size }) : t('sendBoard')),
+          h('span', { className: 'mmb-ai-scope', title: selectedIds.size > 0 ? tf(t, 'sendSelection', { n: selectedIds.size }) : t('sendBoard') }, selectedIds.size > 0 ? tf(t, 'sendSelection', { n: selectedIds.size }) : t('sendBoard')),
+          h('span', { className: 'mmb-ai-scope', title: targetLabel }, targetLabel),
           h('div', { className: 'mmb-ai-input' },
             h(Input, {
               value: promptText,
@@ -2783,6 +2790,10 @@ window.__ModuleLoader__.load({
 
       return {
         BoardWorkspace,
+        readyForReview(memorial) {
+          const writer = writers.get(memorial.id)
+          return (writer?.status === 'idle' || writer?.status === 'saved') && writer.board.updatedAt === memorial.board?.updatedAt
+        },
         dispose() {
           regEn?.()
           regZh?.()
@@ -2815,7 +2826,7 @@ window.__ModuleLoader__.load({
 .mmb-frame{border:1.5px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 58%,transparent);cursor:grab}
 .mmb-frame.is-sel{border-color:var(--dsw-alias-state-business-primary);border-style:solid}
 .mmb-frame-head{position:absolute;top:-28px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;gap:8px;height:24px;padding:0 2px}
-.mmb-frame-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mmb-frame-title{min-width:0;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mmb-frame-input{width:180px;height:24px;font-size:12px}
 .mmb-frame-send{border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;font-weight:500;padding:2px 9px;cursor:pointer;white-space:nowrap}
 
@@ -2882,7 +2893,7 @@ window.__ModuleLoader__.load({
 .mmb-guide-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:5px 16px;margin:0;padding:0;list-style:none;font-size:13px;color:var(--dsw-alias-label-secondary)}
 
 .mmb-ai-bar{position:absolute;right:14px;top:12px;z-index:48;display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:0;border-radius:var(--dsw-radius-md);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);max-width:min(460px,calc(100% - 28px))}
-.mmb-ai-scope{flex:none;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.mmb-ai-scope{min-width:0;max-width:18em;flex:0 1 auto;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mmb-ai-input{flex:1 1 150px;min-width:110px}
 .mmb-ai-input>*{width:100%;min-width:0}
 

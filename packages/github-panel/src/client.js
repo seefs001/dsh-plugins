@@ -104,8 +104,11 @@ window.__ModuleLoader__.load({
         unlinkedToast: 'Unlinked from this session',
         linkFailed: 'Could not update link',
         linkModalTitle: 'Link Issue or PR',
-        linkInputPhRepo: 'Filter or paste #123, owner/repo#123, or GitHub URL',
-        linkInputPhUrl: 'Filter or paste owner/repo#123 or GitHub URL',
+        linkInputPhRepo: 'Filter this conversation and recent open items, or paste a link',
+        pickerScope: 'Conversation, linked items and up to 15 recently updated open PRs and 15 open issues.',
+        pickerScopeLocal: 'This conversation and linked items only.',
+        pickerSearchRepo: 'Search repository',
+        linkInputPhUrl: 'Filter conversation and linked items, or paste a link',
         linkFilterLabel: 'Filter by type',
         filterAll: 'All',
         filterPrs: 'PRs',
@@ -114,10 +117,10 @@ window.__ModuleLoader__.load({
         linking: 'Linking…',
         pickerGroupMentions: 'From this conversation',
         pickerGroupOtherLinked: 'Other linked',
-        pickerGroupPrs: 'Repository Pull Requests',
-        pickerGroupIssues: 'Repository Issues',
-        pickerEmptyRepo: 'No matching items. Paste a GitHub URL, owner/repo#123, or #123 to link.',
-        pickerEmptyUrl: 'No matching items. Paste a GitHub URL or owner/repo#123 to link.',
+        pickerGroupPrs: 'Recent open pull requests',
+        pickerGroupIssues: 'Recent open issues',
+        pickerEmptyRepo: 'No local matches. Paste a GitHub URL, owner/repo#123, or #123 to link.',
+        pickerEmptyUrl: 'No local matches. Paste a GitHub URL or owner/repo#123 to link.',
         pickerLinkedCount: '{n} linked',
         close: 'Close',
         done: 'Done',
@@ -182,9 +185,14 @@ window.__ModuleLoader__.load({
         cfgSaving: 'Saving…',
         cfgSaved: 'Hosts saved.',
         cfgFailed: 'Could not save hosts: ',
+        cfgLoading: 'Loading hosts…',
+        cfgLoadFailed: 'Could not load saved hosts. Retry before editing.',
+        cfgInvalid: 'The host list could not be verified.',
+        boardUnavailable: 'Task or board unavailable. Check the task and retry.',
+        sourceUnavailable: 'Could not return to the original GitHub item.',
         toBoardTask: 'Create board task',
-        openBoardTask: 'Open {id} in Task Board',
-        boardTaskCreated: 'Created board task {id}',
+        openBoardTask: 'Open {task}',
+        boardTaskCreated: 'Created {task}',
         boardTaskFailed: 'Could not create board task',
       },
       zh: {
@@ -232,8 +240,11 @@ window.__ModuleLoader__.load({
         unlinkedToast: '已取消关联',
         linkFailed: '更新关联失败',
         linkModalTitle: '关联 Issue / PR',
-        linkInputPhRepo: '筛选或粘贴 #123、owner/repo#123 或 GitHub 链接',
-        linkInputPhUrl: '筛选或粘贴 owner/repo#123 或 GitHub 链接',
+        linkInputPhRepo: '筛选本对话及近期开放项，或粘贴链接',
+        pickerScope: '本对话、已关联项，以及最近更新的开放 PR 和 Issue（各最多 15 项）。',
+        pickerScopeLocal: '仅筛选本对话及已关联项。',
+        pickerSearchRepo: '到仓库搜索',
+        linkInputPhUrl: '筛选本对话及已关联项，或粘贴链接',
         linkFilterLabel: '按类型筛选',
         filterAll: '全部',
         filterPrs: 'PR',
@@ -242,10 +253,10 @@ window.__ModuleLoader__.load({
         linking: '关联中…',
         pickerGroupMentions: '本对话已有数据',
         pickerGroupOtherLinked: '其他已关联',
-        pickerGroupPrs: '当前仓库 Pull Requests',
-        pickerGroupIssues: '当前仓库 Issues',
-        pickerEmptyRepo: '没有匹配项。可粘贴 GitHub 链接、owner/repo#123 或 #123 直接关联。',
-        pickerEmptyUrl: '没有匹配项。可粘贴 GitHub 链接或 owner/repo#123 直接关联。',
+        pickerGroupPrs: '近期开放的 PR',
+        pickerGroupIssues: '近期开放的 Issue',
+        pickerEmptyRepo: '当前候选中没有匹配项。可粘贴 GitHub 链接、owner/repo#123 或 #123 直接关联。',
+        pickerEmptyUrl: '当前候选中没有匹配项。可粘贴 GitHub 链接或 owner/repo#123 直接关联。',
         pickerLinkedCount: '已关联 {n} 项',
         close: '关闭',
         done: '完成',
@@ -310,9 +321,14 @@ window.__ModuleLoader__.load({
         cfgSaving: '保存中…',
         cfgSaved: '主机配置已保存。',
         cfgFailed: '保存主机失败：',
+        cfgLoading: '正在读取主机配置…',
+        cfgLoadFailed: '无法读取已保存的主机配置，请重试后再编辑。',
+        cfgInvalid: '无法确认主机列表。',
+        boardUnavailable: '无法打开任务，请确认任务仍存在且看板已启用。',
+        sourceUnavailable: '无法定位原来的 GitHub 条目。',
         toBoardTask: '转看板任务',
-        openBoardTask: '在看板中打开 {id}',
-        boardTaskCreated: '已创建看板任务 {id}',
+        openBoardTask: '打开 {task}',
+        boardTaskCreated: '已创建 {task}',
         boardTaskFailed: '创建看板任务失败',
       },
     }
@@ -551,7 +567,7 @@ window.__ModuleLoader__.load({
     function fmt(template, vars = {}) {
       let out = String(template ?? '')
       for (const [key, value] of Object.entries(vars)) {
-        out = out.replaceAll(`{${key}}`, String(value))
+        out = out.replaceAll(`{${key}}`, () => String(value))
       }
       return out
     }
@@ -652,16 +668,23 @@ window.__ModuleLoader__.load({
         let inflight = null
         let lastCwdKey = null
         let gen = 0
+        let linkRevision = 0
+        let refreshLinksAfterLoad = false
 
         const emit = () => { for (const fn of listeners) fn() }
         const set = patch => {
           snapshot = { ...snapshot, ...patch }
           emit()
         }
-        const broadcastRefresh = () => {
+        const broadcastRefresh = (type = 'refresh') => {
           if (channel) {
-            try { BroadcastChannel.prototype.postMessage.call(channel, { type: 'refresh', sessionId }) } catch {}
+            try { BroadcastChannel.prototype.postMessage.call(channel, { type, sessionId, linkRevision }) } catch {}
           }
+        }
+        function refreshLinks(revision) {
+          linkRevision = Math.max(linkRevision, revision)
+          if (inflight) refreshLinksAfterLoad = true
+          else void fetchOverview()
         }
         const postLink = async body => {
           const res = await fetch('github-panel/links', {
@@ -671,13 +694,26 @@ window.__ModuleLoader__.load({
           })
           const json = await res.json().catch(() => null)
           if (!res.ok || !json?.ok) throw new Error(json?.message || `HTTP ${res.status}`)
-          return json.value
+          const value = json.value
+          const revision = value.linkRevision
+          if (revision >= linkRevision) {
+            const prev = snapshot.data ?? { linked: false, mentions: [] }
+            const known = new Map((prev.linkedItems ?? []).map(item => [item.refKey.toLowerCase(), item]))
+            const linkedItems = value.linkedItems.map(item =>
+              item.unresolved ? known.get(item.refKey.toLowerCase()) ?? item : item)
+            linkRevision = revision
+            set({ loaded: true, data: { ...prev, linkedItems, linkRevision } })
+            broadcastRefresh('links')
+            refreshLinks(revision)
+          }
+          return value
         }
 
         async function fetchOverview(force = false, cwdHint) {
           if (cwdHint !== undefined) lastCwdKey = cwdHint
           if (inflight && !force) return inflight
           const reqGen = ++gen
+          refreshLinksAfterLoad = false
           set({ loading: true, error: null })
           const qs = new URLSearchParams({ sessionId })
           if (force) qs.set('refresh', '1')
@@ -689,9 +725,16 @@ window.__ModuleLoader__.load({
             })
             .then(value => {
               if (reqGen !== gen) return snapshot.data
-              set({ loading: false, loaded: true, data: value, error: null, fetchedAt: Date.now() })
+              const { linksStale, ...data } = value
+              if (linksStale || data.linkRevision < linkRevision) {
+                data.linkedItems = snapshot.data?.linkedItems ?? []
+                if (linksStale) refreshLinksAfterLoad = true
+              }
+              linkRevision = Math.max(linkRevision, data.linkRevision)
+              data.linkRevision = linkRevision
+              set({ loading: false, loaded: true, data, error: null, fetchedAt: Date.now() })
               if (force) broadcastRefresh()
-              return value
+              return data
             })
             .catch(err => {
               if (reqGen !== gen) return null
@@ -699,7 +742,9 @@ window.__ModuleLoader__.load({
               return null
             })
             .finally(() => {
-              if (inflight === promise) inflight = null
+              if (inflight !== promise) return
+              inflight = null
+              if (refreshLinksAfterLoad) void fetchOverview()
             })
           inflight = promise
           return promise
@@ -731,27 +776,9 @@ window.__ModuleLoader__.load({
               void fetchOverview(recovering, lastCwdKey ?? undefined)
             }
           },
-          async addLink(payload) {
-            const value = await postLink({ action: 'add', ...payload })
-            const nextLinked = Array.isArray(value?.linkedItems) ? value.linkedItems : []
-            set({
-              loaded: true,
-              data: { ...(snapshot.data ?? { linked: false, mentions: [] }), linkedItems: nextLinked },
-              fetchedAt: Date.now(),
-            })
-            broadcastRefresh()
-            return value
-          },
-          async removeLink(key) {
-            const value = await postLink({ action: 'remove', key })
-            const needle = String(key).toLowerCase()
-            const prevLinked = Array.isArray(snapshot.data?.linkedItems) ? snapshot.data.linkedItems : []
-            if (snapshot.data) {
-              set({ data: { ...snapshot.data, linkedItems: prevLinked.filter(item => String(item.refKey ?? '').toLowerCase() !== needle) }, fetchedAt: Date.now() })
-            }
-            broadcastRefresh()
-            return value
-          },
+          refreshLinks,
+          addLink: payload => postLink({ action: 'add', ...payload }),
+          removeLink: key => postLink({ action: 'remove', key }),
         }
         stores.set(sessionId, store)
         while (stores.size > MAX_SESSIONS) {
@@ -764,10 +791,9 @@ window.__ModuleLoader__.load({
 
       const onChannelMessage = event => {
         const msg = event?.data
-        if (msg?.type === 'refresh' && typeof msg.sessionId === 'string') {
-          const store = stores.get(msg.sessionId)
-          if (store) void store.refresh(false)
-        }
+        const store = stores.get(msg?.sessionId)
+        if (msg?.type === 'links' && Number.isSafeInteger(msg.linkRevision)) store?.refreshLinks(msg.linkRevision)
+        if (msg?.type === 'refresh') void store?.refresh(false)
       }
       channel?.addEventListener('message', onChannelMessage)
 
@@ -966,7 +992,7 @@ window.__ModuleLoader__.load({
         },
         h('span', { className: 'ghp-subhead-chev', 'data-open': open ? 'true' : undefined, 'aria-hidden': true },
           h(IconChevronDownOutlineRegular, { size: 12 })),
-        h('span', { className: 'ghp-subhead-label' }, title),
+        h('span', { className: 'ghp-subhead-label', title }, title),
         count !== undefined && count !== null && h('span', { className: 'ghp-subhead-count' }, `· ${count}`)),
         action,
         onExternal && h(TipIconBtn, {
@@ -1090,30 +1116,79 @@ window.__ModuleLoader__.load({
             if (!Array.isArray(tk?.links)) continue
             if (tk.links.some(l => l && l.kind === 'github' && normalizeUrlForMatch(l.ref) === target)) {
               const proj = projById.get(tk.projectId)
-              return { id: tk.id, ident: `${proj?.key ?? 'TASK'}-${tk.number}` }
+              return { id: tk.id, ident: `${proj?.key ?? 'TASK'}-${tk.number}`, title: tk.title }
             }
           }
           return null
         }
 
-        const openBoardTask = (taskId, sessionId = '', dismissOverlay = null) => {
-          if (!taskId) return
-          dismissOverlay?.()
-          const host = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
-          const nav = host?.[Symbol.for('dsh-plugins.panel-nav.v1')]
-          if (typeof nav?.navigate === 'function') {
-            const res = nav.navigate('task-board', { taskId, ...(sessionId ? { sessionId } : {}) })
-            if (res?.handled) return
+        const taskName = task => [task.ident, task.title].filter(Boolean).join(' · ')
+        let pendingSource = null
+        const sourceListeners = new Set()
+        const returnToGitHub = entry => {
+          const source = entry?.target
+          const workspace = ctx.get('uiWorkspace')
+          if (!source?.sessionId || !source.focus || !workspace?.openSession) {
+            notify(translate('sourceUnavailable'), false)
+            return false
           }
-          getTaskBoardBridge()?.openBoard?.(taskId, true, sessionId)
+          pendingSource = source
+          const fail = () => {
+            if (pendingSource === source) pendingSource = null
+            notify(translate('sourceUnavailable'), false)
+          }
+          try {
+            const opened = workspace.openSession(source.sessionId)
+            Promise.resolve(opened).then(result => {
+              if (result === false) return fail()
+              ctx.get('layout')?.openRightbar?.(false, false)
+              for (const restore of sourceListeners) restore()
+            }).catch(fail)
+            return true
+          } catch {
+            fail()
+            return false
+          }
         }
+        let subscribedNav
+        let unsubscribeNav
+        const panelNav = () => {
+          const nav = globalThis[Symbol.for('dsh-plugins.panel-nav.v1')]
+          if (nav?.subscribe && subscribedNav !== nav) {
+            unsubscribeNav?.()
+            unsubscribeNav = nav.subscribe('github-panel', returnToGitHub)
+            subscribedNav = nav
+          }
+          return nav
+        }
+        ctx.effect(() => {
+          panelNav()
+          return () => unsubscribeNav?.()
+        }, 'github-panel: task return')
 
-        async function createBoardTaskFromItem(sessionId, item, kind, repoName, cwdHint, t, dismissOverlay = null) {
+        async function handleBoardTask(source, item, expectedId, cwdHint, t, dismissOverlay) {
+          const { sessionId, kind, repo: repoName } = source
           const bridge = getTaskBoardBridge()
-          if (!bridge || !item?.url) return
           const existing = findBoardTaskForUrl(item.url)
+          if (!bridge || (expectedId && existing?.id !== expectedId)) {
+            notify(t('boardUnavailable'), false)
+            return
+          }
           if (existing) {
-            openBoardTask(existing.id, sessionId, dismissOverlay)
+            const taskId = existing.id
+            const origin = { panelId: 'github-panel', target: source }
+            try {
+              const result = panelNav()?.navigate?.('task-board', { taskId, sessionId, source: origin })
+              if (!result?.handled) {
+                if (typeof bridge.openBoard !== 'function' || await bridge.openBoard(taskId, true, sessionId, origin) === false) {
+                  notify(t('boardUnavailable'), false)
+                  return
+                }
+              }
+              dismissOverlay?.()
+            } catch {
+              notify(t('boardUnavailable'), false)
+            }
             return
           }
           const isPr = kind === 'pr'
@@ -1133,8 +1208,10 @@ window.__ModuleLoader__.load({
               links: [{ kind: 'github', subtype: isPr ? 'pr' : 'issue', ref: item.url, title: `${refLabel}: ${item.title || ''}`.trim().slice(0, 180) }],
               ...(cwd ? { cwd } : {}),
             })
-            const ident = res?.result?.identifier || res?.identifier || ''
-            notify(ident ? fmt(t('boardTaskCreated'), { id: ident }) : t('toBoardTask'), true)
+            const created = findBoardTaskForUrl(item.url)
+            const ident = res?.result?.identifier || res?.identifier || created?.ident
+            const savedTitle = created?.title || res?.result?.task?.title || res?.result?.title || title
+            notify(fmt(t('boardTaskCreated'), { task: taskName({ ident, title: savedTitle }) }), true)
           } catch {
             notify(t('boardTaskFailed'), false)
           }
@@ -1283,16 +1360,18 @@ window.__ModuleLoader__.load({
           }
           return pagePromise
         }
-        function usePageMod(active) {
+        function usePageMod() {
           const [failed, setFailed] = React.useState(false)
+          const [attempt, setAttempt] = React.useState(0)
           const mod = React.useSyncExternalStore(subscribePage, () => pageMod)
           React.useEffect(() => {
-            if (!active || mod) return undefined
+            if (mod) return undefined
             let cancelled = false
+            setFailed(false)
             loadPage().catch(() => { if (!cancelled) setFailed(true) })
             return () => { cancelled = true }
-          }, [active, mod])
-          return { mod, failed }
+          }, [attempt, mod])
+          return { mod, failed, retry: () => setAttempt(n => n + 1) }
         }
 
         function GitHubSection({ sessionId, useProjection, useConversation, useSession, inputActions, dismissOverlay, renderFactorySlot, t }) {
@@ -1342,6 +1421,40 @@ window.__ModuleLoader__.load({
             if (pickerSessionId && pickerSessionId !== sessionId) setPickerSession(null)
             mentionCursorRef.current.clear()
           }, [sessionId])
+
+          const sectionRef = React.useRef(null)
+          const [returnLocation, setReturnLocation] = React.useState(null)
+          React.useEffect(() => {
+            const restore = () => {
+              if (pendingSource?.sessionId !== sessionId) return
+              const { filters = {} } = pendingSource
+              setLinkedOpen(filters.linkedOpen ?? true)
+              setMentionsOpen(filters.mentionsOpen ?? true)
+              setPrsOpen(filters.prsOpen ?? true)
+              setIssuesOpenChoice(filters.issuesOpenChoice ?? null)
+              setMentionsExpanded(Boolean(filters.mentionsExpanded))
+              setPrsExpanded(Boolean(filters.prsExpanded))
+              setIssuesExpanded(Boolean(filters.issuesExpanded))
+              setChecksKey(pendingSource.checksKey ?? null)
+              setReturnLocation(pendingSource)
+              pendingSource = null
+            }
+            restore()
+            sourceListeners.add(restore)
+            return () => sourceListeners.delete(restore)
+          }, [sessionId])
+          React.useEffect(() => {
+            if (!returnLocation || returnLocation.sessionId !== sessionId || !snap.loaded || snap.loading) return
+            const rows = sectionRef.current?.querySelectorAll('[data-ghp-row]') ?? []
+            const row = Array.from(rows).find(el => el.dataset.ghpRow === returnLocation.focus)
+            if (row) {
+              row.scrollIntoView({ block: 'nearest' })
+              row.focus({ preventScroll: true })
+            } else {
+              notify(t('sourceUnavailable'), false)
+            }
+            setReturnLocation(null)
+          }, [returnLocation, sessionId, snap.loaded, snap.loading, t])
 
           const toggleChecks = key => setChecksKey(current => current === key ? null : key)
           const checksButton = key => {
@@ -1535,7 +1648,7 @@ window.__ModuleLoader__.load({
             const itemRepo = rawItem.repo || remote?.repo || split.name
             const refKey = itemRefKey({ ...rawItem, host: itemHost, fullName: itemFullName }, remote, fullName)
             const item = { ...rawItem, kind, host: itemHost, owner: itemOwner, repo: itemRepo, fullName: itemFullName, refKey }
-            const rowKey = `${mode}-${kind}-${itemFullName}-${item.number}`
+            const rowKey = `${mode}-${kind}-${refKey}`
             const crossRepo = !linked || itemFullName.toLowerCase() !== fullName.toLowerCase()
             const statusInfo = item.unresolved ? null : itemStatusInfo(item, t)
             const checkDot = kind === 'pr' && item.state === 'OPEN' && item.checksState ? dotStateForCheck(item.checksState) : null
@@ -1595,12 +1708,16 @@ window.__ModuleLoader__.load({
             const boardBridge = getTaskBoardBridge()
             const canBoardTask = Boolean(boardBridge && item.url && (kind === 'pr' || kind === 'issue'))
             const existingTask = canBoardTask ? findBoardTaskForUrl(item.url) : null
-            const boardLabel = existingTask ? fmt(t('openBoardTask'), { id: existingTask.ident }) : t('toBoardTask')
-            const boardRepo = fullName || item.repo || ''
+            const boardLabel = existingTask ? fmt(t('openBoardTask'), { task: taskName(existingTask) }) : t('toBoardTask')
+            const boardAction = () => void handleBoardTask({
+              sessionId, kind, repo: itemFullName, number: item.number, url: item.url,
+              focus: rowKey, checksKey,
+              filters: { linkedOpen, mentionsOpen, prsOpen, issuesOpenChoice, mentionsExpanded, prsExpanded, issuesExpanded },
+            }, item, existingTask?.id, cwd, t, dismissOverlay)
             const boardBtn = canBoardTask && h(TipIconBtn, {
               label: boardLabel,
               icon: h(IconChecklistOutlineRegular, { size: 14 }),
-              onClick: () => void createBoardTaskFromItem(sessionId, item, kind, boardRepo, cwd, t, dismissOverlay),
+              onClick: boardAction,
             })
 
             const actionsEl = (ciKey || locateBtn || boardBtn || unlinkBtn || askBtn)
@@ -1613,7 +1730,7 @@ window.__ModuleLoader__.load({
 
             const commonEntries = [
               ...(ciKey ? [checksMenuEntry(ciKey)] : []),
-              ...(canBoardTask ? [mi('board-task', boardLabel, IconChecklistOutlineRegular, () => void createBoardTaskFromItem(sessionId, item, kind, boardRepo, cwd, t, dismissOverlay))] : []),
+              ...(canBoardTask ? [mi('board-task', boardLabel, IconChecklistOutlineRegular, boardAction)] : []),
               ...(prompt && inputActions ? [mi('ask', prompt.label, IconSparkleRegular, () => insertReference(inputActions, prompt.text, t))] : []),
               ...(inputActions ? [mi('cite', t('cite'), IconLinkOutlineRegular, () => insertReference(inputActions, citeText, t))] : []),
               ...(item.url ? [mi('copy', t('copyUrl'), IconCopyOutlineRegular, () => void copyText(item.url, t))] : []),
@@ -1634,7 +1751,7 @@ window.__ModuleLoader__.load({
                 ...(isMention ? [mSep(`sep-hide-${rowKey}`), mi('hide', t('hideMention'), IconEyeOffOutlineRegular, () => hideMention(item))] : []),
               ]
 
-            return h('li', { key: rowKey },
+            return h('li', { key: rowKey, 'data-ghp-row': rowKey, tabIndex: -1 },
               h(PanelRow, {
                 rowVariant: 'item',
                 icon: iconEl,
@@ -1679,7 +1796,7 @@ window.__ModuleLoader__.load({
 
           const hasListContent = linkedItems.length > 0 || mentions.length > 0 || prs.length > 0 || issues.length > 0
 
-          return h('div', { className: 'ghp-section', 'data-github-panel': '' },
+          return h('div', { className: 'ghp-section', 'data-github-panel': '', ref: sectionRef },
             h(HoverCardGroup, null,
               repoRow,
               authNode,
@@ -1791,7 +1908,8 @@ window.__ModuleLoader__.load({
             const parts = []
             if (linkedCount > 0) parts.push(fmt(t('progressLinked'), { n: linkedCount }))
             if (mentionCount > 0) parts.push(fmt(t('progressMentions'), { n: mentionCount }))
-            return parts.length > 0 ? h('span', { className: 'ghp-progress' }, parts.join(PROGRESS_SEP)) : null
+            const text = parts.join(PROGRESS_SEP)
+            return parts.length > 0 ? h('span', { className: 'ghp-progress', title: text }, text) : null
           }
           if (data.authState !== 'ready') {
             const isErr = data.authState === 'error' || data.authState === 'not-found'
@@ -1799,7 +1917,7 @@ window.__ModuleLoader__.load({
               : data.authState === 'unavailable' ? t('progressUnavailable')
                 : data.authState === 'rate-limited' ? t('progressRateLimited')
                   : t('progressError')
-            return h('span', { className: `ghp-progress ${isErr ? 'ghp-progress-err' : 'ghp-progress-warn'}` }, label)
+            return h('span', { className: `ghp-progress ${isErr ? 'ghp-progress-err' : 'ghp-progress-warn'}`, title: label }, label)
           }
           const parts = []
           if (linkedCount > 0) parts.push(fmt(t('progressLinked'), { n: linkedCount }))
@@ -1810,18 +1928,21 @@ window.__ModuleLoader__.load({
             parts.push(`★ ${formatCount(data.repo.stars)}`)
           }
           if (parts.length === 0) return null
-          return h('span', { className: 'ghp-progress' }, parts.join(PROGRESS_SEP))
+          const text = parts.join(PROGRESS_SEP)
+          return h('span', { className: 'ghp-progress', title: text }, text)
         }
 
         function ConfigPanelLoader(props) {
-          const { mod, failed } = usePageMod(true)
+          const { mod, failed, retry } = usePageMod()
           if (mod) return h(mod.ConfigPanel, props)
-          return h('div', { className: 'ghp-quiet' }, failed ? props.t('loadFailed') : '')
+          return h('div', { className: 'ghp-quiet', role: 'status' },
+            props.t(failed ? 'cfgLoadFailed' : 'cfgLoading'),
+            failed && h(Button, { size: 'sm', variant: 'outline', onClick: retry }, props.t('retry')))
         }
 
         function LazyConfigPanel(props) {
           if (!pageMod && typeof require.syncChunk === 'function') {
-            pageMod = require.syncChunk('./client.page.js')
+            try { pageMod = require.syncChunk('./client.page.js') } catch {}
           }
           if (pageMod) return h(pageMod.ConfigPanel, props)
           return h(ConfigPanelLoader, props)

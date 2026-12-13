@@ -2720,7 +2720,7 @@ export function createSpecEditorViews(ctx) {
           h('span', { className: 'tbe-slash-badge', 'aria-hidden': true }, h(IconGlyph, { kind: item.glyph, size: 14 })),
           h('span', { className: 'tbe-slash-meta' },
             h('span', { className: 'tbe-slash-title' }, item.title),
-            h('span', { className: 'tbe-slash-desc' }, item.desc)),
+            h('span', { className: 'tbe-slash-desc', title: item.desc }, item.desc)),
           item.hint ? h('span', { className: 'tbe-slash-kbd', 'aria-hidden': true }, item.hint) : null)))))) : null,
 
     blockMenu && mode === 'rich' ? h('div', {

@@ -139,9 +139,9 @@ export function RichResourcePill({
       h('span', { className: 'tbd-res-hc-kind' }, typeLabel),
       meta.num ? h('span', { className: 'tbd-res-num' }, meta.num) : null),
     h('div', { className: 'tbd-res-hc-title' }, link.title || link.ref),
-    link.kind === 'file' && PathLabel
+    (link.title || link.ref) === link.ref ? null : link.kind === 'file' && PathLabel
       ? h(PathLabel, { path: link.ref, className: 'tbd-res-hc-ref' })
-      : h('div', { className: 'tbd-res-hc-ref' }, link.ref),
+      : h('div', { className: 'tbd-res-hc-ref', title: link.ref }, link.ref),
     h('div', { className: 'tbd-res-hc-acts' },
       onOpenDiff ? (Button
         ? h(Button, { size: 'sm', variant: 'primary', onClick: () => onOpenDiff(link) }, t('patchOpenDiffBtn'))
@@ -245,7 +245,7 @@ export function SpecRevisionStrip({
       },
       h(expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 12 }),
       h('span', { className: 'tbd-rev-dot', 'aria-hidden': true }),
-      h('span', { className: 'tbd-rev-lbl' }, tf('specRevUnpublishedStrip', { from: pubRev, to: nextRev })),
+      h('span', { className: 'tbd-rev-lbl', title: tf('specRevUnpublishedStrip', { from: pubRev, to: nextRev }) }, tf('specRevUnpublishedStrip', { from: pubRev, to: nextRev })),
       (stats.added > 0 || stats.removed > 0) ? h('span', { className: 'tbd-rev-stats' },
         h('span', { className: 'tbd-rev-add' }, `+${stats.added}`),
         h('span', { className: 'tbd-rev-del' }, `-${stats.removed}`)) : null),

@@ -16,6 +16,7 @@ export function LiveSessionPill({
   const isRunning = taskRt?.state === 'running'
   const isAttn = taskRt?.state === 'needs_attention'
   const active = Boolean((isRunning || isAttn) && sessionId)
+  const label = sessionTitle || `${t('sessionUnavailable')} · ${(sessionId || '').replace(/^session-/, '').slice(-6)}`
   const fallbackStartRef = React.useRef({ key: '', ts: 0 })
   const runKey = active && isRunning ? `${sessionId}:running` : ''
   if (runKey) {
@@ -68,7 +69,7 @@ export function LiveSessionPill({
   const anchor = h('button', {
     type: 'button',
     className: `tbd-live-pill is-${tone}`,
-    'aria-label': `${statusHeading}: ${sessionTitle || sessionId}`,
+    'aria-label': `${statusHeading}: ${label}`,
     onClick: () => onOpenSession?.(sessionId),
   },
   h('span', { className: 'tbd-live-dot', 'aria-hidden': true }),
@@ -83,8 +84,8 @@ export function LiveSessionPill({
       isRunning ? h('span', { className: 'tbd-live-hc-time' }, formatDurationCompact(elapsedMs)) : null),
     h('div', { className: 'tbd-live-hc-sess' },
       IconNewChatOutlineRegular ? h(IconNewChatOutlineRegular, { size: 12 }) : null,
-      h('span', null, sessionTitle || sessionId)),
-    taskRt.detail ? h('div', { className: 'tbd-live-hc-detail' }, taskRt.detail) : null,
+      h('span', null, label)),
+    taskRt.detail ? h('div', { className: 'tbd-live-hc-detail', title: taskRt.detail }, taskRt.detail) : null,
     h('div', { className: 'tbd-live-hc-hint' }, t('livePillClickHint')))
 
   return h(HoverCard, {

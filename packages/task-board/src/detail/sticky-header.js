@@ -61,7 +61,7 @@ export function StickyMorphHeader({
       'aria-label': `${t('copyId')}: ${identifier}`,
       onClick: onCopyId,
     }, identifier),
-    h('span', { className: 'tbd-sticky-title' }, title)),
+    h('span', { className: 'tbd-sticky-title', title }, title)),
   primaryAction && primaryActionLabel ? h('div', { className: 'tbd-sticky-right' },
     Button
       ? h(Button, {

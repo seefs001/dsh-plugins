@@ -7,29 +7,41 @@ window.__ModuleLoader__.load({
     const { Button } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     function ConfigPanel({ t }) {
-      const [text, setText] = React.useState('github.com')
-      const [savedHosts, setSavedHosts] = React.useState('github.com')
+      const [text, setText] = React.useState('')
+      const [savedHosts, setSavedHosts] = React.useState(null)
+      const [attempt, setAttempt] = React.useState(0)
       const [loading, setLoading] = React.useState(true)
       const hosts = text.split(/[\s,]+/).filter(Boolean)
-      const dirty = hosts.join('\n') !== savedHosts
+      const dirty = savedHosts !== null && hosts.join('\n') !== savedHosts
       const [busy, setBusy] = React.useState(false)
       const [status, setStatus] = React.useState({ tone: '', text: '' })
 
+      const readHosts = async res => {
+        const json = await res.json().catch(() => null)
+        const values = json?.value?.hosts
+        if (!res.ok || !json?.ok || !Array.isArray(values) || !values.every(v => typeof v === 'string')) {
+          throw new Error(json?.message || (res.ok ? t('cfgInvalid') : `HTTP ${res.status}`))
+        }
+        return values.join('\n')
+      }
+
       React.useEffect(() => {
+        let active = true
+        setLoading(true)
         fetch('github-panel/config', { cache: 'no-store' })
-          .then(r => r.json())
-          .then(json => {
-            if (json?.ok && Array.isArray(json.value?.hosts)) {
-              const saved = json.value.hosts.join('\n')
-              setSavedHosts(saved)
-              setText(saved)
-            }
+          .then(readHosts)
+          .then(saved => {
+            if (!active) return
+            setSavedHosts(saved)
+            setText(saved)
           })
-          .catch(() => {})
-          .finally(() => setLoading(false))
-      }, [])
+          .catch(() => { if (active) setSavedHosts(null) })
+          .finally(() => { if (active) setLoading(false) })
+        return () => { active = false }
+      }, [attempt])
 
       const save = async () => {
+        if (!dirty || busy) return
         setBusy(true)
         setStatus({ tone: '', text: '' })
         try {
@@ -38,9 +50,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ hosts }),
           })
-          const json = await res.json().catch(() => null)
-          if (!res.ok || !json?.ok) throw new Error(json?.message || `HTTP ${res.status}`)
-          const saved = (json.value?.hosts ?? ['github.com']).join('\n')
+          const saved = await readHosts(res)
           setSavedHosts(saved)
           setText(saved)
           setStatus({ tone: 'ok', text: t('cfgSaved') })
@@ -61,10 +71,14 @@ window.__ModuleLoader__.load({
           h('label', { className: 'ghp-cfg-label', htmlFor: 'ghp-cfg-hosts' }, t('cfgHosts')),
           h('div', { className: 'ghp-cfg-card' },
             h('textarea', {
-              id: 'ghp-cfg-hosts', value: text, disabled: loading || busy, 'aria-describedby': 'ghp-cfg-format',
+              id: 'ghp-cfg-hosts', value: text, disabled: savedHosts === null || busy, 'aria-describedby': 'ghp-cfg-format',
               onChange: e => { setText(e.target.value); setStatus({ tone: '', text: '' }) },
             }),
             h('div', { className: 'ghp-cfg-hint', id: 'ghp-cfg-format' }, t('cfgFormat')),
+            loading && h('span', { role: 'status' }, t('cfgLoading')),
+            !loading && savedHosts === null && h('div', { role: 'alert', className: 'ghp-cfg-err' },
+              t('cfgLoadFailed'), ' ',
+              h(Button, { size: 'sm', variant: 'outline', onClick: () => setAttempt(n => n + 1) }, t('retry'))),
             status.text && h('span', { className: status.tone === 'err' ? 'ghp-cfg-err' : 'ghp-cfg-ok', role: status.tone === 'err' ? 'alert' : 'status' }, status.text))))
     }
 

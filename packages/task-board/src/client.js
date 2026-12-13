@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const PRIO_DISPLAY = ['urgent', 'high', 'medium', 'low', 'none']
     const BOARD_FS_MARKER = '/.dsh/fs/board/'
     const FS_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
-    const TASK_INLINE_RE = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/g
+    const TASK_INLINE_RE = /\b([A-Z][A-Z0-9_]{1,11}-\d+)\b/g
     const inlineBoundaryOk = (text, start, end) => {
       const prev = start > 0 ? text[start - 1] : ''
       const next = end < text.length ? text[end] : ''
@@ -31,14 +31,17 @@ window.__ModuleLoader__.load({
       id: 'task-board-inline',
       order: 20,
       sources: ['text', 'inlineCode'],
-      match(text) {
+      match(text, state) {
         if (!isStr(text) || !text) return []
         const out = []
         TASK_INLINE_RE.lastIndex = 0
         for (let m; (m = TASK_INLINE_RE.exec(text));) {
           const start = m.index
           const end = start + m[0].length
-          if (inlineBoundaryOk(text, start, end)) out.push({ start, end, kind: 'task', data: { identifier: m[1] } })
+          if (!inlineBoundaryOk(text, start, end)) continue
+          const identifier = m[1]
+          const task = state?.tasks?.find(item => taskIdent(state, item) === identifier)
+          out.push({ start, end, kind: 'task', data: task ? { identifier, uid: task.id, title: task.title } : { identifier } })
         }
         return out
       },
@@ -541,7 +544,7 @@ window.__ModuleLoader__.load({
       return root[key]
     }
 
-    function createBoardStore(ctx) {
+    function createBoardStore(ctx, sessionEntryOf) {
       let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, navTarget: null, returnSessionId: '', navSeq: 0, sessionContexts: {}, genBySession: {} }
       const listeners = new Set()
       const genControllers = new Map()
@@ -617,7 +620,7 @@ window.__ModuleLoader__.load({
         })
       }
 
-      const toHttpErr = (res, json) => Object.assign(new Error(json?.message || json?.error || `HTTP ${res.status}`), { status: res.status, code: json?.code })
+      const toHttpErr = (res, json) => Object.assign(new Error(json?.message || json?.error || `HTTP ${res.status}`), { status: res.status, code: json?.code, stagePreserved: json?.stagePreserved, cleanupErrors: json?.cleanupErrors })
 
       async function post(url, body, signal) {
         const fn = getFetch()
@@ -670,6 +673,10 @@ window.__ModuleLoader__.load({
       }
 
       async function operate(op) {
+        if (op.sessionId && ['link_session', 'create_task', 'set_session_active_task'].includes(op.action)) {
+          const entry = sessionEntryOf?.(op.sessionId)
+          op = { ...op, sessionTitle: entry?.displayTitle?.trim() || entry?.title?.trim() || op.sessionTitle }
+        }
         const json = await post('task-board/op', op)
         reqSeq += 1
         applyJson(json, op?.sessionId ?? '')
@@ -741,7 +748,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function openBoard(targetOrRef, switchPanel = true, fromSessionId = '') {
+      function openBoard(targetOrRef, switchPanel = true, fromSessionId = '', fromSource) {
         const obj = targetOrRef && typeof targetOrRef === 'object' ? targetOrRef : null
         const taskRef = obj ? (obj.uid || obj.taskId || obj.id || null) : (targetOrRef || null)
         const routineId = (isStr(obj?.routineId) && obj.routineId) || null
@@ -749,16 +756,17 @@ window.__ModuleLoader__.load({
         const projectId = (isStr(obj?.projectId) && obj.projectId) || null
         const navTarget = routineId || layout || projectId ? { routineId, layout, projectId } : null
         const returnSessionId = fromSessionId || obj?.sessionId || activeSessionId || ctx.get('sessions')?.activeSessionId?.getSnapshot?.() || snap.returnSessionId || ''
+        const source = obj?.source ?? fromSource
         let needFetch = false
         if (taskRef) {
           const resolved = resolveTaskId(snap.state, taskRef)
-          emit({ ...snap, selectedTaskId: resolved ?? taskRef, pendingTaskRef: resolved ? null : taskRef, navTarget: null, returnSessionId, navSeq: snap.navSeq + 1 })
+          emit({ ...snap, selectedTaskId: resolved ?? taskRef, pendingTaskRef: resolved ? null : taskRef, navTarget: null, source, returnSessionId, navSeq: snap.navSeq + 1 })
           needFetch = !resolved || !snap.loaded
         } else if (navTarget) {
-          emit({ ...snap, selectedTaskId: routineId ? null : snap.selectedTaskId, pendingTaskRef: null, navTarget, returnSessionId, navSeq: snap.navSeq + 1 })
+          emit({ ...snap, selectedTaskId: routineId ? null : snap.selectedTaskId, pendingTaskRef: null, navTarget, source, returnSessionId, navSeq: snap.navSeq + 1 })
           needFetch = !snap.loaded || (routineId && !snap.state?.routines?.some(r => r.id === routineId))
-        } else if (returnSessionId && snap.returnSessionId !== returnSessionId) {
-          emit({ ...snap, returnSessionId })
+        } else if (snap.source !== source || snap.returnSessionId !== returnSessionId) {
+          emit({ ...snap, source, returnSessionId })
         }
         if (needFetch) void refresh({ force: true, sessionId: activeSessionId })
         if (switchPanel) ctx.get('layout')?.selectPanel?.(PANEL_ID)
@@ -898,7 +906,7 @@ window.__ModuleLoader__.load({
         const STAGE_ZH = { Todo: '待办', 'In Progress': '进行中', 'Needs Me': '待我处理', Review: '待评审', Done: '已完成', Cancelled: '已取消', Canceled: '已取消' }
         const stageLbl = name => (getLang() === 'zh' && Object.hasOwn(STAGE_ZH, name) ? STAGE_ZH[name] : (name ?? ''))
         const cleanups = []
-        const store = createBoardStore(ctx)
+        const store = createBoardStore(ctx, sessionEntryOf)
         cleanups.push(() => store.dispose())
         const bk = Symbol.for('dsh-plugins.task-board-bridge.v1')
         const bh = typeof globalThis !== 'undefined' ? globalThis : null
@@ -933,8 +941,8 @@ window.__ModuleLoader__.load({
         let toastSeq = 0
         const toastSubs = new Set()
         const subToast = fn => { toastSubs.add(fn); return () => { toastSubs.delete(fn) } }
-        const showOverlayToast = (text, tone = 'success') => {
-          toastState = text ? { id: ++toastSeq, text, tone } : null
+        const showOverlayToast = (text, tone = 'success', opts) => {
+          toastState = text ? { id: ++toastSeq, text, tone, actions: opts?.actions } : null
           for (const fn of toastSubs) fn()
         }
 
@@ -945,7 +953,7 @@ window.__ModuleLoader__.load({
           while (cleanups.length) cleanups.pop()?.()
         }, 'task-board: cleanup')
 
-        const sessionEntryOf = sid => {
+        function sessionEntryOf(sid) {
           if (!sid) return null
           try {
             const sessions = ctx.get('sessions')
@@ -1018,15 +1026,13 @@ window.__ModuleLoader__.load({
           const inText = Object.keys(args).length ? JSON.stringify(args, null, 2) : ''
           const outText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const taskRefs = []
-          if (payload && typeof payload === 'object') {
-            if (payload.task?.id && payload.identifier) taskRefs.push({ id: payload.task.id, label: `${payload.identifier} · ${payload.task.title ?? ''}` })
-            else if (payload.activeTask?.id && payload.activeTask?.identifier) taskRefs.push({ id: payload.activeTask.id, label: `${payload.activeTask.identifier} · ${payload.activeTask.title ?? ''}` })
-            for (const list of [payload.tasks, payload.created, payload.updated]) {
-              if (!Array.isArray(list)) continue
-              for (const item of list.slice(0, 6)) {
-                if (item?.id && item?.identifier) taskRefs.push({ id: item.id, label: item.title ? `${item.identifier} · ${item.title}` : item.identifier })
-              }
-            }
+          const addRef = (item, id = item?.identifier) => {
+            if (item?.id && id) taskRefs.push({ id: item.id, label: item.title ? `${id} · ${item.title}` : id })
+          }
+          if (payload?.task?.id && payload.identifier) addRef(payload.task, payload.identifier)
+          else addRef(payload?.activeTask)
+          for (const list of [payload?.tasks, payload?.created, payload?.updated]) {
+            if (Array.isArray(list)) for (const item of list.slice(0, 6)) addRef(item)
           }
           const pDiffs = Array.isArray(payload?.diffs) ? payload.diffs.filter(d => d?.path && isStr(d.newText)) : []
           const pChg = Array.isArray(payload?.changes) ? payload.changes.filter(c => c?.field) : []
@@ -1135,7 +1141,7 @@ window.__ModuleLoader__.load({
             if (activeTask) {
               const id = taskIdent(snap.state, activeTask)
               const st = snap.state?.stages?.find(s => s.id === activeTask.statusId)?.name
-              return { txt: st ? `${id} · ${st}` : id, ready: false }
+              return { txt: st ? `${id} · ${stageLbl(st)}` : id, ready: false }
             }
             const txt = mentionedTasks.length ? (mentionedTasks.length === 1 ? tr('cnt1') : tf(tr, 'cnt', { n: mentionedTasks.length })) : ''
             return { txt, ready: false }
@@ -1231,13 +1237,9 @@ window.__ModuleLoader__.load({
             } finally { setBusy(false) }
           }
 
-          const toggleSub = sub => {
+          const toggleTarget = (sub, done) => {
             const stages = stagesFor(state, sub.projectId)
-            const done = stageById.get(sub.statusId)?.category === 'completed'
-            const target = done
-              ? (stages.find(s => s.category === 'unstarted') ?? stages.find(s => !isClosed(s.category)) ?? stages[0])
-              : (stages.find(s => s.category === 'completed') ?? stages.at(-1))
-            if (target && target.id !== sub.statusId) void runOp({ action: 'update_task', taskId: sub.id, statusId: target.id, expectedVersion: sub.version })
+            return done ? stages.find(s => !isClosed(s.category)) : stages.find(s => s.category === 'completed')
           }
 
           const createQuick = e => {
@@ -1404,8 +1406,8 @@ window.__ModuleLoader__.load({
                     className: 'tbc-pill-sel', disabled: busy,
                     'aria-label': tr('stage'), 'aria-haspopup': 'menu', 'aria-expanded': stageOpen,
                     onClick: () => setStageOpen(v => !v),
-                  }, dot(activeStageColor), h('span', { className: 'tbc-e' }, activeStage?.name || tr('stage')), h(IconChevronDownOutlineRegular, { size: 12 })),
-                  items: activeStages.map(st => ({ id: st.id, label: st.name, icon: dot(st.color) })),
+                  }, dot(activeStageColor), h('span', { className: 'tbc-e' }, stageLbl(activeStage?.name) || tr('stage')), h(IconChevronDownOutlineRegular, { size: 12 })),
+                  items: activeStages.map(st => ({ id: st.id, label: stageLbl(st.name), icon: dot(st.color) })),
                   onSelect: id => {
                     setStageOpen(false)
                     if (id !== activeTask.statusId) void runOp({ action: 'update_task', taskId: activeTask.id, statusId: id, expectedVersion: activeTask.version })
@@ -1430,11 +1432,16 @@ window.__ModuleLoader__.load({
                 h('ul', { className: 'tbc-ls' },
                   shownSubs.map(sub => {
                     const done = stageById.get(sub.statusId)?.category === 'completed'
+                    const target = toggleTarget(sub, done)
+                    const reason = !target && (getLang() === 'zh'
+                      ? done ? '请先配置开放阶段' : '请先配置完成阶段'
+                      : done ? 'Add an open stage first' : 'Add a completed stage first')
                     const isDel = delSubId === sub.id
                     const subRow = panelRow({
                       kind: 'subtask',
-                      lead: h('span', { className: 'tbc-ckw' },
-                        h(Checkbox, { className: 'tbc-ck', checked: done, disabled: busy, label: sub.title, onChange: () => toggleSub(sub) })),
+                      lead: h('span', { className: 'tbc-ckw', title: reason || undefined },
+                        h(Checkbox, { className: 'tbc-ck', checked: done, disabled: busy || !target, label: reason || sub.title,
+                          onChange: () => target && void runOp({ action: 'update_task', taskId: sub.id, statusId: target.id, expectedVersion: sub.version }) })),
                       title: sub.title,
                       titleCls: done ? 'tbc-dn' : undefined,
                       onClick: () => peek(sub.id),
@@ -1566,7 +1573,7 @@ window.__ModuleLoader__.load({
               id: activeTask.id,
               ident: taskIdent(snap.state, activeTask),
               title: activeTask.title,
-              stage: st?.name ?? '',
+              stage: stageLbl(st?.name),
               color: st?.color || MUTED_DOT,
             }
           }, shallowEq)
@@ -1629,7 +1636,7 @@ window.__ModuleLoader__.load({
             : null
           const toastNode = toast && Toast ? h(Toast, {
             key: `tbc-toast-${toast.id}`,
-            text: toast.text,
+            text: toast.text, actions: toast.actions,
             tone: toast.tone === 'error' ? undefined : 'success',
             icon: toast.tone === 'error' ? h(IconWarningTriangleOutlineRegular, { size: 16 }) : undefined,
             onDone: () => showOverlayToast(null),
@@ -1802,108 +1809,72 @@ window.__ModuleLoader__.load({
           return h(HashMenuBody, { ...props, bus: activeBus, busRev })
         }
 
-        let viewsObj = null
-        let pagePromise = null
-        const pageListeners = new Set()
         const api = {
-          ctx, store, openSession: store.openSession, IconBoard, sessionEntryOf,
+          ctx, store, openSession: store.openSession, IconBoard, sessionEntryOf, showOverlayToast,
           t, tf, cwdOf, resolveSession, openTasksOf, taskIdent, useSlice,
           peekTask, stagesFor, taskRtOf, isClosed, isErrReason, stageLbl, getLang, ATTN,
           formatOpError: (err, tr) => formatOpError(err, tr ?? t),
           convSlot: CONV_SLOT,
           navigatePanel: (panelId, target) => {
             const res = getPanelNavBus()?.navigate(panelId, target)
-            if (!res?.handled) ctx.get?.('layout')?.selectPanel?.(panelId)
             return Boolean(res?.handled)
           },
         }
-        const initViews = mod => {
-          if (!viewsObj) {
-            const factory = isFn(mod) ? mod : (mod?.createBoardPage ?? mod?.createPage ?? mod?.default)
-            const built = isFn(factory) ? factory(api) : mod
-            viewsObj = isFn(built) ? { BoardPage: built } : (built ?? null)
-            if (isFn(built?.dispose)) cleanups.push(built.dispose)
-          }
-          return viewsObj
-        }
-        const loadViews = () => {
-          if (viewsObj) return Promise.resolve(viewsObj)
-          if (!pagePromise && isFn(require.async)) {
-            pagePromise = require.async('./client.board.js').then(mod => {
-              const built = initViews(mod)
-              for (const fn of pageListeners) fn()
-              return built
-            }, err => { pagePromise = null; throw err })
-          }
-          return pagePromise
-        }
-        const createLazyView = (pick, silent = false) => {
-          function ViewLoader(props) {
-            const [err, setErr] = React.useState(null)
-            const [, setTick] = React.useState(0)
-            React.useEffect(() => {
-              const onReady = () => setTick(n => n + 1)
-              pageListeners.add(onReady)
-              if (!viewsObj) loadViews()?.catch(e => setErr(e?.message || t('loadFailed')))
-              return () => { pageListeners.delete(onReady) }
-            }, [])
-            const Comp = viewsObj?.[pick] ?? null
-            if (Comp) return h(Comp, props)
-            if (silent) return null
-            return h('div', { style: { padding: 24, color: err ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' } }, err || t('loading'))
-          }
-          return function LazyView(props) {
-            if (isFn(require.syncChunk)) {
-              const Comp = initViews(require.syncChunk('./client.board.js'))?.[pick] ?? null
-              return Comp ? Comp(props) : null
+        function chunk(path, init) {
+          let views, pending
+          const listeners = new Set()
+          const load = () => {
+            if (views) return Promise.resolve(views)
+            if (!pending && isFn(require.async)) {
+              pending = require.async(path).then(mod => {
+                views = init(mod)
+                for (const fn of listeners) fn()
+                return views
+              }, err => { pending = null; throw err })
             }
-            const Comp = viewsObj?.[pick] ?? null
-            return Comp ? h(Comp, props) : h(ViewLoader, props)
+            return pending
           }
+          function view(pick, silent = false) {
+            function Loader(props) {
+              const [err, setErr] = React.useState(null)
+              const [, setTick] = React.useState(0)
+              React.useEffect(() => {
+                const onReady = () => setTick(n => n + 1)
+                listeners.add(onReady)
+                if (views) onReady()
+                else load()?.catch(e => setErr(e?.message || t('loadFailed')))
+                return () => { listeners.delete(onReady) }
+              }, [])
+              const Comp = views?.[pick]
+              if (Comp) return h(Comp, props)
+              if (silent) return props.fallback ?? null
+              return h('div', { style: { padding: 24, color: err ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' } }, err || t('loading'))
+            }
+            return function LazyView(props) {
+              if (isFn(require.syncChunk)) {
+                views ??= init(require.syncChunk(path))
+                const Comp = views?.[pick]
+                return Comp ? Comp(props) : props.fallback ?? null
+              }
+              return h(views?.[pick] ?? Loader, props)
+            }
+          }
+          return { load, view }
         }
+        const { load: loadViews, view: createLazyView } = chunk('./client.board.js', mod => {
+          const factory = isFn(mod) ? mod : (mod?.createBoardPage ?? mod?.createPage ?? mod?.default)
+          const built = isFn(factory) ? factory(api) : mod
+          if (isFn(built?.dispose)) cleanups.push(built.dispose)
+          return isFn(built) ? { BoardPage: built } : built
+        })
         const LazyBoardPage = createLazyView('BoardPage')
         const LazyEmbeddedConversation = createLazyView('EmbeddedConversation', true)
         const LazyOverlayModal = createLazyView('OverlayModal', true)
         const LazySettingsSection = createLazyView('SettingsSection')
-
-        let inlineComp = null
-        let inlinePromise = null
-        const inlineListeners = new Set()
-        const initInline = mod => {
-          if (!inlineComp) {
-            const fn = isFn(mod) ? mod : (mod?.createInlinePill ?? mod?.default)
-            inlineComp = isFn(fn) ? fn(api) : null
-          }
-          return inlineComp
-        }
-        const loadInline = () => {
-          if (inlineComp) return Promise.resolve(inlineComp)
-          if (!inlinePromise && isFn(require.async)) {
-            inlinePromise = require.async('./client.inline.js').then(mod => {
-              const built = initInline(mod)
-              for (const fn of inlineListeners) fn()
-              return built
-            }, () => { inlinePromise = null; return null })
-          }
-          return inlinePromise
-        }
-        function TaskInlineLoader(props) {
-          const [, setTick] = React.useState(0)
-          React.useEffect(() => {
-            const onReady = () => setTick(n => n + 1)
-            inlineListeners.add(onReady)
-            if (!inlineComp) void loadInline()
-            return () => { inlineListeners.delete(onReady) }
-          }, [])
-          return inlineComp ? h(inlineComp, props) : props.fallback
-        }
-        function LazyTaskInline(props) {
-          if (isFn(require.syncChunk)) {
-            const Comp = initInline(require.syncChunk('./client.inline.js'))
-            return Comp ? h(Comp, props) : props.fallback
-          }
-          return inlineComp ? h(inlineComp, props) : h(TaskInlineLoader, props)
-        }
+        const LazyTaskInline = chunk('./client.inline.js', mod => {
+          const fn = isFn(mod) ? mod : (mod?.createInlinePill ?? mod?.default)
+          return { pill: isFn(fn) ? fn(api) : null }
+        }).view('pill', true)
 
         const bus = hashMenuBus()
         if (bus) {
@@ -2011,7 +1982,9 @@ window.__ModuleLoader__.load({
 
         ctx.inject?.(['uiConversation'], convCtx => {
           if (typeof convCtx.uiConversation?.markdownInline?.register === 'function') {
-            convCtx.effect(() => convCtx.uiConversation.markdownInline.register(taskInlineRule), 'task-board: markdown inline rule')
+            convCtx.effect(() => convCtx.uiConversation.markdownInline.register({
+              ...taskInlineRule, match: text => taskInlineRule.match(text, store.getSnapshot().state),
+            }), 'task-board: markdown inline rule')
           }
         })
 

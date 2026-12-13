@@ -132,7 +132,7 @@ export const EDITOR_CSS = `
 .mme-slash-badge{flex:none;width:28px;height:28px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);display:inline-flex;align-items:center;justify-content:center}
 .mme-slash-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
 .mme-slash-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
-.mme-slash-desc{font-size:11.5px;color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mme-slash-desc{min-width:0;font-size:11.5px;color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mme-slash-kbd{flex:none;font:500 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary);padding:3px 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-1)}
 .mme-slash-empty{padding:16px 12px;font-size:12.5px;color:var(--dsw-alias-label-tertiary);text-align:center}
 

@@ -482,6 +482,22 @@ export function apply(ctx, config = {}) {
 
   let storageClosed = false
   let writeTail = Promise.resolve()
+  const initialRevision = Date.now()
+  const linkRevisions = new Map()
+  const linkRevision = id => linkRevisions.get(id.trim()) ?? initialRevision
+  const linkProjections = new Map()
+
+  async function projectLinks({ sessionId, items, revision }, resolved) {
+    const previous = linkProjections.get(sessionId) ?? Promise.resolve()
+    const task = previous.then(() => {
+      if (!storageClosed && revision === linkRevision(sessionId)) {
+        return diskCache.writeSessionLinks(sessionId, items, resolved)
+      }
+    }).catch(() => {})
+    linkProjections.set(sessionId, task)
+    await task
+    if (linkProjections.get(sessionId) === task) linkProjections.delete(sessionId)
+  }
   const domainReady = openDomain(ctx)
   domainReady.then(domain => {
     const sessions = domain?.global?.get?.()?.sessions
@@ -489,7 +505,7 @@ export function apply(ctx, config = {}) {
     void Promise.allSettled(
       Object.entries(sessions).map(([sessionId, bucket]) =>
         validSessionId(sessionId) && Array.isArray(bucket?.items)
-          ? diskCache.writeSessionLinks(sessionId, bucket.items)
+          ? projectLinks({ sessionId, items: bucket.items, revision: initialRevision })
           : Promise.resolve(),
       ),
     )
@@ -499,6 +515,7 @@ export function apply(ctx, config = {}) {
     storageClosed = true
     disposeMount()
     await writeTail
+    await Promise.all(linkProjections.values())
     const domain = await domainReady.catch(() => null)
     await domain?.close()
   }, 'github-panel: storage domain')
@@ -519,10 +536,14 @@ export function apply(ctx, config = {}) {
   }, 'github-panel: cache and lifetime')
 
   async function readSessionLinks(sessionId) {
-    if (!validSessionId(sessionId)) return []
-    const domain = await domainReady.catch(() => null)
-    if (!domain) return []
-    return getSessionLinks(domain.global.get(), sessionId)
+    const domain = validSessionId(sessionId) ? await domainReady.catch(() => null) : null
+    await writeTail
+    return {
+      sessionId: sessionId.trim(),
+      items: domain ? getSessionLinks(domain.global.get(), sessionId) : [],
+      revision: linkRevision(sessionId),
+      available: Boolean(domain),
+    }
   }
 
   function mutateLinks(op) {
@@ -531,8 +552,20 @@ export function apply(ctx, config = {}) {
       const domain = await domainReady
       const current = domain.global.get()
       const { state, result } = applyLinkOp(current, op)
-      if (state !== current) await domain.global.set(state)
-      return result
+      if (state !== current) {
+        await domain.global.set(state)
+        const changed = new Set([result.sessionId])
+        for (const id of Object.keys(current.sessions)) {
+          if (!(id in state.sessions)) changed.add(id)
+        }
+        for (const id of changed) {
+          linkRevisions.set(id, Math.max(Date.now(), linkRevision(id) + 1))
+          if (id !== result.sessionId) {
+            void projectLinks({ sessionId: id, items: [], revision: linkRevision(id) })
+          }
+        }
+      }
+      return { ...result, revision: linkRevision(result.sessionId) }
     })
     writeTail = task.catch(() => {})
     return task
@@ -1074,7 +1107,7 @@ export function apply(ctx, config = {}) {
         const params = parseQuery(req)
         const sessionId = params.get('sessionId') ?? ''
         const force = params.get('refresh') === '1'
-        const [{ cwd, session }, linkedRefs] = await Promise.all([
+        const [{ cwd, session }, links] = await Promise.all([
           resolveSessionContext(sessionId),
           readSessionLinks(sessionId),
         ])
@@ -1087,21 +1120,25 @@ export function apply(ctx, config = {}) {
           resolveSessionMentions(session, target, force, signal),
         ])
 
-        const linkedItems = await resolveLinkedItems(linkedRefs, overview, mentions, force, signal)
+        const linkedItems = await resolveLinkedItems(links.items, overview, mentions, force, signal)
+        const revision = linkRevision(sessionId)
+        const linkData = revision === links.revision
+          ? { linkRevision: revision, linkedItems }
+          : { linkRevision: revision, linksStale: true }
 
         if (validSessionId(sessionId)) {
           if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
-          void diskCache.writeSessionLinks(sessionId, linkedRefs, linkedItems).catch(() => {})
+          if (links.available && !linkData.linksStale) void projectLinks(links, linkedItems)
           if (mentions.length > 0 || sessionMentionsView.has(sessionId.trim())) {
             void updateSessionMentionsView(sessionId, mentions, { replace: true }).catch(() => {})
           }
         }
 
         if (!target) {
-          sendJson(res, 200, { ok: true, value: { linked: false, mentions, linkedItems } })
+          sendJson(res, 200, { ok: true, value: { linked: false, mentions, ...linkData } })
           return
         }
-        sendJson(res, 200, { ok: true, value: { ...overview, remote: target, mentions, linkedItems } })
+        sendJson(res, 200, { ok: true, value: { ...overview, remote: target, mentions, ...linkData } })
       } catch (error) {
         sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) })
       } finally {
@@ -1142,8 +1179,10 @@ export function apply(ctx, config = {}) {
             return
           }
           const opResult = await mutateLinks({ action: 'remove', sessionId, key })
-          await diskCache.writeSessionLinks(sessionId, opResult.items).catch(() => {})
-          sendJson(res, 200, { ok: true, value: { removedKey: key } })
+          await projectLinks(opResult)
+          sendJson(res, 200, { ok: true, value: {
+            removedKey: key, linkRevision: opResult.revision, linkedItems: opResult.items.map(fallbackLinkedItem),
+          } })
           return
         }
 
@@ -1255,12 +1294,12 @@ export function apply(ctx, config = {}) {
         const added = linkedItems.find(item => item.refKey?.toLowerCase() === addedKeyLower) ?? normalizedExtra ?? fallbackLinkedItem(opResult.item)
 
         if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
-        await diskCache.writeSessionLinks(sessionId, opResult.items, linkedItems).catch(() => {})
+        await projectLinks(opResult, linkedItems)
         if (added && added.state !== 'UNKNOWN') {
           void hydrateResolvedItems([added], { includeChecks: true, maxItems: 1, timeoutMs: HYDRATE_TIMEOUT_MS })
         }
 
-        sendJson(res, 200, { ok: true, value: { added, linkedItems } })
+        sendJson(res, 200, { ok: true, value: { added, linkedItems, linkRevision: opResult.revision } })
       } catch (error) {
         const status = error instanceof OpError ? 400 : 500
         sendJson(res, status, { ok: false, message: error instanceof Error ? error.message : String(error) })

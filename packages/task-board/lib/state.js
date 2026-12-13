@@ -334,7 +334,7 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const ASSET_ID_RE = /^[A-Za-z0-9._:-]{1,160}$/
 const ASSET_URL_RE = /\/task-board\/asset\?id=([A-Za-z0-9%._:-]+)/g
 const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@^~-]{1,160}$/
-const TASK_ID_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/[^\s<>]+|(?:(?<![\w\-/.@\\:])(\\)|(?<![\w\-/.@\\]))([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})(?![\w\-/]|\.\w)/g
+const TASK_ID_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/[^\s<>]+|(?:(?<![\w\-/.@\\:])(\\)|(?<![\w\-/.@\\]))([A-Za-z][A-Za-z0-9_]{1,11})-([1-9][0-9]{0,14})(?![\w\-/]|\.\w)/g
 
 export class OpError extends Error {
   constructor(message, code = 'invalid_op', status = 400, details = undefined) {
@@ -943,6 +943,11 @@ export function pruneState(state) {
         .slice(0, MAX_CLOSED_TASKS)
         .map(t => t.id),
     )
+    const cancelled = new Set(closed.filter(t => stageById.get(t.statusId).category === 'cancelled').map(t => t.id))
+    for (const task of state.tasks) {
+      if (isClosedCategory(stageById.get(task.statusId)?.category)) continue
+      for (const dep of task.dependsOn ?? []) if (cancelled.has(dep)) keepClosed.add(dep)
+    }
     tasks = state.tasks.filter(t => !stageById.has(t.statusId) || !isClosedCategory(stageById.get(t.statusId).category) || keepClosed.has(t.id))
   }
   const taskIds = new Set(tasks.map(t => t.id))
@@ -1206,6 +1211,7 @@ export function normalizeState(raw) {
       dueAt,
       primarySessionId,
       sessionIds,
+      sessionTitles: sessionTitleSnapshots(sessionIds, item.sessionTitles),
       links,
       evidences,
       notes,
@@ -1219,8 +1225,9 @@ export function normalizeState(raw) {
       completedAt,
     })
   }
+  const tasksById = new Map(tasks.map(t => [t.id, t]))
   for (const task of tasks) {
-    if (task.parentTaskId && (!seenTaskIds.has(task.parentTaskId) || task.parentTaskId === task.id)) {
+    if (task.parentTaskId && (tasksById.get(task.parentTaskId)?.projectId !== task.projectId || wouldCycleParent(tasksById, task.parentTaskId, task.id))) {
       task.parentTaskId = null
     }
   }
@@ -1252,7 +1259,6 @@ export function normalizeState(raw) {
     project.nextNumber = Math.max(project.nextNumber, maxNumberByProject.get(project.id) ?? 1)
   }
 
-  const tasksById = new Map(tasks.map(t => [t.id, t]))
   const sessionLinks = {}
   if (isRecord(raw.sessionLinks)) {
     for (const [sid, link] of Object.entries(raw.sessionLinks)) {
@@ -1277,6 +1283,9 @@ export function normalizeState(raw) {
   return pruneState({
     version: 1,
     rev,
+    ...(Number.isSafeInteger(raw.pendingDiskSync?.rev) && Array.isArray(raw.pendingDiskSync.paths)
+      ? { pendingDiskSync: { rev: raw.pendingDiskSync.rev, paths: raw.pendingDiskSync.paths.filter(p => typeof p === 'string') } }
+      : {}),
     settings,
     projects,
     stages: sortStages(stages),
@@ -1325,7 +1334,7 @@ export function resolveTask(state, ref) {
   if (!isId(ref)) return null
   const byId = state.tasks.find(t => t.id === ref)
   if (byId) return byId
-  const match = /^([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})$/.exec(ref.trim())
+  const match = /^([A-Za-z][A-Za-z0-9_]{1,11})-([1-9][0-9]{0,14})$/.exec(ref.trim())
   if (!match) return null
   const key = match[1].toUpperCase()
   const num = Number(match[2])
@@ -1412,13 +1421,11 @@ function checkExpectedVersion(entity, op) {
   }
 }
 
-function isAncestor(tasksById, candidateAncestorId, taskId) {
-  let cursor = candidateAncestorId
-  let depth = 0
-  while (cursor && depth < 64) {
-    if (cursor === taskId) return true
-    cursor = tasksById.get(cursor)?.parentTaskId ?? null
-    depth += 1
+export function wouldCycleParent(tasksById, parentId, taskId) {
+  const visited = new Set([taskId])
+  for (let id = parentId; id; id = tasksById.get(id)?.parentTaskId) {
+    if (visited.has(id)) return true
+    visited.add(id)
   }
   return false
 }
@@ -1927,6 +1934,33 @@ function finalize(prevState, nextState, result) {
   return { state: { ...pruned, rev: prevState.rev + 1 }, result }
 }
 
+export function allocateTaskNumber(state, projectId, floor = 1) {
+  let number = Math.max(state.projects.find(p => p.id === projectId)?.nextNumber ?? 1, floor)
+  for (const task of state.tasks) {
+    if (task.projectId === projectId) number = Math.max(number, task.number + 1)
+  }
+  if (!Number.isSafeInteger(number) || number >= 1e15) throw new OpError('Project number exhausted', 'invalid_number')
+  return number
+}
+
+function checkCompletionEvidence(state, projectId, evidences, op, { enforceGates, enforceEvidenceGate, author }) {
+  if (enforceGates !== true && enforceEvidenceGate !== true) return
+  if (op.forceComplete === true && author !== 'agent') return
+  const missing = missingRequiredEvidences(state, { projectId, evidences })
+  if (!missing.length) return
+  const required = state.projects.find(p => p.id === projectId)?.requiredEvidences ?? []
+  throw new OpError(`Missing required verification evidences: ${missing.join(', ')}`, 'missing_evidences', 409, { missing, required })
+}
+
+export function sessionTitleSnapshots(ids, previous, sid, title) {
+  const entries = []
+  for (const id of ids) {
+    const value = id === sid && typeof title === 'string' && title.trim() ? title : previous?.[id]
+    if (typeof value === 'string' && value.trim()) entries.push([id, value.trim().slice(0, MAX_TITLE_LEN)])
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
 function createSingleTask(state, op, ctx = {}) {
   const now = ctx.now ?? Date.now()
   let working = state
@@ -1967,7 +2001,8 @@ function createSingleTask(state, op, ctx = {}) {
   const routineId = isId(op.routineId) && (working.routines ?? []).some(r => r.id === op.routineId)
     ? op.routineId
     : null
-  const number = project.nextNumber
+  if (stage.category === 'completed') checkCompletionEvidence(working, project.id, evidences, op, ctx)
+  const number = allocateTaskNumber(working, project.id)
   const task = {
     id: makeId('tsk'),
     projectId: project.id,
@@ -1984,6 +2019,7 @@ function createSingleTask(state, op, ctx = {}) {
     dueAt,
     primarySessionId: sessionId,
     sessionIds,
+    sessionTitles: sessionTitleSnapshots(sessionIds, null, sessionId, op.sessionTitle ?? (sessionId === ctx.sessionId ? ctx.sessionTitle : null)),
     links,
     evidences,
     notes: [],
@@ -2026,7 +2062,7 @@ function updateSingleTask(state, op, ctx = {}) {
     if (!targetProject) throw new OpError(`Project "${op.projectId ?? op.project}" not found`)
     if (targetProject.id !== existing.projectId) {
       projectId = targetProject.id
-      number = targetProject.nextNumber
+      number = allocateTaskNumber(working, targetProject.id)
       projects = projects.map(p => (p.id === targetProject.id ? { ...p, nextNumber: number + 1 } : p))
     }
   }
@@ -2078,7 +2114,7 @@ function updateSingleTask(state, op, ctx = {}) {
       if (targetParent.id === existing.id) throw new OpError('A task cannot be its own parent', 'invalid_parent')
       if (targetParent.projectId !== projectId) throw new OpError('Parent task must belong to the same project', 'cross_project_parent')
       const tasksById = new Map(working.tasks.map(t => [t.id, t]))
-      if (isAncestor(tasksById, targetParent.id, existing.id)) {
+      if (wouldCycleParent(tasksById, targetParent.id, existing.id)) {
         throw new OpError('Cannot nest a task inside its own descendant', 'invalid_parent')
       }
       parentTaskId = targetParent.id
@@ -2146,19 +2182,7 @@ function updateSingleTask(state, op, ctx = {}) {
     }
   }
 
-  const allowForceComplete = op.forceComplete === true && ctx.author !== 'agent'
-  if (movingToCompleted && (ctx.enforceGates === true || ctx.enforceEvidenceGate === true) && !allowForceComplete) {
-    const missing = missingRequiredEvidences(working, { ...existing, projectId, evidences })
-    if (missing.length > 0) {
-      const targetProject = working.projects.find(p => p.id === projectId)
-      throw new OpError(
-        `Missing required verification evidences: ${missing.join(', ')}`,
-        'missing_evidences',
-        409,
-        { missing, required: targetProject?.requiredEvidences ?? [] },
-      )
-    }
-  }
+  if (movingToCompleted) checkCompletionEvidence(working, projectId, evidences, op, ctx)
 
   const completedAt = nowClosed ? (wasClosed ? existing.completedAt ?? now : now) : null
   const actorSessionId = ctx.author === 'agent' && isId(ctx.sessionId)
@@ -2346,7 +2370,7 @@ export function applyOp(state, op, ctx = {}) {
         const candidate = resolveProject(state, op.moveToProjectId)
         if (candidate && candidate.id !== existing.id) targetProject = candidate
       }
-      let nextNumber = targetProject?.nextNumber ?? 1
+      let nextNumber = targetProject && heldTasks.length ? allocateTaskNumber(state, targetProject.id) : targetProject?.nextNumber ?? 1
       const removedLabelIds = new Set(state.labels.filter(l => l.projectId === existing.id).map(l => l.id))
       const tasks = heldTasks.length === 0
         ? state.tasks
@@ -2568,6 +2592,7 @@ export function applyOp(state, op, ctx = {}) {
           projectId: item.projectId ?? op.projectId ?? op.project,
           parentTaskId: item.parentTaskId ?? op.parentTaskId ?? op.parent,
           sessionId: item.sessionId ?? op.sessionId,
+          sessionTitle: item.sessionTitle ?? (!item.sessionId || item.sessionId === op.sessionId ? op.sessionTitle : null),
           autoCreateLabels: item.autoCreateLabels ?? op.autoCreateLabels,
           setActiveSession: false,
         }, ctx)
@@ -2936,7 +2961,9 @@ export function applyOp(state, op, ctx = {}) {
       const updated = {
         ...existing,
         sessionIds,
+        sessionTitles: sessionTitleSnapshots(sessionIds, existing.sessionTitles, sessionId, op.sessionTitle ?? (sessionId === ctx.sessionId ? ctx.sessionTitle : null)),
         primarySessionId,
+        ...(nextPublishedSpecRev === existingSpecRev ? { publishedTitle: existing.title, publishedDescription: existing.description } : {}),
         specRev: existingSpecRev,
         publishedSpecRev: nextPublishedSpecRev,
         version: existing.version + 1,
@@ -3181,6 +3208,7 @@ export function applyOp(state, op, ctx = {}) {
         return {
           ...t,
           sessionIds: nextIds,
+          sessionTitles: sessionTitleSnapshots(nextIds, t.sessionTitles),
           primarySessionId: t.primarySessionId === sessionId ? (nextIds[0] ?? null) : t.primarySessionId,
           version: t.version + 1,
           updatedAt: now,
@@ -3209,6 +3237,7 @@ export function applyOp(state, op, ctx = {}) {
           return {
             ...t,
             sessionIds: nextIds,
+            sessionTitles: sessionTitleSnapshots(nextIds, t.sessionTitles),
             primarySessionId: t.primarySessionId === sessionId ? (nextIds[0] ?? null) : t.primarySessionId,
             version: t.version + 1,
             updatedAt: now,
@@ -3216,7 +3245,7 @@ export function applyOp(state, op, ctx = {}) {
         })
         working = { ...working, tasks }
       }
-      return applyOp(working, { action: 'link_session', taskId: nextTarget.id, sessionId, setActive: true }, ctx)
+      return applyOp(working, { action: 'link_session', taskId: nextTarget.id, sessionId, sessionTitle: op.sessionTitle, setActive: true }, ctx)
     }
     case 'update_settings': {
       let turnEndMove = resolveTurnEndMove(state.settings)
@@ -3265,6 +3294,7 @@ export function applyOp(state, op, ctx = {}) {
             parentTaskId: item.parentTaskId ?? null,
             links: Array.isArray(item.links) ? item.links : [],
             sessionId: shouldBind ? sessionId : null,
+            sessionTitle: op.sessionTitle,
             linkCurrentSession: shouldBind,
             setActiveSession: shouldBind,
             cwd: op.cwd ?? ctx.cwd,

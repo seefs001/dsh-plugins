@@ -37,6 +37,9 @@ window.__ModuleLoader__.load({
       copyId: 'Copy ID',
       copied: 'Copied',
       markDone: 'Mark done',
+      noCompleted: 'Add a completed stage first',
+      missing_evidences: 'Required evidence missing. Add it in details.',
+      unavailable: 'Task unavailable',
       handToCoS: 'Hand to CoS',
       moveStage: 'Move stage',
       rtRunning: 'Running',
@@ -51,6 +54,9 @@ window.__ModuleLoader__.load({
       copyId: '复制编号',
       copied: '已复制',
       markDone: '标记完成',
+      noCompleted: '请先配置完成阶段',
+      missing_evidences: '缺少必需证据，请在详情中补充。',
+      unavailable: '任务不可用',
       handToCoS: '交给总控',
       moveStage: '切换阶段',
       rtRunning: '运行中',
@@ -61,7 +67,7 @@ window.__ModuleLoader__.load({
     }
 
     function createInlinePill(api) {
-      const { store, t, taskIdent, peekTask, stagesFor, taskRtOf, isClosed, isErrReason, stageLbl, getLang, ATTN } = api
+      const { store, t, taskIdent, peekTask, showOverlayToast, formatOpError, stagesFor, taskRtOf, isClosed, isErrReason, stageLbl, getLang, ATTN } = api
       const il = k => (getLang() === 'zh' ? ZH[k] : EN[k]) ?? k
 
       return function TaskInlinePill({ text, token, fallback, sessionId, t: slotT }) {
@@ -70,7 +76,9 @@ window.__ModuleLoader__.load({
         const [busy, setBusy] = React.useState(false)
         const [copied, setCopied] = React.useState(false)
         const copiedTimerRef = React.useRef(null)
-        const needle = String(token?.data?.identifier || text || '').trim().toUpperCase()
+        const ref = token?.data
+        const needle = String(ref?.identifier || text || '').trim().toUpperCase()
+        const uid = ref?.uid || ref?.taskId || ref?.id
 
         React.useEffect(() => () => {
           if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
@@ -78,13 +86,20 @@ window.__ModuleLoader__.load({
 
         const selector = React.useMemo(() => {
           let last = null
+          let pinnedId = uid
+          let snapshot = ref?.title
           return () => {
             const snap = store.getSnapshot()
             const state = snap.state
             const tasks = state?.tasks ?? []
             let task = null
             for (const tk of tasks) {
-              if (taskIdent(state, tk).toUpperCase() === needle) { task = tk; break }
+              if (pinnedId ? tk.id === pinnedId : taskIdent(state, tk).toUpperCase() === needle) {
+                task = tk
+                pinnedId = tk.id
+                snapshot ||= tk.title
+                break
+              }
             }
             const stage = task ? (state?.stages?.find(s => s.id === task.statusId) ?? null) : null
             const project = task ? (state?.projects?.find(p => p.id === task.projectId) ?? null) : null
@@ -94,16 +109,17 @@ window.__ModuleLoader__.load({
             if (
               last
               && last.task === task
+              && last.stages === state?.stages
               && last.stage === stage
               && last.project === project
               && last.rt === rt
               && last.loaded === loaded
               && last.ident === ident
             ) return last
-            last = { task, stage, project, rt, loaded, ident }
+            last = { task, stage, project, rt, loaded, ident, snapshot, stages: state?.stages }
             return last
           }
-        }, [needle])
+        }, [needle, uid, ref?.title])
 
         const view = React.useSyncExternalStore(store.subscribe, selector)
 
@@ -114,7 +130,13 @@ window.__ModuleLoader__.load({
         }, [view.loaded, sessionId])
 
         const { task, stage, project, rt, ident } = view
-        if (!task) return fallback
+        if (!task) return view.snapshot
+          ? h('span', { className: 'tbi-id', title: view.loaded ? il('unavailable') : undefined }, [needle, view.snapshot].filter(Boolean).join(' · '))
+          : fallback
+
+        const stList = stagesFor(store.getSnapshot().state, task.projectId)
+        const completed = stList.find(s => s.category === 'completed')
+        const doneLabel = il(completed ? 'markDone' : 'noCompleted')
 
         const tr = typeof slotT === 'function' ? slotT : t
         const closed = isClosed(stage?.category)
@@ -147,11 +169,19 @@ window.__ModuleLoader__.load({
         }
 
         const moveToStage = async stageId => {
-          if (!stageId || stageId === task.statusId || busy) return
+          if (busy || stageId === task.statusId || !stList.some(s => s.id === stageId)) return
           setBusy(true)
           try {
             await store.operate({ action: 'update_task', taskId: task.id, statusId: stageId, expectedVersion: task.version })
-          } catch {} finally {
+            const state = store.getSnapshot().state
+            const current = state.tasks.find(tk => tk.id === task.id)
+            const status = state.stages.find(s => s.id === current?.statusId)
+            showOverlayToast([current ? taskIdent(state, current) : ident, current?.title || task.title, stageLbl(status?.name)].filter(Boolean).join(' · '))
+          } catch (err) {
+            const msg = err.code === 'missing_evidences' ? il(err.code) : formatOpError(err, tr)
+            showOverlayToast(`${ident} · ${task.title} · ${msg}`, 'error', { actions: [{ label: il('openDetail'), onClick: openDetail }] })
+            if (err.code === 'version_conflict') void store.refresh({ force: true, sessionId })
+          } finally {
             setBusy(false)
           }
         }
@@ -159,8 +189,7 @@ window.__ModuleLoader__.load({
         const markDone = e => {
           e?.stopPropagation?.()
           setMenuOpen(false)
-          const target = stagesFor(store.getSnapshot().state, task.projectId).find(s => s.category === 'completed')
-          if (target) void moveToStage(target.id)
+          if (completed) void moveToStage(completed.id)
         }
 
         const handToCoS = e => {
@@ -199,7 +228,8 @@ window.__ModuleLoader__.load({
           },
         },
         h('span', { className: 'tbi-dot', style: { background: stageColor }, 'aria-hidden': true }),
-        h('span', { className: 'tbi-id' }, ident),
+        h('span', { className: 'tbi-id' }, needle || ident),
+        h('span', { className: 'tbi-short' }, task.title),
         isRunning || isAttn
           ? h('span', {
             className: `tbi-pulse${isRunning ? ' is-running' : (isErr ? ' is-error' : ' is-warn')}`,
@@ -217,17 +247,17 @@ window.__ModuleLoader__.load({
             stageName ? h('span', { className: 'tbi-hc-stg' },
               h('span', { className: 'tbi-dot', style: { background: stageColor }, 'aria-hidden': true }),
               h('span', null, stageName)) : null),
-          h('div', { className: 'tbi-hc-ttl' }, task.title),
+          h('div', { className: 'tbi-hc-ttl', title: task.title }, task.title),
           prioLabel || projectName || hasSession ? h('div', { className: 'tbi-hc-meta' },
             prioLabel ? h('span', { className: 'tbi-hc-chip' }, prioLabel) : null,
-            projectName ? h('span', { className: 'tbi-hc-prj' }, projectName) : null,
+            projectName ? h('span', { className: 'tbi-hc-prj', title: projectName }, projectName) : null,
             hasSession ? h('span', { className: 'tbi-hc-rt' },
               StateDot ? h(StateDot, { state: rtDot, size: rtDot === 'ongoing' ? 10 : 8 }) : null,
               h('span', null, rtText)) : null) : null,
           h('div', { className: 'tbi-hc-acts' },
             actionBtn(il('openDetail'), 'outline', openDetail),
             actionBtn(copied ? il('copied') : il('copyId'), 'ghost', copyIdent),
-            !done ? actionBtn(il('markDone'), 'ghost', markDone, busy) : null,
+            !done ? actionBtn(doneLabel, 'ghost', markDone, busy || !completed) : null,
             canCoS ? actionBtn(il('handToCoS'), 'ghost', handToCoS) : null))
 
         const pillNode = HoverCard
@@ -236,11 +266,11 @@ window.__ModuleLoader__.load({
 
         let menuEl = null
         if (menuOpen && Menu) {
-          const stList = stagesFor(store.getSnapshot().state, task.projectId)
           const items = [
+            { type: 'label', id: 'lbl:task', text: `${ident} · ${task.title}` },
             { id: 'act:open', label: il('openDetail') },
             { id: 'act:copy', label: il('copyId') },
-            ...(!done ? [{ id: 'act:done', label: il('markDone'), disabled: busy }] : []),
+            ...(!done ? [{ id: 'act:done', label: doneLabel, disabled: busy || !completed }] : []),
             ...(canCoS ? [{ id: 'act:cos', label: il('handToCoS') }] : []),
             ...(stList.length > 0 ? [
               { type: 'separator', id: 'sep:stages' },
@@ -282,7 +312,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.inline.css': {
-        text: () => `.tbi-pill{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;height:20px;margin:0 1px;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);background-color:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:inherit;font-family:var(--ds-font-family-code);font-size:0.84em;font-weight:500;font-variant-numeric:tabular-nums;line-height:20px;text-decoration:none;cursor:pointer;vertical-align:baseline;transition:background-color 120ms ease,border-color 120ms ease}.tbi-pill.is-closed{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}.tbi-pill:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}.tbi-id{font-variant-numeric:tabular-nums}.tbi-dot{display:inline-block;width:6px;height:6px;border-radius:50%;flex:none}.tbi-pulse{display:inline-block;width:5px;height:5px;border-radius:50%;flex:none}.tbi-pulse.is-running{background:var(--dsw-alias-state-business-primary);animation:tbi-breathe 1.6s ease-in-out infinite}.tbi-pulse.is-warn{background:var(--dsw-alias-state-warn-primary)}.tbi-pulse.is-error{background:var(--dsw-alias-state-error-primary)}@keyframes tbi-breathe{0%,100%{opacity:.35}50%{opacity:1}}.tbi-mdot{display:inline-block;width:7px;height:7px;border-radius:50%}.tbi-hc{display:flex;flex-direction:column;gap:6px;width:284px;max-width:100%;padding:2px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-primary)}.tbi-hc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.tbi-hc-id{flex:0 0 auto;font-family:var(--ds-font-family-code);font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}.tbi-hc-stg{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-ttl{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}.tbi-hc-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-chip{flex:0 0 auto;padding:0 5px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);white-space:nowrap}.tbi-hc-prj{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.tbi-hc-rt{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}.tbi-hc-acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}.tbi-hc-btn{height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;transition:background-color 120ms ease}@media (hover:hover){.tbi-pill:hover{background-color:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.tbi-hc-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}@media (prefers-reduced-motion:reduce){.tbi-pill,.tbi-hc-btn{transition:none}.tbi-pulse.is-running{animation:none}}`,
+        text: () => `.tbi-pill{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;height:20px;margin:0 1px;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);background-color:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:inherit;font-family:var(--ds-font-family-code);font-size:0.84em;font-weight:500;font-variant-numeric:tabular-nums;line-height:20px;text-decoration:none;cursor:pointer;vertical-align:baseline;transition:background-color 120ms ease,border-color 120ms ease}.tbi-pill.is-closed{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}.tbi-pill:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}.tbi-id{font-variant-numeric:tabular-nums}.tbi-short{display:none;max-width:12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(hover:none),(pointer:coarse){.tbi-short{display:block}}.tbi-dot{display:inline-block;width:6px;height:6px;border-radius:50%;flex:none}.tbi-pulse{display:inline-block;width:5px;height:5px;border-radius:50%;flex:none}.tbi-pulse.is-running{background:var(--dsw-alias-state-business-primary);animation:tbi-breathe 1.6s ease-in-out infinite}.tbi-pulse.is-warn{background:var(--dsw-alias-state-warn-primary)}.tbi-pulse.is-error{background:var(--dsw-alias-state-error-primary)}@keyframes tbi-breathe{0%,100%{opacity:.35}50%{opacity:1}}.tbi-mdot{display:inline-block;width:7px;height:7px;border-radius:50%}.tbi-hc{display:flex;flex-direction:column;gap:6px;width:284px;max-width:100%;padding:2px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-primary)}.tbi-hc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.tbi-hc-id{flex:0 0 auto;font-family:var(--ds-font-family-code);font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}.tbi-hc-stg{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-ttl{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}.tbi-hc-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font-size:11px;color:var(--dsw-alias-label-secondary)}.tbi-hc-chip{flex:0 0 auto;padding:0 5px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs,4px);white-space:nowrap}.tbi-hc-prj{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.tbi-hc-rt{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}.tbi-hc-acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}.tbi-hc-btn{height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;transition:background-color 120ms ease}@media (hover:hover){.tbi-pill:hover{background-color:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.tbi-hc-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}@media (prefers-reduced-motion:reduce){.tbi-pill,.tbi-hc-btn{transition:none}.tbi-pulse.is-running{animation:none}}`,
       },
     },
   }),

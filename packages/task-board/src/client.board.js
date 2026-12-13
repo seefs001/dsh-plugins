@@ -335,6 +335,19 @@ window.__ModuleLoader__.load({
       startEffortDefaultNamed: 'Default: {name}',
       startModelHint: 'Applies to this conversation only (does not change your default model).',
       startWorktreeLabel: 'Create isolated Git worktree',
+      isolated: 'Isolated worktree',
+      noWorktree: 'Isolation unavailable. Restore worktree support or turn off isolation.',
+      err_role_error: 'Could not apply the selected role. Choose another role or clear it.',
+      err_model_error: 'Could not use the selected model. Check the model or select another.',
+      err_launch_context_changed: 'Project or folder changed. Check the task and try again.',
+      missingBaseline: 'The previous version is unavailable. The comparison may be incomplete. Check the current title and Spec before publishing.',
+      sessionUnavailable: 'Unavailable',
+      backMemorial: 'Back to brief',
+      backPr: 'Back to PR',
+      backSource: 'Back to source',
+      openBoundSession: 'Open linked chat',
+      sourceUnavailable: 'Could not open the previous view.',
+      taskUnavailable: 'Task unavailable. It may have been removed or archived.',
       startBranchLabel: 'Branch name (optional)',
       startBranchPlaceholder: 'Auto-generated from task ID',
       startLaunch: 'Start chat',
@@ -449,6 +462,8 @@ window.__ModuleLoader__.load({
       newLinkedChat: 'Start another chat',
       backToQueue: 'Queue',
       markDone: 'Mark done',
+      configureCompletedStage: 'Configure a completion stage first.',
+      configureOpenStage: 'Configure an open stage first.',
       markedDone: 'Marked done',
       toggleDetails: 'Details',
       focusEmptyTitle: 'No tasks in focus queue',
@@ -694,7 +709,7 @@ window.__ModuleLoader__.load({
       fPrjAuto: 'Current workspace (auto)',
       fTask: 'Target task',
       fNote: 'Note',
-      bindReplaceHint: 'Currently bound to {id}; binding replaces it.',
+      bindReplaceHint: 'Binding this task will replace the current binding to {id}.',
       noTasks: 'No tasks yet.',
       saveNote: 'Save note',
       noteSaved: 'Note saved',
@@ -1007,12 +1022,28 @@ window.__ModuleLoader__.load({
       patchSnapshotting: 'Saving…',
       patchSnapshotTip: 'Save current diff as a static .patch snapshot linked to this task',
       patchSnapshotBadge: 'Snapshot',
-      patchSnapshotCreated: 'Saved patch snapshot {name}',
-      patchEmptySnapshot: 'No workspace changes to snapshot.',
+      patchSnapshotCreated: 'Saved {name}',
+      patchPartialSaved: 'Saved partial snapshot {name}',
+      patchEmptySnapshot: 'No changes to save',
       patchSnapshotFailed: 'Snapshot failed',
       patchMoveReviewSnapshot: 'Move to Review & snapshot patch',
-      patchMovedReviewSnapshot: 'Moved to Review and saved {name}',
-      patchMovedReviewNoDiff: 'Moved to Review (no changes to snapshot)',
+      patchMovedReview: 'Moved to Review',
+      patchNotLinked: 'Not linked to task',
+      patchRetryLink: 'Retry linking',
+      patchLinkLimit: 'Remove a linked resource, then retry linking this snapshot.',
+      patchPartialPreview: 'Partial preview',
+      patchPartialSnapshot: 'Partial snapshot',
+      patchSavePartial: 'Save partial snapshot',
+      patchCoverage: '{covered}/{total} files covered · {missing} missing',
+      patchMissing_size_limit: 'Size limit',
+      patchMissing_file_limit: 'File count limit',
+      patchMissing_not_text: 'Not a text file',
+      patchMissing_unavailable: 'Could not read file',
+      patchNoPreview: 'Changes found, but none could be previewed or saved.',
+      patchWorkspaceSource: 'Check the full changes in the original Git workspace.',
+      patchRefreshFailed: 'Could not refresh the board. Reload to see the latest links.',
+      patchFileSource: 'Open the source file: {path}',
+      patchPartialCopy: 'Copy loaded portion',
       patchStripLabel: 'Task patches and diffs',
       patchPrChip: 'PR #{n} diff',
       patchPrDiffTitle: 'PR diff',
@@ -1036,7 +1067,7 @@ window.__ModuleLoader__.load({
       patchNoBranchDiff: 'No committed changes ahead of {base}.',
       patchNoBranchBase: 'No default base branch detected for branch diff.',
       patchEmptyFile: 'Patch file is empty.',
-      patchTruncatedHint: 'Patch truncated at 512 KiB preview limit.',
+      patchTruncatedHint: 'Preview truncated at the size limit.',
       patchSummaryMeta: '{files} files · +{add} -{del}',
       patchShowLess: 'Less',
       err_empty_diff: 'No workspace changes found to snapshot.',
@@ -1395,6 +1426,19 @@ window.__ModuleLoader__.load({
       startEffortDefaultNamed: '默认：{name}',
       startModelHint: '仅作用于本次发起的对话，不会修改全局默认模型。',
       startWorktreeLabel: '新建独立 Git Worktree',
+      isolated: '独立工作树',
+      noWorktree: '当前无法隔离，请恢复工作树支持或取消勾选。',
+      err_role_error: '无法应用所选角色，请更换或清除角色。',
+      err_model_error: '无法使用所选模型，请检查或更换模型。',
+      err_launch_context_changed: '项目或工作目录已变化，请核对任务后重试。',
+      missingBaseline: '上次发布的版本缺失，无法完整比较。请核对当前标题和正文后再发布。',
+      sessionUnavailable: '不可用',
+      backMemorial: '返回奏折',
+      backPr: '返回 PR',
+      backSource: '返回来源',
+      openBoundSession: '打开绑定对话',
+      sourceUnavailable: '无法打开之前的页面。',
+      taskUnavailable: '任务不可用，可能已移除或归档。',
       startBranchLabel: '分支名（可选）',
       startBranchPlaceholder: '默认按任务编号自动生成',
       startLaunch: '发起对话',
@@ -1509,6 +1553,8 @@ window.__ModuleLoader__.load({
       newLinkedChat: '发起新对话',
       backToQueue: '任务列表',
       markDone: '标记完成',
+      configureCompletedStage: '请先配置完成阶段',
+      configureOpenStage: '请先配置未开始或进行中阶段',
       markedDone: '已标记完成',
       toggleDetails: '详情',
       focusEmptyTitle: '专注队列暂无任务',
@@ -1754,7 +1800,7 @@ window.__ModuleLoader__.load({
       fPrjAuto: '当前工作区（自动）',
       fTask: '目标任务',
       fNote: '笔记',
-      bindReplaceHint: '当前已绑定 {id}，勾选将替换为新任务。',
+      bindReplaceHint: '当前已绑定 {id}，绑定此任务将替换原绑定。',
       noTasks: '暂无任务。',
       saveNote: '保存笔记',
       noteSaved: '已保存笔记',
@@ -2063,12 +2109,28 @@ window.__ModuleLoader__.load({
       patchSnapshotting: '固化中…',
       patchSnapshotTip: '将当前 Diff 固化为静态 .patch 快照并关联到任务',
       patchSnapshotBadge: '快照',
-      patchSnapshotCreated: '已固化 Patch 快照 {name}',
-      patchEmptySnapshot: '当前工作区暂无可固化的变更。',
-      patchSnapshotFailed: '固化快照失败',
+      patchSnapshotCreated: '已保存 {name}',
+      patchPartialSaved: '已保存部分快照 {name}',
+      patchEmptySnapshot: '无变更可保存',
+      patchSnapshotFailed: '保存快照失败',
       patchMoveReviewSnapshot: '移入待评审并固化 Patch 快照',
-      patchMovedReviewSnapshot: '已移入待评审并固化 {name}',
-      patchMovedReviewNoDiff: '已移入待评审（暂无可固化变更）',
+      patchMovedReview: '已移入待评审',
+      patchNotLinked: '未关联任务',
+      patchRetryLink: '重试关联',
+      patchLinkLimit: '请先移除一项关联资源，再重试关联这份快照。',
+      patchPartialPreview: '部分预览',
+      patchPartialSnapshot: '部分快照',
+      patchSavePartial: '保存部分快照',
+      patchCoverage: '已覆盖 {covered}/{total} 个文件 · 缺 {missing} 个',
+      patchMissing_size_limit: '超过大小上限',
+      patchMissing_file_limit: '超过文件数上限',
+      patchMissing_not_text: '非文本文件',
+      patchMissing_unavailable: '无法读取',
+      patchNoPreview: '有变更，但没有可预览或保存的内容。',
+      patchWorkspaceSource: '请在原 Git 工作区查看完整变更。',
+      patchRefreshFailed: '看板刷新失败，请重新加载以查看最新关联。',
+      patchFileSource: '请打开源文件：{path}',
+      patchPartialCopy: '复制已加载片段',
       patchStripLabel: '任务 Patch 与差异',
       patchPrChip: 'PR #{n} Diff',
       patchPrDiffTitle: 'PR Diff',
@@ -2092,7 +2154,7 @@ window.__ModuleLoader__.load({
       patchNoBranchDiff: '相对 {base} 暂无分支提交差异。',
       patchNoBranchBase: '未检测到默认基准分支，无法计算分支差异。',
       patchEmptyFile: 'Patch 文件为空。',
-      patchTruncatedHint: 'Patch 超过 512 KiB 预览上限，已截断显示。',
+      patchTruncatedHint: '已达到预览大小上限，仅显示部分内容。',
       patchSummaryMeta: '{files} 个文件 · +{add} -{del}',
       patchShowLess: '收起',
       err_empty_diff: '当前工作区没有可固化的变更。',
@@ -2301,6 +2363,12 @@ window.__ModuleLoader__.load({
         if (own.length > 0) return sortStages(own)
       }
       return sortStages(state.stages.filter(s => s.projectId === null))
+    }
+
+    function completionTarget(stages, done) {
+      return done
+        ? stages.find(s => s.category === 'unstarted' || s.category === 'started')
+        : stages.find(s => s.category === 'completed')
     }
 
     function projectHasCustomStages(state, projectId) {
@@ -3424,11 +3492,8 @@ window.__ModuleLoader__.load({
         convSlot, navigatePanel,
       } = api
       const isFnLocal = v => typeof v === 'function'
-      const hostSessionTitle = sid => {
-        const entry = sessionEntryOf?.(sid)
-        const title = entry?.displayTitle || entry?.title
-        return typeof title === 'string' && title.trim() ? title.trim() : null
-      }
+      const sessionName = entry => entry?.displayTitle?.trim() || entry?.title?.trim()
+      const unavailableSession = sid => `${t('sessionUnavailable')} · ${sid.replace(/^session-/, '').slice(-6)}`
       const listRecentSessions = () => {
         try {
           const snap = ctx.get('sessions')?.list?.getSnapshot?.()
@@ -3444,7 +3509,7 @@ window.__ModuleLoader__.load({
             const fallbackCwd = sessionContexts?.[id]?.cwd ?? ''
             return {
               id,
-              title: (item.displayTitle || item.title || '').trim(),
+              title: sessionName(item) || sessionTitleOf(id),
               cwd: typeof item.cwd === 'string' ? item.cwd.trim() : '',
               workingDirectory: typeof projDir === 'string' ? projDir.trim() : '',
               fallbackCwd: typeof fallbackCwd === 'string' ? fallbackCwd.trim() : '',
@@ -3551,8 +3616,9 @@ window.__ModuleLoader__.load({
       const disposeZh = ctx.locale.register(NS, 'zh', ZH)
 
       const t = ctx.locale.bind(NS)
-      const tf = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
+      const tf = (key, vars) => t(key).replace(/\{(\w+)\}/g, (token, k) => Object.hasOwn(vars, k) ? String(vars[k]) : token)
       const formatOpError = (err, fallbackTr) => {
+        if (err?.stagePreserved || err?.cleanupErrors?.length) return err.message
         const code = err?.code
         if (typeof code === 'string' && code) {
           const key = `err_${code}`
@@ -3598,14 +3664,37 @@ window.__ModuleLoader__.load({
 
       function sessionTitleOf(sid) {
         if (!sid) return null
-        if (typeof hostSessionTitle === 'function') return hostSessionTitle(sid)
-        try {
-          const item = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sid]
-          const raw = item?.displayTitle || item?.title
-          return typeof raw === 'string' && raw.trim() ? raw.trim() : null
-        } catch {
-          return null
+        const current = sessionName(sessionEntryOf?.(sid))
+        if (current) return current
+        const saved = store.getSnapshot().state?.tasks?.find(tk => tk.sessionTitles?.[sid])?.sessionTitles[sid]
+        return saved || unavailableSession(sid)
+      }
+
+      function boardSource(taskId) {
+        const { source, returnSessionId } = store.getSnapshot()
+        const target = { taskId, sessionId: returnSessionId }
+        if (source?.panelId && source.target) {
+          const { source: _previous, ...snapshot } = source.target
+          target.source = { panelId: source.panelId, target: snapshot }
         }
+        return { panelId: 'task-board', target }
+      }
+
+      function renderBack(task, sid, tip, openChat, cls, guard = run => run()) {
+        const source = store.getSnapshot().source
+        const panel = source?.panelId
+        const name = panel === 'memorial' ? 'backMemorial' : panel === 'github-panel' ? 'backPr' : 'backSource'
+        const linked = task?.primarySessionId || task?.sessionIds?.[0]
+        const button = (label, title, action, back) => wrapTip(title || label, h('button', {
+          type: 'button', className: `tbp-btn tbp-back-chat-btn ${cls}`, 'data-ghost': 'true',
+          'aria-label': title || label, onClick: () => guard(action),
+        }, back ? h(IconChevronLeftOutlineRegular, { size: 13 }) : null, h('span', null, label)))
+        if (!panel) return sid ? button(t('backToChat'), tip, () => openChat?.(sid), true) : null
+        return h(React.Fragment, null,
+          button(t(name), '', () => {
+            if (!navigatePanel?.(panel, source.target)) api.showOverlayToast?.(t('sourceUnavailable'), 'error')
+          }, true),
+          linked ? button(t('openBoundSession'), `${t('openBoundSession')} · ${sessionTitleOf(linked)}`, () => openChat?.(linked), false) : null)
       }
 
       const DEFAULT_KICKOFF_TEMPLATES = {
@@ -3952,7 +4041,21 @@ window.__ModuleLoader__.load({
           err.code = json?.code
           throw err
         }
-        return json.preview
+        const preview = json.preview
+        const header = /^# Partial snapshot: (\d+)\/(\d+)\r?(?:\n|$)/.exec(preview.content)
+        if (header) {
+          const missing = []
+          for (const line of preview.content.slice(header[0].length).split('\n')) {
+            if (line.startsWith('diff --git ') || line.startsWith('--- ')) break
+            if (!line.startsWith('X-DSH-Missing: ')) continue
+            try {
+              const item = JSON.parse(line.slice('X-DSH-Missing: '.length))
+              if (typeof item?.path === 'string') missing.push(item)
+            } catch { }
+          }
+          preview.coverage = { covered: Number(header[1]), total: Number(header[2]), partial: true, missing }
+        }
+        return preview
       }
 
       async function fetchTaskDiff({ taskId, mode = 'auto', base = '', sessionId = '' }) {
@@ -3995,7 +4098,7 @@ window.__ModuleLoader__.load({
           throw err
         }
         if (json.state) {
-          await store.refresh?.({ force: true })
+          try { await store.refresh?.({ force: true }) } catch { return { ...json, refreshFailed: true } }
         }
         return json
       }
@@ -4101,6 +4204,9 @@ window.__ModuleLoader__.load({
           return null
         }
       }
+
+      const missingBaseline = task => task.specRev > task.publishedSpecRev
+        && (typeof task.publishedTitle !== 'string' || typeof task.publishedDescription !== 'string')
 
       function renderNativeDiff(diffs, maxLines = 18, tr = t, tff = tf) {
         if (!DiffBlock || !Array.isArray(diffs) || diffs.length === 0) return null
@@ -4582,7 +4688,7 @@ window.__ModuleLoader__.load({
           },
           h('span', { className: 'tbp-select-val' },
             selected?.icon ?? null,
-            h('span', { className: 'tbp-select-text' }, selected ? selected.label : placeholder)),
+            h('span', { className: 'tbp-select-text', title: selected ? selected.label : placeholder }, selected ? selected.label : placeholder)),
           h(IconChevronDownOutlineRegular, { size: 12, className: 'tbp-select-chev' })),
           items,
           onSelect: itemId => {
@@ -4920,9 +5026,21 @@ window.__ModuleLoader__.load({
               },
               h('span', { className: 'tbp-stage-dot', style: { background: d.stage?.color || 'var(--tbp-t3)' } }),
               h('span', { className: 'tbp-menu-mono' }, d.identifier),
-              h('span', { className: 'tbp-dep-hover-title' }, d.task.title),
+              h('span', { className: 'tbp-dep-hover-title', title: d.task.title }, d.task.title),
               d.stage ? h('span', { className: `tbp-dep-hover-stage${d.isCancelled ? ' is-cancelled' : ''}` }, displayStageName(d.stage.name)) : null)))),
         })
+      }
+
+      function subtaskCheckbox(sub, stages, done, onToggle, busy = false) {
+        const hint = completionTarget(stages, done) ? '' : t(done ? 'configureOpenStage' : 'configureCompletedStage')
+        const checkbox = h(Checkbox, {
+          checked: done,
+          disabled: busy || Boolean(hint),
+          className: 'tbp-compact-check',
+          label: `${hint || t('toggleSubtask')}: ${sub.title}`,
+          onChange: () => onToggle?.(sub),
+        })
+        return hint ? wrapTip(hint, h('span', { title: hint }, checkbox), 'top') : checkbox
       }
 
       const TaskCard = memo(function TaskCard({
@@ -4942,6 +5060,7 @@ window.__ModuleLoader__.load({
         subtasksByParent,
         rt,
         projectStages,
+        projectStagesCache,
         showProjectBadge,
         canMoveUp,
         canMoveDown,
@@ -5032,7 +5151,7 @@ window.__ModuleLoader__.load({
                 h(StateDot, { state: dotStateOf(rt), size: rt.state === 'running' ? undefined : 7 }),
                 h('span', null, rt.detail || t(`reason_${rt.reason}`))) : null,
               hoverLinks.length > 0 ? h('div', { className: 'tbp-hover-links' },
-                hoverLinks.map(lk => h('span', { key: lk.id, className: 'tbp-hover-link' }, lk.title || lk.target))) : null),
+                hoverLinks.map(lk => h('span', { key: lk.id, className: 'tbp-hover-link', title: lk.title || lk.target }, lk.title || lk.target))) : null),
           })
           : titleBtn
         return h('article', {
@@ -5156,7 +5275,7 @@ window.__ModuleLoader__.load({
             onContextMenu: onContextMenu ? e => onContextMenu(e, sub) : undefined,
           },
           h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
-            h(Checkbox, { checked: subDone, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })),
+            subtaskCheckbox(sub, projectStagesCache.get(sub.projectId) ?? [], subDone, onToggleSubtask)),
           h('span', { className: 'tbp-card-sub-id' }, subIdent),
           h('button', {
             type: 'button',
@@ -5333,6 +5452,11 @@ window.__ModuleLoader__.load({
           }))
       }
 
+      function launchReceipt(label, result) {
+        return [label, result?.worktreeCreated && t('isolated'), result?.cwd, result?.roleId, result?.modelSelection?.model]
+          .filter(Boolean).join(' · ')
+      }
+
       function StartChatModal({ task, state, capabilities, stayOnBoard = false, onClose, onStarted, showToast }) {
         const proj = state.projects.find(p => p.id === task.projectId)
         const identifier = `${proj?.key ?? 'TASK'}-${task.number}`
@@ -5355,6 +5479,7 @@ window.__ModuleLoader__.load({
           return getTaskDependenciesInfo(task, tMap, sMap, pMap)
         }, [task, state])
         const hasUnmetDeps = depInfo.unresolved.length > 0
+        const blocked = useWorktree && !capabilities?.worktrees
 
         React.useEffect(() => {
           let alive = true
@@ -5391,7 +5516,7 @@ window.__ModuleLoader__.load({
 
         const launch = async e => {
           e?.preventDefault?.()
-          if (busy) return
+          if (busy || blocked) return
           setBusy(true)
           setError(null)
           try {
@@ -5402,7 +5527,7 @@ window.__ModuleLoader__.load({
               ...(modelSelection ? { modelSelection } : {}),
               ...(roleId ? { roleId } : {}),
               ...(mode === 'brief' && prompt.trim() ? { prompt: prompt.trim() } : {}),
-              useWorktree: Boolean(capabilities?.worktrees && useWorktree),
+              useWorktree: Boolean(useWorktree),
               ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
               ...(stayOnBoard ? { stayOnBoard: true } : {}),
             })
@@ -5411,7 +5536,7 @@ window.__ModuleLoader__.load({
               setBusy(false)
               return
             }
-            showToast(res?.imagesFallback ? t('sessionStartedTextFallback') : t('sessionStarted'))
+            showToast(launchReceipt(t(res?.imagesFallback ? 'sessionStartedTextFallback' : 'sessionStarted'), res))
             onStarted?.(res)
             onClose()
           } catch (err) {
@@ -5423,13 +5548,13 @@ window.__ModuleLoader__.load({
         return h(Modal, {
           open: true,
           onClose: () => { if (!busy) onClose() },
-          title: tf('startChatModalTitle', { id: identifier }),
+          title: tf('startChatModalTitle', { id: `${identifier} · ${task.title}` }),
           closeLabel: t('cancel'),
           className: 'tbp-modal tbp-modal-lg',
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { variant: 'primary', disabled: busy, onClick: launch }, busy ? t('startingChat') : (hasUnmetDeps ? t('depStartAnyway') : t('startLaunch')))),
+            h(Button, { variant: 'primary', disabled: busy || blocked, onClick: launch }, busy ? t('startingChat') : (hasUnmetDeps ? t('depStartAnyway') : t('startLaunch')))),
         }, h('form', { className: 'tbp-form', id: 'tbp-start-panel', onSubmit: launch },
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
           hasUnmetDeps ? h('div', { className: 'tbp-dep-warn-box', role: 'status' },
@@ -5443,7 +5568,7 @@ window.__ModuleLoader__.load({
               },
               h('span', { className: 'tbp-stage-dot', style: { background: d.stage?.color || 'var(--tbp-t3)' } }),
               h('span', { className: 'tbp-menu-mono' }, d.identifier),
-              h('span', { className: 'tbp-dep-warn-item-title' }, d.task.title),
+              h('span', { className: 'tbp-dep-warn-item-title', title: d.task.title }, d.task.title),
               d.stage ? h(Tag, { tone: d.isCancelled ? 'danger' : 'neutral' }, displayStageName(d.stage.name)) : null)))) : null,
           SegmentedTabs ? h(SegmentedTabs, {
             size: 'sm',
@@ -5511,7 +5636,8 @@ window.__ModuleLoader__.load({
             capabilities?.attachments && specImageCount > 0 ? h('div', { className: 'tbp-start-images-hint' },
               h(IconImageGlyph, { size: 13 }),
               h('span', null, specImageCount === 1 ? t('startImagesHintOne') : tf('startImagesHint', { n: specImageCount }))) : null) : null,
-          capabilities?.worktrees ? h(React.Fragment, null,
+          (capabilities?.worktrees || useWorktree) ? h(React.Fragment, null,
+            blocked ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, t('noWorktree')) : null,
             h('label', { className: 'tbp-switch-card' },
               h('div', { className: 'tbp-switch-copy' },
                 h('strong', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
@@ -5687,7 +5813,7 @@ window.__ModuleLoader__.load({
               onMouseEnter: () => setActiveIdx(idx),
             },
             h('span', { className: 'tbp-skill-name' }, `/${sk.name}`),
-            secondary ? h('span', { className: 'tbp-skill-desc' }, secondary) : null)
+            secondary ? h('span', { className: 'tbp-skill-desc', title: secondary }, secondary) : null)
           })) : null
 
         return h('div', { ref: areaRef, className: 'tbp-composer-area' },
@@ -6287,8 +6413,7 @@ window.__ModuleLoader__.load({
               setError(res.message)
               return
             }
-            const idText = res.data?.result?.identifier ?? res.data?.identifier ?? ''
-            showToast?.(idText ? tf('taskCreated', { id: idText }) : t('saved'))
+            notifyCreated(showToast, taskResult(state, res))
             onCreated?.(res.data?.result?.task?.id ?? res.data?.task?.id ?? null)
             onClose()
             return
@@ -6534,7 +6659,7 @@ window.__ModuleLoader__.load({
                 }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null,
             sessionId ? h('div', { className: 'tbp-bind-row' },
               h(Checkbox, { checked: bind, disabled: busy, label: t('genBindThis'), onChange: v => { bindTouched.current = true; setBind(v) } }),
-              activeTask && bind ? h('p', { className: 'tbp-bind-hint' }, tf('bindReplaceHint', { id: api.taskIdent(state, activeTask) })) : null) : null)
+              activeTask && bind ? h('p', { className: 'tbp-bind-hint' }, tf('bindReplaceHint', { id: taskLabel(taskDisplay(state, activeTask)) })) : null) : null)
             : h(React.Fragment, null,
               noteChoices.length === 0 ? h('p', { className: 'tbp-composer-loading' }, t('noTasks'))
                 : h('div', { className: 'tbp-field' },
@@ -6743,12 +6868,59 @@ window.__ModuleLoader__.load({
               : h('span', { className: 'tbp-policy-hint' }, tf('requiredEvidencesHint', { n: list.length }))))
       }
 
+      function taskDisplay(state, task, op = {}, identifier = '') {
+        const projectId = op.projectId ?? task?.projectId
+        const statusId = op.statusId ?? (projectId === task?.projectId ? task?.statusId : null)
+        return {
+          uid: task?.id ?? op.taskId,
+          title: task?.title,
+          identifier: identifier || (task ? api.taskIdent(state, task) : ''),
+          projectName: displayProjectName(state?.projects.find(p => p.id === projectId)?.name),
+          stageName: displayStageName(state?.stages.find(s => s.id === statusId)?.name),
+        }
+      }
+
+      const taskLabel = info => [info.identifier, info.title].filter(Boolean).join(' · ')
+      const taskDestination = info => [info.projectName, info.stageName].filter(Boolean).join(' / ')
+
+      function taskResult(state, res) {
+        const result = res.data?.result ?? res.data
+        return taskDisplay(res.data?.state ?? state, result?.task, {}, result?.identifier)
+      }
+
+      function notifyTask(showToast, info, message, destination = taskDestination(info)) {
+        const text = [message, destination].filter(Boolean).join(' · ')
+        showToast?.(text, 'ok', info.uid ? {
+          actions: [{ label: t('peekOpenBoard'), onClick: () => store.openBoard(info.uid, true) }],
+        } : null)
+      }
+
+      function notifyCreated(showToast, info) {
+        const id = taskLabel(info)
+        notifyTask(showToast, info, id ? tf('taskCreated', { id }) : t('saved'))
+      }
+
+      function notifyMoved(showToast, state, res) {
+        const info = taskResult(state, res)
+        const stage = taskDestination(info)
+        notifyTask(showToast, info, taskLabel(info), stage ? tf('specMovedStage', { stage }) : t('saved'))
+      }
+
+      function notifyMutation(showToast, state, res, op, toastMsg) {
+        if ((op.action === 'update_task' || op.action === 'move_task') && (op.projectId || op.statusId)) {
+          if (op.projectId || toastMsg || state.stages.some(s => s.id === op.statusId && s.category === 'completed')) {
+            notifyMoved(showToast, state, res)
+          }
+        } else if (toastMsg) showToast(toastMsg)
+      }
+
       function ForceCompleteModal({ pending, busy, onCancel, onConfirm }) {
         const [ack, setAck] = React.useState(false)
         React.useEffect(() => { setAck(false) }, [pending])
         if (!pending) return null
+        const subject = { id: taskLabel(pending), stage: taskDestination(pending) }
         const missingList = (pending.missing ?? []).join(', ')
-        const desc = `${tf('forceCompleteDesc', { id: pending.identifier, stage: pending.stageName })}${missingList ? ` (${missingList})` : ''}`
+        const desc = `${tf('forceCompleteDesc', subject)}${missingList ? ` (${missingList})` : ''}`
         if (RiskConfirmation) {
           return h(RiskConfirmation, {
             open: true,
@@ -6769,7 +6941,7 @@ window.__ModuleLoader__.load({
           open: true,
           tone: 'warning',
           title: t('forceCompleteTitle'),
-          description: tf('forceCompleteDesc', { id: pending.identifier, stage: pending.stageName }),
+          description: tf('forceCompleteDesc', subject),
           closeLabel: t('cancel'),
           className: 'tbp-modal tbp-modal-md',
           contentClassName: 'tbp-modal-content',
@@ -6789,9 +6961,9 @@ window.__ModuleLoader__.load({
           tone: 'warning',
           title: t('depStartWarnTitle'),
           description: tf('depStartWarnMoveDesc', {
-            id: pending.identifier,
+            id: taskLabel(pending),
             n: pending.unresolved.length,
-            stage: pending.stageName,
+            stage: taskDestination(pending),
           }),
           closeLabel: t('cancel'),
           className: 'tbp-modal tbp-modal-md',
@@ -6808,7 +6980,7 @@ window.__ModuleLoader__.load({
           },
           h('span', { className: 'tbp-stage-dot', style: { background: d.stage?.color || 'var(--tbp-t3)' } }),
           h('span', { className: 'tbp-menu-mono' }, d.identifier),
-          h('span', { className: 'tbp-dep-warn-item-title' }, d.task.title),
+          h('span', { className: 'tbp-dep-warn-item-title', title: d.task.title }, d.task.title),
           d.stage ? h(Tag, { tone: d.isCancelled ? 'danger' : 'neutral' }, displayStageName(d.stage.name)) : null))))
       }
 
@@ -7417,7 +7589,7 @@ window.__ModuleLoader__.load({
                 return h('div', { key: st.id, className: 'tbp-manage-row' },
                   h('div', { className: 'tbp-manage-row-top' },
                     h(StageIcon, { category: st.category, color: st.color, size: 14 }),
-                    h('span', { className: 'tbp-manage-name' }, displayStageName(st.name)),
+                    h('span', { className: 'tbp-manage-name', title: displayStageName(st.name) }, displayStageName(st.name)),
                     h('div', { className: 'tbp-manage-meta' },
                       h(Tag, { tone: 'neutral' }, t(`cat_${st.category}`)),
                       h('span', { className: 'tbp-manage-count' }, tf('tasksCount', { n: count }))),
@@ -7524,7 +7696,7 @@ window.__ModuleLoader__.load({
                   return h('div', { key: lbl.id, className: 'tbp-manage-row' },
                     h('div', { className: 'tbp-manage-row-top' },
                       h('span', { className: 'tbp-dot', style: { background: lbl.color, width: 9, height: 9 } }),
-                      h('span', { className: 'tbp-manage-name' }, lbl.name),
+                      h('span', { className: 'tbp-manage-name', title: lbl.name }, lbl.name),
                       h('div', { className: 'tbp-manage-meta' },
                         h(Tag, { tone: 'neutral' }, scopeProj ? scopeProj.key : t('scopeGlobal')),
                         h('span', { className: 'tbp-manage-count' }, tf('tasksCount', { n: count }))),
@@ -7601,7 +7773,7 @@ window.__ModuleLoader__.load({
                 return h('div', { key: prj.id, className: 'tbp-manage-row' },
                   h('div', { className: 'tbp-manage-row-top' },
                     h('span', { className: 'tbp-dot', style: { background: prj.color, width: 9, height: 9 } }),
-                    h('span', { className: 'tbp-manage-name' }, displayProjectName(prj.name)),
+                    h('span', { className: 'tbp-manage-name', title: displayProjectName(prj.name) }, displayProjectName(prj.name)),
                     h('div', { className: 'tbp-manage-meta' },
                       h(Tag, { tone: 'neutral' }, prj.key),
                       Array.isArray(prj.requiredEvidences) && prj.requiredEvidences.length > 0
@@ -7642,7 +7814,7 @@ window.__ModuleLoader__.load({
                           }
                         },
                       }, h(IconTrashOutlineRegular, { size: 13 })), 'top'))),
-                  prj.cwd && !editing ? h('span', { style: { fontSize: 11, fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prj.cwd) : null,
+                  prj.cwd && !editing ? h('span', { title: prj.cwd, style: { fontSize: 11, fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t3)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prj.cwd) : null,
                   editing ? h('div', { className: 'tbp-manage-edit' },
                     h('div', { className: 'tbp-manage-input-row' },
                       h(Input, { className: 'tbp-input', value: projDraft.name, placeholder: t('projectName'), 'aria-label': t('projectName'), onChange: e => setProjDraft(d => ({ ...d, name: e.target.value })) }),
@@ -8342,7 +8514,7 @@ window.__ModuleLoader__.load({
                 }))))
         }
 
-        const singleTitle = activeSessionId ? (sessionTitleOf(activeSessionId) || activeSessionId.slice(0, 12)) : ''
+        const singleTitle = activeSessionId ? sessionTitleOf(activeSessionId) : ''
         const activeIsPrimary = Boolean(activeSessionId && activeSessionId === task?.primarySessionId)
         const activeIsStale = Boolean(activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true && activeRt?.binding?.staleGate !== 'off')
         const useDropdownSwitcher = orderedSessionIds.length > EMBED_TABS_MAX || (orderedSessionIds.length > 1 && isNarrowBar)
@@ -8379,7 +8551,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setSwitchOpen(v => !v),
                 },
                 h(StateDot, { state: dotStateOf(activeRt), size: activeRtState === 'running' ? undefined : 8 }),
-                h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
+                h('span', { className: 'tbp-embed-tab-txt', title: singleTitle }, singleTitle),
                 activeIsPrimary && !isNarrowBar ? h('span', { className: 'tbp-embed-primary-tag' }, t('primarySession')) : null,
                 activeIsStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
                 h('span', { className: 'tbp-embed-count' }, orderedSessionIds.length),
@@ -8418,7 +8590,7 @@ window.__ModuleLoader__.load({
                 ? orderedSessionIds.map(sid => {
                   const rt = runtime?.[sid] ?? { state: 'idle' }
                   const sTitle = sessionTitleOf(sid)
-                  const label = sTitle || sid.slice(0, 8)
+                  const label = sTitle
                   const selected = sid === activeSessionId
                   const isStale = rt.binding?.taskId === task?.id && rt.binding?.stale === true && rt.binding?.staleGate !== 'off'
                   return h('button', {
@@ -8431,12 +8603,12 @@ window.__ModuleLoader__.load({
                     onClick: () => onSelectSessionId?.(sid),
                   },
                   h(StateDot, { state: dotStateOf(rt), size: rt.state === 'running' ? undefined : 7 }),
-                  h('span', { className: 'tbp-embed-tab-txt' }, label),
+                  h('span', { className: 'tbp-embed-tab-txt', title: label }, label),
                   isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null)
                 })
                 : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
                   h(StateDot, { state: dotStateOf(activeRt), size: activeRtState === 'running' ? undefined : 7 }),
-                  h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
+                  h('span', { className: 'tbp-embed-tab-txt', title: singleTitle }, singleTitle),
                   activeIsStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null),
             wrapTip(t('newLinkedChat'), h('button', {
               type: 'button',
@@ -8589,7 +8761,11 @@ window.__ModuleLoader__.load({
               patch: preview.content,
               title: target.title || preview?.name || '',
               embedded: false,
-              eof: !preview.truncated,
+              eof: !preview.truncated && !preview.coverage?.partial,
+              onOpenFullSource: nativeAvailable && !preview.coverage?.partial ? openInNativeSidebar : null,
+              fullSourceHint: preview.coverage?.partial
+                ? t('patchWorkspaceSource')
+                : tf('patchFileSource', { path: displayPath }),
             })
           }
           return CodeBlock
@@ -8598,7 +8774,7 @@ window.__ModuleLoader__.load({
               lang: isDiffFile ? 'diff' : codeLang,
               diff: isDiffFile || undefined,
               lineNumbers: true,
-              copyLabel: t('mdCopyCode'),
+              copyLabel: isDiffFile && (preview.truncated || preview.coverage?.partial) ? t('patchPartialCopy') : t('mdCopyCode'),
               copiedLabel: t('mdCopiedCode'),
               toolbarLabels: codeToolbarLabels,
               className: 'tbp-preview-code',
@@ -8654,6 +8830,8 @@ window.__ModuleLoader__.load({
                 : null),
           loading ? h('div', { className: 'tbp-preview-empty', role: 'status' }, t('previewLoading')) : null,
           !loading && error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, `${t('previewFailed')}: ${error}`) : null,
+          !loading && !error && isDiffFile && preview?.coverage?.partial ? h('div', { className: 'tbp-banner', 'data-tone': 'warn' },
+            t('patchPartialSnapshot'), ' · ', patchCoverageText(preview.coverage)) : null,
           !loading && !error && preview?.truncated && !isImage ? h('div', { className: 'tbp-banner', 'data-tone': 'warn' },
             tf('previewTruncated', { size: formatBytes(preview.size) })) : null,
           !loading && !error && preview?.binary && !isImage ? h('div', { className: 'tbp-preview-empty tbp-preview-bin' },
@@ -8959,8 +9137,8 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'tbp-res-thumb' }, h('img', { src: thumbUrl, alt: '', loading: 'lazy' }))
             : h('span', { className: 'tbp-res-ico' }, h(ResourceIcon, { kind, subtype, size: 15 })),
           h('span', { className: 'tbp-res-copy' },
-            h('span', { className: 'tbp-res-title' }, title),
-            subtitle ? h('span', { className: 'tbp-res-sub' }, subtitle) : null),
+            h('span', { className: 'tbp-res-title', title }, title),
+            subtitle ? h('span', { className: 'tbp-res-sub', title: subtitle }, subtitle) : null),
           h('span', { className: 'tbp-res-tail' },
             kind === 'memorial' ? h(Tag, { tone: subtype === 'board' ? 'info' : 'neutral' }, t(subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')) : null,
             linked ? h(Tag, { tone: 'success' }, t('linkAlreadyLinked')) : null,
@@ -9299,7 +9477,7 @@ window.__ModuleLoader__.load({
                   onClick: () => void onToggle(lbl.id),
                 },
                 h('span', { className: 'tbp-label-dot', style: { '--lbl-c': lbl.color } }),
-                h('span', { className: 'tbp-lbl-pop-name' }, lbl.name),
+                h('span', { className: 'tbp-lbl-pop-name', title: lbl.name }, lbl.name),
                 selected ? h('span', { className: 'tbp-lbl-pop-chk' }, h(IconCheck, { size: 12 })) : null),
                 wrapTip(t('deleteLabel'), h('button', {
                   type: 'button',
@@ -9856,11 +10034,9 @@ window.__ModuleLoader__.load({
               const pMap = new Map(state.projects.map(p => [p.id, p]))
               const dInfo = getTaskDependenciesInfo(targetTask, tasksById, stageById, pMap)
               if (dInfo.unresolved.length > 0) {
-                const targetProj = pMap.get(op.projectId ?? targetTask.projectId)
                 setPendingUnmetDepsStart({
                   op,
-                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
-                  stageName: displayStageName(nextSt.name),
+                  ...taskDisplay(state, targetTask, op),
                   unresolved: dInfo.unresolved,
                   toastMsg,
                 })
@@ -9870,11 +10046,9 @@ window.__ModuleLoader__.load({
             if (targetTask && op.forceComplete !== true && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
               const missing = getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId)
               if (missing.length > 0) {
-                const targetProj = state.projects.find(p => p.id === (op.projectId ?? targetTask.projectId))
                 setPendingForceComplete({
                   op,
-                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
-                  stageName: displayStageName(nextSt.name),
+                  ...taskDisplay(state, targetTask, op),
                   missing,
                   toastMsg,
                 })
@@ -9899,13 +10073,10 @@ window.__ModuleLoader__.load({
             if (res.code === 'missing_evidences' && nextOp && nextOp.forceComplete !== true) {
               markDetailSaveState('idle')
               const targetTask = tasksById.get(nextOp.taskId) ?? (nextOp.taskId === task.id ? task : null)
-              const nextSt = nextOp.statusId ? stageById.get(nextOp.statusId) : null
-              const targetProj = targetTask ? state.projects.find(p => p.id === (nextOp.projectId ?? targetTask.projectId)) : null
               const missing = targetTask ? getMissingRequiredEvidences(state, targetTask, nextOp.projectId ?? targetTask.projectId) : []
               setPendingForceComplete({
                 op: nextOp,
-                identifier: targetTask ? `${targetProj?.key ?? 'TASK'}-${targetTask.number}` : identifier,
-                stageName: displayStageName(nextSt?.name ?? ''),
+                ...taskDisplay(state, targetTask, nextOp),
                 missing: missing.length > 0 ? missing : [res.message],
                 toastMsg,
               })
@@ -9931,9 +10102,9 @@ window.__ModuleLoader__.load({
           }
           setConflict(false)
           markDetailSaveState('saved')
-          if (toastMsg) showToast(toastMsg)
+          notifyMutation(showToast, state, res, nextOp, toastMsg)
           return true
-        }, [task, state, tasksById, stageById, identifier, markDetailSaveState, waitForSpecFlight, showToast, updateSpecSaveState])
+        }, [task, state, tasksById, stageById, markDetailSaveState, waitForSpecFlight, showToast, updateSpecSaveState])
 
         const mutateTaskOptimistic = React.useCallback(async (patch, op, toastMsg = null) => {
           setOptimisticTask(prev => ({ ...prev, ...patch }))
@@ -10122,9 +10293,10 @@ window.__ModuleLoader__.load({
           if (typeof latestTask.publishedDescription === 'string' && latestTask.publishedDescription !== curDesc) {
             diffs.push({ path: `${identifier} · Spec`, oldText: latestTask.publishedDescription, newText: curDesc })
           }
-          if (diffs.length > 0 && DiffBlock) {
+          const missing = missingBaseline(latestTask)
+          if (missing || (diffs.length > 0 && DiffBlock)) {
             const nextRev = Number.isInteger(latestTask.specRev) && latestTask.specRev >= 1 ? latestTask.specRev : 1
-            setConfirmPublishSpec({ rev: nextRev, diffs })
+            setConfirmPublishSpec({ rev: nextRev, diffs, missing })
             return true
           }
           return executePublishSpec()
@@ -10594,9 +10766,7 @@ window.__ModuleLoader__.load({
           const subStages = stagesForProject(state, sub.projectId)
           const curStage = stageById.get(sub.statusId)
           const isDone = curStage?.category === 'completed'
-          const target = isDone
-            ? (subStages.find(s => s.category === 'unstarted') ?? subStages[0])
-            : (subStages.find(s => s.category === 'completed') ?? subStages[subStages.length - 1])
+          const target = completionTarget(subStages, isDone)
           if (!target || target.id === sub.statusId) return
           await mutateSubtaskOptimistic(
             sub,
@@ -10658,6 +10828,26 @@ window.__ModuleLoader__.load({
 
         const taskLinks = Array.isArray(task.links) ? task.links : []
         const taskEvidences = Array.isArray(task.evidences) ? task.evidences : []
+        const missingTitle = item => !item.title?.trim() || item.title === item.ref
+        const unnamedBrief = item => item.kind === 'memorial' && missingTitle(item)
+        const needsTitles = taskLinks.some(unnamedBrief) || taskEvidences.some(ev => ev.attachments?.some(unnamedBrief))
+        const [briefTitles, setBriefTitles] = React.useState(null)
+        React.useEffect(() => {
+          if (!needsTitles) return
+          let active = true
+          void fetchMemorialList().then(({ items }) => {
+            if (active) setBriefTitles(new Map(items.map(m => [m.id, m.title])))
+          })
+          return () => { active = false }
+        }, [task.id, needsTitles])
+        const resourceTitle = item => {
+          if (!missingTitle(item)) return item.title
+          if (item.kind === 'memorial') return briefTitles?.get(item.ref) || item.ref
+          if (item.kind === 'url') {
+            try { return new URL(item.ref).hostname || item.ref } catch { return item.ref }
+          }
+          return item.ref.split(/[\\/]/).pop() || item.ref
+        }
         const requiredEvidences = Array.isArray(project?.requiredEvidences) ? project.requiredEvidences : []
         const missingEvidences = React.useMemo(
           () => getMissingRequiredEvidences(state, task),
@@ -11014,11 +11204,8 @@ window.__ModuleLoader__.load({
             return
           }
           if (item.kind === 'memorial') {
-            if (isMemorialPluginInstalled() && typeof navigatePanel === 'function') {
-              navigatePanel('memorial', { memorialId: item.ref })
-              return
-            }
-            void copyToClipboard(item.ref).then(() => showToast(t('linkMemorialMissing')))
+            if (isMemorialPluginInstalled() && navigatePanel?.('memorial', { memorialId: item.ref, source: boardSource(task.id) })) return
+            void copyToClipboard(item.ref).then(ok => showToast(t(ok ? 'linkMemorialMissing' : 'linkMemorialUnavailable'), 'error'))
             return
           }
           if (item.kind === 'canvas' || CANVAS_REF_RE.test(item.ref)) {
@@ -11224,7 +11411,7 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'tbp-dep-done-ico', 'aria-label': t('depCompletedAria') }, h(IconCheckOutlineRegular, { size: 12 }))
               : h('span', { className: 'tbp-stage-dot', style: { background: dep.stage?.color || 'var(--tbp-t3)' } }),
             h('span', { className: 'tbp-kv-mono' }, dep.identifier),
-            h('span', { className: 'tbp-dep-item-title' }, dep.task.title)), 'top'),
+            h('span', { className: 'tbp-dep-item-title', title: dep.task.title }, dep.task.title)), 'top'),
             h('button', {
               type: 'button',
               className: 'tbp-dep-item-x',
@@ -11282,7 +11469,7 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'tbp-dep-done-ico', 'aria-label': t('depCompletedAria') }, h(IconCheckOutlineRegular, { size: 12 }))
               : h('span', { className: 'tbp-stage-dot', style: { background: dep.stage?.color || 'var(--tbp-t3)' } }),
             h('span', { className: 'tbp-kv-mono' }, dep.identifier),
-            h('span', { className: 'tbp-dep-item-title' }, dep.task.title))))) : null)
+            h('span', { className: 'tbp-dep-item-title', title: dep.task.title }, dep.task.title))))) : null)
 
         const pendingProject = pendingProjectId ? state.projects.find(p => p.id === pendingProjectId) : null
         const dTone = dueTone(effDueAt, isClosedTask)
@@ -11323,7 +11510,7 @@ window.__ModuleLoader__.load({
             h(Button, { size: 'sm', variant: 'ghost', onClick: () => void copySpecDraft() }, t('specCopyDraft')),
             h(Button, { size: 'sm', variant: 'outline', onClick: () => void flushSpecSave() }, t('specRetrySave'))) : null,
           pendingProject ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
-            h('span', { style: { flex: 1 } }, tf('projectChangeWarn', { project: pendingProject.name })),
+            h('span', { style: { flex: 1 } }, `${taskLabel(taskDisplay(state, task))} → ${tf('projectChangeWarn', { project: displayProjectName(pendingProject.name) })}`),
             h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => setPendingProjectId(null) }, t('cancel')),
             h(Button, {
               size: 'sm', variant: 'primary', disabled: busy,
@@ -11474,7 +11661,7 @@ window.__ModuleLoader__.load({
         const skillsFieldNode = h('div', { className: 'tbp-kv-labels' },
           taskSkills.map(name => h('span', { key: name, className: 'tbp-skill-chip' },
             h(IconSkillOutlineRegular || IconSparkleRegular, { size: 11 }),
-            h('span', { className: 'tbp-skill-chip-name' }, `/${name}`),
+            h('span', { className: 'tbp-skill-chip-name', title: `/${name}` }, `/${name}`),
             h('button', {
               type: 'button',
               className: 'tbp-kv-label-x',
@@ -11654,7 +11841,7 @@ window.__ModuleLoader__.load({
                   style: { '--lbl-c': lbl.color },
                 },
                 h('span', { className: 'tbp-label-dot' }),
-                h('span', { className: 'tbp-kv-label-name' }, lbl.name),
+                h('span', { className: 'tbp-kv-label-name', title: lbl.name }, lbl.name),
                 h('button', {
                   type: 'button',
                   className: 'tbp-kv-label-x',
@@ -11846,7 +12033,7 @@ window.__ModuleLoader__.load({
               style: { '--lbl-c': lbl.color },
             },
             h('span', { className: 'tbp-label-dot' }),
-            h('span', { className: 'tbp-kv-label-name' }, lbl.name),
+            h('span', { className: 'tbp-kv-label-name', title: lbl.name }, lbl.name),
             h('button', {
               type: 'button',
               className: 'tbp-kv-label-x',
@@ -11867,7 +12054,7 @@ window.__ModuleLoader__.load({
             }),
             taskSkills.map(name => h('span', { key: name, className: 'tbp-skill-chip' },
               h(IconSkillOutlineRegular || IconSparkleRegular, { size: 11 }),
-              h('span', { className: 'tbp-skill-chip-name' }, `/${name}`),
+              h('span', { className: 'tbp-skill-chip-name', title: `/${name}` }, `/${name}`),
               h('button', {
                 type: 'button',
                 className: 'tbp-kv-label-x',
@@ -12135,7 +12322,7 @@ window.__ModuleLoader__.load({
                   className: 'tbp-sub-drag-handle',
                   'aria-hidden': true,
                 }, IconDragDotsFillRegular ? h(IconDragDotsFillRegular, { size: 12 }) : '⋮⋮'), 'top') : null,
-                h(Checkbox, { checked: done, disabled: busy, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) }),
+                subtaskCheckbox(sub, subStages, done, toggleSubtask, busy),
                   h(SearchableSelectMenu, {
                     align: 'start',
                     selectedId: sub.statusId,
@@ -12378,13 +12565,13 @@ window.__ModuleLoader__.load({
                       key: `${att.kind}:${att.ref}:${idx}`,
                       type: 'button',
                       className: 'tbp-ev-att-chip',
-                      title: `${att.title || att.ref} (${att.ref})`,
+                      title: resourceTitle(att) === att.ref ? att.ref : `${resourceTitle(att)} (${att.ref})`,
                       onClick: () => openRichResource(att),
                     },
                     h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: att.kind, subtype: att.subtype, target: att.ref, size: 13 })),
                     att.kind === 'file' && !att.title && PathLabel
                       ? h(PathLabel, { path: att.ref, className: 'tbp-ev-att-title' })
-                      : h('span', { className: 'tbp-ev-att-title' }, att.title || att.ref),
+                      : h('span', { className: 'tbp-ev-att-title', title: att.ref }, resourceTitle(att)),
                     h(Tag, { tone: att.kind === 'canvas' ? 'info' : 'neutral' }, attachmentTypeLabel(att))))) : null)
               })) : null,
             evComposerOpen ? h('div', {
@@ -12520,7 +12707,7 @@ window.__ModuleLoader__.load({
                 }
                 return h('span', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-ev-stage-chip' },
                   h(ResourceIcon, { kind: att.kind, subtype: att.subtype, size: 12 }),
-                  h('span', { className: 'tbp-ev-stage-title', title: att.ref }, att.title || att.ref),
+                  h('span', { className: 'tbp-ev-stage-title', title: att.ref }, `${attachmentTypeLabel(att)} · ${resourceTitle(att)}`),
                   h('button', {
                     type: 'button',
                     className: 'tbp-ev-stage-del',
@@ -12580,7 +12767,8 @@ window.__ModuleLoader__.load({
               onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }),
             }, t('specLinkAction'))),
           !linksCollapsed ? h('div', { className: `tbp-links-list${isSpecLayout ? ' is-grid' : ''}` },
-            taskLinks.map(link => {
+            taskLinks.map(raw => {
+              const link = missingTitle(raw) ? { ...raw, title: resourceTitle(raw) } : raw
               const typeLabel = link.kind === 'memorial'
                 ? t(link.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
                 : link.kind === 'github'
@@ -12645,15 +12833,15 @@ window.__ModuleLoader__.load({
                 h('button', {
                   type: 'button',
                   className: 'tbp-link-main',
-                  title: `${link.title} (${link.ref})`,
+                  title: link.title === link.ref ? link.ref : `${link.title} (${link.ref})`,
                   onClick: () => handleOpenLink(link),
                 },
                 h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: link.kind, subtype: link.subtype, path: link.ref, size: 14 })),
                 h('span', { className: 'tbp-link-copy' },
-                  h('span', { className: 'tbp-link-title' }, link.title),
+                  h('span', { className: 'tbp-link-title', title: link.title }, link.title),
                   link.kind === 'file' && PathLabel
                     ? h(PathLabel, { path: link.ref, className: 'tbp-link-ref' })
-                    : h('span', { className: 'tbp-link-ref' }, link.ref))),
+                    : h('span', { className: 'tbp-link-ref', title: link.ref }, link.ref))),
                 h(Tag, { tone: typeTone }, typeLabel),
                 h('div', { className: 'tbp-row-hover-acts' },
                   prDiffFallback && typeof onOpenPatch === 'function'
@@ -12752,7 +12940,7 @@ window.__ModuleLoader__.load({
                 const isEditing = editNoteId === note.id
                 const isConfirmDel = confirmDelNoteId === note.id
                 const isAgent = note.author === 'agent'
-                const srcTitle = note.sessionId ? (sessionTitleOf(note.sessionId) || note.sessionId.slice(0, 8)) : null
+                const srcTitle = note.sessionId ? sessionTitleOf(note.sessionId) : null
                 const handleOpenNoteSession = () => {
                   if (!note.sessionId) return
                   if (canEmbedChat && onFocusEmbeddedSession && task.sessionIds.includes(note.sessionId)) {
@@ -12770,7 +12958,7 @@ window.__ModuleLoader__.load({
                       note.sessionId ? h('button', {
                         type: 'button',
                         className: 'tbp-tl-sess-chip',
-                        title: sessionTitleOf(note.sessionId) || note.sessionId,
+                        title: srcTitle,
                         onClick: handleOpenNoteSession,
                       }, h(IconNewChatOutlineRegular, { size: 10 }), h('span', null, srcTitle)) : null,
                       h('div', { className: 'tbp-row-hover-acts tbp-tl-acts' },
@@ -12999,7 +13187,7 @@ window.__ModuleLoader__.load({
           confirmPublishSpec ? h(Modal, {
             open: true,
             title: tf('syncSpecModalTitle', { rev: confirmPublishSpec.rev }),
-            description: t('syncSpecModalDesc'),
+            description: t(confirmPublishSpec.missing ? 'missingBaseline' : 'syncSpecModalDesc'),
             closeLabel: t('cancel'),
             className: 'tbp-modal tbp-modal-lg',
             contentClassName: 'tbp-modal-content',
@@ -13237,6 +13425,98 @@ window.__ModuleLoader__.load({
           modalsNode)
       }
 
+      function patchCoverageText({ covered, total }) {
+        return tf('patchCoverage', { covered, total, missing: total - covered })
+      }
+
+      function usePatchSnapshots({ task, activeSessionId, reviewStage, openPatch, showToast }) {
+        const [snapBusy, setSnapBusy] = React.useState(false)
+        const sessionId = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
+        const currentTask = React.useRef(task.id)
+        React.useEffect(() => { currentTask.current = task.id }, [task.id])
+        const snapshotTaskPatch = async ({ move = false, mode = 'auto', base = '', openInSidebar = false } = {}) => {
+          if (snapBusy || (move && !reviewStage)) return
+          setSnapBusy(true)
+          const steps = []
+          try {
+            let snap
+            let refreshFailed = false
+            if (move) {
+              const res = await execOp({
+                action: 'update_task',
+                taskId: task.id,
+                expectedVersion: task.version,
+                statusId: reviewStage.id,
+                snapshotPatch: true,
+                ...(sessionId ? { sessionId } : {}),
+              })
+              if (!res.ok) {
+                showToast(`${t('opFailed')}: ${res.message}`, 'error')
+                return
+              }
+              steps.push(t('patchMovedReview'))
+              snap = res.data?.snapshot
+            } else {
+              const res = await requestSnapshotPatch({ taskId: task.id, mode, base, sessionId, skipIfEmpty: true })
+              snap = res.created ? res.snapshot : res
+              refreshFailed = res.refreshFailed
+            }
+            const path = snap?.displayPath || snap?.path
+            if (!path) {
+              const reason = snap?.reason
+              const message = {
+                empty_diff: t('patchEmptySnapshot'),
+                partial_diff: t('patchNoPreview'),
+                no_workspace: t('patchNoWorkspace'),
+                not_git_repo: t('patchNotGitRepo'),
+              }[reason] || [t('patchSnapshotFailed'), snap?.error].filter(Boolean).join(': ')
+              showToast([...steps, message].join(' · '), reason === 'empty_diff' ? 'info' : 'error')
+              return
+            }
+            const linked = Boolean(snap.link && !snap.linkError)
+            const partial = snap.coverage?.partial || snap.truncated
+            steps.push(tf(partial ? 'patchPartialSaved' : 'patchSnapshotCreated', { name: snap.fileName }))
+            steps.push(t(linked ? 'linkAlreadyLinked' : 'patchNotLinked'))
+            if (refreshFailed) steps.push(t('patchRefreshFailed'))
+            if (currentTask.current === task.id) openPatch({
+              kind: 'file',
+              path,
+              title: snap.title || snap.fileName,
+              isSnapshot: true,
+              coverage: snap.coverage,
+              unlinked: !linked,
+              linkError: snap.linkError,
+            })
+            let sidebarFailed = false
+            if (openInSidebar && currentTask.current === task.id) {
+              try { sidebarFailed = !openNativeDocumentPreview(snap.path || path, { sessionId }) } catch { sidebarFailed = true }
+              if (sidebarFailed) steps.push(t('previewNativeUnavailable'))
+            }
+            showToast(steps.join(' · '), linked && !partial && !refreshFailed && !sidebarFailed ? 'ok' : 'error')
+          } catch (err) {
+            showToast([...steps, `${t('patchSnapshotFailed')}: ${formatOpError(err)}`].join(' · '), 'error')
+          } finally {
+            setSnapBusy(false)
+          }
+        }
+
+        const retrySnapshotLink = async target => {
+          if (snapBusy) return
+          setSnapBusy(true)
+          try {
+            const res = await execOp({
+              action: 'link_resource', taskId: task.id, kind: 'file', ref: target.path, title: target.title,
+            })
+            if (!res.ok) showToast(`${t('patchNotLinked')}: ${res.message}`, 'error')
+            else showToast(t('linkAdded'))
+          } finally {
+            setSnapBusy(false)
+          }
+        }
+
+        return { snapBusy, snapshotTaskPatch, retrySnapshotLink }
+      }
+
       function TaskDetailDrawer({
         task,
         state,
@@ -13293,7 +13573,6 @@ window.__ModuleLoader__.load({
         const [cancelBusy, setCancelBusy] = React.useState(false)
         const [patchTarget, setPatchTarget] = React.useState(null)
         const [rightSidePane, setRightSidePane] = React.useState('chat')
-        const [snapBusy, setSnapBusy] = React.useState(false)
         const isWide = useMediaQuery('(min-width: 1240px)', false)
         const reviewStage = React.useMemo(
           () => projectStages.find(s => isReviewStage(s)) ?? null,
@@ -13335,63 +13614,11 @@ window.__ModuleLoader__.load({
           return ok
         }, [activeSessionId, task.primarySessionId, task.sessionIds, showToast])
 
-        const handleQuickSnapshotInDrawer = React.useCallback(async () => {
-          if (snapBusy) return
-          setSnapBusy(true)
-          try {
-            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
-            const res = await requestSnapshotPatch({ taskId: task.id, mode: 'auto', sessionId: sid })
-            if (res?.created && res.snapshot) {
-              showToast(tf('patchSnapshotCreated', { name: res.snapshot.fileName }))
-              openPatchInDrawer({
-                kind: 'file',
-                path: res.snapshot.displayPath || res.snapshot.path,
-                title: res.snapshot.title || res.snapshot.fileName,
-                isSnapshot: true,
-              })
-            } else {
-              showToast(t('patchEmptySnapshot'), 'info')
-            }
-          } catch (err) {
-            showToast(`${t('patchSnapshotFailed')}: ${err?.message || String(err)}`, 'error')
-          } finally {
-            setSnapBusy(false)
-          }
-        }, [snapBusy, activeSessionId, task.id, task.primarySessionId, task.sessionIds, showToast, openPatchInDrawer])
-
-        const handleMoveReviewSnapshotInDrawer = React.useCallback(async () => {
-          if (!reviewStage || snapBusy) return
-          setSnapBusy(true)
-          try {
-            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
-            const res = await execOp({
-              action: 'update_task',
-              taskId: task.id,
-              expectedVersion: task.version,
-              statusId: reviewStage.id,
-              snapshotPatch: true,
-              ...(sid ? { sessionId: sid } : {}),
-            })
-            if (!res.ok) {
-              showToast(`${t('opFailed')}: ${res.message}`, 'error')
-              return
-            }
-            const snap = res.data?.snapshot || null
-            if (snap) {
-              showToast(tf('patchMovedReviewSnapshot', { name: snap.fileName }))
-              openPatchInDrawer({
-                kind: 'file',
-                path: snap.displayPath || snap.path,
-                title: snap.title || snap.fileName,
-                isSnapshot: true,
-              })
-            } else {
-              showToast(t('patchMovedReviewNoDiff'))
-            }
-          } finally {
-            setSnapBusy(false)
-          }
-        }, [reviewStage, snapBusy, activeSessionId, task.id, task.version, task.primarySessionId, task.sessionIds, showToast, openPatchInDrawer])
+        const { snapBusy, snapshotTaskPatch, retrySnapshotLink } = usePatchSnapshots({
+          task, activeSessionId, reviewStage, openPatch: openPatchInDrawer, showToast,
+        })
+        const handleQuickSnapshotInDrawer = () => snapshotTaskPatch()
+        const handleMoveReviewSnapshotInDrawer = () => snapshotTaskPatch({ move: true })
 
         const taskRt = getTaskRuntime(task, runtime)
         const chatTabLabel = task.sessionIds.length > 0
@@ -13437,7 +13664,8 @@ window.__ModuleLoader__.load({
             })
             if (res.ok) {
               setConfirmCancelOpen(false)
-              showToast(tf('taskCancelledToast', { id: identifier }))
+              const info = taskResult(state, res)
+              notifyTask(showToast, info, tf('taskCancelledToast', { id: taskLabel(info) }))
             } else {
               showToast(`${t('opFailed')}: ${res.message}`, 'error')
             }
@@ -13541,13 +13769,7 @@ window.__ModuleLoader__.load({
 
         return h('aside', { className: drawerCls, 'aria-label': identifier },
           h('div', { className: 'tbp-drawer-head' },
-            backSessionId ? wrapTip(backSessionTip || t('backToChat'), h('button', {
-              type: 'button',
-              className: 'tbp-btn tbp-back-chat-btn tbp-drawer-back-chat',
-              'data-ghost': 'true',
-              'aria-label': backSessionTip || t('backToChat'),
-              onClick: () => onOpenSession?.(backSessionId),
-            }, h(IconChevronLeftOutlineRegular, { size: 13 }), h('span', null, t('backToChat')))) : null,
+            renderBack(task, backSessionId, backSessionTip, onOpenSession, 'tbp-drawer-back-chat'),
             h('div', { className: 'tbp-crumb' },
               project ? h('span', { className: 'tbp-crumb-project' },
                 h('span', { className: 'tbp-dot', style: { background: project.color } }),
@@ -13700,16 +13922,11 @@ window.__ModuleLoader__.load({
                   sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || '',
                   fetchTaskDiff,
                   fetchFilePreview,
-                  snapshotTaskPatch: requestSnapshotPatch,
-                  onSnapshotCreated: snap => {
-                    showToast(tf('patchSnapshotCreated', { name: snap.fileName }))
-                    openPatchInDrawer({
-                      kind: 'file',
-                      path: snap.displayPath || snap.path,
-                      title: snap.title || snap.fileName,
-                      isSnapshot: true,
-                    })
-                  },
+                  snapshotTaskPatch,
+                  snapBusy,
+                  retrySnapshotLink,
+                  copyToClipboard,
+                  patchCoverageText,
                   onOpenInSidebar: handleOpenPatchSidebar,
                   canOpenInSidebar: canNativeDocumentPreview(),
                   onSwitchToChat: effectiveMode === 'split' ? () => setRightSidePane('chat') : null,
@@ -13800,8 +14017,8 @@ window.__ModuleLoader__.load({
           confirmCancelOpen ? h(Modal, {
             open: true,
             tone: 'warning',
-            title: tf('cancelTaskConfirmTitle', { id: identifier }),
-            description: t('cancelTaskConfirmDesc'),
+            title: tf('cancelTaskConfirmTitle', { id: taskLabel(taskDisplay(state, task)) }),
+            description: `${taskDestination(taskDisplay(state, task, { statusId: cancelledStage?.id }))} · ${t('cancelTaskConfirmDesc')}`,
             closeLabel: t('cancel'),
             className: 'tbp-modal tbp-modal-md',
             contentClassName: 'tbp-modal-content',
@@ -13898,7 +14115,6 @@ window.__ModuleLoader__.load({
         const [cancelBusy, setCancelBusy] = React.useState(false)
         const [patchTarget, setPatchTarget] = React.useState(null)
         const [rightSidePane, setRightSidePane] = React.useState('chat')
-        const [snapBusy, setSnapBusy] = React.useState(false)
         const reviewStage = React.useMemo(
           () => projectStages.find(s => isReviewStage(s)) ?? null,
           [projectStages],
@@ -13934,63 +14150,11 @@ window.__ModuleLoader__.load({
           return ok
         }, [activeSessionId, task.primarySessionId, task.sessionIds, showToast])
 
-        const handleQuickSnapshotInSpec = React.useCallback(async () => {
-          if (snapBusy) return
-          setSnapBusy(true)
-          try {
-            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
-            const res = await requestSnapshotPatch({ taskId: task.id, mode: 'auto', sessionId: sid })
-            if (res?.created && res.snapshot) {
-              showToast(tf('patchSnapshotCreated', { name: res.snapshot.fileName }))
-              openPatchInSpec({
-                kind: 'file',
-                path: res.snapshot.displayPath || res.snapshot.path,
-                title: res.snapshot.title || res.snapshot.fileName,
-                isSnapshot: true,
-              })
-            } else {
-              showToast(t('patchEmptySnapshot'), 'info')
-            }
-          } catch (err) {
-            showToast(`${t('patchSnapshotFailed')}: ${err?.message || String(err)}`, 'error')
-          } finally {
-            setSnapBusy(false)
-          }
-        }, [snapBusy, activeSessionId, task.id, task.primarySessionId, task.sessionIds, showToast, openPatchInSpec])
-
-        const handleMoveReviewSnapshotInSpec = React.useCallback(async () => {
-          if (!reviewStage || snapBusy) return
-          setSnapBusy(true)
-          try {
-            const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || ''
-            const res = await execOp({
-              action: 'update_task',
-              taskId: task.id,
-              expectedVersion: task.version,
-              statusId: reviewStage.id,
-              snapshotPatch: true,
-              ...(sid ? { sessionId: sid } : {}),
-            })
-            if (!res.ok) {
-              showToast(`${t('opFailed')}: ${res.message}`, 'error')
-              return
-            }
-            const snap = res.data?.snapshot || null
-            if (snap) {
-              showToast(tf('patchMovedReviewSnapshot', { name: snap.fileName }))
-              openPatchInSpec({
-                kind: 'file',
-                path: snap.displayPath || snap.path,
-                title: snap.title || snap.fileName,
-                isSnapshot: true,
-              })
-            } else {
-              showToast(t('patchMovedReviewNoDiff'))
-            }
-          } finally {
-            setSnapBusy(false)
-          }
-        }, [reviewStage, snapBusy, activeSessionId, task.id, task.version, task.primarySessionId, task.sessionIds, showToast, openPatchInSpec])
+        const { snapBusy, snapshotTaskPatch, retrySnapshotLink } = usePatchSnapshots({
+          task, activeSessionId, reviewStage, openPatch: openPatchInSpec, showToast,
+        })
+        const handleQuickSnapshotInSpec = () => snapshotTaskPatch()
+        const handleMoveReviewSnapshotInSpec = () => snapshotTaskPatch({ move: true })
         const [topbarPublishSpec, setTopbarPublishSpec] = React.useState(null)
         const [topbarAsBuiltPreview, setTopbarAsBuiltPreview] = React.useState(null)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
@@ -14117,7 +14281,8 @@ window.__ModuleLoader__.load({
             })
             if (res.ok) {
               setConfirmCancelOpen(false)
-              showToast(tf('taskCancelledToast', { id: identifier }))
+              const info = taskResult(state, res)
+              notifyTask(showToast, info, tf('taskCancelledToast', { id: taskLabel(info) }))
             } else {
               showToast(`${t('opFailed')}: ${res.message}`, 'error')
             }
@@ -14149,8 +14314,7 @@ window.__ModuleLoader__.load({
             if (dInfo.unresolved.length > 0) {
               setPendingUnmetDepsStart({
                 op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
-                identifier,
-                stageName: displayStageName(nextStage.name),
+                ...taskDisplay(state, task, { statusId: nextStage.id }),
                 unresolved: dInfo.unresolved,
                 toastMsg: tf('specMovedStage', { stage: displayStageName(nextStage.name) }),
               })
@@ -14162,8 +14326,7 @@ window.__ModuleLoader__.load({
             if (missing.length > 0) {
               setPendingForceComplete({
                 op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
-                identifier,
-                stageName: displayStageName(nextStage.name),
+                ...taskDisplay(state, task, { statusId: nextStage.id }),
                 missing,
                 toastMsg: tf('specMovedStage', { stage: displayStageName(nextStage.name) }),
               })
@@ -14176,13 +14339,12 @@ window.__ModuleLoader__.load({
             expectedVersion: task.version,
             statusId: nextStage.id,
           })
-          if (res.ok) showToast(tf('specMovedStage', { stage: displayStageName(nextStage.name) }))
+          if (res.ok) notifyMoved(showToast, state, res)
           else if (res.code === 'missing_evidences') {
             const missing = getMissingRequiredEvidences(state, task)
             setPendingForceComplete({
               op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
-              identifier,
-              stageName: displayStageName(nextStage.name),
+              ...taskDisplay(state, task, { statusId: nextStage.id }),
               missing: missing.length > 0 ? missing : [res.message],
               toastMsg: tf('specMovedStage', { stage: displayStageName(nextStage.name) }),
             })
@@ -14218,9 +14380,10 @@ window.__ModuleLoader__.load({
           if (typeof task.publishedDescription === 'string' && task.publishedDescription !== (task.description ?? '')) {
             diffs.push({ path: `${identifier} · Spec`, oldText: task.publishedDescription, newText: task.description ?? '' })
           }
-          if (diffs.length > 0 && DiffBlock) {
+          const missing = missingBaseline(task)
+          if (missing || (diffs.length > 0 && DiffBlock)) {
             const nextRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
-            setTopbarPublishSpec({ rev: nextRev, diffs })
+            setTopbarPublishSpec({ rev: nextRev, diffs, missing })
             return
           }
           await executeTopbarPublishSpec()
@@ -14456,13 +14619,7 @@ window.__ModuleLoader__.load({
         return h('section', { className: 'tbp-spec-view', 'aria-label': identifier },
           h('div', { className: 'tbp-spec-top', 'data-window-drag': '' },
             h('div', { className: 'tbp-spec-top-left' },
-              backSessionId ? wrapTip(backSessionTip || t('backToChat'), h('button', {
-                type: 'button',
-                className: 'tbp-btn tbp-spec-back-btn tbp-back-chat-btn',
-                'data-ghost': 'true',
-                'aria-label': backSessionTip || t('backToChat'),
-                onClick: () => guardAction(() => onOpenSession?.(backSessionId)),
-              }, h(IconChevronLeftOutlineRegular, { size: 13 }), h('span', null, t('backToChat')))) : null,
+              renderBack(task, backSessionId, backSessionTip, onOpenSession, 'tbp-spec-back-btn', guardAction),
               h('button', {
                 type: 'button',
                 className: 'tbp-btn tbp-spec-back-btn',
@@ -14649,16 +14806,11 @@ window.__ModuleLoader__.load({
                     sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || '',
                     fetchTaskDiff,
                     fetchFilePreview,
-                    snapshotTaskPatch: requestSnapshotPatch,
-                    onSnapshotCreated: snap => {
-                      showToast(tf('patchSnapshotCreated', { name: snap.fileName }))
-                      openPatchInSpec({
-                        kind: 'file',
-                        path: snap.displayPath || snap.path,
-                        title: snap.title || snap.fileName,
-                        isSnapshot: true,
-                      })
-                    },
+                    snapshotTaskPatch,
+                    snapBusy,
+                    retrySnapshotLink,
+                    copyToClipboard,
+                    patchCoverageText,
                     onOpenInSidebar: handleOpenPatchSidebarInSpec,
                     canOpenInSidebar: canNativeDocumentPreview(),
                     onSwitchToChat: hasChatInSplit ? () => setRightSidePane('chat') : null,
@@ -14745,8 +14897,8 @@ window.__ModuleLoader__.load({
           confirmCancelOpen ? h(Modal, {
             open: true,
             tone: 'warning',
-            title: tf('cancelTaskConfirmTitle', { id: identifier }),
-            description: t('cancelTaskConfirmDesc'),
+            title: tf('cancelTaskConfirmTitle', { id: taskLabel(taskDisplay(state, task)) }),
+            description: `${taskDestination(taskDisplay(state, task, { statusId: cancelledStage?.id }))} · ${t('cancelTaskConfirmDesc')}`,
             closeLabel: t('cancel'),
             className: 'tbp-modal tbp-modal-md',
             contentClassName: 'tbp-modal-content',
@@ -14787,7 +14939,7 @@ window.__ModuleLoader__.load({
           topbarPublishSpec ? h(Modal, {
             open: true,
             title: tf('syncSpecModalTitle', { rev: topbarPublishSpec.rev }),
-            description: t('syncSpecModalDesc'),
+            description: t(topbarPublishSpec.missing ? 'missingBaseline' : 'syncSpecModalDesc'),
             closeLabel: t('cancel'),
             className: 'tbp-modal tbp-modal-lg',
             contentClassName: 'tbp-modal-content',
@@ -14837,7 +14989,7 @@ window.__ModuleLoader__.load({
               if (!target) return
               setPendingForceComplete(null)
               const res = await execOp({ ...target.op, forceComplete: true })
-              if (res.ok && target.toastMsg) showToast(target.toastMsg)
+              if (res.ok) notifyMutation(showToast, state, res, target.op, target.toastMsg)
               else if (!res.ok) showToast(`${t('opFailed')}: ${res.message}`, 'error')
             },
           }),
@@ -14850,7 +15002,7 @@ window.__ModuleLoader__.load({
               if (!target) return
               setPendingUnmetDepsStart(null)
               const res = await execOp(target.op)
-              if (res.ok && target.toastMsg) showToast(target.toastMsg)
+              if (res.ok) notifyMutation(showToast, state, res, target.op, target.toastMsg)
               else if (!res.ok) showToast(`${t('opFailed')}: ${res.message}`, 'error')
             },
           }))
@@ -14911,7 +15063,7 @@ window.__ModuleLoader__.load({
         const selectedStage = selectedTask ? stageById.get(selectedTask.statusId) : null
         const selectedStages = selectedTask ? (projectStagesCache.get(selectedTask.projectId) ?? []) : []
         const completedStage = selectedStages.find(s => s.category === 'completed') ?? null
-        const canMarkDone = Boolean(selectedTask && completedStage && selectedStage?.category !== 'completed')
+        const showMarkDone = Boolean(selectedTask && selectedStage?.category !== 'completed')
         const selectedSubCounts = selectedTask ? (subtasksCount.get(selectedTask.id) ?? { total: 0, done: 0 }) : { total: 0, done: 0 }
 
         const mobileCls = selectedTask && !mobileQueueMode ? ' is-mobile-work' : ' is-mobile-queue'
@@ -15034,7 +15186,7 @@ window.__ModuleLoader__.load({
                   onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, sub) : undefined,
                 },
                 h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
-                  h(Checkbox, { checked: subDone, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })),
+                  subtaskCheckbox(sub, projectStagesCache.get(sub.projectId) ?? [], subDone, onToggleSubtask)),
                 h('span', { className: 'tbp-card-sub-id' }, subIdent),
                 h('button', {
                   type: 'button',
@@ -15174,11 +15326,13 @@ window.__ModuleLoader__.load({
                       h('span', null, t(`prio_${selectedTask.priority}`)),
                       h(IconChevronDownOutlineRegular, { size: 12 })),
                     }),
-                    canMarkDone ? h('button', {
+                    showMarkDone ? h('button', {
                       type: 'button',
                       className: 'tbp-btn',
+                      disabled: !completedStage,
+                      title: completedStage ? undefined : t('configureCompletedStage'),
                       onClick: () => {
-                        onChangeStage(selectedTask, completedStage.id, t('markedDone'))
+                        if (completedStage) onChangeStage(selectedTask, completedStage.id, t('markedDone'))
                       },
                     }, h(IconCheck, { size: 13 }), t('markDone')) : null,
                     selectedSubCounts.total > 0 ? h('button', {
@@ -15579,7 +15733,7 @@ window.__ModuleLoader__.load({
             hint: t('routineModelHint'),
             idPrefix: 'tbp-rf',
           }),
-          capabilities?.worktrees ? h('label', { className: 'tbp-switch-card' },
+          (capabilities?.worktrees || useWorktree) ? h('label', { className: 'tbp-switch-card' },
             h('div', { className: 'tbp-switch-copy' },
               h('strong', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
                 h(IconBranchOutlineRegular, { size: 14 }), t('routineWorktreeLabel'))),
@@ -15626,6 +15780,7 @@ window.__ModuleLoader__.load({
         const [error, setError] = React.useState(null)
         const [createdTask, setCreatedTask] = React.useState(null)
         const createdRef = React.useRef(null)
+        const blocked = mode === 'chat' && useWorktree && !capabilities?.worktrees
         const descRef = React.useRef(null)
 
         const targetProject = React.useMemo(() => projects.find(p => p.id === projectId) ?? null, [projects, projectId])
@@ -15669,6 +15824,7 @@ window.__ModuleLoader__.load({
           const trimmedTitle = title.trim().slice(0, 200)
           if (!trimmedTitle) { setError(t('reqTitle')); return }
           if (!projectId) { setError(t('routineReqProject')); return }
+          if (blocked) return
           setBusy(true)
           setError(null)
           try {
@@ -15701,13 +15857,13 @@ window.__ModuleLoader__.load({
                 setBusy(false)
                 return
               }
-              created = { taskId, identifier }
+              created = { taskId, identifier, display: taskResult(state, res) }
               createdRef.current = created
               setCreatedTask(created)
             }
 
             if (mode === 'board') {
-              showToast(created.identifier ? tf('taskCreated', { id: created.identifier }) : t('saved'))
+              notifyCreated(showToast, created.display)
               onLaunched?.({ mode: 'board', taskId: created.taskId, identifier: created.identifier })
               onClose()
               return
@@ -15719,7 +15875,7 @@ window.__ModuleLoader__.load({
               lang: activeLang(),
               ...(modelSelection ? { modelSelection } : {}),
               ...(roleId ? { roleId } : {}),
-              useWorktree: Boolean(capabilities?.worktrees && useWorktree),
+              useWorktree: Boolean(useWorktree),
               ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
             })
             if (startRes && startRes.ok === false) {
@@ -15730,7 +15886,7 @@ window.__ModuleLoader__.load({
             const toastText = startRes?.imagesFallback
               ? t('sessionStartedTextFallback')
               : (created.identifier ? tf('routineChatStarted', { id: created.identifier }) : t('sessionStarted'))
-            showToast(toastText)
+            showToast(launchReceipt(toastText, startRes))
             onLaunched?.({
               mode: 'chat',
               taskId: created.taskId,
@@ -15766,7 +15922,7 @@ window.__ModuleLoader__.load({
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             h(Button, {
               variant: 'primary',
-              disabled: busy || !title.trim() || !projectId,
+              disabled: busy || blocked || !title.trim() || !projectId,
               icon: h(mode === 'chat' ? IconPlayOutlineRegular : IconPlusOutlineRegular, { size: 12 }),
               onClick: launch,
             }, submitLabel)),
@@ -15885,7 +16041,8 @@ window.__ModuleLoader__.load({
               disabled: busy,
               idPrefix: 'tbp-rr',
             }),
-            capabilities?.worktrees ? h(React.Fragment, null,
+            (capabilities?.worktrees || useWorktree) ? h(React.Fragment, null,
+              blocked ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, t('noWorktree')) : null,
               h('label', { className: 'tbp-switch-card' },
                 h('div', { className: 'tbp-switch-copy' },
                   h('strong', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
@@ -16177,7 +16334,7 @@ window.__ModuleLoader__.load({
                     },
                     h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
                     h('span', { className: 'tbp-card-id' }, ident),
-                    h('span', { className: 'tbp-rd-run-title' }, tk.title),
+                    h('span', { className: 'tbp-rd-run-title', title: tk.title }, tk.title),
                     h(RuntimeBadge, { rt }),
                     h('span', { className: 'tbp-rd-run-time' }, formatRelativeDays(tk.createdAt, t, tf, now)))
                   })))))
@@ -16306,8 +16463,8 @@ window.__ModuleLoader__.load({
           className: 'tbp-rc-body-btn',
           onClick: e => { e.stopPropagation(); onSelect(routine.id) },
         },
-        h('span', { className: 'tbp-rc-title' }, routine.title),
-        snippet ? h('span', { className: 'tbp-rc-snippet' }, snippet) : null),
+        h('span', { className: 'tbp-rc-title', title: routine.title }, routine.title),
+        snippet ? h('span', { className: 'tbp-rc-snippet', title: snippet }, snippet) : null),
         hasMeta ? h('div', { className: 'tbp-rc-meta' },
           labels.slice(0, 3).map(lbl => h('span', {
             key: lbl.id,
@@ -16317,7 +16474,7 @@ window.__ModuleLoader__.load({
           labels.length > 3 ? h('span', { className: 'tbp-rc-pill' }, `+${labels.length - 3}`) : null,
           routine.useWorktree ? h('span', { className: 'tbp-rc-pill' },
             h(IconBranchOutlineRegular, { size: 11 }), t('routineFieldWorktree')) : null,
-          routine.modelSelection?.model ? h('span', { className: 'tbp-rc-pill is-mono' }, routine.modelSelection.model) : null) : null,
+          routine.modelSelection?.model ? h('span', { className: 'tbp-rc-pill is-mono', title: routine.modelSelection.model }, routine.modelSelection.model) : null) : null,
         h('div', { className: 'tbp-rc-foot' },
           h('div', { className: 'tbp-rc-foot-l' },
             activeTk
@@ -16415,8 +16572,8 @@ window.__ModuleLoader__.load({
                         priority: st.priority,
                       }),
                     },
-                    h('span', { className: 'tbp-rc-title' }, st.title),
-                    h('span', { className: 'tbp-rc-snippet' }, st.description)),
+                    h('span', { className: 'tbp-rc-title', title: st.title }, st.title),
+                    h('span', { className: 'tbp-rc-snippet', title: st.description }, st.description)),
                     h('div', { className: 'tbp-starter-foot' },
                       h(Button, {
                         size: 'sm',
@@ -17397,7 +17554,15 @@ window.__ModuleLoader__.load({
           if (!state || !(navSeq > lastHandledNavSeqRef.current)) return
           if (selectedTaskId) {
             const tk = tasksById.get(selectedTaskId)
-            if (!tk) return
+            if (!tk) {
+              if (pendingTaskRef || snap.loading) return
+              lastHandledNavSeqRef.current = navSeq
+              store.selectTask(null)
+              const source = snap.source
+              const returned = source?.panelId && navigatePanel?.(source.panelId, source.target)
+              api.showOverlayToast?.(t('taskUnavailable') + (source && !returned ? ' ' + t('sourceUnavailable') : ''), 'error')
+              return
+            }
             let relaxed = false
             setSelectedRoutineId(null)
             if (layout === 'routines') { setLayout('board'); relaxed = true }
@@ -17502,7 +17667,7 @@ window.__ModuleLoader__.load({
             setLayout(navTarget.layout)
           }
           lastHandledNavSeqRef.current = navSeq
-        }, [navSeq, selectedTaskId, navTarget, snap?.loading, state, tasksById, routinesById, filteredRoutines, routineFilter, projectOnlyRoutines, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, stageFilters, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
+        }, [navSeq, selectedTaskId, pendingTaskRef, navTarget, snap?.loading, state, tasksById, routinesById, filteredRoutines, routineFilter, projectOnlyRoutines, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, stageFilters, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
 
         React.useEffect(() => {
           if (layout !== 'focus' || !state) return
@@ -17678,12 +17843,9 @@ window.__ModuleLoader__.load({
             return
           }
           const taskObj = res.data?.result?.task ?? res.data?.task ?? null
-          const proj = projectById.get(targetPid)
-          const idText = res.data?.result?.identifier ?? res.data?.identifier
-            ?? (taskObj ? `${proj?.key ?? 'TASK'}-${taskObj.number}` : '')
           if (taskObj?.id) setFocusedTaskId(taskObj.id)
-          showToast(idText ? tf('taskCreated', { id: idText }) : t('saved'))
-        }, [state, projectFilter, projectById, showToast])
+          notifyCreated(showToast, taskResult(state, res))
+        }, [state, projectFilter, showToast])
 
         const openStartChat = React.useCallback((task, opts = null) => {
           if (!task) return
@@ -17708,11 +17870,9 @@ window.__ModuleLoader__.load({
             if (targetTask && nextSt?.category === 'started' && curSt?.category === 'unstarted' && op._confirmUnmetDeps !== true) {
               const dInfo = getTaskDependenciesInfo(targetTask, tasksById, stageById, projectById)
               if (dInfo.unresolved.length > 0) {
-                const targetProj = projectById.get(op.projectId ?? targetTask.projectId)
                 setPendingUnmetDepsStart({
                   op,
-                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
-                  stageName: displayStageName(nextSt.name),
+                  ...taskDisplay(state, targetTask, op),
                   unresolved: dInfo.unresolved,
                   toastMsg,
                 })
@@ -17722,11 +17882,9 @@ window.__ModuleLoader__.load({
             if (targetTask && op.forceComplete !== true && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
               const missing = getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId)
               if (missing.length > 0) {
-                const targetProj = projectById.get(op.projectId ?? targetTask.projectId)
                 setPendingForceComplete({
                   op,
-                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
-                  stageName: displayStageName(nextSt.name),
+                  ...taskDisplay(state, targetTask, op),
                   missing,
                   toastMsg,
                 })
@@ -17741,13 +17899,10 @@ window.__ModuleLoader__.load({
           if (!res.ok) {
             if (res.code === 'missing_evidences' && op && op.forceComplete !== true && state) {
               const targetTask = tasksById.get(op.taskId)
-              const nextSt = op.statusId ? stageById.get(op.statusId) : null
-              const targetProj = targetTask ? projectById.get(op.projectId ?? targetTask.projectId) : null
               const missing = targetTask ? getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId) : []
               setPendingForceComplete({
                 op,
-                identifier: targetTask ? `${targetProj?.key ?? 'TASK'}-${targetTask.number}` : String(op.taskId ?? ''),
-                stageName: displayStageName(nextSt?.name ?? ''),
+                ...taskDisplay(state, targetTask, op),
                 missing: missing.length > 0 ? missing : [res.message],
                 toastMsg,
               })
@@ -17761,7 +17916,7 @@ window.__ModuleLoader__.load({
             }
             return false
           }
-          if (toastMsg) showToast(toastMsg)
+          notifyMutation(showToast, state, res, cleanOp, toastMsg)
           return true
         }, [state, tasksById, stageById, projectById, showToast])
 
@@ -17811,9 +17966,7 @@ window.__ModuleLoader__.load({
           const subStages = projectStagesCache.get(sub.projectId) ?? stagesForProject(state, sub.projectId)
           const curStage = stageById.get(sub.statusId)
           const isDone = curStage?.category === 'completed'
-          const target = isDone
-            ? (subStages.find(s => s.category === 'unstarted') ?? subStages[0])
-            : (subStages.find(s => s.category === 'completed') ?? subStages[subStages.length - 1])
+          const target = completionTarget(subStages, isDone)
           if (!target || target.id === sub.statusId) return
           void runMutate({ action: 'update_task', taskId: sub.id, expectedVersion: sub.version, statusId: target.id })
         }, [state, projectStagesCache, stageById, runMutate])
@@ -17890,9 +18043,14 @@ window.__ModuleLoader__.load({
 
           items.push({ type: 'separator', id: 'sep-nav' })
 
-          if (completedStage && stage?.category !== 'completed') {
-            items.push({ id: 'mark-done', label: t('markDone'), icon: h(IconCheck, { size: 13 }) })
-            handlers.set('mark-done', () => {
+          if (stage?.category !== 'completed') {
+            items.push({
+              id: 'mark-done',
+              label: completedStage ? t('markDone') : t('configureCompletedStage'),
+              disabled: !completedStage,
+              icon: h(IconCheck, { size: 13 }),
+            })
+            if (completedStage) handlers.set('mark-done', () => {
               void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: completedStage.id }, t('markedDone'))
             })
           }
@@ -18123,18 +18281,17 @@ window.__ModuleLoader__.load({
           const isCrossProject = Boolean(op.projectId && op.projectId !== dragTask.projectId)
           const isClearLabels = Boolean(groupBy === 'label' && col.id === '__unlabeled__' && dragTask.labelIds.length > 0)
           if (isCrossProject || isClearLabels) {
-            const dragProj = projectById.get(dragTask.projectId)
-            const dragIdent = `${dragProj?.key ?? 'TASK'}-${dragTask.number}`
+            const moving = taskDisplay(state, dragTask, op)
+            const dragIdent = taskLabel(moving)
             if (isCrossProject) {
-              const targetProj = projectById.get(op.projectId)
-              const targetName = targetProj ? displayProjectName(targetProj.name) : op.projectId
+              const targetName = moving.projectName || op.projectId
               const baseDesc = tf('moveProjectDropWarn', { project: targetName })
               const description = isClearLabels
                 ? `${baseDesc} ${tf('clearLabelsDesc', { n: dragTask.labelIds.length })}`
                 : baseDesc
               setPendingDrop({
                 op,
-                title: tf('moveProjectTitle', { id: dragIdent, project: targetName }),
+                title: tf('moveProjectTitle', { id: dragIdent, project: taskDestination(moving) || targetName }),
                 description,
                 confirmLabel: t('confirmMoveProject'),
                 danger: false,
@@ -18185,8 +18342,7 @@ window.__ModuleLoader__.load({
             return
           }
           setQuickAddTitle('')
-          const idText = res.data?.result?.identifier ?? res.data?.identifier ?? ''
-          showToast(idText ? tf('taskCreated', { id: idText }) : t('saved'))
+          notifyCreated(showToast, taskResult(state, res))
         }
 
         const reorderStageColumn = async (stage, dir) => {
@@ -18340,6 +18496,12 @@ window.__ModuleLoader__.load({
           return t(selectedPrimaryAction.labelKey)
         }, [selectedPrimaryAction])
 
+        const [publishTarget, setPublishTarget] = React.useState(null)
+        const publishSelected = async target => {
+          const res = await execOp({ action: 'publish_spec', taskId: target.id, expectedVersion: target.version })
+          if (res.ok) showToast(tf('syncSpecDone', { rev: res.data?.result?.publishedSpecRev ?? target.specRev ?? 1 }))
+          else showToast(`${t('opFailed')}: ${res.message}`, 'error')
+        }
         const handleRunSelectedPrimaryAction = React.useCallback(async () => {
           if (!selectedTask || !selectedPrimaryAction || primaryBusy) return
           const act = selectedPrimaryAction
@@ -18352,11 +18514,9 @@ window.__ModuleLoader__.load({
             try {
               if (detailActionsRef.current?.publishSpec) {
                 await detailActionsRef.current.publishSpec()
-              } else {
-                const res = await execOp({ action: 'publish_spec', taskId: selectedTask.id })
-                if (res.ok) showToast(tf('syncSpecDone', { rev: res.data?.result?.publishedSpecRev ?? selectedTask.specRev ?? 1 }))
-                else showToast(`${t('opFailed')}: ${res.message}`, 'error')
-              }
+              } else if (missingBaseline(selectedTask)) {
+                setPublishTarget(selectedTask)
+              } else await publishSelected(selectedTask)
             } finally {
               setPrimaryBusy(false)
             }
@@ -18523,9 +18683,8 @@ window.__ModuleLoader__.load({
             }
             setListQuickCreateText('')
             const createdId = res.data?.result?.task?.id ?? null
-            const idText = res.data?.result?.identifier ?? res.data?.identifier ?? ''
             if (createdId) setFocusedTaskId(createdId)
-            showToast(idText ? tf('taskCreated', { id: idText }) : t('saved'))
+            notifyCreated(showToast, taskResult(state, res))
             if (typeof window !== 'undefined' && window.requestAnimationFrame) {
               window.requestAnimationFrame(() => listQuickInputRef.current?.focus?.({ preventScroll: true }))
             }
@@ -18906,6 +19065,7 @@ window.__ModuleLoader__.load({
             subtasksByParent,
             rt,
             projectStages: projectStagesCache.get(tk.projectId) ?? [],
+            projectStagesCache,
             showProjectBadge: projectFilter === 'all',
             canMoveUp: allowOrder && idx > 0,
             canMoveDown: allowOrder && idx < total - 1,
@@ -19024,12 +19184,7 @@ window.__ModuleLoader__.load({
           h('header', { className: 'tbp-top', 'data-window-drag': '', 'data-focus-work': layout === 'focus' && selectedTask && !focusQueueMobileMode ? true : undefined },
             h('div', { className: 'tbp-row-head' },
               h('div', { className: 'tbp-brand' },
-                backSessionId ? wrapTip(backSessionTip, h('button', {
-                  type: 'button',
-                  className: 'tbp-btn tbp-back-chat-btn',
-                  'aria-label': backSessionTip,
-                  onClick: () => handleOpenSession(backSessionId),
-                }, h(IconChevronLeftOutlineRegular, { size: 13 }), h('span', null, t('backToChat')))) : null,
+                renderBack(null, backSessionId, backSessionTip, handleOpenSession, ''),
                 h(BoardIcon, { size: 18 }),
                 h('h1', { className: 'tbp-brand-title' }, t('boardTitle'))),
               state ? h('div', { className: 'tbp-projects', role: 'group', 'aria-label': t('propProject') },
@@ -19047,7 +19202,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setProjectFilter(p.id),
                 },
                 h('span', { className: 'tbp-dot', style: { background: p.color } }),
-                h('span', { className: 'tbp-proj-name' }, displayProjectName(p.name)),
+                h('span', { className: 'tbp-proj-name', title: displayProjectName(p.name) }, displayProjectName(p.name)),
                 h('span', { className: 'tbp-proj-key' }, p.key)))),
                 wrapTip(t('newProject'), h('button', {
                   type: 'button',
@@ -19340,7 +19495,7 @@ window.__ModuleLoader__.load({
                   },
                   h('div', { className: 'tbp-col-head' },
                     renderColIcon(col),
-                    h('span', { className: 'tbp-col-title' }, col.title),
+                    h('span', { className: 'tbp-col-title', title: col.title }, col.title),
                     h('span', { className: 'tbp-col-count' }, col.tasks.length),
                     h('div', { className: 'tbp-col-acts' },
                       wrapTip(t('addTaskInCol'), h('button', {
@@ -19388,7 +19543,7 @@ window.__ModuleLoader__.load({
                     },
                     renderColIcon(col),
                     !collapsed ? h(React.Fragment, null,
-                      h('span', { className: 'tbp-col-title' }, col.title),
+                      h('span', { className: 'tbp-col-title', title: col.title }, col.title),
                       h('span', { className: 'tbp-col-count' }, col.tasks.length),
                       wrapTip(t('addTaskInCol'), h('button', {
                         type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('addTaskInCol'),
@@ -19543,7 +19698,7 @@ window.__ModuleLoader__.load({
                         },
                         h(collapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 13 }),
                         renderColIcon(col),
-                        h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, col.title),
+                        h('span', { title: col.title, style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, col.title),
                         h('span', { className: 'tbp-col-count' }, col.tasks.length)),
                         wrapTip(t('addTaskInCol'), h('button', {
                           type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('addTaskInCol'),
@@ -19689,7 +19844,7 @@ window.__ModuleLoader__.load({
                                     const subIdent = `${subProj?.key ?? 'TASK'}-${sub.number}`
                                     const subDone = subSt?.category === 'completed'
                                     const subCancelled = subSt?.category === 'cancelled'
-                                    const subStages = projectStagesCache.get(sub.projectId) ?? pStages
+                                    const subStages = projectStagesCache.get(sub.projectId) ?? []
                                     const subRt = getTaskRuntime(sub, runtime)
                                     const subHasSessions = sub.sessionIds.length > 0
                                     const subNested = (subtasksByParent.get(sub.id)?.length ?? 0) > 0
@@ -19702,7 +19857,7 @@ window.__ModuleLoader__.load({
                                       onContextMenu: e => openTaskContextMenu(e, sub),
                                     },
                                     h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
-                                      h(Checkbox, { checked: subDone, className: 'tbp-compact-check', label: `${t('toggleSubtask')}: ${sub.title}`, onChange: () => handleToggleSubtask(sub) })),
+                                      subtaskCheckbox(sub, subStages, subDone, handleToggleSubtask)),
                                     h(PortalMenu, {
                                       selectedId: sub.statusId,
                                       items: subStages.map(s => ({
@@ -19723,6 +19878,7 @@ window.__ModuleLoader__.load({
                                       h('button', {
                                         type: 'button',
                                         className: `tbp-list-title-btn${subDone || subCancelled ? ' is-done' : ''}`,
+                                        title: sub.title,
                                         onClick: e => { e.stopPropagation(); handleSelectTask(sub.id) },
                                       }, sub.title)),
                                     h('div', { className: 'tbp-list-end', onClick: e => e.stopPropagation() },
@@ -20168,6 +20324,22 @@ window.__ModuleLoader__.load({
               ctxMenuModel.handlers.get(id)?.()
             },
           }) : null,
+          publishTarget ? h(Modal, {
+            open: true,
+            title: tf('syncSpecModalTitle', { rev: publishTarget.specRev }),
+            description: t('missingBaseline'),
+            closeLabel: t('cancel'),
+            onClose: () => setPublishTarget(null),
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', onClick: () => setPublishTarget(null) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                onClick: () => {
+                  setPublishTarget(null)
+                  void publishSelected(publishTarget)
+                },
+              }, tf('syncSpecModalConfirm', { rev: publishTarget.specRev }))),
+          }, taskLabel(taskDisplay(state, publishTarget))) : null,
           cmdPaletteOpen && selectedTask && state && detailKit?.TaskCommandPalette ? h(detailKit.TaskCommandPalette, {
             open: true,
             onClose: () => setCmdPaletteOpen(false),
@@ -20855,8 +21027,8 @@ window.__ModuleLoader__.load({
                 }),
                 h(ResourceIcon, { kind: lnk.kind, subtype: lnk.subtype, size: 14 }),
                 h('div', { className: 'tbp-gen-link-txt' },
-                  h('span', { className: 'tbp-gen-link-title' }, lnk.title),
-                  lnk.ref !== lnk.title ? h('span', { className: 'tbp-gen-link-ref' }, lnk.ref) : null)))))
+                  h('span', { className: 'tbp-gen-link-title', title: lnk.title }, lnk.title),
+                  lnk.ref !== lnk.title ? h('span', { className: 'tbp-gen-link-ref', title: lnk.ref }, lnk.ref) : null)))))
         }
 
         const renderLabelsPicker = (pid, labelIds, suggestedNewLabels, onToggleExisting, onToggleSuggested, headEl) => {
@@ -21185,7 +21357,7 @@ window.__ModuleLoader__.load({
                           },
                           h('span', { className: 'tbp-select-val' },
                             selStage ? h('span', { className: 'tbp-stage-dot', style: { background: selStage.color || 'var(--tbp-t3)' } }) : null,
-                            h('span', { className: 'tbp-select-text' }, selLabel)),
+                            h('span', { className: 'tbp-select-text', title: selLabel }, selLabel)),
                           h(IconChevronDownOutlineRegular, { size: 12, className: 'tbp-select-chev' }))
                         },
                       })),
@@ -21230,7 +21402,7 @@ window.__ModuleLoader__.load({
                         label: t('genBindSession'),
                         onChange: v => setCreateBind(curCreateIdx, v),
                       }),
-                      activeTask && curCreate.bindSession ? h('p', { className: 'tbp-gen-warn' }, tf('bindReplaceHint', { id: activeIdent })) : null) : null) : null)
+                      activeTask && curCreate.bindSession ? h('p', { className: 'tbp-gen-warn' }, tf('bindReplaceHint', { id: taskLabel(taskDisplay(state, activeTask)) })) : null) : null) : null)
             ) : null,
 
             draft.kind === 'update' && updateDraft && updateDiff ? (() => {
@@ -21526,6 +21698,7 @@ window.__ModuleLoader__.load({
           ? state.sessionLinks[sessionId].activeTaskId
           : null
         const isBoundToCurrent = Boolean(task && sessionId && activeBoundTaskId === task.id)
+        const replacedTask = task && !isBoundToCurrent ? tasksById.get(activeBoundTaskId) : null
 
         const pushPeekTask = nextId => {
           if (!nextId || nextId === task?.id) return
@@ -21549,7 +21722,7 @@ window.__ModuleLoader__.load({
           const res = await execOp({ action: 'set_session_active_task', sessionId, taskId: task.id })
           setBindBusy(false)
           if (!res.ok) onNotice?.(`${t('opFailed')}: ${res.message}`, 'error')
-          else onNotice?.(t('peekBoundToast'))
+          else notifyTask(onNotice, taskDisplay(state, task), `${t('peekBoundToast')} · ${identifier} · ${task.title}`)
         }
 
         return h(React.Fragment, null,
@@ -21582,6 +21755,7 @@ window.__ModuleLoader__.load({
                   onClick: jumpToBoard,
                 }, t('peekOpenBoard')))),
           },
+          replacedTask ? h('p', { className: 'tbp-bind-hint' }, tf('bindReplaceHint', { id: taskLabel(taskDisplay(state, replacedTask)) })) : null,
           prevIdent ? h('div', { className: 'tbp-peek-hist' },
             h('button', {
               type: 'button',
@@ -22181,7 +22355,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-work-pane{flex:1 1 auto;min-width:0;min-height:0;display:flex;overflow:hidden}
 .tbp-spec-panel.is-split .tbp-spec-work-pane{flex:1 1 54%;min-width:0}
 .tbp-spec-panel.is-split .tbp-spec-paper{max-width:calc(740px + 76px);padding:20px 38px 56px}
-.tbp-spec-split-chat{flex:1 1 46%;min-width:380px;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-left:.5px solid var(--tbp-b1)}
+.tbp-spec-split-chat{flex:1 1 46%;min-width:min(380px,100%);min-height:0;display:flex;flex-direction:column;overflow:hidden;border-left:.5px solid var(--tbp-b1)}
 .tbp-spec-chat-wrap{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .tbp-spec-body{flex:1;min-height:0;display:flex;overflow:hidden;width:100%}
 .tbp-spec-main-wrap{position:relative;flex:1 1 auto;min-width:0;min-height:0;display:flex;overflow:hidden}
@@ -22553,7 +22727,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-hover-desc{margin:0;font-size:11.5px;line-height:17px;color:var(--tbp-t2);overflow-wrap:anywhere}
 .tbp-hover-rt{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:16px;color:var(--tbp-t2)}
 .tbp-hover-links{display:flex;flex-direction:column;gap:2px;padding-top:2px;font-size:11px;line-height:16px;color:var(--tbp-t3)}
-.tbp-hover-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-hover-link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-vcol-scroll{max-height:min(74dvh,760px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .tbp-vlist-scroll{max-height:min(64dvh,640px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .tbp-routine-vscroll{max-height:min(74dvh,760px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:2px}
@@ -22612,16 +22786,16 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-routines-hero-hint{margin:0;max-width:480px;font-size:13px;line-height:20px;color:var(--tbp-t2)}
 .tbp-starter-sec{display:flex;flex-direction:column;gap:10px}
 .tbp-starter-heading{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2)}
-.tbp-starter-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.tbp-starter-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:12px}
 .tbp-starter-card{display:flex;flex-direction:column;gap:10px;padding:14px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card);transition:border-color .12s,background-color .12s}
 .tbp-starter-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
-.tbp-starter-body-btn{display:flex;flex-direction:column;gap:5px;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;flex:1 1 auto}
+.tbp-starter-body-btn{display:flex;flex-direction:column;gap:5px;min-width:0;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;flex:1 1 auto}
 .tbp-starter-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding-top:8px;border-top:.5px solid var(--tbp-b1)}
 .tbp-routines-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .tbp-routines-strip-l{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .tbp-strip-cnt{font-size:10.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
 .tbp-routines-proj-only{margin-left:auto}
-.tbp-routine-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.tbp-routine-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px}
 .tbp-routine-card{display:flex;flex-direction:column;gap:10px;padding:13px 14px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card);cursor:pointer;transition:border-color .12s,background-color .12s,box-shadow .12s}
 .tbp-routine-card.is-due{border-color:color-mix(in srgb,var(--tbp-wn) 36%,var(--tbp-b2))}
 .tbp-routine-card.is-selected{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 6%,var(--tbp-card))}
@@ -22637,7 +22811,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-rc-pin{transition:opacity .12s,background-color .12s,color .12s}
 .tbp-rc-pin.is-pinned{color:var(--tbp-ac)}
 .tbp-btn.is-pinned{color:var(--tbp-ac)}
-.tbp-rc-body-btn{display:flex;flex-direction:column;gap:4px;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;flex:1 1 auto}
+.tbp-rc-body-btn{display:flex;flex-direction:column;gap:4px;min-width:0;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;flex:1 1 auto}
 .tbp-rc-title{font-size:14px;line-height:20px;font-weight:600;color:var(--tbp-t1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tbp-rc-snippet{font-size:12.5px;line-height:18px;color:var(--tbp-t2);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tbp-rc-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}

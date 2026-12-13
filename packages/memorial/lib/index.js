@@ -33,6 +33,7 @@ import {
   applyNormalizedOp,
   applyOp,
   assertNotFrozen,
+  assertReviewed,
   buildDispatchPrompt,
   extractMarkdownImagePaths,
   findMemorial,
@@ -66,6 +67,7 @@ export const PROVIDER_NAME = 'dsh-memorial'
 export const MEMORIAL_BRIDGE_KEY = Symbol.for('dsh-plugins.memorial.v1')
 
 const MAX_PENDING_DISPATCH_SESSIONS = 200
+const PENDING_DISPATCH_TTL_MS = 30 * 60_000
 
 const MAX_BODY_BYTES = 256 * 1024
 const MAX_OP_BODY_BYTES = 1024 * 1024
@@ -216,7 +218,7 @@ function collectRuntimeIds(state, extra = []) {
   return ids
 }
 
-function buildInjectedMessage(memorialId, formatted, turn) {
+function buildInjectedMessage(memorialId, formatted, turn, requestId) {
   return deepFreeze(structuredClone({
     id: randomUUID(),
     role: 'user',
@@ -227,6 +229,7 @@ function buildInjectedMessage(memorialId, formatted, turn) {
       summary: formatted.summary,
       memorialId,
       annotationIds: formatted.annotationIds,
+      ...(requestId ? { requestId } : {}),
       ...(Number.isInteger(turn) && turn > 0 ? { turn } : {}),
     },
   }))
@@ -269,28 +272,51 @@ export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
   const pendingDispatches = new Map()
-  const enqueuePendingDispatch = (sessionId, entry) => {
-    const queue = pendingDispatches.get(sessionId)
-    if (queue) {
-      queue.push(entry)
-      setBoundedMap(pendingDispatches, sessionId, queue, MAX_PENDING_DISPATCH_SESSIONS)
-    } else {
-      setBoundedMap(pendingDispatches, sessionId, [entry], MAX_PENDING_DISPATCH_SESSIONS)
-    }
-  }
-  const shiftPendingDispatch = sessionId => {
-    const queue = pendingDispatches.get(sessionId)
-    if (!queue || queue.length === 0) return null
-    const entry = queue.shift()
-    if (queue.length === 0) pendingDispatches.delete(sessionId)
-    return entry
-  }
-  const removePendingDispatch = (sessionId, entry) => {
+  const removePendingDispatch = (sessionId, requestId) => {
     const queue = pendingDispatches.get(sessionId)
     if (!queue) return
-    const idx = queue.indexOf(entry)
-    if (idx >= 0) queue.splice(idx, 1)
-    if (queue.length === 0) pendingDispatches.delete(sessionId)
+    clearTimeout(queue.get(requestId)?.timer)
+    queue.delete(requestId)
+    if (!queue.size) pendingDispatches.delete(sessionId)
+  }
+  const clearPendingDispatches = sessionId => {
+    for (const entry of pendingDispatches.get(sessionId)?.values() ?? []) clearTimeout(entry.timer)
+    pendingDispatches.delete(sessionId)
+  }
+  const queueFeedback = async (memorial, mode, formatted, content) => {
+    const { sessionId } = memorial
+    const requestId = randomUUID()
+    const queue = pendingDispatches.get(sessionId) ?? new Map()
+    const entry = {
+      requestId, memorialId: memorial.id, formatted, mode,
+      versions: new Map(memorial.annotations.map(a => [a.id, a.updatedAt])),
+      timer: setTimeout(() => removePendingDispatch(sessionId, requestId), PENDING_DISPATCH_TTL_MS),
+    }
+    entry.timer.unref?.()
+    queue.set(requestId, entry)
+    setBoundedMap(pendingDispatches, sessionId, queue, MAX_PENDING_DISPATCH_SESSIONS)
+    try {
+      await ctx.sessionController.prompt({ requestId, sessionId, mode: 'queue', content }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+      return entry
+    } catch (error) {
+      removePendingDispatch(sessionId, requestId)
+      throw error
+    }
+  }
+  const readSessionTitle = session => {
+    if (!session) return ''
+    const snapshot = ctx.get?.('sessionTitle')?.get?.(session)
+    return snapshot?.displayTitle?.trim() || session.header?.displayTitle?.trim()
+      || snapshot?.title?.trim() || session.header?.title?.trim() || ''
+  }
+  const forDisplay = state => {
+    const agents = ctx.get?.('agents')
+    if (!agents?.get) return state
+    const memorials = state.memorials.map(m => {
+      const title = m.sessionId && readSessionTitle(agents.get(m.sessionId)?.session)
+      return title ? { ...m, sessionTitle: title } : m
+    })
+    return { ...state, memorials }
   }
   const bus = attachDshFsHostRuntime(ctx)
   let fsStore = null
@@ -373,7 +399,7 @@ export function apply(ctx) {
           if (taskIdHint && !linkedTaskByMemorial.has(m.id)) rememberLinkedTask(m.id, taskIdHint)
           const newlyFrozen = !prev.frozen && Boolean(m.frozen)
           const newlyDone = prev.reviewStatus !== 'done' && m.reviewStatus === 'done'
-          if ((newlyFrozen || newlyDone) && !closed) {
+          if (options.reviewed && (newlyFrozen || newlyDone) && !closed) {
             try { ctx.emit?.('memorial/decided', buildMemorialEventPayload(m, taskIdHint)) } catch {}
           }
         }
@@ -440,12 +466,15 @@ export function apply(ctx) {
   const runtime = createRuntimeTracker(ctx)
   const lifecycle = attachSessionLifecycleBus(ctx)
   lifecycle.on('session/archived', ({ sessionIds }) => {
-    for (const sid of sessionIds) pendingDispatches.delete(sid)
+    for (const sid of sessionIds) clearPendingDispatches(sid)
   })
 
   const runOp = (op, opCtx = {}) => mutate(
     current => applyNormalizedOp(current, op, opCtx),
-    { taskId: op?.taskId ?? op?.linkedTaskId ?? opCtx?.taskId ?? null },
+    {
+      taskId: op?.taskId ?? op?.linkedTaskId ?? opCtx?.taskId ?? null,
+      reviewed: opCtx.author === 'user' && ['freeze', 'set_review_status', 'bulk_review_status'].includes(op?.action),
+    },
   )
 
   const memorialService = {
@@ -532,7 +561,7 @@ export function apply(ctx) {
       }
     },
     async getState() {
-      return readState()
+      return forDisplay(await readState())
     },
     getMemorialDir(memorialId) {
       return getMemorialDirPath(memorialId)
@@ -554,51 +583,78 @@ export function apply(ctx) {
     runtime.dispose()
     disposeMount()
     fsStore.dispose()
-    pendingDispatches.clear()
+    for (const sid of pendingDispatches.keys()) clearPendingDispatches(sid)
     linkedTaskByMemorial.clear()
     await tail
     const domain = await ready.catch(() => null)
     await domain?.close()
   }, 'memorial: storage domain')
 
+  ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+    removePendingDispatch(agent.session?.id ?? agent.id, message?.source?.rpcId)
+  }, { global: true })
+
   ctx.on('session/event', (session, event) => {
     if (event?.type !== 'user/message') return
     const source = event.data?.source
     if (source?.kind !== SOURCE_KIND || !source.memorialId) return
     const ids = Array.isArray(source.annotationIds) ? source.annotationIds : []
-    if (ids.length === 0) return
-    void mutate(current => ({
-      state: markAnnotationsSent(current, source.memorialId, ids, { turn: source.turn }),
-      result: null,
-    })).catch(() => {})
+    const entry = pendingDispatches.get(session.id)?.get(source.requestId)
+    if (source.requestId) {
+      if (!entry || entry.memorialId !== source.memorialId || entry.injectedId !== event.data.id) return
+      removePendingDispatch(session.id, source.requestId)
+      entry.dispatch = {
+        id: source.requestId,
+        mode: entry.mode,
+        observedVersion: entry.formatted.observedVersion,
+        sentAt: Date.now(),
+        annotationIds: ids,
+        summary: entry.formatted.summary,
+      }
+    } else if (!ids.length) return
+    void mutate(current => {
+      const target = findMemorial(current, source.memorialId)
+      if (!target || target.sessionId !== session.id) return null
+      return {
+        state: markAnnotationsSent(current, target.id, ids, {
+          turn: source.turn, dispatch: entry?.dispatch, versions: entry?.versions,
+        }),
+        result: null,
+      }
+    }).catch(error => ctx.logger?.warn?.(`memorial: cannot record feedback: ${error?.message ?? error}`))
   }, { global: true })
 
-  ctx.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, turn, signal, messages: proposed }, next) => {
     const decision = await next()
-    if (decision.kind === 'reject' || signal?.aborted) return decision
+    const sessionId = agent?.session?.id ?? agent?.id
+    if (!validSessionId(sessionId)) return decision
+    if (decision.kind === 'reject' || signal?.aborted) {
+      for (const message of proposed ?? []) removePendingDispatch(sessionId, message?.source?.rpcId)
+      return decision
+    }
     if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
     if (decision.messages.some(message => message?.source?.kind === SOURCE_KIND)) return decision
+
+    const queue = pendingDispatches.get(sessionId)
+    if (queue) {
+      const messages = []
+      for (const message of decision.messages) {
+        const entry = queue.get(message?.source?.rpcId)
+        if (entry && !entry.injectedId) {
+          const injected = buildInjectedMessage(entry.memorialId, entry.formatted, turn, entry.requestId)
+          entry.injectedId = injected.id
+          messages.push(injected)
+        }
+        messages.push(message)
+      }
+      if (messages.length !== decision.messages.length) return { ...decision, messages }
+    }
+
     const explicitUserIndex = decision.messages.findIndex(message => message?.source?.kind === 'user' || (message?.role === 'user' && !message?.source?.kind))
     const firstUserIndex = explicitUserIndex >= 0
       ? explicitUserIndex
       : decision.messages.findIndex(message => message?.role === 'user')
     if (firstUserIndex < 0) return decision
-
-    const sessionId = typeof agent?.session?.id === 'string'
-      ? agent.session.id
-      : (typeof agent?.id === 'string' ? agent.id : '')
-    if (!validSessionId(sessionId)) return decision
-
-    const queued = shiftPendingDispatch(sessionId)
-    if (queued) {
-      const injected = buildInjectedMessage(queued.memorialId, queued.formatted, turn)
-      const messages = [
-        ...decision.messages.slice(0, firstUserIndex),
-        injected,
-        ...decision.messages.slice(firstUserIndex),
-      ]
-      return { ...decision, messages }
-    }
 
     let state
     try {
@@ -702,7 +758,7 @@ export function apply(ctx) {
           ok: true,
           rev: state.rev,
           unchanged,
-          ...(unchanged ? {} : { state }),
+          ...(unchanged ? {} : { state: forDisplay(state) }),
           runtime: runtimeSnap,
         })
       } catch (error) {
@@ -753,7 +809,7 @@ export function apply(ctx) {
           result.fileCleanup = await deleteMemorialFiles(deleteFileCtx.cwd, body.deleteFilePaths, deleteFileCtx.allowedPaths)
         }
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, body.sessionId ? [body.sessionId] : []))
-        sendJson(res, 200, { ok: true, rev: state.rev, result, state, runtime: runtimeSnap })
+        sendJson(res, 200, { ok: true, rev: state.rev, result, state: forDisplay(state), runtime: runtimeSnap })
       } catch (error) {
         sendOpError(res, error)
       }
@@ -811,7 +867,7 @@ export function apply(ctx) {
           attachments: collected.attachments,
         }, { sessionId, cwd: collected.cwd, sessionTitle: collected.sessionTitle, author: 'collected' })
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, [sessionId]))
-        sendJson(res, 200, { ok: true, rev: state.rev, created: Boolean(result.created), memorial: result.memorial, state, runtime: runtimeSnap })
+        sendJson(res, 200, { ok: true, rev: state.rev, created: Boolean(result.created), memorial: result.memorial, state: forDisplay(state), runtime: runtimeSnap })
       } catch (error) {
         sendOpError(res, error, 'collect_failed')
       }
@@ -976,7 +1032,7 @@ export function apply(ctx) {
           rev: state.rev,
           asset: saved,
           attachment: result.attachment,
-          state,
+          state: forDisplay(state),
           runtime: runtimeSnap,
         })
       } catch (error) {
@@ -1055,7 +1111,7 @@ export function apply(ctx) {
           throw new OpError('autoAdvanceOnReview must be a boolean')
         }
         const { state, result } = await runOp(op)
-        sendJson(res, 200, { ok: true, rev: state.rev, settings: result.settings, state })
+        sendJson(res, 200, { ok: true, rev: state.rev, settings: result.settings, state: forDisplay(state) })
       } catch (error) {
         sendOpError(res, error, 'settings_save_failed')
       }
@@ -1145,7 +1201,7 @@ export function apply(ctx) {
           memorial: result.memorial,
           route: generated.route,
           routeLabel: generated.routeLabel,
-          state,
+          state: forDisplay(state),
           runtime: runtimeSnap,
         })
       } catch (error) {
@@ -1166,13 +1222,18 @@ export function apply(ctx) {
       if (!body) return
       try {
         const mode = DISPATCH_MODES.includes(body.mode) ? body.mode : 'revise'
-        const state = await readState()
-        const memorial = findMemorial(state, body.memorialId)
-        if (!memorial) throw new OpError('Memorial not found', 'not_found', 404)
-        if (mode === 'revise') assertNotFrozen(memorial)
-        if (!validSessionId(memorial.sessionId)) {
-          throw new OpError('Memorial is not linked to a session', 'missing_session', 400)
+        const dispatchTarget = state => {
+          const target = findMemorial(state, body.memorialId)
+          if (!target) throw new OpError('Memorial not found', 'not_found', 404)
+          if (!validSessionId(target.sessionId)) throw new OpError('Memorial is not linked to a session', 'missing_session', 400)
+          if (body.expectedSessionId !== target.sessionId || (body.observedVersion !== undefined && body.observedVersion !== target.currentVersion)) {
+            throw new OpError('The reply target changed. Review the memorial before sending.', 'review_conflict', 409)
+          }
+          assertReviewed(target, body)
+          if (mode === 'revise') assertNotFrozen(target)
+          return target
         }
+        const memorial = dispatchTarget(await readState())
         const draftItems = memorial.annotations.filter(a => a.state === 'draft' && a.enabled)
         const snapshots = normalizeDispatchSnapshots(body.snapshots)
         const snapshotShortIds = snapshots.flatMap(s => s.annotationShortIds)
@@ -1210,81 +1271,60 @@ export function apply(ctx) {
           { type: 'text', text: promptText },
           ...snapshots.map(s => ({ type: 'image', mediaType: s.mediaType, data: s.data, name: s.name })),
         ]
-        let activeFormatted = formatted
-        let sentSnapshots = snapshots.length
-        const dispatchEntry = { memorialId: memorial.id, formatted: activeFormatted }
-        enqueuePendingDispatch(memorial.sessionId, dispatchEntry)
-        try {
-          await ctx.sessionController.prompt({
-            requestId: randomUUID(),
-            sessionId: memorial.sessionId,
-            mode: 'queue',
-            content,
-          }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
-        } catch (promptError) {
-          removePendingDispatch(memorial.sessionId, dispatchEntry)
-          if (snapshots.length > 0 && isImageRejectionError(promptError)) {
-            const fallbackFormatted = (isBoardDispatch
-              ? formatBoardFeedback(memorial, {
-                  mode,
-                  extraNote: body.extraNote,
-                  selectedNodeIds: body.selectedNodeIds,
-                  hasBoardSnapshot: false,
-                  boardFsPath,
-                })
-              : formatFeedbackBlock(memorial, draftItems, {
-                  mode,
-                  extraNote: body.extraNote,
-                  observedVersion: body.observedVersion,
-                  memorialDir,
-                  ...(!body.extraNote ? { inlineThresholdBytes: INLINE_FEEDBACK_THRESHOLD_BYTES } : {}),
-                })) ?? formatted
-            const fallbackEntry = { memorialId: memorial.id, formatted: fallbackFormatted }
-            enqueuePendingDispatch(memorial.sessionId, fallbackEntry)
-            try {
-              await ctx.sessionController.prompt({
-                requestId: randomUUID(),
-                sessionId: memorial.sessionId,
-                mode: 'queue',
-                content: [{ type: 'text', text: promptText }],
-              }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
-              activeFormatted = fallbackFormatted
-              sentSnapshots = 0
-            } catch (retryError) {
-              removePendingDispatch(memorial.sessionId, fallbackEntry)
-              throw retryError
-            }
-          } else {
-            throw promptError
+        const prepareDispatch = current => {
+          const target = dispatchTarget(current)
+          const ids = new Set(formatted.annotationIds)
+          if (!ids.size) return null
+          const annotations = target.annotations.map(a => ids.has(a.id) ? { ...a, manualOnly: true } : a)
+          const drafts = target.annotations.filter(a => a.state === 'draft' && a.enabled)
+          if (drafts.length !== draftItems.length || drafts.some((a, i) => a.id !== draftItems[i].id || a.updatedAt !== draftItems[i].updatedAt)) {
+            throw new OpError('Feedback changed. Review the annotations before sending.', 'review_conflict', 409)
+          }
+          if (!target.annotations.some(a => ids.has(a.id) && !a.manualOnly)) return null
+          return {
+            state: pruneState({
+              ...current, rev: current.rev + 1,
+              memorials: current.memorials.map(m => m.id === target.id ? { ...m, annotations } : m),
+            }),
+            result: null,
           }
         }
-
-        const dispatchRecord = {
-          id: randomUUID(),
-          mode,
-          observedVersion: activeFormatted.observedVersion,
-          sentAt: Date.now(),
-          annotationIds: activeFormatted.annotationIds,
-          summary: activeFormatted.summary,
-        }
-        const { state: nextState } = await mutate(current => {
-          const withSent = activeFormatted.annotationIds.length > 0
-            ? markAnnotationsSent(current, memorial.id, activeFormatted.annotationIds, { dispatch: dispatchRecord })
-            : pruneState({
-                version: 1,
-                rev: current.rev + 1,
-                settings: current.settings,
-                memorials: current.memorials.map(m => (m.id === memorial.id ? { ...m, lastDispatch: dispatchRecord, updatedAt: Date.now() } : m)),
+        await mutate(prepareDispatch)
+        let sentSnapshots = snapshots.length
+        let entry
+        try {
+          entry = await queueFeedback(memorial, mode, formatted, content)
+        } catch (promptError) {
+          if (!snapshots.length || !isImageRejectionError(promptError)) throw promptError
+          const fallbackFormatted = (isBoardDispatch
+            ? formatBoardFeedback(memorial, {
+                mode,
+                extraNote: body.extraNote,
+                selectedNodeIds: body.selectedNodeIds,
+                hasBoardSnapshot: false,
+                boardFsPath,
               })
-          return { state: withSent, result: null }
-        })
+            : formatFeedbackBlock(memorial, draftItems, {
+                mode,
+                extraNote: body.extraNote,
+                observedVersion: body.observedVersion,
+                memorialDir,
+                ...(!body.extraNote ? { inlineThresholdBytes: INLINE_FEEDBACK_THRESHOLD_BYTES } : {}),
+              })) ?? formatted
+          await mutate(prepareDispatch)
+          entry = await queueFeedback(memorial, mode, fallbackFormatted, [{ type: 'text', text: promptText }])
+          sentSnapshots = 0
+        }
+        const nextState = await readState()
         const nextRuntime = runtime.snapshotFor(collectRuntimeIds(nextState, [memorial.sessionId]))
         sendJson(res, 200, {
           ok: true,
           rev: nextState.rev,
-          dispatch: dispatchRecord,
+          requestId: entry.requestId,
+          queued: !entry.dispatch,
+          dispatch: entry.dispatch ?? null,
           snapshotCount: sentSnapshots,
-          state: nextState,
+          state: forDisplay(nextState),
           runtime: nextRuntime,
         })
       } catch (error) {
@@ -1397,7 +1437,7 @@ export function apply(ctx) {
         const session = exec?.agent?.session ?? null
         const sessionId = session?.id ?? ''
         const cwd = session ? (ctx.get?.('workingDirectory')?.get?.(session) ?? session?.header?.cwd ?? '') : ''
-        const sessionTitle = typeof session?.header?.title === 'string' ? session.header.title : ''
+        const sessionTitle = readSessionTitle(session)
         const { state, result } = await runOp({ action: 'submit', ...args }, {
           author: 'agent',
           sessionId,
@@ -1589,7 +1629,7 @@ export function apply(ctx) {
         const session = exec?.agent?.session ?? null
         const sessionId = session?.id ?? ''
         const cwd = session ? (ctx.get?.('workingDirectory')?.get?.(session) ?? session?.header?.cwd ?? '') : ''
-        const sessionTitle = typeof session?.header?.title === 'string' ? session.header.title : ''
+        const sessionTitle = readSessionTitle(session)
         if (args.action === 'read') {
           const state = await readState()
           const target = args.memorialId

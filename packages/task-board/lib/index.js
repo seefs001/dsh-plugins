@@ -1023,13 +1023,14 @@ function runGitStdoutBounded(cwd, args, { maxBytes = MAX_PATCH_PREVIEW_BYTES, ti
   })
 }
 
-async function isSmallTextFile(absPath) {
+async function untrackedSkipReason(absPath) {
   try {
     const info = await stat(absPath)
-    if (!info.isFile() || info.size > MAX_UNTRACKED_FILE_BYTES) return false
+    if (!info.isFile()) return 'unavailable'
+    if (info.size > MAX_UNTRACKED_FILE_BYTES) return 'size_limit'
     const ext = extname(absPath).toLowerCase()
-    if (BINARY_PREVIEW_EXTS.has(ext)) return false
-    if (info.size === 0) return true
+    if (BINARY_PREVIEW_EXTS.has(ext)) return 'not_text'
+    if (info.size === 0) return null
     let fh = null
     try {
       fh = await open(absPath, 'r')
@@ -1037,15 +1038,27 @@ async function isSmallTextFile(absPath) {
       const buf = Buffer.allocUnsafe(probeLen)
       const { bytesRead } = await fh.read(buf, 0, probeLen, 0)
       for (let i = 0; i < bytesRead; i += 1) {
-        if (buf[i] === 0) return false
+        if (buf[i] === 0) return 'not_text'
       }
-      return true
+      return null
     } finally {
       await fh?.close().catch(() => {})
     }
   } catch {
-    return false
+    return 'unavailable'
   }
+}
+
+async function readDiffOutput(root, args, options) {
+  const result = await runGitStdoutBounded(root, args, options)
+  if (!result.ok) throw new OpError(result.stderr || 'Could not collect patch', 'diff_failed', 500)
+  return result
+}
+
+async function diffFileList(root, args) {
+  const result = await readDiffOutput(root, args)
+  if (result.truncated) throw new OpError('File list exceeds preview limit', 'file_list_too_large', 413)
+  return result.stdout.split('\0').filter(Boolean)
 }
 
 function normalizeGitRefArg(rawBase) {
@@ -1070,17 +1083,19 @@ function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function buildSnapshotPatchDocument({ identifier, taskTitle, mode, branch, headSha, baseRef, patch, generatedAt }) {
+function buildSnapshotPatchDocument({ identifier, taskTitle, mode, branch, headSha, baseRef, patch, coverage, generatedAt }) {
   const iso = new Date(generatedAt || Date.now()).toISOString()
   const refMeta = [branch || null, headSha || null].filter(Boolean).join(' @ ')
   const cleanTitle = String(taskTitle || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
   const subject = `[PATCH] ${identifier}${cleanTitle ? ` ${cleanTitle}` : ''} (${mode}${refMeta ? ` · ${refMeta}` : ''})`
   const headers = [
+    ...(coverage.partial ? [`# Partial snapshot: ${coverage.covered}/${coverage.total}`] : []),
     'From: DSH Task Board <task-board@local>',
     `Date: ${iso}`,
     `Subject: ${subject}`,
     `X-DSH-Task: ${identifier}`,
     `X-DSH-Mode: ${mode}`,
+    ...coverage.missing.map(item => `X-DSH-Missing: ${JSON.stringify(item)}`),
     ...(branch ? [`X-DSH-Branch: ${branch}`] : []),
     ...(headSha ? [`X-DSH-Head: ${headSha}`] : []),
     ...(baseRef ? [`X-DSH-Base: ${baseRef}`] : []),
@@ -1472,7 +1487,7 @@ export function apply(ctx) {
   const readState = async () => {
     await tail
     const domain = await ready
-    const cur = domain.global.get()
+    const cur = fsStore.withReservedNumbers(domain.global.get())
     latestState = cur
     return cur
   }
@@ -1481,19 +1496,15 @@ export function apply(ctx) {
     const task = tail.then(async () => {
       if (closed) throw new OpError('Task board is unloading', 'unloading', 503)
       const domain = await ready
-      const current = domain.global.get()
+      const rawCurrent = domain.global.get()
+      const current = fsStore.withReservedNumbers(rawCurrent)
       latestState = current
       const outcome = await fn(current)
       if (!outcome) return { state: current, result: {} }
       const next = outcome.state ?? current
       if (next !== current) {
+        await fsStore.persistState(domain, rawCurrent, next, opts)
         latestState = next
-        await domain.global.set(next)
-        if (!opts.skipDiskSync) {
-          await fsStore.syncDiffToDisk(current, next).catch(error => {
-            ctx.logger?.warn?.(`task-board: disk sync failed: ${error?.message ?? error}`)
-          })
-        }
         if (opts.flushRuntime) {
           await fsStore.writeRuntimeSnapshot(buildRuntimeSnapshot(next)).catch(() => {})
         } else {
@@ -1782,9 +1793,23 @@ export function apply(ctx) {
     const targetSid = typeof op?.sessionId === 'string' && op.sessionId.trim()
       ? op.sessionId.trim()
       : (typeof opCtx?.sessionId === 'string' && opCtx.sessionId.trim() ? opCtx.sessionId.trim() : '')
+    if (targetSid && SESSION_BIND_ACTIONS.has(op?.action) && !op.sessionTitle && !opCtx.sessionTitle) {
+      const session = ctx.get?.('agents')?.get?.(targetSid)?.session ?? ctx.get?.('sessions')?.get?.(targetSid)
+      let title = session?.displayTitle || session?.title || session?.header?.title
+      if (!title) {
+        try {
+          title = (await ctx.get?.('sessionQuery')?.readTitle?.(targetSid))?.title
+        } catch { }
+      }
+      if (typeof title === 'string' && title.trim()) {
+        if (targetSid === opCtx.sessionId) opCtx = { ...opCtx, sessionTitle: title.trim() }
+        else op = { ...op, sessionTitle: title.trim() }
+      }
+    }
     let prevActiveId = null
     const outcome = await mutate(current => {
       prevActiveId = targetSid ? (current.sessionLinks?.[targetSid]?.activeTaskId ?? null) : null
+      mutateOpts.captureBefore?.(current)
       let step = applyOp(current, op, opCtx)
       const nextActiveId = targetSid ? (step.state.sessionLinks?.[targetSid]?.activeTaskId ?? null) : null
       if (
@@ -1844,10 +1869,11 @@ export function apply(ctx) {
             autoStarted: true,
             sessionId: started.sessionId,
             cwd: started.cwd,
-            useWorktree: autoStartPlan.useWorktree,
-            worktreeCreated: started.worktreeCreated === true,
+            useWorktree: started.worktreeCreated,
+            worktreeCreated: started.worktreeCreated,
             ...(started.baseRef ? { baseRef: started.baseRef } : {}),
-            modelSelection: modelSelection ?? null,
+            modelSelection: started.modelSelection,
+            roleId: started.roleId,
             mode: autoStartPlan.mode,
             sentImages: started.sentImages,
             imagesFallback: started.imagesFallback,
@@ -1870,6 +1896,7 @@ export function apply(ctx) {
             autoStartError: {
               code: startError instanceof OpError ? startError.code : 'auto_start_failed',
               message: startError?.message ?? String(startError),
+              ...(startError?.details?.stagePreserved ? { stagePreserved: true } : {}),
             },
           },
         }
@@ -2308,7 +2335,7 @@ export function apply(ctx) {
         && typeof llmSvc?.resolveCallConfig === 'function',
       )
       const capabilities = {
-        worktrees: Boolean(ctx.get?.('worktrees')),
+        worktrees: typeof ctx.get?.('worktrees')?.create === 'function',
         attachments: Boolean(ctx.get?.('attachments')),
         homeDir: homedir(),
         patchesDir: fsStore.patchesDir,
@@ -2603,22 +2630,18 @@ export function apply(ctx) {
     const [symBranch, headSha, statusRaw, baseRef] = await Promise.all([
       runGitCommand(repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
       runGitCommand(repoRoot, ['rev-parse', '--short', 'HEAD']),
-      runGitCommand(repoRoot, ['status', '--porcelain=v1', '-uall']),
+      diffFileList(repoRoot, ['status', '--porcelain=v1', '-z', '-uall']),
       resolveGitBaseRef(repoRoot, explicitBase),
     ])
     const branch = symBranch || (headSha ? `detached@${headSha}` : 'unborn')
-    const statusLines = statusRaw ? statusRaw.split('\n').filter(Boolean) : []
     const untrackedFiles = []
-    for (const line of statusLines) {
-      if (line.startsWith('?? ')) {
-        let rel = line.slice(3).trim()
-        if (rel.startsWith('"') && rel.endsWith('"')) {
-          try { rel = JSON.parse(rel) } catch {}
-        }
-        if (rel && !rel.endsWith('/')) untrackedFiles.push(rel)
-      }
+    let uncommittedCount = 0
+    for (let i = 0; i < statusRaw.length; i++) {
+      const line = statusRaw[i]
+      uncommittedCount++
+      if (line.startsWith('?? ')) untrackedFiles.push(line.slice(3))
+      if (/[RC]/.test(line.slice(0, 2))) i++
     }
-    const uncommittedCount = statusLines.length
     const untrackedCount = untrackedFiles.length
 
     let mergeBase = ''
@@ -2635,69 +2658,64 @@ export function apply(ctx) {
       ? (uncommittedCount > 0 || commitsAhead === 0 ? 'uncommitted' : 'branch')
       : requestedMode
 
-    let patch = ''
-    let truncated = false
+    const missing = []
+    const parts = []
+    let covered = 0
+    let remaining = MAX_PATCH_PREVIEW_BYTES
+    const append = text => {
+      parts.push(text)
+      remaining -= Buffer.byteLength(text, 'utf8')
+    }
+    const tracked = async refs => {
+      const result = remaining > 0
+        ? await readDiffOutput(repoRoot, ['diff', '--no-color', ...refs], { maxBytes: remaining })
+        : { stdout: '', truncated: true }
+      append(result.stdout)
+      const summary = summarizeUnifiedPatch(result.stdout)
+      if (!result.truncated && !summary.binaryCount) {
+        covered += summary.fileCount
+        return
+      }
+      const paths = await diffFileList(repoRoot, ['diff', '--name-only', '-z', ...refs])
+      const sections = result.stdout.split(/^diff --git /m).slice(1)
+      for (const [index, path] of paths.entries()) {
+        if (index >= sections.length - Number(result.truncated)) missing.push({ path, reason: 'size_limit' })
+        else if (/^Binary files .* differ$/m.test(sections[index])) missing.push({ path, reason: 'not_text' })
+        else covered++
+      }
+      if (result.truncated) remaining = 0
+    }
     if (effectiveMode === 'branch') {
-      if (mergeBase && commitsAhead > 0) {
-        const res = await runGitStdoutBounded(repoRoot, ['diff', '--no-color', `${mergeBase}..HEAD`], {
-          maxBytes: MAX_PATCH_PREVIEW_BYTES,
-        })
-        patch = res.stdout
-        truncated = res.truncated
-      }
+      if (mergeBase && commitsAhead > 0) await tracked([`${mergeBase}..HEAD`])
     } else {
-      const diffArgs = headSha
-        ? ['diff', '--no-color', 'HEAD']
-        : ['diff', '--no-color']
-      const mainRes = await runGitStdoutBounded(repoRoot, diffArgs, {
-        maxBytes: MAX_PATCH_PREVIEW_BYTES,
-      })
-      patch = mainRes.stdout
-      truncated = mainRes.truncated
-      if (!headSha && !truncated) {
-        const remaining = MAX_PATCH_PREVIEW_BYTES - Buffer.byteLength(patch, 'utf8')
-        if (remaining > 1024) {
-          const cachedRes = await runGitStdoutBounded(repoRoot, ['diff', '--no-color', '--cached'], {
-            maxBytes: remaining,
-          })
-          if (cachedRes.stdout) {
-            patch = patch ? `${patch}${patch.endsWith('\n') ? '' : '\n'}${cachedRes.stdout}` : cachedRes.stdout
-          }
-          if (cachedRes.truncated) truncated = true
+      await tracked(headSha ? ['HEAD'] : [])
+      if (!headSha) await tracked(['--cached'])
+      const nullDev = process.platform === 'win32' ? 'NUL' : '/dev/null'
+      for (const [index, path] of untrackedFiles.entries()) {
+        const abs = resolvePath(repoRoot, path)
+        const reason = index >= MAX_UNTRACKED_PATCH_FILES ? 'file_limit'
+          : remaining < 512 ? 'size_limit'
+            : !isWithinOrEqualDir(repoRoot, abs) ? 'unavailable' : await untrackedSkipReason(abs)
+        if (reason) {
+          missing.push({ path, reason })
+          continue
         }
-      }
-      if (!truncated && untrackedFiles.length > 0) {
-        const nullDev = process.platform === 'win32' ? 'NUL' : '/dev/null'
-        const allowDiffCodes = new Set([0, 1])
-        const parts = patch ? [patch.endsWith('\n') ? patch : `${patch}\n`] : []
-        let usedBytes = Buffer.byteLength(parts[0] ?? '', 'utf8')
-        for (const rel of untrackedFiles.slice(0, MAX_UNTRACKED_PATCH_FILES)) {
-          if (usedBytes >= MAX_PATCH_PREVIEW_BYTES - 512) {
-            truncated = true
-            break
-          }
-          const abs = resolvePath(repoRoot, rel)
-          if (!isWithinOrEqualDir(repoRoot, abs)) continue
-          if (!(await isSmallTextFile(abs))) continue
-          const budget = MAX_PATCH_PREVIEW_BYTES - usedBytes
-          const uRes = await runGitStdoutBounded(repoRoot, ['diff', '--no-index', '--no-color', '--', nullDev, rel], {
-            maxBytes: budget,
-            allowExitCodes: allowDiffCodes,
-          })
-          if (uRes.stdout) {
-            const chunk = uRes.stdout.endsWith('\n') ? uRes.stdout : `${uRes.stdout}\n`
-            parts.push(chunk)
-            usedBytes += Buffer.byteLength(chunk, 'utf8')
-          }
-          if (uRes.truncated) {
-            truncated = true
-            break
-          }
+        const result = await runGitStdoutBounded(repoRoot, ['diff', '--no-index', '--no-color', '--', nullDev, path], {
+          maxBytes: remaining, allowExitCodes: new Set([0, 1]),
+        })
+        if (!result.ok || !result.stdout) {
+          missing.push({ path, reason: 'unavailable' })
+          continue
         }
-        patch = parts.join('')
+        append(result.stdout)
+        if (result.truncated) missing.push({ path, reason: 'size_limit' })
+        else if (summarizeUnifiedPatch(result.stdout).binaryCount) missing.push({ path, reason: 'not_text' })
+        else covered++
       }
     }
-
+    const patch = parts.join('')
+    const truncated = missing.length > 0
+    const coverage = { covered, total: covered + missing.length, missing, partial: truncated }
     const bytes = Buffer.byteLength(patch, 'utf8')
     return {
       taskId: task.id,
@@ -2716,6 +2734,7 @@ export function apply(ctx) {
       commitsAhead,
       uncommittedCount,
       untrackedCount,
+      coverage,
       truncated,
       bytes,
       maxBytes: MAX_PATCH_PREVIEW_BYTES,
@@ -2782,6 +2801,10 @@ export function apply(ctx) {
         400,
       )
     }
+    if (!diff.patch.trim() && diff.coverage?.partial) {
+      if (skipIfEmpty) return { created: false, reason: 'partial_diff', diff, state: initialState }
+      throw new OpError('No previewable content; check omitted files', 'partial_diff', 409)
+    }
     if (!diff.patch.trim()) {
       if (skipIfEmpty) return { created: false, reason: 'empty_diff', diff, state: initialState }
       throw new OpError('No changes found to snapshot', 'empty_diff', 400)
@@ -2795,14 +2818,16 @@ export function apply(ctx) {
       headSha: diff.headSha,
       baseRef: diff.baseRef,
       patch: diff.patch,
+      coverage: diff.coverage,
       generatedAt: diff.generatedAt,
     })
     const { fileName, seq, targetPath } = await allocateAndWritePatchFile(diff.identifier, patchContent)
     const displayPath = toDisplayHomePath(targetPath)
-    const cleanTitle = typeof title === 'string' && title.trim()
+    const snapshotTitle = typeof title === 'string' && title.trim()
       ? title.trim().slice(0, 120)
       : `${fileName} (${diff.mode === 'branch' && diff.baseRef ? `branch vs ${diff.baseRef}` : 'snapshot'})`
 
+    const cleanTitle = diff.coverage.partial ? `[Partial ${diff.coverage.covered}/${diff.coverage.total}] ${snapshotTitle}`.slice(0, 120) : snapshotTitle
     let nextState = initialState
     let createdLink = null
     let linkError = null
@@ -2836,6 +2861,7 @@ export function apply(ctx) {
         headSha: diff.headSha,
         bytes: Buffer.byteLength(patchContent, 'utf8'),
         truncated: diff.truncated,
+        coverage: diff.coverage,
         summary: diff.summary,
         createdAt: diff.generatedAt,
         link: createdLink,
@@ -3202,12 +3228,15 @@ export function apply(ctx) {
             if (cwd) opCtx.cwd = cwd
           }
         }
-        const prevSnapshotState = (op.action === 'update_task' || op.action === 'move_task' || op.action === 'bulk_update')
-          ? await readState().catch(() => null)
-          : null
-        const { state: opState, result } = await runOp(op, opCtx, { flushRuntime: RUNTIME_FLUSH_ACTIONS.has(op.action) })
+        let prevSnapshotState
+        const { state: opState, result } = await runOp(op, opCtx, {
+          flushRuntime: RUNTIME_FLUSH_ACTIONS.has(op.action),
+          captureBefore(current) {
+            if (['update_task', 'update', 'move_task', 'move', 'bulk_update'].includes(op.action)) prevSnapshotState = current
+          },
+        })
         let state = opState
-        let autoSnapshot = null
+        const snapshots = {}
         if (prevSnapshotState && (op.snapshotPatch === true || state.settings?.snapshotPatchOnReview === true)) {
           const prevTasksById = new Map(prevSnapshotState.tasks.map(t => [t.id, t]))
           const prevStagesById = new Map(prevSnapshotState.stages.map(s => [s.id, s]))
@@ -3232,11 +3261,11 @@ export function apply(ctx) {
                 skipIfEmpty: true,
               }).catch(err => {
                 ctx.logger?.warn?.(`task-board: review-transition snapshot failed for ${tid}: ${err?.message ?? err}`)
-                return null
+                return { created: false, reason: 'failed', error: err?.message ?? String(err) }
               })
-              if (outcome?.created && outcome.state) {
-                state = outcome.state
-                autoSnapshot = outcome.snapshot
+              if (outcome.created) state = outcome.state
+              snapshots[tid] = outcome.created ? outcome.snapshot : {
+                created: false, reason: outcome.reason, error: outcome.error, coverage: outcome.diff?.coverage,
               }
             }
           }
@@ -3249,7 +3278,7 @@ export function apply(ctx) {
           result,
           state,
           runtime: runtimeSnap,
-          ...(autoSnapshot ? { snapshot: autoSnapshot } : {}),
+          ...(Object.keys(snapshots).length ? { snapshots, snapshot: Object.values(snapshots)[0] } : {}),
           ...(sessionContext !== undefined ? { sessionContext } : {}),
         })
       } catch (error) {
@@ -3284,10 +3313,22 @@ export function apply(ctx) {
     const taskRef = body.taskId ?? body.task
     const task = resolveTask(initialState, taskRef)
     if (!task) throw new OpError(`Task "${taskRef ?? ''}" not found`, 'not_found', 404)
-    const project = initialState.projects.find(p => p.id === task.projectId) ?? null
+    const projectId = task.projectId
+    const projectCwd = initialState.projects.find(p => p.id === projectId)?.cwd ?? null
     const identifier = taskIdentifier(initialState, task)
+    if (body.useWorktree != null && typeof body.useWorktree !== 'boolean') throw new OpError('useWorktree must be a boolean')
+    if (body.roleId != null && typeof body.roleId !== 'string') throw new OpError('roleId must be a string')
+    const roleId = body.roleId?.trim() || null
+    const rolesBridge = globalThis[Symbol.for('dsh-plugins.roles.v1')]
+    if (roleId && typeof rolesBridge?.assignSessionRole !== 'function') {
+      throw new OpError('Cannot start with the selected role: role assignment unavailable', 'role_error', 409)
+    }
+    const worktrees = ctx.get?.('worktrees')
+    if (body.useWorktree && typeof worktrees?.create !== 'function') {
+      throw new OpError('Cannot start in isolation: worktrees unavailable', 'worktree_error', 409)
+    }
 
-    let cwd = project?.cwd || (typeof body.cwd === 'string' ? normalizeCwd(body.cwd) || '' : '')
+    let cwd = projectCwd || (typeof body.cwd === 'string' ? normalizeCwd(body.cwd) || '' : '')
     if (!cwd) {
       const fallbackSid = body.sourceSessionId ?? body.sessionId ?? task.primarySessionId ?? task.sessionIds[0]
       if (fallbackSid) {
@@ -3295,7 +3336,9 @@ export function apply(ctx) {
         cwd = info.cwd
       }
     }
-    if (!cwd) cwd = ctx.workingDirectory?.defaultDirectory || process.cwd()
+    if (!cwd) cwd = ctx.workingDirectory?.defaultDirectory
+    if (body.useWorktree && !cwd) throw new OpError('Cannot start in isolation: missing working directory', 'worktree_error', 409)
+    if (!cwd) cwd = process.cwd()
 
     const wsCtrl = ctx.get?.('workspaceController')
     const wsCreated = cwd ? await Promise.resolve(wsCtrl?.create?.({ path: cwd })).catch(() => null) : null
@@ -3307,148 +3350,158 @@ export function apply(ctx) {
     )
     const sessionId = created?.sessionId || requestedSessionId
 
-    let worktreeCreated = false
-    try {
-      if (modelSelection) {
-        let modelAgent = ctx.get?.('agents')?.get?.(sessionId)
-        if (!modelAgent) {
-          const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
-          if (resolved && !('error' in resolved)) modelAgent = resolved.agent
-        }
-        if (!modelAgent?.model?.select) {
-          throw new OpError('Unable to resolve agent for model selection', 'model_error', 500)
-        }
-        await ctx.get?.('llm')?.resolveCallConfig?.(modelSelection)
-        modelAgent.model.select(modelSelection)
-      }
-      const worktrees = ctx.get?.('worktrees')
-      if (body.useWorktree === true && worktrees && cwd) {
-        const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36)
-        const suffix = !body.branchName && task.sessionIds.length > 0 ? `-${Date.now().toString(36).slice(-4)}` : ''
-        const fallbackBranch = titleSlug ? `${identifier.toLowerCase()}-${titleSlug}${suffix}` : `${identifier.toLowerCase()}${suffix}`
-        const safeBranchName = sanitizeBranchName(body.branchName, fallbackBranch)
-        let targetAgent = ctx.get?.('agents')?.get?.(sessionId)
-        if (!targetAgent) {
-          const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
-          if (resolved && !('error' in resolved)) targetAgent = resolved.agent
-        }
-        if (!targetAgent) throw new OpError('Unable to resolve agent for worktree creation', 'worktree_error', 500)
-        await worktrees.create(targetAgent, {
-          name: safeBranchName,
-          ...(baseRef ? { from: baseRef } : {}),
-        })
-        worktreeCreated = true
-      }
-    } catch (setupError) {
-      await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-      throw setupError
-    }
-
-    const roleId = typeof body.roleId === 'string' ? body.roleId.trim() : ''
-    if (roleId) {
-      const rolesBridge = globalThis[Symbol.for('dsh-plugins.roles.v1')]
-      if (typeof rolesBridge?.assignSessionRole === 'function') {
-        try {
-          await rolesBridge.assignSessionRole(sessionId, roleId)
-        } catch (roleError) {
-          ctx.logger?.warn?.(`task-board: failed to assign role "${roleId}" to ${sessionId}: ${roleError?.message ?? roleError}`)
-        }
-      }
-    }
-
     const dispatchedBy = typeof body.dispatchedBy === 'string' && body.dispatchedBy.trim() ? body.dispatchedBy.trim() : null
     const deskId = typeof body.deskId === 'string' && body.deskId.trim() ? body.deskId.trim() : null
     const dispatchDepth = Number.isInteger(body.dispatchDepth) && body.dispatchDepth >= 0 ? body.dispatchDepth : (dispatchedBy ? 1 : 0)
     const watch = body.watch === 'notify' ? 'notify' : 'inbox'
-    if (dispatchedBy) {
-      recordDispatchedMeta(sessionId, { dispatchedBy, deskId, dispatchDepth, watch, taskId: task.id })
-    }
-
     const title = `[${identifier}] ${task.title}`.slice(0, 200)
-    await Promise.resolve(ctx.sessionController.rename?.({ sessionId, title })).catch(() => {})
-
-    let autoMovedFromStageId = null
-    const { state: nextState, result } = await mutate(current => {
-      const currentTask = resolveTask(current, task.id)
-      if (!currentTask) throw new OpError(`Task "${task.id}" not found`, 'not_found', 404)
-      let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, setActive: true, syncSpec: true })
-      if (mode !== 'blank') {
-        const currentStage = step.state.stages.find(s => s.id === step.result.task.statusId)
-        const waiting = waitingStageForProject(step.state, step.result.task.projectId)
-        if (currentStage?.category === 'unstarted' || (waiting && currentStage?.id === waiting.id)) {
-          const started = firstStartedStage(step.state, step.result.task.projectId)
-          if (started && started.id !== step.result.task.statusId) {
-            autoMovedFromStageId = currentStage.id
-            step = applyOp(step.state, { action: 'move_task', taskId: currentTask.id, statusId: started.id })
-          }
-        }
-      }
-      return { state: step.state, result: { task: step.result.task } }
-    })
-
+    let worktree = null
+    let selectedModel = null
+    let autoMove = null
+    let bindingAttempted = false
+    let nextState, result
     let sentImages = 0
     let imagesFallback = false
-    if (mode !== 'blank') {
-      const lang = body.lang === 'zh' ? 'zh' : 'en'
-      const promptText = typeof body.prompt === 'string' && body.prompt.trim()
-        ? body.prompt.trim()
-        : buildKickoffPrompt(nextState, result.task, { lang })
-      const collected = body.includeImages === false
-        ? { images: [], omittedCount: 0 }
-        : await collectPromptImages(ctx, nextState, result.task, promptText)
-      const content = [
-        { type: 'text', text: promptText },
-        ...collected.images,
-      ]
-      rememberInjected(sessionId, nextState, result.task)
-      try {
-        await ctx.sessionController.prompt({
+    try {
+      let agent = ctx.get?.('agents')?.get?.(sessionId)
+      if (!agent && (modelSelection || body.useWorktree)) {
+        const resolved = await ctx.sessionController.resolveAgent?.(sessionId)
+        agent = resolved?.agent
+      }
+      if (modelSelection) {
+        if (typeof agent?.model?.select !== 'function') {
+          throw new OpError('Unable to resolve agent for model selection', 'model_error', 500)
+        }
+        await ctx.get?.('llm')?.resolveCallConfig?.(modelSelection)
+        await agent.model.select(modelSelection)
+      }
+      if (body.useWorktree) {
+        if (!agent) throw new OpError('Unable to resolve agent for worktree creation', 'worktree_error', 500)
+        const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36)
+        const suffix = !body.branchName && task.sessionIds.length > 0 ? `-${Date.now().toString(36).slice(-4)}` : ''
+        const fallbackBranch = titleSlug ? `${identifier.toLowerCase()}-${titleSlug}${suffix}` : `${identifier.toLowerCase()}${suffix}`
+        const safeBranchName = sanitizeBranchName(body.branchName, fallbackBranch)
+        worktree = await worktrees.create(agent, {
+          name: safeBranchName,
+          ...(baseRef ? { from: baseRef } : {}),
+        })
+        if (!normalizeCwd(worktree?.path) || normalizeCwd(worktree.path) === normalizeCwd(cwd)) {
+          throw new OpError('Could not confirm isolated working directory', 'worktree_error', 409)
+        }
+      }
+      if (roleId) {
+        try {
+          const assignment = await rolesBridge.assignSessionRole(sessionId, roleId)
+          if (assignment === false || assignment === null || assignment?.ok === false
+            || (assignment?.roleId !== undefined && assignment.roleId !== roleId)) {
+            throw new Error(assignment?.message || 'Assignment rejected')
+          }
+        } catch (error) {
+          throw new OpError(`Cannot assign role "${roleId}": ${error?.message ?? error}`, 'role_error', 409)
+        }
+      }
+      selectedModel = cleanModelRoute(agent?.model?.current?.())
+      if (modelSelection && (selectedModel?.provider !== modelSelection.provider || selectedModel?.model !== modelSelection.model)) {
+        throw new OpError('Could not confirm selected model', 'model_error', 409)
+      }
+      await Promise.resolve(ctx.sessionController.rename?.({ sessionId, title })).catch(() => {})
+
+      const bound = await mutate(current => {
+        const currentTask = current.tasks.find(t => t.id === task.id)
+        if (!currentTask) throw new OpError(`Task "${task.id}" not found`, 'not_found', 404)
+        const currentProject = current.projects.find(p => p.id === projectId)
+        if (!currentProject || currentTask.projectId !== projectId || (currentProject.cwd ?? null) !== projectCwd) {
+          throw new OpError('Task project or working directory changed; review before starting again', 'launch_context_changed', 409)
+        }
+        let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, sessionTitle: title, setActive: true, syncSpec: true })
+        if (mode !== 'blank') {
+          const currentStage = step.state.stages.find(s => s.id === step.result.task.statusId)
+          const waiting = waitingStageForProject(step.state, step.result.task.projectId)
+          if (currentStage?.category === 'unstarted' || (waiting && currentStage?.id === waiting.id)) {
+            const started = firstStartedStage(step.state, step.result.task.projectId)
+            if (started && started.id !== step.result.task.statusId) {
+              step = applyOp(step.state, { action: 'move_task', taskId: currentTask.id, statusId: started.id })
+              autoMove = { from: currentStage.id, to: started.id, version: step.result.task.version }
+            }
+          }
+        }
+        bindingAttempted = true
+        return { state: step.state, result: { task: step.result.task } }
+      })
+      nextState = bound.state
+      result = bound.result
+      if (dispatchedBy) {
+        recordDispatchedMeta(sessionId, { dispatchedBy, deskId, dispatchDepth, watch, taskId: task.id })
+      }
+
+      if (mode !== 'blank') {
+        const lang = body.lang === 'zh' ? 'zh' : 'en'
+        const promptText = typeof body.prompt === 'string' && body.prompt.trim()
+          ? body.prompt.trim()
+          : buildKickoffPrompt(nextState, result.task, { lang })
+        const collected = body.includeImages === false
+          ? { images: [], omittedCount: 0 }
+          : await collectPromptImages(ctx, nextState, result.task, promptText)
+        const send = images => ctx.sessionController.prompt({
           requestId: randomUUID(),
           sessionId,
           mode: 'queue',
-          content,
+          content: [{ type: 'text', text: promptText }, ...images],
         }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
-        sentImages = collected.images.length
-      } catch (promptError) {
-        if (collected.images.length > 0 && isImageRejectionError(promptError)) {
-          try {
-            await ctx.sessionController.prompt({
-              requestId: randomUUID(),
-              sessionId,
-              mode: 'queue',
-              content: [{ type: 'text', text: promptText }],
-            }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
-            sentImages = 0
-            imagesFallback = true
-          } catch (retryError) {
-            injectedBySession.delete(sessionId)
-            dispatchedMeta.delete(sessionId)
-            await mutate(current => {
-              let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
-              if (autoMovedFromStageId) {
-                const cur = resolveTask(step.state, task.id)
-                if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
-              }
-              return { state: step.state, result: {} }
-            }).catch(() => {})
-            await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-            throw retryError
-          }
-        } else {
-          injectedBySession.delete(sessionId)
-          dispatchedMeta.delete(sessionId)
-          await mutate(current => {
-            let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
-            if (autoMovedFromStageId) {
-              const cur = resolveTask(step.state, task.id)
-              if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
-            }
-            return { state: step.state, result: {} }
-          }).catch(() => {})
-          await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-          throw promptError
+        rememberInjected(sessionId, nextState, result.task)
+        try {
+          await send(collected.images)
+          sentImages = collected.images.length
+        } catch (error) {
+          if (!collected.images.length || !isImageRejectionError(error)) throw error
+          await send([])
+          imagesFallback = true
         }
       }
+    } catch (error) {
+      injectedBySession.delete(sessionId)
+      dispatchedMeta.delete(sessionId)
+      let stagePreserved = false
+      const cleanupErrors = []
+      if (bindingAttempted) {
+        await mutate(current => {
+          const live = current.tasks.find(t => t.id === task.id)
+          if (!live?.sessionIds.includes(sessionId)) return
+          const undoMove = autoMove && live.version === autoMove.version && live.statusId === autoMove.to
+            && current.stages.some(s => s.id === autoMove.from)
+          let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
+          if (undoMove) {
+            step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMove.from })
+          } else if (autoMove) {
+            stagePreserved = true
+          }
+          return step
+        }).catch(e => cleanupErrors.push(e.message))
+      }
+      try {
+        if (!wsCtrl?.archiveSession) throw new Error('Session archive unavailable', { cause: error })
+        await wsCtrl.archiveSession({ sessionId, stopActivity: true })
+        if (worktree) {
+          const cleanup = await worktrees.cleanupOf?.(sessionId, null)
+          if (cleanup?.status === 'failed' || cleanup?.status === 'retained') {
+            cleanupErrors.push(`Worktree ${cleanup.status}: ${worktree.path}`)
+          }
+        }
+      } catch (e) {
+        cleanupErrors.push(e?.message ?? String(e))
+      }
+      if (stagePreserved || cleanupErrors.length) {
+        const message = [
+          stagePreserved && (body.lang === 'zh' ? '启动失败，阶段已保留' : 'Start failed; current stage preserved'),
+          error?.message ?? String(error),
+          cleanupErrors.length && `Cleanup incomplete: ${cleanupErrors.join('; ')}`,
+        ].filter(Boolean).join('. ')
+        const original = error instanceof OpError ? error : null
+        throw new OpError(message, original?.code ?? 'start_session_failed', original?.status ?? 500, {
+          ...original?.details, stagePreserved, ...(cleanupErrors.length ? { cleanupErrors, sessionId } : {}),
+        })
+      }
+      throw error
     }
 
     const runtimeSnap = buildRuntimeSnapshot(nextState, collectRuntimeSessionIds(nextState, [sessionId]))
@@ -3458,15 +3511,17 @@ export function apply(ctx) {
       sessionId,
       taskId: task.id,
       identifier,
-      cwd,
+      cwd: worktree?.path ?? cwd,
+      modelSelection: selectedModel,
+      roleId,
       rev: nextState.rev,
       state: nextState,
       runtime: runtimeSnap,
       sessionContext,
       sentImages,
       imagesFallback,
-      worktreeCreated,
-      ...(worktreeCreated && baseRef ? { baseRef } : {}),
+      worktreeCreated: Boolean(worktree),
+      ...(worktree && baseRef ? { baseRef } : {}),
       dispatchedBy,
       deskId,
       dispatchDepth,
@@ -3599,6 +3654,10 @@ export function apply(ctx) {
         sendJson(res, 200, {
           ok: true,
           sessionId: started.sessionId,
+          cwd: started.cwd,
+          worktreeCreated: started.worktreeCreated,
+          roleId: started.roleId,
+          modelSelection: started.modelSelection,
           rev: started.rev,
           state: started.state,
           runtime: started.runtime,

@@ -888,13 +888,13 @@ window.__ModuleLoader__.load({
         const nextState = !json.unchanged && json.state ? json.state : snap.state
         const memorials = nextState?.memorials ?? []
         const idSet = new Set(memorials.map(m => m.id))
-        const keepSelected = snap.selectedMemorialId && idSet.has(snap.selectedMemorialId)
+        const keepSelected = snap.selectedMemorialId && (idSet.has(snap.selectedMemorialId) || snap.focusTarget?.navigate)
           ? snap.selectedMemorialId
           : (memorials[0]?.id ?? null)
         const prevBySession = snap.selectedBySession ?? {}
         let nextBySession = prevBySession
         for (const [sid, mid] of Object.entries(prevBySession)) {
-          if (!idSet.has(mid)) {
+          if (!idSet.has(mid) && !(snap.focusTarget?.navigate && snap.focusTarget.memorialId === mid)) {
             if (nextBySession === prevBySession) nextBySession = { ...prevBySession }
             delete nextBySession[sid]
           }
@@ -922,6 +922,7 @@ window.__ModuleLoader__.load({
           error.status = res.status
           error.code = json?.code
           if (json?.code === 'board_conflict') error.board = json.board
+          if (json?.code === 'review_conflict') void refresh({ force: true })
           if (json?.runtime) error.runtime = json.runtime
           throw error
         }
@@ -1129,6 +1130,7 @@ window.__ModuleLoader__.load({
           ...snap,
           ...(mid ? { selectedMemorialId: mid } : {}),
           selectedBySession: nextBySession,
+          focusTarget: null,
         })
       }
 
@@ -1214,7 +1216,7 @@ window.__ModuleLoader__.load({
       function openPanel(memorialId, target = null) {
         const nextId = memorialId || target?.memorialId || null
         if (nextId) setFocusTarget({ ...target, memorialId: nextId, navigate: true })
-        else if (target) setFocusTarget({ ...target, navigate: true })
+        else setFocusTarget(target ? { ...target, navigate: true } : null)
         ctx.layout?.selectPanel?.(PANEL_ID)
         void refresh({ force: true })
       }
@@ -1222,18 +1224,20 @@ window.__ModuleLoader__.load({
       function openSession(sessionId, view = 'chat', viewLabel = '') {
         if (!sessionId) return
         const uiWorkspace = ctx.get?.('uiWorkspace')
-        if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(sessionId)
+        if (typeof uiWorkspace?.openSession !== 'function' || uiWorkspace.openSession(sessionId) === false) return false
         ctx.layout?.selectPanel?.(null)
         if (view) switchConversationView(sessionId, view, '', null, viewLabel)
+        return true
       }
 
-      function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '', convActions = null, viewLabel = '', diffFrom = null, diffTo = null }) {
+      function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '', convActions = null, viewLabel = '', diffFrom = null, diffTo = null, source = null }) {
         const existing = (snap.state?.memorials ?? []).find(m => m.id === memorialId)
         const targetSid = existing ? (existing.sessionId || '') : (sessionId || '')
         const baseTarget = {
           memorialId,
           version,
           focusIds,
+          source: source ?? (sessionId ? { panelId: 'chat', target: { sessionId } } : null),
           navigate: true,
           ...(Number.isInteger(diffFrom) ? { diffFrom } : {}),
           ...(Number.isInteger(diffTo) ? { diffTo } : {}),
@@ -1251,7 +1255,7 @@ window.__ModuleLoader__.load({
                 if (disposed || focusSeq !== capturedSeq || !memorialId) return
                 const found = (nextSnap?.state?.memorials ?? []).find(m => m.id === memorialId)
                 if (found && found.sessionId !== targetSid) {
-                  if (found.sessionId) jumpToMemorial({ memorialId, version, focusIds, sessionId: found.sessionId, viewLabel, diffFrom, diffTo })
+                  if (found.sessionId) jumpToMemorial({ memorialId, version, focusIds, sessionId: found.sessionId, viewLabel, diffFrom, diffTo, source: baseTarget.source })
                   else openPanel(memorialId, baseTarget)
                 }
               }).catch(() => {})
@@ -1413,8 +1417,14 @@ window.__ModuleLoader__.load({
             : (typeof target.id === 'string' && target.id ? target.id : null)
           const version = Number.isInteger(target.version) && target.version > 0 ? target.version : undefined
           const focusIds = Array.isArray(target.focusIds) ? target.focusIds : []
+          const source = target.source ?? (target.sessionId && !target.inbox
+            ? { panelId: 'chat', target: { sessionId: target.sessionId } } : null)
+          if (target.conversation && target.sessionId && memorialId) {
+            store.jumpToMemorial({ memorialId, version, sessionId: target.sessionId, focusIds, source, diffFrom: target.diffFrom, diffTo: target.diffTo })
+            return true
+          }
           const payload = memorialId
-            ? { memorialId, ...(version ? { version } : {}), ...(focusIds.length ? { focusIds } : {}), navigate: true }
+            ? { memorialId, version, focusIds, source, inbox: target.inbox, diffFrom: target.diffFrom, diffTo: target.diffTo, navigate: true }
             : null
           if (switchPanel) {
             store.openPanel(memorialId, payload)
@@ -1655,7 +1665,7 @@ window.__ModuleLoader__.load({
             store.jumpToMemorial({
               memorialId: memorial.id,
               version,
-              sessionId: memorial.sessionId || sessionId || '',
+              sessionId: sessionId || memorial.sessionId || '',
               viewLabel: tr('view'),
             })
           }
@@ -1670,13 +1680,13 @@ window.__ModuleLoader__.load({
           if (!HoverCard) return anchor
           const content = h('div', { className: 'mmc-hc' },
             h('div', { className: 'mmc-hc-hd' },
-              h('span', { className: 'mmc-hc-ttl' }, fullTitle),
+              h('span', { className: 'mmc-hc-ttl', title: fullTitle }, fullTitle),
               h('span', { className: 'mmc-hc-st' },
                 h('span', { className: 'mmc-inl-dot', 'data-tone': statusInfo.tone, 'aria-hidden': true }),
                 h('span', null, statusInfo.label))),
-            summary ? h('div', { className: 'mmc-hc-sum' }, summary) : null,
+            summary ? h('div', { className: 'mmc-hc-sum', title: summary }, summary) : null,
             h('div', { className: 'mmc-hc-meta' },
-              h('span', { className: 'mmc-hc-id' }, memorial.id),
+              h('span', { className: 'mmc-hc-id', title: memorial.id }, memorial.id),
               h('span', { 'aria-hidden': true }, '·'),
               h('span', null, tf(tr, 'tvVersion', { v: version })),
               updatedText ? h('span', { 'aria-hidden': true }, '·') : null,
@@ -1799,7 +1809,7 @@ window.__ModuleLoader__.load({
               onToggle: toggle,
               collapsedContent: st === 'preparing' || !summary ? null : h(React.Fragment, null,
                 h('span', { className: 'mmc-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `mmc-sum mmc-e${st === 'error' ? ' is-e' : st === 'stopped' ? ' is-s' : ''}` }, h(TextShimmer, null, summary))),
+                h('span', { className: `mmc-sum mmc-e${st === 'error' ? ' is-e' : st === 'stopped' ? ' is-s' : ''}`, title: summary }, h(TextShimmer, null, summary))),
             },
             open ? h('div', { className: 'mmc-tv-body' },
               memorialId ? h('div', { className: 'mmc-tv-actions' },
@@ -2018,7 +2028,7 @@ window.__ModuleLoader__.load({
             !bareMode && h('header', { className: 'mmc-card-head', 'data-text-interaction-exclude': '' },
               h('div', { className: 'mmc-card-info' },
                 h(IconMemorial, { size: 15 }),
-                h('span', { className: 'mmc-card-title mmc-e' }, displayTitle),
+                h('span', { className: 'mmc-card-title mmc-e', title: displayTitle }, displayTitle),
                 tagBadge(tr(isBoard ? 'cardBoardTag' : 'cardDocTag'), 'neutral'),
                 nodes.length > 0 && tagBadge(tf(tr, 'cardNodes', { n: nodes.length }), 'neutral'),
                 memorial?.frozen && tagBadge(tr('cardFrozen'), 'success'),

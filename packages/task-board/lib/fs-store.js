@@ -9,6 +9,7 @@ import {
   isProtectedReadOnlyPath,
   isWithinDir,
   safePathSegment,
+  sha256,
   writeFileAtomic,
 } from './dsh-fs.js'
 import {
@@ -40,10 +41,12 @@ import {
   MAX_STAGES,
   MAX_TITLE_LEN,
   MEMORIAL_SUBTYPES,
+  OpError,
   PRIORITIES,
   STAGE_CATEGORIES,
   STALE_GATES,
   TURN_END_MOVES,
+  allocateTaskNumber,
   createInitialState,
   defaultStageForProject,
   detectDependencyCycle,
@@ -52,6 +55,8 @@ import {
   isClosedCategory,
   labelsForProject,
   missingRequiredEvidences,
+  wouldCycleParent,
+  sessionTitleSnapshots,
   normalizeCadenceDays,
   normalizeCwd,
   normalizeGenerateModel,
@@ -940,6 +945,8 @@ export function serializeTaskMd(state, task) {
   }
   if (Array.isArray(task.sessionIds) && task.sessionIds.length > 0) {
     lines.push(`sessionIds: [${task.sessionIds.map(formatFlowItem).join(', ')}]`)
+    const titles = sessionTitleSnapshots(task.sessionIds, task.sessionTitles)
+    if (titles) lines.push(`sessionTitles:\n${formatYamlValue(titles, 2)}`)
   }
   const specRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
   const publishedSpecRev = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1
@@ -948,6 +955,10 @@ export function serializeTaskMd(state, task) {
   if (specRev > 1 || publishedSpecRev > 1) {
     lines.push(`specRev: ${specRev}`)
     lines.push(`publishedSpecRev: ${publishedSpecRev}`)
+    if (specRev > publishedSpecRev && typeof task.publishedTitle === 'string' && typeof task.publishedDescription === 'string') {
+      lines.push(`publishedTitle: ${JSON.stringify(task.publishedTitle)}`)
+      lines.push(`publishedDescription: ${JSON.stringify(task.publishedDescription)}`)
+    }
   }
   if (Array.isArray(task.links) && task.links.length > 0) {
     const serializedLinks = task.links.map(link => ({
@@ -1118,15 +1129,48 @@ function routineCoreEqual(a, b) {
     && JSON.stringify(a.modelSelection ?? null) === JSON.stringify(b.modelSelection ?? null)
 }
 
-function isAncestor(tasksById, candidateAncestorId, taskId) {
-  let cursor = candidateAncestorId
-  let depth = 0
-  while (cursor && depth < 64) {
-    if (cursor === taskId) return true
-    cursor = tasksById.get(cursor)?.parentTaskId ?? null
-    depth += 1
+function taskCommitError(state, task, path, live) {
+  if (task.parentTaskId) {
+    const byId = new Map(state.tasks.map(t => [t.id, t]))
+    if (byId.get(task.parentTaskId)?.projectId !== task.projectId || wouldCycleParent(byId, task.parentTaskId, task.id)) {
+      return makeErr(path, 'invalid_field', {
+        field: 'parent', got: task.parentTaskId,
+        hint: 'Parent was removed, moved or would create a cycle. Re-read both tasks.',
+      })
+    }
   }
-  return false
+  const stage = resolveStage(state, task.projectId, task.statusId)
+  if (!state.projects.some(p => p.id === task.projectId) || !stage) {
+    return makeErr(path, 'invalid_field', { field: 'stage', hint: 'Project or stage changed. Re-read the board.' })
+  }
+  if (stage.category === 'completed' && state.stages.find(s => s.id === live?.statusId)?.category !== 'completed') {
+    const missing = missingRequiredEvidences(state, task)
+    if (missing.length) return makeErr(path, 'missing_evidences', { field: 'evidences', missing, hint: 'Project requirements changed. Add missing verification evidence.' })
+  }
+  return null
+}
+
+function receiptDetails(state, kind, item, previous = null) {
+  const title = item.title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_LEN)
+  const identifier = kind === 'routine' ? item.id : taskIdentifier(state, item)
+  const stage = kind === 'routine' ? null : resolveStage(state, item.projectId, item.statusId)
+  const moved = previous && previous.statusId !== item.statusId
+  const previousStage = moved ? resolveStage(state, previous.projectId, previous.statusId) : null
+  const renamed = previous && previous.title !== item.title
+  const previousTitle = renamed ? previous.title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_LEN) : null
+  let change = 'updated'
+  if (!previous && kind !== 'notes') change = 'created'
+  else if (previousStage && previousStage.category !== 'completed' && stage?.category === 'completed') change = 'completed'
+  else if (moved) change = 'moved'
+  else if (renamed) change = 'renamed'
+  return {
+    kind,
+    title,
+    identifier,
+    stageName: stage?.name.replace(/\s+/g, ' ').trim() ?? null,
+    change,
+    ...(renamed && previous.projectId !== item.projectId ? { previousTitle } : renamed ? { renamedFrom: previousTitle } : {}),
+  }
 }
 
 function countActiveTasks(state) {
@@ -1356,10 +1400,22 @@ export function createBoardFsStore({
     return { kind: 'invalid_path', canonicalTarget, rel }
   }
 
+  const withReservedNumbers = state => {
+    let changed = false
+    const projects = state.projects.map(project => {
+      const floor = reservedNumbers.get(project.id)
+      if (!floor || floor <= project.nextNumber) return project
+      changed = true
+      return { ...project, nextNumber: floor }
+    })
+    if (!changed && !state.pendingDiskSync) return state
+    const current = { ...state, projects: changed ? projects : state.projects }
+    delete current.pendingDiskSync
+    return current
+  }
+
   const allocateNumber = (state, projectId) => {
-    const project = state.projects.find(p => p.id === projectId)
-    let num = Math.max(project?.nextNumber ?? 1, reservedNumbers.get(projectId) ?? 1)
-    while (state.tasks.some(t => t.projectId === projectId && t.number === num)) num += 1
+    const num = allocateTaskNumber(state, projectId, reservedNumbers.get(projectId) ?? 1)
     reservedNumbers.set(projectId, num + 1)
     return num
   }
@@ -2491,7 +2547,7 @@ export function createBoardFsStore({
         }
         if (existing) {
           const tasksById = new Map(state.tasks.map(t => [t.id, t]))
-          if (isAncestor(tasksById, targetParent.id, existing.id)) {
+          if (wouldCycleParent(tasksById, targetParent.id, existing.id)) {
             return makeErr(path, 'invalid_field', {
               line: fieldLines.parent ?? fieldLines.parentTaskId ?? 2,
               field: 'parent',
@@ -2777,6 +2833,7 @@ export function createBoardFsStore({
       dueAt,
       primarySessionId,
       sessionIds,
+      sessionTitles: sessionTitleSnapshots(sessionIds, existing?.sessionTitles),
       links: linksValidation.links,
       evidences: evidencesValidation.evidences,
       notes: existing ? existing.notes : [],
@@ -2822,6 +2879,7 @@ export function createBoardFsStore({
         syncBoundSessionId,
       },
       receipt: {
+        ...receiptDetails(state, 'task', nextTask, existing),
         id: identifier,
         uid,
         rev: nextVersion,
@@ -3118,6 +3176,7 @@ export function createBoardFsStore({
         explicitPosition,
       },
       receipt: {
+        ...receiptDetails(state, 'routine', nextRoutine, existing),
         id: nextRoutine.id,
         rev: nextVersion,
       },
@@ -3218,8 +3277,8 @@ export function createBoardFsStore({
       ok: true,
       canonicalPath: path,
       normalizedText: serializeNotesJsonl(notes),
-      meta: { kind: 'update_notes', taskId: existing.id, identifier, notes },
-      receipt: { id: identifier, uid: existing.id, noteCount: notes.length },
+      meta: { kind: 'update_notes', taskId: existing.id, identifier, notes, baseNotes: sha256(serializeNotesJsonl(existing.notes)) },
+      receipt: { ...receiptDetails(state, 'notes', existing), id: identifier, uid: existing.id, noteCount: notes.length },
     }
   }
 
@@ -3427,161 +3486,153 @@ export function createBoardFsStore({
       })
     }
 
-    const state = await readState()
-    return validateClassifiedWithState(info, state, input)
+    if (info.kind === 'create_task' || info.kind === 'update_task') {
+      let validation
+      await mutateState(current => {
+        validation = validateClassifiedWithState(info, current, input)
+        return { state: current }
+      })
+      return validation
+    }
+    return validateClassifiedWithState(info, await readState(), input)
   }
 
-  const syncDiffToDisk = async (prev, next) => {
-    if (disposed) return
-    const sDir = canonicalSubdir('schema')
-    const tDir = canonicalSubdir('tasks')
-    const rDir = canonicalSubdir('routines')
-    const sessDir = canonicalSubdir('sessions')
+  const diskPlan = (prev, next, pending = [], skipDiff = false) => {
+    const plan = new Map()
+    for (const path of pending) {
+      const [dir, name, ...extra] = path.split('/')
+      if (!name || extra.length || !(
+        (dir === 'tasks' && (TASK_MD_RE.test(name) || TASK_NOTES_RE.test(name)))
+        || (dir === 'sessions' && SESSION_JSON_RE.test(name))
+        || (dir === 'routines' && ROUTINE_MD_RE.test(name) && !name.endsWith('.conflict.md'))
+        || (dir === 'schema' && ['projects.yaml', 'stages.yaml', 'labels.yaml', 'settings.yaml', 'assets.json'].includes(name))
+      )) throw new Error('Invalid pending board path')
+      plan.set(path, null)
+    }
+    const put = (path, changed, render) => {
+      if ((!skipDiff && changed) || plan.has(path)) plan.set(path, render)
+    }
+    put('schema/projects.yaml', prev?.projects !== next.projects, () => serializeProjectsYaml(next.projects))
+    put('schema/stages.yaml', prev?.stages !== next.stages, () => serializeStagesYaml(next.stages))
+    put('schema/labels.yaml', prev?.labels !== next.labels, () => serializeLabelsYaml(next.labels))
+    put('schema/settings.yaml', prev?.settings !== next.settings, () => serializeSettingsYaml(next.settings))
+    put('schema/assets.json', prev?.assets !== next.assets, () => serializeAssetsJson(next.assets))
 
-    if (!prev || prev.projects !== next.projects) {
-      await writeFileAtomic(join(sDir, 'projects.yaml'), serializeProjectsYaml(next.projects), {
-        readOnly: false,
-        skipIfUnchanged: true,
-        echoSuppressor,
-      })
-    }
-    if (!prev || prev.stages !== next.stages) {
-      await writeFileAtomic(join(sDir, 'stages.yaml'), serializeStagesYaml(next.stages), {
-        readOnly: false,
-        skipIfUnchanged: true,
-        echoSuppressor,
-      })
-    }
-    if (!prev || prev.labels !== next.labels) {
-      await writeFileAtomic(join(sDir, 'labels.yaml'), serializeLabelsYaml(next.labels), {
-        readOnly: false,
-        skipIfUnchanged: true,
-        echoSuppressor,
-      })
-    }
-    if (!prev || prev.settings !== next.settings) {
-      await writeFileAtomic(join(sDir, 'settings.yaml'), serializeSettingsYaml(next.settings), {
-        readOnly: false,
-        skipIfUnchanged: true,
-        echoSuppressor,
-      })
-    }
-    if (!prev || prev.assets !== next.assets) {
-      await writeFileAtomic(join(sDir, 'assets.json'), serializeAssetsJson(next.assets), {
-        readOnly: true,
-        skipIfUnchanged: true,
-        echoSuppressor,
-      })
-    }
-
-    const prevTasksById = new Map((prev?.tasks ?? []).map(t => [t.id, t]))
-    const nextTasksById = new Map(next.tasks.map(t => [t.id, t]))
-    const activeFiles = new Set()
-
+    const oldTasks = new Map((prev?.tasks ?? []).map(t => [t.id, t]))
+    const active = new Set()
     for (const task of next.tasks) {
       const ident = taskIdentifier(next, task)
-      const mdPath = join(tDir, `${ident}.md`)
-      const notesPath = join(tDir, `${ident}.notes.jsonl`)
-      activeFiles.add(mdPath)
-      if (task.notes.length > 0) activeFiles.add(notesPath)
-      const oldTask = prevTasksById.get(task.id)
-      const oldIdent = oldTask && prev ? taskIdentifier(prev, oldTask) : null
-      const renamed = Boolean(oldIdent && oldIdent !== ident)
-      if (!oldTask || renamed || !taskCoreEqual(oldTask, task)) {
-        await writeFileAtomic(mdPath, serializeTaskMd(next, task), {
-          readOnly: false,
-          skipIfUnchanged: true,
-          echoSuppressor,
-        })
-      }
-      const notesChanged = !oldTask || renamed || JSON.stringify(oldTask.notes) !== JSON.stringify(task.notes)
-      if (notesChanged) {
-        if (task.notes.length > 0) {
-          await writeFileAtomic(notesPath, serializeNotesJsonl(task.notes), {
-            readOnly: false,
-            skipIfUnchanged: true,
-            echoSuppressor,
-          })
-        } else {
-          await unlink(notesPath).catch(() => {})
-        }
-      }
+      if (active.has(ident)) throw new OpError(`Task number ${ident} is already taken`, 'rev_conflict', 409)
+      active.add(ident)
+      const old = oldTasks.get(task.id)
+      const renamed = !old || taskIdentifier(prev, old) !== ident
+      put(`tasks/${ident}.md`, renamed || !taskCoreEqual(old, task), () => serializeTaskMd(next, task))
+      put(`tasks/${ident}.notes.jsonl`, renamed || JSON.stringify(old.notes) !== JSON.stringify(task.notes),
+        task.notes.length ? () => serializeNotesJsonl(task.notes) : null)
+    }
+    for (const task of oldTasks.values()) {
+      const ident = taskIdentifier(prev, task)
+      if (active.has(ident)) continue
+      put(`tasks/${ident}.md`, true, null)
+      put(`tasks/${ident}.notes.jsonl`, true, null)
     }
 
-    for (const oldTask of prev?.tasks ?? []) {
-      const oldIdent = taskIdentifier(prev, oldTask)
-      const nextTask = nextTasksById.get(oldTask.id)
-      const nextIdent = nextTask ? taskIdentifier(next, nextTask) : null
-      if (!nextTask || nextIdent !== oldIdent) {
-        const oldMd = join(tDir, `${oldIdent}.md`)
-        const oldNotes = join(tDir, `${oldIdent}.notes.jsonl`)
-        if (!activeFiles.has(oldMd)) {
-          await unlink(oldMd).catch(() => {})
-          await clearErrorSidecar(oldMd)
-          await unlink(conflictSidecarPathOf(oldMd)).catch(() => {})
-        }
-        if (!activeFiles.has(oldNotes)) {
-          await unlink(oldNotes).catch(() => {})
-          await clearErrorSidecar(oldNotes)
-        }
-      }
+    const previousLinks = prev?.sessionLinks ?? {}
+    const activeSessions = new Set()
+    for (const [sid, link] of Object.entries(next.sessionLinks ?? {})) {
+      const path = `sessions/${safePathSegment(sid)}.json`
+      activeSessions.add(path)
+      const old = previousLinks[sid]
+      put(path, !old || old.activeTaskId !== link.activeTaskId || old.boundSpecRev !== link.boundSpecRev
+        || old.warnEmitted !== link.warnEmitted || old.updatedAt !== link.updatedAt, () => serializeSessionJson(sid, link))
+    }
+    for (const sid of Object.keys(previousLinks)) {
+      const path = `sessions/${safePathSegment(sid)}.json`
+      if (!activeSessions.has(path)) put(path, true, null)
     }
 
-    const prevLinks = prev?.sessionLinks ?? {}
-    const nextLinks = next.sessionLinks ?? {}
-    const nextSafeFiles = new Set()
-    for (const [sid, link] of Object.entries(nextLinks)) {
-      const filePath = join(sessDir, `${safePathSegment(sid)}.json`)
-      nextSafeFiles.add(filePath)
-      const oldLink = prevLinks[sid]
-      if (
-        !oldLink
-        || oldLink.activeTaskId !== link.activeTaskId
-        || oldLink.boundSpecRev !== link.boundSpecRev
-        || oldLink.warnEmitted !== link.warnEmitted
-        || oldLink.updatedAt !== link.updatedAt
-      ) {
-        await writeFileAtomic(filePath, serializeSessionJson(sid, link), {
-          readOnly: false,
-          skipIfUnchanged: true,
-          echoSuppressor,
-        })
-      }
-    }
-    for (const sid of Object.keys(prevLinks)) {
-      if (Object.hasOwn(nextLinks, sid)) continue
-      const filePath = join(sessDir, `${safePathSegment(sid)}.json`)
-      if (!nextSafeFiles.has(filePath)) {
-        await unlink(filePath).catch(() => {})
-        await clearErrorSidecar(filePath)
-      }
-    }
-
-    const prevRoutinesById = new Map((prev?.routines ?? []).map(r => [r.id, r]))
-    const nextRoutinesById = new Map((next.routines ?? []).map(r => [r.id, r]))
-    const activeRoutineFiles = new Set()
-
+    const oldRoutines = new Map((prev?.routines ?? []).map(r => [r.id, r]))
     for (const routine of next.routines ?? []) {
-      const mdPath = join(rDir, `${routine.id}.md`)
-      activeRoutineFiles.add(mdPath)
-      const oldRoutine = prevRoutinesById.get(routine.id)
-      if (!oldRoutine || !routineCoreEqual(oldRoutine, routine)) {
-        await writeFileAtomic(mdPath, serializeRoutineMd(next, routine), {
-          readOnly: false,
-          skipIfUnchanged: true,
-          echoSuppressor,
-        })
-      }
+      put(`routines/${routine.id}.md`, !routineCoreEqual(oldRoutines.get(routine.id), routine), () => serializeRoutineMd(next, routine))
+      oldRoutines.delete(routine.id)
     }
-    for (const oldRoutine of prev?.routines ?? []) {
-      if (nextRoutinesById.has(oldRoutine.id)) continue
-      const oldMd = join(rDir, `${oldRoutine.id}.md`)
-      if (!activeRoutineFiles.has(oldMd)) {
-        await unlink(oldMd).catch(() => {})
-        await clearErrorSidecar(oldMd)
-        await unlink(conflictSidecarPathOf(oldMd)).catch(() => {})
-      }
+    for (const id of oldRoutines.keys()) put(`routines/${id}.md`, true, null)
+    return plan
+  }
+
+  const applyDiskPlan = async plan => {
+    for (const [path, render] of plan) {
+      if (!render) continue
+      if (disposed) throw new OpError('Task board is unloading', 'unloading', 503)
+      await writeFileAtomic(join(canonicalRoot, path), render(), {
+        readOnly: path === 'schema/assets.json',
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
     }
+    for (const [path, render] of plan) {
+      if (render) continue
+      if (disposed) throw new OpError('Task board is unloading', 'unloading', 503)
+      const target = join(canonicalRoot, path)
+      try {
+        await unlink(target)
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+        continue
+      }
+      await clearErrorSidecar(target)
+      if (path.endsWith('.md')) await unlink(conflictSidecarPathOf(target)).catch(() => {})
+    }
+  }
+
+  const syncDiffToDisk = async (prev, next) => applyDiskPlan(diskPlan(prev, next))
+
+  const persistState = async (domain, current, next, opts = {}) => {
+    const pending = current.pendingDiskSync?.paths ?? []
+    const paths = opts.notesPath ? [...pending, opts.notesPath] : pending
+    const plan = diskPlan(current, next, paths, opts.skipDiskSync)
+    if (!plan.size) return domain.global.set(next)
+    const pendingDiskSync = { rev: next.rev, paths: [...plan.keys()] }
+    await domain.global.set({ ...next, pendingDiskSync })
+    try {
+      await applyDiskPlan(plan)
+      await domain.global.set(next)
+    } catch (error) {
+      logger?.warn?.(`task-board: disk sync pending at rev ${next.rev}: ${error?.message ?? error}`)
+      throw new OpError(`Board revision ${next.rev} saved, file sync pending. Reload before retrying.`,
+        'disk_sync_pending', 503, { rev: next.rev })
+    }
+  }
+
+  const restoreTarget = async (state, validation, live) => {
+    const { meta, canonicalPath, normalizedText } = validation
+    const notes = meta.kind === 'update_notes'
+    const owner = resolveTask(state, meta.identifier)
+    const plan = new Map()
+    if (owner) {
+      if (notes) plan.set(`tasks/${meta.identifier}.notes.jsonl`, owner.notes.length ? () => serializeNotesJsonl(owner.notes) : null)
+      else plan.set(`tasks/${meta.identifier}.md`, () => serializeTaskMd(state, owner))
+    } else if (canonicalPath && await readFile(canonicalPath, 'utf8').catch(() => null) === normalizedText) {
+      plan.set(relative(canonicalRoot, canonicalPath), null)
+    }
+    if (live && live !== owner && !notes) {
+      plan.set(`tasks/${taskIdentifier(state, live)}.md`, () => serializeTaskMd(state, live))
+    }
+    await applyDiskPlan(plan)
+  }
+
+  const checkDestination = (current, meta, path, live) => {
+    const owner = resolveTask(current, meta.identifier)
+    const duplicateUid = !live && current.tasks.find(t => t.id === meta.task.id)
+    if ((owner && owner.id !== live?.id) || duplicateUid || taskIdentifier(current, meta.task) !== meta.identifier) {
+      return makeErr(path, 'rev_conflict', {
+        field: 'id',
+        got: meta.identifier,
+        currentRev: (owner || duplicateUid || live)?.version,
+        hint: 'Task number or project changed concurrently. Re-read the board and retry.',
+      })
+    }
+    return taskCommitError(current, meta.task, path, live)
   }
 
   const commitWrite = async input => {
@@ -3684,24 +3735,30 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'create_task') {
-      recordAcceptedEcho()
-      await mutateState(current => {
+      let conflictErr = null
+      let receipt
+      await mutateState(async current => {
+        conflictErr = checkDestination(current, meta, targetPath)
+        if (conflictErr) {
+          await restoreTarget(current, validation)
+          return { state: current }
+        }
+        receipt = { ...validation.receipt, ...receiptDetails(current, 'task', meta.task) }
         const projects = current.projects.map(p => (p.id === meta.projectId
           ? { ...p, nextNumber: Math.max(p.nextNumber, meta.number + 1) }
           : p))
-        const alreadyExists = current.tasks.some(t => t.id === meta.task.id)
-        const shifted = !alreadyExists && !meta.explicitPosition
+        const shifted = !meta.explicitPosition
           ? current.tasks.map(t => (t.statusId === meta.task.statusId ? { ...t, position: t.position + 1 } : t))
           : current.tasks
-        const tasks = alreadyExists
-          ? current.tasks.map(t => (t.id === meta.task.id ? meta.task : t))
-          : [...shifted, meta.task]
+        const tasks = [...shifted, meta.task]
         return {
           state: pruneState({ ...current, rev: current.rev + 1, projects, tasks }),
           result: { task: meta.task, identifier: meta.identifier },
         }
       }, { changePath: targetPath })
       reservedUids.delete(meta.task.id)
+      if (conflictErr) return conflictErr
+      recordAcceptedEcho()
       if (meta.draftName) {
         const draftPath = join(canonicalSubdir('tasks'), meta.draftName)
         await clearErrorSidecar(draftPath)
@@ -3715,11 +3772,12 @@ export function createBoardFsStore({
         rev: 1,
         createdAt: meta.task.createdAt,
       })
-      return { ok: true, receipt: validation.receipt }
+      return { ok: true, receipt }
     }
 
     if (meta.kind === 'update_task') {
       let conflictErr = null
+      let receipt
       await mutateState(async current => {
         const live = current.tasks.find(t => t.id === meta.task.id)
         if (!live) {
@@ -3728,9 +3786,7 @@ export function createBoardFsStore({
             got: meta.identifier,
             hint: `Task "${meta.identifier}" was deleted concurrently.`,
           })
-          return { state: current, result: {} }
-        }
-        if (Number.isInteger(meta.baseRev) && live.version !== meta.baseRev) {
+        } else if (Number.isInteger(meta.baseRev) && live.version !== meta.baseRev) {
           conflictErr = makeErr(targetPath, 'rev_conflict', {
             field: 'rev',
             got: meta.baseRev,
@@ -3738,20 +3794,17 @@ export function createBoardFsStore({
             allowed: [live.version],
             hint: `Task changed concurrently (rev ${meta.baseRev} vs current ${live.version}). Re-read the task file before editing.`,
           })
-          const tDir = canonicalSubdir('tasks')
-          const livePath = join(tDir, `${taskIdentifier(current, live)}.md`)
-          const liveText = serializeTaskMd(current, live)
-          echoSuppressor.record(livePath, liveText)
-          await writeFileAtomic(livePath, liveText, {
-            readOnly: false,
-            skipIfUnchanged: true,
-            echoSuppressor,
-          }).catch(() => {})
-          if (targetPath && targetPath !== livePath) {
-            const ownedByOther = current.tasks.some(t => join(tDir, `${taskIdentifier(current, t)}.md`) === targetPath)
-            if (!ownedByOther) await unlink(targetPath).catch(() => {})
-          }
-          return { state: current, result: {} }
+        } else {
+          conflictErr = checkDestination(current, meta, targetPath, live)
+        }
+        if (conflictErr) {
+          await restoreTarget(current, validation, live)
+          return { state: current }
+        }
+        receipt = {
+          ...validation.receipt,
+          ...receiptDetails(current, 'task', meta.task, live),
+          ...(meta.oldIdentifier ? { renamedFrom: meta.oldIdentifier } : {}),
         }
         const metaDeps = Array.isArray(meta.task.dependsOn) ? meta.task.dependsOn : []
         if (metaDeps.length > 0) {
@@ -3779,15 +3832,7 @@ export function createBoardFsStore({
                 hint: `Dependency cycle detected concurrently: ${cycle.join(' -> ')}.`,
               })
             }
-            const tDir = canonicalSubdir('tasks')
-            const livePath = join(tDir, `${taskIdentifier(current, live)}.md`)
-            const liveText = serializeTaskMd(current, live)
-            echoSuppressor.record(livePath, liveText)
-            await writeFileAtomic(livePath, liveText, {
-              readOnly: false,
-              skipIfUnchanged: true,
-              echoSuppressor,
-            }).catch(() => {})
+            await restoreTarget(current, validation, live)
             return { state: current, result: {} }
           }
         }
@@ -3824,12 +3869,24 @@ export function createBoardFsStore({
       if (input?.path && input.path !== targetPath) {
         await clearErrorSidecar(input.path)
       }
-      return { ok: true, receipt: validation.receipt }
+      return { ok: true, receipt }
     }
 
     if (meta.kind === 'update_notes') {
-      recordAcceptedEcho()
-      await mutateState(current => {
+      let conflictErr = null
+      let receipt
+      await mutateState(async current => {
+        const live = resolveTask(current, meta.identifier)
+        if (!live || live.id !== meta.taskId || sha256(serializeNotesJsonl(live.notes)) !== meta.baseNotes) {
+          conflictErr = makeErr(targetPath, 'rev_conflict', {
+            field: 'notes',
+            currentRev: live?.version,
+            hint: 'Task or notes changed concurrently. Re-read the notes file and reapply your changes.',
+          })
+          await restoreTarget(current, validation)
+          return { state: current }
+        }
+        receipt = { ...validation.receipt, ...receiptDetails(current, 'notes', live) }
         const now = Date.now()
         const tasks = current.tasks.map(t => (t.id === meta.taskId
           ? { ...t, notes: meta.notes, updatedAt: now }
@@ -3838,9 +3895,11 @@ export function createBoardFsStore({
           state: pruneState({ ...current, rev: current.rev + 1, tasks }),
           result: { taskId: meta.taskId, notes: meta.notes },
         }
-      }, { changePath: targetPath, skipDiskSync: true })
+      }, { changePath: targetPath, notesPath: `tasks/${meta.identifier}.notes.jsonl` })
+      if (conflictErr) return conflictErr
+      recordAcceptedEcho()
       await clearErrorSidecar(targetPath)
-      return { ok: true, receipt: validation.receipt }
+      return { ok: true, receipt }
     }
 
     if (meta.kind === 'routine') {
@@ -3947,6 +4006,7 @@ export function createBoardFsStore({
     const info = await classifyPath(absPath)
     if (info.kind === 'outside' || info.kind === 'read_only' || info.kind === 'invalid_path') return
 
+    const notesBase = info.kind === 'update_notes' ? await readState() : null
     let diskText = null
     try {
       diskText = await readFile(info.canonicalTarget, 'utf8')
@@ -3971,18 +4031,12 @@ export function createBoardFsStore({
         return
       }
       if (info.kind === 'update_notes') {
-        const existing = resolveTask(current, info.identifier)
-        if (existing && existing.notes.length > 0) {
-          await mutateState(cur => ({
-            state: pruneState({
-              ...cur,
-              rev: cur.rev + 1,
-              tasks: cur.tasks.map(t => (t.id === existing.id ? { ...t, notes: [], updatedAt: Date.now() } : t)),
-            }),
-            result: {},
-          }), { changePath: info.canonicalTarget, skipDiskSync: true })
+        const existing = resolveTask(notesBase, info.identifier)
+        if (existing?.notes.length) {
+          const validation = validateNotesFile(notesBase, info.canonicalTarget, info.identifier, '')
+          const committed = await commitWrite({ validation })
+          if (committed?.ok === false) await writeErrorSidecar(info.canonicalTarget, committed.error)
         }
-        await clearErrorSidecar(info.canonicalTarget)
         return
       }
       if (info.kind === 'update_task') {
@@ -4053,7 +4107,7 @@ export function createBoardFsStore({
       }).catch(() => {})
     }
 
-    const currentState = await readState()
+    const currentState = notesBase ?? await readState()
     const hostText = serializeHostText(currentState, info)
     if (hostText !== null && diskText.replaceAll('\r\n', '\n') === hostText) {
       echoSuppressor.record(info.canonicalTarget, diskText)
@@ -4061,7 +4115,7 @@ export function createBoardFsStore({
       return
     }
 
-    const validation = validateClassifiedWithState(info, currentState, {
+    const validation = notesBase ? validateNotesFile(notesBase, info.canonicalTarget, info.identifier, diskText) : await validateWrite({
       path: info.canonicalTarget,
       canonicalPath: info.canonicalTarget,
       beforeText: null,
@@ -4098,13 +4152,6 @@ export function createBoardFsStore({
     }
     if (info.kind === 'create_task' && finalPath !== info.canonicalTarget) {
       await unlink(info.canonicalTarget).catch(() => {})
-    }
-    if (info.kind === 'update_notes') {
-      await writeFileAtomic(finalPath, finalText, {
-        readOnly: false,
-        skipIfUnchanged: true,
-        echoSuppressor,
-      })
     }
   }
 
@@ -4155,6 +4202,17 @@ export function createBoardFsStore({
 
   const hydrateFromDisk = async fallbackState => {
     const base = fallbackState ?? createInitialState()
+    const previousById = new Map(base.tasks.map(task => [task.id, task]))
+    const previousByIdent = new Map(base.tasks.map(task => [taskIdentifier(base, task), task]))
+    const diagnose = async (path, error) => {
+      const hint = error?.message || 'Unreadable board document'
+      logger?.warn?.(`task-board: cannot load ${path}: ${hint}`)
+      await writeErrorSidecar(path, { code: 'invalid_document', path, hint })
+    }
+    const readDocument = async (dir, entry) => {
+      if (!entry.isFile()) throw new Error('Expected a regular file')
+      return readFile(join(dir, entry.name), 'utf8')
+    }
     const sDir = canonicalSubdir('schema')
     const tDir = canonicalSubdir('tasks')
     const rDir = canonicalSubdir('routines')
@@ -4174,8 +4232,10 @@ export function createBoardFsStore({
       if (Array.isArray(list) && list.length > 0) {
         projects = list
         foundAny = true
-      }
-    } catch {}
+      } else throw new Error('Malformed board schema')
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
 
     try {
       const raw = await readFile(join(sDir, 'stages.yaml'), 'utf8')
@@ -4184,8 +4244,10 @@ export function createBoardFsStore({
       if (Array.isArray(list) && list.length > 0) {
         stages = list
         foundAny = true
-      }
-    } catch {}
+      } else throw new Error('Malformed board schema')
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
 
     try {
       const raw = await readFile(join(sDir, 'labels.yaml'), 'utf8')
@@ -4194,8 +4256,10 @@ export function createBoardFsStore({
       if (Array.isArray(list)) {
         labels = list
         foundAny = true
-      }
-    } catch {}
+      } else throw new Error('Malformed board schema')
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
 
     try {
       const raw = await readFile(join(sDir, 'settings.yaml'), 'utf8')
@@ -4213,16 +4277,20 @@ export function createBoardFsStore({
           snapshotPatchOnReview: parsed.snapshotPatchOnReview === true,
         }
         foundAny = true
-      }
-    } catch {}
+      } else throw new Error('Malformed board schema')
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
 
     try {
       const raw = await readFile(join(sDir, 'assets.json'), 'utf8')
       const parsed = JSON.parse(raw)
       if (isRecord(parsed) && isRecord(parsed.assets)) {
         assets = { ...parsed.assets, ...assets }
-      }
-    } catch {}
+      } else throw new Error('Malformed board schema')
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
 
     const tempState = normalizeState({
       version: 1,
@@ -4239,20 +4307,17 @@ export function createBoardFsStore({
     const projectById = new Map(tempState.projects.map(p => [p.id, p]))
 
     const routines = []
-    let routineEntries = []
-    try {
-      routineEntries = await readdir(rDir, { withFileTypes: true })
-    } catch {}
+    const routineEntries = await readdir(rDir, { withFileTypes: true })
     for (const entry of routineEntries) {
-      if (!entry.isFile()) continue
       if (entry.name.endsWith('.conflict.md')) continue
       const routineMatch = ROUTINE_MD_RE.exec(entry.name)
       if (!routineMatch) continue
       const fileId = routineMatch[1]
       try {
-        const raw = await readFile(join(rDir, entry.name), 'utf8')
+        const raw = await readDocument(rDir, entry)
         const doc = parseFrontmatterDoc(raw)
-        if (!doc.ok) continue
+        if (!doc.ok) throw new Error(doc.error.hint)
+        if (typeof doc.data.title !== 'string' || !doc.data.title.trim()) throw new Error('Missing routine title')
         const d = doc.data
         const id = typeof d.id === 'string' && d.id.trim() ? d.id.trim() : fileId
         const rawProj = d.project ?? d.projectId
@@ -4285,28 +4350,28 @@ export function createBoardFsStore({
           updatedAt: Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now(),
         })
         foundAny = true
-      } catch {}
+      } catch (error) {
+        await diagnose(join(rDir, entry.name), error)
+        const previous = base.routines.find(routine => routine.id === fileId)
+        if (previous) routines.push({ ...previous })
+      }
     }
 
     const notesByIdent = new Map()
-    let taskEntries = []
-    try {
-      taskEntries = await readdir(tDir, { withFileTypes: true })
-    } catch {}
+    const taskEntries = await readdir(tDir, { withFileTypes: true })
 
     for (const entry of taskEntries) {
-      if (!entry.isFile()) continue
       const notesMatch = TASK_NOTES_RE.exec(entry.name)
       if (!notesMatch) continue
       const ident = `${notesMatch[1]}-${notesMatch[2]}`
       try {
-        const raw = await readFile(join(tDir, entry.name), 'utf8')
+        const raw = await readDocument(tDir, entry)
         const parsedNotes = []
         for (const line of raw.split('\n')) {
           const trimmed = line.trim()
           if (!trimmed) continue
           const obj = JSON.parse(trimmed)
-          if (!isRecord(obj) || typeof obj.id !== 'string' || typeof obj.body !== 'string') continue
+          if (!isRecord(obj) || typeof obj.id !== 'string' || typeof obj.body !== 'string') throw new Error('Invalid task note')
           parsedNotes.push({
             id: obj.id,
             author: obj.author === 'agent' ? 'agent' : 'user',
@@ -4316,33 +4381,44 @@ export function createBoardFsStore({
           })
         }
         notesByIdent.set(ident, parsedNotes.slice(0, MAX_NOTES_PER_TASK))
-      } catch {}
+      } catch (error) {
+        await diagnose(join(tDir, entry.name), error)
+        notesByIdent.set(ident, previousByIdent.get(ident)?.notes ?? [])
+      }
     }
 
     const tasks = []
     for (const entry of taskEntries) {
-      if (!entry.isFile()) continue
       const taskMatch = TASK_MD_RE.exec(entry.name)
       if (!taskMatch) continue
       const fileKey = taskMatch[1].toUpperCase()
       const fileNum = Number(taskMatch[2])
       const ident = `${fileKey}-${fileNum}`
       try {
-        const raw = await readFile(join(tDir, entry.name), 'utf8')
+        const raw = await readDocument(tDir, entry)
         const doc = parseFrontmatterDoc(raw)
-        if (!doc.ok) continue
+        if (!doc.ok) throw new Error(doc.error.hint)
         const d = doc.data
-        const proj = (typeof d.project === 'string' && projectById.get(d.project))
-          ?? projectByKey.get(fileKey)
-          ?? tempState.projects[0]
-        const stage = (typeof d.stage === 'string' && resolveStage(tempState, proj.id, d.stage))
-          ?? defaultStageForProject(tempState, proj.id)
+        const proj = projectById.get(d.project) ?? projectByKey.get(fileKey)
+        if (!proj || proj.key !== fileKey) throw new Error('Task project does not match its file')
+        const stage = d.stage ? resolveStage(tempState, proj.id, d.stage) : defaultStageForProject(tempState, proj.id)
+        if (!stage || typeof d.title !== 'string' || !d.title.trim()) throw new Error('Invalid task stage or title')
+        const owner = previousByIdent.get(ident)
+        if (owner && owner.id !== d.uid) throw new Error('Task uid does not match the previous owner')
         const availLabels = labelsForProject(tempState, proj.id)
         const rawLabels = Array.isArray(d.labels) ? d.labels : []
         const labelIds = rawLabels
           .map(tok => availLabels.find(l => l.id === tok || asciiLower(l.name) === asciiLower(tok))?.id)
           .filter(Boolean)
+        const previous = previousById.get(d.uid)
+        const publishedSpecRev = Number.isInteger(d.publishedSpecRev) && d.publishedSpecRev >= 1 ? d.publishedSpecRev : 1
+        const baseline = previous?.publishedSpecRev === publishedSpecRev && typeof previous.publishedDescription === 'string'
+          ? previous : d
+        const hasDraft = d.specRev > publishedSpecRev
         tasks.push({
+          sessionTitles: previous?.sessionTitles ?? d.sessionTitles,
+          ...(hasDraft ? { publishedTitle: baseline.publishedTitle, publishedDescription: baseline.publishedDescription }
+            : { publishedTitle: d.title, publishedDescription: doc.body }),
           id: typeof d.uid === 'string' && d.uid.trim() ? d.uid.trim() : makeId('tsk'),
           projectId: proj.id,
           number: fileNum,
@@ -4364,29 +4440,30 @@ export function createBoardFsStore({
           evidences: Array.isArray(d.evidences) ? d.evidences : [],
           notes: notesByIdent.get(ident) ?? [],
           specRev: Number.isInteger(d.specRev) && d.specRev >= 1 ? d.specRev : 1,
-          publishedSpecRev: Number.isInteger(d.publishedSpecRev) && d.publishedSpecRev >= 1 ? d.publishedSpecRev : 1,
+          publishedSpecRev,
           version: Number.isInteger(d.rev) && d.rev >= 1 ? d.rev : 1,
           createdAt: Number.isFinite(d.createdAt) ? d.createdAt : Date.now(),
           updatedAt: Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now(),
           completedAt: Number.isFinite(d.completedAt) ? d.completedAt : null,
         })
         foundAny = true
-      } catch {}
+      } catch (error) {
+        await diagnose(join(tDir, entry.name), error)
+        const previous = previousByIdent.get(ident)
+        if (previous) tasks.push({ ...previous })
+      }
     }
 
     const sessionLinks = {}
-    let sessEntries = []
-    try {
-      sessEntries = await readdir(sessDir, { withFileTypes: true })
-    } catch {}
+    const sessEntries = await readdir(sessDir, { withFileTypes: true })
     for (const entry of sessEntries) {
-      if (!entry.isFile()) continue
       const sessMatch = SESSION_JSON_RE.exec(entry.name)
       if (!sessMatch) continue
       try {
-        const raw = await readFile(join(sessDir, entry.name), 'utf8')
+        const raw = await readDocument(sessDir, entry)
         const parsed = JSON.parse(raw)
-        if (!isRecord(parsed) || typeof parsed.activeTaskId !== 'string' || !parsed.activeTaskId) continue
+        if (isRecord(parsed) && parsed.activeTaskId === null) continue
+        if (!isRecord(parsed) || typeof parsed.activeTaskId !== 'string' || !parsed.activeTaskId) throw new Error('Invalid session binding')
         const sid = typeof parsed.sessionId === 'string' && parsed.sessionId.trim() ? parsed.sessionId.trim() : sessMatch[1]
         sessionLinks[sid] = {
           activeTaskId: parsed.activeTaskId,
@@ -4395,7 +4472,11 @@ export function createBoardFsStore({
           updatedAt: Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(),
         }
         foundAny = true
-      } catch {}
+      } catch (error) {
+        await diagnose(join(sessDir, entry.name), error)
+        const sid = Object.keys(base.sessionLinks).find(key => safePathSegment(key) === sessMatch[1])
+        if (sid) sessionLinks[sid] = base.sessionLinks[sid]
+      }
     }
 
     if (!foundAny) return { foundAny: false, state: base }
@@ -4470,51 +4551,49 @@ export function createBoardFsStore({
   }
 
   const initialize = async domain => {
-    await mkdir(schemaDir, { recursive: true })
-    await mkdir(tasksDir, { recursive: true })
-    await mkdir(routinesDir, { recursive: true })
-    await mkdir(sessionsDir, { recursive: true })
+    await mkdir(root, { recursive: true })
     canonicalRoot = await canonicalizeNearest(root)
+    let hasMigrated = false
+    try {
+      await stat(migratedFile)
+      hasMigrated = true
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
 
+    const saved = normalizeState(domain.global.get())
+    const domainState = withReservedNumbers(saved)
+    const pending = new Set(saved.pendingDiskSync?.paths)
+    if (hasMigrated) {
+      const missing = new Set()
+      for (const dir of ['schema', 'tasks', 'routines', 'sessions']) {
+        try {
+          await stat(canonicalSubdir(dir))
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error
+          missing.add(dir)
+        }
+      }
+      if (missing.size) {
+        for (const path of diskPlan(null, domainState).keys()) {
+          if (missing.has(path.split('/')[0])) pending.add(path)
+        }
+      }
+    }
+    if (pending.size) {
+      await persistState(domain, { ...saved, pendingDiskSync: { rev: saved.rev, paths: [...pending] } }, domainState, { skipDiskSync: true })
+    }
+    for (const dir of [schemaDir, tasksDir, routinesDir, sessionsDir]) await mkdir(dir, { recursive: true })
     await writeFileAtomic(join(canonicalRoot, '_SCHEMA.md'), BOARD_SCHEMA_MD, {
       readOnly: true,
       skipIfUnchanged: true,
       echoSuppressor,
     })
 
-    let hasMigrated = false
-    try {
-      await stat(join(canonicalRoot, '.migrated.json'))
-      hasMigrated = true
-    } catch {}
-
-    const domainState = normalizeState(domain.global.get())
     let activeState = domainState
-
-    if (!hasMigrated) {
-      if (hasDomainData(domainState)) {
-        await syncDiffToDisk(null, domainState)
-        await verifyExportedReadable(domainState)
-        const marker = `${JSON.stringify({
-          version: 1,
-          migratedAt: Date.now(),
-          sourceDomain: 'task_board',
-          itemCount: domainState.tasks.length,
-        }, null, 2)}\n`
-        await writeFileAtomic(join(canonicalRoot, '.migrated.json'), marker, {
-          readOnly: true,
-          skipIfUnchanged: true,
-          echoSuppressor,
-        })
-      } else {
-        const disk = await hydrateFromDisk(domainState)
-        if (disk.foundAny) {
-          activeState = disk.state
-          await domain.global.set(activeState)
-        } else {
-          await syncDiffToDisk(null, domainState)
-        }
-      }
+    if (!hasMigrated && hasDomainData(domainState)) {
+      await syncDiffToDisk(null, domainState)
+      await verifyExportedReadable(domainState)
     } else {
       const disk = await hydrateFromDisk(domainState)
       if (disk.foundAny) {
@@ -4526,6 +4605,15 @@ export function createBoardFsStore({
       } else {
         await syncDiffToDisk(null, domainState)
       }
+    }
+
+    if (!hasMigrated) {
+      const marker = { version: 1, migratedAt: Date.now(), sourceDomain: 'task_board', itemCount: activeState.tasks.length }
+      await writeFileAtomic(migratedFile, `${JSON.stringify(marker, null, 2)}\n`, {
+        readOnly: true,
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
     }
 
     for (const project of activeState.projects) {
@@ -4591,6 +4679,8 @@ export function createBoardFsStore({
     createdLogFile,
     migratedFile,
     initialize,
+    withReservedNumbers,
+    persistState,
     syncDiffToDisk,
     validateWrite,
     commitWrite,

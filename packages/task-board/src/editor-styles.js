@@ -136,7 +136,7 @@ export const EDITOR_CSS = `
 .tbe-slash-badge{flex:none;width:26px;height:26px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);display:inline-flex;align-items:center;justify-content:center}
 .tbe-slash-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
 .tbe-slash-title{font-size:var(--dsw-font-xs-13-font-size);font-weight:500;color:var(--dsw-alias-label-primary)}
-.tbe-slash-desc{font-size:var(--dsw-font-xxxs-11-font-size);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbe-slash-desc{min-width:0;font-size:var(--dsw-font-xxxs-11-font-size);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tbe-slash-kbd{flex:none;font:500 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary);padding:3px 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-1)}
 .tbe-slash-empty{padding:16px 12px;font-size:var(--dsw-font-xxs-12-font-size);color:var(--dsw-alias-label-tertiary);text-align:center}
 

@@ -116,7 +116,10 @@ export function PatchDockPane({
   fetchTaskDiff,
   fetchFilePreview,
   snapshotTaskPatch,
-  onSnapshotCreated,
+  snapBusy = false,
+  retrySnapshotLink,
+  copyToClipboard,
+  patchCoverageText,
   onOpenInSidebar,
   canOpenInSidebar = false,
   onSwitchToChat = null,
@@ -150,7 +153,6 @@ export function PatchDockPane({
   const [error, setError] = React.useState('')
   const [errorCode, setErrorCode] = React.useState('')
   const [data, setData] = React.useState(null)
-  const [snapBusy, setSnapBusy] = React.useState(false)
   const forceRefreshRef = React.useRef(false)
   const prevTargetKeyRef = React.useRef(targetKey)
 
@@ -167,6 +169,7 @@ export function PatchDockPane({
     const explicitRefresh = forceRefreshRef.current
     forceRefreshRef.current = false
     setLoading(true)
+    setData(null)
     setError('')
     setErrorCode('')
 
@@ -194,6 +197,7 @@ export function PatchDockPane({
           displayPath: '',
           repoRoot: diff.repoRoot || diff.cwd || projectCwd || '',
           truncated: Boolean(diff.truncated),
+          coverage: diff.coverage,
           binary: false,
           isGitRepo: Boolean(diff.isGitRepo),
           reason: diff.reason || '',
@@ -245,6 +249,7 @@ export function PatchDockPane({
         displayPath: target.path || absPath,
         repoRoot: target.cwd || projectCwd || '',
         truncated: Boolean(preview.truncated),
+        coverage: preview.coverage || target.coverage,
         binary: Boolean(preview.binary),
         isGitRepo: true,
         reason: '',
@@ -272,31 +277,11 @@ export function PatchDockPane({
     setReloadSeq(n => n + 1)
   }
 
-  const handleSnapshot = async ({ openInSidebar = false } = {}) => {
-    if (snapBusy || typeof snapshotTaskPatch !== 'function') return
-    setSnapBusy(true)
-    try {
-      const effectiveMode = data?.diffMeta?.mode || liveMode || 'auto'
-      const res = await snapshotTaskPatch({
-        taskId: task.id,
-        mode: effectiveMode,
-        base: target?.base || '',
-        sessionId: sessionId || '',
-      })
-      if (res?.created && res.snapshot) {
-        if (openInSidebar && res.snapshot.path && typeof onOpenInSidebar === 'function') {
-          onOpenInSidebar(res.snapshot.path, { sessionId })
-        }
-        onSnapshotCreated?.(res.snapshot, { openInSidebar })
-      } else {
-        showToast?.(t('patchEmptySnapshot'), 'info')
-      }
-    } catch (err) {
-      showToast?.(`${t('patchSnapshotFailed')}: ${err?.message || String(err)}`, 'error')
-    } finally {
-      setSnapBusy(false)
-    }
-  }
+  const handleSnapshot = ({ openInSidebar = false } = {}) => snapshotTaskPatch({
+    mode: data?.diffMeta?.mode || liveMode || 'auto',
+    base: target?.base || '',
+    openInSidebar,
+  })
 
   const handleOpenInSidebar = () => {
     if (typeof onOpenInSidebar !== 'function') return
@@ -319,6 +304,8 @@ export function PatchDockPane({
   }, [onOpenInSidebar, data?.repoRoot, projectCwd, sessionId])
 
   const hasPatchText = Boolean(data?.patch && data.patch.trim())
+  const coverage = data?.coverage
+  const partial = Boolean(coverage?.partial || data?.truncated)
   const diffMeta = data?.diffMeta || null
   const activeDiffMode = diffMeta?.mode || (liveMode === 'branch' ? 'branch' : 'uncommitted')
   const branchSelectable = Boolean(diffMeta?.baseRef)
@@ -350,13 +337,13 @@ export function PatchDockPane({
       },
       t('patchModeBranch'),
       diffMeta.commitsAhead > 0 ? h('span', { className: 'tbd-patch-mode-cnt' }, `+${diffMeta.commitsAhead}`) : null) : null) : null,
-    targetKind === 'live' && typeof snapshotTaskPatch === 'function' ? wrapTip(t('patchSnapshotTip'), h(Button, {
+    targetKind === 'live' && typeof snapshotTaskPatch === 'function' ? wrapTip(t(partial ? 'patchSavePartial' : 'patchSnapshotTip'), h(Button, {
       size: 'sm',
       variant: 'outline',
       disabled: loading || snapBusy || !hasPatchText,
       icon: IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 12 }) : null,
       onClick: () => void handleSnapshot({ openInSidebar: false }),
-    }, snapBusy ? t('patchSnapshotting') : t('patchSnapshotBtn'))) : null,
+    }, snapBusy ? t('patchSnapshotting') : t(partial ? 'patchSavePartial' : 'patchSnapshotBtn'))) : null,
     canOpenCurrentInSidebar ? wrapTip(
       targetKind === 'live' ? t('patchOpenSidebarLiveTip') : t('patchOpenSidebarTip'),
       h('button', {
@@ -402,6 +389,7 @@ export function PatchDockPane({
       if (data && !data.isGitRepo) {
         return data.reason === 'no_workspace' ? t('patchNoWorkspace') : t('patchNotGitRepo')
       }
+      if (partial) return t('patchNoPreview')
       if (activeDiffMode === 'branch') {
         return diffMeta?.baseRef
           ? tf('patchNoBranchDiff', { base: diffMeta.baseRef })
@@ -417,13 +405,31 @@ export function PatchDockPane({
     ? (IconBranchOutlineRegular || IconCompareSplitOutlineRegular)
     : IconCompareSplitOutlineRegular
 
+  const unlinked = target?.unlinked && !task?.links?.some(link => link.kind === 'file' && link.ref === target.path)
+  const recovery = unlinked ? h('div', { className: 'tbd-patch-trunc-bar', role: 'status' },
+    h('div', null, t('patchNotLinked'), ' · ', target.path),
+    (task.links ? task.links.length >= 24 : target.linkError === 'max_links') ? h('div', null, t('patchLinkLimit')) : null,
+    h('div', { className: 'tbd-patch-acts' },
+      h(Button, {
+        size: 'sm', variant: 'outline',
+        onClick: async () => {
+          const copied = await copyToClipboard(target.path)
+          showToast?.(t(copied ? 'linkCopiedPath' : 'opFailed'), copied ? 'ok' : 'error')
+        },
+      }, t('previewCopyPath')),
+      h(Button, {
+        size: 'sm', variant: 'outline', disabled: snapBusy,
+        onClick: () => void retrySnapshotLink(target),
+      }, t('patchRetryLink')))) : null
+
   if (loading && !data) {
     return h('div', { className: 'tbd-patch-pane' },
       h('div', { className: 'tbd-patch-fb-head' },
         h('div', { className: 'tbd-patch-fb-meta' },
           HeaderIcon ? h(HeaderIcon, { size: 13 }) : null,
-          h('span', { className: 'tbd-patch-fb-title' }, target?.title || t('patchTabTitle'))),
+          h('span', { className: 'tbd-patch-fb-title', title: target?.title || t('patchTabTitle') }, target?.title || t('patchTabTitle'))),
         headerActions),
+      recovery,
       h('div', { className: 'tbd-patch-status', role: 'status' }, t('patchLoading')))
   }
 
@@ -432,8 +438,9 @@ export function PatchDockPane({
       h('div', { className: 'tbd-patch-fb-head' },
         h('div', { className: 'tbd-patch-fb-meta' },
           HeaderIcon ? h(HeaderIcon, { size: 13 }) : null,
-          h('span', { className: 'tbd-patch-fb-title' }, target?.title || t('patchTabTitle'))),
+          h('span', { className: 'tbd-patch-fb-title', title: target?.title || t('patchTabTitle') }, target?.title || t('patchTabTitle'))),
         headerActions),
+      recovery,
       h('div', { className: 'tbd-patch-status' },
         h('div', { className: 'tbd-patch-err-box', role: 'alert' },
           IconWarningTriangleOutlineRegular ? h(IconWarningTriangleOutlineRegular, { size: 15 }) : null,
@@ -456,15 +463,51 @@ export function PatchDockPane({
             : null)))
   }
 
+  const partialArchive = targetKind === 'file' && coverage?.partial
+  const fullSourceHint = targetKind === 'live' || partialArchive
+    ? [t('patchWorkspaceSource'), targetKind === 'live' && data?.repoRoot].filter(Boolean).join(' ')
+    : tf('patchFileSource', { path: data?.displayPath })
+  const onOpenFullSource = targetKind === 'github-pr' && target?.url
+    ? () => window.open(target.url, '_blank', 'noopener,noreferrer')
+    : targetKind === 'file' && !partialArchive && canOpenCurrentInSidebar ? handleOpenInSidebar : null
+
+  const renderCoverage = () => {
+    if (!partial) return null
+    const label = coverage?.partial
+      ? [t(partialArchive ? 'patchPartialSnapshot' : 'patchPartialPreview'), patchCoverageText(coverage)]
+      : []
+    if (data?.truncated && (!coverage?.partial || partialArchive)) label.push(t('patchTruncatedHint'))
+    const missing = coverage?.missing || []
+    const reasonLabel = reason => {
+      switch (reason) {
+        case 'size_limit': return t('patchMissing_size_limit')
+        case 'file_limit': return t('patchMissing_file_limit')
+        case 'not_text': return t('patchMissing_not_text')
+        default: return t('patchMissing_unavailable')
+      }
+    }
+    if (missing.length) label.push(...new Set(missing.map(item => reasonLabel(item.reason))))
+    return h('div', { className: 'tbd-patch-trunc-bar', role: 'status' },
+      missing.length ? h('details', null,
+        h('summary', null, label.join(' · ')),
+        h('ul', null, missing.map(({ path, reason }, index) =>
+          h('li', { key: index }, h('code', null, path), ' · ', reasonLabel(reason))))) : label.join(' · '),
+      !bridge?.PatchViewer || !hasPatchText ? h('div', null, fullSourceHint) : null)
+  }
+
   const PatchViewer = bridge?.PatchViewer || null
   if (PatchViewer) {
     return h('div', { className: 'tbd-patch-pane is-viewer' },
+      renderCoverage(),
+      recovery,
       h(PatchViewer, {
         patch: data?.patch || '',
         title: data?.title || target?.title || '',
         subtitle: data?.subtitle || '',
         embedded: true,
-        eof: !data?.truncated,
+        eof: !partial,
+        onOpenFullSource: partial ? onOpenFullSource : null,
+        fullSourceHint: partial ? fullSourceHint : '',
         emptyMessage,
         headerActions,
         onOpenFile: canOpenFileInSidebar ? handleOpenChangedFile : null,
@@ -474,6 +517,8 @@ export function PatchDockPane({
 
   const summaryText = buildPatchSummaryText(data?.summary, tf)
   return h('div', { className: 'tbd-patch-pane is-fallback' },
+    renderCoverage(),
+    recovery,
     h('div', { className: 'tbd-patch-fb-head' },
       h('div', { className: 'tbd-patch-fb-meta' },
         HeaderIcon ? h(HeaderIcon, { size: 13 }) : null,
@@ -481,7 +526,6 @@ export function PatchDockPane({
         data?.subtitle && Tag ? h(Tag, { tone: 'neutral' }, data.subtitle) : null,
         summaryText ? h('span', { className: 'tbd-patch-fb-stat' }, summaryText) : null),
       headerActions),
-    data?.truncated ? h('div', { className: 'tbd-patch-trunc-bar', role: 'status' }, t('patchTruncatedHint')) : null,
     h('div', { className: 'tbd-patch-fb-body' },
       !hasPatchText
         ? h('div', { className: 'tbd-patch-status' }, emptyMessage)
@@ -491,7 +535,7 @@ export function PatchDockPane({
             lang: 'diff',
             diff: true,
             lineNumbers: true,
-            copyLabel: t('mdCopyCode'),
+            copyLabel: t(partial ? 'patchPartialCopy' : 'mdCopyCode'),
             copiedLabel: t('mdCopiedCode'),
             className: 'tbd-patch-code',
           })
@@ -599,7 +643,7 @@ export function TaskPatchStrip({
         }),
       },
       IconCompareSplitOutlineRegular ? h(IconCompareSplitOutlineRegular, { size: 12 }) : null,
-      h('span', { className: 'tbd-patch-chip-txt' }, label))
+      h('span', { className: 'tbd-patch-chip-txt', title: label }, label))
     }),
     hiddenPatchCount > 0 ? h('button', {
       type: 'button',

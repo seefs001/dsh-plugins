@@ -1367,8 +1367,8 @@ window.__ModuleLoader__.load({
           const base = `v${rev?.version ?? '?'} · ${authorText(rev?.author, t)}`
           const rel = formatDiffRelTime(rev?.capturedAt, t)
           return rel
-            ? [h('span', { key: 'b', className: 'mmd-ver-txt' }, base), h('span', { key: 't', className: 'mmd-ver-rel mmd-hide-xs' }, `· ${rel}`)]
-            : [h('span', { key: 'b', className: 'mmd-ver-txt' }, base)]
+            ? [h('span', { key: 'b', className: 'mmd-ver-txt', title: base }, base), h('span', { key: 't', className: 'mmd-ver-rel mmd-hide-xs' }, `· ${rel}`)]
+            : [h('span', { key: 'b', className: 'mmd-ver-txt', title: base }, base)]
         }
 
         const revItems = React.useMemo(

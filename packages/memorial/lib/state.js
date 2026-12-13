@@ -548,6 +548,7 @@ function normalizeAnnotation(raw, index = 0) {
     enabled,
     createdAt,
     updatedAt,
+    ...(state === 'draft' && raw.manualOnly === true ? { manualOnly: true } : {}),
     ...(sentTurn !== undefined ? { sentTurn } : {}),
   }
 }
@@ -825,7 +826,7 @@ export function pendingDraftGroups(state, sessionId) {
     .filter(memorial => !memorial.frozen)
     .map(memorial => ({
       memorial,
-      items: memorial.annotations.filter(a => a.state === 'draft' && a.enabled),
+      items: memorial.annotations.filter(a => a.state === 'draft' && a.enabled && !a.manualOnly),
     }))
     .filter(group => group.items.length > 0)
 }
@@ -1003,7 +1004,7 @@ export function buildDispatchPrompt(memorial, mode, extraNote = '', count = 0, o
 export function markAnnotationsSent(rawState, memorialId, ids, options = {}) {
   const state = normalizeState(rawState)
   const idSet = new Set(Array.isArray(ids) ? ids : [])
-  if (idSet.size === 0) return state
+  if (idSet.size === 0 && !options.dispatch) return state
   let changed = false
   const now = Date.now()
   const nextMemorials = state.memorials.map(m => {
@@ -1011,15 +1012,20 @@ export function markAnnotationsSent(rawState, memorialId, ids, options = {}) {
     let mChanged = false
     const nextAnns = m.annotations.map(a => {
       if (!idSet.has(a.id) || a.state !== 'draft') return a
+      if (options.versions) {
+        if (!a.manualOnly || options.versions.get(a.id) !== a.updatedAt) return a
+      } else if (a.manualOnly) return a
       mChanged = true
+      const sent = { ...a }
+      delete sent.manualOnly
       return {
-        ...a,
+        ...sent,
         state: 'sent',
         updatedAt: now,
         ...(Number.isInteger(options.turn) && options.turn > 0 ? { sentTurn: options.turn } : {}),
       }
     })
-    if (!mChanged) return m
+    if (!mChanged && !options.dispatch) return m
     changed = true
     return {
       ...m,
@@ -1030,6 +1036,38 @@ export function markAnnotationsSent(rawState, memorialId, ids, options = {}) {
   })
   if (!changed) return state
   return pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: nextMemorials })
+}
+
+function reviewConflict(target) {
+  throw new OpError('This memorial changed. Review the latest version before continuing.', 'review_conflict', 409, {
+    memorialId: target.id,
+    currentVersion: target.currentVersion,
+    currentRev: target.rev,
+    currentBoardUpdatedAt: target.board?.updatedAt ?? 0,
+  })
+}
+
+export function assertReviewed(target, expected) {
+  if (expected?.expectedVersion !== target.currentVersion
+    || expected.expectedRev !== target.rev
+    || expected.expectedBoardUpdatedAt !== (target.board?.updatedAt ?? 0)) {
+    reviewConflict(target)
+  }
+}
+
+function checkedPicks(target, selections = target.pickedOptions) {
+  if (!isRecord(selections)) reviewConflict(target)
+  const sections = latestRevisionOf(target)?.sections ?? []
+  const picked = []
+  for (const [key, value] of Object.entries(selections)) {
+    const section = sections.find(s => s.type === 'decision' && s.id === key)
+    if (!section || !(Array.isArray(value) || typeof value === 'string')) reviewConflict(target)
+    const ids = typeof value === 'string' ? [value] : [...new Set(value)]
+    if ((!section.multiSelect && ids.length > 1)
+      || ids.some(id => !section.options.some(option => option.id === id))) reviewConflict(target)
+    if (ids.length) picked.push([key, ids])
+  }
+  return Object.fromEntries(picked)
 }
 
 export function applyOp(rawState, rawOp, opCtx = {}) {
@@ -1216,6 +1254,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
           pinned: false,
           sortOrder: topSortOrderFor(state.memorials, false),
           currentVersion: nextVersion,
+          pickedOptions: {},
           revisions: [...existing.revisions, revision].slice(-MAX_REVISIONS),
           updatedAt: now,
         }
@@ -1303,6 +1342,10 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     let updatedCount = 0
     const nextMemorials = state.memorials.map(m => {
       if (!idSet.has(m.id)) return m
+      if (rawOp.reviewStatus === 'done') {
+        assertReviewed(m, rawOp.expectedById?.[m.id])
+        checkedPicks(m)
+      }
       const clearAwaiting = rawOp.reviewStatus !== 'done' && isAwaitingRevision(m)
       if (m.reviewStatus === rawOp.reviewStatus && !clearAwaiting) return m
       updatedCount += 1
@@ -1345,27 +1388,9 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     if (opCtx.author === 'agent') {
       throw new OpError('Only a human can freeze a memorial', 'forbidden', 403)
     }
-    let nextPicked = target.pickedOptions
-    let pickedChanged = false
-    if (isRecord(rawOp.pickedOptions)) {
-      const merged = { ...target.pickedOptions }
-      for (const [key, value] of Object.entries(rawOp.pickedOptions)) {
-        const cleanKey = clampText(key, 120)
-        if (!cleanKey) continue
-        let ids = []
-        if (Array.isArray(value)) {
-          ids = [...new Set(value.map(v => clampText(v, 120)).filter(Boolean))].slice(0, 10)
-        } else if (typeof value === 'string' && value.trim()) {
-          ids = [clampText(value, 120)]
-        }
-        if (ids.length === 0) delete merged[cleanKey]
-        else merged[cleanKey] = ids
-      }
-      if (JSON.stringify(merged) !== JSON.stringify(target.pickedOptions)) {
-        nextPicked = merged
-        pickedChanged = true
-      }
-    }
+    assertReviewed(target, rawOp)
+    const nextPicked = checkedPicks(target, rawOp.pickedOptions)
+    const pickedChanged = JSON.stringify(nextPicked) !== JSON.stringify(target.pickedOptions)
     const alreadySameVersion = Boolean(target.frozen && target.frozenVersion === target.currentVersion)
     if (alreadySameVersion && target.reviewStatus === 'done' && !target.lastDispatch && !pickedChanged) {
       return { state, result: { memorial: target } }
@@ -1444,6 +1469,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
       rev: nextDocRev(target),
       title: nextTitle,
       currentVersion: version,
+      pickedOptions: {},
       revisions: [...target.revisions, revision].slice(-MAX_REVISIONS),
       updatedAt: now,
     }
@@ -1531,6 +1557,10 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     if (!REVIEW_STATUSES.includes(rawOp.reviewStatus)) {
       throw new OpError(`reviewStatus must be one of ${REVIEW_STATUSES.join(', ')}`)
     }
+    if (rawOp.reviewStatus === 'done') {
+      assertReviewed(target, rawOp)
+      checkedPicks(target)
+    }
     const clearAwaiting = rawOp.reviewStatus !== 'done' && isAwaitingRevision(target)
     const updated = {
       ...target,
@@ -1545,12 +1575,8 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
   if (action === 'set_picked_options') {
     const sectionId = clampText(rawOp.sectionId, 120)
     if (!sectionId) throw new OpError('sectionId is required')
-    const optionIds = Array.isArray(rawOp.optionIds)
-      ? [...new Set(rawOp.optionIds.map(v => clampText(v, 120)).filter(Boolean))].slice(0, 10)
-      : []
-    const nextPicked = { ...target.pickedOptions }
-    if (optionIds.length === 0) delete nextPicked[sectionId]
-    else nextPicked[sectionId] = optionIds
+    assertReviewed(target, rawOp)
+    const nextPicked = checkedPicks(target, { ...target.pickedOptions, [sectionId]: rawOp.optionIds })
     const updated = { ...target, pickedOptions: nextPicked, updatedAt: now }
     return { state: replaceMemorial(updated), result: { memorial: updated } }
   }
@@ -1615,6 +1641,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
       ...(nextShape ? { shape: nextShape } : {}),
       updatedAt: now,
     }
+    delete nextItem.manualOnly
     if (nextImageAnchor) nextItem.imageAnchor = nextImageAnchor
     else delete nextItem.imageAnchor
     const nextAnns = target.annotations.slice()
@@ -1641,6 +1668,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     if (idx < 0) throw new OpError('Annotation not found', 'not_found', 404)
     const prev = target.annotations[idx]
     const nextItem = { ...prev, state: 'draft', enabled: true, updatedAt: now }
+    delete nextItem.manualOnly
     const nextAnns = target.annotations.slice()
     nextAnns[idx] = nextItem
     const updated = { ...target, annotations: nextAnns, updatedAt: now }

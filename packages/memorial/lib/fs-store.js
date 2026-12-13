@@ -1619,6 +1619,7 @@ function buildUpdatedMemorial(existing, parsed, metaCtx = {}) {
       title,
       reviewStatus,
       currentVersion: nextVersion,
+      pickedOptions: {},
       revisions: [...existing.revisions, revisionInput].slice(-MAX_REVISIONS),
       annotations: nextAnnotations,
       ...(board ? { board } : {}),
@@ -1639,6 +1640,22 @@ export function getSettingsMirrorPath(dshHome = getDshHomeDir()) {
 
 export function getMemorialDirPath(memorialId, dshHome = getDshHomeDir()) {
   return join(getMemorialsRoot(dshHome), memorialId)
+}
+
+function memorialReceipt(memorial, previous) {
+  const { id, title, reviewStatus, rev, currentVersion } = memorial
+  const renamed = previous && previous.title !== title
+  const completed = previous && previous.reviewStatus !== 'done' && reviewStatus === 'done'
+  return {
+    id, rev, version: currentVersion,
+    kind: 'memorial',
+    identifier: id,
+    title,
+    reviewStatus,
+    stageName: { 'needs-decision': '待拍板', unread: '未读', done: '已完成' }[reviewStatus],
+    change: !previous ? 'created' : completed ? 'completed' : renamed ? 'renamed' : 'updated',
+    ...(renamed ? { renamedFrom: previous.title } : {}),
+  }
 }
 
 export function createMemorialFsStore({ readState, mutate, logger, dshHome = getDshHomeDir() }) {
@@ -2048,7 +2065,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
         ok: true,
         canonicalPath: targetCanonical,
         normalizedText,
-        receipt: { id: memId, rev: 1, version: 1 },
+        receipt: memorialReceipt(memorial),
         staged: { kind: 'create_brief', memorial },
       }
     }
@@ -2135,7 +2152,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
         ok: true,
         canonicalPath: info.canonicalTarget,
         normalizedText,
-        receipt: { id: updated.id, rev: updated.rev, version: updated.currentVersion },
+        receipt: memorialReceipt(updated, existing),
         staged: {
           kind: 'update_brief',
           memorial: updated,
@@ -2193,7 +2210,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
         canonicalPath: info.canonicalTarget,
         normalizedText,
         receipt: {
-          id: existing.id,
+          ...memorialReceipt(existing, existing),
           boardUpdatedAt: check.board.updatedAt,
           nodeCount: check.board.nodes.length,
         },
@@ -2283,10 +2300,11 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
         }
       }, { changePath: targetPath })
       await clearErrorSidecar(targetPath)
-      return { ok: true, receipt: { id: created.id, rev: created.rev, version: created.currentVersion } }
+      return { ok: true, receipt: memorialReceipt(created) }
     }
 
     if (staged.kind === 'update_brief') {
+      let receipt
       let conflictErr = null
       await mutate(async current => {
         const live = findMemorial(current, staged.memorial.id)
@@ -2340,6 +2358,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
           return { state: current, result: null }
         }
         const now = Date.now()
+        receipt = memorialReceipt(staged.memorial, live)
         const addressedSet = new Set(staged.addressedIds ?? [])
         const isAgentRevision = staged.memorial.revisions.at(-1)?.author === 'agent'
         const others = current.memorials.filter(m => m.id !== staged.memorial.id)
@@ -2355,7 +2374,6 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
             ...staged.memorial,
             pinned: m.pinned,
             sortOrder: nextSortOrder,
-            pickedOptions: m.pickedOptions,
             frozen: Boolean(m.frozen),
             frozenAt: m.frozenAt ?? null,
             frozenVersion: m.frozenVersion ?? null,
@@ -2372,10 +2390,11 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
       }, { changePath: targetPath })
       if (conflictErr) return conflictErr
       await clearErrorSidecar(targetPath)
-      return { ok: true, receipt: { id: staged.memorial.id, rev: staged.memorial.rev, version: staged.memorial.currentVersion } }
+      return { ok: true, receipt }
     }
 
     if (staged.kind === 'update_board') {
+      let receipt
       let conflictErr = null
       await mutate(async current => {
         const target = findMemorial(current, staged.memorialId)
@@ -2441,6 +2460,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
           ...(boardPath ? { boardPath } : {}),
           updatedAt: Date.now(),
         }
+        receipt = memorialReceipt(updated, target)
         return {
           state: pruneState({
             ...current,
@@ -2455,7 +2475,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
       return {
         ok: true,
         receipt: {
-          id: staged.memorialId,
+          ...receipt,
           boardUpdatedAt: staged.board.updatedAt,
           nodeCount: staged.board.nodes.length,
         },

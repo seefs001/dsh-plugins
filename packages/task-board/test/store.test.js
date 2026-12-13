@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createBoardFsStore, parseFrontmatterDoc, serializeTaskMd } from '../lib/fs-store.js'
 import {
   ACK_RUNTIME_PATH,
   OP_PATH,
@@ -8,12 +11,16 @@ import {
   SOURCE_KIND,
   START_SESSION_PATH,
   STATE_PATH,
+  TASK_BOARD_BRIDGE_KEY,
   WRITE_TOOL,
   apply,
 } from '../lib/index.js'
 import {
   DOMAIN_SPEC,
+  MAX_CLOSED_TASKS,
   OpError,
+  normalizeState,
+  pruneState,
   applyOp,
   createInitialState,
   findTaskIds,
@@ -463,6 +470,112 @@ test('tasks and subtasks lifecycle enforces identifiers, optimistic 409 conflict
   ].join('\n')
   const matches = findTaskIds(sampleText, ['PAY', 'TASK'])
   assert.deepEqual(matches.map(m => m.identifier), ['PAY-1', 'PAY-2', 'TASK-1'])
+  assert.deepEqual(findTaskIds('A-1 ABC_12345678-2 ABC_123456789-3', ['A', 'ABC_12345678', 'ABC_123456789'])
+    .map(m => m.identifier), ['ABC_12345678-2'])
+
+  const gated = applyOp(state, {
+    action: 'update_project', projectId: payProject.id, requiredEvidences: ['check'],
+  }).state
+  const completed = { title: 'Needs proof', statusId: 'stg_done', projectId: payProject.id }
+  for (const op of [{ action: 'create_task', ...completed }, { action: 'bulk_create', items: [completed] }]) {
+    assert.throws(() => applyOp(gated, op, { enforceEvidenceGate: true }), { code: 'missing_evidences' })
+  }
+
+  const chain = Array.from({ length: 70 }, (_, i) => ({
+    ...parentTask, id: 'node' + i, number: i + 1, parentTaskId: i ? 'node' + (i - 1) : null,
+  }))
+  const deep = { ...state, tasks: chain }
+  assert.throws(() => applyOp(deep, { action: 'update_task', taskId: 'node0', parentTaskId: 'node69' }), { code: 'invalid_parent' })
+  chain[0].parentTaskId = 'node69'
+  assert.equal(normalizeState(deep).tasks[0].parentTaskId, null)
+
+  const cancelled = { ...parentTask, statusId: 'stg_cancelled', completedAt: 1 }
+  const closed = Array.from({ length: MAX_CLOSED_TASKS }, (_, i) => ({
+    ...parentTask, id: 'closed' + i, statusId: 'stg_done', completedAt: 2 + i,
+  }))
+  const pruned = pruneState({ ...state, tasks: [cancelled, ...closed, { ...childTask, dependsOn: [cancelled.id] }] })
+  assert.ok(pruned.tasks.includes(cancelled))
+  assert.deepEqual(pruned.tasks.at(-1).dependsOn, [cancelled.id])
+
+  const bound = applyOp(state, {
+    action: 'create_task', title: 'Published', description: 'First line\n---\nLast line', sessionId: 'sess-1', sessionTitle: 'Original session',
+  })
+  const draft = applyOp(bound.state, { action: 'update_task', taskId: bound.result.task.id, title: 'Unpublished', description: 'Rewritten' })
+  const saved = parseFrontmatterDoc(serializeTaskMd(draft.state, draft.result.task))
+  assert.equal(saved.data.publishedTitle, 'Published')
+  assert.equal(saved.data.publishedDescription, 'First line\n---\nLast line')
+  assert.equal(saved.data.sessionTitles['sess-1'], 'Original session')
+})
+
+test('board files reserve numbers, recheck live graphs and notes, and recover pending revisions', async () => {
+  const dshHome = await mkdtemp(join(import.meta.dirname, '.board-fixture-'))
+  let saved = createInitialState()
+  const domain = { global: { get: () => saved, set: value => { saved = normalizeState(value) } } }
+  let store
+  const readState = () => store.withReservedNumbers(saved)
+  const mutateState = async (fn, opts) => {
+    const current = readState()
+    const result = await fn(current)
+    if (result.state !== current) await store.persistState(domain, saved, result.state, opts)
+    return result
+  }
+  const web = op => mutateState(state => applyOp(state, op))
+  const restart = async () => {
+    await store?.dispose()
+    store = createBoardFsStore({ dshHome, readState, mutateState })
+    await store.initialize(domain)
+  }
+  const validate = async (name, afterText) => {
+    const result = await store.validateWrite({ path: join(store.tasksDir, name), afterText })
+    assert.equal(result.ok, true, JSON.stringify(result.error))
+    return result
+  }
+  try {
+    await restart()
+    const file = await validate('new-file.md', '---\ntitle: File\n---\n')
+    const browser = await web({ action: 'create_task', title: 'Web', description: 'First', sessionId: 'sess-1' })
+    assert.equal(browser.result.identifier, 'TASK-2')
+    const committed = await store.commitWrite({ validation: file })
+    assert.equal(committed.receipt.identifier, 'TASK-1')
+    assert.equal(committed.receipt.title, 'File')
+    assert.equal(committed.receipt.change, 'created')
+
+    const first = saved.tasks.find(t => t.number === 1)
+    const reparent = await validate('TASK-1.md', serializeTaskMd(saved, { ...first, parentTaskId: browser.result.task.id }))
+    await web({ action: 'update_task', taskId: 'TASK-2', parentTaskId: first.id })
+    const cycle = await store.commitWrite({ validation: reparent })
+    assert.equal(cycle.error.field, 'parent')
+
+    const notes = await validate('TASK-1.notes.jsonl', '')
+    await web({ action: 'add_note', taskId: first.id, body: 'Concurrent note' })
+    const collision = await store.commitWrite({ validation: notes })
+    assert.equal(collision.error.code, 'rev_conflict')
+    assert.match(await readFile(join(store.tasksDir, 'TASK-1.notes.jsonl'), 'utf8'), /Concurrent note/)
+
+    const path = join(store.tasksDir, 'TASK-2.md')
+    await rename(path, path + '.old')
+    await mkdir(path)
+    await assert.rejects(web({ action: 'update_task', taskId: 'TASK-2', title: 'Draft', description: 'Changed' }), { code: 'disk_sync_pending' })
+    assert.equal(saved.pendingDiskSync.rev, saved.rev)
+    await store.dispose()
+    await rmdir(path)
+    await rename(path + '.old', path)
+    await restart()
+    const task = saved.tasks.find(t => t.number === 2)
+    assert.equal(saved.pendingDiskSync, undefined)
+    assert.equal(task.title, 'Draft')
+    assert.equal(task.publishedTitle, 'Web')
+    assert.equal(task.publishedDescription, 'First')
+    assert.match(await readFile(path, 'utf8'), /title: Draft/)
+    await store.dispose()
+    await writeFile(path, '---\nmalformed')
+    await restart()
+    assert.equal(saved.tasks.length, 2)
+    assert.equal(saved.tasks.find(t => t.number === 2).title, 'Draft')
+  } finally {
+    await store?.dispose()
+    await rm(dshHome, { recursive: true, force: true })
+  }
 })
 
 test('host HTTP routes enforce owner auth, serialize ops, resolve session context, and support sinceRev & start-session', async () => {
@@ -547,6 +660,8 @@ test('host HTTP routes enforce owner auth, serialize ops, resolve session contex
     })
     assert.equal(brief.statusCode, 200)
     assert.equal(brief.json.ok, true)
+    assert.equal(brief.json.worktreeCreated, true)
+    assert.equal(brief.json.cwd, host.createdWorktrees[0].path)
     assert.match(brief.json.sessionId, /^session-/)
     assert.equal(host.createdWorktrees.length, 1)
     assert.equal(host.createdWorktrees[0].name, 'feat/api-route')
@@ -559,6 +674,7 @@ test('host HTTP routes enforce owner auth, serialize ops, resolve session contex
     assert.match(host.prompts[0].payload.content[0].text, new RegExp(taskOneIdent))
     const movedTaskOne = brief.json.state.tasks.find(t => t.id === taskOneId)
     assert.equal(movedTaskOne.statusId, 'stg_progress')
+    assert.equal(movedTaskOne.sessionTitles[brief.json.sessionId], host.renamedSessions.at(-1).title)
     assert.equal(brief.json.state.sessionLinks[brief.json.sessionId].activeTaskId, taskOneId)
 
     const blank = await host.invokeHttp(START_SESSION_PATH, {
@@ -571,6 +687,73 @@ test('host HTTP routes enforce owner auth, serialize ops, resolve session contex
     const untouchedTaskTwo = blank.json.state.tasks.find(t => t.id === taskTwoId)
     assert.equal(untouchedTaskTwo.statusId, 'stg_todo')
     assert.equal(blank.json.state.sessionLinks[blank.json.sessionId].activeTaskId, taskTwoId)
+
+    const board = globalThis[TASK_BOARD_BRIDGE_KEY]
+    const start = options => host.invokeHttp(START_SESSION_PATH, {
+      method: 'POST',
+      body: { taskId: taskTwoId, dispatchedBy: 'desk', lang: 'zh', ...options },
+    })
+    const checkCleaned = () => {
+      const { sessionId } = host.createdSessions.at(-1)
+      assert.deepEqual(host.archivedSessions.at(-1), { sessionId, stopActivity: true })
+      assert.equal(board.getDispatchMeta(sessionId), null)
+      assert.equal(host.getStored().sessionLinks[sessionId], undefined)
+      assert.ok(!host.getStored().tasks.some(t => t.sessionIds.includes(sessionId)))
+    }
+    const worktrees = host.ctx.get('worktrees')
+    const createTree = worktrees.create
+    worktrees.create = undefined
+    assert.equal((await start({ useWorktree: true })).json.code, 'worktree_error')
+    assert.equal((await start({ roleId: 'developer' })).json.code, 'role_error')
+    assert.equal(host.createdSessions.length, 2)
+    const roles = Symbol.for('dsh-plugins.roles.v1')
+    globalThis[roles] = { async assignSessionRole() { throw new Error('Role no longer exists') } }
+    try {
+      assert.equal((await start({ roleId: 'developer' })).json.code, 'role_error')
+      checkCleaned()
+    } finally {
+      delete globalThis[roles]
+    }
+
+    worktrees.create = async (agent, opts) => {
+      await board.runOp({ action: 'update_project', projectId: alphaProject.id, cwd: '/repo/other' })
+      return createTree(agent, opts)
+    }
+    const changed = await start({ useWorktree: true })
+    assert.equal(changed.json.code, 'launch_context_changed')
+    checkCleaned()
+    assert.equal(host.prompts.length, 1)
+
+    host.ctx.sessionController.prompt = async () => { throw new Error('Prompt failed') }
+    assert.equal((await start()).statusCode, 500)
+    checkCleaned()
+    assert.equal(host.getStored().tasks.find(t => t.id === taskTwoId).statusId, 'stg_todo')
+
+    host.ctx.sessionController.prompt = async () => {
+      await board.runOp({ action: 'update_task', taskId: taskTwoId, title: 'Edited during launch' })
+      throw new Error('Prompt failed')
+    }
+    assert.equal((await start()).json.stagePreserved, true)
+    checkCleaned()
+    assert.equal(host.getStored().tasks.find(t => t.id === taskTwoId).statusId, 'stg_progress')
+
+    await board.runOp({ action: 'move_task', taskId: taskTwoId, statusId: 'stg_todo' })
+    host.ctx.sessionController.prompt = async () => {
+      await board.runOp({ action: 'move_task', taskId: taskTwoId, statusId: 'stg_review' })
+      throw new Error('Prompt failed')
+    }
+    const preserved = await start()
+    assert.equal(preserved.json.stagePreserved, true)
+    assert.match(preserved.json.message, /启动失败，阶段已保留/)
+    checkCleaned()
+    assert.equal(host.getStored().tasks.find(t => t.id === taskTwoId).statusId, 'stg_review')
+
+    worktrees.create = async (agent, opts) => {
+      await board.runOp({ action: 'delete_task', taskId: taskTwoId })
+      return createTree(agent, opts)
+    }
+    assert.equal((await start({ useWorktree: true })).statusCode, 404)
+    checkCleaned()
   } finally {
     await host.dispose()
   }
