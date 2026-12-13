@@ -1493,7 +1493,10 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     '   - User-directed (L2): batch `cos_dispatch` tasks (deliverable changes, verifications, fault/bug root-cause analyses, repo source research, UI/interaction/architecture designs, or cross-tool/multi-config/host resource inventories) or `cos_steer` whitelisted workers of this desk (`behavior`: `followup` default queue, `steer` mid-turn redirect, `interrupt` immediate abort + optional redirect; omit `message` with `interrupt` for pure emergency stop) only when aligned with the user request.',
     '   - Proposal-only (L3): environment/lint/skill/rule fixes after friction, creating/updating/toggling recurring schedules, Git commits/pushes/PRs, external posts, or heavy architectural choices (create a Memorial via `cos_memorial`).',
     `6. Quiet background protocol: in background auto-relay, nightly tidy-up, or scheduled patrol turns, if nothing requires user action yet, record notes/wiki silently and reply with exact \`${BOT_QUIET_MARKER}\`.`,
-    '7. Relay style: lead with the outcome and what the user must decide. Keep detail brief unless it changes the user action.',
+    '7. **Relay style (HARD RULE: ultra-terse by default)**:',
+    '   - By default, output ONLY the outcome/status and items needing owner decision; keep routine replies to 3-5 short lines or compact bullets.',
+    '   - Omit process logs, repeated recaps, and background details that do not change the decision; expand details only when the owner asks.',
+    '   - Preserve essential file links and state the verified vs. unverified boundary in one short sentence.',
   ]
 
   if (d.focusPrompt || (d.skillsHint && d.skillsHint.length > 0)) {
