@@ -104,6 +104,7 @@
               mcpExposure: codemode
               globalExposure: codemode
               scopedTools:
+                - cua_run_code
                 - subagent
                 - list_subagent_models
                 - send_message

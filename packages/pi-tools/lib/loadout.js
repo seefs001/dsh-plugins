@@ -1,3 +1,4 @@
+import { HOST_PROMPT, isPluginSection } from './prompt-policy.js'
 import { emptyState } from './state.js'
 import { isMcpInputSchemaDeclarable, mcpServerSummary, prepareArguments, toToolExposure } from './pi.js'
 import { DEFAULT_EXCLUDED_GLOBAL_TOOLS, scopeOf, scopeChainOf } from './harness.js'
@@ -9,6 +10,7 @@ export { INTERNAL_PREFIX }
 export const RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
 const PI_NAMES = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search'])
 const RESERVED_ROOT_NAME = 'run_code'
+export const isDirectOnly = name => name === 'codemode' || name === 'tool_search' || name === HOST_PROMPT.cuaTool
 
 function isContextActive(ctx) {
   const fiber = ctx?.fiber
@@ -63,46 +65,6 @@ export function withToolNameGuidance(result, callable) {
   return { ...result, content: [...result.content, { type: 'text', text }] }
 }
 
-const PI_SUPPRESSED_SECTION_EXACT = new Set([
-  'harness:identity',
-  'harness:source',
-  // external: DSH harness-dev-context registers the Web GUI surface guidance under app:web-surface
-  'app:web-surface',
-  'deployment:persona-prefix',
-  'deployment:persona-suffix',
-  'mcp-resource-servers',
-  'context:file-reference',
-  'ui:deliverable-file-references',
-])
-
-const PI_SUPPRESSED_SECTION_PREFIXES = [
-  'harness:',
-  'deployment:',
-  'tool:',
-  'tools:',
-  'mcp:',
-  'context:',
-  'ui:',
-  'app:',
-  'web:',
-  'computer-use:',
-  'browser-use:',
-  'cua:',
-  'timeline:',
-  'team:',
-]
-
-const PI_PRESERVED_SECTIONS = new Set([
-  'tool:structured_output',
-])
-
-function isPiSuppressedSection(name) {
-  if (typeof name !== 'string' || !name) return false
-  if (PI_PRESERVED_SECTIONS.has(name)) return false
-  if (PI_SUPPRESSED_SECTION_EXACT.has(name)) return true
-  return PI_SUPPRESSED_SECTION_PREFIXES.some(prefix => name.startsWith(prefix))
-}
-
 export class PiLoadout {
   constructor(ctx, config, state, definitions, selection) {
     this.ctx = ctx
@@ -146,7 +108,13 @@ export class PiLoadout {
       const presentation = await next()
       if (context.scope && !context.signal?.aborted && !this.disposed) {
         this.captureNamespaces(context.scope, presentation.sections)
-        presentation.sections = presentation.sections.filter(section => section.retire || !isPiSuppressedSection(section.name))
+        presentation.sections = presentation.sections.filter(({ name, retire }) => {
+          if (retire) return true
+          if (name !== HOST_PROMPT.cuaSection) return isPluginSection(name)
+          const tool = this.liveDefinition(HOST_PROMPT.cuaTool, context.scope, context.toolStep)
+          if (!tool) return false
+          return context.toolStep ? context.toolStep.declares(tool) : this.isDirect(tool, context.scope)
+        })
       }
       return presentation
     })
@@ -185,6 +153,7 @@ export class PiLoadout {
     ctx.tools.guard(exec => {
       const { name, agent, toolStep } = exec
       if (this.isAcpExecution(agent, toolStep)) return undefined
+      if (exec.parent && name === 'cua' && this.liveDefinition(HOST_PROMPT.cuaTool, agent, toolStep)) return undefined
       const tool = this.liveDefinition(name, agent, toolStep)
       if (tool) {
         if (!exec.parent && this.isCodemodeOnly(name, agent, tool, toolStep)) {
@@ -244,6 +213,7 @@ export class PiLoadout {
     const selected = state?.tools ?? null
     if (selected !== null) {
       if (selected.includes(name)) return true
+      if (name === HOST_PROMPT.cuaTool) return false
       return this.agentScoped(name) && !this.knownCatalogNames().has(name) && this.defaultEnabled(name, state?.agentPreset)
     }
     return this.defaultEnabled(name, state?.agentPreset)
@@ -393,7 +363,7 @@ export class PiLoadout {
 
   callableDefinitions(scope, toolStep) {
     return this.rawDefinitions(scope, toolStep).filter(tool =>
-      tool.name !== 'codemode' && tool.name !== 'tool_search' && this.enabled(tool.name, scope, toolStep),
+      !isDirectOnly(tool.name) && this.enabled(tool.name, scope, toolStep),
     )
   }
 
@@ -667,7 +637,7 @@ export class PiLoadout {
   callable(definitions, scope, toolStep) {
     const result = new Map()
     for (const definition of definitions) {
-      if (definition.name === 'codemode' || definition.name === 'tool_search') continue
+      if (isDirectOnly(definition.name)) continue
       if (!this.isAllowedTool(definition.name)) continue
       const structured = this.ownNames.has(definition.name) ? this.outputs.get(definition.name) : definition.output?.schema
       result.set(definition.name, {

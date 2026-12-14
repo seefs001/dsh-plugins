@@ -58,6 +58,8 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 - **Phase 4 软退役工具**：已迁入 DSH-FS 的 15 个 CRUD/查询工具（`board_read`、`board_write`、`memorial_submit`、`memorial_read`、`memorial_board`、`roles`、`canvas_write`、`canvas_state`、`session_groups`、`model_favorites`、`cheat_sheet`、`paseo_hub`、`paseo_hub_write`、`list_providers`、`read_agent_result`）已同时放入 `optInTools` 与 `codemodeTools`，默认关闭以精简工具集；如需回退可在会话 **Tools** 选择器勾选并在 `codemode` 内调用。
 - **上下文压缩**：内置 `compaction-basic`（可通过 `DSH_PI_SUMMARY_PROVIDER` / `DSH_PI_SUMMARY_MODEL` 指定摘要模型）。
 
+在 DSH 0.3.0-rc.2 的「插件 → 内置插件配置」中开启 Computer Use 后，`pi` 预设直接提供宿主的 `cua_run_code`。如果会话已指定工具清单，需要在清单中勾选它。取消勾选后，模型也不会收到宿主的桌面操作说明。桌面程序在宿主的 TypeScript 环境执行，不在 MoeJS `codemode` 中执行；应用授权仍由宿主管理。
+
 ### 4. 会话工具选择器与 MCP
 
 在空白 `pi` 会话中点击 **工具** 打开选择器。第一轮开始后，当前对话的工具选择会锁定。

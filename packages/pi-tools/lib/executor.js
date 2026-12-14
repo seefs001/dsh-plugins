@@ -1,7 +1,8 @@
 import { ToolExecutionPipeline, ToolNotFoundError, scopeTarget } from './harness.js'
 import { createToolSearchToolDefinition, invoke, prepareArguments } from './pi.js'
 import { borrowRunnerPool } from './moe-runner.js'
-import { toolAccessor, withToolNameGuidance } from './loadout.js'
+import { isDirectOnly, toolAccessor, withToolNameGuidance } from './loadout.js'
+import { HOST_PROMPT } from './prompt-policy.js'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { MAX_PERSISTED_VALUE_BYTES, jsonByteLength } from './state.js'
 import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
@@ -143,7 +144,7 @@ export class PiExecutor {
     this.nestedPipeline = new ToolExecutionPipeline(ctx, {
       get: (name, scope, toolStep) => this.nestedDefinition(name, scope, toolStep),
       reject: ({ name, agent, toolStep }) => {
-        if (name === 'codemode' || name === 'tool_search') {
+        if (isDirectOnly(name)) {
           return new ToolNotFoundError(name, this.loadout.callableDefinitions(agent, toolStep).map(tool => tool.name))
         }
         if (toolStep && this.loadout.enabled(name, agent, toolStep) && !this.loadout.liveDefinition(name, agent, toolStep)) {
@@ -175,7 +176,7 @@ export class PiExecutor {
   }
 
   withDescription(tool, description) {
-    if (description === undefined || description === tool.description) return tool
+    if (tool.name === HOST_PROMPT.cuaTool || description === undefined || description === tool.description) return tool
     let variants = this.describedCache.get(tool)
     if (!variants) {
       variants = new Map()
@@ -233,7 +234,7 @@ export class PiExecutor {
   }
 
   nestedDefinition(name, scope, toolStep) {
-    if (name === 'codemode' || name === 'tool_search') return undefined
+    if (isDirectOnly(name)) return undefined
     const live = this.loadout.liveDefinition(name, scope, toolStep)
     return live && this.wrapNestedTool(live)
   }

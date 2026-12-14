@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { RpcError } from './transport.js'
+import { HOST_PROMPT } from './prompt-policy.js'
 
 const MCP_TOOL_PREFIX = 'mcp__'
 export const MCP_PROXY_SERVER_NAME = 'dsh_mcp'
@@ -366,6 +367,7 @@ function visibleDefinitions(ctx, caller) {
       if (!Array.isArray(unscoped) || unscoped.length === 0) return list
       const merged = new Map(list.map(def => [def?.name, def]))
       for (const def of unscoped) {
+        if (def?.name === HOST_PROMPT.cuaTool) continue
         if (typeof def?.name === 'string' && !merged.has(def.name)) merged.set(def.name, def)
       }
       return [...merged.values()]
@@ -474,6 +476,39 @@ function findForwardedDefinition(ctx, serverName, toolName, caller) {
   return null
 }
 
+export function cuaBridgeInstruction(ctx, agent, mcp) {
+  if (!mcp.forwardedServers.includes(HOST_TOOLS_SERVER_NAME)) return
+  const direct = mcp.servers.includes(HOST_TOOLS_SERVER_NAME)
+  if (!direct && !mcp.servers.includes(MCP_PROXY_SERVER_NAME)) return
+  if (!ctx.get('tools')?.get(HOST_PROMPT.cuaTool, agent)) return
+  return direct
+    ? 'Call cua_run_code directly on the dsh_tools MCP server, not through codemode.'
+    : 'Use dsh_mcp.call_tool({server: "dsh_tools", tool: "cua_run_code", arguments: {code, description}}), not codemode.'
+}
+
+async function callCuaProgram(ctx, agent, id, args, signal) {
+  if (!agent) return errorToolResult('Computer Use needs an active DSH session.')
+  const batch = await ctx.agents.withInitiator(agent, () => ctx.get('tools').execute({
+    calls: [{ type: 'tool-call', id, name: HOST_PROMPT.cuaTool, arguments: JSON.stringify(args) }],
+    agent,
+    signal,
+  }))
+  const { result } = batch.results[0]
+  const content = []
+  for (const block of [...result.content, ...batch.additionalContexts.flatMap(message => message.content)]) {
+    if (block.type !== 'image') {
+      content.push(block.type === 'text' ? block : { type: 'text', text: `[${block.type} content omitted]` })
+      continue
+    }
+    const target = ctx.get('cuaPrograms')?.screenshotRequestTarget(block.attachment)
+    const image = target
+      ? await ctx.attachments.readImageRequest(block.attachment, target, signal)
+      : await ctx.attachments.readImage(block.attachment, signal)
+    content.push({ type: 'image', data: Buffer.from(image.data).toString('base64'), mimeType: image.mediaType ?? image.ref.mediaType })
+  }
+  return result.isError ? { isError: true, content } : { content }
+}
+
 function sanitizeMcpContentBlock(block) {
   if (!isPlainObject(block)) {
     return { type: 'text', text: typeof block === 'string' ? block : JSON.stringify(block) }
@@ -565,6 +600,9 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
   const argsObj = isPlainObject(toolArgs) ? toolArgs : {}
   const callId = `acp_mcp_${randomBytes(8).toString('hex')}`
   const execSignal = signal ?? new AbortController().signal
+  if (serverName === HOST_TOOLS_SERVER_NAME && toolName === HOST_PROMPT.cuaTool) {
+    return callCuaProgram(ctx, caller, callId, argsObj, execSignal)
+  }
   const exec = {
     callId,
     rootCallId: callId,
@@ -689,6 +727,7 @@ function collectCodemodeExternalTools(ctx, caller, excludedNames = new Set()) {
   for (const server of servers) {
     const isHostServer = server === HOST_TOOLS_SERVER_NAME
     for (const item of listForwardedMcpTools(ctx, server, caller)) {
+      if (isHostServer && item.name === HOST_PROMPT.cuaTool) continue
       const name = isHostServer
         ? item.name
         : `${MCP_TOOL_PREFIX}${server}__${item.name}`

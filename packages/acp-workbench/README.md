@@ -74,6 +74,8 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 
 ## 上下文交接与恢复
 
+- **原生 Computer Use**：在 DSH 0.3.0-rc.2 中开启后，外部 CLI 通过已有的 `dsh_tools` 或 `dsh_mcp` 代理调用当前 Agent 的 `cua_run_code`。连接接受桥接、提供方允许转发 `dsh_tools` 且工具可用时，工作台随会话指令发送宿主的桌面操作说明。工具或桥接失效后，下次交接会撤回已发送的说明。调用走 DSH 原生执行与审批流程，截图按 MCP 图片返回，不经 MoeJS `codemode`，也不另启 `cua-mcp` 进程。
+
 - **DSH-FS v2 集成**：连接 ACP 会话前自动创建并按 CLI 能力透传 `additionalDirectories`（`~/.dsh/fs`、`~/.dsh/ro`、`<mainRepoRoot>/.dsh`、`~/.dsh/run/<sessionId>`），在首轮有真实唤醒消息时通过 `user` `snapshot` 注入一次 `<dsh-fs>` 静态路由（兼容忽略 `systemPromptAppend` 的 Claude Code 与 Codex）；嵌套 worktree 通过 `git rev-parse --git-common-dir` 锚定主仓根路径。提供方配置（`providers/<providerId>.yaml`，严禁开放可写以防 CLI 命令注入）、内置模板（`templates.json`）、手动刷新的配额缓存（`usage.json`）与子代理协作树（`tree.json`、`<name>/{status.json,result.md,trace.jsonl}`）单向只读导出至 `~/.dsh/ro/acp/` 与 `~/.dsh/run/<rootSessionId>/view/agents/`（永不反向加载）。已由 DSH-FS 替代的旧 CRUD 工具默认从 `dsh_mcp` 隐藏，设置 `DSH_ACP_EXPOSE_RETIRED_TOOLS=1` 可临时恢复。
 - **提示过滤与辅助补全回退**：转发给外部 CLI 时会自动跳过 DSH 宿主专属的 `skill` 目录提醒，并将重复包含 JSON 与 `rendered_markdown` 的 Nowledge Mem 上下文快照折叠为 Markdown 正文；当第三方功能（如 `@deepseek-ai/dsh-timeline` 周期摘要）向 `acp-*` 路由发起带 `purpose` 的辅助补全请求时，可通过 `config.utilityProvider` / `config.utilityModel` / `config.utilityReasoningEffort`（或环境变量 `DSH_ACP_UTILITY_PROVIDER` / `DSH_ACP_UTILITY_MODEL` / `DSH_ACP_UTILITY_EFFORT`）透明回退到普通文本模型。
 - 每个 DSH 会话与每个 ACP 提供方一一绑定；会话分叉会建立新的远端上下文。

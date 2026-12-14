@@ -120,6 +120,12 @@ const SHARED_SYMBOL_PARITY = [
     functions: ['hashMenuBus', 'detectHash'],
   },
   {
+    scope: 'Pi and ACP host prompt policy',
+    files: ['packages/pi-tools/lib/prompt-policy.js', 'packages/acp-workbench/lib/prompt-policy.js'],
+    consts: ['HOST_PROMPT'],
+    functions: ['isPluginSection'],
+  },
+  {
     scope: 'pi-ai request transforms',
     files: [
       'packages/pi-tools/lib/pi-ai-hook.js',

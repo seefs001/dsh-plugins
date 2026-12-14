@@ -8,6 +8,8 @@ import { connectionNotices } from './notices.js'
 import { classifyCancelCause, formatErrorMessage } from './activity.js'
 import { installContinuations } from './continuations.js'
 import { DelegationHub } from './delegation.js'
+import { cuaBridgeInstruction } from './mcp-bridge.js'
+import { HOST_PROMPT, isPluginSection } from './prompt-policy.js'
 import { streamUtilityRequest } from './utility-stream.js'
 import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, estimateStepUsage, isPerTurnUsage, promptResultUsage, reconcileFinalStepUsage, toDshTokenUsage } from './usage.js'
 import {
@@ -535,46 +537,8 @@ function looksLikeTextAttachment(attachment) {
   return TEXT_FILE_EXTS.has(ext)
 }
 
-const CLI_OWNED_SYSTEM_SECTION_EXACT = new Set([
-  'harness:identity',
-  'harness:source',
-  // external: DSH harness-dev-context registers app:web-surface; forwarding it in Antigravity systemPrompt.append triggers upstream HTTP 429 loops
-  'app:web-surface',
-  'deployment:persona-prefix',
-  'deployment:persona-suffix',
-  'mcp-resource-servers',
-  'context:file-reference',
-  'ui:deliverable-file-references',
-])
-
-const CLI_OWNED_SYSTEM_SECTION_PREFIXES = [
-  'harness:',
-  'deployment:',
-  'pi-tools:',
-  'tool:',
-  'tools:',
-  'mcp:',
-  'plan:',
-  'team:',
-  'context:',
-  'ui:',
-  'app:',
-  'web:',
-  'computer-use:',
-  'browser-use:',
-  'cua:',
-  'timeline:',
-]
-
-const PLUGIN_PASSTHROUGH_SECTIONS = new Set([
-  'tool:structured_output',
-])
-
 function isPluginModeSystemSection(name) {
-  if (typeof name !== 'string' || !name) return false
-  if (PLUGIN_PASSTHROUGH_SECTIONS.has(name)) return true
-  if (CLI_OWNED_SYSTEM_SECTION_EXACT.has(name)) return false
-  return !CLI_OWNED_SYSTEM_SECTION_PREFIXES.some(prefix => name.startsWith(prefix))
+  return !name.startsWith('pi-tools:') && !name.startsWith('plan:') && isPluginSection(name)
 }
 
 function comparePromptSections(a, b) {
@@ -602,7 +566,7 @@ function extractMessageText(message) {
     .join('\n\n')
 }
 
-function foldSystemPromptMessages(messages, maxIndex = Infinity) {
+function foldSystemPromptMessages(messages, { maxIndex = Infinity, cuaInstruction } = {}) {
   const activeSections = new Map()
   const replacementNotices = new Map()
   const retiredNotices = new Map()
@@ -664,6 +628,16 @@ function foldSystemPromptMessages(messages, maxIndex = Infinity) {
     }
   }
 
+  const cua = activeSections.get(HOST_PROMPT.cuaSection)
+  if (cua) {
+    const instruction = cuaInstruction?.()
+    if (instruction) {
+      cua.text = `${instruction}\n\n${cua.text}`
+      cua.hash = sha256(cua.text)
+    } else {
+      activeSections.delete(cua.name)
+    }
+  }
   const orderedActive = [...activeSections.values()].toSorted(comparePromptSections)
   const rawText = unstructuredParts.join('\n\n')
   return {
@@ -1839,6 +1813,7 @@ class AcpTurn {
         policy,
         suppressed,
         mcp,
+        cuaInstruction: () => cuaBridgeInstruction(this.native.ctx, this.agent, mcp),
         dshSession: this.agent.session,
         systemPromptAppendApplied: Boolean(this.session.systemPromptAppendApplied),
         connectSystemSections: this.session.connectSystemSections,
@@ -4135,13 +4110,13 @@ export class NativeAcp {
       pushItem({ kind: 'host-bridge', action: 'sent', reason: 'system-prompt-append', chars: meta.hostBridgePromptChars })
     }
     const adopting = session.native.imported && !last
-    const foldedSystem = foldSystemPromptMessages(messages)
+    const foldedSystem = foldSystemPromptMessages(messages, { cuaInstruction: meta.cuaInstruction })
     let prevDelivered
     if (session.deliveredSystemSections && typeof session.deliveredSystemSections === 'object') {
       prevDelivered = { ...session.deliveredSystemSections }
     } else if (meta.systemPromptAppendApplied && !fresh && previousIndex >= 0) {
       prevDelivered = {}
-      const priorFolded = foldSystemPromptMessages(messages, previousIndex)
+      const priorFolded = foldSystemPromptMessages(messages, { maxIndex: previousIndex })
       if (priorFolded.hasStructured) {
         for (const sec of priorFolded.orderedActive) {
           if (policy.systemPromptAppend || sec.pluginMode) prevDelivered[sec.name] = sec.hash
