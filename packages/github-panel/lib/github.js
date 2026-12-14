@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile, spawn } from 'node:child_process'
 import { constants as fsConstants } from 'node:fs'
 import { access, lstat, realpath, stat } from 'node:fs/promises'
@@ -207,13 +208,24 @@ export function buildGitEnv(baseEnv = process.env) {
   return env
 }
 
-function buildGhEnv() {
+const ghContextStorage = new AsyncLocalStorage()
+
+export function runWithGhContext(context, fn) {
+  const prev = ghContextStorage.getStore()
+  const merged = prev ? { ...prev, ...context } : { ...context }
+  return ghContextStorage.run(merged, fn)
+}
+
+export function buildGhEnv() {
   const env = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue
     if (SECRET_ENV_PATTERN.test(key)) continue
     env[key] = value
   }
+  const ghCtx = ghContextStorage.getStore()
+  env.GH_CALLER = ghCtx?.caller || 'dsh-github-panel'
+  if (ghCtx?.manual) env.GH_OP_MANUAL = '1'
   env.GH_PROMPT_DISABLED = '1'
   env.GH_NO_UPDATE_NOTIFIER = '1'
   env.NO_COLOR = '1'

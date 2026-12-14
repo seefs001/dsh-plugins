@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { execResolvedCli, normalizeHosts, resolveCliExecutable, validateRepoTarget } from './github.js'
+import { buildGhEnv, execResolvedCli, normalizeHosts, resolveCliExecutable, validateRepoTarget } from './github.js'
 
 const GH_TIMEOUT_MS = 15_000
 const GH_STREAM_TIMEOUT_MS = 20_000
@@ -13,7 +13,6 @@ const MAX_RECURSIVE_TREE_ENTRIES = 4000
 const MAX_CODE_SEARCH_PATHS = 20
 const BINARY_PROBE_BYTES = 8192
 
-const SECRET_ENV_PATTERN = /(?:^DSH_|TOKEN|SECRET|PASSWORD|KEY)/i
 const VALID_OWNER_SEGMENT = /^[A-Za-z0-9._-]+$/
 
 function hasControlChar(value) {
@@ -66,23 +65,6 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }
 `
-
-function buildGhEnv() {
-  const env = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue
-    if (SECRET_ENV_PATTERN.test(key)) continue
-    env[key] = value
-  }
-  env.GH_PROMPT_DISABLED = '1'
-  env.GH_NO_UPDATE_NOTIFIER = '1'
-  env.NO_COLOR = '1'
-  env.CLICOLOR = '0'
-  env.PAGER = 'cat'
-  env.GH_PAGER = 'cat'
-  env.LC_ALL = 'C'
-  return env
-}
 
 function resolveAllowedHosts(options, fallbackHost) {
   if (options?.allowedHosts instanceof Set) return options.allowedHosts

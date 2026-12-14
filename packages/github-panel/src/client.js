@@ -48,7 +48,6 @@ window.__ModuleLoader__.load({
     const HIGHLIGHT_MS = 2400
     const REFRESH_THROTTLE_MS = 60_000
     const GH_CLI_URL = 'https://cli.github.com'
-    const MENTION_DEBOUNCE_MS = 900
     const MAX_SESSIONS = 24
     const MENTION_FOLD_LIMIT = 4
     const PR_FOLD_LIMIT = 3
@@ -67,6 +66,10 @@ window.__ModuleLoader__.load({
         openReleases: 'Open Releases on GitHub',
         openLatestRelease: 'Latest release ({tag})',
         refresh: 'Refresh GitHub',
+        fetchAction: 'Fetch',
+        idleTitle: 'GitHub data not loaded',
+        idleHint: 'Click Fetch to load pull requests and issues on demand.',
+        progressIdle: 'On demand',
         copyUrl: 'Copy URL',
         copyCommand: 'Copy',
         copied: 'Copied to clipboard',
@@ -203,6 +206,10 @@ window.__ModuleLoader__.load({
         openReleases: '在 GitHub 中打开 Releases',
         openLatestRelease: '最新发布（{tag}）',
         refresh: '刷新 GitHub 状态',
+        fetchAction: '获取',
+        idleTitle: '未获取 GitHub 状态',
+        idleHint: '按需加载，点击获取后再读取 PR 与 Issue。',
+        progressIdle: '按需',
         copyUrl: '复制链接',
         copyCommand: '复制',
         copied: '已复制到剪贴板',
@@ -833,31 +840,12 @@ window.__ModuleLoader__.load({
         } else {
           timer = setTimeout(kick, DEFER_ENSURE_MS)
         }
-        const onWake = () => {
-          if (store.getSnapshot().loaded) store.maybeRefreshStale()
-          else kick()
-        }
-        window.addEventListener('focus', onWake)
-        document.addEventListener('visibilitychange', onWake)
         return () => {
           if (timer !== null) clearTimeout(timer)
-          window.removeEventListener('focus', onWake)
-          document.removeEventListener('visibilitychange', onWake)
         }
       }, [store, cwdHint, passive])
 
-      const prevActivity = React.useRef(activityKey)
-      React.useEffect(() => {
-        if (!store || passive || activityKey === undefined) return undefined
-        if (prevActivity.current === activityKey) return undefined
-        prevActivity.current = activityKey
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return undefined
-        const timer = setTimeout(() => {
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-          void store.refresh(false)
-        }, MENTION_DEBOUNCE_MS)
-        return () => clearTimeout(timer)
-      }, [store, activityKey, passive])
+      void activityKey
 
       return { snap, store }
     }
@@ -1606,26 +1594,37 @@ window.__ModuleLoader__.load({
             })
             : null
 
+          const authIsIdle = data.authState === 'idle'
           const authIsError = data.authState === 'error' || data.authState === 'not-found'
-          const authTitle = data.authState === 'unauthenticated' ? fmt(t('signInTitle'), { host: remote.host })
-            : data.authState === 'unavailable' ? t('ghUnavailable')
-              : data.authState === 'rate-limited' ? t('rateLimited')
-                : data.authState === 'not-found' ? t('repoNotFound')
-                  : t('loadFailed')
+          const authTitle = authIsIdle ? t('idleTitle')
+            : data.authState === 'unauthenticated' ? fmt(t('signInTitle'), { host: remote.host })
+              : data.authState === 'unavailable' ? t('ghUnavailable')
+                : data.authState === 'rate-limited' ? t('rateLimited')
+                  : data.authState === 'not-found' ? t('repoNotFound')
+                    : t('loadFailed')
 
           const authNode = linked && !ready
-            ? h('div', { role: 'status', className: authIsError ? 'ghp-notice ghp-notice-err' : 'ghp-notice' },
+            ? h('div', {
+              role: 'status',
+              className: authIsIdle
+                ? 'ghp-notice ghp-notice-idle'
+                : (authIsError ? 'ghp-notice ghp-notice-err' : 'ghp-notice'),
+            },
               h('div', { className: 'ghp-notice-top' },
-                h(IconWarningTriangleOutlineRegular, { size: 14, className: authIsError ? 'ghp-icon-err' : 'ghp-icon-warn' }),
+                !authIsIdle && h(IconWarningTriangleOutlineRegular, { size: 14, className: authIsError ? 'ghp-icon-err' : 'ghp-icon-warn' }),
                 h('span', { className: 'ghp-notice-title', title: authTitle }, authTitle),
-                data.loginCommand
-                  ? h('span', { className: 'ghp-notice-actions' },
-                    h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyText(data.loginCommand, t) }, t('copyCommand')),
-                    h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('signedInRetry')))
-                  : h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry'))),
-              data.loginCommand
-                ? h(CodeBlock, { code: data.loginCommand, lang: 'bash', showHeader: false, className: 'ghp-notice-cmd' })
-                : (data.error ? h('div', { className: 'ghp-notice-desc' }, data.error) : null),
+                authIsIdle
+                  ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('fetchAction'))
+                  : (data.loginCommand
+                    ? h('span', { className: 'ghp-notice-actions' },
+                      h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyText(data.loginCommand, t) }, t('copyCommand')),
+                      h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('signedInRetry')))
+                    : h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry')))),
+              authIsIdle
+                ? h('div', { className: 'ghp-notice-desc' }, t('idleHint'))
+                : (data.loginCommand
+                  ? h(CodeBlock, { code: data.loginCommand, lang: 'bash', showHeader: false, className: 'ghp-notice-cmd' })
+                  : (data.error ? h('div', { className: 'ghp-notice-desc' }, data.error) : null)),
               data.authState === 'unavailable'
                 ? h('div', { className: 'ghp-notice-desc' }, t('installGhHint'), ' ',
                   h('a', {
@@ -1912,6 +1911,10 @@ window.__ModuleLoader__.load({
             return parts.length > 0 ? h('span', { className: 'ghp-progress', title: text }, text) : null
           }
           if (data.authState !== 'ready') {
+            if (data.authState === 'idle') {
+              const label = t('progressIdle')
+              return h('span', { className: 'ghp-progress', title: label }, label)
+            }
             const isErr = data.authState === 'error' || data.authState === 'not-found'
             const label = data.authState === 'unauthenticated' ? t('progressSignIn')
               : data.authState === 'unavailable' ? t('progressUnavailable')
@@ -1986,7 +1989,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.ghp-section,.ghp-progress{--g1:var(--dsw-alias-label-primary);--g2:var(--dsw-alias-label-secondary);--g3:var(--dsw-alias-label-tertiary);--ge:var(--dsw-alias-state-error-primary);--gw:var(--dsw-alias-state-warn-primary);--gb:var(--dsw-alias-state-business-primary);--gh:var(--dsw-alias-interactive-bg-hover);--gr:var(--dsw-radius-sm);--gf:var(--dsw-font-xxs-12)}.ghp-section,.ghp-list{display:flex;flex-direction:column;min-width:0}.ghp-list{margin:0;padding:0;list-style:none}.ghp-progress,.ghp-repo-owner,.ghp-repo-name,.ghp-subhead-label,.ghp-notice-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghp-progress{color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums}.ghp-progress-warn,.ghp-icon-warn{color:var(--gw)}.ghp-progress-err{color:var(--ge)}.ghp-repo-title{display:flex;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap}.ghp-repo-owner,.ghp-repo-name{flex:0 1 auto}.ghp-repo-owner,.ghp-repo-sep,.ghp-subhead-count,.ghp-icon-draft,.ghp-icon-closed,.ghp-quiet{color:var(--g3)}.ghp-repo-sep{flex:none;padding:0 1px}.ghp-repo-name{color:var(--g1);font-weight:500}.ghp-subhead{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:24px;margin-top:4px;padding:2px 6px 0;border-top:.5px solid var(--dsw-alias-border-l1)}.ghp-subhead:first-child{margin-top:0;padding-top:0;border-top:0}.ghp-subhead-toggle{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;padding:0;border:0;background:0 0;color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:color 120ms ease}.ghp-subhead-toggle:focus-visible,.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible,.ghp-icon-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--gb));outline-offset:1px;border-radius:var(--dsw-radius-xs)}.ghp-subhead-toggle:focus-visible{color:var(--g2)}.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible{color:var(--g1);outline-offset:-1px}.ghp-icon-btn:focus-visible{color:var(--g1);outline-offset:-2px}.ghp-subhead-chev{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:14px;transform:rotate(-90deg);transition:transform 120ms ease}.ghp-subhead-chev[data-open=true]{transform:none}.ghp-subhead-count{flex:none;opacity:.85}.ghp-subhead-link,.ghp-subhead-action{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px;margin:-2px -3px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease,opacity 120ms ease}[data-ghp-row][data-menu-open=true]{background:var(--gh)}[data-ghp-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-ghp-row=item]{align-items:flex-start}[data-ghp-row=item] [data-row-part=content]{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:18px}[data-ghp-row=item] [data-row-part=lines]{gap:2px}[data-ghp-row=item] [data-row-part=icon]{height:18px}[data-ghp-row=item] .ghp-trailing,[data-ghp-row=item] .ghp-menu{padding-top:4px;min-height:18px}.ghp-link-trigger,.ghp-icon-muted{color:var(--g2)}.ghp-quiet{font:var(--gf);padding:6px}.ghp-trailing,.ghp-actions,.ghp-menu{display:inline-flex;flex:none;align-items:center;gap:4px}.ghp-actions{gap:2px}.ghp-meta{display:inline-flex;flex:none;align-items:center;gap:5px;color:var(--g3);font:var(--gf);line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}.ghp-icon-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease}.ghp-icon-btn:last-child{margin-right:-4px}.ghp-icon-btn:disabled{opacity:.45;cursor:default}.ghp-icon-btn[aria-expanded=true]{color:var(--g1)}@media (hover:none),(pointer:coarse){.ghp-actions{display:none}}@media (hover:hover){.ghp-subhead-toggle:hover{color:var(--g2)}.ghp-subhead-link{opacity:0}.ghp-subhead:hover .ghp-subhead-link,.ghp-subhead:focus-within .ghp-subhead-link{opacity:1}.ghp-subhead-link:hover,.ghp-subhead-action:hover,.ghp-icon-btn:hover:not(:disabled){color:var(--g1);background:var(--gh)}.ghp-actions,.ghp-menu{display:none}[data-ghp-row]:hover .ghp-actions,[data-ghp-row]:focus-within .ghp-actions,[data-ghp-row][data-menu-open=true] .ghp-actions,[data-ghp-row][data-busy=true] .ghp-actions,[data-ghp-row]:hover .ghp-menu,[data-ghp-row]:focus-within .ghp-menu,[data-ghp-row][data-menu-open=true] .ghp-menu,[data-ghp-row][data-busy=true] .ghp-menu{display:inline-flex}[data-ghp-row]:hover .ghp-meta,[data-ghp-row]:focus-within .ghp-meta,[data-ghp-row][data-menu-open=true] .ghp-meta,[data-ghp-row][data-busy=true] .ghp-meta{display:none}}.ghp-detail-err{color:var(--ge)!important}.ghp-detail-warn{color:var(--gw)!important}.ghp-icon-open{color:var(--dsw-alias-state-success-primary)}.ghp-icon-merged{color:var(--gb)}.ghp-icon-err{color:var(--ge)}.ghp-notice{display:flex;flex-direction:column;gap:6px;margin:2px 0 4px;padding:8px 10px;border-radius:var(--gr);background:color-mix(in srgb,var(--gw) 8%,transparent)}.ghp-notice-err{background:color-mix(in srgb,var(--ge) 8%,transparent)}.ghp-notice-top{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}.ghp-notice-title{flex:1 1 auto;color:var(--g1);font:var(--gf);font-weight:500}.ghp-notice-cmd.ghp-notice-cmd,.ghp-notice-cmd.ghp-notice-cmd:not(:last-child){margin:0;font-size:11.5px}.ghp-notice-cmd pre{margin:0;white-space:nowrap}.ghp-notice-desc{color:var(--g2);font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-notice-desc a{color:var(--gb);text-decoration:underline;text-underline-offset:2px}.ghp-notice-actions{display:inline-flex;align-items:center;gap:6px;flex:none}@media (pointer:coarse){.ghp-icon-btn{width:30px;height:30px}.ghp-subhead-link,.ghp-subhead-action{width:36px;height:36px;margin:-6px -4px -6px 0}}::highlight(dsh-github-mention){background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 30%,transparent)}[data-ghp-flash]{border-radius:var(--gr);background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 40%,transparent);transition:background-color 150ms ease,box-shadow 150ms ease}@media (prefers-reduced-motion:reduce){.ghp-subhead-chev,.ghp-subhead-toggle,.ghp-subhead-link,.ghp-subhead-action,.ghp-icon-btn,[data-ghp-flash]{animation:none;transition:none}}` },
+      'client.css': { text: () => `.ghp-section,.ghp-progress{--g1:var(--dsw-alias-label-primary);--g2:var(--dsw-alias-label-secondary);--g3:var(--dsw-alias-label-tertiary);--ge:var(--dsw-alias-state-error-primary);--gw:var(--dsw-alias-state-warn-primary);--gb:var(--dsw-alias-state-business-primary);--gh:var(--dsw-alias-interactive-bg-hover);--gr:var(--dsw-radius-sm);--gf:var(--dsw-font-xxs-12)}.ghp-section,.ghp-list{display:flex;flex-direction:column;min-width:0}.ghp-list{margin:0;padding:0;list-style:none}.ghp-progress,.ghp-repo-owner,.ghp-repo-name,.ghp-subhead-label,.ghp-notice-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghp-progress{color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums}.ghp-progress-warn,.ghp-icon-warn{color:var(--gw)}.ghp-progress-err{color:var(--ge)}.ghp-repo-title{display:flex;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap}.ghp-repo-owner,.ghp-repo-name{flex:0 1 auto}.ghp-repo-owner,.ghp-repo-sep,.ghp-subhead-count,.ghp-icon-draft,.ghp-icon-closed,.ghp-quiet{color:var(--g3)}.ghp-repo-sep{flex:none;padding:0 1px}.ghp-repo-name{color:var(--g1);font-weight:500}.ghp-subhead{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:24px;margin-top:4px;padding:2px 6px 0;border-top:.5px solid var(--dsw-alias-border-l1)}.ghp-subhead:first-child{margin-top:0;padding-top:0;border-top:0}.ghp-subhead-toggle{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;padding:0;border:0;background:0 0;color:var(--g3);font:var(--gf);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:color 120ms ease}.ghp-subhead-toggle:focus-visible,.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible,.ghp-icon-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--gb));outline-offset:1px;border-radius:var(--dsw-radius-xs)}.ghp-subhead-toggle:focus-visible{color:var(--g2)}.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible{color:var(--g1);outline-offset:-1px}.ghp-icon-btn:focus-visible{color:var(--g1);outline-offset:-2px}.ghp-subhead-chev{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:14px;transform:rotate(-90deg);transition:transform 120ms ease}.ghp-subhead-chev[data-open=true]{transform:none}.ghp-subhead-count{flex:none;opacity:.85}.ghp-subhead-link,.ghp-subhead-action{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px;margin:-2px -3px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease,opacity 120ms ease}[data-ghp-row][data-menu-open=true]{background:var(--gh)}[data-ghp-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-ghp-row=item]{align-items:flex-start}[data-ghp-row=item] [data-row-part=content]{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:18px}[data-ghp-row=item] [data-row-part=lines]{gap:2px}[data-ghp-row=item] [data-row-part=icon]{height:18px}[data-ghp-row=item] .ghp-trailing,[data-ghp-row=item] .ghp-menu{padding-top:4px;min-height:18px}.ghp-link-trigger,.ghp-icon-muted{color:var(--g2)}.ghp-quiet{font:var(--gf);padding:6px}.ghp-trailing,.ghp-actions,.ghp-menu{display:inline-flex;flex:none;align-items:center;gap:4px}.ghp-actions{gap:2px}.ghp-meta{display:inline-flex;flex:none;align-items:center;gap:5px;color:var(--g3);font:var(--gf);line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}.ghp-icon-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--g3);cursor:pointer;transition:color 120ms ease,background-color 120ms ease}.ghp-icon-btn:last-child{margin-right:-4px}.ghp-icon-btn:disabled{opacity:.45;cursor:default}.ghp-icon-btn[aria-expanded=true]{color:var(--g1)}@media (hover:none),(pointer:coarse){.ghp-actions{display:none}}@media (hover:hover){.ghp-subhead-toggle:hover{color:var(--g2)}.ghp-subhead-link{opacity:0}.ghp-subhead:hover .ghp-subhead-link,.ghp-subhead:focus-within .ghp-subhead-link{opacity:1}.ghp-subhead-link:hover,.ghp-subhead-action:hover,.ghp-icon-btn:hover:not(:disabled){color:var(--g1);background:var(--gh)}.ghp-actions,.ghp-menu{display:none}[data-ghp-row]:hover .ghp-actions,[data-ghp-row]:focus-within .ghp-actions,[data-ghp-row][data-menu-open=true] .ghp-actions,[data-ghp-row][data-busy=true] .ghp-actions,[data-ghp-row]:hover .ghp-menu,[data-ghp-row]:focus-within .ghp-menu,[data-ghp-row][data-menu-open=true] .ghp-menu,[data-ghp-row][data-busy=true] .ghp-menu{display:inline-flex}[data-ghp-row]:hover .ghp-meta,[data-ghp-row]:focus-within .ghp-meta,[data-ghp-row][data-menu-open=true] .ghp-meta,[data-ghp-row][data-busy=true] .ghp-meta{display:none}}.ghp-detail-err{color:var(--ge)!important}.ghp-detail-warn{color:var(--gw)!important}.ghp-icon-open{color:var(--dsw-alias-state-success-primary)}.ghp-icon-merged{color:var(--gb)}.ghp-icon-err{color:var(--ge)}.ghp-notice{display:flex;flex-direction:column;gap:6px;margin:2px 0 4px;padding:8px 10px;border-radius:var(--gr);background:color-mix(in srgb,var(--gw) 8%,transparent)}.ghp-notice-idle{background:color-mix(in srgb,var(--g3) 8%,transparent)}.ghp-notice-err{background:color-mix(in srgb,var(--ge) 8%,transparent)}.ghp-notice-top{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}.ghp-notice-title{flex:1 1 auto;color:var(--g1);font:var(--gf);font-weight:500}.ghp-notice-cmd.ghp-notice-cmd,.ghp-notice-cmd.ghp-notice-cmd:not(:last-child){margin:0;font-size:11.5px}.ghp-notice-cmd pre{margin:0;white-space:nowrap}.ghp-notice-desc{color:var(--g2);font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-notice-desc a{color:var(--gb);text-decoration:underline;text-underline-offset:2px}.ghp-notice-actions{display:inline-flex;align-items:center;gap:6px;flex:none}@media (pointer:coarse){.ghp-icon-btn{width:30px;height:30px}.ghp-subhead-link,.ghp-subhead-action{width:36px;height:36px;margin:-6px -4px -6px 0}}::highlight(dsh-github-mention){background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 30%,transparent)}[data-ghp-flash]{border-radius:var(--gr);background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 40%,transparent);transition:background-color 150ms ease,box-shadow 150ms ease}@media (prefers-reduced-motion:reduce){.ghp-subhead-chev,.ghp-subhead-toggle,.ghp-subhead-link,.ghp-subhead-action,.ghp-icon-btn,[data-ghp-flash]{animation:none;transition:none}}` },
     },
   }),
 })

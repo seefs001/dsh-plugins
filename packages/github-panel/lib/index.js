@@ -54,6 +54,7 @@ import {
   parseGitHubRefInput,
   parseGitHubRepoInput,
   resolveGitHubMentions,
+  runWithGhContext,
   validateRepoTarget,
 } from './github.js'
 import {
@@ -454,6 +455,7 @@ function buildKnownItemsMap(overview, mentions, extraItem = null) {
 
 export function apply(ctx, config = {}) {
   let allowedHosts = normalizeHosts(config?.hosts)
+  const autoFetch = config?.autoFetch === true
   const lifetime = new AbortController()
   const detectCache = new TtlCache(MAX_CACHE_ENTRIES)
   const overviewCache = new TtlCache(MAX_CACHE_ENTRIES)
@@ -788,9 +790,18 @@ export function apply(ctx, config = {}) {
       return
     }
 
+    const currentPrKey = `${primary.host}/${primary.fullName.toLowerCase()}@${branch}`
+    if (!autoFetch) {
+      const cachedPr = currentPrCache.peek(currentPrKey)
+      if (cachedPr !== undefined && !lifetime.signal.aborted) {
+        await diskCache.writeSessionCurrentPr(sessionId, { repo: primary, branch, pr: cachedPr }).catch(() => {})
+      }
+      return
+    }
+
     try {
       const pr = await currentPrCache.load(
-        `${primary.host}/${primary.fullName.toLowerCase()}@${branch}`,
+        currentPrKey,
         CURRENT_PR_TTL_MS,
         false,
         () => fetchGitHubCurrentBranchPr(primary, branch, sharedSignal(), { allowedHosts }),
@@ -950,16 +961,20 @@ export function apply(ctx, config = {}) {
       if (refs.length === 0) continue
       try {
         const cacheKey = refs.map(ref => ref.key).join('|')
-        const resolved = await mentionsCache.load(cacheKey, MENTIONS_TTL_MS, false, () => resolveGitHubMentions(refs, sharedSignal()), resolveSignal)
-        if (signal?.aborted) return decision
-        const usable = (resolved ?? []).filter(item => item && item.state !== 'UNKNOWN')
+        const resolved = autoFetch
+          ? await mentionsCache.load(cacheKey, MENTIONS_TTL_MS, false, () => resolveGitHubMentions(refs, sharedSignal()), resolveSignal)
+          : mentionsCache.peek(cacheKey)
+        if (!Array.isArray(resolved) || signal?.aborted) continue
+        const usable = resolved.filter(item => item && item.state !== 'UNKNOWN')
         let mentionsPath = null
         if (usable.length > 0) {
           if (validSessionId(sessionId)) {
             if (target) await diskCache.writeSessionRepo(sessionId, target).catch(() => {})
             mentionsPath = await updateSessionMentionsView(sessionId, usable).catch(() => null)
           }
-          void hydrateResolvedItems(usable, { includeChecks: true, maxItems: MAX_CONTEXT_REFS, timeoutMs: HYDRATE_TIMEOUT_MS })
+          if (autoFetch) {
+            void hydrateResolvedItems(usable, { includeChecks: true, maxItems: MAX_CONTEXT_REFS, timeoutMs: HYDRATE_TIMEOUT_MS })
+          }
         }
         const refMsg = buildGitHubReferenceMessage(resolved, {
           mentionsPath,
@@ -1030,7 +1045,7 @@ export function apply(ctx, config = {}) {
     return null
   }
 
-  async function resolveLinkedItems(linkedRefs, overview, mentions, force, signal, extraItem = null) {
+  async function resolveLinkedItems(linkedRefs, overview, mentions, force, signal, extraItem = null, { cacheOnly = false } = {}) {
     if (!Array.isArray(linkedRefs) || linkedRefs.length === 0) return []
     const { byKey, occByKey } = buildKnownItemsMap(overview, mentions, extraItem)
     const missingRefs = []
@@ -1045,6 +1060,7 @@ export function apply(ctx, config = {}) {
           continue
         }
       }
+      if (cacheOnly) continue
       if (!allowedHosts.has(ref.host)) continue
       const segment = ref.kindHint === 'pr' ? 'pull' : 'issues'
       missingRefs.push({
@@ -1112,15 +1128,46 @@ export function apply(ctx, config = {}) {
           readSessionLinks(sessionId),
         ])
         const target = await resolveRepoForCwd(cwd, force, signal)
+        const cacheOnly = !force && !autoFetch
 
-        const [overview, mentions] = await Promise.all([
-          target
-            ? loadOverview(target, force, signal, { staleWhileRevalidate: true })
-            : Promise.resolve(null),
-          resolveSessionMentions(session, target, force, signal),
-        ])
+        const loadCachedOverview = async repoTarget => {
+          if (!repoTarget) return null
+          const mem = overviewCache.peek(`${repoTarget.host}/${repoTarget.fullName}`)
+          if (mem) return mem
+          const disk = await diskCache.readCachedOverview(repoTarget)
+          if (disk?.data?.repo) {
+            return { linked: true, authState: 'ready', ...disk.data }
+          }
+          return {
+            linked: true,
+            authState: 'idle',
+            repo: null,
+            pullRequests: [],
+            pullRequestsTotal: 0,
+            issues: [],
+            issuesTotal: 0,
+            latestRelease: null,
+          }
+        }
 
-        const linkedItems = await resolveLinkedItems(links.items, overview, mentions, force, signal)
+        const runLoad = async () => {
+          const [overview, mentions] = await Promise.all([
+            target
+              ? (cacheOnly
+                ? loadCachedOverview(target)
+                : loadOverview(target, force, signal, { staleWhileRevalidate: true }))
+              : Promise.resolve(null),
+            cacheOnly
+              ? Promise.resolve(peekSessionMentions(session, target))
+              : resolveSessionMentions(session, target, force, signal),
+          ])
+          const linkedItems = await resolveLinkedItems(links.items, overview, mentions, force, signal, null, { cacheOnly })
+          return { overview, mentions, linkedItems }
+        }
+
+        const { overview, mentions, linkedItems } = force
+          ? await runWithGhContext({ caller: 'dsh-github-panel (手动刷新)', manual: true }, runLoad)
+          : await runLoad()
         const revision = linkRevision(sessionId)
         const linkData = revision === links.revision
           ? { linkRevision: revision, linkedItems }
@@ -1252,9 +1299,12 @@ export function apply(ctx, config = {}) {
             url: parsedRef.url,
           }
           try {
-            const resolvedList = await raceWithSignal(
-              resolveGitHubMentions([mentionRef], sharedSignal(), { throwOnError: true }),
-              signal,
+            const resolvedList = await runWithGhContext(
+              { caller: 'dsh-github-panel (关联条目)', manual: true },
+              () => raceWithSignal(
+                resolveGitHubMentions([mentionRef], sharedSignal(), { throwOnError: true }),
+                signal,
+              ),
             )
             if (resolvedList.length > 0) {
               resolvedItem = resolvedList[0]
@@ -1289,13 +1339,16 @@ export function apply(ctx, config = {}) {
         const normalizedExtra = resolvedItem
           ? { ...resolvedItem, refKey: opResult.item.key }
           : null
-        const linkedItems = await resolveLinkedItems(opResult.items, cachedOverview, cachedMentions, false, signal, normalizedExtra)
+        const linkedItems = await runWithGhContext(
+          { caller: 'dsh-github-panel (关联条目)', manual: true },
+          () => resolveLinkedItems(opResult.items, cachedOverview, cachedMentions, false, signal, normalizedExtra, { cacheOnly: !autoFetch }),
+        )
         const addedKeyLower = opResult.item.key.toLowerCase()
         const added = linkedItems.find(item => item.refKey?.toLowerCase() === addedKeyLower) ?? normalizedExtra ?? fallbackLinkedItem(opResult.item)
 
         if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
         await projectLinks(opResult, linkedItems)
-        if (added && added.state !== 'UNKNOWN') {
+        if (autoFetch && added && added.state !== 'UNKNOWN') {
           void hydrateResolvedItems([added], { includeChecks: true, maxItems: 1, timeoutMs: HYDRATE_TIMEOUT_MS })
         }
 
@@ -1350,7 +1403,10 @@ export function apply(ctx, config = {}) {
         if (resolvedFromSession && validSessionId(sessionId)) {
           void diskCache.writeSessionRepo(sessionId, resolved).catch(() => {})
         }
-        const value = await loadPrChecks(resolved, prNumber, force, signal)
+        const value = await runWithGhContext(
+          { caller: 'dsh-github-panel (CI检查)', manual: true },
+          () => loadPrChecks(resolved, prNumber, force, signal),
+        )
         sendJson(res, 200, { ok: true, value })
       } catch (error) {
         const failure = classifyGhError(error, target?.host ?? 'github.com')
@@ -1420,7 +1476,10 @@ export function apply(ctx, config = {}) {
       const intents = extractReadIntents(exec.name, exec.arguments, cwd, roRoot)
       if (intents.length === 0) return next()
       for (const intent of intents) {
-        const result = await materializer.materializeIntent(intent, exec.signal)
+        const result = await runWithGhContext(
+          { caller: 'dsh-github-panel (按需读取)' },
+          () => materializer.materializeIntent(intent, exec.signal),
+        )
         if (!result.ok) {
           return { kind: 'deny', reason: result.reason }
         }
@@ -1500,6 +1559,9 @@ export function apply(ctx, config = {}) {
       isConcurrencySafe: () => true,
       timeoutMs: 60_000,
       async execute(args, exec) {
+        return await runWithGhContext(
+          { caller: 'dsh-github-panel (github_fetch)' },
+          async () => {
         const kind = args?.kind
         if (!GITHUB_FETCH_KINDS.includes(kind)) {
           throw new Error(`Expected kind to be one of ${GITHUB_FETCH_KINDS.join(', ')}.`)
@@ -2077,6 +2139,8 @@ export function apply(ctx, config = {}) {
           const failure = classifyGhError(error, target.host)
           throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
         }
+          },
+        )
       },
     }), 'github-panel: github_fetch tool')
   })
