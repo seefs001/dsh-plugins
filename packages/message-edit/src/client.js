@@ -599,7 +599,7 @@ window.__ModuleLoader__.load({
         observer.observe(flowEl, { childList: true })
       }
       rec.refs++
-      syncFlow(ctx, flowEl, rec, sessionId, entry, true)
+      syncFlow(ctx, flowEl, rec, sessionId, entry, rec.refs === 1)
       return () => {
         rec.refs--
         if (rec.refs <= 0) {

@@ -25,7 +25,7 @@ dsh plugin --profile web add "link:$PWD/packages/session-groups"
 - **侧栏文件夹**：分组显示在工作区列表上方，支持拖拽会话加入、拖出移回原列表，或拖到新建区直接建组。
 - **组内置顶**：右键会话可 **加入分组**、**移到分组**、**组内置顶 / 取消置顶**、**移出分组**；置顶会话排在分组最前，其余按最近活动排序。
 - **管理页**：点击左侧栏 **会话分组** 图标，可集中新建、重命名、调整顺序、搜索添加会话或删除分组。
-- **DSH-FS 文件与软退役工具**：推荐直接读写 `~/.dsh/fs/prefs/session-groups.yaml`（字段 `id`、`name`、`sessionIds`、`pinned`，写前可查阅 `~/.dsh/fs/prefs/_SCHEMA.md`）。原 `session_groups` 工具（`list`、`create`、`rename`、`delete`、`move_group`、`add`、`remove`、`pin`）在 `dsh-pi-tools` 中已软退役至 `optInTools` + `codemodeTools`（默认关闭，按需勾选回退）。
+- **DSH-FS 文件与软退役工具**：推荐直接读写 `~/.dsh/fs/prefs/session-groups.yaml`（字段 `id`、`name`、`sessionIds`、`pinned`，写前可查阅 `~/.dsh/fs/prefs/_SCHEMA.md`）。原 `session_groups` 工具（`list`、`create`、`rename`、`delete`、`move_group`、`add`、`add_many`、`remove`、`remove_many`、`pin`）在 `dsh-pi-tools` 中已软退役至 `optInTools` + `codemodeTools`（默认关闭，按需勾选回退）。
 
 ## 规则
 

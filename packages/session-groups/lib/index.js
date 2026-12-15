@@ -22,7 +22,7 @@ export const EVENTS_PATH = '/session-groups/events'
 export const SMART_PATH = '/session-groups/smart'
 export const SMART_OP_PATH = '/session-groups/smart/op'
 export const TOOL_NAME = 'session_groups'
-export const ACTIONS = ['list', 'create', 'rename', 'update_group', 'delete', 'move_group', 'add', 'add_many', 'remove', 'pin']
+export const ACTIONS = ['list', 'create', 'rename', 'update_group', 'delete', 'move_group', 'add', 'add_many', 'remove', 'remove_many', 'pin']
 
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_NAME = 80
@@ -134,9 +134,20 @@ function requireSession(value) {
   return value
 }
 
-const withoutSession = (groups, sessionId) => groups.map(g => g.kind !== 'smart' && g.sessionIds.includes(sessionId)
-  ? { ...g, sessionIds: g.sessionIds.filter(id => id !== sessionId), pinned: g.pinned.filter(id => id !== sessionId) }
-  : g)
+function requireSessions(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) throw new OpError('sessionIds must be a non-empty array')
+  return new Set(ids.map(requireSession))
+}
+
+function withoutSessions(groups, ids) {
+  let changed = false
+  const next = groups.map(g => {
+    if (g.kind === 'smart' || !g.sessionIds.some(id => ids.has(id))) return g
+    changed = true
+    return { ...g, sessionIds: g.sessionIds.filter(id => !ids.has(id)), pinned: g.pinned.filter(id => !ids.has(id)) }
+  })
+  return changed ? next : groups
+}
 
 function diffGroupChange(before, after) {
   const changes = {}
@@ -209,15 +220,12 @@ export function applyOp(state, op) {
       let groups = state.groups
       if (op.sessionId !== undefined) {
         const sessionId = requireSession(op.sessionId)
-        groups = withoutSession(groups, sessionId)
+        groups = withoutSessions(groups, new Set([sessionId]))
         group.sessionIds.push(sessionId)
       } else if (op.sessionIds !== undefined) {
         if (!Array.isArray(op.sessionIds)) throw new OpError('sessionIds must be an array')
-        const incoming = [...new Set(op.sessionIds.map(requireSession))]
-        const moving = new Set(incoming)
-        groups = groups.map(g => g.kind !== 'smart' && g.sessionIds.some(id => moving.has(id))
-          ? { ...g, sessionIds: g.sessionIds.filter(id => !moving.has(id)), pinned: g.pinned.filter(id => !moving.has(id)) }
-          : g)
+        const incoming = new Set(op.sessionIds.map(requireSession))
+        groups = withoutSessions(groups, incoming)
         group.sessionIds.push(...incoming)
       }
       return { state: { ...state, groups: [...groups, group] }, result: { groupId: group.id } }
@@ -269,32 +277,21 @@ export function applyOp(state, op) {
       rest.splice(at, 0, group)
       return { state: { ...state, groups: rest }, result: {} }
     }
-    case 'add': {
-      const group = requireManualGroup(state, op.groupId)
-      const sessionId = requireSession(op.sessionId)
-      if (group.sessionIds.includes(sessionId)) return { state, result: {} }
-      const groups = withoutSession(state.groups, sessionId)
-        .map(g => g.id === group.id ? { ...g, sessionIds: [...g.sessionIds, sessionId] } : g)
-      return { state: { ...state, groups }, result: {} }
-    }
+    case 'add':
     case 'add_many': {
       const group = requireManualGroup(state, op.groupId)
-      if (!Array.isArray(op.sessionIds) || op.sessionIds.length === 0) throw new OpError('sessionIds must be a non-empty array')
-      const incoming = [...new Set(op.sessionIds.map(requireSession))]
-      const toAdd = incoming.filter(id => !group.sessionIds.includes(id))
-      if (toAdd.length === 0) return { state, result: {} }
-      const moving = new Set(toAdd)
-      const groups = state.groups.map(g => {
-        if (g.id === group.id) return { ...g, sessionIds: [...g.sessionIds, ...toAdd] }
-        if (g.kind === 'smart' || !g.sessionIds.some(id => moving.has(id))) return g
-        return { ...g, sessionIds: g.sessionIds.filter(id => !moving.has(id)), pinned: g.pinned.filter(id => !moving.has(id)) }
-      })
+      const moving = action === 'add' ? new Set([requireSession(op.sessionId)]) : requireSessions(op.sessionIds)
+      for (const id of group.sessionIds) moving.delete(id)
+      if (!moving.size) return { state, result: {} }
+      const groups = withoutSessions(state.groups, moving)
+        .map(g => g.id === group.id ? { ...g, sessionIds: [...g.sessionIds, ...moving] } : g)
       return { state: { ...state, groups }, result: {} }
     }
-    case 'remove': {
-      const sessionId = requireSession(op.sessionId)
-      if (!state.groups.some(g => g.kind !== 'smart' && g.sessionIds.includes(sessionId))) return { state, result: {} }
-      return { state: { ...state, groups: withoutSession(state.groups, sessionId) }, result: {} }
+    case 'remove':
+    case 'remove_many': {
+      const ids = action === 'remove' ? new Set([requireSession(op.sessionId)]) : requireSessions(op.sessionIds)
+      const groups = withoutSessions(state.groups, ids)
+      return { state: groups === state.groups ? state : { ...state, groups }, result: {} }
     }
     case 'pin': {
       const sessionId = requireSession(op.sessionId)
@@ -376,7 +373,7 @@ const TOOL_DESCRIPTION = [
   'A session belongs to at most one manual group; smart groups evaluate dynamic cross-plugin rules without moving manual members.',
   'Actions: list; create {name, kind?, description?, autoAssign?, ruleMatch?, rules?, sessionId?, sessionIds?}; rename {groupId, name};',
   'update_group {groupId, name?, description?, autoAssign?, ruleMatch?, rules?}; delete {groupId}; move_group {groupId, beforeGroupId?};',
-  'add {groupId, sessionId}; add_many {groupId, sessionIds}; remove {sessionId}; pin {sessionId, pinned}.',
+  'add {groupId, sessionId}; add_many {groupId, sessionIds}; remove {sessionId}; remove_many {sessionIds}; pin {sessionId, pinned}.',
 ].join(' ')
 
 export function apply(ctx, config) {
@@ -860,7 +857,7 @@ export function apply(ctx, config) {
           ruleMatch: { type: 'string', enum: RULE_MATCH_MODES, description: 'create/update_group (smart): match all or any rule.' },
           rules: { type: 'array', items: { type: 'string' }, description: 'create/update_group (smart): rule expressions "<field> <op> <value>".' },
           sessionId: { type: 'string', description: 'Session id for add/remove/pin, or the first member for manual create.' },
-          sessionIds: { type: 'array', items: { type: 'string' }, description: 'Session ids for add_many or manual create.' },
+          sessionIds: { type: 'array', items: { type: 'string' }, description: 'Session ids for add_many, remove_many or manual create.' },
           pinned: { type: 'boolean', description: 'pin: true to pin, false to unpin.' },
         },
         required: ['action'],

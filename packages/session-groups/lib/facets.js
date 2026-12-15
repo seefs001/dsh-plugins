@@ -7,6 +7,13 @@ const WORKSPACE_PROJECTS_LOOKUP_KEY = Symbol.for('dsh-plugins.workspace-projects
 const CACHE_TTL_MS = 3000
 const MAX_SCAN_FILES = 400
 const MAX_SESSION_RUN_SCAN = 120
+const SCAN_CONCURRENCY = 8
+
+async function scanBatches(items, visit) {
+  for (let i = 0; i < items.length; i += SCAN_CONCURRENCY) {
+    await Promise.all(items.slice(i, i + SCAN_CONCURRENCY).map(visit))
+  }
+}
 
 export function getSessionFacetsBus() {
   const existing = globalThis[SESSION_FACETS_BUS_KEY]
@@ -181,7 +188,7 @@ async function scanBoardFacets(dshHome) {
 
   const taskByUid = new Map()
   const bySession = {}
-  await Promise.all(taskFiles.map(async file => {
+  await scanBatches(taskFiles, async file => {
     const raw = await readTextSafe(join(tasksDir, file), 8192)
     const fm = parseMarkdownFrontmatter(raw)
     if (!fm?.uid) return
@@ -213,19 +220,19 @@ async function scanBoardFacets(dshHome) {
     for (const sid of sids) {
       if (sid && !bySession[sid]) bySession[sid] = { ...info }
     }
-  }))
+  })
 
   const sessionsDir = join(boardDir, 'sessions')
   let sessionFiles = []
   try {
     sessionFiles = (await readdir(sessionsDir)).filter(f => f.endsWith('.json')).slice(0, MAX_SCAN_FILES)
   } catch {}
-  await Promise.all(sessionFiles.map(async file => {
+  await scanBatches(sessionFiles, async file => {
     const sid = file.replace(/\.json$/, '')
     const data = await readJsonSafe(join(sessionsDir, file))
     const info = data?.activeTaskId ? taskByUid.get(data.activeTaskId) : null
     if (info) bySession[sid] = { ...info }
-  }))
+  })
 
   if (runtimeJson?.sessions && typeof runtimeJson.sessions === 'object') {
     for (const [sid, rt] of Object.entries(runtimeJson.sessions)) {
@@ -264,11 +271,11 @@ async function scanRolesFacets(dshHome) {
   }
   const roleNames = new Map()
   const roleDirs = entries.filter(e => e.isDirectory() && e.name !== 'sessions' && !e.name.startsWith('.'))
-  await Promise.all(roleDirs.map(async dir => {
+  await scanBatches(roleDirs, async dir => {
     const raw = await readTextSafe(join(rolesDir, dir.name, 'ROLE.md'), 4096)
     const fm = parseMarkdownFrontmatter(raw)
     roleNames.set(dir.name, fm?.name || dir.name)
-  }))
+  })
 
   const sessionsDir = join(rolesDir, 'sessions')
   let sessionFiles = []
@@ -276,13 +283,13 @@ async function scanRolesFacets(dshHome) {
     sessionFiles = (await readdir(sessionsDir)).filter(f => f.endsWith('.json')).slice(0, MAX_SCAN_FILES)
   } catch {}
   const bySession = {}
-  await Promise.all(sessionFiles.map(async file => {
+  await scanBatches(sessionFiles, async file => {
     const sid = file.replace(/\.json$/, '')
     const data = await readJsonSafe(join(sessionsDir, file))
     if (typeof data?.roleId === 'string' && data.roleId) {
       bySession[sid] = { roleId: data.roleId, roleName: roleNames.get(data.roleId) || data.roleId }
     }
-  }))
+  })
 
   return {
     available: true,
@@ -303,7 +310,7 @@ async function scanMemorialFacets(dshHome) {
   }
   const dirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.')).slice(0, MAX_SCAN_FILES)
   const bySession = {}
-  await Promise.all(dirs.map(async dir => {
+  await scanBatches(dirs, async dir => {
     const raw = await readTextSafe(join(memDir, dir.name, 'brief.md'), 6144)
     const fm = parseMarkdownFrontmatter(raw)
     const sid = typeof fm?.sessionId === 'string' ? fm.sessionId.trim() : ''
@@ -315,7 +322,7 @@ async function scanMemorialFacets(dshHome) {
     if (status === 'needs-decision') existing.needsDecisionCount += 1
     if (fm?.title && existing.titles.length < 3) existing.titles.push(fm.title)
     bySession[sid] = existing
-  }))
+  })
   return { available: true, bySession, catalog: {} }
 }
 
@@ -343,15 +350,24 @@ async function scanRunViews(dshHome, sessionIds) {
   let hasGhAny = false
   let hasAnnAny = false
 
-  const targetIds = sessionIds.slice(0, MAX_SESSION_RUN_SCAN)
-  await Promise.all(targetIds.map(async sid => {
-    const safeSid = safePathSegment(sid)
-    const viewDir = join(runDir, safeSid, 'view')
+  const targets = []
+  if (sessionIds.length) {
+    const entries = await readdir(runDir, { withFileTypes: true }).catch(() => [])
+    const dirs = new Set(entries.filter(e => e.isDirectory()).map(e => e.name))
+    for (const sid of sessionIds) {
+      if (!dirs.size || targets.length === MAX_SESSION_RUN_SCAN) break
+      const name = safePathSegment(sid)
+      if (dirs.delete(name)) targets.push({ sid, viewDir: join(runDir, name, 'view') })
+    }
+  }
+  await scanBatches(targets, async ({ sid, viewDir }) => {
+    const views = await readdir(viewDir).catch(() => [])
+    const github = views.includes('github')
     const [repoJson, linksJson, mentionsJson, pendingText] = await Promise.all([
-      readJsonSafe(join(viewDir, 'github', 'repo.json')),
-      readJsonSafe(join(viewDir, 'github', 'links.json')),
-      readJsonSafe(join(viewDir, 'github', 'mentions.json')),
-      readTextSafe(join(viewDir, 'annotations', 'pending.jsonl'), 32768),
+      github ? readJsonSafe(join(viewDir, 'github', 'repo.json')) : null,
+      github ? readJsonSafe(join(viewDir, 'github', 'links.json')) : null,
+      github ? readJsonSafe(join(viewDir, 'github', 'mentions.json')) : null,
+      views.includes('annotations') ? readTextSafe(join(viewDir, 'annotations', 'pending.jsonl'), 32768) : null,
     ])
 
     if (pendingText !== null) {
@@ -395,12 +411,12 @@ async function scanRunViews(dshHome, sessionIds) {
       let ci = 'none'
       const prRefs = []
       for (const ref of refs) {
-        const kind = String(ref.kind ?? ref.type ?? '').toLowerCase()
+        const kind = String(ref.kind ?? ref.kindHint ?? ref.type ?? '').toLowerCase()
         const state = String(ref.state ?? 'open').toLowerCase()
         const isOpen = state === '' || state === 'open' || state === 'draft'
         if ((kind === 'pr' || kind === 'pull' || kind === 'pull_request') && isOpen) {
           hasOpenPr = true
-          if (ref.number && (ref.owner || repoJson?.owner) && (ref.repo || repoJson?.repo)) {
+          if (Number.isSafeInteger(ref.number) && ref.number > 0 && (ref.owner || repoJson?.owner) && (ref.repo || repoJson?.repo)) {
             prRefs.push({
               host: ref.host || repoJson?.host || 'github.com',
               owner: ref.owner || repoJson?.owner,
@@ -419,9 +435,9 @@ async function scanRunViews(dshHome, sessionIds) {
             dshHome,
             'ro',
             'github',
-            safePathSegment(pr.host),
-            safePathSegment(pr.owner),
-            safePathSegment(pr.repo),
+            safePathSegment(pr.host).toLowerCase(),
+            safePathSegment(pr.owner).toLowerCase(),
+            safePathSegment(pr.repo).toLowerCase(),
             'prs',
             String(pr.number),
             'checks.json',
@@ -445,7 +461,7 @@ async function scanRunViews(dshHome, sessionIds) {
         }
       }
     }
-  }))
+  })
 
   return {
     github: { available: hasGhAny, bySession: ghBySession, catalog: { 'github.repo': [...ghRepos].toSorted() } },
@@ -472,18 +488,38 @@ export function createFacetCollector(ctx, dshFsBus) {
 
   const collectFresh = async () => {
     const dshHome = getDshHomeDir()
-    const sessionQuery = ctx.get?.('sessionQuery')
+    const controller = ctx.get?.('sessionController')
     const scheduleSvc = ctx.get?.('schedule')
-    const workingDirSvc = ctx.get?.('workingDirectory')
-    const agentPresetsSvc = ctx.get?.('agentPresets')
+    const defaultCwd = ctx.get?.('workingDirectory')?.defaultDirectory || ''
 
-    let rawSessions = []
+    let listed
     try {
-      if (typeof sessionQuery?.listSessions === 'function') {
-        const listed = await sessionQuery.listSessions()
-        if (Array.isArray(listed)) rawSessions = listed
-      }
+      const signal = AbortSignal.timeout(10_000)
+      listed = typeof controller?.list === 'function'
+        ? (await controller.list({}, signal)).items
+        : await ctx.get?.('sessionQuery')?.listSessions?.(signal)
     } catch {}
+
+    const rawSessions = []
+    for (const row of Array.isArray(listed) ? listed : []) {
+      const s = row?.header ?? row
+      const id = s?.sessionId ?? s?.id
+      if (typeof id !== 'string' || !id) continue
+      const values = s.projections?.values
+      const title = values?.title || s.title || ''
+      rawSessions.push({
+        id,
+        title,
+        displayTitle: s.displayTitle || title,
+        cwd: values?.workingDirectory || s.cwd || defaultCwd,
+        agentPreset: values?.agentPreset || s.agentPreset || '',
+        updatedAt: Number(s.updatedAt ?? s.lastActivityAt ?? s.createdAt ?? 0),
+        origin: s.origin || 'main',
+        blank: Boolean(s.blank),
+        running: Boolean(s.running),
+        pendingKind: s.pendingKind || null,
+      })
+    }
 
     const scheduledSessionIds = new Set()
     try {
@@ -491,14 +527,14 @@ export function createFacetCollector(ctx, dshFsBus) {
         const res = await scheduleSvc.list()
         const items = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.schedules) ? res.schedules : [])
         for (const item of items) {
-          for (const sid of [item?.sessionId, item?.targetSessionId, item?.lastSessionId, item?.delivery?.sessionId]) {
+          for (const sid of [item?.target?.sessionId, item?.lastDelivery?.targetSessionId]) {
             if (typeof sid === 'string' && sid) scheduledSessionIds.add(sid)
           }
         }
       }
     } catch {}
 
-    const sessionIds = rawSessions.map(s => s?.id).filter(Boolean)
+    const sessionIds = rawSessions.filter(s => !s.blank && s.origin !== 'subagent').map(s => s.id)
     const [boardRes, rolesRes, memorialRes, runViews] = await Promise.all([
       scanBoardFacets(dshHome),
       scanRolesFacets(dshHome),
@@ -527,19 +563,15 @@ export function createFacetCollector(ctx, dshFsBus) {
       return facetsBySession[sid]
     }
 
-    await Promise.all(rawSessions.map(async s => {
-      if (!s || typeof s.id !== 'string' || !s.id) return
-      const sid = s.id
-      const cwd = s.cwd || s.header?.cwd || workingDirSvc?.defaultDirectory || ''
-      let repo = ''
-      if (cwd) {
-        try {
-          const mainRoot = await resolveMainRepoRoot(cwd)
-          repo = basename(mainRoot || cwd)
-        } catch {
-          repo = basename(cwd)
-        }
-      }
+    const repoByCwd = new Map()
+    await scanBatches([...new Set(rawSessions.map(s => s.cwd).filter(Boolean))], async cwd => {
+      const root = await resolveMainRepoRoot(cwd).catch(() => cwd)
+      repoByCwd.set(cwd, basename(root || cwd))
+    })
+
+    for (const { agentPreset, ...s } of rawSessions) {
+      const { id: sid, cwd } = s
+      const repo = repoByCwd.get(cwd) || ''
       if (repo) repoNames.add(repo)
 
       const extraRepos = []
@@ -558,28 +590,14 @@ export function createFacetCollector(ctx, dshFsBus) {
         } catch {}
       }
 
-      let agentPreset = s.agentPreset || s.header?.agentPreset || ''
-      if (!agentPreset && typeof agentPresetsSvc?.presetForSession === 'function') {
-        try { agentPreset = agentPresetsSvc.presetForSession(sid) || '' } catch {}
-      }
       if (agentPreset) presetNames.add(agentPreset)
 
       const isScheduled = scheduledSessionIds.has(sid) || s.origin === 'schedule'
       const entry = ensureEntry(sid)
       entry.host = { repo, extraRepos, agentPreset, isScheduled, cwd }
 
-      sessions.push({
-        id: sid,
-        title: s.title || '',
-        displayTitle: s.displayTitle || s.title || '',
-        cwd,
-        updatedAt: Number(s.updatedAt ?? s.lastActivityAt ?? s.createdAt ?? 0),
-        origin: s.origin || 'main',
-        blank: Boolean(s.blank),
-        running: Boolean(s.running),
-        pendingKind: s.pendingKind || null,
-      })
-    }))
+      sessions.push(s)
+    }
 
     for (const [sid, val] of Object.entries(boardRes.bySession)) ensureEntry(sid).board = val
     for (const [sid, val] of Object.entries(rolesRes.bySession)) ensureEntry(sid).roles = val

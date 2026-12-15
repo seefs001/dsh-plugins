@@ -227,6 +227,11 @@ window.__ModuleLoader__.load({
         body: JSON.stringify(op),
       })
       const body = await r.json().catch(() => ({}))
+      if (r.status === 413 && op.action === 'remove_many' && op.sessionIds.length > 1) {
+        const mid = Math.floor(op.sessionIds.length / 2)
+        await postOp({ ...op, sessionIds: op.sessionIds.slice(0, mid) })
+        return postOp({ ...op, sessionIds: op.sessionIds.slice(mid) })
+      }
       if (!r.ok) throw new Error(body.message ?? `HTTP ${r.status}`)
       return body
     }
@@ -340,6 +345,7 @@ window.__ModuleLoader__.load({
           const subs = new Set()
           return {
             get: () => snap,
+            observed: () => subs.size > 0,
             set(next) { snap = next; subs.forEach(fn => fn()) },
             sub(fn) { subs.add(fn); return () => subs.delete(fn) },
           }
@@ -386,7 +392,8 @@ window.__ModuleLoader__.load({
           if (share && groupsChannel) {
             try { BroadcastChannel.prototype.postMessage.call(groupsChannel, { groups }) } catch {}
           }
-          if ((Number.isFinite(smartRev) && smartRev !== lastSmartRev) || (groups.some(isSmartGroup) && !smartStore.get())) {
+          const needsSmart = groups.some(isSmartGroup) || smartStore.observed()
+          if (needsSmart && (!smartStore.get() || (Number.isFinite(smartRev) && smartRev !== lastSmartRev))) {
             void fetchSmart(false)
           }
           return true
@@ -488,7 +495,10 @@ window.__ModuleLoader__.load({
 
         const restoreMembership = async prior => {
           const byGroup = new Map()
-          for (const e of prior) byGroup.set(e.groupId, [...(byGroup.get(e.groupId) ?? []), e.sessionId])
+          for (const e of prior) {
+            if (!byGroup.has(e.groupId)) byGroup.set(e.groupId, [])
+            byGroup.get(e.groupId).push(e.sessionId)
+          }
           for (const [groupId, sessionIds] of byGroup) {
             if (store.getSnapshot().groups.some(g => g.id === groupId)) await addMany(groupId, sessionIds)
           }
@@ -499,11 +509,20 @@ window.__ModuleLoader__.load({
 
         const removeWithUndo = async sessionIds => {
           const groups = store.getSnapshot().groups
-          const prior = sessionIds.flatMap(sessionId => {
-            const g = groupOf(groups, sessionId)
-            return g ? [{ sessionId, groupId: g.id, name: g.name, pinned: g.pinned.includes(sessionId) }] : []
-          })
-          for (const sessionId of sessionIds) await op({ action: 'remove', sessionId })
+          const selected = new Set(sessionIds)
+          const prior = []
+          for (const group of groups) {
+            if (isSmartGroup(group)) continue
+            for (const sessionId of group.pinned) {
+              if (selected.delete(sessionId)) prior.push({ sessionId, groupId: group.id, name: group.name, pinned: true })
+            }
+            for (const sessionId of group.sessionIds) {
+              if (selected.delete(sessionId)) prior.push({ sessionId, groupId: group.id, name: group.name, pinned: false })
+            }
+            if (!selected.size) break
+          }
+          if (sessionIds.length === 1) await op({ action: 'remove', sessionId: sessionIds[0] })
+          else if (sessionIds.length) await op({ action: 'remove_many', sessionIds })
           if (!prior.length) return
           notifyUndo(prior.length === 1 ? tf('ungroupedToast', { name: prior[0].name }) : tf('removedManyToast', { n: prior.length }), () => restoreMembership(prior))
         }
@@ -667,7 +686,9 @@ window.__ModuleLoader__.load({
 
         const useLocale = () => React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
         const useGroups = () => React.useSyncExternalStore(store.subscribe, store.getSnapshot)
-        const useSmart = () => React.useSyncExternalStore(smartStore.sub, smartStore.get)
+        const skipSmart = () => () => {}
+        const noSmart = () => null
+        const useSmart = (enabled = true) => React.useSyncExternalStore(enabled ? smartStore.sub : skipSmart, enabled ? smartStore.get : noSmart)
         let smartModCache = null
         let smartModPromise = null
         const smartModListeners = new Set()
@@ -1277,7 +1298,7 @@ window.__ModuleLoader__.load({
           const searching = Boolean(query)
           const loc = useLocale()
           const { groups } = useGroups()
-          const smart = useSmart()
+          const smart = useSmart(groups.some(isSmartGroup))
           const smartMatches = smart?.matchesByGroup
           const showCurrent = useConversationActive()
           const { byId, currentId } = useSidebarSessions(groups, smartMatches, showCurrent)

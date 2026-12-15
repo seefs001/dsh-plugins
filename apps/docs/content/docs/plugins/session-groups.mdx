@@ -18,7 +18,7 @@ description: 自定义会话分组与组内置顶，主存落地至 ~/.dsh/fs/pr
 - **侧栏文件夹与拖拽**：分组显示在工作区列表上方，支持拖入已有分组、拖到新建区建组，或拖回原列表移出分组。
 - **右键菜单**：在会话上右键可 **加入分组**、**移到分组**、**组内置顶 / 取消置顶** 或 **移出分组**。置顶会话固定排在组内顶部，其余按最近活动排列。
 - **分组管理页**：点击侧栏 **会话分组** 图标，集中新建、重命名、排序、搜索添加会话或删除分组。
-- **DSH-FS 文件与软退役工具**：推荐直接读写 `~/.dsh/fs/prefs/session-groups.yaml`（`{ groups: [{ id, name, sessionIds, pinned }] }`，写前可参阅只读受护的 `~/.dsh/fs/prefs/_SCHEMA.md`）。原 `session_groups` 工具（`list`、`create`、`rename`、`delete`、`move_group`、`add`、`remove`、`pin`）仍保留作回退，在 `pi` 预设中已移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选并在 `codemode` 内调用）。
+- **DSH-FS 文件与软退役工具**：推荐直接读写 `~/.dsh/fs/prefs/session-groups.yaml`（`{ groups: [{ id, name, sessionIds, pinned }] }`，写前可参阅只读受护的 `~/.dsh/fs/prefs/_SCHEMA.md`）。原 `session_groups` 工具（`list`、`create`、`rename`、`delete`、`move_group`、`add`、`add_many`、`remove`、`remove_many`、`pin`）仍保留作回退，在 `pi` 预设中已移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选并在 `codemode` 内调用）。
 
 ## 数据与规则
 
