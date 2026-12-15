@@ -7,6 +7,7 @@ const MAX_TIMEOUT_MS = 2_147_483_647
 
 export function createOperations(ctx, exec, cwd, config = {}) {
   const signal = exec.signal
+  const sessionId = exec.agent?.session?.header?.id || exec.agent?.session?.id || ''
   const policy = ctx.sandboxPolicy.resolve({ session: exec.agent?.session })
   const resolve = path => ctx.fs.resolve(path, { cwd, signal })
 
@@ -119,7 +120,7 @@ export function createOperations(ctx, exec, cwd, config = {}) {
     get exitCode() { return exitCode },
     bash: {
       async exec(command, workdir, options) {
-        const result = await runShell(ctx, command, workdir, options, policy)
+        const result = await runShell(ctx, command, workdir, options, policy, sessionId)
         exitCode = result.exitCode
         return result
       },
@@ -127,7 +128,7 @@ export function createOperations(ctx, exec, cwd, config = {}) {
   }
 }
 
-async function runShell(ctx, command, cwd, { signal, timeout, onData }, policy) {
+async function runShell(ctx, command, cwd, { signal, timeout, onData }, policy, sessionId = '') {
   if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0)) {
     throw new Error('Invalid timeout: must be a finite number of seconds')
   }
@@ -145,6 +146,7 @@ async function runShell(ctx, command, cwd, { signal, timeout, onData }, policy) 
   const process = ctx.subprocess.spawn({
     argv,
     cwd,
+    ...(sessionId ? { env: { GH_CALLER_SESSION: sessionId } } : {}),
     stdio: { stdin: stdin ? { data: command } : 'ignore', stdout: 'pipe', stderr: 'pipe' },
     graceMs: 100,
     signal,

@@ -1226,6 +1226,7 @@ export class Workbench {
     const command = await this.subprocess.resolveExecutable(provider.command, undefined, AbortSignal.timeout(10_000))
     if (this.closed) throw new Error('ACP Workbench is unloading')
     const extraEnv = typeof this.spawnEnvFor === 'function' ? this.spawnEnvFor(provider) : undefined
+    const env = extraEnv || options.env ? { ...extraEnv, ...options.env } : undefined
     const adapter = resolveAdapter({ providerId: provider.id, command })
     const isPiRpc = adapter.protocol === 'pi-rpc' || hasModeRpcArgs(provider.args)
     const spawnArgs = [...provider.args]
@@ -1248,7 +1249,7 @@ export class Workbench {
       spawnArgs.push('--log-file', options.logFile)
     }
     const child = this.subprocess.spawn({ argv: [command, ...spawnArgs], cwd,
-      ...(extraEnv ? { env: extraEnv } : {}),
+      ...(env ? { env } : {}),
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }, graceMs: 3000 })
     if (isPiRpc) {
       return new PiRpcConnection(child, { ...handlers, cwd, args: spawnArgs, command, ephemeral: Boolean(options.ephemeral) })
@@ -1731,6 +1732,12 @@ export class Workbench {
         } catch {}
       }
       if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled before startup')
+      const sessionEnv = session.native?.sessionId
+        ? { GH_CALLER_SESSION: session.native.sessionId }
+        : (session.title ? { GH_CALLER_TITLE: session.title } : undefined)
+      const spawnOpts = agyLogFile || sessionEnv
+        ? { ...(agyLogFile ? { logFile: agyLogFile } : {}), ...(sessionEnv ? { env: sessionEnv } : {}) }
+        : undefined
       const connection = await this.spawn(provider, session.cwd, {
         onNotification: (method, params) => this.notification(session, runtime, method, params),
         onRequest: async (method, params, wireId) => {
@@ -1748,7 +1755,7 @@ export class Workbench {
           }
         },
         onExit: error => { void this.failed(session, runtime, error).catch(e => this.log?.(e.message)) },
-      }, agyLogFile ? { logFile: agyLogFile } : undefined)
+      }, spawnOpts)
       runtime.connection = connection
       runtime.releaseSpawn()
       if (!this.isCurrent(session, runtime)) { await connection.stop(); throw new Error('Connection was canceled during startup') }

@@ -1172,12 +1172,12 @@ export function apply(ctx, config = {}) {
           return { overview, mentions, linkedItems }
         }
 
-        const { overview, mentions, linkedItems } = force
+        const { overview, mentions, linkedItems } = !cacheOnly
           ? await runWithGhContext({
-            caller: 'dsh-github-panel (手动刷新)',
+            caller: force ? 'dsh-github-panel (手动刷新)' : 'dsh-github-panel',
             sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
             repo: target?.fullName || '',
-            manual: true,
+            manual: force,
           }, runLoad)
           : await runLoad()
         const revision = linkRevision(sessionId)
@@ -1563,10 +1563,27 @@ export function apply(ctx, config = {}) {
     }, `github-panel: GET ${DSH_FS_EVENTS_PATH}`)
   }
 
+  async function resolveGhSessionTitle(sessionId) {
+    if (!validSessionId(sessionId)) return ''
+    const sid = sessionId.trim()
+    try {
+      const liveSession = ctx.get?.('agents')?.get?.(sid)?.session ?? ctx.get?.('sessions')?.get?.(sid)
+      const liveTitle = liveSession?.displayTitle || liveSession?.title || liveSession?.header?.title
+      if (typeof liveTitle === 'string' && liveTitle.trim()) return liveTitle.trim()
+      const sessionQuery = ctx.get?.('sessionQuery')
+      if (typeof sessionQuery?.readTitle === 'function') {
+        const result = await sessionQuery.readTitle(sid)
+        if (typeof result?.title === 'string' && result.title.trim()) return result.title.trim()
+      }
+    } catch {}
+    return ''
+  }
+
   let ghAuthClosed = false
   const ghAuthMonitor = createGhAuthMonitor({
     onEvent: payload => ctx.emit?.('github-panel/gh-auth', payload),
     logger: ctx.logger,
+    resolveSessionTitle: resolveGhSessionTitle,
   })
   const unsubGhAuth = ghAuthMonitor.subscribe(snap => {
     if (ghAuthClosed) return

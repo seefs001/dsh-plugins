@@ -2211,6 +2211,12 @@ window.__ModuleLoader__.load({
           return cleared || triggered
         }
 
+        const resolveGhSessionTitle = sessionId => {
+          if (!sessionId) return ''
+          const item = ctx.get('sessions')?.list?.getSnapshot?.()?.byId?.[sessionId]
+          return item?.displayTitle || item?.title || ''
+        }
+
         function GhAuthOverlayHost() {
           const snapshot = React.useSyncExternalStore(subscribeAuthSnap, getAuthSnap, getAuthSnap)
           const mod = React.useSyncExternalStore(subscribeAuthMod, () => authMod, () => null)
@@ -2222,6 +2228,7 @@ window.__ModuleLoader__.load({
           return h(mod.GhAuthOverlay, {
             snapshot,
             locale,
+            resolveSessionTitle: resolveGhSessionTitle,
             onRetryOverview: retryGhOverview,
             onClearCooldown: clearGhCooldown,
           })
