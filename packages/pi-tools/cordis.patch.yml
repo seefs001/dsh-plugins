@@ -238,21 +238,10 @@
               - id: pi-compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
+                  thresholdRatio: 0.85
+                  headroomTokens: 4096
+                  maxTokens: 65536
                   summarizationProvider: !!js "process.env.DSH_PI_SUMMARY_PROVIDER ?? ''"
                   summarizationModel: !!js "process.env.DSH_PI_SUMMARY_MODEL ?? ''"
-                  modelPolicies:
-                    - provider: openai
-                      model: gpt-6.2-astra
-                      headroomTokens: 36000
-                      # Keep the summary output cap independent of pressure headroom.
-                      maxTokens: 65536
-                    - provider: openai
-                      model: gpt-6.2-sol
-                      headroomTokens: 36000
-                      maxTokens: 65536
-                    - provider: messages
-                      model: claude-opus-5-5
-                      headroomTokens: 64000
-                      maxTokens: 65536
               - id: pi-command-compact
                 name: '@deepseek-ai/dsh-command-compact'
