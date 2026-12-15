@@ -640,6 +640,7 @@ export function normalizeMemorialEvent(eventKind, raw = {}) {
       pickedOptions: isRecord(raw.pickedOptions) ? raw.pickedOptions : {},
       author: cleanStr(raw.author) || null,
       summaryText: singleLine(raw.summary || ''),
+      hasDecisions: raw.hasDecisions === true,
     },
   })
 }
@@ -845,6 +846,63 @@ export function normalizeSessionLifecycleEvent(eventKind, raw = {}) {
     payload: {
       epoch: typeof raw.epoch === 'number' ? raw.epoch : null,
       deferredFromSubagents: raw.deferredFromSubagents === true,
+    },
+  })
+}
+
+export function normalizeOwnerNotice(raw = {}) {
+  const rawSeverity = cleanStr(raw.severity).toLowerCase()
+  const severity = ['critical', 'warning', 'info'].includes(rawSeverity) ? rawSeverity : 'warning'
+  const rawDelivery = cleanStr(raw.delivery).toLowerCase()
+  const delivery = ['none', 'dsh_only', 'dsh_then_bark', 'both'].includes(rawDelivery)
+    ? rawDelivery
+    : (severity === 'critical' ? 'both' : severity === 'warning' ? 'dsh_only' : 'none')
+  const source = singleLine(raw.source || raw.origin || 'agent') || 'agent'
+  const title = clipText(redactString(singleLine(raw.title || 'DSH Notice')), 96) || 'DSH Notice'
+  const summary = clipText(redactString(singleLine(raw.summary || title)), MAX_SUMMARY_LEN)
+  const sessionId = cleanStr(raw.sessionId) || null
+  const taskId = cleanStr(raw.taskId) || null
+  const memorialId = cleanStr(raw.memorialId) || null
+  const terminalAddress = cleanStr(raw.terminalAddress || raw.address) || null
+  const identifier = cleanStr(raw.identifier) || title
+  const kind = memorialId ? 'memorial' : taskId ? 'task' : terminalAddress ? 'terminal' : sessionId ? 'session' : 'notice'
+  const id = memorialId || taskId || terminalAddress || sessionId || cleanStr(raw.id) || null
+  const rawDedupe = cleanStr(raw.dedupeKey)
+  return createEnvelope({
+    type: 'owner.notice',
+    source,
+    ownerDeskId: cleanStr(raw.ownerDeskId || raw.deskId) || 'default',
+    correlationId: cleanStr(raw.correlationId) || null,
+    hop: typeof raw.hop === 'number' ? raw.hop : 0,
+    ...(rawDedupe ? { dedupeKey: rawDedupe } : {}),
+    discriminator: rawDedupe || `${severity}:${title.slice(0, 64)}`,
+    ts: raw.ts,
+    attention: severity === 'critical' || delivery === 'both' || delivery === 'dsh_then_bark' ? 'wake_owner' : 'digest',
+    summary,
+    display: {
+      title,
+      subtitle: summary !== title ? summary : '',
+      status: severity === 'critical' ? 'error' : 'attention',
+    },
+    entityRef: {
+      kind,
+      id,
+      identifier,
+      projectId: cleanStr(raw.projectId) || null,
+      sessionId,
+      ...(taskId ? { taskId } : {}),
+      stageCategory: null,
+      isDispatched: false,
+    },
+    payload: {
+      title,
+      severity,
+      delivery,
+      forceShow: raw.forceShow === true,
+      ...(memorialId ? { memorialId } : {}),
+      ...(taskId ? { taskId } : {}),
+      ...(terminalAddress ? { address: terminalAddress } : {}),
+      ...(cleanStr(raw.origin) ? { origin: cleanStr(raw.origin) } : {}),
     },
   })
 }

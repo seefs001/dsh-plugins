@@ -54,6 +54,8 @@ export const DEFAULT_POLICY = Object.freeze({
   barkDelayMs: 0,
   barkGroup: 'dsh',
   barkSound: '',
+  noticeBarkStrategy: 'dsh_first',
+  dshFirstBarkDelaySec: 20,
 })
 
 export const DEFAULT_RULES = Object.freeze([
@@ -154,7 +156,7 @@ export function buildRouterSchemaDoc() {
     '# router/_SCHEMA.md (read-only)',
     '',
     'Event Router configuration and persisted runtime state under `~/.dsh/fs/router/`:',
-    '- `rules.yaml` [rw] - 4-level attention rules (`silent | auto_exec | digest | wake_owner`), default noise suppression (including `suppress_non_dispatched_closed_task`), Paseo/external desk routing (`match.triggers` / `match.projectSlugs` + `deskRoute`), and L2 dispatch policies (`allowGrokDispatchL2`, `allowPaseoCosDispatchL2`, `defaultPaseoDeskId`, `allowedDispatchProjects`, `allowedCreateProjects`, outbound webhook non-secret fields).',
+    '- `rules.yaml` [rw] - 4-level attention rules (`silent | auto_exec | digest | wake_owner`), optional `noticeDelivery` (`none | dsh_only | dsh_then_bark | both`), default noise suppression (including `suppress_non_dispatched_closed_task`), Paseo/external desk routing (`match.triggers` / `match.projectSlugs` + `deskRoute`), notice Bark fallback policy (`noticeBarkStrategy: dsh_first | always_both | dsh_only`, `dshFirstBarkDelaySec: 5..300`), and L2 dispatch policies (`allowGrokDispatchL2`, `allowPaseoCosDispatchL2`, `defaultPaseoDeskId`, `allowedDispatchProjects`, `allowedCreateProjects`, outbound webhook non-secret fields).',
     '- `state.yaml` [rw] - persisted three-state circuit breaker (`mode: normal | quiet | freeze`), webhook pause state, and temporary `snoozes` (TTL <= 24h).',
     '- `_SCHEMA.md` [ro] - host-maintained schema documentation.',
     '',
@@ -515,12 +517,17 @@ export function normalizeRule(raw, idx = 0) {
     normalizedMatch.summaryContains = match.summaryContains.trim().slice(0, 120)
   }
   const deskRoute = normalizeDeskRoute(raw.deskRoute)
+  const rawNoticeDelivery = cleanStr(raw.noticeDelivery).toLowerCase()
+  const noticeDelivery = ['none', 'dsh_only', 'dsh_then_bark', 'both'].includes(rawNoticeDelivery)
+    ? rawNoticeDelivery
+    : undefined
   return {
     id,
     ...(title ? { title } : {}),
     enabled: raw.enabled !== false,
     match: normalizedMatch,
     attention: normalizeAttentionLevel(raw.attention, 'digest'),
+    ...(noticeDelivery ? { noticeDelivery } : {}),
     ...(deskRoute ? { deskRoute } : {}),
   }
 }
@@ -592,6 +599,15 @@ export function normalizeRulesDoc(raw) {
   const defaultPaseoDeskId = rawDefaultPaseoDeskId && DESK_ID_RE.test(rawDefaultPaseoDeskId)
     ? rawDefaultPaseoDeskId
     : 'default'
+  const rawNoticeStrategy = cleanStr(p.noticeBarkStrategy).toLowerCase()
+  const noticeBarkStrategy = ['dsh_first', 'always_both', 'dsh_only'].includes(rawNoticeStrategy)
+    ? rawNoticeStrategy
+    : 'dsh_first'
+  const rawDshFirstDelay = p.dshFirstBarkDelaySec
+  const dshFirstBarkDelaySec = typeof rawDshFirstDelay === 'number' && Number.isFinite(rawDshFirstDelay)
+    && Math.trunc(rawDshFirstDelay) >= 5 && Math.trunc(rawDshFirstDelay) <= 300
+    ? Math.trunc(rawDshFirstDelay)
+    : 20
   const policy = {
     allowGrokDispatchL2: p.allowGrokDispatchL2 === true,
     allowPaseoCosDispatchL2: p.allowPaseoCosDispatchL2 === true,
@@ -611,6 +627,8 @@ export function normalizeRulesDoc(raw) {
     barkDelayMs,
     barkGroup: singleLine(p.barkGroup || 'dsh') || 'dsh',
     barkSound: singleLine(p.barkSound || ''),
+    noticeBarkStrategy,
+    dshFirstBarkDelaySec,
   }
   const rawRules = Array.isArray(doc.rules) ? doc.rules : DEFAULT_RULES
   const rules = rawRules
@@ -785,12 +803,14 @@ export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now()) {
   let attention = normalizeAttentionLevel(envelope.attention, 'digest')
   let matchedRuleId = null
   let deskRoute = null
+  let noticeDelivery = null
   for (const rule of doc.rules ?? []) {
     if (!rule.enabled) continue
     if (matchesRuleCondition(envelope, rule.match)) {
       attention = normalizeAttentionLevel(rule.attention, attention)
       matchedRuleId = rule.id
       deskRoute = rule.deskRoute ? normalizeDeskRoute(rule.deskRoute) : null
+      noticeDelivery = rule.noticeDelivery ?? null
       break
     }
   }
@@ -802,14 +822,14 @@ export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now()) {
     const activeSnoozes = pruneExpiredSnoozes(stateDoc.snoozes, now)
     for (const snooze of activeSnoozes) {
       if (matchesSnooze(envelope, matchedRuleId, snooze)) {
-        return { attention: 'silent', matchedRuleId, snoozedBy: snooze.id, deskRoute: null }
+        return { attention: 'silent', matchedRuleId, snoozedBy: snooze.id, deskRoute: null, noticeDelivery: null }
       }
     }
   }
   if (!protectedSystemType && attention === 'wake_owner' && isWithinQuietHours(doc.policy?.quietHours, now)) {
-    return { attention: 'digest', matchedRuleId, snoozedBy: null, quietHoursApplied: true, deskRoute }
+    return { attention: 'digest', matchedRuleId, snoozedBy: null, quietHoursApplied: true, deskRoute, noticeDelivery }
   }
-  return { attention, matchedRuleId, snoozedBy: null, deskRoute }
+  return { attention, matchedRuleId, snoozedBy: null, deskRoute, noticeDelivery }
 }
 
 function containsForbiddenSecretKeys(value, depth = 0) {

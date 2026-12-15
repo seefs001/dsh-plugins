@@ -2151,7 +2151,12 @@ window.__ModuleLoader__.load({
           const needsStageViews = Boolean(snap.peekAddr || snap.modal)
           React.useEffect(() => (needsStageViews ? store.retainConnection() : undefined), [needsStageViews])
           const { views, error, retry } = useStageViews(needsStageViews)
-          const alertItem = !isActivePanel && !snap.peekAddr ? snap.unseenAttention[0] ?? null : null
+          const rawAlertItem = !isActivePanel && !snap.peekAddr ? snap.unseenAttention[0] ?? null : null
+          const handledByNoticeDock = typeof window !== 'undefined'
+            && window[Symbol.for('dsh-plugins.notice-dock.v1')]?.handlesHerdr === true
+          const alertItem = rawAlertItem && handledByNoticeDock && (rawAlertItem.word === 'blocked' || rawAlertItem.word === 'error')
+            ? null
+            : rawAlertItem
           const extraAlertCount = Math.max(0, snap.unseenAttention.length - 1)
 
           const closeOverlay = () => {

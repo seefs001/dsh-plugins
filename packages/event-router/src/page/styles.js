@@ -109,4 +109,16 @@ export const PAGE_CSS = `
 @media (max-width:600px){.erp-inner{padding:14px 16px 36px;gap:12px}.erp-tabs-row{max-width:100%;overflow-x:auto;scrollbar-width:none}.erp-tabs-row::-webkit-scrollbar{display:none}.erp-tabs-row [role="tablist"]{width:max-content;min-width:100%}.erp-tabs-row [role="tab"]{padding:0 8px;font-size:12px;white-space:nowrap}.erp-modal [role="tab"]{padding:0 8px;font-size:12px}.erp-field-row,.erp-two-col{grid-template-columns:minmax(0,1fr);gap:6px}.erp-filter-right{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-start}.erp-filter-right .erp-select-menu{flex:1 1 140px;max-width:none;width:100%}.erp-src-select,.erp-search-in{max-width:none;width:100%}.erp-card-head .erp-filter-right{flex:1 1 100%;flex-wrap:nowrap}.erp-card-head .erp-search-in{flex:1 1 0;min-width:0}}
 @media (pointer:coarse){.erp-page button:not([role=switch]),.erp-switch-row{min-height:44px}.erp-page [data-disclosure-row],.erp-modal [data-disclosure-row]{min-height:44px;height:auto}.erp-page input,.erp-page textarea,.erp-modal input,.erp-modal textarea,.erp-select-btn.erp-select-btn{font-size:16px}}
 @media (prefers-reduced-motion:reduce){.erp-page *{animation:none;transition:none}}
+.er-set{display:flex;flex-direction:column;gap:12px;min-width:0;padding:4px 0 28px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.er-min{min-width:0}
+.er-h2{margin:0;font-size:18px;line-height:24px;font-weight:600}
+.er-sub,.er-note{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.er-note.ok{color:var(--dsw-alias-state-success-primary)}
+.er-note.err{color:var(--dsw-alias-state-error-primary)}
+.er-card{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2))}
+.er-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;min-width:0}
+.er-act{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.er-wrap{flex-wrap:wrap}
+.er-lbl{font-weight:500}
+@media (pointer:coarse){.er-set button{min-height:44px}}
 `

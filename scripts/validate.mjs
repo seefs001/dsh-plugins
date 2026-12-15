@@ -102,6 +102,7 @@ const SHARED_SYMBOL_PARITY = [
     scope: 'dsh-fs client-events bus',
     files: [
       'packages/cheat-sheet/src/client.js',
+      'packages/event-router/src/client.js',
       'packages/memorial/src/client.js',
       'packages/model-favorites/src/client.js',
       'packages/prompt-shortcut/src/client.js',

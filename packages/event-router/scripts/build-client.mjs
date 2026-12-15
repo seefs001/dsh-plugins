@@ -36,8 +36,9 @@ function validateChunkOutput(fileName, code) {
   }
 }
 
-const [clientJs, pageResult] = await Promise.all([
+const [clientJs, noticeJs, pageResult] = await Promise.all([
   minifyClientSource('src/client.js'),
+  minifyClientSource('src/client.notice.js'),
   build({
     absWorkingDir: root,
     entryPoints: ['src/page/index.js'],
@@ -81,6 +82,7 @@ ${pageResult.outputFiles[0].text}
 
 const chunkOutputs = [
   ['client.js', clientJs],
+  ['client.notice.js', noticeJs],
   ['client.page.js', pageChunk],
 ]
 

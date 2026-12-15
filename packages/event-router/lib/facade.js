@@ -7,6 +7,7 @@ import {
   createEnvelope,
   createEventId,
   isRecord,
+  normalizeOwnerNotice,
   redactValue,
   singleLine,
 } from './envelope.js'
@@ -62,6 +63,7 @@ const SUPPORTED_ACT_OPS = new Set([
   'set_router_mode',
   'snooze_rule',
   'enqueue_desk_event',
+  'emit_notice',
 ])
 
 const DEFAULT_EVENT_LIMIT = 15
@@ -873,6 +875,39 @@ export function createFacade(ctx, router) {
       return { ok: true, level: 'L1', result: { acknowledged: ackTarget, cleared }, correlationId }
     }
 
+    if (op === 'emit_notice') {
+      const title = cleanStr(params.title || target)
+      const summary = cleanStr(params.summary || params.body || params.text || title)
+      if (!title && !summary) {
+        return { ok: false, error: 'invalid_params', message: 'emit_notice requires title or summary', correlationId }
+      }
+      const env = normalizeOwnerNotice({
+        ...params,
+        title: title || summary,
+        summary,
+        origin,
+        source: cleanStr(params.source) || origin,
+        ownerDeskId: effectiveDeskId,
+        correlationId,
+        hop: effectiveHop,
+        sessionId: cleanStr(params.sessionId) || callerSessionId || null,
+        dedupeKey: cleanStr(params.dedupeKey || idempotencyKey) || '',
+      })
+      const record = router.ingestEnvelope(env)
+      return redactValue({
+        ok: true,
+        level: 'L1',
+        result: {
+          eventId: record?.eventId ?? env.eventId,
+          noticeId: record?.noticeId ?? null,
+          severity: env.payload?.severity ?? 'warning',
+          delivery: record?.noticeDelivery ?? env.payload?.delivery ?? 'dsh_only',
+          barkStatus: record?.barkStatus ?? 'none',
+        },
+        correlationId,
+      })
+    }
+
     if (op === 'snooze_rule') {
       const ttlMinutes = typeof params.ttlMinutes === 'number'
         ? params.ttlMinutes
@@ -1528,13 +1563,13 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_act',
-      description: 'Execute a controlled DSH action (create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, enqueue_desk_event) with code-level L1/L2/L3 guardrails that convert restricted operations into owner approval proposals.',
+      description: 'Execute a controlled DSH action (create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, enqueue_desk_event, emit_notice) with code-level L1/L2/L3 guardrails that convert restricted operations into owner approval proposals.',
       parameters: {
         type: 'object',
         properties: {
           op: {
             type: 'string',
-            description: 'Action name: create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, or enqueue_desk_event. Any restricted or irreversible operation is intercepted at L3.',
+            description: 'Action name: create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, enqueue_desk_event, or emit_notice. Any restricted or irreversible operation is intercepted at L3.',
           },
           target: { type: 'string', description: 'Optional target task ID/identifier, session ID, rule ID, alert ID, or mode.' },
           params: { type: 'object', description: 'Operation-specific parameters (for steer_worker: sessionId/taskId, optional behavior followup|steer|interrupt, and message — omit message with interrupt for pure abort).' },
@@ -1601,6 +1636,37 @@ export function createFacade(ctx, router) {
         return propose(args ?? {}, sid)
       },
     }), 'event-router: dsh_propose tool')
+
+    toolCtx.effect(() => tools.register({
+      name: 'dsh_notify',
+      description: 'Send a redacted owner-facing conclusion or patrol alert to the DSH notice dock (warning defaults to DSH-only without Bark; critical wakes both DSH and Bark).',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Concise alert or patrol conclusion title.' },
+          summary: { type: 'string', description: 'Short redacted summary of what needs the owner attention.' },
+          severity: { type: 'string', enum: ['critical', 'warning', 'info'], description: 'critical (P0, DSH + Bark), warning (P1, defaults to DSH-only), or info (digest only).' },
+          delivery: { type: 'string', enum: ['dsh_only', 'dsh_then_bark', 'both'], description: 'Optional delivery override.' },
+          dedupeKey: { type: 'string', description: 'Optional stable key to aggregate repeated findings in place.' },
+          source: { type: 'string', description: 'Optional source label (e.g. patrol, security-audit).' },
+          sessionId: { type: 'string', description: 'Optional source session ID for one-click jump.' },
+          taskId: { type: 'string', description: 'Optional task ID or identifier.' },
+          memorialId: { type: 'string', description: 'Optional memorial ID.' },
+          forceShow: { type: 'boolean', description: 'Show in notice dock even if the owner is focused in the same session.' },
+        },
+        required: ['title', 'summary'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
+        const p = isRecord(args) ? args : {}
+        return act({ op: 'emit_notice', origin: cleanStr(p.source) || 'agent', params: p }, sid)
+      },
+    }), 'event-router: dsh_notify tool')
   }
 
   return {

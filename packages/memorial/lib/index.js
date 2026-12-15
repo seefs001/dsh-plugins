@@ -352,6 +352,7 @@ export function apply(ctx) {
       pickedOptions: memorial.pickedOptions ?? {},
       author: latestRev?.author ?? null,
       summary: latestRev?.summary?.conclusion ?? '',
+      hasDecisions: Boolean(!memorial.frozen && (Array.isArray(memorial.sections) ? memorial.sections : latestRev?.sections ?? []).some(s => s?.type === 'decision')),
       ts: Date.now(),
     }
   }

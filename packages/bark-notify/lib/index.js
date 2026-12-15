@@ -560,6 +560,18 @@ export async function apply(ctx, config) {
       throw new Error(message)
     }
     await recordAttempt('ok')
+    if (meta?.direct === true && !closed) {
+      try {
+        ctx.emit?.('bark-notify/direct-sent', {
+          dedupeKey: str(meta.dedupeKey),
+          event: clip(singleLine(meta.event || 'notification'), 64),
+          sessionId: str(meta.sessionId),
+          title: redactAll(clip(singleLine(payload?.title ?? ''), 200), secrets),
+          content: redactAll(clip(singleLine(payload?.content ?? ''), 320), secrets),
+          ts: Date.now(),
+        })
+      } catch {}
+    }
   }
 
   const shouldDedupe = key => {
@@ -656,7 +668,7 @@ export async function apply(ctx, config) {
         dedupeKey,
         () => formatQuestionNotification(ctx, request, settings.includeContent),
         signal,
-        { event: 'question', sessionId: sid },
+        { event: 'question', sessionId: sid, direct: true, dedupeKey },
       )
       return
     }
@@ -670,7 +682,7 @@ export async function apply(ctx, config) {
         dedupeKey,
         () => formatApprovalNotification(ctx, request, settings.includeContent),
         signal,
-        { event: 'approval', sessionId: sid },
+        { event: 'approval', sessionId: sid, direct: true, dedupeKey },
       )
     }
   })
@@ -689,7 +701,7 @@ export async function apply(ctx, config) {
     fireStandalone(
       dedupeKey,
       () => formatErrorNotification(ctx, payload, settings.includeContent),
-      { event: 'error', sessionId: sid },
+      { event: 'error', sessionId: sid, direct: true, dedupeKey },
     )
   })
 
@@ -701,7 +713,7 @@ export async function apply(ctx, config) {
     fireStandalone(
       dedupeKey,
       () => formatFinishedNotification(ctx, session, settings.includeContent),
-      { event: 'finished', sessionId: sid },
+      { event: 'finished', sessionId: sid, direct: true, dedupeKey },
     )
   })
 
@@ -724,7 +736,7 @@ export async function apply(ctx, config) {
       if (closed) return
       let body
       try { body = formatAcpInteractionNotification(ctx, payload, settings.includeContent) } catch { return }
-      void pushBark(body, settings, '', { event: 'acp-interaction', sessionId: sid }).catch(error => {
+      void pushBark(body, settings, '', { event: 'acp-interaction', sessionId: sid, direct: true, dedupeKey }).catch(error => {
         if (!closed && error?.name !== 'AbortError') {
           ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
         }
@@ -770,7 +782,7 @@ export async function apply(ctx, config) {
       if (closed) return
       let body
       try { body = formatHerdrAttentionNotification(payload, settings.includeContent, settings.openUrl) } catch { return }
-      void pushBark(body, settings, '', { event: 'herdr-attention', sessionId: sid }).catch(error => {
+      void pushBark(body, settings, '', { event: 'herdr-attention', sessionId: sid, direct: true, dedupeKey }).catch(error => {
         if (!closed && error?.name !== 'AbortError') {
           ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
         }

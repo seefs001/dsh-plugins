@@ -1,3 +1,4 @@
+import { getDshFsBus } from './dsh-fs.js'
 import {
   ATTENTION_LEVELS,
   cleanStr,
@@ -10,6 +11,7 @@ import {
   normalizeCosDeskMail,
   normalizeHerdrEvent,
   normalizeMemorialEvent,
+  normalizeOwnerNotice,
   normalizePaseoRunAttention,
   normalizePaseoRunSettled,
   normalizeSessionLifecycleEvent,
@@ -22,10 +24,17 @@ import {
 import { createFacade, resolveBridges } from './facade.js'
 import { createLoopGuard, isValidRouterMode, MAX_HOP } from './loop-guard.js'
 import {
+  createNoticeManager,
+  isP0CriticalEnvelope,
+  normalizeDshFirstDelaySec,
+  normalizeNoticeBarkStrategy,
+} from './notices.js'
+import {
   buildRuleFromEvent,
   createRouterStore,
   DESK_ID_RE,
   evaluateRules,
+  isWithinQuietHours,
   MAX_DISPATCHES_PER_TURN,
   MAX_RULES,
   normalizeDeskRoute,
@@ -34,6 +43,7 @@ import {
   normalizeWebhookAuthMode,
   patchRuleMatch,
   resolveDeskDelivery,
+  ROUTER_MOUNT_ID,
 } from './rules.js'
 import { attachSessionLifecycleBus } from './session-lifecycle.js'
 import {
@@ -59,6 +69,9 @@ export const EVENTS_PATH = '/event-router/events'
 export const WEBHOOK_LOGS_PATH = '/event-router/webhook-logs'
 export const RULES_PATH = '/event-router/rules'
 export const SNOOZE_PATH = '/event-router/snooze'
+export const NOTICES_PATH = '/event-router/notices'
+export const NOTICES_ACTION_PATH = '/event-router/notices/action'
+export const PRESENCE_PATH = '/event-router/presence'
 
 const MAX_BODY_BYTES = 32 * 1024
 const MAX_RECENT_EVENTS = 200
@@ -251,6 +264,19 @@ export async function apply(ctx, config = {}) {
   const ruleHitCounts = new Map()
   const deliveryByEventId = new Map()
   const unblockedCounter = { count: 0 }
+  const broadcastTimers = new Map()
+
+  const scheduleFsBroadcast = path => {
+    if (closed || !path) return
+    if (broadcastTimers.has(path)) return
+    const timer = setTimeout(() => {
+      broadcastTimers.delete(path)
+      if (closed) return
+      try { getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path }) } catch {}
+    }, 50)
+    timer.unref?.()
+    broadcastTimers.set(path, timer)
+  }
 
   let storeRef = null
   const loopGuard = createLoopGuard({
@@ -261,6 +287,10 @@ export async function apply(ctx, config = {}) {
     rootDir: cleanStr(config.rootDir) || undefined,
     onStateChange(nextState) {
       loopGuard.hydrateModeState(nextState)
+      scheduleFsBroadcast('state')
+    },
+    onRulesChange() {
+      scheduleFsBroadcast('state')
     },
   })
   storeRef = store
@@ -271,20 +301,42 @@ export async function apply(ctx, config = {}) {
     await store.saveRules({ ...store.getRules(), enabled: false })
   }
 
+  const noticeManager = createNoticeManager({
+    rootDir: store.rootDir,
+    onChange() {
+      scheduleFsBroadcast('notices')
+    },
+  })
+  await noticeManager.init()
+
   const cancelPendingBark = key => {
     if (!key) return false
     const pending = pendingBarkTimers.get(key)
     if (!pending) return false
     clearTimeout(pending.timer)
     pending.record.barkStatus = 'cancelled'
+    if (pending.notice) {
+      noticeManager.setBarkState(pending.notice, { barkStatus: 'cancelled', barkEtaAt: null })
+    }
     pendingBarkTimers.delete(key)
     return true
   }
 
+  const cancelPendingBarkByEventOrNotice = needle => {
+    if (!needle) return false
+    let cancelled = false
+    for (const [key, entry] of Array.from(pendingBarkTimers.entries())) {
+      if (key === needle || entry.record?.eventId === needle || entry.notice?.id === needle || entry.notice?.noticeKey === needle) {
+        if (cancelPendingBark(key)) cancelled = true
+      }
+    }
+    return cancelled
+  }
+
   const cancelPendingBarkForSession = sid => {
     if (!sid) return
-    for (const [key, { record }] of pendingBarkTimers) {
-      if (record.entityRef?.sessionId === sid) cancelPendingBark(key)
+    for (const [key, { record, notice }] of Array.from(pendingBarkTimers.entries())) {
+      if (record.entityRef?.sessionId === sid || notice?.entityRef?.sessionId === sid) cancelPendingBark(key)
     }
   }
 
@@ -292,14 +344,25 @@ export async function apply(ctx, config = {}) {
     if (closed || !result?.eventId || !['accepted', 'failed', 'skipped'].includes(result.status)) return
     const record = recentEvents.findLast(ev => ev.eventId === result.eventId)
       ?? Array.from(activeAlerts.values()).find(ev => ev.eventId === result.eventId)
-    if (record?.barkStatus !== 'handed') return
-    record.barkStatus = result.status
-    record.barkNotified = result.status === 'accepted'
+    if (record?.barkStatus === 'handed') {
+      record.barkStatus = result.status
+      record.barkNotified = result.status === 'accepted'
+    }
+    noticeManager.setBarkState(result.eventId, {
+      barkStatus: result.status,
+      barkMirrored: result.status === 'accepted',
+      barkEtaAt: null,
+    })
   })
 
-  const emitBarkOwner = envelope => {
+  const emitBarkOwner = (envelope, notice = null) => {
     if (closed) return
     const policy = store.getRules().policy
+    if (notice?.deliveryPolicy === 'dsh_only') {
+      envelope.barkStatus = 'skipped'
+      noticeManager.setBarkState(notice, { barkStatus: 'skipped', barkEtaAt: null })
+      return
+    }
     const payload = {
       eventId: envelope.eventId,
       dedupeKey: envelope.dedupeKey,
@@ -314,32 +377,46 @@ export async function apply(ctx, config = {}) {
       ...(policy.barkSound ? { sound: policy.barkSound } : {}),
       delayMs: 0,
     }
-    const cancelKey = attentionCancelKeyOf(envelope)
-    const delayMs = envelope.type === 'grok.act.approval_required' || envelope.type === 'router.webhook.health'
-      ? 0
-      : (policy.barkDelayMs ?? 0)
+    const cancelKey = attentionCancelKeyOf(envelope) || notice?.id || alertKeyOf(envelope)
+    const isP0 = isP0CriticalEnvelope(envelope)
+    const explicitDelayMs = isP0 ? 0 : (policy.barkDelayMs ?? 0)
+    const strategy = normalizeNoticeBarkStrategy(policy.noticeBarkStrategy, 'dsh_first')
+    const presence = noticeManager.getPresenceSummary()
+    const dshFirstDelayMs = !isP0 && notice?.deliveryPolicy === 'dsh_then_bark' && strategy === 'dsh_first' && presence.hasVisibleOwner
+      ? normalizeDshFirstDelaySec(policy.dshFirstBarkDelaySec, 20) * 1000
+      : 0
+    const delayMs = isP0 || notice?.deliveryPolicy === 'both'
+      ? explicitDelayMs
+      : Math.max(explicitDelayMs, dshFirstDelayMs)
     const send = () => {
       envelope.barkStatus = 'handed'
+      if (notice) noticeManager.setBarkState(notice, { barkStatus: 'handed', barkEtaAt: null })
       try {
         ctx.emit('event-router/notify-owner', payload)
       } catch {
         envelope.barkStatus = 'failed'
+        if (notice) noticeManager.setBarkState(notice, { barkStatus: 'failed', barkEtaAt: null })
       }
     }
     if (delayMs > 0 && cancelKey) {
       cancelPendingBark(cancelKey)
       envelope.barkStatus = 'pending'
+      const etaAt = Date.now() + delayMs
+      if (notice) noticeManager.setBarkState(notice, { barkStatus: 'pending', barkEtaAt: etaAt })
       const timer = setTimeout(() => {
         if (pendingBarkTimers.get(cancelKey)?.record !== envelope) return
         pendingBarkTimers.delete(cancelKey)
-        if (closed || activeAlerts.get(alertKeyOf(envelope)) !== envelope) {
+        const alertStillActive = activeAlerts.get(alertKeyOf(envelope)) === envelope
+        const noticeStillActive = !notice || notice.state === 'active'
+        if (closed || !alertStillActive || !noticeStillActive) {
           envelope.barkStatus = 'cancelled'
+          if (notice) noticeManager.setBarkState(notice, { barkStatus: 'cancelled', barkEtaAt: null })
           return
         }
         send()
       }, delayMs)
       timer.unref?.()
-      pendingBarkTimers.set(cancelKey, { timer, record: envelope })
+      pendingBarkTimers.set(cancelKey, { timer, record: envelope, notice })
     } else send()
   }
 
@@ -348,6 +425,7 @@ export async function apply(ctx, config = {}) {
     if (!record) return
     const cancelKey = attentionCancelKeyOf(record)
     if (pendingBarkTimers.get(cancelKey)?.record === record) cancelPendingBark(cancelKey)
+    cancelPendingBarkByEventOrNotice(record.eventId)
     activeAlerts.delete(key)
   }
 
@@ -400,7 +478,10 @@ export async function apply(ctx, config = {}) {
       || envelope.type === 'acp.interaction.close'
       || envelope.type === 'herdr.attention.clear'
     ) {
-      removeAlert(alertKeyOf(envelope))
+      const aKey = alertKeyOf(envelope)
+      removeAlert(aKey)
+      noticeManager.resolveByKey(aKey)
+      if (cancelKey && cancelKey !== aKey) noticeManager.resolveByKey(cancelKey)
       if (envelope.type === 'herdr.attention.clear' && envelope.entityRef?.id) {
         trackedHerdr.delete(envelope.entityRef.id)
       }
@@ -408,7 +489,10 @@ export async function apply(ctx, config = {}) {
     }
     if (envelope.type === 'board.task.unblocked') {
       unblockedCounter.count += 1
-      if (envelope.entityRef?.id) removeAlert(`task:${envelope.entityRef.id}`)
+      if (envelope.entityRef?.id) {
+        removeAlert(`task:${envelope.entityRef.id}`)
+        noticeManager.resolveByKey(`task:${envelope.entityRef.id}`)
+      }
     }
   }
 
@@ -610,24 +694,64 @@ export async function apply(ctx, config = {}) {
     if (finalEnv.type === 'board.task.completed') {
       const ek = entityKeyOf(finalEnv.entityRef)
       removeAlert(ek)
+      noticeManager.resolveByKey(ek)
       const ck = attentionCancelKeyOf(finalEnv)
       if (ck) cancelPendingBark(ck)
+    }
+
+    if (finalEnv.type === 'memorial.decided') {
+      const memId = cleanStr(finalEnv.payload?.memorialId || finalEnv.entityRef?.id)
+      if (memId) {
+        removeAlert(`memorial:${memId}`)
+        const resolved = noticeManager.resolveByMemorial(memId)
+        for (const item of resolved) cancelPendingBarkByEventOrNotice(item.id)
+      }
     }
 
     if (guarded.allowAutoExec || ['session.attention.close', 'acp.interaction.close', 'herdr.attention.clear'].includes(finalEnv.type)) {
       runAutoExec(finalEnv)
     }
 
+    let notice = null
+    const suppressedByFocus = guarded.reason !== 'deduplicated'
+      && noticeManager.shouldSuppressForFocusedSession(finalEnv)
+
+    if (guarded.reason === 'deduplicated') {
+      notice = noticeManager.mergeDeduplicated(rawEnvelope)
+      if (notice) {
+        record.noticeId = notice.id
+        record.noticeDelivery = notice.deliveryPolicy
+      }
+    } else if (!suppressedByFocus && guarded.reason !== 'grok_intermediate_suppressed' && guarded.reason !== 'rule_silent') {
+      notice = noticeManager.upsertFromEnvelope(finalEnv, {
+        ruleResult,
+        policy: rulesDoc.policy,
+        mode: loopGuard.getModeState().mode,
+        fallbackKey: alertKeyOf(finalEnv),
+      })
+      if (notice) {
+        record.noticeId = notice.id
+        record.noticeDelivery = notice.deliveryPolicy
+      }
+    } else if (suppressedByFocus) {
+      record.suppressedByFocus = true
+    }
+
     if (finalEnv.attention === 'digest') {
       pushBounded(digestQueue, record, MAX_DIGEST_ENTRIES)
-    } else if (finalEnv.attention === 'wake_owner') {
+    } else if (finalEnv.attention === 'wake_owner' && !suppressedByFocus) {
       const key = alertKeyOf(finalEnv)
       removeAlert(key)
       setBounded(activeAlerts, key, record, MAX_ACTIVE_ALERTS)
     }
 
     pushBounded(recentEvents, record, MAX_RECENT_EVENTS)
-    if (guarded.deliverBark) emitBarkOwner(record)
+    scheduleFsBroadcast('events')
+    if (guarded.deliverBark && !suppressedByFocus) {
+      emitBarkOwner(record, notice)
+    } else if (suppressedByFocus) {
+      record.barkStatus = 'skipped'
+    }
 
     if (guarded.deliverWebhook) {
       const q = webhook.enqueue(finalEnv)
@@ -684,6 +808,7 @@ export async function apply(ctx, config = {}) {
       if (
         k === key
         || item.eventId === key
+        || item.noticeId === key
         || item.entityRef?.id === key
         || item.entityRef?.identifier === key
         || item.entityRef?.sessionId === key
@@ -692,7 +817,12 @@ export async function apply(ctx, config = {}) {
         removed += 1
       }
     }
-    return removed
+    const ackedNotices = noticeManager.ackTarget(key)
+    for (const item of ackedNotices) {
+      cancelPendingBarkByEventOrNotice(item.id)
+      cancelPendingBarkByEventOrNotice(item.eventId)
+    }
+    return removed || ackedNotices.length
   }
 
   const lifecycle = attachSessionLifecycleBus(ctx)
@@ -834,9 +964,24 @@ export async function apply(ctx, config = {}) {
   })
   lifecycle.on('agent/disposed', ({ sessionId }) => {
     cancelPendingBarkForSession(sessionId)
+    const resolved = noticeManager.resolveBySession(sessionId)
+    for (const item of resolved) removeAlert(item.noticeKey)
   })
   lifecycle.on('session/archived', ({ sessionIds }) => {
-    for (const sid of sessionIds ?? []) cancelPendingBarkForSession(sid)
+    for (const sid of sessionIds ?? []) {
+      cancelPendingBarkForSession(sid)
+      const resolved = noticeManager.resolveBySession(sid)
+      for (const item of resolved) removeAlert(item.noticeKey)
+    }
+  })
+
+  ctx.on('event-router/notice', payload => {
+    if (closed || !isRecord(payload)) return
+    ingestEnvelope(normalizeOwnerNotice(payload))
+  })
+  ctx.on('bark-notify/direct-sent', payload => {
+    if (closed || !isRecord(payload)) return
+    noticeManager.upsertDirectBarkMirror(payload)
   })
 
   const enrichEventRecord = record => {
@@ -903,6 +1048,8 @@ export async function apply(ctx, config = {}) {
         barkDelayMs: rules.policy.barkDelayMs,
         barkGroup: rules.policy.barkGroup,
         barkSound: rules.policy.barkSound,
+        noticeBarkStrategy: rules.policy.noticeBarkStrategy,
+        dshFirstBarkDelaySec: rules.policy.dshFirstBarkDelaySec,
       },
       desks,
       webhook: {
@@ -914,7 +1061,8 @@ export async function apply(ctx, config = {}) {
       counts: {
         rules: rules.rules.length,
         snoozes: activeSnoozes.length,
-        activeAlerts: activeAlerts.size,
+        activeAlerts: Math.max(activeAlerts.size, noticeManager.listActive().length),
+        activeNotices: noticeManager.listActive().length,
         digestQueue: digestQueue.length,
         recentEvents: recentEvents.length,
         unblockedAutoExec: unblockedCounter.count,
@@ -972,7 +1120,10 @@ export async function apply(ctx, config = {}) {
     }
     for (const { timer } of pendingBarkTimers.values()) clearTimeout(timer)
     pendingBarkTimers.clear()
+    for (const timer of broadcastTimers.values()) clearTimeout(timer)
+    broadcastTimers.clear()
     pendingDeskDeliveries.clear()
+    noticeManager.dispose()
     loopGuard.dispose()
     lifecycle.dispose()
     webhook.dispose()
@@ -1341,6 +1492,20 @@ export async function apply(ctx, config = {}) {
           }
           patch.barkDelayMs = val
         }
+        if (p.noticeBarkStrategy !== undefined) {
+          const val = cleanStr(p.noticeBarkStrategy).toLowerCase()
+          if (!['dsh_first', 'always_both', 'dsh_only'].includes(val)) {
+            return sendJson(res, 400, { message: 'noticeBarkStrategy must be dsh_first, always_both, or dsh_only' })
+          }
+          patch.noticeBarkStrategy = val
+        }
+        if (p.dshFirstBarkDelaySec !== undefined) {
+          const val = typeof p.dshFirstBarkDelaySec === 'number' ? Math.trunc(p.dshFirstBarkDelaySec) : NaN
+          if (!Number.isInteger(val) || val < 5 || val > 300) {
+            return sendJson(res, 400, { message: 'dshFirstBarkDelaySec must be between 5 and 300' })
+          }
+          patch.dshFirstBarkDelaySec = val
+        }
         if (p.quietHours !== undefined) {
           patch.quietHours = normalizeQuietHours(p.quietHours)
         }
@@ -1438,4 +1603,128 @@ export async function apply(ctx, config = {}) {
       return sendJson(res, 400, { message: 'action must be add, remove, or clear' })
     },
   }), `event-router: POST ${SNOOZE_PATH}`)
+
+  const buildNoticesPayload = () => {
+    const rules = store.getRules()
+    return {
+      ok: true,
+      seq: noticeManager.getSeq(),
+      mode: loopGuard.getModeState().mode,
+      quietHoursActive: isWithinQuietHours(rules.policy?.quietHours),
+      serverTime: Date.now(),
+      items: noticeManager.listActive(),
+    }
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: NOTICES_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+      sendJson(res, 200, buildNoticesPayload())
+    },
+  }), `event-router: GET ${NOTICES_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: NOTICES_ACTION_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+      const raw = await readBody(req)
+      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+      let body = null
+      try { body = JSON.parse(raw) } catch {}
+      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+      const action = cleanStr(body.action).toLowerCase()
+      const { taskBoard } = resolveBridges(ctx)
+
+      if (action === 'ack') {
+        const noticeId = cleanStr(body.noticeId || body.id)
+        if (!noticeId) return sendJson(res, 400, { message: 'noticeId is required' })
+        const existing = noticeManager.findByIdOrKey(noticeId)
+        ackAlert(noticeId)
+        const sid = cleanStr(existing?.entityRef?.sessionId)
+        if (sid && typeof taskBoard?.acknowledgeSession === 'function') {
+          try { taskBoard.acknowledgeSession(sid) } catch {}
+        }
+        return sendJson(res, 200, buildNoticesPayload())
+      }
+
+      if (action === 'ack_all') {
+        const acked = noticeManager.ackAll()
+        for (const item of acked) {
+          removeAlert(item.noticeKey)
+          cancelPendingBarkByEventOrNotice(item.id)
+          cancelPendingBarkByEventOrNotice(item.eventId)
+          if (item.entityRef?.sessionId && typeof taskBoard?.acknowledgeSession === 'function') {
+            try { taskBoard.acknowledgeSession(item.entityRef.sessionId) } catch {}
+          }
+        }
+        for (const k of Array.from(activeAlerts.keys())) removeAlert(k)
+        return sendJson(res, 200, buildNoticesPayload())
+      }
+
+      if (action === 'snooze') {
+        const noticeId = cleanStr(body.noticeId || body.id)
+        if (!noticeId) return sendJson(res, 400, { message: 'noticeId is required' })
+        const item = noticeManager.findByIdOrKey(noticeId)
+        if (!item) return sendJson(res, 404, { message: 'Notice not found' })
+        const ttlMinutes = typeof body.ttlMinutes === 'number' && Number.isFinite(body.ttlMinutes)
+          ? Math.trunc(body.ttlMinutes)
+          : 60
+        const hasEntity = Boolean(item.entityRef?.id && item.entityRef.kind !== 'system')
+        const scope = body.scope === 'type' || !hasEntity ? 'type' : 'entity'
+        const added = await store.addSnooze({
+          scope,
+          type: item.type,
+          source: item.source,
+          ...(scope === 'entity' ? { entityId: item.entityRef.id } : {}),
+          ttlMinutes,
+          reason: cleanStr(body.reason) || 'Snoozed from notice dock',
+          createdBy: 'owner',
+        })
+        if (!added.ok) return sendJson(res, 400, { message: added.message, code: added.code })
+        const expiresAtMs = Date.parse(added.snooze.expiresAt)
+        noticeManager.snoozeNotice(item.id, Number.isFinite(expiresAtMs) ? expiresAtMs : null)
+        removeAlert(item.noticeKey)
+        cancelPendingBarkByEventOrNotice(item.id)
+        cancelPendingBarkByEventOrNotice(item.eventId)
+        return sendJson(res, 200, { ...buildNoticesPayload(), snooze: added.snooze })
+      }
+
+      if (action === 'view_session') {
+        const noticeId = cleanStr(body.noticeId || body.id)
+        const item = noticeId ? noticeManager.findByIdOrKey(noticeId) : null
+        if (item) {
+          cancelPendingBarkByEventOrNotice(item.id)
+          cancelPendingBarkByEventOrNotice(item.eventId)
+          if (item.type === 'owner.notice' || item.type === 'session.turn.error' || item.type.startsWith('bark.direct.')) {
+            ackAlert(item.id)
+          }
+        }
+        return sendJson(res, 200, buildNoticesPayload())
+      }
+
+      return sendJson(res, 400, { message: 'action must be ack, ack_all, snooze, or view_session' })
+    },
+  }), `event-router: POST ${NOTICES_ACTION_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: PRESENCE_PATH,
+    handler: async (req, res, peer) => {
+      if (!admitOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+      const raw = await readBody(req)
+      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+      let body = null
+      try { body = JSON.parse(raw) } catch {}
+      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+      const updated = noticeManager.updatePresence(body)
+      if (!updated.ok) return sendJson(res, 400, { message: updated.message })
+      sendJson(res, 200, { ok: true, presence: noticeManager.getPresenceSummary() })
+    },
+  }), `event-router: POST ${PRESENCE_PATH}`)
 }

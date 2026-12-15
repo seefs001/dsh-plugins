@@ -2,6 +2,7 @@ import React from 'react'
 import {
   Button,
   IconRefreshOutlineRegular,
+  IconRightUpOutlineRegular,
   IconWarningTriangleOutlineRegular,
   isBehindModal,
   SegmentedTabs,
@@ -37,13 +38,18 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
   const t = pluginCtx.locale.bind(PAGE_NS)
   const tf = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
 
-  const { nav, navStore, stateStore, api, navigateTargetPanel } = hostApi
+  const { nav, navStore, stateStore, eventStreamStore, api, navigateTargetPanel, openPanel } = hostApi
   let toastSeq = 0
+  const noopSub = () => () => {}
 
   function RouterPage() {
     React.useSyncExternalStore(fn => pluginCtx.locale.subscribe(fn), () => pluginCtx.locale.getSnapshot())
     const snap = React.useSyncExternalStore(stateStore.subscribe, stateStore.getSnapshot)
     const navSeq = React.useSyncExternalStore(navStore.subscribe, navStore.get)
+    const streamSeq = React.useSyncExternalStore(
+      eventStreamStore?.subscribe ?? noopSub,
+      eventStreamStore?.get ?? (() => 0),
+    )
 
     const [tab, setTab] = React.useState(readStoredTab)
     const [tabArgs, setTabArgs] = React.useState(null)
@@ -53,8 +59,15 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
     const [refreshNonce, setRefreshNonce] = React.useState(0)
     const [newRuleNonce, setNewRuleNonce] = React.useState(0)
     const handledNavRef = React.useRef(0)
+    const handledStreamRef = React.useRef(0)
     const pageRef = React.useRef(null)
     const tabKeyHandlerRef = React.useRef(null)
+
+    React.useEffect(() => {
+      if (!(streamSeq > handledStreamRef.current)) return
+      handledStreamRef.current = streamSeq
+      if (tab === 'activity') setRefreshNonce(n => n + 1)
+    }, [streamSeq, tab])
 
     const [, tick] = React.useReducer(n => n + 1, 0)
     React.useEffect(() => {
@@ -346,8 +359,100 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
       }))
   }
 
+  function RouterSettings() {
+    React.useSyncExternalStore(fn => pluginCtx.locale.subscribe(fn), () => pluginCtx.locale.getSnapshot())
+    const current = React.useSyncExternalStore(stateStore.subscribe, stateStore.getSnapshot)
+    const st = current.data
+    const [unlockTo, setUnlockTo] = React.useState(null)
+    const [busy, setBusy] = React.useState(false)
+    const [msg, setMsg] = React.useState(null)
+
+    const setMode = async next => {
+      setBusy(true)
+      setMsg(null)
+      try {
+        const updated = await api('event-router/mode', { mode: next, reason: 'Owner UI' })
+        stateStore.applyState(updated)
+        setMsg({ k: 'ok', s: tf('modeChanged', { mode: t(`mode_${next}`) }) })
+      } catch (e) {
+        setMsg({ k: 'err', s: t('errPrefix') + e.message })
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    const onMode = next => {
+      if (!st || busy || next === st.mode) return
+      if (st.mode === 'freeze' && next !== 'freeze') setUnlockTo(next)
+      else void setMode(next)
+    }
+
+    const mode = st?.mode ?? 'normal'
+    const tone = mode === 'freeze' ? 'error' : mode === 'quiet' ? 'warning' : 'success'
+    const wh = st?.webhook
+
+    return h('div', { className: 'er-set' },
+      h('div', { className: 'er-row' },
+        h('div', { className: 'er-min' },
+          h('h2', { className: 'er-h2' }, t('panel')),
+          h('div', { className: 'er-sub' }, t('intro'))),
+        h('div', { className: 'er-act' },
+          h(Tag, { tone }, t(`mode_${mode}`)),
+          h(Button, {
+            variant: 'primary',
+            size: 'sm',
+            icon: h(IconRightUpOutlineRegular, { size: 14 }),
+            onClick: () => openPanel?.({ tab: 'rules' }, true),
+          }, t('setOpenPanel')))),
+      h('div', { className: 'er-card' },
+        h('div', { className: 'er-row' },
+          h('span', { className: 'er-lbl' }, t('modeLabel')),
+          h(SegmentedTabs, {
+            size: 'sm',
+            label: t('modeLabel'),
+            value: mode,
+            onChange: onMode,
+            items: MODES.map(v => ({ value: v, label: t(`mode_${v}`) })),
+          })),
+        h('div', { className: 'er-sub' }, t(`modeDesc_${mode}`))),
+      h('div', { className: 'er-card' },
+        st === null
+          ? h('div', { className: 'er-sub' }, current.error ? t('errPrefix') + current.error : t('loading'))
+          : h('div', { className: 'er-row' },
+            h('div', { className: 'er-act er-wrap' },
+              h(Tag, { tone: 'neutral' }, `${t('setRules')} ${st.counts?.rules ?? 0}`),
+              h(Tag, { tone: 'neutral' }, `${t('setSnoozes')} ${st.counts?.snoozes ?? 0}`),
+              h(Tag, { tone: wh?.paused ? 'danger' : wh?.enabled ? 'success' : 'quiet' },
+                `${t('setWebhook')} · ${t(wh?.paused ? 'setWhPaused' : wh?.enabled ? 'setWhOn' : 'setWhOff')}`)),
+            h(Button, {
+              variant: 'outline',
+              size: 'sm',
+              icon: h(IconRefreshOutlineRegular, { size: 14 }),
+              disabled: busy,
+              onClick: () => void stateStore.refresh(true),
+            }, t('refresh')))),
+      msg?.k === 'ok' ? h('div', { className: 'er-note ok', role: 'status' }, msg.s) : null,
+      msg?.k === 'err' ? h('div', { className: 'er-note err', role: 'alert' }, msg.s) : null,
+      h(ConfirmDialog, {
+        open: unlockTo !== null,
+        title: t('unlockTitle'),
+        description: t('unlockDesc'),
+        confirmLabel: t('unlockConfirm'),
+        cancelLabel: t('cancel'),
+        danger: true,
+        busy,
+        onClose: () => { if (!busy) setUnlockTo(null) },
+        onConfirm: () => {
+          const target = unlockTo
+          setUnlockTo(null)
+          if (target) void setMode(target)
+        },
+      }))
+  }
+
   return {
     RouterPage,
+    RouterSettings,
     dispose() {
       disposeEn?.()
       disposeZh?.()

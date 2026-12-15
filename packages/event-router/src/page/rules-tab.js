@@ -626,6 +626,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
   const [dedupeSec, setDedupeSec] = React.useState(policy.dedupeWindowSec ?? 60)
   const [maxHop, setMaxHop] = React.useState(policy.maxHop ?? 2)
   const [barkDelayMs, setBarkDelayMs] = React.useState(policy.barkDelayMs ?? 0)
+  const [noticeBarkStrategy, setNoticeBarkStrategy] = React.useState(policy.noticeBarkStrategy || 'dsh_first')
+  const [dshFirstBarkDelaySec, setDshFirstBarkDelaySec] = React.useState(policy.dshFirstBarkDelaySec ?? 20)
   const [quietEnabled, setQuietEnabled] = React.useState(policy.quietHours?.enabled === true)
   const [quietStart, setQuietStart] = React.useState(policy.quietHours?.start || '23:00')
   const [quietEnd, setQuietEnd] = React.useState(policy.quietHours?.end || '08:00')
@@ -636,6 +638,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     setDedupeSec(policy.dedupeWindowSec ?? 60)
     setMaxHop(policy.maxHop ?? 2)
     setBarkDelayMs(policy.barkDelayMs ?? 0)
+    setNoticeBarkStrategy(policy.noticeBarkStrategy || 'dsh_first')
+    setDshFirstBarkDelaySec(policy.dshFirstBarkDelaySec ?? 20)
     setQuietEnabled(policy.quietHours?.enabled === true)
     setQuietStart(policy.quietHours?.start || '23:00')
     setQuietEnd(policy.quietHours?.end || '08:00')
@@ -645,6 +649,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     policy.dedupeWindowSec,
     policy.maxHop,
     policy.barkDelayMs,
+    policy.noticeBarkStrategy,
+    policy.dshFirstBarkDelaySec,
     policy.quietHours?.enabled,
     policy.quietHours?.start,
     policy.quietHours?.end,
@@ -706,6 +712,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
   const advDirty = dedupeSec !== (policy.dedupeWindowSec ?? 60)
     || maxHop !== (policy.maxHop ?? 2)
     || barkDelayMs !== (policy.barkDelayMs ?? 0)
+    || noticeBarkStrategy !== (policy.noticeBarkStrategy || 'dsh_first')
+    || dshFirstBarkDelaySec !== (policy.dshFirstBarkDelaySec ?? 20)
     || quietEnabled !== (policy.quietHours?.enabled === true)
     || quietStart !== (policy.quietHours?.start || '23:00')
     || quietEnd !== (policy.quietHours?.end || '08:00')
@@ -759,6 +767,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
           dedupeWindowSec: Number(dedupeSec),
           maxHop: Number(maxHop),
           barkDelayMs: Number(barkDelayMs),
+          noticeBarkStrategy,
+          dshFirstBarkDelaySec: Number(dshFirstBarkDelaySec),
           quietHours: {
             enabled: quietEnabled,
             start: quietStart,
@@ -789,6 +799,17 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
   const delayOptions = [...new Set([...DELAY_PRESETS, barkDelayMs])].toSorted((a, b) => a - b).map(ms => ({
     value: String(ms),
     label: ms === 0 ? t('delayOff') : tf('secFmt', { n: Math.round(ms / 1000) }),
+  }))
+
+  const noticeStrategyOptions = [
+    { value: 'dsh_first', label: t('advNoticeStrategyDshFirst') },
+    { value: 'always_both', label: t('advNoticeStrategyBoth') },
+    { value: 'dsh_only', label: t('advNoticeStrategyDshOnly') },
+  ]
+
+  const dshFirstDelayOptions = [...new Set([15, 20, 30, 60, dshFirstBarkDelaySec])].toSorted((a, b) => a - b).map(sec => ({
+    value: String(sec),
+    label: tf('secFmt', { n: sec }),
   }))
 
   const hourSelectOptions = HOUR_OPTIONS.map(v => ({ value: v, label: v }))
@@ -938,6 +959,24 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
             ariaLabel: t('advDelay'),
             onChange: v => setBarkDelayMs(Number(v)),
           })),
+        h('div', { className: 'erp-field-row' },
+          h('span', { className: 'erp-label' }, t('advNoticeStrategy')),
+          h(NativeSelect, {
+            value: noticeBarkStrategy,
+            options: noticeStrategyOptions,
+            disabled: advBusy,
+            ariaLabel: t('advNoticeStrategy'),
+            onChange: setNoticeBarkStrategy,
+          })),
+        noticeBarkStrategy === 'dsh_first' ? h('div', { className: 'erp-field-row' },
+          h('span', { className: 'erp-label' }, t('advDshFirstDelay')),
+          h(NativeSelect, {
+            value: String(dshFirstBarkDelaySec),
+            options: dshFirstDelayOptions,
+            disabled: advBusy,
+            ariaLabel: t('advDshFirstDelay'),
+            onChange: v => setDshFirstBarkDelaySec(Number(v)),
+          })) : null,
         h('div', { className: 'erp-divider' }),
         h('label', { className: 'erp-switch-row' },
           h('span', { className: 'erp-label' }, t('advQuietHours')),
