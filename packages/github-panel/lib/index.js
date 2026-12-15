@@ -57,6 +57,7 @@ import {
   runWithGhContext,
   validateRepoTarget,
 } from './github.js'
+import { clearSharedGhCooldown, createGhAuthMonitor } from './gh-auth-monitor.js'
 import {
   DOMAIN_SPEC,
   OpError,
@@ -74,8 +75,14 @@ export const OVERVIEW_PATH = '/github-panel/overview'
 export const CONFIG_PATH = '/github-panel/config'
 export const PR_CHECKS_PATH = '/github-panel/pr-checks'
 export const LINKS_PATH = '/github-panel/links'
+export const GH_AUTH_STATUS_PATH = '/github-panel/gh-auth/status'
+export const GH_AUTH_RETRY_PATH = '/github-panel/gh-auth/retry'
+export const GH_AUTH_MOUNT_ID = 'gh-auth'
 export const GITHUB_REF_SOURCE_KIND = 'github-reference'
 export const GITHUB_FETCH_TOOL = 'github_fetch'
+
+const DSH_FS_EVENTS_PATH = '/dsh-fs/events'
+const GH_AUTH_HEARTBEAT_MS = 25_000
 
 const DETECT_TTL_MS = 5 * 60_000
 const OVERVIEW_TTL_MS = OVERVIEW_TTL_SECONDS * 1000
@@ -1166,7 +1173,12 @@ export function apply(ctx, config = {}) {
         }
 
         const { overview, mentions, linkedItems } = force
-          ? await runWithGhContext({ caller: 'dsh-github-panel (手动刷新)', manual: true }, runLoad)
+          ? await runWithGhContext({
+            caller: 'dsh-github-panel (手动刷新)',
+            sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+            repo: target?.fullName || '',
+            manual: true,
+          }, runLoad)
           : await runLoad()
         const revision = linkRevision(sessionId)
         const linkData = revision === links.revision
@@ -1300,7 +1312,12 @@ export function apply(ctx, config = {}) {
           }
           try {
             const resolvedList = await runWithGhContext(
-              { caller: 'dsh-github-panel (关联条目)', manual: true },
+              {
+                caller: 'dsh-github-panel (关联条目)',
+                sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+                repo: parsedRef.fullName,
+                manual: true,
+              },
               () => raceWithSignal(
                 resolveGitHubMentions([mentionRef], sharedSignal(), { throwOnError: true }),
                 signal,
@@ -1340,7 +1357,12 @@ export function apply(ctx, config = {}) {
           ? { ...resolvedItem, refKey: opResult.item.key }
           : null
         const linkedItems = await runWithGhContext(
-          { caller: 'dsh-github-panel (关联条目)', manual: true },
+          {
+            caller: 'dsh-github-panel (关联条目)',
+            sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+            repo: target?.fullName || (canonicalRef.owner ? `${canonicalRef.owner}/${canonicalRef.repo}` : ''),
+            manual: true,
+          },
           () => resolveLinkedItems(opResult.items, cachedOverview, cachedMentions, false, signal, normalizedExtra, { cacheOnly: !autoFetch }),
         )
         const addedKeyLower = opResult.item.key.toLowerCase()
@@ -1404,7 +1426,12 @@ export function apply(ctx, config = {}) {
           void diskCache.writeSessionRepo(sessionId, resolved).catch(() => {})
         }
         const value = await runWithGhContext(
-          { caller: 'dsh-github-panel (CI检查)', manual: true },
+          {
+            caller: 'dsh-github-panel (CI检查)',
+            sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+            repo: resolved.fullName,
+            manual: true,
+          },
           () => loadPrChecks(resolved, prNumber, force, signal),
         )
         sendJson(res, 200, { ok: true, value })
@@ -1458,6 +1485,130 @@ export function apply(ctx, config = {}) {
     },
   }), 'github-panel: config route')
 
+  const sseOwnerToken = Symbol('github-panel.dsh-fs.sse')
+  if (!bus.hostRuntime.sseOwner) {
+    bus.hostRuntime.sseOwner = sseOwnerToken
+    const clients = new Set()
+    const unsubChanges = bus.subscribeChanges(event => {
+      const frame = `data: ${JSON.stringify(event)}\n\n`
+      for (const client of clients) {
+        if (client.res.destroyed || client.res.writableEnded) {
+          clients.delete(client)
+          continue
+        }
+        if (client.filter && !client.filter.has(event.mount)) continue
+        try {
+          if (client.res.writableLength > 512 * 1024) {
+            client.res.end()
+            clients.delete(client)
+          } else {
+            client.res.write(frame)
+          }
+        } catch {
+          clients.delete(client)
+        }
+      }
+    })
+    const unregisterSse = ctx.webServer.register({
+      kind: 'exact',
+      path: DSH_FS_EVENTS_PATH,
+      handler: (req, res, peer) => {
+        if (!requireOwner(res, peer)) return
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET', 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ message: 'GET only' }))
+          return
+        }
+        const params = parseQuery(req)
+        const mountsParam = params.get('mounts')
+        const filter = mountsParam
+          ? new Set(mountsParam.split(',').map(s => s.trim()).filter(Boolean))
+          : null
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        res.write('retry: 3000\n: connected\n\n')
+        const client = { res, filter }
+        clients.add(client)
+        let heartbeat = null
+        const drop = () => {
+          if (heartbeat !== null) {
+            clearInterval(heartbeat)
+            heartbeat = null
+          }
+          clients.delete(client)
+        }
+        heartbeat = setInterval(() => {
+          if (res.destroyed || res.writableEnded) {
+            drop()
+            return
+          }
+          try { res.write(': ping\n\n') } catch { drop() }
+        }, GH_AUTH_HEARTBEAT_MS)
+        heartbeat.unref?.()
+        res.once('close', drop)
+      },
+    })
+    ctx.effect(() => () => {
+      unsubChanges()
+      unregisterSse?.()
+      for (const client of clients) {
+        try { client.res.end() } catch {}
+      }
+      clients.clear()
+      if (bus.hostRuntime.sseOwner === sseOwnerToken) bus.hostRuntime.sseOwner = null
+    }, `github-panel: GET ${DSH_FS_EVENTS_PATH}`)
+  }
+
+  let ghAuthClosed = false
+  const ghAuthMonitor = createGhAuthMonitor({
+    onEvent: payload => ctx.emit?.('github-panel/gh-auth', payload),
+    logger: ctx.logger,
+  })
+  const unsubGhAuth = ghAuthMonitor.subscribe(snap => {
+    if (ghAuthClosed) return
+    bus.emitChange({ mount: GH_AUTH_MOUNT_ID, rev: snap.seq })
+  })
+  ctx.effect(() => () => {
+    ghAuthClosed = true
+    unsubGhAuth()
+    ghAuthMonitor.dispose()
+  }, 'github-panel: dispose gh auth monitor')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: GH_AUTH_STATUS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        res.writeHead(405, { allow: 'GET' })
+        res.end()
+        return
+      }
+      await ghAuthMonitor.refresh()
+      sendJson(res, 200, { ok: true, value: ghAuthMonitor.getSnapshot() })
+    },
+  }), 'github-panel: gh auth status route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: GH_AUTH_RETRY_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST' })
+        res.end()
+        return
+      }
+      const cleared = await clearSharedGhCooldown()
+      await ghAuthMonitor.refresh()
+      sendJson(res, 200, { ok: cleared, value: ghAuthMonitor.getSnapshot() })
+    },
+  }), 'github-panel: gh auth retry route')
+
   async function resolveTargetDefaultRef(target, refArg, signal) {
     if (typeof refArg === 'string' && refArg.trim()) return refArg.trim()
     const memOverview = overviewCache.peek(`${target.host}/${target.fullName}`)
@@ -1475,9 +1626,10 @@ export function apply(ctx, config = {}) {
       const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
       const intents = extractReadIntents(exec.name, exec.arguments, cwd, roRoot)
       if (intents.length === 0) return next()
+      const sessionId = typeof session?.header?.id === 'string' ? session.header.id : ''
       for (const intent of intents) {
         const result = await runWithGhContext(
-          { caller: 'dsh-github-panel (按需读取)' },
+          { caller: 'dsh-github-panel (按需读取)', sessionId },
           () => materializer.materializeIntent(intent, exec.signal),
         )
         if (!result.ok) {
@@ -1559,8 +1711,9 @@ export function apply(ctx, config = {}) {
       isConcurrencySafe: () => true,
       timeoutMs: 60_000,
       async execute(args, exec) {
+        const sid = typeof exec?.agent?.session?.header?.id === 'string' ? exec.agent.session.header.id : ''
         return await runWithGhContext(
-          { caller: 'dsh-github-panel (github_fetch)' },
+          { caller: 'dsh-github-panel (github_fetch)', sessionId: sid },
           async () => {
         const kind = args?.kind
         if (!GITHUB_FETCH_KINDS.includes(kind)) {

@@ -86,9 +86,13 @@ window.__ModuleLoader__.load({
         installGhHint: 'GitHub CLI is required to load pull requests and issues.',
         rateLimited: 'GitHub API rate limit reached',
         repoNotFound: 'GitHub repository not found',
+        cooldownTitle: '1Password approval paused',
+        cooldownHint: 'Background GitHub calls are cooling down after cancellation. Click Retry now to authorize manually.',
+        cooldownRetry: 'Retry now',
         progressSignIn: 'Sign in',
         progressUnavailable: 'Unavailable',
         progressRateLimited: 'Rate limited',
+        progressCooldown: 'Paused',
         progressError: 'Error',
         progressLinked: '{n} linked',
         progressMentions: '{n} mentioned',
@@ -226,9 +230,13 @@ window.__ModuleLoader__.load({
         installGhHint: '读取 PR 和 Issue 需要 GitHub CLI。',
         rateLimited: '已触发 GitHub API 速率限制',
         repoNotFound: '未找到对应的 GitHub 仓库',
+        cooldownTitle: '1Password 授权已暂停（冷却中）',
+        cooldownHint: '取消授权后后台调用已进入冷却期，点击下方按钮可立即手动重新授权并刷新。',
+        cooldownRetry: '立即手动刷新',
         progressSignIn: '需登录',
         progressUnavailable: '未就绪',
         progressRateLimited: '已限流',
+        progressCooldown: '冷却中',
         progressError: '异常',
         progressLinked: '{n} 关联',
         progressMentions: '{n} 提及',
@@ -806,6 +814,20 @@ window.__ModuleLoader__.load({
 
       return {
         ensureStore,
+        refreshSession(sessionId) {
+          const direct = sessionId ? stores.get(sessionId) : null
+          if (direct) {
+            void direct.refresh(true)
+            return true
+          }
+          for (const store of stores.values()) {
+            if (store.getSnapshot().data?.authState === 'cooldown') {
+              void store.refresh(true)
+              return true
+            }
+          }
+          return false
+        },
         dispose() {
           try {
             channel?.removeEventListener('message', onChannelMessage)
@@ -1595,13 +1617,15 @@ window.__ModuleLoader__.load({
             : null
 
           const authIsIdle = data.authState === 'idle'
+          const authIsCooldown = data.authState === 'cooldown'
           const authIsError = data.authState === 'error' || data.authState === 'not-found'
           const authTitle = authIsIdle ? t('idleTitle')
-            : data.authState === 'unauthenticated' ? fmt(t('signInTitle'), { host: remote.host })
-              : data.authState === 'unavailable' ? t('ghUnavailable')
-                : data.authState === 'rate-limited' ? t('rateLimited')
-                  : data.authState === 'not-found' ? t('repoNotFound')
-                    : t('loadFailed')
+            : authIsCooldown ? t('cooldownTitle')
+              : data.authState === 'unauthenticated' ? fmt(t('signInTitle'), { host: remote.host })
+                : data.authState === 'unavailable' ? t('ghUnavailable')
+                  : data.authState === 'rate-limited' ? t('rateLimited')
+                    : data.authState === 'not-found' ? t('repoNotFound')
+                      : t('loadFailed')
 
           const authNode = linked && !ready
             ? h('div', {
@@ -1619,12 +1643,14 @@ window.__ModuleLoader__.load({
                     ? h('span', { className: 'ghp-notice-actions' },
                       h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyText(data.loginCommand, t) }, t('copyCommand')),
                       h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('signedInRetry')))
-                    : h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry')))),
+                    : h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, authIsCooldown ? t('cooldownRetry') : t('retry')))),
               authIsIdle
                 ? h('div', { className: 'ghp-notice-desc' }, t('idleHint'))
                 : (data.loginCommand
                   ? h(CodeBlock, { code: data.loginCommand, lang: 'bash', showHeader: false, className: 'ghp-notice-cmd' })
-                  : (data.error ? h('div', { className: 'ghp-notice-desc' }, data.error) : null)),
+                  : ((authIsCooldown ? (data.error || t('cooldownHint')) : data.error)
+                    ? h('div', { className: 'ghp-notice-desc' }, authIsCooldown ? (data.error || t('cooldownHint')) : data.error)
+                    : null)),
               data.authState === 'unavailable'
                 ? h('div', { className: 'ghp-notice-desc' }, t('installGhHint'), ' ',
                   h('a', {
@@ -1916,10 +1942,11 @@ window.__ModuleLoader__.load({
               return h('span', { className: 'ghp-progress', title: label }, label)
             }
             const isErr = data.authState === 'error' || data.authState === 'not-found'
-            const label = data.authState === 'unauthenticated' ? t('progressSignIn')
-              : data.authState === 'unavailable' ? t('progressUnavailable')
-                : data.authState === 'rate-limited' ? t('progressRateLimited')
-                  : t('progressError')
+            const label = data.authState === 'cooldown' ? t('progressCooldown')
+              : data.authState === 'unauthenticated' ? t('progressSignIn')
+                : data.authState === 'unavailable' ? t('progressUnavailable')
+                  : data.authState === 'rate-limited' ? t('progressRateLimited')
+                    : t('progressError')
             return h('span', { className: `ghp-progress ${isErr ? 'ghp-progress-err' : 'ghp-progress-warn'}`, title: label }, label)
           }
           const parts = []
@@ -1963,12 +1990,255 @@ window.__ModuleLoader__.load({
           id: 'github-panel',
         }, ({ size = 16 }) => h(IconGitHub, { size })))
 
+        let authMod = null
+        let authPromise = null
+        const authModListeners = new Set()
+        const subscribeAuthMod = fn => { authModListeners.add(fn); return () => authModListeners.delete(fn) }
+        const loadAuthMod = () => {
+          if (authMod) return Promise.resolve(authMod)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const sync = require.syncChunk('./client.auth.js')
+              if (sync) {
+                authMod = sync
+                return Promise.resolve(sync)
+              }
+            } catch {}
+          }
+          if (!authPromise && typeof require.async === 'function') {
+            authPromise = require.async('./client.auth.js').then(mod => {
+              authMod = mod
+              for (const fn of authModListeners) fn()
+              return mod
+            }).catch(err => {
+              authPromise = null
+              throw err
+            })
+          }
+          return authPromise ?? Promise.resolve(null)
+        }
+
+        function getDshFsEventsBus() {
+          const host = typeof window !== 'undefined' ? window : null
+          if (!host) return null
+          const key = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
+          const cur = host[key]
+          if (cur && cur.version === 1 && typeof cur.subscribe === 'function') return cur
+          const subs = new Map()
+          let fp = null
+          let ac = null
+          let tm = null
+          let wait = 1000
+          let bound = false
+          const any = () => { for (const s of subs.values()) if (s.size) return true; return false }
+          const vis = () => typeof document === 'undefined' || document.visibilityState === 'visible'
+          const stop = () => {
+            if (tm) { clearTimeout(tm); tm = null }
+            if (ac) { try { ac.abort() } catch {} ac = null }
+          }
+          const emit = ev => {
+            if (!ev || typeof ev.mount !== 'string') return
+            for (const k of [ev.mount, '*']) {
+              const s = subs.get(k)
+              if (s) for (const fn of s) { try { fn(ev) } catch {} }
+            }
+          }
+          const start = () => {
+            if (ac || !any() || !vis()) return
+            const fn = (typeof fp === 'function' ? fp() : null) ?? (typeof fetch === 'function' ? fetch : null)
+            if (typeof fn !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
+            const c = new AbortController()
+            ac = c
+            void (async () => {
+              try {
+                const res = await fn('dsh-fs/events', { headers: { accept: 'text/event-stream' }, cache: 'no-store', signal: c.signal })
+                if (!res?.ok || !res.body?.getReader) throw new Error('stream')
+                wait = 1000
+                const r = res.body.getReader()
+                const dec = new TextDecoder()
+                let buf = ''
+                try {
+                  for (;;) {
+                    const { done, value } = await r.read()
+                    if (done || c.signal.aborted) break
+                    buf += dec.decode(value, { stream: true }).replaceAll('\r\n', '\n')
+                    if (buf.length > 65536) buf = buf.slice(-32768)
+                    for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+                      const blk = buf.slice(0, i)
+                      buf = buf.slice(i + 2)
+                      const data = blk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n')
+                      if (data) { try { emit(JSON.parse(data)) } catch {} }
+                    }
+                  }
+                } finally { try { r.releaseLock() } catch {} }
+              } catch {} finally {
+                if (ac === c) {
+                  ac = null
+                  if (!c.signal.aborted && any() && vis() && !tm) {
+                    const d = wait
+                    wait = Math.min(wait * 2, 15000)
+                    tm = setTimeout(() => { tm = null; start() }, d)
+                  }
+                }
+              }
+            })()
+          }
+          const onVis = () => { if (vis()) { wait = 1000; start() } else stop() }
+          const sync = () => {
+            if (any()) {
+              if (!bound && typeof document !== 'undefined') { document.addEventListener?.('visibilitychange', onVis); bound = true }
+              if (vis()) start()
+              else stop()
+            } else {
+              stop()
+              if (bound && typeof document !== 'undefined') { document.removeEventListener?.('visibilitychange', onVis); bound = false }
+            }
+          }
+          const hub = {
+            version: 1,
+            setFetch(fn) { if (!fp && typeof fn === 'function') fp = fn },
+            subscribe(mounts, fn) {
+              if (typeof fn !== 'function') return () => {}
+              const list = typeof mounts === 'string' ? (mounts ? [mounts] : []) : (Array.isArray(mounts) ? mounts.filter(m => typeof m === 'string' && m) : [])
+              if (!list.length) return () => {}
+              for (const m of list) {
+                let s = subs.get(m)
+                if (!s) { s = new Set(); subs.set(m, s) }
+                s.add(fn)
+              }
+              sync()
+              return () => {
+                for (const m of list) {
+                  const s = subs.get(m)
+                  if (s) { s.delete(fn); if (!s.size) subs.delete(m) }
+                }
+                sync()
+              }
+            },
+          }
+          host[key] = hub
+          return hub
+        }
+
+        let authSnap = null
+        let authUnsubBus = null
+        let authVisBound = false
+        let authDisposed = false
+        let authFetching = false
+        let authFetchPending = false
+        const authSnapListeners = new Set()
+        const emitAuthSnap = next => {
+          authSnap = next
+          for (const fn of authSnapListeners) fn()
+        }
+        const fetchAuthStatus = () => {
+          if (authDisposed || typeof fetch !== 'function') return
+          if (authFetching) {
+            authFetchPending = true
+            return
+          }
+          authFetching = true
+          void fetch('github-panel/gh-auth/status', { cache: 'no-store' })
+            .then(res => (res.ok ? res.json() : null))
+            .then(json => {
+              if (!authDisposed && json?.ok && json.value) emitAuthSnap(json.value)
+            })
+            .catch(() => {})
+            .finally(() => {
+              authFetching = false
+              if (authFetchPending && !authDisposed) {
+                authFetchPending = false
+                fetchAuthStatus()
+              }
+            })
+        }
+        const onAuthVis = () => {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') fetchAuthStatus()
+        }
+        const closeAuthStream = () => {
+          if (authUnsubBus) {
+            try { authUnsubBus() } catch {}
+            authUnsubBus = null
+          }
+          if (authVisBound && typeof document !== 'undefined') {
+            document.removeEventListener?.('visibilitychange', onAuthVis)
+            authVisBound = false
+          }
+        }
+        const openAuthStream = () => {
+          if (authDisposed || authUnsubBus) return
+          const hub = getDshFsEventsBus()
+          if (hub) {
+            authUnsubBus = hub.subscribe('gh-auth', () => fetchAuthStatus())
+          }
+          if (!authVisBound && typeof document !== 'undefined') {
+            document.addEventListener?.('visibilitychange', onAuthVis)
+            authVisBound = true
+          }
+          fetchAuthStatus()
+        }
+        const subscribeAuthSnap = fn => {
+          authSnapListeners.add(fn)
+          if (authSnapListeners.size === 1) openAuthStream()
+          return () => {
+            authSnapListeners.delete(fn)
+            if (authSnapListeners.size === 0) closeAuthStream()
+          }
+        }
+        const getAuthSnap = () => authSnap
+        ctx.effect(() => () => {
+          authDisposed = true
+          closeAuthStream()
+          authSnapListeners.clear()
+        }, 'github-panel: dispose gh auth stream')
+
+        const subscribeLocale = typeof ctx.locale?.subscribe === 'function' ? ctx.locale.subscribe : noopOverviewSubscribe
+        const readLocale = () => ctx.locale?.getSnapshot?.().active || 'en'
+
+        const clearGhCooldown = async () => {
+          try {
+            const res = await fetch('github-panel/gh-auth/retry', { method: 'POST', cache: 'no-store' })
+            const json = await res.json().catch(() => null)
+            if (json?.value) emitAuthSnap(json.value)
+            return Boolean(res.ok && json?.ok)
+          } catch {
+            return false
+          }
+        }
+        const retryGhOverview = async sessionId => {
+          const cleared = await clearGhCooldown()
+          const triggered = registry.refreshSession(sessionId)
+          return cleared || triggered
+        }
+
+        function GhAuthOverlayHost() {
+          const snapshot = React.useSyncExternalStore(subscribeAuthSnap, getAuthSnap, getAuthSnap)
+          const mod = React.useSyncExternalStore(subscribeAuthMod, () => authMod, () => null)
+          const locale = React.useSyncExternalStore(subscribeLocale, readLocale, () => 'en')
+          React.useEffect(() => {
+            if (!mod) void loadAuthMod().catch(() => {})
+          }, [mod])
+          if (!mod?.GhAuthOverlay) return null
+          return h(mod.GhAuthOverlay, {
+            snapshot,
+            locale,
+            onRetryOverview: retryGhOverview,
+            onClearCooldown: clearGhCooldown,
+          })
+        }
+
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: 'github-panel.link-picker',
           order: 1025,
           locale: NS,
         }, LinkPickerHost))
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'github-panel.gh-auth-notice',
+          order: 1040,
+          locale: NS,
+        }, GhAuthOverlayHost))
 
         ctx.slots.inject('conversation.session.panel.section', function* () {
           yield ctx.slots.register({

@@ -226,6 +226,8 @@ export function buildGhEnv() {
   const ghCtx = ghContextStorage.getStore()
   env.GH_CALLER = ghCtx?.caller || 'dsh-github-panel'
   if (ghCtx?.manual) env.GH_OP_MANUAL = '1'
+  if (ghCtx?.sessionId) env.GH_CALLER_SESSION = String(ghCtx.sessionId)
+  if (ghCtx?.repo) env.GH_CALLER_REPO = String(ghCtx.repo)
   env.GH_PROMPT_DISABLED = '1'
   env.GH_NO_UPDATE_NOTIFIER = '1'
   env.NO_COLOR = '1'
@@ -605,21 +607,39 @@ export function classifyGhError(error, host) {
   const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : ''
   const detail = firstDiagnosticLine(stderr) || firstDiagnosticLine(stdout) || (error instanceof Error ? error.message : String(error))
 
-  if (/not logged into|gh auth login|authentication|bad credentials|requires authentication|HTTP 401/i.test(`${stderr}\n${stdout}\n${detail}`)) {
+  const combined = `${stderr}\n${stdout}\n${detail}`
+  const cooldownMatch = /1Password authorization was recently cancelled;\s*cooling down\s*\((\d+)s\)/i.exec(combined)
+  if (cooldownMatch) {
+    return {
+      authState: 'cooldown',
+      cooldownSeconds: Number(cooldownMatch[1]),
+      message: detail || '1Password authorization is cooling down.',
+      loginCommand: null,
+    }
+  }
+  if (/1Password[^\n]*(?:cancel|denied|biometric|locked)|(?:cancel|denied|biometric)[^\n]*1Password|认证已取消/i.test(combined)) {
+    return {
+      authState: 'cooldown',
+      cooldownSeconds: 0,
+      message: detail || '1Password authorization was cancelled.',
+      loginCommand: null,
+    }
+  }
+  if (/not logged into|gh auth login|authentication|bad credentials|requires authentication|HTTP 401/i.test(combined)) {
     return {
       authState: 'unauthenticated',
       message: detail || `Sign in to ${host} with GitHub CLI.`,
       loginCommand: `gh auth login --hostname ${host}`,
     }
   }
-  if (/rate limit|secondary rate limit|HTTP 429|API rate limit exceeded/i.test(`${stderr}\n${stdout}\n${detail}`)) {
+  if (/rate limit|secondary rate limit|HTTP 429|API rate limit exceeded/i.test(combined)) {
     return {
       authState: 'rate-limited',
       message: detail || 'GitHub API rate limit exceeded.',
       loginCommand: null,
     }
   }
-  if (/Could not resolve to a Repository|NOT_FOUND|HTTP 404/i.test(`${stderr}\n${stdout}\n${detail}`)) {
+  if (/Could not resolve to a Repository|NOT_FOUND|HTTP 404/i.test(combined)) {
     return {
       authState: 'not-found',
       message: detail || 'Repository not found or inaccessible.',
