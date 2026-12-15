@@ -681,6 +681,22 @@ export function apply(ctx) {
     }
   }
 
+  ctx.effect(() => {
+    const key = Symbol.for('dsh-plugins.prompt-section-roles.v1')
+    const registry = globalThis[key] instanceof Map ? globalThis[key] : (globalThis[key] = new Map())
+    let entries = registry.get('roles:active-role')
+    if (!(entries instanceof Map)) {
+      entries = new Map()
+      registry.set('roles:active-role', entries)
+    }
+    const token = Symbol('roles:active-role')
+    entries.set(token, 'mode-policy')
+    return () => {
+      entries.delete(token)
+      if (entries.size === 0 && registry.get('roles:active-role') === entries) registry.delete('roles:active-role')
+    }
+  })
+
   ctx.systemPrompt.section({
     name: 'roles:active-role',
     // external: DSH deployment persona section uses order 0

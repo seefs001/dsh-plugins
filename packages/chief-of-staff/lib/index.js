@@ -5884,6 +5884,22 @@ export function apply(ctx) {
     throw new CosHttpError(`Unsupported task action "${action}"`, 400, 'unsupported_action')
   }
 
+  ctx.effect(() => {
+    const key = Symbol.for('dsh-plugins.prompt-section-roles.v1')
+    const roleRegistry = globalThis[key] instanceof Map ? globalThis[key] : (globalThis[key] = new Map())
+    let entries = roleRegistry.get('chief-of-staff:active-desk')
+    if (!(entries instanceof Map)) {
+      entries = new Map()
+      roleRegistry.set('chief-of-staff:active-desk', entries)
+    }
+    const token = Symbol('chief-of-staff:active-desk')
+    entries.set(token, 'mode-policy')
+    return () => {
+      entries.delete(token)
+      if (entries.size === 0 && roleRegistry.get('chief-of-staff:active-desk') === entries) roleRegistry.delete('chief-of-staff:active-desk')
+    }
+  })
+
   ctx.systemPrompt.section({
     name: 'chief-of-staff:active-desk',
     order: 4,

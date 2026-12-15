@@ -123,8 +123,8 @@ const SHARED_SYMBOL_PARITY = [
   {
     scope: 'Pi and ACP host prompt policy',
     files: ['packages/pi-tools/lib/prompt-policy.js', 'packages/acp-workbench/lib/prompt-policy.js'],
-    consts: ['HOST_PROMPT'],
-    functions: ['isPluginSection'],
+    consts: ['PROMPT_SECTION_ROLES', 'HOST_PROMPT'],
+    functions: ['registerPromptSectionRole', 'classifyPromptSection', 'isPluginSection', 'isPluginModeSection'],
   },
   {
     scope: 'pi-ai request transforms',

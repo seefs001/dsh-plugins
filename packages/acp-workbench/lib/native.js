@@ -9,7 +9,7 @@ import { classifyCancelCause, formatErrorMessage } from './activity.js'
 import { installContinuations } from './continuations.js'
 import { DelegationHub } from './delegation.js'
 import { cuaBridgeInstruction } from './mcp-bridge.js'
-import { HOST_PROMPT, isPluginSection } from './prompt-policy.js'
+import { HOST_PROMPT, isPluginModeSection } from './prompt-policy.js'
 import { streamUtilityRequest } from './utility-stream.js'
 import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, estimateStepUsage, isPerTurnUsage, promptResultUsage, reconcileFinalStepUsage, toDshTokenUsage } from './usage.js'
 import {
@@ -537,8 +537,36 @@ function looksLikeTextAttachment(attachment) {
   return TEXT_FILE_EXTS.has(ext)
 }
 
-function isPluginModeSystemSection(name) {
-  return !name.startsWith('pi-tools:') && !name.startsWith('plan:') && isPluginSection(name)
+function escapeXmlText(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+function escapeXmlAttr(value) {
+  return escapeXmlText(value).replaceAll('"', '&quot;')
+}
+
+function trimEscapedXml(escaped, maxChars) {
+  if (escaped.length <= maxChars) return escaped
+  let end = Math.max(0, maxChars)
+  const amp = escaped.lastIndexOf('&', end - 1)
+  if (amp >= 0 && !escaped.slice(amp, end).includes(';')) end = amp
+  return escaped.slice(0, end).trimEnd()
+}
+
+function formatRuleEntry(source, op, body, maxChars = Infinity) {
+  const open = `<dsh-rule source="${escapeXmlAttr(source)}" op="${escapeXmlAttr(op)}">\n`
+  const close = '\n</dsh-rule>'
+  const escaped = escapeXmlText(body)
+  const full = `${open}${escaped}${close}`
+  if (full.length <= maxChars) return { text: full, trimmed: false }
+  const bodyBudget = maxChars - open.length - close.length
+  if (bodyBudget <= 0) return { text: '', trimmed: true }
+  const sliced = trimEscapedXml(escaped, bodyBudget)
+  if (!sliced) return { text: '', trimmed: true }
+  return { text: `${open}${sliced}${close}`, trimmed: true }
 }
 
 function comparePromptSections(a, b) {
@@ -612,7 +640,7 @@ function foldSystemPromptMessages(messages, { maxIndex = Infinity, cuaInstructio
           order,
           text,
           hash: sha256(text),
-          pluginMode: isPluginModeSystemSection(name),
+          pluginMode: isPluginModeSection(name),
         })
         if (notice) replacementNotices.set(name, notice)
         else replacementNotices.delete(name)
@@ -1819,10 +1847,12 @@ class AcpTurn {
         connectSystemSections: this.session.connectSystemSections,
         hostBridgePromptApplied: Boolean(this.session.hostBridgePromptApplied),
         hostBridgePromptChars: this.session.hostBridgePromptChars ?? 0,
+        hostToolsState: this.native.hostToolsStateFor(this.session, this.runtime?.adapter),
       })
       signal.throwIfAborted()
       this.session.native.lastMessageId = input.lastMessageId
       if (input.deliveredSystemSections) this.session.deliveredSystemSections = input.deliveredSystemSections
+      if (input.deliveredHostStates) this.session.deliveredHostStates = input.deliveredHostStates
       this.run.handoff = input.handoff
       this.run.context = input.context
       this.run.state = 'running'
@@ -2813,6 +2843,10 @@ export class NativeAcp {
 
   hostBridgePromptFor(session, adapter) {
     return this.delegation.buildHostBridgePrompt(session, adapter)
+  }
+
+  hostToolsStateFor(session, adapter) {
+    return this.delegation.buildHostToolsStatePrompt(session, adapter)
   }
 
   forwardedMcpServerNames(agent, providerOrRoute) {
@@ -4178,7 +4212,8 @@ export class NativeAcp {
 
     const systemDeltaEntries = []
     if (foldedSystem.hasStructured) {
-      const pendingBaseAdditions = []
+      const baseAdditions = []
+      const pluginAdditions = []
       for (const sec of foldedSystem.orderedActive) {
         if (!policy.systemPromptAppend && !sec.pluginMode) continue
         if (adopting && !sec.pluginMode) continue
@@ -4188,66 +4223,49 @@ export class NativeAcp {
         const notice = isUpdate
           ? (foldedSystem.replacementNotices.get(sec.name) || `The following replaces the earlier instructions from ${sec.name}.`)
           : ''
-        const text = notice ? `${notice}\n\n${sec.text}` : sec.text
+        const body = notice ? `${notice}\n\n${sec.text}` : sec.text
         const reason = isUpdate || !fresh ? 'delta' : 'handoff'
-        if (sec.pluginMode) {
-          systemDeltaEntries.push({
-            key: sec.name,
-            label: sec.name,
-            text,
-            reason,
-            hash: sec.hash,
-          })
-        } else {
-          pendingBaseAdditions.push({
-            key: sec.name,
-            text,
-            reason,
-            hash: sec.hash,
-          })
+        const entry = {
+          key: sec.name,
+          source: sec.name,
+          op: isUpdate ? 'replace' : 'set',
+          label: sec.pluginMode ? sec.name : '',
+          body,
+          reason,
+          hash: sec.hash,
         }
+        if (sec.pluginMode) pluginAdditions.push(entry)
+        else baseAdditions.push(entry)
       }
-      if (pendingBaseAdditions.length > 0) {
-        const anyDelta = pendingBaseAdditions.some(entry => entry.reason === 'delta')
-        systemDeltaEntries.unshift({
-          keys: pendingBaseAdditions.map(entry => ({ key: entry.key, hash: entry.hash })),
-          label: '',
-          text: pendingBaseAdditions.map(entry => entry.text).join('\n\n'),
-          reason: anyDelta ? 'delta' : 'handoff',
-        })
-      }
-      const pendingBaseRetirements = []
+      systemDeltaEntries.push(...baseAdditions, ...pluginAdditions)
+      const baseRetirements = []
+      const pluginRetirements = []
       for (const prevName of Object.keys(prevDelivered)) {
         if (prevName === '*') continue
         if (foldedSystem.activeSections.has(prevName)) continue
-        const isPlugin = isPluginModeSystemSection(prevName)
+        const isPlugin = isPluginModeSection(prevName)
         if (!policy.systemPromptAppend && !isPlugin) continue
         const notice = foldedSystem.retiredNotices.get(prevName) || `The earlier instructions from ${prevName} no longer apply.`
-        if (isPlugin) {
-          systemDeltaEntries.push({
-            key: prevName,
-            label: prevName,
-            text: notice,
-            reason: 'delta',
-            hash: null,
-          })
-        } else {
-          pendingBaseRetirements.push({ key: prevName, text: notice })
-        }
-      }
-      if (pendingBaseRetirements.length > 0) {
-        systemDeltaEntries.push({
-          keys: pendingBaseRetirements.map(entry => ({ key: entry.key, hash: null })),
-          label: '',
-          text: pendingBaseRetirements.map(entry => entry.text).join('\n\n'),
+        const entry = {
+          key: prevName,
+          source: prevName,
+          op: 'revoke',
+          label: isPlugin ? prevName : '',
+          body: notice,
           reason: 'delta',
-        })
+          hash: null,
+        }
+        if (isPlugin) pluginRetirements.push(entry)
+        else baseRetirements.push(entry)
       }
+      systemDeltaEntries.push(...pluginRetirements, ...baseRetirements)
     } else if (policy.systemPromptAppend && !adopting && foldedSystem.rawText && prevDelivered['*'] !== foldedSystem.rawHash) {
       systemDeltaEntries.push({
         key: '*',
+        source: 'dsh/system',
+        op: prevDelivered['*'] ? 'replace' : 'set',
         label: '',
-        text: foldedSystem.rawText,
+        body: foldedSystem.rawText,
         reason: prevDelivered['*'] || !fresh ? 'delta' : 'handoff',
         hash: foldedSystem.rawHash,
       })
@@ -4477,7 +4495,7 @@ export class NativeAcp {
       }
       historyEntries.push({
         isCheckpoint: message.role === 'user' && message.source?.kind === 'compact-checkpoint',
-        text: formatted,
+        text: escapeXmlText(formatted),
       })
     }
 
@@ -4503,42 +4521,43 @@ export class NativeAcp {
       for (const entry of systemDeltaEntries) {
         const chunkSep = chosenChunks.length > 0 ? 2 : 0
         const budget = remaining - chunkSep
+        const fullRule = formatRuleEntry(entry.source, entry.op, entry.body)
         if (budget <= 0) {
           pushItem({
             kind: 'system-prompt',
             ...(entry.label ? { label: entry.label } : {}),
             action: 'dropped',
             reason: 'budget-trim',
-            beforeChars: entry.text.length,
+            beforeChars: fullRule.text.length,
             chars: 0,
           })
           continue
         }
-        if (entry.text.length <= budget) {
-          chosenChunks.push(entry.text)
-          remaining -= chunkSep + entry.text.length
+        if (fullRule.text.length <= budget) {
+          chosenChunks.push(fullRule.text)
+          remaining -= chunkSep + fullRule.text.length
           applyDeliveredEntry(nextDelivered, entry)
           pushItem({
             kind: 'system-prompt',
             ...(entry.label ? { label: entry.label } : {}),
             action: 'sent',
             reason: entry.reason,
-            chars: entry.text.length,
+            chars: fullRule.text.length,
           })
           continue
         }
-        const trimmed = entry.text.slice(0, budget).trim()
-        if (trimmed) {
-          chosenChunks.push(trimmed)
-          remaining -= chunkSep + trimmed.length
+        const trimmedRule = formatRuleEntry(entry.source, entry.op, entry.body, budget)
+        if (trimmedRule.text) {
+          chosenChunks.push(trimmedRule.text)
+          remaining -= chunkSep + trimmedRule.text.length
           applyDeliveredEntry(nextDelivered, entry)
           pushItem({
             kind: 'system-prompt',
             ...(entry.label ? { label: entry.label } : {}),
             action: 'compacted',
             reason: 'budget-trim',
-            beforeChars: entry.text.length,
-            chars: trimmed.length,
+            beforeChars: fullRule.text.length,
+            chars: trimmedRule.text.length,
           })
         } else {
           pushItem({
@@ -4546,7 +4565,7 @@ export class NativeAcp {
             ...(entry.label ? { label: entry.label } : {}),
             action: 'dropped',
             reason: 'budget-trim',
-            beforeChars: entry.text.length,
+            beforeChars: fullRule.text.length,
             chars: 0,
           })
         }
@@ -4557,12 +4576,60 @@ export class NativeAcp {
     }
     const hasDeliveredTracking = Boolean(session.deliveredSystemSections) || Object.keys(nextDelivered).length > 0
     const systemOverhead = systemBlock ? systemBlock.length + (currentTextChars > 0 ? 2 : 0) : 0
-    const historySep = (currentTextChars > 0 || systemBlock) ? 2 : 0
-    const historyBudget = Math.max(0, MAX_HANDOFF - currentTextChars - systemOverhead - historySep - wrapperOverhead)
+    const prevHostStates = session.deliveredHostStates && typeof session.deliveredHostStates === 'object'
+      ? { ...session.deliveredHostStates }
+      : {}
+    const nextHostStates = { ...prevHostStates }
+    let hostStateBlock = ''
+    const rawHostTools = typeof meta.hostToolsState === 'string' ? meta.hostToolsState.trim() : ''
+    const hostToolsHash = rawHostTools ? sha256(rawHostTools) : ''
+    const prevHostToolsHash = typeof prevHostStates['dsh/host-tools'] === 'string' ? prevHostStates['dsh/host-tools'] : ''
+    const hostStateSep = (currentTextChars > 0 || systemBlock) ? 2 : 0
+    const hostStateBudget = Math.max(0, MAX_HANDOFF - currentTextChars - systemOverhead - hostStateSep)
+    if (hostToolsHash && hostToolsHash !== prevHostToolsHash) {
+      if (rawHostTools.length <= hostStateBudget) {
+        hostStateBlock = rawHostTools
+        nextHostStates['dsh/host-tools'] = hostToolsHash
+        pushItem({
+          kind: 'host-bridge',
+          label: 'dsh/host-tools',
+          action: 'sent',
+          reason: prevHostToolsHash ? 'delta' : 'handoff',
+          chars: rawHostTools.length,
+        })
+      } else {
+        pushItem({
+          kind: 'host-bridge',
+          label: 'dsh/host-tools',
+          action: 'dropped',
+          reason: 'budget-trim',
+          beforeChars: rawHostTools.length,
+          chars: 0,
+        })
+      }
+    } else if (!hostToolsHash && prevHostToolsHash) {
+      const clearedText = '<dsh-state source="dsh/host-tools" cleared="true"></dsh-state>'
+      if (clearedText.length <= hostStateBudget) {
+        hostStateBlock = clearedText
+        delete nextHostStates['dsh/host-tools']
+        pushItem({
+          kind: 'host-bridge',
+          label: 'dsh/host-tools',
+          action: 'sent',
+          reason: 'delta',
+          chars: clearedText.length,
+        })
+      }
+    }
+    const hasHostStateTracking = Boolean(session.deliveredHostStates) || Object.keys(nextHostStates).length > 0
+    const hostStateOverhead = hostStateBlock ? hostStateBlock.length + hostStateSep : 0
+    const historySep = (currentTextChars > 0 || systemBlock || hostStateBlock) ? 2 : 0
+    const historyBudget = Math.max(0, MAX_HANDOFF - currentTextChars - systemOverhead - hostStateOverhead - historySep - wrapperOverhead)
     const fitted = fitHistoryToBudget(historyEntries, historyBudget)
 
     const prompt = []
     if (systemBlock) prompt.push({ type: 'text', text: systemBlock })
+    if (hostStateBlock) prompt.push({ type: 'text', text: hostStateBlock })
     if (fitted.history) {
       prompt.push({ type: 'text', text: `${wrapperPrefix}${fitted.history}${wrapperSuffix}` })
       pushItem({
@@ -4623,6 +4690,7 @@ export class NativeAcp {
       handoff: fresh && !adopting,
       context,
       ...(hasDeliveredTracking ? { deliveredSystemSections: nextDelivered } : {}),
+      ...(hasHostStateTracking ? { deliveredHostStates: nextHostStates } : {}),
     }
   }
 

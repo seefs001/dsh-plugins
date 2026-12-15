@@ -77,6 +77,18 @@ const indexDefinition = {
   },
 }
 
+function rebuildRuntimeContextText(originalSections, remainingSections, currentText) {
+  const body = remainingSections.map(item => item?.text).filter(Boolean).join('\n\n')
+  if (!body) return ''
+  const firstOriginal = originalSections.find(item => typeof item?.text === 'string' && item.text)?.text ?? ''
+  const headerEnd = firstOriginal ? currentText.indexOf(firstOriginal) : -1
+  if (headerEnd > 0) {
+    const header = currentText.slice(0, headerEnd).trimEnd()
+    return header ? `${header}\n\n${body}` : body
+  }
+  return body
+}
+
 export async function apply(ctx) {
   const index = await ctx.sessionProjections.register(indexDefinition)
   const cache = new WeakMap()
@@ -98,13 +110,19 @@ export async function apply(ctx) {
     let changed = false
     const messages = decision.messages.flatMap(m => {
       if (m.source?.kind !== 'runtime-context') return [m]
-      const own = m.source.sections?.find(s => s.name === section)
+      const originalSections = Array.isArray(m.source.sections) ? m.source.sections : []
+      const own = originalSections.find(s => s.name === section)
       if (!own) return [m]
       changed = true
-      const sections = m.source.sections.filter(s => s !== own)
+      const sections = originalSections.filter(s => s !== own)
       if (!sections.length) return []
-      return [{ ...m, source: { ...m.source, sections }, content: m.content.map(b => b.type === 'text'
-        ? { ...b, text: b.text.replace(`\n\n${own.text}`, '').replace(`\n${own.text}\n`, '\n') } : b) }]
+      const content = m.content.flatMap(b => {
+        if (b.type !== 'text') return [b]
+        const text = rebuildRuntimeContextText(originalSections, sections, b.text)
+        return text ? [{ ...b, text }] : []
+      })
+      if (!content.length) return []
+      return [{ ...m, source: { ...m.source, sections }, content }]
     })
     return changed ? { ...decision, messages } : decision
   })

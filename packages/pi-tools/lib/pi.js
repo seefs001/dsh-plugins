@@ -79,6 +79,32 @@ export function modelPrompt(model) {
   return prompt.buildSystemPromptSections({ cwd: '.', selectedTools: [], model: descriptor }).model ?? ''
 }
 
+function formatDocsSection(docs) {
+  if (!docs) return ''
+  const root = config.getPackageDir()
+  return docs.replaceAll(root + sep, '').replace('<docs>', () => `<docs>\nPi documentation root: ${root}`)
+}
+
+let cachedPersonaPrompt = ''
+
+export function personaPrompt() {
+  if (!cachedPersonaPrompt) {
+    const sections = prompt.buildSystemPromptSections({ cwd: '.', selectedTools: [] })
+    cachedPersonaPrompt = [sections.preamble, formatDocsSection(sections.docs)].filter(Boolean).join('\n\n')
+  }
+  return cachedPersonaPrompt
+}
+
+export function toolsGuidePrompt(definitions) {
+  const sections = prompt.buildSystemPromptSections({
+    cwd: '.',
+    selectedTools: definitions.map(tool => tool.name),
+    toolSnippets: Object.fromEntries(definitions.map(tool => [tool.name, tool.promptSnippet])),
+    toolGuidelines: Object.fromEntries(definitions.map(tool => [tool.name, tool.promptGuidelines ?? []])),
+  })
+  return [sections.tools, sections.rules].filter(Boolean).join('\n\n')
+}
+
 export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposure = 'codemode', includeDynamicContext = false, model } = {}) {
   const servers = includeDynamicContext ? mcpServersContext(mcpServers, mcpExposure) : ''
   const descriptor = normalizeModelDescriptor(model)
@@ -90,8 +116,7 @@ export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposur
     sections: servers ? { mcp_servers: servers } : {},
     ...descriptor ? { model: descriptor } : {},
   })
-  const root = config.getPackageDir()
-  sections.docs = sections.docs.replaceAll(root + sep, '').replace('<docs>', () => `<docs>\nPi documentation root: ${root}`)
+  sections.docs = formatDocsSection(sections.docs)
   if (!includeDynamicContext) delete sections.cwd
   return Object.values(sections).filter(Boolean).join('\n\n')
 }

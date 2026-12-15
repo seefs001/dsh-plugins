@@ -1,7 +1,8 @@
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
-import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
+import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, personaPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolsGuidePrompt } from './pi.js'
+import { PROMPT_SECTION_ROLES, registerPromptSectionRole } from './prompt-policy.js'
 import { createOperations } from './operations.js'
 import { bashStatus, compactBashFailure } from './bash-diagnostic.js'
 import { checkEditBatch } from './edit-preflight.js'
@@ -663,14 +664,20 @@ export async function apply(ctx, rawConfig = {}) {
       }
     }
   }, 'pi-tools: execute compatibility')
+  ctx.effect(() => {
+    const release = [
+      registerPromptSectionRole('pi-tools:persona', PROMPT_SECTION_ROLES.runtimePreset),
+      registerPromptSectionRole('pi-tools:model', PROMPT_SECTION_ROLES.runtimePreset),
+      registerPromptSectionRole('pi-tools:tools', PROMPT_SECTION_ROLES.runtimePreset),
+    ]
+    return () => {
+      for (const dispose of release) dispose()
+    }
+  })
   ctx.systemPrompt.section({
     name: 'pi-tools:persona',
     order: 0,
-    text: ({ scope, toolStep, modelSelection }) => {
-      loadout.captureStep(scope, toolStep, modelSelection)
-      const selected = definitions.filter(tool => loadout.enabled(tool.name, scope, toolStep))
-      return toolPrompt(selected)
-    },
+    text: () => personaPrompt(),
     interpolate: false,
   })
   ctx.systemPrompt.section({
@@ -678,6 +685,17 @@ export async function apply(ctx, rawConfig = {}) {
     order: 1,
     replacement: 'The active model changed.',
     text: ({ modelSelection }) => modelPrompt(modelSelection),
+    interpolate: false,
+  })
+  ctx.systemPrompt.section({
+    name: 'pi-tools:tools',
+    order: 2,
+    replacement: 'The active tool loadout changed. Follow the updated tool list and guidelines below.',
+    text: ({ scope, toolStep, modelSelection }) => {
+      loadout.captureStep(scope, toolStep, modelSelection)
+      const selected = definitions.filter(tool => loadout.enabled(tool.name, scope, toolStep))
+      return toolsGuidePrompt(selected)
+    },
     interpolate: false,
   })
   ctx.on('agent/created', ({ agent }) => {

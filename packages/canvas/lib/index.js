@@ -1162,6 +1162,22 @@ export function apply(ctx) {
     return lines.join('\n')
   }
 
+  ctx.effect(() => {
+    const key = Symbol.for('dsh-plugins.prompt-section-roles.v1')
+    const registry = globalThis[key] instanceof Map ? globalThis[key] : (globalThis[key] = new Map())
+    let entries = registry.get('canvas:session')
+    if (!(entries instanceof Map)) {
+      entries = new Map()
+      registry.set('canvas:session', entries)
+    }
+    const token = Symbol('canvas:session')
+    entries.set(token, 'mode-policy')
+    return () => {
+      entries.delete(token)
+      if (entries.size === 0 && registry.get('canvas:session') === entries) registry.delete('canvas:session')
+    }
+  })
+
   ctx.systemPrompt.section({
     name: 'canvas:session',
     order: 65,

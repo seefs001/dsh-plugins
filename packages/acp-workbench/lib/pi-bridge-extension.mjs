@@ -74,6 +74,13 @@ function isReadOnlyMcpCall(toolName, input) {
   return false
 }
 
+function escapeXmlText(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
 export default function dshPiBridgeExtension(pi) {
   const state = {
     mode: 'default',
@@ -82,6 +89,19 @@ export default function dshPiBridgeExtension(pi) {
     registeredMcp: new Set(),
     alwaysAllowedTools: new Set(),
   }
+
+  const delivered = {
+    planActive: false,
+    dirsKey: '',
+  }
+
+  const resetDelivered = () => {
+    delivered.planActive = false
+    delivered.dirsKey = ''
+  }
+
+  pi.on('session_start', resetDelivered)
+  pi.on('session_compact', resetDelivered)
 
   pi.registerCommand('__dsh_bridge', {
     description: 'Internal DSH host bridge synchronization command',
@@ -131,18 +151,39 @@ export default function dshPiBridgeExtension(pi) {
   })
 
   pi.on('before_agent_start', event => {
-    const sections = []
-    if (state.systemPromptAppend) sections.push(state.systemPromptAppend)
-    if (state.additionalDirectories.length > 0) {
-      sections.push(`Additional workspace directories:\n${state.additionalDirectories.map(dir => `- ${dir}`).join('\n')}`)
+    const result = {}
+    if (state.systemPromptAppend) {
+      const basePrompt = typeof event?.systemPrompt === 'string' ? event.systemPrompt : ''
+      result.systemPrompt = basePrompt ? `${basePrompt}\n\n${state.systemPromptAppend}` : state.systemPromptAppend
     }
-    if (state.mode === 'plan') {
-      sections.push('Plan mode is active. Inspect and plan only; file edits, writes, and shell execution are disabled until the user switches back to Agent mode.')
+    const deltaBlocks = []
+    const nextDirsKey = state.additionalDirectories.join('\n')
+    if (nextDirsKey !== delivered.dirsKey) {
+      if (state.additionalDirectories.length > 0) {
+        const listing = state.additionalDirectories.map(dir => `- ${escapeXmlText(dir)}`).join('\n')
+        deltaBlocks.push(`<dsh-state source="dsh/workspaces">\nAdditional workspace directories:\n${listing}\n</dsh-state>`)
+      } else {
+        deltaBlocks.push('<dsh-state source="dsh/workspaces" cleared="true"></dsh-state>')
+      }
+      delivered.dirsKey = nextDirsKey
     }
-    if (!sections.length) return undefined
-    const basePrompt = typeof event?.systemPrompt === 'string' ? event.systemPrompt : ''
-    const extra = sections.join('\n\n')
-    return { systemPrompt: basePrompt ? `${basePrompt}\n\n${extra}` : extra }
+    const planActive = state.mode === 'plan'
+    if (planActive !== delivered.planActive) {
+      if (planActive) {
+        deltaBlocks.push('<dsh-rule source="dsh/plan" op="set">\nPlan mode is active. Inspect and plan only; file edits, writes, and shell execution are disabled until the user switches back to Agent mode.\n</dsh-rule>')
+      } else {
+        deltaBlocks.push('<dsh-rule source="dsh/plan" op="revoke">\nPlan mode ended. Earlier plan-only restrictions no longer apply.\n</dsh-rule>')
+      }
+      delivered.planActive = planActive
+    }
+    if (deltaBlocks.length > 0) {
+      result.message = {
+        customType: 'dsh-bridge-state',
+        content: deltaBlocks.join('\n\n'),
+        display: false,
+      }
+    }
+    return Object.keys(result).length > 0 ? result : undefined
   })
 
   pi.on('tool_call', async (event, extCtx) => {
