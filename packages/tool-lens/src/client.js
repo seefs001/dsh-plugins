@@ -2000,6 +2000,90 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, BatchTailView))
 
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          const settled = b => Boolean(b && 'kind' in b && !b.isError)
+          const openTargetOrFile = (panel, filePath, callId) => ({ sessionId, openFile, revealCall }) => {
+            const action = panel ? resolvePanelAction(ctx, panel, { sessionId }) : null
+            if (action) action.run()
+            else if (filePath) openFile(filePath)
+            else revealCall(callId)
+          }
+          const COMMIT_PANELS = {
+            task: ['board', 'task-board', 'taskId'],
+            routine: ['board', 'task-board', 'taskId'],
+            memorial: ['memorial', 'memorial', 'memorialId'],
+            paseo: ['paseo', 'paseo-hub', 'trigger'],
+            trigger: ['paseo', 'paseo-hub', 'trigger'],
+            role: ['roles', 'roles', 'roleId'],
+            snippet: ['snippets', 'prompt-shortcut', 'snippetId'],
+          }
+          const KIND_LABELS = {
+            board: ['看板', 'Board', 'board'],
+            memorial: ['奏折', 'Memorial', 'board'],
+            canvas: ['画布', 'Canvas', 'edit'],
+            roles: ['角色', 'Role', 'edit'],
+            snippets: ['快捷词', 'Snippet', 'edit'],
+            paseo: ['Paseo', 'Paseo', 'sync'],
+            cos: ['幕僚', 'CoS', 'edit'],
+          }
+          const extractGithubFetch = ({ block }) => {
+            if (!settled(block)) return null
+            const payload = parseJsonObject(resultText(block))
+            const summary = githubFetchSummary(parseArgs(block).args, payload, tt)
+            if (!summary) return null
+            const filePath = typeof payload?.path === 'string' ? payload.path.trim() : ''
+            const label = summary.split(' · ')[0] || summary
+            const detail = [summary, typeof payload?.title === 'string' ? payload.title : ''].filter(Boolean).join(' · ') || filePath || undefined
+            return { id: `tl:gh:${block.callId}`, dedupeKey: `github:${label}`, priority: 2, tone: 'neutral', icon: 'github', label, detail, callId: block.callId, filePath: filePath || undefined }
+          }
+          const extractPaseoSync = ({ block, cwd, home }) => {
+            if (!settled(block)) return null
+            const { args } = parseArgs(block)
+            const payload = parseJsonObject(resultText(block))
+            const summary = paseoSyncSummary(args, payload, cwd, home, tt)
+            if (!summary) return null
+            const filePath = paseoOpenablePath(payload)
+            const trigger = typeof args?.name === 'string' ? args.name.trim() : ''
+            const panel = { kind: 'paseo', panelId: 'paseo-hub', ...(trigger ? { trigger } : {}) }
+            return { id: `tl:paseo:${block.callId}`, dedupeKey: `paseo:${summary}`, priority: 2, tone: 'neutral', icon: 'sync', label: `Paseo ${summary}`, detail: filePath || undefined, callId: block.callId, filePath: filePath || undefined, onActivate: openTargetOrFile(panel, filePath, block.callId) }
+          }
+          const extractDshFs = ({ toolName, block, locale }) => {
+            if (!settled(block)) return null
+            const rawPath = fileToolTargetPath(toolName, block)
+            const metaCommit = block.meta && typeof block.meta === 'object' ? block.meta.dshFsCommit : null
+            const commits = toolName === 'read' ? [] : [...parseDshFsCommits(block), ...(metaCommit ? [metaCommit] : [])]
+            const commit = commits[commits.length - 1]
+            let panel = rawPath ? dshPanelTarget(rawPath, commits) : null
+            if (!panel && toolName !== 'read' && commit && COMMIT_PANELS[commit.kind]) {
+              const [kind, panelId, key] = COMMIT_PANELS[commit.kind]
+              const id = commit.identifier || commit.id || ''
+              panel = { kind, panelId, ...(id ? { [key]: id } : {}), ...(commit.uid ? { uid: commit.uid } : {}) }
+            }
+            if (!panel) return null
+            if (toolName === 'read') {
+              return panel.kind === 'github' && panel.label
+                ? { id: `tl:ghread:${block.callId}`, dedupeKey: `github:${panel.label}`, priority: 2, tone: 'neutral', icon: 'github', label: panel.label, detail: panel.title || rawPath, callId: block.callId, filePath: rawPath }
+                : null
+            }
+            const meta = KIND_LABELS[panel.kind]
+            const entityId = panel.taskId || panel.memorialId || panel.routineId || panel.roleId || panel.snippetId || panel.trigger || panel.deskId || panel.label || ''
+            const base = [meta ? meta[locale === 'zh' ? 0 : 1] : '', entityId].filter(Boolean).join(' ')
+            if (!base) return null
+            const ver = Number.isInteger(commit?.version ?? commit?.rev) ? ` · v${commit.version ?? commit.rev}` : ''
+            const filePath = (typeof commit?.canonicalPath === 'string' && commit.canonicalPath) || rawPath || undefined
+            return {
+              id: `tl:dshfs:${block.callId}`, dedupeKey: `dshfs:${commit?.identifier || commit?.id || entityId || filePath || block.callId}`,
+              priority: 1, tone: 'accent', icon: meta ? meta[2] : 'edit', label: `${base}${ver}`, detail: commit?.title || filePath,
+              callId: block.callId, filePath, onActivate: openTargetOrFile(panel, filePath, block.callId),
+            }
+          }
+          for (const [tool, fn] of [['github_fetch', extractGithubFetch], ['paseo_sync', extractPaseoSync], ['write', extractDshFs], ['edit', extractDshFs], ['read', extractDshFs]]) {
+            scope.effect(() => reg.register(tool, fn), `tool-lens: highlight ${tool}`)
+          }
+        })
+
         ctx.inject?.(['contextMenus'], scope => {
           scope.effect(() => scope.contextMenus.register({
             id: 'tool-lens.panel.file',
