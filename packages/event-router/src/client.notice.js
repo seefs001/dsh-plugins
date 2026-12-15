@@ -3,25 +3,36 @@ window.__ModuleLoader__.load({
   chunk: 'client.notice.js',
   factory(require) {
     const React = require('react')
-    const { Button, isBehindModal } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      IconAlarmClockOutlineRegular,
+      IconCheckOutlineRegular,
+      IconChevronDownOutlineRegular,
+      IconChevronUpOutlineRegular,
+      IconRightUpOutlineRegular,
+      MenuSurface,
+      StateDot,
+      Tooltip,
+      isBehindModal,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     const POS_KEY = 'dsh-event-router:notice-dock:pos.v1'
     const MIN_EDGE = 12
     const MIN_TOP = 56
-    const DEFAULT_WIDTH = 340
+    const DEFAULT_WIDTH = 312
     const MAX_VISIBLE_DESKTOP = 3
     const MAX_VISIBLE_NARROW = 1
 
     const COPY = {
       en: {
-        dockTitle: 'Attention ({n})',
+        dockName: 'Notices',
+        dockAria: 'Notices ({n})',
         dragTip: 'Drag to move, double-click to reset',
-        collapse: 'Collapse notices',
-        expand: 'Expand notices',
+        collapse: 'Collapse',
+        expand: 'Expand',
         ackAll: 'Clear all',
-        more: '+{n} more',
-        less: 'Collapse',
+        more: '{n} more',
+        less: 'Show less',
         ack: 'Dismiss',
         snooze: 'Snooze 1h',
         openSession: 'Open session',
@@ -29,8 +40,8 @@ window.__ModuleLoader__.load({
         openTask: 'Open task',
         openHerdr: 'Open terminal',
         openRouter: 'Open router',
-        barkSent: 'Sent to phone',
-        barkPending: 'Phone in {s}s',
+        barkSent: 'Phone sent',
+        barkPending: 'Phone {s}s',
         barkDshOnly: 'DSH only',
         barkFailed: 'Phone failed',
         modeQuiet: 'Quiet',
@@ -38,13 +49,14 @@ window.__ModuleLoader__.load({
         quietHours: 'Quiet hours',
       },
       zh: {
-        dockTitle: '待处理 ({n})',
+        dockName: '待处理',
+        dockAria: '待处理消息（{n}）',
         dragTip: '拖动移动，双击复位',
-        collapse: '收起消息窗',
-        expand: '展开消息窗',
+        collapse: '收起',
+        expand: '展开',
         ackAll: '全部已读',
-        more: '+{n} 条待看',
-        less: '收起',
+        more: '展开其余 {n} 条',
+        less: '收起列表',
         ack: '知道了',
         snooze: '稍后 1h',
         openSession: '看原会话',
@@ -64,32 +76,18 @@ window.__ModuleLoader__.load({
 
     function IconGrip() {
       return h('svg', {
-        width: 12,
+        width: 10,
         height: 12,
-        viewBox: '0 0 12 12',
+        viewBox: '0 0 10 12',
         fill: 'currentColor',
         'aria-hidden': true,
       },
-      h('circle', { cx: 3.5, cy: 3, r: 1 }),
-      h('circle', { cx: 8.5, cy: 3, r: 1 }),
-      h('circle', { cx: 3.5, cy: 6, r: 1 }),
-      h('circle', { cx: 8.5, cy: 6, r: 1 }),
-      h('circle', { cx: 3.5, cy: 9, r: 1 }),
-      h('circle', { cx: 8.5, cy: 9, r: 1 }))
-    }
-
-    function IconChevron({ up }) {
-      return h('svg', {
-        width: 12,
-        height: 12,
-        viewBox: '0 0 12 12',
-        fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: 1.3,
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
-        'aria-hidden': true,
-      }, h('path', { d: up ? 'M2.5 7.5 6 4l3.5 3.5' : 'M2.5 4.5 6 8l3.5-3.5' }))
+      h('circle', { cx: 3, cy: 3, r: 0.9 }),
+      h('circle', { cx: 7, cy: 3, r: 0.9 }),
+      h('circle', { cx: 3, cy: 6, r: 0.9 }),
+      h('circle', { cx: 7, cy: 6, r: 0.9 }),
+      h('circle', { cx: 3, cy: 9, r: 0.9 }),
+      h('circle', { cx: 7, cy: 9, r: 0.9 }))
     }
 
     function readSavedPos() {
@@ -218,7 +216,7 @@ window.__ModuleLoader__.load({
           style: {
             right: `${right}px`,
             bottom: `${bottom}px`,
-            '--er-dock-list-max': `calc(100dvh - ${bottom + 108}px)`,
+            '--er-dock-list-max': `calc(100dvh - ${bottom + 104}px)`,
           },
         }
       }
@@ -243,7 +241,7 @@ window.__ModuleLoader__.load({
           ...(savedPos.anchorY === 'top' ? { top: `${y}px` } : { bottom: `${y}px` }),
           '--er-dock-list-max': savedPos.anchorY === 'top'
             ? `calc(100dvh - ${y + 68}px)`
-            : `calc(100dvh - ${y + 108}px)`,
+            : `calc(100dvh - ${y + 104}px)`,
         },
       }
     }
@@ -272,6 +270,12 @@ window.__ModuleLoader__.load({
         return { key: 'openHerdr', kind: 'terminal', ref: { ...ref, address: ref.terminalAddress } }
       }
       return { key: 'openRouter', kind: 'router', ref }
+    }
+
+    function dotStateOf(severity) {
+      if (severity === 'critical') return 'error'
+      if (severity === 'warning') return 'warning'
+      return 'idle'
     }
 
     function NoticeDock({
@@ -483,6 +487,8 @@ window.__ModuleLoader__.load({
         await runAction(item.id, { action: 'view_session', noticeId: item.id })
       }
 
+      const wrapTip = (label, node) => (Tooltip ? h(Tooltip, { label, portal: true }, node) : node)
+
       const box = narrow
         ? { anchorY: 'top', style: undefined }
         : resolveBoxStyle(savedPos, boxSize, layout.safeRight, layout.defaultBottom)
@@ -491,36 +497,30 @@ window.__ModuleLoader__.load({
       const displayed = showAll ? notices : notices.slice(0, maxCards)
       const hiddenCount = Math.max(0, notices.length - displayed.length)
       const hasCritical = notices.some(item => item.severity === 'critical')
+      const chevronUp = box.anchorY === 'top' ? !collapsed : collapsed
 
-      const renderBarkBadge = item => {
-        if (item.barkStatus === 'accepted' || item.barkMirrored) {
-          return h('span', { className: 'er-dock-badge is-bark' }, tr('barkSent'))
-        }
-        if (item.barkStatus === 'pending' && typeof item.barkEtaAt === 'number') {
-          const leftSec = Math.max(1, Math.ceil((item.barkEtaAt - nowMs) / 1000))
-          return h('span', { className: 'er-dock-badge is-pending' }, tr('barkPending', { s: leftSec }))
-        }
-        if (item.barkStatus === 'failed') {
-          return h('span', { className: 'er-dock-badge is-err' }, tr('barkFailed'))
-        }
-        if (item.deliveryPolicy === 'dsh_only') {
-          return h('span', { className: 'er-dock-badge' }, tr('barkDshOnly'))
-        }
-        return null
+      const renderDot = severity => (StateDot
+        ? h(StateDot, { state: dotStateOf(severity), edge: 10, className: 'er-dock-dot' })
+        : h('span', { className: `er-dock-dot-fb is-${dotStateOf(severity)}` }))
+
+      const renderMeta = (item, primary) => {
+        const parts = []
+        if (item.count > 1) parts.push(`×${item.count}`)
+        if (item.barkStatus === 'accepted' || item.barkMirrored) parts.push(tr('barkSent'))
+        else if (item.barkStatus === 'pending' && typeof item.barkEtaAt === 'number') {
+          parts.push(tr('barkPending', { s: Math.max(1, Math.ceil((item.barkEtaAt - nowMs) / 1000)) }))
+        } else if (item.barkStatus === 'failed') parts.push(tr('barkFailed'))
+        else if (item.deliveryPolicy === 'dsh_only') parts.push(tr('barkDshOnly'))
+        parts.push(tr(primary.key))
+        const tone = item.barkStatus === 'failed'
+          ? ' is-err'
+          : item.barkStatus === 'pending'
+            ? ' is-warn'
+            : ''
+        return h('span', { className: `er-dock-meta${tone}` }, parts.join(' · '))
       }
 
-      return h('aside', {
-        ref: rootRef,
-        className: 'er-dock',
-        'data-narrow': narrow ? 'true' : undefined,
-        'data-grow': box.anchorY === 'top' ? 'down' : 'up',
-        'data-dragging': dragging ? 'true' : undefined,
-        'data-collapsed': collapsed ? 'true' : undefined,
-        style: box.style,
-        role: 'region',
-        'aria-label': tr('dockTitle', { n: notices.length }),
-      },
-      h('div', {
+      const headerBar = h('div', {
         className: 'er-dock-bar',
         tabIndex: narrow ? undefined : 0,
         title: narrow ? undefined : tr('dragTip'),
@@ -534,8 +534,9 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: 'er-dock-bar-l' },
         !narrow ? h('span', { className: 'er-dock-grip' }, h(IconGrip)) : null,
-        h('span', { className: `er-dock-dot${hasCritical ? ' is-crit' : ' is-warn'}` }),
-        h('span', { className: 'er-dock-title' }, tr('dockTitle', { n: notices.length })),
+        renderDot(hasCritical ? 'critical' : 'warning'),
+        h('span', { className: 'er-dock-title' }, tr('dockName')),
+        h('span', { className: 'er-dock-num' }, String(notices.length)),
         mode === 'freeze'
           ? h('span', { className: 'er-dock-mode is-err' }, tr('modeFreeze'))
           : mode === 'quiet'
@@ -553,52 +554,56 @@ window.__ModuleLoader__.load({
               onClick: () => void runAction('__all__', { action: 'ack_all' }),
             }, tr('ackAll'))
           : null,
-        h('button', {
-          type: 'button',
-          className: 'er-dock-bar-icon',
-          'data-dock-action': 'collapse',
-          title: collapsed ? tr('expand') : tr('collapse'),
-          'aria-label': collapsed ? tr('expand') : tr('collapse'),
-          'aria-expanded': !collapsed,
-          onClick: () => setCollapsed(v => !v),
-        }, h(IconChevron, { up: box.anchorY === 'top' ? !collapsed : collapsed })))),
+        wrapTip(collapsed ? tr('expand') : tr('collapse'),
+          h('button', {
+            type: 'button',
+            className: 'er-dock-icon-btn',
+            'data-dock-action': 'collapse',
+            'aria-label': collapsed ? tr('expand') : tr('collapse'),
+            'aria-expanded': !collapsed,
+            onClick: () => setCollapsed(v => !v),
+          }, chevronUp
+            ? (IconChevronUpOutlineRegular ? h(IconChevronUpOutlineRegular, { size: 14 }) : '▲')
+            : (IconChevronDownOutlineRegular ? h(IconChevronDownOutlineRegular, { size: 14 }) : '▼')))))
 
-      !collapsed ? h('div', { className: 'er-dock-list' },
+      const listBody = !collapsed ? h('div', { className: 'er-dock-list' },
         displayed.map(item => {
           const primary = primaryActionOf(item)
           const busy = busyId === item.id || busyId === '__all__'
-          return h('article', {
+          const hasSummary = Boolean(item.summary && item.summary !== item.title)
+          return h('div', {
             key: item.id,
-            className: `er-dock-card is-${item.severity}`,
+            className: 'er-dock-row',
           },
-          h('div', { className: 'er-dock-card-head' },
-            h('span', { className: `er-dock-dot is-${item.severity === 'critical' ? 'crit' : item.severity === 'warning' ? 'warn' : 'info'}` }),
-            h('span', { className: 'er-dock-card-title', title: item.title }, item.title),
-            item.count > 1 ? h('span', { className: 'er-dock-count' }, `×${item.count}`) : null,
-            renderBarkBadge(item)),
-          item.summary && item.summary !== item.title
-            ? h('p', { className: 'er-dock-card-body', title: item.summary }, item.summary)
-            : null,
-          h('div', { className: 'er-dock-card-acts' },
-            h(Button, {
-              variant: 'outline',
-              size: 'sm',
-              className: 'er-dock-btn-main',
-              disabled: busy,
-              onClick: () => void onPrimaryJump(item),
-            }, tr(primary.key)),
-            h('button', {
-              type: 'button',
-              className: 'er-dock-act-link',
-              disabled: busy,
-              onClick: () => void runAction(item.id, { action: 'ack', noticeId: item.id }),
-            }, tr('ack')),
-            h('button', {
-              type: 'button',
-              className: 'er-dock-act-link',
-              disabled: busy,
-              onClick: () => void runAction(item.id, { action: 'snooze', noticeId: item.id, ttlMinutes: 60 }),
-            }, tr('snooze'))))
+          h('button', {
+            type: 'button',
+            className: 'er-dock-row-main',
+            disabled: busy,
+            onClick: () => void onPrimaryJump(item),
+          },
+          h('div', { className: 'er-dock-row-top' },
+            renderDot(item.severity),
+            h('span', { className: 'er-dock-row-title' }, item.title),
+            IconRightUpOutlineRegular ? h(IconRightUpOutlineRegular, { size: 12, className: 'er-dock-row-jump' }) : null),
+          hasSummary ? h('div', { className: 'er-dock-row-body' }, item.summary) : null,
+          h('div', { className: 'er-dock-row-sub' }, renderMeta(item, primary))),
+          h('div', { className: 'er-dock-row-acts' },
+            wrapTip(tr('ack'),
+              h('button', {
+                type: 'button',
+                className: 'er-dock-icon-btn',
+                'aria-label': tr('ack'),
+                disabled: busy,
+                onClick: () => void runAction(item.id, { action: 'ack', noticeId: item.id }),
+              }, IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 14 }) : '✓')),
+            wrapTip(tr('snooze'),
+              h('button', {
+                type: 'button',
+                className: 'er-dock-icon-btn',
+                'aria-label': tr('snooze'),
+                disabled: busy,
+                onClick: () => void runAction(item.id, { action: 'snooze', noticeId: item.id, ttlMinutes: 60 }),
+              }, IconAlarmClockOutlineRegular ? h(IconAlarmClockOutlineRegular, { size: 14 }) : '⏰'))))
         }),
         hiddenCount > 0 || (showAll && notices.length > maxCards)
           ? h('button', {
@@ -606,7 +611,29 @@ window.__ModuleLoader__.load({
               className: 'er-dock-more',
               onClick: () => setShowAll(v => !v),
             }, showAll ? tr('less') : tr('more', { n: hiddenCount }))
-          : null) : null)
+          : null) : null
+
+      const surfaceContent = [headerBar, listBody]
+      const surfaceNode = MenuSurface
+        ? h(MenuSurface, {
+            compact: collapsed,
+            className: `er-dock-surface${collapsed ? ' is-compact' : ''}`,
+          }, ...surfaceContent)
+        : h('div', {
+            className: `er-dock-surface is-fallback${collapsed ? ' is-compact' : ''}`,
+          }, ...surfaceContent)
+
+      return h('aside', {
+        ref: rootRef,
+        className: 'er-dock',
+        'data-narrow': narrow ? 'true' : undefined,
+        'data-grow': box.anchorY === 'top' ? 'down' : 'up',
+        'data-dragging': dragging ? 'true' : undefined,
+        'data-collapsed': collapsed ? 'true' : undefined,
+        style: box.style,
+        role: 'region',
+        'aria-label': tr('dockAria', { n: notices.length }),
+      }, surfaceNode)
     }
 
     return { NoticeDock }
@@ -614,7 +641,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'event-router-notice': {
-        text: () => `.er-dock{position:fixed;z-index:45;width:min(340px,calc(100vw - 24px));pointer-events:none;display:flex;flex-direction:column;gap:6px;font-family:inherit;color:var(--dsw-alias-label-primary);transition:right .16s cubic-bezier(.4,0,.2,1),bottom .16s cubic-bezier(.4,0,.2,1),opacity .18s ease}.er-dock[data-dragging="true"]{transition:none}.er-dock[data-narrow="true"]{top:max(56px,calc(env(safe-area-inset-top,0px) + 48px));left:50%;right:auto;bottom:auto;transform:translateX(-50%);width:min(360px,calc(100vw - 24px));transition:opacity .18s ease}body:has([role="dialog"][aria-modal="true"]) .er-dock{opacity:0;visibility:hidden;pointer-events:none}.er-dock-bar{pointer-events:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,14px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent);touch-action:none;user-select:none;cursor:grab}.er-dock[data-narrow="true"] .er-dock-bar{cursor:default;touch-action:auto}.er-dock[data-dragging="true"] .er-dock-bar{cursor:grabbing}.er-dock-bar:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}.er-dock-bar-l,.er-dock-bar-r{display:flex;align-items:center;gap:6px;min-width:0}.er-dock-bar-r{flex:none}.er-dock-grip{display:inline-flex;color:var(--dsw-alias-label-tertiary);flex:none}.er-dock-title{font-size:12px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}.er-dock-mode{flex:none;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:500;line-height:15px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary)}.er-dock-mode.is-warn{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.er-dock-mode.is-err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 16%,transparent);color:var(--dsw-alias-state-error-primary)}.er-dock-bar-btn,.er-dock-bar-icon,.er-dock-act-link,.er-dock-more{font:inherit;border:0;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;border-radius:var(--dsw-radius-sm,8px);transition:background-color .14s,color .14s}.er-dock-bar-btn{padding:2px 7px;font-size:11px;line-height:18px}.er-dock-bar-icon{display:grid;place-items:center;width:22px;height:22px;padding:0}.er-dock-bar-btn:focus-visible,.er-dock-bar-icon:focus-visible,.er-dock-act-link:focus-visible,.er-dock-more:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}@media(hover:hover){.er-dock-bar-btn:hover,.er-dock-bar-icon:hover,.er-dock-act-link:hover,.er-dock-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}.er-dock-dot{width:7px;height:7px;border-radius:999px;flex:none;background:var(--dsw-alias-state-business-primary)}.er-dock-dot.is-crit{background:var(--dsw-alias-state-error-primary)}.er-dock-dot.is-warn{background:var(--dsw-alias-state-warn-primary)}.er-dock-list{pointer-events:auto;display:flex;flex-direction:column;gap:6px;max-height:var(--er-dock-list-max,calc(100dvh - 140px));overflow-y:auto;overscroll-behavior:contain;margin:-4px;padding:5px}.er-dock-card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,14px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent)}.er-dock-card.is-critical{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 42%,var(--dsw-alias-border-l2))}.er-dock-card.is-warning{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 34%,var(--dsw-alias-border-l2))}.er-dock-card-head{display:flex;align-items:center;gap:6px;min-width:0}.er-dock-card-title{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.er-dock-count{flex:none;padding:0 5px;border-radius:999px;font-size:10px;font-weight:600;line-height:16px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}.er-dock-badge{flex:none;padding:0 6px;border-radius:999px;font-size:10px;font-weight:500;line-height:16px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}.er-dock-badge.is-bark{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-state-success-primary)}.er-dock-badge.is-pending{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.er-dock-badge.is-err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}.er-dock-card-body{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.er-dock-card-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:2px}.er-dock-btn-main.er-dock-btn-main{height:26px;padding:0 10px;font-size:12px}.er-dock-act-link{padding:4px 8px;font-size:12px;line-height:18px}.er-dock-more{align-self:stretch;padding:6px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-shadow-lv1);font-size:12px;font-weight:500;text-align:center}@media(pointer:coarse){.er-dock-bar-btn,.er-dock-bar-icon,.er-dock-act-link,.er-dock-more,.er-dock-btn-main.er-dock-btn-main{min-height:44px;min-width:44px}}`,
+        text: () => `.er-dock{position:fixed;z-index:45;width:min(312px,calc(100vw - 24px));pointer-events:none;font-family:inherit;color:var(--dsw-alias-label-primary);transition:right .16s cubic-bezier(.4,0,.2,1),bottom .16s cubic-bezier(.4,0,.2,1),opacity .16s ease}.er-dock[data-collapsed="true"]{width:max-content;max-width:min(280px,calc(100vw - 24px))}.er-dock[data-dragging="true"]{transition:none}.er-dock[data-narrow="true"]{top:max(56px,calc(env(safe-area-inset-top,0px) + 48px));left:50%;right:auto;bottom:auto;transform:translateX(-50%);width:min(360px,calc(100vw - 24px));transition:opacity .16s ease}.er-dock[data-narrow="true"][data-collapsed="true"]{width:max-content}body:has([role="dialog"][aria-modal="true"]) .er-dock{opacity:0;visibility:hidden;pointer-events:none}.er-dock-surface{pointer-events:auto;box-sizing:border-box;padding:4px;border:0;border-radius:var(--dsw-radius-lg,14px);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);display:flex;flex-direction:column}.er-dock-surface.is-compact{border-radius:var(--dsw-radius-md,10px);padding:2px 4px}.er-dock-surface.is-fallback{background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter)}.er-dock-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;padding:2px 4px 2px 6px;border-radius:var(--dsw-radius-sm,8px);touch-action:none;user-select:none;cursor:grab}.er-dock[data-narrow="true"] .er-dock-bar{cursor:default;touch-action:auto}.er-dock[data-dragging="true"] .er-dock-bar{cursor:grabbing}.er-dock-bar:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.er-dock-bar-l,.er-dock-bar-r{display:flex;align-items:center;gap:5px;min-width:0}.er-dock-bar-r{flex:none}.er-dock-grip{display:inline-flex;color:var(--dsw-alias-label-tertiary);opacity:.55;flex:none}.er-dock-title{font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.er-dock-num{font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;flex:none}.er-dock-mode{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs,6px);font-size:10px;font-weight:500;line-height:16px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary)}.er-dock-mode.is-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.er-dock-mode.is-err{color:var(--dsw-alias-state-error-primary)}.er-dock-bar-btn,.er-dock-icon-btn,.er-dock-more{font:inherit;border:0;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;border-radius:var(--dsw-radius-sm,8px);transition:background-color .12s,color .12s,opacity .12s}.er-dock-bar-btn{padding:2px 6px;font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary)}.er-dock-icon-btn{display:grid;place-items:center;width:24px;height:24px;padding:0;flex:none}.er-dock-bar-btn:focus-visible,.er-dock-icon-btn:focus-visible,.er-dock-more:focus-visible,.er-dock-row-main:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}.er-dock-dot{flex:none}.er-dock-dot-fb{width:6px;height:6px;margin:2px;border-radius:50%;flex:none;background:var(--dsw-alias-state-idle-primary)}.er-dock-dot-fb.is-error{background:var(--dsw-alias-state-error-primary)}.er-dock-dot-fb.is-warning{background:var(--dsw-alias-state-warn-primary)}.er-dock-list{display:flex;flex-direction:column;gap:1px;margin-top:3px;padding-top:3px;border-top:.5px solid var(--dsw-alias-border-l1);max-height:var(--er-dock-list-max,calc(100dvh - 140px));overflow-y:auto;overscroll-behavior:contain}.er-dock-row{display:flex;align-items:flex-start;gap:2px;border-radius:var(--dsw-radius-sm,8px);transition:background-color .12s}.er-dock-row-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;padding:6px 4px 6px 6px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.er-dock-row-top{display:flex;align-items:center;gap:6px;min-width:0}.er-dock-row-title{flex:1 1 auto;min-width:0;font-size:13px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.er-dock-row-jump{flex:none;color:var(--dsw-alias-label-tertiary);opacity:.4;transition:opacity .12s,color .12s}.er-dock-row-body{padding-left:16px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.er-dock-row-sub{padding-left:16px;display:flex;align-items:center;gap:4px;min-width:0}.er-dock-meta{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}.er-dock-meta.is-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.er-dock-meta.is-err{color:var(--dsw-alias-state-error-primary)}.er-dock-row-acts{flex:none;display:flex;align-items:center;gap:1px;padding:3px 2px 0 0;opacity:.62;transition:opacity .12s}.er-dock-row:focus-within .er-dock-row-acts{opacity:1}.er-dock-more{margin-top:2px;padding:5px 8px;font-size:12px;line-height:18px;text-align:center;color:var(--dsw-alias-label-secondary)}@media(hover:hover){.er-dock-bar-btn:hover,.er-dock-icon-btn:hover,.er-dock-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.er-dock-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.er-dock-row:hover .er-dock-row-acts,.er-dock-row:hover .er-dock-row-jump{opacity:1}.er-dock-row:hover .er-dock-row-jump{color:var(--dsw-alias-label-secondary)}}@media(max-width:600px){.er-dock-surface.is-fallback{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--dsw-alias-bg-layer-2)}}@media(pointer:coarse){.er-dock-row-acts{opacity:1}.er-dock-bar-btn,.er-dock-icon-btn,.er-dock-more{min-height:44px;min-width:44px}}`,
       },
     },
   }),
