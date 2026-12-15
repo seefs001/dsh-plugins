@@ -42,6 +42,52 @@ const MAX_BODY_BYTES = 1024 * 1024
 const MAX_RESULT_CHARS = 12_000
 const AGENT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/u
 const BRANCH_RE = /^[a-zA-Z0-9._/-]{1,80}$/u
+const MAX_PARAM_SUMMARY_CHARS = 96
+const MAX_PARAM_SUMMARY_KEYS = 5
+
+function formatSchemaParamHint(name, prop, isRequired, depth) {
+  const opt = isRequired ? '' : '?'
+  if (prop && typeof prop === 'object') {
+    if (Array.isArray(prop.enum) && prop.enum.length > 0 && prop.enum.every(item => typeof item === 'string')) {
+      const shown = prop.enum.slice(0, 4).join('|')
+      const suffix = prop.enum.length > 4 ? '|...' : ''
+      if (shown.length + suffix.length <= 42) return `${name}${opt}: ${shown}${suffix}`
+    }
+    if (depth > 0 && prop.type === 'object' && prop.properties && typeof prop.properties === 'object') {
+      const nested = summarizeObjectParams(prop, depth - 1)
+      if (nested) return `${name}${opt}: ${nested}`
+    }
+  }
+  return `${name}${opt}`
+}
+
+function summarizeObjectParams(schema, depth) {
+  if (!schema || typeof schema !== 'object' || !schema.properties || typeof schema.properties !== 'object') return ''
+  const entries = Object.entries(schema.properties)
+  if (!entries.length) return ''
+  const required = new Set(Array.isArray(schema.required) ? schema.required : [])
+  const ordered = [
+    ...entries.filter(([key]) => required.has(key)),
+    ...entries.filter(([key]) => !required.has(key)),
+  ]
+  const parts = []
+  let used = 2
+  for (let i = 0; i < ordered.length && i < MAX_PARAM_SUMMARY_KEYS; i++) {
+    const [key, prop] = ordered[i]
+    const part = formatSchemaParamHint(key, prop, required.has(key), depth)
+    const extra = (parts.length ? 2 : 0) + part.length
+    if (parts.length > 0 && used + extra > MAX_PARAM_SUMMARY_CHARS - 6) break
+    parts.push(part)
+    used += extra
+  }
+  if (!parts.length) return ''
+  const suffix = ordered.length > parts.length ? ', ...' : ''
+  return `{${parts.join(', ')}${suffix}}`
+}
+
+function summarizeToolParams(inputSchema) {
+  return summarizeObjectParams(inputSchema, 1)
+}
 
 function normalizeIpAddress(raw) {
   if (typeof raw !== 'string') return ''
@@ -451,7 +497,7 @@ export class DelegationHub {
         : `Call \`${CODEMODE_SERVER_NAME}\` \`codemode({code})\``
       lines.push(`- Batch execution (\`codemode\`): ${targetHint} whenever a step needs 3+ file reads/searches/edits, cross-file filtering/aggregation, or combining local files with \`dsh_tools\` / DSH MCP tools in one turn. Pass raw JS (no code fence; top-level \`await\`, \`return\`, and \`Promise.all\` work; default ~8 KB fair multi-item output budget, override line 1 with \`// @options: {"max_output_tokens": 4000}\`).`)
       lines.push('  - Sandbox limits: pure MoeJS JS engine with NO Node/Web APIs (no `require`, `import`, `fs`, `path`, `os`, `process`, `Buffer`, `fetch`, or timers). Use `tools.*` for all file/shell I/O.')
-      lines.push('  - Sandbox built-ins & return shapes: `tools.read({path, offset?, limit?})` (text), `tools.edit({path, edits: [{oldText, newText}]})`, `tools.write({path, content})`, `tools.grep({pattern, path?, glob?, ignoreCase?, literal?, context?, limit?})`, `tools.find({pattern, path?, limit?})`, `tools.ls({path?, limit?})` all resolve to `string` (split `ls`/`find`/`grep` by `"\\n"`); `tools.bash({command, timeout?})` resolves to `{ output, exit_code, truncated, full_output_path? }` (not `.stdout`).')
+      lines.push('  - Sandbox built-ins & return shapes: `tools.read({path, offset?, limit?})` (text; truncates at 50 KB / 2000 lines with a trailing `[...]` notice, so never `JSON.parse` files >50 KB via `tools.read`, filter via `tools.bash` instead), `tools.edit({path, edits: [{oldText, newText}]})`, `tools.write({path, content})`, `tools.grep({pattern, path?, glob?, ignoreCase?, literal?, context?, limit?})`, `tools.find({pattern, path?, limit?})`, `tools.ls({path?, limit?})` all resolve to `string` (split `ls`/`find`/`grep` by `"\\n"`); `tools.bash({command, timeout?})` resolves to `{ output, exit_code, truncated, full_output_path? }` (not `.stdout`).')
       lines.push('  - Host, MCP & globals: call `dsh_tools` as `await tools.<name>(args)` and other DSH MCP tools as `await tools.mcp.<server>.<tool>(args)` or `await tools.mcp__<server>__<tool>(args)`. Top-level globals (NOT on `tools.*`): `await api(...)` (compact TypeScript lookup by namespace, tool name, or `{ query, namespace? }`, e.g. `api("dsh_tools")`), `text()`, `image()`, `console.log()`, `ALL_TOOLS`, `await searchTools(query)`, `await describeTool(name)`, and `store(key, value)` / `load(key)` (small JSON only; `<=16 KB` per key persists across turns). Reading a missing `tools.<name>` throws `TypeError` even with `?.`; check `"name" in tools` or `await api(...)` first.')
       lines.push('  - Quoting & batching: no raw newlines in quoted strings; never nest backticks or unescaped `${...}` inside `` String.raw`...` `` (prefer `tools.read`/`grep` + JS over `tools.bash` `node -e`, or assemble multiline commands via `[...].join("\\n")`). Use `Promise.allSettled` for speculative reads/paths.')
     }
@@ -499,7 +545,9 @@ export class DelegationHub {
     ]
     for (const tool of hostTools) {
       const summary = summarizeToolDescription(tool.description)
-      lines.push(summary ? `- ${tool.name}: ${summary}` : `- ${tool.name}`)
+      const params = summarizeToolParams(tool.inputSchema)
+      const head = params ? `${tool.name}(${params})` : tool.name
+      lines.push(summary ? `- ${head}: ${summary}` : `- ${head}`)
     }
     const escaped = lines.join('\n')
       .replaceAll('&', '&amp;')

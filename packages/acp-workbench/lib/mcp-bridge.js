@@ -41,6 +41,8 @@ const SHORT_SENTENCE_CHARS = 60
 const DEFAULT_LIST_LIMIT = 50
 const MAX_LIST_LIMIT = 200
 const MAX_DESC_SERVERS = 12
+const STALE_CURSOR_RETRYABLE_TOOLS = new Set(['session_search', 'session_event_search'])
+const MAX_STALE_CURSOR_RETRIES = 2
 const HOST_VIRTUAL_MCP_SERVERS = new Map([
   ['memorial', new Set(['memorial_submit', 'memorial_read', 'memorial_board'])],
 ])
@@ -573,6 +575,94 @@ async function resolvePreExecuteDecision(ctx, exec, gate) {
   return { kind: 'deny', reason: `Tool "${exec.name}" requires approval, but no approval channel is available.` }
 }
 
+function matchesSchemaType(value, expected) {
+  if (Array.isArray(expected)) return expected.some(entry => matchesSchemaType(value, entry))
+  switch (expected) {
+    case 'null': return value === null
+    case 'boolean': return typeof value === 'boolean'
+    case 'string': return typeof value === 'string'
+    case 'number': return typeof value === 'number' && Number.isFinite(value)
+    case 'integer': return typeof value === 'number' && Number.isInteger(value)
+    case 'array': return Array.isArray(value)
+    case 'object': return isPlainObject(value)
+    default: return true
+  }
+}
+
+function describeActualType(value) {
+  if (value === null) return 'null'
+  if (Array.isArray(value)) return 'array'
+  return typeof value
+}
+
+function validateForwardedSchemaValue(schema, value, path, violations) {
+  if (!isPlainObject(schema) || violations.length >= 12) return
+  const label = path || 'arguments'
+  if (schema.type !== undefined && !matchesSchemaType(value, schema.type)) {
+    const expected = Array.isArray(schema.type) ? schema.type.join(' | ') : schema.type
+    violations.push(`${label}: expected ${expected}, got ${describeActualType(value)}`)
+    return
+  }
+  if (Object.hasOwn(schema, 'const') && value !== schema.const) {
+    violations.push(`${label}: must equal ${JSON.stringify(schema.const)}`)
+    return
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+    violations.push(`${label}: must be one of ${JSON.stringify(schema.enum)}`)
+    return
+  }
+  if (typeof value === 'number') {
+    if (typeof schema.minimum === 'number' && value < schema.minimum) {
+      violations.push(`${label}: must be >= ${schema.minimum}`)
+    }
+    if (typeof schema.maximum === 'number' && value > schema.maximum) {
+      violations.push(`${label}: must be <= ${schema.maximum}`)
+    }
+    return
+  }
+  if (Array.isArray(value) && isPlainObject(schema.items)) {
+    for (let i = 0; i < value.length && violations.length < 12; i++) {
+      validateForwardedSchemaValue(schema.items, value[i], `${label}[${i}]`, violations)
+    }
+    return
+  }
+  if (!isPlainObject(value)) return
+  const props = isPlainObject(schema.properties) ? schema.properties : null
+  if (Array.isArray(schema.required)) {
+    for (const key of schema.required) {
+      if (!Object.hasOwn(value, key) || value[key] === undefined) {
+        violations.push(`${path ? `${path}.${key}` : key}: missing required field`)
+      }
+    }
+  }
+  if (props && schema.additionalProperties === false) {
+    const allowed = Object.keys(props)
+    for (const key of Object.keys(value)) {
+      if (Object.hasOwn(props, key)) continue
+      const fieldPath = path ? `${path}.${key}` : key
+      if (key === 'sessionId' && Object.hasOwn(props, 'session_id')) {
+        violations.push(`${fieldPath}: unknown field (use "session_id")`)
+      } else {
+        violations.push(`${fieldPath}: unknown field (allowed: ${allowed.join(', ')})`)
+      }
+    }
+  }
+  if (props) {
+    for (const [key, propSchema] of Object.entries(props)) {
+      if (!Object.hasOwn(value, key) || value[key] === undefined) continue
+      validateForwardedSchemaValue(propSchema, value[key], path ? `${path}.${key}` : key, violations)
+    }
+  }
+}
+
+function validateForwardedArgs(definition, argsObj) {
+  const schema = normalizeInputSchema(definition?.parameters)
+  const violations = []
+  validateForwardedSchemaValue(schema, argsObj, '', violations)
+  if (!violations.length) return null
+  return `Validation failed for tool "${definition.name}":\n${violations.map(item => `  - ${item}`).join('\n')}`
+}
+
 function emitForwardedToolResult(ctx, exec, result) {
   if (typeof ctx?.emit !== 'function') return
   try {
@@ -640,8 +730,31 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
       return { isError: true, content }
     }
   }
+  const validationError = validateForwardedArgs(definition, argsObj)
+  if (validationError) {
+    const content = [{ type: 'text', text: validationError }]
+    emitForwardedToolResult(ctx, exec, { content, isError: true, error: { message: validationError } })
+    return { isError: true, content }
+  }
   try {
-    const value = await definition.execute(argsObj, exec)
+    let value
+    let attempt = 0
+    while (true) {
+      try {
+        value = await definition.execute(argsObj, exec)
+        break
+      } catch (error) {
+        if (
+          !STALE_CURSOR_RETRYABLE_TOOLS.has(definition.name)
+          || error?.code !== 'SESSION_QUERY_STALE_CURSOR'
+          || execSignal.aborted
+          || attempt >= MAX_STALE_CURSOR_RETRIES
+        ) {
+          throw error
+        }
+        attempt++
+      }
+    }
     const formatted = formatForwardedToolResult(definition, argsObj, value)
     let meta
     if (includeMeta && typeof definition.output?.presentationMeta === 'function') {
@@ -959,6 +1072,14 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
     const server = typeof args.server === 'string' ? args.server.trim() : ''
     const targetTool = typeof args.tool === 'string' ? args.tool.trim() : ''
     if (!server || !targetTool) return errorToolResult('Both "server" and "tool" are required.')
+    if (server === MCP_PROXY_SERVER_NAME) {
+      if (targetTool === CODEMODE_TOOL_NAME && allowCodemode && hasCodemodeBridge()) {
+        const parsedArgs = parseProxyArguments(args.arguments)
+        if (!parsedArgs.ok) return errorToolResult(parsedArgs.error)
+        return callCodemodeMcpTool(ctx, parsedArgs.value, caller, signal, excludedNames, { attachCodemodeTrace })
+      }
+      return errorToolResult(`Do not pass server "${MCP_PROXY_SERVER_NAME}" to call_tool; call ${MCP_PROXY_SERVER_NAME} tools directly. Available proxied servers: ${availableServers.join(', ') || '(none)'}.`)
+    }
     if (!availableSet.has(server)) {
       return errorToolResult(`Unknown or inactive MCP server "${server}". Available servers: ${availableServers.join(', ') || '(none)'}.`)
     }

@@ -9,6 +9,10 @@ import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 
+const DEFAULT_CODEMODE_BASH_TIMEOUT_SECONDS = 120
+const STALE_CURSOR_RETRYABLE_TOOLS = new Set(['session_search', 'session_event_search'])
+const MAX_STALE_CURSOR_RETRIES = 2
+
 function formatCodemodeSearchResults(callable, names) {
   const byName = new Map(callable.map(tool => [tool.name, tool]))
   const lines = names.map(name => {
@@ -49,8 +53,11 @@ class NestedCalls {
   }
 
   call(name, args, options = {}) {
+    const normalizedArgs = name === 'bash' && args && typeof args === 'object' && !Array.isArray(args) && args.timeout === undefined
+      ? { ...args, timeout: DEFAULT_CODEMODE_BASH_TIMEOUT_SECONDS }
+      : args
     const input = {
-      name, arguments: args,
+      name, arguments: normalizedArgs,
       callId: `${this.parent.callId}/${++this.nextId}`,
       rootCallId: this.parent.rootCallId ?? this.parent.callId,
       parent: { token: this.parent.token, environment: this.parent.environment },
@@ -222,7 +229,21 @@ export class PiExecutor {
     if (!wrapped) {
       wrapped = {
         ...tool,
-        execute: (input, exec) => tool.execute(prepareArguments(tool, input, exec), exec),
+        execute: async (input, exec) => {
+          const prepared = prepareArguments(tool, input, exec)
+          if (!STALE_CURSOR_RETRYABLE_TOOLS.has(tool.name)) return tool.execute(prepared, exec)
+          let attempt = 0
+          while (true) {
+            try {
+              return await tool.execute(prepared, exec)
+            } catch (error) {
+              if (error?.code !== 'SESSION_QUERY_STALE_CURSOR' || exec?.signal?.aborted || attempt >= MAX_STALE_CURSOR_RETRIES) {
+                throw error
+              }
+              attempt++
+            }
+          }
+        },
       }
       this.nestedWrapped.set(tool, wrapped)
     }

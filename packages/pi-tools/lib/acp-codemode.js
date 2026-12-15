@@ -12,6 +12,7 @@ const MAX_STORE_SESSIONS = 64
 const MAX_SESSION_STORE_BYTES = 256 * 1024
 const PARALLEL_PI_TOOLS = new Set(['read', 'ls', 'find', 'grep'])
 const DEFAULT_PI_TOOLS = ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']
+const DEFAULT_ACP_BASH_TIMEOUT_SECONDS = 90
 
 function jsonByteLength(value) {
   return Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8')
@@ -342,6 +343,9 @@ class AcpNestedCalls {
 
   async execute({ callId, name, args, signal }) {
     let argsObj = isPlainObject(args) ? args : {}
+    if (name === 'bash' && argsObj.timeout === undefined) {
+      argsObj = { ...argsObj, timeout: DEFAULT_ACP_BASH_TIMEOUT_SECONDS }
+    }
     const piTool = this.piTools.get(name)
     const external = this.externalTools.get(name)
     const token = Symbol('acp-codemode-nested')

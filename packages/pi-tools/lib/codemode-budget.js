@@ -6,6 +6,9 @@ const DEFAULT_TOKENS = 2000
 const TEXT_BUDGET = DEFAULT_TOKENS * 4
 const MIN_ITEM_BUDGET = 48
 const ITEM_HEAD_RATIO = 0.65
+const SPILL_PRETTY_LINE_LIMIT = 32 * 1024
+const MAX_UNION_VARIANTS = 4
+const MAX_NESTED_UNION_CHARS = 140
 const ITEM_HEADER = /^(?:==> text \d+\/\d+ <==|<console_output>|Script error:)\n/
 
 const HOST_DESCRIPTION = [
@@ -13,9 +16,73 @@ const HOST_DESCRIPTION = [
     .replace('Before first use,', 'For unfamiliar tools,')
     .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`),
   'Use `Promise.allSettled` for independent reads so one missing path cannot abort the batch. Filter `r.status === "fulfilled" ? r.value : String(r.reason)` before output. Unfinished calls are cancelled on exit.',
-  `MoeJS: no Node/Web APIs (require, import, process, Buffer, fetch, timers). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. store: 16 KB/key across turns, 256 KB in-run.`,
+  `MoeJS: no Node/Web APIs (require, import, process, Buffer, fetch, timers). tools.read truncates at 50 KB / 2000 lines with a trailing [...] notice (never JSON.parse >50 KB files via tools.read; filter with tools.bash). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. store: 16 KB/key across turns, 256 KB in-run.`,
   'Helpers (including ALL_TOOLS, searchTools, describeTool, describeNamespace) are globals, not tools. Missing tools throw even with `?.`; check `"name" in tools` first.',
 ].join('\n')
+
+function resolveLocalRef(schema, root) {
+  const seen = new Set()
+  let current = schema
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    const ref = current.$ref
+    if (typeof ref !== 'string' || !ref.startsWith('#/')) break
+    seen.add(current)
+    let target = root
+    for (const part of ref.slice(2).split('/')) {
+      const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
+      if (!target || typeof target !== 'object' || !Object.hasOwn(target, key)) {
+        target = undefined
+        break
+      }
+      target = target[key]
+    }
+    if (!target || typeof target !== 'object') break
+    current = target
+  }
+  return current
+}
+
+function describeObjectFields(schema, root, depth) {
+  const resolved = resolveLocalRef(schema, root)
+  if (!resolved || typeof resolved !== 'object') return undefined
+  const { type, properties, required } = resolved
+  if (type !== 'object' || !properties || typeof properties !== 'object') return undefined
+  const requiredNames = new Set(Array.isArray(required) ? required : [])
+  const fields = Object.entries(properties).map(([name, field]) => {
+    const constValue = resolveLocalRef(field, root)?.const
+    let nested
+    if (constValue !== undefined) {
+      nested = JSON.stringify(constValue)
+    } else if (depth > 0) {
+      nested = describeObjectFields(field, root, depth - 1) ?? describeUnionObjectFields(field, root)
+    }
+    return `${name}${requiredNames.has(name) ? '' : '?'}${nested ? `: ${nested}` : ''}`
+  })
+  return `{ ${fields.join(', ')} }`
+}
+
+function describeUnionObjectFields(schema, root) {
+  const resolved = resolveLocalRef(schema, root)
+  if (!resolved || typeof resolved !== 'object') return undefined
+  const variants = resolved.anyOf ?? resolved.oneOf
+  if (!Array.isArray(variants) || variants.length === 0 || variants.length > MAX_UNION_VARIANTS) return undefined
+  const described = variants.map(variant => describeObjectFields(variant, root, 0))
+  if (!described.every(fields => fields !== undefined)) return undefined
+  const joined = described.join(' | ')
+  return joined.length <= MAX_NESTED_UNION_CHARS ? joined : undefined
+}
+
+function formatSpillContent(text) {
+  const trimmed = text.trim()
+  if ((trimmed.startsWith('{') || trimmed.startsWith('[')) && text.length > SPILL_PRETTY_LINE_LIMIT) {
+    if (text.split('\n').some(line => line.length > SPILL_PRETTY_LINE_LIMIT)) {
+      try {
+        return JSON.stringify(JSON.parse(trimmed), null, 2)
+      } catch {}
+    }
+  }
+  return text
+}
 
 function joinTextParts(parts) {
   const out = []
@@ -108,10 +175,10 @@ export async function budgetCodemodeItems(items, explicitMaxTokens, fallbackTrun
   let path
   let footer
   try {
-    const file = await writeOutputFile('pi-codemode', '.txt', combined)
+    const file = await writeOutputFile('pi-codemode', '.txt', formatSpillContent(combined))
     if (!output || await output.canRead(file)) path = file
     footer = path
-      ? `\n\n[Full output: ${path} (read with offset/limit)]`
+      ? `\n\n[Full output: ${path} (read with offset/limit; use bash/python for >50KB JSON)]`
       : '\n\n[Full output unavailable under the current read policy.]'
   } catch (error) {
     footer = output
@@ -135,13 +202,23 @@ export function createCodemodeToolDefinition(options = {}) {
     description: HOST_DESCRIPTION,
     prepareLoadout(loadout) {
       const prepared = tool.prepareLoadout(loadout)
-      if (prepared.descriptions && Object.hasOwn(prepared.descriptions, 'codemode')) {
-        return {
-          ...prepared,
-          descriptions: { ...prepared.descriptions, codemode: HOST_DESCRIPTION },
-        }
+      if (!prepared.descriptions) return prepared
+      const descriptions = { ...prepared.descriptions }
+      if (Object.hasOwn(descriptions, 'codemode')) {
+        descriptions.codemode = HOST_DESCRIPTION
       }
-      return prepared
+      for (const candidate of loadout?.callable ?? []) {
+        if (!candidate?.name || !candidate.outputSchema || !Object.hasOwn(descriptions, candidate.name)) continue
+        const rich = describeObjectFields(candidate.outputSchema, candidate.outputSchema, 1)
+        if (!rich) continue
+        const current = descriptions[candidate.name]
+        const updated = current.replace(
+          /(\n\nCodemode: `tools\.[^`]+\(args\)` resolves to )`[^`]+`(\.)$/u,
+          (_, prefix, suffix) => `${prefix}\`${rich}\`${suffix}`,
+        )
+        if (updated !== current) descriptions[candidate.name] = updated
+      }
+      return { ...prepared, descriptions }
     },
     async execute(id, args, signal, onUpdate, ctx) {
       const { executeCodemode } = await import('./generated/moe-execute.js')
