@@ -130,10 +130,10 @@ window.__ModuleLoader__.load({
     }
 
     function statusMeta(status, dict) {
-      if (status === 'succeeded') return { dot: 'done', label: dict.statusOk, tone: 'quiet' }
-      if (status === 'auth_failed') return { dot: 'attention', label: dict.statusCancelled, tone: 'warn' }
-      if (status === 'cooldown_blocked') return { dot: 'idle', label: dict.statusBlocked, tone: 'warn' }
-      if (status === 'aborted') return { dot: 'idle', label: dict.statusAborted, tone: 'quiet' }
+      if (status === 'succeeded') return { dot: 'done', label: dict.statusOk, tone: 'success' }
+      if (status === 'auth_failed') return { dot: 'warning', label: dict.statusCancelled, tone: 'warning' }
+      if (status === 'cooldown_blocked') return { dot: 'idle', label: dict.statusBlocked, tone: 'warning' }
+      if (status === 'aborted') return { dot: 'idle', label: dict.statusAborted, tone: 'neutral' }
       return { dot: 'error', label: dict.statusFailed, tone: 'danger' }
     }
 
@@ -326,7 +326,7 @@ window.__ModuleLoader__.load({
         pillNode = h('div', { className: 'ghp-auth-wrap', role: 'status', 'aria-live': 'polite' },
           h('div', { className: 'ghp-auth-pill' },
             h('span', { className: 'ghp-auth-lead', 'aria-hidden': 'true' },
-              h(StateDot, { state: 'attention' }),
+              h(StateDot, { state: 'ongoing', size: 14 }),
               h(IconShieldOutlineRegular, { size: 14 })),
             h('span', { className: 'ghp-auth-text', title: `${text} (${active.cmdSummary})` }, text),
             h('button', {
@@ -368,7 +368,7 @@ window.__ModuleLoader__.load({
           active && h('section', { className: 'ghp-auth-card ghp-auth-card-active' },
             h('div', { className: 'ghp-auth-card-head' },
               h('span', { className: 'ghp-auth-card-title' },
-                h(StateDot, { state: 'attention' }),
+                h(StateDot, { state: 'ongoing', size: 12 }),
                 dict.currentTitle),
               h(Tag, { tone: 'quiet' }, `${activeSec}s`)),
             h('div', { className: 'ghp-auth-row-main' }, formatCaller(active.caller, lang)),
@@ -421,7 +421,7 @@ window.__ModuleLoader__.load({
                         h(StateDot, { state: st.dot }),
                         formatCaller(item.caller, lang)),
                       h('span', { className: 'ghp-auth-item-right' },
-                        h(Tag, { tone: 'quiet' }, st.label),
+                        h(Tag, { tone: st.tone }, st.label),
                         h('span', { className: 'ghp-auth-time' }, formatRelTime(item.ts, now, dict)))),
                     h('div', { className: 'ghp-auth-item-sub' },
                       h('code', { className: 'ghp-auth-cmd' }, item.cmdSummary),

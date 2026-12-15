@@ -2192,7 +2192,7 @@ window.__ModuleLoader__.load({
           authSnapListeners.clear()
         }, 'github-panel: dispose gh auth stream')
 
-        const subscribeLocale = typeof ctx.locale?.subscribe === 'function' ? ctx.locale.subscribe : noopOverviewSubscribe
+        const subscribeLocale = fn => (typeof ctx.locale?.subscribe === 'function' ? ctx.locale.subscribe(fn) : noopOverviewSubscribe())
         const readLocale = () => ctx.locale?.getSnapshot?.().active || 'en'
 
         const clearGhCooldown = async () => {
