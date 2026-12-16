@@ -237,13 +237,14 @@ window.__ModuleLoader__.load({
           trigger: '@', name: SOURCE, showGroupTitle: false, order: 1000,
           candidates: async () => [],
           onPick: () => undefined,
-          codec: { clipboardText: ref => { const r = parseRef(ref); return `#${r.provider}/${r.model}` }, serialize: ref => Promise.resolve(serialize(ref)) },
+          codec: { clipboardText: ref => serialize(ref), serialize: ref => Promise.resolve(serialize(ref)) },
         }), 'model-reference: codec source')
 
         const { ReferenceChip, MenuSurface, useAnchoredMaxHeight } = require('@deepseek-ai/dsh-client-ui-primitives')
         const useMenuMaxHeight = typeof useAnchoredMaxHeight === 'function' ? useAnchoredMaxHeight : () => undefined
-        ctx.uiConversation.userText.register(sentRule)
+        ctx.effect(() => ctx.uiConversation.userText.register(sentRule), 'model-reference: userText rule')
         function SentModelReference({ node, raw, directory }) {
+          React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
           const groups = React.useSyncExternalStore(
             fn => directory ? directory.store.subscribe(fn) : () => {},
             () => directory ? directory.store.getSnapshot().groups : undefined)
@@ -308,10 +309,11 @@ window.__ModuleLoader__.load({
             },
             pick(item, { sessionId, span, inputActions }) {
               const { ref, label } = item
-              const reference = { source: SOURCE, ref, label, clipboardText: `#${item.provider}/${item.model}` }
+              const serialized = serialize(ref)
+              const reference = { source: SOURCE, ref, label, clipboardText: serialized }
               const actx = ctx.sessions.scope(sessionId)
               const ok = actx?.bail(actx, 'slash/input-insert-reference', { reference, span }) === true
-              if (!ok) inputActions.insertText(`${serialize(ref)} `, span)
+              if (!ok) inputActions.insertText(`${serialized} `, span)
             },
           }), 'model-reference: hash menu source')
         }
@@ -329,7 +331,6 @@ window.__ModuleLoader__.load({
           const openRef = React.useRef(false)
           openRef.current = hit !== null
           const [index, setIndex] = React.useState(0)
-          const navigated = React.useRef(false)
           const [sourceTick, setSourceTick] = React.useState(0)
           const dismissed = React.useRef(null)
 
@@ -403,7 +404,7 @@ window.__ModuleLoader__.load({
             return { sections: nextSections, flat: nextFlat }
           }, [open, sources, sessionId, hit, sourceTick, localeSnap])
 
-          React.useEffect(() => { setIndex(0); navigated.current = false }, [hit?.query])
+          React.useEffect(() => { setIndex(0) }, [hit?.query])
           const visible = open && flat.length > 0
           const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
           const maxHeight = useMenuMaxHeight(menuRef, 320, visible ? `${flat.length}:${draftRev}` : null, 56)
@@ -450,12 +451,16 @@ window.__ModuleLoader__.load({
                 queueMicrotask(checkModal)
                 return
               }
+              if (target.closest('[data-composer-composing]')) return
               let handled = true
-              if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
-              else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
-              else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
-              else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
-              else handled = false
+              if (ev.key === 'ArrowDown') setIndex(i => (i + 1) % flat.length)
+              else if (ev.key === 'ArrowUp') setIndex(i => (i - 1 + flat.length) % flat.length)
+              else if (ev.key === 'Tab' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+                if (ev.shiftKey) dismiss()
+                else if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
+              } else if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.getModifierState?.('AltGraph') && !(ev.ctrlKey && ev.metaKey)) {
+                if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
+              } else handled = false
               if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
               else queueMicrotask(checkModal)
             }

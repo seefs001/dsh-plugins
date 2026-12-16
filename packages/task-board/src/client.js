@@ -1657,7 +1657,6 @@ window.__ModuleLoader__.load({
           const openRef = React.useRef(false)
           openRef.current = hit !== null
           const [index, setIndex] = React.useState(0)
-          const navigated = React.useRef(false)
           const [sourceTick, setSourceTick] = React.useState(0)
           const dismissed = React.useRef(null)
 
@@ -1728,7 +1727,7 @@ window.__ModuleLoader__.load({
             return { sections: nextSections, flat: nextFlat }
           }, [open, sources, sessionId, hit, sourceTick, localeSnap])
 
-          React.useEffect(() => { setIndex(0); navigated.current = false }, [hit?.query])
+          React.useEffect(() => { setIndex(0) }, [hit?.query])
           const visible = open && flat.length > 0
           const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
 
@@ -1747,17 +1746,33 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (!visible) return undefined
+            const hasModalDialog = () => typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup]'))
+            if (hasModalDialog()) { dismiss(); return undefined }
             const onKey = ev => {
-              if (isComposingEvent(ev)) return
+              if (ev.defaultPrevented || isComposingEvent(ev)) return
+              if (hasModalDialog()) { dismiss(); return }
+              if (ev.key === 'Escape') {
+                dismiss()
+                ev.preventDefault()
+                ev.stopPropagation()
+                ev.stopImmediatePropagation()
+                return
+              }
               const c = card()
-              if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) return
+              const target = ev.target
+              if (!c || !(target instanceof Node) || !c.contains(target)) return
+              const inEditable = target instanceof HTMLElement
+                && (target.isContentEditable || Boolean(target.closest('input, textarea, [contenteditable="true"], .ProseMirror')))
+              if (!inEditable || target.closest('[data-composer-composing]')) return
               let handled = true
-              if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
-              else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
-              else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
-              else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
-              else if (ev.key === 'Escape') dismiss()
-              else handled = false
+              if (ev.key === 'ArrowDown') setIndex(i => (i + 1) % flat.length)
+              else if (ev.key === 'ArrowUp') setIndex(i => (i - 1 + flat.length) % flat.length)
+              else if (ev.key === 'Tab' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+                if (ev.shiftKey) dismiss()
+                else if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
+              } else if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.getModifierState?.('AltGraph') && !(ev.ctrlKey && ev.metaKey)) {
+                if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
+              } else handled = false
               if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
             }
             const onDown = ev => {

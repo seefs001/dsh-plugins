@@ -292,6 +292,27 @@ window.__ModuleLoader__.load({
       if (editSessions.get(sessionId) === entry) editSessions.delete(sessionId)
     }
 
+    async function serializeDraftForSubmit(ctx, sessionId, sessionInput) {
+      const snap = sessionInput?.draftSnapshot ?? sessionInput?.state?.getSnapshot?.()
+      const text = snap?.text ?? snap?.draft ?? ''
+      const refs = snap?.references ?? snap?.occurrences ?? []
+      const actx = refs.length ? ctx.sessions.scope?.(sessionId) : null
+      const triggers = actx ? ctx.get('inputTriggers')?.sessionOf(actx) : null
+      if (!triggers?.serializeReference) return text
+      const sig = typeof AbortController === 'function' ? new AbortController().signal : undefined
+      const spans = (await Promise.all(refs.map(async r => ({
+        o: r.offset, l: r.length, t: await triggers.serializeReference(r.source, r.ref, sig),
+      })))).toSorted((a, b) => a.o - b.o)
+      let out = ''
+      let pos = 0
+      for (const s of spans) {
+        if (s.o < pos) continue
+        out += text.slice(pos, s.o) + s.t
+        pos = s.o + s.l
+      }
+      return out + text.slice(pos)
+    }
+
     function getSessionInput(ctx, sessionId) {
       const actx = ctx.sessions.scope?.(sessionId)
       if (!actx) return null
@@ -875,7 +896,7 @@ window.__ModuleLoader__.load({
           const sessionInput = getSessionInput(ctx, sessionId)
           const savedDraft = entry.value !== null
             ? entry.value.savedDraft
-            : (sessionInput?.state?.getSnapshot?.()?.draft ?? '')
+            : (sessionInput?.draftSnapshot ?? sessionInput?.state?.getSnapshot?.()?.draft ?? '')
           entry.inspectController?.abort()
           const controller = new AbortController()
           entry.inspectController = controller
@@ -1004,16 +1025,17 @@ window.__ModuleLoader__.load({
           let fork = cur.fork
           setEditValue(sessionId, { ...cur, confirming: false, busy: true, error: '' })
           try {
+            const text = await serializeDraftForSubmit(ctx, sessionId, sessionInput)
             if (cur.mode === 'keep') {
               const result = await op({
                 action: 'rewrite',
                 sessionId,
                 messageId: cur.messageId,
-                text: draft,
+                text,
                 clearLater: cur.clearLater,
                 autoContinue: cur.clearLater,
               })
-              applyMutationResult(ctx, sessionId, cur.messageId, draft, cur.info.originalText, result)
+              applyMutationResult(ctx, sessionId, cur.messageId, text, cur.info.originalText, result)
             } else {
               if (!fork) {
                 fork = { status: 'forkUnknown' }
@@ -1026,7 +1048,7 @@ window.__ModuleLoader__.load({
               const { childId } = fork
               if (!childId) throw new Error(t('forkUnknown'))
               fork = { childId, status: 'forkCheck' }
-              await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, messageId: cur.messageId, text: draft })
+              await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, messageId: cur.messageId, text })
               fork = { childId, status: 'forkSent' }
               await ctx.uiWorkspace.openSession(childId)
             }

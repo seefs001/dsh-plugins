@@ -800,12 +800,12 @@ window.__ModuleLoader__.load({
           candidates: async () => [],
           onPick: () => undefined,
           codec: {
-            clipboardText: ref => `#${parseRoleRef(ref).id}`,
+            clipboardText: ref => serializeRoleRef(ref, store.get().roles),
             serialize: ref => Promise.resolve(serializeRoleRef(ref, store.get().roles)),
           },
         }), 'roles: reference codec source')
 
-        ctx.uiConversation.userText.register(roleSentRule)
+        ctx.effect(() => ctx.uiConversation.userText.register(roleSentRule), 'roles: userText rule')
         function SentRoleReference({ node, interactive }) {
           useLocale()
           const { roles } = useRoles()
@@ -849,10 +849,11 @@ window.__ModuleLoader__.load({
             pick(role, { sessionId, span, inputActions }) {
               const ref = buildRoleRef(role)
               const label = `#${roleLabel(role)}`
-              const reference = { source: ROLE_REF_SOURCE, ref, label, clipboardText: `#${role.id}` }
+              const serialized = serializeRoleRef(ref, store.get().roles)
+              const reference = { source: ROLE_REF_SOURCE, ref, label, clipboardText: serialized }
               const actx = ctx.sessions.scope(sessionId)
               const ok = actx?.bail(actx, 'slash/input-insert-reference', { reference, span }) === true
-              if (!ok) inputActions.insertText(`${serializeRoleRef(ref, store.get().roles)} `, span)
+              if (!ok) inputActions.insertText(`${serialized} `, span)
             },
           }), 'roles: hash menu source')
         }
@@ -869,7 +870,6 @@ window.__ModuleLoader__.load({
           const openRef = React.useRef(false)
           openRef.current = hit !== null
           const [index, setIndex] = React.useState(0)
-          const navigated = React.useRef(false)
           const [sourceTick, setSourceTick] = React.useState(0)
           const dismissed = React.useRef(null)
 
@@ -942,7 +942,7 @@ window.__ModuleLoader__.load({
             return { sections: nextSections, flat: nextFlat }
           }, [open, sources, sessionId, hit, sourceTick, localeSnap])
 
-          React.useEffect(() => { setIndex(0); navigated.current = false }, [hit?.query])
+          React.useEffect(() => { setIndex(0) }, [hit?.query])
           const visible = open && flat.length > 0
           const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
 
@@ -979,12 +979,16 @@ window.__ModuleLoader__.load({
               const inEditable = target instanceof HTMLElement
                 && (target.isContentEditable || Boolean(target.closest('input, textarea, [contenteditable="true"], .ProseMirror')))
               if (!inEditable) return
+              if (target.closest('[data-composer-composing]')) return
               let handled = true
-              if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
-              else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
-              else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
-              else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
-              else handled = false
+              if (ev.key === 'ArrowDown') setIndex(i => (i + 1) % flat.length)
+              else if (ev.key === 'ArrowUp') setIndex(i => (i - 1 + flat.length) % flat.length)
+              else if (ev.key === 'Tab' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+                if (ev.shiftKey) dismiss()
+                else if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
+              } else if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.getModifierState?.('AltGraph') && !(ev.ctrlKey && ev.metaKey)) {
+                if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
+              } else handled = false
               if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
             }
             const onDown = ev => {
