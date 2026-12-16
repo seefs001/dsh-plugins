@@ -2099,7 +2099,49 @@ window.__ModuleLoader__.load({
       return { HerdrStagePage, HerdrRightTabPanel, HerdrPeekModal, HerdrManageModal, ToolDetails }
     }
 
-    return { createStageViews }
+    function registerHighlights(reg, store) {
+      if (!reg || typeof reg.register !== 'function') return () => {}
+      const OPS = {
+        run: ['终端运行', 'Herdr run', 'neutral'],
+        send: ['终端输入', 'Herdr input', 'neutral'],
+        keys: ['终端按键', 'Herdr keys', 'neutral'],
+        interrupt: ['中断终端', 'Herdr stop', 'warning'],
+        kill: ['结束终端', 'Herdr kill', 'warning'],
+      }
+      return reg.register('herdr', ({ block, locale }) => {
+        if (!block || !('kind' in block) || block.isError) return null
+        let args = {}
+        const raw = block.call?.argsRaw ?? block.argsRaw
+        if (typeof raw === 'string' && raw.trim()) {
+          try { const o = JSON.parse(raw); if (o && typeof o === 'object' && !Array.isArray(o)) args = o } catch {}
+        }
+        const txt = Array.isArray(block.content)
+          ? block.content.filter(i => i?.type === 'text' && typeof i.text === 'string').map(i => i.text).join('\n')
+          : ''
+        let payload = null
+        if (txt.trim().startsWith('{')) { try { payload = JSON.parse(txt) } catch {} }
+        if (payload?.ok === false) return null
+        const action = String(args.action || payload?.action || '').trim()
+        const spec = OPS[action]
+        if (!spec) return null
+        const addr = (typeof payload?.terminal === 'string' && payload.terminal) || (typeof args.terminal === 'string' && args.terminal) || ''
+        const name = payload?.name || payload?.title || payload?.result?.name || args.name || addr || ''
+        const verb = locale === 'zh' ? spec[0] : spec[1]
+        return {
+          id: `hrd:${block.callId}`,
+          dedupeKey: `herdr:${addr || action}`,
+          priority: 2,
+          tone: spec[2],
+          icon: 'terminal',
+          label: name ? `${verb} · ${name}` : verb,
+          detail: (typeof args.command === 'string' && args.command) || (Array.isArray(args.argv) ? args.argv.join(' ') : '') || addr || undefined,
+          callId: block.callId,
+          onActivate: () => store.openInStage(addr || null),
+        }
+      })
+    }
+
+    return { createStageViews, registerHighlights }
   },
   meta: () => ({
     stylesheets: {

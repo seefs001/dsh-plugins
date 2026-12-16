@@ -4081,6 +4081,221 @@ window.__ModuleLoader__.load({
         h('span', { className: 'cos-bk-tx' }, label)), 'bottom')
       }
 
+      function registerHighlights(reg) {
+        if (!reg || typeof reg.register !== 'function') return () => {}
+        const offs = []
+        const parseArgs = block => {
+          const raw = block?.call?.argsRaw ?? block?.argsRaw
+          if (typeof raw === 'string' && raw.trim()) {
+            try { const o = JSON.parse(raw); if (o && typeof o === 'object' && !Array.isArray(o)) return o } catch {}
+          }
+          return {}
+        }
+        const parsePayload = block => {
+          const txt = extractToolText(block)
+          if (!txt || !txt.trim().startsWith('{')) return null
+          try { const o = JSON.parse(txt); return o && typeof o === 'object' && !Array.isArray(o) ? o : null } catch { return null }
+        }
+        const okBlock = (block, payload) => Boolean(block && 'kind' in block && !block.isError && payload?.ok !== false)
+        const s = v => (isStr(v) ? v.trim() : '')
+
+        offs.push(reg.register('cos_dispatch', ({ block, locale }) => {
+          const payload = parsePayload(block)
+          if (!okBlock(block, payload)) return null
+          const args = parseArgs(block)
+          const taskId = s(payload?.identifier || payload?.dispatch?.identifier || payload?.taskId || args.taskId)
+          const title = s(payload?.title || payload?.dispatch?.title || args.title)
+          const workerSid = s(payload?.sessionId)
+          const deskId = s(payload?.deskId)
+          const zh = locale === 'zh'
+          const target = taskId || title
+          return {
+            id: `cos:disp:${block.callId}`,
+            dedupeKey: taskId ? `cos:dispatch:${taskId}` : `cos:dispatch:${block.callId}`,
+            priority: 1,
+            tone: 'accent',
+            icon: 'agent',
+            label: target ? `${zh ? '派发' : 'Dispatch'} · ${target}` : (zh ? '派发任务' : 'Dispatched'),
+            detail: [taskId, title].filter(Boolean).join(' · ') || undefined,
+            callId: block.callId,
+            onActivate: ({ sessionId }) => {
+              if (workerSid) openSession(workerSid, deskId || null)
+              else if (taskId) openBoardTask(payload || { taskId }, sessionId)
+              else openDeskPanel(deskId || null)
+            },
+          }
+        }))
+
+        offs.push(reg.register('cos_shift', ({ block, locale }) => {
+          const payload = parsePayload(block)
+          if (!okBlock(block, payload)) return null
+          const args = parseArgs(block)
+          const nextSid = s(payload?.sessionId)
+          const deskId = s(payload?.deskId)
+          const zh = locale === 'zh'
+          return {
+            id: `cos:shift:${block.callId}`,
+            dedupeKey: 'cos:shift',
+            priority: 1,
+            tone: 'accent',
+            icon: 'sync',
+            label: zh ? '换班交接' : 'Desk shift',
+            detail: s(args.handoffNote) || s(payload?.desk?.name) || undefined,
+            callId: block.callId,
+            onActivate: () => (nextSid ? openSession(nextSid, null) : openDeskPanel(deskId || null)),
+          }
+        }))
+
+        offs.push(reg.register('cos_memorial', ({ block, locale }) => {
+          const payload = parsePayload(block)
+          if (!okBlock(block, payload)) return null
+          const args = parseArgs(block)
+          const memId = s(payload?.memId || payload?.memorialId)
+          const title = s(payload?.title || args.title)
+          const zh = locale === 'zh'
+          return {
+            id: `cos:mem:${block.callId}`,
+            dedupeKey: memId ? `memorial:${memId}` : `cos:memorial:${block.callId}`,
+            priority: 1,
+            tone: 'accent',
+            icon: 'board',
+            label: memId
+              ? `${zh ? '奏折' : 'Memorial'} ${memId}`
+              : (title ? `${zh ? '奏折' : 'Memorial'} · ${title}` : (zh ? '提交奏折' : 'Memorial')),
+            detail: title || undefined,
+            callId: block.callId,
+            onActivate: ({ sessionId }) => navigatePanel('memorial', memId ? { memorialId: memId, ...(sessionId ? { sessionId } : {}) } : null),
+          }
+        }))
+
+        offs.push(reg.register('cos_desk_send', ({ block, locale }) => {
+          const payload = parsePayload(block)
+          if (!okBlock(block, payload)) return null
+          const args = parseArgs(block)
+          const toDeskId = s(args.toDeskId || payload?.toDeskId)
+          const toDeskName = s(payload?.toDeskName) || toDeskId
+          const kind = s(args.kind || payload?.kind).toLowerCase()
+          const wokeSid = s(payload?.wokeSessionId)
+          const urgent = kind === 'escalation' || Boolean(wokeSid)
+          const zh = locale === 'zh'
+          return {
+            id: `cos:mail:${block.callId}`,
+            dedupeKey: `cos:mail:${toDeskId || 'desk'}`,
+            priority: 2,
+            tone: urgent ? 'accent' : 'neutral',
+            icon: 'message',
+            label: toDeskName ? `${zh ? '发信' : 'Mail'} → ${toDeskName}` : (zh ? '跨台发信' : 'Desk mail'),
+            detail: s(args.subject) || kind || undefined,
+            callId: block.callId,
+            onActivate: () => (wokeSid ? openSession(wokeSid, null) : openDeskPanel(toDeskId || null)),
+          }
+        }))
+
+        offs.push(reg.register('cos_steer', ({ block, locale }) => {
+          const payload = parsePayload(block)
+          if (!okBlock(block, payload)) return null
+          const args = parseArgs(block)
+          const beh = s(args.behavior).toLowerCase()
+          const interrupted = beh === 'interrupt' || Boolean(payload?.cancelled)
+          const target = s(payload?.identifier || args.taskId || payload?.sessionId || args.sessionId)
+          const workerSid = s(payload?.sessionId || args.sessionId)
+          const deskId = s(payload?.deskId)
+          const zh = locale === 'zh'
+          const verb = interrupted ? (zh ? '中断执行' : 'Interrupted') : (zh ? '干预执行' : 'Steered')
+          return {
+            id: `cos:steer:${block.callId}`,
+            dedupeKey: `cos:steer:${target || 'worker'}`,
+            priority: 2,
+            tone: interrupted ? 'warning' : 'neutral',
+            icon: 'agent',
+            label: target ? `${verb} · ${target}` : verb,
+            detail: s(args.message) || undefined,
+            callId: block.callId,
+            onActivate: () => (workerSid ? openSession(workerSid, deskId || null) : openDeskPanel(deskId || null)),
+          }
+        }))
+
+        offs.push(reg.register('cos_wiki', ({ block, locale }) => {
+          const payload = parsePayload(block)
+          if (!okBlock(block, payload)) return null
+          const args = parseArgs(block)
+          const action = s(args.action)
+          if (action !== 'ingest' && action !== 'apply_tidy_up') return null
+          const rawPage = s(payload?.path || args.page)
+          const page = rawPage.split(/[\\/]/).pop().replace(/\.md$/, '')
+          const deskId = s(payload?.deskId)
+          const zh = locale === 'zh'
+          return {
+            id: `cos:wiki:${block.callId}`,
+            dedupeKey: `cos:wiki:${page || action}`,
+            priority: 2,
+            tone: 'neutral',
+            icon: 'memory',
+            label: page ? `Wiki · ${page}` : (zh ? '更新 Wiki' : 'Wiki updated'),
+            detail: s(args.claim || args.title) || rawPage || undefined,
+            callId: block.callId,
+            onActivate: () => openDeskPanel(deskId || null, null, 'wiki', rawPage || 'index.md'),
+          }
+        }))
+
+        if (typeof reg.registerNode === 'function') {
+          offs.push(reg.registerNode('context', ({ node, locale }) => {
+            const notice = parseCosContextNotice(node?.data)
+            if (!notice) return null
+            const items = Array.isArray(notice.items) ? notice.items : []
+            if (notice.kind === 'radar_sync' && notice.allClear && items.length === 0) return null
+            const errorCount = items.filter(it => it.status === 'error').length
+            const warnCount = items.filter(it => it.status === 'warning').length
+            const zh = locale === 'zh'
+            const deskLabel = notice.deskName || notice.deskId || ''
+            if (errorCount > 0) {
+              return {
+                id: `cos:ctx:${node.key}`,
+                dedupeKey: 'ctx:cos:error',
+                priority: 0,
+                tone: 'error',
+                icon: 'warning',
+                label: zh ? `幕僚告警 (${errorCount})` : `Desk alert (${errorCount})`,
+                detail: deskLabel || undefined,
+                nodeKey: node.key,
+              }
+            }
+            if (warnCount > 0) {
+              return {
+                id: `cos:ctx:${node.key}`,
+                dedupeKey: 'ctx:cos:warn',
+                priority: 2,
+                tone: 'warning',
+                icon: 'warning',
+                label: zh ? `待关注 (${warnCount})` : `Attention (${warnCount})`,
+                detail: deskLabel || undefined,
+                nodeKey: node.key,
+              }
+            }
+            const kindLabel = notice.kind === 'shift_handoff' ? (zh ? '换班交接' : 'Shift handoff')
+              : notice.kind === 'loop_run' ? (zh ? '巡检触发' : 'Loop run')
+                : notice.kind === 'reply_only' ? (zh ? '回复注入' : 'Reply notice')
+                  : notice.relaySource === 'desk_mail' ? (zh ? '跨台来信' : 'Desk mail')
+                    : notice.kind === 'auto_relay' ? (zh ? '后台中继' : 'Relay')
+                      : (zh ? '雷达同步' : 'Radar sync')
+            return {
+              id: `cos:ctx:${node.key}`,
+              dedupeKey: `ctx:cos:${notice.kind}`,
+              priority: 2,
+              tone: 'neutral',
+              icon: notice.kind === 'loop_run' ? 'schedule' : 'message',
+              label: deskLabel ? `${kindLabel} · ${deskLabel}` : kindLabel,
+              detail: items.length > 0 ? `${items.length}` : undefined,
+              nodeKey: node.key,
+            }
+          }))
+        }
+
+        return () => {
+          while (offs.length) offs.pop()?.()
+        }
+      }
+
       return {
         HeaderActions,
         BackToDeskButton,
@@ -4089,6 +4304,7 @@ window.__ModuleLoader__.load({
         CosToolExpandedBody,
         CosActionCardBody,
         CosActionCardStreamingBody,
+        registerHighlights,
         parseCosContextNotice,
         collectTurnCosReceipts,
         parseCosActionDetails,

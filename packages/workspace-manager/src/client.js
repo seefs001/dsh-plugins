@@ -1358,6 +1358,38 @@ window.__ModuleLoader__.load({
             }
           })
         }
+
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          scope.effect(() => reg.register('session_projects', ({ block, locale }) => {
+            if (!block || !('kind' in block) || block.isError) return null
+            let args = {}
+            const raw = block.call?.argsRaw ?? block.argsRaw
+            if (typeof raw === 'string' && raw.trim()) {
+              try { const o = JSON.parse(raw); if (o && typeof o === 'object' && !Array.isArray(o)) args = o } catch {}
+            }
+            const action = String((typeof block.args?.text === 'function' ? block.args.text('action') : args.action) ?? '').trim()
+            if (action !== 'add' && action !== 'remove' && action !== 'clear') return null
+            const rawPath = String((typeof block.args?.text === 'function' ? block.args.text('path') : args.path) ?? '').trim()
+            const rawLabel = String((typeof block.args?.text === 'function' ? block.args.text('label') : args.label) ?? '').trim()
+            const baseName = rawLabel || rawPath.replace(/\/+$/, '').split('/').pop() || ''
+            const zh = locale === 'zh'
+            const verb = action === 'add' ? (zh ? '挂载目录' : 'Mounted dir')
+              : action === 'remove' ? (zh ? '移除目录' : 'Unmounted dir')
+                : (zh ? '清空目录' : 'Cleared dirs')
+            return {
+              id: `wm:sp:${block.callId}`,
+              dedupeKey: 'builtin:session-projects',
+              priority: 2,
+              tone: 'neutral',
+              icon: 'edit',
+              label: baseName ? `${verb} · ${baseName}` : verb,
+              detail: rawPath || undefined,
+              callId: block.callId,
+            }
+          }), 'workspace-manager: highlight session_projects')
+        })
       },
       _internal: { EN, ZH, sortWorkspacesBySessions },
     }

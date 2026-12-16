@@ -1973,6 +1973,17 @@ window.__ModuleLoader__.load({
           scope.effect(() => () => { off1?.(); off2?.() })
         })
 
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          let off = null
+          let alive = true
+          const attach = v => { if (alive && !off && isFn(v?.registerHighlights)) off = v.registerHighlights(reg) }
+          if (chatViews) attach(chatViews)
+          else void loadChat().then(attach, () => {})
+          scope.effect(() => () => { alive = false; off?.(); off = null })
+        })
+
         ctx.effect(() => () => {
           disposed = true
           stopPolling()

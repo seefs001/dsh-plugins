@@ -2261,6 +2261,50 @@ window.__ModuleLoader__.load({
             locale: NS,
           }, GitHubSectionActions)
         })
+
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          const ALLOWED = new Set(['pr', 'issue', 'diff', 'reviews', 'checks', 'release'])
+          scope.effect(() => reg.register('github_fetch', ({ block, locale }) => {
+            if (!block || !('kind' in block) || block.isError) return null
+            let args = {}
+            const raw = block.call?.argsRaw ?? block.argsRaw
+            if (typeof raw === 'string' && raw.trim()) {
+              try { const o = JSON.parse(raw); if (o && typeof o === 'object' && !Array.isArray(o)) args = o } catch {}
+            }
+            const kind = String((typeof block.args?.text === 'function' ? block.args.text('kind') : args.kind) ?? '').trim()
+            if (!ALLOWED.has(kind)) return null
+            const text = Array.isArray(block.content)
+              ? block.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+              : ''
+            let payload = null
+            if (text.trim().startsWith('{')) { try { payload = JSON.parse(text) } catch {} }
+            const num = payload?.number ?? (typeof block.args?.value === 'function' ? block.args.value('number') : args.number)
+            const ref = String(payload?.tag ?? (typeof block.args?.text === 'function' ? block.args.text('ref') : args.ref) ?? '').trim()
+            const zh = locale === 'zh'
+            let label = ''
+            if (kind === 'issue') label = num ? `Issue #${num}` : 'Issue'
+            else if (kind === 'release') label = ref ? `Release ${ref}` : 'Release'
+            else {
+              const tag = kind === 'checks' ? (zh ? '检查' : 'Checks') : kind === 'reviews' ? 'Review' : kind === 'diff' ? 'Diff' : ''
+              label = [num ? `PR #${num}` : 'PR', tag].filter(Boolean).join(' ')
+            }
+            const filePath = typeof payload?.path === 'string' ? payload.path.trim() : ''
+            const detail = [typeof payload?.repo === 'string' ? payload.repo : '', typeof payload?.title === 'string' ? payload.title : ''].filter(Boolean).join(' · ') || filePath || undefined
+            return {
+              id: `ghp:${block.callId}`,
+              dedupeKey: `github:${label}`,
+              priority: 3,
+              tone: 'neutral',
+              icon: 'github',
+              label,
+              detail,
+              callId: block.callId,
+              filePath: filePath || undefined,
+            }
+          }), 'github-panel: highlight github_fetch')
+        })
       },
     }
   },

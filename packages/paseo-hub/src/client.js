@@ -374,6 +374,39 @@ window.__ModuleLoader__.load({
           }, HubToolRow))
         }
 
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          const SYNC_WRITES = new Set(['apply', 'dispatch', 'rotate-webhook-secret'])
+          const extractPaseo = ({ toolName, block, locale }) => {
+            if (!block || !('kind' in block) || block.isError) return null
+            const parsed = parseHubCall('result', block)
+            if (parsed.state !== 'ok') return null
+            if (toolName === 'paseo_sync' && !SYNC_WRITES.has(parsed.action)) return null
+            const trigger = inferTriggerName(parsed.args, parsed.payload)
+            const zh = locale === 'zh'
+            const verb = parsed.action === 'apply' ? (zh ? '发布' : 'apply')
+              : parsed.action === 'dispatch' ? (zh ? '触发' : 'dispatch')
+                : parsed.action === 'rotate-webhook-secret' ? (zh ? '轮换密钥' : 'rotate secret')
+                  : (parsed.action || (zh ? '写入' : 'write'))
+            const target = trigger ? { tab: 'api', trigger } : { tab: parsed.action === 'dispatch' ? 'runs' : 'api' }
+            return {
+              id: `ph:${block.callId}`,
+              dedupeKey: `paseo:${parsed.action}${trigger ? `:${trigger}` : ''}`,
+              priority: 1,
+              tone: 'accent',
+              icon: 'sync',
+              label: trigger ? `Paseo ${verb} · ${trigger}` : `Paseo ${verb}`,
+              detail: hubSummary(parsed) || undefined,
+              callId: block.callId,
+              onActivate: () => openHub(target, true),
+            }
+          }
+          for (const tool of ['paseo_sync', 'paseo_hub_write']) {
+            scope.effect(() => reg.register(tool, extractPaseo), `paseo-hub: highlight ${tool}`)
+          }
+        })
+
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, LazyHubPage))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: PANEL_ID, order: 45, locale: NS, label: () => t('panel'),

@@ -1902,6 +1902,44 @@ window.__ModuleLoader__.load({
         regSlot('sidebar.right.pane.tab.title', { key: KEY }, TabTitle)
         regSlot('conversation.composer.dock', { id: 'canvas', order: 15 }, ComposerTrigger)
         regSlot('tool.call.toolview', { key: 'canvas_write', locale: NS, priority: -10 }, CanvasToolCard)
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          scope.effect(() => reg.register('canvas_write', ({ block, locale }) => {
+            if (!block || !('kind' in block) || block.isError) return null
+            let args = {}
+            const raw = block.call?.argsRaw ?? block.argsRaw
+            if (typeof raw === 'string' && raw.trim()) {
+              try { const o = JSON.parse(raw); if (o && typeof o === 'object' && !Array.isArray(o)) args = o } catch {}
+            }
+            const text = Array.isArray(block.content)
+              ? block.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+              : ''
+            let payload = null
+            if (text.trim().startsWith('{')) { try { payload = JSON.parse(text) } catch {} }
+            const errCount = Number(payload?.errorCount ?? 0)
+            const filePath = (typeof payload?.path === 'string' && payload.path.trim()) || (typeof args.path === 'string' && args.path.trim()) || ''
+            const rel = (typeof payload?.relativePath === 'string' && payload.relativePath.trim()) || (typeof args.path === 'string' && args.path.trim()) || ''
+            const title = (typeof payload?.title === 'string' && payload.title.trim()) || (rel ? rel.split('/').pop() : '') || ''
+            const rev = Number.isInteger(payload?.revision) ? ` · v${payload.revision}` : ''
+            const zh = locale === 'zh'
+            const hasErr = errCount > 0
+            return {
+              id: `cv:${block.callId}`,
+              dedupeKey: `dshfs:${filePath || rel || block.callId}`,
+              priority: hasErr ? 0 : 1,
+              tone: hasErr ? 'error' : 'accent',
+              icon: hasErr ? 'error' : 'edit',
+              label: hasErr
+                ? (title ? (zh ? `画布报错 · ${title}` : `Canvas error · ${title}`) : (zh ? '画布报错' : 'Canvas error'))
+                : `${zh ? '画布' : 'Canvas'}${title ? ` ${title}` : ''}${rev}`,
+              detail: rel || filePath || undefined,
+              callId: block.callId,
+              filePath: filePath || undefined,
+              onActivate: () => openSidebar(filePath ? { path: filePath } : undefined),
+            }
+          }), 'canvas: highlight canvas_write')
+        })
         ctx.slots.inject('conversation.chat.markdown.fence', () => ['canvas-card', 'dsh-canvas'].map(key => ctx.slots.register({
           name: 'conversation.chat.markdown.fence',
           key,

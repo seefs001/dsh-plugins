@@ -534,11 +534,13 @@ window.__ModuleLoader__.load({
         }
 
         let NoticeDockComp = null
+        let noticeMod = null
         let noticeDockPromise = null
         const noticeDockListeners = new Set()
         const initNoticeDock = mod => {
+          noticeMod = mod?.default ?? mod ?? noticeMod
           if (!NoticeDockComp) {
-            NoticeDockComp = mod?.NoticeDock ?? mod?.default?.NoticeDock ?? null
+            NoticeDockComp = noticeMod?.NoticeDock ?? null
           }
           return NoticeDockComp
         }
@@ -733,6 +735,24 @@ window.__ModuleLoader__.load({
           name: 'settings.section.icon',
           id: NS,
         }, IconRouter))
+
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          let off = null
+          let alive = true
+          const attach = () => {
+            if (alive && !off && typeof noticeMod?.registerHighlights === 'function') {
+              off = noticeMod.registerHighlights(reg, { navigateTargetPanel, openPanel })
+            }
+          }
+          if (!noticeMod && typeof require.syncChunk === 'function') {
+            try { initNoticeDock(require.syncChunk('./client.notice.js')) } catch {}
+          }
+          if (noticeMod) attach()
+          else void loadNoticeDock()?.then(attach, () => {})
+          scope.effect(() => () => { alive = false; off?.(); off = null })
+        })
       },
     }
   },

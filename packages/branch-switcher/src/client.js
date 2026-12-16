@@ -427,6 +427,48 @@ window.__ModuleLoader__.load({
           name: 'tool.call.toolview', key: 'branch_switcher', locale: NS, priority: -10,
         }, BranchToolRow))
 
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          scope.effect(() => reg.register('branch_switcher', ({ block, locale }) => {
+            if (!block || !('kind' in block) || block.isError) return null
+            let args = {}
+            const raw = block.call?.argsRaw ?? block.argsRaw
+            if (typeof raw === 'string' && raw.trim()) {
+              try { const o = JSON.parse(raw); if (o && typeof o === 'object' && !Array.isArray(o)) args = o } catch {}
+            }
+            const action = (typeof block.args?.text === 'function' ? block.args.text('action') : args.action) ?? ''
+            if (action !== 'switch') return null
+            const text = Array.isArray(block.content)
+              ? block.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+              : ''
+            let payload = null
+            if (text.trim().startsWith('{')) { try { payload = JSON.parse(text) } catch {} }
+            const target = String(
+              (typeof payload?.branch === 'string' && payload.branch)
+              || (typeof payload?.current === 'string' && payload.current)
+              || (typeof block.args?.text === 'function' ? block.args.text('branch') : args.branch)
+              || ''
+            ).trim()
+            const from = String(
+              (typeof payload?.previous === 'string' && payload.previous)
+              || (typeof block.args?.text === 'function' ? block.args.text('current') : args.current)
+              || ''
+            ).trim()
+            const zh = locale === 'zh'
+            return {
+              id: `bs:${block.callId}`,
+              dedupeKey: 'git:branch',
+              priority: 1,
+              tone: 'accent',
+              icon: 'github',
+              label: target ? (zh ? `切分支 · ${target}` : `Branch · ${target}`) : (zh ? '切换分支' : 'Switched branch'),
+              detail: from && target && from !== target ? `${from} → ${target}` : (target || undefined),
+              callId: block.callId,
+            }
+          }), 'branch-switcher: highlight')
+        })
+
         const SessionSeat = props => h(BranchSeat, { ...props, key: props.sessionId })
         ctx.slots.inject(SLOT, () => {
           let dispose

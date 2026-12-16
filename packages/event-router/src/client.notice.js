@@ -636,7 +636,126 @@ window.__ModuleLoader__.load({
       }, surfaceNode)
     }
 
-    return { NoticeDock }
+    function registerHighlights(reg, { navigateTargetPanel, openPanel }) {
+      if (!reg || typeof reg.register !== 'function') return () => {}
+      const settled = b => Boolean(b && 'kind' in b && !b.isError)
+      const readArgs = b => {
+        const raw = b?.call?.argsRaw ?? b?.argsRaw
+        if (typeof raw === 'string' && raw.trim()) {
+          try { const o = JSON.parse(raw); if (o && typeof o === 'object' && !Array.isArray(o)) return o } catch {}
+        }
+        return {}
+      }
+      const readPayload = b => {
+        const txt = Array.isArray(b?.content)
+          ? b.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+          : ''
+        if (!txt.trim().startsWith('{')) return null
+        try { const o = JSON.parse(txt); return o && typeof o === 'object' && !Array.isArray(o) ? o : null } catch { return null }
+      }
+      const str = v => (typeof v === 'string' ? v.trim() : '')
+      const ACT_OPS = {
+        dispatch_task: [1, 'accent', 'agent', '派发任务', 'Dispatch task', 'task-board'],
+        run_routine: [1, 'accent', 'schedule', '执行例行', 'Run routine', 'task-board'],
+        set_router_mode: [1, 'accent', 'shield', '切换模式', 'Router mode', 'event-router'],
+        steer_worker: [2, 'neutral', 'agent', '干预执行', 'Steer worker', 'event-router'],
+        enqueue_desk_event: [2, 'neutral', 'message', '投递幕僚', 'Desk event', 'chief-of-staff'],
+        emit_notice: [2, 'neutral', 'bell', '发出通知', 'Emit notice', 'event-router'],
+        snooze_rule: [2, 'neutral', 'bell', '静默规则', 'Snooze rule', 'event-router'],
+        create_task: [2, 'neutral', 'board', '新建任务', 'Create task', 'task-board'],
+        append_note: [2, 'neutral', 'board', '记录备注', 'Append note', 'task-board'],
+        ack_alert: [2, 'neutral', 'bell', '确认告警', 'Ack alert', 'event-router'],
+      }
+      const offs = [
+        reg.register('dsh_propose', ({ block, locale }) => {
+          if (!settled(block)) return null
+          const args = readArgs(block)
+          const payload = readPayload(block)
+          const memId = str(payload?.memorialId) || str(payload?.memId)
+          const title = str(args.title) || str(payload?.title)
+          const zh = locale === 'zh'
+          return {
+            id: `er:propose:${block.callId}`,
+            dedupeKey: memId ? `memorial:${memId}` : `er:propose:${block.callId}`,
+            priority: 1,
+            tone: 'accent',
+            icon: 'board',
+            label: title ? `${zh ? '提请' : 'Proposal'} · ${title}` : (zh ? '提交提请' : 'Proposal'),
+            detail: [memId, str(args.recommendedOption)].filter(Boolean).join(' · ') || undefined,
+            callId: block.callId,
+            onActivate: () => (memId ? navigateTargetPanel('memorial', { memorialId: memId }) : openPanel({ tab: 'activity' })),
+          }
+        }),
+        reg.register('dsh_notify', ({ block, locale }) => {
+          if (!settled(block)) return null
+          const args = readArgs(block)
+          const payload = readPayload(block)
+          const sev = (str(args.severity) || str(payload?.severity)).toLowerCase()
+          const delivery = (str(args.delivery) || str(payload?.delivery)).toLowerCase()
+          const urgent = sev === 'critical' || delivery.includes('bark') || delivery === 'both'
+          const title = str(args.title) || str(payload?.title)
+          const zh = locale === 'zh'
+          const prefix = urgent ? (zh ? '强提醒' : 'Alert') : (zh ? '提醒' : 'Notice')
+          return {
+            id: `er:notify:${block.callId}`,
+            dedupeKey: urgent ? 'er:notify:critical' : 'er:notify',
+            priority: urgent ? 1 : 2,
+            tone: urgent ? 'accent' : 'neutral',
+            icon: 'bell',
+            label: title ? `${prefix} · ${title}` : prefix,
+            detail: str(args.summary) || undefined,
+            callId: block.callId,
+            onActivate: () => openPanel({ tab: 'activity' }),
+          }
+        }),
+        reg.register('dsh_act', ({ block, locale }) => {
+          if (!settled(block)) return null
+          const args = readArgs(block)
+          const payload = readPayload(block)
+          const op = str(typeof block.args?.text === 'function' ? block.args.text('op') : args.op)
+          const target = str(args.target) || str(args.params?.taskId) || str(args.params?.mode) || str(args.params?.deskId)
+          const memId = str(payload?.memorialId) || str(payload?.result?.memorialId)
+          const zh = locale === 'zh'
+          if (payload?.level === 'L3') {
+            return {
+              id: `er:act:${block.callId}`,
+              dedupeKey: memId ? `memorial:${memId}` : `er:act:l3:${op || block.callId}`,
+              priority: 0,
+              tone: 'warning',
+              icon: 'shield',
+              label: op ? `${zh ? '待批' : 'Approval'} · ${op}` : (zh ? '操作待审批' : 'Approval required'),
+              detail: [memId, target].filter(Boolean).join(' · ') || undefined,
+              callId: block.callId,
+              onActivate: () => (memId ? navigateTargetPanel('memorial', { memorialId: memId }) : openPanel({ tab: 'activity' })),
+            }
+          }
+          const spec = ACT_OPS[op]
+          if (!spec) return null
+          const [priority, tone, icon, zhLabel, enLabel, panelId] = spec
+          const verb = zh ? zhLabel : enLabel
+          return {
+            id: `er:act:${block.callId}`,
+            dedupeKey: `er:act:${op}`,
+            priority,
+            tone,
+            icon,
+            label: target ? `${verb} · ${target}` : verb,
+            detail: [op, target].filter(Boolean).join(' · ') || undefined,
+            callId: block.callId,
+            onActivate: () => {
+              if (panelId === 'task-board') navigateTargetPanel('task-board', target ? { taskId: target } : null)
+              else if (panelId === 'chief-of-staff') navigateTargetPanel('chief-of-staff', target ? { deskId: target } : null)
+              else openPanel({ tab: 'activity' })
+            },
+          }
+        }),
+      ]
+      return () => {
+        while (offs.length) offs.pop()?.()
+      }
+    }
+
+    return { NoticeDock, registerHighlights }
   },
   meta: () => ({
     stylesheets: {

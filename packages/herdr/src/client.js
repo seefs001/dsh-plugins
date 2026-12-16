@@ -2642,6 +2642,17 @@ window.__ModuleLoader__.load({
             ui: { kind: 'action', run: () => store.openModal({ kind: 'machines' }) },
           }), 'herdr: /herdr-machines')
         }
+
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          let off = null
+          let alive = true
+          const attach = mod => { if (alive && !off && typeof mod?.registerHighlights === 'function') off = mod.registerHighlights(reg, store) }
+          if (typeof require.syncChunk === 'function') { try { attach(require.syncChunk('./client.stage.js')) } catch {} }
+          if (!off) void loadStageModule().then(attach, () => {})
+          scope.effect(() => () => { alive = false; off?.(); off = null })
+        })
       },
     }
   },

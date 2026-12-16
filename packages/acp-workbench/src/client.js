@@ -5538,6 +5538,158 @@ window.__ModuleLoader__.load({
             h('path', { d: 'M8.5 3v4.5M15.5 3v4.5M5.5 7.5h13v3a6.5 6.5 0 0 1-13 0zM12 17v4' }))
         }
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: NS, order: 46, locale: NS, label: () => t('panel') }, Icon))
+
+        ctx.inject?.(['chatToolHighlights'], scope => {
+          const reg = scope.chatToolHighlights
+          if (typeof reg?.register !== 'function') return
+          const settled = b => Boolean(b && 'kind' in b && !b.isError)
+          const parseArgsObj = b => {
+            const raw = b?.call?.argsRaw ?? b?.argsRaw
+            if (typeof raw === 'string' && raw.trim()) {
+              const obj = parseJsonSafe(raw)
+              if (obj) return obj
+            }
+            return {}
+          }
+          const readText = b => (Array.isArray(b?.content)
+            ? b.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+            : '')
+          const extractSpawn = ({ block, locale }) => {
+            if (!settled(block)) return null
+            const args = parseArgsObj(block)
+            const payload = parseJsonSafe(readText(block))
+            const childSid = firstText(payload?.sessionId, payload?.childSessionId, payload?.agentSessionId) || ''
+            const name = firstText(args.name, args.label, payload?.name, payload?.label) || ''
+            const provider = firstText(args.provider, payload?.provider) || ''
+            const target = name || provider
+            const isZh = locale === 'zh'
+            return {
+              id: `acp:spawn:${block.callId}`,
+              dedupeKey: 'builtin:subagents',
+              priority: 2,
+              tone: 'neutral',
+              icon: 'agent',
+              label: target ? `${isZh ? '分派代理' : 'Spawned'} · ${target}` : (isZh ? '分派子代理' : 'Spawned agent'),
+              detail: [name, provider, firstText(args.model)].filter(Boolean).join(' · ') || undefined,
+              callId: block.callId,
+              onActivate: ({ sessionId, revealCall }) => {
+                if (childSid) openSubagentAside(sessionId, childSid)
+                else revealCall(block.callId)
+              },
+            }
+          }
+          const extractInterrupt = ({ block, locale }) => {
+            if (!settled(block)) return null
+            const args = parseArgsObj(block)
+            const payload = parseJsonSafe(readText(block))
+            const target = firstText(args.agent, payload?.agent, payload?.name) || ''
+            const isZh = locale === 'zh'
+            return {
+              id: `acp:int:${block.callId}`,
+              dedupeKey: 'builtin:agent-interrupt',
+              priority: 2,
+              tone: 'warning',
+              icon: 'agent',
+              label: target ? `${isZh ? '中断代理' : 'Interrupted'} · ${target}` : (isZh ? '中断子代理' : 'Interrupted agent'),
+              detail: target || undefined,
+              callId: block.callId,
+            }
+          }
+          const extractSend = ({ block, locale }) => {
+            if (!settled(block)) return null
+            const args = parseArgsObj(block)
+            const target = firstText(args.agent, args.target, args.recipient) || ''
+            const isZh = locale === 'zh'
+            return {
+              id: `acp:send:${block.callId}`,
+              dedupeKey: 'builtin:agent-send',
+              priority: 2,
+              tone: 'neutral',
+              icon: 'message',
+              label: target ? `${isZh ? '发送消息' : 'Sent message'} → ${target}` : (isZh ? '发送跨代理消息' : 'Sent agent message'),
+              detail: firstText(args.message) || undefined,
+              callId: block.callId,
+            }
+          }
+          for (const [tool, fn] of [
+            ['spawn_agent', extractSpawn],
+            ['mcp__dsh_agents__spawn_agent', extractSpawn],
+            ['interrupt_agent', extractInterrupt],
+            ['mcp__dsh_agents__interrupt_agent', extractInterrupt],
+            ['mcp__dsh_agents__send_message', extractSend],
+          ]) {
+            scope.effect(() => reg.register(tool, fn), `acp-workbench: highlight ${tool}`)
+          }
+          if (typeof reg.registerNode === 'function') {
+            const BG_DONE_RE = /^Subagent\s+(.+?)\s+\(([^)]+)\)\s+finished its pending background work/iu
+            const BG_TIMEOUT_RE = /^Subagent\s+(.+?)\s+\(([^)]+)\)\s+ended an earlier turn with pending\s+/iu
+            const FOLLOWUP_RE = /^DSH accepted follow-up\s+\S+\s+for ACP agent\s+([^.\r\n]+)/iu
+            scope.effect(() => reg.registerNode('context', ({ node, locale }) => {
+              const data = node?.data
+              if (!data || data.source?.kind !== 'acp-delivery') return null
+              const text = Array.isArray(data.content)
+                ? data.content.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n').trim()
+                : ''
+              const isZh = locale === 'zh'
+              const timeoutM = BG_TIMEOUT_RE.exec(text)
+              if (timeoutM) {
+                const slug = timeoutM[1].trim()
+                const sid = timeoutM[2].trim()
+                return {
+                  id: `acp:ctx:${node.key}`,
+                  dedupeKey: 'ctx:acp-timeout',
+                  priority: 0,
+                  tone: 'warning',
+                  icon: 'warning',
+                  label: `${isZh ? 'ACP 等待超时' : 'ACP timed out'} · ${slug}`,
+                  detail: firstText(data.source?.summary) || undefined,
+                  nodeKey: node.key,
+                  onActivate: ({ sessionId, revealNode }) => (sid ? openSubagentAside(sessionId, sid) : revealNode(node.key)),
+                }
+              }
+              const doneM = BG_DONE_RE.exec(text)
+              if (doneM) {
+                const slug = doneM[1].trim()
+                const sid = doneM[2].trim()
+                return {
+                  id: `acp:ctx:${node.key}`,
+                  dedupeKey: 'ctx:acp-done',
+                  priority: 2,
+                  tone: 'neutral',
+                  icon: 'agent',
+                  label: `${isZh ? 'ACP 已完成' : 'ACP done'} · ${slug}`,
+                  detail: firstText(data.source?.summary) || undefined,
+                  nodeKey: node.key,
+                  onActivate: ({ sessionId, revealNode }) => (sid ? openSubagentAside(sessionId, sid) : revealNode(node.key)),
+                }
+              }
+              const qM = FOLLOWUP_RE.exec(text)
+              if (qM) {
+                const slug = qM[1].trim()
+                return {
+                  id: `acp:ctx:${node.key}`,
+                  dedupeKey: 'ctx:acp-queued',
+                  priority: 2,
+                  tone: 'neutral',
+                  icon: 'message',
+                  label: `${isZh ? 'ACP 已排队' : 'ACP queued'} · ${slug}`,
+                  detail: firstText(data.source?.summary) || undefined,
+                  nodeKey: node.key,
+                }
+              }
+              return {
+                id: `acp:ctx:${node.key}`,
+                dedupeKey: 'ctx:acp-notice',
+                priority: 2,
+                tone: 'neutral',
+                icon: 'agent',
+                label: isZh ? 'ACP 通知' : 'ACP notice',
+                detail: firstText(data.source?.summary) || undefined,
+                nodeKey: node.key,
+              }
+            }), 'acp-workbench: highlight context acp-delivery')
+          }
+        })
       },
     }
   },
