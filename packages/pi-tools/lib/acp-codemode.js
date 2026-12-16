@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { codemodeSession } from './state.js'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { withToolNameGuidance } from './loadout.js'
@@ -8,15 +9,9 @@ import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 
 export const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
 const BRIDGE_VERSION = 1
-const MAX_STORE_SESSIONS = 64
-const MAX_SESSION_STORE_BYTES = 256 * 1024
 const PARALLEL_PI_TOOLS = new Set(['read', 'ls', 'find', 'grep'])
 const DEFAULT_PI_TOOLS = ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']
 const DEFAULT_ACP_BASH_TIMEOUT_SECONDS = 90
-
-function jsonByteLength(value) {
-  return Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8')
-}
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -187,64 +182,6 @@ async function resolvePreExecuteDecision(ctx, exec, gate) {
   if (outcome === 'rejected') return { kind: 'deny', reason: `The user rejected tool "${exec.name}".` }
   if (outcome === 'cancelled') return { kind: 'cancel', reason: `Approval for tool "${exec.name}" was cancelled.` }
   return { kind: 'deny', reason: `Tool "${exec.name}" requires approval, but no approval channel is available.` }
-}
-
-class SessionStoreCache {
-  constructor() {
-    this.entries = new Map()
-  }
-
-  get(sessionId) {
-    if (!sessionId) return {}
-    const entry = this.entries.get(sessionId)
-    if (!entry) return {}
-    this.entries.delete(sessionId)
-    this.entries.set(sessionId, entry)
-    return { ...entry }
-  }
-
-  applyWrites(sessionId, writes) {
-    if (!sessionId || !writes) return []
-    const next = this.get(sessionId)
-    const deleted = Array.isArray(writes.delete) ? writes.delete : []
-    for (const key of deleted) delete next[key]
-    const dropped = []
-    const setEntries = isPlainObject(writes.set) ? Object.entries(writes.set) : []
-    for (const [key, value] of setEntries) {
-      delete next[key]
-      if (jsonByteLength({ [key]: value }) <= MAX_SESSION_STORE_BYTES) {
-        next[key] = value
-      } else {
-        dropped.push(key)
-      }
-    }
-    const keys = Object.keys(next)
-    while (keys.length > 0 && jsonByteLength(next) > MAX_SESSION_STORE_BYTES) {
-      const oldest = keys.shift()
-      delete next[oldest]
-      dropped.push(oldest)
-    }
-    if (Object.keys(next).length === 0) {
-      this.entries.delete(sessionId)
-      return dropped
-    }
-    this.entries.delete(sessionId)
-    this.entries.set(sessionId, next)
-    while (this.entries.size > MAX_STORE_SESSIONS) {
-      const oldestSession = this.entries.keys().next().value
-      if (oldestSession === undefined) break
-      this.entries.delete(oldestSession)
-    }
-    return dropped
-  }
-
-  delete(sessionId) {
-    if (sessionId) this.entries.delete(sessionId)
-  }
-
-  clear() {
-    this.entries.clear()
-  }
 }
 
 function safeCloneArgs(value) {
@@ -439,10 +376,9 @@ function toScriptTool(tool, outputSchema = tool.outputSchema) {
   }
 }
 
-function buildRuntime(ctx, config, createDirectTools) {
+function buildRuntime(ctx, config, createDirectTools, state) {
   const readTracker = new ReadTracker()
   const structuredErrors = new WeakMap()
-  const stores = new SessionStoreCache()
   const active = new Set()
   const toolConfig = {
     ...config,
@@ -528,7 +464,6 @@ function buildRuntime(ctx, config, createDirectTools) {
     const controller = new AbortController()
     const done = Promise.withResolvers()
     const session = caller?.session
-    const sessionId = session?.id ?? ''
     const callRecord = {
       controller,
       done: done.promise,
@@ -560,22 +495,19 @@ function buildRuntime(ctx, config, createDirectTools) {
       trace,
     })
     const output = acpOutput(ctx, parentExec, piTools)
-    let writes
-    const store = stores.get(sessionId)
+    const sessionManager = codemodeSession(session, session ? state.stateOf(session).store : {})
     const definition = createCodemodeToolDefinition({
       output,
       runnerPool: (runnerPool ??= borrowRunnerPool()),
       getToolNamespace: name => namespaces.get(name),
       getToolGuidelines: () => new Map(),
       models: false,
-      appendEntry: (_type, value) => { writes = value },
+      appendEntry: sessionManager.appendEntry,
     })
     const context = {
       tools: callable,
       executeTool: (name, input, options) => nested.call(name, input, options),
-      sessionManager: {
-        getBranch: () => [{ type: 'custom', customType: 'codemode-store', data: { set: store, delete: [] } }],
-      },
+      sessionManager,
     }
     let result
     let aborted
@@ -585,16 +517,6 @@ function buildRuntime(ctx, config, createDirectTools) {
       const native = await invoke(definition, { code }, parentExec, context)
       result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal, code)
       result = withToolNameGuidance(result, callable)
-      let droppedStoreKeys = []
-      if (writes && !result.isError) {
-        droppedStoreKeys = stores.applyWrites(sessionId, writes)
-      }
-      if (!result.isError && droppedStoreKeys.length > 0) {
-        const keys = droppedStoreKeys.slice(0, MAX_SAMPLES).map(key => preview(JSON.stringify(key))).join(', ')
-        const more = droppedStoreKeys.length > MAX_SAMPLES ? ` and ${droppedStoreKeys.length - MAX_SAMPLES} more` : ''
-        const note = `Note: store() dropped ${keys}${more} to stay within the ${MAX_SESSION_STORE_BYTES / 1024} KiB session cache limit; write large payloads to session scratch instead.`
-        result = { ...result, content: appendTextNote(result.content, note) }
-      }
       const repeatedReads = readTracker.takeBatch(callId)
       if (!result.isError && repeatedReads.length > 0) {
         const note = formatBatchRepeatNote(repeatedReads)
@@ -614,9 +536,6 @@ function buildRuntime(ctx, config, createDirectTools) {
     return acpResult(result, nested.calls, output, aborted)
   }
 
-  ctx.on('workspace/session-archived', ({ sessionId }) => {
-    stores.delete(sessionId)
-  })
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'sandbox/mode') return
     for (const call of active) {
@@ -631,7 +550,6 @@ function buildRuntime(ctx, config, createDirectTools) {
     const calls = [...active]
     for (const call of calls) call.controller.abort(new Error('DSH codemode bridge disposed'))
     await Promise.allSettled(calls.map(call => call.done))
-    stores.clear()
     await runnerPool?.close()
     runnerPool = null
   }
@@ -645,9 +563,9 @@ function buildRuntime(ctx, config, createDirectTools) {
   }
 }
 
-export function registerAcpCodemodeBridge(ctx, config, createDirectTools) {
+export function registerAcpCodemodeBridge(ctx, config, createDirectTools, state) {
   if (config.codemode === false) return
-  const runtime = buildRuntime(ctx, config, createDirectTools)
+  const runtime = buildRuntime(ctx, config, createDirectTools, state)
   const providers = globalThis[CODEMODE_BRIDGE_KEY]?.__providers ?? new Set()
   providers.add(runtime)
 

@@ -1,3 +1,4 @@
+import { MAX_STORE_TOTAL_CHARS, MAX_STORE_VALUE_CHARS } from '@earendil-works/pi-codemode'
 import { CODEMODE_DESCRIPTION, createCodemodeToolDefinition as createNativeTool, sliceHead, sliceTail, writeOutputFile } from './pi.js'
 import { borrowRunnerPool } from './moe-runner.js'
 
@@ -16,7 +17,7 @@ const HOST_DESCRIPTION = [
     .replace('Before first use,', 'For unfamiliar tools,')
     .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`),
   'Use `Promise.allSettled` for independent reads so one missing path cannot abort the batch. Filter `r.status === "fulfilled" ? r.value : String(r.reason)` before output. Unfinished calls are cancelled on exit.',
-  `MoeJS: no Node/Web APIs (require, import, process, Buffer, fetch, timers). tools.read truncates at 50 KB / 2000 lines with a trailing [...] notice (never JSON.parse >50 KB files via tools.read; filter with tools.bash). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. Only successful scripts commit store() writes. load(key) returns undefined on a miss. Prefer session scratch above 16 KiB/key or 64 KiB total.`,
+  `MoeJS: no Node/Web APIs (require, import, process, Buffer, fetch, timers). tools.read truncates at 50 KB / 2000 lines with a trailing [...] notice (never JSON.parse >50 KB files via tools.read; filter with tools.bash). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. Only successful scripts commit store() writes. load(key) returns undefined on a miss. store(): ${MAX_STORE_VALUE_CHARS} JSON chars/value, ${MAX_STORE_TOTAL_CHARS} chars total including keys. Use session scratch for larger data.`,
   'Helpers (including ALL_TOOLS, searchTools, describeTool, describeNamespace) are globals, not tools. Missing tools throw even with `?.`; check `"name" in tools` first.',
 ].join('\n')
 

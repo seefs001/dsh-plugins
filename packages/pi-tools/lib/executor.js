@@ -4,7 +4,7 @@ import { borrowRunnerPool } from './moe-runner.js'
 import { isDirectOnly, toolAccessor, withToolNameGuidance } from './loadout.js'
 import { HOST_PROMPT } from './prompt-policy.js'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
-import { MAX_PERSISTED_VALUE_BYTES, jsonByteLength } from './state.js'
+import { codemodeSession } from './state.js'
 import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
@@ -143,7 +143,6 @@ export class PiExecutor {
     this.loadout = loadout
     this.active = new Set()
     this.structuredErrors = new WeakMap()
-    this.liveStores = new WeakMap()
     this.describedCache = new WeakMap()
     this.nestedWrapped = new WeakMap()
     this.readTracker = new ReadTracker()
@@ -305,50 +304,31 @@ export class PiExecutor {
     const current = { ...exec, rootCallId: batchId, signal: AbortSignal.any([exec.signal, controller.signal]) }
     const nested = new NestedCalls(this, current)
     this.readTracker.beginBatch(batchId)
-    let writes
+    const sessionManager = codemodeSession(exec.agent?.session, this.loadout.stateOf(exec.agent).store)
     const definition = createCodemodeToolDefinition({
       runnerPool: (this.runnerPool ??= borrowRunnerPool()),
       getToolNamespace: name => this.loadout.namespace(name, exec.agent),
       getToolGuidelines: () => this.loadout.guidelines,
       models: false,
-      appendEntry: (_type, value) => { writes = value },
+      appendEntry: sessionManager.appendEntry,
     })
-    const session = exec.agent?.session
-    const store = this.liveStores.get(session) ?? this.loadout.stateOf(exec.agent).store
     const context = {
       tools: this.scriptTools(exec),
       executeTool: (name, input, options) => nested.call(name, input, options),
-      sessionManager: { getBranch: () => [{ type: 'custom', customType: 'codemode-store', data: { set: store, delete: [] } }] },
+      sessionManager,
     }
     try {
       const native = await invoke(definition, args, current, context)
       const sourceCode = typeof args === 'string' ? args : args?.code
       let result = withCodemodeSyntaxGuidance(native, nested.nextId, current.signal, sourceCode)
       result = withToolNameGuidance(result, context.tools)
-      let persistedWrites
-      if (writes && !result.isError) {
-        const set = { ...writes.set }
-        const deleted = [...writes.delete]
-        if (session) {
-          const live = { ...store, ...set }
-          for (const key of deleted) delete live[key]
-          this.liveStores.set(session, live)
-        }
-        for (const [key, value] of Object.entries(set)) {
-          if (jsonByteLength(value) <= MAX_PERSISTED_VALUE_BYTES) continue
-          delete set[key]
-          deleted.push(key)
-        }
-        persistedWrites = { set, delete: deleted }
-      }
       const repeatedReads = this.readTracker.takeBatch(batchId)
       if (!result.isError && repeatedReads.length > 0) {
         const note = formatBatchRepeatNote(repeatedReads)
         result = { ...result, content: appendTextNote(result.content, note) }
       }
       const proofs = !result.isError && nested.skills.size ? nestedSkillProofs(nested.skills, result.content) : []
-      return { ...result, ...proofs.length ? { details: { ...result.details, visibleSkillProofs: proofs } } : {},
-        ...persistedWrites ? { state: { version: 1, kind: 'store', writes: persistedWrites } } : {} }
+      return proofs.length ? { ...result, details: { ...result.details, visibleSkillProofs: proofs } } : result
     } finally {
       this.readTracker.takeBatch(batchId)
       controller.abort(new Error('Script completed'))

@@ -506,7 +506,7 @@ export function formatDshFsIndex({ sessionId, cwd, mainRepoRoot, includeCodemode
   if (includeCodemodeNote && roots.runScratchRoot) {
     lines.push(
       '',
-      `In \`codemode\`, batch multi-file reads/edits with \`Promise.allSettled\`, filter large \`.jsonl\` files inside the script before returning summaries, and save large intermediate values (>16 KB) under \`${roots.runScratchRoot}/<key>.json\` instead of \`store()\`. Sync validation rejects invalid writes by throwing an Error containing a single-line \`DSH_FS_ERROR <json>\` envelope with \`allowed\` values that you can parse in \`try/catch\` and fix in the same script.`,
+      `In \`codemode\`, batch multi-file reads/edits with \`Promise.allSettled\`, filter large \`.jsonl\` files inside the script before returning summaries, and save large intermediate values under \`${roots.runScratchRoot}/<key>.json\` instead of \`store()\`. Sync validation rejects invalid writes by throwing an Error containing a single-line \`DSH_FS_ERROR <json>\` envelope with \`allowed\` values that you can parse in \`try/catch\` and fix in the same script.`,
     )
   }
   return lines.join('\n')

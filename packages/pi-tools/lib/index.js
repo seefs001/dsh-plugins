@@ -609,7 +609,8 @@ function isAcpContext(session, scope, loadout, toolStep) {
 export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig)
   const createDirectTools = (toolConfig, directHelper) => createTools(ctx, toolConfig, directHelper, { rawContent: true })
-  registerAcpCodemodeBridge(ctx, config, createDirectTools)
+  const state = await ctx.sessionProjections.register(stateDefinition)
+  registerAcpCodemodeBridge(ctx, config, createDirectTools, state)
   scheduleStaleRunDirCleanup(ctx)
   if (config.presentationOnly) {
     attachDshFsHostRuntime(ctx)
@@ -618,7 +619,6 @@ export async function apply(ctx, rawConfig = {}) {
     return
   }
   await registerSkillContext(ctx)
-  const state = await ctx.sessionProjections.register(stateDefinition)
   const selection = await ctx.sessionProjections.register(selectionDefinition)
   const definitions = piDefinitions(ctx.workingDirectory.defaultDirectory, config)
   const loadout = new PiLoadout(ctx, config, state, definitions, selection)
