@@ -222,6 +222,7 @@ class SessionStoreCache {
     while (keys.length > 0 && jsonByteLength(next) > MAX_SESSION_STORE_BYTES) {
       const oldest = keys.shift()
       delete next[oldest]
+      dropped.push(oldest)
     }
     if (Object.keys(next).length === 0) {
       this.entries.delete(sessionId)
@@ -589,7 +590,9 @@ function buildRuntime(ctx, config, createDirectTools) {
         droppedStoreKeys = stores.applyWrites(sessionId, writes)
       }
       if (!result.isError && droppedStoreKeys.length > 0) {
-        const note = `Note: store() skipped ${droppedStoreKeys.map(key => JSON.stringify(key)).join(', ')} because each entry exceeds the ${Math.floor(MAX_SESSION_STORE_BYTES / 1024)} KB session cache limit; write large payloads to session scratch instead.`
+        const keys = droppedStoreKeys.slice(0, MAX_SAMPLES).map(key => preview(JSON.stringify(key))).join(', ')
+        const more = droppedStoreKeys.length > MAX_SAMPLES ? ` and ${droppedStoreKeys.length - MAX_SAMPLES} more` : ''
+        const note = `Note: store() dropped ${keys}${more} to stay within the ${MAX_SESSION_STORE_BYTES / 1024} KiB session cache limit; write large payloads to session scratch instead.`
         result = { ...result, content: appendTextNote(result.content, note) }
       }
       const repeatedReads = readTracker.takeBatch(callId)

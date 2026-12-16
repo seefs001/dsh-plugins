@@ -217,6 +217,9 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
     )
   }
   if (RUNTIME_SHAPE_TYPEERROR_RE.test(error.text)) {
+    const loadHint = typeof code === 'string' && /\bload\s*\(/.test(code) && error.text.includes('Cannot read properties of undefined')
+      ? 'load(key) returns undefined for missing keys. Check keys.filter(k => load(k) === undefined) before mapping or evaluating stored scripts. Restore missing inputs first. Failed scripts do not commit store() writes; do not repeat completed tool calls.\n'
+      : ''
     const allToolsHint = typeof code === 'string' && code.includes('ALL_TOOLS') && STRING_METHOD_TYPEERROR_RE.test(error.text)
       ? ' ALL_TOOLS entries are { name, description } objects (not strings): filter on t.name (e.g. ALL_TOOLS.filter(t => t.name.includes(...))) or use await api({ query }).'
       : ''
@@ -226,6 +229,7 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
     return appendGuidance(
       result,
       'Codemode return-shape recovery\n'
+        + loadHint
         + 'Built-in return shapes: tools.read (text), tools.ls, tools.find, tools.grep, tools.edit, and tools.write resolve to strings (split ls/find/grep by "\\n"); '
         + 'tools.bash resolves to { output, exit_code, truncated, full_output_path? } (not .stdout); '
         + `text() returns undefined.${allToolsHint}${allSettledHint} Use Promise.allSettled for speculative reads or paths.`,

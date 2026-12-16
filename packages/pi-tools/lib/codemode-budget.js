@@ -16,7 +16,7 @@ const HOST_DESCRIPTION = [
     .replace('Before first use,', 'For unfamiliar tools,')
     .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`),
   'Use `Promise.allSettled` for independent reads so one missing path cannot abort the batch. Filter `r.status === "fulfilled" ? r.value : String(r.reason)` before output. Unfinished calls are cancelled on exit.',
-  `MoeJS: no Node/Web APIs (require, import, process, Buffer, fetch, timers). tools.read truncates at 50 KB / 2000 lines with a trailing [...] notice (never JSON.parse >50 KB files via tools.read; filter with tools.bash). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. store: 16 KB/key across turns, 256 KB in-run.`,
+  `MoeJS: no Node/Web APIs (require, import, process, Buffer, fetch, timers). tools.read truncates at 50 KB / 2000 lines with a trailing [...] notice (never JSON.parse >50 KB files via tools.read; filter with tools.bash). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. Only successful scripts commit store() writes. load(key) returns undefined on a miss. Prefer session scratch above 16 KiB/key or 64 KiB total.`,
   'Helpers (including ALL_TOOLS, searchTools, describeTool, describeNamespace) are globals, not tools. Missing tools throw even with `?.`; check `"name" in tools` first.',
 ].join('\n')
 

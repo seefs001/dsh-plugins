@@ -143,7 +143,7 @@ export class PiExecutor {
     this.loadout = loadout
     this.active = new Set()
     this.structuredErrors = new WeakMap()
-    this.ephemeralStores = new WeakMap()
+    this.liveStores = new WeakMap()
     this.describedCache = new WeakMap()
     this.nestedWrapped = new WeakMap()
     this.readTracker = new ReadTracker()
@@ -313,10 +313,8 @@ export class PiExecutor {
       models: false,
       appendEntry: (_type, value) => { writes = value },
     })
-    const persistedStore = this.loadout.stateOf(exec.agent).store
     const session = exec.agent?.session
-    const ephemeral = session ? this.ephemeralStores.get(session) : undefined
-    const store = ephemeral ? { ...persistedStore, ...Object.fromEntries(ephemeral) } : persistedStore
+    const store = this.liveStores.get(session) ?? this.loadout.stateOf(exec.agent).store
     const context = {
       tools: this.scriptTools(exec),
       executeTool: (name, input, options) => nested.call(name, input, options),
@@ -329,33 +327,19 @@ export class PiExecutor {
       result = withToolNameGuidance(result, context.tools)
       let persistedWrites
       if (writes && !result.isError) {
-        const deleted = Array.isArray(writes.delete) ? writes.delete : []
-        const setEntries = writes.set && typeof writes.set === 'object' ? Object.entries(writes.set) : []
-        const keptSet = {}
-        const deletedSet = new Set(deleted)
-        let sessionEphemeral = ephemeral
+        const set = { ...writes.set }
+        const deleted = [...writes.delete]
         if (session) {
-          for (const key of deleted) sessionEphemeral?.delete(key)
+          const live = { ...store, ...set }
+          for (const key of deleted) delete live[key]
+          this.liveStores.set(session, live)
         }
-        for (const [key, value] of setEntries) {
-          if (jsonByteLength(value) <= MAX_PERSISTED_VALUE_BYTES) {
-            keptSet[key] = value
-            sessionEphemeral?.delete(key)
-          } else {
-            deletedSet.add(key)
-            if (session) {
-              if (!sessionEphemeral) {
-                sessionEphemeral = new Map()
-                this.ephemeralStores.set(session, sessionEphemeral)
-              }
-              sessionEphemeral.set(key, value)
-            }
-          }
+        for (const [key, value] of Object.entries(set)) {
+          if (jsonByteLength(value) <= MAX_PERSISTED_VALUE_BYTES) continue
+          delete set[key]
+          deleted.push(key)
         }
-        if (sessionEphemeral && sessionEphemeral.size === 0 && session) this.ephemeralStores.delete(session)
-        if (Object.keys(keptSet).length > 0 || deletedSet.size > 0) {
-          persistedWrites = { set: keptSet, delete: [...deletedSet] }
-        }
+        persistedWrites = { set, delete: deleted }
       }
       const repeatedReads = this.readTracker.takeBatch(batchId)
       if (!result.isError && repeatedReads.length > 0) {
