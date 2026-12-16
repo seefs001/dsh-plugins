@@ -1819,14 +1819,14 @@ window.__ModuleLoader__.load({
               }
               return null
             }
-            if (event.type === 'llm/retry') return { id, role: 'update', kind: 'retry', turn, step, seq: event.seq }
+            if (event.type === 'llm/retry') return { id, role: 'start', kind: 'retry', turn, step, seq: event.seq }
             return null
           }
           const applyBatchEvent = (state, info) => {
             if (!info) return state
             const calls = new Map(state?.calls ?? [])
             if (info.kind === 'retry') {
-              let changed = false
+              let changed = !state
               for (const [k, v] of calls) {
                 if (!v.committed) { calls.delete(k); changed = true }
               }

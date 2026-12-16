@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
       return null
     }
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.forgePanel'],
+      inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN))
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH))
@@ -219,10 +219,13 @@ window.__ModuleLoader__.load({
               const result = await request(props.sessionId, { action: 'switch', branch: target, root: snapshot.root, cwd: snapshot.cwd, current: snapshot.current })
               switched = true
               if (mounted.current) setListed(null)
-              try {
-                const refreshed = await ctx.remote.forgePanel.refresh(props.sessionId)
-                if (!refreshed.ok) throw new Error(refreshed.error.message)
-              } catch (failure) { throw new Error(`${t('refreshFailed')} ${failure.message}`, { cause: failure }) }
+              const forgePanel = ctx.get?.('remote.forgePanel')
+              if (typeof forgePanel?.refresh === 'function') {
+                try {
+                  const refreshed = await forgePanel.refresh(props.sessionId)
+                  if (!refreshed.ok) throw new Error(refreshed.error.message)
+                } catch (failure) { throw new Error(`${t('refreshFailed')} ${failure.message}`, { cause: failure }) }
+              }
               if (typeof BroadcastChannel === 'function' && props.sessionId) {
                 try {
                   const ch = new BroadcastChannel('dsh-github-panel')
