@@ -1,23 +1,26 @@
 import { chmod, readdir, readFile, rm, unlink } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { assertRealpathWithin, sha256, writeFileAtomic } from './dsh-fs.js'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { assertRealpathWithin, getDshHomeDir, sha256, writeFileAtomic } from './dsh-fs.js'
 import { MAX_REVISIONS } from './store.js'
 import { DEFAULT_DIR } from './workspace.js'
 
 export const CANVAS_SCHEMA_CONTENT = [
   '# canvases/_SCHEMA.md (read-only)',
   '',
-  'Layout:',
+  'Scope:',
+  '- Governs Canvas artifacts (`*.canvas.{tsx,html,svg}`) inside the workspace only. Regular workspace files do not use this schema.',
+  '',
+  'Layout (relative to workspace root `<cwd>`):',
   '- `<any-subdir-up-to-depth-4>/<slug>.canvas.{tsx,html,svg}` [rw] - canvas source (default under `.dsh/canvases/`, max 50 canvases)',
-  '- `.meta/.gitignore` [ro] - contains `*` so local state/diagnostics/revisions never pollute `git status`',
-  '- `.meta/index.json` [ro] - maps relative canvas path (with extension) to its collision-free `<key>` directory',
-  '- `.meta/<key>/state.json` [ro] - persisted interactive `useCanvasState` values (`{ path, values, updatedAt }`, max 200 keys / 256 KiB)',
-  '- `.meta/<key>/diagnostics.json` [ro] - latest policy + TS check (`{ ok, kind, errorCount, diagnostics, summary, compiledAt }`)',
-  '- `.meta/<key>/revisions/` [ro] - revision snapshots (max 25 per canvas, max 120 canvases tracked)',
+  '- `.dsh/canvases/.meta/.gitignore` [ro] - contains `*` so local state/diagnostics/revisions never pollute `git status`',
+  '- `.dsh/canvases/.meta/index.json` [ro] - maps relative canvas path (with extension) to its collision-free `<key>` directory',
+  '- `.dsh/canvases/.meta/<key>/state.json` [ro] - persisted interactive `useCanvasState` values (`{ path, values, updatedAt }`, max 200 keys / 256 KiB)',
+  '- `.dsh/canvases/.meta/<key>/diagnostics.json` [ro] - latest policy + TS check (`{ ok, kind, errorCount, diagnostics, summary, compiledAt }`)',
+  '- `.dsh/canvases/.meta/<key>/revisions/` [ro] - revision snapshots (max 25 per canvas, max 120 canvases tracked)',
   '',
   'Rules:',
   '- Prefer targeted `edit` over full-file `write` on existing canvases.',
-  '- After editing a `.canvas.tsx` file via `pi-tools`, host compiles synchronously on `commitWrite` and refreshes `.meta/<key>/diagnostics.json`; look up `<key>` in `.meta/index.json` and confirm `ok: true` and `errorCount: 0`.',
+  '- After editing a `.canvas.tsx` file via `pi-tools`, host compiles synchronously on `commitWrite` and refreshes `.dsh/canvases/.meta/<key>/diagnostics.json`; look up `<key>` in `.dsh/canvases/.meta/index.json` and confirm `ok: true` and `errorCount: 0`.',
   '- For dry-run checks without modifying disk, call `tools.canvas_check({ source })` inside `codemode`.',
   '- `.canvas.tsx` supports DSH-aligned SDK primitives (`SegmentedControl`, `JsonTree`, `DetailDocument`, `DocumentLink`, `DisclosureRow`, `HoverCard`, `VirtualList`, `DockTabs`, resizable `SplitPane`, `RiskConfirmation`) and host-native overlays via `useCanvasHostBridge()` (`previewDocument`, `previewImage`, `inspectJson`, `showToast`, `confirm`).',
   '- Load the `canvas` skill before creating a new React Canvas.',
@@ -50,6 +53,10 @@ export function canvasMetaKey(relativePath) {
     .replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, '')
     .slice(0, 72)
   return `${sanitized || 'canvas'}--${hash}`
+}
+
+export function resolveGlobalCanvasSchemaPath() {
+  return join(getDshHomeDir(), 'ro', 'canvases', '_SCHEMA.md')
 }
 
 export function resolveCanvasMetaPaths(cwd, relativePath = '') {
@@ -197,6 +204,13 @@ export function createCanvasMetaWriter() {
   }
 
   return {
+    ensureGlobalSchema() {
+      const schemaPath = resolveGlobalCanvasSchemaPath()
+      return enqueue(dirname(schemaPath), async () => {
+        await writeFileAtomic(schemaPath, CANVAS_SCHEMA_CONTENT, { readOnly: true, skipIfUnchanged: true })
+        return schemaPath
+      })
+    },
     ensureWorkspaceMetaBase(cwd) {
       return enqueue(cwd, root => ensureBaseUnlocked(root))
     },

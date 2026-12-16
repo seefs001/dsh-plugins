@@ -17,7 +17,7 @@ description: 沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.
 
 ## 画布文件、`.meta/` 投影与热重载
 
-- **工作区目录（可写）**：会话画布默认保存在 `<cwd>/.dsh/canvases/*.canvas.{tsx,html,svg}`（同时自动发现工作区任意子目录内深度 `<= 4` 的画布，上限 50 份），并在 `<cwd>/.dsh/canvases/_SCHEMA.md` 提供只读受护契约说明。
+- **工作区目录（可写）**：会话画布默认保存在 `<cwd>/.dsh/canvases/*.canvas.{tsx,html,svg}`（同时自动发现工作区任意子目录内深度 `<= 4` 的画布，上限 50 份）；全局只读契约由宿主固定物化在 `~/.dsh/ro/canvases/_SCHEMA.md`（不污染未启用画布的仓库，工作区启用画布或存在画布后亦同步写入 `<cwd>/.dsh/canvases/_SCHEMA.md`）。
 - **`.meta/` 只读元数据投影**：Host 在 `<cwd>/.dsh/canvases/.meta/` 自动维护只读受护元数据（禁止 Agent 直接修改）：
   - `.meta/.gitignore`：内容为 `*`，避免本地状态、诊断与版本快照污染 `git status`。
   - `.meta/index.json`：画布相对路径（含扩展名）到碰撞无关 `<key>` 目录的映射表。

@@ -1106,9 +1106,9 @@ export function createCheatSheetFsStore({
         plugin: PLUGIN_NAME,
         scope: 'global-rw',
         root: canonicalFilePath,
-        schema: join(canonicalPrefsDir, SCHEMA_FILE_NAME),
+        mode: 'rw',
+        schemaFile: join(canonicalPrefsDir, SCHEMA_FILE_NAME),
         summary: 'Skill hub preferences (pinned, sticky, muted, workflow recipes) in cheat-sheet.yaml',
-        writable: true,
         validateWrite,
         commitWrite,
       })

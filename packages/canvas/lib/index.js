@@ -7,6 +7,7 @@ import {
   attachDshFsHostRuntime,
   assertRealpathWithin,
   canonicalizeNearest,
+  getDshHomeDir,
   isProtectedReadOnlyPath,
   isWithinDir,
   sha256,
@@ -23,7 +24,7 @@ import {
   readGitHostData,
   staticPrefixOfGlob,
 } from './data.js'
-import { canvasMetaKey, createCanvasMetaWriter, relativeCanvasPath, resolveCanvasMetaPaths } from './meta.js'
+import { canvasMetaKey, createCanvasMetaWriter, relativeCanvasPath, resolveCanvasMetaPaths, resolveGlobalCanvasSchemaPath } from './meta.js'
 import {
   buildSystemPromptSection,
   CANVAS_TEMPLATES,
@@ -161,6 +162,12 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+function isInternalDshHostDir(targetPath, dshHome = getDshHomeDir()) {
+  return isWithinDir(join(dshHome, 'fs'), targetPath)
+    || isWithinDir(join(dshHome, 'ro'), targetPath)
+    || isWithinDir(join(dshHome, 'run'), targetPath)
+}
+
 function isSessionId(v) {
   return typeof v === 'string' && v.length > 0 && v.length <= 200
 }
@@ -194,6 +201,7 @@ export function apply(ctx) {
 
   const bus = attachDshFsHostRuntime(ctx)
   const metaWriter = createCanvasMetaWriter()
+  void metaWriter.ensureGlobalSchema().catch(() => {})
 
   const sessionMap = new Map()
   const stateMap = new Map()
@@ -312,7 +320,7 @@ export function apply(ctx) {
       }
     }
     const id = allocateMountId(canonicalCwd)
-    const schemaFile = join(canonicalCwd, '.dsh', 'canvases', '_SCHEMA.md')
+    const schemaFile = resolveGlobalCanvasSchemaPath()
     const entry = {
       id,
       cwd: resolvedCwd,
@@ -326,7 +334,7 @@ export function apply(ctx) {
       root: canonicalCwd,
       mode: 'rw',
       schemaFile,
-      summary: 'Workspace Canvas artifacts (*.canvas.{tsx,html,svg}, default under .dsh/canvases/; metadata under .dsh/canvases/.meta/)',
+      summary: 'Canvas artifacts only (*.canvas.{tsx,html,svg}; default under .dsh/canvases/, metadata under .dsh/canvases/.meta/; regular workspace files do not use this schema)',
       async validateWrite(input) {
         const target = input?.canonicalPath || input?.path
         if (typeof target !== 'string' || !target) return { ok: true }
@@ -368,13 +376,16 @@ export function apply(ctx) {
   function ensureWorkspaceMount(cwd) {
     if (closed || typeof cwd !== 'string' || !cwd.trim() || !isAbsolute(cwd)) return Promise.resolve(null)
     const resolvedCwd = resolve(cwd)
+    const rawDshHome = getDshHomeDir()
+    if (isInternalDshHostDir(resolvedCwd, rawDshHome)) return Promise.resolve(null)
     const pending = workspaceMountPromises.get(resolvedCwd)
     if (pending) return pending
     const existingByCwd = findMountForCwd(resolvedCwd)
     const provisional = existingByCwd ? null : registerWorkspaceMountEntry(resolvedCwd, resolvedCwd)
     const task = (async () => {
       const canonicalCwd = await canonicalizeNearest(resolvedCwd)
-      if (closed) {
+      const canonicalDshHome = await canonicalizeNearest(rawDshHome).catch(() => rawDshHome)
+      if (closed || isInternalDshHostDir(canonicalCwd, rawDshHome) || isInternalDshHostDir(canonicalCwd, canonicalDshHome)) {
         if (provisional && workspaceMounts.get(resolvedCwd) === provisional) {
           workspaceMounts.delete(resolvedCwd)
           try { provisional.dispose?.() } catch {}
