@@ -1,5 +1,6 @@
 import { ToolExecutionPipeline, ToolNotFoundError, scopeTarget } from './harness.js'
-import { createToolSearchToolDefinition, invoke, prepareArguments } from './pi.js'
+import { CODEMODE_BASH_TIMEOUT, createToolSearchToolDefinition, invoke, prepareArguments } from './pi.js'
+import { normalizePiArgs } from './claude-aliases.js'
 import { borrowRunnerPool } from './moe-runner.js'
 import { isDirectOnly, toolAccessor, withToolNameGuidance } from './loadout.js'
 import { HOST_PROMPT } from './prompt-policy.js'
@@ -9,7 +10,6 @@ import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 
-const DEFAULT_CODEMODE_BASH_TIMEOUT_SECONDS = 120
 const STALE_CURSOR_RETRYABLE_TOOLS = new Set(['session_search', 'session_event_search'])
 const MAX_STALE_CURSOR_RETRIES = 2
 
@@ -53,9 +53,10 @@ class NestedCalls {
   }
 
   call(name, args, options = {}) {
-    const normalizedArgs = name === 'bash' && args && typeof args === 'object' && !Array.isArray(args) && args.timeout === undefined
-      ? { ...args, timeout: DEFAULT_CODEMODE_BASH_TIMEOUT_SECONDS }
-      : args
+    let normalizedArgs = this.executor.loadout.ownNames.has(name) ? normalizePiArgs(name, args) : args
+    if (name === 'bash' && normalizedArgs && typeof normalizedArgs === 'object' && !Array.isArray(normalizedArgs) && normalizedArgs.timeout === undefined) {
+      normalizedArgs = { ...normalizedArgs, timeout: CODEMODE_BASH_TIMEOUT }
+    }
     const input = {
       name, arguments: normalizedArgs,
       callId: `${this.parent.callId}/${++this.nextId}`,

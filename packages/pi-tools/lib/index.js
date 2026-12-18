@@ -4,7 +4,8 @@ import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, personaPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolsGuidePrompt } from './pi.js'
 import { PROMPT_SECTION_ROLES, registerPromptSectionRole } from './prompt-policy.js'
 import { createOperations } from './operations.js'
-import { bashStatus, compactBashFailure } from './bash-diagnostic.js'
+import { bashStatus, formatBashOutput } from './bash-diagnostic.js'
+import { describeFileChange, labelImage } from './file-feedback.js'
 import { checkEditBatch } from './edit-preflight.js'
 import { formatDirectRepeatNote } from './read-tracker.js'
 import { Config, normalizeConfig } from './harness.js'
@@ -217,13 +218,12 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         let capturedBefore = null
         let capturedBeforeStatus = 'missing'
         let capturedBeforeBytes = null
-        let capturedAfter = null
         let capturedPaths = null
         let editError
         let editBatch
         let interceptedError = null
         let commitReceipt = null
-        let committedPath = null
+        let committedFile
         const bus = getDshFsBus()
         const sessionId = exec.agent?.session?.id
         const runValidatedWrite = async (rawPath, text, origWrite) => {
@@ -265,8 +265,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             }
             return
           }
-          committedPath = finalPath
-          capturedAfter = capturedBefore !== null || finalText.length <= MAX_DIFF_SNAPSHOT_CHARS ? finalText : null
+          committedFile = { path: finalPath, text: finalText, normalized: text !== finalText }
           const extra = {
             ...validation?.receipt,
             ...committed?.receipt,
@@ -350,42 +349,29 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               content: [{ type: 'text', text: formatValidationError(interceptedError) }],
               structuredContent: { ok: false, ...interceptedError },
             }
-          } else if (commitReceipt && !result.isError) {
-            const receiptLine = formatCommitReceipt(commitReceipt)
-            if (result.content.length === 1 && result.content[0].type === 'text') {
-              result = { ...result, content: [{ type: 'text', text: `${result.content[0].text}\n${receiptLine}` }] }
-            } else {
-              result = { ...result, content: [...result.content, { type: 'text', text: receiptLine }] }
-            }
-          }
-          if (!result.isError && definition.name === 'edit') {
+          } else if (committedFile && !result.isError) {
+            const summary = describeFileChange(commitReceipt?.canonicalPath ?? input.path, committedFile, editBatch, result.details?.diff)
+            const text = commitReceipt ? `${summary}\n${formatCommitReceipt(commitReceipt)}` : summary
+            result.content = [{ type: 'text', text }]
             const origTarget = resolveToCwd(input.path, cwd)
-            const target = committedPath ?? origTarget
+            const target = committedFile.path
             executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
             if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
             file = { path: target, line: result.details?.firstChangedLine ?? 1 }
-            const diff = compactDiffEntry(target, capturedBefore, capturedAfter)
+            const omitWrite = definition.name === 'write' && capturedBeforeStatus !== 'ok' && capturedBeforeStatus !== 'missing'
+            const omitEdit = definition.name === 'edit' && capturedBefore === null && committedFile.text.length > MAX_DIFF_SNAPSHOT_CHARS
+            const diff = omitWrite || omitEdit ? null : compactDiffEntry(target, capturedBefore, committedFile.text)
             meta = {
               path: target,
               ...(diff ? { diffs: [diff] } : {}),
-            }
-          } else if (!result.isError && definition.name === 'write' && typeof input.path === 'string') {
-            const origTarget = resolveToCwd(input.path, cwd)
-            const target = committedPath ?? origTarget
-            executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
-            if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
-            file = { path: target, line: 1 }
-            const canDiffWrite = capturedBeforeStatus === 'ok' || capturedBeforeStatus === 'missing'
-            const diff = canDiffWrite ? compactDiffEntry(target, capturedBefore, capturedAfter ?? input.content) : null
-            meta = {
-              path: target,
-              ...(diff ? { diffs: [diff] } : {}),
-              ...(!canDiffWrite ? {
+              ...(omitWrite ? {
                 diffOmitted: capturedBeforeStatus === 'too-large' ? 'tooLarge' : capturedBeforeStatus,
                 ...(capturedBeforeBytes !== null ? { beforeBytes: capturedBeforeBytes } : {}),
               } : {}),
             }
-          } else if (definition.name === 'read' && typeof input.path === 'string' && !result.content.some(block => block.type === 'image')) {
+          } else if (definition.name === 'read' && result.structuredContent?.type === 'image') {
+            labelImage(result, input.path)
+          } else if (definition.name === 'read' && typeof input.path === 'string') {
             const target = resolveToCwd(input.path, cwd)
             const offset = Number.isInteger(input.offset) && input.offset >= 1 ? input.offset : 1
             file = { path: target, line: offset }
@@ -436,7 +422,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               truncated: Boolean(result.details?.resultLimitReached || result.details?.entryLimitReached || result.details?.truncation?.truncated),
             }
           } else if (definition.name === 'bash') {
-            await compactBashFailure(result)
+            if (!exec.parent || result.isError) await formatBashOutput(result)
             meta = { cwd, ...bashStatus(result, input, operations.exitCode) }
           }
           if (commitReceipt && !result.isError) meta.dshFsCommit = commitReceipt
@@ -646,7 +632,7 @@ export async function apply(ctx, rawConfig = {}) {
       if (hooked && input?.agent && loadout.contains(input.agent) && Array.isArray(input.calls)) {
         const available = (aliasName, target) => !executor.get(aliasName, input.agent, input.toolStep)
           && loadout.enabled(target, input.agent, input.toolStep) && executor.get(target, input.agent, input.toolStep) !== undefined
-        const calls = input.calls.map(block => aliasToolCall(block, available))
+        const calls = input.calls.map(block => aliasToolCall(block, available, loadout.ownNames))
         const changed = calls.some((block, index) => block !== input.calls[index])
         const nextInput = changed || input.maxParallelToolCalls === undefined
           ? { ...input, ...(changed ? { calls } : {}), maxParallelToolCalls: input.maxParallelToolCalls ?? config.maxParallel }

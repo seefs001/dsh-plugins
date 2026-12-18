@@ -28,12 +28,13 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 
 ### 1. Pi 编程工具与 MoeJS codemode
 
-- **文件与命令**：`read`、`bash`、`edit`、`write`、`ls`、`find`、`grep`，保持 Pi 的工具名称、描述与参数格式，底层通过 DSH 的 `ctx.fs`、`ctx.subprocess` 与 `ctx.sandbox` 执行。
+- **文件与命令**：`read`、`bash`、`edit`、`write`、`ls`、`find`、`grep` 通过 DSH 的 `ctx.fs`、`ctx.subprocess` 与 `ctx.sandbox` 执行。原生 Pi 直接调用和 `codemode` 子调用在权限检查前识别 `cmd`、`file_path`、`old_string` / `new_string` 等常见别名，标准字段优先。缺少必填项时提示参数名和调用格式。
 - **命令状态**：`bash` 在结构化结果与展示元数据中区分进程退出码 `exitCode` 与工具异常 `isError`。非零退出不代表工具调用异常，请检查退出码。预期非零的探测可指定 `expectedProbe: true`，重试可用 `retryOf` 指向原调用 ID。
-- **命令失败**：`bash` 非零退出且原回包超过 4,000 字符时，显示捕获到的错误片段、退出码与临时日志路径；无法识别错误时显示末尾片段。临时日志不可用时保留原回包。成功和短错误保留原文。日志只包含子进程实际写入管道的数据。
+- **命令回显**：借鉴 [Oppi](https://github.com/huggingface/oppi) 的输出处理。每次 `bash` 使用独立 shell，直接调用不设默认超时，原生 Pi `codemode` 默认 120 秒。直接调用折叠回车刷新的进度，超过 12,000 字符时保留开头约 1/3 和结尾约 2/3。非零退出超过 4,000 字符时优先显示错误片段，找不到错误行时保留首尾。截断时附完整日志路径，保存失败时保留 Pi 原回包。`codemode` 脚本仍拿到 Pi 的结构化输出，不受回显预算影响。
 - **`codemode`**：常驻 Go 子进程，每次脚本新建独立的 MoeJS runtime，支持 `Promise.allSettled`、`store` / `load`、`api(...)`、`ALL_TOOLS`、`searchTools`、`describeTool`、`describeNamespace`、命名空间链式调用（`tools.mcp.<server>.<tool>()`）与成员名大小写/标点容错。`store()` 只在脚本成功时提交，`load()` 缺键返回 `undefined`。原生 Pi 和 ACP 的写入随 DSH 会话记录恢复。沿用 Pi 的限制：每个值序列化为 JSON 后最多 262,144 个字符，所有键名和序列化值合计最多 1,048,576 个字符（按 JavaScript 字符串长度计算）。超限抛出 `RangeError`，不会淘汰其他键。`store(key, undefined)` 删除指定键。较大的中间数据可写入 `~/.dsh/run/<sessionId>/scratch/<key>.json`。脚本无 Node、文件系统或网络直连权限，所有工具调用走当前步的 DSH 权限与沙箱管线。并发上限沿用 `PI_CODEMODE_MAX_WORKERS`（默认 `2`），与单脚本内的 `maxParallel` 独立。
 - **回传预算**：默认整批文本保留约 8,000 字符；单项超出时保留首尾，多项超出时按项分配预算（短项完整保留、长项各保首尾，不丢中间项），完整输出写入文件供 `read` 分段查看，图片照常返回。可在脚本首行写 `// @options: {"max_output_tokens": 4000}` 调整单次预算。
 - **重复读取拦截**：会话内按内容哈希追踪未改动文件的重复 `read` 与已注入的 `agent-instructions`，确认原内容仍在当前上下文（未被压缩或裁剪）且为直接调用时，改返回精简去重回执避免重复灌入上下文，并在 `edit` / `write` 后失效；`codemode` 子调用与短片段保留全文并附提示。
+- **文件回执**：读图时标明路径。`write` 返回保存后的行数和 UTF-8 字节数。`edit` 返回替换次数和最多 3,000 字符的差异；若 DSH-FS 规范化了内容，则提示重新读取，不展示写入前的差异摘要。
 - **编辑差异与实时轨迹**：成功的 `edit` 在直接调用和 `codemode` 子步骤中均可展开「编辑差异」查看增删行；`codemode` 子步骤默认折叠，折叠时显示执行进度和失败步数。
 - **`tool_search` 与延迟插件工具**：预设默认启用 `globalExposure: codemode`，除 `globalTools` 中的高频全局工具外，其余自动发现的插件工具与 `codemodeTools` 默认不放入顶层工具声明，而是在运行时按各工具 `description` 自动生成一行发现索引（MCP 服务器按命名空间列出摘要），通过 `api(...)` 或 `tool_search` 按需查签名并在 `codemode` 内调用，不改写顶层工具声明以保持前缀缓存稳定；参数名不符合模型声明规范的直曝工具也会自动降级到 `codemode`。
 - **Skill 正文提醒**：请求前自动追踪哪些 Skill 的完整指令仍保留在上下文中，避免重复加载。

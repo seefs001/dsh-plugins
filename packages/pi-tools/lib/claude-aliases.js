@@ -65,14 +65,54 @@ export const CLAUDE_CODE_ALIASES = {
   },
 }
 
-export function aliasToolCall(block, available) {
+const fileAliases = { file_path: 'path', filePath: 'path', filename: 'path', file: 'path', absolute_path: 'path' }
+const editAliases = { old_string: 'oldText', new_string: 'newText', old_str: 'oldText', new_str: 'newText', old: 'oldText', new: 'newText' }
+const piAliases = {
+  bash: { cmd: 'command', script: 'command', timeout_seconds: 'timeout', timeoutSeconds: 'timeout', timeout_sec: 'timeout' },
+  read: { ...fileAliases, start_line: 'offset', line: 'offset', lines: 'limit', max_lines: 'limit' },
+  write: { ...fileAliases, contents: 'content', text: 'content' },
+  edit: { ...fileAliases, ...editAliases },
+}
+
+function renameFields(args, aliases) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args
+  let out = args
+  for (const [from, to] of Object.entries(aliases)) {
+    if (!Object.hasOwn(args, from)) continue
+    if (out === args) out = { ...args }
+    if (!Object.hasOwn(out, to)) out[to] = args[from]
+    delete out[from]
+  }
+  return out
+}
+
+export function normalizePiArgs(name, args) {
+  if (!Object.hasOwn(piAliases, name)) return args
+  const fields = name === 'edit' && args?.edits !== undefined ? fileAliases : piAliases[name]
+  const out = renameFields(args, fields)
+  if (name === 'bash' && typeof out?.timeout === 'string' && /^\d+(?:\.\d+)?$/.test(out.timeout)) {
+    return { ...out, timeout: Number(out.timeout) }
+  }
+  if (name === 'edit' && Array.isArray(out?.edits)) {
+    const edits = out.edits.map(edit => renameFields(edit, editAliases))
+    if (edits.some((edit, i) => edit !== out.edits[i])) return { ...out, edits }
+  }
+  return out
+}
+
+export function aliasToolCall(block, available, ownNames) {
   const alias = Object.hasOwn(CLAUDE_CODE_ALIASES, block.name) ? CLAUDE_CODE_ALIASES[block.name] : undefined
-  if (!alias || !available(block.name, alias.target)) return block
+  if (alias && !available(block.name, alias.target)) return block
+  if (!alias && (!ownNames.has(block.name) || !Object.hasOwn(piAliases, block.name))) return block
   let args
   try {
     args = block.arguments ? JSON.parse(block.arguments) : {}
   } catch {
-    return { ...block, name: alias.target }
+    return alias ? { ...block, name: alias.target } : block
+  }
+  if (!alias) {
+    const normalized = normalizePiArgs(block.name, args)
+    return normalized === args ? block : { ...block, arguments: JSON.stringify(normalized) }
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) return { ...block, name: alias.target }
   return { ...block, name: alias.target, arguments: JSON.stringify(alias.map(args)) }

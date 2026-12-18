@@ -5,6 +5,8 @@ import { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog 
 import { isMcpInputSchemaDeclarable, mcpServerSummary } from '@earendil-works/pi-mcp'
 
 export const PI_VERSION = '1.10.0'
+export const BASH_PREVIEW_CHARS = 12_000
+export const CODEMODE_BASH_TIMEOUT = 120
 const entry = import.meta.resolve('@earendil-works/pi-coding-agent')
 const manifest = JSON.parse(await readFile(new URL('../package.json', entry), 'utf8'))
 if (manifest.version !== PI_VERSION) {
@@ -90,7 +92,11 @@ let cachedPersonaPrompt = ''
 export function personaPrompt() {
   if (!cachedPersonaPrompt) {
     const sections = prompt.buildSystemPromptSections({ cwd: '.', selectedTools: [] })
-    cachedPersonaPrompt = [sections.preamble, formatDocsSection(sections.docs)].filter(Boolean).join('\n\n')
+    cachedPersonaPrompt = [
+      sections.preamble,
+      'Use the task and workspace as the source of truth for paths, versions and dates. Verify changes against the requested outcome and say what remains unverified.',
+      formatDocsSection(sections.docs),
+    ].filter(Boolean).join('\n\n')
   }
   return cachedPersonaPrompt
 }
@@ -134,7 +140,15 @@ export function createDefinitions(cwd, operations, names = Object.keys(factories
     }
     return {
       ...tool,
-      parameters: { ...tool.parameters, properties: { ...tool.parameters.properties, ...status } },
+      description: `Run a command in a fresh shell in the working directory. Long output shows the start and end (~${BASH_PREVIEW_CHARS} chars) or an error excerpt, with a full log when available.`,
+      parameters: {
+        ...tool.parameters,
+        properties: {
+          ...tool.parameters.properties,
+          timeout: { ...tool.parameters.properties.timeout, description: `Timeout in seconds (no default for direct calls; ${CODEMODE_BASH_TIMEOUT}s in native Pi codemode).` },
+          ...status,
+        },
+      },
       outputSchema: {
         ...tool.outputSchema,
         type: 'object',
@@ -161,6 +175,16 @@ export function schemaOf(tool) {
 export function prepareArguments(tool, args, exec) {
   const input = jsonValue(args)
   const prepared = tool.prepareArguments ? tool.prepareArguments(input) : input
+  if (Object.hasOwn(factories, tool.name) && prepared && typeof prepared === 'object' && !Array.isArray(prepared)) {
+    const { properties, required = [] } = tool.parameters
+    const missing = required.filter(key => !Object.hasOwn(prepared, key))
+    if (missing.length) {
+      const unknown = Object.keys(prepared).filter(key => !Object.hasOwn(properties, key))
+      const signature = Object.keys(properties).map(key => required.includes(key) ? key : key + '?').join(', ')
+      const extra = unknown.length ? ` Unknown: ${unknown.join(', ')}.` : ''
+      throw new Error(`${tool.name}: missing ${missing.join(', ')}.${extra} Expected: ${tool.name}({ ${signature} })`)
+    }
+  }
   return validateToolArguments(tool, { id: exec.callId, name: tool.name, arguments: prepared })
 }
 
