@@ -521,6 +521,12 @@ export class DelegationHub {
         lines.push(resolvedAdapter?.compactMcpBridge
           ? `- DSH host plugin tools (\`server: "${HOST_TOOLS_SERVER_NAME}"\` via \`dsh_mcp\`): current tool catalog arrives in \`<dsh-state source="dsh/host-tools">\`; inspect parameters with \`get_tool_schema\`, then call \`call_tool\`.`
           : `- DSH host plugin tools mounted on \`${HOST_TOOLS_SERVER_NAME}\`: current tool catalog arrives in \`<dsh-state source="dsh/host-tools">\`.`)
+        const hostTools = listForwardedMcpTools(this.ctx, HOST_TOOLS_SERVER_NAME, caller)
+        if (hostTools.some(tool => tool?.name === 'herdr')) {
+          lines.push(resolvedAdapter?.compactMcpBridge
+            ? '- Long-running background services, dev servers, or watched processes: prefer the `herdr` tool (`server: "dsh_tools"` via `dsh_mcp`) over CLI background/daemon shell commands so the user can observe live terminal output and stop processes directly.'
+            : '- Long-running background services, dev servers, or watched processes: prefer the `herdr` tool on `dsh_tools` over CLI background/daemon shell commands so the user can observe live terminal output and stop processes directly.')
+        }
       }
     }
     return lines.join('\n')

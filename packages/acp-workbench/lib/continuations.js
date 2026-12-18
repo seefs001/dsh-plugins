@@ -346,6 +346,10 @@ export function installContinuations(native, isRoute) {
       return
     }
     if (!supportsActiveSteering(native, active)) {
+      if (native.isDeferredWaiting?.(agent.id)) {
+        const detached = await native.detachDeferredForAgent?.(agent.id).catch(() => false)
+        if (detached) return
+      }
       interruptForSteer(agent, active, [message])
       return
     }
@@ -524,6 +528,13 @@ export function installContinuations(native, isRoute) {
       }
       if (unsteeredHuman.length) {
         for (const message of deferredNonHuman) agent.followup(message)
+        if (native.isDeferredWaiting?.(agent.id)) {
+          const detached = await native.detachDeferredForAgent?.(agent.id).catch(() => false)
+          if (detached) {
+            prependNextTurn(agent, unsteeredHuman)
+            return filterContextDecision(native, agent, turn, step, modelSelection.provider, { ...decision, messages: current })
+          }
+        }
         if (interruptForSteer(agent, active, unsteeredHuman, { alreadyClaimed: true })) {
           signal.throwIfAborted()
         } else {

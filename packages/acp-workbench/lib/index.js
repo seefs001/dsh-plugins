@@ -9,7 +9,7 @@ export const name = 'acp-workbench'
 export const inject = ['storageDomain', 'subprocess', 'webServer', 'connection', 'llm', 'agents', 'sessions', 'subagents', 'attachments']
 const BASE = '/acp-workbench'
 const SSE_COALESCE_MS = 250
-const USER_ONLY = new Set(['provider-save', 'provider-remove', 'diagnose', 'models', 'discover', 'usage', 'auth-login', 'auth-logout', 'respond', 'configure', 'native-stop', 'native-steer', 'native-reset', 'native-connect', 'native-discover', 'native-adopt', 'native-fork', 'native-command', 'native-set-option', 'native-set-context-policy'])
+const USER_ONLY = new Set(['provider-save', 'provider-remove', 'diagnose', 'models', 'discover', 'usage', 'auth-login', 'auth-logout', 'respond', 'configure', 'native-stop', 'native-detach', 'native-task-stop', 'native-task-dismiss', 'native-steer', 'native-reset', 'native-connect', 'native-discover', 'native-adopt', 'native-fork', 'native-command', 'native-set-option', 'native-set-context-policy'])
 
 function send(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -200,6 +200,10 @@ export async function apply(ctx, config = {}) {
           case 'native-connect': result = await native.connect(sessionId, op.externalId, op.route); break
           case 'native-command': result = await native.command(sessionId, op.command, op.arguments, op.externalId, op.commandStamp); break
           case 'native-stop': result = await native.stop(sessionId, op.externalId, op.stopId); break
+          case 'native-detach': result = await native.detach(sessionId, op.externalId); break
+          case 'native-task-stop': result = await native.stopTask(sessionId, op.externalId, op.itemId, op.mode); break
+          case 'native-task-dismiss': result = native.dismissTask(sessionId, op.externalId, op.itemId, op.allFinished); break
+          case 'native-task-output': result = await native.readTaskOutput(sessionId, op.externalId, op.itemId); break
           case 'native-steer': result = await native.steer(sessionId, op.text, op.externalId); break
           case 'native-reset': result = await native.reset(op.externalId); break
           case 'native-trace': result = native.trace(op); break

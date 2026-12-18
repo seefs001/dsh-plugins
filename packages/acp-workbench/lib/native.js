@@ -2869,6 +2869,27 @@ export class NativeAcp {
     }
   }
 
+  isDeferredWaiting(sessionId) {
+    const bindings = this.sessions(sessionId, false).filter(s => !s.native.retired && !s.archived)
+    for (const binding of bindings) {
+      const runtime = this.manager.runtimes.get(binding.id)
+      if (runtime && !runtime.closing && runtime.deferredEnd) return true
+    }
+    return false
+  }
+
+  async detachDeferredForAgent(sessionId) {
+    const bindings = this.sessions(sessionId, false).filter(s => !s.native.retired && !s.archived)
+    let detached = false
+    for (const binding of bindings) {
+      const runtime = this.manager.runtimes.get(binding.id)
+      if (runtime && !runtime.closing && runtime.deferredEnd) {
+        if (await this.manager.detachDeferred(binding)) detached = true
+      }
+    }
+    return detached
+  }
+
   pendingBackgroundWorkFor(sessionId) {
     const bindings = this.sessions(sessionId, false).filter(s => !s.native.retired && !s.archived)
     let backgroundCalls = 0
@@ -3230,7 +3251,7 @@ export class NativeAcp {
       const rest = await next()
       const active = this.active.has(sessionId) || this.sessions(sessionId, false).some(s => {
         const rt = this.manager.runtimes.get(s.id)
-        return rt && (rt.turnId || rt.interactions.size || s.state === 'starting')
+        return rt && (rt.turnId || rt.interactions.size || s.state === 'starting' || this.manager.hasRunningBackgroundTasks(rt))
       })
       return active ? [...rest, { kind: 'acp-session' }] : rest
     }))
@@ -3587,6 +3608,65 @@ export class NativeAcp {
     }
     applyLateCompactions(cached, this.manager.store, session, run)
     return { ...this.manager.overview(session), native: { ...session.native, runs: [run] }, rows: cached.rows }
+  }
+
+  resolveBoundSession(sessionId, externalId) {
+    const agent = this.ctx.agents.get(sessionId)
+    const selected = agent?.model.current() ?? null
+    const candidates = this.sessions(sessionId, false)
+    return externalId
+      ? candidates.find(s => s.id === externalId && !s.native.retired)
+      : candidates.findLast(s => s.native.route === selected?.provider && !s.native.retired) ?? candidates.findLast(s => !s.native.retired)
+  }
+
+  async detach(sessionId, externalId) {
+    const session = this.resolveBoundSession(sessionId, externalId)
+    if (!session) throw new Error('No active external ACP session is bound to this conversation')
+    const detached = await this.manager.detachDeferred(session)
+    return { detached, snapshot: this.snapshot(sessionId) }
+  }
+
+  async stopTask(sessionId, externalId, itemId, mode = 'auto') {
+    if (typeof itemId !== 'string' || !itemId.trim()) throw new Error('A background task id is required')
+    const session = this.resolveBoundSession(sessionId, externalId)
+    if (!session) throw new Error('No active external ACP session is bound to this conversation')
+    const res = await this.manager.stopBackgroundTask(session, itemId, { mode })
+    if (res.method === 'turn-cancel') {
+      const agent = this.ctx.agents.get(sessionId)
+      if (!agent) throw new Error('The native DSH agent is not active')
+      await agent.cancel({ kind: 'user' })
+      return { stopped: true, method: 'turn-cancel', snapshot: this.snapshot(sessionId) }
+    }
+    if (res.method === 'agent-kill') {
+      const agent = await this.openAgent(sessionId)
+      const prompt = res.adapterId === 'antigravity'
+        ? `Stop background task \`${res.taskId}\` now with \`manage_task({ Action: "kill", TaskId: "${res.taskId}" })\` (or check its status first if already finished) and report the brief result.`
+        : res.adapterId === 'claude-code'
+          ? `Stop background task \`${res.taskId}\` now using \`TaskStop\` and report the brief result.`
+          : `Stop background task \`${res.taskId}\` now and report its final status.`
+      agent.followup({
+        id: randomUUID(),
+        role: 'user',
+        source: { kind: 'acp-delivery', form: 'notice', summary: `Stop background task ${res.taskId}` },
+        content: [{ type: 'text', text: prompt }],
+      })
+      return { stopped: true, method: 'agent-kill', taskId: res.taskId, snapshot: this.snapshot(sessionId) }
+    }
+    return { ...res, snapshot: this.snapshot(sessionId) }
+  }
+
+  dismissTask(sessionId, externalId, itemId, allFinished = false) {
+    const session = this.resolveBoundSession(sessionId, externalId)
+    if (!session) return { dismissed: false, snapshot: this.snapshot(sessionId) }
+    const dismissed = this.manager.dismissBackgroundTask(session, { itemId, allFinished: Boolean(allFinished) })
+    return { dismissed, snapshot: this.snapshot(sessionId) }
+  }
+
+  async readTaskOutput(sessionId, externalId, itemId) {
+    if (typeof itemId !== 'string' || !itemId.trim()) throw new Error('A background task id is required')
+    const session = this.resolveBoundSession(sessionId, externalId)
+    if (!session) throw new Error('No active external ACP session is bound to this conversation')
+    return this.manager.readBackgroundTaskOutput(session, itemId)
   }
 
   async stop(sessionId, externalId, stopId) {

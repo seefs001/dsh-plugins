@@ -26,7 +26,7 @@ import {
 import { rememberNotice } from './notices.js'
 import { formFields, formResponse, sanitizeFormResult, urlElicitation, urlResponse } from './forms.js'
 import { activityOf, formatErrorMessage } from './activity.js'
-import { agySubagentIdOf, anchorCompaction, cliParentOf } from './trace.js'
+import { agySubagentIdOf, anchorCompaction, cliParentOf, recordAgySubagentLaunch, resolveAgyParent } from './trace.js'
 import { defaultProviders, resolveProviderTemplates } from './templates.js'
 import {
   isDshFsDiskEnabled,
@@ -97,10 +97,14 @@ const MAX_BACKGROUND_TASKS = 40
 const MAX_TASK_LABEL_CHARS = 200
 const MAX_TASK_COMMAND_CHARS = 2_000
 const MAX_TASK_OUTPUT_CHARS = 16_384
+const DETACHED_WAKEUP_SETTLE_MS = 1_500
+const MAX_DETACHED_WAKEUP_CHARS = 8_192
 const COMMAND_TOOL_NAMES = new Set(['run_command', 'Bash', 'PowerShell', 'Shell', 'exec_command', 'run_terminal_command'])
 const SUBAGENT_TOOL_NAMES = new Set(['invoke_subagent', 'Agent', 'Task', 'task'])
 const IMMEDIATE_BACKGROUND_NAMES = new Set(['schedule', 'run_workflow', 'invoke_subagent'])
-const BG_TASK_ID_RE = /task id:\s*([^\s\r\n]+)/iu
+const BG_TASK_ID_RE = /(?:task id|background(?:\s+task)?\s+with\s+id)[:\s]+([^\s.,;\r\n]+)/iu
+const BG_RUNNING_RE = /\b(?:running\s+(?:as\s+a\s+)?(?:in\s+(?:the\s+)?)?background|background\s+task\s+with\s+task\s+id|started\s+in\s+(?:the\s+)?background)\b/iu
+const BG_OUTPUT_FILE_RE = /(?:output(?:\s+is\s+being\s+written)?\s+to|output\s+file|log\s+file)[:\s]+((?:\/|[A-Za-z]:\\)[^\s"'`\r\n]+)/iu
 const EXIT_CODE_RE = /^Command exited with code (\d+)\./mu
 
 function sanitizeCommands(rawList) {
@@ -207,15 +211,17 @@ function taskKindOf(update, input, name) {
   if (name === 'schedule') return 'schedule'
   if (name === 'run_workflow') return 'workflow'
   if (SUBAGENT_TOOL_NAMES.has(name)) return 'subagent'
-  if (COMMAND_TOOL_NAMES.has(name) || (!isMcpToolName(name) && update?.kind === 'execute')) return 'command'
+  if (isMcpToolName(name)) return 'mcp'
+  if (COMMAND_TOOL_NAMES.has(name) || update?.kind === 'execute') return 'command'
   return 'task'
 }
 
 function isTrackableBackgroundCandidate(update, input, name) {
-  if (name === 'manage_task') return false
+  if (name === 'manage_task' || name === 'TaskStop' || name === 'manage_subagents') return false
   if (isDaemonToolCall(update) || input?.run_in_background === true || input?.is_background === true) return true
   if (IMMEDIATE_BACKGROUND_NAMES.has(name)) return true
-  if (COMMAND_TOOL_NAMES.has(name) || (!isMcpToolName(name) && update?.kind === 'execute')) return true
+  if (isMcpToolName(name)) return true
+  if (COMMAND_TOOL_NAMES.has(name) || update?.kind === 'execute') return true
   return false
 }
 
@@ -232,6 +238,9 @@ function taskLabelOf(update, input, name) {
     raw = firstNonEmptyString(input?.Prompt, input?.CronExpression, timer, update?.title, name)
   } else if (name === 'run_workflow') {
     raw = firstNonEmptyString(input?.Description, input?.ScriptPath, update?.title, name)
+  } else if (isMcpToolName(name)) {
+    const mcpPair = [firstNonEmptyString(input?.ServerName, input?.server), firstNonEmptyString(input?.ToolName, input?.tool)].filter(Boolean).join(' / ')
+    raw = firstNonEmptyString(input?.description, input?.toolSummary, mcpPair, update?.title, name)
   } else {
     raw = firstNonEmptyString(input?.toolSummary, input?.description, input?.CommandLine, input?.command, update?.title, name)
   }
@@ -246,6 +255,9 @@ function taskCommandOf(update, input, name, label) {
     raw = firstNonEmptyString(input?.Prompt, input?.CronExpression, update?.title, label)
   } else if (name === 'run_workflow') {
     raw = firstNonEmptyString(input?.Description, input?.ScriptPath, update?.title, label)
+  } else if (isMcpToolName(name)) {
+    const mcpPair = [firstNonEmptyString(input?.ServerName, input?.server), firstNonEmptyString(input?.ToolName, input?.tool)].filter(Boolean).join(' / ')
+    raw = firstNonEmptyString(input?.description, mcpPair, update?.title, label)
   } else {
     const startCmd = extractToolStartInput(update)?.command
     raw = firstNonEmptyString(input?.CommandLine, input?.command, startCmd, update?.title, label)
@@ -253,7 +265,41 @@ function taskCommandOf(update, input, name, label) {
   return clipTaskText(raw || label, MAX_TASK_COMMAND_CHARS)
 }
 
-function serializeBackgroundTask(entry) {
+function taskIdOf(update, outputText) {
+  const raw = update?.rawOutput
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const direct = firstNonEmptyString(raw.backgroundTaskId, raw.background_task_id, raw.task_id, raw.taskId)
+    if (direct) return direct
+  }
+  if (typeof update?.asyncTaskId === 'string' && update.asyncTaskId.trim()) return update.asyncTaskId.trim()
+  const match = outputText ? BG_TASK_ID_RE.exec(outputText) : null
+  return match ? match[1] : ''
+}
+
+function taskOutputFileOf(update, outputText) {
+  if (typeof update?.outputFilePath === 'string' && update.outputFilePath.trim()) return update.outputFilePath.trim()
+  const raw = update?.rawOutput
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const direct = firstNonEmptyString(raw.output_file, raw.outputFilePath, raw.outputFile, raw.log_file, raw.logFile)
+    if (direct) return direct
+  }
+  const match = outputText ? BG_OUTPUT_FILE_RE.exec(outputText) : null
+  return match ? match[1].replace(/[.,;)]+$/u, '') : ''
+}
+
+function taskTerminalRefOf(update) {
+  if (update?._meta?.terminal_info?.terminal_id) return true
+  return Array.isArray(update?.content) && update.content.some(block => block?.type === 'terminal' && typeof block.terminalId === 'string' && block.terminalId)
+}
+
+function stopStrategyOf(entry, runtime) {
+  if (entry.asyncTaskId && entry.canStop) return 'rpc'
+  if (runtime?.turnId && runtime.turnId === entry.turnId && !runtime.deferredEnd) return 'turn-cancel'
+  if (entry.taskId && (runtime?.adapter?.id === 'antigravity' || runtime?.adapter?.id === 'claude-code')) return 'agent-command'
+  return 'reconnect'
+}
+
+function serializeBackgroundTask(entry, runtime = null) {
   return {
     id: entry.id,
     toolCallId: entry.toolCallId,
@@ -270,6 +316,17 @@ function serializeBackgroundTask(entry) {
     output: entry.output,
     outputTruncated: entry.outputTruncated,
     turnId: entry.turnId,
+    lastActivityAt: entry.lastActivityAt ?? entry.startedAt,
+    outputFilePath: entry.outputFilePath ?? null,
+    asyncTaskId: entry.asyncTaskId ?? null,
+    canStop: Boolean(entry.asyncTaskId && entry.canStop),
+    stopStrategy: stopStrategyOf(entry, runtime),
+    detached: Boolean(entry.detached),
+    subActivity: entry.subActivity ?? null,
+    subCallCount: entry.subCallCount ?? 0,
+    awaitingWakeup: Boolean(runtime?.deferredEnd && runtime.openBackgroundCalls?.has(entry.toolCallId)),
+    uncertainStop: Boolean(entry.uncertainStop),
+    wakeupSummary: entry.wakeupSummary ?? null,
   }
 }
 
@@ -435,6 +492,8 @@ export class Workbench {
     hostBridgePromptFor,
     onInteractionOpen,
     onInteractionClose,
+    onBackgroundTaskSettled,
+    onDetachedWakeup,
     asyncWakeup,
     backgroundTaskPromoteMs,
     idleDisconnectMs,
@@ -454,6 +513,8 @@ export class Workbench {
     this.hostBridgePromptFor = hostBridgePromptFor
     this.onInteractionOpen = onInteractionOpen
     this.onInteractionClose = onInteractionClose
+    this.onBackgroundTaskSettled = onBackgroundTaskSettled
+    this.onDetachedWakeup = onDetachedWakeup
     this.agyVersionCache = new Map()
     this.agyVersionInFlight = new Map()
     this.asyncWakeupSettleMs = asyncWakeup?.settleMs ?? ASYNC_WAKEUP_SETTLE_MS
@@ -666,12 +727,28 @@ export class Workbench {
     }
   }
 
+  hasRunningBackgroundTasks(runtime) {
+    if (!runtime || runtime.closing || !runtime.backgroundTasks?.size) return false
+    for (const entry of runtime.backgroundTasks.values()) {
+      if (entry.visible && (entry.status === 'running' || entry.status === 'stopping')) return true
+    }
+    return false
+  }
+
+  hasDetachedBackgroundTasks(runtime) {
+    if (!runtime || runtime.closing || !runtime.backgroundTasks?.size) return false
+    for (const entry of runtime.backgroundTasks.values()) {
+      if (entry.detached) return true
+    }
+    return false
+  }
+
   backgroundTasksOf(session) {
     const runtime = this.runtimes.get(session.id)
     if (!runtime || runtime.closing || !runtime.backgroundTasks?.size) return []
     const items = []
     for (const entry of runtime.backgroundTasks.values()) {
-      if (entry.visible) items.push(serializeBackgroundTask(entry))
+      if (entry.visible) items.push(serializeBackgroundTask(entry, runtime))
     }
     return items
   }
@@ -688,7 +765,9 @@ export class Workbench {
             : item.public)
       : []
     const retryStatus = runtime && !runtime.closing && runtime.turnId ? (runtime.retryStatus ?? null) : null
-    return { ...summary(session, runtime), interactions, backgroundTasks: this.backgroundTasksOf(session), retryStatus }
+    const deferredEnd = Boolean(runtime && !runtime.closing && runtime.deferredEnd)
+    const deferredSince = deferredEnd ? (runtime.deferredEnd.startedAt ?? null) : null
+    return { ...summary(session, runtime), interactions, backgroundTasks: this.backgroundTasksOf(session), retryStatus, deferredEnd, deferredSince }
   }
 
   pendingInteractionsSnapshot() {
@@ -788,6 +867,7 @@ export class Workbench {
     if (!session || !runtime || runtime.closing || runtime.shutdown) return false
     if ((this.idleLeases.get(session.id) ?? 0) > 0) return false
     if (session.state !== 'idle' || runtime.turnId || runtime.interactions.size > 0) return false
+    if (this.hasRunningBackgroundTasks(runtime)) return false
     if (!session.remoteId) return false
     return Boolean(session.capabilities?.sessionCapabilities?.resume || session.capabilities?.loadSession)
   }
@@ -1713,7 +1793,7 @@ export class Workbench {
     this.lastCloseReasons.delete(session.id)
     const provider = structuredClone(this.provider(session.providerId))
     const preAdapter = resolveAdapter({ providerId: provider.id, command: provider.command })
-    const runtime = { generation: randomUUID(), connection: null, interactions: new Map(), closing: false, closeReason: null, replaying: !!session.remoteId, turnId: null, adapter: null, retryStatus: null, retryPollTimer: null, retryPollBusy: false, agyLogPath: null, agyLogOffset: 0, agyLogRemainder: '' }
+    const runtime = { generation: randomUUID(), connection: null, interactions: new Map(), closing: false, closeReason: null, replaying: !!session.remoteId, turnId: null, adapter: null, retryStatus: null, retryPollTimer: null, retryPollBusy: false, agyLogPath: null, agyLogOffset: 0, agyLogRemainder: '', agySubagentLaunches: [], agySubagentParents: new Map(), detachedWakeup: null }
     runtime.spawnReady = new Promise(resolve => { runtime.releaseSpawn = resolve })
     this.runtimes.set(session.id, runtime)
     session.lastError = null
@@ -2018,8 +2098,18 @@ export class Workbench {
       if (update.sessionUpdate === 'tool_call') starts.set(callId, starts.has(callId) ? null : { seq: event.seq, parent })
       else if (update.sessionUpdate === 'tool_call_update' && parent && starts.has(callId) && starts.get(callId)?.parent !== parent) starts.set(callId, null)
     }
-    if (!runtime.replaying && topLevel && !agySubagentIdOf(update) && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')) {
-      this.trackBackgroundTask(session, runtime, update, event.at)
+    if (!runtime.replaying && (update.sessionUpdate === 'async_task_spawned' || update.sessionUpdate === 'async_task_progress' || update.sessionUpdate === 'async_task_state_update')) {
+      this.trackAsyncTask(session, runtime, update, event?.at)
+    }
+    if (!runtime.replaying && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')) {
+      if (topLevel && !agySubagentIdOf(update)) {
+        this.trackBackgroundTask(session, runtime, update, event?.at)
+      } else {
+        this.trackSubagentTaskActivity(session, runtime, update, event?.at)
+      }
+    }
+    if (!runtime.replaying && !runtime.turnId && topLevel && update.sessionUpdate === 'agent_message_chunk' && this.hasDetachedBackgroundTasks(runtime)) {
+      this.bufferDetachedWakeup(session, runtime, update)
     }
     if (!runtime.replaying && runtime.turnId && topLevel && runtime.adapter?.inlineTurnErrors) {
       if (update.sessionUpdate === 'agent_message_chunk') {
@@ -2240,6 +2330,61 @@ export class Workbench {
     this.changed(session.id)
   }
 
+  clearDetachedWakeup(runtime) {
+    if (!runtime?.detachedWakeup) return
+    clearTimeout(runtime.detachedWakeup.timer)
+    runtime.detachedWakeup = null
+  }
+
+  bufferDetachedWakeup(session, runtime, update) {
+    const content = update?.content
+    const text = content?.type === 'text' && typeof content.text === 'string' ? content.text : ''
+    if (!text) return
+    const state = (runtime.detachedWakeup ??= { text: '', timer: null })
+    if (state.text.length < MAX_DETACHED_WAKEUP_CHARS) {
+      state.text = `${state.text}${text}`.slice(0, MAX_DETACHED_WAKEUP_CHARS)
+    }
+    clearTimeout(state.timer)
+    state.timer = setTimeout(() => {
+      if (!this.isCurrent(session, runtime) || runtime.turnId || runtime.detachedWakeup !== state) return
+      const payload = state.text.trim()
+      runtime.detachedWakeup = null
+      if (!payload) return
+      const map = runtime.backgroundTasks
+      if (map?.size) {
+        let target = null
+        for (const entry of map.values()) {
+          if (entry.detached) target = entry
+        }
+        if (target) {
+          target.wakeupSummary = clipTaskText(payload, 2_000)
+          target.lastActivityAt = Date.now()
+          this.changed(session.id, undefined, { immediate: true })
+        }
+      }
+      try { this.onDetachedWakeup?.({ session, text: payload }) } catch {}
+    }, DETACHED_WAKEUP_SETTLE_MS)
+    state.timer.unref?.()
+  }
+
+  applyTaskStreamOutput(entry, update) {
+    const meta = update?._meta
+    const delta = meta?.terminal_output_delta
+    if (delta && typeof delta.data === 'string' && delta.data) {
+      const combined = (entry.output || '') + delta.data
+      entry.outputTruncated = entry.outputTruncated || combined.length > MAX_TASK_OUTPUT_CHARS
+      entry.output = clipTaskText(combined, MAX_TASK_OUTPUT_CHARS, true)
+      return true
+    }
+    const packet = meta?.terminal_output
+    if (packet && typeof packet.data === 'string' && packet.data) {
+      entry.outputTruncated = packet.data.length > MAX_TASK_OUTPUT_CHARS
+      entry.output = clipTaskText(packet.data, MAX_TASK_OUTPUT_CHARS, true)
+      return true
+    }
+    return false
+  }
+
   promoteOpenBackgroundTasks(session, runtime) {
     const open = runtime?.openBackgroundCalls
     if (!open?.size) return
@@ -2264,10 +2409,19 @@ export class Workbench {
           isDaemon: isDaemonToolCall(meta.update),
           taskId: null,
           startedAt: meta.startedAt,
+          lastActivityAt: meta.startedAt,
           finishedAt: null,
           exitCode: null,
           output: '',
           outputTruncated: false,
+          outputFilePath: null,
+          asyncTaskId: null,
+          canStop: false,
+          detached: false,
+          subActivity: null,
+          subCallCount: 0,
+          uncertainStop: false,
+          wakeupSummary: null,
           turnId: runtime.turnId ?? null,
           visible: true,
           promoteTimer: null,
@@ -2286,11 +2440,12 @@ export class Workbench {
     if (dirty) this.changed(session.id)
   }
 
-  settleTurnBackgroundTasks(runtime, turnId, status) {
+  settleTurnBackgroundTasks(runtime, turnId, status, { uncertain = false } = {}) {
     if (!runtime?.backgroundTasks || !turnId) return
     const finishedAt = Date.now()
     for (const [callId, entry] of runtime.backgroundTasks) {
-      if (entry.turnId !== turnId || entry.status !== 'running' || entry.isDaemon) continue
+      if (entry.turnId !== turnId || (entry.status !== 'running' && entry.status !== 'stopping')) continue
+      if (entry.isDaemon || entry.detached || entry.asyncTaskId) continue
       clearTimeout(entry.promoteTimer)
       entry.promoteTimer = null
       if (!entry.visible) {
@@ -2298,9 +2453,125 @@ export class Workbench {
       } else {
         entry.status = status
         entry.finishedAt = finishedAt
+        entry.lastActivityAt = finishedAt
+        if (uncertain && status === 'cancelled') entry.uncertainStop = true
       }
     }
     this.trimBackgroundTasks(runtime)
+  }
+
+  trackSubagentTaskActivity(session, runtime, update, eventAt) {
+    const map = runtime?.backgroundTasks
+    if (!map?.size) return
+    const parentId = cliParentOf(update) ?? resolveAgyParent(runtime.agySubagentLaunches ?? [], runtime.agySubagentParents ?? new Map(), agySubagentIdOf(update))
+    if (!parentId) return
+    const entry = map.get(parentId)
+    if (!entry || (entry.status !== 'running' && entry.status !== 'stopping')) return
+    const ts = Date.parse(eventAt) || Date.now()
+    entry.lastActivityAt = ts
+    if (update.sessionUpdate === 'tool_call') entry.subCallCount = (entry.subCallCount ?? 0) + 1
+    const childName = taskToolNameOf(update)
+    const childInput = taskInputOf(update)
+    const detail = firstTaskLine(firstNonEmptyString(
+      update.title,
+      childInput?.toolSummary,
+      childInput?.description,
+      childInput?.CommandLine,
+      childInput?.command,
+      childInput?.Path,
+      childInput?.path,
+      childName,
+    ), 96)
+    if (detail) entry.subActivity = detail
+    if (entry.visible) this.notifyStream(session.id, 1_000)
+  }
+
+  trackAsyncTask(session, runtime, update, eventAt) {
+    const asyncTaskId = typeof update?.asyncTaskId === 'string' && update.asyncTaskId.trim() ? update.asyncTaskId.trim() : ''
+    if (!asyncTaskId) return
+    const ts = Date.parse(eventAt) || Date.now()
+    const map = (runtime.backgroundTasks ??= new Map())
+    let entry = null
+    if (typeof update.toolCallId === 'string' && update.toolCallId) {
+      entry = map.get(update.toolCallId) ?? null
+    }
+    if (!entry) {
+      for (const candidate of map.values()) {
+        if (candidate.asyncTaskId === asyncTaskId || candidate.taskId === asyncTaskId) {
+          entry = candidate
+          break
+        }
+      }
+    }
+    if (!entry) {
+      const id = (typeof update.toolCallId === 'string' && update.toolCallId) ? update.toolCallId : `async:${asyncTaskId}`
+      const taskType = typeof update.taskType === 'string' ? update.taskType.toLowerCase() : ''
+      const kind = taskType.includes('agent') ? 'subagent' : taskType.includes('bash') || taskType.includes('shell') ? 'command' : 'task'
+      const label = firstTaskLine(firstNonEmptyString(update.name, update.description, asyncTaskId)) || asyncTaskId
+      entry = {
+        id,
+        toolCallId: typeof update.toolCallId === 'string' && update.toolCallId ? update.toolCallId : id,
+        name: update.name || taskType || 'async_task',
+        kind,
+        label,
+        command: clipTaskText(firstNonEmptyString(update.description, update.name, asyncTaskId), MAX_TASK_COMMAND_CHARS),
+        status: 'running',
+        isDaemon: false,
+        taskId: asyncTaskId,
+        startedAt: ts,
+        lastActivityAt: ts,
+        finishedAt: null,
+        exitCode: null,
+        output: '',
+        outputTruncated: false,
+        outputFilePath: typeof update.outputFilePath === 'string' && update.outputFilePath.trim() ? update.outputFilePath.trim() : null,
+        asyncTaskId,
+        canStop: Boolean(update.canStop),
+        detached: false,
+        subActivity: null,
+        subCallCount: 0,
+        uncertainStop: false,
+        wakeupSummary: null,
+        turnId: runtime.turnId ?? null,
+        visible: true,
+        promoteTimer: null,
+      }
+      map.set(id, entry)
+      this.changed(session.id, undefined, { immediate: true })
+    } else {
+      entry.asyncTaskId = asyncTaskId
+      if (!entry.taskId) entry.taskId = asyncTaskId
+      if (typeof update.canStop === 'boolean') entry.canStop = update.canStop
+      if (typeof update.outputFilePath === 'string' && update.outputFilePath.trim()) entry.outputFilePath = update.outputFilePath.trim()
+      entry.lastActivityAt = ts
+      if (!entry.visible) {
+        clearTimeout(entry.promoteTimer)
+        entry.promoteTimer = null
+        entry.visible = true
+      }
+    }
+    if (update.sessionUpdate === 'async_task_progress') {
+      const step = firstTaskLine(firstNonEmptyString(update.summary, update.lastToolName, update.description), 96)
+      if (step) entry.subActivity = step
+      this.notifyStream(session.id, 1_000)
+      return
+    }
+    if (update.sessionUpdate === 'async_task_state_update') {
+      const next = update.state
+      if (next === 'completed' || next === 'failed' || next === 'stopped') {
+        entry.status = next === 'failed' ? 'failed' : next === 'stopped' ? 'cancelled' : 'completed'
+        entry.finishedAt = ts
+        if (typeof update.summary === 'string' && update.summary.trim() && !entry.output) {
+          entry.output = clipTaskText(update.summary.trim(), MAX_TASK_OUTPUT_CHARS, true)
+        }
+        this.trimBackgroundTasks(runtime)
+        this.changed(session.id, undefined, { immediate: true })
+        if (session.state === 'idle') this.scheduleIdleReap(session)
+      } else if (next === 'running') {
+        entry.status = 'running'
+        this.notifyStream(session.id, 1_000)
+      }
+    }
   }
 
   trackBackgroundTask(session, runtime, update, eventAt) {
@@ -2310,23 +2581,45 @@ export class Workbench {
     const input = taskInputOf(update)
     const name = taskToolNameOf(update)
     const terminal = update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled'
+    const termExit = update?._meta?.terminal_exit
+    const hasTerminalExit = Boolean(termExit && (!termExit.terminal_id || termExit.terminal_id === callId))
     const outputText = taskOutputTextOf(update)
     const map = (runtime.backgroundTasks ??= new Map())
+    if (name === 'invoke_subagent') recordAgySubagentLaunch(runtime.agySubagentLaunches ??= [], update)
 
-    if (name === 'manage_task' && terminal) {
-      const action = firstNonEmptyString(input?.Action, input?.action).toLowerCase()
-      const taskId = firstNonEmptyString(input?.TaskId, input?.taskId, input?.job_id)
+    if ((name === 'manage_task' || name === 'TaskStop' || name === 'manage_subagents') && terminal) {
+      const action = name === 'TaskStop' ? 'kill' : firstNonEmptyString(input?.Action, input?.action).toLowerCase()
+      const taskId = firstNonEmptyString(input?.TaskId, input?.taskId, input?.task_id, input?.job_id)
+      let mutated = false
       if (action === 'kill' && taskId) {
         for (const entry of map.values()) {
-          if (entry.taskId === taskId && entry.status === 'running') {
+          if (entry.taskId === taskId && (entry.status === 'running' || entry.status === 'stopping')) {
             clearTimeout(entry.promoteTimer)
             entry.promoteTimer = null
             entry.status = 'cancelled'
             entry.finishedAt = ts
+            entry.lastActivityAt = ts
             entry.visible = true
-            this.trimBackgroundTasks(runtime)
+            mutated = true
           }
         }
+      } else if (name === 'manage_subagents' && action === 'kill_all') {
+        for (const entry of map.values()) {
+          if (entry.kind === 'subagent' && (entry.status === 'running' || entry.status === 'stopping')) {
+            clearTimeout(entry.promoteTimer)
+            entry.promoteTimer = null
+            entry.status = 'cancelled'
+            entry.finishedAt = ts
+            entry.lastActivityAt = ts
+            entry.visible = true
+            mutated = true
+          }
+        }
+      }
+      if (mutated) {
+        this.trimBackgroundTasks(runtime)
+        this.changed(session.id, undefined, { immediate: true })
+        if (session.state === 'idle') this.scheduleIdleReap(session)
       }
       return
     }
@@ -2346,7 +2639,7 @@ export class Workbench {
     if (!entry) {
       if (!isTrackableBackgroundCandidate(update, input, name)) return
       const immediate = isImmediateBackgroundTask(update, input, name) || Boolean(runtime.deferredEnd)
-      if (terminal && !immediate) return
+      if (terminal && !immediate && !BG_RUNNING_RE.test(outputText)) return
       const resolvedName = name || update.kind || 'task'
       const label = taskLabelOf(update, input, resolvedName)
       entry = {
@@ -2360,15 +2653,24 @@ export class Workbench {
         isDaemon: isDaemonToolCall(update),
         taskId: null,
         startedAt: ts,
+        lastActivityAt: ts,
         finishedAt: null,
         exitCode: null,
         output: '',
         outputTruncated: false,
+        outputFilePath: null,
+        asyncTaskId: null,
+        canStop: false,
+        detached: false,
+        subActivity: null,
+        subCallCount: 0,
+        uncertainStop: false,
+        wakeupSummary: null,
         turnId: runtime.turnId ?? null,
-        visible: immediate,
+        visible: immediate || BG_RUNNING_RE.test(outputText),
         promoteTimer: null,
       }
-      if (!immediate && !terminal) {
+      if (!entry.visible && !terminal) {
         const rawWait = typeof input?.WaitMsBeforeAsync === 'number' && Number.isFinite(input.WaitMsBeforeAsync)
           ? input.WaitMsBeforeAsync
           : this.backgroundTaskPromoteMs
@@ -2382,6 +2684,7 @@ export class Workbench {
       }
       map.set(callId, entry)
     } else {
+      entry.lastActivityAt = ts
       const resolvedName = name || entry.name
       if (name && entry.name !== name) entry.name = name
       if (input || update.title) {
@@ -2398,18 +2701,69 @@ export class Workbench {
       }
     }
 
-    const bgMatch = outputText ? BG_TASK_ID_RE.exec(outputText) : null
-    if (bgMatch) entry.taskId = bgMatch[1]
+    const foundTaskId = taskIdOf(update, outputText)
+    if (foundTaskId) entry.taskId = foundTaskId
+    const foundOutputFile = taskOutputFileOf(update, outputText)
+    if (foundOutputFile) entry.outputFilePath = foundOutputFile
+    if (taskTerminalRefOf(update)) entry.hasTerminalRef = true
+
+    const streamed = this.applyTaskStreamOutput(entry, update)
+    if (!terminal && !streamed && outputText) {
+      entry.outputTruncated = outputText.length > MAX_TASK_OUTPUT_CHARS
+      entry.output = clipTaskText(outputText, MAX_TASK_OUTPUT_CHARS, true)
+      if (entry.visible) this.notifyStream(session.id, 1_000)
+    } else if (streamed && entry.visible) {
+      this.notifyStream(session.id, 1_000)
+    }
+
+    if (hasTerminalExit && (entry.status === 'running' || entry.status === 'stopping')) {
+      clearTimeout(entry.promoteTimer)
+      entry.promoteTimer = null
+      if (outputText && !streamed) {
+        entry.outputTruncated = outputText.length > MAX_TASK_OUTPUT_CHARS
+        entry.output = clipTaskText(outputText, MAX_TASK_OUTPUT_CHARS, true)
+      }
+      if (Number.isInteger(termExit.exit_code)) entry.exitCode = termExit.exit_code
+      else {
+        const parsedExit = taskExitCodeOf(update, outputText)
+        if (parsedExit !== null) entry.exitCode = parsedExit
+      }
+      entry.status = update.status === 'cancelled'
+        ? 'cancelled'
+        : update.status === 'failed' || (Number.isInteger(entry.exitCode) && entry.exitCode !== 0)
+          ? 'failed'
+          : 'completed'
+      entry.finishedAt = ts
+      if (entry.visible) {
+        this.trimBackgroundTasks(runtime)
+        this.changed(session.id, undefined, { immediate: true })
+        if (entry.detached && !runtime.turnId) {
+          try { this.onBackgroundTaskSettled?.({ session, task: serializeBackgroundTask(entry, runtime) }) } catch {}
+        }
+        if (session.state === 'idle') this.scheduleIdleReap(session)
+      } else {
+        map.delete(callId)
+      }
+      return
+    }
 
     if (terminal) {
       clearTimeout(entry.promoteTimer)
       entry.promoteTimer = null
-      if (entry.isDaemon && update.status === 'completed' && entry.taskId) {
+      const backgroundedLaunch = update.status === 'completed'
+        && !hasTerminalExit
+        && (
+          (entry.isDaemon && Boolean(entry.taskId))
+          || ((input?.run_in_background === true || input?.is_background === true || BG_RUNNING_RE.test(outputText))
+            && Boolean(entry.taskId || entry.outputFilePath || entry.hasTerminalRef))
+        )
+      if (backgroundedLaunch) {
         entry.visible = true
-        if (outputText) {
+        if (outputText && !streamed) {
           entry.outputTruncated = outputText.length > MAX_TASK_OUTPUT_CHARS
           entry.output = clipTaskText(outputText, MAX_TASK_OUTPUT_CHARS, true)
         }
+        this.changed(session.id, undefined, { immediate: true })
         return
       }
       if (!entry.visible) {
@@ -2418,13 +2772,171 @@ export class Workbench {
       }
       entry.status = update.status === 'failed' ? 'failed' : update.status === 'cancelled' ? 'cancelled' : 'completed'
       entry.finishedAt = ts
-      if (outputText) {
+      if (outputText && !streamed) {
         entry.outputTruncated = outputText.length > MAX_TASK_OUTPUT_CHARS
         entry.output = clipTaskText(outputText, MAX_TASK_OUTPUT_CHARS, true)
       }
       const exitCode = taskExitCodeOf(update, outputText)
       if (exitCode !== null) entry.exitCode = exitCode
       this.trimBackgroundTasks(runtime)
+      this.changed(session.id, undefined, { immediate: true })
+      if (entry.detached && !runtime.turnId) {
+        try { this.onBackgroundTaskSettled?.({ session, task: serializeBackgroundTask(entry, runtime) }) } catch {}
+      }
+      if (session.state === 'idle') this.scheduleIdleReap(session)
+    }
+  }
+
+  async detachDeferred(session) {
+    const runtime = this.runtimes.get(session.id)
+    if (!runtime || runtime.closing || runtime.canceling || !runtime.deferredEnd) return false
+    const deferred = runtime.deferredEnd
+    const open = runtime.openBackgroundCalls
+    const detachedIds = []
+    if (open?.size) {
+      this.promoteOpenBackgroundTasks(session, runtime)
+      for (const callId of open) {
+        const entry = runtime.backgroundTasks?.get(callId)
+        if (entry && (entry.status === 'running' || entry.status === 'stopping')) {
+          entry.detached = true
+          entry.visible = true
+          detachedIds.push(callId)
+        }
+      }
+    }
+    this.record(session, 'turn-detached', { turnId: deferred.turnId, openCalls: detachedIds })
+    await deferred.finish(deferred.result)
+    this.changed(session.id, undefined, { immediate: true })
+    return true
+  }
+
+  async stopBackgroundTask(session, itemId, { mode = 'auto' } = {}) {
+    const runtime = this.runtimes.get(session.id)
+    if (!runtime || runtime.closing) throw new Error('ACP session is not connected')
+    const entry = runtime.backgroundTasks?.get(itemId)
+    if (!entry) throw new Error('Background task no longer exists')
+    if (entry.status !== 'running' && entry.status !== 'stopping') {
+      return { stopped: true, method: 'already-settled' }
+    }
+    if (mode === 'reconnect') {
+      for (const item of runtime.backgroundTasks.values()) {
+        if (item.status === 'running' || item.status === 'stopping') {
+          item.status = 'cancelled'
+          item.finishedAt = Date.now()
+          item.uncertainStop = false
+        }
+      }
+      await this.disconnect(session, 'user-stop-background')
+      return { stopped: true, method: 'reconnect' }
+    }
+    if (entry.asyncTaskId && entry.canStop && (mode === 'auto' || mode === 'rpc')) {
+      entry.status = 'stopping'
+      entry.lastActivityAt = Date.now()
+      this.changed(session.id, undefined, { immediate: true })
+      const res = await runtime.connection.request('_session/async_task/stop', {
+        sessionId: session.remoteId,
+        asyncTaskId: entry.asyncTaskId,
+      }, 15_000)
+      if (!this.isCurrent(session, runtime)) return { stopped: true, method: 'rpc' }
+      if (res?.stopped !== false) {
+        entry.status = 'cancelled'
+        entry.finishedAt = Date.now()
+        entry.lastActivityAt = entry.finishedAt
+        this.trimBackgroundTasks(runtime)
+        this.changed(session.id, undefined, { immediate: true })
+        if (session.state === 'idle') this.scheduleIdleReap(session)
+        return { stopped: true, method: 'rpc' }
+      }
+      entry.status = 'running'
+      this.changed(session.id, undefined, { immediate: true })
+      throw new Error('External CLI declined to stop this task')
+    }
+    if (mode === 'agent' || (mode === 'auto' && entry.taskId && (!runtime.turnId || runtime.deferredEnd))) {
+      if (!entry.taskId) throw new Error('This background task has no CLI task ID; restart the CLI connection to stop it')
+      if (runtime.deferredEnd) await this.detachDeferred(session)
+      if (!this.isCurrent(session, runtime)) return { stopped: true, method: 'reconnect' }
+      entry.status = 'stopping'
+      entry.lastActivityAt = Date.now()
+      this.changed(session.id, undefined, { immediate: true })
+      return {
+        stopped: true,
+        method: 'agent-kill',
+        taskId: entry.taskId,
+        kind: entry.kind,
+        adapterId: runtime.adapter?.id ?? '',
+      }
+    }
+    if (runtime.turnId && runtime.turnId === entry.turnId && !runtime.deferredEnd) {
+      return { stopped: false, method: 'turn-cancel' }
+    }
+    for (const item of runtime.backgroundTasks.values()) {
+      if (item.status === 'running' || item.status === 'stopping') {
+        item.status = 'cancelled'
+        item.finishedAt = Date.now()
+        item.uncertainStop = false
+      }
+    }
+    await this.disconnect(session, 'user-stop-background')
+    return { stopped: true, method: 'reconnect' }
+  }
+
+  dismissBackgroundTask(session, { itemId, allFinished = false } = {}) {
+    const runtime = this.runtimes.get(session.id)
+    if (!runtime || runtime.closing || !runtime.backgroundTasks?.size) return false
+    let removed = false
+    if (allFinished) {
+      for (const [key, entry] of runtime.backgroundTasks) {
+        if (entry.status !== 'running' && entry.status !== 'stopping') {
+          clearTimeout(entry.promoteTimer)
+          runtime.backgroundTasks.delete(key)
+          removed = true
+        }
+      }
+    } else if (typeof itemId === 'string' && runtime.backgroundTasks.has(itemId)) {
+      const entry = runtime.backgroundTasks.get(itemId)
+      clearTimeout(entry.promoteTimer)
+      runtime.backgroundTasks.delete(itemId)
+      removed = true
+    }
+    if (removed) {
+      this.changed(session.id, undefined, { immediate: true })
+      if (session.state === 'idle') this.scheduleIdleReap(session)
+    }
+    return removed
+  }
+
+  async readBackgroundTaskOutput(session, itemId) {
+    const runtime = this.runtimes.get(session.id)
+    const entry = runtime && !runtime.closing ? runtime.backgroundTasks?.get(itemId) : null
+    if (!entry) throw new Error('Background task not found')
+    const filePath = entry.outputFilePath
+    if (typeof filePath !== 'string' || !isAbsolute(filePath)) {
+      return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: false }
+    }
+    let handle = null
+    try {
+      handle = await openFile(filePath, 'r')
+      const info = await handle.stat()
+      const size = Number.isFinite(info?.size) && info.size > 0 ? info.size : 0
+      if (size === 0) {
+        return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: true }
+      }
+      const start = Math.max(0, size - MAX_TASK_OUTPUT_CHARS)
+      const length = size - start
+      const buf = Buffer.allocUnsafe(length)
+      const { bytesRead } = await handle.read(buf, 0, length, start)
+      const text = buf.toString('utf8', 0, bytesRead)
+      const truncated = start > 0
+      if (this.isCurrent(session, runtime) && runtime.backgroundTasks?.get(itemId) === entry) {
+        entry.output = text
+        entry.outputTruncated = truncated
+        entry.lastActivityAt = Date.now()
+      }
+      return { output: text, outputTruncated: truncated, liveFile: true }
+    } catch {
+      return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: false }
+    } finally {
+      if (handle) try { await handle.close() } catch {}
     }
   }
 
@@ -2603,6 +3115,7 @@ export class Workbench {
     runtime.openCallMeta = new Map()
     runtime.openBackgroundCalls = runtime.adapter?.asyncToolWakeup ? new Set() : null
     runtime.deferredEnd = null
+    this.clearDetachedWakeup(runtime)
     runtime.pendingInlineError = null
     runtime.canceling = false
     const turnId = runtime.turnId
@@ -2643,6 +3156,7 @@ export class Workbench {
     const finishTurn = async result => {
       if (finished || !this.isCurrent(session, runtime) || runtime.turnId !== turnId) return result
       finished = true
+      const wasDeferred = Boolean(runtime.deferredEnd)
       clearTimeout(runtime.cancelTimer)
       this.clearRetryWatch(runtime)
       this.clearDeferredEnd(runtime)
@@ -2703,7 +3217,8 @@ export class Workbench {
         throw createInlineTurnError(inlineError, result)
       }
       this.expire(session, runtime, 'turn-finished')
-      this.settleTurnBackgroundTasks(runtime, turnId, result?.stopReason === 'cancelled' ? 'cancelled' : 'completed')
+      const uncertainCancel = result?.stopReason === 'cancelled' && Boolean(wasDeferred)
+      this.settleTurnBackgroundTasks(runtime, turnId, result?.stopReason === 'cancelled' ? 'cancelled' : 'completed', { uncertain: uncertainCancel })
       session.stopReason = result.stopReason ?? null
       this.record(session, 'turn-result', { turnId, ...result })
       await this.transition(session, 'idle')
@@ -2724,6 +3239,7 @@ export class Workbench {
         runtime.deferredEnd = {
           turnId,
           result,
+          startedAt: Date.now(),
           hasMessageOutput: false,
           settleTimer: null,
           wakeupTimer: null,
@@ -2740,6 +3256,7 @@ export class Workbench {
           },
         }
         this.promoteOpenBackgroundTasks(session, runtime)
+        this.changed(session.id, undefined, { immediate: true })
         this.log?.(`ACP deferred end_turn for ${turnId}: awaiting ${runtime.openBackgroundCalls.size} background tool(s)`)
         return
       }
@@ -2983,6 +3500,7 @@ export class Workbench {
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
     this.clearRetryWatch(runtime)
+    this.clearDetachedWakeup(runtime)
     this.expire(session, runtime, 'connection-failed')
     this.clearBackgroundTaskTimers(runtime)
     runtime.openCallMeta = null
@@ -3017,6 +3535,7 @@ export class Workbench {
     this.clearIdleTimer(runtime)
     clearTimeout(runtime.cancelTimer)
     this.clearRetryWatch(runtime)
+    this.clearDetachedWakeup(runtime)
     this.expire(session, runtime, reason)
     this.clearBackgroundTaskTimers(runtime)
     runtime.openCallMeta = null
