@@ -100,20 +100,35 @@ export function normalizePiArgs(name, args) {
   return out
 }
 
+const TOOLS_PREFIX = 'tools.'
+
+export function stripToolsPrefix(name) {
+  return typeof name === 'string' && name.startsWith(TOOLS_PREFIX) && name.length > TOOLS_PREFIX.length
+    ? name.slice(TOOLS_PREFIX.length)
+    : undefined
+}
+
 export function aliasToolCall(block, available, ownNames) {
-  const alias = Object.hasOwn(CLAUDE_CODE_ALIASES, block.name) ? CLAUDE_CODE_ALIASES[block.name] : undefined
-  if (alias && !available(block.name, alias.target)) return block
-  if (!alias && (!ownNames.has(block.name) || !Object.hasOwn(piAliases, block.name))) return block
+  const stripped = stripToolsPrefix(block.name)
+  const candidate = stripped ?? block.name
+  const alias = Object.hasOwn(CLAUDE_CODE_ALIASES, candidate) ? CLAUDE_CODE_ALIASES[candidate] : undefined
+  const target = alias ? alias.target : candidate
+  const renamed = target !== block.name
+  if (renamed && !available(block.name, target)) return block
+  const needsArgNormalize = !alias && ownNames.has(target) && Object.hasOwn(piAliases, target)
+  if (!renamed && !needsArgNormalize) return block
+  if (!alias && !needsArgNormalize) return { ...block, name: target }
   let args
   try {
     args = block.arguments ? JSON.parse(block.arguments) : {}
   } catch {
-    return alias ? { ...block, name: alias.target } : block
+    return renamed ? { ...block, name: target } : block
   }
   if (!alias) {
-    const normalized = normalizePiArgs(block.name, args)
-    return normalized === args ? block : { ...block, arguments: JSON.stringify(normalized) }
+    const normalized = normalizePiArgs(target, args)
+    if (normalized === args) return renamed ? { ...block, name: target } : block
+    return { ...block, name: target, arguments: JSON.stringify(normalized) }
   }
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return { ...block, name: alias.target }
-  return { ...block, name: alias.target, arguments: JSON.stringify(alias.map(args)) }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return { ...block, name: target }
+  return { ...block, name: target, arguments: JSON.stringify(alias.map(args)) }
 }

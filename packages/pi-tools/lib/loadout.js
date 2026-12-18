@@ -5,6 +5,7 @@ import { DEFAULT_EXCLUDED_GLOBAL_TOOLS, scopeOf, scopeChainOf } from './harness.
 import { appendSelection, isSelectionEvent, liveLoadouts } from './selection.js'
 import { savedDefaultsOf } from './defaults.js'
 import { INTERNAL_PREFIX } from './reconcile.js'
+import { stripToolsPrefix } from './claude-aliases.js'
 
 export { INTERNAL_PREFIX }
 export const RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
@@ -36,7 +37,7 @@ export function toolAccessor(name) {
 
 function matchingNames(requested, tools) {
   const key = name => name.toLowerCase().replace(/[-_.]/gu, '')
-  const wanted = key(requested)
+  const wanted = key(stripToolsPrefix(requested) ?? requested)
   const exact = []
   const related = []
   for (const { name } of tools) {
@@ -47,22 +48,48 @@ function matchingNames(requested, tools) {
   return (exact.length ? exact : related).slice(0, 10)
 }
 
+function mcpNamespaces(callable) {
+  return [...new Set(callable.map(tool => /^mcp__.+?(?=__)/u.exec(tool.name)?.[0]).filter(Boolean))]
+}
+
 export function withToolNameGuidance(result, callable) {
   if (!result.isError) return result
   const missing = /^Script error:\nTypeError:\s*tools\.(\S+)\s+(?:does not exist|is a namespace, not a tool)/mu
   const match = result.content.map(block => block.type === 'text' && missing.exec(block.text)).find(Boolean)
-  if (!match) return result
-  const matches = matchingNames(match[1], callable)
-  let text
-  if (matches.length) {
-    text = `Available tool names: ${matches.map(toolAccessor).join(', ')}`
-  } else {
-    if (!/^mcp[._]/iu.test(match[1])) return result
-    const namespaces = new Set(callable.map(tool => /^mcp__.+?(?=__)/u.exec(tool.name)?.[0]).filter(Boolean))
-    if (!namespaces.size) return result
-    text = `Available MCP namespaces (inspect with await api(name)): ${[...namespaces].slice(0, 10).join(', ')}`
+  if (match) {
+    const matches = matchingNames(match[1], callable)
+    let text
+    if (matches.length) {
+      text = `Available tool names: ${matches.map(toolAccessor).join(', ')}`
+    } else {
+      if (!/^mcp[._]/iu.test(match[1])) return result
+      const namespaces = mcpNamespaces(callable)
+      if (!namespaces.length) return result
+      text = `Available MCP namespaces (inspect with await api(name)): ${namespaces.slice(0, 10).join(', ')}`
+    }
+    return { ...result, content: [...result.content, { type: 'text', text }] }
   }
-  return { ...result, content: [...result.content, { type: 'text', text }] }
+  const missingRef = /^Script error:\nReferenceError:\s*([a-zA-Z_$][\w$]*)\s+is not defined/mu
+  const refMatch = result.content.map(block => block.type === 'text' && missingRef.exec(block.text)).find(Boolean)
+  if (!refMatch) return result
+  const refName = refMatch[1]
+  const refKey = refName.toLowerCase().replace(/[-_.]/gu, '')
+  const exactTools = callable.filter(tool => tool.name.toLowerCase().replace(/[-_.]/gu, '') === refKey).map(tool => tool.name)
+  if (exactTools.length) {
+    return {
+      ...result,
+      content: [...result.content, { type: 'text', text: `Call tools on the tools object inside codemode: ${exactTools.slice(0, 10).map(toolAccessor).join(', ')}` }],
+    }
+  }
+  if (!/^mcp[._]/iu.test(refName)) return result
+  const namespaces = mcpNamespaces(callable)
+  if (!namespaces.length) return result
+  const matchedNamespaces = namespaces.filter(ns => ns.toLowerCase().replace(/[-_.]/gu, '') === refKey)
+  const listed = (matchedNamespaces.length ? matchedNamespaces : namespaces).slice(0, 10)
+  return {
+    ...result,
+    content: [...result.content, { type: 'text', text: `MCP tools live on the tools object inside codemode (for example: await tools.<name>(args)). Available MCP namespaces (inspect with await api(name)): ${listed.join(', ')}` }],
+  }
 }
 
 export class PiLoadout {
@@ -161,12 +188,27 @@ export class PiLoadout {
         }
         return undefined
       }
+      const stripped = stripToolsPrefix(name)
+      if (!exec.parent && stripped) {
+        const strippedTool = this.liveDefinition(stripped, agent, toolStep)
+        if (strippedTool && this.isCodemodeOnly(stripped, agent, strippedTool, toolStep)) {
+          return `Tool "${stripped}" is exposed via codemode (inspect its signature with await api("${stripped}") or tool_search, then call await ${toolAccessor(stripped)}(args) inside codemode), not as a direct top-level tool.`
+        }
+      }
       if (toolStep && this.enabled(name, agent, toolStep)) {
         return `Tool "${name}" changed or was disabled. Retry on the next step.`
       }
       const matches = matchingNames(name, this.directDefinitions(agent, toolStep))
-      if (matches.length) return `Tool names are case-sensitive. Available names: ${matches.join(', ')}.`
-      return `Tool is disabled for this Pi session: ${name}`
+      if (matches.length) {
+        return stripped
+          ? `Do not prefix direct tool calls with "tools.". Available names: ${matches.join(', ')}.`
+          : `Tool names are case-sensitive. Available names: ${matches.join(', ')}.`
+      }
+      const targetName = stripped ?? name
+      if (this.knownCatalogNames(agent).has(targetName) || this.excludedGlobalNames.has(targetName)) {
+        return `Tool is disabled for this Pi session: ${targetName}`
+      }
+      return `Unknown tool: ${name}`
     })
   }
 
