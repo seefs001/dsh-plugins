@@ -240,7 +240,6 @@ export class MessageEdit {
       originalText: textOf(found.original.data.content),
       edits: found.edits,
       inContext: found.inContext,
-      forkAt: forkBoundary(events, found.index),
       laterUserCount: idx >= 0 ? state.inContextUserIds.length - 1 - idx : 0,
     }
   }
@@ -327,6 +326,34 @@ export class MessageEdit {
     return this.applyRewrite({ sessionId, messageId, clearLater: true, autoContinue: true, keepText: true })
   }
 
+  async fork({ sessionId, messageId, title }) {
+    const controller = this.ctx.sessionController
+    let childId
+    try {
+      if (typeof controller.forkSession === 'function') {
+        const result = await controller.forkSession(sessionId, () => ({
+          cut: { kind: 'message-before', messageId },
+        }), 'session')
+        childId = result.sessionId
+      } else {
+        const events = await this.events(sessionId)
+        const atSeq = forkBoundary(events, locate(events, messageId).index)
+        if (atSeq === null) return { unavailable: true }
+        const result = await controller.fork({ sessionId, atSeq })
+        childId = result.sessionId
+      }
+      if (title) await controller.rename({ sessionId: childId, title })
+      return { childId }
+    } catch (error) {
+      if (error.code === 'session/fork-unavailable') return { unavailable: true }
+      if (error.code === 'session/workspace-attach-failed' || error.code === 'session/fork-start-failed') {
+        childId = error.details.sessionId
+      }
+      if (childId) return { childId, error: error.message }
+      throw error
+    }
+  }
+
   async send({ sessionId, sourceSessionId, messageId, text }) {
     checkText(text)
     const found = locate(await this.events(sourceSessionId), messageId)
@@ -358,6 +385,7 @@ export class MessageEdit {
       case 'rewrite': return this.rewrite(op)
       case 'retry':
       case 'retry_last': return this.retry(op)
+      case 'fork': return this.fork(op)
       case 'send': return this.send(op)
       default: throw new Error('Unknown message-edit action')
     }

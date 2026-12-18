@@ -327,7 +327,6 @@ window.__ModuleLoader__.load({
       team_task_update: 'updateTeamTask', team_task_list: 'listTeamTasks',
     }
     const NATIVE_KEYS = Object.keys(NATIVE_TITLE_KEYS)
-    const FILE_INJECT_TOOLS = new Set(NATIVE_KEYS.slice(0, 10))
     const AUGMENTED = [...NATIVE_KEYS, 'ls', 'find', 'grok_search', 'openai_search', 'read_agent_result']
 
     const AGENT_TOOLS = new Set([
@@ -1052,7 +1051,7 @@ window.__ModuleLoader__.load({
       return { probe, clear }
     }
 
-    function createAugmentLens(ctx, checkoutResolver, { FailedToolRow, DetailPanel }) {
+    function createAugmentLens(ctx, checkoutResolver, { FailedToolRow, DetailPanel, sessionDir }) {
       const tt = ctx.locale.bind(NS)
       const subscribeLocale = fn => ctx.locale.subscribe(fn)
       const localeSnapshot = () => ctx.locale.getSnapshot()
@@ -1223,8 +1222,13 @@ window.__ModuleLoader__.load({
         const panelAction = fileTarget
           ? resolvePanelAction(ctx, dshPanelTarget(fileTarget, commits), { sessionId, cwd, home, t: tt })
           : null
+        const resolveFile = baseInjected?.resolveFilePath ?? baseInjected?.nativeProps?.resolveFilePath
+          ?? (path => resolveFilePathFor(sessionDir(sessionId) ?? cwd, path, home))
+        const fileTrigger = (path, line) => getTriggerProps(() => ({
+          kind: 'file', value: { sessionId, path: resolveFile(path), ...(line ? { line } : {}) },
+        }))
         const triggerGitChange = rawPath => {
-          openGitChange(sessionId, cwd, rawPath).then(ok => {
+          openGitChange(sessionId, sessionDir(sessionId) ?? cwd, rawPath).then(ok => {
             if (!ok) setDiffOutside(true)
           })
         }
@@ -1247,19 +1251,18 @@ window.__ModuleLoader__.load({
             icon: IconOutput,
             label: tt('lens.spill'),
             title: tt('lens.spillTitle'),
-            contextProps: getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: spill } })),
+            contextProps: fileTrigger(spill),
             onClick: () => openFile(spill),
           }))
         }
         if (edits.length === 1) {
           const targetPath = edits[0].path
-          const resolved = resolveFilePathFor(cwd, targetPath)
           actions.push(h(Action, {
             key: 'diff',
             icon: IconGitDiff,
             label: tt('lens.diff'),
             title: tt('lens.diffTitle'),
-            contextProps: resolved ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: resolved } })) : undefined,
+            contextProps: fileTrigger(targetPath),
             onClick: () => triggerGitChange(targetPath),
           }))
         } else if (edits.length > 1) {
@@ -1282,7 +1285,7 @@ window.__ModuleLoader__.load({
             icon: h(FileTypeIcon, { path: single.path, size: 12 }),
             label: single.line ? `${tail(single.path)}:${single.line}` : tail(single.path),
             title: single.line ? `${single.path}:${single.line}` : single.path,
-            contextProps: getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: single.path, ...(single.line ? { line: single.line } : {}) } })),
+            contextProps: fileTrigger(single.path, single.line),
             onClick: () => openFile(single.path, single.line ? { line: single.line } : undefined),
           }))
         } else if (files.length > 0) {
@@ -1315,6 +1318,7 @@ window.__ModuleLoader__.load({
             home,
             sessionId,
             getTriggerProps,
+            fileTrigger,
             triggerGitChange,
             openFile,
             openUrl,
@@ -1551,7 +1555,6 @@ window.__ModuleLoader__.load({
               displayPath,
               failedToolSummary,
               dshPanelTarget,
-              resolveFilePathFor,
               nonEmptyText,
               hostOf,
               fill,
@@ -1637,7 +1640,7 @@ window.__ModuleLoader__.load({
         const openLocalInject = sessionId => ({
           openLocalPath(path, cwd) {
             if (!path) return
-            const dir = cwd || ctx.sessions.list?.getSnapshot?.().byId?.[sessionId]?.cwd
+            const dir = cwd || sessionDir(sessionId)
             try {
               ctx.sidebarRight.openResource(fileAddressFor(sessionId, dir, path))
             } catch (error) {
@@ -1653,7 +1656,7 @@ window.__ModuleLoader__.load({
               const path = list.find(skill => skill.name === name)?.path
                 ?? (baseDir === undefined ? undefined : `${baseDir.replace(/[\\/]+$/, '')}/SKILL.md`)
               if (path === undefined) return false
-              const cwd = ctx.sessions.list?.getSnapshot?.().byId?.[sessionId]?.cwd
+              const cwd = sessionDir(sessionId)
               try {
                 ctx.sidebarRight.openResource(fileAddressFor(sessionId, cwd, path))
                 return true
@@ -1693,7 +1696,7 @@ window.__ModuleLoader__.load({
           }, lens.component))
         }
 
-        const sessionDir = sessionId => {
+        function sessionDir(sessionId) {
           const live = ctx.sessions.binding?.(sessionId)?.session?.projections?.faceOf?.('workingDirectory')?.getSnapshot?.()
           if (typeof live === 'string' && live) return live
           const snap = ctx.sessions.list?.getSnapshot?.()
@@ -1703,11 +1706,8 @@ window.__ModuleLoader__.load({
           return snap?.byId?.[sessionId]?.cwd
         }
 
-        const fileInject = sessionId => ({
-          resolveFilePath: path => resolveFilePathFor(sessionDir(sessionId), path),
-        })
-
         const AugmentedRow = createAugmentLens(ctx, checkoutResolver, {
+          sessionDir,
           FailedToolRow: LazyFailedToolRow,
           DetailPanel: LazyDetailPanel,
         })
@@ -1717,7 +1717,6 @@ window.__ModuleLoader__.load({
             key,
             priority: AUGMENT_PRIORITY,
             locale: 'conversation',
-            ...(FILE_INJECT_TOOLS.has(key) ? { inject: fileInject } : {}),
           }, AugmentedRow))
         }
 

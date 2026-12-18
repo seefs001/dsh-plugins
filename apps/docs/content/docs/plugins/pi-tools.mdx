@@ -48,9 +48,10 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode、DSH-FS v2 
 
 | 类别 | 工具与功能 |
 | --- | --- |
+| 进度提示 | 宿主提供 `@deepseek-ai/dsh-progress-updates` 时，按 Standard 预设的方式提示模型在开始工作和关键节点简述进展，无需启用 Timeline。 |
 | 工作与计划 | 独立 `planMode`（`exit_plan_mode`）；启用官方 `@deepseek-ai/dsh-timeline` 后透传 `timeline_*`（按需勾选） |
 | 子代理与提问 | `subagent`、`list_subagent_models`、`send_message`、`list_agents`、`wait_agent`、`ask_user_question` |
-| 技能、目标与任务 | `skill`、`job_*`、`/goal`，以及按需勾选的 `create_goal` / `get_goal` / `update_goal`、`workflow`（DSH PTC）、`schedule_*` |
+| 技能、目标与任务 | `skill`、`job_*`、`/goal`，以及按需勾选的 `create_goal` / `get_goal` / `update_goal`、`schedule_*` |
 | 联网、展示与扩展 | `web_fetch`、`web_search`、`document_*`，以及按需勾选的 `present`、`plugin_manager`、`plugin_market`、`cordis_inspect` |
 | 全局工具透传 | 顶层保留 `grok_search`、`openai_search`、`spawn_agent`、`interrupt_agent`、`session_*`、`enter_worktree` / `exit_worktree`；其余插件工具默认进 `codemode`；`optInTools` 含 `openai_image`、`grok_image`、ACP 子代理快捷工具、`timeline_*`、`terminal_*` 及 15 个已软退役的旧版 CRUD/查询工具 |
 | 上下文管理 | `tool-result-pruner` 与 `compaction-basic`（可通过 `DSH_PI_SUMMARY_PROVIDER` / `DSH_PI_SUMMARY_MODEL` 指定摘要模型） |

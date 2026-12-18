@@ -10,6 +10,10 @@ Conversation-first Multi-Desk Chief of Staff orchestrator for DeepSeek Harness (
 - **Dual-track delegation & restart persistence**: Dispatch real project- or desk-scoped task sessions via `cos_dispatch` (with `dispatches.json` restart hydration, logical ownership handover across shifts, and host-enforced depth caps) while keeping research and retrospectives on ephemeral `dsh_agents` subagents.
 - **Orca-inspired runtime guardrails**: Coordinator-only vs owner attention layering, two-phase `given()` inbox receipts, `NO_REPLY` quiet background protocol, 10-minute TTL `activeTurnMode` with host-enforced `tools/pre-execute` refusal, per-desk `paused` switch, and staggered nightly `[keep]`-protected Wiki tidy-up.
 
+## Client support
+
+In stock DSH 0.3.0-rc.4, open **Chief of Staff** in the sidebar or switch desks in the conversation header. Expand a turn trigger or context message to read desk notifications. Clients with sidebar sections also show desk shortcuts in the expanded sidebar. Clients with custom event notices can show links to related tasks and sessions in the notification.
+
 ## Install
 
 Add `dsh-chief-of-staff` to your DSH profile alongside `dsh-task-board`.

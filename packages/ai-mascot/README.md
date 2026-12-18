@@ -11,7 +11,7 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/ai
 ## 行为与交互
 
 - **按模型显示**：模型 ID 匹配 `claude` 显示 Claude，匹配 `gpt` / `chatgpt` / `codex` / `o1` / `o3` / `o4` 显示 GPT，其余模型自动隐藏。
-- **只看当前会话**：仅响应当前展示的对话，正常完成回复后庆祝 2.4 秒。
+- **只看当前会话**：跟随当前对话的工具调用和流式回复切换动作。正常完成文字回复后庆祝 2.4 秒，中断或出错时不庆祝。
 - **拖拽与设置**：支持拖拽与方向键微调（配合 `Shift` 大步移动）、收起为 40px 圆按钮、切换大小（小 / 标准）与开关动作动画，并遵守 `prefers-reduced-motion`。偏好保存在浏览器 `localStorage`（`dsh-ai-mascot:preferences`）。
 - **图片加载**：首次显示时直接从 `selinlee.github.io` 加载角色参考图（无对话内容、无 referrer），并在浏览器内存中去除外围白底。
 

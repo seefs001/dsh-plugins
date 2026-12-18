@@ -962,7 +962,8 @@ export async function apply(ctx, config = {}) {
   lifecycle.on('turn/start', payload => {
     ingestEnvelope(normalizeSessionLifecycleEvent('turn/start', payload))
   })
-  lifecycle.on('agent/disposed', ({ sessionId }) => {
+  lifecycle.on('agent/disposed', ({ sessionId, reapingToCold }) => {
+    if (reapingToCold) return
     cancelPendingBarkForSession(sessionId)
     const resolved = noticeManager.resolveBySession(sessionId)
     for (const item of resolved) removeAlert(item.noticeKey)

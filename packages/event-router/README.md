@@ -4,6 +4,8 @@ Unified event routing, 4-level noise suppression, anti-echo loop guard, three-st
 
 ## Features
 
+Archiving a session clears its active notices and cancels pending Bark deliveries. If the host unloads an idle agent to save memory, its notices stay active.
+
 - **Unified Event Envelope (`lib/envelope.js`)**: Normalizes events from `task-board`, `paseo-hub`, `memorial`, `acp-workbench`, `herdr`, and the shared `session-lifecycle.v1` bus into frozen, redacted `DshEventEnvelope v1` objects with stable `dedupeKey`.
 - **4-Level Attention Rules (`lib/rules.js`)**: Evaluates `silent`, `auto_exec`, `digest`, and `wake_owner` rules plus temporary snoozes (TTL <= 24h) persisted in `~/.dsh/fs/router/{rules.yaml,state.yaml,_SCHEMA.md}`. Includes built-in `suppress_non_dispatched_closed_task` to keep non-dispatched closed tasks silent.
 - **Anti-Echo Loop Guard & Three-State Circuit Breaker (`lib/loop-guard.js`)**: Suppresses intermediate events originated by external bots (callback on terminal states only), enforces `causationId` / `correlationId` / `hop <= 2`, LRU deduplication (60s normal / 10m terminal), per-entity webhook cooldown (max 2 / 5m), and `normal` / `quiet` / `freeze` modes (`freeze` unlock is local owner only).

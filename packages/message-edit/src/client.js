@@ -74,10 +74,10 @@ window.__ModuleLoader__.load({
       clearLaterHint: 'Hide later messages, clear later model context, and generate a new reply immediately.',
       textOnlyHint: 'Only replace this message text while keeping later messages and history.',
       keepUnavailable: 'This message is no longer in model context and cannot be edited in place.',
-      forkUnavailable: 'No completed turn to branch from before this message.',
-      forkUnknown: 'Could not confirm that the session was created. Check the session list before starting another fork.',
-      forkPending: 'Session created. The message was not sent. Retry in the same session.',
-      forkCheck: 'Session created. Open it to check whether the message was sent before trying again.',
+      forkUnavailable: 'No history to fork before this message.',
+      forkUnknown: 'Creation unconfirmed. Check the session list before forking again.',
+      forkPending: 'Session created. Retry sending in that session.',
+      forkCheck: 'Open the new session to check whether the message was sent.',
       forkSent: 'Message sent. The session could not be opened.',
       openChild: 'Open created session',
       sendChild: 'Retry send',
@@ -148,11 +148,11 @@ window.__ModuleLoader__.load({
       loading: '正在加载…',
       working: '正在提交…',
       retrying: '正在重试…',
-      clearHint: '另开一个新会话，从这条消息之前重新发送修改后的内容，原会话保持不变。',
+      clearHint: '从这条消息之前分叉，在新会话中发送修改后的内容。',
       clearLaterHint: '隐藏后续消息、清空后续模型上下文并立即重新生成回复。',
       textOnlyHint: '仅改写这条消息正文，保留后续界面消息与对话历史。',
       keepUnavailable: '这条消息已被压缩或移出上下文，无法在当前会话原处改写。',
-      forkUnavailable: '这条消息之前没有可分叉的已完成回合。',
+      forkUnavailable: '这条消息之前没有可分叉的历史记录。',
       forkUnknown: '无法确认是否已创建会话，请先检查会话列表，避免重复分叉。',
       forkPending: '已创建会话，消息尚未发送。可向同一会话补发。',
       forkCheck: '已创建会话，发送结果不明。请先打开会话，核对消息是否已发送。',
@@ -210,6 +210,22 @@ window.__ModuleLoader__.load({
       clearedTurnItem: '第 {n} 轮',
       clearedTurnEmpty: '（空消息）',
       diffChangesLabel: '本条消息改动',
+    }
+
+    function forkTitle({ ids, byId }, sessionId) {
+      const title = byId[sessionId]?.title
+      if (!title) return
+      const match = /^(.*?)(?:\((\d+)\)|（(\d+)）)$/u.exec(title)
+      const prefix = match ? match[1] : title + ' '
+      const fullWidth = match?.[3] !== undefined
+      let n = BigInt(match?.[2] ?? match?.[3] ?? 0)
+      const taken = new Set(ids.map(id => byId[id]?.title))
+      let next
+      do {
+        n++
+        next = fullWidth ? `${prefix}（${n}）` : `${prefix}(${n})`
+      } while (taken.has(next))
+      return next
     }
 
     async function op(body, signal) {
@@ -738,21 +754,15 @@ window.__ModuleLoader__.load({
       if (editState.busy) return { canSubmit: false, disabledReason: '', label: t('working'), hint, activeId }
       if (editState.loading || !editState.info) return { canSubmit: false, disabledReason: '', label: t('loading'), hint, activeId }
       const info = editState.info
-      const canKeep = Boolean(info.inContext)
-      const canClear = info.forkAt !== null && info.forkAt !== undefined
       const label = editState.fork ? t('sendChild') : t(activeId === 'fork' ? 'submitClear' : activeId === 'trim' ? 'submitTrim' : 'submitKeep')
-      if (!draft.trim()) return { canSubmit: false, disabledReason: t('empty'), label, hint, activeId }
-      if (editState.mode === 'clear') {
-        return canClear
-          ? { canSubmit: true, disabledReason: '', label, hint, activeId }
-          : { canSubmit: false, disabledReason: t('forkUnavailable'), label, hint, activeId }
+      let disabledReason = ''
+      if (!draft.trim()) disabledReason = t('empty')
+      else if (activeId !== 'fork') {
+        if (!info.inContext) disabledReason = t('keepUnavailable')
+        else if (running) disabledReason = t('agentBusy')
+        else if (activeId === 'text' && draft === info.text) disabledReason = t('unchanged')
       }
-      if (!canKeep) return { canSubmit: false, disabledReason: t('keepUnavailable'), label, hint, activeId }
-      if (running) return { canSubmit: false, disabledReason: t('agentBusy'), label, hint, activeId }
-      if (!editState.clearLater && draft === info.text) {
-        return { canSubmit: false, disabledReason: t('unchanged'), label, hint, activeId }
-      }
-      return { canSubmit: true, disabledReason: '', label, hint, activeId }
+      return { canSubmit: !disabledReason, disabledReason, label, hint, activeId }
     }
     function buildDiffLabels(t) {
       return {
@@ -927,9 +937,7 @@ window.__ModuleLoader__.load({
             if (controller.signal.aborted) return
             const cur = editSessions.get(sessionId)?.value
             if (!cur || cur.messageId !== messageId) return
-            const canKeep = Boolean(info.inContext)
-            const canClear = info.forkAt !== null && info.forkAt !== undefined
-            const nextMode = canKeep ? 'keep' : (canClear ? 'clear' : 'keep')
+            const nextMode = info.inContext ? 'keep' : 'clear'
             const liveInput = getSessionInput(ctx, sessionId)
             if (liveInput && liveInput.state?.getSnapshot?.()?.draft === knownText && info.text !== knownText) {
               liveInput.setDraft(info.text)
@@ -1039,11 +1047,17 @@ window.__ModuleLoader__.load({
             } else {
               if (!fork) {
                 fork = { status: 'forkUnknown' }
-                const childId = await ctx.sessions.fork({
-                  sessionId, atSeq: cur.info.forkAt, increaseTitle: true,
-                  onCreated: id => { fork = { childId: id, status: 'forkPending' } },
+                const result = await op({
+                  action: 'fork', sessionId, messageId: cur.messageId,
+                  title: forkTitle(ctx.sessions.list.getSnapshot(), sessionId),
                 })
-                if (childId) fork = { childId }
+                if (result.unavailable) {
+                  fork = null
+                  throw new Error(t('forkUnavailable'))
+                }
+                fork = { childId: result.childId, status: 'forkPending' }
+                await ctx.sessions.refresh()
+                if (result.error) throw new Error(result.error)
               }
               const { childId } = fork
               if (!childId) throw new Error(t('forkUnknown'))
@@ -1062,6 +1076,7 @@ window.__ModuleLoader__.load({
           } catch (error) {
             const latest = editSessions.get(sessionId)?.value
             if (latest && latest.messageId === cur.messageId) {
+              if (fork?.status === 'forkUnknown') void ctx.sessions.refresh().catch(() => {})
               if (fork?.status === 'forkCheck' && error.notSent) fork = { ...fork, status: 'forkPending' }
               setEditValue(sessionId, { ...latest, fork, busy: false, error: error.message })
             }
@@ -1301,7 +1316,6 @@ window.__ModuleLoader__.load({
           if (editState !== null) {
             const info = editState.info
             const canKeep = Boolean(info?.inContext)
-            const canClear = info?.forkAt !== null && info?.forkAt !== undefined
             const submitMeta = getSubmitMeta(editState, draft, running, t)
             const menuReady = !editState.fork && !editState.busy && !editState.loading && Boolean(info)
             const menuItems = info
@@ -1327,10 +1341,9 @@ window.__ModuleLoader__.load({
                 {
                   id: 'fork',
                   icon: h(BranchIcon, { size: 14 }),
-                  disabled: !canClear,
                   label: h('span', { className: 'dme-menu-opt' },
                     h('span', { className: 'dme-menu-title' }, t('submitClear')),
-                    h('span', { className: 'dme-menu-desc' }, canClear ? t('clearHint') : t('forkUnavailable'))),
+                    h('span', { className: 'dme-menu-desc' }, t('clearHint'))),
                 },
               ]
               : []
@@ -1338,7 +1351,7 @@ window.__ModuleLoader__.load({
               setMenuOpen(false)
               if (id === 'trim' && canKeep) patchEdit(sessionId, { mode: 'keep', clearLater: true, error: '' })
               else if (id === 'text' && canKeep) patchEdit(sessionId, { mode: 'keep', clearLater: false, error: '' })
-              else if (id === 'fork' && canClear) patchEdit(sessionId, { mode: 'clear', error: '' })
+              else if (id === 'fork') patchEdit(sessionId, { mode: 'clear', error: '' })
               focusComposer(getSessionInput(ctx, sessionId))
             }
             const toggleSubmitMenu = () => {
@@ -1349,7 +1362,7 @@ window.__ModuleLoader__.load({
               }
               const available = [
                 ...(canKeep ? ['trim', 'text'] : []),
-                ...(canClear ? ['fork'] : []),
+                'fork',
               ]
               if (available.length < 2) return
               const nextIdx = (available.indexOf(submitMeta.activeId) + 1) % available.length

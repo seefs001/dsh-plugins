@@ -8,14 +8,17 @@ const anchor = process.env.DSH_INSTALL_DIR
   : process.argv[1]
 if (!anchor) throw new Error('Pi tools must run inside a DSH installation')
 const require = createRequire(realpathSync(anchor))
-const load = specifier => import(pathToFileURL(require.resolve(specifier)).href)
+// external: The source CLI uses tsx aliases. Loading lib/ alongside src/ creates a second DSH scope symbol.
+const load = process.argv[1]?.endsWith('.ts')
+  ? specifier => import(specifier)
+  : (specifier, resolveFrom = require) => import(pathToFileURL(resolveFrom.resolve(specifier)).href)
 const tools = await load('@deepseek-ai/dsh-tools')
 const pipeline = await load('@deepseek-ai/dsh-tools/pipeline')
 const schema = await load('@deepseek-ai/schemastery')
-const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools'))
-const { scopeOf, scopeChainOf, scopeTarget } = await import(pathToFileURL(toolsRequire.resolve('@deepseek-ai/dsh-scope')).href)
+const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
+const { scopeOf, scopeChainOf, scopeTarget } = await load('@deepseek-ai/dsh-scope', toolsRequire)
 const { appendPluginRecord, pluginRecordOf } = await load('@deepseek-ai/dsh-session-store')
-const projectionRequire = createRequire(require.resolve('@deepseek-ai/dsh-session-projection'))
+const projectionRequire = createRequire(require.resolve('@deepseek-ai/dsh-session-projection/package.json'))
 const { z } = await import(pathToFileURL(projectionRequire.resolve('zod')).href)
 
 export const { ToolExecutionPipeline } = pipeline

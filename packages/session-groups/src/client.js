@@ -568,7 +568,12 @@ window.__ModuleLoader__.load({
               separatorBefore: manualGroups.length > (current ? 1 : 0),
               run: async () => {
                 const { groupId } = await op({ action: 'create', name: t('defaultName'), sessionId })
-                store.setView({ editing: `sidebar:${groupId}` })
+                if (ctx.slots.spec('sidebar.sections')) {
+                  store.setView({ editing: `sidebar:${groupId}` })
+                } else {
+                  store.setView({ selected: groupId, editing: `page:${groupId}` })
+                  ctx.layout.selectPanel(PANEL_ID)
+                }
               },
             })
             const actions = [{

@@ -118,7 +118,6 @@ window.__ModuleLoader__.load({
         displayPath,
         failedToolSummary,
         dshPanelTarget,
-        resolveFilePathFor,
         nonEmptyText,
         hostOf,
         fill,
@@ -513,17 +512,16 @@ window.__ModuleLoader__.load({
           more > 0 ? h('li', { key: 'more', className: 'dtl-item-more' }, fill(tt('lens.more'), more)) : null)
       }
 
-      function DetailPanel({ list, edits, files, links, cwd, home, sessionId, getTriggerProps, triggerGitChange, openFile, openUrl }) {
+      function DetailPanel({ list, edits, files, links, cwd, home, sessionId, getTriggerProps, fileTrigger, triggerGitChange, openFile, openUrl }) {
         if (list === 'diffs' && edits.length > 0) {
           return h(ItemList, {
             items: edits.slice(0, LIST_CAP).map(file => {
-              const resolved = resolveFilePathFor(cwd, file.path)
               return {
                 key: file.path,
                 icon: h(FileTypeIcon, { path: file.path, size: 14 }),
                 primary: displayPath(file.path, cwd, home) || file.path,
                 title: `${file.path} · ${tt('lens.diffTitle')}`,
-                contextProps: resolved ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: resolved } })) : undefined,
+                contextProps: fileTrigger(file.path),
                 onClick: () => triggerGitChange(file.path),
               }
             }),
@@ -539,7 +537,7 @@ window.__ModuleLoader__.load({
               secondary: file.count && !(file.lines?.length > 1) ? `${file.count}` : undefined,
               lines: file.lines?.length > 1 ? file.lines : undefined,
               onLineClick: line => openFile(file.path, { line }),
-              contextProps: getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: file.path, ...(file.line ? { line: file.line } : {}) } })),
+              contextProps: fileTrigger(file.path, file.line),
               onClick: () => openFile(file.path, file.line ? { line: file.line } : undefined),
             })),
             more: files.length - LIST_CAP,

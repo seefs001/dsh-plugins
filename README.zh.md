@@ -19,6 +19,10 @@
 - **Web**：运行在 `dsh web` 浏览器界面。
 - **Host + Web**：包含两端。
 
+## 原版与扩展版 DSH
+
+使用原版 DSH 0.3.0-rc.4 时，在 **会话分组** 管理分组，在 **Herdr** 面板切换终端，点击输入框或已发送消息里的 `@会话` 标签跳转。提供额外侧栏和聊天插槽的宿主还会显示快捷入口。详见[原版与扩展版的功能差异](apps/docs/content/docs/compatibility.mdx)。
+
 ## 插件目录
 
 ### 模型与审查
@@ -38,7 +42,7 @@
 | 包 | 作用 | 运行位置 |
 |---|---|---|
 | [`dsh-recent-sessions`](packages/recent-sessions) | 将 `@` 菜单中的会话按最近活动倒序排列。 | Web |
-| [`dsh-session-groups`](packages/session-groups) | 自定义侧栏会话分组与组内置顶，通过 Host 跨浏览器同步。 | Host + Web |
+| [`dsh-session-groups`](packages/session-groups) | 管理会话分组和组内置顶，通过 Host 跨浏览器同步。 | Host + Web |
 | [`dsh-task-board`](packages/task-board) | 借鉴 Orbit 设计的本地优先看板与列表任务台，支持自定义阶段与标签、子任务、富文本图片附件、对话双向绑定、DSH-FS 文件同步（`~/.dsh/fs/board/`）与上下文指针注入。 | Host + Web |
 | [`dsh-chief-of-staff`](packages/chief-of-staff) | 对话优先的全局任务总控（`/chief-of-staff`），提供右侧实时态势雷达、双轨派发、换班在途交接、宿主机硬护栏、工作台 Wiki 整理与自动复盘队列。 | Host + Web |
 | [`dsh-workspace-manager`](packages/workspace-manager) | 检查已保存的工作区目录，并在侧栏底部提供一步式闲置清理框（失效工作区、遗留后台任务与干净旧 worktree）。 | Host + Web |
@@ -79,7 +83,7 @@
 | [`dsh-pi-tools`](packages/pi-tools) | 独立的 `pi` 预设：Pi 原版工具、MoeJS `codemode`、DSH-FS 写前校验与沙箱可写根授权、会话工具选择器与 MCP 刷新。 | Host + Web |
 | [`dsh-pi-mcp`](packages/pi-mcp) | 共享 Pi 的 `~/.pi/agent/mcp.json` 到 DSH，修改热同步并在设置页开关各服务。 | Host + Web |
 | [`dsh-paseo-hub`](packages/paseo-hub) | 把 DSH Host 注册为 Paseo Hub daemon 运行触发，通过 `~/.dsh/fs/paseo/` 本地 GitOps 副本与审批门控的 `paseo_sync` 管理触发与配置。 | Host + Web |
-| [`dsh-herdr`](packages/herdr) | 对接本机 `herdr-core`（`hc`）持久化终端、OSC 7501 智能体状态树与跨机 SSH，融合进 DSH Web 左侧工作区并提供全宽分屏、右侧栏停靠、手机输入栏与 Peek 浮窗。 | Host + Web |
+| [`dsh-herdr`](packages/herdr) | 对接本机 `herdr-core`（`hc`）持久化终端、OSC 7501 智能体状态树与跨机 SSH，提供全宽分屏、右侧栏停靠、手机输入栏与 Peek 浮窗。 | Host + Web |
 | [`dsh-bark-notify`](packages/bark-notify) | 智能体提问、提交计划或请求权限审批时通过 Bark 推送到手机，并记录脱敏推送审计日志。 | Host + Web |
 | [`dsh-event-router`](packages/event-router) | 统一归并插件事件并提供四级降噪、防回声三态急停、签名出站 Webhook 与粗粒度总控门面工具（`dsh_pulse`/`dsh_inspect`/`dsh_act`/`dsh_propose`）。 | Host + Web |
 | [`dsh-config-backup`](packages/config-backup) | 将 Host、插件配置及白名单化的 DSH-FS 持久文件（`~/.dsh/fs/`）导出为单个可迁移文件（支持可选 AES-256-GCM 加密），并在侧栏页面以差异预览方式仅还原当前已装插件。 | Host + Web |

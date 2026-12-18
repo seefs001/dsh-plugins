@@ -529,6 +529,18 @@ window.__ModuleLoader__.load({
           return PageComp ? h(PageComp, props) : h(PageLoader, props)
         }
 
+        function CleanupHeaderAction({ busy }) {
+          useSource(ctx.locale)
+          const { loading } = useSource(cleanupStore)
+          const label = t(loading ? 'cleanupChecking' : 'cleanupBtn')
+          return h(Tooltip, { label, side: 'bottom', delayMs: 500, portal: true },
+            h(Button, {
+              'aria-label': label,
+              disabled: busy || loading,
+              onClick: () => void openCleanupDialog(),
+            }, h(IconTrashOutlineRegular, { size: 16 })))
+        }
+
         function CleanupFooterAction({ wide }) {
           useSource(ctx.locale)
           const cu = useSource(cleanupStore)
@@ -702,9 +714,26 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: NS, order: 22, locale: NS, label: () => t('panel'),
         }, IconFolder))
-        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action', id: `${NS}-cleanup`, order: 20, locale: NS,
-        }, CleanupFooterAction))
+        ctx.effect(() => {
+          const header = 'sidebar.workspaces.header.action'
+          let activeSlot
+          let dispose
+          const sync = () => {
+            const name = ctx.slots.spec?.(header) ? header : 'sidebar.footer.action'
+            if (name === activeSlot) return
+            dispose?.()
+            activeSlot = name
+            dispose = ctx.slots.inject(name, () => ctx.slots.register({
+              name, id: `${NS}-cleanup`, order: 20, locale: NS,
+            }, name === header ? CleanupHeaderAction : CleanupFooterAction))
+          }
+          sync()
+          const unsubscribe = ctx.slots.subscribe?.(header, sync)
+          return () => {
+            unsubscribe?.()
+            dispose?.()
+          }
+        }, 'workspace-manager: cleanup action')
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: `${NS}-cleanup-dialog`, order: 1020, locale: NS,
         }, CleanupOverlay))
@@ -884,9 +913,10 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const projectPicker = installWorkspacePicker()
         const useLayout = React.useLayoutEffect || React.useEffect
 
-        function MultiProjectsPopover({ sessionId, anchor, placement, onClose, Portal, state }) {
+        function MultiProjectsPopover({ sessionId, anchor, placement, onClose, Portal, state, renderFactorySlot }) {
           const panelRef = React.useRef(null)
           const customInputRef = React.useRef(null)
           const [pos, setPos] = React.useState(null)
@@ -896,8 +926,8 @@ window.__ModuleLoader__.load({
           const [picking, setPicking] = React.useState(false)
           const workspacesSnap = useSortedWorkspaces(s => s)
           const wsItems = Array.isArray(workspacesSnap?.items) ? workspacesSnap.items : []
-          const uiWs = ctx.get?.('uiWorkspace')
-          const canPickDir = typeof uiWs?.pickDirectory === 'function'
+          const flowAvailable = useSource(projectPicker)
+          const canPickDir = flowAvailable && typeof renderFactorySlot === 'function'
           const customVisible = !canPickDir || showCustom
 
           useLayout(() => {
@@ -929,6 +959,10 @@ window.__ModuleLoader__.load({
           }, [showCustom])
 
           React.useEffect(() => {
+            if (picking) {
+              if (!canPickDir) setPicking(false)
+              return
+            }
             const onDown = event => {
               if (panelRef.current?.contains(event.target) || anchor.current?.contains(event.target)) return
               onClose(false)
@@ -947,7 +981,7 @@ window.__ModuleLoader__.load({
               document.removeEventListener('pointerdown', onDown, true)
               document.removeEventListener('keydown', onKey)
             }
-          }, [anchor, onClose])
+          }, [anchor, onClose, picking, canPickDir])
 
           const fallbackPrimaryWs = wsItems.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
           const primaryCwd = state.primaryCwd || fallbackPrimaryWs?.path || ''
@@ -978,21 +1012,6 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const handleBrowse = async () => {
-            if (busy || !canPickDir || limitReached) return
-            setPicking(true)
-            try {
-              const picked = await uiWs.pickDirectory()
-              if (typeof picked === 'string' && picked.trim()) {
-                await mutateSessionProjects(sessionId, { action: 'add', path: picked })
-              }
-            } catch (error) {
-              setMpEntry(sessionId, { error: error?.message || t('mpFailed') })
-            } finally {
-              setPicking(false)
-            }
-          }
-
           const handleCustomAdd = async () => {
             const raw = customPath.trim()
             if (busy || !raw || limitReached) return
@@ -1000,6 +1019,25 @@ window.__ModuleLoader__.load({
             if (ok) setCustomPath('')
           }
 
+          if (picking && canPickDir) {
+            return h(projectPicker.Outlet, {
+              slotKey: projectPicker.slotKey,
+              renderFactorySlot,
+              owner: {
+                open: true,
+                busy: state.saving,
+                onPicked: path => {
+                  setPicking(false)
+                  void mutateSessionProjects(sessionId, { action: 'add', path })
+                },
+                onCancel: () => setPicking(false),
+                onError: message => {
+                  setPicking(false)
+                  setMpEntry(sessionId, { error: message || t('mpFailed') })
+                },
+              },
+            })
+          }
           if (pos === null) return null
 
           const FolderGlyph = IconFolderOpenOutlineRegular || IconFolder
@@ -1101,7 +1139,7 @@ window.__ModuleLoader__.load({
                 size: 'sm',
                 className: 'wm-mp-foot-btn',
                 disabled: busy || limitReached,
-                onClick: () => void handleBrowse(),
+                onClick: () => setPicking(true),
               }, t('mpBrowse')),
               h(Button, {
                 variant: 'outline',
@@ -1163,7 +1201,7 @@ window.__ModuleLoader__.load({
           return Portal ? h(Portal, null, panel) : panel
         }
 
-        function MultiProjectsControl({ sessionId, useDocumentPortal, placement }) {
+        function MultiProjectsControl({ sessionId, useDocumentPortal, placement, renderFactorySlot }) {
           useSource(ctx.locale)
           const Portal = useDocumentPortal?.()
           const state = React.useSyncExternalStore(
@@ -1240,7 +1278,7 @@ window.__ModuleLoader__.load({
                 portal: true,
               }, button)
               : button,
-            open ? h(MultiProjectsPopover, { sessionId, anchor: anchorRef, placement, onClose: close, Portal, state }) : null)
+            open ? h(MultiProjectsPopover, { sessionId, anchor: anchorRef, placement, onClose: close, Portal, state, renderFactorySlot }) : null)
         }
 
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
@@ -1257,7 +1295,10 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, props => h(MultiProjectsControl, { ...props, placement: 'hero', key: props.sessionId || 'hero' })))
 
-        if (typeof ctx.slots.entries === 'function' && typeof ctx.slots.subscribe === 'function') {
+        function installWorkspacePicker() {
+          if (typeof ctx.slots.entries !== 'function' || typeof ctx.slots.subscribe !== 'function') {
+            return { getSnapshot: () => false, subscribe: () => () => {} }
+          }
           const HERO = 'conversation.hero.workspace'
           const HERO_FLOW = `${HERO}.directoryFlow`
           const injectCache = new WeakMap()
@@ -1357,6 +1398,7 @@ window.__ModuleLoader__.load({
               base = null
             }
           })
+          return { ...heroFlowSource, slotKey: HERO_FLOW, Outlet: DirectoryFlowOutlet }
         }
 
         ctx.inject?.(['chatToolHighlights'], scope => {

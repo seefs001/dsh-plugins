@@ -51,8 +51,9 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 
 `cordis.patch.yml` 在 `pi` 预设内独立挂载了 DSH 原生能力：
 
+- **进度提示**：宿主提供 `@deepseek-ai/dsh-progress-updates` 时，沿用 Standard 预设的提示，在开始工作和关键节点简述进展，无需启用 Timeline。
 - **计划与时间线**：独立 `planMode`（`exit_plan_mode`）；同时启用官方 `@deepseek-ai/dsh-timeline` 时透传 `timeline_*` 工具（默认关闭，按需勾选）。
-- **子代理、技能与工作流**：`subagent`、`list_subagent_models`、`send_message`、`list_agents`、`wait_agent`、`ask_user_question`、`skill`，以及默认关闭、按需勾选的 `workflow`（DSH PTC）和 ACP 子代理工具。
+- **子代理与技能**：`subagent`、`list_subagent_models`、`send_message`、`list_agents`、`wait_agent`、`ask_user_question`、`skill`，以及默认关闭、按需勾选的 ACP 子代理工具。
 - **后台任务、定时与目标**：`job_*`、`/goal`，以及默认关闭、按需勾选的 `create_goal` / `get_goal` / `update_goal`、`schedule_*`。
 - **联网、展示与扩展**：`web_fetch`、`web_search`、由 `office` Skill 按需激活的 `document_*`，以及默认关闭、按需勾选的 `present`、`plugin_manager`、`plugin_market`、`cordis_inspect`。
 - **全局与第三方插件工具自动发现**：除 `excludedGlobalTools` 屏蔽的宿主同类文件/搜索/终端工具（`read`、`read_image`、`write`、`edit`、`apply_patch`、`str_replace_editor`、`grep`、`glob`、`bash`、`pwsh`）外，自动发现并挂载注册在根 `ctx.tools` 上的全部官方可选工具和第三方插件工具。高频全局工具（`grok_search`、`openai_search`、`spawn_agent`、`interrupt_agent`、`session_*`、`enter_worktree` / `exit_worktree`）留在 `globalTools`；其余默认进入 `codemode`（含 `canvas_check`、`title_model`、`message_actions`、`paseo_sync`、`github_fetch`）。

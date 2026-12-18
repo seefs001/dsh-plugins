@@ -19,6 +19,10 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 - **Web**: runs in `dsh web`.
 - **Host + Web**: spans both.
 
+## Stock DSH and forks
+
+The plugins target stock DSH. On DSH 0.3.0-rc.4, manage groups from **Session Groups**, switch terminals in **Herdr**, and open session mentions from the composer or a sent message. Hosts with additional sidebar and chat slots also show inline shortcuts. See [host differences](apps/docs/content/docs/compatibility.mdx) for the affected plugins and alternatives.
+
 ## Plugin catalog
 
 ### Models and review
@@ -38,7 +42,7 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 | Package | What it does | Runs in |
 |---|---|---|
 | [`dsh-recent-sessions`](packages/recent-sessions) | Sort sessions in the `@` reference menu by recent activity, newest first. | Web |
-| [`dsh-session-groups`](packages/session-groups) | Custom sidebar session groups and per-group pins, synced via the Host. | Host + Web |
+| [`dsh-session-groups`](packages/session-groups) | Organize sessions into groups, pin sessions within each group, and sync across browsers. | Host + Web |
 | [`dsh-task-board`](packages/task-board) | Local-first Orbit-inspired Kanban and list task board with custom stages, labels, subtasks, image attachments, session binding, DSH-FS Markdown sync (`~/.dsh/fs/board/`), and pre-step pointers. | Host + Web |
 | [`dsh-chief-of-staff`](packages/chief-of-staff) | Conversation-first global Chief of Staff orchestrator (`/chief-of-staff`) with live right-panel task radar, dual-track dispatch, shift handover, host-enforced guardrails, operational Wiki lint, and retrospective queue. | Host + Web |
 | [`dsh-workspace-manager`](packages/workspace-manager) | Inspect saved workspaces and open a one-step Clean up dialog for invalid workspaces, left-behind jobs, and clean linked worktrees. | Host + Web |

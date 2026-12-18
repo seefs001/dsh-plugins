@@ -11,6 +11,9 @@
         description: Pi 编程工具、MoeJS codemode 与按需 MCP，保留 DSH 会话和权限边界。
         order: 5
         plugins:
+          - id: pi-progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
+            disabled: !!js "ctx.get('systemPrompt')?.getSectionOrder?.('BEHAVIOR_PROGRESS_UPDATES') == null"
           - id: pi-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
             config:
@@ -85,18 +88,6 @@
                     Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
 
                     When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
-          - id: pi-workflows
-            name: cordis:group
-            group: true
-            isolate:
-              workflowEngine: true
-            config:
-              - id: pi-workflow-ptc
-                name: '@deepseek-ai/dsh-workflow-ptc'
-                config:
-                  provider: spawn
-              - id: pi-tool-workflow
-                name: '@deepseek-ai/dsh-tool-workflow'
           - id: pi-tools
             name: dsh-pi-tools
             config:
@@ -129,7 +120,6 @@
                 - document_convert
                 - document_recalculate
                 - exit_plan_mode
-                - workflow
                 - plugin_manager
                 - plugin_market
                 - cordis_inspect
@@ -193,7 +183,6 @@
                 - update_goal
                 - openai_image
                 - grok_image
-                - workflow
                 - subagent_antigravity
                 - subagent_cursor
                 - subagent_acp_claude_code

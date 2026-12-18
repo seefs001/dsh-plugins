@@ -79,24 +79,38 @@ window.__ModuleLoader__.load({
     }
 
     function liveActivity(chat) {
-      const legacy = chat?.legacy
       let latest
-      function visit(calls) {
-        for (const call of calls ?? []) {
-          if (call.phase !== 'start' && call.phase !== 'preparing') continue
-          if (!latest || call.time >= latest.time) latest = call
-          visit(call.subCalls)
-        }
+      let partial
+      function visit(call) {
+        if ('kind' in call) return
+        if (!latest || call.time >= latest.time) latest = call
+        call.subCalls?.forEach(visit)
       }
-      visit(legacy?.runningCalls)
+      if (chat?.order) {
+        for (let i = chat.order.length - 1; i >= 0; i--) {
+          const node = chat.nodes.get(chat.order[i])
+          if (node?.kind === 'turn-tail') break
+          if (node?.kind === 'tool-call') visit(node.data.root)
+          if (node?.kind === 'assistant-step' && node.data.status === 'running') partial ??= node.data
+        }
+      } else {
+        chat?.legacy?.runningCalls?.forEach(visit)
+        partial = chat?.legacy?.partial
+      }
       if (latest) return latest.phase === 'preparing' ? 'thinking' : classifyTool(latest.name)
-      const last = legacy?.partial?.blocks.at(-1)
+      const last = partial?.blocks.at(-1)
       return last?.kind === 'text' && last.text ? 'replying' : 'thinking'
     }
 
     function endedWithReply(chat) {
-      const last = chat?.legacy?.nodes.at(-1)
-      return last?.kind === 'assistant' && !last.interrupted && last.blocks.some(block => block.kind === 'text' && block.text.trim())
+      const last = chat?.order ? chat.nodes.get(chat.order.at(-1)) : chat?.legacy?.nodes.at(-1)
+      if (last?.kind === 'turn-tail') return !last.data.branchUnavailable && last.data.closing?.status === 'settled'
+      if (last?.kind === 'assistant-step' && last.data.status === 'settled') return last.data.blocks.some(hasText)
+      return last?.kind === 'assistant' && !last.interrupted && last.blocks.some(hasText)
+    }
+
+    function hasText(block) {
+      return block.kind === 'text' && block.text.trim()
     }
 
     function createBridge() {

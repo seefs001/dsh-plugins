@@ -12,6 +12,8 @@
 | **跨引擎双向委派** | 原生 DSH 与任意 ACP CLI 共用核心控制工具 `spawn_agent`、`send_message`、`list_agents`、`interrupt_agent`（查询类 `list_providers` 与 `read_agent_result` 在 `dsh-pi-tools` 已软退役至 `optInTools` + `codemodeTools`，优先直读只读投影文件） | 任意方向互相派生可续聊子会话（支持 `isolation: "worktree"` 隔离工作树），结果自动回流并批合并唤醒父 Agent |
 | **ACP 工作台**（左侧栏） | 提供方与模型目录管理中心 | 配置本机 CLI 提供方、检测协议能力、拉取与筛选展示在 DSH 模型选择器中的模型 |
 
+DSH 0.3.0-rc.4 原版用会话里的触发记录或上下文消息显示 ACP 通知，展开可读正文。支持自定义事件通知的客户端还会显示发送方和状态。
+
 父代理用 `send_message` 给自己的 ACP 子代理补充要求时，回执只确认 DSH 已接收。正在运行的外部 CLI 不会被打断；补充要求留给下一次 ACP 请求。要改变当前请求，请由用户在工作台使用实时引导，且 CLI 必须声明支持该能力。
 
 ## 安装与配置
@@ -60,7 +62,7 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 - **CLI 设置浮层**：在模型菜单点击 **CLI 设置**，可在输入框上方切换 CLI 模式与配置项、打开右侧工作区面板（文件 / Git 改动 / 终端）、手动执行 CLI 命令，或连接/接续外部会话。
 - **接续与复制 CLI 历史**：首条消息前在 **CLI 设置** 中打开 **接续 CLI 会话**，可列出当前目录的历史会话；点 **在这里接续** 直接连接旧上下文，支持 `session/fork` 的 CLI 还可通过 **从副本继续** 复制最新历史到独立上下文。
 - **`/cli:` 命令补全**：连接空闲时在行首输入 `/` 可从 CLI 分组插入 `/cli:<命令>`，发送后按普通文本交给外部 CLI。
-- **原生时间线与子智能体集成**：推理、正文、图片、工具调用与结果、任务计划及嵌套子调用按时间顺序原生渲染进 DSH 对话流（保留历史会话中的旧执行轨迹折叠兼容）；跨引擎子智能体自动出现在右侧会话面板的 **ACP 子智能体** 分栏（含当前工具、模型、回复预览、耗时与上下文占用，支持主视图/右侧分屏打开及停止）以及根会话顶栏的 **子智能体快速切换器**。
+- **原生时间线与子智能体集成**：推理、正文、图片、工具调用与结果、任务计划及嵌套子调用按时间顺序原生渲染进 DSH 对话流（保留历史会话中的旧执行轨迹折叠兼容）；在会话顶栏切换子智能体，或从右侧会话面板的 **子智能体** 分栏打开跨引擎子会话。
 - **审批与表单**：权限审批、提问、Claude `AskUserQuestion` 表单（`elicitation/create`）与计划审批均在输入框上方处理。切换到 ACP 模型时自动隐藏无效的 DSH 原生权限预设控件，权限策略交由各外部 CLI 自身的模式与配置管理；在模式下拉框选择 **跳过全部权限**（或 CLI 原生 `Bypass permissions`）后，非交互式工具权限请求将自动放行并由子智能体继承，提问表单与计划审批仍由人工确认。
 
 ### 提供方与模型目录（ACP 工作台）
@@ -104,7 +106,7 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 | `lib/delegation.js` / `continuations.js` / `mcp-bridge.js` / `mcp-stdio.js` | 跨引擎双向委派工具、`dsh_agents` 与 `dsh_mcp` 代理桥接（转发 DSH MCP 服务与活跃宿主插件工具 `dsh_tools`，默认过滤已软退役的 CRUD 工具） |
 | `lib/models.js` / `adapters.js` / `templates.js` | 参数化模型协议、Grok Build 模型目录解析、CLI 协议适配与内置提供方预设模板 |
 | `lib/trace.js` / `forms.js` / `notices.js` / `usage.js` / `subscription.js` / `activity.js` | 轨迹折叠、表单校验、提醒与用量投影、订阅配额探针与本地统计、活动状态汇总 |
-| `lib/client.js` | 浏览器端界面组件（提供方与模型工作台、右侧会话面板子智能体分栏、顶栏子智能体切换器、输入框快捷属性栏、CLI 设置与审批交互） |
+| `lib/client.js` | 浏览器端界面组件（提供方与模型工作台、ACP 后台任务、输入框快捷属性栏、CLI 设置与审批交互） |
 
 ## 开发检查
 
