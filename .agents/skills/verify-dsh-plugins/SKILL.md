@@ -37,7 +37,7 @@ What `start` does from an empty `DSH_HOME`:
 
 ## Doctor
 
-Run this read-only check before driving features and whenever anything looks off:
+Run this read-only check once after launch. It reports all independent checks together. Repeat only when the server or its mounts may have changed:
 
 ```bash
 node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs doctor --run "$RUN_DIR"
@@ -67,6 +67,21 @@ Drive the live server through `control-dsh-plugins.mjs` and follow the feature r
     --run "$RUN_DIR" --path fs/board/tasks/TASK-1.md --out task-board/02-task-1.md
   ```
 - **Browser UI visual / interaction checks (optional, gated):** The live isolated server serves the full DSH Web UI at `baseUrl` (`instance.json`). Under user global rules, **do not invoke `ego-browser` or any browser automation tool without explicit user approval** stating the verification target and scope. When browser verification is not authorized, complete the live HTTP + DSH-FS + Web shell verification above and explicitly list browser rendering/interaction as unverified.
+
+## Batch feature checks
+
+Before running a full scenario, validate the fixture and its prerequisites once. For each stable state, capture the response or authorized UI snapshot once. Run independent checks on it together with [collectChecks](./scripts/collect-checks.mjs). Keep navigation, writes, and dependent checks sequential. Each probe returns `{ ok: boolean, ...evidence }`. Exceptions become named failures. Use only non-sensitive evidence and errors.
+
+```js
+const checks = await collectChecks({
+  status: () => ({ ok: response.status === 200, status: response.status }),
+  projection: () => ({ ok: projected.rev === expectedRev, rev: projected.rev }),
+})
+console.log(JSON.stringify(checks))
+if (checks.some(check => !check.ok)) process.exitCode = 1
+```
+
+Keep the failure report and any authorized screenshots in `$PROOF_DIR`. Recheck failed prerequisites first. After two failures at the same point, inspect the saved evidence and improve the failing probe before another run. Rerun affected checks after fixing the cause.
 
 ## Evidence
 

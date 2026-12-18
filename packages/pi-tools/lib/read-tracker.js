@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
+import { basename, dirname, join, relative, sep } from 'node:path'
 
 const MAX_TRACKED_READS = 256
+const MAX_FIND_PATHS = 2048
 const MAX_DISPLAY_REPEATS = 5
 const MIN_SUPPRESS_CHARS = 160
 
@@ -86,6 +88,45 @@ export class ReadTracker {
       this.sessions.set(session, state)
     }
     return state
+  }
+
+  observeFind(session, cwd, basePath, paths) {
+    if (!session || !paths.length) return
+    const state = this.stateOf(session)
+    if (state.findCwd !== cwd) {
+      state.findCwd = cwd
+      state.findRoots = new Map()
+    }
+    const roots = state.findRoots
+    for (const path of paths) {
+      if (path.endsWith('/') || path.startsWith('../') || path.length > 4096) continue
+      const previous = roots.get(path)
+      roots.delete(path)
+      roots.set(path, previous === undefined || previous === basePath ? basePath : null)
+      if (roots.size > MAX_FIND_PATHS) roots.delete(roots.keys().next().value)
+    }
+  }
+
+  async missingReadHint(session, cwd, target, access) {
+    const state = this.sessions.get(session)
+    const path = relative(cwd, target).split(sep).join('/')
+    const base = state?.findCwd === cwd ? state.findRoots.get(path) : undefined
+    if (base === null) return
+    if (base && base !== cwd) {
+      const candidate = join(base, path)
+      if (candidate === target) return
+      await access(candidate)
+      return `Try ${JSON.stringify(relative(cwd, candidate))} (includes the earlier find search directory).`
+    }
+
+    const dir = dirname(target)
+    const inSrc = basename(dir) === 'src'
+    if (inSrc ? !target.endsWith('.js') : basename(target) !== 'index.js') return
+    const pkg = inSrc ? dirname(dir) : dir
+    if (basename(dirname(pkg)) !== 'packages') return
+    const entry = join(pkg, 'lib', 'index.js')
+    await access(entry)
+    return `Found ${JSON.stringify(relative(cwd, entry))}. Check package.json to confirm the package entry point.`
   }
 
   beginBatch(rootCallId) {

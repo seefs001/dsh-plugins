@@ -8,6 +8,7 @@ import {
   DEFAULT_CLIENT_MAX_BYTES,
   PACKAGES,
   ROOT,
+  formatClientBudgetOverage,
   smokeCheckClientAsyncChunks,
   smokeCheckClientBundle,
 } from './dsh-contract.mjs'
@@ -270,7 +271,7 @@ for (const dir of packageDirs) {
       const bytes = statSync(clientPath).size
       const budget = CLIENT_SIZE_BUDGETS[dir] ?? DEFAULT_CLIENT_MAX_BYTES
       if (bytes > budget) {
-        fail(id, `${clientRel} is ${(bytes / 1024).toFixed(1)} KiB, exceeding ${(budget / 1024).toFixed(0)} KiB budget (lazy-load heavy chunks or consciously update CLIENT_SIZE_BUDGETS in scripts/dsh-contract.mjs)`)
+        fail(id, `${formatClientBudgetOverage(clientRel, bytes, budget)} (lazy-load heavy chunks or consciously update CLIENT_SIZE_BUDGETS in scripts/dsh-contract.mjs)`)
       }
       if (dir in CLIENT_SIZE_BUDGETS && bytes <= DEFAULT_CLIENT_MAX_BYTES) {
         fail(id, `${clientRel} is now ${(bytes / 1024).toFixed(1)} KiB (<= 64 KiB); remove "${dir}" from CLIENT_SIZE_BUDGETS in scripts/dsh-contract.mjs`)

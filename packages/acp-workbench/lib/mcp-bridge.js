@@ -671,6 +671,31 @@ function emitForwardedToolResult(ctx, exec, result) {
   } catch {}
 }
 
+async function executeForwardedDefinition(definition, args, exec) {
+  for (let attempt = 0; ; attempt++) {
+    exec.signal.throwIfAborted()
+    try {
+      const value = await definition.execute(args, exec)
+      exec.signal.throwIfAborted()
+      return value
+    } catch (error) {
+      if (
+        !STALE_CURSOR_RETRYABLE_TOOLS.has(definition.name)
+        || error?.code !== 'SESSION_QUERY_STALE_CURSOR'
+        || exec.signal.aborted
+        || attempt >= MAX_STALE_CURSOR_RETRIES
+      ) {
+        throw error
+      }
+    }
+  }
+}
+
+function forwardedFailure(error) {
+  const message = error?.message ?? String(error)
+  return { ...errorToolResult(message), error: { message } }
+}
+
 export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, caller, signal, { includeMeta = false } = {}) {
   if (!SERVER_NAME_RE.test(serverName) || typeof toolName !== 'string' || !toolName) {
     throw new RpcError(`Invalid MCP tool target "${serverName}/${String(toolName)}".`, JSONRPC_INVALID_PARAMS_CODE)
@@ -696,6 +721,7 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
   const exec = {
     callId,
     rootCallId: callId,
+    definition,
     name: definition.name,
     arguments: argsObj,
     ...(caller ? { agent: caller } : {}),
@@ -736,44 +762,50 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
     emitForwardedToolResult(ctx, exec, { content, isError: true, error: { message: validationError } })
     return { isError: true, content }
   }
-  try {
-    let value
-    let attempt = 0
-    while (true) {
-      try {
-        value = await definition.execute(argsObj, exec)
-        break
-      } catch (error) {
-        if (
-          !STALE_CURSOR_RETRYABLE_TOOLS.has(definition.name)
-          || error?.code !== 'SESSION_QUERY_STALE_CURSOR'
-          || execSignal.aborted
-          || attempt >= MAX_STALE_CURSOR_RETRIES
-        ) {
-          throw error
-        }
-        attempt++
+  const dispatch = async () => {
+    const wrapperSignal = exec.signal
+    if (wrapperSignal !== execSignal) exec.signal = AbortSignal.any([execSignal, wrapperSignal])
+    try {
+      const value = await executeForwardedDefinition(definition, argsObj, exec)
+      const formatted = formatForwardedToolResult(definition, argsObj, value)
+      if (includeMeta && typeof definition.output?.presentationMeta === 'function') {
+        try {
+          const meta = definition.output.presentationMeta(argsObj, value)
+          if (isPlainObject(meta)) formatted.meta = meta
+        } catch {}
       }
+      if (formatted.isError) {
+        const message = formatted.content.find(block => block?.type === 'text')?.text ?? 'MCP tool failed.'
+        return { ...formatted, error: { message } }
+      }
+      return { ...formatted, isError: false, value }
+    } catch (error) {
+      return forwardedFailure(error)
+    } finally {
+      exec.signal = wrapperSignal
     }
-    const formatted = formatForwardedToolResult(definition, argsObj, value)
-    let meta
-    if (includeMeta && typeof definition.output?.presentationMeta === 'function') {
-      try {
-        const computed = definition.output.presentationMeta(argsObj, value)
-        if (isPlainObject(computed)) meta = computed
-      } catch {}
-    }
-    emitForwardedToolResult(ctx, exec, {
-      content: formatted.content,
-      isError: formatted.isError === true,
-      ...(formatted.structuredContent !== undefined ? { value: formatted.structuredContent } : {}),
-    })
-    return meta !== undefined ? { ...formatted, meta } : formatted
+  }
+  let result
+  try {
+    result = definition.timeoutMs !== undefined && typeof ctx?.waterfall === 'function'
+      ? await ctx.waterfall('tools/execute', exec, dispatch)
+      : await dispatch()
+    if (!result.isError) execSignal.throwIfAborted()
   } catch (error) {
-    const reason = error?.message ?? String(error)
-    const content = [{ type: 'text', text: reason }]
-    emitForwardedToolResult(ctx, exec, { content, isError: true, error: { message: reason } })
-    return { isError: true, content }
+    result = forwardedFailure(error)
+  }
+  const { content, isError, structuredContent, meta, error } = result
+  emitForwardedToolResult(ctx, exec, {
+    content,
+    isError,
+    ...(structuredContent !== undefined ? { value: structuredContent } : {}),
+    ...(error !== undefined ? { error } : {}),
+  })
+  return {
+    content,
+    ...(isError ? { isError: true } : {}),
+    ...(structuredContent !== undefined ? { structuredContent } : {}),
+    ...(includeMeta && meta !== undefined ? { meta } : {}),
   }
 }
 
@@ -871,7 +903,7 @@ export function describeCodemodeMcpTool(ctx, caller, excludedNames = new Set()) 
   const baseDescription = typeof described.description === 'string'
     ? described.description
     : 'Run JavaScript in a MoeJS sandbox to batch tool calls.'
-  const usageRule = 'Prefer built-in tools for single-file reads/edits; use codemode for 3+ file batch read/search/edit or combining file/shell work with dsh_tools and DSH MCP tools in one turn.'
+  const usageRule = 'Prefer built-in tools for small single-file edits and reads. Use codemode for 3+ files or to combine file/shell and MCP calls. For large replacements, derive oldText from tools.read in the same script, verify unique matches, then call tools.edit once per file.'
   return {
     name: CODEMODE_TOOL_NAME,
     description: `${usageRule}\n\n${baseDescription}`,

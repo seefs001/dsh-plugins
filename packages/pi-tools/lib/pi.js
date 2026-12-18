@@ -127,12 +127,19 @@ export function toolPrompt(definitions, { cwd = '.', mcpServers = [], mcpExposur
   return Object.values(sections).filter(Boolean).join('\n\n')
 }
 
+export const FIND_PATH_GUIDE = 'find results are relative to the search root. For path "dir", pass "dir/" + match to read.'
+
 export function createDefinitions(cwd, operations, names = Object.keys(factories)) {
   return names.map(name => {
     const tool = factories[name](cwd, {
       ...(operations ? { operations: operations[name] } : {}),
       ...(name === 'bash' ? { exposeSessionEnvironment: false } : {}),
     })
+    if (name === 'find') {
+      const { properties } = tool.parameters
+      const path = { ...properties.path, description: `Search root (default: cwd). ${FIND_PATH_GUIDE}` }
+      return { ...tool, parameters: { ...tool.parameters, properties: { ...properties, path } } }
+    }
     if (name !== 'bash') return tool
     const status = {
       expectedProbe: { type: 'boolean', description: 'Set true when a non-zero exit is an expected probe result.' },

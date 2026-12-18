@@ -16,6 +16,12 @@ export const DEFAULT_CLIENT_MAX_BYTES = 64 * 1024
 export const CLIENT_SIZE_BUDGETS = {
   'acp-workbench': 360 * 1024,
 }
+
+export function formatClientBudgetOverage(path, bytes, budget) {
+  const over = bytes - budget
+  return `${path} is ${(bytes / 1024).toFixed(2)} KiB (${bytes} bytes), exceeding ${budget / 1024} KiB budget by ${over} ${over === 1 ? 'byte' : 'bytes'}`
+}
+
 export const CUSTOM_CLIENT_BUILDS = new Map([
   ['event-router', join(PACKAGES, 'event-router', 'scripts', 'build-client.mjs')],
   ['herdr', join(PACKAGES, 'herdr', 'scripts', 'build-client.mjs')],

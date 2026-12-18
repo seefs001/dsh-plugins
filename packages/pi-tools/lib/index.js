@@ -7,7 +7,7 @@ import { createOperations } from './operations.js'
 import { bashStatus, formatBashOutput } from './bash-diagnostic.js'
 import { describeFileChange, labelImage } from './file-feedback.js'
 import { checkEditBatch } from './edit-preflight.js'
-import { formatDirectRepeatNote } from './read-tracker.js'
+import { formatDirectRepeatNote, ReadTracker } from './read-tracker.js'
 import { Config, normalizeConfig } from './harness.js'
 import { STATE_META, stateDefinition } from './state.js'
 import { PiLoadout } from './loadout.js'
@@ -177,6 +177,7 @@ function visibleDocumentTitle(path, text) {
 
 export function createTools(ctx, config = normalizeConfig(), executor, toolOptions = {}) {
   const errors = new WeakMap()
+  const readTracker = executor?.readTracker ?? new ReadTracker()
   return piDefinitions(ctx.workingDirectory.defaultDirectory, config).map(definition => ({
     ...schemaOf(definition),
     isConcurrencySafe: () => ['read', 'ls', 'find', 'grep'].includes(definition.name),
@@ -219,6 +220,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         let capturedBeforeStatus = 'missing'
         let capturedBeforeBytes = null
         let capturedPaths = null
+        let findBasePath
         let editError
         let editBatch
         let interceptedError = null
@@ -312,6 +314,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             glob: async (pattern, root, options) => {
               const paths = await origGlob(pattern, root, options)
               capturedPaths = paths
+              findBasePath = root
               return paths
             },
           }
@@ -339,6 +342,13 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               : await tool.execute(exec.callId, input, exec.signal)
           } catch (error) {
             if (exec.signal?.aborted) throw error
+            if (definition.name === 'read' && error?.code === 'ENOENT') {
+              try {
+                const target = resolveToCwd(input.path, cwd)
+                const hint = await readTracker.missingReadHint(exec.agent?.session, cwd, target, operations.read.access)
+                if (hint && !exec.signal?.aborted) error.message += `\n${hint}`
+              } catch {}
+            }
             if (!editError && definition.name !== 'bash') throw error
             result = { isError: true, content: [{ type: 'text', text: error?.message ?? String(error) }] }
           }
@@ -415,8 +425,12 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           } else if ((definition.name === 'find' || definition.name === 'ls') && Array.isArray(capturedPaths)) {
             const limit = result.details?.truncation?.outputLines ?? result.details?.resultLimitReached
             const paths = limit === undefined ? capturedPaths : capturedPaths.slice(0, limit)
+            if (definition.name === 'find' && !result.isError) {
+              readTracker.observeFind(exec.agent?.session, cwd, findBasePath, paths)
+            }
             meta = {
               shape: 'paths',
+              ...(definition.name === 'find' ? { basePath: findBasePath } : {}),
               paths,
               total: result.details?.entryLimitReached ? operations.listedTotal : capturedPaths.length,
               truncated: Boolean(result.details?.resultLimitReached || result.details?.entryLimitReached || result.details?.truncation?.truncated),

@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { collectChecks } from './collect-checks.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../../../..')
@@ -310,26 +311,26 @@ async function cmdDoctor(flags) {
     process.exit(1)
   }
 
-  const shellResp = await httpRequest(instance, 'GET', '/')
-  checks.push({
-    name: 'web_shell_auth',
-    ok: shellResp.status === 200 && shellResp.text.length > 1000,
-    status: shellResp.status,
-    bytes: shellResp.text.length,
-  })
-
+  const probes = {
+    async web_shell_auth() {
+      const { status, text } = await httpRequest(instance, 'GET', '/')
+      return { ok: status === 200 && text.length > 1000, status, bytes: text.length }
+    },
+  }
   for (const pkg of instance.plugins) {
     const route = STATE_ROUTE_BY_PLUGIN[pkg]
     if (route) {
-      const r = await httpRequest(instance, 'GET', route)
-      checks.push({ name: `route:${pkg}`, path: route, ok: r.status === 200, status: r.status })
+      probes[`route:${pkg}`] = async () => {
+        const { status } = await httpRequest(instance, 'GET', route)
+        return { path: route, ok: status === 200, status }
+      }
     }
     const marker = FS_AREA_BY_PLUGIN[pkg]
     if (marker) {
-      const exists = existsSync(join(instance.dshHome, marker))
-      checks.push({ name: `dsh_fs:${pkg}`, path: marker, ok: exists })
+      probes[`dsh_fs:${pkg}`] = () => ({ path: marker, ok: existsSync(join(instance.dshHome, marker)) })
     }
   }
+  checks.push(...await collectChecks(probes))
 
   const ok = checks.every(c => c.ok)
   process.stdout.write(`${JSON.stringify({

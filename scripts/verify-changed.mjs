@@ -11,6 +11,7 @@ import {
   DEFAULT_CLIENT_MAX_BYTES,
   PACKAGES,
   ROOT,
+  formatClientBudgetOverage,
   smokeCheckClientAsyncChunks,
   smokeCheckClientBundle,
   validateClientBundleHeader,
@@ -209,7 +210,7 @@ async function buildOrCheckPackage(dir, { checkOnly, noBuild }) {
     const bytes = statSync(entryPath).size
     const budget = CLIENT_SIZE_BUDGETS[dir] ?? DEFAULT_CLIENT_MAX_BYTES
     if (bytes > budget) {
-      errors.push(`${pkg.exports['./client']} is ${(bytes / 1024).toFixed(1)} KiB, exceeding ${(budget / 1024).toFixed(0)} KiB budget`)
+      errors.push(formatClientBudgetOverage(pkg.exports['./client'], bytes, budget))
     }
   }
 

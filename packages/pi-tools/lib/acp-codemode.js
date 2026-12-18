@@ -4,7 +4,7 @@ import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { withToolNameGuidance } from './loadout.js'
 import { borrowRunnerPool } from './moe-runner.js'
-import { codemodeSection, createDefinitions, invoke, offeredToolsLine, prepareArguments, sliceHead } from './pi.js'
+import { codemodeSection, createDefinitions, FIND_PATH_GUIDE, invoke, offeredToolsLine, prepareArguments, sliceHead } from './pi.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 
 export const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
@@ -448,12 +448,13 @@ function buildRuntime(ctx, config, createDirectTools, state) {
     })
     const baseDescription = prepared.descriptions?.codemode ?? base.description
     const offered = offeredToolsLine(piScriptTools)
+    const findGuide = piTools.has('find') && piTools.has('read') ? FIND_PATH_GUIDE : undefined
     const section = uniqueNamespaces.length > 0
       ? codemodeSection({ tools: [], namespaces: uniqueNamespaces }, 0)
       : undefined
     return {
       name: 'codemode',
-      description: [baseDescription, offered, section].filter(Boolean).join('\n\n'),
+      description: [baseDescription, findGuide, offered, section].filter(Boolean).join('\n\n'),
       inputSchema: structuredClone(base.parameters),
     }
   }
