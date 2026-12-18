@@ -89,7 +89,11 @@ export const LOOP_DENIED_TOOLS = new Set([
 
 const QUIET_MARKER_RE = new RegExp(`^[\`*_]*${BOT_QUIET_MARKER}(?:[\`*_.!]*|[^\\s_]\\S{0,12})$`, 'u')
 const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/
-const SKILL_GESTURE_RE = /(^|\s)\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|$)/g
+const SKILL_CJK_PUNCT = '，。？！；：、（）【】「」『』《》〈〉“”‘’'
+const SKILL_LEAD = `(?<=^|[\\s,;!?([{${SKILL_CJK_PUNCT}])`
+const SKILL_TRAIL_CLASS = `[\\s,;!?)\\]}${SKILL_CJK_PUNCT}]`
+const SKILL_TRAIL = `(?=$|${SKILL_TRAIL_CLASS}|[.:](?=$|${SKILL_TRAIL_CLASS}))`
+const SKILL_GESTURE_RE = new RegExp(`${SKILL_LEAD}\\/([a-z0-9]+(?:-[a-z0-9]+)*)${SKILL_TRAIL}`, 'gu')
 const SLASH_ONLY_LINE_RE = /^\s*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\s+|$))+$/
 
 export function shortHash(text) {
@@ -453,7 +457,7 @@ export function extractLineSkillNames(line) {
   const names = new Set()
   if (typeof line !== 'string' || !line) return names
   for (const match of line.matchAll(SKILL_GESTURE_RE)) {
-    const name = match[2]
+    const name = match[1]
     if (name) names.add(name)
   }
   return names

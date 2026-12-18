@@ -21,7 +21,11 @@ window.__ModuleLoader__.load({
     const SKILL_PATCH_RETRY_MS = 500
     const SKILL_PATCH_MAX_RETRIES = 60
     const PANEL_FOLD_LIMIT = 6
-    const SKILL_TOKEN_RE = /(?:^|\s)\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|$)/gu
+    const SKILL_CJK_PUNCT = '，。？！；：、（）【】「」『』《》〈〉“”‘’'
+    const SKILL_LEAD = `(?<=^|[\\s,;!?([{${SKILL_CJK_PUNCT}])`
+    const SKILL_TRAIL_CLASS = `[\\s,;!?)\\]}${SKILL_CJK_PUNCT}]`
+    const SKILL_TRAIL = `(?=$|${SKILL_TRAIL_CLASS}|[.:](?=$|${SKILL_TRAIL_CLASS}))`
+    const SKILL_TOKEN_RE = new RegExp(`${SKILL_LEAD}\\/([a-z0-9]+(?:-[a-z0-9]+)*)${SKILL_TRAIL}`, 'gu')
 
     const STAGE_DEFS = [
       { id: 'plan', order: 1 },
