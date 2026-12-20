@@ -26,6 +26,14 @@ function isAcpProvider(provider) {
   return typeof provider === 'string' && provider.startsWith('acp-')
 }
 
+function isCuaStartupNotice(message) {
+  if (message.source?.kind !== 'ptc-mode' || message.content.length !== 1) return false
+  const [block] = message.content
+  return block.type === 'text' && block.text.startsWith(
+    `<system-reminder>\nThis session has a fresh persistent PTC environment for \`${HOST_PROMPT.cuaTool}\`.`,
+  )
+}
+
 function currentProvider(agent) {
   const current = typeof agent?.model?.current === 'function' ? agent.model.current()?.provider : undefined
   return current ?? agent?.session?.requestHeader?.()?.config?.provider ?? agent?.session?.header?.config?.provider
@@ -166,6 +174,21 @@ export class PiLoadout {
         if (isSelectionEvent(event)) this.sync()
       }, { global: true })
     }
+    // external: DSH re-proposes uncommitted CUA startup notices until a reset notice enters the session.
+    const needsCuaReset = new WeakMap()
+    ctx.on('ptc-runtime/state-lost', ({ owner }) => { needsCuaReset.set(owner, true) })
+    ctx.on('agent/pre-step', async ({ agent, modelSelection }, next) => {
+      const decision = await next()
+      if (decision.kind !== 'enter' || isAcpProvider(modelSelection?.provider) || !agent.session.firstLiveSeq
+        || !decision.messages.some(isCuaStartupNotice)) return decision
+      if (!needsCuaReset.has(agent)) {
+        const used = agent.session.deriveMessages().some(message => message.role === 'assistant'
+          && message.content.some(block => block.type === 'tool-call' && block.name === HOST_PROMPT.cuaTool))
+        needsCuaReset.set(agent, used)
+      }
+      if (needsCuaReset.get(agent)) return decision
+      return { ...decision, messages: decision.messages.filter(message => !isCuaStartupNotice(message)) }
+    }, { prepend: true })
     ctx.on('agent/pre-step', async ({ agent, modelSelection }, next) => {
       const decision = await next()
       if (isAcpProvider(modelSelection?.provider)) return decision
