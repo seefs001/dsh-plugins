@@ -204,7 +204,7 @@ function normalizeEntityRef(raw) {
   return ref
 }
 
-function displayLabel(value, extraSecrets) {
+export function displayLabel(value, extraSecrets) {
   const text = cleanStr(value)
   if (!text || /[\p{Cc}\p{Cf}]|(?:^|[\s:(])(?:[~.]?\/|[A-Za-z]:\\)|:\/\/|\\|(?:password|token|secret|api[_-]?key)\s*[:=]|\[redacted\]/iu.test(text)) return ''
   const safe = redactString(text, extraSecrets)

@@ -4,6 +4,7 @@ import {
   cleanStr,
   clipText,
   createEnvelope,
+  displayLabel,
   entityKeyOf,
   isRecord,
   normalizeAcpInteraction,
@@ -118,6 +119,65 @@ function setBounded(map, key, value, max) {
     const oldest = map.keys().next().value
     if (oldest === undefined) break
     map.delete(oldest)
+  }
+}
+
+function barkAttention(ctx, envelope, source) {
+  const { type, payload, entityRef } = envelope
+  const sid = entityRef?.sessionId
+  const label = value => value === sid || value === entityRef?.id ? '' : displayLabel(value)
+  const sessionName = () => {
+    const agent = source?.request?.agent || source?.agent
+    let session = agent?.session || (type === 'session.turn.ready' ? source?.session : undefined)
+    try {
+      if (agent) session = ctx.get?.('subagents')?.rootOf?.(agent)?.session ?? session
+      if (sid && !agent) session = ctx.get?.('sessions')?.get?.(sid) ?? session
+      const title = session && label(ctx.get?.('sessionTitle')?.get?.(session)?.title)
+      if (title && title !== session.id) return title
+    } catch {}
+    return label(source?.sessionTitle) || label(session?.displayTitle) || label(session?.header?.title) || label(session?.title)
+  }
+  if (type === 'session.attention.open') {
+    const request = source?.request
+    const first = request?.questions?.[0]
+    return {
+      kind: first?.intent?.kind || source?.kind || source?.reason,
+      name: sessionName(),
+      question: displayLabel(first?.question),
+      tool: displayLabel(request?.toolName || payload.toolName),
+      reason: displayLabel(request?.displayReason?.zh || request?.displayReason?.en || request?.reason),
+    }
+  }
+  if (type === 'session.turn.error' || type === 'session.turn.ready') {
+    return { kind: type === 'session.turn.error' ? 'error' : 'ready', name: sessionName() }
+  }
+  if (type === 'acp.interaction.open') {
+    const params = source?.interaction?.params
+    const first = params?.questions?.[0]
+    return {
+      kind: payload.kind,
+      name: sessionName() || label(payload.title),
+      question: displayLabel(first?.prompt || first?.question || first?.title),
+      tool: displayLabel(params?.toolCall?.kind || params?.toolCall?.name),
+    }
+  }
+  if (type === 'board.session.needs_attention' || type === 'board.session.ready' || type === 'board.task.completed') {
+    const kind = type === 'board.session.ready' ? 'ready' : payload.attentionReason || payload.outcome
+    return { kind, name: label(payload.title) || sessionName() }
+  }
+  if (type === 'paseo.run.attention') {
+    return {
+      kind: source?.kind, name: sessionName() || label(payload.triggerName),
+      question: payload.kind === 'question' ? displayLabel(payload.title) : '',
+      tool: displayLabel(payload.toolName), reason: displayLabel(payload.reason),
+    }
+  }
+  if (type === 'herdr.attention') {
+    const title = entityRef.identifier
+    return { kind: payload.state === 'error' ? 'error' : payload.kind || payload.state, name: label(title) }
+  }
+  if (type === 'grok.act.approval_required') {
+    return { kind: 'decision', name: label(payload.title || payload.target), tool: displayLabel(payload.op) }
   }
 }
 
@@ -355,7 +415,7 @@ export async function apply(ctx, config = {}) {
     })
   })
 
-  const emitBarkOwner = (envelope, notice = null) => {
+  const emitBarkOwner = (envelope, notice, source) => {
     if (closed) return
     const policy = store.getRules().policy
     if (notice?.deliveryPolicy === 'dsh_only') {
@@ -363,11 +423,13 @@ export async function apply(ctx, config = {}) {
       noticeManager.setBarkState(notice, { barkStatus: 'skipped', barkEtaAt: null })
       return
     }
+    const attention = barkAttention(ctx, envelope, source)
     const payload = {
       eventId: envelope.eventId,
       dedupeKey: envelope.dedupeKey,
       type: envelope.type,
       title: buildOwnerTitle(envelope),
+      ...(attention ? { attention } : {}),
       display: envelope.display,
       content: envelope.summary,
       summary: envelope.summary,
@@ -748,7 +810,7 @@ export async function apply(ctx, config = {}) {
     pushBounded(recentEvents, record, MAX_RECENT_EVENTS)
     scheduleFsBroadcast('events')
     if (guarded.deliverBark && !suppressedByFocus) {
-      emitBarkOwner(record, notice)
+      emitBarkOwner(record, notice, options.barkSource)
     } else if (suppressedByFocus) {
       record.barkStatus = 'skipped'
     }
@@ -908,7 +970,7 @@ export async function apply(ctx, config = {}) {
     if (!isRecord(payload)) return
     const runId = cleanStr(payload.runId || payload.sessionId)
     if (runId) setBounded(trackedRuns, runId, payload, MAX_TRACKED_EXTERNAL)
-    ingestEnvelope(normalizePaseoRunAttention(payload))
+    ingestEnvelope(normalizePaseoRunAttention(payload), { barkSource: payload })
   })
 
   ctx.on('memorial/created', payload => {
@@ -922,7 +984,7 @@ export async function apply(ctx, config = {}) {
 
   ctx.on('acp-workbench/interaction-open', payload => {
     if (!isRecord(payload)) return
-    ingestEnvelope(normalizeAcpInteraction('open', payload))
+    ingestEnvelope(normalizeAcpInteraction('open', payload), { barkSource: payload })
   })
   ctx.on('acp-workbench/interaction-close', payload => {
     if (!isRecord(payload)) return
@@ -948,16 +1010,16 @@ export async function apply(ctx, config = {}) {
   })
 
   lifecycle.on('attention/open', payload => {
-    ingestEnvelope(normalizeSessionLifecycleEvent('attention/open', payload))
+    ingestEnvelope(normalizeSessionLifecycleEvent('attention/open', payload), { barkSource: payload })
   })
   lifecycle.on('attention/close', payload => {
     ingestEnvelope(normalizeSessionLifecycleEvent('attention/close', payload))
   })
   lifecycle.on('turn/error', payload => {
-    ingestEnvelope(normalizeSessionLifecycleEvent('turn/error', payload))
+    ingestEnvelope(normalizeSessionLifecycleEvent('turn/error', payload), { barkSource: payload })
   })
   lifecycle.on('turn/ready', payload => {
-    ingestEnvelope(normalizeSessionLifecycleEvent('turn/ready', payload))
+    ingestEnvelope(normalizeSessionLifecycleEvent('turn/ready', payload), { barkSource: payload })
   })
   lifecycle.on('turn/start', payload => {
     ingestEnvelope(normalizeSessionLifecycleEvent('turn/start', payload))

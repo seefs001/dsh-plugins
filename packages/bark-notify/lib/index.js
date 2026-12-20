@@ -257,90 +257,100 @@ export function buildBarkRequest({ serverUrl, deviceKey, method, title, content,
   }
 }
 
+function previewText(value) {
+  const text = str(value)
+  if (!text || /[\p{Cc}\p{Cf}\\/`$|;&<>]|\[redacted\]|\S+@\S+/iu.test(text)) return ''
+  if (/密钥|口令|密码|私钥|令牌|验证码|secret|password|passwd|bearer|cookie|authorization|token|api[_ -]?key|device[_ -]?key|\bkey\s*[:=：]/iu.test(text)) return ''
+  if (/私聊|私信|private (?:key|chat|message)|\bDM\b|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)|[\w-]{28,}/iu.test(text)) return ''
+  if (/(?:命令|执行|command|cmd|shell)\s*[:：]|\s--?\w|\w+=\S/iu.test(text)) return ''
+  if (/\b(?:bash|zsh|sh|sudo|curl|wget|git|npm|pnpm|yarn|bun|node|python\d*|rm|echo|cat|chmod|ssh|docker|kubectl|cd|ls|make|touch|cp|mv|pip|cargo)\s+[-.\w]/iu.test(text)) return ''
+  if (/\b(?:session|sess|agent|run|task|tsk|evt|acp)[_-][\w-]+|^(?:[\da-f]{8,}|[a-z]+-\d+|Waiting for (?:an? )?(?:answer|approval)|Approval required)$/iu.test(text)) return ''
+  return clip(singleLine(text), 96).toWellFormed()
+}
+
+function sessionName(ctx, session) {
+  if (!session) return ''
+  let title
+  try { title = ctx.get('sessionTitle')?.get?.(session)?.title } catch {}
+  for (const value of [title, session.displayTitle, session.header?.title, session.title]) {
+    const safe = previewText(value)
+    if (safe && safe !== session.id) return safe
+  }
+  return ''
+}
+
 function sessionLabel(ctx, agent) {
-  if (!agent) return 'DSH'
   let root = agent
   try { root = ctx.get('subagents')?.rootOf?.(agent) ?? agent } catch {}
-  const session = root?.session ?? agent?.session
-  try {
-    const title = ctx.get('sessionTitle')?.get?.(session)?.title
-    if (typeof title === 'string' && title.trim() !== '') return clip(singleLine(title), 32)
-  } catch {}
-  const cwd = session?.header?.cwd
-  if (typeof cwd === 'string' && cwd.trim() !== '') {
-    const base = basename(cwd.trim())
-    if (base) return clip(singleLine(base), 32)
+  return sessionName(ctx, root?.session ?? agent?.session)
+}
+
+function attentionNotification({ kind, name: subjectName, question, tool, reason }, includeContent, fallback = 'DSH') {
+  const label = (includeContent && previewText(subjectName)) || fallback
+  const detail = includeContent && previewText(question)
+  const subject = includeContent && previewText(tool)
+  const why = includeContent && previewText(reason)
+  const message = (action, content) => ({ title: `${clip(label, 48).toWellFormed()}｜${action}`, content })
+  switch (kind) {
+    case 'question':
+      return message('需要回复', detail ? `请在 DSH 回复：${detail}` : '请打开 DSH 查看问题并回复。')
+    case 'approval':
+    case 'permission':
+    case 'request_permission': {
+      const item = why || detail || (subject && `使用工具 ${subject}`)
+      return message('需要授权', item ? `请在 DSH 选择允许或拒绝：${item}` : '请打开 DSH 核对请求，选择允许或拒绝。')
+    }
+    case 'plan':
+    case 'plan-review':
+      return message('审阅计划', '请打开 DSH 审阅计划，决定是否执行。')
+    case 'form':
+      return message('需要填写', '请打开 DSH 查看并填写表单。')
+    case 'url':
+      return message('需要确认', '请打开 DSH 核对链接并按提示操作。')
+    case 'decision':
+      return message('需要决定', subject ? `请在 DSH 审核操作：${subject}` : '请打开 DSH 查看提案并做决定。')
+    case 'ready':
+      return message('本轮完成', '可在 DSH 查看本轮结果。')
+    case 'error':
+    case 'failed':
+      return message('执行出错', '请在 DSH 查看错误详情。')
+    case 'blocked':
+      return message('执行受阻', '请打开 DSH 查看阻塞原因。')
+    case 'interrupted':
+      return message('执行中断', '请在 DSH 查看进度，决定是否继续。')
+    case 'max_tokens':
+      return message('达到输出上限', '请在 DSH 查看结果，决定是否继续。')
+    default:
+      return message('状态提醒', '请打开 DSH 查看最新状态，确认是否需要操作。')
   }
-  const id = session?.id ?? agent?.id
-  return typeof id === 'string' && id !== '' ? clip(id, 16) : 'DSH'
 }
 
 export function formatQuestionNotification(ctx, request, includeContent) {
-  const label = sessionLabel(ctx, request?.agent)
-  const questions = Array.isArray(request?.questions) ? request.questions : []
-  const first = questions[0]
-  const isPlan = questions.some(q => q?.intent?.kind === 'plan-review')
-  const isApproval = questions.some(q => q?.intent?.kind === 'approval')
-  const kindLabel = isPlan ? '审阅计划' : isApproval ? '请求授权' : '需要回答'
-  const title = `[DSH] ${kindLabel} · ${label}`
-  if (!includeContent || !first) {
-    return { title, content: `会话「${label}」有待处理交互，请回 DSH 查看` }
-  }
-  const parts = []
-  if (first.header && first.header !== first.question) parts.push(`${singleLine(first.header)}: ${singleLine(first.question)}`)
-  else if (first.question) parts.push(singleLine(first.question))
-  if (questions.length > 1) parts.push(`(共 ${questions.length} 题)`)
-  if (!isPlan && Array.isArray(first.options) && first.options.length > 0) {
-    const labels = first.options.slice(0, 4).map(o => singleLine(o?.label)).filter(Boolean)
-    if (labels.length > 0) parts.push(`选项: ${labels.join(' / ')}`)
-  }
-  return { title, content: clip(parts.join(' · ') || `会话「${label}」等待你的回复`, 240) }
+  const first = request?.questions?.[0]
+  return attentionNotification({
+    kind: first?.intent?.kind || 'question',
+    name: sessionLabel(ctx, request?.agent),
+    question: first?.question,
+  }, includeContent)
 }
 
 export function formatApprovalNotification(ctx, request, includeContent) {
-  const label = sessionLabel(ctx, request?.agent)
-  const tool = singleLine(request?.toolName || 'tool')
-  const title = `[DSH] 需要审批 · ${label}`
-  if (!includeContent) {
-    return { title, content: `会话「${label}」请求审批工具 ${tool}` }
-  }
-  const localized = request?.displayReason?.zh ?? request?.displayReason?.en
-  const reason = singleLine(localized || request?.reason || '')
-  const body = reason ? `工具 ${tool}: ${reason}` : `工具 ${tool} 等待你的审批`
-  return { title, content: clip(body, 240) }
-}
-
-function sessionObjectLabel(ctx, session) {
-  if (!session) return 'DSH'
-  try {
-    const title = ctx.get('sessionTitle')?.get?.(session)?.title
-    if (typeof title === 'string' && title.trim() !== '') return clip(singleLine(title), 32)
-  } catch {}
-  const cwd = session?.header?.cwd ?? session?.cwd
-  if (typeof cwd === 'string' && cwd.trim() !== '') {
-    const base = basename(cwd.trim())
-    if (base) return clip(singleLine(base), 32)
-  }
-  const id = session?.id
-  return typeof id === 'string' && id !== '' ? clip(id, 16) : 'DSH'
+  return attentionNotification({
+    kind: 'approval',
+    name: sessionLabel(ctx, request?.agent),
+    tool: request?.toolName,
+    reason: request?.displayReason?.zh || request?.displayReason?.en || request?.reason,
+  }, includeContent)
 }
 
 export function formatErrorNotification(ctx, payload, includeContent) {
-  const label = sessionLabel(ctx, payload?.agent)
-  const title = `[DSH] 运行出错 · ${label}`
-  if (!includeContent) {
-    return { title, content: `会话「${label}」运行出错，请回 DSH 查看` }
-  }
-  const err = payload?.error
-  const detail = singleLine(err instanceof Error ? err.message : typeof err === 'string' ? err : err?.message ?? '')
-  return { title, content: clip(detail || `会话「${label}」运行出错`, 240) }
+  return attentionNotification({ kind: 'error', name: sessionLabel(ctx, payload?.agent) }, includeContent)
 }
 
 export function formatFinishedNotification(ctx, session, includeContent) {
-  const label = sessionObjectLabel(ctx, session)
-  const title = `[DSH] 轮次完成 · ${label}`
-  return { title, content: includeContent ? `会话「${label}」已完成本轮回复` : `会话「${label}」已就绪` }
+  return attentionNotification({ kind: 'ready', name: sessionName(ctx, session) }, includeContent)
 }
+
 
 function buildHerdrOpenUrl(baseUrl, address) {
   if (!baseUrl || !address) return baseUrl || ''
@@ -355,52 +365,26 @@ function buildHerdrOpenUrl(baseUrl, address) {
 }
 
 export function formatHerdrAttentionNotification(payload, includeContent, baseOpenUrl = '') {
-  const state = payload?.state === 'error' ? 'error' : 'blocked'
-  const addr = singleLine(payload?.address || '')
-  const label = clip(singleLine(payload?.title || addr || 'Herdr'), 36)
-  const machine = singleLine(payload?.machine || '')
-  const target = machine && !label.includes(machine) ? `${label} @ ${machine}` : label
-  const title = state === 'error'
-    ? `[Herdr] 终端出错 · ${target}`
-    : `[Herdr] 终端待处理 · ${target}`
-  const openUrl = buildHerdrOpenUrl(baseOpenUrl, addr)
-  if (!includeContent) {
-    const content = state === 'error'
-      ? `终端「${target}」运行出错，请回 DSH 查看`
-      : `终端「${target}」等待你审批或回复`
-    return { title, content, openUrl }
-  }
-  const msg = singleLine(payload?.message || '')
-  const kind = singleLine(payload?.kind || '')
-  const cwd = singleLine(payload?.cwd || '')
-  const detail = msg || (kind ? `${kind}${cwd ? ` · ${basename(cwd) || cwd}` : ''}` : (cwd ? basename(cwd) || cwd : ''))
-  const fallback = state === 'error' ? `终端「${target}」运行出错` : `终端「${target}」等待处理`
-  return { title, content: clip(detail || fallback, 240), openUrl }
+  const addr = singleLine(payload?.address)
+  const message = attentionNotification({
+    kind: payload?.state === 'error' ? 'error' : payload?.kind || 'blocked',
+    name: payload?.title !== addr ? payload?.title : '',
+  }, includeContent, 'Herdr')
+  return { ...message, openUrl: buildHerdrOpenUrl(baseOpenUrl, addr) }
 }
 
 export function formatAcpInteractionNotification(ctx, payload, includeContent) {
-  const acpSession = payload?.session
-  const interaction = payload?.interaction
-  const nativeId = acpSession?.native?.rootSessionId ?? acpSession?.native?.sessionId
-  const nativeSession = nativeId ? ctx.get('sessions')?.get?.(nativeId) : undefined
-  const label = nativeSession
-    ? sessionObjectLabel(ctx, nativeSession)
-    : acpSession?.title
-      ? clip(singleLine(acpSession.title), 32)
-      : acpSession?.cwd
-        ? clip(singleLine(basename(acpSession.cwd)), 32)
-        : clip(singleLine(acpSession?.providerId || 'ACP'), 32)
-  const kind = interaction?.kind
-  const kindLabel = kind === 'permission' ? 'ACP 需要审批' : kind === 'plan' ? 'ACP 审阅计划' : 'ACP 需要回答'
-  const title = `[DSH] ${kindLabel} · ${label}`
-  if (!includeContent) {
-    return { title, content: `外部 CLI 会话「${label}」等待你的处理` }
-  }
-  const params = interaction?.params ?? {}
-  const summary = kind === 'permission'
-    ? singleLine(params.toolCall?.title || params.toolCall?.name || params.title || '')
-    : singleLine(params.message || params.title || params.questions?.[0]?.question || '')
-  return { title, content: clip(summary || `外部 CLI 会话「${label}」等待你的处理`, 240) }
+  const session = payload?.session
+  const nativeId = session?.native?.rootSessionId ?? session?.native?.sessionId
+  const native = nativeId ? ctx.get('sessions')?.get?.(nativeId) : undefined
+  const params = payload?.interaction?.params
+  const first = params?.questions?.[0]
+  return attentionNotification({
+    kind: payload?.interaction?.kind,
+    name: sessionName(ctx, native) || (session?.title !== session?.id ? session?.title : ''),
+    question: first?.prompt || first?.question || first?.title,
+    tool: params?.toolCall?.kind || params?.toolCall?.name,
+  }, includeContent, 'ACP')
 }
 
 export function formatRouterOwnerNotification(payload, includeContent, baseOpenUrl = '') {
@@ -413,6 +397,10 @@ export function formatRouterOwnerNotification(payload, includeContent, baseOpenU
   let openUrl = baseOpenUrl || ''
   if (typeof payload?.openUrl === 'string' && payload.openUrl.trim() !== '') {
     try { openUrl = normalizeOpenUrl(payload.openUrl) } catch {}
+  }
+  if (isRecord(payload?.attention)) {
+    const fallback = { 'herdr.attention': 'Herdr', 'acp.interaction.open': 'ACP', 'paseo.run.attention': 'Paseo' }[payload.type]
+    return { ...attentionNotification(payload.attention, includeContent, fallback), openUrl }
   }
   if (!includeContent) {
     return { title: '[DSH] 有待处理事项', content: '收到来自事件路由的提醒，请回 DSH 查看', openUrl }
@@ -536,8 +524,8 @@ export async function apply(ctx, config) {
       serverUrl: override.serverUrl,
       deviceKey: resolved.key,
       method: override.method,
-      title: payload.title,
-      content: payload.content,
+      title: redactAll(payload.title, secrets),
+      content: redactAll(payload.content, secrets),
       sound: override.sound,
       group: override.group,
       openUrl: payload.openUrl ?? override.openUrl,
