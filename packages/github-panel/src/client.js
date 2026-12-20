@@ -187,6 +187,7 @@ window.__ModuleLoader__.load({
         cfgTitle: 'GitHub',
         cfgHint: 'Choose which hosts the GitHub panel can use.',
         cfgHosts: 'Allowed hosts',
+        cfgHistory: 'GitHub, Git & SSH activity',
         cfgFormat: 'Enter one hostname per line, or separate them with commas.',
         cfgSave: 'Save',
         cfgSaving: 'Saving…',
@@ -331,6 +332,7 @@ window.__ModuleLoader__.load({
         cfgTitle: 'GitHub',
         cfgHint: '选择 GitHub 面板可以使用的主机。',
         cfgHosts: '允许的主机',
+        cfgHistory: 'GitHub、Git 与 SSH 调用记录',
         cfgFormat: '每行填写一个主机名，或用逗号分隔。',
         cfgSave: '保存',
         cfgSaving: '保存中…',
@@ -1984,7 +1986,17 @@ window.__ModuleLoader__.load({
           order: 140,
           label: () => translate('sectionTitle'),
           locale: NS,
-        }, LazyConfigPanel))
+        }, props => h(React.Fragment, null,
+          h(LazyConfigPanel, props),
+          h(Button, {
+            size: 'sm', variant: 'outline', 'aria-haspopup': 'dialog',
+            onClick: () => {
+              void loadAuthMod().catch(() => null).then(mod => {
+                if (mod?.GhAuthOverlay && authSnapListeners.size) setAuthDetails(true)
+                else notify(props.t('cfgLoadFailed'), false)
+              })
+            },
+          }, props.t('cfgHistory')))))
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon',
           id: 'github-panel',
@@ -1994,6 +2006,12 @@ window.__ModuleLoader__.load({
         let authPromise = null
         const authModListeners = new Set()
         const subscribeAuthMod = fn => { authModListeners.add(fn); return () => authModListeners.delete(fn) }
+        let authDetails = false
+        const setAuthDetails = open => {
+          authDetails = open
+          for (const fn of authModListeners) fn()
+          if (open && !authFetching) void fetchAuthStatus()
+        }
         const loadAuthMod = () => {
           if (authMod) return Promise.resolve(authMod)
           if (typeof require.syncChunk === 'function') {
@@ -2001,6 +2019,7 @@ window.__ModuleLoader__.load({
               const sync = require.syncChunk('./client.auth.js')
               if (sync) {
                 authMod = sync
+                for (const fn of authModListeners) fn()
                 return Promise.resolve(sync)
               }
             } catch {}
@@ -2122,60 +2141,59 @@ window.__ModuleLoader__.load({
 
         let authSnap = null
         let authUnsubBus = null
-        let authVisBound = false
         let authDisposed = false
-        let authFetching = false
+        let authFetching = null
         let authFetchPending = false
         const authSnapListeners = new Set()
         const emitAuthSnap = next => {
           authSnap = next
           for (const fn of authSnapListeners) fn()
         }
-        const fetchAuthStatus = () => {
-          if (authDisposed || typeof fetch !== 'function') return
+        const fetchAuthStatus = async () => {
+          if (authDisposed || !authSnapListeners.size || typeof fetch !== 'function' || document.hidden) return
           if (authFetching) {
             authFetchPending = true
             return
           }
-          authFetching = true
-          void fetch('github-panel/gh-auth/status', { cache: 'no-store' })
-            .then(res => (res.ok ? res.json() : null))
-            .then(json => {
-              if (!authDisposed && json?.ok && json.value) emitAuthSnap(json.value)
-            })
-            .catch(() => {})
-            .finally(() => {
-              authFetching = false
-              if (authFetchPending && !authDisposed) {
-                authFetchPending = false
-                fetchAuthStatus()
-              }
-            })
+          const controller = new AbortController()
+          authFetching = controller
+          let next = false
+          try {
+            const res = await fetch('github-panel/gh-auth/status', { cache: 'no-store', signal: controller.signal })
+            const json = res.ok && await res.json()
+            if (json?.ok && json.value) next = json.value
+          } catch {}
+          if (authFetching !== controller) return
+          authFetching = null
+          if (!document.hidden && (next || !authFetchPending)) emitAuthSnap(next)
+          if (authFetchPending) {
+            authFetchPending = false
+            void fetchAuthStatus()
+          }
+        }
+        const pauseAuth = () => {
+          authFetching?.abort()
+          authFetching = null
+          authFetchPending = false
+          emitAuthSnap(null)
         }
         const onAuthVis = () => {
-          if (typeof document === 'undefined' || document.visibilityState === 'visible') fetchAuthStatus()
+          if (document.hidden) pauseAuth()
+          else if (!authFetching) void fetchAuthStatus()
         }
         const closeAuthStream = () => {
-          if (authUnsubBus) {
-            try { authUnsubBus() } catch {}
-            authUnsubBus = null
-          }
-          if (authVisBound && typeof document !== 'undefined') {
-            document.removeEventListener?.('visibilitychange', onAuthVis)
-            authVisBound = false
-          }
+          authUnsubBus?.()
+          authUnsubBus = null
+          document.removeEventListener?.('visibilitychange', onAuthVis)
+          window.removeEventListener?.('focus', onAuthVis)
+          pauseAuth()
         }
         const openAuthStream = () => {
           if (authDisposed || authUnsubBus) return
-          const hub = getDshFsEventsBus()
-          if (hub) {
-            authUnsubBus = hub.subscribe('gh-auth', () => fetchAuthStatus())
-          }
-          if (!authVisBound && typeof document !== 'undefined') {
-            document.addEventListener?.('visibilitychange', onAuthVis)
-            authVisBound = true
-          }
-          fetchAuthStatus()
+          authUnsubBus = getDshFsEventsBus()?.subscribe('gh-auth', fetchAuthStatus)
+          document.addEventListener?.('visibilitychange', onAuthVis)
+          window.addEventListener?.('focus', onAuthVis)
+          onAuthVis()
         }
         const subscribeAuthSnap = fn => {
           authSnapListeners.add(fn)
@@ -2188,8 +2206,9 @@ window.__ModuleLoader__.load({
         const getAuthSnap = () => authSnap
         ctx.effect(() => () => {
           authDisposed = true
-          closeAuthStream()
           authSnapListeners.clear()
+          authModListeners.clear()
+          closeAuthStream()
         }, 'github-panel: dispose gh auth stream')
 
         const subscribeLocale = fn => (typeof ctx.locale?.subscribe === 'function' ? ctx.locale.subscribe(fn) : noopOverviewSubscribe())
@@ -2199,7 +2218,7 @@ window.__ModuleLoader__.load({
           try {
             const res = await fetch('github-panel/gh-auth/retry', { method: 'POST', cache: 'no-store' })
             const json = await res.json().catch(() => null)
-            if (json?.value) emitAuthSnap(json.value)
+            if (json?.value) void fetchAuthStatus()
             return Boolean(res.ok && json?.ok)
           } catch {
             return false
@@ -2220,6 +2239,7 @@ window.__ModuleLoader__.load({
         function GhAuthOverlayHost() {
           const snapshot = React.useSyncExternalStore(subscribeAuthSnap, getAuthSnap, getAuthSnap)
           const mod = React.useSyncExternalStore(subscribeAuthMod, () => authMod, () => null)
+          const modalOpen = React.useSyncExternalStore(subscribeAuthMod, () => authDetails, () => false)
           const locale = React.useSyncExternalStore(subscribeLocale, readLocale, () => 'en')
           React.useEffect(() => {
             if (!mod) void loadAuthMod().catch(() => {})
@@ -2227,6 +2247,8 @@ window.__ModuleLoader__.load({
           if (!mod?.GhAuthOverlay) return null
           return h(mod.GhAuthOverlay, {
             snapshot,
+            modalOpen,
+            setModalOpen: setAuthDetails,
             locale,
             resolveSessionTitle: resolveGhSessionTitle,
             onRetryOverview: retryGhOverview,

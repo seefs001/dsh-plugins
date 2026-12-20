@@ -6,6 +6,7 @@ import { join } from 'node:path'
 export const DEFAULT_GH_OP_STATE_DIR = join(homedir(), '.local', 'state', 'gh-op-tty')
 
 const SILENT_PROMOTE_MS = 1_000
+const SIGN_PROMOTE_MS = 250
 const SLOW_AUTH_EVENT_MS = 15_000
 const WATCHDOG_INTERVAL_MS = 1_000
 const DIR_PROBE_INTERVAL_MS = 10_000
@@ -89,13 +90,15 @@ function classifyGitCommand(cmd) {
 }
 
 export function classifyGhAction(cmdSummary, parentCmd = '', caller = '') {
+  const summary = cleanText(cmdSummary, 80)
+  if (/^ssh(?:\s|$)/u.test(summary)) return { kind: 'ssh', risk: 'auth', displayCmd: summary }
   const cleanParent = cleanText(parentCmd, 80)
   if (cleanParent) {
     if (/\bgit\b/i.test(cleanParent)) return classifyGitCommand(cleanParent)
     return { kind: 'gh-other', risk: 'read', displayCmd: cleanParent }
   }
 
-  const cleanCmd = cleanText(cmdSummary, 80) || 'gh'
+  const cleanCmd = summary || 'gh'
   const tokens = cleanCmd.split(/\s+/u).filter(Boolean)
   const start = tokens[0]?.toLowerCase() === 'gh' ? 1 : 0
   const group = (tokens[start] || '').toLowerCase()
@@ -171,6 +174,7 @@ function normalizeActive(raw, ownerPid, daemonPid) {
     parentCmd,
     action: classifyGhAction(cmdSummary, parentCmd, caller),
     startedAt: numOrZero(raw.startedAt),
+    deadlineAt: numOrZero(raw.deadlineAt),
     authExpected: Boolean(raw.authExpected),
   }
 }
@@ -318,7 +322,7 @@ export async function clearSharedGhCooldown(stateDir = process.env.DSH_GH_OP_STA
 function snapshotSignature(snap) {
   return JSON.stringify({
     phase: snap.phase,
-    active: snap.active,
+    running: snap.running,
     queue: snap.queue,
     cooldown: {
       active: snap.cooldown.active,
@@ -332,9 +336,7 @@ function snapshotSignature(snap) {
       parentCmd: snap.cooldown.parentCmd,
     },
     lastOutcome: snap.lastOutcome,
-    recentHead: snap.recent[0]?.id ?? '',
-    recentHeadTitle: snap.recent[0]?.sessionTitle ?? '',
-    recentLen: snap.recent.length,
+    recent: snap.recent.map(item => [item.id, item.sessionTitle, item.wasVisible]),
   })
 }
 
@@ -372,6 +374,7 @@ export function createGhAuthMonitor({
     now: Date.now(),
     phase: 'idle',
     active: null,
+    running: [],
     queue: [],
     cooldown: {
       active: false,
@@ -561,24 +564,11 @@ export function createGhAuthMonitor({
       }
     }
 
-    liveActives.sort((a, b) => a.startedAt - b.startedAt)
-    const primaryActive = liveActives[0] ?? null
-    for (let i = 1; i < liveActives.length && queue.length < MAX_QUEUE_ITEMS; i += 1) {
-      const extra = liveActives[i]
-      queue.push({
-        requestId: extra.requestId,
-        ownerPid: extra.ownerPid,
-        caller: extra.caller,
-        sessionId: extra.sessionId,
-        sessionTitle: extra.sessionTitle,
-        repo: extra.repo,
-        manual: extra.manual,
-        cmdSummary: extra.cmdSummary,
-        parentCmd: extra.parentCmd,
-        action: extra.action,
-        enqueuedAt: extra.startedAt,
-      })
+    const newest = recent[0]
+    if (newest?.action.kind === 'ssh' && (!latestOutcome || newest.ts > latestOutcome.finishedAt)) {
+      latestOutcome = normalizeOutcome({ ...newest, requestId: newest.id, finishedAt: newest.ts })
     }
+    liveActives.sort((a, b) => a.startedAt - b.startedAt)
     queue.sort((a, b) => a.enqueuedAt - b.enqueuedAt)
 
     const untilMs = cooldownDoc ? numOrZero(cooldownDoc.cooldownUntilMs) : 0
@@ -603,7 +593,9 @@ export function createGhAuthMonitor({
     }
 
     const sessionIds = new Set()
-    if (primaryActive?.sessionId) sessionIds.add(primaryActive.sessionId)
+    for (const item of liveActives) {
+      if (item.sessionId) sessionIds.add(item.sessionId)
+    }
     if (latestOutcome?.sessionId) sessionIds.add(latestOutcome.sessionId)
     if (cooldown.sessionId) sessionIds.add(cooldown.sessionId)
     for (const item of queue) {
@@ -618,55 +610,55 @@ export function createGhAuthMonitor({
       const resolved = resolvedTitles.get(item.sessionId)
       if (resolved) item.sessionTitle = resolved
     }
-    applyTitle(primaryActive)
+    for (const item of liveActives) applyTitle(item)
     applyTitle(latestOutcome)
     applyTitle(cooldown)
     for (const item of queue) applyTitle(item)
     for (const item of recent) applyTitle(item)
 
-    let phase = 'idle'
-    let activeView = null
     clearPromoteTimer()
-
-    if (primaryActive) {
-      const elapsedMs = primaryActive.startedAt > 0 ? Math.max(0, now - primaryActive.startedAt) : 0
-      const promoted = primaryActive.authExpected || elapsedMs >= SILENT_PROMOTE_MS || visibleRequestIds.has(primaryActive.requestId)
-      activeView = {
-        ...primaryActive,
-        promoted,
-      }
+    let nextPromotionMs = Infinity
+    const running = liveActives.map(item => {
+      const elapsedMs = item.startedAt > 0 ? Math.max(0, now - item.startedAt) : 0
+      const delay = item.cmdSummary.startsWith('op-ssh-sign ') ? SIGN_PROMOTE_MS : SILENT_PROMOTE_MS
+      const promoted = item.action.kind === 'ssh' || item.authExpected || elapsedMs >= delay || visibleRequestIds.has(item.requestId)
       if (promoted) {
-        phase = 'authorizing'
-        visibleRequestIds.add(primaryActive.requestId)
+        visibleRequestIds.add(item.requestId)
         trimBoundedSet(visibleRequestIds, MAX_TRACKED_IDS)
-        if (elapsedMs >= SLOW_AUTH_EVENT_MS && !slowNotifiedIds.has(primaryActive.requestId)) {
-          slowNotifiedIds.add(primaryActive.requestId)
+        if (item.action.kind !== 'ssh' && elapsedMs >= SLOW_AUTH_EVENT_MS && !slowNotifiedIds.has(item.requestId)) {
+          slowNotifiedIds.add(item.requestId)
           trimBoundedSet(slowNotifiedIds, MAX_TRACKED_IDS)
           emitHostEvent({
             kind: 'authorizing_slow',
-            requestId: primaryActive.requestId,
-            caller: primaryActive.caller,
-            sessionId: primaryActive.sessionId,
-            sessionTitle: primaryActive.sessionTitle,
-            repo: primaryActive.repo,
-            cmdSummary: primaryActive.cmdSummary,
-            parentCmd: primaryActive.parentCmd,
-            action: primaryActive.action,
+            requestId: item.requestId,
+            caller: item.caller,
+            sessionId: item.sessionId,
+            sessionTitle: item.sessionTitle,
+            repo: item.repo,
+            cmdSummary: item.cmdSummary,
+            parentCmd: item.parentCmd,
+            action: item.action,
             elapsedMs,
           })
         }
       } else {
-        phase = 'running_silent'
-        const waitMs = Math.max(25, SILENT_PROMOTE_MS - elapsedMs)
-        promoteTimer = setTimeout(() => {
-          promoteTimer = null
-          void refresh()
-        }, waitMs)
-        promoteTimer.unref?.()
+        nextPromotionMs = Math.min(nextPromotionMs, delay - elapsedMs)
       }
-    } else if (cooldown.active) {
-      phase = 'cooldown'
+      return { ...item, promoted }
+    })
+    if (Number.isFinite(nextPromotionMs)) {
+      promoteTimer = setTimeout(() => {
+        promoteTimer = null
+        void refresh()
+      }, Math.max(25, nextPromotionMs))
+      promoteTimer.unref?.()
     }
+    const activeView = running.find(item => item.promoted) ?? running[0] ?? null
+    const phase = activeView
+      ? (activeView.promoted ? 'authorizing' : 'running_silent')
+      : (cooldown.active ? 'cooldown' : 'idle')
+
+    for (const item of recent) item.wasVisible = visibleRequestIds.has(item.id)
 
     const lastOutcome = latestOutcome
       ? {
@@ -697,7 +689,7 @@ export function createGhAuthMonitor({
       })
     }
 
-    syncWatchdog(Boolean(primaryActive || cooldown.active))
+    syncWatchdog(Boolean(activeView || cooldown.active))
 
     return {
       schemaVersion: 1,
@@ -705,6 +697,7 @@ export function createGhAuthMonitor({
       now,
       phase,
       active: activeView,
+      running,
       queue,
       cooldown,
       lastOutcome,

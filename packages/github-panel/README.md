@@ -29,6 +29,12 @@ dsh plugin --profile web add "link:$PWD/packages/github-panel"
 - **快捷菜单操作**：通过每行右侧的 `…` 菜单让 Agent 审查 PR / 排查 Issue、引用链接到输入框或复制链接。
 - **企业主机支持**：可在 DSH Web 的 **设置 → GitHub** 直接编辑 GitHub Enterprise 主机名列表，或在 `cordis.patch.yml` 的 `config.hosts` 中配置（默认 `["github.com"]`）。
 
+## GitHub、Git 与 SSH 调用记录
+
+点击顶部的活动提示，或在 **设置 → GitHub** 打开调用记录，查看并发操作、排队项、会话来源和最近 20 条结果。切回标签页时会重新读取状态。命令执行中不代表 1Password 正在等待确认，成功也只表示命令正常退出。
+
+该功能依赖本机包装器写入 `~/.local/state/gh-op-tty/runtime/*.json` 和 `calls.jsonl`，不会自动安装包装器或读取密钥。SSH 包装器可传入 `cmdSummary: "ssh <主机别名>"`、`callerMeta.sessionId`、`startedAt` 和可选的 `deadlineAt`（Unix 毫秒）。不要记录远程命令、登录名、凭据或连接参数。直接调用系统二进制或未接入的 SSH 客户端不在覆盖范围内。
+
 ## DSH-FS v2 只读缓存与 `github_fetch`
 
 - **跨会话仓库级只读缓存（`~/.dsh/ro/github/<host>/<owner>/<repo>/`）**：
