@@ -4822,7 +4822,8 @@ export function apply(ctx) {
             }
           }
           record = {
-            ...metadata, sessionId: sid, identifier: current.identifier, writePaths,
+            ...metadata, sessionId: sid, identifier: current.identifier,
+            ...(writePaths !== undefined ? { writePaths } : {}),
             title: current.task.title, cwd, useWorktree, watch: started.watch ?? watch,
             dispatchDepth: started.dispatchDepth ?? nextDepth,
             ...(roleId ? { roleId } : {}),
@@ -4878,7 +4879,8 @@ export function apply(ctx) {
         const dispatchResult = {
           ...record, ...recommendation, display, ok: true, bookkeepingPending,
           prompted: mode !== 'blank', dispatchedBy: 'chief-of-staff',
-          boundTask, inputs, readPaths, writePaths,
+          boundTask, inputs,
+          ...(readPaths !== undefined ? { readPaths } : {}),
           ...(modelSel ? { requestedModelSelection: modelSel } : {}),
           ...(roleId ? { requestedRoleId: roleId } : {}),
           ...(effectiveUseWorktree && effectiveBaseRef ? { requestedBaseRef: effectiveBaseRef } : {}),
@@ -5175,7 +5177,8 @@ export function apply(ctx) {
     }
     const display = sanitizeDisplay({ ...common, kind: 'worker', id: sessionId, taskId })
     return {
-      title: display.title, display,
+      ...(display.title !== undefined ? { title: display.title } : {}),
+      display,
       ...(taskId ? { related: sanitizeDisplay({ ...common, kind: 'task', id: taskId }) } : {}),
     }
   }
@@ -5239,7 +5242,8 @@ export function apply(ctx) {
       return {
         ok: false, code: 'worker_history_unavailable', message: unavailable(),
         deskId: targetDesk.id, sessionId: targetSid, taskId: match.taskId,
-        identifier: match.identifier, title: match.title, workerOutcome: 'unknown',
+        identifier: match.identifier, ...(match.title !== undefined ? { title: match.title } : {}),
+        workerOutcome: 'unknown',
       }
     }
     const allEvents = events
@@ -6701,8 +6705,9 @@ export function apply(ctx) {
     const lookup = item => {
       const { current, code } = resolveActionDisplay(item, desk, indexes)
       if (code || !current) return null
-      const { v, kind, id, identifier, title, capturedAt, deskId } = current
-      return { v, kind, id, identifier, title, capturedAt, deskId }
+      return Object.fromEntries(['v', 'kind', 'id', 'identifier', 'title', 'capturedAt', 'deskId']
+        .filter(key => Object.hasOwn(current, key))
+        .map(key => [key, current[key]]))
     }
     return {
       taskIds: (refs.taskIds ?? []).map(taskId => lookup({ op: 'dispatch', taskId })),
