@@ -170,6 +170,7 @@
                 - read_agent_result
               # Mounted and listed in the picker, but off until the session selects them.
               optInTools:
+                - cua_run_code
                 - present
                 - plugin_manager
                 - plugin_market
