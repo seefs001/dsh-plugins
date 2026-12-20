@@ -146,7 +146,12 @@ async function runShell(ctx, command, cwd, { signal, timeout, onData }, policy, 
   const process = ctx.subprocess.spawn({
     argv,
     cwd,
-    ...(sessionId ? { env: { GH_CALLER_SESSION: sessionId } } : {}),
+    ...(sessionId ? {
+      env: {
+        GH_CALLER_SESSION: sessionId,
+        ...(timeout === undefined ? {} : { DSH_BASH_DEADLINE_MS: String(Date.now() + Math.ceil(timeout * 1000)) }),
+      },
+    } : {}),
     stdio: { stdin: stdin ? { data: command } : 'ignore', stdout: 'pipe', stderr: 'pipe' },
     graceMs: 100,
     signal,

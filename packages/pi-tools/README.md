@@ -29,6 +29,7 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 ### 1. Pi 编程工具与 MoeJS codemode
 
 - **文件与命令**：`read`、`bash`、`edit`、`write`、`ls`、`find`、`grep` 通过 DSH 的 `ctx.fs`、`ctx.subprocess` 与 `ctx.sandbox` 执行。原生 Pi 直接调用和 `codemode` 子调用在权限检查前识别 `cmd`、`file_path`、`old_string` / `new_string` 等常见别名，标准字段优先。缺少必填项时提示参数名和调用格式。
+- **认证时间**：`bash` 向子进程提供会话标识 `GH_CALLER_SESSION`。有超时时，另提供绝对截止时间 `DSH_BASH_DEADLINE_MS`（Unix 毫秒），供本机 SSH 包装器显示倒计时。SSH、Git 可能需要人工确认时，工具说明建议预留至少 60 秒；不会改写显式超时或自动重试。
 - **命令状态**：`bash` 在结构化结果与展示元数据中区分进程退出码 `exitCode` 与工具异常 `isError`。非零退出不代表工具调用异常，请检查退出码。预期非零的探测可指定 `expectedProbe: true`，重试可用 `retryOf` 指向原调用 ID。
 - **命令回显**：借鉴 [Oppi](https://github.com/huggingface/oppi) 的输出处理。每次 `bash` 使用独立 shell，直接调用不设默认超时，原生 Pi `codemode` 默认 120 秒。直接调用折叠回车刷新的进度，超过 12,000 字符时保留开头约 1/3 和结尾约 2/3。非零退出超过 4,000 字符时优先显示错误片段，找不到错误行时保留首尾。截断时附完整日志路径，保存失败时保留 Pi 原回包。`codemode` 脚本仍拿到 Pi 的结构化输出，不受回显预算影响。
 - **`codemode`**：常驻 Go 子进程，每次脚本新建独立的 MoeJS runtime，支持 `Promise.allSettled`、`store` / `load`、`api(...)`、`ALL_TOOLS`、`searchTools`、`describeTool`、`describeNamespace`、命名空间链式调用（`tools.mcp.<server>.<tool>()`）与成员名大小写/标点容错。`store()` 只在脚本成功时提交，`load()` 缺键返回 `undefined`。原生 Pi 和 ACP 的写入随 DSH 会话记录恢复。沿用 Pi 的限制：每个值序列化为 JSON 后最多 262,144 个字符，所有键名和序列化值合计最多 1,048,576 个字符（按 JavaScript 字符串长度计算）。超限抛出 `RangeError`，不会淘汰其他键。`store(key, undefined)` 删除指定键。较大的中间数据可写入 `~/.dsh/run/<sessionId>/scratch/<key>.json`。脚本无 Node、文件系统或网络直连权限，所有工具调用走当前步的 DSH 权限与沙箱管线。并发上限沿用 `PI_CODEMODE_MAX_WORKERS`（默认 `2`），与单脚本内的 `maxParallel` 独立。

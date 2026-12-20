@@ -152,7 +152,7 @@ export function createDefinitions(cwd, operations, names = Object.keys(factories
         ...tool.parameters,
         properties: {
           ...tool.parameters.properties,
-          timeout: { ...tool.parameters.properties.timeout, description: `Timeout in seconds (no default for direct calls; ${CODEMODE_BASH_TIMEOUT}s in native Pi codemode).` },
+          timeout: { ...tool.parameters.properties.timeout, description: `Timeout in seconds (no default for direct calls; ${CODEMODE_BASH_TIMEOUT}s in native Pi codemode). For SSH or Git that may need human approval, allow at least 60s unless a shorter limit is required. If it times out, check for pending approval before retrying.` },
           ...status,
         },
       },
