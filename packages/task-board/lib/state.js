@@ -1958,7 +1958,7 @@ export function sessionTitleSnapshots(ids, previous, sid, title) {
     const value = id === sid && typeof title === 'string' && title.trim() ? title : previous?.[id]
     if (typeof value === 'string' && value.trim()) entries.push([id, value.trim().slice(0, MAX_TITLE_LEN)])
   }
-  return entries.length ? Object.fromEntries(entries) : undefined
+  return entries.length ? Object.fromEntries(entries) : null
 }
 
 function createSingleTask(state, op, ctx = {}) {
