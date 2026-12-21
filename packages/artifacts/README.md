@@ -23,7 +23,7 @@ export SEEFS_ARTIFACTS_URL=http://127.0.0.1:3180
 
 同域部署只设 `SEEFS_ARTIFACTS_URL` 即可。两个值都用完整来源，不带路径、查询或 `/mcp`。非本机服务必须是 HTTPS。
 
-1. **Agent 授权**。DSH 的 MCP 管理器会发现 `seefs_artifacts`，在 MCP 设置中完成 OAuth。也可以给宿主提供权限受限的 `SEEFS_ARTIFACTS_TOKEN`，包含 `mcp` 和实际操作需要的权限，例如 `artifact:read`、`artifact:write`。不要把令牌放进对话、命令参数或本仓库。已有同名连接时插件不会替换它，确认它指向同一服务。没有 MCP 管理器时可在宿主手动连接该服务的 `/mcp`。连接不经本插件代理。
+1. **Agent 授权**。设置地址后重启 DSH，打开「插件 → 叠作 Foldwork → 连接 Foldwork」。若显示「需要重新连接」，点击「重新连接」。在运行 DSH 的电脑上用浏览器确认授权。插件为 `seefs_artifacts` 请求 MCP 连接、作品读写与保持连接权限，不申请公开分享权限。已配置令牌或已有同名连接时，插件不显示登录按钮。没有账号面板的宿主可以使用权限受限的 `SEEFS_ARTIFACTS_TOKEN`，包含 `mcp` 和实际操作需要的权限，例如 `artifact:read`、`artifact:write`。不要把令牌放进对话、命令参数或本仓库。已有同名连接时插件不会替换它，确认它指向同一服务。没有 MCP 管理器时可在宿主手动连接该服务的 `/mcp`。连接不经本插件代理。
 2. **网页展示**。在同一浏览器登录作品站点。将 DSH 页面的精确来源（如 `http://127.0.0.1:3080`）加入 Foldwork Web 构建和服务端运行环境的 `VITE_ARTIFACTS_EMBED_ORIGINS`。本机统一主机名，不混用 localhost 和 127.0.0.1。网页登录、MCP 授权、CLI 登录互不替代。
 3. **按需使用 CLI**。运行 `foldwork help`（旧命令 `seefs-artifacts help` 仍可用），或在可信的 Foldwork 仓库中运行 `bun packages/cli/src/index.ts help`。CLI 使用 `SEEFS_ARTIFACTS_URL`，不读 `SEEFS_ARTIFACTS_ORIGIN`。使用设备登录前确认目标地址。没有 CLI 也可以经 MCP 完成创作。
 4. **参谋送审**。可设 `SEEFS_ARTIFACTS_WORKSPACE_ID` 指定决策稿工作区，默认使用 MCP 当前身份可见的首个工作区。此项不限制官方 MCP 的权限。通过工作区权限限制访问范围。

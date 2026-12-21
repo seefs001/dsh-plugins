@@ -1,6 +1,31 @@
 import { randomUUID } from 'node:crypto'
 
 const server = 'seefs_artifacts'
+const accountCopy = {
+  title: { zh: '叠作账号', en: 'Foldwork account' },
+  connect: { zh: '连接 Foldwork', en: 'Connect Foldwork' },
+  activation: {
+    title: { zh: '连接叠作账号', en: 'Connect your Foldwork account' },
+    body: { zh: '授权后，助手可在对话中读取、新建和修改作品。', en: 'Allow the assistant to read, create and edit artifacts in conversations.' },
+  },
+  detail: {
+    disconnected: { zh: '连接账号，让助手在对话中读取和编辑作品。', en: 'Connect to read and edit artifacts in conversations.' },
+    waitingBrowser: { zh: '请在浏览器中登录 Foldwork 并确认授权。', en: 'Sign in to Foldwork and confirm access in your browser.' },
+    authorizing: { zh: '正在确认 Foldwork 授权…', en: 'Confirming Foldwork access…' },
+    connecting: { zh: '正在连接 Foldwork…', en: 'Connecting to Foldwork…' },
+    connected: { zh: '助手可以在对话中读取和编辑作品。', en: 'The assistant can read and edit artifacts in conversations.' },
+    rejected: { zh: 'Foldwork 未接受当前授权，请重新连接。', en: 'Foldwork rejected the authorization. Reconnect your account.' },
+    scope: { zh: '当前授权不包含所需权限，请重新连接并检查授权范围。', en: 'Reconnect and review the permissions requested by Foldwork.' },
+  },
+  signOut: {
+    title: { zh: '退出 Foldwork 登录？', en: 'Sign out of Foldwork?' },
+    body: { zh: '仅移除 DSH 保存的授权，不会撤销 Foldwork 端的授权或删除作品。', en: 'This only removes the authorization saved in DSH. It does not revoke access on Foldwork or delete artifacts.' },
+  },
+  notice: {
+    connected: { zh: '已连接 Foldwork', en: 'Foldwork connected' },
+    signedOut: { zh: '已在 DSH 中退出 Foldwork 登录', en: 'Signed out of Foldwork in DSH' },
+  },
+}
 
 export function trustedOrigin(value) {
   const url = new URL(value)
@@ -26,8 +51,13 @@ export function connect(ctx, origin) {
     if (!token && !process.env.SEEFS_ARTIFACTS_URL && !process.env.SEEFS_ARTIFACTS_ORIGIN) return
     scope.effect(() => scope.mcpManager.register(server, {
       transport: 'streamable-http', url,
-      ...(token ? { headers: { Authorization: 'Bearer ' + token } } : { oauth: { credentialKey: 'mcp-client/seefs-artifacts' } }),
+      ...(token ? { headers: { Authorization: 'Bearer ' + token } } : {
+        oauth: { credentialKey: 'mcp-client/seefs-artifacts', scope: 'mcp artifact:read artifact:write offline_access' },
+      }),
     }))
+    if (!token) scope.inject(['mcpAccounts'], account => {
+      account.effect(() => account.mcpAccounts.register({ server, packageName: 'dsh-artifacts', copy: accountCopy }))
+    })
   })
 
   const toolName = name => 'mcp__' + server + '__' + name
