@@ -1,35 +1,14 @@
 ---
 name: artifacts-canvas
-description: 在叠作 Foldwork 组织空间画布、截图标注板、导图与方案探索板，调整节点和连线，或根据反馈迭代多组方案。
+description: 在叠作 Foldwork 画架构图、排计划和截图、做表格和图表看板、比较界面方案，标注图片或调整画布元素与连线。
 ---
 
-# 空间画布
+# 用元素搭作品
 
-使用 Foldwork MCP，需 `mcp`、`artifact:read`，写入另需 `artifact:write`。可运行应用见 [微应用](../artifacts-live/SKILL.md)，正文和送审见 [奏折](../artifacts-memorial/SKILL.md)。
+先想用户下一步要改什么。能单独调整的结论、任务、指标、方案，保留为可编辑内容。用户指定形式时遵从；续改先保留原有结构、位置、批注和连线。
 
-1. 用 `workspace_list({})` 选工作区。查询 `plugin_catalog({workspaceId,type})` 取得属性契约与尺寸。按阅读路径排布，留出间距，先给证据和结论，避免卡片遮挡。图片通过 `asset_upload({workspaceId,filename,mimeType,dataBase64})` 上传，不嵌入本地路径。
-2. 新板用一次 `artifact_mutate` 写入整个 `initialGraph`。实体短名只在本次请求内有效，父节点、连线、笔迹和焦点都引用短名。下例中 `image` 是上传结果。
-
-```js
-artifact_mutate({
-  workspaceId, title, txId,
-  initialGraph: {
-    focusEntityId: "screen",
-    entities: [
-      { id: "screen", type: "core/media", x: 80, y: 80, w: 620, h: 440,
-        props: { title, assetId: image.assetId, url: image.url, alt } },
-      { id: "note", type: "core/sticky", x: 780, y: 80,
-        props: { text: conclusion, color: "amber" } }
-    ],
-    edges: [{ from: {entityId:"screen",port:"right"}, to: {entityId:"note",port:"left"},
-      props: { style:"orthogonal", arrowEnd:true } }]
-  }
-})
-```
-
-3. 保存返回的 `spaceId`、`entityIds` 与 `url`。迭代前调用 `entity_query({spaceId,includeStrokes:true})` 获取当前图、批注和协作者。冻结则停止。用 `artifact_mutate({spaceId,baseRev:rev,txId,summary,ops})` 原子提交。每次写用新 UUID，网络重试保留原号和请求。冲突重读并合并，不能无条件覆盖。
-   - 移动或调整大小用 `{op:"entity.place",id,patch:{x,y,w,h,z,parentId,rank}}`，只填变化字段。内容修改用 `{op:"entity.props",id,set:{text}}`。
-   - 新增节点用 `{op:"entity.create",value}`。与初建短名不同，`value` 需完整实体，包括唯一 ID、spaceId、type、schemaVersion、parentId、rank、x/y/w/h/z、locked、props、plugin 与 contentRev:1。plugin 取目录的 id、version、digest。
-   - `edge.put` 的 value 包含 id、spaceId、type、from、to、props。笔迹 `stroke.add` 的 entityId 为 null 时使用画布坐标，绑定实体时使用局部坐标。
-4. 方案探索可先用 `template:"variant-board"` 创建，再 `entity_query({spaceId,view:"variants"})` 检查基线、已采纳方案和便签。用 `artifact_mutate({spaceId,baseRev:rev,txId,variantRow:{heading,fromEntityId,variants}})` 增加一组 1 至 8 个方案，写明各自意图、适用场景与代价，不代用户选择。
-5. 标记图、锚点和回执按 [反馈处理](../artifacts-feedback/SKILL.md) 操作。用 `entity_query({spaceId,view:"diff",fromRev})` 核对变更，交付作品 URL 与仍需确认的问题。
+1. **确定范围。** 用官方 MCP 读写前读[共用读写协议](references/authoring.md)。续改先取当前图，涉及手绘标记加 `includeStrokes:true`。按批注修改或收到定向派发，先走[反馈](../artifacts-feedback/SKILL.md)。
+2. **选元素。** 复用已有元素 → 单个原生元素 → 多元素组合 → 已启用的专用插件。需要选择或组合元素时，对照[场景选型](references/elements.md)查工作区能力，满足需求就停。清单勾选、资料表搜索、图表切换系列都可用现成元素。只有需要自定义计算、共用筛选状态或实时订阅的部分才用[微应用](../artifacts-live/SKILL.md)。
+3. **排版。** 在内部确定先看什么、再比较什么、最后做什么。多块内容按[布局与连线](references/layout.md)安排尺寸、分组和焦点。资料出处用[资料卡](../artifacts-notebook/SKILL.md)，连续阅读或决策用[文稿](../artifacts-memorial/SKILL.md)。
+4. **落图。** 普通画布一次写入计划好的元素与关系，续改只写差异。批量排截图、追加一轮方案或做像素比稿时，改用[截图和方案](references/variants.md)的对应路径。
+5. **验收。** 回读目标版本，逐项核对用户要求、焦点、非预期重叠、分组成员、连线两端和保留项。图表的数值和单位要能对回来源。修正后再交付，说明哪些只检查了图数据。

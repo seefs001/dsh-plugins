@@ -1,47 +1,31 @@
 ---
 name: artifacts-memorial
-description: 在叠作 Foldwork 交付 Markdown 奏折、决策简报、视觉比稿，送审或撤回指定版本，查看批复并修订冻结前的作品。
+description: 在叠作 Foldwork 写报告、Markdown 奏折、决策简报或视觉验收稿，送审、撤稿、查批复、按退回意见修订。
 ---
 
-# 奏折与送审
+# 写给没读过对话的人
 
-面向没读过对话的人。除非用户明确缩小范围，覆盖整次任务的目标、有效结论、变更、证据和剩余风险。先写建议及影响，分清实测、推断和未验证项。每个待决问题给出选项、代价和推荐理由。不要附聊天流水账、凭据或未经许可的内部链接。
+只查批复、送审或撤回，直接读[评审流程](references/review.md)。只排方案、看图片差异用[画布比稿](../artifacts-canvas/references/variants.md)。收到反馈派发先走[反馈协议](../artifacts-feedback/SKILL.md)。
 
-通过 Foldwork MCP 操作。`mcp`、`artifact:read` 用于查询，创建、修改、送审、撤回另需 `artifact:write`。批注和派发处理另需 `feedback:write`。
+1. **确定读者和问题。** 写清读者看完要知道什么或决定什么。默认覆盖整次任务，按用户指定范围收窄。先给结论和影响，再列目标、变更、证据、剩余风险。分清实测、推断与待核实项。删去对话流水账、凭据和未授权的内部信息。
+2. **组织证据。** 引用原文按[资料](../artifacts-notebook/SKILL.md)核对。比较用矩阵，趋势用图表，行动项用清单。每个待决问题列可选方案、代价和推荐理由；只有需要作决定时才放决策卡。
+3. **写稿。** 使用 MCP 前读[共用读写协议](../artifacts-canvas/references/authoring.md)。新稿以 `core/document` 为根和焦点，按阅读顺序给子块设置 `parentId` 和 `rank`，正文写在 `core/prose` 的 `props.text`。其他块确认支持 `doc`。续改先对照同版 graph 与 outline。非空根 `props.markdown` 若在大纲 `blocks` 里单列为根块，就是独立正文，部分重合也要保留。与全部有序子块或正文子块拼接等价的旧镜像不单列，只改对应子块，由服务清理失效镜像。保留原块 ID。
+4. **验收。** 用 `entity_query({spaceId,view:"outline",revision:rev})` 核对根、顺序、预览和版本链接。再对照同版 graph 检查全文、数字、图表、问题和选项。能独立读懂、结论有据、待决项可回答再交付。只有另获送审授权才进入[评审流程](references/review.md)。
 
-## 新建
-
-用 `workspace_list({})` 确定工作区。用 `plugin_catalog({workspaceId,type})` 核对类型。只读简报省略决策卡。用 `initialGraph` 一次提交全部内容，不混用 `template`、`spaceId` 或 `ops`。下例的变量均替换为真实内容。
+新稿的 `initialGraph` 示例，变量替换为本次内容；只读简报去掉最后一项：
 
 ```js
-artifact_mutate({
-  workspaceId, title, txId,
-  initialGraph: {
-    focusEntityId: "brief",
-    entities: [
-      { id: "brief", type: "core/document",
-        props: { title, conclusion, impact, unverified, decisionPrompt, markdown } },
-      { id: "decision", parentId: "brief", rank: 1, type: "core/decision",
-        props: { title: decisionPrompt, prompt: decisionPrompt,
-          options: [{ id: "a", label: optionA, summary: costA },
-                    { id: "b", label: optionB, summary: costB }] } }
-    ]
-  }
-})
+{
+  focusEntityId: "brief",
+  entities: [
+    { id: "brief", type: "core/document", props: { title, conclusion, impact, unverified } },
+    { id: "body", parentId: "brief", rank: 1, type: "core/prose",
+      props: { blockType: "paragraph", text: evidence } },
+    { id: "choice", parentId: "brief", rank: 2, type: "core/decision",
+      props: { title: question, decisionPrompt: question, options: [
+        { id: "a", label: optionA, summary: costA, recommended: true },
+        { id: "b", label: optionB, summary: costB }
+      ] } }
+  ]
+}
 ```
-
-- `markdown` 是全文。需要分块协作时，按 `rank` 添加 `core/prose` 子实体，避免与全文重复。用 `entity_query({spaceId,view:"outline"})` 检查阅读顺序。
-- 图片用 `asset_upload({workspaceId,filename,mimeType,dataBase64})`。视觉比稿先核对 `ext/visual-compare` 可用，将同一轮基准图和实测图的 `assetId`、`url` 配对写入 `rounds`。空间排版见 [画布](../artifacts-canvas/SKILL.md)。
-- 返回 `entityIds` 将稿内短名映射为持久 ID。保留 `spaceId`、`rev`、`url`。每次逻辑写入使用新 UUID 作为 `txId`。超时重试原请求，不能换号或更改载荷。
-
-## 交付前核对
-
-保存后用 `entity_query({spaceId,view:"outline",revision:rev})` 核对可见正文和版本链接，再读同版本 graph 检查问题、选项和预算。仅在用户允许浏览器验收且本地工具列表包含 `artifact_render` 时，调用 `artifact_render({spaceId,rev,expect:"正文中的关键短句"})` 检查两个视口。报告失败先修订并核对新版本。若不能渲染，明确说明只检查了数据。只读链接用来回看，审批必须使用送审稿。
-
-## 送审与修订
-
-1. 调用 `entity_query({spaceId})` 检查正文、待决项、`rev`、`latestSubmission` 与 `frozen`。冻结时不要修改、撤回或解冻。可交付已有 URL；用户要求另拟时创建独立草稿。
-2. 仅需交付作品时不送审。需要本人批复时调用 `review_dispatch({action:"submit",spaceId,baseRev:rev,txId,note})`。使用返回的 `submission.id` 和 `version`，不要把工作区 `rev` 当作稿次。提交成功只代表待审，不能宣称已获批准。
-3. 用 `review_dispatch({action:"list_pending",workspaceId})` 查待审作品。用 `action:"list",spaceId` 查历次送审，`action:"get",spaceId,submissionId` 查指定快照、理由和批复。只有本人可在工作台批准、退回或解冻。不要写 `review.append` 或伪造决定。
-4. 修订前读 `entity_query({spaceId,view:"feedback"})`。按 [反馈处理](../artifacts-feedback/SKILL.md) 定位并答复。已有送审稿且需换稿时，先按授权调用 `review_dispatch({action:"withdraw",spaceId,submissionId,baseRev:rev,txId,reason})`。送审后正文变化会使原稿 `stale`，不能用旧批复代替新稿审批。
-5. 更新同一作品，保留仍然有效的内容。版本冲突时重读最新图，核对 `view:"diff",fromRev`，合并后用新 `txId`。核对最终版本和用户可见差异，再视需要重新送审。交付作品 URL、稿次、状态和待决问题。

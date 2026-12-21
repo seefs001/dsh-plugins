@@ -42,6 +42,6 @@ export SEEFS_ARTIFACTS_URL=http://127.0.0.1:3180
 
 ## 集成边界
 
-- 数据键、文件名和类型见 [交付 Skill](skills/artifacts-dsh/SKILL.md)。本机文件只读你选中的文件，每个最多 512 KiB，每个请求最多 12 份。通配符不会扫描目录。持续同步只在查看器可见时刷新；不支持文件句柄的浏览器只能分享文件快照。Git 和日程依赖对应 DSH 服务，GitHub 读取当前仓库面板摘要，参谋统计是全局数据。
+- 数据键、文件名和类型见[宿主数据](skills/artifacts-dsh/references/host-data.md)。本机文件只读你选中的文件，每个最多 512 KiB，每个请求最多 12 份。通配符不会扫描目录。持续同步只在查看器可见时刷新；不支持文件句柄的浏览器只能分享文件快照。Git 和日程依赖对应 DSH 服务，GitHub 读取当前仓库面板摘要，参谋统计是全局数据。
 - 面板跳转使用 `getPanelNavBus().navigate('artifacts', {artifactId, sessionId})`。作品 ID 为裸 ID，不接受外站跳转。参谋和事件路由通过宿主桥接调用官方 MCP，送审成功后产生 `artifacts/submitted`。CLI 在宿主外的送审不会自动通知 DSH。
-- 随包五份官方 Skill 原文、查看器中的 Embed SDK 与会话动作取自 Foldwork 的 `skills/`、`apps/web/public/embed/sdk.js` 和 `integrations/dsh/client.js`。升级时同步官方原文和 SDK，保留 DSH 模块格式、可取消的权限确认与来源校验。不要将远端脚本加载到 DSH 主页面。
+- 随包五份官方 Skill 原文、查看器中的 Embed SDK 与会话动作取自 Foldwork 的 `skills/`、`apps/web/public/embed/sdk.js` 和 `integrations/dsh/client.js`。升级时同步五份官方 Skill 的整个目录（含 `references/`）和 SDK，保留 DSH 模块格式、可取消的权限确认与来源校验。不要将远端脚本加载到 DSH 主页面。
