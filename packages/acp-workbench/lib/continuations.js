@@ -553,7 +553,7 @@ export function installContinuations(native, isRoute) {
       const deferredOther = []
       for (const message of decision.messages) {
         const kind = message?.source?.kind
-        const isOneShotPluginInjection = !claimed.has(message.id) && (kind === 'memorial' || kind === 'task-board')
+        const isOneShotPluginInjection = !claimed.has(message.id) && kind === 'task-board'
         if (!claimed.has(message.id) && !isOneShotPluginInjection) continue
         if (isOneShotPluginInjection) {
           deferredOther.push(message)

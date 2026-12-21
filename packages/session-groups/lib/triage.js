@@ -123,7 +123,6 @@ function summarizeFacetsText(facets) {
     parts.push(`github:${(g.repos ?? []).join(',')} ${tags.join(' ')}`.trim())
   }
   if (facets.roles?.roleName) parts.push(`role:${facets.roles.roleName}`)
-  if (facets.memorial?.linked) parts.push(`memorial:${(facets.memorial.reviewStatuses ?? []).join(',')}`)
   if (facets.annotations?.pendingCount > 0) parts.push(`pending-annotations:${facets.annotations.pendingCount}`)
   if (facets.paseo?.isRun) parts.push(`paseo:${facets.paseo.trigger || 'trigger'}(${facets.paseo.outcome || 'running'})`)
   if (facets.host?.isScheduled) parts.push('scheduled-task')

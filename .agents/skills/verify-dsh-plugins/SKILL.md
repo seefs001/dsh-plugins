@@ -7,7 +7,7 @@ description: Launch an isolated DeepSeek Harness (dsh web) instance loading loca
 
 Drive real `dsh-plugins` packages inside an isolated, disposable DeepSeek Harness (`dsh web`) server. This verifies live Cordis plugin startup, HTTP endpoints, owner-cookie authentication, optimistic concurrency, and bidirectional DSH-FS host projections without touching `~/.dsh` or the user's active `dsh --profile web` instance.
 
-- **Primary surface:** Live `dsh web` server loading repo plugins via `link:` into an isolated `DSH_HOME`, exposing authenticated HTTP routes (`/task-board/*`, `/roles/*`, `/memorial/*`, `/prompt-shortcut/*`, `/acp-workbench/*`), DSH-FS files (`$DSH_HOME/fs/*` and `$DSH_HOME/ro/*`), and the Web UI HTML/client bundles (`/`).
+- **Primary surface:** Live `dsh web` server loading repo plugins via `link:` into an isolated `DSH_HOME`, exposing authenticated HTTP routes (`/task-board/*`, `/roles/*`, `/artifacts/op`, `/prompt-shortcut/*`, `/acp-workbench/*`), DSH-FS files (`$DSH_HOME/fs/*` and `$DSH_HOME/ro/*`), and the Web UI HTML/client bundles (`/`).
 - **Secondary surfaces:** Documentation site (`apps/docs`, `pnpm run docs:dev` / `pnpm run docs:typecheck`) and static repo verification (`pnpm run check`, `node scripts/verify-changed.mjs --pkg <name>`).
 - **Isolation:** Every run creates its own `/tmp/dsh-plugins-verify-<run-id>` (`DSH_HOME` inside it) and binds `127.0.0.1:0` (OS-assigned ephemeral port). Multiple runs can execute side by side. Never drive the user's `~/.dsh` or active `dsh --profile web` server.
 
@@ -25,7 +25,7 @@ node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs start \
   --proof "$PROOF_DIR"
 ```
 
-Pass `--plugins task-board,roles,...` to mount a custom subset of packages under `packages/<name>` (default: `task-board,roles,memorial,prompt-shortcut,acp-workbench`). If you edited `packages/<name>/src/client*.js`, rebuild client bundles first with `node scripts/verify-changed.mjs --pkg <name>` (or `pnpm run build:clients`).
+Pass `--plugins task-board,roles,...` to mount a custom subset of packages under `packages/<name>` (default: `task-board,roles,artifacts,prompt-shortcut,acp-workbench`). If you edited `packages/<name>/src/client*.js`, rebuild client bundles first with `node scripts/verify-changed.mjs --pkg <name>` (or `pnpm run build:clients`).
 
 What `start` does from an empty `DSH_HOME`:
 1. Seeds a fresh `verify` profile from the shipped `web` template (`dsh --profile verify --from-default-profile web --dump-config`).

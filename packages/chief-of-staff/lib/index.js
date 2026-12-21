@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { attachSessionLifecycleBus, setBoundedMap } from './session-lifecycle.js'
 import {
   AUTO_RELAY_DENIED_TOOLS,
@@ -66,6 +66,7 @@ import {
   normalizeAutoShift,
   normalizeDesk,
   normalizeDeskLoop,
+  isArtifactId,
   normalizeDeskMailRefs,
   normalizeDispatchDefaults,
   normalizeLoopAllowedProjects,
@@ -106,7 +107,7 @@ export const RETRO_PATH = '/chief-of-staff/retro'
 export const SCHEDULE_PATH = '/chief-of-staff/schedule'
 export const LOOPS_PATH = '/chief-of-staff/loops'
 export const SETTINGS_PATH = '/chief-of-staff/settings'
-export const MEMORIAL_PATH = '/chief-of-staff/memorial'
+export const ARTIFACT_PATH = '/chief-of-staff/artifact'
 export const ACTION_DISPLAYS_PATH = '/chief-of-staff/action-displays'
 export const TASK_ACTION_PATH = '/chief-of-staff/task-action'
 export const CHIEF_OF_STAFF_BRIDGE_KEY = Symbol.for('dsh-plugins.chief-of-staff.v1')
@@ -116,9 +117,8 @@ const AUTO_RELAY_SOURCE_KIND = 'chief-of-staff-auto-relay'
 const REPLY_ONLY_SOURCE_KIND = 'chief-of-staff-reply-only'
 const TASK_BOARD_BRIDGE_KEY = Symbol.for('dsh-plugins.task-board.v1')
 const ROLES_BRIDGE_KEY = Symbol.for('dsh-plugins.roles.v1')
-const MEMORIAL_BRIDGE_KEY = Symbol.for('dsh-plugins.memorial.v1')
+const ARTIFACTS_BRIDGE_KEY = Symbol.for('dsh-plugins.artifacts.v1')
 const EVENT_ROUTER_BRIDGE_KEY = Symbol.for('dsh-plugins.event-router.v1')
-const DSH_FS_BUS_KEY = Symbol.for('dsh-plugins.dsh-fs.bus.v1')
 const MAX_DISPATCHED_SESSION_MAP = 400
 const COS_TOOLS = new Set([
   'cos_overview',
@@ -126,7 +126,7 @@ const COS_TOOLS = new Set([
   'cos_steer',
   'cos_shift',
   'cos_wiki',
-  'cos_memorial',
+  'cos_artifact',
   'cos_worker_inspect',
   'cos_desk_send',
 ])
@@ -140,8 +140,6 @@ const MAX_INSPECT_EVENTS = 50
 const ACP_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
 const ACP_CHUNK_SIZE = 64
 const MAX_ACP_SCAN_FILES = 200
-const CREATED_POLL_INTERVAL_MS = 100
-const CREATED_POLL_ATTEMPTS = 15
 const ACTIVE_DISPATCH_WINDOW_MS = 120_000
 const NEW_TASK_IDEMPOTENCY_TTL_MS = 60_000
 const NEW_TASK_IDEMPOTENCY_MAX = 200
@@ -187,7 +185,7 @@ const COS_ACTION_OPS = new Set([
   'steer',
   'shift',
   'run_routine',
-  'open_memorial',
+  'open_artifact',
   'upsert_schedule',
   'toggle_schedule',
   'upsert_loop',
@@ -620,12 +618,11 @@ function parseCosActionDetails(raw) {
         return { success: false, error: new Error('run_routine requires routineId') }
       }
       actions.push({ ...base, routineId })
-    } else if (op === 'open_memorial') {
-      const memId = cleanOptStr(item.memId, 128)
-      if (!memId) {
-        return { success: false, error: new Error('open_memorial requires memId') }
+    } else if (op === 'open_artifact') {
+      if (!isArtifactId(item.artifactId)) {
+        return { success: false, error: new Error('open_artifact requires a bare artifactId') }
       }
-      actions.push({ ...base, memId })
+      actions.push({ ...base, artifactId: item.artifactId })
     } else if (op === 'upsert_schedule') {
       const scheduleId = cleanOptStr(item.scheduleId, 128)
       const key = cleanOptStr(item.key ?? item.scheduleKey, 64)
@@ -922,7 +919,7 @@ function makeProjectKey(rawName, existingKeys) {
   return `D${shortHash(String(Date.now())).toUpperCase()}`
 }
 
-function normalizeMemorialOptions(options) {
+function normalizeDecisionOptions(options) {
   if (!Array.isArray(options)) return []
   return options
     .map(item => (typeof item === 'string'
@@ -937,72 +934,16 @@ function normalizeMemorialOptions(options) {
     .filter(item => item && item.title)
 }
 
-function buildFallbackMemorialBrief({ title, summary, options, desk }) {
-  const isoDate = new Date().toISOString().slice(0, 10)
-  const cleanSummary = String(summary ?? '').trim()
-  const conclusion = (cleanSummary || title).replace(/\s+/g, ' ').slice(0, 240)
-  const cleanOptions = normalizeMemorialOptions(options)
-  const fmLines = [
-    '---',
-    `title: ${JSON.stringify(title)}`,
-    'kind: doc',
-    'author: agent',
-    `conclusion: ${JSON.stringify(conclusion)}`,
-  ]
-  if (cleanOptions.length > 0) {
-    fmLines.push(
-      'summary:',
-      '  decisionPrompt: "Choose the preferred option"',
-      'decisions:',
-      '  - id: sec_decision',
-      '    title: Options',
-      '    prompt: Choose the preferred option',
-      '    multiSelect: false',
-      '    options:',
-    )
-    cleanOptions.forEach((opt, idx) => {
-      fmLines.push(
-        `      - id: opt_${idx + 1}`,
-        `        title: ${JSON.stringify(opt.title)}`,
-        `        description: ${JSON.stringify(opt.description || '')}`,
-        `        recommended: ${opt.recommended || idx === 0 ? 'true' : 'false'}`,
-      )
-    })
-  }
-  fmLines.push('---')
-  const bodyParts = [
-    `Created by Chief of Staff desk \`${desk.name}\` (${desk.id}) on ${isoDate}.`,
-    '',
-    cleanSummary || 'Decision brief awaiting owner review.',
-  ]
-  if (cleanOptions.length > 0) {
-    bodyParts.push(
-      '',
-      '## Options',
-      ...cleanOptions.map((o, idx) => `- Option ${idx + 1}: ${o.title}${o.description ? ` - ${o.description}` : ''}`),
-    )
-  }
-  return `${fmLines.join('\n')}\n\n${bodyParts.join('\n')}\n`
-}
-
-async function findCreatedMemorialEntry(createdLogPath, draftDir, draftBriefPath) {
-  try {
-    const text = await readFile(createdLogPath, 'utf8')
-    const lines = text.trim().split('\n')
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i].trim()
-      if (!line) continue
-      try {
-        const rec = JSON.parse(line)
-        if (!rec || typeof rec.id !== 'string' || !rec.id) continue
-        const dp = String(rec.draftPath ?? '')
-        if (dp === draftBriefPath || dp.endsWith(`/${draftDir}/brief.md`)) {
-          return rec
-        }
-      } catch {}
-    }
-  } catch {}
-  return null
+function buildDecisionBrief({ title, summary, body, impact, unverified }, desk) {
+  const text = value => typeof value === 'string' ? value.trim() : ''
+  const brief = text(summary)
+  const details = text(body)
+  const sections = [details.startsWith(brief) ? '' : brief, details]
+  if (!brief && !details) sections.push(title)
+  if (text(impact)) sections.push('## Impact', text(impact))
+  if (text(unverified)) sections.push('## Unverified', text(unverified))
+  sections.push(`Submitted by Chief of Staff desk \`${desk.name}\` (${desk.id}).`)
+  return sections.filter(Boolean).join('\n\n')
 }
 
 function summarizeSessionEvent(ev, fallbackSeq) {
@@ -1181,7 +1122,7 @@ export function apply(ctx) {
   }
 
   const getTaskBoard = () => ctx.get?.('taskBoard') ?? globalThis[TASK_BOARD_BRIDGE_KEY] ?? null
-  const getMemorialBridge = () => ctx.get?.('memorial') ?? globalThis[MEMORIAL_BRIDGE_KEY] ?? null
+  const getArtifactsBridge = () => globalThis[ARTIFACTS_BRIDGE_KEY]
   const getEventRouterBridge = () => ctx.get?.('eventRouter') ?? globalThis[EVENT_ROUTER_BRIDGE_KEY] ?? null
 
   const getEventRouterMode = async () => {
@@ -1636,7 +1577,7 @@ export function apply(ctx) {
     if (mail.length) {
       const senders = new Map(registry.desks.map(d => [d.id, d]))
       const indexes = await readDisplaySources(
-        mail.some(e => e.refs.memorialIds?.length) ? [{ op: 'open_memorial' }] : [],
+        mail.flatMap(e => artifactActions(e.refs)),
         mail.map(e => senders.get(e.fromDeskId)).filter(Boolean),
         { board: boardState, runtime: runtimeSnap, dispatches: allDispatches },
       )
@@ -3529,7 +3470,10 @@ export function apply(ctx) {
       throw new CosHttpError(`delivery must be one of ${DESK_MAIL_DELIVERIES.join(', ')}`, 400, 'invalid_delivery')
     }
     if (opts.refs !== undefined && (opts.refs === null || typeof opts.refs !== 'object' || Array.isArray(opts.refs))) {
-      throw new CosHttpError('refs must be an object with optional memorialIds, taskIds, wikiPages arrays', 400, 'invalid_refs')
+      throw new CosHttpError('refs must be an object with optional artifactIds, taskIds, wikiPages arrays', 400, 'invalid_refs')
+    }
+    if (opts.refs?.artifactIds !== undefined && (!Array.isArray(opts.refs.artifactIds) || !opts.refs.artifactIds.every(isArtifactId))) {
+      throw new CosHttpError('refs.artifactIds must contain only bare artifact IDs', 400, 'invalid_refs')
     }
     const refs = normalizeDeskMailRefs(opts.refs)
     const replyToId = cleanOptStr(opts.replyToId, 128) || null
@@ -3586,7 +3530,7 @@ export function apply(ctx) {
     }
 
     const refDisplays = refs && await readDisplaySources([
-      { op: 'mark_done' }, ...(refs.memorialIds?.length ? [{ op: 'open_memorial' }] : []),
+      { op: 'mark_done' }, ...artifactActions(refs),
     ], [fromDesk]).then(indexes => mailDisplays(refs, fromDesk, indexes.get(fromDesk.id))).catch(() => null)
     return {
       ok: true,
@@ -5596,168 +5540,47 @@ export function apply(ctx) {
     throw new CosHttpError(`Unsupported desks action "${action}"`, 400, 'unsupported_action')
   }
 
-  const createLinkedMemorial = async ({
-    deskId,
-    title,
-    summary,
-    body = '',
-    options = [],
-    taskId = null,
-    linkedTaskId = null,
-    decisionPrompt = '',
-    multiSelect = false,
-    author = 'agent',
-    impact = '',
-    unverified = '',
-  } = {}, callerSessionId = null) => {
+  const createLinkedArtifact = async (opts = {}, callerSessionId = null, exec) => {
     await ensureReady()
-    const targetDesk = resolveTargetDesk({ deskId }, callerSessionId)
-    const cleanTitle = typeof title === 'string' ? title.trim() : ''
-    if (!cleanTitle) throw new CosHttpError('title is required', 400, 'missing_title')
-    const cleanSummary = String(summary ?? '').trim()
-    const resolvedTaskId = taskId ?? linkedTaskId ?? null
-    const isoDate = new Date().toISOString().slice(0, 10)
-    const sessionId = callerSessionId ?? targetDesk.activeSessionId ?? ''
-    const workspacePath = await resolveDeskCwd(targetDesk).catch(() => null)
-    const cleanOptions = normalizeMemorialOptions(options)
-
-    let memId = null
-    let briefPath = null
-    let draftPath = null
-    let pendingCanonicalization = false
-
-    const memorialBridge = getMemorialBridge()
-    if (memorialBridge && typeof memorialBridge.createMemorial === 'function') {
-      const bodyParts = [
-        `Created by Chief of Staff desk \`${targetDesk.name}\` (${targetDesk.id}) on ${isoDate}.`,
-        '',
-        cleanSummary || 'Decision brief awaiting owner review.',
-      ]
-      if (cleanOptions.length > 0) {
-        bodyParts.push(
-          '',
-          '## Options',
-          ...cleanOptions.map((o, idx) => `- Option ${idx + 1}: ${o.title}${o.description ? ` - ${o.description}` : ''}`),
-        )
-      }
-      const created = await memorialBridge.createMemorial({
-        title: cleanTitle,
-        summary: cleanSummary || cleanTitle,
-        body: typeof body === 'string' && body.trim() ? body.trim() : bodyParts.join('\n'),
-        options: cleanOptions,
-        ...(typeof decisionPrompt === 'string' && decisionPrompt.trim() ? { decisionPrompt: decisionPrompt.trim() } : {}),
-        ...(multiSelect === true ? { multiSelect: true } : {}),
-        ...(typeof impact === 'string' && impact.trim() ? { impact: impact.trim() } : {}),
-        ...(typeof unverified === 'string' && unverified.trim() ? { unverified: unverified.trim() } : {}),
-        ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
-        sessionId,
-        workspacePath: workspacePath ?? '',
-        author: typeof author === 'string' && author.trim() ? author.trim() : 'agent',
-      }, {
-        author: typeof author === 'string' && author.trim() ? author.trim() : 'agent',
-        sessionId,
-        cwd: workspacePath ?? '',
-        ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
-      })
-      memId = created?.memId ?? created?.id ?? null
-      briefPath = created?.briefPath ?? (memId ? join(store.home, 'fs', 'memorials', memId, 'brief.md') : null)
-    } else {
-      const slugBase = slugifyDeskId(cleanTitle, 'cos').slice(0, 48)
-      const draftDir = `new-cos-${slugBase}-${shortHash(randomUUID())}`
-      const memorialsRoot = join(store.home, 'fs', 'memorials')
-      draftPath = join(memorialsRoot, draftDir, 'brief.md')
-      const md = buildFallbackMemorialBrief({ title: cleanTitle, summary: cleanSummary, options: cleanOptions, desk: targetDesk })
-      const dshFsMount = globalThis[DSH_FS_BUS_KEY]?.mounts?.get?.('memorials')
-      if (typeof dshFsMount?.validateWrite === 'function' && typeof dshFsMount?.commitWrite === 'function') {
-        const mountRoot = dshFsMount.canonicalRoot || dshFsMount.root || memorialsRoot
-        const mountDraftPath = join(mountRoot, draftDir, 'brief.md')
-        const validation = await dshFsMount.validateWrite({
-          path: mountDraftPath,
-          canonicalPath: mountDraftPath,
-          beforeText: null,
-          afterText: md,
-          sessionId,
-          cwd: workspacePath ?? '',
-        })
-        if (!validation?.ok) {
-          throw new CosHttpError(
-            validation?.error?.hint || validation?.error?.code || 'Failed to validate memorial draft',
-            400,
-            validation?.error?.code || 'memorial_validation_failed',
-          )
-        }
-        const committed = await dshFsMount.commitWrite({
-          path: mountDraftPath,
-          canonicalPath: validation.canonicalPath,
-          beforeText: null,
-          afterText: validation.normalizedText ?? md,
-          validation,
-        })
-        if (committed && committed.ok === false) {
-          throw new CosHttpError(
-            committed.error?.hint || committed.error?.code || 'Failed to commit memorial draft',
-            400,
-            committed.error?.code || 'memorial_commit_failed',
-          )
-        }
-        memId = committed?.receipt?.id ?? validation.receipt?.id ?? null
-        briefPath = validation.canonicalPath ?? (memId ? join(mountRoot, memId, 'brief.md') : null)
-      } else {
-        await mkdir(dirname(draftPath), { recursive: true })
-        await writeFile(draftPath, md, 'utf8')
-        const createdLogPath = join(memorialsRoot, '_created.jsonl')
-        let createdEntry = await findCreatedMemorialEntry(createdLogPath, draftDir, draftPath)
-        for (let attempt = 0; !createdEntry && attempt < CREATED_POLL_ATTEMPTS; attempt += 1) {
-          await new Promise(resolve => {
-            setTimeout(resolve, CREATED_POLL_INTERVAL_MS)
-          })
-          createdEntry = await findCreatedMemorialEntry(createdLogPath, draftDir, draftPath)
-        }
-        if (createdEntry) {
-          memId = createdEntry.id
-          briefPath = createdEntry.canonicalPath || join(memorialsRoot, memId, 'brief.md')
-        } else {
-          briefPath = draftPath
-          pendingCanonicalization = true
-        }
-      }
+    const targetDesk = resolveTargetDesk({ deskId: opts.deskId }, callerSessionId)
+    const title = typeof opts.title === 'string' ? opts.title.trim() : ''
+    if (!title) throw new CosHttpError('title is required', 400, 'missing_title')
+    const artifacts = getArtifactsBridge()
+    if (typeof artifacts?.submit !== 'function') {
+      throw new CosHttpError('Enable dsh-artifacts to submit decision briefs for review.', 503, 'artifacts_unavailable')
     }
+    const sessionId = callerSessionId || targetDesk.activeSessionId || undefined
+    const created = await artifacts.submit({
+      title,
+      content: buildDecisionBrief({ ...opts, title }, targetDesk),
+      decision: {
+        prompt: opts.decisionPrompt, multiSelect: opts.multiSelect === true,
+        options: normalizeDecisionOptions(opts.options),
+      },
+      sessionId, taskId: opts.taskId ?? opts.linkedTaskId,
+      ...(opts.txId ? { txId: opts.txId } : {}),
+    }, exec)
+    const artifactId = created?.id
+    if (!isArtifactId(artifactId)) throw new CosHttpError('Invalid artifact ID returned by dsh-artifacts', 502, 'invalid_artifact_id')
 
-    let linkedTask = null
-    let related
-    const tb = getTaskBoard()
-    if (tb && resolvedTaskId && memId) {
-      try {
-        const res = await tb.runOp({
-          action: 'link_resource',
-          taskId: resolvedTaskId,
-          kind: 'memorial',
-          ref: memId,
-          subtype: 'doc',
-          title: cleanTitle,
-        }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId })
-        const linked = res?.result ?? res
-        linkedTask = linked?.task?.id ?? resolvedTaskId
-        const info = resolveBoardTask(res?.state, linkedTask)
-        related = sanitizeDisplay({
-          v: 1, kind: 'task', id: linkedTask, identifier: info?.identifier || linked?.identifier,
-          title: info?.task?.title || linked?.task?.title, capturedAt: Date.now(),
-        })
-      } catch {}
-    }
+    const linkedTask = created.linked?.id ?? null
+    const related = linkedTask && sanitizeDisplay({
+      v: 1, kind: 'task', id: linkedTask, identifier: created.linked.identifier,
+      title: created.linked.title, capturedAt: Date.now(),
+    })
     return {
       ok: true,
       deskId: targetDesk.id,
-      memId,
-      identifier: memId,
-      title: cleanTitle,
+      artifactId,
+      title: created.title,
+      url: created.url,
+      rev: created.rev,
+      reviewStatus: created.reviewStatus,
       display: sanitizeDisplay({
-        v: 1, kind: 'memorial', id: memId, title: cleanTitle,
+        v: 1, kind: 'artifact', id: artifactId, title: created.title, state: created.reviewStatus,
         deskId: targetDesk.id, deskName: targetDesk.name, capturedAt: Date.now(),
       }),
       ...(related ? { related } : {}),
-      briefPath,
-      ...(pendingCanonicalization ? { draftPath, pendingCanonicalization: true } : {}),
       linkedTask,
     }
   }
@@ -6286,7 +6109,7 @@ export function apply(ctx) {
         return {
           kind: 'deny',
           reason: exec.name === 'cos_dispatch'
-            ? 'LOOP_REPORT_ONLY: This loop runs in report_only mode (or lacks a valid L2 project whitelist); cos_dispatch is host-blocked. Propose actions via L3 Action Card or Memorial.'
+            ? 'LOOP_REPORT_ONLY: This loop runs in report_only mode (or lacks a valid L2 project whitelist); cos_dispatch is host-blocked. Propose actions via an L3 Action Card or a decision brief submitted with cos_artifact.'
             : `LOOP_GUARDRAIL_DENIED: Tool "${exec.name}" is host-blocked during scheduled loop turns.`,
         }
       }
@@ -6584,8 +6407,8 @@ export function apply(ctx) {
     }), 'chief-of-staff: cos_worker_inspect tool')
 
     toolCtx.effect(() => toolCtx.tools.register({
-      name: 'cos_memorial',
-      description: 'Create a structured Memorial decision brief under ~/.dsh/fs/memorials/ and optionally link it to a task card for owner sign-off.',
+      name: 'cos_artifact',
+      description: 'Submit a Markdown decision brief for owner review in Foldwork and optionally link it to a task. Returns the artifact ID, URL, revision and review status. Requires dsh-artifacts.',
       parameters: {
         type: 'object',
         properties: {
@@ -6603,9 +6426,9 @@ export function apply(ctx) {
       },
       async execute(args, exec) {
         const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
-        return createLinkedMemorial(args ?? {}, sid)
+        return createLinkedArtifact(args ?? {}, sid, exec)
       },
-    }), 'chief-of-staff: cos_memorial tool')
+    }), 'chief-of-staff: cos_artifact tool')
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_desk_send',
@@ -6620,7 +6443,7 @@ export function apply(ctx) {
           refs: {
             type: 'object',
             properties: {
-              memorialIds: { type: 'array', items: { type: 'string' } },
+              artifactIds: { type: 'array', items: { type: 'string', pattern: '^[\\w-]{1,160}$' } },
               taskIds: { type: 'array', items: { type: 'string' } },
               wikiPages: { type: 'array', items: { type: 'string' } },
             },
@@ -6667,6 +6490,8 @@ export function apply(ctx) {
     return { desk }
   }
 
+  const artifactActions = refs => (refs.artifactIds ?? []).map(artifactId => ({ op: 'open_artifact', artifactId }))
+
   const readDisplaySources = async (actions, desks, known = {}) => {
     const ops = new Set(actions.map(item => item.op))
     const scheduling = actions.some(a => a.op.endsWith('_loop') || a.op.endsWith('_schedule'))
@@ -6675,11 +6500,18 @@ export function apply(ctx) {
     const read = fn => Promise.resolve().then(fn).catch(() => null)
     const needsBoard = actions.some(a => a.op !== 'shift' && !a.op.endsWith('_schedule'))
     const workers = ops.has('dispatch') || ops.has('steer')
-    const [board, runtime, dispatches, memorials, hostItems] = await Promise.all([
+    const bridge = ops.has('open_artifact') ? getArtifactsBridge() : null
+    const artifactIds = new Set(actions.filter(a => a.op === 'open_artifact').map(a => a.artifactId).filter(isArtifactId))
+    const [board, runtime, dispatches, artifacts, hostItems] = await Promise.all([
       'board' in known ? known.board : needsBoard ? read(() => tb?.getState()) : null,
       'runtime' in known ? known.runtime : workers ? read(() => tb?.getRuntimeSnapshot?.()) : null,
       known.dispatches ?? (needsBoard ? store.getAllDispatches(registry) : []),
-      ops.has('open_memorial') ? read(() => getMemorialBridge()?.getState()) : null,
+      typeof bridge?.get === 'function'
+        ? Promise.all(Array.from(artifactIds, async id => {
+            const artifact = await read(() => bridge.get(id))
+            return artifact?.id === id ? artifact : null
+          })).then(items => items.filter(Boolean))
+        : null,
       sched ? listHostSchedules(sched) : null,
     ])
     const routines = ops.has('run_routine') ? board?.routines ?? await read(() => tb?.listRoutines?.()) : null
@@ -6695,7 +6527,7 @@ export function apply(ctx) {
     for (const desk of new Set(desks)) {
       const schedules = sched ? await collectDeskSchedules(desk, hostItems) : null
       indexes.set(desk.id, buildDisplayIndexes({
-        desk, registry, board, routines, runtime, dispatches, activeDispatches, archivedSet, memorials, schedules, now,
+        desk, registry, board, routines, runtime, dispatches, activeDispatches, archivedSet, artifacts, schedules, now,
       }))
     }
     return indexes
@@ -6711,7 +6543,7 @@ export function apply(ctx) {
     }
     return {
       taskIds: (refs.taskIds ?? []).map(taskId => lookup({ op: 'dispatch', taskId })),
-      memorialIds: (refs.memorialIds ?? []).map(memId => lookup({ op: 'open_memorial', memId })),
+      artifactIds: artifactActions(refs).map(lookup),
     }
   }
 
@@ -6892,7 +6724,7 @@ export function apply(ctx) {
           projectId: before?.projectId, projectName: before?.projectName, capturedAt: after.capturedAt,
         })
         outcome = result.autoStartError ? 'start_failed' : result.autoStarted ? 'started' : 'task_created'
-      } else if (item.op === 'open_memorial') {
+      } else if (item.op === 'open_artifact') {
         outcome = 'available'
       } else if (item.op === 'shift') {
         after.title = actual.desk?.name || before?.title
@@ -7088,12 +6920,12 @@ export function apply(ctx) {
           identifier: res.identifier || null,
         })
       }
-      if (item.op === 'open_memorial') {
-        if (facts.code || facts.current?.id !== item.memId) throw new CosHttpError('Memorial unavailable', 404, 'missing')
+      if (item.op === 'open_artifact') {
+        if (facts.code || facts.current?.id !== item.artifactId) throw new CosHttpError('Artifact unavailable', 404, 'missing')
         return finish({}, {
           ok: true,
-          summary: item.memId,
-          memId: item.memId,
+          summary: item.artifactId,
+          artifactId: item.artifactId,
         })
       }
       if (item.op === 'upsert_schedule') {
@@ -8150,20 +7982,20 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
-    path: MEMORIAL_PATH,
+    path: ARTIFACT_PATH,
     handler: async (req, res, peer) => {
       if (!requireOwner(res, peer)) return
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
       const body = await readJsonBody(req, res)
       if (!body) return
       try {
-        const result = await createLinkedMemorial(body)
+        const result = await createLinkedArtifact(body)
         sendJson(res, 200, result)
       } catch (err) {
         sendError(res, err, 400)
       }
     },
-  }), `chief-of-staff: POST ${MEMORIAL_PATH}`)
+  }), `chief-of-staff: POST ${ARTIFACT_PATH}`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -8312,8 +8144,8 @@ export function apply(ctx) {
     steerWorker(opts = {}, callerSessionId = null) {
       return steerWorker(opts, callerSessionId)
     },
-    createMemorial(opts = {}, callerSessionId = null) {
-      return createLinkedMemorial(opts, callerSessionId)
+    createArtifact(opts = {}, callerSessionId = null, exec) {
+      return createLinkedArtifact(opts, callerSessionId, exec)
     },
     async listDesks() {
       await ensureReady()

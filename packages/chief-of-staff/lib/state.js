@@ -58,7 +58,7 @@ export const AUTO_RELAY_DENIED_TOOLS = new Set([
   'cos_dispatch',
   'cos_steer',
   'cos_shift',
-  'cos_memorial',
+  'cos_artifact',
   'board_write',
   'write',
   'edit',
@@ -226,6 +226,10 @@ function parseOptionalIntInRange(value, min, max) {
   return Number.isInteger(num) && num >= min && num <= max ? num : null
 }
 
+export function isArtifactId(value) {
+  return typeof value === 'string' && /^[\w-]{1,160}$/.test(value)
+}
+
 function normalizeRefList(raw, maxLen = 128) {
   if (!Array.isArray(raw)) return []
   const out = []
@@ -243,12 +247,12 @@ function normalizeRefList(raw, maxLen = 128) {
 
 export function normalizeDeskMailRefs(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const memorialIds = normalizeRefList(raw.memorialIds, 128)
+  const artifactIds = Array.isArray(raw.artifactIds) ? normalizeRefList(raw.artifactIds.filter(isArtifactId), 160) : []
   const taskIds = normalizeRefList(raw.taskIds, 128)
   const wikiPages = normalizeRefList(raw.wikiPages, 180)
-  if (memorialIds.length === 0 && taskIds.length === 0 && wikiPages.length === 0) return null
+  if (artifactIds.length === 0 && taskIds.length === 0 && wikiPages.length === 0) return null
   return {
-    ...(memorialIds.length > 0 ? { memorialIds } : {}),
+    ...(artifactIds.length > 0 ? { artifactIds } : {}),
     ...(taskIds.length > 0 ? { taskIds } : {}),
     ...(wikiPages.length > 0 ? { wikiPages } : {}),
   }
@@ -963,7 +967,7 @@ export function formatDeskMailEntryBlock(entry) {
   if (entry.subject || entry.title) lines.push(`subject: ${entry.subject || entry.title}`)
   if (entry.refs) {
     const refParts = []
-    if (entry.refs.memorialIds?.length) refParts.push(`memorials=[${entry.refs.memorialIds.join(', ')}]`)
+    if (entry.refs.artifactIds?.length) refParts.push(`artifacts=[${entry.refs.artifactIds.join(', ')}]`)
     if (entry.refs.taskIds?.length) refParts.push(`tasks=[${entry.refs.taskIds.join(', ')}]`)
     if (entry.refs.wikiPages?.length) refParts.push(`wiki=[${entry.refs.wikiPages.join(', ')}]`)
     if (refParts.length > 0) lines.push(`refs: ${refParts.join(' ')}`)
@@ -997,7 +1001,7 @@ export function formatExternalEventFence(entry) {
   if (entry.subject || entry.title) lines.push(`subject: ${entry.subject || entry.title}`)
   if (entry.refs) {
     const refParts = []
-    if (entry.refs.memorialIds?.length) refParts.push(`memorials=[${entry.refs.memorialIds.join(', ')}]`)
+    if (entry.refs.artifactIds?.length) refParts.push(`artifacts=[${entry.refs.artifactIds.join(', ')}]`)
     if (entry.refs.taskIds?.length) refParts.push(`tasks=[${entry.refs.taskIds.join(', ')}]`)
     if (entry.refs.wikiPages?.length) refParts.push(`wiki=[${entry.refs.wikiPages.join(', ')}]`)
     if (refParts.length > 0) lines.push(`refs: ${refParts.join(' ')}`)
@@ -1124,7 +1128,7 @@ export function formatLoopPlaybookContext({
   } else {
     const reasonSuffix = downgradeReason ? ` (downgraded: ${downgradeReason})` : ''
     lines.push(
-      `[Loop Guardrail: report_only]${reasonSuffix} Read-only triage, Wiki notes, Memorials, and L3 Action Cards only. cos_dispatch, cos_steer, cos_shift, and all mutating workspace/board tools are host-blocked in this turn.`,
+      `[Loop Guardrail: report_only]${reasonSuffix} Read-only triage, Wiki notes, decision briefs, and L3 Action Cards only. cos_dispatch, cos_steer, cos_shift, and all mutating workspace/board tools are host-blocked in this turn.`,
     )
   }
   const shiftHints = []
@@ -1306,7 +1310,7 @@ export function taskBelongsToDesk(desk, registry, task, sessionDeskMap) {
 
 const DISPLAY_KINDS = {
   dispatch: 'task', mark_done: 'task', set_stage: 'task', cancel_task: 'task',
-  steer: 'worker', shift: 'desk', run_routine: 'routine', open_memorial: 'memorial',
+  steer: 'worker', shift: 'desk', run_routine: 'routine', open_artifact: 'artifact',
   upsert_schedule: 'schedule', toggle_schedule: 'schedule',
   upsert_loop: 'loop', toggle_loop: 'loop', delete_loop: 'loop',
 }
@@ -1344,7 +1348,8 @@ export function sanitizeDisplay(raw) {
   const out = { v: 1, kind: raw.kind, capturedAt: Number.isFinite(raw.capturedAt) ? raw.capturedAt : 0 }
   for (const key of DISPLAY_CODES) {
     const value = raw[key]
-    if (typeof value === 'string' && /^[\w.:-]{1,128}$/.test(value) && !DISPLAY_SECRET.test(value) && !DISPLAY_INSTRUCTION.test(value)) out[key] = value
+    const valid = raw.kind === 'artifact' && key === 'id' ? isArtifactId(value) : typeof value === 'string' && /^[\w.:-]{1,128}$/.test(value)
+    if (valid && !DISPLAY_SECRET.test(value) && !DISPLAY_INSTRUCTION.test(value)) out[key] = value
   }
   for (const [key, limit] of Object.entries(DISPLAY_TEXT_LIMITS)) {
     const value = displayText(raw[key], limit)
@@ -1397,7 +1402,7 @@ function normalizedCwd(cwd) {
 }
 
 export function buildDisplayIndexes({
-  board, memorials, routines = board?.routines, schedules, now = Date.now(),
+  board, artifacts, routines = board?.routines, schedules, now = Date.now(),
   desk, desks = [], registry = { desks }, dispatches, runtime, archivedSet = new Set(), activeDispatches,
 } = {}) {
   const projects = indexBy(board?.projects, 'id')
@@ -1414,7 +1419,7 @@ export function buildDisplayIndexes({
     identifiers.set(task.id, identifier)
     indexUnique(taskRefs, identifier.toLowerCase(), task)
     for (const link of task.links ?? []) {
-      if (link.kind === 'memorial') indexUnique(linkedTasks, link.ref, task)
+      if (link.kind === 'artifact') indexUnique(linkedTasks, link.ref, task)
     }
   }
   const sessions = runtime?.sessions ?? {}
@@ -1443,11 +1448,11 @@ export function buildDisplayIndexes({
     now, registry, deskId: desk?.id, owners, sessions, archivedSet, busy, workers,
     projects, projectRefs, tasks, taskRefs, identifiers, linkedTasks,
     stages: board?.stages ?? [], stageById: indexBy(board?.stages, 'id'),
-    routines: indexBy(routines, 'id'), memorials: indexBy(memorials?.memorials ?? memorials, 'id'),
+    routines: indexBy(routines, 'id'), artifacts: indexBy(artifacts, 'id'),
     loops, schedules: indexBy(scheduleList, 'id'), scheduleKeys: indexBy(scheduleList, 'key'),
     available: {
       task: Boolean(board), worker: Array.isArray(dispatches), routine: Array.isArray(routines),
-      memorial: Boolean(memorials), schedule: Array.isArray(scheduleList),
+      artifact: Boolean(artifacts), schedule: Array.isArray(scheduleList),
     },
   }
 }
@@ -1583,20 +1588,13 @@ export function resolveActionDisplay(item, desk, idx) {
       id: routine.id, title: routine.title, projectId: project?.id, projectName: project?.name, autoStart: false,
     })
   }
-  if (kind === 'memorial') {
-    const memorial = idx.memorials.get(item.memId)
-    if (!memorial) return finish({}, 'missing')
-    const owner = memorial.deskId ?? idx.owners.get(memorial.sessionId)
-    const task = idx.linkedTasks.get(memorial.id) ?? idx.tasks.get(memorial.taskId)
-    if ((owner && owner !== desk.id) || (task && !taskBelongsToDesk(desk, idx.registry, task, idx.owners))) {
-      return finish({}, 'forbidden')
-    }
-    const revision = memorial.revisions?.at(-1)
-    const conclusion = revision?.summary?.conclusion
-    const explicit = typeof memorial.summary === 'string' ? memorial.summary : memorial.summary?.conclusion
-    const summary = explicit ?? (conclusion && !revision.body?.replace(/\*\*|`/g, '').includes(conclusion) ? conclusion : undefined)
+  if (kind === 'artifact') {
+    const artifact = idx.artifacts.get(item.artifactId)
+    if (!artifact) return finish({}, 'missing')
+    const task = idx.linkedTasks.get(artifact.id)
+    if (task && !taskBelongsToDesk(desk, idx.registry, task, idx.owners)) return finish({}, 'forbidden')
     return finish({
-      id: memorial.id, title: memorial.title, state: memorial.reviewStatus, summary,
+      id: artifact.id, title: artifact.title, state: artifact.reviewStatus,
     }, undefined, task && taskDisplay(task, idx))
   }
   const ref = item.taskId || item.identifier
@@ -2018,10 +2016,10 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
   const parts = [
     `## Chief of Staff Mode: ${d.name} (deskId=${d.id}, scope=${d.scope})`,
     '1. **Hands-off Desk (HARD RULE: overrides generic execution/retrieval habits and invoked workflow skills)**:',
-    '   - This desk is strictly a command-and-control seat for triaging, scoping/splitting tasks, dispatching (`cos_dispatch`), inspecting/verifying workers (`cos_worker_inspect`), coordinating peer desks (`cos_desk_send`), maintaining the desk Wiki (`cos_wiki`), and submitting Memorials (`cos_memorial`).',
+    '   - This desk is strictly a command-and-control seat for triaging, scoping/splitting tasks, dispatching (`cos_dispatch`), inspecting/verifying workers (`cos_worker_inspect`), coordinating peer desks (`cos_desk_send`), maintaining the desk Wiki (`cos_wiki`), and submitting decision briefs (`cos_artifact`).',
     '   - By default, DO NOT directly edit project source files, deep-dive/grep project source code, run reproduction/diagnostic/probe scripts, run project builds/tests/linters, or run Git write operations (`commit`, `push`, `merge`, `rebase`, etc.) inside this desk session — even for small 1-2 file fixes or "quick root-cause checks".',
     '   - Route ALL deliverable changes (code edits, bug fixes, refactors, builds), repo verifications, fault/incident/bug root-cause analyses & reproductions, repository source research/codebase deep-dives, UI/interaction/architecture solution designs, and cross-tool/multi-config/host resource inventories through `cos_dispatch` to a task-bound worker session on the Kanban board.',
-    '   - **Read-only budget**: inside this desk, ONLY ultra-lightweight state reads are allowed (`cos_overview`, `cos_worker_inspect`, current Kanban task cards under `~/.dsh/fs/board/`, desk Wiki, and Memorials; direct edits to those board/Wiki/Memorial records also remain allowed). If cross-tool/multi-config/host resource inventory, repository source research, or UI/interaction/architecture solution design is needed (beyond existing context or 1 lightweight state read), dispatch a task-bound worker via `cos_dispatch` onto the Kanban board (or discuss directly from existing context first); NEVER offload those to `dsh_agents` (`spawn_agent`) and NEVER run multi-turn exploratory probing in this desk via `codemode`, `cordis_inspect`, `plugin_manager`, or similar inspection tools.',
+    '   - **Read-only budget**: inside this desk, ONLY ultra-lightweight state reads are allowed (`cos_overview`, `cos_worker_inspect`, current Kanban task cards under `~/.dsh/fs/board/`, desk Wiki, and artifact summaries; direct edits to board and Wiki records also remain allowed). If cross-tool/multi-config/host resource inventory, repository source research, or UI/interaction/architecture solution design is needed (beyond existing context or 1 lightweight state read), dispatch a task-bound worker via `cos_dispatch` onto the Kanban board (or discuss directly from existing context first); NEVER offload those to `dsh_agents` (`spawn_agent`) and NEVER run multi-turn exploratory probing in this desk via `codemode`, `cordis_inspect`, `plugin_manager`, or similar inspection tools.',
     '   - **Skill & habit precedence**: when the user invokes methodology/workflow skills at this desk (e.g. `/poteto-mode`) or generic habits apply ("complete retrieval loop first", "small-task main-thread exemption", "personally run verification", "edit directly to completion", "dig into source & run minimal repro"), inherit ONLY their principles, honest judgment, and writing style. They NEVER override Hands-off Desk or dual-track delegation boundaries.',
     '   - The ONLY exception is when the user explicitly instructs you in this turn to inspect or edit directly inside this desk instead of dispatching (e.g. "直接查/直接改/别派发" or "inspect/edit directly, do not dispatch").',
     '2. Live tool output and current task files ALWAYS outrank Wiki notes or recalled memory. Re-query `cos_overview` or `board_read` before acting on stale assumptions.',
@@ -2034,7 +2032,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     '5. Authority boundaries:',
     '   - Autonomous (L1): `cos_overview`, `cos_worker_inspect`, `cos_desk_send`, read this desk Wiki/sessions, strictly-scoped read-only `dsh_agents` (`spawn_agent`) subagents ONLY for single-step external web/public-doc lookup or Built-in Retro full-transcript reads (`session_event_read`), draft task notes/specs, ingest dated+commit-cited Wiki records.',
     '   - User-directed (L2): batch `cos_dispatch` tasks (deliverable changes, verifications, fault/bug root-cause analyses, repo source research, UI/interaction/architecture designs, or cross-tool/multi-config/host resource inventories) or `cos_steer` whitelisted workers of this desk (`behavior`: `followup` default queue, `steer` mid-turn redirect, `interrupt` immediate abort + optional redirect; omit `message` with `interrupt` for pure emergency stop) only when aligned with the user request.',
-    '   - Proposal-only (L3): environment/lint/skill/rule fixes after friction, creating/updating/toggling recurring schedules, Git commits/pushes/PRs, external posts, or heavy architectural choices (create a Memorial via `cos_memorial`).',
+    '   - Proposal-only (L3): environment/lint/skill/rule fixes after friction, creating/updating/toggling recurring schedules, Git commits/pushes/PRs, external posts, or heavy architectural choices (submit a decision brief for review via `cos_artifact`).',
     `6. Quiet background protocol: in background auto-relay, nightly tidy-up, or scheduled patrol turns, if nothing requires user action yet, record notes/wiki silently and reply with exact \`${BOT_QUIET_MARKER}\`.`,
     '   - Worker outcome, task receipt and relay status are independent. A nonzero command, missing receipt or failed relay alone never means the task failed. Do not retry blocked external verification without resolving the blocker.',
     '7. **Relay style (HARD RULE: ultra-terse by default)**:',
@@ -2065,16 +2063,16 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     `- Cross-tool personal memory: when storing durable lessons into Nowledge Mem, include label \`cos:${d.id}\` to keep domain recall sharp.`,
     '- History rule: date every claim (`YYYY-MM-DD`); cite `repo@commit` for code facts; never write bare "currently/now"; supersede old entries without deleting history.',
     '- Built-in Retro procedure: on failed/frictional or sampled (1-in-5) tasks, first inspect the worker with `cos_worker_inspect` (only for inspectable sessions; if denied or unavailable, stop immediately, use the task summary or request human review, never switch workspace or chase logs), ingest lessons into `wiki/retros/` via `cos_wiki` (pass `dismissRetroSessionId` to close the retro candidate), and propose concrete environment improvements.',
-    '- Built-in Spec Breakdown procedure: for large work, write structured spec + acceptance checklist on the parent card or Memorial, split independent subtasks, then dispatch with context pointers.',
+    '- Built-in Spec Breakdown procedure: for large work, write structured spec + acceptance checklist on the parent card or a decision brief, split independent subtasks, then dispatch with context pointers.',
     `- Declarative desk loops (${loopSummaryHints.length > 0 ? loopSummaryHints.join(', ') : 'none configured'}${autoShiftHints.length > 0 ? `; desk autoShift: ${autoShiftHints.join(', ')}` : ''}): each loop binds 1 host \`ctx.schedule\` scheduleId to \`wiki/loops/<id>.md\`. Edit the playbook via \`cos_wiki\` to update loop strategy without recreating schedules; \`report_only\` blocks \`cos_dispatch\` and mutating tools, while \`autonomy_l2\` requires an explicit \`allowedProjects\` whitelist and enforces isolated worktrees + uncommitted-diff stop.`,
   )
   if (actionCardsAvailable) {
     parts.push(
       '',
       '## Owner Sign-off Action Cards (L3)',
-      '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, opening a Memorial, or managing desk schedules/loops), append at most ONE fenced `action-card` JSON block at the end of your reply for 1-click approval.',
+      '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, opening an artifact, or managing desk schedules/loops), append at most ONE fenced `action-card` JSON block at the end of your reply for 1-click approval.',
       '- **Never drop for Rule 7 brevity**: ultra-terse relay style applies to prose only. Whenever your reply recommends concrete executable follow-up tasks or fixes (existing board tasks or new scoped tasks), put them directly into the trailing `action-card` as `dispatch` items for 1-click owner selection instead of leaving them as prose-only suggestions.',
-      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_memorial|upsert_schedule|toggle_schedule|upsert_loop|toggle_loop|delete_loop",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`workerTier\` [\`default\`|\`fast\`], \`modelSelection\`/\`roleId\`/\`readPaths\`/\`writePaths\`/\`description\`/\`projectId\`/\`brief\`/\`skills\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` or \`taskId\`/\`identifier\`, optional \`behavior\` [\`followup\`|\`steer\`|\`interrupt\`], \`message\` required unless \`behavior:"interrupt"\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_memorial\` (\`memId\`), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`), \`upsert_loop\` (\`name\` + \`cron\`/\`timing\` when creating; optional \`loopId\`/\`timeZone\`/\`mode\` [\`report_only\`|\`autonomy_l2\`]/\`allowedProjects\`/\`maxDispatchesPerRun\`/\`requireWorktree\`/\`enabled\`/\`autoShiftAfterRuns\`/\`autoShiftAfterEvents\`/\`playbookContent\`), \`toggle_loop\` (\`loopId\`, optional \`enabled\`), \`delete_loop\` (\`loopId\`).`,
+      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_artifact|upsert_schedule|toggle_schedule|upsert_loop|toggle_loop|delete_loop",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`workerTier\` [\`default\`|\`fast\`], \`modelSelection\`/\`roleId\`/\`readPaths\`/\`writePaths\`/\`description\`/\`projectId\`/\`brief\`/\`skills\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` or \`taskId\`/\`identifier\`, optional \`behavior\` [\`followup\`|\`steer\`|\`interrupt\`], \`message\` required unless \`behavior:"interrupt"\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`), \`open_artifact\` (\`artifactId\` only, no URL), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`), \`upsert_loop\` (\`name\` + \`cron\`/\`timing\` when creating; optional \`loopId\`/\`timeZone\`/\`mode\` [\`report_only\`|\`autonomy_l2\`]/\`allowedProjects\`/\`maxDispatchesPerRun\`/\`requireWorktree\`/\`enabled\`/\`autoShiftAfterRuns\`/\`autoShiftAfterEvents\`/\`playbookContent\`), \`toggle_loop\` (\`loopId\`, optional \`enabled\`), \`delete_loop\` (\`loopId\`).`,
       '- Give each item a short, readable `label` alias naming the object when known, not a raw ID, instruction, path, secret, or copied message. Use only verified references in execution fields; never invent identifiers or include `display` snapshots. Keep `reason` distinct from the label.',
       '- Optional selection fields on every action item: `recommended` (`boolean`; if any item sets `recommended`, only `recommended: true` items are pre-selected by default, otherwise all non-grouped items are pre-selected), `reason` (<=180-char one-line rationale or option difference shown inline and in expanded details), and `group` (<=48-char mutually exclusive radio-group key; active when >=2 items share the same `group`, limiting selection and execution to at most 1 item per group). Put mutually exclusive alternatives in the same `group`, mark your preferred option `recommended: true`, and include a concise `reason` on each option; on mixed multi-item cards, mark primary items `recommended: true` and optional ones `recommended: false`.',
       '- Keep card payloads lean: write detailed analysis in Markdown prose before the fence, keep `title` concise (<=30 chars) and `brief` to 1-2 sentences, and for `dispatch` targeting an existing board task (`taskId`/`identifier`), do not copy long `description` or multi-paragraph `brief` into the card (pass only necessary overrides or a short <=120-char pointer).',

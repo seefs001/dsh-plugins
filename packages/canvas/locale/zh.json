@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "画布",
-    "description": "沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.svg），支持本地活数据订阅、TypeScript 诊断、持久化状态、版本对比与白名单宿主联动。"
-  }
-}

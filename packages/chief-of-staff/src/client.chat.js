@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
     const RECEIPT_TOOLS = new Set([
       'cos_dispatch',
       'cos_steer',
-      'cos_memorial',
+      'cos_artifact',
       'cos_shift',
       'board_write',
     ])
@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
       'steer',
       'shift',
       'run_routine',
-      'open_memorial',
+      'open_artifact',
       'upsert_schedule',
       'toggle_schedule',
       'upsert_loop',
@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
         rc_steer_steer: 'Steered',
         rcSteerPureAbort: 'Active turn stopped',
         rcSteerAlreadyIdle: 'Already idle',
-        rc_memorial: 'Memorial',
+        rc_artifact: 'Decision brief submitted',
         rc_shift: 'Shift Rotated',
         rc_board: 'Board Updated',
         rcNewShift: 'Open new shift',
@@ -267,7 +267,7 @@ window.__ModuleLoader__.load({
         tvRaw: 'Raw JSON',
         tvRawHide: 'Hide JSON',
         rcTaskMissing: 'Task unavailable',
-        rcMemMissing: 'Memorial unavailable',
+        rcArtifactMissing: 'Artifact unavailable',
         rcNow: 'Now',
         rcUnknown: 'Current status unknown',
         rcCheck: 'Check the tool details before retrying',
@@ -351,7 +351,6 @@ window.__ModuleLoader__.load({
         tvAbortIdle: 'Already idle',
         tvMsg: 'Instruction',
         tvTitle: 'Title',
-        tvMemId: 'Memorial ID',
         tvLinked: 'Linked Task',
         tvSummary: 'Summary',
         tvOptions: 'Options',
@@ -423,9 +422,7 @@ window.__ModuleLoader__.load({
         adNoAuto: 'Create task only',
         adNewSession: 'New session',
         adWithNote: 'Includes handoff note',
-        adS_needs_decision: 'Awaiting decision',
-        adS_unread: 'Unread',
-        adS_done: 'Reviewed',
+        adS_in_review: 'In review',
         adS_idle: 'Idle',
         adS_running: 'Running',
         adS_needs_attention: 'Needs attention',
@@ -470,7 +467,7 @@ window.__ModuleLoader__.load({
         adO_skipped: 'Skipped',
         adO_failed: 'Failed. Check the target and retry.',
         adRoutine: 'Routine',
-        adMemorial: 'Memorial',
+        adArtifact: 'Artifact',
         adReviewed: 'I have reviewed the changes',
         adSession: 'Target session',
         adViewTask: 'View task',
@@ -506,7 +503,7 @@ window.__ModuleLoader__.load({
         acStopUnknown: 'Stop unconfirmed. Check the worker session first.',
         acOp_shift: 'Shift',
         acOp_run_routine: 'Run routine',
-        acOp_open_memorial: 'View memorial',
+        acOp_open_artifact: 'View artifact',
         acOp_upsert_schedule: 'Schedule',
         acOp_toggle_schedule: 'Toggle Schedule',
         acOp_upsert_loop: 'Loop',
@@ -625,7 +622,7 @@ window.__ModuleLoader__.load({
         rc_steer_steer: '已转向',
         rcSteerPureAbort: '仅中止当前回合',
         rcSteerAlreadyIdle: '已处于空闲',
-        rc_memorial: '已建奏折',
+        rc_artifact: '已送审决策稿',
         rc_shift: '已换班',
         rc_board: '看板变更',
         rcNewShift: '进入新班次',
@@ -639,7 +636,7 @@ window.__ModuleLoader__.load({
         tvRaw: '原始 JSON',
         tvRawHide: '隐藏 JSON',
         rcTaskMissing: '任务暂不可用',
-        rcMemMissing: '奏折暂不可用',
+        rcArtifactMissing: '作品暂不可用',
         rcNow: '当前',
         rcUnknown: '当前状态未知',
         rcCheck: '请先查看工具详情再重试',
@@ -722,8 +719,7 @@ window.__ModuleLoader__.load({
         tvAbortCancelled: '已中止当前回合',
         tvAbortIdle: '已处于空闲',
         tvMsg: '跟进指令',
-        tvTitle: '奏折标题',
-        tvMemId: '奏折 ID',
+        tvTitle: '标题',
         tvLinked: '关联任务',
         tvSummary: '摘要',
         tvOptions: '备选方案',
@@ -795,9 +791,7 @@ window.__ModuleLoader__.load({
         adNoAuto: '只创建任务',
         adNewSession: '新会话',
         adWithNote: '含交接说明',
-        adS_needs_decision: '待决策',
-        adS_unread: '未读',
-        adS_done: '已处理',
+        adS_in_review: '审阅中',
         adS_idle: '空闲中',
         adS_running: '运行中',
         adS_needs_attention: '待处理',
@@ -842,7 +836,7 @@ window.__ModuleLoader__.load({
         adO_skipped: '已跳过',
         adO_failed: '执行失败，请核对目标后重试',
         adRoutine: '巡检模板',
-        adMemorial: '奏折',
+        adArtifact: '作品',
         adReviewed: '已核对变更',
         adSession: '目标会话',
         adViewTask: '看任务',
@@ -878,7 +872,7 @@ window.__ModuleLoader__.load({
         acStopUnknown: '中止结果未知，请先查看工作会话。',
         acOp_shift: '换班',
         acOp_run_routine: '运行巡检',
-        acOp_open_memorial: '查看奏折',
+        acOp_open_artifact: '查看作品',
         acOp_upsert_schedule: '定时任务',
         acOp_toggle_schedule: '启停日程',
         acOp_upsert_loop: '定时循环',
@@ -1370,6 +1364,7 @@ window.__ModuleLoader__.load({
       return {}
     }
 
+    const isArtifactId = value => typeof value === 'string' && /^[\w-]{1,160}$/.test(value)
     const looksLikeIdent = s => typeof s === 'string' && /^[A-Z][A-Z0-9_]{1,11}-\d+$/i.test(s.trim())
     const receiptTitle = raw => typeof raw === 'string' && !/(?:^|\s)(?:~?\/|\w:[\\/])|[\r\n]/.test(raw) ? cleanStr(raw, 160) : ''
 
@@ -1488,13 +1483,13 @@ window.__ModuleLoader__.load({
               sendStatus: payload?.sendStatus,
               clearedCount: payload?.clearedCount,
             })
-          } else if (status !== 'stopped' && tool === 'cos_memorial') {
-            const memId = String(payload?.memId || '')
-            const display = resultDisplay(payload?.display, 'memorial', memId)
+          } else if (status !== 'stopped' && tool === 'cos_artifact') {
+            const artifactId = isArtifactId(payload?.artifactId) ? payload.artifactId : ''
+            const display = resultDisplay(payload?.display, 'artifact', artifactId)
             rawList.push({
-              ...base, kind: 'memorial', memId,
-              key: callId || `memorial:${memId || rawList.length}`,
-              dedupeKey: memId ? `memorial:${memId}` : '',
+              ...base, kind: 'artifact', artifactId,
+              key: callId || `artifact:${artifactId || rawList.length}`,
+              dedupeKey: artifactId ? `artifact:${artifactId}` : '',
               title: receiptTitle(display?.title || payload?.title || args.title),
               related: payload?.linkedTask ? taskSnapshot(payload, args, true) : null,
             })
@@ -1643,10 +1638,10 @@ window.__ModuleLoader__.load({
           const routineId = cleanRawStr(item.routineId, 128)
           if (!routineId) return null
           actions.push({ ...base, routineId })
-        } else if (op === 'open_memorial') {
-          const memId = cleanRawStr(item.memId, 128)
-          if (!memId) return null
-          actions.push({ ...base, memId })
+        } else if (op === 'open_artifact') {
+          const artifactId = item.artifactId
+          if (!isArtifactId(artifactId)) return null
+          actions.push({ ...base, artifactId })
         } else if (op === 'upsert_schedule') {
           const scheduleId = cleanRawStr(item.scheduleId, 128)
           const key = cleanRawStr(item.key ?? item.scheduleKey, 64)
@@ -1724,7 +1719,7 @@ window.__ModuleLoader__.load({
 
     const STREAM_ACTION_FIELDS = new Set([
       'id', 'op', 'label', 'reason', 'group', 'taskId', 'identifier', 'title', 'name', 'stage', 'statusId',
-      'sessionId', 'routineId', 'memId', 'scheduleId', 'key', 'scheduleKey', 'loopId', 'mode',
+      'sessionId', 'routineId', 'artifactId', 'scheduleId', 'key', 'scheduleKey', 'loopId', 'mode',
       'cron', 'timeZone', 'projectId', 'project', 'cwd', 'branchName', 'baseRef', 'priority', 'watch',
       'workerTier', 'recommendedWorkerTier', 'roleId', 'message', 'behavior', 'handoffNote',
     ])
@@ -1790,7 +1785,7 @@ window.__ModuleLoader__.load({
         statusId: cleanRawStr(raw.statusId, 128),
         sessionId: cleanRawStr(raw.sessionId, 128),
         routineId: cleanRawStr(raw.routineId, 128),
-        memId: cleanRawStr(raw.memId, 128),
+        artifactId: isArtifactId(raw.artifactId) ? raw.artifactId : '',
         scheduleId: cleanRawStr(raw.scheduleId, 128),
         key: cleanRawStr(raw.key ?? raw.scheduleKey, 64),
         loopId: cleanRawStr(raw.loopId, 48),
@@ -1819,7 +1814,7 @@ window.__ModuleLoader__.load({
       }
       const hasAny = Boolean(
         item.op || item.label || item.title || item.name || item.identifier
-        || item.taskId || item.sessionId || item.routineId || item.memId || item.scheduleId || item.key || item.loopId,
+        || item.taskId || item.sessionId || item.routineId || item.artifactId || item.scheduleId || item.key || item.loopId,
       )
       return hasAny ? item : null
     }
@@ -1978,7 +1973,7 @@ window.__ModuleLoader__.load({
         IconCompass, IconShift, IconBoardMini,
         useLocaleRev, useSlice, useRowContextMenu,
         findViewBySession,
-        refresh, loadModelCatalog, openSession, navigatePanel, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
+        refresh, loadModelCatalog, openSession, openArtifact, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
         openDeskChat, triggerShift, togglePauseDesk, registerChatLocale, bindChatLocale,
       } = api
 
@@ -2118,7 +2113,7 @@ window.__ModuleLoader__.load({
       const actionKind = it => {
         if (it.op === 'steer') return 'Worker'
         if (it.op === 'run_routine') return 'Routine'
-        if (it.op === 'open_memorial') return 'Memorial'
+        if (it.op === 'open_artifact') return 'Artifact'
         if (it.op === 'shift') return 'Desk'
         if (it.op.endsWith('_schedule')) return 'Schedule'
         if (it.op.endsWith('_loop')) return 'Loop'
@@ -2217,7 +2212,7 @@ window.__ModuleLoader__.load({
         const view = ctx.live.view(deskId)
         const kind = actionKind(it)
         if (kind === 'Desk') return { title: ctx.name, id: deskId }
-        if (kind === 'Memorial') return null
+        if (kind === 'Artifact') return null
         if (kind === 'Loop') {
           const row = view?.loops?.find(r => r.id === (known?.id || it.loopId))
           return row && { id: row.id, title: row.name, enabled: row.enabled, mode: row.mode, scheduleId: row.scheduleId }
@@ -2318,7 +2313,7 @@ window.__ModuleLoader__.load({
         }
         if (it.op === 'shift') return intent ? parts(change(d.deskName || d.title, ct('adNewSession')), ct(it.handoffNote ? 'adWithNote' : 'adWithoutNote')) : ''
         if (it.op === 'run_routine') return parts(project, intent && typeof d.autoStart === 'boolean' && ct(d.autoStart ? 'adAuto' : 'adNoAuto'))
-        if (it.op === 'open_memorial') return parts(trLookup(ct, 'adS_', d.state), actionText(d.summary))
+        if (it.op === 'open_artifact') return trLookup(ct, 'adS_', d.state) || actionText(d.state)
         const save = it.op.startsWith('upsert_')
         const remove = it.op === 'delete_loop'
         const timing = actionTime(d.timing, d.timingKind, d.timezone)
@@ -2784,13 +2779,13 @@ window.__ModuleLoader__.load({
           const subText = subParts.filter(Boolean).join(' · ')
           const primaryTitle = isTask
             ? r.title || live?.title || ct('rcTaskMissing')
-            : r.title || (r.kind === 'shift' ? targetDesk?.name || ct('tvDesk') : ct('rcMemMissing'))
+            : r.title || (r.kind === 'shift' ? targetDesk?.name || ct('tvDesk') : ct('rcArtifactMissing'))
           const activeDesk = sessionId && storeSlice.desk?.activeSessionId === sessionId && storeSlice.desk.id === effDeskId
           const taskMenuObj = activeDesk && live?.statusId && r.status === 'ok' && (r.taskId || r.sessionId) && !r.count ? live : null
 
           const onPrimaryClick = () => {
-            if (r.kind === 'memorial' && r.memId) {
-              navigatePanel('memorial', { memorialId: r.memId, ...(sessionId ? { sessionId } : {}) })
+            if (r.kind === 'artifact' && r.artifactId) {
+              openArtifact(r.artifactId, sessionId)
             } else if (r.kind === 'shift' && effSid) {
               openSession(effSid)
             } else if (effSid) {
@@ -2800,12 +2795,12 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const canOpenPrimary = r.action !== 'delete' && Boolean(r.memId || effSid || effTaskId || effIdent)
+          const canOpenPrimary = r.action !== 'delete' && Boolean(r.artifactId || effSid || effTaskId || effIdent)
           const showQuickBoard = isTask && (effTaskId || effIdent) && r.action !== 'delete'
 
           const leadIcon = r.kind === 'shift'
             ? h(IconShift, { size: 15 })
-            : (r.kind === 'memorial'
+            : (r.kind === 'artifact'
               ? (isComp(IconSparkleRegular) ? h(IconSparkleRegular, { size: 15 }) : h(IconCompass, { size: 15 }))
               : (r.kind === 'board'
                 ? h(IconBoardMini, { size: 15 })
@@ -2836,10 +2831,10 @@ window.__ModuleLoader__.load({
               }, dispatchTierInfo.label) : null,
             ))),
           h('div', { className: 'cos-rc-tr' },
-            r.kind === 'memorial' && r.memId ? h(Button, {
+            r.kind === 'artifact' && r.artifactId ? h(Button, {
               size: 'sm', variant: 'outline', className: 'cos-rc-ob',
-              onClick: () => navigatePanel('memorial', { memorialId: r.memId, ...(sessionId ? { sessionId } : {}) }),
-            }, tr('opMm')) : null,
+              onClick: () => openArtifact(r.artifactId, sessionId),
+            }, tr('openArtifact')) : null,
             r.kind === 'shift' && effSid ? h(Button, {
               size: 'sm', variant: 'outline', className: 'cos-rc-ob',
               onClick: () => openSession(effSid),
@@ -2952,10 +2947,10 @@ window.__ModuleLoader__.load({
           } else if (bh === 'interrupt') {
             add(ct('tvMsg'), ct('acSteerPureAbort'))
           }
-        } else if (toolName === 'cos_memorial') {
-          const memorial = resultDisplay(p?.display, 'memorial', p?.memId)
-          add(ct('tvTitle'), memorial?.title || p?.title || a.title || ct('rcMemMissing'), p?.memId ? {
-            onClick: () => navigatePanel('memorial', { memorialId: p.memId, ...(sessionId ? { sessionId } : {}) }),
+        } else if (toolName === 'cos_artifact') {
+          const artifact = resultDisplay(p?.display, 'artifact', p?.artifactId)
+          add(ct('tvTitle'), artifact?.title || p?.title || a.title || ct('rcArtifactMissing'), isArtifactId(p?.artifactId) ? {
+            onClick: () => openArtifact(p.artifactId, sessionId),
           } : {})
           if (p?.linkedTask || (st !== 'ok' && a.taskId)) addTask(ct('tvLinked'), taskSnapshot(p, a, true))
           else if (a.taskId) add(ct('tvLinked'), ct('tvUnlinked'))
@@ -3037,11 +3032,11 @@ window.__ModuleLoader__.load({
           add(ct('tvDelivery'), [!p?.deduplicated && delivery, trLookup(ct, 'tvReason_', reason)].filter(Boolean).join(' · '))
           const refs = p?.refs || a.refs
           const refList = key => Array.isArray(refs?.[key]) ? refs[key] : EMPTY_ARR
-          refList('memorialIds').forEach((memorialId, idx) => {
-            if (!isStr(memorialId)) return
-            const ref = resultDisplay(p?.refDisplays?.memorialIds?.[idx], 'memorial', memorialId)
-            add(tr('opMm'), ref?.title || `${ct('rcMemMissing')} · ${shortSid(memorialId)}`, {
-              onClick: () => navigatePanel('memorial', { memorialId, ...(sessionId ? { sessionId } : {}) }),
+          refList('artifactIds').forEach((artifactId, idx) => {
+            if (!isArtifactId(artifactId)) return
+            const ref = resultDisplay(p?.refDisplays?.artifactIds?.[idx], 'artifact', artifactId)
+            add(tr('openArtifact'), ref?.title || `${ct('rcArtifactMissing')} · ${shortSid(artifactId)}`, {
+              onClick: () => openArtifact(artifactId, sessionId),
             })
           })
           refList('taskIds').forEach((taskId, idx) => {
@@ -3090,7 +3085,7 @@ window.__ModuleLoader__.load({
             outText ? h('div', { className: 'cos-tv-c' }, h('span', { className: 'cos-tv-l' }, tr('tvOut')), h('pre', { className: `cos-tv-p${st === 'error' ? ' is-e' : ''}` }, outText)) : null) : null)
       }
 
-      const actionReference = it => it.identifier || it.taskId || it.sessionId || it.routineId || it.memId || it.loopId || it.scheduleId || it.key || ''
+      const actionReference = it => it.identifier || it.taskId || it.sessionId || it.routineId || it.artifactId || it.loopId || it.scheduleId || it.key || ''
       const actionOutcome = (it, snapshot, res) => {
         if (res?.ok !== true) return ''
         if (isInterrupt(it)) return steerOutcome({ ...res, behavior: it.behavior })
@@ -3098,7 +3093,7 @@ window.__ModuleLoader__.load({
           return parts(ct('adO_deleted'), res.deletedScheduleId ? ct('adRemovedSchedule') : snapshot?.before?.scheduleId && ct('adKeptSchedule'),
             res.playbookPreserved && ct('adKept'))
         }
-        if (it.op === 'open_memorial') return snapshot?.outcome === 'available' ? ct('adO_available') : ct('adSuccess')
+        if (it.op === 'open_artifact') return snapshot?.outcome === 'available' ? ct('adO_available') : ct('adSuccess')
         if (it.op === 'run_routine' && res.autoStartError) return ct('adO_start_failed')
         if (it.op === 'dispatch' && launchWarning(res)) return launchWarning(res)
         if (!snapshot?.outcome && it.op === 'dispatch') return ct(res.reconciled ? 'adO_already_dispatched' : 'adO_dispatched')
@@ -3168,9 +3163,9 @@ window.__ModuleLoader__.load({
         const taskId = canJump && ((hasReceipt && res.taskId) || (kind === 'Worker' && target?.taskId)
           || (kind === 'Task' ? target?.id : task?.id))
         const sid = canJump && ((hasReceipt && res.sessionId) || (kind === 'Worker' && target?.id))
-        const memId = ok && canJump && kind === 'Memorial' && (res.memId || target?.id)
+        const artifactId = ok && canJump && kind === 'Artifact' && (res.artifactId || target?.id)
         return {
-          label, number, subject, meta, intent, relatedName, source, task, taskId, sid, memId, verified,
+          label, number, subject, meta, intent, relatedName, source, task, taskId, sid, artifactId, verified,
           canInspect: !denied && Boolean(record || historic),
           failedReason: failed && ((it.op === 'dispatch' && launchWarning(res)) || (unknownResult(res) && ct('acUnchecked'))
             || (snapshot?.code && snapshot.code !== 'failed' ? actionError(snapshot.code) : ct('adO_failed'))),
@@ -3412,8 +3407,8 @@ window.__ModuleLoader__.load({
           void refresh()
           const only = ids.length === 1 ? actions.find(a => a.id === ids[0]) : null
           const item = only && result?.data?.results?.[only.id]
-          if (only?.op === 'open_memorial' && item?.ok === true && item.memId) {
-            navigatePanel('memorial', { memorialId: item.memId, ...(sessionId ? { sessionId } : {}) })
+          if (only?.op === 'open_artifact' && item?.ok === true && item.artifactId) {
+            openArtifact(item.artifactId, sessionId)
           }
           if (ids.some(id => result?.data?.displays?.[id]?.code === 'changed')) {
             setApproved(null)
@@ -3538,7 +3533,7 @@ window.__ModuleLoader__.load({
           if (!view.canInspect) return { rows, blocks }
           if (it.label !== view.label) add(ct('adAlias'), it.label)
           add(ct('acExpReason'), it.reason)
-          add(ct('adRefs'), parts(it.taskId, it.identifier, it.sessionId, it.routineId, it.memId, it.loopId, it.scheduleId, it.key,
+          add(ct('adRefs'), parts(it.taskId, it.identifier, it.sessionId, it.routineId, it.artifactId, it.loopId, it.scheduleId, it.key,
             it.statusId, it.stage, d.id, d.taskId, d.statusId, d.targetStatusId, d.scheduleId, d.loopId), null, true)
           if (view.taskId) {
             add(ct('adViewTask'), parts(view.task?.title, view.task?.identifier || res?.identifier, view.taskId),
@@ -3546,8 +3541,8 @@ window.__ModuleLoader__.load({
           }
           if (view.sid) add(ct('adViewSession'), view.sid, () => openSession(view.sid, it.op === 'shift' ? null : d.deskId || fromDeskId), true)
           if (view.relatedName && !view.taskId && !view.sid) add(ct('adRelated'), view.relatedName)
-          if (view.memId) {
-            add(tr('opMm'), view.label, () => navigatePanel('memorial', { memorialId: view.memId, ...(sessionId ? { sessionId } : {}) }))
+          if (view.artifactId) {
+            add(tr('openArtifact'), view.label, () => openArtifact(view.artifactId, sessionId))
           }
           if (it.op === 'dispatch') {
             const project = !res?.ok && view.verified && resolveClientProject(deskCtx.allBoardProjects, d.projectId || it.projectId)
@@ -3725,11 +3720,11 @@ window.__ModuleLoader__.load({
               const jumpPlaybook = res?.playbookPath || ''
               const quickLink = view.sid
                 ? mkLinkBtn(tr('opWrk'), () => openSession(view.sid, it.op === 'shift' ? null : view.source.deskId || fromDeskId))
-                : view.memId
-                  ? mkLinkBtn(tr('opMm'), () => navigatePanel('memorial', { memorialId: view.memId, ...(sessionId ? { sessionId } : {}) }))
+                : view.artifactId
+                  ? mkLinkBtn(tr('openArtifact'), () => openArtifact(view.artifactId, sessionId))
                   : jumpPlaybook && view.canInspect && !deskCtx.missing
                     ? mkLinkBtn(ct('ntOpenPlaybook'), () => openDeskPanel(view.source.deskId || fromDeskId, null, 'wiki', jumpPlaybook))
-                    : view.taskId && it.op !== 'open_memorial'
+                    : view.taskId && it.op !== 'open_artifact'
                       ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: view.taskId }, sessionId))
                       : null
               const tierStrip = resolvedTier
@@ -4146,25 +4141,24 @@ window.__ModuleLoader__.load({
           }
         }))
 
-        offs.push(reg.register('cos_memorial', ({ block, locale }) => {
+        offs.push(reg.register('cos_artifact', ({ block, locale }) => {
           const payload = parsePayload(block)
           if (!okBlock(block, payload)) return null
           const args = parseArgs(block)
-          const memId = s(payload?.memId || payload?.memorialId)
+          const artifactId = payload?.artifactId
+          if (!isArtifactId(artifactId)) return null
           const title = s(payload?.title || args.title)
           const zh = locale === 'zh'
           return {
-            id: `cos:mem:${block.callId}`,
-            dedupeKey: memId ? `memorial:${memId}` : `cos:memorial:${block.callId}`,
+            id: `cos:artifact:${block.callId}`,
+            dedupeKey: `artifact:${artifactId}`,
             priority: 1,
             tone: 'accent',
             icon: 'board',
-            label: memId
-              ? `${zh ? '奏折' : 'Memorial'} ${memId}`
-              : (title ? `${zh ? '奏折' : 'Memorial'} · ${title}` : (zh ? '提交奏折' : 'Memorial')),
+            label: zh ? '决策稿已送审' : 'Decision brief submitted',
             detail: title || undefined,
             callId: block.callId,
-            onActivate: ({ sessionId }) => navigatePanel('memorial', memId ? { memorialId: memId, ...(sessionId ? { sessionId } : {}) } : null),
+            onActivate: ({ sessionId }) => openArtifact(artifactId, sessionId),
           }
         }))
 

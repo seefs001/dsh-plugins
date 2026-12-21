@@ -116,7 +116,7 @@ window.__ModuleLoader__.load({
         tv_cos_steer: 'Steer worker',
         tv_cos_shift: 'Rotate shift',
         tv_cos_wiki: 'Desk Wiki',
-        tv_cos_memorial: 'Create Memorial',
+        tv_cos_artifact: 'Submit decision brief',
         tv_cos_worker_inspect: 'Inspect worker',
         tv_cos_desk_send: 'Send desk mail',
         tvIn: 'IN',
@@ -141,7 +141,8 @@ window.__ModuleLoader__.load({
         wt_custom: 'Custom',
         opWrk: 'Open session',
         opBd: 'Open in Task Board',
-        opMm: 'Open Memorial',
+        openArtifact: 'Open Artifact',
+        artifactUnavailable: 'Enable Artifacts to open this item.',
         opWk: 'Open Wiki',
         opDk: 'Open Desk',
         cancel: 'Cancel',
@@ -267,7 +268,7 @@ window.__ModuleLoader__.load({
         tv_cos_steer: '跟进任务',
         tv_cos_shift: '席位换班',
         tv_cos_wiki: '席位 Wiki',
-        tv_cos_memorial: '创建决策简报',
+        tv_cos_artifact: '送审决策稿',
         tv_cos_worker_inspect: '检查工作会话',
         tv_cos_desk_send: '跨席位发信',
         tvIn: '输入',
@@ -292,7 +293,8 @@ window.__ModuleLoader__.load({
         wt_custom: '自定义',
         opWrk: '打开会话',
         opBd: '在看板中打开',
-        opMm: '打开奏折',
+        openArtifact: '打开作品',
+        artifactUnavailable: '请先启用作品插件。',
         opWk: '打开 Wiki',
         opDk: '打开席位',
         cancel: '取消',
@@ -420,7 +422,7 @@ window.__ModuleLoader__.load({
     const retroDetail = (tr, q) => [q.identifier, trLookup(tr, 'rr_', q.attentionReason) || tr('rTag'), relTime(tr, q.ts)].filter(Boolean).join(' · ')
 
     const COS_NOTICE_KINDS = new Set(['chief-of-staff', 'chief-of-staff-auto-relay', 'chief-of-staff-reply-only'])
-    const COS_RECEIPT_TOOLS = new Set(['cos_dispatch', 'cos_steer', 'cos_memorial', 'cos_shift', 'board_write'])
+    const COS_RECEIPT_TOOLS = new Set(['cos_dispatch', 'cos_steer', 'cos_artifact', 'cos_shift', 'board_write'])
     const isCosNoticeData = data => Boolean(data && typeof data === 'object' && COS_NOTICE_KINDS.has(data.source?.kind))
     const matchCosReceiptTool = (raw, includeBoard) => {
       if (typeof raw !== 'string' || !raw) return false
@@ -923,6 +925,12 @@ window.__ModuleLoader__.load({
           ctx.get('uiWorkspace')?.openSession?.(sid)
           ctx.get('layout')?.selectPanel?.(null)
           void Promise.resolve(ctx.get('sessions')?.refresh?.()).catch(() => {})
+        }
+
+        const openArtifact = (artifactId, sessionId) => {
+          if (typeof artifactId !== 'string' || !/^[\w-]{1,160}$/.test(artifactId)) return
+          const result = getPanelNavBus()?.navigate('artifacts', { artifactId, sessionId })
+          if (!result?.handled) toastErr(t('artifactUnavailable'))
         }
 
         const navigatePanel = (panelId, target = null) => {
@@ -1631,7 +1639,7 @@ window.__ModuleLoader__.load({
           let payload = null
           if (text) { try { payload = JSON.parse(text) } catch {} }
           const st = phase === 'preparing' ? 'preparing' : !settled ? 'running' : block?.error?.code === 'interrupted' ? 'stopped' : (block?.isError || payload?.ok === false) ? 'error' : 'ok'
-          const title = tr(`tv_${toolName}`) || tr('tv_cos_memorial')
+          const title = tr(`tv_${toolName}`) || tr('tv_cos_artifact')
           const result = payload || {}
           const modelSource = settled ? result : args
           const model = modelSource.modelSelection
@@ -1640,7 +1648,7 @@ window.__ModuleLoader__.load({
             model?.model && `${model.model}${model.reasoningEffort ? ` (${model.reasoningEffort})` : ''}`,
           ].filter(Boolean).join(' · ')
           const display = result.display
-          const ref = toolName !== 'cos_memorial' && (display?.identifier || result.identifier || result.dispatch?.identifier || args.identifier || args.taskId)
+          const ref = toolName !== 'cos_artifact' && (display?.identifier || result.identifier || result.dispatch?.identifier || args.identifier || args.taskId)
           const identifier = isStr(ref) && /^\w{2,12}-\d+$/.test(ref) ? ref : ''
           const page = toolName === 'cos_wiki' && String(result.path || args.page || '').split(/[\\/]/).pop().replace(/\.md$/, '')
           const name = display ? display.title || (display.kind === 'desk' && display.deskName) : result.title || result.dispatch?.title || result.subject || result.desk?.name || page || args.title || args.subject
@@ -1670,7 +1678,7 @@ window.__ModuleLoader__.load({
           let accessory = null
           if (st === 'ok') {
             if (targetSid) accessory = mkLk(tr('opWrk'), () => openSession(targetSid, toolName === 'cos_shift' ? null : (payload?.deskId || snap.sessionMap.get(sessionId)?.deskId || null)))
-            else if (toolName === 'cos_memorial' && payload?.memId) accessory = mkLk(tr('opMm'), () => navigatePanel('memorial', { memorialId: payload.memId, ...(sessionId ? { sessionId } : {}) }))
+            else if (toolName === 'cos_artifact' && payload?.artifactId) accessory = mkLk(tr('openArtifact'), () => openArtifact(payload.artifactId, sessionId))
             else if (toolName === 'cos_wiki' && (payload?.deskId || payload?.path || args?.page)) accessory = mkLk(tr('opWk'), () => openDeskPanel(payload?.deskId || null, null, 'wiki', payload?.path || args?.page || 'index.md'))
             else if (payload?.taskId || payload?.identifier) accessory = mkLk(tr('opBd'), () => openBoardTask(payload, sessionId))
             else if (toolName === 'cos_overview' && payload?.desk?.id) accessory = mkLk(tr('opDk'), () => openDeskPanel(payload.desk.id))
@@ -1708,7 +1716,7 @@ window.__ModuleLoader__.load({
           IconCompass, IconShift, IconBoardMini,
           useLocaleRev, useSlice, useRowContextMenu,
           findViewBySession, findViewById,
-          refresh, loadModelCatalog, openSession, navigatePanel, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
+          refresh, loadModelCatalog, openSession, openArtifact, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
           openDeskChat, triggerShift, togglePauseDesk, runTaskAction,
           registerChatLocale(ns, copy) {
             offChatLocale?.()
@@ -1834,7 +1842,7 @@ window.__ModuleLoader__.load({
           IconPlayOutlineRegular, IconRightUpOutlineRegular,
           useLocaleRev, useSlice, useRowContextMenu, findViewById, deskBoardTarget,
           setSnap, refresh, fetchJson, loadModelCatalog, enterActivePanel, toastOk, toastErr,
-          openSession, openBoard, openBoardTask, openBoardRoutine, openItemTarget,
+          openSession, openArtifact, openBoard, openBoardTask, openBoardRoutine, openItemTarget,
           openDeskChat, triggerShift, syncInbox, triggerRetro, togglePauseDesk,
           registerPageLocale(ns, copy) {
             offPageLocale?.()
@@ -1908,7 +1916,7 @@ window.__ModuleLoader__.load({
         regSlot('conversation.session.header.actions', { id: PANEL_ID, order: 15, locale: NS }, HeaderActionsSlot)
         regSlot('conversation.session.header.utilities', { id: `${PANEL_ID}-back-to-desk`, order: 5, locale: NS }, BackToDeskSlot)
         regSlot('conversation.input.dock', { id: PANEL_ID, order: 10, locale: NS }, ComposerDock)
-        for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_memorial', 'cos_worker_inspect', 'cos_desk_send']) {
+        for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_artifact', 'cos_worker_inspect', 'cos_desk_send']) {
           regSlot('tool.call.toolview', { key: toolKey, locale: NS, priority: -10 }, CosToolRow)
         }
         regSlot('conversation.chat.event-notice', {

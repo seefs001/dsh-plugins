@@ -1,7 +1,7 @@
 # Paseo Hub trigger template for dsh_propose (L3 owner decision proposal + Bark wake).
 # Copy to ~/.dsh/fs/paseo/triggers/dsh-propose.yaml, replace `run.target.daemon`,
 # `run.target.cwd`, and `run.agent.model`, then validate and apply via `paseo_sync`.
-# Recommended MCP call option: `_wait_seconds: 25` (returns memorialId immediately; decision pushed via webhook).
+# Recommended MCP call option: `_wait_seconds: 25` (returns the submitted artifactId, not a review outcome).
 name: dsh-propose
 enabled: true
 
@@ -12,8 +12,8 @@ mcp:
   expose: true
   tool_name: dsh_propose
   description: >-
-    Create an L3 owner decision proposal (Memorial and optional Action Card)
-    and wake the owner via Bark; settlement is pushed back via outbound webhook.
+    Submit an artifact for owner review with an optional Action Card and request
+    a Bark alert. Submission does not grant approval.
     Recommended MCP option: _wait_seconds=25.
 
 inputs:
@@ -96,7 +96,11 @@ run:
       properties:
         ok:
           type: boolean
-        memorialId:
+        sessionId:
+          type:
+            - string
+            - "null"
+        artifactId:
           type:
             - string
             - "null"

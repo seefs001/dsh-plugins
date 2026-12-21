@@ -7,7 +7,7 @@ export type Surface = 'Host' | 'Web' | 'Host + Web'
 export const categories: { id: CategoryId, title: string, description: string }[] = [
   { id: 'models', title: '模型与审查', description: '选模型、切换服务档位、带推理强度、管理角色和定制自动审查模型。' },
   { id: 'sessions', title: '会话与工作区', description: '自定义分组、工作区清理、切分支、看 Git 改动、GitHub 面板与防休眠。' },
-  { id: 'conversation', title: '对话阅读', description: '图表预览、画布、侧聊、引用跳转、工具快捷操作、回复解释、消息编辑与 ACP 集成。' },
+  { id: 'conversation', title: '对话阅读', description: '图表预览、作品、侧聊、引用跳转、工具快捷操作、回复解释、消息编辑与 ACP 集成。' },
   { id: 'tools', title: '工具与集成', description: '搜索与画图工具、话术与技能速查、Pi 预设、配置备份及外部服务集成。' },
 ]
 
@@ -30,7 +30,7 @@ const entries: Entry[] = [
   { slug: 'recent-sessions', category: 'sessions', surface: 'Web', summary: '将 @ 菜单中的会话按最近活动时间倒序排列。' },
   { slug: 'session-groups', category: 'sessions', surface: 'Host + Web', summary: '管理会话分组和组内置顶，通过 Host 跨浏览器同步。', requires: ['@deepseek-ai/dsh-storage-domain'] },
   { slug: 'task-board', category: 'sessions', surface: 'Host + Web', summary: '借鉴 Orbit 设计的本地优先看板与列表任务台，支持自定义阶段与标签、子任务、富文本图片附件、对话双向绑定、DSH-FS 文件同步与上下文指针注入。', requires: ['@deepseek-ai/dsh-storage-domain'] },
-  { slug: 'chief-of-staff', category: 'sessions', surface: 'Host + Web', summary: '对话优先的全局任务总控（/chief-of-staff），在对话右侧提供实时态势雷达、双轨派发、换班在途交接、宿主机防失控护栏、工作台 Wiki 整理与自动复盘队列。', requires: ['dsh-task-board（可选联动）'] },
+  { slug: 'chief-of-staff', category: 'sessions', surface: 'Host + Web', summary: '对话优先的全局任务总控（/chief-of-staff），在对话右侧提供实时态势雷达、双轨派发、换班在途交接、宿主机防失控护栏、工作台 Wiki 整理与自动复盘队列。', requires: ['dsh-task-board（可选联动）', 'dsh-artifacts（决策送审）'] },
   { slug: 'workspace-manager', category: 'sessions', surface: 'Host + Web', summary: '检查已保存的工作区目录，并提供一步式闲置清理框（失效工作区、遗留后台任务与干净旧 worktree）。' },
   { slug: 'open-in-default', category: 'sessions', surface: 'Web', summary: '在会话顶栏提供记忆默认编辑器的双半区按钮，点击主按钮直接打开目录，下拉箭头仅切换默认项。', requires: ['@deepseek-ai/dsh-host-open-in-app'] },
   { slug: 'branch-switcher', category: 'sessions', surface: 'Host + Web', summary: '在新会话发送第一条消息前直接切换已有本地 Git 分支。', requires: ['Change requests & worktrees'] },
@@ -39,12 +39,11 @@ const entries: Entry[] = [
   { slug: 'keep-awake', category: 'sessions', surface: 'Host', summary: 'DSH Host 运行期间阻止 macOS 闲置休眠。', requires: ['macOS'] },
   { slug: 'diagram-preview', category: 'conversation', surface: 'Web', summary: '在对话中渲染 Mermaid、Graphviz、ECharts 和 SVG 图表，支持放大、导出 PNG/SVG 与切回源码。' },
   { slug: 'patch-preview', category: 'conversation', surface: 'Web', summary: '在右侧文档预览栏以多文件代码审查视图渲染 .patch 和 .diff 文件，支持行内/并排切换、语法高亮、文件过滤与大补丁渐进渲染，并提供跨插件 PatchViewer 懒加载桥接。' },
-  { slug: 'canvas', category: 'conversation', surface: 'Host + Web', summary: '沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.svg），支持本地活数据订阅、TypeScript 诊断、持久化状态与版本对比。', requires: ['@deepseek-ai/dsh-storage-domain'] },
+  { slug: 'artifacts', category: 'conversation', surface: 'Host + Web', summary: '用叠作 Foldwork 在对话中交付文档、画布和微应用，回看交付版本或连接项目数据。', requires: ['Foldwork 服务'] },
   { slug: 'side-chat', category: 'conversation', surface: 'Host + Web', summary: '复用主会话前缀缓存的临时插问 /btw，自动导出只读 DSH-FS 归档并支持一键引用回主聊草稿。' },
   { slug: 'quote-jump', category: 'conversation', surface: 'Web', summary: '把用户消息中的引用渲染为可点击块，点击跳回原文并高亮。' },
   { slug: 'session-jump', category: 'conversation', surface: 'Web', summary: '点击消息或输入框中的 @会话 标签，选择在右侧栏、浮窗或主窗口打开对应会话，支持记住默认方式。' },
   { slug: 'annotations', category: 'conversation', surface: 'Host + Web', summary: '给 Git 改动、AI 回复和自己的消息做标注，在输入框上方托盘管理并在下一轮通过 agent/pre-step 自动隐式注入上下文。', requires: ['@deepseek-ai/dsh-storage-domain'] },
-  { slug: 'memorial', category: 'conversation', surface: 'Host + Web', summary: '结果优先的跨会话奏折箱与会话内「奏折」视图，直接阅读结论、Spec 与已有产物，支持划词与块级朱批、方案拍板以及受控发回修改或只读追问。', requires: ['@deepseek-ai/dsh-storage-domain'] },
   { slug: 'tool-lens', category: 'conversation', surface: 'Web', summary: '在工具调用行直接打开技能文件、完整输出、搜索命中文件和子代理会话。' },
   { slug: 'subagent-peek', category: 'conversation', surface: 'Web', summary: '在主会话顶栏显示子代理计数胶囊与实时状态，点击弹出派生树速览并一键跳转或侧栏打开。' },
   { slug: 'message-actions', category: 'conversation', surface: 'Host + Web', summary: '在回复旁点 Wait, what?，用独立模型调用解释回复内容。', requires: ['@deepseek-ai/dsh-storage-domain', '已配置的模型 provider'] },

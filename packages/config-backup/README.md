@@ -9,12 +9,12 @@ Export conversation-independent Host, plugin, and allowlisted DSH-FS (`~/.dsh/fs
    - Included by default: `roles` (library only), `cheat_sheet`, `pi_tools_defaults` (`presets`), `prompt_shortcut`, `acp_workbench` (`global` + `providers`), `paseo_hub` (`global`), `workspace`, and `schedule`.
    - Optional (unchecked by default): `session_groups` and unknown open domains.
    - **Deduplication & v1 compatibility**: when a plugin has migrated to `~/.dsh/fs/` and its DSH-FS files are included in the export, its legacy `storageDomain` is skipped automatically to avoid duplicate sources; legacy v1 archives (storage-domain only) remain restorable onto migrated instances.
-   - Always excluded: caches and per-session logs (`session_projcache`, `dsh-context`, `auto_review_log`, `message_actions`, `forge_panel_change_requests`, `canvas`).
+   - Always excluded: caches and per-session logs (`session_projcache`, `dsh-context`, `auto_review_log`, `message_actions`, `forge_panel_change_requests`).
 3. **Home-level files**: `~/.dsh/AGENTS.md` and non-empty `~/.dsh/cordis.patch.yml`.
 4. **Credentials (opt-in)**: `~/.dsh/.credentials.yaml` and `~/.dsh/.env` are excluded by default and unchecked by default on import.
 5. **Allowlisted DSH-FS persistent files (`~/.dsh/fs/`)** (Category 5, 6 MiB DSH-FS export budget within the 10 MiB archive request limit):
-   - **Allowlisted areas**: `board/` (`schema/{projects,stages,labels,settings}.yaml`, `tasks/*.md`, `tasks/*.notes.jsonl`), `memorials/` (`_index.yaml`, `<memId>/{brief.md,board.json}`), `roles/` (`_order.yaml`, `<roleId>/ROLE.md`, `<roleId>/skills/*/SKILL.md`), `snippets/` (`_meta.yaml`, `<safeId>.md`), and `prefs/{model-favorites,session-groups,cheat-sheet}.yaml`.
-   - **Strictly excluded**: `~/.dsh/ro/`, `~/.dsh/run/`, `_SCHEMA.md`, `_created.jsonl`, `board/schema/assets.json`, `board/sessions/*`, `roles/sessions/*`, `memorials/*/{annotations.jsonl,decision.json,revisions/}`, `*.error.json`, `*.conflict.md`, `.migrated*.json`, `paseo/` remote copies, and all symbolic links. Oversized entries beyond the budget are skipped with explicit warnings.
+   - **Allowlisted areas**: `board/` (`schema/{projects,stages,labels,settings}.yaml`, `tasks/*.md`, `tasks/*.notes.jsonl`), `roles/` (`_order.yaml`, `<roleId>/ROLE.md`, `<roleId>/skills/*/SKILL.md`), `snippets/` (`_meta.yaml`, `<safeId>.md`), and `prefs/{model-favorites,session-groups,cheat-sheet}.yaml`.
+   - **Strictly excluded**: `~/.dsh/ro/`, `~/.dsh/run/`, `_SCHEMA.md`, `_created.jsonl`, `board/schema/assets.json`, `board/sessions/*`, `roles/sessions/*`, `*.error.json`, `*.conflict.md`, `.migrated*.json`, `paseo/` remote copies, and all symbolic links. Oversized entries beyond the budget are skipped with explicit warnings.
 
 ## Portability and restore rules
 

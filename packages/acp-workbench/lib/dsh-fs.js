@@ -499,8 +499,8 @@ export function formatDshFsIndex({ sessionId, cwd, mainRepoRoot, includeCodemode
     `2. Never edit files under \`${roots.globalRoRoot}\`${roots.runViewRoot ? `, \`${roots.runViewRoot}\`` : ''}, \`_SCHEMA.md\`, \`*.error.json\`, or \`*.conflict.md\`.`,
     '3. Keep existing `rev` intact when editing frontmatter; the host increments it on accept.',
     '4. Prefer targeted edits over full-file rewrites. Create new numbered records as `new-<slug>.md`; the host assigns the canonical ID.',
-    '5. After writing via external tools without sync validation, check `<stem>.error.json` (or `.meta/<key>/diagnostics.json` via `.meta/index.json` for canvases). If `*.conflict.md` appears, merge against the latest `rev`.',
-    '6. Use files for reading state, searching, and structured edits. Keep dedicated tools for side effects, blocking actions, and profile-scoped bridges (spawning/steering/interrupting agents, asking the user, plan approval, web search, image generation, Paseo sync/dispatch, adding writable project roots, switching Git branches, canvas dry-run check, title-model/message-actions).',
+    '5. After writing via external tools without sync validation, check `<stem>.error.json`. If `*.conflict.md` appears, merge against the latest `rev`.',
+    '6. Use files for reading state, searching, and structured edits. Keep dedicated tools for side effects, blocking actions, and profile-scoped bridges (spawning/steering/interrupting agents, asking the user, plan approval, web search, image generation, Paseo sync/dispatch, adding writable project roots, switching Git branches, title-model/message-actions).',
     '</dsh-fs>',
   ]
   if (includeCodemodeNote && roots.runScratchRoot) {

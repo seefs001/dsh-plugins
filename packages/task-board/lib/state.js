@@ -9,9 +9,8 @@ export const REVIEW_STAGE_NAME_RE = /review|验收|审查/i
 export const STALE_GATES = ['off', 'warn', 'block']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
-export const LINK_KINDS = ['memorial', 'canvas', 'file', 'github']
-export const CANVAS_EXTENSIONS = ['.canvas.tsx', '.canvas.html', '.canvas.svg']
-export const CANVAS_FILE_RE = /\.canvas\.(?:tsx|html|svg)$/i
+export const LINK_KINDS = ['artifact', 'file', 'github']
+export const ARTIFACT_ID_RE = /^[\w-]{1,160}$/
 export const DOC_EXTENSIONS = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.org', '.pdf', '.html', '.htm', '.svg'])
 export const AUTO_LINK_DOC_EXTENSIONS = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.org', '.pdf'])
 export const DELIVERABLE_EXTRA_EXTENSIONS = new Set(['.html', '.htm', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif'])
@@ -54,10 +53,6 @@ export const EXCLUDED_DOC_FILENAMES = new Set([
 ])
 export const REPO_META_DOC_RE = /^(?:readme(?:\.[a-z0-9_-]+)?|contributing|changelog|history|code_of_conduct|security)\.(?:md|markdown|mdx|txt|rst)$/i
 
-export function isCanvasFileName(fileName) {
-  return typeof fileName === 'string' && CANVAS_EXTENSIONS.some(ext => fileName.toLowerCase().endsWith(ext))
-}
-
 export function isExcludedDocFileName(fileName) {
   if (typeof fileName !== 'string' || !fileName) return true
   return EXCLUDED_DOC_FILENAMES.has(basename(fileName).toLowerCase())
@@ -70,14 +65,12 @@ export function isRepoMetaDocFileName(fileName) {
 
 export function isDiscoverableDocFileName(fileName) {
   if (typeof fileName !== 'string' || !fileName) return false
-  if (isCanvasFileName(fileName)) return true
   if (isExcludedDocFileName(fileName)) return false
   return DOC_EXTENSIONS.has(extname(fileName).toLowerCase())
 }
 
 export function isAutoLinkCandidateFile(relPath, { fromDeliverable = false } = {}) {
   if (typeof relPath !== 'string' || !relPath) return false
-  if (CANVAS_FILE_RE.test(relPath)) return true
   const segments = relPath.split('/').filter(Boolean)
   if (segments.length === 0) return false
   for (let i = 0; i < segments.length; i += 1) {
@@ -91,9 +84,8 @@ export function isAutoLinkCandidateFile(relPath, { fromDeliverable = false } = {
   if (AUTO_LINK_DOC_EXTENSIONS.has(ext)) return true
   return fromDeliverable && DELIVERABLE_EXTRA_EXTENSIONS.has(ext)
 }
-export const MEMORIAL_SUBTYPES = ['doc', 'board']
 export const GITHUB_SUBTYPES = ['pr', 'issue']
-export const EVIDENCE_ATTACHMENT_KINDS = ['image', 'canvas', 'memorial', 'file', 'url']
+export const EVIDENCE_ATTACHMENT_KINDS = ['image', 'artifact', 'file', 'url']
 export const EVIDENCE_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 export const AS_BUILT_HEADING = '## As-built · Deviations from Plan'
 export const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
@@ -144,7 +136,7 @@ export const DEFAULT_KICKOFF_TEMPLATES = {
     '{{subtasks}}',
     '{{/subtasks}}{{#links}}',
     '',
-    '关联文档与画布：',
+    '关联文档与作品：',
     '{{links}}',
     '{{/links}}',
     '',
@@ -477,10 +469,9 @@ function normalizeLinkRef(kind, raw) {
     if (!/^https?:\/\/\S/i.test(trimmed)) return ''
     return trimmed.slice(0, MAX_LINK_REF_LEN)
   }
-  if (kind !== 'memorial') {
-    trimmed = trimmed.replace(/\\/g, '/')
-    if (trimmed.startsWith('./')) trimmed = trimmed.slice(2)
-  }
+  if (kind === 'artifact') return ARTIFACT_ID_RE.test(trimmed) ? trimmed : ''
+  trimmed = trimmed.replace(/\\/g, '/')
+  if (trimmed.startsWith('./')) trimmed = trimmed.slice(2)
   return trimmed.slice(0, MAX_LINK_REF_LEN)
 }
 
@@ -502,10 +493,8 @@ function normalizeLinkItem(raw, fallbackNow) {
   if (!ref) return null
   const id = isId(raw.id) ? raw.id : makeId('lnk')
   const title = deriveLinkTitle(ref, raw.title, kind)
-  const subtype = kind === 'memorial'
-    ? (raw.subtype === 'board' ? 'board' : 'doc')
-    : (kind === 'github' ? inferGithubSubtype(ref, raw.subtype) : undefined)
-  const cwd = kind === 'github' ? null : normalizeCwd(raw.cwd)
+  const subtype = kind === 'github' ? inferGithubSubtype(ref, raw.subtype) : undefined
+  const cwd = kind === 'file' ? normalizeCwd(raw.cwd) : null
   const addedAt = Number.isFinite(raw.addedAt) ? raw.addedAt : fallbackNow
   return {
     id,
@@ -608,7 +597,12 @@ export function normalizeEvidenceAttachment(raw, { strict = false } = {}) {
       if (strict) throw new OpError('URL attachment ref must start with http:// or https://', 'invalid_evidence_attachment_ref')
       return null
     }
-  } else if (kind === 'canvas' || kind === 'file' || kind === 'image') {
+  } else if (kind === 'artifact') {
+    if (!ARTIFACT_ID_RE.test(ref)) {
+      if (strict) throw new OpError('Artifact ref must be a bare artifact ID', 'invalid_evidence_attachment_ref')
+      return null
+    }
+  } else if (kind === 'file' || kind === 'image') {
     if (/^(?:javascript|data|vbscript):/i.test(ref)) {
       if (strict) throw new OpError('Unsupported URL scheme in attachment ref', 'invalid_evidence_attachment_ref')
       return null
@@ -637,33 +631,14 @@ export function normalizeEvidenceAttachment(raw, { strict = false } = {}) {
       if (cleanTitle) title = cleanTitle
     }
   }
-  let subtype
-  if (kind === 'memorial') {
-    if (raw.subtype !== undefined && raw.subtype !== null && raw.subtype !== '') {
-      if (typeof raw.subtype !== 'string' || !MEMORIAL_SUBTYPES.includes(raw.subtype.trim())) {
-        if (strict) {
-          throw new OpError(
-            `Memorial attachment subtype must be one of ${MEMORIAL_SUBTYPES.join(', ')}`,
-            'invalid_evidence_attachment_subtype',
-          )
-        }
-        subtype = 'doc'
-      } else {
-        subtype = raw.subtype.trim() === 'board' ? 'board' : 'doc'
-      }
-    } else {
-      subtype = 'doc'
-    }
-  } else if (raw.subtype !== undefined && raw.subtype !== null && raw.subtype !== '') {
-    if (strict) {
-      throw new OpError('Evidence attachment subtype is only allowed for memorial attachments', 'invalid_evidence_attachment_subtype')
-    }
+  if (strict && raw.subtype != null && raw.subtype !== '') {
+    throw new OpError('Evidence attachments do not support subtype', 'invalid_evidence_attachment_subtype')
   }
   let cwd = null
   if (raw.cwd !== undefined && raw.cwd !== null && raw.cwd !== '') {
     if (typeof raw.cwd !== 'string') {
       if (strict) throw new OpError('Evidence attachment cwd must be a string or null', 'invalid_evidence_attachment_cwd')
-    } else if (kind === 'canvas' || kind === 'file' || kind === 'image') {
+    } else if (kind === 'file' || kind === 'image') {
       cwd = normalizeCwd(raw.cwd)
     }
   }
@@ -671,7 +646,6 @@ export function normalizeEvidenceAttachment(raw, { strict = false } = {}) {
     kind,
     ref,
     ...(title ? { title } : {}),
-    ...(subtype ? { subtype } : {}),
     ...(cwd ? { cwd } : {}),
   }
 }
@@ -3118,14 +3092,10 @@ export function applyOp(state, op, ctx = {}) {
       }
       const kind = op.kind
       const resourceRef = normalizeLinkRef(kind, op.ref)
-      if (!resourceRef) throw new OpError('ref must be a non-empty string', 'invalid_link_ref')
+      if (!resourceRef) throw new OpError(kind === 'artifact' ? 'ref must be a bare artifact ID' : 'ref must be a non-empty string', 'invalid_link_ref')
       const project = state.projects.find(p => p.id === existing.projectId) ?? null
-      const cwd = kind === 'github'
-        ? null
-        : normalizeCwd(op.cwd ?? (kind !== 'memorial' ? (ctx.cwd ?? project?.cwd) : null))
-      const subtype = kind === 'memorial'
-        ? (op.subtype === 'board' ? 'board' : 'doc')
-        : (kind === 'github' ? inferGithubSubtype(resourceRef, op.subtype) : undefined)
+      const cwd = kind === 'file' ? normalizeCwd(op.cwd ?? ctx.cwd ?? project?.cwd) : null
+      const subtype = kind === 'github' ? inferGithubSubtype(resourceRef, op.subtype) : undefined
       const prevLinks = Array.isArray(existing.links) ? existing.links : []
       const matchIdx = prevLinks.findIndex(item => item.kind === kind && item.ref === resourceRef)
       let nextLinks
@@ -3135,10 +3105,8 @@ export function applyOp(state, op, ctx = {}) {
         const nextTitle = typeof op.title === 'string' && op.title.trim()
           ? op.title.trim().slice(0, MAX_LINK_TITLE_LEN)
           : prev.title
-        const nextSubtype = kind === 'memorial'
-          ? (op.subtype !== undefined ? (op.subtype === 'board' ? 'board' : 'doc') : (prev.subtype === 'board' ? 'board' : 'doc'))
-          : (kind === 'github' ? inferGithubSubtype(resourceRef, op.subtype ?? prev.subtype) : undefined)
-        const nextCwd = kind === 'github' ? null : (cwd ?? prev.cwd ?? null)
+        const nextSubtype = kind === 'github' ? inferGithubSubtype(resourceRef, op.subtype ?? prev.subtype) : undefined
+        const nextCwd = kind === 'file' ? (cwd ?? prev.cwd ?? null) : null
         link = {
           id: prev.id,
           kind,
@@ -3634,9 +3602,7 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
   const links = Array.isArray(task.links) ? task.links : []
   if (links.length > 0) {
     const items = links.slice(0, 12).map(link => {
-      const tag = link.kind === 'memorial'
-        ? `memorial/${link.subtype ?? 'doc'}`
-        : (link.kind === 'github' && link.subtype ? `github/${link.subtype}` : link.kind)
+      const tag = link.kind === 'github' && link.subtype ? `github/${link.subtype}` : link.kind
       const label = clampBytes(link.title, 100)
       const refText = clampBytes(link.ref, 180)
       const fsPath = link.kind === 'github' ? githubFsPathForUrl(link.ref, link.subtype) : null
@@ -3877,9 +3843,7 @@ export function buildKickoffPrompt(state, task, { lang = 'en', template } = {}) 
     description: typeof task.description === 'string' ? task.description.trim() : '',
     subtasks: subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'),
     links: links.slice(0, 12).map(l => {
-      const tag = l.kind === 'memorial'
-        ? `memorial/${l.subtype ?? 'doc'}`
-        : (l.kind === 'github' && l.subtype ? `github/${l.subtype}` : l.kind)
+      const tag = l.kind === 'github' && l.subtype ? `github/${l.subtype}` : l.kind
       const fsPath = l.kind === 'github' ? githubFsPathForUrl(l.ref, l.subtype) : null
       const refPart = fsPath ? `${l.ref} | ${fsPath}` : l.ref
       return `- [${tag}] ${l.title} (${refPart})`

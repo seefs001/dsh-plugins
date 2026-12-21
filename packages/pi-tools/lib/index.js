@@ -165,7 +165,7 @@ function shortField(value) {
 }
 
 function visibleDocumentTitle(path, text) {
-  if (!/\/\.dsh\/fs\/(?:board\/tasks\/[^/]+\.md|memorials\/[^/]+\/brief\.md)$/.test(path.replaceAll('\\', '/'))) return
+  if (!/\/\.dsh\/fs\/board\/tasks\/[^/]+\.md$/.test(path.replaceAll('\\', '/'))) return
   const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)(?:\r?\n---(?:\r?\n|$)|$)/.exec(text)?.[1]
   const title = frontmatter?.match(/^title:[ \t]*(.+)$/m)?.[1]?.trim()
   if (!title) return
@@ -635,6 +635,21 @@ export async function apply(ctx, rawConfig = {}) {
     ownTools.clear()
   }, 'pi-tools: own tool registrations')
   ctx.tools.setRoot(executor)
+  ctx.provide('piMcpCalls', {
+    async execute(parent, input) {
+      const { agent, toolStep } = parent
+      if (!parent.token || !agent || !loadout.contains(agent) || !loadout.isMcp(input.name) || !loadout.enabled('codemode', agent, toolStep)) {
+        throw new Error('MCP tool unavailable in this Pi session')
+      }
+      const pipeline = executor.nestedPipeline
+      const prepared = await pipeline.prepare({
+        ...input, agent, toolStep, rootCallId: parent.rootCallId ?? parent.callId,
+        parent: { token: parent.token, environment: parent.environment },
+      })
+      const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
+      return pipeline.complete(prepared.exec, outcome)
+    },
+  })
   loadout.sync()
   ctx.effect(() => {
     const tools = ctx.tools

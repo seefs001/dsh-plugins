@@ -44,7 +44,6 @@ const MAX_DESC_SERVERS = 12
 const STALE_CURSOR_RETRYABLE_TOOLS = new Set(['session_search', 'session_event_search'])
 const MAX_STALE_CURSOR_RETRIES = 2
 const HOST_VIRTUAL_MCP_SERVERS = new Map([
-  ['memorial', new Set(['memorial_submit', 'memorial_read', 'memorial_board'])],
 ])
 const EXCLUDED_HOST_TOOL_PREFIXES = [
   MCP_TOOL_PREFIX,
@@ -105,12 +104,7 @@ const EXCLUDED_HOST_TOOLS = new Set([
 export const RETIRED_DSH_FS_TOOLS = new Set([
   'board_read',
   'board_write',
-  'memorial_submit',
-  'memorial_read',
-  'memorial_board',
   'roles',
-  'canvas_write',
-  'canvas_state',
   'session_groups',
   'model_favorites',
   'cheat_sheet',

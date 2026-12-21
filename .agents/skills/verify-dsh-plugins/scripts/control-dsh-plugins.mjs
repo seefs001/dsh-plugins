@@ -17,12 +17,11 @@ import { collectChecks } from './collect-checks.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../../../..')
-const DEFAULT_PLUGINS = ['task-board', 'roles', 'memorial', 'prompt-shortcut', 'acp-workbench']
+const DEFAULT_PLUGINS = ['task-board', 'roles', 'artifacts', 'prompt-shortcut', 'acp-workbench']
 
 const STATE_ROUTE_BY_PLUGIN = {
   'task-board': '/task-board/state',
   roles: '/roles/state',
-  memorial: '/memorial/state',
   'prompt-shortcut': '/prompt-shortcut/state',
   'acp-workbench': '/acp-workbench/state',
 }
@@ -30,7 +29,6 @@ const STATE_ROUTE_BY_PLUGIN = {
 const FS_AREA_BY_PLUGIN = {
   'task-board': 'fs/board/_SCHEMA.md',
   roles: 'fs/roles/_SCHEMA.md',
-  memorial: 'fs/memorials/_SCHEMA.md',
   'prompt-shortcut': 'fs/snippets/_SCHEMA.md',
   'acp-workbench': 'ro/acp/templates.json',
 }
@@ -318,6 +316,12 @@ async function cmdDoctor(flags) {
     },
   }
   for (const pkg of instance.plugins) {
+    if (pkg === 'artifacts') {
+      probes['route:artifacts'] = async () => {
+        const { status, json } = await httpRequest(instance, 'POST', '/artifacts/op', { action: 'info' })
+        return { path: '/artifacts/op', ok: status === 200 && typeof json?.connected === 'boolean', status }
+      }
+    }
     const route = STATE_ROUTE_BY_PLUGIN[pkg]
     if (route) {
       probes[`route:${pkg}`] = async () => {

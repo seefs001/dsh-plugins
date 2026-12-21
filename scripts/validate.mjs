@@ -92,7 +92,6 @@ const SHARED_SYMBOL_PARITY = [
       'packages/bark-notify/lib/session-lifecycle.js',
       'packages/chief-of-staff/lib/session-lifecycle.js',
       'packages/event-router/lib/session-lifecycle.js',
-      'packages/memorial/lib/session-lifecycle.js',
       'packages/paseo-hub/lib/session-lifecycle.js',
       'packages/session-groups/lib/session-lifecycle.js',
       'packages/task-board/lib/session-lifecycle.js',
@@ -104,7 +103,6 @@ const SHARED_SYMBOL_PARITY = [
     files: [
       'packages/cheat-sheet/src/client.js',
       'packages/event-router/src/client.js',
-      'packages/memorial/src/client.js',
       'packages/model-favorites/src/client.js',
       'packages/prompt-shortcut/src/client.js',
       'packages/roles/src/client.js',

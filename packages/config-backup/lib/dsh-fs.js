@@ -58,16 +58,6 @@ export const DSH_FS_AREAS = [
     migratedTokens: null,
   },
   {
-    id: 'memorials',
-    prefix: 'memorials/',
-    mountIds: ['memorials'],
-    plugin: 'dsh-memorial',
-    entryId: 'memorial',
-    domain: 'memorial',
-    migratedDir: 'memorials',
-    migratedTokens: null,
-  },
-  {
     id: 'roles',
     prefix: 'roles/',
     mountIds: ['roles'],
@@ -196,22 +186,6 @@ export function matchDshFsAllowlist(relPath) {
       if (third.startsWith('new-')) return null
       if (third.endsWith('.md') && third.length > 3) {
         return { relPath, area: area.id, plugin: area.plugin, domain: area.domain, priority: 1 }
-      }
-    }
-    return null
-  }
-
-  if (root === 'memorials') {
-    const area = AREA_BY_ID.get('memorials')
-    if (parts.length === 2 && second === '_index.yaml') {
-      return { relPath, area: area.id, plugin: area.plugin, domain: area.domain, priority: 0 }
-    }
-    if (parts.length === 3 && !second.startsWith('new-')) {
-      if (third === 'brief.md') {
-        return { relPath, area: area.id, plugin: area.plugin, domain: area.domain, priority: 1 }
-      }
-      if (third === 'board.json') {
-        return { relPath, area: area.id, plugin: area.plugin, domain: area.domain, priority: 2 }
       }
     }
     return null
@@ -462,20 +436,6 @@ export async function scanAllowlistedDshFs(dshHome, installedPlugins) {
       for (const entry of await readDirEntries(boardRoutinesDir)) {
         if (!entry.isFile()) continue
         await addCandidate(`board/routines/${entry.name}`)
-      }
-    }
-  }
-
-  if (!installedPlugins || installedPlugins.has('dsh-memorial')) {
-    const memorialsDir = join(fsRoot, 'memorials')
-    if (await isSafeDirectory(fsRoot, memorialsDir)) {
-      await addCandidate('memorials/_index.yaml')
-      for (const entry of await readDirEntries(memorialsDir)) {
-        if (!entry.isDirectory() || isBannedSegment(entry.name) || entry.name.startsWith('new-')) continue
-        const memDir = join(memorialsDir, entry.name)
-        if (!(await isSafeDirectory(fsRoot, memDir))) continue
-        await addCandidate(`memorials/${entry.name}/brief.md`)
-        await addCandidate(`memorials/${entry.name}/board.json`)
       }
     }
   }

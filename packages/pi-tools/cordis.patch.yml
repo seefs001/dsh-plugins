@@ -90,6 +90,8 @@
                     When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
           - id: pi-tools
             name: dsh-pi-tools
+            isolate:
+              piMcpCalls: true
             config:
               mcpServers: ['*']
               mcpExposure: codemode
@@ -155,12 +157,7 @@
                 - plugin_market
                 - board_read
                 - board_write
-                - memorial_submit
-                - memorial_read
-                - memorial_board
                 - roles
-                - canvas_write
-                - canvas_state
                 - session_groups
                 - model_favorites
                 - cheat_sheet
@@ -202,12 +199,7 @@
                 - user_terminal_read
                 - board_read
                 - board_write
-                - memorial_submit
-                - memorial_read
-                - memorial_board
                 - roles
-                - canvas_write
-                - canvas_state
                 - session_groups
                 - model_favorites
                 - cheat_sheet

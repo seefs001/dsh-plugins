@@ -138,8 +138,7 @@ export const DEFAULT_RULES = Object.freeze([
         'board.task.completed',
         'board.routine.due',
         'paseo.run.finished',
-        'memorial.created',
-        'memorial.decided',
+        'artifacts.submitted',
         'grok.act.executed',
       ],
     },
@@ -169,7 +168,7 @@ export function buildRouterSchemaDoc() {
     'Security contracts:',
     '1. Never write webhook signing secrets, Bearer tokens, or embedded URL credentials into `rules.yaml` or `state.yaml`; store them in DSH credentials (`event-router/webhook`).',
     '2. `mode: freeze` can only be unlocked locally by the owner (DSH Settings UI or owner-authenticated `POST /event-router/mode`). Agent writes attempting to lower `mode` out of `freeze` are rejected.',
-    '3. Default Grok dispatch policy follows 3A (`allowGrokDispatchL2: false`): `dispatch_task` is intercepted at L3 and converted to an Action Card / Memorial + Bark alert. Set `policy.allowGrokDispatchL2: true` and list project IDs/keys in `policy.allowedDispatchProjects` to enable whitelisted L2 auto-dispatch.',
+    '3. Default Grok dispatch policy follows 3A (`allowGrokDispatchL2: false`): `dispatch_task` is intercepted at L3 and converted to an Action Card or artifact review request with a Bark alert. Set `policy.allowGrokDispatchL2: true` and list project IDs/keys in `policy.allowedDispatchProjects` to enable whitelisted L2 auto-dispatch.',
     '4. Paseo -> Chief of Staff L2 auto-dispatch follows 1A strict two-key fail-closed gating: default is L3 read-only triage. One-time in-memory `routerGrantToken` (TTL 30s, never persisted or logged) is minted ONLY when `policy.allowPaseoCosDispatchL2: true` AND `rule.deskRoute.allowCosDispatchL2: true` AND `rule.deskRoute.allowedProjects` is a non-empty explicit project list (wildcard `*` rejected) AND `delivery === "wake_once"` AND `mode === "normal"` AND `hop < policy.maxHop` AND not deduplicated/snoozed/quiet-hours.',
     '',
   ].join('\n')

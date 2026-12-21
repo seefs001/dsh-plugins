@@ -12,7 +12,7 @@ export const SOURCES = [
   'task-board',
   'paseo-hub',
   'chief-of-staff',
-  'memorial',
+  'artifacts',
   'acp-workbench',
   'herdr',
   'session-lifecycle',
@@ -38,10 +38,7 @@ export const EVENTS_BY_SOURCE = {
   'chief-of-staff': [
     'chief-of-staff/desk-mail',
   ],
-  memorial: [
-    'memorial.created',
-    'memorial.decided',
-  ],
+  artifacts: ['artifacts.submitted'],
   'acp-workbench': [
     'acp.interaction.open',
     'acp.interaction.close',

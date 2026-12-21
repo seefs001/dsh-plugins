@@ -432,6 +432,16 @@ window.__ModuleLoader__.load({
         const navBus = getPanelNavBus()
         const navigateTargetPanel = (panelId, target = null) => {
           if (!panelId) return
+          if (panelId === 'artifacts') {
+            const { artifactId, sessionId } = target ?? {}
+            if (typeof artifactId !== 'string' || !/^[\w-]{1,160}$/u.test(artifactId)) return false
+            const result = getPanelNavBus()?.navigate('artifacts', { artifactId, sessionId })
+            if (!result?.handled) {
+              openPanel({ tab: 'activity' })
+              return false
+            }
+            return true
+          }
           const res = getPanelNavBus()?.navigate(panelId, target)
           if (!res?.handled) ctx.get?.('layout')?.selectPanel?.(panelId)
         }

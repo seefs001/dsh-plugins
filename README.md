@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-43 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
+42 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [Documentation (中文)](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -58,12 +58,11 @@ The plugins target stock DSH. On DSH 0.3.0-rc.4, manage groups from **Session Gr
 |---|---|---|
 | [`dsh-diagram-preview`](packages/diagram-preview) | Render Mermaid, Graphviz, ECharts, and SVG blocks in chat, with zoom, PNG/SVG export, and a toggle back to source. | Web |
 | [`dsh-patch-preview`](packages/patch-preview) | Render `.patch` and `.diff` files in the right sidebar as a multi-file code-review view (unified/split, syntax highlight, file filter, progressive large-diff rendering) and expose a shared lazy `PatchViewer` bridge for other plugins. | Web |
-| [`dsh-canvas`](packages/canvas) | Interactive sandboxed Canvas artifacts (`.canvas.tsx`, `.canvas.html`, `.canvas.svg`) with live file subscriptions, `.meta/` diagnostics and state projections, TypeScript checking (`canvas_check`), and revision diffs. | Host + Web |
+| [`dsh-artifacts`](packages/artifacts) | Use Foldwork MCP, skills or CLI to create work, deliver it in chat, and connect project data with permission. | Host + Web |
 | [`dsh-side-chat`](packages/side-chat) | Open a separate `/btw` chat in the sidebar with the main session's agent preset, export read-only thread archives, and bring references back to your draft. | Host + Web |
 | [`dsh-quote-jump`](packages/quote-jump) | Turn quotes in user messages into clickable blocks that jump to and highlight the source. | Web |
 | [`dsh-session-jump`](packages/session-jump) | Click any `@session` chip in messages or the composer to open it in the right sidebar, a floating window, or the main window, with an optional remembered default. | Web |
 | [`dsh-annotations`](packages/annotations) | Annotate Git diffs, AI replies, and your own messages, manage them in a composer tray, and implicitly inject pending annotations on the next turn via `agent/pre-step`. | Host + Web |
-| [`dsh-memorial`](packages/memorial) | Result-first memorial inbox and session view backed by `~/.dsh/fs/memorials/` for reading conclusions, specs, and spatial boards without scrolling chat history, with intent-tagged annotations and controlled revise/ask-only follow-ups. | Host + Web |
 | [`dsh-tool-lens`](packages/tool-lens) | Open skill files, full spill outputs, search hits, links, and subagent chats directly from tool-call rows. | Web |
 | [`dsh-subagent-peek`](packages/subagent-peek) | Show a compact subagent count pill in the session header with live status marks and a tree popover to jump to any descendant. | Web |
 | [`dsh-message-actions`](packages/message-actions) | Add **Wait, what?** beside replies to explain them in an isolated model call. | Host + Web |
@@ -110,11 +109,13 @@ If Plugin Manager reports `applied`, Host changes take effect immediately; if it
 
 ## Configuration and storage
 
-- **DSH-FS v2 local file trees (`~/.dsh/fs/`, `~/.dsh/ro/`, `~/.dsh/run/<sessionId>/`, `<mainRepoRoot>/.dsh/shared/`, `<cwd>/.dsh/canvases/.meta/`)**:
-  - **Writable business areas (`~/.dsh/fs/`)**: `board/` (`task-board`), `memorials/` (`memorial`), `roles/` (`roles`), `snippets/` (`prompt-shortcut`), `prefs/{model-favorites,session-groups,cheat-sheet}.yaml`, and `paseo/` (`paseo-hub` local GitOps drafts). Protected by sync write validation (`pi-tools`), `fs.watch` conflict/error sidecars, and per-session `sandboxPolicy.registerWritableRoot`.
-  - **Host-authoritative read-only projections (`~/.dsh/ro/` and `~/.dsh/run/<sessionId>/view/`)**: `mounts.json`, `board/runtime.json`, `prefs/cheat-sheet-usage.json`, `config/{auto-review,bark-notify,service-tiers,model-efforts,title-model,memorial,pi-tools-defaults}`, `acp/`, `paseo/`, cross-session `github/<host>/<owner>/<repo>/` cache, `logs/{auto-review,bark-notify}`, and per-session `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`. One-way Host exports only; never reloaded as policy and never granted writable.
+- **[Foldwork](packages/artifacts)**: A separate Foldwork service stores your work. The default origin is `http://127.0.0.1:3173`. The plugin does not migrate data from Memorial or Canvas.
+
+- **DSH-FS v2 local file trees (`~/.dsh/fs/`, `~/.dsh/ro/`, `~/.dsh/run/<sessionId>/`, `<mainRepoRoot>/.dsh/shared/`)**:
+  - **Writable business areas (`~/.dsh/fs/`)**: `board/` (`task-board`), `roles/` (`roles`), `snippets/` (`prompt-shortcut`), `prefs/{model-favorites,session-groups,cheat-sheet}.yaml`, and `paseo/` (`paseo-hub` local GitOps drafts). Protected by sync write validation (`pi-tools`), `fs.watch` conflict/error sidecars, and per-session `sandboxPolicy.registerWritableRoot`.
+  - **Host-authoritative read-only projections (`~/.dsh/ro/` and `~/.dsh/run/<sessionId>/view/`)**: `mounts.json`, `board/runtime.json`, `prefs/cheat-sheet-usage.json`, `config/{auto-review,bark-notify,service-tiers,model-efforts,title-model,pi-tools-defaults}`, `acp/`, `paseo/`, cross-session `github/<host>/<owner>/<repo>/` cache, `logs/{auto-review,bark-notify}`, and per-session `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`. One-way Host exports only; never reloaded as policy and never granted writable.
 - **Profile config (`cordis.patch.yml`)**: `model-reference`, `service-tier`, `auto-review-model`, `git-changes`, `github-panel` (`hosts`), `message-actions`, `web-access`, `image-gen`, `pi-mcp` (`disabledServers`, `eagerServers`), and `bark-notify` settings.
-- **Host storage domains (`~/.dsh/storages`)**: `model_favorites`, `session_groups`, `task_board`, `roles`, `cheat_sheet`, `prompt_shortcut`, `auto_review_log`, `message_actions`, `pi_tools_defaults`, `paseo_hub`, `acp_workbench`, `canvas`, `memorial`, `annotations`, `github_panel`, and `workspace_manager_projects` (legacy domains for DSH-FS migrated plugins are retained intact for rollback safety).
+- **Host storage domains (`~/.dsh/storages`)**: `model_favorites`, `session_groups`, `task_board`, `roles`, `cheat_sheet`, `prompt_shortcut`, `auto_review_log`, `message_actions`, `pi_tools_defaults`, `paseo_hub`, `acp_workbench`, `annotations`, `github_panel`, and `workspace_manager_projects` (legacy domains for DSH-FS migrated plugins are retained intact for rollback safety).
 - **DSH credentials**: `bark-notify/device` and `paseo-hub/{daemon,api}`.
 - **Session log and `localStorage`**: `pi-tools` selection lives in the session log; browser `localStorage` holds UI preferences (`ai-mascot`, `session-groups` fold states, `github-panel` hidden mentions, `pi-tools` picker view, `paseo-hub` page size, `acp-workbench` trace/reply collapse) and acts as a fallback for `prompt-shortcut` when Host storage is unavailable.
 

@@ -40,7 +40,7 @@ import {
   MAX_SESSIONS_PER_TASK,
   MAX_STAGES,
   MAX_TITLE_LEN,
-  MEMORIAL_SUBTYPES,
+  ARTIFACT_ID_RE,
   OpError,
   PRIORITIES,
   STAGE_CATEGORIES,
@@ -130,9 +130,8 @@ export const BOARD_SCHEMA_MD = [
   'publishedSpecRev: 2',
   'links:',
   '  - id: lnk_01',
-  '    kind: memorial',
-  '    ref: mem_04',
-  '    subtype: doc',
+  '    kind: artifact',
+  '    ref: art_04',
   '    title: Rollout brief',
   '    addedAt: 1765159000000',
   'evidences:',
@@ -155,9 +154,9 @@ export const BOARD_SCHEMA_MD = [
   '- `uid` is immutable; changing `project` or renaming a project `key` causes the host to rename `<KEY>-<N>.md` while keeping `uid`, `parent`, `dependsOn`, `sessionIds`, and `assets` intact.',
   '- `dependsOn[]`: upstream prerequisite task UIDs (`tsk_...`, max 16/task, omitted when empty; cross-project allowed). On write, both `tsk_...` UIDs and readable identifiers (e.g. `PROJ-10`) are accepted and normalized to immutable UIDs; unknown IDs, self-dependencies, and cycles are rejected. Only `completed` satisfies a dependency (`cancelled` keeps downstream tasks blocked).',
   '- `specRev` increments automatically only when `title` or Markdown spec body changes; `publishedSpecRev` is human-published and cannot be edited directly by agents (omitted when both are 1).',
-  '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`; optional `attachments[]` (max 6/evidence): `{ kind (image|canvas|memorial|file|url), ref, title?, subtype? (doc|board, memorial only), cwd? }`.',
+  '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`; optional `attachments[]` (max 6/evidence): `{ kind (image|artifact|file|url), ref, title?, cwd? }`. For `artifact`, use a bare artifact ID as `ref`.',
   '- Completion gates: moving a task to a `completed` stage fails with `stale_spec` when the bound session has not synced the latest `publishedSpecRev` under `staleGate: block`, and fails with `missing_evidences` when project `requiredEvidences` are not all satisfied in `evidences[]`.',
-  '- `links[].kind`: `memorial | canvas | file | github` (task-level docs, specs, canvases, memorials, and PRs/issues only; do not link source code files or agent instruction/skill files such as `AGENTS.md` / `CLAUDE.md` / `SKILL.md`, and reference code paths in the spec body instead; `subtype`: `doc | board` for `memorial`, `pr | issue` for `github`; relative `file` links include `cwd`; `github` links hold `https://` PR/Issue URLs and map to `~/.dsh/ro/github/<host>/<owner>/<repo>/{prs,issues}/<n>/detail.md`, with PR siblings `diff.patch`, `reviews.md`, `checks.json`).',
+  '- `links[].kind`: `artifact | file | github` (task-level docs, specs, artifacts, and PRs/issues only; do not link source code files or agent instruction/skill files such as `AGENTS.md` / `CLAUDE.md` / `SKILL.md`, and reference code paths in the spec body instead; `subtype`: `pr | issue` for `github`; `artifact` refs must be bare IDs matching `^[\\w-]{1,160}$`; relative `file` links include `cwd`; `github` links hold `https://` PR/Issue URLs and map to `~/.dsh/ro/github/<host>/<owner>/<repo>/{prs,issues}/<n>/detail.md`, with PR siblings `diff.patch`, `reviews.md`, `checks.json`).',
   '- `routineId`: optional routine ID on tasks spawned from a routine (omitted when null).',
   '- `routines/<id>.md` frontmatter: `rev`, `id`, `title`, `project?`, `priority`, `labels?`, `cadenceDays?` (`1-365`), `useWorktree?`, `modelSelection?` (`{ provider, model, reasoningEffort? }`), `pinned?`, `position`, `runCount?`, `lastRunAt?`, `lastTaskId?`, `createdAt`, `updatedAt`.',
   '- Keep `rev` intact on edits; host increments it on accept.',
@@ -965,7 +964,7 @@ export function serializeTaskMd(state, task) {
       id: link.id,
       kind: link.kind,
       ref: link.ref,
-      ...(link.subtype && (link.kind === 'memorial' || link.kind === 'github') ? { subtype: link.subtype } : {}),
+      ...(link.subtype && link.kind === 'github' ? { subtype: link.subtype } : {}),
       ...(link.title ? { title: link.title } : {}),
       ...(link.cwd ? { cwd: link.cwd } : {}),
       addedAt: link.addedAt,
@@ -978,7 +977,6 @@ export function serializeTaskMd(state, task) {
         ? ev.attachments.map(att => ({
             kind: att.kind,
             ref: att.ref,
-            ...(att.kind === 'memorial' && att.subtype ? { subtype: att.subtype } : {}),
             ...(att.title ? { title: att.title } : {}),
             ...(att.cwd ? { cwd: att.cwd } : {}),
           }))
@@ -1485,7 +1483,16 @@ export function createBoardFsStore({
             hint: 'github link ref must be an http:// or https:// URL.',
           })
         }
-      } else if (raw.kind !== 'memorial') {
+      } else if (raw.kind === 'artifact') {
+        if (!ARTIFACT_ID_RE.test(ref)) {
+          return makeErr(path, 'invalid_field', {
+            line,
+            field: 'links[].ref',
+            got: ref,
+            hint: 'Use a bare artifact ID.',
+          })
+        }
+      } else {
         ref = ref.replaceAll('\\', '/')
         if (ref.startsWith('./')) ref = ref.slice(2)
       }
@@ -1498,18 +1505,7 @@ export function createBoardFsStore({
         })
       }
       let subtype
-      if (raw.kind === 'memorial') {
-        if (raw.subtype !== undefined && raw.subtype !== null && !MEMORIAL_SUBTYPES.includes(raw.subtype)) {
-          return makeErr(path, 'invalid_field', {
-            line,
-            field: 'links[].subtype',
-            got: raw.subtype,
-            allowed: MEMORIAL_SUBTYPES,
-            hint: `memorial link subtype must be one of ${MEMORIAL_SUBTYPES.join(', ')}.`,
-          })
-        }
-        subtype = raw.subtype === 'board' ? 'board' : 'doc'
-      } else if (raw.kind === 'github') {
+      if (raw.kind === 'github') {
         if (raw.subtype !== undefined && raw.subtype !== null && !GITHUB_SUBTYPES.includes(raw.subtype)) {
           return makeErr(path, 'invalid_field', {
             line,
@@ -1526,7 +1522,7 @@ export function createBoardFsStore({
           field: 'links[].subtype',
           got: raw.subtype,
           allowed: [],
-          hint: 'subtype is only allowed when links[].kind is "memorial" or "github".',
+          hint: 'subtype is only allowed when links[].kind is "github".',
         })
       }
       const key = `${raw.kind}:${ref}`
@@ -1536,11 +1532,11 @@ export function createBoardFsStore({
       const title = typeof raw.title === 'string' && raw.title.trim()
         ? raw.title.trim().slice(0, MAX_LINK_TITLE_LEN)
         : (basename(ref) || ref).slice(0, MAX_LINK_TITLE_LEN)
-      const cwd = raw.kind === 'github'
+      const cwd = raw.kind !== 'file'
         ? null
         : (raw.cwd !== undefined && raw.cwd !== null
           ? normalizeCwd(String(raw.cwd))
-          : (raw.kind !== 'memorial' && !ref.startsWith('/') ? projectCwd : null))
+          : (!ref.startsWith('/') ? projectCwd : null))
       const addedAt = Number.isFinite(raw.addedAt) ? Math.trunc(raw.addedAt) : now
       out.push({
         id,
@@ -1661,7 +1657,7 @@ export function createBoardFsStore({
             line,
             field: 'evidences[].attachments',
             got: typeof raw.attachments,
-            hint: 'evidences[].attachments must be an array of { kind, ref, title?, subtype?, cwd? }.',
+            hint: 'evidences[].attachments must be an array of { kind, ref, title?, cwd? }.',
           })
         }
         if (raw.attachments.length > MAX_ATTACHMENTS_PER_EVIDENCE) {
@@ -1718,7 +1714,16 @@ export function createBoardFsStore({
                 hint: 'URL attachment ref must start with http:// or https://.',
               })
             }
-          } else if (attKind === 'canvas' || attKind === 'file' || attKind === 'image') {
+          } else if (attKind === 'artifact') {
+            if (!ARTIFACT_ID_RE.test(attRef)) {
+              return makeErr(path, 'invalid_field', {
+                line,
+                field: 'evidences[].attachments[].ref',
+                got: attRef,
+                hint: 'Use a bare artifact ID.',
+              })
+            }
+          } else if (attKind === 'file' || attKind === 'image') {
             if (/^(?:javascript|data|vbscript):/i.test(attRef)) {
               return makeErr(path, 'invalid_field', {
                 line,
@@ -1768,29 +1773,13 @@ export function createBoardFsStore({
             }
             if (trimmedTitle) attTitle = trimmedTitle
           }
-          let attSubtype
-          if (attKind === 'memorial') {
-            if (attRaw.subtype !== undefined && attRaw.subtype !== null && attRaw.subtype !== '') {
-              if (typeof attRaw.subtype !== 'string' || !MEMORIAL_SUBTYPES.includes(attRaw.subtype.trim())) {
-                return makeErr(path, 'invalid_field', {
-                  line,
-                  field: 'evidences[].attachments[].subtype',
-                  got: attRaw.subtype,
-                  allowed: MEMORIAL_SUBTYPES,
-                  hint: `Memorial attachment subtype must be one of ${MEMORIAL_SUBTYPES.join(', ')}.`,
-                })
-              }
-              attSubtype = attRaw.subtype.trim() === 'board' ? 'board' : 'doc'
-            } else {
-              attSubtype = 'doc'
-            }
-          } else if (attRaw.subtype !== undefined && attRaw.subtype !== null && attRaw.subtype !== '') {
+          if (attRaw.subtype !== undefined && attRaw.subtype !== null && attRaw.subtype !== '') {
             return makeErr(path, 'invalid_field', {
               line,
               field: 'evidences[].attachments[].subtype',
               got: attRaw.subtype,
               allowed: [],
-              hint: 'subtype is only allowed when attachment kind is "memorial".',
+              hint: 'Evidence attachments do not support subtype.',
             })
           }
           let attCwd = null
@@ -1803,7 +1792,7 @@ export function createBoardFsStore({
                 hint: 'Attachment cwd must be a string or null.',
               })
             }
-            if (attKind === 'canvas' || attKind === 'file' || attKind === 'image') {
+            if (attKind === 'file' || attKind === 'image') {
               attCwd = normalizeCwd(attRaw.cwd)
             }
           }
@@ -1814,7 +1803,6 @@ export function createBoardFsStore({
             kind: attKind,
             ref: attRef,
             ...(attTitle ? { title: attTitle } : {}),
-            ...(attSubtype ? { subtype: attSubtype } : {}),
             ...(attCwd ? { cwd: attCwd } : {}),
           })
         }

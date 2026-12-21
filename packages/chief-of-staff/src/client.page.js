@@ -177,7 +177,7 @@ window.__ModuleLoader__.load({
         dm_reply: 'Reply',
         dm_escalation: 'Escalation',
         dm_fyi: 'FYI',
-        dmMem: 'Memorial',
+        dmArtifact: 'Artifact',
         dmTask: 'Task',
         dmWiki: 'Wiki',
         dmMail: 'Desk Mail',
@@ -211,7 +211,7 @@ window.__ModuleLoader__.load({
         lpEmp: 'No scheduled loops configured yet.',
         lpModeReport: 'Report Only',
         lpModeL2: 'Autonomy L2',
-        lpModeReportH: 'Read-only triage, Wiki notes, Memorials, and L3 Action Cards. Worker dispatch is blocked.',
+        lpModeReportH: 'Read-only triage, Wiki notes, decision briefs, and L3 Action Cards. Worker dispatch is blocked.',
         lpModeL2H: 'Scoped L2 auto-dispatch for whitelisted projects in isolated worktrees, strictly stopping at uncommitted diffs.',
         lpName: 'Loop Name',
         lpNameP: 'e.g. Daily Issue Patrol',
@@ -413,7 +413,7 @@ window.__ModuleLoader__.load({
         dm_reply: '回复',
         dm_escalation: '上报',
         dm_fyi: '知会',
-        dmMem: '奏折',
+        dmArtifact: '作品',
         dmTask: '任务',
         dmWiki: 'Wiki',
         dmMail: '跨席位消息',
@@ -447,7 +447,7 @@ window.__ModuleLoader__.load({
         lpEmp: '当前席位尚未配置定时循环。',
         lpModeReport: '只读分诊',
         lpModeL2: 'L2 自动预查',
-        lpModeReportH: '仅输出分诊报告、Wiki 笔记、奏折与 L3 卡片，宿主拦截自动派发。',
+        lpModeReportH: '仅输出分诊报告、Wiki 笔记、决策稿与 L3 卡片，宿主拦截自动派发。',
         lpModeL2H: '在显式白名单项目内启用隔离 Worktree 自动预查，严格止步于未提交 diff。',
         lpName: '循环名称',
         lpNameP: '例：每日 Issue 巡检',
@@ -1655,11 +1655,11 @@ window.__ModuleLoader__.load({
             it.authTier,
             it.subject,
             it.body,
-            ...(it.refs?.memorialIds ?? []),
+            ...(it.refs?.artifactIds ?? []),
             ...(it.refs?.taskIds ?? []),
             ...(it.refs?.wikiPages ?? []),
             ...(it.refDisplays?.taskIds ?? []).flatMap(d => [d?.title, d?.identifier]),
-            ...(it.refDisplays?.memorialIds ?? []).map(d => d?.title),
+            ...(it.refDisplays?.artifactIds ?? []).map(d => d?.title),
           ]))
           : sortedInbox
         const filteredAttn = activeTab === 'overview' && normQuery
@@ -1714,7 +1714,7 @@ window.__ModuleLoader__.load({
         const openBoard = target => api.openBoard({ ...target, source })
         const openBoardTask = row => api.openBoardTask(row, '', source)
         const openBoardRoutine = row => api.openBoardRoutine(row, '', source)
-        const openMemorial = memorialId => getPanelNavBus()?.navigate('memorial', { memorialId, source })
+        const openArtifact = artifactId => api.openArtifact(artifactId, desk.activeSessionId)
         const navItems = []
         const navIdxByKey = new Map()
         const regNav = (key, onOpen) => {
@@ -1729,7 +1729,7 @@ window.__ModuleLoader__.load({
         }
         const openInboxEntry = it => {
           if (it?.kind === 'desk_mail' || it?.fromDeskId || it?.refs) {
-            if (it.refs?.memorialIds?.[0]) { openMemorial(it.refs.memorialIds[0]); return }
+            if (it.refs?.artifactIds?.[0]) { openArtifact(it.refs.artifactIds[0]); return }
             if (it.refs?.taskIds?.[0]) { openMailTask(it, 0); return }
             if (it.refs?.wikiPages?.[0] && deskById.has(it.fromDeskId)) {
               setSnap({
@@ -2018,10 +2018,10 @@ window.__ModuleLoader__.load({
                   const senderName = senderDesk?.name || it.fromDeskName || (it.fromDeskId ? t('refUnknown') : '')
                   const senderColor = senderDesk?.color || it.fromDeskColor || 'var(--pr)'
                   const mailKindLabel = it.mailKind ? (trLookup(t, 'dm_', it.mailKind) || it.mailKind) : ''
-                  const memRefs = Array.isArray(it.refs?.memorialIds) ? it.refs.memorialIds : []
+                  const artifactRefs = Array.isArray(it.refs?.artifactIds) ? it.refs.artifactIds : []
                   const taskRefs = Array.isArray(it.refs?.taskIds) ? it.refs.taskIds : []
                   const wikiRefs = Array.isArray(it.refs?.wikiPages) ? it.refs.wikiPages : []
-                  const hasMailStrip = isDeskMail || isExternalBridge || memRefs.length > 0 || taskRefs.length > 0 || wikiRefs.length > 0
+                  const hasMailStrip = isDeskMail || isExternalBridge || artifactRefs.length > 0 || taskRefs.length > 0 || wikiRefs.length > 0
                   const authTier = isExternalBridge ? (it.authTier === 'L2' ? 'L2' : 'L3') : ''
                   const showBody = hasMailStrip && Boolean(it.body) && it.id === openMailId
                   const rowTitle = isDeskMail
@@ -2095,13 +2095,13 @@ window.__ModuleLoader__.load({
                           }, colorDot(senderColor, 'cos-mdt'), h('span', { className: 'cos-dm-cl', title: tf(t, 'dmFrom', { name: senderName }) }, tf(t, 'dmFrom', { name: senderName })))
                         : h('span', { className: 'cos-dm-chip is-src' }, colorDot(senderColor, 'cos-mdt'), h('span', { className: 'cos-dm-cl', title: tf(t, 'dmFrom', { name: senderName }) }, tf(t, 'dmFrom', { name: senderName })))) : null,
                       mailKindLabel ? h(Tag, { tone: it.mailKind === 'escalation' ? 'warning' : 'neutral' }, mailKindLabel) : null,
-                      memRefs.map((memId, i) => h('button', {
-                        key: `m:${memId}`,
+                      artifactRefs.map((artifactId, i) => h('button', {
+                        key: `a:${artifactId}`,
                         type: 'button',
                         className: 'cos-dm-chip is-lk',
-                        'data-cos-mail-mem': memId,
-                        onClick: () => openMemorial(memId),
-                      }, h(IconSparkleRegular, { size: 11 }), h('span', { className: 'cos-dm-cl' }, `${t('dmMem')} · ${referenceLabel(t, memId, it.refDisplays?.memorialIds?.[i])}`))),
+                        'data-cos-mail-artifact': artifactId,
+                        onClick: () => openArtifact(artifactId),
+                      }, h(IconSparkleRegular, { size: 11 }), h('span', { className: 'cos-dm-cl' }, `${t('dmArtifact')} · ${referenceLabel(t, artifactId, it.refDisplays?.artifactIds?.[i])}`))),
                       taskRefs.map((taskRef, i) => {
                         const display = it.refDisplays?.taskIds?.[i]
                         return h('button', {

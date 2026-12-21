@@ -24,7 +24,6 @@ export const TERMINAL_EVENT_TYPES = new Set([
   'paseo.run.finished',
   'paseo.run.failed',
   'paseo.run.attention',
-  'memorial.decided',
   'grok.act.approval_required',
 ])
 
@@ -34,7 +33,7 @@ export const GROK_SUPPRESSED_INTERMEDIATE_TYPES = new Set([
   'session.turn.ready',
   'board.session.state_changed',
   'board.session.ready',
-  'memorial.created',
+  'artifacts.submitted',
 ])
 
 export function isValidRouterMode(mode) {
@@ -258,7 +257,7 @@ export function createLoopGuard(options = {}) {
     origin = 'grok-bot',
     taskId = null,
     sessionId = null,
-    memorialId = null,
+    artifactId = null,
     entityKey = null,
   } = {}) => {
     const now = nowFn()
@@ -277,7 +276,7 @@ export function createLoopGuard(options = {}) {
       cleanStr(entityKey),
       cleanStr(taskId) ? `task:${cleanStr(taskId)}` : '',
       cleanStr(sessionId) ? `session:${cleanStr(sessionId)}` : '',
-      cleanStr(memorialId) ? `memorial:${cleanStr(memorialId)}` : '',
+      cleanStr(artifactId) ? `artifact:${cleanStr(artifactId)}` : '',
     ].filter(Boolean)
     for (const k of keys) {
       setLru(correlationsByEntity, k, record, CORRELATION_MAX_ENTRIES)
@@ -299,7 +298,6 @@ export function createLoopGuard(options = {}) {
         entityKeyOf(entityRef),
         cleanStr(entityRef.id) ? `task:${cleanStr(entityRef.id)}` : '',
         cleanStr(entityRef.taskId) ? `task:${cleanStr(entityRef.taskId)}` : '',
-        cleanStr(entityRef.id) ? `memorial:${cleanStr(entityRef.id)}` : '',
       ].filter(Boolean)
       for (const key of candidates) {
         const hit = correlationsByEntity.get(key)

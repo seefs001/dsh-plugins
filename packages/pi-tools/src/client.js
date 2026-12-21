@@ -286,9 +286,6 @@ window.__ModuleLoader__.load({
       [/^\/\.dsh\/fs\/board\/tasks\/([^/]+)\.md$/, (m, isZh) => `${isZh ? '看板' : 'Board'} · ${m[1]}`],
       [/^\/\.dsh\/fs\/board\/tasks\/([^/]+)\.notes\.jsonl$/, (m, isZh) => `${isZh ? '看板备注' : 'Board notes'} · ${m[1]}`],
       [/^\/\.dsh\/fs\/board\/schema\/(.+)$/, (m, isZh) => `${isZh ? '看板配置' : 'Board schema'} · ${m[1]}`],
-      [/^\/\.dsh\/fs\/memorials\/([^/]+)\/brief\.md$/, (m, isZh) => `${isZh ? '奏折' : 'Memorial'} · ${m[1]}`],
-      [/^\/\.dsh\/fs\/memorials\/([^/]+)\/board\.json$/, (m, isZh) => `${isZh ? '奏折白板' : 'Memorial board'} · ${m[1]}`],
-      [/^\/\.dsh\/fs\/memorials\/([^/]+)\/annotations\.jsonl$/, (m, isZh) => `${isZh ? '奏折朱批' : 'Memorial notes'} · ${m[1]}`],
       [/^\/\.dsh\/fs\/roles\/([^/]+)\/ROLE\.md$/, (m, isZh) => `${isZh ? '角色' : 'Role'} · ${m[1]}`],
       [/^\/\.dsh\/fs\/roles\/([^/]+)\/skills\/([^/]+)\/SKILL\.md$/, (m, isZh) => `${isZh ? '角色技能' : 'Role skill'} · ${m[1]}/${m[2]}`],
       [/^\/\.dsh\/fs\/snippets\/([^/]+)\.md$/, (m, isZh) => `${isZh ? '话术' : 'Snippet'} · ${m[1]}`],
@@ -307,10 +304,7 @@ window.__ModuleLoader__.load({
       [/^\/\.dsh\/run\/[^/]+\/view\/search-cache\/(.+)$/, (m, isZh) => `${isZh ? '搜索缓存' : 'Search cache'} · ${m[1]}`],
       [/^\/\.dsh\/run\/[^/]+\/scratch\/(.+)\.json$/, (m, isZh) => `${isZh ? '暂存' : 'Scratch'} · ${m[1]}`],
       [/^\/\.dsh\/shared\/([^/]+)\/([^/]+)\.md$/, (m, isZh) => `${isZh ? '协作黑板' : 'Shared'} · ${m[1]}/${m[2]}`],
-      [/^\/\.dsh\/canvases\/\.meta\/([^/]+)\/diagnostics\.json$/, (m, isZh) => `${isZh ? '画布诊断' : 'Canvas diag'} · ${m[1]}`],
-      [/^\/\.dsh\/canvases\/(?:.+\/)?([^/]+)\.canvas\.[^/.]+$/, (m, isZh) => `${isZh ? '画布' : 'Canvas'} · ${m[1]}`],
       [/^\/\.dsh\/fs\/board(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '看板' : 'Board'} · ${m[1]}` : (isZh ? '看板' : 'Board'))],
-      [/^\/\.dsh\/fs\/memorials(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '奏折' : 'Memorial'} · ${m[1]}` : (isZh ? '奏折' : 'Memorials'))],
       [/^\/\.dsh\/fs\/roles(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '角色' : 'Role'} · ${m[1]}` : (isZh ? '角色' : 'Roles'))],
       [/^\/\.dsh\/fs\/snippets(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '话术' : 'Snippet'} · ${m[1]}` : (isZh ? '话术' : 'Snippets'))],
       [/^\/\.dsh\/fs\/prefs$/, (_m, isZh) => (isZh ? '偏好' : 'Prefs')],
@@ -325,7 +319,6 @@ window.__ModuleLoader__.load({
       [/^\/\.dsh\/run\/[^/]+\/view\/annotations(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '标注' : 'Annotations'} · ${m[1]}` : (isZh ? '标注' : 'Annotations'))],
       [/^\/\.dsh\/run\/[^/]+\/view\/search-cache$/, (_m, isZh) => (isZh ? '搜索缓存' : 'Search cache')],
       [/^\/\.dsh\/shared(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '协作黑板' : 'Shared'} · ${m[1]}` : (isZh ? '协作黑板' : 'Shared'))],
-      [/^\/\.dsh\/canvases(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '画布' : 'Canvas'} · ${m[1]}` : (isZh ? '画布' : 'Canvas'))],
     ]
 
     function dshFsPathLabel(path, lang) {
@@ -758,7 +751,7 @@ window.__ModuleLoader__.load({
         : undefined
 
       const fileLabel = isFileTool && displayPathLabel(path, cwd, home, resolvedLang)
-      const documentTitle = meta.documentTitle || (toolName === 'read' && /\/\.dsh\/fs\/(board\/tasks|memorials)\//.test(path)
+      const documentTitle = meta.documentTitle || (toolName === 'read' && /\/\.dsh\/fs\/board\/tasks\//.test(path)
         ? /^---\r?\n(?:(?!---)[^\n]*\n)*?title:[ \t]*["']?([^\n\r]+?)["']?\r?$/m.exec(text)?.[1] : '')
       const fileTip = isFileTool ? [receiptTip || documentTitle, `${t('open')}: ${path}${line ? `:${line}` : ''}`].filter(Boolean).join('\n') : ''
       const fileButton = isFileTool ? h('button', {

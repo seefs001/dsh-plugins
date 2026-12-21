@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { transform } from '../packages/canvas/node_modules/esbuild/lib/main.js'
+import { transform } from '../packages/task-board/node_modules/esbuild/lib/main.js'
 import {
   CLIENT_SRC_RE,
   CUSTOM_CLIENT_BUILDS,

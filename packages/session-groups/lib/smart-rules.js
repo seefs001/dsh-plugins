@@ -27,8 +27,6 @@ export const RULE_FIELD_DEFS = [
   { key: 'github.hasOpenPr', namespace: 'github', type: 'boolean', ops: ['='] },
   { key: 'github.hasOpenIssue', namespace: 'github', type: 'boolean', ops: ['='] },
   { key: 'github.ci', namespace: 'github', type: 'enum', ops: ['=', '!=', 'in'], options: ['failed', 'pending', 'passed', 'none'] },
-  { key: 'memorial.linked', namespace: 'memorial', type: 'boolean', ops: ['='] },
-  { key: 'memorial.reviewStatus', namespace: 'memorial', type: 'enum', ops: ['=', '!=', 'in'], options: ['needs-decision', 'unread', 'done'] },
   { key: 'annotations.hasPending', namespace: 'annotations', type: 'boolean', ops: ['='] },
   { key: 'roles.id', namespace: 'roles', type: 'enum', ops: ['=', '!=', 'in'] },
   { key: 'paseo.isRun', namespace: 'paseo', type: 'boolean', ops: ['='] },
@@ -43,12 +41,11 @@ export const SMART_PRESETS = [
     id: 'inbox',
     nameEn: 'Needs my action',
     nameZh: '待我处理',
-    descriptionEn: 'Waiting prompts, pending memorial decisions, unsent annotations, stale specs, or failed PR checks.',
-    descriptionZh: '汇聚待审批/待回答、待拍板奏折、未提交批注、过期规格与 CI 失败的 PR 会话。',
+    descriptionEn: 'Waiting prompts, unsent annotations, stale specs, or failed PR checks.',
+    descriptionZh: '汇聚待审批/待回答、未提交批注、过期规格与 CI 失败的 PR 会话。',
     ruleMatch: 'any',
     rules: [
       'status.pending = true',
-      'memorial.reviewStatus = needs-decision',
       'annotations.hasPending = true',
       'board.stale = true',
       'github.ci = failed',
@@ -188,7 +185,6 @@ export function normalizeRulesList(rawRules) {
 function readFieldValues(field, session, facets, groupedIds, nowMs) {
   const b = facets?.board ?? null
   const g = facets?.github ?? null
-  const m = facets?.memorial ?? null
   const a = facets?.annotations ?? null
   const r = facets?.roles ?? null
   const p = facets?.paseo ?? null
@@ -254,10 +250,6 @@ function readFieldValues(field, session, facets, groupedIds, nowMs) {
       return [Boolean(g?.hasOpenIssue)]
     case 'github.ci':
       return [g?.ci || 'none']
-    case 'memorial.linked':
-      return [Boolean(m?.linked)]
-    case 'memorial.reviewStatus':
-      return Array.isArray(m?.reviewStatuses) ? m.reviewStatuses : []
     case 'annotations.hasPending':
       return [Boolean(a?.pendingCount > 0)]
     case 'roles.id':

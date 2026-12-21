@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assertRealpathWithin, getDshHomeDir, safePathSegment } from './dsh-fs.js'
@@ -6,6 +7,7 @@ import {
   clipText,
   createEnvelope,
   createEventId,
+  isArtifactId,
   isRecord,
   normalizeOwnerNotice,
   redactValue,
@@ -25,7 +27,7 @@ import {
 
 export const CHIEF_OF_STAFF_BRIDGE_KEY = Symbol.for('dsh-plugins.chief-of-staff.v1')
 export const TASK_BOARD_BRIDGE_KEY = Symbol.for('dsh-plugins.task-board.v1')
-export const MEMORIAL_BRIDGE_KEY = Symbol.for('dsh-plugins.memorial.v1')
+export const ARTIFACTS_BRIDGE_KEY = Symbol.for('dsh-plugins.artifacts.v1')
 
 const ALWAYS_L3_OPS = new Set([
   'git_commit',
@@ -73,8 +75,32 @@ const MAX_PROPOSALS = 100
 export function resolveBridges(ctx) {
   const chiefOfStaff = ctx?.get?.('chiefOfStaff') ?? globalThis[CHIEF_OF_STAFF_BRIDGE_KEY] ?? null
   const taskBoard = ctx?.get?.('taskBoard') ?? globalThis[TASK_BOARD_BRIDGE_KEY] ?? null
-  const memorial = ctx?.get?.('memorial') ?? globalThis[MEMORIAL_BRIDGE_KEY] ?? null
-  return { chiefOfStaff, taskBoard, memorial }
+  const artifacts = globalThis[ARTIFACTS_BRIDGE_KEY] ?? null
+  return { chiefOfStaff, taskBoard, artifacts }
+}
+
+async function submitForReview({ chiefOfStaff, artifacts }, proposal, sessionId, exec) {
+  if (typeof chiefOfStaff?.createArtifact === 'function') {
+    const result = await chiefOfStaff.createArtifact(proposal, sessionId, exec)
+    if (result?.ok && isArtifactId(result.artifactId)) return result.artifactId
+  } else if (typeof artifacts?.submit === 'function') {
+    const { title, body, options, linkedTaskId, decisionPrompt } = proposal
+    const content = [
+      body,
+      ...(linkedTaskId ? ['', `Task: ${linkedTaskId}`] : []),
+    ].join('\n')
+    const result = await artifacts.submit({
+      title,
+      content,
+      decision: { prompt: decisionPrompt, options },
+      ...(sessionId ? { sessionId } : {}),
+      ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
+    }, exec)
+    if (isArtifactId(result?.id)) return result.id
+  } else {
+    return null
+  }
+  throw new Error('Artifact submission did not return a valid ID')
 }
 
 function normalizeOptionsList(options, recommendedOption) {
@@ -123,6 +149,8 @@ async function readTextTailSafe(filePath, maxChars = 2400) {
 }
 
 export function createFacade(ctx, router) {
+  const proposal = new AsyncLocalStorage()
+  const submitProposalArtifact = (...args) => proposal.run(true, submitForReview, ...args)
   const localProposals = new Map()
 
   const recordLocalProposal = entry => {
@@ -257,10 +285,12 @@ export function createFacade(ctx, router) {
     correlationId,
     hop,
     callerSessionId,
+    exec,
     dispatch = null,
     idempotencyKey = '',
   }) => {
-    const { chiefOfStaff, memorial } = resolveBridges(ctx)
+    const bridges = resolveBridges(ctx)
+    const { chiefOfStaff } = bridges
     const displayTarget = cleanStr(dispatch?.identifier || target)
     const displayTaskTitle = cleanStr(dispatch?.task?.title || params.title)
     const titleSuffix = displayTarget && displayTaskTitle && displayTarget !== displayTaskTitle
@@ -289,7 +319,7 @@ export function createFacade(ctx, router) {
 
     let actionCardQueued = false
     let actionCardId = null
-    let memorialId = null
+    let artifactId = null
 
     const mappedAction = buildProposedActionItem(op, target, params, linkedTaskId, dispatch, idempotencyKey)
     if (mappedAction && typeof chiefOfStaff?.proposeActionCard === 'function') {
@@ -311,36 +341,23 @@ export function createFacade(ctx, router) {
       } catch {}
     }
 
-    const needMemorial = !actionCardQueued || !mappedAction
-    if (needMemorial) {
-      const memOpts = {
-        deskId,
-        title,
-        summary,
-        body,
-        options: normalizeOptionsList(null),
-        taskId: linkedTaskId || null,
-        linkedTaskId: linkedTaskId || null,
-        decisionPrompt: `Approve "${op}" requested by ${origin}?`,
-        author: 'agent',
-      }
-      if (typeof chiefOfStaff?.createMemorial === 'function') {
-        try {
-          const res = await chiefOfStaff.createMemorial(memOpts, callerSessionId)
-          memorialId = cleanStr(res?.memId) || null
-        } catch {}
-      }
-      if (!memorialId && typeof memorial?.createMemorial === 'function') {
-        try {
-          const res = await memorial.createMemorial(memOpts, { author: 'agent', taskId: linkedTaskId || null })
-          memorialId = cleanStr(res?.memId || res?.id) || null
-        } catch {}
-      }
+    if (!actionCardQueued) {
+      try {
+        artifactId = await submitProposalArtifact(bridges, {
+          deskId,
+          title,
+          summary,
+          body,
+          options: normalizeOptionsList(null),
+          linkedTaskId,
+          decisionPrompt: `Approve "${op}" requested by ${origin}?`,
+        }, callerSessionId, exec)
+      } catch {}
     }
 
     let proposalRef
-    if (memorialId) {
-      proposalRef = { kind: 'memorial', id: memorialId }
+    if (artifactId) {
+      proposalRef = { kind: 'artifact', id: artifactId }
     } else if (actionCardQueued && actionCardId) {
       proposalRef = { kind: 'action_card', id: actionCardId }
     } else {
@@ -365,7 +382,7 @@ export function createFacade(ctx, router) {
       hop,
       origin,
       taskId: linkedTaskId || null,
-      memorialId: memorialId || null,
+      artifactId,
       entityKey: `${proposalRef.kind}:${proposalRef.id}`,
     })
 
@@ -377,7 +394,8 @@ export function createFacade(ctx, router) {
       hop,
       attention: 'wake_owner',
       entityRef: {
-        kind: proposalRef.kind === 'memorial' ? 'memorial' : 'proposal',
+        kind: artifactId ? 'artifact' : 'proposal',
+        ...(artifactId ? { sessionId: callerSessionId } : {}),
         id: proposalRef.id,
         identifier: displayTarget || op,
         taskId: linkedTaskId || null,
@@ -392,7 +410,7 @@ export function createFacade(ctx, router) {
         reason,
         proposalRef,
         actionCardQueued,
-        memorialId,
+        artifactId,
       },
     })
     router.ingestEnvelope(env)
@@ -403,14 +421,15 @@ export function createFacade(ctx, router) {
       level: 'L3',
       proposalRef,
       actionCardQueued,
-      memorialId,
+      artifactId,
+      ...(artifactId ? { sessionId: callerSessionId } : {}),
       reason,
       correlationId,
     }
   }
 
   const pulse = async (args = {}) => {
-    const { chiefOfStaff, taskBoard, memorial } = resolveBridges(ctx)
+    const { chiefOfStaff, taskBoard, artifacts } = resolveBridges(ctx)
     const deskIdFilter = cleanStr(args.deskId)
     const rawWindow = args.windowMinutes
     const windowMinutes = typeof rawWindow === 'number' && Number.isFinite(rawWindow) && rawWindow > 0
@@ -423,7 +442,6 @@ export function createFacade(ctx, router) {
     let needsAttention = 0
     let running = 0
     let unblockedTodo = 0
-    let pendingMemorials = 0
 
     if (typeof chiefOfStaff?.listDesks === 'function' && typeof chiefOfStaff?.getOverview === 'function') {
       try {
@@ -438,11 +456,9 @@ export function createFacade(ctx, router) {
             const na = Array.isArray(buckets.needsAttention) ? buckets.needsAttention.length : 0
             const rn = Array.isArray(buckets.running) ? buckets.running.length : 0
             const ut = Array.isArray(buckets.unblockedTodo) ? buckets.unblockedTodo.length : 0
-            const pm = Array.isArray(buckets.pendingMemorials) ? buckets.pendingMemorials.length : 0
             needsAttention += na
             running += rn
             unblockedTodo += ut
-            pendingMemorials += pm
             desks.push({
               id: desk.id,
               name: cleanStr(desk.name || desk.id),
@@ -450,7 +466,7 @@ export function createFacade(ctx, router) {
               isDefault: desk.isDefault === true,
               boardConnected: ov?.boardConnected === true,
               inboxCount: Array.isArray(ov?.inbox) ? ov.inbox.length : 0,
-              counts: { needsAttention: na, running: rn, unblockedTodo: ut, pendingMemorials: pm },
+              counts: { needsAttention: na, running: rn, unblockedTodo: ut },
             })
           } catch {}
         }
@@ -467,14 +483,6 @@ export function createFacade(ctx, router) {
       } catch {}
     }
 
-    if (pendingMemorials === 0 && typeof memorial?.getState === 'function') {
-      try {
-        const mState = await memorial.getState()
-        const items = Array.isArray(mState?.memorials) ? mState.memorials : []
-        pendingMemorials = items.filter(m => m && !m.frozen && m.reviewStatus !== 'done').length
-      } catch {}
-    }
-
     const alerts = router.getActiveAlerts(deskIdFilter || null)
     if (needsAttention === 0 && alerts.length > 0) needsAttention = alerts.length
     const digest = includeDigest
@@ -488,20 +496,19 @@ export function createFacade(ctx, router) {
         needsAttention,
         running,
         unblockedTodo,
-        pendingMemorials,
       },
       topAlerts: alerts.slice(0, 10),
       recentDigest: digest,
       bridges: {
         chiefOfStaff: Boolean(chiefOfStaff),
         taskBoard: Boolean(taskBoard),
-        memorial: Boolean(memorial),
+        artifacts: Boolean(artifacts),
       },
       updatedAt: new Date().toISOString(),
     })
   }
 
-  const inspect = async (args = {}) => {
+  const inspect = async (args = {}, exec) => {
     const kind = cleanStr(args.kind).toLowerCase()
     const ref = cleanStr(args.ref)
     const rawLimit = args.eventLimit
@@ -511,7 +518,10 @@ export function createFacade(ctx, router) {
     if (!ref) {
       return { ok: false, error: 'missing_ref', message: 'ref is required', redacted: true }
     }
-    const { taskBoard, memorial } = resolveBridges(ctx)
+    if (kind === 'artifact' && !isArtifactId(args.ref)) {
+      return { ok: false, error: 'invalid_ref', message: 'Expected a bare artifact ID', redacted: true }
+    }
+    const { taskBoard, artifacts } = resolveBridges(ctx)
     const recentEvents = router.getRecentEvents({ ref, limit: eventLimit })
 
     if (kind === 'task') {
@@ -541,17 +551,6 @@ export function createFacade(ctx, router) {
             }
           })
         : []
-      const openDecisions = []
-      if (typeof memorial?.getState === 'function') {
-        try {
-          const mState = await memorial.getState()
-          for (const m of mState?.memorials ?? []) {
-            if (m && !m.frozen && (m.taskId === task.id || m.linkedTaskId === task.id)) {
-              openDecisions.push({ id: m.id, title: m.title, reviewStatus: m.reviewStatus })
-            }
-          }
-        } catch {}
-      }
       return redactValue({
         ok: true,
         kind: 'task',
@@ -573,7 +572,7 @@ export function createFacade(ctx, router) {
         deps,
         recentEvents,
         diagnostics: { runtimeBySession },
-        openDecisions,
+        openDecisions: [],
         redacted: true,
       })
     }
@@ -615,58 +614,29 @@ export function createFacade(ctx, router) {
       })
     }
 
-    if (kind === 'memorial') {
-      if (typeof memorial?.getState !== 'function') {
-        const local = localProposals.get(ref)
-        if (local) {
-          return redactValue({
-            ok: true,
-            kind: 'memorial',
-            entity: local,
-            status: local.status,
-            stageCategory: null,
-            deps: [],
-            recentEvents,
-            diagnostics: { source: 'router_proposal' },
-            openDecisions: local.status === 'pending_owner' ? [local] : [],
-            redacted: true,
-          })
-        }
-        return { ok: false, error: 'memorial_unavailable', message: 'memorial bridge is not available', recentEvents, redacted: true }
+    if (kind === 'artifact') {
+      if (typeof artifacts?.get !== 'function') {
+        return { ok: false, error: 'artifacts_unavailable', message: 'Foldwork bridge is not available', recentEvents, redacted: true }
       }
-      const mState = await memorial.getState()
-      const hit = (mState?.memorials ?? []).find(m => m?.id === ref)
-      if (!hit) {
-        return { ok: false, error: 'not_found', message: `Memorial "${ref}" not found`, recentEvents, redacted: true }
+      let hit
+      try {
+        hit = await artifacts.get(ref, exec)
+      } catch {
+        return { ok: false, error: 'artifact_read_failed', message: 'Could not read artifact', recentEvents, redacted: true }
       }
-      const openDecisions = !hit.frozen
-        ? (hit.sections ?? []).filter(s => s?.type === 'decision').map(s => ({
-            sectionId: s.id,
-            title: s.title,
-            prompt: s.prompt,
-            options: (s.options ?? []).map(o => ({ id: o.id, title: o.title, recommended: Boolean(o.recommended) })),
-          }))
-        : []
+      if (hit?.id !== ref) {
+        return { ok: false, error: 'not_found', message: `Artifact "${ref}" not found`, recentEvents, redacted: true }
+      }
       return redactValue({
         ok: true,
-        kind: 'memorial',
-        entity: {
-          id: hit.id,
-          title: hit.title,
-          kind: hit.kind ?? 'doc',
-          reviewStatus: hit.reviewStatus,
-          frozen: hit.frozen === true,
-          taskId: hit.taskId ?? null,
-          sessionId: hit.sessionId ?? null,
-          conclusion: hit.conclusion ?? hit.summary?.conclusion ?? '',
-          pickedOptions: hit.pickedOptions ?? {},
-        },
-        status: hit.frozen ? 'decided' : (hit.reviewStatus || 'unread'),
+        kind,
+        entity: { id: hit.id, title: hit.title, url: hit.url, rev: hit.rev, reviewStatus: hit.reviewStatus },
+        status: hit.reviewStatus || 'unknown',
         stageCategory: null,
         deps: [],
         recentEvents,
-        diagnostics: { rev: hit.rev ?? 1, version: hit.currentVersion ?? 1 },
-        openDecisions,
+        diagnostics: { rev: hit.rev },
+        openDecisions: [],
         redacted: true,
       })
     }
@@ -737,12 +707,12 @@ export function createFacade(ctx, router) {
     return {
       ok: false,
       error: 'unsupported_kind',
-      message: `Unsupported inspect kind "${kind}". Expected task, session, memorial, run, or terminal.`,
+      message: `Unsupported inspect kind "${kind}". Expected task, session, artifact, run, or terminal.`,
       redacted: true,
     }
   }
 
-  const act = async (args = {}, callerSessionId = null) => {
+  const act = async (args = {}, callerSessionId = null, exec) => {
     const op = cleanStr(args.op)
     const target = cleanStr(args.target)
     const params = isRecord(args.params) ? args.params : {}
@@ -758,12 +728,12 @@ export function createFacade(ctx, router) {
     }
     if (idempotencyKey && (op === 'create_task' || op === 'append_note')) {
       action.params = structuredClone(params)
-      return withBoardReceipt({ ...action, rootDir: router.store.rootDir }, runWrite => executeAct(action, runWrite))
+      return withBoardReceipt({ ...action, rootDir: router.store.rootDir }, runWrite => executeAct(action, exec, runWrite))
     }
-    return executeAct(action)
+    return executeAct(action, exec)
   }
 
-  const executeAct = async (action, runWrite = write => write()) => {
+  const executeAct = async (action, exec, runWrite = write => write()) => {
     const { op, target, params, idempotencyKey, origin, correlationId, deskId, callerSessionId, hop } = action
     if (!op) {
       return { ok: false, error: 'missing_op', message: 'op is required', correlationId }
@@ -810,6 +780,7 @@ export function createFacade(ctx, router) {
       correlationId,
       hop: effectiveHop,
       callerSessionId,
+      exec,
       dispatch,
       idempotencyKey,
     })
@@ -881,6 +852,9 @@ export function createFacade(ctx, router) {
       if (!title && !summary) {
         return { ok: false, error: 'invalid_params', message: 'emit_notice requires title or summary', correlationId }
       }
+      if (params.artifactId != null && !isArtifactId(params.artifactId)) {
+        return { ok: false, error: 'invalid_params', message: 'Expected a bare artifact ID', correlationId }
+      }
       const env = normalizeOwnerNotice({
         ...params,
         title: title || summary,
@@ -900,6 +874,7 @@ export function createFacade(ctx, router) {
         result: {
           eventId: record?.eventId ?? env.eventId,
           noticeId: record?.noticeId ?? null,
+          ...(env.payload.artifactId ? { artifactId: env.payload.artifactId, sessionId: env.entityRef.sessionId } : {}),
           severity: env.payload?.severity ?? 'warning',
           delivery: record?.noticeDelivery ?? env.payload?.delivery ?? 'dsh_only',
           barkStatus: record?.barkStatus ?? 'none',
@@ -1389,13 +1364,14 @@ export function createFacade(ctx, router) {
     return escalate(`unhandled operation "${op}"`)
   }
 
-  const propose = async (args = {}, callerSessionId = null) => {
+  const propose = async (args = {}, callerSessionId = null, exec) => {
     const title = cleanStr(args.title)
     const summary = cleanStr(args.summary)
     if (!title || !summary) {
-      return { ok: false, error: 'invalid_params', message: 'title and summary are required' }
+      return { ok: false, status: 'failed', error: 'invalid_params', message: 'title and summary are required' }
     }
-    const { chiefOfStaff, memorial } = resolveBridges(ctx)
+    const bridges = resolveBridges(ctx)
+    const { chiefOfStaff } = bridges
     const deskId = cleanStr(args.deskId) || 'default'
     const linkedTaskId = cleanStr(args.linkedTaskId || args.taskId) || null
     const origin = cleanStr(args.origin) || 'grok-bot'
@@ -1409,50 +1385,18 @@ export function createFacade(ctx, router) {
     }
     const body = bodyParts.join('\n')
 
-    let memorialId = null
-    if (typeof chiefOfStaff?.createMemorial === 'function') {
-      try {
-        const res = await chiefOfStaff.createMemorial({
-          deskId,
-          title,
-          summary,
-          body,
-          options,
-          taskId: linkedTaskId,
-          linkedTaskId,
-          author: 'agent',
-        }, callerSessionId)
-        memorialId = cleanStr(res?.memId) || null
-      } catch {}
+    let artifactId
+    try {
+      artifactId = await submitProposalArtifact(bridges, {
+        deskId, title, summary, body, options, linkedTaskId,
+      }, callerSessionId, exec)
+    } catch (err) {
+      if (err?.code !== 'artifacts_unavailable') {
+        return { ok: false, status: 'failed', error: 'artifact_submission_failed', message: 'Could not submit proposal for review', correlationId }
+      }
     }
-    if (!memorialId && typeof memorial?.createMemorial === 'function') {
-      try {
-        const res = await memorial.createMemorial({
-          title,
-          summary,
-          body,
-          options,
-          taskId: linkedTaskId,
-          linkedTaskId,
-          author: 'agent',
-        }, { author: 'agent', taskId: linkedTaskId })
-        memorialId = cleanStr(res?.memId || res?.id) || null
-      } catch {}
-    }
-    if (!memorialId) {
-      memorialId = createEventId('prop')
-      recordLocalProposal({
-        id: memorialId,
-        title,
-        summary,
-        options,
-        risks,
-        linkedTaskId,
-        origin,
-        correlationId,
-        status: 'pending_owner',
-        createdAt: new Date().toISOString(),
-      })
+    if (!artifactId) {
+      return { ok: false, status: 'failed', error: 'artifacts_unavailable', message: 'Artifacts bridge is not available', correlationId }
     }
 
     let actionCardQueued = false
@@ -1476,7 +1420,7 @@ export function createFacade(ctx, router) {
       hop: effectiveHop,
       origin,
       taskId: linkedTaskId,
-      memorialId,
+      artifactId,
     })
 
     const env = createEnvelope({
@@ -1487,17 +1431,18 @@ export function createFacade(ctx, router) {
       hop: effectiveHop,
       attention: 'wake_owner',
       entityRef: {
-        kind: 'memorial',
-        id: memorialId,
-        identifier: memorialId,
+        kind: 'artifact',
+        id: artifactId,
+        identifier: artifactId,
+        sessionId: callerSessionId,
         taskId: linkedTaskId,
       },
-      discriminator: `propose:${memorialId}`,
+      discriminator: `propose:${artifactId}`,
       summary: `Proposal awaiting owner decision: ${title}`,
       payload: {
         origin,
         title,
-        memorialId,
+        artifactId,
         actionCardQueued,
         risks,
       },
@@ -1506,7 +1451,8 @@ export function createFacade(ctx, router) {
 
     return redactValue({
       ok: true,
-      memorialId,
+      artifactId,
+      sessionId: callerSessionId,
       actionCardQueued,
       barkNotified: outcome?.barkNotified === true,
       status: 'pending_owner',
@@ -1520,7 +1466,7 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_pulse',
-      description: 'Get a compact, redacted pulse overview of DSH router mode, Chief of Staff desks, active alerts, running workers, unblocked tasks, pending memorials, and recent digest events.',
+      description: 'Get a compact, redacted pulse overview of DSH router mode, Chief of Staff desks, active alerts, running workers, unblocked tasks, and recent digest events.',
       parameters: {
         type: 'object',
         properties: {
@@ -1541,12 +1487,12 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_inspect',
-      description: 'Inspect one redacted DSH entity (task, session, memorial, paseo run, or herdr terminal) with its status, dependencies, recent events, diagnostics, and open decisions.',
+      description: 'Inspect one redacted DSH entity (task, session, artifact, paseo run, or herdr terminal) with its status, dependencies, recent events, and diagnostics.',
       parameters: {
         type: 'object',
         properties: {
-          kind: { type: 'string', enum: ['task', 'session', 'memorial', 'run', 'terminal'], description: 'Entity kind to inspect.' },
-          ref: { type: 'string', description: 'Entity ID, task identifier (e.g. DP-108), session ID, memorial ID, run ID, or terminal address.' },
+          kind: { type: 'string', enum: ['task', 'session', 'artifact', 'run', 'terminal'], description: 'Entity kind to inspect.' },
+          ref: { type: 'string', description: 'Entity ID, task identifier (e.g. DP-108), session ID, bare artifact ID, run ID, or terminal address.' },
           eventLimit: { type: 'number', minimum: 1, maximum: 50, description: 'Maximum number of recent router events to return (default 15).' },
         },
         required: ['kind', 'ref'],
@@ -1556,8 +1502,8 @@ export function createFacade(ctx, router) {
         schema: { type: 'object' },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
-      async execute(args) {
-        return inspect(args ?? {})
+      async execute(args, exec) {
+        return inspect(args ?? {}, exec)
       },
     }), 'event-router: dsh_inspect tool')
 
@@ -1586,13 +1532,13 @@ export function createFacade(ctx, router) {
       },
       async execute(args, exec) {
         const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
-        return act(args ?? {}, sid)
+        return act(args ?? {}, sid, exec)
       },
     }), 'event-router: dsh_act tool')
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_propose',
-      description: 'Create an owner decision proposal (Memorial and optional Action Card) and wake the owner via Bark, pushing the decision back via webhook when resolved.',
+      description: 'Submit an artifact for owner review with an optional Action Card and request a Bark alert. Submission does not grant approval.',
       parameters: {
         type: 'object',
         properties: {
@@ -1621,7 +1567,7 @@ export function createFacade(ctx, router) {
           linkedTaskId: { type: 'string', description: 'Optional linked task ID or identifier.' },
           actions: { type: 'array', items: { type: 'object' }, description: 'Optional cos_action items to attach as an Action Card.' },
           deskId: { type: 'string', description: 'Target Chief of Staff desk ID (default "default").' },
-          correlationId: { type: 'string', description: 'Optional correlation ID for decision callback tracking.' },
+          correlationId: { type: 'string', description: 'Optional correlation ID for proposal tracking.' },
           hop: { type: 'integer', minimum: 0, maximum: 10, description: 'Current cross-system hop count.' },
         },
         required: ['title', 'summary'],
@@ -1633,7 +1579,7 @@ export function createFacade(ctx, router) {
       },
       async execute(args, exec) {
         const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
-        return propose(args ?? {}, sid)
+        return propose(args ?? {}, sid, exec)
       },
     }), 'event-router: dsh_propose tool')
 
@@ -1651,7 +1597,7 @@ export function createFacade(ctx, router) {
           source: { type: 'string', description: 'Optional source label (e.g. patrol, security-audit).' },
           sessionId: { type: 'string', description: 'Optional source session ID for one-click jump.' },
           taskId: { type: 'string', description: 'Optional task ID or identifier.' },
-          memorialId: { type: 'string', description: 'Optional memorial ID.' },
+          artifactId: { type: 'string', pattern: '^[\\w-]{1,160}$', description: 'Optional bare artifact ID.' },
           forceShow: { type: 'boolean', description: 'Show in notice dock even if the owner is focused in the same session.' },
         },
         required: ['title', 'summary'],
@@ -1675,6 +1621,7 @@ export function createFacade(ctx, router) {
     act,
     propose,
     registerTools,
+    submittingProposal: () => proposal.getStore() === true,
     getLocalProposals: () => [...localProposals.values()],
   }
 }

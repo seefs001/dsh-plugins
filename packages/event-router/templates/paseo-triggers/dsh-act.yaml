@@ -108,7 +108,11 @@ run:
               type: string
         actionCardQueued:
           type: boolean
-        memorialId:
+        sessionId:
+          type:
+            - string
+            - "null"
+        artifactId:
           type:
             - string
             - "null"

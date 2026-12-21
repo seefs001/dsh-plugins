@@ -32,7 +32,6 @@ const READ_ONLY_DSH_TOOLS = new Set([
   'session_event_read',
   'session_event_search',
   'session_event_trace',
-  'canvas_check',
 ])
 
 const READ_ONLY_DSH_TOOL_ACTIONS = new Map([

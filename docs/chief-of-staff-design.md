@@ -34,7 +34,8 @@ flowchart LR
   D1["desks/new-api/（inbox, dispatches, wiki）"]
   D2["desks/twitter/（inbox, dispatches, wiki）"]
   D0["desks/default/（全局兜底席位）"]
-  NM["Nowledge Mem / Memorial"]
+  NM["Nowledge Mem"]
+  Artifacts["dsh-artifacts（可选）"]
 
   User --> CoS
   CoS <--> Reg
@@ -45,8 +46,11 @@ flowchart LR
   TB -->|"session-state-changed（带 deskId 与 audience）"| CoS
   TB -->|"按项目 cwd 或席位 cwd 创建绑定会话"| Agents
   CoS -->|"席位专属 Retro / 调研子代理 / 错峰夜间整理"| Agents
-  CoS -.->|"跨领域个人偏好 / 重决策简报"| NM
+  CoS -.->|"跨领域个人偏好"| NM
+  CoS -.->|"提交决策稿供审阅"| Artifacts
 ```
+
+`cos_artifact` 通过 `dsh-artifacts` 的 `create` 接口创建 Markdown 决策稿，使用 `memorial` 模板和 `submit: true` 送审。返回 `artifactId`、链接、版本和审阅状态。缺少插件时明确报错，不写本地草稿。指定任务时，关联项为 `{ kind: "artifact", ref: artifactId }`。动作卡 `open_artifact` 和席间邮件 `refs.artifactIds` 只接收裸 ID，按 ID 查询标题，点击后打开 Artifacts 侧栏。
 
 ### 2.1 存储布局（DSH-FS 友好，原子写入）
 
@@ -142,7 +146,7 @@ updatedAt: 1796840000000
 
 ### 5.2 工具按当前会话自动定界（跨席位强隔离）
 
-`cos_overview`、`cos_dispatch`、`cos_steer`、`cos_shift`、`cos_wiki`、`cos_memorial` 在 `tools/pre-execute` 与 `execute` 入口统一由 `resolveDeskBySession(exec.agent.session.id)` 定位当前席位：
+`cos_overview`、`cos_dispatch`、`cos_steer`、`cos_shift`、`cos_wiki`、`cos_artifact` 在 `tools/pre-execute` 与 `execute` 入口统一由 `resolveDeskBySession(exec.agent.session.id)` 定位当前席位：
 
 - 非任何活跃总控会话调用上述工具 -> 宿主机直接拒绝 `COS_SCOPE_DENIED`。
 - 席位 A 的 `cos_wiki` 只能读写 `desks/<A>/wiki/`，物理隔离路径越界。

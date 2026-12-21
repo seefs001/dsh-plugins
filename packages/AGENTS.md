@@ -15,7 +15,7 @@
 | 插件直读的 Cordis 服务（含 `uiSession.sessionStatus`、`remote.*` 等嵌套服务）及无保护调用 `useSessionStatus` 须声明在 `inject` 中，可选服务用 `ctx.get()` | `dsh/require-declared-inject`、`scripts/dsh-contract.mjs`、`test-utils/load-client.js` |
 | `uiConversation.events.register()` 的 `buildViewNode` 禁对已物化节点返回 `null`（须返回 `visibility: 'hidden'`） | `dsh/no-withdraw-view-node` |
 | 禁覆盖声明子槽位的宿主槽位/条目；委托 `base.component` 须合并 `base.inject?.()` 并按语言版本刷新翻译；禁在 `slots.register({ inject })` 中静态 `ctx.locale.bind()` | `dsh/safe-slot-shadowing` |
-| 跨插件不得在同槽位同 `key` 使用相同 `priority`（如 `tool.call.toolview` 的 `write`/`edit`/`grep` 分层）或重复 `id`；成对槽位（`settings.section` <-> `settings.section.icon`、`sidebar.panellist.trailing` -> `sidebar.panellist`）须同 `id` 配对且设置分区必填 `label` | `scripts/validate.mjs`（全仓 43 插件运行时烟雾校验） |
+| 跨插件不得在同槽位同 `key` 使用相同 `priority`（如 `tool.call.toolview` 的 `write`/`edit`/`grep` 分层）或重复 `id`；成对槽位（`settings.section` <-> `settings.section.icon`、`sidebar.panellist.trailing` -> `sidebar.panellist`）须同 `id` 配对且设置分区必填 `label` | `scripts/validate.mjs`（全仓 42 插件运行时烟雾校验） |
 | `commandUi.register()` 必填 `available` 回调且 `icon` 传 `ComponentType`（禁传 `h(...)`） | `dsh/require-command-available`、`scripts/dsh-contract.mjs` |
 | `useProjection('modelSelection')` 须先解包 `next ?? lastUsed`；读取 `--dsw-alias-*` 须经 `document.body`；`userText.register().match()` 须未命中返 `undefined` 且命中返扁平 `{ id, start, end, data }`；读当前语言须经 `locale.getSnapshot().active`；读右栏参数须经 `useTabInfo().tab.navigation.params`；`useSyncExternalStore` 禁内联返回新对象/数组快照 | `dsh/no-direct-model-selection-fields`、`dsh/no-root-theme-computed-style`、`dsh/valid-client-host-contracts`、`dsh/no-inline-store-snapshot` |
 | `@deepseek-ai/dsh-client-ui-primitives` 仅限真实导出（含测试 stub），校验 `Menu`/`Tooltip`/`Toast`/`MarkdownText`/`ImageLightbox`（必填 `labels`、禁 `open`）/`HoverCard`（必填 `anchor`/`content`、`side` 仅限 `end`/`start`、`surface` 仅限 `dark`/`theme`、禁 `children`/叠原生 `title`）/`Checkbox`/`Modal`（含禁内嵌 `autoFocus`）/`Input`（用 `icon`）/`Switch`/`Settings*Field`/`SegmentedTabs` 契约，禁裸 `<select>` / `<details>` / `<dialog>` / `.showModal()` | `dsh/valid-ui-primitives`、`dsh/require-switch-label`、`dsh/no-native-dialog`、`scripts/dsh-primitives-exports.mjs`、`scripts/dsh-contract.mjs` |
@@ -33,7 +33,7 @@
 - 先用 `cordis_inspect` 核对契约；写客户端前查本机已安装的 `@deepseek-ai/dsh-client-*` 源码，不按测试 stub 猜接口。启动期 `sidebar.panellist` 标签会同步求值，异常可阻断整个 Web 启动。
 - 只读接口用 `sessionQuery.readSession()`；`sessionController.resolveAgent()` 会唤醒冷会话。按目录创建会话时，把 `workspaceController.create({ path })` 返回的 `workspaceId` 交给 `sessionController.create()`。工作树由实际使用它的会话创建；创建会切换该会话的 `cwd`，归档临时创建者可能回收工作树。
 - 处理会话流时核对 `facets`。日志只追加，`surfaceOp: 'replace'` 不会隐藏旧节点，也不会触发续写。主题从 `getTheme().active.colorScheme` 读取并监听 `theme/change`；切主面板用 `ctx.layout.selectPanel(id)`。
-- 跨插件共享总线要在只安装任一参与插件时仍可用。
+- 跨插件共享总线要在只安装任一参与插件时仍可用。跳转到[作品](artifacts/README.md)时，向 `getPanelNavBus().navigate('artifacts', { artifactId, sessionId })` 传裸 ID，由接收方切换面板，未处理时展示降级操作。
 - 全局总线抢占单例 `*Owner` 锁时，立即在 `ctx.effect` 注册释放回调，确保插件在 `ctx.inject` 服务就绪前卸载也会释放锁。
 - 异步连接、配置、缓存写回与权限对账（如 `connect`/`configure`、`reconcileSession`、`TtlCache`、socket 引导）在 `await` 后修改共享状态或落盘前，复核当前代次（`isCurrent`/`epoch`/`generation`/`connToken`）与存活态，拆连或清空时立即递增代次。
 - DSH-FS `commitWrite` 在串行锁内复核 `validateWrite` 捕获的 `baseRev` 再落盘；watcher 校验前先比对归一化宿主序列化文本，冲突回写放入同一串行队列；跨重连去重表（如 `pendingCreates`/`pendingMessages`）挂在连接器而非单次连接实例上。

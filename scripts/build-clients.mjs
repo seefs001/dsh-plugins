@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import zlib from 'node:zlib'
-import { transform } from '../packages/canvas/node_modules/esbuild/lib/main.js'
+import { transform } from '../packages/task-board/node_modules/esbuild/lib/main.js'
 import { CLIENT_SRC_RE, CUSTOM_CLIENT_BUILDS, PACKAGES, ROOT, validateClientBundleHeader } from './dsh-contract.mjs'
 
 const SKIP = new Set(CUSTOM_CLIENT_BUILDS.keys())

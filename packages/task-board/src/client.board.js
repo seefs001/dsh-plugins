@@ -320,7 +320,7 @@ window.__ModuleLoader__.load({
       unlinkSessionTitle: 'Unlink conversation?',
       unlinkSessionDesc: 'Remove the link to “{name}” from this task? The conversation itself will not be deleted.',
       unlinkResourceTitle: 'Unlink resource?',
-      unlinkResourceDesc: 'Remove “{name}” from this task’s linked resources? The underlying file or memorial will not be deleted.',
+      unlinkResourceDesc: 'Remove “{name}” from this task’s linked resources? The underlying file or artifact will not be deleted.',
       noChats: 'No linked conversations yet.',
       startChatModalTitle: 'Start conversation for {id}',
       startModeBrief: 'With task brief',
@@ -342,7 +342,7 @@ window.__ModuleLoader__.load({
       err_launch_context_changed: 'Project or folder changed. Check the task and try again.',
       missingBaseline: 'The previous version is unavailable. The comparison may be incomplete. Check the current title and Spec before publishing.',
       sessionUnavailable: 'Unavailable',
-      backMemorial: 'Back to brief',
+      backArtifact: 'Back to artifact',
       backPr: 'Back to PR',
       backSource: 'Back to source',
       openBoundSession: 'Open linked chat',
@@ -474,38 +474,35 @@ window.__ModuleLoader__.load({
       drawerViewLabel: 'Task view',
       openDetails: 'Open details',
       menuBack: 'Back',
-      sectionLinks: 'Linked Docs & Canvases',
-      linkResourceBtn: 'Link doc / canvas',
-      linkResourceModalTitle: 'Link Docs & Canvases',
-      pickResourceModalTitle: 'Insert canvas or resource',
-      pickResourceManualBtn: 'Insert path',
-      linkTabMemorial: 'Memorials & Boards',
-      linkTabCanvas: 'Canvases',
+      sectionLinks: 'Linked Docs & Artifacts',
+      linkResourceBtn: 'Link doc / artifact',
+      linkResourceModalTitle: 'Link Docs & Artifacts',
+      pickResourceModalTitle: 'Insert a resource',
+      pickResourceManualBtn: 'Insert',
+      linkTabArtifact: 'Artifacts',
       linkTabFile: 'Workspace Files',
       linkTabImage: 'Images',
       linkTabGithub: 'GitHub PR / Issue',
-      linkSearchPlaceholder: 'Filter by title or path…',
+      linkSearchPlaceholder: 'Filter by title, path, or ID…',
       linkLoading: 'Loading resources…',
-      linkMemorialUnavailable: 'Memorial plugin is not installed or unavailable.',
-      linkNoMemorials: 'No memorials or spatial boards yet.',
-      linkNoCanvases: 'No canvases found in this workspace.',
+      linkArtifactUnavailable: 'Artifacts unavailable.',
+      linkNoArtifacts: 'No matching artifacts.',
+      linkArtifactInvalid: 'Enter an artifact ID, not a URL or path.',
       linkNoFiles: 'No matching workspace documents found.',
       linkNoImages: 'No matching images found in this workspace.',
-      linkManualCanvasPh: 'Canvas path (e.g. .dsh/canvases/demo.canvas.tsx)…',
+      linkManualArtifactPh: 'Artifact ID…',
       linkManualFilePh: 'Relative or absolute file path…',
       linkManualImagePh: 'Image path (e.g. docs/screenshot.png)…',
       linkManualGithubPh: 'GitHub PR/Issue URL or owner/repo#123…',
       linkGithubTitlePh: 'Optional custom title…',
       linkGithubHint: 'Paste a GitHub PR or Issue URL (or owner/repo#123) to link it to this task.',
       linkGithubInvalid: 'Enter a valid http(s) GitHub URL or owner/repo#123.',
-      linkAddManual: 'Link path',
+      linkAddManual: 'Link',
       linkAddGithub: 'Link GitHub',
       linkAdded: 'Resource linked',
       linkRemoved: 'Resource unlinked',
       linkAlreadyLinked: 'Linked',
-      linkTypeDoc: 'Brief',
-      linkTypeBoard: 'Board',
-      linkTypeCanvas: 'Canvas',
+      linkTypeArtifact: 'Artifact',
       linkTypeFile: 'File',
       linkTypeImage: 'Image',
       linkTypeUrl: 'Link',
@@ -517,10 +514,10 @@ window.__ModuleLoader__.load({
       linkCountTip: '{n} linked resources',
       linkCountOneTip: '1 linked resource',
       linkCopyPath: 'Copy path / ID',
-      linkCopiedPath: 'Copied path',
+      linkCopiedPath: 'Copied',
       linkPreview: 'Preview',
       linkOpen: 'Open',
-      linkMemorialMissing: 'Memorial plugin is not installed; ID copied.',
+      linkArtifactMissing: 'Artifacts unavailable. ID copied.',
       previewTitle: 'Document Preview',
       previewLoading: 'Loading preview…',
       previewFailed: 'Could not preview file',
@@ -530,13 +527,6 @@ window.__ModuleLoader__.load({
       previewRaw: 'Source',
       previewCopyPath: 'Copy path',
       previewZoomImage: 'Zoom image',
-      canvasPreviewTitle: 'Canvas Preview',
-      canvasTabPreview: 'Preview',
-      canvasTabSource: 'Source',
-      canvasOpenSidebar: 'Open in canvas sidebar',
-      canvasLoadFailed: 'Failed to load canvas',
-      canvasCompileErrors: '{n} compile error(s) in canvas',
-      canvasRuntimeError: 'Canvas runtime error',
       linkDone: 'Done',
       linkRefresh: 'Refresh',
       specHeading: 'Spec',
@@ -628,7 +618,7 @@ window.__ModuleLoader__.load({
       specStartChatAction: 'Start',
       specLinkChatAction: 'Link',
       specEmptyChatRow: 'Start an Agent chat with this Spec',
-      specEmptyLinksRow: 'Link a memorial, canvas, or workspace doc',
+      specEmptyLinksRow: 'Link an artifact or workspace doc',
       specLinkAction: 'Link',
       sectionSpecImages: 'Spec images',
       sectionVisualAssets: 'Visual assets',
@@ -637,7 +627,7 @@ window.__ModuleLoader__.load({
       specAddNoteBtn: 'Log progress',
       specNoteShortcutHint: '⌘↵ to post',
       noteAttachImage: 'Image',
-      noteAttachResource: 'Canvas / Doc',
+      noteAttachResource: 'Artifact / Doc',
       drawerFullViewBtn: 'Full view',
       wsNavSpec: 'Spec',
       wsNavSubtasks: 'Subtasks',
@@ -676,7 +666,7 @@ window.__ModuleLoader__.load({
       evidenceEdit: 'Edit evidence',
       evidenceSaveBtn: 'Save evidence',
       evidenceAttachImage: 'Image',
-      evidenceAttachResource: 'Canvas / Doc',
+      evidenceAttachResource: 'Artifact / Doc',
       evidenceToggleUri: 'Add link / path',
       evidenceAttachmentsMax: 'At most 6 attachments per evidence.',
       evidenceRemoveAttachment: 'Remove attachment',
@@ -1411,7 +1401,7 @@ window.__ModuleLoader__.load({
       unlinkSessionTitle: '取消关联此对话？',
       unlinkSessionDesc: '将「{name}」从当前任务解绑？原对话内容不会被删除。',
       unlinkResourceTitle: '取消关联此资源？',
-      unlinkResourceDesc: '将「{name}」从当前任务的关联列表中移除？原文件或奏折不会被删除。',
+      unlinkResourceDesc: '将「{name}」从当前任务的关联列表中移除？原文件或作品不会被删除。',
       noChats: '暂无关联对话。',
       startChatModalTitle: '为 {id} 发起对话',
       startModeBrief: '携带任务简报',
@@ -1433,7 +1423,7 @@ window.__ModuleLoader__.load({
       err_launch_context_changed: '项目或工作目录已变化，请核对任务后重试。',
       missingBaseline: '上次发布的版本缺失，无法完整比较。请核对当前标题和正文后再发布。',
       sessionUnavailable: '不可用',
-      backMemorial: '返回奏折',
+      backArtifact: '返回作品',
       backPr: '返回 PR',
       backSource: '返回来源',
       openBoundSession: '打开绑定对话',
@@ -1565,38 +1555,35 @@ window.__ModuleLoader__.load({
       drawerViewLabel: '任务视图',
       openDetails: '打开详情',
       menuBack: '返回',
-      sectionLinks: '关联文档与画布',
-      linkResourceBtn: '关联文档/画布',
-      linkResourceModalTitle: '关联文档与画布',
-      pickResourceModalTitle: '插入画布或资源',
-      pickResourceManualBtn: '插入路径',
-      linkTabMemorial: '奏折与画板',
-      linkTabCanvas: '交互画布',
+      sectionLinks: '关联文档与作品',
+      linkResourceBtn: '关联文档/作品',
+      linkResourceModalTitle: '关联文档与作品',
+      pickResourceModalTitle: '插入资源',
+      pickResourceManualBtn: '插入',
+      linkTabArtifact: '作品',
       linkTabFile: '工作区文件',
       linkTabImage: '工作区图片',
       linkTabGithub: 'GitHub PR / Issue',
-      linkSearchPlaceholder: '按标题或路径筛选…',
+      linkSearchPlaceholder: '按标题、路径或 ID 筛选…',
       linkLoading: '正在加载资源…',
-      linkMemorialUnavailable: '未安装或未启用奏折插件（dsh-memorial）。',
-      linkNoMemorials: '暂无奏折或空间画板。',
-      linkNoCanvases: '当前工作区下未发现交互画布。',
+      linkArtifactUnavailable: '作品服务不可用。',
+      linkNoArtifacts: '未找到匹配的作品。',
+      linkArtifactInvalid: '请输入作品 ID，不要填写链接或路径。',
       linkNoFiles: '当前工作区下未找到匹配文档。',
       linkNoImages: '当前工作区下未找到匹配图片。',
-      linkManualCanvasPh: '输入画布路径（如 .dsh/canvases/demo.canvas.tsx）…',
+      linkManualArtifactPh: '输入作品 ID…',
       linkManualFilePh: '输入工作区相对路径或绝对路径…',
       linkManualImagePh: '输入图片路径（如 docs/screenshot.png）…',
       linkManualGithubPh: '输入 GitHub PR/Issue 链接或 owner/repo#123…',
       linkGithubTitlePh: '可选自定义标题…',
       linkGithubHint: '粘贴 GitHub PR 或 Issue 链接（或 owner/repo#123）即可关联到当前任务。',
       linkGithubInvalid: '请输入有效的 http(s) GitHub 链接或 owner/repo#123。',
-      linkAddManual: '关联路径',
+      linkAddManual: '关联',
       linkAddGithub: '关联 GitHub',
       linkAdded: '已关联资源',
       linkRemoved: '已取消关联',
       linkAlreadyLinked: '已关联',
-      linkTypeDoc: '奏折',
-      linkTypeBoard: '画板',
-      linkTypeCanvas: '画布',
+      linkTypeArtifact: '作品',
       linkTypeFile: '文件',
       linkTypeImage: '图片',
       linkTypeUrl: '链接',
@@ -1605,13 +1592,13 @@ window.__ModuleLoader__.load({
       linkTypeGithubIssue: 'Issue',
       startRoleLabel: '角色（可选）',
       startRoleNone: '不指定角色（默认）',
-      linkCountTip: '已关联 {n} 项文档/画布',
-      linkCountOneTip: '已关联 1 项文档/画布',
+      linkCountTip: '已关联 {n} 项文档/作品',
+      linkCountOneTip: '已关联 1 项文档/作品',
       linkCopyPath: '复制路径 / ID',
-      linkCopiedPath: '已复制路径',
+      linkCopiedPath: '已复制',
       linkPreview: '预览',
       linkOpen: '打开',
-      linkMemorialMissing: '未安装奏折插件，已复制奏折 ID。',
+      linkArtifactMissing: '作品服务不可用，已复制作品 ID。',
       previewTitle: '文档预览',
       previewLoading: '正在加载预览…',
       previewFailed: '无法预览该文件',
@@ -1621,13 +1608,6 @@ window.__ModuleLoader__.load({
       previewRaw: '源码',
       previewCopyPath: '复制路径',
       previewZoomImage: '放大查看',
-      canvasPreviewTitle: '画布预览',
-      canvasTabPreview: '预览',
-      canvasTabSource: '源码',
-      canvasOpenSidebar: '在侧边栏画布打开',
-      canvasLoadFailed: '画布加载失败',
-      canvasCompileErrors: '画布存在 {n} 处编译错误',
-      canvasRuntimeError: '画布运行错误',
       linkDone: '完成',
       linkRefresh: '刷新',
       specHeading: 'Spec 描述',
@@ -1719,7 +1699,7 @@ window.__ModuleLoader__.load({
       specStartChatAction: '发起',
       specLinkChatAction: '关联',
       specEmptyChatRow: '携带 Spec 发起 Agent 对话',
-      specEmptyLinksRow: '关联奏折、画布或代码文档',
+      specEmptyLinksRow: '关联作品或工作区文档',
       specLinkAction: '关联',
       sectionSpecImages: 'Spec 图片',
       sectionVisualAssets: '视觉成果',
@@ -1728,7 +1708,7 @@ window.__ModuleLoader__.load({
       specAddNoteBtn: '记录进展',
       specNoteShortcutHint: '⌘↵ 提交',
       noteAttachImage: '插入图片',
-      noteAttachResource: '画布 / 文档',
+      noteAttachResource: '作品 / 文档',
       drawerFullViewBtn: '大屏',
       wsNavSpec: '需求说明',
       wsNavSubtasks: '子任务',
@@ -1767,7 +1747,7 @@ window.__ModuleLoader__.load({
       evidenceEdit: '编辑证据',
       evidenceSaveBtn: '保存证据',
       evidenceAttachImage: '图片',
-      evidenceAttachResource: '画布 / 文档',
+      evidenceAttachResource: '作品 / 文档',
       evidenceToggleUri: '添加链接 / 路径',
       evidenceAttachmentsMax: '每条证据最多附加 6 项交付物。',
       evidenceRemoveAttachment: '移除附件',
@@ -1824,7 +1804,7 @@ window.__ModuleLoader__.load({
       err_stage_has_tasks: '请先选择迁移目标阶段再删除。',
       err_project_has_tasks: '请先选择迁移目标项目再删除。',
       err_worktree_error: '创建 Git Worktree 失败。',
-      err_max_links: '关联文档/画布数量已达上限。',
+      err_max_links: '关联文档/作品数量已达上限。',
       err_max_evidence_attachments: '每条验证证据最多附加 6 项交付物。',
       err_invalid_link_kind: '不支持的资源类型。',
       err_invalid_link_ref: '请输入有效的资源路径或 ID。',
@@ -2985,7 +2965,7 @@ window.__ModuleLoader__.load({
 
     const MAX_ATTACHMENTS_PER_EVIDENCE = 6
     const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg)$/i
-    const CANVAS_REF_RE = /\.canvas\.(?:tsx|html|svg)$/i
+    const ARTIFACT_ID_RE = /^[\w-]{1,160}$/
     const TASK_ASSET_URL_RE = /\/task-board\/asset\?id=([A-Za-z0-9%._:-]+)/g
     const TASK_RAW_IMAGE_URL_RE = /\/task-board\/file-raw\?[^\s)"'<>]+/g
 
@@ -3003,13 +2983,12 @@ window.__ModuleLoader__.load({
       return `${base}/${ref.replace(/^\.?\//, '')}`
     }
 
-    function encodeResourceUri({ kind, ref, title, subtype, cwd }) {
+    function encodeResourceUri({ kind, ref, title, cwd }) {
       const k = String(kind || 'file').trim().toLowerCase()
       const p = new URLSearchParams()
       if (ref) p.set('ref', String(ref))
       if (title) p.set('title', String(title))
-      if (k === 'memorial' && subtype) p.set('subtype', String(subtype))
-      if (cwd) p.set('cwd', String(cwd))
+      if (cwd && k !== 'artifact') p.set('cwd', String(cwd))
       const qs = p.toString().replace(/\(/g, '%28').replace(/\)/g, '%29')
       return `dsh-resource://${encodeURIComponent(k)}?${qs}`
     }
@@ -3023,19 +3002,17 @@ window.__ModuleLoader__.load({
       let kind = kindRaw
       try { kind = decodeURIComponent(kindRaw) } catch {}
       kind = kind.trim().toLowerCase()
-      if (!['canvas', 'memorial', 'file', 'image', 'url', 'task'].includes(kind)) return null
+      if (!['artifact', 'file', 'image', 'url', 'task'].includes(kind)) return null
       const params = new URLSearchParams(qIdx >= 0 ? rest.slice(qIdx + 1) : '')
       const ref = (params.get('ref') || '').trim()
-      if (!ref) return null
+      if (!ref || (kind === 'artifact' && !ARTIFACT_ID_RE.test(ref))) return null
       const title = (params.get('title') || '').trim()
-      const subtype = (params.get('subtype') || '').trim()
       const cwd = (params.get('cwd') || '').trim()
       return {
         kind,
         ref,
         ...(title ? { title } : {}),
-        ...(kind === 'memorial' && subtype ? { subtype } : {}),
-        ...(cwd ? { cwd } : {}),
+        ...(cwd && kind !== 'artifact' ? { cwd } : {}),
       }
     }
 
@@ -3405,22 +3382,10 @@ window.__ModuleLoader__.load({
       if (kind === 'file' && path && FileTypeIcon) {
         return h(FileTypeIcon, { path, size })
       }
-      if (kind === 'canvas' && IconLayersOutlineRegular) {
+      if (kind === 'artifact' && IconLayersOutlineRegular) {
         return h(IconLayersOutlineRegular, { size, 'aria-hidden': true })
       }
-      if (kind === 'memorial' && subtype === 'board') {
-        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
-          h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.8 }),
-          h('rect', { x: 4, y: 4.5, width: 3.5, height: 3, rx: 0.5 }),
-          h('rect', { x: 8.8, y: 4.5, width: 3.2, height: 4.5, rx: 0.5 }),
-          h('path', { d: 'M4 10h3.5' }))
-      }
-      if (kind === 'memorial') {
-        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
-          h('rect', { x: 2.5, y: 2, width: 11, height: 12, rx: 1.5 }),
-          h('path', { d: 'M5.5 2v12M7.8 5.8h3.4M7.8 8.4h3.4M7.8 11h2' }))
-      }
-      if (kind === 'canvas') {
+      if (kind === 'artifact') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
           h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }),
           h('path', { d: 'M5 10.5 7.4 7.5 9.6 9.5 11.4 6.2' }),
@@ -3670,20 +3635,10 @@ window.__ModuleLoader__.load({
         return saved || unavailableSession(sid)
       }
 
-      function boardSource(taskId) {
-        const { source, returnSessionId } = store.getSnapshot()
-        const target = { taskId, sessionId: returnSessionId }
-        if (source?.panelId && source.target) {
-          const { source: _previous, ...snapshot } = source.target
-          target.source = { panelId: source.panelId, target: snapshot }
-        }
-        return { panelId: 'task-board', target }
-      }
-
       function renderBack(task, sid, tip, openChat, cls, guard = run => run()) {
         const source = store.getSnapshot().source
         const panel = source?.panelId
-        const name = panel === 'memorial' ? 'backMemorial' : panel === 'github-panel' ? 'backPr' : 'backSource'
+        const name = panel === 'artifacts' ? 'backArtifact' : panel === 'github-panel' ? 'backPr' : 'backSource'
         const linked = task?.primarySessionId || task?.sessionIds?.[0]
         const button = (label, title, action, back) => wrapTip(title || label, h('button', {
           type: 'button', className: `tbp-btn tbp-back-chat-btn ${cls}`, 'data-ghost': 'true',
@@ -3710,7 +3665,7 @@ window.__ModuleLoader__.load({
           '{{subtasks}}',
           '{{/subtasks}}{{#links}}',
           '',
-          '关联文档与画布：',
+          '关联文档与作品：',
           '{{links}}',
           '{{/links}}',
           '',
@@ -3845,9 +3800,7 @@ window.__ModuleLoader__.load({
           description: typeof task.description === 'string' ? task.description.trim() : '',
           subtasks: subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'),
           links: links.slice(0, 12).map(l => {
-            const tag = l.kind === 'memorial'
-              ? `memorial/${l.subtype ?? 'doc'}`
-              : (l.kind === 'github' && l.subtype ? `github/${l.subtype}` : l.kind)
+            const tag = l.kind === 'github' && l.subtype ? `github/${l.subtype}` : l.kind
             const fsPath = l.kind === 'github' ? githubFsPathForUrl(l.ref, l.subtype) : null
             const refPart = fsPath ? `${l.ref} | ${fsPath}` : l.ref
             return `- [${tag}] ${l.title} (${refPart})`
@@ -3934,24 +3887,21 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function fetchMemorialList() {
+      async function fetchArtifactList() {
         const fn = getFetch()
         if (typeof fn !== 'function') return { available: false, items: [] }
         try {
-          const res = await fn('/memorial/state', { cache: 'no-store' })
+          const res = await fn('artifacts/op', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'list', query: '' }),
+          })
           if (!res.ok) return { available: false, items: [] }
-          const json = await res.json().catch(() => null)
-          if (!json || json.ok === false || !Array.isArray(json.state?.memorials)) {
-            return { available: false, items: [] }
-          }
-          const items = json.state.memorials.map(m => ({
-            id: m.id,
-            subtype: m.kind === 'board' ? 'board' : 'doc',
-            title: (typeof m.title === 'string' && m.title.trim()) ? m.title.trim() : m.id,
-            sessionId: typeof m.sessionId === 'string' ? m.sessionId : '',
-            workspacePath: typeof m.workspacePath === 'string' ? m.workspacePath : '',
-            updatedAt: Number.isFinite(m.updatedAt) ? m.updatedAt : 0,
-          }))
+          const json = await res.json()
+          if (!Array.isArray(json?.items)) return { available: false, items: [] }
+          const items = json.items
+            .filter(item => typeof item?.id === 'string' && ARTIFACT_ID_RE.test(item.id))
+            .map(({ id, title }) => ({ id, title: typeof title === 'string' && title.trim() ? title.trim() : id }))
           return { available: true, items }
         } catch {
           return { available: false, items: [] }
@@ -3960,7 +3910,7 @@ window.__ModuleLoader__.load({
 
       async function fetchWorkspaceResources({ projectId, cwd, q }) {
         const fn = getFetch()
-        if (typeof fn !== 'function') return { cwd: cwd || '', canvases: [], files: [], images: [] }
+        if (typeof fn !== 'function') return { cwd: cwd || '', files: [], images: [] }
         const p = new URLSearchParams()
         if (projectId) p.set('projectId', projectId)
         if (cwd) p.set('cwd', cwd)
@@ -3973,7 +3923,6 @@ window.__ModuleLoader__.load({
         }
         return {
           cwd: json.cwd || cwd || '',
-          canvases: Array.isArray(json.canvases) ? json.canvases : [],
           files: Array.isArray(json.files) ? json.files : [],
           images: Array.isArray(json.images) ? json.images : [],
         }
@@ -4428,25 +4377,6 @@ window.__ModuleLoader__.load({
         MarkdownText
           ? h(MarkdownText, { text, variant, labels: markdownLabels(t), pathImages: specPathImages })
           : h('p', { className: 'tbp-note-body' }, text))
-      }
-
-      function isMemorialPluginInstalled() {
-        try {
-          return Boolean(
-            ctx.slots?.entries?.('main')?.some(e => e?.options?.key === 'memorial')
-            || ctx.slots?.entries?.('sidebar.panellist')?.some(e => e?.options?.id === 'memorial'),
-          )
-        } catch {
-          return false
-        }
-      }
-
-      function isCanvasPluginInstalled() {
-        try {
-          return Boolean(ctx.slots?.entries?.('sidebar.right.pane.tab')?.some(e => e?.options?.key === 'dsh-canvas'))
-        } catch {
-          return false
-        }
       }
 
       async function execOp(op) {
@@ -8870,144 +8800,15 @@ window.__ModuleLoader__.load({
                   : renderCodeSurface()) : null))
       }
 
-      function CanvasPreviewModal({ target, sessionId = null, onOpenInSidebar, onPreviewImage, onClose, showToast }) {
-        const bridge = typeof window !== 'undefined' ? window.__DSH_CANVAS_PREVIEW__ : null
-        const hasBridge = Boolean(bridge?.Sandbox && typeof bridge.fetchDetail === 'function')
-        const [loading, setLoading] = React.useState(true)
-        const [error, setError] = React.useState('')
-        const [detail, setDetail] = React.useState(null)
-        const [runtimeErr, setRuntimeErr] = React.useState('')
-        const [tab, setTab] = React.useState('preview')
-        const [reloadTick, setReloadTick] = React.useState(0)
-        const [scheme, setScheme] = React.useState(() => ctx.get?.('theme')?.getTheme?.()?.active ?? 'light')
-
-        React.useEffect(() => {
-          if (!hasBridge) return undefined
-          const syncTheme = () => setScheme(ctx.get?.('theme')?.getTheme?.()?.active ?? 'light')
-          syncTheme()
-          return ctx.on?.('theme/change', syncTheme)
-        }, [hasBridge])
-
-        const absPath = resolveResourceAbsPath(target.path, target.cwd || '')
-        const effectiveCwd = (() => {
-          if (target.cwd) return target.cwd
-          if (absPath && absPath.startsWith('/')) {
-            const marker = '/.dsh/canvases/'
-            const idx = absPath.indexOf(marker)
-            if (idx > 0) return absPath.slice(0, idx)
-            const slash = absPath.lastIndexOf('/')
-            if (slash > 0) return absPath.slice(0, slash)
-          }
-          return ''
-        })()
-        React.useEffect(() => {
-          if (!hasBridge) return undefined
-          let active = true
-          setLoading(true)
-          setError('')
-          setRuntimeErr('')
-          void bridge.fetchDetail({
-            ...(effectiveCwd ? { cwd: effectiveCwd } : (sessionId ? { sessionId } : {})),
-            path: absPath || target.path,
-          }).then(
-            record => {
-              if (!active) return
-              setDetail(record)
-              setLoading(false)
-            },
-            err => {
-              if (!active) return
-              setDetail(null)
-              setError(String(err?.message ?? err ?? t('canvasLoadFailed')))
-              setLoading(false)
-            },
-          )
-          return () => { active = false }
-        }, [hasBridge, bridge, target.path, effectiveCwd, absPath, sessionId, reloadTick])
-
-        if (!hasBridge) {
-          return h(FilePreviewModal, { target, onPreviewImage, onClose, showToast })
-        }
-
-        const copyPath = async () => {
-          const toCopy = detail?.path || absPath || target.path
-          if (await copyToClipboard(toCopy)) showToast(t('linkCopiedPath'))
-          else showToast(t('opFailed'), 'error')
-        }
-
-        const displayPath = detail?.relativePath || detail?.path || target.path
-        const canOpenSidebar = Boolean(isCanvasPluginInstalled() && typeof onOpenInSidebar === 'function')
-        const firstDiag = Array.isArray(detail?.diagnostics) && detail.diagnostics.length > 0
-          ? (detail.diagnostics.find(d => d.severity === 'error') ?? detail.diagnostics[0])
-          : null
-
-        return h(Modal, {
-          open: true,
-          onClose,
-          title: target.title || detail?.title || detail?.name || t('canvasPreviewTitle'),
-          closeLabel: t('close'),
-          className: 'tbp-modal tbp-modal-xl',
-          contentClassName: 'tbp-modal-content',
-          footer: h(React.Fragment, null,
-            h(Button, { size: 'sm', variant: 'ghost', icon: h(IconRefreshOutlineRegular, { size: 13 }), onClick: () => setReloadTick(n => n + 1) }, t('refresh')),
-            h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyPath() }, t('previewCopyPath')),
-            canOpenSidebar ? h(Button, {
-              size: 'sm',
-              variant: 'outline',
-              icon: h(IconRightUpOutlineRegular, { size: 13 }),
-              onClick: () => {
-                onClose?.()
-                onOpenInSidebar(detail?.path || absPath || target.path, target.cwd || '')
-              },
-            }, t('canvasOpenSidebar')) : null,
-            h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('close'))),
-        }, h('div', { className: 'tbp-preview-wrap' },
-          h('div', { className: 'tbp-preview-meta' },
-            h('span', { className: 'tbp-preview-path', title: detail?.path || displayPath }, displayPath),
-            detail?.kind ? h(Tag, { tone: 'info' }, detail.kind) : null,
-            detail && SegmentedTabs ? h(SegmentedTabs, {
-              size: 'sm',
-              label: t('canvasPreviewTitle'),
-              value: tab,
-              items: [
-                { id: 'tbp-cv-pv', panelId: 'tbp-cv-body', value: 'preview', label: t('canvasTabPreview') },
-                { id: 'tbp-cv-src', panelId: 'tbp-cv-body', value: 'source', label: t('canvasTabSource') },
-              ],
-              onChange: setTab,
-            }) : null),
-          loading ? h('div', { className: 'tbp-preview-empty', role: 'status' }, t('previewLoading')) : null,
-          !loading && error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, `${t('canvasLoadFailed')}: ${error}`) : null,
-          !loading && !error && detail?.errorCount > 0 ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
-            `${tf('canvasCompileErrors', { n: detail.errorCount })}${firstDiag?.message ? ` · ${firstDiag.message}` : ''}`) : null,
-          !loading && !error && runtimeErr ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
-            `${t('canvasRuntimeError')}: ${runtimeErr}`) : null,
-          !loading && !error && detail ? h('div', { id: 'tbp-cv-body', className: 'tbp-canvas-body' },
-            h('div', { className: 'tbp-canvas-stage', style: { display: tab === 'preview' ? 'flex' : 'none' } },
-              h(bridge.Sandbox, {
-                canvas: detail,
-                scheme,
-                visible: tab === 'preview',
-                queryData: subs => bridge.queryData({
-                  ...(effectiveCwd ? { cwd: effectiveCwd } : (sessionId ? { sessionId } : {})),
-                  path: detail.path,
-                  subscriptions: subs,
-                }),
-                onRuntimeError: msg => setRuntimeErr(msg || ''),
-                onEscape: onClose,
-              })),
-            tab === 'source' ? h('div', { className: 'tbp-preview-body' },
-              h('pre', { className: 'tbp-preview-pre' }, detail.source || '')) : null) : null))
-      }
-
-      function ResourcePickerModal({ task, project, mode = 'link', initialTab = 'memorial', allowImages = true, onLink, onPick, onClose, showToast }) {
+      function ResourcePickerModal({ task, project, mode = 'link', initialTab = 'artifact', allowImages = true, onLink, onPick, onClose, showToast }) {
         const isPickMode = mode === 'pick'
-        const normalizedInitTab = initialTab === 'image' && !allowImages ? 'file' : (initialTab || 'memorial')
+        const normalizedInitTab = initialTab === 'image' && !allowImages ? 'file' : (initialTab || 'artifact')
         const [tab, setTab] = React.useState(normalizedInitTab)
         const [query, setQuery] = React.useState('')
         const [manualPath, setManualPath] = React.useState('')
         const [manualTitle, setManualTitle] = React.useState('')
-        const [memState, setMemState] = React.useState({ loading: true, available: true, items: [] })
-        const [wsState, setWsState] = React.useState({ loading: true, error: '', cwd: project?.cwd || '', canvases: [], files: [], images: [] })
+        const [artifactState, setArtifactState] = React.useState({ loading: true, available: true, items: [] })
+        const [wsState, setWsState] = React.useState({ loading: true, error: '', cwd: project?.cwd || '', files: [], images: [] })
         const [linkingKey, setLinkingKey] = React.useState('')
 
         const linkedKeys = React.useMemo(() => {
@@ -9020,13 +8821,13 @@ window.__ModuleLoader__.load({
         }, [task?.links, isPickMode])
 
         const loadAll = React.useCallback(() => {
-          setMemState(prev => ({ ...prev, loading: true }))
+          setArtifactState(prev => ({ ...prev, loading: true }))
           setWsState(prev => ({ ...prev, loading: true, error: '' }))
-          void fetchMemorialList().then(res => {
-            setMemState({ loading: false, available: res.available, items: res.items })
+          void fetchArtifactList().then(res => {
+            setArtifactState({ loading: false, available: res.available, items: res.items })
           })
           void fetchWorkspaceResources({ projectId: task?.projectId, cwd: project?.cwd || '' }).then(
-            res => setWsState({ loading: false, error: '', cwd: res.cwd || project?.cwd || '', canvases: res.canvases, files: res.files, images: res.images }),
+            res => setWsState({ loading: false, error: '', cwd: res.cwd || project?.cwd || '', files: res.files, images: res.images }),
             err => setWsState(prev => ({ ...prev, loading: false, error: String(err?.message ?? err) })),
           )
         }, [task?.projectId, project?.cwd])
@@ -9036,13 +8837,9 @@ window.__ModuleLoader__.load({
         }, [loadAll])
 
         const q = query.trim().toLowerCase()
-        const filteredMemorials = React.useMemo(() => memState.items.filter(m => !q
-          || m.title.toLowerCase().includes(q)
-          || m.id.toLowerCase().includes(q)
-          || m.subtype.includes(q)), [memState.items, q])
-        const filteredCanvases = React.useMemo(() => wsState.canvases.filter(c => !q
-          || c.title.toLowerCase().includes(q)
-          || c.ref.toLowerCase().includes(q)), [wsState.canvases, q])
+        const filteredArtifacts = React.useMemo(() => artifactState.items.filter(item => !q
+          || item.title.toLowerCase().includes(q)
+          || item.id.toLowerCase().includes(q)), [artifactState.items, q])
         const filteredFiles = React.useMemo(() => wsState.files.filter(f => !q
           || f.title.toLowerCase().includes(q)
           || f.ref.toLowerCase().includes(q)), [wsState.files, q])
@@ -9065,6 +8862,7 @@ window.__ModuleLoader__.load({
           try {
             const ok = await onLink?.(linkPayload)
             if (ok) showToast(t('linkAdded'))
+            return ok
           } finally {
             setLinkingKey('')
           }
@@ -9074,6 +8872,16 @@ window.__ModuleLoader__.load({
           e?.preventDefault?.()
           const raw = manualPath.trim()
           if (!raw || linkingKey) return
+          if (tab === 'artifact') {
+            if (!ARTIFACT_ID_RE.test(raw)) {
+              showToast(t('linkArtifactInvalid'), 'error')
+              return
+            }
+            const title = artifactState.items.find(item => item.id === raw)?.title
+            const ok = await submitChoice({ kind: 'artifact', ref: raw, ...(title ? { title } : {}) })
+            if (ok) setManualPath('')
+            return
+          }
           if (tab === 'github') {
             const shortMatch = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/.exec(raw)
             const ref = shortMatch ? `https://github.com/${shortMatch[1]}/issues/${shortMatch[2]}` : raw
@@ -9098,7 +8906,7 @@ window.__ModuleLoader__.load({
           }
           const resolvedCwd = wsState.cwd || project?.cwd || undefined
           if (isPickMode) {
-            const kind = tab === 'canvas' ? 'canvas' : (tab === 'image' ? 'image' : 'file')
+            const kind = tab === 'image' ? 'image' : 'file'
             const title = raw.split(/[\\/]/).pop() || raw
             onPick?.({
               kind,
@@ -9110,9 +8918,8 @@ window.__ModuleLoader__.load({
             onClose?.()
             return
           }
-          const kind = tab === 'canvas' ? 'canvas' : 'file'
           const ok = await onLink?.({
-            kind,
+            kind: 'file',
             ref: raw,
             cwd: resolvedCwd,
           })
@@ -9122,7 +8929,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const renderRow = ({ key, kind, subtype, title, subtitle, thumbUrl, payload }) => {
+        const renderRow = ({ key, kind, title, subtitle, thumbUrl, payload }) => {
           const checkKind = !isPickMode && kind === 'image' ? 'file' : kind
           const linked = !isPickMode && linkedKeys.has(`${checkKind}:${payload.ref}`)
           const isBusy = linkingKey === `${checkKind}:${payload.ref}`
@@ -9135,19 +8942,17 @@ window.__ModuleLoader__.load({
           },
           thumbUrl
             ? h('span', { className: 'tbp-res-thumb' }, h('img', { src: thumbUrl, alt: '', loading: 'lazy' }))
-            : h('span', { className: 'tbp-res-ico' }, h(ResourceIcon, { kind, subtype, size: 15 })),
+            : h('span', { className: 'tbp-res-ico' }, h(ResourceIcon, { kind, size: 15 })),
           h('span', { className: 'tbp-res-copy' },
             h('span', { className: 'tbp-res-title', title }, title),
             subtitle ? h('span', { className: 'tbp-res-sub', title: subtitle }, subtitle) : null),
           h('span', { className: 'tbp-res-tail' },
-            kind === 'memorial' ? h(Tag, { tone: subtype === 'board' ? 'info' : 'neutral' }, t(subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')) : null,
             linked ? h(Tag, { tone: 'success' }, t('linkAlreadyLinked')) : null,
             isBusy ? h('span', { className: 'tbp-count-pill' }, '…') : null))
         }
 
         const tabItems = [
-          { id: 'tbp-lk-mem', panelId: 'tbp-lk-panel', value: 'memorial', label: t('linkTabMemorial') },
-          { id: 'tbp-lk-cv', panelId: 'tbp-lk-panel', value: 'canvas', label: t('linkTabCanvas') },
+          { id: 'tbp-lk-art', panelId: 'tbp-lk-panel', value: 'artifact', label: t('linkTabArtifact') },
           { id: 'tbp-lk-file', panelId: 'tbp-lk-panel', value: 'file', label: t('linkTabFile') },
           ...(allowImages ? [{ id: 'tbp-lk-img', panelId: 'tbp-lk-panel', value: 'image', label: t('linkTabImage') }] : []),
           ...(!isPickMode ? [{ id: 'tbp-lk-gh', panelId: 'tbp-lk-panel', value: 'github', label: t('linkTabGithub') }] : []),
@@ -9181,41 +8986,19 @@ window.__ModuleLoader__.load({
               onChange: e => setQuery(e.target.value),
             })) : null,
           h('div', { id: 'tbp-lk-panel', className: 'tbp-picker-list' },
-            tab === 'memorial' ? (
-              memState.loading
+            tab === 'artifact' ? (
+              artifactState.loading
                 ? h('div', { className: 'tbp-picker-empty', role: 'status' }, t('linkLoading'))
-                : !memState.available
-                  ? h('div', { className: 'tbp-picker-empty' }, t('linkMemorialUnavailable'))
-                  : filteredMemorials.length === 0
-                    ? h('div', { className: 'tbp-picker-empty' }, t('linkNoMemorials'))
-                    : filteredMemorials.map(m => renderRow({
-                      key: `mem:${m.id}`,
-                      kind: 'memorial',
-                      subtype: m.subtype,
-                      title: m.title,
-                      subtitle: m.id,
-                      payload: {
-                        kind: 'memorial',
-                        ref: m.id,
-                        title: m.title,
-                        subtype: m.subtype,
-                        ...(m.workspacePath ? { cwd: m.workspacePath } : {}),
-                      },
-                    }))
-            ) : null,
-            tab === 'canvas' ? (
-              wsState.loading
-                ? h('div', { className: 'tbp-picker-empty', role: 'status' }, t('linkLoading'))
-                : wsState.error
-                  ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, wsState.error)
-                  : filteredCanvases.length === 0
-                    ? h('div', { className: 'tbp-picker-empty' }, t('linkNoCanvases'))
-                    : filteredCanvases.map(c => renderRow({
-                      key: `cv:${c.ref}`,
-                      kind: 'canvas',
-                      title: c.title,
-                      subtitle: c.ref,
-                      payload: { kind: 'canvas', ref: c.ref, title: c.title, cwd: c.cwd || wsState.cwd || undefined },
+                : !artifactState.available
+                  ? h('div', { className: 'tbp-picker-empty' }, t('linkArtifactUnavailable'))
+                  : filteredArtifacts.length === 0
+                    ? h('div', { className: 'tbp-picker-empty' }, t('linkNoArtifacts'))
+                    : filteredArtifacts.map(item => renderRow({
+                      key: `artifact:${item.id}`,
+                      kind: 'artifact',
+                      title: item.title,
+                      subtitle: item.id,
+                      payload: { kind: 'artifact', ref: item.id, title: item.title },
                     }))
             ) : null,
             tab === 'file' ? (
@@ -9277,13 +9060,13 @@ window.__ModuleLoader__.load({
                 onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submitManual() } },
               }),
               h(Button, { size: 'sm', variant: 'primary', disabled: Boolean(linkingKey) || !manualPath.trim(), onClick: () => void submitManual() }, t('linkAddGithub')))) : null,
-          tab !== 'memorial' && tab !== 'github' ? h('form', { className: 'tbp-inline-add', onSubmit: submitManual },
+          tab !== 'github' ? h('form', { className: 'tbp-inline-add', onSubmit: submitManual },
             h(Input, {
               className: 'tbp-input',
               value: manualPath,
               disabled: Boolean(linkingKey),
-              placeholder: tab === 'canvas' ? t('linkManualCanvasPh') : (tab === 'image' ? t('linkManualImagePh') : t('linkManualFilePh')),
-              'aria-label': tab === 'canvas' ? t('linkManualCanvasPh') : (tab === 'image' ? t('linkManualImagePh') : t('linkManualFilePh')),
+              placeholder: tab === 'artifact' ? t('linkManualArtifactPh') : (tab === 'image' ? t('linkManualImagePh') : t('linkManualFilePh')),
+              'aria-label': tab === 'artifact' ? t('linkManualArtifactPh') : (tab === 'image' ? t('linkManualImagePh') : t('linkManualFilePh')),
               onChange: e => setManualPath(e.target.value),
               onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submitManual() } },
             }),
@@ -9637,7 +9420,6 @@ window.__ModuleLoader__.load({
         const [skillsLoadedKey, setSkillsLoadedKey] = React.useState('')
         const [pickerState, setPickerState] = React.useState(null)
         const [previewTarget, setPreviewTarget] = React.useState(null)
-        const [canvasPreviewTarget, setCanvasPreviewTarget] = React.useState(null)
         const [evComposerOpen, setEvComposerOpen] = React.useState(false)
         const [evEditId, setEvEditId] = React.useState(null)
         const [evKind, setEvKind] = React.useState('check')
@@ -9981,7 +9763,6 @@ window.__ModuleLoader__.load({
             setCompactMoreOpen(false)
             setPickerState(null)
             setPreviewTarget(null)
-            setCanvasPreviewTarget(null)
             setEvComposerOpen(false)
             setEvEditId(null)
             setEvCustomKind('')
@@ -10829,20 +10610,20 @@ window.__ModuleLoader__.load({
         const taskLinks = Array.isArray(task.links) ? task.links : []
         const taskEvidences = Array.isArray(task.evidences) ? task.evidences : []
         const missingTitle = item => !item.title?.trim() || item.title === item.ref
-        const unnamedBrief = item => item.kind === 'memorial' && missingTitle(item)
-        const needsTitles = taskLinks.some(unnamedBrief) || taskEvidences.some(ev => ev.attachments?.some(unnamedBrief))
-        const [briefTitles, setBriefTitles] = React.useState(null)
+        const unnamedArtifact = item => item.kind === 'artifact' && missingTitle(item)
+        const needsTitles = taskLinks.some(unnamedArtifact) || taskEvidences.some(ev => ev.attachments?.some(unnamedArtifact))
+        const [artifactTitles, setArtifactTitles] = React.useState(null)
         React.useEffect(() => {
           if (!needsTitles) return
           let active = true
-          void fetchMemorialList().then(({ items }) => {
-            if (active) setBriefTitles(new Map(items.map(m => [m.id, m.title])))
+          void fetchArtifactList().then(({ items }) => {
+            if (active) setArtifactTitles(new Map(items.map(m => [m.id, m.title])))
           })
           return () => { active = false }
         }, [task.id, needsTitles])
         const resourceTitle = item => {
           if (!missingTitle(item)) return item.title
-          if (item.kind === 'memorial') return briefTitles?.get(item.ref) || item.ref
+          if (item.kind === 'artifact') return artifactTitles?.get(item.ref) || item.ref
           if (item.kind === 'url') {
             try { return new URL(item.ref).hostname || item.ref } catch { return item.ref }
           }
@@ -10920,13 +10701,12 @@ window.__ModuleLoader__.load({
 
         const addEvidenceAttachment = React.useCallback(item => {
           if (!item || !item.ref) return
-          const kind = ['image', 'canvas', 'memorial', 'file', 'url'].includes(item.kind) ? item.kind : 'file'
+          const kind = ['image', 'artifact', 'file', 'url'].includes(item.kind) ? item.kind : 'file'
           const clean = {
             kind,
             ref: String(item.ref).trim(),
             ...(item.title ? { title: String(item.title).trim() } : {}),
-            ...(kind === 'memorial' && item.subtype ? { subtype: item.subtype === 'board' ? 'board' : 'doc' } : {}),
-            ...((kind === 'canvas' || kind === 'file' || kind === 'image') && item.cwd ? { cwd: String(item.cwd).trim() } : {}),
+            ...((kind === 'file' || kind === 'image') && item.cwd ? { cwd: String(item.cwd).trim() } : {}),
           }
           if (!clean.ref) return
           setEvAttachments(prev => {
@@ -10982,8 +10762,7 @@ window.__ModuleLoader__.load({
             kind: att.kind,
             ref: att.ref,
             ...(att.title ? { title: att.title } : {}),
-            ...(att.kind === 'memorial' && att.subtype ? { subtype: att.subtype } : {}),
-            ...((att.kind === 'canvas' || att.kind === 'file' || att.kind === 'image') && att.cwd ? { cwd: att.cwd } : {}),
+            ...((att.kind === 'file' || att.kind === 'image') && att.cwd ? { cwd: att.cwd } : {}),
           }))
           const ok = await mutate({
             action: 'add_evidence',
@@ -11054,7 +10833,6 @@ window.__ModuleLoader__.load({
             kind: item.kind,
             ref: item.ref,
             title: item.title,
-            subtype: item.subtype,
             cwd: item.cwd,
           })
           const label = String(item.title || item.ref).replace(/([[\]])/g, '\\$1')
@@ -11138,48 +10916,10 @@ window.__ModuleLoader__.load({
         }
 
         const handleCopyLinkRef = async link => {
-          const val = (link.kind === 'memorial' || link.kind === 'github') ? link.ref : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
+          const val = (link.kind === 'artifact' || link.kind === 'github') ? link.ref : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
           if (await copyToClipboard(val || link.ref)) showToast(t('linkCopiedPath'))
           else showToast(t('opFailed'), 'error')
         }
-
-        const openCanvasInSidebar = React.useCallback((ref, cwd) => {
-          const sr = ctx.get?.('sidebarRight')
-          const mountedSid = sr?.mounted?.getSnapshot?.() || ''
-          const targetSid = activeSessionId || task.primarySessionId || task.sessionIds[0] || mountedSid || ''
-          const absPath = resolveResourceAbsPath(ref, cwd || project?.cwd || '')
-          if (!isCanvasPluginInstalled() || !sr || !targetSid || typeof sr.openTab !== 'function') return false
-          const callOpts = { params: { path: absPath } }
-          if (mountedSid === targetSid) {
-            onOpenSession?.(targetSid)
-            try { sr.openTab('dsh-canvas', callOpts); return true } catch {}
-          }
-          onOpenSession?.(targetSid)
-          const tryOpen = () => {
-            try {
-              if (sr.mounted?.getSnapshot?.() === targetSid) { sr.openTab('dsh-canvas', callOpts); return true }
-              if (typeof sr.openTabIn === 'function') { sr.openTabIn(targetSid, 'dsh-canvas', callOpts); return true }
-            } catch {}
-            return false
-          }
-          if (tryOpen()) return true
-          if (typeof sr.mounted?.subscribe === 'function') {
-            let done = false
-            let timer = null
-            const unsub = sr.mounted.subscribe(() => {
-              if (done || sr.mounted.getSnapshot?.() !== targetSid) return
-              done = true
-              if (timer) clearTimeout(timer)
-              unsub()
-              if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { tryOpen() })
-              else tryOpen()
-            })
-            timer = setTimeout(() => { if (!done) { done = true; unsub(); tryOpen() } }, 1500)
-            return true
-          }
-          setTimeout(() => { tryOpen() }, 80)
-          return true
-        }, [activeSessionId, task.primarySessionId, task.sessionIds, project?.cwd, onOpenSession])
 
         const openRichResource = React.useCallback(item => {
           if (!item || !item.ref) return
@@ -11203,13 +10943,14 @@ window.__ModuleLoader__.load({
             if (src) onPreviewImage?.({ src, alt: item.title || item.ref })
             return
           }
-          if (item.kind === 'memorial') {
-            if (isMemorialPluginInstalled() && navigatePanel?.('memorial', { memorialId: item.ref, source: boardSource(task.id) })) return
-            void copyToClipboard(item.ref).then(ok => showToast(t(ok ? 'linkMemorialMissing' : 'linkMemorialUnavailable'), 'error'))
-            return
-          }
-          if (item.kind === 'canvas' || CANVAS_REF_RE.test(item.ref)) {
-            setCanvasPreviewTarget({ path: item.ref, cwd: baseCwd, title: item.title || item.ref })
+          if (item.kind === 'artifact') {
+            if (!ARTIFACT_ID_RE.test(item.ref)) {
+              showToast(t('linkArtifactInvalid'), 'error')
+              return
+            }
+            const sessionId = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
+            if (navigatePanel?.('artifacts', { artifactId: item.ref, sessionId })) return
+            void copyToClipboard(item.ref).then(ok => showToast(t(ok ? 'linkArtifactMissing' : 'linkArtifactUnavailable'), 'error'))
             return
           }
           if (PATCH_EXT_RE.test(item.ref) && typeof onOpenPatch === 'function') {
@@ -11222,7 +10963,7 @@ window.__ModuleLoader__.load({
             return
           }
           setPreviewTarget({ path: item.ref, cwd: baseCwd, title: item.title || item.ref })
-        }, [project?.cwd, onPreviewImage, onOpenPatch, showToast])
+        }, [activeSessionId, task.primarySessionId, task.sessionIds, onSelectTask, project?.cwd, onPreviewImage, onOpenPatch, showToast])
 
         const handleOpenResourceUri = React.useCallback(href => {
           const parsed = parseResourceUri(href)
@@ -11232,14 +10973,13 @@ window.__ModuleLoader__.load({
         const handlePickResourceForSpec = React.useCallback((initialTab, onPicked) => {
           setPickerState({
             mode: 'pick',
-            initialTab: initialTab || 'canvas',
+            initialTab: initialTab || 'artifact',
             allowImages: true,
             onPicked: item => {
               const href = encodeResourceUri({
                 kind: item.kind,
                 ref: item.ref,
                 title: item.title,
-                subtype: item.subtype,
                 cwd: item.cwd,
               })
               onPicked?.({ ...item, href })
@@ -12202,8 +11942,7 @@ window.__ModuleLoader__.load({
               h('span', null, sessionsExpanded ? t('collapseSessions') : tf('expandMoreSessions', { n: hiddenSessionsCount }))) : null))
 
         const attachmentTypeLabel = att => {
-          if (att.kind === 'memorial') return t(att.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
-          if (att.kind === 'canvas') return t('linkTypeCanvas')
+          if (att.kind === 'artifact') return t('linkTypeArtifact')
           if (att.kind === 'image') return t('linkTypeImage')
           if (att.kind === 'url') return t('linkTypeUrl')
           return t('linkTypeFile')
@@ -12522,8 +12261,6 @@ window.__ModuleLoader__.load({
                       if (src) imgAtts.push({ kind: 'image', ref: uri, title: ev.kind, src })
                     } else if (isHttpUrl(uri)) {
                       resAtts.push({ kind: 'url', ref: uri, title: uri })
-                    } else if (CANVAS_REF_RE.test(uri)) {
-                      resAtts.push({ kind: 'canvas', ref: uri, title: uri.split(/[\\/]/).pop() || uri, cwd: project?.cwd || '' })
                     } else {
                       resAtts.push({ kind: 'file', ref: uri, title: uri, cwd: project?.cwd || '' })
                     }
@@ -12568,11 +12305,11 @@ window.__ModuleLoader__.load({
                       title: resourceTitle(att) === att.ref ? att.ref : `${resourceTitle(att)} (${att.ref})`,
                       onClick: () => openRichResource(att),
                     },
-                    h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: att.kind, subtype: att.subtype, target: att.ref, size: 13 })),
+                    h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: att.kind, path: att.ref, size: 13 })),
                     att.kind === 'file' && !att.title && PathLabel
                       ? h(PathLabel, { path: att.ref, className: 'tbp-ev-att-title' })
                       : h('span', { className: 'tbp-ev-att-title', title: att.ref }, resourceTitle(att)),
-                    h(Tag, { tone: att.kind === 'canvas' ? 'info' : 'neutral' }, attachmentTypeLabel(att))))) : null)
+                    h(Tag, { tone: att.kind === 'artifact' ? 'info' : 'neutral' }, attachmentTypeLabel(att))))) : null)
               })) : null,
             evComposerOpen ? h('div', {
               className: 'tbp-ev-composer',
@@ -12706,7 +12443,7 @@ window.__ModuleLoader__.load({
                     }, h(IconCloseOutlineRegular, { size: 10 })))
                 }
                 return h('span', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-ev-stage-chip' },
-                  h(ResourceIcon, { kind: att.kind, subtype: att.subtype, size: 12 }),
+                  h(ResourceIcon, { kind: att.kind, size: 12 }),
                   h('span', { className: 'tbp-ev-stage-title', title: att.ref }, `${attachmentTypeLabel(att)} · ${resourceTitle(att)}`),
                   h('button', {
                     type: 'button',
@@ -12730,7 +12467,7 @@ window.__ModuleLoader__.load({
                   className: 'tbp-composer-slash-btn',
                   disabled: busy || evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE,
                   onMouseDown: e => e.preventDefault(),
-                  onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: addEvidenceAttachment }),
+                  onClick: () => setPickerState({ mode: 'pick', initialTab: 'artifact', allowImages: true, onPicked: addEvidenceAttachment }),
                 }, h(IconLinkOutlineRegular, { size: 12 }), t('evidenceAttachResource')),
                 (!evUriOpen && !evUri) ? h('button', {
                   type: 'button',
@@ -12764,24 +12501,20 @@ window.__ModuleLoader__.load({
             h(Button, {
               size: 'sm', variant: 'ghost', disabled: busy,
               icon: h(IconPlusOutlineRegular, { size: 12 }),
-              onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }),
+              onClick: () => setPickerState({ mode: 'link', initialTab: 'artifact', allowImages: true }),
             }, t('specLinkAction'))),
           !linksCollapsed ? h('div', { className: `tbp-links-list${isSpecLayout ? ' is-grid' : ''}` },
             taskLinks.map(raw => {
               const link = missingTitle(raw) ? { ...raw, title: resourceTitle(raw) } : raw
-              const typeLabel = link.kind === 'memorial'
-                ? t(link.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
-                : link.kind === 'github'
-                  ? t(link.subtype === 'pr' ? 'linkTypeGithubPr' : (link.subtype === 'issue' ? 'linkTypeGithubIssue' : 'linkTypeGithub'))
-                  : t(link.kind === 'canvas' ? 'linkTypeCanvas' : 'linkTypeFile')
-              const typeTone = link.kind === 'canvas'
-                ? 'info'
-                : (link.kind === 'github' ? 'info' : (link.kind === 'memorial' && link.subtype === 'board' ? 'warning' : 'neutral'))
+              const typeLabel = link.kind === 'github'
+                ? t(link.subtype === 'pr' ? 'linkTypeGithubPr' : (link.subtype === 'issue' ? 'linkTypeGithubIssue' : 'linkTypeGithub'))
+                : t(link.kind === 'artifact' ? 'linkTypeArtifact' : 'linkTypeFile')
+              const typeTone = link.kind === 'file' ? 'neutral' : 'info'
               if (detailKit?.RichResourcePill) {
                 const prDiff = link.kind === 'github' ? githubPrDiffTargetForUrl(link.ref, link.subtype) : null
                 const isPatchLink = link.kind === 'file' && PATCH_EXT_RE.test(link.ref)
                 const canOpenNative = (link.kind === 'file' || Boolean(prDiff)) && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
-                const canPreview = link.kind !== 'memorial' && link.kind !== 'github'
+                const canPreview = link.kind === 'file'
                 return h(detailKit.RichResourcePill, {
                   key: link.id,
                   link,
@@ -12809,8 +12542,7 @@ window.__ModuleLoader__.load({
                   } : null,
                   onPreview: canPreview ? item => {
                     const target = { path: item.ref, cwd: item.cwd || project?.cwd || '', title: item.title }
-                    if (item.kind === 'canvas') setCanvasPreviewTarget(target)
-                    else if (isPatchLink && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
+                    if (isPatchLink && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
                     else setPreviewTarget(target)
                   } : null,
                   onUnlink: item => setConfirmUnlinkTarget({ kind: 'resource', link: item }),
@@ -12867,12 +12599,11 @@ window.__ModuleLoader__.load({
                         else showToast(t('previewNativeUnavailable'), 'error')
                       },
                     }, h(IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
-                  link.kind !== 'memorial' && link.kind !== 'github' ? wrapTip(t('linkPreview'), h('button', {
+                  link.kind === 'file' ? wrapTip(t('linkPreview'), h('button', {
                     type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
                     onClick: () => {
                       const target = { path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }
-                      if (link.kind === 'canvas') setCanvasPreviewTarget(target)
-                      else if (isPatchLinkFallback && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
+                      if (isPatchLinkFallback && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
                       else setPreviewTarget(target)
                     },
                   }, h(IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
@@ -13037,7 +12768,7 @@ window.__ModuleLoader__.load({
                           className: 'tbp-composer-slash-btn',
                           disabled: busy,
                           onMouseDown: e => e.preventDefault(),
-                          onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('edit', item) }),
+                          onClick: () => setPickerState({ mode: 'pick', initialTab: 'artifact', allowImages: true, onPicked: item => insertResourceIntoNote('edit', item) }),
                         }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
                         h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
                       h('div', { style: { display: 'flex', gap: 6 } },
@@ -13100,7 +12831,7 @@ window.__ModuleLoader__.load({
                     className: 'tbp-composer-slash-btn',
                     disabled: busy,
                     onMouseDown: e => e.preventDefault(),
-                    onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('new', item) }),
+                    onClick: () => setPickerState({ mode: 'pick', initialTab: 'artifact', allowImages: true, onPicked: item => insertResourceIntoNote('new', item) }),
                   }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
                   h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
                 h('div', { style: { display: 'flex', gap: 6 } },
@@ -13110,7 +12841,7 @@ window.__ModuleLoader__.load({
 
         const emptyGhostActions = [
           !showSubtasksSec ? { key: 'sub', label: t('ghostAddSubtask'), onClick: openSubtaskComposer } : null,
-          !showLinksSec ? { key: 'link', label: t('ghostAddLink'), onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }) } : null,
+          !showLinksSec ? { key: 'link', label: t('ghostAddLink'), onClick: () => setPickerState({ mode: 'link', initialTab: 'artifact', allowImages: true }) } : null,
           !showEvidencesSec ? { key: 'ev', label: t('ghostAddEvidence'), onClick: () => openEvidenceComposer() } : null,
           !showNotesSec ? { key: 'note', label: t('ghostAddNote'), onClick: openNoteComposer } : null,
         ].filter(Boolean)
@@ -13134,14 +12865,6 @@ window.__ModuleLoader__.load({
             onLink: handleLinkResource,
             onPick: pickerState.onPicked,
             onClose: () => setPickerState(null),
-            showToast,
-          }) : null,
-          canvasPreviewTarget ? h(CanvasPreviewModal, {
-            target: canvasPreviewTarget,
-            sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || null,
-            onOpenInSidebar: (activeSessionId || task.primarySessionId || task.sessionIds[0]) ? openCanvasInSidebar : null,
-            onPreviewImage,
-            onClose: () => setCanvasPreviewTarget(null),
             showToast,
           }) : null,
           previewTarget ? h(FilePreviewModal, {
@@ -22636,9 +22359,6 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-preview-pre{margin:0;padding:12px 14px;font-family:var(--tbp-mono);font-size:12px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
 .tbp-preview-img-wrap{display:flex;align-items:center;justify-content:center;padding:16px;min-height:220px;background:var(--tbp-col-bg)}
 .tbp-preview-img{max-width:100%;max-height:min(56dvh,480px);width:auto;height:auto;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);cursor:zoom-in;display:block}
-.tbp-canvas-body{display:flex;flex-direction:column;min-height:0}
-.tbp-canvas-stage{display:flex;flex-direction:column;height:min(66dvh,620px);min-height:360px;overflow:hidden;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base)}
-.tbp-canvas-stage>.cv-frame-wrap{flex:1 1 0;min-height:0}
 .tbp-preview-empty{padding:28px 12px;text-align:center;font-size:12.5px;color:var(--tbp-t3)}
 .tbp-progress{height:3px;width:100%;border-radius:999px;background:var(--tbp-b1);overflow:hidden}
 .tbp-progress-fill{height:100%;border-radius:999px;background:var(--tbp-ok);transition:width .18s}

@@ -46,8 +46,8 @@ function EventRow({ ev, app, snoozes, isBusy, onQuickRule, onSnooze, idx, focuse
   const ref = ev.entityRef ?? {}
   const entityLink = ref.kind === 'task' && (ref.id || ref.identifier)
     ? { label: t('actViewTask'), action: () => openEntity('task', ref) }
-    : ref.kind === 'memorial' && ref.id
-      ? { label: t('actViewMemorial'), action: () => openEntity('memorial', ref) }
+    : ref.kind === 'artifact' && ref.id
+      ? { label: t('actViewArtifact'), action: () => openEntity('artifact', ref) }
       : ref.kind === 'run'
         ? { label: t('actViewRun'), action: () => openEntity('run', ref) }
         : ref.sessionId && app.canOpenSession()

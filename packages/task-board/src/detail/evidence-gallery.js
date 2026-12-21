@@ -89,11 +89,8 @@ function parseLinkBadgeMeta(link) {
     if (mShort) return { badge: link.subtype === 'pr' ? 'PR' : 'GH', num: `#${mShort[1]}` }
     return { badge: 'GH', num: '' }
   }
-  if (link.kind === 'memorial') {
-    return { badge: link.subtype === 'board' ? 'Board' : 'Memorial', num: '' }
-  }
-  if (link.kind === 'canvas') {
-    return { badge: 'Canvas', num: '' }
+  if (link.kind === 'artifact') {
+    return { badge: 'Artifact', num: '' }
   }
   return { badge: '', num: '' }
 }

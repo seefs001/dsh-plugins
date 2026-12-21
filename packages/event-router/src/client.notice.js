@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
         ack: 'Dismiss',
         snooze: 'Snooze 1h',
         openSession: 'Open session',
-        openMemorial: 'Open memorial',
+        openArtifact: 'Open artifact',
         openTask: 'Open task',
         openHerdr: 'Open terminal',
         openRouter: 'Open router',
@@ -60,7 +60,7 @@ window.__ModuleLoader__.load({
         ack: '知道了',
         snooze: '稍后 1h',
         openSession: '看原会话',
-        openMemorial: '打开奏折',
+        openArtifact: '打开作品',
         openTask: '查看任务',
         openHerdr: '查看终端',
         openRouter: '查看路由',
@@ -248,17 +248,14 @@ window.__ModuleLoader__.load({
 
     function primaryActionOf(item) {
       const ref = item.entityRef ?? {}
-      if (ref.kind === 'memorial' && (ref.memorialId || ref.id)) {
-        return { key: 'openMemorial', kind: 'memorial', ref: { ...ref, id: ref.memorialId || ref.id } }
+      if (ref.kind === 'artifact' && ref.id) {
+        return { key: 'openArtifact', kind: 'artifact', ref }
       }
       if (ref.kind === 'task' && (ref.taskId || ref.id || ref.identifier)) {
         return { key: 'openTask', kind: 'task', ref: { ...ref, id: ref.taskId || ref.id } }
       }
       if (ref.kind === 'terminal' && (ref.terminalAddress || ref.id)) {
         return { key: 'openHerdr', kind: 'terminal', ref: { ...ref, address: ref.terminalAddress || ref.id } }
-      }
-      if (ref.memorialId) {
-        return { key: 'openMemorial', kind: 'memorial', ref: { ...ref, id: ref.memorialId } }
       }
       if (ref.sessionId) {
         return { key: 'openSession', kind: 'session', ref }
@@ -303,13 +300,18 @@ window.__ModuleLoader__.load({
       const dragRef = React.useRef(null)
       const [savedPos, setSavedPos] = React.useState(readSavedPos)
       const [dragging, setDragging] = React.useState(false)
-      const [collapsed, setCollapsed] = React.useState(false)
+      const [dockCollapsed, setDockCollapsed] = React.useState(false)
+      const [reviewCollapsed, setReviewCollapsed] = React.useState(true)
       const [showAll, setShowAll] = React.useState(false)
       const [busyId, setBusyId] = React.useState('')
       const [layout, setLayout] = React.useState({ safeRight: 20, defaultBottom: 20 })
       const [boxSize, setBoxSize] = React.useState({ width: DEFAULT_WIDTH, height: 140 })
       const [narrow, setNarrow] = React.useState(() => typeof window !== 'undefined' && window.matchMedia?.('(max-width:600px)').matches === true)
       const [nowMs, setNowMs] = React.useState(() => Date.now())
+      const reviewOnly = narrow && activePanelId === 'artifacts' &&
+        notices.every(item => item.entityRef?.kind === 'artifact' && item.severity !== 'critical')
+      const collapsed = reviewOnly ? reviewCollapsed : dockCollapsed
+      const setCollapsed = reviewOnly ? setReviewCollapsed : setDockCollapsed
 
       const hasPendingBark = React.useMemo(
         () => notices.some(item => item.barkStatus === 'pending' && typeof item.barkEtaAt === 'number' && item.barkEtaAt > nowMs),
@@ -470,9 +472,9 @@ window.__ModuleLoader__.load({
         const ref = act.ref
         if (act.kind === 'session' && ref?.sessionId) {
           ctx?.get?.('uiWorkspace')?.openSession?.(ref.sessionId)
-        } else if (act.kind === 'memorial' && (ref?.memorialId || ref?.id)) {
-          const memId = ref.memorialId || ref.id
-          navigateTargetPanel?.('memorial', { memorialId: memId, id: memId })
+        } else if (act.kind === 'artifact') {
+          if (!navigateTargetPanel?.('artifacts', { artifactId: ref.id, sessionId: ref.sessionId })) return
+          if (narrow) setReviewCollapsed(true)
         } else if (act.kind === 'task') {
           navigateTargetPanel?.('task-board', {
             ...(ref?.id ? { taskId: ref.id } : {}),
@@ -490,7 +492,7 @@ window.__ModuleLoader__.load({
       const wrapTip = (label, node) => (Tooltip ? h(Tooltip, { label, portal: true }, node) : node)
 
       const box = narrow
-        ? { anchorY: 'top', style: undefined }
+        ? { anchorY: 'top', style: reviewOnly && collapsed ? { top: 'calc(env(safe-area-inset-top, 0px) + 6px)' } : undefined }
         : resolveBoxStyle(savedPos, boxSize, layout.safeRight, layout.defaultBottom)
 
       const maxCards = narrow ? MAX_VISIBLE_NARROW : MAX_VISIBLE_DESKTOP
@@ -671,25 +673,27 @@ window.__ModuleLoader__.load({
           if (!settled(block)) return null
           const args = readArgs(block)
           const payload = readPayload(block)
-          const memId = str(payload?.memorialId) || str(payload?.memId)
+          if (!payload?.ok || !payload.artifactId) return null
+          const { artifactId, sessionId } = payload
           const title = str(args.title) || str(payload?.title)
           const zh = locale === 'zh'
           return {
             id: `er:propose:${block.callId}`,
-            dedupeKey: memId ? `memorial:${memId}` : `er:propose:${block.callId}`,
+            dedupeKey: `artifact:${artifactId}`,
             priority: 1,
             tone: 'accent',
             icon: 'board',
-            label: title ? `${zh ? '提请' : 'Proposal'} · ${title}` : (zh ? '提交提请' : 'Proposal'),
-            detail: [memId, str(args.recommendedOption)].filter(Boolean).join(' · ') || undefined,
+            label: title ? `${zh ? '作品送审' : 'Review request'} · ${title}` : (zh ? '作品送审' : 'Review request'),
+            detail: [artifactId, str(args.recommendedOption)].filter(Boolean).join(' · ') || undefined,
             callId: block.callId,
-            onActivate: () => (memId ? navigateTargetPanel('memorial', { memorialId: memId }) : openPanel({ tab: 'activity' })),
+            onActivate: () => navigateTargetPanel('artifacts', { artifactId, sessionId }),
           }
         }),
         reg.register('dsh_notify', ({ block, locale }) => {
           if (!settled(block)) return null
           const args = readArgs(block)
           const payload = readPayload(block)
+          const { artifactId, sessionId } = payload?.result ?? {}
           const sev = (str(args.severity) || str(payload?.severity)).toLowerCase()
           const delivery = (str(args.delivery) || str(payload?.delivery)).toLowerCase()
           const urgent = sev === 'critical' || delivery.includes('bark') || delivery === 'both'
@@ -705,7 +709,7 @@ window.__ModuleLoader__.load({
             label: title ? `${prefix} · ${title}` : prefix,
             detail: str(args.summary) || undefined,
             callId: block.callId,
-            onActivate: () => openPanel({ tab: 'activity' }),
+            onActivate: () => (artifactId ? navigateTargetPanel('artifacts', { artifactId, sessionId }) : openPanel({ tab: 'activity' })),
           }
         }),
         reg.register('dsh_act', ({ block, locale }) => {
@@ -714,19 +718,19 @@ window.__ModuleLoader__.load({
           const payload = readPayload(block)
           const op = str(typeof block.args?.text === 'function' ? block.args.text('op') : args.op)
           const target = str(args.target) || str(args.params?.taskId) || str(args.params?.mode) || str(args.params?.deskId)
-          const memId = str(payload?.memorialId) || str(payload?.result?.memorialId)
+          const artifactId = payload?.artifactId ?? payload?.result?.artifactId
           const zh = locale === 'zh'
           if (payload?.level === 'L3') {
             return {
               id: `er:act:${block.callId}`,
-              dedupeKey: memId ? `memorial:${memId}` : `er:act:l3:${op || block.callId}`,
+              dedupeKey: artifactId ? `artifact:${artifactId}` : `er:act:l3:${op || block.callId}`,
               priority: 0,
               tone: 'warning',
               icon: 'shield',
               label: op ? `${zh ? '待批' : 'Approval'} · ${op}` : (zh ? '操作待审批' : 'Approval required'),
-              detail: [memId, target].filter(Boolean).join(' · ') || undefined,
+              detail: [artifactId, target].filter(Boolean).join(' · ') || undefined,
               callId: block.callId,
-              onActivate: () => (memId ? navigateTargetPanel('memorial', { memorialId: memId }) : openPanel({ tab: 'activity' })),
+              onActivate: () => (artifactId ? navigateTargetPanel('artifacts', { artifactId, sessionId: payload.sessionId }) : openPanel({ tab: 'activity' })),
             }
           }
           const spec = ACT_OPS[op]
@@ -743,7 +747,8 @@ window.__ModuleLoader__.load({
             detail: [op, target].filter(Boolean).join(' · ') || undefined,
             callId: block.callId,
             onActivate: () => {
-              if (panelId === 'task-board') navigateTargetPanel('task-board', target ? { taskId: target } : null)
+              if (op === 'emit_notice' && artifactId) navigateTargetPanel('artifacts', { artifactId, sessionId: payload.result?.sessionId })
+              else if (panelId === 'task-board') navigateTargetPanel('task-board', target ? { taskId: target } : null)
               else if (panelId === 'chief-of-staff') navigateTargetPanel('chief-of-staff', target ? { deskId: target } : null)
               else openPanel({ tab: 'activity' })
             },

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from './dsh-fs.js'
-import { cleanStr, clipText, entityKeyOf, isRecord, redactString, singleLine } from './envelope.js'
+import { cleanStr, clipText, entityKeyOf, isArtifactId, isRecord, redactString, singleLine } from './envelope.js'
 
 export const NOTICE_SEVERITIES = Object.freeze(['critical', 'warning', 'info'])
 export const NOTICE_DELIVERIES = Object.freeze(['none', 'dsh_only', 'dsh_then_bark', 'both'])
@@ -75,7 +75,7 @@ export function deriveNoticeSeverity(envelope) {
     || envelope.type === 'paseo.run.attention'
     || envelope.type === 'paseo.run.finished'
     || envelope.type === 'chief-of-staff/desk-mail'
-    || envelope.type === 'memorial.created'
+    || envelope.type === 'artifacts.submitted'
     || envelope.type === 'owner.notice'
   ) {
     return 'warning'
@@ -100,7 +100,7 @@ export function deriveNoticeDelivery(envelope, { ruleResult, policy, mode } = {}
     const sev = deriveNoticeSeverity(envelope)
     if (NOTICE_DELIVERIES.includes(explicitPayload)) delivery = explicitPayload
     else delivery = sev === 'critical' ? 'both' : sev === 'warning' ? 'dsh_only' : 'none'
-  } else if (envelope.type === 'memorial.created' && envelope.payload?.hasDecisions === true) {
+  } else if (envelope.type === 'artifacts.submitted') {
     delivery = 'dsh_only'
   } else if (isWake || isQuietHours) {
     if (strategy === 'dsh_only') delivery = 'dsh_only'
@@ -123,9 +123,8 @@ function deriveNoticeKey(envelope, fallbackKey) {
   if (envelope.type === 'owner.notice' && cleanStr(envelope.dedupeKey)) {
     return `notice:${cleanStr(envelope.dedupeKey)}`
   }
-  if (envelope.type === 'grok.act.approval_required' || envelope.type === 'memorial.created') {
-    const memId = cleanStr(envelope.payload?.memorialId || envelope.entityRef?.id)
-    if (memId) return `memorial:${memId}`
+  if (envelope.entityRef?.kind === 'artifact' && isArtifactId(envelope.entityRef.id)) {
+    return `artifact:${envelope.entityRef.id}`
   }
   if (cleanStr(fallbackKey)) return cleanStr(fallbackKey)
   return cleanStr(envelope.dedupeKey) || entityKeyOf(envelope.entityRef)
@@ -134,7 +133,7 @@ function deriveNoticeKey(envelope, fallbackKey) {
 function buildActions(entityRef, type) {
   const actions = []
   const ref = isRecord(entityRef) ? entityRef : {}
-  if (ref.memorialId || (ref.kind === 'memorial' && ref.id)) actions.push('open_memorial')
+  if (ref.kind === 'artifact' && isArtifactId(ref.id)) actions.push('open_artifact')
   if (ref.sessionId) actions.push('open_session')
   if (ref.kind === 'task' && (ref.id || ref.identifier)) actions.push('open_task')
   else if (ref.taskId) actions.push('open_task')
@@ -178,7 +177,7 @@ function normalizePersistedNotice(raw, extraSecrets) {
     identifier: cleanStr(ref.identifier) || null,
     sessionId: cleanStr(ref.sessionId) || null,
     ...(cleanStr(ref.taskId) ? { taskId: cleanStr(ref.taskId) } : {}),
-    ...(cleanStr(ref.memorialId) ? { memorialId: cleanStr(ref.memorialId) } : {}),
+    ...(isArtifactId(ref.artifactId) ? { artifactId: ref.artifactId } : {}),
     ...(cleanStr(ref.terminalAddress) ? { terminalAddress: cleanStr(ref.terminalAddress) } : {}),
   }
   const type = cleanStr(raw.type) || 'router.event'
@@ -401,7 +400,6 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
     const noticeKey = deriveNoticeKey(envelope, fallbackKey)
     const now = envelope.ts || Date.now()
     const ref = isRecord(envelope.entityRef) ? envelope.entityRef : {}
-    const memorialId = cleanStr(envelope.payload?.memorialId || (ref.kind === 'memorial' ? ref.id : '')) || null
     const terminalAddress = cleanStr(envelope.payload?.address || (ref.kind === 'terminal' ? ref.id : '')) || null
     const entityRef = {
       kind: cleanStr(ref.kind) || 'system',
@@ -409,7 +407,7 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
       identifier: cleanStr(ref.identifier) || null,
       sessionId: cleanStr(ref.sessionId) || null,
       ...(cleanStr(ref.taskId || envelope.payload?.taskId) ? { taskId: cleanStr(ref.taskId || envelope.payload?.taskId) } : {}),
-      ...(memorialId ? { memorialId } : {}),
+      ...(ref.kind === 'artifact' && isArtifactId(ref.id) ? { artifactId: ref.id } : {}),
       ...(terminalAddress ? { terminalAddress } : {}),
     }
     const existing = notices.get(noticeKey)
@@ -562,15 +560,6 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
     return resolveMatching(item => item.noticeKey === target || item.id === target || item.eventId === target)
   }
 
-  const resolveByMemorial = memId => {
-    const id = cleanStr(memId)
-    if (!id) return []
-    return resolveMatching(item =>
-      item.noticeKey === `memorial:${id}`
-      || item.entityRef?.memorialId === id
-      || (item.entityRef?.kind === 'memorial' && item.entityRef?.id === id))
-  }
-
   const resolveBySession = sessionId => {
     const sid = cleanStr(sessionId)
     if (!sid) return []
@@ -667,7 +656,6 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
     upsertDirectBarkMirror,
     setBarkState,
     resolveByKey,
-    resolveByMemorial,
     resolveBySession,
     ackTarget,
     ackAll,

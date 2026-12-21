@@ -8,10 +8,10 @@ import {
   entityKeyOf,
   isRecord,
   normalizeAcpInteraction,
+  normalizeArtifactSubmitted,
   normalizeAttentionLevel,
   normalizeCosDeskMail,
   normalizeHerdrEvent,
-  normalizeMemorialEvent,
   normalizeOwnerNotice,
   normalizePaseoRunAttention,
   normalizePaseoRunSettled,
@@ -761,15 +761,6 @@ export async function apply(ctx, config = {}) {
       if (ck) cancelPendingBark(ck)
     }
 
-    if (finalEnv.type === 'memorial.decided') {
-      const memId = cleanStr(finalEnv.payload?.memorialId || finalEnv.entityRef?.id)
-      if (memId) {
-        removeAlert(`memorial:${memId}`)
-        const resolved = noticeManager.resolveByMemorial(memId)
-        for (const item of resolved) cancelPendingBarkByEventOrNotice(item.id)
-      }
-    }
-
     if (guarded.allowAutoExec || ['session.attention.close', 'acp.interaction.close', 'herdr.attention.clear'].includes(finalEnv.type)) {
       runAutoExec(finalEnv)
     }
@@ -973,13 +964,10 @@ export async function apply(ctx, config = {}) {
     ingestEnvelope(normalizePaseoRunAttention(payload), { barkSource: payload })
   })
 
-  ctx.on('memorial/created', payload => {
-    if (!isRecord(payload)) return
-    ingestEnvelope(normalizeMemorialEvent('created', payload))
-  })
-  ctx.on('memorial/decided', payload => {
-    if (!isRecord(payload)) return
-    ingestEnvelope(normalizeMemorialEvent('decided', payload))
+  ctx.on('artifacts/submitted', payload => {
+    if (facade.submittingProposal()) return
+    const event = normalizeArtifactSubmitted(payload)
+    if (event) ingestEnvelope(event)
   })
 
   ctx.on('acp-workbench/interaction-open', payload => {
@@ -1133,7 +1121,7 @@ export async function apply(ctx, config = {}) {
       bridges: {
         chiefOfStaff: Boolean(bridges.chiefOfStaff),
         taskBoard: Boolean(bridges.taskBoard),
-        memorial: Boolean(bridges.memorial),
+        artifacts: Boolean(bridges.artifacts),
       },
       fsPaths: {
         rules: store.rulesPath,

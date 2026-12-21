@@ -37,12 +37,10 @@ pnpm run build:clients:check  # 逐字节核对压缩产物与 src/client*.js �
 
 本地 `pnpm run check` 与 GitHub Actions CI（`.github/workflows/ci.yml`）都会强制执行 `pnpm run build:clients:check`，确保仓库中的压缩产物始终可由开源 `src/client*.js` 精确重现，不存在与源码脱节的产物。修改浏览器端代码时，请编辑 `src/client*.js`，再运行 `pnpm run build:clients` 刷新页面生效。
 
-以下 6 个包还包含额外的专用构建步骤（其中 `memorial`、`message-actions`、`task-board` 已接入根目录 `pnpm run build:clients` 与 `--check`）：
+共享构建脚本使用 `packages/task-board` 的 `esbuild` 依赖。以下 4 个包还有专用构建步骤，其中 `message-actions`、`task-board` 已接入根目录 `pnpm run build:clients` 与 `--check`：
 
-- `canvas`：修改 `src/` 下画布运行时代码后运行 `pnpm --filter dsh-canvas build` 重新打包 `lib/client.runtime.js`。
 - `diagram-preview`：升级图表库后运行 `pnpm --filter dsh-diagram-preview build` 重新生成懒加载渲染器分片。
 - `pi-tools`：浏览器端压缩产物在根目录 `client.js`（由 `pnpm run build:clients` 从 `src/client.js` 生成）；改动 Go runner 或 Pi 依赖后运行 `pnpm --filter dsh-pi-tools build:runner:all`。
-- `memorial`：打包 `lib/client*.js`（含懒加载编辑器与导出分包），运行 `pnpm --filter dsh-memorial build`。
 - `message-actions`：由自身构建脚本打包 `src/` 生成 `lib/client.js` 与 `lib/client.markdown.js`，运行 `pnpm --filter dsh-message-actions build`。
 - `task-board`：打包 `lib/client*.js`（含看板与富文本编辑器分包），运行 `pnpm --filter dsh-task-board build`。
 

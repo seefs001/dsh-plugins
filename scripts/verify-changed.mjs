@@ -18,7 +18,7 @@ import {
 } from './dsh-contract.mjs'
 
 const oxlint = join(ROOT, 'node_modules', '.bin', 'oxlint')
-const defaultBuilder = join(PACKAGES, 'canvas')
+const defaultBuilder = join(PACKAGES, 'task-board')
 
 function preflight(targets, noBuild) {
   const errors = []

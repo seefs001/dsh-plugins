@@ -300,32 +300,6 @@ async function scanRolesFacets(dshHome) {
   }
 }
 
-async function scanMemorialFacets(dshHome) {
-  const memDir = join(dshHome, 'fs', 'memorials')
-  let entries = []
-  try {
-    entries = await readdir(memDir, { withFileTypes: true })
-  } catch {
-    return { available: false, bySession: {}, catalog: {} }
-  }
-  const dirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.')).slice(0, MAX_SCAN_FILES)
-  const bySession = {}
-  await scanBatches(dirs, async dir => {
-    const raw = await readTextSafe(join(memDir, dir.name, 'brief.md'), 6144)
-    const fm = parseMarkdownFrontmatter(raw)
-    const sid = typeof fm?.sessionId === 'string' ? fm.sessionId.trim() : ''
-    if (!sid) return
-    const status = fm?.reviewStatus || 'unread'
-    const existing = bySession[sid] ?? { linked: true, reviewStatuses: [], count: 0, needsDecisionCount: 0, titles: [] }
-    existing.count += 1
-    if (!existing.reviewStatuses.includes(status)) existing.reviewStatuses.push(status)
-    if (status === 'needs-decision') existing.needsDecisionCount += 1
-    if (fm?.title && existing.titles.length < 3) existing.titles.push(fm.title)
-    bySession[sid] = existing
-  })
-  return { available: true, bySession, catalog: {} }
-}
-
 function summarizeCiState(checksJson) {
   if (!checksJson || typeof checksJson !== 'object') return 'none'
   const summary = checksJson.summary ?? checksJson
@@ -481,7 +455,7 @@ export function createFacetCollector(ctx, dshFsBus) {
 
   const unsubFacets = facetsBus.subscribe(() => invalidate())
   const unsubDshFs = dshFsBus?.subscribeChanges?.(ev => {
-    if (!ev?.mount || ev.mount === 'board' || ev.mount === 'roles' || ev.mount === 'memorials' || ev.mount === 'github' || ev.mount === 'paseo') {
+    if (!ev?.mount || ev.mount === 'board' || ev.mount === 'roles' || ev.mount === 'github' || ev.mount === 'paseo') {
       invalidate()
     }
   })
@@ -535,10 +509,9 @@ export function createFacetCollector(ctx, dshFsBus) {
     } catch {}
 
     const sessionIds = rawSessions.filter(s => !s.blank && s.origin !== 'subagent').map(s => s.id)
-    const [boardRes, rolesRes, memorialRes, runViews] = await Promise.all([
+    const [boardRes, rolesRes, runViews] = await Promise.all([
       scanBoardFacets(dshHome),
       scanRolesFacets(dshHome),
-      scanMemorialFacets(dshHome),
       scanRunViews(dshHome, sessionIds),
     ])
 
@@ -601,14 +574,12 @@ export function createFacetCollector(ctx, dshFsBus) {
 
     for (const [sid, val] of Object.entries(boardRes.bySession)) ensureEntry(sid).board = val
     for (const [sid, val] of Object.entries(rolesRes.bySession)) ensureEntry(sid).roles = val
-    for (const [sid, val] of Object.entries(memorialRes.bySession)) ensureEntry(sid).memorial = val
     for (const [sid, val] of Object.entries(runViews.github.bySession)) ensureEntry(sid).github = val
     for (const [sid, val] of Object.entries(runViews.annotations.bySession)) ensureEntry(sid).annotations = val
 
     const availableNamespaces = new Set(['host'])
     if (boardRes.available) availableNamespaces.add('board')
     if (rolesRes.available) availableNamespaces.add('roles')
-    if (memorialRes.available) availableNamespaces.add('memorial')
     if (runViews.github.available) availableNamespaces.add('github')
     if (runViews.annotations.available) availableNamespaces.add('annotations')
 

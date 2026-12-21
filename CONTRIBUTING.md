@@ -26,13 +26,14 @@ pnpm run build:clients:check  # verify every committed bundle matches src/client
 
 GitHub Actions CI (`.github/workflows/ci.yml`) and `pnpm run check` run `pnpm run build:clients:check` on every push and pull request so committed bundles always match their readable source.
 
+The shared build uses the `esbuild` dependency from `packages/task-board`.
+
 Additional package-specific builds:
 
-- `canvas`: rebuild the sandbox runtime chunk (`lib/client.runtime.js`) with `pnpm --filter dsh-canvas build` (`prepack` runs it automatically).
 - `diagram-preview`: rebuild lazy renderer chunks with `pnpm --filter dsh-diagram-preview build` after updating diagram dependencies.
 - `pi-tools`: browser output lives at `client.js` (built from `src/client.js` by `pnpm run build:clients`); rebuild Go runners with `pnpm --filter dsh-pi-tools build:runner:all` after changing `runner/` or Pi dependencies.
-- `memorial`: builds `lib/client*.js` (including the lazy Tiptap editor chunk `lib/client.editor.js` and export chunk `lib/client.export.js`) from `src/` with `pnpm --filter dsh-memorial build` (`prepack` runs it automatically).
 - `message-actions`: builds `lib/client.js` and `lib/client.markdown.js` from `src/` with `pnpm --filter dsh-message-actions build` (`prepack` runs it automatically).
+- `task-board`: rebuild the board and editor chunks with `pnpm --filter dsh-task-board build`.
 
 ## Lint and validation
 

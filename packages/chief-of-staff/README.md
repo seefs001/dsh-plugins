@@ -17,3 +17,5 @@ In stock DSH 0.3.0-rc.4, open **Chief of Staff** in the sidebar or switch desks 
 ## Install
 
 Add `dsh-chief-of-staff` to your DSH profile alongside `dsh-task-board`.
+
+Enable `dsh-artifacts` to submit decision briefs for owner review with `cos_artifact`. Pass `taskId` to link the submitted brief to a task. Use the returned `artifactId` in an `open_artifact` action or in `refs.artifactIds` on desk mail. Without `dsh-artifacts`, submission fails without writing a local draft. Other desk tools remain available.

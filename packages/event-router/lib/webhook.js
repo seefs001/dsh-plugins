@@ -234,7 +234,7 @@ function renderTemplateNode(node, context, depth = 0) {
 }
 
 function suggestNextActions(envelope) {
-  if (envelope.type === 'grok.act.approval_required' || envelope.type === 'memorial.created') {
+  if (envelope.type === 'grok.act.approval_required' || envelope.type === 'artifacts.submitted') {
     return ['dsh_inspect']
   }
   if (envelope.type === 'board.task.completed' || envelope.type === 'paseo.run.finished') {

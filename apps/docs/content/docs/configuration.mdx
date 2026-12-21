@@ -13,16 +13,12 @@ DSH-FS v2 在物理目录层面将**可写业务域**与**宿主权威只读投�
 
 - **Host 全局可写业务域 `~/.dsh/fs/`**（按已启用插件逐子目录注册到会话 `sandboxPolicy.registerWritableRoot`）：
   - `board/`（`task-board`）：`_SCHEMA.md`、`schema/{projects,stages,labels,settings}.yaml`、`schema/assets.json`、`tasks/<KEY>-<N>.md`、`tasks/<KEY>-<N>.notes.jsonl`、`tasks/new-<slug>.md`、`tasks/_created.jsonl`、`sessions/<sessionId>.json`
-  - `memorials/`（`memorial`）：`_SCHEMA.md`、`_index.yaml`、`<memId>/{brief.md,board.json,annotations.jsonl,decision.json,revisions/v<N>.md}`、`new-<slug>/brief.md`
   - `roles/`（`roles`）：`_SCHEMA.md`、`_order.yaml`、`<roleId>/ROLE.md`、`<roleId>/skills/<skillName>/SKILL.md`、`sessions/<sessionId>.json`
   - `snippets/`（`prompt-shortcut`）：`_SCHEMA.md`、`_meta.yaml`、`<safeId>.md`
   - `prefs/`（单文件单属主，禁止跨插件合写）：`_SCHEMA.md`、`model-favorites.yaml`、`session-groups.yaml`、`cheat-sheet.yaml`
   - `paseo/`（`paseo-hub` 纯本地 GitOps 草稿，需 `paseo_sync` 才生效）：`_SCHEMA.md`、`triggers/<name>.yaml`、`projects/<slug>/.paseo/...`
 - **主项目协作域 `<mainRepoRoot>/.dsh/`**（通过 `git rev-parse --git-common-dir` 锚定主仓根，非 Git 目录回退 `<cwd>`）：
   - `shared/<topic>/<agentName>.md`：多 Agent 与 worktree 子代理共享的可写异步黑板
-  - `boards/<slug>-<suffix>.board.json`：`memorial` 空间白板的工作区只读镜像兼容
-- **分支 / Worktree 域 `<cwd>/.dsh/canvases/`**（位于当前工作区写边界内）：
-  - `<slug>.canvas.{tsx,html,svg}` 画布源码（支持子目录，深度上限 4）、`_SCHEMA.md`，以及只读受护元数据 `.meta/{.gitignore,index.json,<key>/{state.json,diagnostics.json,revisions/}}`
 - **会话临时可写区 `~/.dsh/run/<sessionId>/scratch/`**：
   - 仅此子目录注册为可写根，供 `codemode` 脚本落盘超过 `store()` 上限的中间数据（`<key>.json`），会话归档时按策略清理
 
@@ -36,7 +32,7 @@ Host 对以下目录只写不读，即使在高权限模式下篡改磁盘文件
   - `mounts.json`：已启用插件的自注册挂载清单
   - `board/runtime.json`：`task-board` 关联会话实时运行态
   - `prefs/cheat-sheet-usage.json`：`cheat-sheet` 技能使用次数与手动调用统计
-  - `config/`：宿主权威配置的单向只读镜像，包含 `auto-review/{prompt.md,rules.yaml}`、`bark-notify.yaml`（不含 Device Key）、`service-tiers.yaml`、`model-efforts.yaml`、`title-model.yaml`、`memorial.yaml`、`pi-tools-defaults.json`
+  - `config/`：宿主权威配置的单向只读镜像，包含 `auto-review/{prompt.md,rules.yaml}`、`bark-notify.yaml`（不含 Device Key）、`service-tiers.yaml`、`model-efforts.yaml`、`title-model.yaml`、`pi-tools-defaults.json`
   - `acp/`：`providers/<providerId>.yaml`、`templates.json`、`usage.json`
   - `paseo/`：`status.json`、`runs/<runId>/journal.jsonl`
   - `github/<host>/<owner>/<repo>/`：跨会话、跨子代理共享的仓库级 GitHub 只读缓存（`index.json`、`overview.json`、`prs/<num>/{detail.md,checks.json}`、`issues/<num>/detail.md`，每仓 LRU 100 PR + 100 Issue，带 `fetchedAt` 新鲜度元信息）
@@ -66,10 +62,9 @@ Host 对以下目录只写不读，即使在高权限模式下篡改磁盘文件
 | `工作区管理` | 附加项目目录挂载与最近清理巡检快照 | Host `workspace_manager_projects` 域 + `~/.dsh/run/<sessionId>/view/workspaces/{mounts,inventory}.json` |
 | `Git 变更` | 提交信息生成模型配置 | `cordis.patch.yml` |
 | `GitHub 面板` | 企业主机列表、手动关联链接、仓库级缓存与会话提及 | `cordis.patch.yml`（`hosts`）+ Host `github_panel` 域 + `~/.dsh/ro/github/<host>/<owner>/<repo>/` + `<run>/view/github/` + 隐藏提及在 `localStorage` |
-| `画布` | 画布源码、交互状态（上限 200 键 / 256 KiB）、诊断与修订历史（最近 25 版） | `<cwd>/.dsh/canvases/` 与 `.meta/` + Host `canvas` 域 |
+| [叠作](/docs/plugins/artifacts) | 作品与交付关联 | 作品、版本和审阅状态归 Foldwork。DSH 存储域记录交付的会话、目录、版本、请求的数据源键与关联 ID，不保存共享内容或授权 |
 | `侧边对话` | 内存 `/btw` 线程（上限 64）与当前会话只读归档 | 内存态 + `~/.dsh/run/<sessionId>/view/side-chat/thread.md` |
 | `标注` | 会话标注（上限 80 条）与不可变轮次批次快照 | Host `annotations` 域 + `~/.dsh/run/<sessionId>/view/annotations/` |
-| `奏折` | 奏折正文、空间白板、朱批、拍板与版本快照；全局设置 | `~/.dsh/fs/memorials/` + `<workspacePath>/.dsh/boards/` + `~/.dsh/ro/config/memorial.yaml`（保留旧 `memorial` 域作回滚） |
 | `Wait, what? 回复解释` | 专用解释模型与推理强度；最近 200 份解释缓存 | `cordis.patch.yml` + Host `message_actions` 域 + `<run>/view/explanations/<messageId>-<hash8>.md` |
 | `ACP 工作台` | 提供方、隐藏模型、模式/选项默认值、会话绑定、运行摘要与子代理视图 | Host `acp_workbench` 域 + `~/.dsh/ro/acp/` + `<run>/view/agents/` + UI 折叠态在 `localStorage` |
 | `AI 吉祥物` | 位置、尺寸、收起状态与动画偏好 | 浏览器 `localStorage`（`dsh-ai-mascot:preferences`） |

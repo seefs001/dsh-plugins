@@ -36,6 +36,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 - [Task Board](./task-board.md) covers creating, reading, updating via DSH-FS, optimistic `rev` conflict protection, and deleting tasks.
 - [Roles](./roles.md) covers builtin role seeding, creating/updating/deleting custom roles, and `fs/roles/<id>/ROLE.md` projection.
-- [Memorial](./memorial.md) covers creating a memorial document, adding an annotation, inspecting `fs/memorials/` projection, and deleting it.
+- [Artifacts](./artifacts.md) covers the owner route, link-only mode and isolated submission.
 - [Prompt Shortcut](./prompt-shortcut.md) covers upserting, pinning, and removing prompt snippets with `fs/snippets/` projection.
 - [ACP Workbench](./acp-workbench.md) covers listing providers, saving/removing a custom provider, and verifying `ro/acp/providers/*.yaml` projection.

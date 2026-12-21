@@ -82,15 +82,12 @@ run:
             - needsAttention
             - running
             - unblockedTodo
-            - pendingMemorials
           properties:
             needsAttention:
               type: number
             running:
               type: number
             unblockedTodo:
-              type: number
-            pendingMemorials:
               type: number
         topAlerts:
           type: array

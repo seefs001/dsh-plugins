@@ -35,7 +35,6 @@ const SYNC_FS_METHODS = new Set([
 const ALLOWED_EVENTSOURCE_FILES = new Set([
   'packages/acp-workbench/src/client.js',
   'packages/auto-review-model/src/client.js',
-  'packages/canvas/src/client.js',
 ])
 const ALLOWED_BODY_OBSERVER_FILES = new Set([])
 const ALLOWED_FULL_SESSION_LIST_FILES = new Set([

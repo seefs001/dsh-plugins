@@ -164,8 +164,8 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
           })
           return
         }
-        if (kind === 'memorial' && ref?.id) {
-          navigateTargetPanel('memorial', { memorialId: ref.id, id: ref.id })
+        if (kind === 'artifact' && ref?.id) {
+          navigateTargetPanel('artifacts', { artifactId: ref.id, sessionId: ref.sessionId })
           return
         }
         if (kind === 'run') {

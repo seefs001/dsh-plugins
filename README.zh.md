@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-43 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
+42 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [在线文档](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -58,12 +58,11 @@
 |---|---|---|
 | [`dsh-diagram-preview`](packages/diagram-preview) | 在对话中预览 Mermaid、Graphviz、ECharts 和 SVG 图表，支持放大、导出 PNG/SVG 与切回源码。 | Web |
 | [`dsh-patch-preview`](packages/patch-preview) | 在右侧文档预览栏以多文件代码审查视图渲染 `.patch` 和 `.diff` 文件（行内/并排切换、语法高亮、路径过滤、大补丁渐进渲染），并为其他插件暴露共享 `PatchViewer` 懒加载桥接。 | Web |
-| [`dsh-canvas`](packages/canvas) | 沙箱隔离的交互画布（`.canvas.tsx` / `.canvas.html` / `.canvas.svg`），支持本地活数据订阅、`.meta/` 诊断与交互态投影、TypeScript 检查（`canvas_check`）与版本对比。 | Host + Web |
+| [`dsh-artifacts`](packages/artifacts) | 用叠作 Foldwork 官方 MCP、Skills 或 CLI 创作，在对话中交付作品，按需连接任务和项目数据。 | Host + Web |
 | [`dsh-side-chat`](packages/side-chat) | 在右栏沿用主聊预设独立 `/btw` 追问，自动导出只读归档并按需将引用带回主聊草稿。 | Host + Web |
 | [`dsh-quote-jump`](packages/quote-jump) | 把用户消息中的引用渲染为可点击块，点击跳回原文并高亮。 | Web |
 | [`dsh-session-jump`](packages/session-jump) | 点击消息或输入框中的 `@会话` 标签，弹出选择器在右侧栏、浮窗或主窗口打开目标会话，并支持记住默认方式。 | Web |
 | [`dsh-annotations`](packages/annotations) | 给 Git 改动、AI 回复和自己的消息做标注，在输入框上方托盘管理并在下一轮通过 `agent/pre-step` 自动隐式注入上下文。 | Host + Web |
-| [`dsh-memorial`](packages/memorial) | 结果优先的跨会话奏折箱与会话内「奏折」视图，主存落地至 `~/.dsh/fs/memorials/`，支持结论文档、空间白板、划词与块级朱批、方案拍板以及受控发回修改或只读追问。 | Host + Web |
 | [`dsh-tool-lens`](packages/tool-lens) | 在工具调用行直接打开技能文件、完整输出、搜索命中文件和子代理对话。 | Web |
 | [`dsh-subagent-peek`](packages/subagent-peek) | 在主会话顶栏显示子代理计数与实时运行/待处理状态胶囊，点击弹出派生树速览并一键跳转或侧栏打开。 | Web |
 | [`dsh-message-actions`](packages/message-actions) | 回复旁的 **Wait, what?** 用独立模型调用解释回复内容。 | Host + Web |
@@ -110,11 +109,13 @@ dsh plugin --profile web add "link:$PWD/packages/model-reference"
 
 ## 配置与数据存储
 
-- **DSH-FS v2 本地文件树（`~/.dsh/fs/`、`~/.dsh/ro/`、`~/.dsh/run/<sessionId>/`、`<mainRepoRoot>/.dsh/shared/`、`<cwd>/.dsh/canvases/.meta/`）**：
-  - **可写业务域（`~/.dsh/fs/`）**：`board/`（`task-board`）、`memorials/`（`memorial`）、`roles/`（`roles`）、`snippets/`（`prompt-shortcut`）、`prefs/{model-favorites,session-groups,cheat-sheet}.yaml` 以及 `paseo/`（`paseo-hub` 本地 GitOps 草稿）。受同步写前校验（`pi-tools`）、`fs.watch` 冲突/错误侧车与按会话 `sandboxPolicy.registerWritableRoot` 保护。
-  - **宿主权威只读投影域（`~/.dsh/ro/` 与 `~/.dsh/run/<sessionId>/view/`）**：`mounts.json`、`board/runtime.json`、`prefs/cheat-sheet-usage.json`、`config/{auto-review,bark-notify,service-tiers,model-efforts,title-model,memorial,pi-tools-defaults}`、`acp/`、`paseo/`、跨会话共享 `github/<host>/<owner>/<repo>/` 缓存、`logs/{auto-review,bark-notify}` 以及会话视图 `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`。严格单向由 Host 导出，永不反向重载为策略，永不注册为可写根。
+- **[叠作](packages/artifacts)**：由独立的 Foldwork 服务存储，默认地址为 `http://127.0.0.1:3173`。插件不迁移旧奏折和画布数据。
+
+- **DSH-FS v2 本地文件树（`~/.dsh/fs/`、`~/.dsh/ro/`、`~/.dsh/run/<sessionId>/`、`<mainRepoRoot>/.dsh/shared/`）**：
+  - **可写业务域（`~/.dsh/fs/`）**：`board/`（`task-board`）、`roles/`（`roles`）、`snippets/`（`prompt-shortcut`）、`prefs/{model-favorites,session-groups,cheat-sheet}.yaml` 以及 `paseo/`（`paseo-hub` 本地 GitOps 草稿）。受同步写前校验（`pi-tools`）、`fs.watch` 冲突/错误侧车与按会话 `sandboxPolicy.registerWritableRoot` 保护。
+  - **宿主权威只读投影域（`~/.dsh/ro/` 与 `~/.dsh/run/<sessionId>/view/`）**：`mounts.json`、`board/runtime.json`、`prefs/cheat-sheet-usage.json`、`config/{auto-review,bark-notify,service-tiers,model-efforts,title-model,pi-tools-defaults}`、`acp/`、`paseo/`、跨会话共享 `github/<host>/<owner>/<repo>/` 缓存、`logs/{auto-review,bark-notify}` 以及会话视图 `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`。严格单向由 Host 导出，永不反向重载为策略，永不注册为可写根。
 - **profile 配置（`cordis.patch.yml`）**：`model-reference`、`service-tier`、`auto-review-model`、`git-changes`、`github-panel`（`hosts`）、`message-actions`、`web-access`、`image-gen`、`pi-mcp`（`disabledServers` / `eagerServers`）、`bark-notify`。
-- **Host storage domain（`~/.dsh/storages`）**：`model_favorites`、`session_groups`、`task_board`、`roles`、`cheat_sheet`、`prompt_shortcut`、`auto_review_log`、`message_actions`、`pi_tools_defaults`、`paseo_hub`、`acp_workbench`、`canvas`、`memorial`、`annotations`、`github_panel`、`workspace_manager_projects`（已迁入 DSH-FS 的旧存储域继续保留以保障回滚）。
+- **Host storage domain（`~/.dsh/storages`）**：`model_favorites`、`session_groups`、`task_board`、`roles`、`cheat_sheet`、`prompt_shortcut`、`auto_review_log`、`message_actions`、`pi_tools_defaults`、`paseo_hub`、`acp_workbench`、`annotations`、`github_panel`、`workspace_manager_projects`（已迁入 DSH-FS 的旧存储域继续保留以保障回滚）。
 - **DSH credentials**：`bark-notify/device`、`paseo-hub/{daemon,api}`。
 - **会话日志与浏览器存储**：`pi-tools` 工具选择保存在会话日志；浏览器 `localStorage` 保存前端 UI 偏好（`ai-mascot` 偏好、`session-groups` 折叠状态、`github-panel` 会话隐藏提及、`pi-tools` 视图模式、`paseo-hub` 分页大小、`acp-workbench` 轨迹/回复折叠状态），并在无 Host 存储域时作为 `prompt-shortcut` 的本地回退。
 

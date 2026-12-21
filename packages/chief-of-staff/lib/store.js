@@ -46,7 +46,7 @@ function defaultLoopPlaybookMarkdown({ loopId, name, mode = 'report_only', allow
   const title = name || loopId
   const modeNote = mode === 'autonomy_l2'
     ? `autonomy_l2 (scoped L2 auto-dispatch for [${allowedProjects.join(', ')}] in isolated worktrees, strictly stopping at uncommitted local edits)`
-    : 'report_only (read-only triage, Wiki notes, Memorials, and L3 Action Cards only)'
+    : 'report_only (read-only triage, Wiki notes, decision briefs, and L3 Action Cards only)'
   return [
     `# Loop Playbook: ${title}`,
     '',
@@ -58,8 +58,8 @@ function defaultLoopPlaybookMarkdown({ loopId, name, mode = 'report_only', allow
     '1. Run `cos_overview` to inspect current desk radar, unconsumed inbox items, and pending reviews.',
     '2. Gather concise evidence and check recent desk Wiki notes before proposing actions.',
     mode === 'autonomy_l2'
-      ? '3. Only dispatch scoped pre-investigations within the authorized project whitelist (isolated worktree, stop at uncommitted diff). Escalate risky or cross-project work via L3 Action Card or Memorial.'
-      : '3. Summarize actionable findings and propose next steps via an L3 Action Card or Memorial for owner approval.',
+      ? '3. Only dispatch scoped pre-investigations within the authorized project whitelist (isolated worktree, stop at uncommitted diff). For risky or cross-project work, propose an L3 Action Card or submit a decision brief with cos_artifact.'
+      : '3. Summarize actionable findings for owner approval. Propose an L3 Action Card or submit a decision brief with cos_artifact.',
     `4. If nothing requires owner action, record silent notes if needed and reply exact \`${BOT_QUIET_MARKER}\`.`,
     '',
   ].join('\n')

@@ -79,15 +79,6 @@ export const DOMAIN_RULES = {
     restartRecommended: true,
     noteKey: 'taskBoardData',
   },
-  memorial: {
-    category: 'plugin',
-    defaultSelected: true,
-    includeGlobal: true,
-    includeTables: [],
-    globalKeysWhenMigrated: ['settings'],
-    restartRecommended: true,
-    noteKey: 'memorialSettings',
-  },
   model_favorites: {
     category: 'plugin',
     defaultSelected: true,
@@ -103,7 +94,6 @@ export const EXCLUDED_DOMAINS = new Set([
   'dsh-context',
   'auto_review_log',
   'message_actions',
-  'canvas',
   'annotations',
   'github_panel',
   'workspace_manager_projects',

@@ -601,47 +601,28 @@ export function normalizeCosDeskMail(raw = {}) {
   })
 }
 
-export function normalizeMemorialEvent(eventKind, raw = {}) {
-  const isDecided = eventKind === 'decided' || eventKind === 'memorial/decided'
-  const type = isDecided ? 'memorial.decided' : 'memorial.created'
-  const memId = cleanStr(raw.memorialId || raw.id)
-  const title = singleLine(raw.title || memId || 'Memorial')
-  const selectedOptions = Array.isArray(raw.selectedOptions) ? raw.selectedOptions : []
-  const selectedText = selectedOptions.map(o => singleLine(o?.title || o?.optionId || '')).filter(Boolean).join(', ')
-  const summary = isDecided
-    ? `Memorial decided: ${title}${selectedText ? ` -> ${selectedText}` : ''}`
-    : `Memorial created: ${title}`
+export function isArtifactId(value) {
+  return typeof value === 'string' && /^[\w-]{1,160}$/u.test(value)
+}
+
+export function normalizeArtifactSubmitted(raw) {
+  if (!isArtifactId(raw?.artifactId)) return null
+  const { artifactId, rev } = raw
+  const title = singleLine(raw.title) || artifactId
   return createEnvelope({
-    type,
-    source: 'memorial',
+    type: 'artifacts.submitted',
+    source: 'artifacts',
     entityRef: {
-      kind: 'memorial',
-      id: memId || null,
-      identifier: memId || title || null,
-      projectId: null,
+      kind: 'artifact',
+      id: artifactId,
+      identifier: artifactId,
       sessionId: cleanStr(raw.sessionId) || null,
-      taskId: cleanStr(raw.taskId) || null,
-      stageCategory: null,
-      isDispatched: false,
     },
-    discriminator: isDecided ? (cleanStr(raw.status || raw.reviewStatus) || 'decided') : 'created',
-    ts: raw.ts,
+    dedupeKey: `artifacts:submitted:${artifactId}:${rev ?? ''}`,
     attention: 'digest',
-    summary,
-    payload: {
-      memorialId: memId || null,
-      title,
-      status: cleanStr(raw.status) || null,
-      reviewStatus: cleanStr(raw.reviewStatus) || null,
-      frozen: raw.frozen === true,
-      kind: cleanStr(raw.kind) || 'doc',
-      taskId: cleanStr(raw.taskId) || null,
-      selectedOptions,
-      pickedOptions: isRecord(raw.pickedOptions) ? raw.pickedOptions : {},
-      author: cleanStr(raw.author) || null,
-      summaryText: singleLine(raw.summary || ''),
-      hasDecisions: raw.hasDecisions === true,
-    },
+    summary: `Artifact submitted for review: ${title}`,
+    display: { title },
+    payload: { artifactId, title, rev },
   })
 }
 
@@ -862,11 +843,11 @@ export function normalizeOwnerNotice(raw = {}) {
   const summary = clipText(redactString(singleLine(raw.summary || title)), MAX_SUMMARY_LEN)
   const sessionId = cleanStr(raw.sessionId) || null
   const taskId = cleanStr(raw.taskId) || null
-  const memorialId = cleanStr(raw.memorialId) || null
+  const artifactId = isArtifactId(raw.artifactId) ? raw.artifactId : null
   const terminalAddress = cleanStr(raw.terminalAddress || raw.address) || null
   const identifier = cleanStr(raw.identifier) || title
-  const kind = memorialId ? 'memorial' : taskId ? 'task' : terminalAddress ? 'terminal' : sessionId ? 'session' : 'notice'
-  const id = memorialId || taskId || terminalAddress || sessionId || cleanStr(raw.id) || null
+  const kind = artifactId ? 'artifact' : taskId ? 'task' : terminalAddress ? 'terminal' : sessionId ? 'session' : 'notice'
+  const id = artifactId || taskId || terminalAddress || sessionId || cleanStr(raw.id) || null
   const rawDedupe = cleanStr(raw.dedupeKey)
   return createEnvelope({
     type: 'owner.notice',
@@ -899,7 +880,7 @@ export function normalizeOwnerNotice(raw = {}) {
       severity,
       delivery,
       forceShow: raw.forceShow === true,
-      ...(memorialId ? { memorialId } : {}),
+      ...(artifactId ? { artifactId } : {}),
       ...(taskId ? { taskId } : {}),
       ...(terminalAddress ? { address: terminalAddress } : {}),
       ...(cleanStr(raw.origin) ? { origin: cleanStr(raw.origin) } : {}),

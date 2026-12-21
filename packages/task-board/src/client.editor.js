@@ -65,7 +65,7 @@ const EN = {
   tplBugMd: '## Repro Steps\n\n1. Starting state and input\n2. Action performed\n3. Observed vs expected behavior\n\n## Root Cause\n\nSummarize the underlying cause and affected code paths.\n\n## Fix & Verification\n\n- [ ] Root cause fixed without regressions\n- [ ] Related call sites checked\n- [ ] Verification completed',
   tplResearchMd: '## Question & Scope\n\nDefine the decision to make, constraints, and non-goals.\n\n## Options Comparison\n\n| Option | Pros | Cons / Risks |\n| --- | --- | --- |\n| Option A | Simple to ship | Higher maintenance cost |\n| Option B | Clean architecture | More upfront effort |\n\n## Recommendation\n\nState the recommended path and concrete next steps.',
   insertImage: 'Image',
-  insertResource: 'Canvas / Doc',
+  insertResource: 'Artifact / Doc',
   imageAltPlaceholder: 'Caption / alt text…',
   imageZoom: 'Preview',
   imageDelete: 'Remove image',
@@ -97,10 +97,10 @@ const EN = {
   blkTableDesc: 'Structured rows and columns',
   blkImage: 'Image',
   blkImageDesc: 'Upload screenshot or diagram',
-  blkCanvas: 'Canvas',
-  blkCanvasDesc: 'Insert interactive workspace canvas',
-  blkResource: 'Doc / Memorial',
-  blkResourceDesc: 'Insert memorial, canvas, or workspace file',
+  blkArtifact: 'Artifact',
+  blkArtifactDesc: 'Insert an artifact by ID or title',
+  blkResource: 'Workspace file',
+  blkResourceDesc: 'Insert a workspace document',
   blkHr: 'Divider',
   blkHrDesc: 'Horizontal section rule',
   turnInto: 'Turn into',
@@ -179,7 +179,7 @@ const ZH = {
   tplBugMd: '## 复现步骤\n\n1. 初始状态与输入\n2. 触发操作\n3. 实际表现与预期表现\n\n## 根因分析\n\n说明故障根因与受影响的调用链路。\n\n## 修复与验证\n\n- [ ] 根因已修复且无回归\n- [ ] 同仓同类调用已排查\n- [ ] 验证步骤全部通过',
   tplResearchMd: '## 调研问题与范围\n\n明确待决策问题、约束条件与非目标范围。\n\n## 方案对比\n\n| 方案 | 优势 | 代价与风险 |\n| --- | --- | --- |\n| 方案 A | 落地快、改动小 | 后续维护成本高 |\n| 方案 B | 边界清晰、扩展性好 | 前期投入较高 |\n\n## 结论与建议\n\n给出推荐方案与下一步可执行动作。',
   insertImage: '图片',
-  insertResource: '画布 / 文档',
+  insertResource: '作品 / 文档',
   imageAltPlaceholder: '图片说明（Alt）…',
   imageZoom: '预览',
   imageDelete: '移除图片',
@@ -211,10 +211,10 @@ const ZH = {
   blkTableDesc: '结构化多列对比表',
   blkImage: '图片',
   blkImageDesc: '上传截图、草图或原型图',
-  blkCanvas: '画布',
-  blkCanvasDesc: '插入工作区交互画布引用',
-  blkResource: '文档 / 备忘录',
-  blkResourceDesc: '插入备忘录、画布或工作区文件',
+  blkArtifact: '作品',
+  blkArtifactDesc: '按 ID 或标题插入作品',
+  blkResource: '工作区文件',
+  blkResourceDesc: '插入工作区文档',
   blkHr: '分割线',
   blkHrDesc: '水平内容分隔线',
   turnInto: '转换为',
@@ -646,7 +646,7 @@ function IconGlyph({ kind, size = 14 }) {
   if (kind === 'link') return h('svg', props, h('path', { d: 'M6.8 9.2l2.4-2.4M5.3 7.3L3.9 8.7a2.4 2.4 0 1 0 3.4 3.4l1.4-1.4M10.7 8.7l1.4-1.4a2.4 2.4 0 1 0-3.4-3.4L7.3 5.3' }))
   if (kind === 'highlight') return h('svg', props, h('path', { d: 'M3 13h10M5.2 10.2l5.2-5.2a1.4 1.4 0 0 1 2 2l-5.2 5.2-2.6.6.6-2.6z' }))
   if (kind === 'image') return h('svg', props, h('rect', { x: 2, y: 2.8, width: 12, height: 10.4, rx: 1.8 }), h('circle', { cx: 5.6, cy: 6.2, r: 1.1 }), h('path', { d: 'M2.5 11.4l3.1-3 2.4 2.2 2.2-2.2 3.3 3' }))
-  if (kind === 'canvas') return h('svg', props, h('rect', { x: 2, y: 2.6, width: 12, height: 10.8, rx: 2 }), h('path', { d: 'M4.8 10.4 7.3 7.4 9.5 9.4 11.4 6' }), h('circle', { cx: 5.2, cy: 5.5, r: .85, fill: 'currentColor', stroke: 'none' }))
+  if (kind === 'artifact') return h('svg', props, h('rect', { x: 2, y: 2.6, width: 12, height: 10.8, rx: 2 }), h('path', { d: 'M4.8 10.4 7.3 7.4 9.5 9.4 11.4 6' }), h('circle', { cx: 5.2, cy: 5.5, r: .85, fill: 'currentColor', stroke: 'none' }))
   if (kind === 'resource') return h('svg', props, h('path', { d: 'M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z' }), h('path', { d: 'M9 2.3v3.4h3.4M5.4 8.2h5.2M5.4 10.8h3.6' }))
   if (kind === 'checklist') return h('svg', props, h('rect', { x: 2.3, y: 3, width: 4.2, height: 4.2, rx: 1 }), h('path', { d: 'M3.2 5.1l.9.9 1.6-1.7' }), h('rect', { x: 2.3, y: 9.2, width: 4.2, height: 4.2, rx: 1 }), h('path', { d: 'M8.5 5.1h5M8.5 11.3h5' }))
   if (kind === 'table') return h('svg', props, h('rect', { x: 2.2, y: 2.8, width: 11.6, height: 10.4, rx: 1.6 }), h('path', { d: 'M2.2 6.4h11.6M2.2 9.8h11.6M6.8 6.4v6.8' }))
@@ -695,8 +695,8 @@ function buildSlashItems(t, canUploadImage, canPickResource) {
     { id: 'table', group: 'grpStructure', glyph: 'table', hint: '| |', title: t('blkTable'), desc: t('blkTableDesc'), keywords: 'table grid matrix 表格' },
     ...(canUploadImage ? [{ id: 'image', group: 'grpStructure', glyph: 'image', hint: 'img', title: t('blkImage'), desc: t('blkImageDesc'), keywords: 'image img photo screenshot upload 图片 截图 上传' }] : []),
     ...(canPickResource ? [
-      { id: 'canvas', group: 'grpStructure', glyph: 'canvas', hint: 'cv', title: t('blkCanvas'), desc: t('blkCanvasDesc'), keywords: 'canvas interactive chart diagram huabu 画布 交互' },
-      { id: 'resource', group: 'grpStructure', glyph: 'resource', hint: 'ref', title: t('blkResource'), desc: t('blkResourceDesc'), keywords: 'resource doc memorial file link wendang 备忘录 奏折 文档 引用' },
+      { id: 'artifact', group: 'grpStructure', glyph: 'artifact', hint: 'art', title: t('blkArtifact'), desc: t('blkArtifactDesc'), keywords: 'artifact zuopin 作品' },
+      { id: 'resource', group: 'grpStructure', glyph: 'resource', hint: 'ref', title: t('blkResource'), desc: t('blkResourceDesc'), keywords: 'resource doc file link wendang 文档 引用' },
     ] : []),
     { id: 'hr', group: 'grpStructure', glyph: 'hr', hint: '---', title: t('blkHr'), desc: t('blkHrDesc'), keywords: 'divider hr line 分割线' },
   ]
@@ -710,10 +710,10 @@ function runBlockInsert(editor, itemId, range, onPickImage, onPickResource) {
     onPickImage?.()
     return
   }
-  if (itemId === 'canvas' || itemId === 'resource') {
+  if (itemId === 'artifact' || itemId === 'resource') {
     const insertPos = range ? range.from : editor.state.selection.from
     chain.run()
-    onPickResource?.(itemId === 'canvas' ? 'canvas' : 'memorial', insertPos)
+    onPickResource?.(itemId === 'artifact' ? 'artifact' : 'file', insertPos)
     return
   }
   switch (itemId) {
@@ -1356,7 +1356,7 @@ export function createSpecEditorViews(ctx) {
       }
     }, [commitLocalMarkdown, insertUploadedAssets, publishTelemetry])
 
-    const triggerPickResource = React.useCallback((initialTab = 'canvas', insertPos = null) => {
+    const triggerPickResource = React.useCallback((initialTab = 'artifact', insertPos = null) => {
       if (busyRef.current || typeof onPickResourceRef.current !== 'function') return
       onPickResourceRef.current(initialTab, item => {
         insertResourceRef(item, insertPos)
@@ -2254,7 +2254,7 @@ export function createSpecEditorViews(ctx) {
         fmtToolBtn(t('blkCode'), 'codeblock', editor.isActive('codeBlock'), () => editor.chain().focus().toggleCodeBlock().run()),
         fmtToolBtn(t('blkTable'), 'table', editor.isActive('table'), () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()),
         canUploadImage ? fmtToolBtn(t('insertImage'), 'image', false, triggerPickImage, uploadingCount > 0) : null,
-        canPickResource ? fmtToolBtn(t('insertResource'), 'canvas', false, () => triggerPickResource('canvas')) : null,
+        canPickResource ? fmtToolBtn(t('insertResource'), 'artifact', false, () => triggerPickResource('artifact')) : null,
         outlineMenuItems.length >= 2 ? h(React.Fragment, null,
           h('span', { className: 'tbe-tool-sep', 'aria-hidden': true }),
           h(Menu, {
@@ -2508,8 +2508,8 @@ export function createSpecEditorViews(ctx) {
             type: 'button',
             className: 'tbe-ctx-btn',
             disabled: busy,
-            onClick: () => triggerPickResource('canvas'),
-          }, h(IconGlyph, { kind: 'canvas', size: 13 }), t('insertResource')) : null)),
+            onClick: () => triggerPickResource('artifact'),
+          }, h(IconGlyph, { kind: 'artifact', size: 13 }), t('insertResource')) : null)),
       h('textarea', {
         ref: sourceRef,
         className: 'tbe-source-ta',

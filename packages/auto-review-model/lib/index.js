@@ -47,7 +47,6 @@ export const READ_ONLY_TOOLS = new Map([
   ['cordis_inspect_query', []],
   ['cordis_inspect_self', []],
   ['github_fetch', []],
-  ['canvas_check', []],
   ['session_search', []],
   ['session_trace', []],
   ['session_event_read', []],

@@ -1,10 +1,9 @@
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import { isWithinDir } from './dsh-fs.js'
-import { parseFrontmatterDoc } from './fs-store.js'
 import {
-  CANVAS_FILE_RE,
+  ARTIFACT_ID_RE,
   MAX_DESC_BYTES,
   MAX_NOTE_BYTES,
   MAX_TITLE_LEN,
@@ -30,7 +29,7 @@ const MAX_MESSAGE_CHARS = 2_800
 const MAX_DIGEST_USER_CHARS = 320
 const MAX_DIGEST_ASSISTANT_CHARS = 480
 const MAX_FILE_CANDIDATES = 15
-const MAX_MEMORIAL_CANDIDATES = 6
+const MAX_ARTIFACT_CANDIDATES = 6
 const MAX_FOCUS_CHARS = 600
 const MAX_GENERATED_TASKS = 12
 const MAX_SUBTASKS_PER_TASK = 10
@@ -260,15 +259,6 @@ export function extractSessionContext(events) {
   }
 }
 
-function deriveCanvasTitleFromName(fileName) {
-  const stem = fileName.replace(CANVAS_FILE_RE, '')
-  return stem
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map(part => (part === part.toUpperCase() ? part : `${part[0].toUpperCase()}${part.slice(1)}`))
-    .join(' ') || fileName
-}
-
 async function verifyWorkspaceCandidates(rawPaths, effectiveCwd, deliverablePaths = []) {
   if (!effectiveCwd || !Array.isArray(rawPaths) || rawPaths.length === 0) return []
   const logicalRoot = resolve(effectiveCwd)
@@ -299,7 +289,7 @@ async function verifyWorkspaceCandidates(rawPaths, effectiveCwd, deliverablePath
     orderedUnique.push(trimmed)
   }
 
-  const candidateRank = p => (CANVAS_FILE_RE.test(p) ? 2 : (deliverableSet.has(p) ? 1 : 0))
+  const candidateRank = p => deliverableSet.has(p) ? 1 : 0
   orderedUnique.sort((a, b) => candidateRank(b) - candidateRank(a))
 
   const verified = []
@@ -331,61 +321,34 @@ async function verifyWorkspaceCandidates(rawPaths, effectiveCwd, deliverablePath
 
     const relPath = relative(realRoot, realTarget).split(sep).join('/')
     if (!isAutoLinkCandidateFile(relPath, { fromDeliverable: deliverableSet.has(raw) })) continue
-    const kind = CANVAS_FILE_RE.test(relPath) ? 'canvas' : 'file'
-    const key = `${kind}:${relPath}`
+    const key = `file:${relPath}`
     if (seenKey.has(key)) continue
     seenKey.add(key)
 
     const base = basename(relPath)
     verified.push({
-      kind,
+      kind: 'file',
       ref: relPath,
-      title: kind === 'canvas' ? deriveCanvasTitleFromName(base) : base,
+      title: base,
       cwd: effectiveCwd,
     })
   }
   return verified
 }
 
-async function discoverSessionMemorials(dshHome, sessionId) {
-  if (!dshHome || !sessionId) return []
-  const memorialsDir = join(dshHome, 'fs', 'memorials')
-  let entries
-  try {
-    entries = await readdir(memorialsDir, { withFileTypes: true })
-  } catch {
-    return []
-  }
-
-  const found = []
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    if (entry.name.startsWith('.') || entry.name.startsWith('new-')) continue
-    const briefPath = join(memorialsDir, entry.name, 'brief.md')
-    let raw
-    try {
-      raw = await readFile(briefPath, 'utf8')
-    } catch {
-      continue
+function discoverSessionArtifacts(state, sessionId) {
+  if (!sessionId) return []
+  const found = new Map()
+  for (const task of state.tasks) {
+    if (!task.sessionIds?.includes(sessionId)) continue
+    const attachments = task.evidences?.flatMap(e => e.attachments ?? []) ?? []
+    for (const item of [...(task.links ?? []), ...attachments]) {
+      if (item.kind !== 'artifact' || !ARTIFACT_ID_RE.test(item.ref)) continue
+      found.set(item.ref, { kind: 'artifact', ref: item.ref, title: item.title || item.ref })
+      if (found.size >= MAX_ARTIFACT_CANDIDATES) return [...found.values()]
     }
-    const doc = parseFrontmatterDoc(raw)
-    if (!doc.ok || doc.data.sessionId !== sessionId) continue
-    const id = typeof doc.data.id === 'string' && doc.data.id.trim() ? doc.data.id.trim() : entry.name
-    const subtype = doc.data.kind === 'board' ? 'board' : 'doc'
-    const title = typeof doc.data.title === 'string' && doc.data.title.trim()
-      ? doc.data.title.trim().slice(0, 180)
-      : id
-    const updatedAt = Number.isFinite(doc.data.updatedAt) ? doc.data.updatedAt : 0
-    found.push({ kind: 'memorial', ref: id, subtype, title, updatedAt })
   }
-
-  found.sort((a, b) => (b.updatedAt - a.updatedAt) || a.ref.localeCompare(b.ref))
-  return found.slice(0, MAX_MEMORIAL_CANDIDATES).map(({ kind, ref, subtype, title }) => ({
-    kind,
-    ref,
-    subtype,
-    title,
-  }))
+  return [...found.values()]
 }
 
 function normalizeModelToken(value) {
@@ -761,9 +724,9 @@ function buildPrompt({
       includeSubtasks
         ? '- Propose `newSubtasks` (max 10) only for newly identified actionable subtasks, excluding duplicates of existing subtasks.'
         : '- Do NOT propose subtasks or output `newSubtasks`. Merge any newly identified steps or checklist items into `description` instead.',
-      '- `newLinks` is for Linked Docs & Canvases ONLY: task-specific design docs, specs, plans, RFCs, analysis writeups, canvases, or memorials directly authored for or governing this task.',
+      '- `newLinks` is for Linked Docs & Artifacts ONLY: task-specific design docs, specs, plans, RFCs, analysis writeups, or artifacts directly authored for or governing this task.',
       '- Propose `newLinks` ONLY from `verifiedCandidateLinks` using exact `kind` and `ref`, excluding resources already linked on the target task.',
-      '- Default `newLinks` to `[]` when `verifiedCandidateLinks` is empty or contains no genuine task-specific doc, canvas, or memorial (most tasks need no new links). NEVER link source code files, config/manifest files, agent instruction/skill files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`), or general repo docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) merely read for context; mention code paths inside `description` instead.',
+      '- Default `newLinks` to `[]` when `verifiedCandidateLinks` is empty or contains no genuine task-specific doc or artifact (most tasks need no new links). NEVER link source code files, config/manifest files, agent instruction/skill files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`), or general repo docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) merely read for context; mention code paths inside `description` instead.',
       '- Optionally include a concise `note` only if there is a meaningful progress or decision log entry worth adding; otherwise set `note` to `""`.',
       '',
       'Required JSON response shape:',
@@ -781,7 +744,7 @@ function buildPrompt({
           ...(includeSubtasks
             ? { newSubtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }] }
             : {}),
-          newLinks: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks; use [] when no task doc/canvas/memorial applies' }],
+          newLinks: [{ kind: 'file | artifact', ref: 'exact ref from verifiedCandidateLinks; use [] when no task doc/artifact applies' }],
           note: 'optional concise note or empty string',
         },
       }, null, 2),
@@ -810,9 +773,9 @@ function buildPrompt({
     '- Prefer existing `labelIds` from that project/global labels. Only include up to 2 `suggestedNewLabels` when genuinely needed.',
     '- Set `parentTaskId` ONLY if the task is clearly a child of an existing task listed in `activeSessionTask` or `mentionedTasks` within the SAME project; otherwise `null`.',
     '- Set `dueAt` to `YYYY-MM-DD` ONLY if the conversation explicitly states a deadline (resolve relative dates against today); otherwise `null`.',
-    '- `links` is for Linked Docs & Canvases ONLY: task-specific design docs, specs, plans, RFCs, analysis writeups, canvases, or memorials directly authored for or governing the task.',
+    '- `links` is for Linked Docs & Artifacts ONLY: task-specific design docs, specs, plans, RFCs, analysis writeups, or artifacts directly authored for or governing the task.',
     '- Pick `links` ONLY from `verifiedCandidateLinks` using exact `kind` and `ref`. Do not invent paths or IDs.',
-    '- Default `links` to `[]` when `verifiedCandidateLinks` is empty or contains no genuine task-specific doc, canvas, or memorial (most coding or bugfix tasks should have `links: []`). NEVER link source code files, config/manifest files, agent instruction/skill files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`), or general repo docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) merely read for context; reference code paths inside `description` instead.',
+    '- Default `links` to `[]` when `verifiedCandidateLinks` is empty or contains no genuine task-specific doc or artifact (most coding or bugfix tasks should have `links: []`). NEVER link source code files, config/manifest files, agent instruction/skill files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`), or general repo docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) merely read for context; reference code paths inside `description` instead.',
     '- Include a 1-sentence `summary` explaining what was extracted.',
     '',
     'Required JSON response shape:',
@@ -829,7 +792,7 @@ function buildPrompt({
           labelIds: ['valid label id'],
           suggestedNewLabels: ['optional new label name'],
           parentTaskId: 'existing task id in same project | null',
-          links: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks; use [] when no task doc/canvas/memorial applies' }],
+          links: [{ kind: 'file | artifact', ref: 'exact ref from verifiedCandidateLinks; use [] when no task doc/artifact applies' }],
           ...(includeSubtasks
             ? { subtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }] }
             : {}),
@@ -846,7 +809,7 @@ function normalizeLinkRefToken(kind, raw) {
   if (typeof raw !== 'string') return ''
   let trimmed = raw.trim()
   if (!trimmed) return ''
-  if (kind !== 'memorial') {
+  if (kind === 'file') {
     trimmed = trimmed.replaceAll('\\', '/')
     if (trimmed.startsWith('./')) trimmed = trimmed.slice(2)
   }
@@ -916,7 +879,6 @@ function normalizeDraftLinks(rawLinks, candidateMap, excludeKeys = null) {
     const ref = normalizeLinkRefToken(kind, raw.ref)
     if (!ref) continue
     const cand = candidateMap.get(`${kind}:${ref}`)
-      ?? (kind === 'file' ? candidateMap.get(`canvas:${ref}`) : null)
     if (!cand) continue
     const key = `${cand.kind}:${cand.ref}`
     if (seen.has(key) || excludeKeys?.has(key)) continue
@@ -925,7 +887,6 @@ function normalizeDraftLinks(rawLinks, candidateMap, excludeKeys = null) {
       kind: cand.kind,
       ref: cand.ref,
       title: cand.title,
-      ...(cand.subtype ? { subtype: cand.subtype } : {}),
       ...(cand.cwd ? { cwd: cand.cwd } : {}),
       selected: true,
     })
@@ -1199,7 +1160,6 @@ export async function generateTasksFromSession(ctx, {
   sessionId,
   events,
   cwd,
-  dshHome,
   mode = 'create',
   targetTaskId = null,
   focus = '',
@@ -1235,11 +1195,8 @@ export async function generateTasksFromSession(ctx, {
   const effectiveCwd = normalizeCwd(cwd) ?? extracted.eventCwd ?? null
   const workspaceProject = effectiveCwd ? resolveProject(state, null, effectiveCwd) : null
 
-  const [fileCandidates, memorialCandidates] = await Promise.all([
-    verifyWorkspaceCandidates(extracted.rawPaths, effectiveCwd, extracted.deliverablePaths),
-    discoverSessionMemorials(dshHome, sessionId),
-  ])
-  const candidateLinks = [...memorialCandidates, ...fileCandidates]
+  const fileCandidates = await verifyWorkspaceCandidates(extracted.rawPaths, effectiveCwd, extracted.deliverablePaths)
+  const candidateLinks = [...discoverSessionArtifacts(state, sessionId), ...fileCandidates]
   const candidateMap = new Map(candidateLinks.map(c => [`${c.kind}:${c.ref}`, c]))
 
   signal?.throwIfAborted?.()

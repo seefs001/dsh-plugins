@@ -11,13 +11,12 @@ import { ABNORMAL_ATTENTION_REASONS, createRuntimeTracker, hasPendingInbox } fro
 import { attachSessionLifecycleBus } from './session-lifecycle.js'
 import {
   ASSET_MEDIA_TYPES,
-  CANVAS_EXTENSIONS,
   DOMAIN_SPEC,
   EVIDENCE_ATTACHMENT_KINDS,
   MAX_BULK_ITEMS,
   MAX_CONTEXT_REFS,
   MAX_ROUTINES,
-  MEMORIAL_SUBTYPES,
+  GITHUB_SUBTYPES,
   OpError,
   PRIORITIES,
   SKIP_SCAN_DIRS,
@@ -35,7 +34,6 @@ import {
   getSessionStaleStatus,
   getTaskDependencyState,
   githubPrDiffInfoForUrl,
-  isCanvasFileName,
   isClosedCategory,
   isDiscoverableDocFileName,
   isRepoMetaDocFileName,
@@ -161,7 +159,6 @@ const RUNTIME_FLUSH_ACTIONS = new Set([
   'delete_task',
   'delete',
 ])
-const MAX_CANVAS_RESULTS = 50
 const MAX_DOC_RESULTS = 200
 const MAX_IMAGE_RESULTS = 60
 const MAX_SCAN_VISITS = 1600
@@ -192,7 +189,7 @@ const BINARY_PREVIEW_EXTS = new Set([
 const NULLABLE_STRING = { oneOf: [{ type: 'string' }, { type: 'null' }] }
 
 const READ_TOOL_DESCRIPTION = [
-  'Inspect the local DSH Task Board (projects, custom stages, labels, routines, tasks, subtasks, linked docs/canvases/memorials, notes, and live session runtime status).',
+  'Inspect the local DSH Task Board (projects, custom stages, labels, routines, tasks, subtasks, linked docs/artifacts, notes, and live session runtime status).',
   'Actions: schema (projects, stages, labels, settings, routinesCount);',
   'current (bound activeTask, linkedTasks, and open projectTasks for the current session/workspace);',
   'list (filter tasks by project, stage, category, priority, label, query, sessionId, parentTaskId, runtime, includeClosed);',
@@ -528,14 +525,6 @@ function normalizeWriteOp(args) {
   return op
 }
 
-function stripCanvasExt(fileName) {
-  const lower = fileName.toLowerCase()
-  for (const ext of CANVAS_EXTENSIONS) {
-    if (lower.endsWith(ext)) return fileName.slice(0, -ext.length)
-  }
-  return fileName
-}
-
 function toPosixRelative(rootDir, fullPath) {
   return relative(rootDir, fullPath).split(sep).join('/')
 }
@@ -543,36 +532,6 @@ function toPosixRelative(rootDir, fullPath) {
 function isWithinOrEqualDir(rootDir, targetPath) {
   const rel = relative(rootDir, targetPath)
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-}
-
-async function readHeadText(filePath, maxBytes = 4096) {
-  let fh = null
-  try {
-    fh = await open(filePath, 'r')
-    const buf = Buffer.allocUnsafe(maxBytes)
-    const { bytesRead } = await fh.read(buf, 0, maxBytes, 0)
-    return buf.subarray(0, bytesRead).toString('utf8')
-  } catch {
-    return ''
-  } finally {
-    await fh?.close().catch(() => {})
-  }
-}
-
-async function deriveCanvasTitle(filePath) {
-  const head = await readHeadText(filePath, 4096)
-  const atTitle = /@title\s+([^\r\n*]+)/i.exec(head)
-  if (atTitle?.[1]?.trim()) return atTitle[1].trim().slice(0, 120)
-  const titleTag = /<title[^>]*>([^<]+)<\/title>/i.exec(head)
-  if (titleTag?.[1]?.trim()) return titleTag[1].trim().slice(0, 120)
-  const h1Tag = /<h1[^>]*>([^<{]+)<\/h1>/i.exec(head)
-  if (h1Tag?.[1]?.trim()) return h1Tag[1].trim().slice(0, 120)
-  const stem = stripCanvasExt(basename(filePath))
-  return stem
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map(part => (part === part.toUpperCase() ? part : part[0].toUpperCase() + part.slice(1)))
-    .join(' ') || stem
 }
 
 const TASK_DOC_DIR_RE = /^(?:docs?|plans?|specs?|rfcs?|adrs?|notes?)\//i
@@ -586,54 +545,21 @@ function docPriorityRank(relPath) {
 }
 
 async function discoverWorkspaceResources(cwd, query = '') {
-  if (!cwd) return { cwd: null, canvases: [], files: [], images: [] }
+  if (!cwd) return { cwd: null, files: [], images: [] }
   let root
   try {
     root = await realpath(resolvePath(cwd))
     const rootInfo = await stat(root)
-    if (!rootInfo.isDirectory()) return { cwd, canvases: [], files: [], images: [] }
+    if (!rootInfo.isDirectory()) return { cwd, files: [], images: [] }
   } catch {
-    return { cwd, canvases: [], files: [], images: [] }
+    return { cwd, files: [], images: [] }
   }
 
   const q = typeof query === 'string' ? query.trim().toLowerCase() : ''
-  const canvases = []
-  const seenCanvases = new Set()
   const files = []
   const seenFiles = new Set()
   const images = []
   const seenImages = new Set()
-
-  const addCanvas = async fullPath => {
-    if (seenCanvases.has(fullPath) || canvases.length >= MAX_CANVAS_RESULTS) return
-    seenCanvases.add(fullPath)
-    const relPath = toPosixRelative(root, fullPath)
-    const title = await deriveCanvasTitle(fullPath)
-    if (q && !relPath.toLowerCase().includes(q) && !title.toLowerCase().includes(q)) return
-    let mtimeMs = 0
-    try { mtimeMs = (await stat(fullPath)).mtimeMs } catch {}
-    const ext = CANVAS_EXTENSIONS.find(e => fullPath.endsWith(e)) ?? extname(fullPath).toLowerCase()
-    canvases.push({
-      kind: 'canvas',
-      ref: relPath,
-      path: fullPath,
-      title,
-      ext,
-      cwd,
-      mtimeMs,
-    })
-  }
-
-  const defaultCanvasDir = join(root, '.dsh', 'canvases')
-  try {
-    const entries = await readdir(defaultCanvasDir, { withFileTypes: true })
-    entries.sort((a, b) => a.name.localeCompare(b.name))
-    for (const entry of entries) {
-      if (canvases.length >= MAX_CANVAS_RESULTS) break
-      if (!entry.isFile() || !isCanvasFileName(entry.name)) continue
-      await addCanvas(join(defaultCanvasDir, entry.name))
-    }
-  } catch {}
 
   let visited = 0
   const queue = [{ dir: root, depth: 0 }]
@@ -657,9 +583,6 @@ async function discoverWorkspaceResources(cwd, query = '') {
         continue
       }
       if (!entry.isFile()) continue
-      if (isCanvasFileName(entry.name)) {
-        await addCanvas(fullPath)
-      }
       const entryExt = extname(entry.name).toLowerCase()
       if (images.length < MAX_IMAGE_RESULTS && RASTER_IMAGE_EXTENSIONS.has(entryExt)) {
         const relPath = toPosixRelative(root, fullPath)
@@ -699,10 +622,9 @@ async function discoverWorkspaceResources(cwd, query = '') {
     }
   }
 
-  canvases.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.ref.localeCompare(b.ref))
   files.sort((a, b) => (docPriorityRank(a.ref) - docPriorityRank(b.ref)) || a.ref.localeCompare(b.ref))
   images.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.ref.localeCompare(b.ref))
-  return { cwd, canvases, files, images }
+  return { cwd, files, images }
 }
 
 async function resolveLocalFile(rawPath, rawCwd) {
@@ -3911,7 +3833,6 @@ export function apply(ctx) {
           sessionId,
           events: Array.isArray(events) ? events : [],
           cwd: effectiveCwd,
-          dshHome,
           mode,
           targetTaskId,
           focus,
@@ -4354,7 +4275,7 @@ export function apply(ctx) {
           setActive: { type: 'boolean', description: 'link_session: mark linked task as active for the session.' },
           setActiveSession: { type: 'boolean', description: 'create: whether to mark linked session active.' },
           makePrimary: { type: 'boolean', description: 'link_session: set session as primarySessionId.' },
-          kind: { type: 'string', description: 'link_resource / unlink_resource: memorial, canvas, file (task doc/spec/diagram only, not source code or AGENTS.md/SKILL.md), or github; add_evidence: evidence kind slug (e.g. check, runtime_verify).' },
+          kind: { type: 'string', description: 'link_resource / unlink_resource: artifact (bare ID), file (task doc/spec/diagram only, not source code or AGENTS.md/SKILL.md), or github; add_evidence: evidence kind slug (e.g. check, runtime_verify).' },
           evidenceKind: { type: 'string', description: 'add_evidence: alias for kind.' },
           evidenceId: { type: 'string', description: 'add_evidence / delete_evidence: evidence id.' },
           summary: { type: 'string', description: 'add_evidence: concise verification summary.' },
@@ -4365,22 +4286,21 @@ export function apply(ctx) {
               type: 'object',
               properties: {
                 kind: { type: 'string', enum: EVIDENCE_ATTACHMENT_KINDS },
-                ref: { type: 'string' },
+                ref: { type: 'string', description: 'For artifact, supply a bare artifact ID only.' },
                 title: NULLABLE_STRING,
-                subtype: { type: 'string', enum: MEMORIAL_SUBTYPES },
                 cwd: NULLABLE_STRING,
               },
               required: ['kind', 'ref'],
               additionalProperties: false,
             },
-            description: 'add_evidence: structured deliverable attachments (image, canvas, memorial, file, url; local image paths auto-import into DSH attachments).',
+            description: 'add_evidence: structured deliverable attachments (image, artifact, file, url; local image paths auto-import into DSH attachments).',
           },
           path: { type: 'string', description: 'attach_image: local workspace image file path (png/jpg/webp/gif) to persist into DSH attachments.' },
           specRev: { type: 'integer', description: 'ack_spec: acknowledged publishedSpecRev.' },
           staleGate: { type: 'string', enum: STALE_GATES, description: 'create_project / update_project: stale spec gate mode (off, warn, block).' },
           requiredEvidences: { type: 'array', items: { type: 'string' }, description: 'create_project / update_project: required verification evidence kinds for completion.' },
-          ref: { type: 'string', description: 'link_resource / unlink_resource: memorial id, canvas path, GitHub PR/Issue URL, or workspace document path (specs/plans/docs/diagrams, not source code or agent instruction files).' },
-          subtype: { type: 'string', enum: MEMORIAL_SUBTYPES, description: 'link_resource: memorial subtype (doc or board).' },
+          ref: { type: 'string', description: 'link_resource / unlink_resource: bare artifact ID, GitHub PR/Issue URL, or workspace document path (specs/plans/docs/diagrams, not source code or agent instruction files).' },
+          subtype: { type: 'string', enum: GITHUB_SUBTYPES, description: 'link_resource: GitHub subtype (pr or issue).' },
           linkId: { type: 'string', description: 'unlink_resource: linked resource id.' },
           expectedVersion: { type: 'integer', description: 'Optimistic concurrency version check.' },
           expected_version: { type: 'integer', description: 'Alias for expectedVersion.' },

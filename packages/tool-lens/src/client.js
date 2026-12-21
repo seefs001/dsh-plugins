@@ -5,7 +5,6 @@ window.__ModuleLoader__.load({
     const {
       FileTypeIcon,
       IconBranchOutlineRegular,
-      IconBrowseOutlineRegular,
       IconChecklistOutlineRegular,
       IconChevronDownOutlineRegular,
       IconChevronUpOutlineRegular,
@@ -761,17 +760,6 @@ window.__ModuleLoader__.load({
         return { kind: 'board', panelId: 'task-board', ...(taskId ? { taskId } : {}), ...(uid ? { uid } : {}), ...(routineId ? { routineId } : {}) }
       }
       if (/^ro\/board(?:\/|$)/.test(rel)) return { kind: 'board', panelId: 'task-board' }
-      if (/^fs\/memorials(?:\/|$)/.test(rel)) {
-        const mm = /^fs\/memorials\/([^/]+)(?:\/(.*))?$/.exec(rel)
-        const pathMemId = cleanId(mm?.[1] ?? '')
-        const pathVersion = Number(/^revisions\/v(\d+)\.md$/.exec(mm?.[2] ?? '')?.[1] ?? 0)
-        const commit = lastMatchingCommit(commits, c => str(c?.id))
-        const memorialId = str(commit?.id) || pathMemId
-        const version = Number.isInteger(commit?.version) && commit.version > 0 ? commit.version : (pathVersion > 0 ? pathVersion : 0)
-        return { kind: 'memorial', panelId: 'memorial', ...(memorialId ? { memorialId } : {}), ...(version > 0 ? { version } : {}) }
-      }
-      if (/^(?:ro\/config\/memorial\.ya?ml|boards\/[^/]+\.board\.json)$/.test(rel)) return { kind: 'memorial', panelId: 'memorial' }
-      if (/^canvases(?:\/|$)/.test(rel) || /\.canvas\.(?:tsx|html|svg)$/i.test(norm)) return { kind: 'canvas', tabId: 'dsh-canvas', path: rawPath }
       if (/^fs\/roles(?:\/|$)/.test(rel)) {
         const rm = /^fs\/roles\/([^/]+)(?:\/(?:ROLE\.md|skills\/([^/]+)\/SKILL\.md))?$/.exec(rel)
         const seg = rm?.[1] ?? ''
@@ -812,11 +800,6 @@ window.__ModuleLoader__.load({
         ...(target.tab ? { tab: target.tab } : {}),
         ...(target.wikiPage ? { wikiPage: target.wikiPage } : {}),
       })),
-      memorial: pSpec(IconBrowseOutlineRegular, 'openMemorial', (target, sid) => ({
-        ...(target.memorialId ? { memorialId: target.memorialId } : {}),
-        ...(target.version ? { version: target.version } : {}),
-        ...(sid ? { sessionId: sid } : {}),
-      })),
       roles: pSpec(IconUsersOutlineRegular, 'openRole', target => ({
         ...(target.roleId ? { roleId: target.roleId } : {}),
         ...(target.skill ? { skill: target.skill, tab: 'skills' } : {}),
@@ -831,7 +814,6 @@ window.__ModuleLoader__.load({
       }), 'conversation.input.left', false),
       'session-groups': pSpec(IconFolderOpenOutlineRegular, 'openGroups', () => null),
       acp: pSpec(IconCordisPluginOutlineRegular, 'openAcp', () => null),
-      canvas: { Icon: IconLayersOutlineRegular, slot: 'sidebar.right.pane.tab', labelKey: 'lens.openCanvas', titleKey: 'lens.openCanvasTitle' },
       github: { Icon: IconBranchOutlineRegular, labelKey: 'lens.openGithub', titleKey: 'lens.openGithubTitle' },
     }
 
@@ -845,7 +827,7 @@ window.__ModuleLoader__.load({
       if (!panelTarget) return null
       const spec = PANEL_SPECS[panelTarget.kind]
       if (!spec) return null
-      const { sessionId, cwd, home, t } = opts
+      const { sessionId, t } = opts
       const iconKey = `tool-lens.panel.${panelTarget.kind}`
       if (panelTarget.kind === 'github') {
         const webUrl = isWebUrl(panelTarget.webUrl) ? panelTarget.webUrl : ''
@@ -863,30 +845,9 @@ window.__ModuleLoader__.load({
           run: () => openExternalUrl(webUrl),
         }
       }
-      const key = panelTarget.kind === 'canvas' ? panelTarget.tabId : panelTarget.panelId
-      if (!hasSlotKey(ctx, spec.slot, key)) return null
+      if (!hasSlotKey(ctx, spec.slot, panelTarget.panelId)) return null
       const label = typeof t === 'function' ? t(spec.labelKey) : spec.labelKey
       const title = typeof t === 'function' ? t(spec.titleKey) : spec.titleKey
-      if (panelTarget.kind === 'canvas') {
-        const canOpenIn = Boolean(sessionId) && typeof ctx.sidebarRight?.openTabIn === 'function'
-        const canOpen = typeof ctx.sidebarRight?.openTab === 'function'
-        if (!canOpenIn && !canOpen) return null
-        const normCanvas = panelTarget.path.replace(/\\/g, '/')
-        const isMetaIndex = /(?:^|\/)\.dsh\/canvases\/(?:_SCHEMA\.md|\.meta\/(?:index\.json|\.gitignore)|\.meta\/?)$/.test(normCanvas)
-        const resolved = isMetaIndex ? '' : resolveFilePathFor(cwd, panelTarget.path, home)
-        const navOpts = resolved ? { params: { path: resolved } } : undefined
-        return {
-          kind: panelTarget.kind,
-          Icon: spec.Icon,
-          iconKey,
-          label,
-          title,
-          run: () => {
-            if (canOpenIn) ctx.sidebarRight.openTabIn(sessionId, panelTarget.tabId, navOpts)
-            else ctx.sidebarRight.openTab(panelTarget.tabId, navOpts)
-          },
-        }
-      }
       if (spec.needLayout && typeof ctx.get?.('layout')?.selectPanel !== 'function') return null
       return {
         kind: panelTarget.kind,
@@ -1220,7 +1181,7 @@ window.__ModuleLoader__.load({
         const fileTarget = fileToolTargetPath(toolName, block)
         const commits = fileTarget ? parseDshFsCommits(block) : []
         const panelAction = fileTarget
-          ? resolvePanelAction(ctx, dshPanelTarget(fileTarget, commits), { sessionId, cwd, home, t: tt })
+          ? resolvePanelAction(ctx, dshPanelTarget(fileTarget, commits), { sessionId, t: tt })
           : null
         const resolveFile = baseInjected?.resolveFilePath ?? baseInjected?.nativeProps?.resolveFilePath
           ?? (path => resolveFilePathFor(sessionDir(sessionId) ?? cwd, path, home))
@@ -1375,10 +1336,6 @@ window.__ModuleLoader__.load({
         'lens.openBoardTitle': 'Switch to the Task Board panel',
         'lens.openCos': 'Chief of Staff',
         'lens.openCosTitle': 'Switch to the Chief of Staff panel',
-        'lens.openMemorial': 'Memorial',
-        'lens.openMemorialTitle': 'Switch to the Memorials panel',
-        'lens.openCanvas': 'Canvas',
-        'lens.openCanvasTitle': 'Open the Canvas side panel',
         'lens.openRole': 'Role',
         'lens.openRoleTitle': 'Open in the Roles panel',
         'lens.openSnippet': 'Snippet',
@@ -1464,10 +1421,6 @@ window.__ModuleLoader__.load({
         'lens.openBoardTitle': '切换到任务看板面板',
         'lens.openCos': '打开总控',
         'lens.openCosTitle': '切换到总控 AI 面板',
-        'lens.openMemorial': '打开奏折',
-        'lens.openMemorialTitle': '切换到奏折面板',
-        'lens.openCanvas': '打开画布',
-        'lens.openCanvasTitle': '在右侧打开画布面板',
         'lens.openRole': '打开角色',
         'lens.openRoleTitle': '切换到角色面板并定位该角色',
         'lens.openSnippet': '打开话术',
@@ -1726,7 +1679,6 @@ window.__ModuleLoader__.load({
           if (!target) return null
           const action = resolvePanelAction(ctx, target, {
             sessionId,
-            cwd: sessionDir(sessionId),
             t: tt,
           })
           if (!action) return null
@@ -1777,7 +1729,7 @@ window.__ModuleLoader__.load({
           const cwd = sessionDir(sessionId)
           const resolved = resolveFilePathFor(cwd, rawPath)
           const target = dshPanelTarget(resolved || rawPath)
-          const action = resolvePanelAction(ctx, target, { sessionId, cwd, t: tt })
+          const action = resolvePanelAction(ctx, target, { sessionId, t: tt })
           if (!action) return []
           return [{
             id: 'open-panel',
@@ -2012,7 +1964,6 @@ window.__ModuleLoader__.load({
           const COMMIT_PANELS = {
             task: ['board', 'task-board', 'taskId'],
             routine: ['board', 'task-board', 'taskId'],
-            memorial: ['memorial', 'memorial', 'memorialId'],
             paseo: ['paseo', 'paseo-hub', 'trigger'],
             trigger: ['paseo', 'paseo-hub', 'trigger'],
             role: ['roles', 'roles', 'roleId'],
@@ -2020,8 +1971,6 @@ window.__ModuleLoader__.load({
           }
           const KIND_LABELS = {
             board: ['看板', 'Board', 'board'],
-            memorial: ['奏折', 'Memorial', 'board'],
-            canvas: ['画布', 'Canvas', 'edit'],
             roles: ['角色', 'Role', 'edit'],
             snippets: ['快捷词', 'Snippet', 'edit'],
             paseo: ['Paseo', 'Paseo', 'sync'],
@@ -2041,15 +1990,14 @@ window.__ModuleLoader__.load({
             }
             if (!panel) return null
             const meta = KIND_LABELS[panel.kind]
-            const entityId = panel.taskId || panel.memorialId || panel.routineId || panel.roleId || panel.snippetId || panel.trigger || panel.deskId || panel.label || ''
+            const entityId = panel.taskId || panel.routineId || panel.roleId || panel.snippetId || panel.trigger || panel.deskId || panel.label || ''
             const base = [meta ? meta[locale === 'zh' ? 0 : 1] : '', entityId].filter(Boolean).join(' ')
             if (!base) return null
             const ver = Number.isInteger(commit?.version ?? commit?.rev) ? ` · v${commit.version ?? commit.rev}` : ''
             const filePath = (typeof commit?.canonicalPath === 'string' && commit.canonicalPath) || rawPath || undefined
-            const memId = panel.kind === 'memorial' ? (panel.memorialId || commit?.identifier || commit?.id || '') : ''
             return {
               id: `tl:dshfs:${block.callId}`,
-              dedupeKey: memId ? `memorial:${memId}` : `dshfs:${commit?.identifier || commit?.id || entityId || filePath || block.callId}`,
+              dedupeKey: `dshfs:${commit?.identifier || commit?.id || entityId || filePath || block.callId}`,
               priority: 1, tone: 'accent', icon: meta ? meta[2] : 'edit', label: `${base}${ver}`, detail: commit?.title || filePath,
               callId: block.callId, filePath, onActivate: openTargetOrFile(panel, filePath, block.callId),
             }
