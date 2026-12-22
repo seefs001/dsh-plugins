@@ -7,7 +7,7 @@ export type Surface = 'Host' | 'Web' | 'Host + Web'
 export const categories: { id: CategoryId, title: string, description: string }[] = [
   { id: 'models', title: '模型与审查', description: '选模型、切换服务档位、带推理强度、管理角色和定制自动审查模型。' },
   { id: 'sessions', title: '会话与工作区', description: '自定义分组、工作区清理、切分支、看 Git 改动、GitHub 面板与防休眠。' },
-  { id: 'conversation', title: '对话阅读', description: '图表预览、作品、侧聊、引用跳转、工具快捷操作、回复解释、消息编辑与 ACP 集成。' },
+  { id: 'conversation', title: '对话阅读', description: '图表预览、实时交互界面、作品、侧聊、引用跳转、工具快捷操作、回复解释、消息编辑与 ACP 集成。' },
   { id: 'tools', title: '工具与集成', description: '搜索与画图工具、话术与技能速查、Pi 预设、配置备份及外部服务集成。' },
 ]
 
@@ -39,6 +39,7 @@ const entries: Entry[] = [
   { slug: 'github-panel', category: 'sessions', surface: 'Host + Web', summary: '会话关联 GitHub 仓库或提及链接时，在右侧会话面板展示概览、PR、Issue 与发布，点击直接新标签打开 GitHub。', requires: ['已登录的 GitHub CLI (gh)'] },
   { slug: 'keep-awake', category: 'sessions', surface: 'Host', summary: 'DSH Host 运行期间阻止 macOS 闲置休眠。', requires: ['macOS'] },
   { slug: 'diagram-preview', category: 'conversation', surface: 'Web', summary: '在对话中渲染 Mermaid、Graphviz、ECharts 和 SVG 图表，支持放大、导出 PNG/SVG 与切回源码。' },
+  { slug: 'live-ui', category: 'conversation', surface: 'Host + Web', summary: '在对话中流式渲染 live-ui 交互代码块（滑块、分步器、计算器、交互 SVG、筛选表格与实时 Diff），由独立 MoeJS（v0.2.0-alpha.5）纯 Go 沙箱执行并附带写作 Skill。' },
   { slug: 'patch-preview', category: 'conversation', surface: 'Web', summary: '在右侧文档预览栏以多文件代码审查视图渲染 .patch 和 .diff 文件，支持行内/并排切换、语法高亮、文件过滤与大补丁渐进渲染，并提供跨插件 PatchViewer 懒加载桥接。' },
   { slug: 'artifacts', category: 'conversation', surface: 'Host + Web', summary: '用叠作 Foldwork 在对话中交付文档、画布和微应用，回看交付版本或连接项目数据。', requires: ['Foldwork 服务'] },
   { slug: 'side-chat', category: 'conversation', surface: 'Host + Web', summary: '复用主会话前缀缓存的临时插问 /btw，自动导出只读 DSH-FS 归档并支持一键引用回主聊草稿。' },

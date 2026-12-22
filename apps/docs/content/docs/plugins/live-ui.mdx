@@ -1,0 +1,33 @@
+---
+title: 实时交互界面
+description: 在对话中流式渲染 live-ui 交互代码块，提供原生风格交互组件、隔离沙箱执行与内置写作 Skill。
+---
+
+<PluginFacts slug="live-ui" />
+
+回复流式输出 ```` ```live-ui ```` 代码块时即可逐步挂载交互控件，无需等待整段输出结束。每个块提供与原生代码块一致的顶栏（**预览 / 源码** 切换、**重置** 状态与 **复制源码**），并内置一份由 Host 自动注册的 `live-ui` 写作 Skill，帮助模型在普通 Markdown、内联交互界面与叠作（Foldwork）之间做克制选择。
+
+## 安装
+
+<InstallCommand slug="live-ui" />
+
+## 使用方式
+
+安装启用后，在回复中输出 ```` ```live-ui ```` 代码块即可渲染。把 `useState(...)` 声明放在代码块顶部，可让先输出的滑块与按钮在后续 JSX 仍在流式生成时即保持可交互；语法尚未闭合或出错时提供内联错误提示并可切回源码查看。
+
+| 类别 | 可用原语 |
+| --- | --- |
+| 布局 | `Stack`、`Row`、`Grid`、`Card`、`Section`、`Divider` |
+| 内容与状态 | `Heading`、`Text`、`Md`、`Badge`、`Metric`、`Callout`、`Progress`、`KV` |
+| 数据与代码 | `Table`（筛选与排序）、`Code`、`Diff` |
+| 交互控件 | `Slider`、`Button`、`Toggle`、`Checkbox`、`Segmented`、`Tabs`、`Select`、`Input` |
+| 流程与图表 | `Stepper`、`Checklist`、`BarChart`、`LineChart`、`Svg` |
+| 宿主桥接 | `FileRef`、`PromptButton`、`CopyButton` |
+
+事件回调支持 `actions.copy`、`actions.openFile` 与 `actions.fillPrompt`。
+
+## 安全与兼容
+
+- **MoeJS 纯 Go 沙箱**：顶层 JS 与 JSX 经 Host 鉴权接口（`POST /live-ui/op`）交由内置的纯 Go `MoeJS v0.2.0-alpha.5` 虚拟机按实例独立执行，默认共享深度冻结内建（`MutableIntrinsics: false`）、原生禁用动态代码求值（`DisableDynamicCode: true`）、16 MiB 内存上限与 250ms 强中断（`RunContext`），虚拟机内无 DOM、无网络、无文件系统、无 Node API；包内已预置 macOS / Linux / Windows 的 arm64 与 x64 二进制，安装无需 Go 环境。
+- **不自动发送**：`actions.fillPrompt` 与 `PromptButton` 只填入输入框草稿，需用户确认后发送，且所有 `actions` 在渲染期间均被沙箱静默阻断。
+- **原版 DSH 完整兼容**：不依赖任何 fork 专有服务。右侧文件栏可用时 `openFile` 直接打开文件，不可用时降级为复制路径；Host 端通过 `ctx.inject(['skills'], ...)` 可选注册 Skill，缺少该服务时不影响对话内渲染。

@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "title": "Live UI",
+    "description": "Render streaming interactive inline UI blocks (live-ui fences) with DSH native primitives inside an isolated sandbox."
+  },
+  "liveUi": {
+    "title": "Live UI",
+    "streaming": "Streaming…",
+    "preview": "Preview",
+    "code": "Code",
+    "reset": "Reset",
+    "copyCode": "Copy source",
+    "copied": "Copied",
+    "copyFailed": "Copy failed",
+    "draftFilled": "Filled into composer draft",
+    "openFileFallback": "File path copied",
+    "renderError": "Unable to render Live UI",
+    "showCode": "View source",
+    "prev": "Previous",
+    "next": "Next",
+    "stepOf": "Step {current} of {total}",
+    "doneOf": "{done} / {total} done",
+    "searchPlaceholder": "Filter rows…",
+    "noRows": "No matching rows",
+    "removed": "Removed",
+    "added": "Added",
+    "before": "Before",
+    "after": "After"
+  }
+}

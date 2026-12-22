@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-43 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
+44 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [在线文档](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -58,6 +58,7 @@
 | 包 | 作用 | 运行位置 |
 |---|---|---|
 | [`dsh-diagram-preview`](packages/diagram-preview) | 在对话中预览 Mermaid、Graphviz、ECharts 和 SVG 图表，支持放大、导出 PNG/SVG 与切回源码。 | Web |
+| [`dsh-live-ui`](packages/live-ui) | 在对话中通过独立 MoeJS（`v0.2.0-alpha.5`）纯 Go 沙箱与 DSH 原生原语流式渲染 ```` ```live-ui ```` 交互界面（滑块、分步器、交互图解、实时对比与表格），流式输出期间即可交互并保持状态。 | Host + Web |
 | [`dsh-patch-preview`](packages/patch-preview) | 在右侧文档预览栏以多文件代码审查视图渲染 `.patch` 和 `.diff` 文件（行内/并排切换、语法高亮、路径过滤、大补丁渐进渲染），并为其他插件暴露共享 `PatchViewer` 懒加载桥接。 | Web |
 | [`dsh-artifacts`](packages/artifacts) | 用叠作 Foldwork 官方 MCP、Skills 或 CLI 创作，在对话中交付作品，按需连接任务和项目数据。 | Host + Web |
 | [`dsh-side-chat`](packages/side-chat) | 在右栏沿用主聊预设独立 `/btw` 追问，自动导出只读归档并按需将引用带回主聊草稿。 | Host + Web |
