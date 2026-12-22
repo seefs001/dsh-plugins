@@ -1658,6 +1658,7 @@ export function apply(ctx, config = {}) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: GITHUB_FETCH_TOOL,
+      host: 'independent',
       description: 'Fetch or force-refresh read-only GitHub repository overview, PR/issue details, diffs, reviews, CI checks/logs, releases, or remote source trees/files into ~/.dsh/ro/github/ and return a summary with file path. Respects configured host allowlist; never mutates GitHub.',
       parameters: {
         type: 'object',

@@ -267,6 +267,7 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
     if (!toolCtx?.tools || typeof toolCtx.tools.register !== 'function') return
     toolCtx.effect(() => toolCtx.tools.register({
       name: HERDR_TOOL_NAME,
+      host: 'independent',
       description: 'Inspect and control persistent local or remote SSH terminals managed by herdr-core (hc). Use this for long-lived dev servers, interactive TUI programs, remote SSH hosts, or checking/replying to blocked background agents. Read-only terminal metadata is also projected at ~/.dsh/ro/herdr/.',
       parameters: {
         type: 'object',

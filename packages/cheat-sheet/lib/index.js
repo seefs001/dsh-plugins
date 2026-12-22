@@ -496,6 +496,7 @@ export async function apply(ctx) {
 
   ctx.tools.register({
     name: 'cheat_sheet',
+    host: 'independent',
     description: 'Read Skill Hub pins, sticky modes, muted skills, workflow recipes, and usage counts, or toggle pin/sticky/mute for a skill. Shared across sessions on this Host.',
     parameters: {
       type: 'object', additionalProperties: false,

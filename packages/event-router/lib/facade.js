@@ -1466,6 +1466,7 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_pulse',
+      host: 'independent',
       description: 'Get a compact, redacted pulse overview of DSH router mode, Chief of Staff desks, active alerts, running workers, unblocked tasks, and recent digest events.',
       parameters: {
         type: 'object',
@@ -1487,6 +1488,7 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_inspect',
+      host: 'independent',
       description: 'Inspect one redacted DSH entity (task, session, artifact, paseo run, or herdr terminal) with its status, dependencies, recent events, and diagnostics.',
       parameters: {
         type: 'object',
@@ -1509,6 +1511,7 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_act',
+      host: 'independent',
       description: 'Execute a controlled DSH action (create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, enqueue_desk_event, emit_notice) with code-level L1/L2/L3 guardrails that convert restricted operations into owner approval proposals.',
       parameters: {
         type: 'object',
@@ -1538,6 +1541,7 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_propose',
+      host: 'independent',
       description: 'Submit an artifact for owner review with an optional Action Card and request a Bark alert. Submission does not grant approval.',
       parameters: {
         type: 'object',
@@ -1585,6 +1589,7 @@ export function createFacade(ctx, router) {
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_notify',
+      host: 'independent',
       description: 'Send a redacted owner-facing conclusion or patrol alert to the DSH notice dock (warning defaults to DSH-only without Bark; critical wakes both DSH and Bark).',
       parameters: {
         type: 'object',

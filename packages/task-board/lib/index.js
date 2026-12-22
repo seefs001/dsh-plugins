@@ -4095,6 +4095,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: READ_TOOL,
+      host: 'independent',
       description: READ_TOOL_DESCRIPTION,
       isConcurrencySafe: () => true,
       parameters: {
@@ -4228,6 +4229,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: WRITE_TOOL,
+      host: 'independent',
       description: WRITE_TOOL_DESCRIPTION,
       parameters: {
         type: 'object',

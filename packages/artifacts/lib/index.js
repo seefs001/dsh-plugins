@@ -111,7 +111,7 @@ export async function apply(ctx) {
 
   function tool(name, description, parameters, handler) {
     ctx.effect(() => ctx.tools.register({
-      name, description, parameters: { type: 'object', additionalProperties: false, ...parameters },
+      name, host: 'independent', description, parameters: { type: 'object', additionalProperties: false, ...parameters },
       output: { schema: { type: 'object' }, render: (_, result) => [{ type: 'text', text: JSON.stringify(result) }] },
       async execute(args, exec) {
         const scope = await contextFor(ctx, exec.agent?.session?.id ?? exec.agent?.id)

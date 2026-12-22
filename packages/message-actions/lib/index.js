@@ -349,6 +349,7 @@ export function apply(ctx, config) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'message_actions',
+    host: 'independent',
     description: 'Generate a cached Wait, what? explanation of one completed reply without replacing it. Fixed explanation prompt, no custom templates. Actions: get_settings; save_settings {provider,model,reasoningEffort?} (empty provider/model follows each original reply); inspect {messageId}; generate {messageId,force?}. Uses the dedicated configured model or the original reply model. Saves settings through the profile config editor; results persist on the Host. The UI does not add tool calls to the conversation; Agent calls use normal tool history.',
     parameters: { type: 'object', properties: {
       action: { type: 'string', enum: ['get_settings', 'save_settings', 'inspect', 'generate'] },

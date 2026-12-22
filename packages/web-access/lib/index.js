@@ -562,6 +562,7 @@ export function toolOf(ctx, b, timeoutMs) {
   const toolName = KINDS[b.kind].tool
   return {
     name: toolName,
+    host: 'independent',
     description: describe(b),
     parameters: b.kind === 'grok' ? grokParameters(b.tools) : OPENAI_PARAMETERS,
     output: {

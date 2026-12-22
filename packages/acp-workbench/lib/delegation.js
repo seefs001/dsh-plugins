@@ -1391,6 +1391,7 @@ export class DelegationHub {
       const registerTool = (spec, timeoutMs = 120_000) => {
         scope.effect(() => scope.tools.register({
           name: spec.name,
+          host: 'independent',
           description: spec.description,
           parameters: spec.parameters,
           output: {

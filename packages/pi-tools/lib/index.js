@@ -4,6 +4,7 @@ import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, personaPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolsGuidePrompt } from './pi.js'
 import { PROMPT_SECTION_ROLES, registerPromptSectionRole } from './prompt-policy.js'
 import { createOperations } from './operations.js'
+import { createRemoteOperations, resolveRemoteCwd, resolveRemoteInputPath } from './exec-host.js'
 import { bashStatus, formatBashOutput } from './bash-diagnostic.js'
 import { describeFileChange, labelImage } from './file-feedback.js'
 import { checkEditBatch } from './edit-preflight.js'
@@ -180,6 +181,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
   const readTracker = executor?.readTracker ?? new ReadTracker()
   return piDefinitions(ctx.workingDirectory.defaultDirectory, config).map(definition => ({
     ...schemaOf(definition),
+    host: definition.name === 'tool_search' ? 'independent' : 'bound',
     isConcurrencySafe: () => ['read', 'ls', 'find', 'grep'].includes(definition.name),
     output: {
       schema: {
@@ -211,10 +213,20 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         if (!executor) throw new Error('Pi execution requires the preset executor')
         result = definition.name === 'codemode' ? await executor.codemode(args, exec) : await executor.search(args, exec)
       } else {
-        const cwd = exec.agent
-          ? await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-          : ctx.workingDirectory.defaultDirectory
-        const operations = createOperations(ctx, exec, cwd, config)
+        const remoteInfo = exec.host ? await resolveRemoteCwd(ctx, exec) : null
+        const cwd = remoteInfo
+          ? remoteInfo.cwd
+          : (exec.agent
+            ? await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+            : ctx.workingDirectory.defaultDirectory)
+        const operations = remoteInfo
+          ? createRemoteOperations(ctx, exec, remoteInfo, config)
+          : createOperations(ctx, exec, cwd, config)
+        const resolveTargetPath = rawPath => remoteInfo
+          ? resolveRemoteInputPath(rawPath, cwd, remoteInfo.platform, remoteInfo.home)
+          : resolveToCwd(rawPath, cwd)
+        const trackerKey = remoteInfo ? `${exec.host.id}:${cwd}` : cwd
+        const trackerPath = targetPath => remoteInfo ? `${exec.host.id}:${targetPath}` : targetPath
         let readBuffer
         let capturedBefore = null
         let capturedBeforeStatus = 'missing'
@@ -229,7 +241,12 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         const bus = getDshFsBus()
         const sessionId = exec.agent?.session?.id
         const runValidatedWrite = async (rawPath, text, origWrite) => {
-          const targetPath = resolveToCwd(rawPath, cwd)
+          const targetPath = resolveTargetPath(rawPath)
+          if (remoteInfo) {
+            await origWrite(targetPath, text)
+            committedFile = { path: targetPath, text, normalized: false }
+            return
+          }
           const canonicalPath = await canonicalizeNearest(targetPath)
           const validation = await bus.validateWrite({
             path: targetPath,
@@ -323,7 +340,10 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         }
         try {
           const tool = definition.name === 'grep' ? definition : createDefinitions(cwd, operations, [definition.name])[0]
-          const input = prepareArguments(tool, args, exec)
+          const rawInput = prepareArguments(tool, args, exec)
+          const input = remoteInfo && typeof rawInput?.path === 'string' && (rawInput.path === '~' || rawInput.path.startsWith('~/') || (remoteInfo.platform === 'win32' && rawInput.path.startsWith('~\\')))
+            ? { ...rawInput, path: resolveTargetPath(rawInput.path) }
+            : rawInput
           if (definition.name === 'edit') editBatch = input.edits
           if (definition.name === 'write' && typeof input.path === 'string') {
             try {
@@ -342,9 +362,9 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               : await tool.execute(exec.callId, input, exec.signal)
           } catch (error) {
             if (exec.signal?.aborted) throw error
-            if (definition.name === 'read' && error?.code === 'ENOENT') {
+            if (definition.name === 'read' && error?.code === 'ENOENT' && !remoteInfo) {
               try {
-                const target = resolveToCwd(input.path, cwd)
+                const target = resolveTargetPath(input.path)
                 const hint = await readTracker.missingReadHint(exec.agent?.session, cwd, target, operations.read.access)
                 if (hint && !exec.signal?.aborted) error.message += `\n${hint}`
               } catch {}
@@ -363,10 +383,10 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             const summary = describeFileChange(commitReceipt?.canonicalPath ?? input.path, committedFile, editBatch, result.details?.diff)
             const text = commitReceipt ? `${summary}\n${formatCommitReceipt(commitReceipt)}` : summary
             result.content = [{ type: 'text', text }]
-            const origTarget = resolveToCwd(input.path, cwd)
+            const origTarget = resolveTargetPath(input.path)
             const target = committedFile.path
-            executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
-            if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
+            executor?.readTracker?.invalidate(exec.agent?.session, trackerPath(origTarget))
+            if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, trackerPath(target))
             file = { path: target, line: result.details?.firstChangedLine ?? 1 }
             const omitWrite = definition.name === 'write' && capturedBeforeStatus !== 'ok' && capturedBeforeStatus !== 'missing'
             const omitEdit = definition.name === 'edit' && capturedBefore === null && committedFile.text.length > MAX_DIFF_SNAPSHOT_CHARS
@@ -382,14 +402,14 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           } else if (definition.name === 'read' && result.structuredContent?.type === 'image') {
             labelImage(result, input.path)
           } else if (definition.name === 'read' && typeof input.path === 'string') {
-            const target = resolveToCwd(input.path, cwd)
+            const target = resolveTargetPath(input.path)
             const offset = Number.isInteger(input.offset) && input.offset >= 1 ? input.offset : 1
             file = { path: target, line: offset }
             const text = result.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
             meta = readLinesMeta(target, readBuffer, text, offset, input.limit, result.details?.truncation) ?? { path: target }
             if (!result.isError) {
               const repeatHit = executor?.readTracker?.observeRead(exec.agent?.session, {
-                path: target,
+                path: trackerPath(target),
                 displayPath: input.path,
                 offset,
                 limit: input.limit,
@@ -425,8 +445,8 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           } else if ((definition.name === 'find' || definition.name === 'ls') && Array.isArray(capturedPaths)) {
             const limit = result.details?.truncation?.outputLines ?? result.details?.resultLimitReached
             const paths = limit === undefined ? capturedPaths : capturedPaths.slice(0, limit)
-            if (definition.name === 'find' && !result.isError) {
-              readTracker.observeFind(exec.agent?.session, cwd, findBasePath, paths)
+            if (definition.name === 'find' && !result.isError && !remoteInfo) {
+              readTracker.observeFind(exec.agent?.session, trackerKey, findBasePath, paths)
             }
             meta = {
               shape: 'paths',
@@ -644,7 +664,11 @@ export async function apply(ctx, rawConfig = {}) {
       const pipeline = executor.nestedPipeline
       const prepared = await pipeline.prepare({
         ...input, agent, toolStep, rootCallId: parent.rootCallId ?? parent.callId,
-        parent: { token: parent.token, environment: parent.environment },
+        parent: {
+          token: parent.token,
+          environment: parent.environment,
+          ...(parent.host !== undefined ? { host: parent.host } : {}),
+        },
       })
       const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
       return pipeline.complete(prepared.exec, outcome)
@@ -729,10 +753,14 @@ export async function apply(ctx, rawConfig = {}) {
     interpolate: false,
     text: ({ session, scope, toolStep }) => {
       if (isAcpContext(session, scope, loadout, toolStep)) return ''
-      const cwd = session ? ctx.workingDirectory.get(session) : ctx.workingDirectory.defaultDirectory
+      const currentSession = session ?? scope?.session
+      if (currentSession && typeof ctx.workingDirectory.host === 'function' && ctx.workingDirectory.host(currentSession)) {
+        return ''
+      }
+      const cwd = currentSession ? ctx.workingDirectory.get(currentSession) : ctx.workingDirectory.defaultDirectory
       const mainRepoRoot = peekMainRepoRoot(cwd)
       return formatDshFsIndex({
-        sessionId: session?.id,
+        sessionId: currentSession?.id,
         cwd,
         mainRepoRoot,
         includeCodemodeNote: Boolean(config.codemode && loadout.enabled('codemode', scope, toolStep)),

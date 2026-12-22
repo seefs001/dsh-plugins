@@ -167,6 +167,7 @@ export function apply(ctx) {
   ctx.inject(['tools'], toolCtx => {
     toolCtx.effect(() => toolCtx.tools.register({
       name: TOOL_NAME,
+      host: 'independent',
       description: TOOL_DESCRIPTION,
       parameters: {
         type: 'object',

@@ -783,7 +783,7 @@ export function attachDshFsHostRuntime(ctx) {
       }
       bus.hostRuntime.guardOwner = ownerToken
       scope.on('tools/pre-execute', async (exec, next) => {
-        if (!exec || !WRITE_TOOL_NAMES.has(exec.name)) return next()
+        if (!exec || exec.host || !WRITE_TOOL_NAMES.has(exec.name)) return next()
         const rawPaths = extractWritePaths(exec.name, exec.arguments)
         if (rawPaths.length === 0) return next()
         const wd = scope.get?.('workingDirectory')

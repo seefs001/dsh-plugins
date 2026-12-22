@@ -164,6 +164,7 @@ export function apply(ctx) {
   ctx.inject(['tools'], toolCtx => {
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'title_model',
+      host: 'independent',
       description: 'Read or set the model used by active native session title generators.',
       parameters: {
         type: 'object',

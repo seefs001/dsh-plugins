@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path'
 import { Minimatch } from 'minimatch'
 import { createInterface } from 'node:readline'
 import { DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, formatSize, relativizeFindResultPath, truncateHead, truncateLine } from './pi.js'
@@ -42,7 +42,7 @@ export async function runLines(ctx, command, args, cwd, signal, policy, onLine) 
   }
 }
 
-export async function findPaths(ops, pattern, root, limit) {
+export async function findPaths(ops, pattern, root, limit, platform = process.platform) {
   const args = ['--color=never', '--hidden']
   let insideGit = false
   for (let current = root; ; current = dirname(current)) {
@@ -50,7 +50,7 @@ export async function findPaths(ops, pattern, root, limit) {
     if (dirname(current) === current) break
   }
   if (!insideGit) args.push('--no-require-git')
-  const windows = process.platform === 'win32'
+  const windows = platform === 'win32'
   let glob = (windows ? pattern.replaceAll('\\', '/') : pattern).replace(/^(?:\.\/)+/, '')
   const pathGlob = glob.includes('/')
   const anchored = pathGlob && !isAbsolute(glob)
@@ -73,14 +73,18 @@ export async function findPaths(ops, pattern, root, limit) {
     args.push('--', glob, root)
   }
   const paths = []
+  const pathMod = platform === 'win32' ? win32 : posix
   const result = await ops.lines('fd', args, line => {
     if (!line) return
-    const path = relativizeFindResultPath(line, root)
-    if (matcher && !matcher.match(anchored ? path : line)) return
+    const cleaned = line.startsWith('./') ? line.slice(2) : line
+    const path = relativizeFindResultPath(cleaned, root, pathMod)
+    if (matcher && !matcher.match(anchored ? path : cleaned)) return
     paths.push(path)
-    if (matcher && paths.length >= limit) return false
+    if (paths.length >= limit) return false
   })
-  if (result.exitCode !== 0 && paths.length === 0) throw new Error(result.stderr || `fd exited with code ${result.exitCode}`)
+  if (result.exitCode !== 0 && result.exitCode !== 1 && paths.length === 0) {
+    throw new Error(result.stderr || `fd exited with code ${result.exitCode}`)
+  }
   return paths
 }
 
@@ -110,6 +114,7 @@ export async function runGrep(args, ops) {
   let matchLimitReached = false
   let lastFile
   let trailingEnd = 0
+  const pathMod = ops.platform === 'win32' ? win32 : (ops.platform ? posix : { relative, resolve, basename })
   const result = await ops.lines('rg', argv, line => {
     let event
     try { event = JSON.parse(line) } catch { return }
@@ -122,14 +127,14 @@ export async function runGrep(args, ops) {
     const withinLimit = count < limit
     const trailing = file === lastFile && number <= trailingEnd
     if (withinLimit || trailing) {
-      const path = directory ? relative(root, resolve(root, file)) : ''
-      const label = path && !path.startsWith('..') ? path.replaceAll('\\', '/') : basename(file)
+      const path = directory ? pathMod.relative(root, pathMod.resolve(root, file)) : ''
+      const label = path && !path.startsWith('..') ? path.replaceAll('\\', '/') : pathMod.basename(file)
       const value = truncateLine(rgText(event.data.lines).replace(/\r?\n?$/, ''))
       const sep = withinLimit && match ? ':' : '-'
       const row = `${label}${sep}${number}${sep} ${value.text}`
       if (totalBytes - 1 <= DEFAULT_MAX_BYTES) output.push(row)
       if (withinLimit && match) {
-        const groupPath = directory ? resolve(root, file) : root
+        const groupPath = directory ? pathMod.resolve(root, file) : root
         let group = fileGroups.get(groupPath)
         if (!group) {
           group = { path: groupPath, matches: [] }

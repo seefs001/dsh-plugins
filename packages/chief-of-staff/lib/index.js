@@ -6156,6 +6156,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_overview',
+      host: 'independent',
       description: 'Read live radar scoped strictly to the current Chief of Staff desk: needs-attention items, unblocked todo tasks, running workers, idle-started tasks, ready items, unconsumed inbox delta, peer desks (peers[]), associated host schedules (schedules[]), declarative loops (loops[] with playbook & mode & autoShift), due routines, retro candidates, and desk Wiki index.',
       isConcurrencySafe: () => true,
       parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -6172,6 +6173,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_dispatch',
+      host: 'independent',
       description: 'Dispatch a task-bound Kanban worker for deliverable changes, verifications, fault/bug root-cause analysis, repo source research, UI/interaction/architecture design, or cross-tool/multi-config/host resource inventory from the current Chief of Staff desk (routed to project or desk cwd with logical desk ownership across shifts). Never substitute dsh_agents (spawn_agent) for these workloads; pass concise context pointers in brief rather than pasting full docs.',
       parameters: {
         type: 'object',
@@ -6262,6 +6264,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_steer',
+      host: 'independent',
       description: 'Steer, follow up with, or immediately interrupt a dispatched worker session whitelisted in the current Chief of Staff desk (behavior: followup, steer, or interrupt; omit message with interrupt for pure abort).',
       parameters: {
         type: 'object',
@@ -6305,6 +6308,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_shift',
+      host: 'independent',
       description: 'Rotate the current Chief of Staff desk to a fresh clean session while handing over all in-flight dispatched workers and carrying concise desk digest + Wiki index pointer.',
       parameters: {
         type: 'object',
@@ -6340,6 +6344,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_wiki',
+      host: 'independent',
       description: 'Read, ingest dated/commit-cited claims, or apply host-validated tidy-up plans to the current desk isolated Wiki.',
       parameters: {
         type: 'object',
@@ -6385,6 +6390,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_worker_inspect',
+      host: 'independent',
       description: 'Read-only inspection of a dispatched worker session in the current Chief of Staff desk (whitelisted by dispatches.json): returns recent DSH event summaries, phase/tool call counts, runtime state, and ACP lastError/lifecycle reason.',
       isConcurrencySafe: () => true,
       parameters: {
@@ -6408,6 +6414,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_artifact',
+      host: 'independent',
       description: 'Submit a Markdown decision brief for owner review in Foldwork and optionally link it to a task. Returns the artifact ID, URL, revision and review status. Requires dsh-artifacts.',
       parameters: {
         type: 'object',
@@ -6432,6 +6439,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_desk_send',
+      host: 'independent',
       description: 'Send a controlled cross-desk message to a peer Chief of Staff desk (handoff, consult, reply, escalation, or fyi) with server-derived sender identity, hop <= 2 cap, untrusted ~~~text cos-desk-mail fencing, pair wake quota, and silent-by-default delivery.',
       parameters: {
         type: 'object',

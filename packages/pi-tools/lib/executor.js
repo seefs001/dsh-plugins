@@ -61,7 +61,11 @@ class NestedCalls {
       name, arguments: normalizedArgs,
       callId: `${this.parent.callId}/${++this.nextId}`,
       rootCallId: this.parent.rootCallId ?? this.parent.callId,
-      parent: { token: this.parent.token, environment: this.parent.environment },
+      parent: {
+        token: this.parent.token,
+        environment: this.parent.environment,
+        ...(this.parent.host !== undefined ? { host: this.parent.host } : {}),
+      },
       agent: this.parent.agent,
       toolStep: this.parent.toolStep,
       signal: options.signal ? AbortSignal.any([this.parent.signal, options.signal]) : this.parent.signal,

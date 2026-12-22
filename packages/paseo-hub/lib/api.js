@@ -1097,6 +1097,7 @@ export function registerPaseoSyncTool(ctx, api, ready, fsStore = null) {
   const store = fsStore ?? api.fsStore ?? createPaseoFsStore({ logger: ctx.logger })
   ctx.effect(() => ctx.tools.register({
     name: 'paseo_sync',
+    host: 'independent',
     description: 'Manage remote Paseo Hub via GitOps files in ~/.dsh/fs/paseo/ (status, check, pull, validate, apply, dispatch, rotate-webhook-secret). Edit triggers/<name>.yaml or projects/<slug>/.paseo/ locally, then validate and apply by path; apply and rotate-webhook-secret require toolWrites and approval.',
     parameters: {
       type: 'object',
@@ -1159,6 +1160,7 @@ export function registerApiTools(ctx, api, ready, fsStore = null) {
     const keys = write ? ['action', 'triggerId', 'yaml', 'expectedRevisionId', 'projectSlug', 'files', 'trigger', 'actor', 'deliveryKey', 'expectedVersionId', 'input'] : ['action', 'query', 'cursor', 'page', 'pageSize', 'name', 'triggerRunId', 'yaml', 'projectSlug', 'files']
     ctx.effect(() => ctx.tools.register({
       name: write ? 'paseo_hub_write' : 'paseo_hub',
+      host: 'independent',
       description: write
         ? 'Install a Paseo Hub trigger (supports expectedRevisionId) or legacy configuration, rotate a webhook secret, or dispatch a manual run. Requires agent writes enabled in Paseo Hub → Hub API. Validate before installing; check Hub before retrying ambiguous writes.'
         : 'Read-only Paseo Hub organization API queries and validation (status, check, projects, triggers, get-trigger, trigger-schema, run-journal, resources, setup-resources, validate-trigger, validate-configuration).',
