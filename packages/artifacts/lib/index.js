@@ -1,7 +1,7 @@
 import { registerSkills } from './skills.js'
 import { connect, trustedOrigin } from './mcp.js'
-import { attach, contextFor, links } from './links.js'
-import { snapshot, sourcePattern } from './sources.js'
+import { attach, contextFor, enrichContext, links } from './links.js'
+import { isServerSnapshotKey, snapshot, sourcePattern } from './sources.js'
 import { decisions } from './decisions.js'
 
 export const inject = ['commands', 'webServer', 'connection', 'agents', 'storageDomain', 'sessionQuery', 'tools', 'skills']
@@ -61,18 +61,33 @@ function routes(ctx, info) {
 
 export async function apply(ctx) {
   const origin = trustedOrigin(process.env.SEEFS_ARTIFACTS_ORIGIN || process.env.SEEFS_ARTIFACTS_URL || 'http://127.0.0.1:3173')
-  const mcp = connect(ctx, origin)
   const history = await links(ctx, origin)
+  const mcp = connect(ctx, origin, { onSubmitted: event => history.markSubmitted(event) })
   registerSkills(ctx)
   ctx.effect(() => ctx.commands.register({
     definitionId: 'dsh-artifacts/open', name: 'artifact', description: '打开交付记录或指定作品',
     input: { hint: '作品 ID 或链接（可选）' }, recordInput: false, handler: ({ rawInput }) => open(origin, rawInput),
   }))
   routes(ctx, async ({ action, sessionId, id, key }) => {
-    const scope = sessionId && await contextFor(ctx, sessionId)
-    const items = scope ? await history.list(scope) : []
-    if (action === 'info') return { origin, connected: mcp.connected(), items }
-    if (action === 'snapshot' && items.find(row => row.id === id)?.sources?.includes(key)) {
+    if (action === 'info') {
+      const scope = await contextFor(ctx, sessionId, { lenient: true })
+      const [session, project, recent] = await Promise.all([
+        history.listRows(scope, 'session'),
+        history.listRows(scope, 'project'),
+        history.listRows(scope, 'recent'),
+      ])
+      const enriched = await enrichContext(ctx, scope, { session, project, recent })
+      const mcpStatus = mcp.status()
+      return {
+        origin,
+        connected: mcpStatus.connected,
+        mcp: mcpStatus,
+        cwd: scope.cwd,
+        ...enriched,
+      }
+    }
+    if (action === 'snapshot' && valid.test(id) && isServerSnapshotKey(key)) {
+      const scope = await contextFor(ctx, sessionId)
       return snapshot(ctx, scope, key)
     }
     throw new Error('Unknown action or undeclared data source')

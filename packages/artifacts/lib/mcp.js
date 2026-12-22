@@ -42,26 +42,69 @@ function unpack(result) {
   return JSON.parse(blocks?.find(b => b.type === 'text')?.text)
 }
 
-export function connect(ctx, origin) {
+export function connect(ctx, origin, { onSubmitted } = {}) {
   const token = process.env.SEEFS_ARTIFACTS_TOKEN?.trim()
+  const hasExplicitEnv = Boolean(token || process.env.SEEFS_ARTIFACTS_URL || process.env.SEEFS_ARTIFACTS_ORIGIN)
   const endpoint = process.env.SEEFS_ARTIFACTS_URL || origin
   const url = trustedOrigin(endpoint) + '/mcp'
+  let registeredByUs = false
+  let hasAccountEntry = false
+
   ctx.inject(['mcpManager'], scope => {
     if (scope.mcpManager.list().some(row => row.name === server)) return
-    if (!token && !process.env.SEEFS_ARTIFACTS_URL && !process.env.SEEFS_ARTIFACTS_ORIGIN) return
-    scope.effect(() => scope.mcpManager.register(server, {
-      transport: 'streamable-http', url,
-      ...(token ? { headers: { Authorization: 'Bearer ' + token } } : {
-        oauth: { credentialKey: 'mcp-client/seefs-artifacts', scope: 'mcp artifact:read artifact:write offline_access' },
-      }),
-    }))
+    if (!hasExplicitEnv) return
+    registeredByUs = true
+    scope.effect(() => {
+      const dispose = scope.mcpManager.register(server, {
+        transport: 'streamable-http', url,
+        ...(token ? { headers: { Authorization: 'Bearer ' + token } } : {
+          oauth: { credentialKey: 'mcp-client/seefs-artifacts', scope: 'mcp artifact:read artifact:write offline_access' },
+        }),
+      })
+      return () => {
+        registeredByUs = false
+        dispose?.()
+      }
+    })
     if (!token) scope.inject(['mcpAccounts'], account => {
-      account.effect(() => account.mcpAccounts.register({ server, packageName: 'dsh-artifacts', copy: accountCopy }))
+      account.effect(() => {
+        hasAccountEntry = true
+        const dispose = account.mcpAccounts.register({ server, packageName: 'dsh-artifacts', copy: accountCopy })
+        return () => {
+          hasAccountEntry = false
+          dispose?.()
+        }
+      })
     })
   })
 
   const toolName = name => 'mcp__' + server + '__' + name
-  const connected = () => Boolean(ctx.tools.get(toolName('entity_query')))
+  const managedEntry = () => ctx.get('mcpManager')?.list?.()?.find(row => row.name === server) ?? null
+  const connected = () => {
+    const entry = managedEntry()
+    if (entry?.status?.state === 'connected') return true
+    return Boolean(ctx.tools.get(toolName('entity_query')))
+  }
+  const status = () => {
+    const entry = managedEntry()
+    const isConnected = connected()
+    const rawState = entry?.status?.state || (isConnected ? 'connected' : (hasExplicitEnv ? 'disconnected' : 'unconfigured'))
+    const authPhase = entry?.authorization?.phase || null
+    const needsAuth = !isConnected && Boolean(
+      authPhase ||
+      rawState === 'auth-required' ||
+      (registeredByUs && !token && rawState !== 'connecting'),
+    )
+    return {
+      configured: Boolean(hasExplicitEnv || entry),
+      connected: isConnected,
+      state: isConnected ? 'connected' : rawState,
+      authMode: token ? 'token' : (registeredByUs ? 'oauth' : (entry ? 'external' : 'none')),
+      needsAuth,
+      hasAccountEntry,
+    }
+  }
+
   ctx.on('tools/result', (exec, result) => {
     if (result.isError || exec.name !== toolName('review_dispatch') || exec.arguments?.action !== 'submit') return
     let review
@@ -69,9 +112,11 @@ export function connect(ctx, origin) {
     const { spaceId, txId, rev, submission } = review
     if (spaceId !== exec.arguments.spaceId || txId !== exec.arguments.txId ||
         submission?.status !== 'submitted' || review.reviewStatus !== 'in-review') return
-    ctx.emit('artifacts/submitted', {
+    const event = {
       artifactId: spaceId, title: submission.title, rev, sessionId: exec.agent?.session?.id,
-    })
+    }
+    if (typeof onSubmitted === 'function') void Promise.resolve(onSubmitted(event)).catch(() => {})
+    ctx.emit('artifacts/submitted', event)
   }, { global: true })
 
   async function call(name, args, signal, parent) {
@@ -94,5 +139,5 @@ export function connect(ctx, origin) {
     return unpack(result)
   }
 
-  return { connected, call }
+  return { connected, status, call }
 }

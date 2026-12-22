@@ -4,6 +4,17 @@ const dataFiles = ['agents', 'github', 'pulse', 'board']
 export const sourcePattern = '^(project\\.(tasks|sessions|schedules|git)|file:workspace://(dsh/(' +
   dataFiles.join('|') + ')\\.json|[a-zA-Z0-9_ -][a-zA-Z0-9_. -]{0,119}\\.(json|csv|txt|md))|glob:workspace://\\*\\.(json|csv|txt|md))$'
 
+const SERVER_SNAPSHOT_KEYS = new Set([
+  'project.tasks',
+  'file:workspace://dsh/agents.json',
+  'file:workspace://dsh/pulse.json',
+  'file:workspace://dsh/board.json',
+])
+
+export function isServerSnapshotKey(key) {
+  return typeof key === 'string' && SERVER_SNAPSHOT_KEYS.has(key)
+}
+
 export async function snapshot(ctx, scope, key) {
   if (key === 'file:workspace://dsh/agents.json') {
     return ctx.agents.list()

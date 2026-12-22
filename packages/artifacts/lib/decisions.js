@@ -52,8 +52,10 @@ export function decisions(ctx, { mcp, origin, history }) {
     }
     if (sessionId) {
       try {
-        const { id, url, rev } = item
-        await history.save(await contextFor(ctx, sessionId), { id, url, title, rev, ...(linked ? { taskId: linked.id } : {}) })
+        const { id, url, rev, reviewStatus } = item
+        await history.save(await contextFor(ctx, sessionId), {
+          id, url, title, rev, reviewStatus, ...(linked ? { taskId: linked.id } : {}),
+        })
       } catch (error) { ctx.logger.warn('Artifact %s submitted, delivery failed: %s', item.id, error.message) }
     }
     return { ...item, linked }

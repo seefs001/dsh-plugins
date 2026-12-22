@@ -1,10 +1,19 @@
-import { isAbsolute } from 'node:path'
+import { basename, isAbsolute } from 'node:path'
 
-export async function contextFor(ctx, sessionId) {
-  if (!sessionId) throw new Error('A DSH session is required')
+export async function contextFor(ctx, sessionId, { lenient = false } = {}) {
+  if (!sessionId) {
+    if (lenient) return { sessionId: '', cwd: '' }
+    throw new Error('A DSH session is required')
+  }
   const session = ctx.get('sessions')?.get(sessionId)
   const live = session && (ctx.get('workingDirectory')?.get(session) || session.header?.cwd)
-  const record = live ? null : await ctx.sessionQuery.readSession(sessionId)
+  let record = null
+  if (!live) {
+    try { record = await ctx.sessionQuery.readSession(sessionId) }
+    catch (error) {
+      if (!lenient) throw error
+    }
+  }
   const change = record?.events?.findLast(event => event.type === 'workspace-root/change')
   const cwd = live || (change ? change.data?.cwd : record?.session?.cwd)
   const boundary = session && ctx.agents.turnBoundaryOf(session)
@@ -19,12 +28,22 @@ export function board(ctx) {
   return ctx.get('taskBoard') ?? globalThis[Symbol.for('dsh-plugins.task-board.v1')]
 }
 
-export async function projectBoard(ctx, { cwd }) {
-  const state = await board(ctx)?.getState()
-  const project = state?.projects.filter(p => p.cwd && (cwd === p.cwd || cwd.startsWith(p.cwd + '/')))
+export async function findProjectBoard(ctx, cwd) {
+  if (!cwd) return null
+  const tb = board(ctx)
+  if (!tb) return null
+  let state
+  try { state = await tb.getState() } catch { return null }
+  const project = state?.projects?.filter(p => p.cwd && (cwd === p.cwd || cwd.startsWith(p.cwd + '/')))
     .toSorted((a, b) => b.cwd.length - a.cwd.length)[0]
-  if (!project) throw new Error('No matching Task Board project in this session')
+  if (!project) return null
   return { project, tasks: state.tasks.filter(t => t.projectId === project.id), stages: state.stages }
+}
+
+export async function projectBoard(ctx, { cwd }) {
+  const match = await findProjectBoard(ctx, cwd)
+  if (!match) throw new Error('No matching Task Board project in this session')
+  return match
 }
 
 export async function attach(ctx, scope, { taskId, id, title }) {
@@ -32,6 +51,65 @@ export async function attach(ctx, scope, { taskId, id, title }) {
   if (!tasks.some(t => t.id === taskId)) throw new Error('Use a Task Board task ID from this project')
   await board(ctx).runOp({ action: 'link_resource', taskId, kind: 'artifact', ref: id, title },
     { author: 'agent', sessionId: scope.sessionId })
+}
+
+export async function enrichContext(ctx, scope, lists) {
+  const tb = board(ctx)
+  let state = null
+  if (tb) {
+    try { state = await tb.getState() } catch {}
+  }
+  const tasksById = new Map()
+  const stagesById = new Map()
+  const projectsById = new Map()
+  if (state) {
+    for (const s of state.stages || []) stagesById.set(s.id, s)
+    for (const p of state.projects || []) projectsById.set(p.id, p)
+    for (const t of state.tasks || []) {
+      const stage = stagesById.get(t.statusId)
+      const project = projectsById.get(t.projectId)
+      const identifier = t.identifier || (project?.key && Number.isSafeInteger(t.number) ? project.key + '-' + t.number : null)
+      tasksById.set(t.id, {
+        id: t.id,
+        title: t.title,
+        ...(identifier ? { identifier } : {}),
+        ...(stage?.category ? { statusCategory: stage.category } : {}),
+      })
+    }
+  }
+  const matchedProject = scope?.cwd && state?.projects
+    ? state.projects.filter(p => p.cwd && (scope.cwd === p.cwd || scope.cwd.startsWith(p.cwd + '/')))
+      .toSorted((a, b) => b.cwd.length - a.cwd.length)[0] ?? null
+    : null
+  const sessions = ctx.get('sessions')
+  const sessionTitleOf = sid => {
+    if (!sid || !sessions) return null
+    const live = sessions.get?.(sid)
+    const title = live?.projections?.values?.title || live?.header?.title || null
+    return typeof title === 'string' && title.trim() ? title.trim() : null
+  }
+  const decorate = rows => rows.map(({ item, cwd }) => {
+    const task = item.taskId ? tasksById.get(item.taskId) ?? null : null
+    const sessionTitle = sessionTitleOf(item.sessionId)
+    const projectName = cwd ? basename(cwd) : ''
+    return {
+      ...item,
+      ...(cwd ? { cwd } : {}),
+      ...(projectName ? { projectName } : {}),
+      ...(sessionTitle ? { sessionTitle } : {}),
+      ...(task ? { task } : {}),
+    }
+  })
+  return {
+    items: decorate(lists.session),
+    projectItems: decorate(lists.project),
+    recentItems: decorate(lists.recent),
+    capabilities: {
+      taskBoard: Boolean(tb),
+      taskBoardProject: matchedProject ? { id: matchedProject.id, name: matchedProject.name } : null,
+      eventRouter: Boolean(ctx.get('eventRouter')),
+    },
+  }
 }
 
 function parse(value) {
@@ -61,27 +139,52 @@ export async function links(ctx, origin) {
     } },
   })
   let tail = Promise.resolve()
-  async function list(scope, project = false) {
+
+  async function listRows(scope, mode = 'session') {
     await tail
-    return domain.global.get()
-      .filter(row => row.origin === origin && row.cwd === scope.cwd &&
-        (row.sessionId === scope.sessionId || (project && scope.cwd)))
-      .map(({ item }) => item)
+    const all = domain.global.get().filter(row => row.origin === origin)
+    if (mode === 'recent') return all.slice(0, 120)
+    if (!scope) return []
+    if (mode === 'project') {
+      if (!scope.cwd) return scope.sessionId ? all.filter(row => row.sessionId === scope.sessionId).slice(0, 120) : []
+      return all.filter(row => row.cwd === scope.cwd).slice(0, 120)
+    }
+    if (!scope.sessionId) return []
+    return all.filter(row => row.sessionId === scope.sessionId && (!scope.cwd || row.cwd === scope.cwd))
   }
+
+  async function list(scope, project = false) {
+    const mode = project === true ? 'project' : (typeof project === 'string' ? project : 'session')
+    return (await listRows(scope, mode)).map(({ item }) => item)
+  }
+
   function save({ sessionId, cwd, turn }, input) {
     const write = tail.then(async () => {
       const { global } = domain
       const rows = global.get()
       const match = row => row.origin === origin && row.sessionId === sessionId && row.cwd === cwd && row.item.id === input.id
       const last = rows.find(match)?.item
+      const carried = last ? {
+        ...(last.title ? { title: last.title } : {}),
+        ...(last.taskId ? { taskId: last.taskId } : {}),
+        ...(last.sources ? { sources: last.sources } : {}),
+        ...(last.mode ? { mode: last.mode } : {}),
+        ...(last.reviewStatus && input.rev === last.rev ? { reviewStatus: last.reviewStatus } : {}),
+      } : {}
       const item = {
-        ...last, ...input, sessionId, updatedAt: Math.max(Date.now(), (last?.updatedAt ?? 0) + 1),
+        ...carried,
+        ...input,
+        sessionId,
+        updatedAt: Math.max(Date.now(), (last?.updatedAt ?? 0) + 1),
         ...(turn == null ? {} : { turn }),
-        ...(input.title === input.id && last ? { title: last.title } : {}),
+        ...(input.title === input.id && last?.title ? { title: last.title } : {}),
       }
       if (turn == null) delete item.turn
       if (input.rev == null) delete item.rev
-      if (turn != null && last?.turn === turn && last.rev > input.rev) return last
+      if (Array.isArray(input.sources) && input.sources.length === 0) delete item.sources
+      if (turn != null && last?.turn === turn && Number.isSafeInteger(last.rev) && Number.isSafeInteger(input.rev) && last.rev > input.rev) {
+        return last
+      }
       const keep = rows.filter(row => !match(row) || row.item.turn !== item.turn)
       await global.set([{ sessionId, cwd, origin, item }, ...keep].slice(0, 2000))
       return item
@@ -89,5 +192,32 @@ export async function links(ctx, origin) {
     tail = write.catch(() => {})
     return write
   }
-  return { list, save }
+
+  function markSubmitted({ artifactId, title, rev, sessionId }) {
+    if (!artifactId) return Promise.resolve()
+    const write = tail.then(async () => {
+      const { global } = domain
+      const rows = global.get()
+      let changed = false
+      const next = rows.map(row => {
+        if (row.origin !== origin || row.item.id !== artifactId) return row
+        if (sessionId && row.sessionId !== sessionId) return row
+        if (row.item.reviewStatus === 'in-review' && (!rev || row.item.rev === rev)) return row
+        changed = true
+        return {
+          ...row,
+          item: {
+            ...row.item,
+            ...(title && row.item.title === row.item.id ? { title } : {}),
+            reviewStatus: 'in-review',
+          },
+        }
+      })
+      if (changed) await global.set(next)
+    })
+    tail = write.catch(() => {})
+    return write
+  }
+
+  return { list, listRows, save, markSubmitted }
 }
