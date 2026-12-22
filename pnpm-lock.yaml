@@ -76,6 +76,15 @@ importers:
 
   packages/chief-of-staff: {}
 
+  packages/compute:
+    dependencies:
+      '@computesdk/agent37':
+        specifier: 0.1.33
+        version: 0.1.33
+      computesdk:
+        specifier: 4.2.0
+        version: 4.2.0
+
   packages/config-backup: {}
 
   packages/diagram-preview:
@@ -328,6 +337,14 @@ packages:
     resolution: {integrity: sha512-v+oN26xP4YIlQsbQ/CbTH1WG5m/l/DjKKZNy/Kp3f/AFvbgt7Em/D0FeMM3O2hX0YzeN2M16W8lOpyhIkfCBcQ==}
     engines: {node: '>=6.9.0'}
 
+  '@benchsdk/api@0.11.3':
+    resolution: {integrity: sha512-zmfPO/kRWq3kxwAiI0QObHUmd2EIzR9U5CrgSeiRiGUZNOeqo94AmACFtVUGFuDAX+qbFz6PyLDkiNSpskE5FA==}
+    engines: {node: '>=18.0.0'}
+
+  '@benchsdk/cli@0.9.5':
+    resolution: {integrity: sha512-8k9dNtKmyb/AAnlUx47TKerwvJJb5mtpw+jywO3PsjgwZZdDJZ77thi2aLi8tbyoHSbmara/B2xidzDjNjco/w==}
+    engines: {node: '>=18.0.0'}
+
   '@braintree/sanitize-url@7.1.2':
     resolution: {integrity: sha512-jigsZK+sMF/cuiB7sERuo9V7N9jx+dhmHHnQyDSVdpZwVutaBu7WvNYqMDLSgFgfB30n452TP3vjDAvFC973mA==}
 
@@ -345,6 +362,15 @@ packages:
 
   '@chevrotain/utils@13.2.0':
     resolution: {integrity: sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q==}
+
+  '@computesdk/agent37@0.1.33':
+    resolution: {integrity: sha512-Oq87V7V1QoU1D56WoWKoPCL1qbsJ8wzOj10PAvtjaDcxh/NUWvAx7Gp4Q+LAUV8WaRqdbcFi1Qm6csldgcuRjA==}
+
+  '@computesdk/cmd@0.4.3':
+    resolution: {integrity: sha512-zmZL/rS3897aPnoBRWO/CB1eQLicV+1toqkp4+fgyzhg7cZSCALSgd/nfzG1dUlf8zKr3WcSdq8TxnSckNoyzg==}
+
+  '@computesdk/provider@2.1.47':
+    resolution: {integrity: sha512-gmZRfJDCkXeSN5DacP52c00dnFhSoyh2vciS/8bTOfxo/1HLJTwdGnH7dgeO31pk0KZgn4ymGOxI4NVK1jnK6w==}
 
   '@earendil-works/pi-agent-core@1.11.0':
     resolution: {integrity: sha512-boAyTmukKuMKiLKhwI23OOiJhADYvlEW7S+hgvZwuSUTwjeBQnuYvfGS6thK02ea5aT9jG3/qX2VEZWhfGKa0A==}
@@ -1989,6 +2015,9 @@ packages:
   compute-scroll-into-view@3.1.1:
     resolution: {integrity: sha512-VRhuHOLoKYOy4UbilLbUzbYg93XLjv2PncJC50EuTWPA3gaja1UjBsUP/D/9/juV3vQFr6XBEzn9KCAHdUvOHw==}
 
+  computesdk@4.2.0:
+    resolution: {integrity: sha512-imFVQaoG69+T/0fkbL0KHQJIFy8oiAGfjmXoDmMrxM0pgtoSR+UOHb3YquFomse/l65Vs05mlhlM61p36ma44w==}
+
   cose-base@1.0.3:
     resolution: {integrity: sha512-s9whTXInMSgAp/NVXVNuVxVKzGH2qck3aQlVHxDCdAEPgtMKwc4Wq6/QKhgdEdgbLSi9rBTAcPoRa6JpiG4ksg==}
 
@@ -2154,6 +2183,11 @@ packages:
   d3@7.9.2:
     resolution: {integrity: sha512-ZKb/mONPVKzaO5UlcWcwN8bS4ezvQaYu+bsou+XgNABdGC800kwH651ADTbbTxMPHW13UlvbQafdmJQDk1w7Mg==}
     engines: {node: '>=12'}
+
+  daemond@0.1.12:
+    resolution: {integrity: sha512-/4rKyzDYvsqpXW1olTsu9tw98q5Cl1QpQpNoUJzI30e5sbrvVTC7q2Xzg1AwCmPb/pZcWgGWppdh1Tzc3xzixA==}
+    engines: {node: '>=22.0.0'}
+    os: [linux, darwin]
 
   dagre-d3-es@7.0.14:
     resolution: {integrity: sha512-P4rFMVq9ESWqmOgK+dlXvOtLwYg0i7u0HBGJER0LZDJT2VHIPAMZ/riPxqJceWMStH5+E61QxFra9kIS3AqdMg==}
@@ -3340,6 +3374,10 @@ packages:
   undici-types@6.21.0:
     resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
 
+  undici@7.30.5:
+    resolution: {integrity: sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==}
+    engines: {node: '>=20.18.1'}
+
   undici@8.12.4:
     resolution: {integrity: sha512-8Mx+uNKKER2bA4AdtedkqRbwUCIJFr2nJckXRe5yrDqzePqwLP7VNcctN8/XdmDSbF7mS+jJKIszlL+vbam1VA==}
     engines: {node: '>=22.19.0'}
@@ -3670,6 +3708,12 @@ snapshots:
 
   '@babel/runtime@7.29.13': {}
 
+  '@benchsdk/api@0.11.3': {}
+
+  '@benchsdk/cli@0.9.5':
+    dependencies:
+      '@benchsdk/api': 0.11.3
+
   '@braintree/sanitize-url@7.1.2': {}
 
   '@chevrotain/cst-dts-gen@13.2.0':
@@ -3686,6 +3730,19 @@ snapshots:
   '@chevrotain/types@13.2.0': {}
 
   '@chevrotain/utils@13.2.0': {}
+
+  '@computesdk/agent37@0.1.33':
+    dependencies:
+      '@computesdk/provider': 2.1.47
+      computesdk: 4.2.0
+
+  '@computesdk/cmd@0.4.3': {}
+
+  '@computesdk/provider@2.1.47':
+    dependencies:
+      '@computesdk/cmd': 0.4.3
+      computesdk: 4.2.0
+      daemond: 0.1.12
 
   '@earendil-works/pi-agent-core@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.22.2)(zod@4.6.7)':
     dependencies:
@@ -5149,6 +5206,13 @@ snapshots:
 
   compute-scroll-into-view@3.1.1: {}
 
+  computesdk@4.2.0:
+    dependencies:
+      '@benchsdk/cli': 0.9.5
+      '@computesdk/cmd': 0.4.3
+      daemond: 0.1.12
+      undici: 7.30.5
+
   cose-base@1.0.3:
     dependencies:
       layout-base: 1.0.2
@@ -5344,6 +5408,8 @@ snapshots:
       d3-timer: 3.0.2
       d3-transition: 3.0.2(d3-selection@3.0.1)
       d3-zoom: 3.0.1
+
+  daemond@0.1.12: {}
 
   dagre-d3-es@7.0.14:
     dependencies:
@@ -6928,6 +6994,8 @@ snapshots:
   typescript@5.9.3: {}
 
   undici-types@6.21.0: {}
+
+  undici@7.30.5: {}
 
   undici@8.12.4: {}
 

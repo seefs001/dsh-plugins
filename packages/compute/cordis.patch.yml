@@ -1,0 +1,4 @@
+- insert:
+    - id: compute
+      name: dsh-compute
+      config: {}

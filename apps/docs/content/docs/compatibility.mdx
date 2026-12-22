@@ -27,6 +27,7 @@ description: 原版 DSH 的可用入口、扩展版的附加功能，以及各�
 
 | 插件 | 需要的 DSH bundle |
 | --- | --- |
+| `远程计算`（仅原生工作区共享） | `@deepseek-ai/dsh-client-ui-exec-host` |
 | `自动审查模型` | `@deepseek-ai/dsh-experimental-auto-review` |
 | `Git 变更`、`分支切换` | `@deepseek-ai/dsh-experimental-forge-bundle` |
 | `收藏模型`、`角色管理`、`会话分组`、`任务看板`、`自动审查模型`、`标注`、`Wait, what?`、`常用片段`（可选，缺省回退浏览器存储）、`技能速查`、`ACP 工作台`、`Paseo Hub`、`Pi 工具`、`GitHub 面板`、`工作区管理` | `@deepseek-ai/dsh-storage-domain` |
@@ -34,6 +35,8 @@ description: 原版 DSH 的可用入口、扩展版的附加功能，以及各�
 | `Paseo Hub` | `@deepseek-ai/dsh-permission-presets` |
 
 ## 外部运行注意
+
+- **[远程计算](/docs/plugins/compute)**：由 Host 读取 ComputeSDK 或 Agent37 凭据。没有会话输入栏入口时用 `/compute`。行式终端需要远端 Python 3。可选的环境初始化通过 npm 安装 DSH 或执行主机组件。共享工作区需宿主启用「主机」。新建远程会话沿用本机模型；只有独立托管的 Agent 需要远端模型配置。解绑不销毁实例，可能继续计费。
 
 - **[叠作](/docs/plugins/artifacts)**：通过官方 MCP 或 CLI 创作。支持对话轮次插槽时显示交付卡；支持右栏时可并排打开，缺少右栏时使用主面板。也可用 `/artifact ID` 打开。未配置 MCP 时仍可展示，送审联动和反馈领取需要官方 MCP。
 - **ACP 工作台**：外部 CLI（Grok Build、Antigravity、Claude Code 等）使用自身账号与权限运行，不受 DSH 工具沙箱约束。

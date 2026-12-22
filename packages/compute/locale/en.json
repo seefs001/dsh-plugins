@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cloud Compute",
+    "description": "Manage ComputeSDK cloud sandboxes, mount native remote workspaces using your local model, browse and edit remote files, or run background headless DSH agents."
+  }
+}
