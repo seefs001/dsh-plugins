@@ -4,7 +4,7 @@ const DIFF_LIMIT = 3000
 
 export function labelImage(result, path) {
   const image = result.structuredContent
-  const note = image.note.replace(/^Read image file /, () => `Image ${path} `)
+  const note = image.note.replace(/^Read image file (?:.+? )?(?=\[image\/[^\]]+\])/u, () => `Image ${path} `)
   result.content.find(block => block.type === 'text').text = note
   image.note = note
 }

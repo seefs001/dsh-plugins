@@ -799,7 +799,7 @@ window.__ModuleLoader__.load({
         } else if (toolName === 'edit' && typeof details.diff === 'string') {
           body = h(CodeBlock, { code: details.diff, lang: 'diff', diff: true, copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' })
         } else if (images?.length) {
-          const extra = visibleText.replace(/^Read image file \[[^\n]+\]\s*/u, '')
+          const extra = visibleText.replace(/^(?:Read image file|Image) [^\n]*\[[^\n]+\]\s*/u, '')
           body = h('div', { className: 'pi-tools-note' },
             renderFactorySlot('conversation.images.content', { images, loadImage, align: 'start' }),
             images.map(({ attachment }, i) => h('div', { key: i }, attachment.originalDimensions

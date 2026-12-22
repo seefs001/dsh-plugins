@@ -1,4 +1,4 @@
-// Generated from Pi 1.10.0 (MIT), see bin/NOTICE. Do not edit.
+// Generated from Pi 1.11.0 (MIT), see bin/NOTICE. Do not edit.
 const pi = import.meta.resolve('@earendil-works/pi-coding-agent');
 const upstream = new URL('extensions/codemode/execute.js', pi);
 const codemode = import.meta.resolve('@earendil-works/pi-codemode');

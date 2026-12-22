@@ -60,7 +60,7 @@ export function createOperations(ctx, exec, cwd, config = {}) {
   const processPath = async input => ctx.fs.processPath(await resolve(input))
   const stat = async input => {
     const value = await ctx.fs.stat(await resolve(input), signal)
-    if (!value) throw new Error(`Path not found: ${input}`)
+    if (!value) throw Object.assign(new Error(`Path not found: ${input}`), { code: 'ENOENT' })
     return value
   }
   const pending = new Set()

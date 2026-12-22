@@ -4,7 +4,7 @@ import { validateToolArguments } from '@earendil-works/pi-ai/utils/validation'
 import { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog } from '@earendil-works/pi-codemode/discovery'
 import { isMcpInputSchemaDeclarable, mcpServerSummary } from '@earendil-works/pi-mcp'
 
-export const PI_VERSION = '1.10.0'
+export const PI_VERSION = '1.11.0'
 export const BASH_PREVIEW_CHARS = 12_000
 export const CODEMODE_BASH_TIMEOUT = 120
 const entry = import.meta.resolve('@earendil-works/pi-coding-agent')
