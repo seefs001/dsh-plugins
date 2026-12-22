@@ -54,6 +54,10 @@ const findings = {
   nativeDialog: [],
   brightInsetBg: [],
   hoverOnlyHidden: [],
+  unscaledRadii: [],
+  missingCornerShape: [],
+  elevationWithBorder: [],
+  rawVh: [],
   unguardedKeydown: [],
   sidebarIconOverflow: [],
   panelNavMissing: [],
@@ -120,6 +124,46 @@ for (const dir of packageDirs) {
           : false
         if (hoverRestores && !hasTouchRestore) {
           findings.hoverOnlyHidden.push({ pkg: dir, file: rel, line: lineOf(src, m.index), selector: sel })
+        }
+      }
+    }
+
+    for (const block of src.matchAll(/text\s*:\s*\(\)\s*=>\s*`([\s\S]*?)`/g)) {
+      const css = block[1].replace(/\/\*[\s\S]*?\*\//g, '')
+      const baseIndex = block.index
+      for (const m of css.matchAll(/([^{}@;]+)\{([^{}]+)\}/g)) {
+        const sel = m[1].trim().replace(/\s+/g, ' ')
+        const body = m[2].trim()
+        if (!sel || !body || sel.startsWith('@') || sel === 'from' || sel === 'to' || /^\d+%$/.test(sel)) continue
+        const decls = body.split(';').map(d => d.trim()).filter(Boolean).map(d => {
+          const idx = d.indexOf(':')
+          return idx === -1 ? null : [d.slice(0, idx).trim().toLowerCase(), d.slice(idx + 1).trim()]
+        }).filter(Boolean)
+        const line = lineOf(src, baseIndex + m.index)
+        const hasCornerRound = decls.some(([p, v]) => p === 'corner-shape' && v === 'round')
+        const hasElevation = decls.some(([p, v]) => p === 'box-shadow' && /--dsw-(?:shadow-lv|elevation-)/.test(v))
+        const hasNeutralBorder = decls.some(([p, v]) =>
+          /^border(?:-(?:top|right|bottom|left))?$/.test(p) &&
+          !/^(?:0|none)\b/.test(v) &&
+          /--dsw-alias-border-|--(?:b[1-4]|bd|br|line)\b/.test(v))
+        if (hasElevation && hasNeutralBorder) {
+          findings.elevationWithBorder.push({ pkg: dir, file: rel, line, selector: sel.slice(-80) })
+        }
+        for (const [p, v] of decls) {
+          if (/^border(?:-[\w-]+)?-radius$/.test(p)) {
+            const lit = v.replace(/var\([^)]+\)/g, '')
+            if ([...lit.matchAll(/\b(\d+(?:\.\d+)?)px\b/g)].some(([, n]) => Number(n) > 4 && Number(n) < 99)) {
+              findings.unscaledRadii.push({ pkg: dir, file: rel, line, selector: sel.slice(-80), value: v })
+            }
+            const isFullRound = /(?:^|\s)(?:50%|100%)(?:\s|$)/.test(v) ||
+              [...v.matchAll(/\b(\d+(?:\.\d+)?)px\b/g)].some(([, n]) => Number(n) >= 99)
+            if (isFullRound && !hasCornerRound) {
+              findings.missingCornerShape.push({ pkg: dir, file: rel, line, selector: sel.slice(-80), value: v })
+            }
+          }
+          if (/\b\d+(?:\.\d+)?vh\b/.test(v)) {
+            findings.rawVh.push({ pkg: dir, file: rel, line, selector: sel.slice(-80), value: `${p}: ${v}` })
+          }
         }
       }
     }
@@ -230,6 +274,10 @@ for (const [bus, pkgs] of [...busMap.entries()].toSorted((a, b) => a[0].localeCo
 const criticalCount =
   findings.nativeDialog.filter(x => !x.fallback).length +
   findings.hoverOnlyHidden.length +
+  findings.unscaledRadii.length +
+  findings.missingCornerShape.length +
+  findings.elevationWithBorder.length +
+  findings.rawVh.length +
   findings.sidebarIconOverflow.length +
   findings.panelNavMissing.length +
   findings.dshFsGaps.length +
@@ -242,6 +290,10 @@ if (jsonMode) {
   console.log(`DSH Plugins Static UI/UX & Collab Audit (${packageDirs.length} packages, ${(t0).toFixed(0)}ms)`)
   console.log(`  P0 native <dialog>/showModal (non-fallback): ${findings.nativeDialog.filter(x => !x.fallback).length} (fallback: ${findings.nativeDialog.filter(x => x.fallback).length})`)
   console.log(`  P1 touch-invisible hover-only opacity:0:     ${findings.hoverOnlyHidden.length}`)
+  console.log(`  P1 unscaled literal border-radius (5-98px):  ${findings.unscaledRadii.length}`)
+  console.log(`  P1 full-round missing corner-shape: round:   ${findings.missingCornerShape.length}`)
+  console.log(`  P1 elevation shadow paired w/ neutral border:${findings.elevationWithBorder.length}`)
+  console.log(`  P1 raw vh unit in client stylesheet:         ${findings.rawVh.length}`)
   console.log(`  P1 sidebar [data-row-part=icon] overflow:    ${findings.sidebarIconOverflow.length}`)
   console.log(`  P1 sidebar.panellist missing panel-nav.v1:   ${findings.panelNavMissing.length}`)
   console.log(`  P1 dsh-fs missing ro/mount-grant guards:     ${findings.dshFsGaps.length}`)
@@ -262,6 +314,10 @@ if (jsonMode) {
     console.log('\nCritical findings:')
     for (const x of findings.nativeDialog.filter(v => !v.fallback)) console.log(`  ✖ nativeDialog: ${x.file}:${x.line}`)
     for (const x of findings.hoverOnlyHidden) console.log(`  ✖ hoverOnlyHidden: ${x.file}:${x.line} ${x.selector}`)
+    for (const x of findings.unscaledRadii) console.log(`  ✖ unscaledRadii: ${x.file}:${x.line} ${x.selector} (${x.value})`)
+    for (const x of findings.missingCornerShape) console.log(`  ✖ missingCornerShape: ${x.file}:${x.line} ${x.selector} (${x.value})`)
+    for (const x of findings.elevationWithBorder) console.log(`  ✖ elevationWithBorder: ${x.file}:${x.line} ${x.selector}`)
+    for (const x of findings.rawVh) console.log(`  ✖ rawVh: ${x.file}:${x.line} ${x.selector} (${x.value})`)
     for (const x of findings.sidebarIconOverflow) console.log(`  ✖ sidebarIconOverflow: ${x.file}:${x.line} ${x.text}`)
     for (const x of findings.panelNavMissing) console.log(`  ✖ panelNavMissing: packages/${x}`)
     for (const x of findings.dshFsGaps) console.log(`  ✖ dshFsGaps: packages/${x.pkg}`)

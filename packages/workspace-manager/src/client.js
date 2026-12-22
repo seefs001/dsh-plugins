@@ -1488,7 +1488,7 @@ window.__ModuleLoader__.load({
 .wm-mp-chip-name{max-width:132px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wm-mp-chip-short{display:none;font-variant-numeric:tabular-nums;font-size:12px}
 .wm-mp-chip-count{font-variant-numeric:tabular-nums;font-size:12px}
-.wm-mp-warn-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-warn-primary);flex:none}
+.wm-mp-warn-dot{width:6px;height:6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-state-warn-primary);flex:none}
 @media (max-width:600px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}.wm-mp-trigger.wm-mp-hero{width:28px;min-width:28px;padding:0}.wm-mp-trigger.wm-mp-hero.is-active{width:auto;padding:0 6px}}
 @container (max-width:460px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}}
 .wm-mp-pop{position:fixed;z-index:50;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden;margin-bottom:env(safe-area-inset-bottom,0px)}
@@ -1498,7 +1498,7 @@ body[data-ds-dark-theme] .wm-mp-pop{--dsw-elevation-stroke-color:var(--dsw-alias
 .wm-mp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);flex:none}
 .wm-mp-title-wrap{display:flex;align-items:center;gap:6px;min-width:0}
 .wm-mp-title{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wm-mp-limit{font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);padding:1px 6px;border-radius:999px;background:var(--dsw-alias-bg-layer-1);flex:none}
+.wm-mp-limit{font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);padding:1px 6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-1);flex:none}
 .wm-mp-clear{border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;padding:2px 6px;cursor:pointer;flex:none}
 .wm-mp-clear:disabled{opacity:.5;cursor:default}
 @media (hover:hover){.wm-mp-clear:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary)}}
@@ -1512,7 +1512,7 @@ body[data-ds-dark-theme] .wm-mp-pop{--dsw-elevation-stroke-color:var(--dsw-alias
 .wm-mp-name{font-size:12.5px;font-weight:500;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wm-mp-path{font-size:11px;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wm-mp-pill.is-warn .wm-mp-path{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
-.wm-mp-tag{flex:none;padding:1px 6px;border-radius:999px;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
+.wm-mp-tag{flex:none;padding:1px 6px;border-radius:999px;corner-shape:round;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
 .wm-mp-mounted{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
 .wm-mp-rm{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .wm-mp-rm:disabled{opacity:.4;cursor:default}

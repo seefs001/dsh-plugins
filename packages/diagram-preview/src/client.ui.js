@@ -810,7 +810,7 @@ window.__ModuleLoader__.load({
   width: 2px;
   height: 2px;
   margin: 0 8px;
-  border-radius: 50%;
+  border-radius: 50%; corner-shape: round;
   background: var(--dsw-alias-label-caption);
 }
 .dsh-ui-disc-sum {
@@ -964,7 +964,7 @@ window.__ModuleLoader__.load({
   flex: none;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: 50%; corner-shape: round;
   background: var(--dsw-alias-label-tertiary);
 }
 .dsh-ui-dot[data-state="done"] { background: var(--dsw-alias-state-success-primary); }
@@ -976,7 +976,7 @@ window.__ModuleLoader__.load({
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border-radius: 999px;
+  border-radius: 999px; corner-shape: round;
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;

@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({id:"dsh-diagram-preview",factory(q){const m=q("rea
   background: var(--dsw-alias-markdown-code-segment-selected);
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  box-shadow: inset 0 0 0 .5px var(--dsw-alias-border-l2);
 }
 @media (hover:hover) {
   .dsh-diagram-seg-btn:not([aria-pressed=true]):hover {
