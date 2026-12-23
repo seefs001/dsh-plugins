@@ -112,9 +112,33 @@ export const RETIRED_DSH_FS_TOOLS = new Set([
   'paseo_hub_write',
 ])
 
+const EXTERNAL_SESSION_ONLY_TOOLS = new Set([
+  HOST_PROMPT.cuaTool,
+  'branch_switcher',
+  'session_projects',
+  'message_actions',
+  'compute_remote',
+  'artifact_present',
+  'cos_overview',
+  'cos_dispatch',
+  'cos_steer',
+  'cos_worker_inspect',
+  'cos_wiki',
+  'cos_shift',
+  'cos_artifact',
+  'cos_desk_send',
+])
+
 function isRetiredToolHidden(toolName) {
   if (process.env.DSH_ACP_EXPOSE_RETIRED_TOOLS === '1') return false
   return RETIRED_DSH_FS_TOOLS.has(toolName)
+}
+
+function isExternalSessionOnlyTool(definitionOrName) {
+  if (typeof definitionOrName === 'string') return EXTERNAL_SESSION_ONLY_TOOLS.has(definitionOrName)
+  if (!definitionOrName || typeof definitionOrName !== 'object') return false
+  if (definitionOrName.requiresSession === true || definitionOrName.requiresAgent === true) return true
+  return typeof definitionOrName.name === 'string' && EXTERNAL_SESSION_ONLY_TOOLS.has(definitionOrName.name)
 }
 
 function virtualServerForTool(toolName) {
@@ -349,33 +373,40 @@ export function parseMcpToolName(publicName, knownServers = []) {
   return { server, toolName }
 }
 
-function visibleDefinitions(ctx, caller) {
+function visibleDefinitions(ctx, scope) {
   const tools = ctx?.get?.('tools')
   if (typeof tools?.getAll !== 'function') return []
+  let list = []
   try {
-    const scoped = tools.getAll(caller)
-    const list = Array.isArray(scoped) ? scoped : []
-    if (caller === undefined || list.some(def => typeof def?.name === 'string' && def.name.startsWith(MCP_TOOL_PREFIX))) {
-      return list
-    }
+    const scoped = tools.getAll(scope)
+    list = Array.isArray(scoped) ? scoped : []
+  } catch {
+    if (scope === undefined) return []
     try {
       const unscoped = tools.getAll()
-      if (!Array.isArray(unscoped) || unscoped.length === 0) return list
-      const merged = new Map(list.map(def => [def?.name, def]))
-      for (const def of unscoped) {
-        if (def?.name === HOST_PROMPT.cuaTool) continue
-        if (typeof def?.name === 'string' && !merged.has(def.name)) merged.set(def.name, def)
-      }
-      return [...merged.values()]
+      return Array.isArray(unscoped) ? unscoped.filter(def => def?.name !== HOST_PROMPT.cuaTool) : []
     } catch {
-      return list
+      return []
     }
+  }
+  if (scope === undefined || list.some(def => typeof def?.name === 'string' && def.name.startsWith(MCP_TOOL_PREFIX))) {
+    return list
+  }
+  try {
+    const unscoped = tools.getAll()
+    if (!Array.isArray(unscoped) || unscoped.length === 0) return list
+    const merged = new Map(list.map(def => [def?.name, def]))
+    for (const def of unscoped) {
+      if (def?.name === HOST_PROMPT.cuaTool) continue
+      if (typeof def?.name === 'string' && !merged.has(def.name)) merged.set(def.name, def)
+    }
+    return [...merged.values()]
   } catch {
-    return []
+    return list
   }
 }
 
-export function discoverDshMcpServers(ctx, caller, excludedNames = new Set()) {
+export function discoverDshMcpServers(ctx, scope, excludedNames = new Set(), { external = false } = {}) {
   const states = managerServerStates(ctx)
   const knownServers = sortedNames(states.keys())
   const servers = new Set()
@@ -385,10 +416,11 @@ export function discoverDshMcpServers(ctx, caller, excludedNames = new Set()) {
     if (info.configured && ACTIVE_MANAGER_STATES.has(info.state)) servers.add(name)
   }
 
-  for (const definition of visibleDefinitions(ctx, caller)) {
+  for (const definition of visibleDefinitions(ctx, scope)) {
     const defName = definition?.name
     const virtualServer = virtualServerForTool(defName)
     if (virtualServer) {
+      if (external && isExternalSessionOnlyTool(definition)) continue
       if (!excludedNames.has(virtualServer)) servers.add(virtualServer)
       continue
     }
@@ -408,7 +440,7 @@ function normalizeInputSchema(parameters) {
   return { type: 'object', ...parameters }
 }
 
-export function listForwardedMcpTools(ctx, serverName, caller) {
+export function listForwardedMcpTools(ctx, serverName, scope, { external = false } = {}) {
   if (!SERVER_NAME_RE.test(serverName)) return []
   const states = managerServerStates(ctx)
   const info = states.get(serverName)
@@ -416,8 +448,9 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
 
   if (isVirtualHostServer(serverName)) {
     const listed = []
-    for (const definition of visibleDefinitions(ctx, caller)) {
+    for (const definition of visibleDefinitions(ctx, scope)) {
       if (virtualServerForTool(definition?.name) !== serverName) continue
+      if (external && isExternalSessionOnlyTool(definition)) continue
       listed.push({
         name: definition.name,
         description: typeof definition.description === 'string' ? definition.description : '',
@@ -429,7 +462,7 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
 
   const knownServers = sortedNames(new Set([...states.keys(), serverName]))
   const listed = []
-  for (const definition of visibleDefinitions(ctx, caller)) {
+  for (const definition of visibleDefinitions(ctx, scope)) {
     const parsed = parseMcpToolName(definition?.name, knownServers)
     if (!parsed || parsed.server !== serverName) continue
     listed.push({
@@ -441,17 +474,23 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
   return listed.toSorted((a, b) => a.name.localeCompare(b.name))
 }
 
-function findForwardedDefinition(ctx, serverName, toolName, caller) {
+function findForwardedDefinition(ctx, serverName, toolName, scope) {
   const tools = ctx?.get?.('tools')
   if (isVirtualHostServer(serverName)) {
     if (virtualServerForTool(toolName) !== serverName) return null
     if (typeof tools?.get === 'function') {
       try {
-        const direct = tools.get(toolName, caller)
+        const direct = tools.get(toolName, scope)
         if (direct) return direct
       } catch {}
+      if (scope !== undefined) {
+        try {
+          const unscoped = tools.get(toolName)
+          if (unscoped) return unscoped
+        } catch {}
+      }
     }
-    for (const definition of visibleDefinitions(ctx, caller)) {
+    for (const definition of visibleDefinitions(ctx, scope)) {
       if (definition?.name === toolName) return definition
     }
     return null
@@ -459,13 +498,19 @@ function findForwardedDefinition(ctx, serverName, toolName, caller) {
   const directName = `${MCP_TOOL_PREFIX}${serverName}__${toolName}`
   if (typeof tools?.get === 'function') {
     try {
-      const direct = tools.get(directName, caller)
+      const direct = tools.get(directName, scope)
       if (direct) return direct
     } catch {}
+    if (scope !== undefined) {
+      try {
+        const unscoped = tools.get(directName)
+        if (unscoped) return unscoped
+      } catch {}
+    }
   }
   const states = managerServerStates(ctx)
   const knownServers = sortedNames(new Set([...states.keys(), serverName]))
-  for (const definition of visibleDefinitions(ctx, caller)) {
+  for (const definition of visibleDefinitions(ctx, scope)) {
     const parsed = parseMcpToolName(definition?.name, knownServers)
     if (parsed && parsed.server === serverName && parsed.toolName === toolName) return definition
   }
@@ -685,12 +730,15 @@ async function executeForwardedDefinition(definition, args, exec) {
   }
 }
 
-function forwardedFailure(error) {
-  const message = error?.message ?? String(error)
+function forwardedFailure(error, { toolName, caller, external = false } = {}) {
+  const raw = error?.message ?? String(error)
+  const message = external && !caller && error instanceof TypeError && /\b(?:agent|session|id|ctx|model)\b/u.test(raw)
+    ? `Tool "${toolName}" requires an active DSH session (${raw}).`
+    : raw
   return { ...errorToolResult(message), error: { message } }
 }
 
-export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, caller, signal, { includeMeta = false } = {}) {
+export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, caller, signal, { includeMeta = false, scope = caller, external = false } = {}) {
   if (!SERVER_NAME_RE.test(serverName) || typeof toolName !== 'string' || !toolName) {
     throw new RpcError(`Invalid MCP tool target "${serverName}/${String(toolName)}".`, JSONRPC_INVALID_PARAMS_CODE)
   }
@@ -702,9 +750,12 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
       content: [{ type: 'text', text: `MCP server "${serverName}" is not active.` }],
     }
   }
-  const definition = findForwardedDefinition(ctx, serverName, toolName, caller)
+  const definition = findForwardedDefinition(ctx, serverName, toolName, scope)
   if (!definition || typeof definition.execute !== 'function') {
     throw new RpcError(`Unknown tool "${toolName}" on MCP server "${serverName}".`, JSONRPC_INVALID_PARAMS_CODE)
+  }
+  if (external && !caller && isVirtualHostServer(serverName) && isExternalSessionOnlyTool(definition)) {
+    return errorToolResult(`Tool "${toolName}" requires an active DSH session and cannot be called from an external client.`)
   }
   const argsObj = isPlainObject(toolArgs) ? toolArgs : {}
   const callId = `acp_mcp_${randomBytes(8).toString('hex')}`
@@ -774,7 +825,7 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
       }
       return { ...formatted, isError: false, value }
     } catch (error) {
-      return forwardedFailure(error)
+      return forwardedFailure(error, { toolName: definition.name, caller, external })
     } finally {
       exec.signal = wrapperSignal
     }
@@ -786,7 +837,7 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
       : await dispatch()
     if (!result.isError) execSignal.throwIfAborted()
   } catch (error) {
-    result = forwardedFailure(error)
+    result = forwardedFailure(error, { toolName: definition.name, caller, external })
   }
   const { content, isError, structuredContent, meta, error } = result
   emitForwardedToolResult(ctx, exec, {
@@ -855,17 +906,17 @@ function parseProxyArguments(raw) {
   return { ok: false, error: 'arguments must be a JSON object.' }
 }
 
-function collectCodemodeExternalTools(ctx, caller, excludedNames = new Set()) {
-  const servers = discoverDshMcpServers(ctx, caller, excludedNames)
+function collectCodemodeExternalTools(ctx, scope, excludedNames = new Set(), { external = false } = {}) {
+  const servers = discoverDshMcpServers(ctx, scope, excludedNames, { external })
   const definitionsByName = new Map(
-    visibleDefinitions(ctx, caller)
+    visibleDefinitions(ctx, scope)
       .filter(definition => typeof definition?.name === 'string')
       .map(definition => [definition.name, definition]),
   )
   const collected = []
   for (const server of servers) {
     const isHostServer = server === HOST_TOOLS_SERVER_NAME
-    for (const item of listForwardedMcpTools(ctx, server, caller)) {
+    for (const item of listForwardedMcpTools(ctx, server, scope, { external })) {
       if (isHostServer && item.name === HOST_PROMPT.cuaTool) continue
       const name = isHostServer
         ? item.name
@@ -888,10 +939,10 @@ function collectCodemodeExternalTools(ctx, caller, excludedNames = new Set()) {
   return collected
 }
 
-export function describeCodemodeMcpTool(ctx, caller, excludedNames = new Set()) {
+export function describeCodemodeMcpTool(ctx, scope, excludedNames = new Set(), { external = false } = {}) {
   const bridge = getCodemodeBridge()
   if (!bridge) return null
-  const externalTools = collectCodemodeExternalTools(ctx, caller, excludedNames)
+  const externalTools = collectCodemodeExternalTools(ctx, scope, excludedNames, { external })
   const described = bridge.describe({ externalTools })
   if (!described || typeof described !== 'object') return null
   const baseDescription = typeof described.description === 'string'
@@ -905,22 +956,23 @@ export function describeCodemodeMcpTool(ctx, caller, excludedNames = new Set()) 
   }
 }
 
-export async function callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames = new Set(), { attachCodemodeTrace } = {}) {
+export async function callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames = new Set(), { attachCodemodeTrace, scope = caller, external = false, cwd } = {}) {
   const bridge = getCodemodeBridge()
   if (!bridge) return errorToolResult('DSH codemode is unavailable (enable dsh-pi-tools).')
   const args = isPlainObject(toolArgs) ? toolArgs : {}
   const code = typeof args.code === 'string' ? args.code : ''
   if (!code.trim()) return errorToolResult('Parameter "code" is required and must be a non-empty JavaScript string.')
-  const externalTools = collectCodemodeExternalTools(ctx, caller, excludedNames)
+  const externalTools = collectCodemodeExternalTools(ctx, scope, excludedNames, { external })
   const trace = typeof attachCodemodeTrace === 'function' ? attachCodemodeTrace(code) : undefined
   return bridge.execute({
     code,
     caller,
     externalTools,
     signal,
+    ...(cwd ? { cwd } : {}),
     ...(trace ? { trace } : {}),
-    executeExternalTool: (external, extArgs, extSignal) =>
-      callForwardedMcpTool(ctx, external.server, external.toolName, extArgs, caller, extSignal, { includeMeta: true }),
+    executeExternalTool: (externalTool, extArgs, extSignal) =>
+      callForwardedMcpTool(ctx, externalTool.server, externalTool.toolName, extArgs, caller, extSignal, { includeMeta: true, scope, external }),
   })
 }
 
@@ -934,8 +986,8 @@ function buildProxyMcpInstructions(servers, hasCodemode = false) {
   return `DSH MCP proxy exposing external MCP servers configured in DeepSeek Harness.${scope} Call list_tools to discover tools, get_tool_schema to inspect parameters, then call_tool to execute.${codemodeNote} If your CLI already mounts a server natively, prefer the native tool instead of this proxy.`
 }
 
-export function proxyMcpToolList(ctx, caller, excludedNames = new Set(), { allowCodemode = true } = {}) {
-  const servers = discoverDshMcpServers(ctx, caller, excludedNames)
+export function proxyMcpToolList(ctx, scope, excludedNames = new Set(), { allowCodemode = true, external = false } = {}) {
+  const servers = discoverDshMcpServers(ctx, scope, excludedNames, { external })
   const listed = servers.slice(0, MAX_DESC_SERVERS).join(', ')
   const suffix = servers.length > MAX_DESC_SERVERS ? `, +${servers.length - MAX_DESC_SERVERS} more` : ''
   const listDescription = servers.length
@@ -983,14 +1035,14 @@ export function proxyMcpToolList(ctx, caller, excludedNames = new Set(), { allow
       },
     },
   ]
-  const codemodeTool = allowCodemode ? describeCodemodeMcpTool(ctx, caller, excludedNames) : null
+  const codemodeTool = allowCodemode ? describeCodemodeMcpTool(ctx, scope, excludedNames, { external }) : null
   if (codemodeTool) tools.push(codemodeTool)
   return tools
 }
 
-export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames = new Set(), { allowCodemode = true, attachCodemodeTrace } = {}) {
+export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames = new Set(), { allowCodemode = true, attachCodemodeTrace, scope = caller, external = false, cwd } = {}) {
   const args = isPlainObject(toolArgs) ? toolArgs : {}
-  const availableServers = discoverDshMcpServers(ctx, caller, excludedNames)
+  const availableServers = discoverDshMcpServers(ctx, scope, excludedNames, { external })
   const availableSet = new Set(availableServers)
 
   if (toolName === 'list_tools') {
@@ -1002,9 +1054,10 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
     const states = managerServerStates(ctx)
     const knownServers = sortedNames(new Set([...states.keys(), ...availableServers]))
     const toolsByServer = new Map(availableServers.map(name => [name, []]))
-    for (const definition of visibleDefinitions(ctx, caller)) {
+    for (const definition of visibleDefinitions(ctx, scope)) {
       const virtualServer = virtualServerForTool(definition?.name)
       if (virtualServer) {
+        if (external && isExternalSessionOnlyTool(definition)) continue
         if (toolsByServer.has(virtualServer)) {
           toolsByServer.get(virtualServer).push({
             name: definition.name,
@@ -1075,9 +1128,9 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
     if (!availableSet.has(server)) {
       return errorToolResult(`Unknown or inactive MCP server "${server}". Available servers: ${availableServers.join(', ') || '(none)'}.`)
     }
-    const definition = findForwardedDefinition(ctx, server, targetTool, caller)
-    if (!definition) {
-      const candidates = listForwardedMcpTools(ctx, server, caller)
+    const definition = findForwardedDefinition(ctx, server, targetTool, scope)
+    if (!definition || (external && isVirtualHostServer(server) && isExternalSessionOnlyTool(definition))) {
+      const candidates = listForwardedMcpTools(ctx, server, scope, { external })
       const lower = targetTool.toLowerCase()
       const suggestions = candidates
         .map(item => item.name)
@@ -1102,7 +1155,7 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
       if (targetTool === CODEMODE_TOOL_NAME && allowCodemode && hasCodemodeBridge()) {
         const parsedArgs = parseProxyArguments(args.arguments)
         if (!parsedArgs.ok) return errorToolResult(parsedArgs.error)
-        return callCodemodeMcpTool(ctx, parsedArgs.value, caller, signal, excludedNames, { attachCodemodeTrace })
+        return callCodemodeMcpTool(ctx, parsedArgs.value, caller, signal, excludedNames, { attachCodemodeTrace, scope, external, cwd })
       }
       return errorToolResult(`Do not pass server "${MCP_PROXY_SERVER_NAME}" to call_tool; call ${MCP_PROXY_SERVER_NAME} tools directly. Available proxied servers: ${availableServers.join(', ') || '(none)'}.`)
     }
@@ -1112,7 +1165,7 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
     const parsedArgs = parseProxyArguments(args.arguments)
     if (!parsedArgs.ok) return errorToolResult(parsedArgs.error)
     try {
-      return await callForwardedMcpTool(ctx, server, targetTool, parsedArgs.value, caller, signal)
+      return await callForwardedMcpTool(ctx, server, targetTool, parsedArgs.value, caller, signal, { scope, external })
     } catch (error) {
       if (error instanceof RpcError) return errorToolResult(error.message)
       throw error
@@ -1120,7 +1173,7 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
   }
 
   if (toolName === CODEMODE_TOOL_NAME && allowCodemode && hasCodemodeBridge()) {
-    return callCodemodeMcpTool(ctx, args, caller, signal, excludedNames, { attachCodemodeTrace })
+    return callCodemodeMcpTool(ctx, args, caller, signal, excludedNames, { attachCodemodeTrace, scope, external, cwd })
   }
 
   const availableTools = allowCodemode && hasCodemodeBridge()
@@ -1132,6 +1185,9 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
 export async function handleMcpBridgeRequest(ctx, message, {
   targetServer = MCP_PROXY_SERVER_NAME,
   caller,
+  scope = caller,
+  external = false,
+  cwd,
   signal,
   headers,
   serverInfo,
@@ -1174,7 +1230,7 @@ export async function handleMcpBridgeRequest(ctx, message, {
 
   if (method === 'initialize') {
     const instructions = isProxy
-      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, caller, excludedNames), allowCodemode && hasCodemodeBridge())
+      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, scope, excludedNames, { external }), allowCodemode && hasCodemodeBridge())
       : isCodemode
         ? CODEMODE_SERVER_INSTRUCTIONS
         : undefined
@@ -1188,7 +1244,7 @@ export async function handleMcpBridgeRequest(ctx, message, {
 
   if (method === 'server/discover') {
     const instructions = isProxy
-      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, caller, excludedNames), allowCodemode && hasCodemodeBridge())
+      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, scope, excludedNames, { external }), allowCodemode && hasCodemodeBridge())
       : isCodemode
         ? CODEMODE_SERVER_INSTRUCTIONS
         : undefined
@@ -1211,10 +1267,10 @@ export async function handleMcpBridgeRequest(ctx, message, {
 
   if (method === 'tools/list') {
     const tools = isProxy
-      ? proxyMcpToolList(ctx, caller, excludedNames, { allowCodemode })
+      ? proxyMcpToolList(ctx, scope, excludedNames, { allowCodemode, external })
       : isCodemode
-        ? (allowCodemode ? [describeCodemodeMcpTool(ctx, caller, excludedNames)].filter(Boolean) : [])
-        : listForwardedMcpTools(ctx, targetServer, caller)
+        ? (allowCodemode ? [describeCodemodeMcpTool(ctx, scope, excludedNames, { external })].filter(Boolean) : [])
+        : listForwardedMcpTools(ctx, targetServer, scope, { external })
     const result = attachServerInfoMeta({ tools }, negotiatedVersion, resolvedServerInfo)
     return {
       status: 200,
@@ -1235,12 +1291,12 @@ export async function handleMcpBridgeRequest(ctx, message, {
     const toolArgs = message.params?.arguments ?? {}
     try {
       const rawResult = isProxy
-        ? await callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames, { allowCodemode, attachCodemodeTrace })
+        ? await callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames, { allowCodemode, attachCodemodeTrace, scope, external, cwd })
         : isCodemode
           ? allowCodemode && toolName === CODEMODE_TOOL_NAME
-            ? await callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames, { attachCodemodeTrace })
+            ? await callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames, { attachCodemodeTrace, scope, external, cwd })
             : (() => { throw new RpcError(allowCodemode ? `Unknown dsh_codemode tool "${String(toolName)}". Available: ${CODEMODE_TOOL_NAME}.` : 'DSH codemode is disabled for this provider.', JSONRPC_INVALID_PARAMS_CODE) })()
-          : await callForwardedMcpTool(ctx, targetServer, toolName, toolArgs, caller, signal)
+          : await callForwardedMcpTool(ctx, targetServer, toolName, toolArgs, caller, signal, { scope, external })
       const result = attachServerInfoMeta(rawResult, negotiatedVersion, resolvedServerInfo)
       return {
         status: 200,

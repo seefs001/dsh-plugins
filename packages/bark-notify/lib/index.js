@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import { attachSessionLifecycleBus } from './session-lifecycle.js'
 
 export const name = 'bark-notify'
-export const inject = ['credentials', 'webServer', 'connection']
+export const inject = []
 
 export const CREDENTIAL_KEY = 'bark-notify/device'
 export const ENV_REF = 'DSH_BARK_KEY'
@@ -410,18 +410,21 @@ export function formatRouterOwnerNotification(payload, includeContent, baseOpenU
 }
 
 async function resolveKey(ctx) {
-  try {
-    const record = await ctx.credentials.readRecord(CREDENTIAL_KEY)
-    const saved = record?.kind === 'grant' ? str(record.payload?.key) : ''
-    if (saved !== '') return { key: saved, source: 'credentials' }
-  } catch {}
-  try {
-    const hit = await ctx.credentials.resolve(ENV_REF)
-    if (typeof hit?.value === 'string' && hit.value.trim() !== '') {
-      return { key: hit.value.trim(), source: 'env' }
-    }
-  } catch {}
-  const envVal = str(process.env[ENV_REF])
+  const credentials = ctx.get?.('credentials')
+  if (credentials) {
+    try {
+      const record = await credentials.readRecord(CREDENTIAL_KEY)
+      const saved = record?.kind === 'grant' ? str(record.payload?.key) : ''
+      if (saved !== '') return { key: saved, source: 'credentials' }
+    } catch {}
+    try {
+      const hit = await credentials.resolve(ENV_REF)
+      if (typeof hit?.value === 'string' && hit.value.trim() !== '') {
+        return { key: hit.value.trim(), source: 'env' }
+      }
+    } catch {}
+  }
+  const envVal = str(process.env[ENV_REF]) || str(process.env.BARK_DEVICE_KEY)
   if (envVal !== '') return { key: envVal, source: 'env' }
   return { key: '', source: 'none' }
 }
@@ -498,7 +501,7 @@ export async function apply(ctx, config) {
 
   const pushBark = async (payload, override = settings, explicitKey = '', meta = {}) => {
     const resolved = explicitKey ? { key: explicitKey, source: 'explicit' } : await resolveKey(ctx)
-    const secrets = [...new Set([resolved.key, explicitKey, str(process.env[ENV_REF])].filter(Boolean))]
+    const secrets = [...new Set([resolved.key, explicitKey, str(process.env[ENV_REF]), str(process.env.BARK_DEVICE_KEY)].filter(Boolean))]
     const recordAttempt = (status, errorMessage) => {
       const entry = {
         ts: redactAll(new Date().toISOString(), secrets),
@@ -854,101 +857,107 @@ export async function apply(ctx, config) {
     herdrPending.clear()
   }, 'bark-notify: lifetime')
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: STATE_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      sendJson(res, 200, await state())
-    },
-  }), `bark-notify: GET ${STATE_PATH}`)
+  ctx.inject(['webServer', 'connection'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: STATE_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        sendJson(res, 200, await state())
+      },
+    }), `bark-notify: GET ${STATE_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: SET_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      const normalizedBody = isRecord(body) && body.delegatedToEventRouter === undefined
-        ? { ...body, delegatedToEventRouter: settings.delegatedToEventRouter }
-        : body
-      const parsed = parseSettings(normalizedBody)
-      if (parsed.error !== undefined) return sendJson(res, 400, { message: parsed.error })
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: SET_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        const normalizedBody = isRecord(body) && body.delegatedToEventRouter === undefined
+          ? { ...body, delegatedToEventRouter: settings.delegatedToEventRouter }
+          : body
+        const parsed = parseSettings(normalizedBody)
+        if (parsed.error !== undefined) return sendJson(res, 400, { message: parsed.error })
 
-      const entry = ctx.fiber.entry
-      const editor = ctx.get('configEditor')
-      if (entry === undefined || editor === undefined) {
-        return sendJson(res, 500, { message: 'configuration cannot be saved in this profile' })
-      }
+        const entry = ctx.fiber.entry
+        const editor = ctx.get('configEditor')
+        if (entry === undefined || editor === undefined) {
+          return sendJson(res, 500, { message: 'configuration cannot be saved in this profile' })
+        }
 
-      let prevRecord = null
-      let credentialMutated = false
-      if (parsed.clearKey || parsed.deviceKey !== undefined) {
-        try { prevRecord = await ctx.credentials.readRecord(CREDENTIAL_KEY) } catch {}
-        try {
-          if (parsed.clearKey) {
-            await ctx.credentials.deleteRecord(CREDENTIAL_KEY)
-            credentialMutated = true
-          } else if (parsed.deviceKey !== undefined) {
-            await ctx.credentials.modifyRecord(CREDENTIAL_KEY, async () => ({
-              kind: 'grant',
-              payload: { key: parsed.deviceKey },
-            }))
-            credentialMutated = true
+        let prevRecord = null
+        let credentialMutated = false
+        const credentials = ctx.get?.('credentials')
+        if (parsed.clearKey || parsed.deviceKey !== undefined) {
+          if (!credentials) {
+            return sendJson(res, 500, { message: 'credentials service is unavailable in this profile' })
           }
-        } catch (error) {
-          return sendJson(res, 500, { message: `failed to update credential: ${error?.message ?? error}` })
-        }
-      }
-
-      const confirmed = await state(parsed.value)
-      try {
-        await editor.edit(entry, current => ({ ...current, ...parsed.value }))
-      } catch (error) {
-        if (credentialMutated) {
+          try { prevRecord = await credentials.readRecord(CREDENTIAL_KEY) } catch {}
           try {
-            if (prevRecord) await ctx.credentials.modifyRecord(CREDENTIAL_KEY, async () => prevRecord)
-            else await ctx.credentials.deleteRecord(CREDENTIAL_KEY)
-          } catch {}
+            if (parsed.clearKey) {
+              await credentials.deleteRecord(CREDENTIAL_KEY)
+              credentialMutated = true
+            } else if (parsed.deviceKey !== undefined) {
+              await credentials.modifyRecord(CREDENTIAL_KEY, async () => ({
+                kind: 'grant',
+                payload: { key: parsed.deviceKey },
+              }))
+              credentialMutated = true
+            }
+          } catch (error) {
+            return sendJson(res, 500, { message: `failed to update credential: ${error?.message ?? error}` })
+          }
         }
-        ctx.logger?.warn?.(`bark-notify: failed to save settings: ${error?.message ?? error}`)
-        return sendJson(res, 409, { message: String(error?.message ?? error) })
-      }
-      exportConfigMirror(parsed.value)
-      sendJson(res, 200, confirmed)
-    },
-  }), `bark-notify: POST ${SET_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: TEST_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = {}
-      if (raw.trim() !== '') {
-        try { body = JSON.parse(raw) } catch { return sendJson(res, 400, { message: 'invalid JSON body' }) }
-      }
-      const parsed = parseSettings({ ...settings, ...(isRecord(body) ? body : {}) })
-      if (parsed.error !== undefined) return sendJson(res, 400, { message: parsed.error })
-      try {
-        await pushBark(
-          { title: '[DSH] 测试通知', content: 'Bark 通知已连接，Agent 等待你确认时会推送到这里' },
-          parsed.value,
-          parsed.deviceKey ?? '',
-          { event: 'test' },
-        )
-        sendJson(res, 200, { ok: true })
-      } catch (error) {
-        sendJson(res, 502, { message: error?.message ?? 'Bark request failed' })
-      }
-    },
-  }), `bark-notify: POST ${TEST_PATH}`)
+        const confirmed = await state(parsed.value)
+        try {
+          await editor.edit(entry, current => ({ ...current, ...parsed.value }))
+        } catch (error) {
+          if (credentialMutated && credentials) {
+            try {
+              if (prevRecord) await credentials.modifyRecord(CREDENTIAL_KEY, async () => prevRecord)
+              else await credentials.deleteRecord(CREDENTIAL_KEY)
+            } catch {}
+          }
+          ctx.logger?.warn?.(`bark-notify: failed to save settings: ${error?.message ?? error}`)
+          return sendJson(res, 409, { message: String(error?.message ?? error) })
+        }
+        exportConfigMirror(parsed.value)
+        sendJson(res, 200, confirmed)
+      },
+    }), `bark-notify: POST ${SET_PATH}`)
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: TEST_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = {}
+        if (raw.trim() !== '') {
+          try { body = JSON.parse(raw) } catch { return sendJson(res, 400, { message: 'invalid JSON body' }) }
+        }
+        const parsed = parseSettings({ ...settings, ...(isRecord(body) ? body : {}) })
+        if (parsed.error !== undefined) return sendJson(res, 400, { message: parsed.error })
+        try {
+          await pushBark(
+            { title: '[DSH] 测试通知', content: 'Bark 通知已连接，Agent 等待你确认时会推送到这里' },
+            parsed.value,
+            parsed.deviceKey ?? '',
+            { event: 'test' },
+          )
+          sendJson(res, 200, { ok: true })
+        } catch (error) {
+          sendJson(res, 502, { message: error?.message ?? 'Bark request failed' })
+        }
+      },
+    }), `bark-notify: POST ${TEST_PATH}`)
+  })
 }

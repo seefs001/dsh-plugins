@@ -2,7 +2,7 @@ import { applyImport, buildExportBundle, inspectInventory, prepareReplacement, p
 import { BackupError } from './crypto.js'
 
 export const name = 'config-backup'
-export const inject = ['configEditor', 'profileContext', 'webServer', 'connection']
+export const inject = ['configEditor', 'profileContext']
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 
@@ -49,64 +49,66 @@ function handleError(res, error) {
 export function apply(ctx) {
   let applyTail = Promise.resolve()
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: '/config-backup/inventory',
-    handler: async (req, res, peer) => {
-      if (rejectIfNotOwner(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      try {
-        sendJson(res, 200, await inspectInventory(ctx))
-      } catch (error) {
-        handleError(res, error)
-      }
-    },
-  }), 'config-backup: GET /config-backup/inventory')
+  ctx.inject(['webServer', 'connection'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/config-backup/inventory',
+      handler: async (req, res, peer) => {
+        if (rejectIfNotOwner(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        try {
+          sendJson(res, 200, await inspectInventory(ctx))
+        } catch (error) {
+          handleError(res, error)
+        }
+      },
+    }), 'config-backup: GET /config-backup/inventory')
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: '/config-backup/export',
-    handler: async (req, res, peer) => {
-      if (rejectIfNotOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      try {
-        const body = await readJsonBody(req)
-        sendJson(res, 200, body.prepareReplacement ? await prepareReplacement(ctx, body) : await buildExportBundle(ctx, body))
-      } catch (error) {
-        handleError(res, error)
-      }
-    },
-  }), 'config-backup: POST /config-backup/export')
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/config-backup/export',
+      handler: async (req, res, peer) => {
+        if (rejectIfNotOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        try {
+          const body = await readJsonBody(req)
+          sendJson(res, 200, body.prepareReplacement ? await prepareReplacement(ctx, body) : await buildExportBundle(ctx, body))
+        } catch (error) {
+          handleError(res, error)
+        }
+      },
+    }), 'config-backup: POST /config-backup/export')
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: '/config-backup/preview',
-    handler: async (req, res, peer) => {
-      if (rejectIfNotOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      try {
-        const body = await readJsonBody(req)
-        sendJson(res, 200, await previewImport(ctx, body))
-      } catch (error) {
-        handleError(res, error)
-      }
-    },
-  }), 'config-backup: POST /config-backup/preview')
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/config-backup/preview',
+      handler: async (req, res, peer) => {
+        if (rejectIfNotOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        try {
+          const body = await readJsonBody(req)
+          sendJson(res, 200, await previewImport(ctx, body))
+        } catch (error) {
+          handleError(res, error)
+        }
+      },
+    }), 'config-backup: POST /config-backup/preview')
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: '/config-backup/apply',
-    handler: async (req, res, peer) => {
-      if (rejectIfNotOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      try {
-        const body = await readJsonBody(req)
-        const task = applyTail.then(() => applyImport(ctx, body))
-        applyTail = task.catch(() => {})
-        sendJson(res, 200, await task)
-      } catch (error) {
-        handleError(res, error)
-      }
-    },
-  }), 'config-backup: POST /config-backup/apply')
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/config-backup/apply',
+      handler: async (req, res, peer) => {
+        if (rejectIfNotOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        try {
+          const body = await readJsonBody(req)
+          const task = applyTail.then(() => applyImport(ctx, body))
+          applyTail = task.catch(() => {})
+          sendJson(res, 200, await task)
+        } catch (error) {
+          handleError(res, error)
+        }
+      },
+    }), 'config-backup: POST /config-backup/apply')
+  })
 }

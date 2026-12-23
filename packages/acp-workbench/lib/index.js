@@ -172,6 +172,21 @@ export async function apply(ctx, config = {}) {
     auth: 'anonymous',
     handler: (req, res) => native.delegation.handleMcpRequest(req, res),
   }), 'acp-workbench: /mcp')
+  ctx.effect(() => {
+    void native.delegation.startExternalBridge().catch(error => {
+      ctx.logger.warn(`acp-workbench: failed to publish external MCP bridge: ${formatErrorMessage(error, 'write failed')}`)
+    })
+    return () => native.delegation.stopExternalBridge().catch(error => {
+      ctx.logger.warn(`acp-workbench: failed to clean up external MCP bridge: ${formatErrorMessage(error, 'remove failed')}`)
+    })
+  }, 'acp-workbench: external mcp bridge')
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['agentPresets'], scope => {
+      scope.effect(() => {
+        void native.delegation.publishExternalBridge().catch(() => {})
+      }, 'acp-workbench: external mcp bridge preset')
+    })
+  }
   register('/state', async (req, res, peer) => {
     if (!admit(res, peer)) return
     if (req.method !== 'GET') return send(res, 405, { message: 'GET only' })

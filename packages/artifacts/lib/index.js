@@ -4,7 +4,7 @@ import { attach, contextFor, enrichContext, links } from './links.js'
 import { isServerSnapshotKey, snapshot, sourcePattern } from './sources.js'
 import { decisions } from './decisions.js'
 
-export const inject = ['commands', 'webServer', 'connection', 'agents', 'storageDomain', 'sessionQuery', 'tools', 'skills']
+export const inject = ['commands', 'agents', 'storageDomain', 'sessionQuery', 'tools', 'skills']
 
 const bridgeKey = Symbol.for('dsh-plugins.artifacts.v1')
 const identifier = { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,160}$' }
@@ -43,20 +43,22 @@ async function inputOf(req) {
 }
 
 function routes(ctx, info) {
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact', path: '/artifacts/op',
-    async handler(req, res, peer) {
-      const reply = (status, value) => {
-        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify(value))
-      }
-      if (peer?.principal?.kind !== 'owner') return reply(peer ? 403 : 401, {})
-      if (req.method !== 'POST') return reply(405, {})
-      if (req.headers['content-type']?.split(';')[0] !== 'application/json') return reply(415, {})
-      try { reply(200, await info(await inputOf(req))) }
-      catch (error) { reply(400, { error: error.message }) }
-    },
-  }))
+  ctx.inject(['webServer', 'connection'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact', path: '/artifacts/op',
+      async handler(req, res, peer) {
+        const reply = (status, value) => {
+          res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(JSON.stringify(value))
+        }
+        if (peer?.principal?.kind !== 'owner') return reply(peer ? 403 : 401, {})
+        if (req.method !== 'POST') return reply(405, {})
+        if (req.headers['content-type']?.split(';')[0] !== 'application/json') return reply(415, {})
+        try { reply(200, await info(await inputOf(req))) }
+        catch (error) { reply(400, { error: error.message }) }
+      },
+    }))
+  })
 }
 
 export async function apply(ctx) {

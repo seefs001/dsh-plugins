@@ -1,20 +1,132 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { MCP_META_KEYS, isModernMcpProtocolVersion } from './mcp-bridge.js'
+import { getDshHomeDir } from './dsh-fs.js'
+import { HOST_TOOLS_SERVER_NAME, MCP_META_KEYS, isModernMcpProtocolVersion } from './mcp-bridge.js'
 
 const SAFE_HEADER_VALUE_RE = /^[\x21-\x7e]+$/u
 const SAFE_ASCII_TEXT_RE = /^[\x20-\x7e]+$/u
 const IGNORED_OUTPUT_ERROR_CODES = new Set(['EPIPE', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END', 'ECONNRESET'])
+const RETRYABLE_CONNECTION_ERROR_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE'])
+export const DEFAULT_DISCOVERY_SERVER = HOST_TOOLS_SERVER_NAME
 
 function safeHeaderValue(value) {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed && SAFE_HEADER_VALUE_RE.test(trimmed) ? trimmed : undefined
+}
+
+function safeAsciiHeaderValue(value) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed && SAFE_ASCII_TEXT_RE.test(trimmed) ? trimmed : undefined
+}
+
+export function defaultBridgeFilePath() {
+  return join(getDshHomeDir(), 'run', 'mcp-bridge.json')
+}
+
+function formatBridgePathForMessage(bridgeFile) {
+  const customHome = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim()
+  if (!customHome && resolve(bridgeFile) === defaultBridgeFilePath()) {
+    return '~/.dsh/run/mcp-bridge.json'
+  }
+  return bridgeFile
+}
+
+export function parseCliArgs(argv = process.argv.slice(2)) {
+  const result = {
+    server: undefined,
+    preset: undefined,
+    cwd: undefined,
+    bridgeFile: undefined,
+    hasDiscoveryFlags: false,
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    let flag = arg
+    let inlineValue
+    const eqAt = arg.indexOf('=')
+    if (arg.startsWith('--') && eqAt !== -1) {
+      flag = arg.slice(0, eqAt)
+      inlineValue = arg.slice(eqAt + 1)
+    }
+    const readValue = () => {
+      if (inlineValue !== undefined) return inlineValue
+      if (i + 1 < argv.length) return argv[++i]
+      return ''
+    }
+    if (flag === '--server') {
+      result.server = readValue().trim() || undefined
+      result.hasDiscoveryFlags = true
+    } else if (flag === '--preset') {
+      result.preset = readValue().trim() || undefined
+      result.hasDiscoveryFlags = true
+    } else if (flag === '--cwd') {
+      result.cwd = readValue().trim() || undefined
+      result.hasDiscoveryFlags = true
+    } else if (flag === '--bridge-file') {
+      result.bridgeFile = readValue().trim() || undefined
+      result.hasDiscoveryFlags = true
+    }
+  }
+  return result
+}
+
+function isRetryableConnectionError(error) {
+  const seen = new Set()
+  const stack = [error]
+  while (stack.length) {
+    const current = stack.pop()
+    if (!current || typeof current !== 'object' || seen.has(current)) continue
+    seen.add(current)
+    if (typeof current.code === 'string' && RETRYABLE_CONNECTION_ERROR_CODES.has(current.code)) return true
+    if (current.cause) stack.push(current.cause)
+    if (Array.isArray(current.errors)) {
+      for (const nested of current.errors) stack.push(nested)
+    }
+  }
+  return false
+}
+
+async function readBridgeDescriptor(bridgeFile, server) {
+  const displayPath = formatBridgePathForMessage(bridgeFile)
+  let raw
+  try {
+    raw = await readFile(bridgeFile, 'utf8')
+  } catch {
+    return {
+      ok: false,
+      message: `DSH Host is not running (Start DSH Host first; expected ${displayPath})`,
+    }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return {
+      ok: false,
+      message: `Invalid DSH MCP bridge descriptor at ${displayPath} (Start DSH Host first; expected ${displayPath})`,
+    }
+  }
+  const baseUrl = typeof parsed?.url === 'string' ? parsed.url.trim().replace(/\/+$/u, '') : ''
+  const token = typeof parsed?.token === 'string' ? parsed.token.trim() : ''
+  if (!baseUrl || !token) {
+    return {
+      ok: false,
+      message: `Incomplete DSH MCP bridge descriptor at ${displayPath} (Start DSH Host first; expected ${displayPath})`,
+    }
+  }
+  return {
+    ok: true,
+    url: `${baseUrl}/${encodeURIComponent(server)}`,
+    token,
+  }
 }
 
 function extractMcpNameHeader(parsed) {
@@ -30,7 +142,7 @@ function extractMcpNameHeader(parsed) {
   return trimmed && SAFE_ASCII_TEXT_RE.test(trimmed) ? trimmed : undefined
 }
 
-export function buildForwardHeaders(parsed, { token, protocolVersion, sessionId } = {}) {
+export function buildForwardHeaders(parsed, { token, protocolVersion, sessionId, preset, cwd } = {}) {
   const headers = {
     'content-type': 'application/json',
     accept: 'application/json',
@@ -48,6 +160,10 @@ export function buildForwardHeaders(parsed, { token, protocolVersion, sessionId 
   }
   const safeSession = safeHeaderValue(sessionId)
   if (safeSession) headers['Mcp-Session-Id'] = safeSession
+  const safePreset = safeAsciiHeaderValue(preset)
+  if (safePreset) headers['X-DSH-Preset'] = safePreset
+  const safeCwd = safeAsciiHeaderValue(cwd)
+  if (safeCwd) headers['X-DSH-Cwd'] = safeCwd
   return headers
 }
 
@@ -119,12 +235,20 @@ function formatBridgeError(error) {
 export function createStdioBridge({
   url,
   token,
+  bridgeFile,
+  server = DEFAULT_DISCOVERY_SERVER,
+  preset,
+  cwd,
   input = process.stdin,
   output = process.stdout,
   stderr = process.stderr,
   fetchImpl = directFetch,
   onExit = code => { process.exit(code) },
 } = {}) {
+  const discoveryMode = !url || !token
+  const resolvedBridgeFile = bridgeFile ? resolve(bridgeFile) : defaultBridgeFilePath()
+  const resolvedServer = typeof server === 'string' && server.trim() ? server.trim() : DEFAULT_DISCOVERY_SERVER
+  const resolvedCwd = cwd ?? (discoveryMode ? process.cwd() : undefined)
   let inFlight = 0
   let pendingWrites = 0
   let inputEnded = false
@@ -132,6 +256,7 @@ export function createStdioBridge({
   let exited = false
   let protocolVersion
   let sessionId
+  let discoveredTarget = null
   const activeControllers = new Set()
 
   const finish = code => {
@@ -207,6 +332,19 @@ export function createStdioBridge({
     maybeExit()
   })
 
+  const sendRequest = (target, parsed, rawLine, signal) => fetchImpl(target.url, {
+    method: 'POST',
+    headers: buildForwardHeaders(parsed, {
+      token: target.token,
+      protocolVersion,
+      sessionId,
+      preset,
+      cwd: resolvedCwd,
+    }),
+    body: rawLine,
+    signal,
+  })
+
   const forward = async rawLine => {
     if (outputClosed) return
     let parsed
@@ -220,12 +358,74 @@ export function createStdioBridge({
     const controller = new AbortController()
     activeControllers.add(controller)
     try {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        headers: buildForwardHeaders(parsed, { token, protocolVersion, sessionId }),
-        body: rawLine,
-        signal: controller.signal,
-      })
+      let target = discoveryMode ? discoveredTarget : { url, token }
+      if (discoveryMode && !target) {
+        const loaded = await readBridgeDescriptor(resolvedBridgeFile, resolvedServer)
+        if (!loaded.ok) {
+          if (hasId) {
+            writeMessage({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: loaded.message } })
+          }
+          return
+        }
+        discoveredTarget = loaded
+        target = loaded
+      }
+
+      let response
+      try {
+        response = await sendRequest(target, parsed, rawLine, controller.signal)
+      } catch (error) {
+        if (!discoveryMode || !isRetryableConnectionError(error) || outputClosed || controller.signal.aborted) {
+          throw error
+        }
+        const refreshed = await readBridgeDescriptor(resolvedBridgeFile, resolvedServer)
+        if (!refreshed.ok) {
+          discoveredTarget = null
+          if (hasId) {
+            writeMessage({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: refreshed.message } })
+          }
+          return
+        }
+        if (refreshed.url === target.url && refreshed.token === target.token) {
+          discoveredTarget = null
+          if (hasId) {
+            const displayPath = formatBridgePathForMessage(resolvedBridgeFile)
+            writeMessage({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              error: {
+                code: -32603,
+                message: `DSH Host is not running (Start DSH Host first; expected ${displayPath}): ${formatBridgeError(error)}`,
+              },
+            })
+          }
+          return
+        }
+        discoveredTarget = refreshed
+        sessionId = undefined
+        try {
+          response = await sendRequest(refreshed, parsed, rawLine, controller.signal)
+        } catch (retryError) {
+          if (isRetryableConnectionError(retryError)) discoveredTarget = null
+          throw retryError
+        }
+      }
+
+      if (discoveryMode && response.status === 401) {
+        await response.text().catch(() => {})
+        const refreshed = await readBridgeDescriptor(resolvedBridgeFile, resolvedServer)
+        if (!refreshed.ok) {
+          discoveredTarget = null
+          if (hasId) {
+            writeMessage({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: refreshed.message } })
+          }
+          return
+        }
+        discoveredTarget = refreshed
+        sessionId = undefined
+        response = await sendRequest(refreshed, parsed, rawLine, controller.signal)
+      }
+
       const headerSession = safeHeaderValue(response.headers?.get?.('mcp-session-id'))
       if (headerSession) sessionId = headerSession
       const headerVersion = safeHeaderValue(response.headers?.get?.('mcp-protocol-version'))
@@ -262,12 +462,16 @@ export function createStdioBridge({
       }
       writeLine(`${trimmed}\n`)
     } catch (error) {
+      if (discoveryMode && isRetryableConnectionError(error)) discoveredTarget = null
       if (outputClosed || controller.signal.aborted) return
       if (hasId) {
+        const message = discoveryMode && isRetryableConnectionError(error)
+          ? `DSH Host is not running (Start DSH Host first; expected ${formatBridgePathForMessage(resolvedBridgeFile)}): ${formatBridgeError(error)}`
+          : formatBridgeError(error)
         writeMessage({
           jsonrpc: '2.0',
           id: parsed.id,
-          error: { code: -32603, message: formatBridgeError(error) },
+          error: { code: -32603, message },
         })
       }
     } finally {
@@ -316,13 +520,22 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
+  const cli = parseCliArgs(process.argv.slice(2))
   const url = process.env.DSH_ACP_MCP_URL
   const token = process.env.DSH_ACP_MCP_TOKEN
-  if (!url || !token) {
+  if (!cli.hasDiscoveryFlags && url && token) {
+    createStdioBridge({ url, token })
+  } else if (!cli.hasDiscoveryFlags && (url || token)) {
     try {
-      process.stderr.write('dsh-acp-workbench MCP stdio bridge requires DSH_ACP_MCP_URL and DSH_ACP_MCP_TOKEN\n')
+      process.stderr.write('dsh-acp-workbench MCP stdio bridge requires both DSH_ACP_MCP_URL and DSH_ACP_MCP_TOKEN\n')
     } catch {}
     process.exit(1)
+  } else {
+    createStdioBridge({
+      bridgeFile: cli.bridgeFile,
+      server: cli.server ?? DEFAULT_DISCOVERY_SERVER,
+      preset: cli.preset,
+      cwd: cli.cwd ?? process.cwd(),
+    })
   }
-  createStdioBridge({ url, token })
 }

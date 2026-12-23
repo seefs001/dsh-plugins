@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { isBypassModeId, visibleModels, withBypassMode } from './models.js'
 import { resolveAdapter } from './adapters.js'
 import { formatErrorMessage } from './activity.js'
-import { safePathSegment } from './dsh-fs.js'
+import { getDshHomeDir, isDshFsDiskEnabled, safePathSegment } from './dsh-fs.js'
 import {
   CODEMODE_SERVER_NAME,
   HOST_TOOLS_SERVER_NAME,
@@ -31,6 +31,13 @@ import {
 const execFileAsync = promisify(execFile)
 const STDIO_BRIDGE_PATH = fileURLToPath(new URL('./mcp-stdio.js', import.meta.url))
 const MCP_SERVER_NAME = 'dsh_agents'
+export const EXTERNAL_BRIDGE_VERSION = 1
+export const EXTERNAL_BRIDGE_SERVERS = [
+  HOST_TOOLS_SERVER_NAME,
+  CODEMODE_SERVER_NAME,
+  MCP_PROXY_SERVER_NAME,
+  MCP_SERVER_NAME,
+]
 const EXCLUDED_FORWARD_SERVERS = new Set([MCP_SERVER_NAME, MCP_PROXY_SERVER_NAME, CODEMODE_SERVER_NAME])
 const DSH_AGENTS_MCP_INSTRUCTIONS = [
   'This session runs inside DeepSeek Harness (DSH).',
@@ -128,6 +135,74 @@ function isLocalPeer(req) {
   const local = normalizeIpAddress(req?.socket?.localAddress)
   if (local && remote === local) return true
   return isLocalInterfaceIp(remote)
+}
+
+function hasControlChar(text) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function safeHeader(req, name, maxLength = 4096) {
+  const raw = req?.headers?.[name.toLowerCase()]
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > maxLength || hasControlChar(trimmed)) return null
+  return trimmed
+}
+
+function timingSafeTokenEqual(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided || !expected) return false
+  const a = Buffer.from(provided, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  if (a.byteLength !== b.byteLength) return false
+  return timingSafeEqual(a, b)
+}
+
+export function getExternalBridgeFilePath() {
+  return join(getDshHomeDir(), 'run', 'mcp-bridge.json')
+}
+
+async function writePrivateJsonAtomic(targetPath, payload) {
+  const abs = resolve(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  const text = `${JSON.stringify(payload, null, 2)}\n`
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 })
+    if (process.platform !== 'win32') await chmod(tmp, 0o600)
+    await rename(tmp, abs)
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+async function removeOwnedBridgeFile(targetPath) {
+  let raw
+  try {
+    raw = await readFile(targetPath, 'utf8')
+  } catch {
+    return false
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return false
+  }
+  if (typeof parsed?.pid !== 'number' || parsed.pid !== process.pid) return false
+  try {
+    await unlink(targetPath)
+    return true
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false
+    throw error
+  }
 }
 
 function formatUrlHost(rawHost) {
@@ -371,10 +446,17 @@ export class DelegationHub {
     this.sessionTokens = new Map()
     this.dshModelsCache = new Map()
     this.dshModelsInflight = new Map()
+    this.externalToken = randomBytes(32).toString('hex')
+    this.externalBridgeEnabled = false
+    this.externalBridgeDisposed = false
+    this.externalBridgeGeneration = 0
+    this.externalBridgePublishedUrl = null
+    this.externalBridgeWrittenPath = null
+    this.externalBridgeQueue = Promise.resolve()
   }
 
-  endpointUrl(serverName = MCP_SERVER_NAME) {
-    const web = this.ctx.get('webServer')
+  resolveBaseEndpointUrl() {
+    const web = this.ctx.get?.('webServer')
     if (!web) return null
     let origin = null
     if (typeof web.getOrigin === 'function') {
@@ -394,9 +476,144 @@ export class DelegationHub {
         : (web.tls ? 'https' : 'http')
       origin = `${proto}://${host}:${port}`
     }
-    const base = `${origin.replace(/\/+$/u, '')}/acp-workbench/mcp`
+    return `${origin.replace(/\/+$/u, '')}/acp-workbench/mcp`
+  }
+
+  endpointUrl(serverName = MCP_SERVER_NAME) {
+    const base = this.resolveBaseEndpointUrl()
+    if (!base) return null
+    if (this.externalBridgeEnabled && !this.externalBridgeDisposed && base !== this.externalBridgePublishedUrl) {
+      void this.publishExternalBridge().catch(() => {})
+    }
     if (!serverName || serverName === MCP_SERVER_NAME) return base
     return `${base}/${encodeURIComponent(serverName)}`
+  }
+
+  externalBridgeDescriptor() {
+    const url = this.resolveBaseEndpointUrl()
+    if (!url || !this.externalToken) return null
+    const rawDefault = this.ctx.get?.('agentPresets')?.defaultId
+    const defaultPreset = typeof rawDefault === 'string' && rawDefault.trim() ? rawDefault.trim() : null
+    return {
+      version: EXTERNAL_BRIDGE_VERSION,
+      pid: process.pid,
+      url,
+      token: this.externalToken,
+      servers: [...EXTERNAL_BRIDGE_SERVERS],
+      defaultPreset,
+      updatedAt: new Date().toISOString(),
+    }
+  }
+
+  publishExternalBridge({ filePath } = {}) {
+    if (this.externalBridgeDisposed || !this.externalToken) return Promise.resolve(false)
+    const descriptor = this.externalBridgeDescriptor()
+    if (!descriptor) return Promise.resolve(false)
+    const targetPath = filePath
+      ? resolve(filePath)
+      : (isDshFsDiskEnabled() ? getExternalBridgeFilePath() : null)
+    if (!targetPath) return Promise.resolve(false)
+    const generation = ++this.externalBridgeGeneration
+    const task = this.externalBridgeQueue.catch(() => {}).then(async () => {
+      if (this.externalBridgeDisposed || generation !== this.externalBridgeGeneration) return false
+      await writePrivateJsonAtomic(targetPath, descriptor)
+      if (this.externalBridgeDisposed || generation !== this.externalBridgeGeneration) {
+        await removeOwnedBridgeFile(targetPath).catch(() => {})
+        return false
+      }
+      this.externalBridgePublishedUrl = descriptor.url
+      this.externalBridgeWrittenPath = targetPath
+      return true
+    })
+    this.externalBridgeQueue = task.catch(() => {})
+    return task
+  }
+
+  startExternalBridge({ filePath } = {}) {
+    this.externalBridgeDisposed = false
+    this.externalBridgeEnabled = true
+    if (!this.externalToken) this.externalToken = randomBytes(32).toString('hex')
+    return this.publishExternalBridge({ filePath })
+  }
+
+  stopExternalBridge({ filePath } = {}) {
+    this.externalBridgeDisposed = true
+    this.externalBridgeEnabled = false
+    this.externalBridgePublishedUrl = null
+    this.externalBridgeGeneration++
+    const targetPath = filePath ? resolve(filePath) : this.externalBridgeWrittenPath
+    const task = this.externalBridgeQueue.catch(() => {}).then(async () => {
+      if (!targetPath) return false
+      const removed = await removeOwnedBridgeFile(targetPath)
+      if (this.externalBridgeWrittenPath === targetPath) this.externalBridgeWrittenPath = null
+      return removed
+    })
+    this.externalBridgeQueue = task.catch(() => {})
+    return task
+  }
+
+  resolveCallerBinding(req, token) {
+    if (!token) return null
+    const existing = this.tokens.get(token)
+    if (existing) {
+      return {
+        kind: 'session',
+        sessionId: existing.sessionId,
+        providerId: existing.providerId ?? '',
+        issuedAt: existing.issuedAt ?? 0,
+      }
+    }
+    if (isLocalPeer(req) && timingSafeTokenEqual(token, this.externalToken)) {
+      return {
+        kind: 'external',
+        sessionId: null,
+        providerId: 'external',
+        cwd: safeHeader(req, 'x-dsh-cwd', 4096),
+        preset: safeHeader(req, 'x-dsh-preset', 128),
+      }
+    }
+    return null
+  }
+
+  async withExternalPresetScope(presetId, run) {
+    const agentPresets = this.ctx.get?.('agentPresets')
+    if (typeof agentPresets?.acquireScope !== 'function') {
+      if (presetId) {
+        return {
+          ok: false,
+          code: -32602,
+          message: `Agent preset "${presetId}" requested via X-DSH-Preset, but agentPresets service is unavailable.`,
+        }
+      }
+      await run(undefined)
+      return { ok: true }
+    }
+    let lease = null
+    try {
+      try {
+        lease = await agentPresets.acquireScope(presetId || undefined)
+      } catch (error) {
+        if (!presetId && (error?.code === 'agent-preset/no-default' || error?.code === 'agent-preset/not-found' || error?.code === 'agent-preset/invalid')) {
+          await run(undefined)
+          return { ok: true }
+        }
+        return {
+          ok: false,
+          code: -32602,
+          message: formatErrorMessage(error, `Unknown or invalid agent preset "${presetId}"`),
+        }
+      }
+      await run(lease?.key)
+      return { ok: true }
+    } finally {
+      try {
+        if (typeof lease?.[Symbol.asyncDispose] === 'function') {
+          await lease?.[Symbol.asyncDispose]?.()
+        } else if (typeof lease?.dispose === 'function') {
+          await lease.dispose()
+        }
+      } catch {}
+    }
   }
 
   spawnEnv() {
@@ -566,7 +783,7 @@ export class DelegationHub {
       return existing
     }
     const token = randomBytes(32).toString('hex')
-    this.tokens.set(token, { sessionId, providerId, issuedAt: Date.now() })
+    this.tokens.set(token, { kind: 'session', sessionId, providerId, issuedAt: Date.now() })
     this.sessionTokens.set(key, token)
     while (this.sessionTokens.size > 256) {
       const oldestKey = this.sessionTokens.keys().next().value
@@ -592,6 +809,8 @@ export class DelegationHub {
     this.sessionTokens.clear()
     this.dshModelsCache.clear()
     this.dshModelsInflight.clear()
+    this.externalToken = null
+    void this.stopExternalBridge().catch(() => {})
   }
 
   async listDshModels(providerId) {
@@ -841,13 +1060,16 @@ export class DelegationHub {
     return {
       caller: callerInfo,
       capacity,
-      spawnSupported: !!this.ctx.subagents.getProvider('spawn'),
+      spawnSupported: !!this.ctx.subagents?.getProvider?.('spawn'),
       dshProviders,
       acpProviders,
     }
   }
 
   async spawnAgent(caller, args, signal) {
+    if (!caller) {
+      throw new Error('spawn_agent requires an active parent DSH session and cannot be called from an external standalone client.')
+    }
     const prompt = typeof args?.prompt === 'string' ? args.prompt.trim() : ''
     if (!prompt) throw new Error('prompt must be a non-empty string')
     const target = await this.resolveTargetEngine(caller, args)
@@ -919,16 +1141,12 @@ export class DelegationHub {
   }
 
   async listAgents(caller, signal) {
-    const root = this.ctx.subagents.rootOf(caller)
-    const selfNames = this.ctx.subagents.namesOf(caller)
-    const descendants = await this.ctx.subagents.listDescendants(root.id, signal)
-
     const archivedIds = new Set(this.ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? [])
 
     const describeLive = (sessionId, fallbackName, parentName, mode) => {
-      const live = this.ctx.agents.get(sessionId)
-      const selection = live?.model.current() ?? null
-      const acpBindings = this.native.sessions(sessionId, false).filter(s => !s.native.retired && !s.archived)
+      const live = this.ctx.agents?.get?.(sessionId)
+      const selection = live?.model?.current?.() ?? null
+      const acpBindings = (this.native.sessions?.(sessionId, false) ?? []).filter(s => !s.native.retired && !s.archived)
       const latestAcp = acpBindings.at(-1)
       const runtime = latestAcp ? this.manager.runtimes.get(latestAcp.id) : null
       const pendingInteractions = runtime ? [...runtime.interactions.values()].filter(item => !item.responding).length : 0
@@ -943,13 +1161,45 @@ export class DelegationHub {
         archived,
         provider: selection?.provider ?? latestAcp?.native?.route ?? null,
         model: selection?.model ?? null,
-        cwd: live ? this.native.cwd(live) : (latestAcp?.cwd ?? null),
+        cwd: live ? this.native.cwd?.(live) ?? null : (latestAcp?.cwd ?? null),
         pendingInteractions,
         pendingBackgroundWork: bg.hasPending,
         ...(bg.backgroundCalls > 0 ? { openBackgroundCalls: bg.backgroundCalls } : {}),
-        self: sessionId === caller.id,
+        self: Boolean(caller && sessionId === caller.id),
       }
     }
+
+    if (!caller) {
+      const liveAgents = typeof this.ctx.agents?.list === 'function' ? this.ctx.agents.list() : []
+      const rows = []
+      const seen = new Set()
+      for (const live of Array.isArray(liveAgents) ? liveAgents : []) {
+        if (!live?.id || seen.has(live.id)) continue
+        if (live.session?.header?.origin === 'subagent') continue
+        if (live.session && typeof this.ctx.subagents?.isSubagentSession === 'function') {
+          try {
+            if (this.ctx.subagents.isSubagentSession(live.session)) continue
+          } catch {}
+        }
+        if (typeof this.ctx.subagents?.rootOf === 'function') {
+          try {
+            const root = this.ctx.subagents.rootOf(live)
+            if (root?.id && root.id !== live.id) continue
+          } catch {}
+        }
+        seen.add(live.id)
+        rows.push(describeLive(live.id, live.id, null, 'root'))
+      }
+      return {
+        self: null,
+        capacity: null,
+        agents: rows,
+      }
+    }
+
+    const root = this.ctx.subagents.rootOf(caller)
+    const selfNames = this.ctx.subagents.namesOf(caller)
+    const descendants = await this.ctx.subagents.listDescendants(root.id, signal)
 
     const rows = [describeLive(root.id, 'lead', null, 'root')]
     const nameById = new Map([[root.id, 'lead']])
@@ -1082,6 +1332,9 @@ export class DelegationHub {
   }
 
   async sendMessage(caller, args, signal) {
+    if (!caller) {
+      throw new Error('send_message requires an active parent DSH session and cannot be called from an external standalone client.')
+    }
     const targetName = typeof args?.agent === 'string' ? args.agent.trim() : ''
     const message = typeof args?.message === 'string' ? args.message : ''
     if (!targetName || !message.trim()) throw new Error('agent and non-empty message are required')
@@ -1122,10 +1375,20 @@ export class DelegationHub {
     const targetName = typeof args?.agent === 'string' ? args.agent.trim() : ''
     if (!targetName) throw new Error('agent is required')
     const tailTurns = Number.isInteger(args?.tailTurns) ? Math.min(5, Math.max(1, args.tailTurns)) : 1
-    const targetId = await this.ctx.subagents.resolveName(caller, targetName, signal)
-    const live = this.ctx.agents.get(targetId)
-    const session = live?.session ?? this.ctx.sessions.get(targetId)
-    const acpBindings = this.native.sessions(targetId, false).filter(s => !s.native.retired && !s.archived)
+    let targetId
+    if (caller) {
+      targetId = await this.ctx.subagents.resolveName(caller, targetName, signal)
+    } else {
+      const directLive = this.ctx.agents?.get?.(targetName)
+      const directSession = directLive?.session ?? this.ctx.sessions?.get?.(targetName)
+      if (!directLive && !directSession) {
+        throw new Error(`No active DSH session found for "${targetName}". External callers must pass a sessionId returned by list_agents.`)
+      }
+      targetId = targetName
+    }
+    const live = this.ctx.agents?.get?.(targetId)
+    const session = live?.session ?? this.ctx.sessions?.get?.(targetId)
+    const acpBindings = (this.native.sessions?.(targetId, false) ?? []).filter(s => !s.native.retired && !s.archived)
     const latestAcp = acpBindings.at(-1)
     const runtime = latestAcp ? this.manager.runtimes.get(latestAcp.id) : null
     const pendingInteractions = runtime ? [...runtime.interactions.values()].filter(item => !item.responding).map(item => ({
@@ -1156,9 +1419,9 @@ export class DelegationHub {
       agent: targetName,
       sessionId: targetId,
       status: live?.status ?? latestAcp?.state ?? 'idle',
-      provider: live?.model.current()?.provider ?? latestAcp?.native?.route ?? null,
-      model: live?.model.current()?.model ?? null,
-      cwd: live ? this.native.cwd(live) : (latestAcp?.cwd ?? null),
+      provider: live?.model?.current?.()?.provider ?? latestAcp?.native?.route ?? null,
+      model: live?.model?.current?.()?.model ?? null,
+      cwd: live ? this.native.cwd?.(live) ?? null : (latestAcp?.cwd ?? null),
       pendingInteractions,
       pendingBackgroundWork: bg.hasPending,
       ...(bg.backgroundCalls > 0 ? { openBackgroundCalls: bg.backgroundCalls } : {}),
@@ -1167,6 +1430,9 @@ export class DelegationHub {
   }
 
   async interruptAgent(caller, args, signal) {
+    if (!caller) {
+      throw new Error('interrupt_agent requires an active parent DSH session and cannot be called from an external standalone client.')
+    }
     const targetName = typeof args?.agent === 'string' ? args.agent.trim() : ''
     if (!targetName) throw new Error('agent is required')
     const targetId = await this.ctx.subagents.resolveName(caller, targetName, signal)
@@ -1219,7 +1485,7 @@ export class DelegationHub {
     }
     const auth = req.headers.authorization ?? ''
     const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
-    const binding = token ? this.tokens.get(token) : null
+    const binding = this.resolveCallerBinding(req, token)
     if (!binding) {
       writeJson(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Invalid or expired ACP delegation token' } })
       return
@@ -1259,24 +1525,28 @@ export class DelegationHub {
       return
     }
 
-    const sessionHeader = { 'mcp-session-id': binding.sessionId }
-    const caller = this.ctx.agents?.get?.(binding.sessionId)
+    const isExternal = binding.kind === 'external'
+    const sessionHeader = binding.sessionId ? { 'mcp-session-id': binding.sessionId } : {}
+    const caller = isExternal ? null : (this.ctx.agents?.get?.(binding.sessionId) ?? null)
     const controller = new AbortController()
     const onClose = () => {
       if (!res.writableEnded) controller.abort(new Error('MCP HTTP request closed'))
     }
     res.on('close', onClose)
 
-    try {
+    const dispatchRequest = async toolScope => {
       if (!isDelegation) {
         const outcome = await handleMcpBridgeRequest(this.ctx, message, {
           targetServer,
-          caller,
+          caller: caller ?? undefined,
+          scope: toolScope,
+          external: isExternal,
+          cwd: isExternal ? binding.cwd : undefined,
           signal: controller.signal,
           headers: req.headers,
           excludedNames: this.excludedForwardServersFor(binding.providerId),
           allowCodemode: this.isCodemodeAllowedFor(binding.providerId),
-          attachCodemodeTrace: code => this.native.attachCodemodeExecution(caller, code),
+          attachCodemodeTrace: caller ? (code => this.native.attachCodemodeExecution?.(caller, code)) : undefined,
         })
         const headers = { ...sessionHeader, ...outcome.headers }
         if (outcome.body === null) {
@@ -1337,7 +1607,7 @@ export class DelegationHub {
       }
 
       if (method === 'tools/call') {
-        if (!caller) {
+        if (!isExternal && !caller) {
           writeJson(res, 200, {
             jsonrpc: '2.0',
             id,
@@ -1379,6 +1649,21 @@ export class DelegationHub {
       }
 
       writeJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }, responseHeaders)
+    }
+
+    try {
+      if (isExternal && Object.hasOwn(message, 'id') && (!isDelegation || binding.preset)) {
+        const scoped = await this.withExternalPresetScope(binding.preset, dispatchRequest)
+        if (!scoped.ok) {
+          writeJson(res, 200, {
+            jsonrpc: '2.0',
+            id: message.id ?? null,
+            error: { code: scoped.code, message: scoped.message },
+          }, sessionHeader)
+        }
+      } else {
+        await dispatchRequest(caller ?? undefined)
+      }
     } finally {
       res.off('close', onClose)
     }

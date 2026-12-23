@@ -4,11 +4,7 @@ import { registerHerdrAgentIntegration } from './tool-and-context.js'
 import { HerdrWsBridge } from './ws-bridge.js'
 
 export const name = 'herdr'
-export const inject = {
-  webServer: { required: true },
-  tools: { required: false },
-  workingDirectory: { required: false },
-}
+export const inject = []
 
 function sendJson(res, status, payload, headers = {}) {
   const body = JSON.stringify(payload)
@@ -82,36 +78,38 @@ export function apply(ctx, config = {}) {
   coreClient.on('event', onCoreEvent)
   coreClient.start()
 
-  ctx.effect(() => ctx.webServer.registerUpgrade({
-    path: '/api/herdr/ws',
-    handler: (req, socket, head) => {
-      bridge.handleUpgrade(req, socket, head)
-    },
-  }))
+  ctx.inject(['webServer'], scope => {
+    scope.effect(() => scope.webServer.registerUpgrade({
+      path: '/api/herdr/ws',
+      handler: (req, socket, head) => {
+        bridge.handleUpgrade(req, socket, head)
+      },
+    }))
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: '/api/herdr/status',
-    handler: (req, res, peer) => {
-      if (peer && peer.principal?.kind && peer.principal.kind !== 'owner') {
-        sendJson(res, 403, { ok: false, error: 'Owner access required' })
-        return
-      }
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { allow: 'GET, HEAD' })
-        return
-      }
-      if (req.method === 'HEAD') {
-        res.writeHead(200, {
-          'content-type': 'application/json; charset=utf-8',
-          'cache-control': 'no-store',
-        })
-        res.end()
-        return
-      }
-      sendJson(res, 200, { ok: true, state: coreClient.getSnapshot() })
-    },
-  }))
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/api/herdr/status',
+      handler: (req, res, peer) => {
+        if (peer && peer.principal?.kind && peer.principal.kind !== 'owner') {
+          sendJson(res, 403, { ok: false, error: 'Owner access required' })
+          return
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { allow: 'GET, HEAD' })
+          return
+        }
+        if (req.method === 'HEAD') {
+          res.writeHead(200, {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+          })
+          res.end()
+          return
+        }
+        sendJson(res, 200, { ok: true, state: coreClient.getSnapshot() })
+      },
+    }))
+  })
 
   ctx.effect(() => () => {
     coreClient.off('event', onCoreEvent)

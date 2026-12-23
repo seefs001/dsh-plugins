@@ -54,12 +54,7 @@ import {
 } from './webhook.js'
 
 export const name = 'event-router'
-export const inject = {
-  webServer: { required: true },
-  credentials: { required: false },
-  connection: { required: false },
-  tools: { required: false },
-}
+export const inject = []
 
 export const EVENT_ROUTER_BRIDGE_KEY = Symbol.for('dsh-plugins.event-router.v1')
 export const STATE_PATH = '/event-router/state'
@@ -1181,601 +1176,603 @@ export async function apply(ctx, config = {}) {
     store.dispose()
   }, 'event-router: lifetime')
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: STATE_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      sendJson(res, 200, await buildPublicState())
-    },
-  }), `event-router: GET ${STATE_PATH}`)
+  ctx.inject(['webServer'], webCtx => {
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: STATE_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        sendJson(res, 200, await buildPublicState())
+      },
+    }), `event-router: GET ${STATE_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: MODE_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
-      const nextMode = cleanStr(body.mode).toLowerCase()
-      if (!isValidRouterMode(nextMode)) {
-        return sendJson(res, 400, { message: 'mode must be normal, quiet, or freeze' })
-      }
-      const resMode = await setMode(nextMode, {
-        actor: 'owner',
-        reason: cleanStr(body.reason),
-      })
-      if (!resMode.ok) return sendJson(res, 400, { message: resMode.message })
-      if (body.resumeWebhook === true && store.getState().webhookPaused) {
-        webhook.resetFailures()
-        await store.saveState({ ...store.getState(), webhookPaused: false, webhookPausedReason: '' })
-      }
-      sendJson(res, 200, await buildPublicState())
-    },
-  }), `event-router: POST ${MODE_PATH}`)
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: TEST_WEBHOOK_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = {}
-      if (raw.trim() !== '') {
-        try { body = JSON.parse(raw) } catch { return sendJson(res, 400, { message: 'invalid JSON body' }) }
-      }
-      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
-      try {
-        const result = await eventRouterService.testWebhook(body)
-        if (!result.ok) {
-          return sendJson(res, 502, { ok: false, status: result.status, latencyMs: result.latencyMs, message: result.error })
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: MODE_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+        const nextMode = cleanStr(body.mode).toLowerCase()
+        if (!isValidRouterMode(nextMode)) {
+          return sendJson(res, 400, { message: 'mode must be normal, quiet, or freeze' })
         }
-        sendJson(res, 200, { ok: true, status: result.status, latencyMs: result.latencyMs })
-      } catch (error) {
-        sendJson(res, 400, { ok: false, message: error?.message ?? 'webhook test failed' })
-      }
-    },
-  }), `event-router: POST ${TEST_WEBHOOK_PATH}`)
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: WEBHOOK_CONFIG_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
-      const policyPatch = {}
-      if (body.enabled !== undefined) policyPatch.webhookEnabled = body.enabled === true
-      if (body.url !== undefined || body.webhookUrl !== undefined) {
-        try {
-          policyPatch.webhookUrl = normalizeWebhookUrl(body.url ?? body.webhookUrl)
-        } catch (error) {
-          return sendJson(res, 400, { message: error?.message ?? 'invalid webhookUrl' })
-        }
-      }
-      if (body.authMode !== undefined || body.webhookAuthMode !== undefined) {
-        policyPatch.webhookAuthMode = normalizeWebhookAuthMode(body.authMode ?? body.webhookAuthMode)
-      }
-      if (body.authHeader !== undefined || body.webhookAuthHeader !== undefined) {
-        policyPatch.webhookAuthHeader = singleLine(body.authHeader ?? body.webhookAuthHeader) || 'Authorization'
-      }
-      if (body.template !== undefined) {
-        policyPatch.webhookTemplate = isRecord(body.template) ? body.template : null
-      }
-      try {
-        await webhook.configure(body, policyPatch)
-        if (body.resume === true && store.getState().webhookPaused) {
+        const resMode = await setMode(nextMode, {
+          actor: 'owner',
+          reason: cleanStr(body.reason),
+        })
+        if (!resMode.ok) return sendJson(res, 400, { message: resMode.message })
+        if (body.resumeWebhook === true && store.getState().webhookPaused) {
           webhook.resetFailures()
           await store.saveState({ ...store.getState(), webhookPaused: false, webhookPausedReason: '' })
         }
         sendJson(res, 200, await buildPublicState())
-      } catch (error) {
-        sendJson(res, error?.code === 'INVALID_WEBHOOK' ? 400 : 500, { message: error?.message ?? 'failed to update webhook config' })
-      }
-    },
-  }), `event-router: POST ${WEBHOOK_CONFIG_PATH}`)
+      },
+    }), `event-router: POST ${MODE_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: EVENTS_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      const url = new URL(req.url || EVENTS_PATH, 'http://localhost')
-      const levelParam = cleanStr(url.searchParams.get('attention') || url.searchParams.get('level')).toLowerCase()
-      const sourceParam = cleanStr(url.searchParams.get('source'))
-      const refParam = cleanStr(url.searchParams.get('ref') || url.searchParams.get('q')).toLowerCase()
-      const rawLimit = url.searchParams.get('limit')
-      const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number.parseInt(rawLimit, 10) : 60
-      const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(MAX_RECENT_EVENTS, parsedLimit) : 60
-
-      const countsByAttention = { silent: 0, auto_exec: 0, digest: 0, wake_owner: 0 }
-      const sourceSet = new Set()
-      for (const ev of recentEvents) {
-        if (countsByAttention[ev.attention] !== undefined) countsByAttention[ev.attention] += 1
-        if (ev.source) sourceSet.add(ev.source)
-      }
-
-      const filtered = recentEvents.filter(ev => {
-        if (levelParam && levelParam !== 'all' && ev.attention !== levelParam) return false
-        if (sourceParam && sourceParam !== 'all' && ev.source !== sourceParam) return false
-        if (refParam) {
-          const e = ev.entityRef ?? {}
-          const hay = [
-            ev.summary,
-            ev.type,
-            ev.source,
-            ev.eventId,
-            ev.correlationId,
-            e.id,
-            e.identifier,
-            e.sessionId,
-            e.taskId,
-          ].filter(Boolean).join(' ').toLowerCase()
-          if (!hay.includes(refParam)) return false
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: TEST_WEBHOOK_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = {}
+        if (raw.trim() !== '') {
+          try { body = JSON.parse(raw) } catch { return sendJson(res, 400, { message: 'invalid JSON body' }) }
         }
-        return true
-      })
-
-      sendJson(res, 200, {
-        ok: true,
-        total: recentEvents.length,
-        filtered: filtered.length,
-        items: filtered.slice(-limit).toReversed().map(enrichEventRecord),
-        availableSources: [...sourceSet].toSorted(),
-        countsByAttention,
-      })
-    },
-  }), `event-router: GET ${EVENTS_PATH}`)
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: WEBHOOK_LOGS_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      const url = new URL(req.url || WEBHOOK_LOGS_PATH, 'http://localhost')
-      const rawLimit = url.searchParams.get('limit')
-      const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number.parseInt(rawLimit, 10) : 50
-      const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(200, parsedLimit) : 50
-      const status = cleanStr(url.searchParams.get('status') || 'all').toLowerCase()
-      const data = await readWebhookLogs({ limit, status })
-      sendJson(res, 200, { ok: true, ...data })
-    },
-  }), `event-router: GET ${WEBHOOK_LOGS_PATH}`)
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: RULES_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
-
-      const action = cleanStr(body.action).toLowerCase()
-      const curDoc = store.getRules()
-      const rulesList = [...curDoc.rules]
-
-      if (action === 'projects') {
-        const { taskBoard } = resolveBridges(ctx)
-        let state
+        if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
         try {
-          state = await taskBoard?.getState?.()
-        } catch {
-          return sendJson(res, 503, { message: 'Project list unavailable' })
+          const result = await eventRouterService.testWebhook(body)
+          if (!result.ok) {
+            return sendJson(res, 502, { ok: false, status: result.status, latencyMs: result.latencyMs, message: result.error })
+          }
+          sendJson(res, 200, { ok: true, status: result.status, latencyMs: result.latencyMs })
+        } catch (error) {
+          sendJson(res, 400, { ok: false, message: error?.message ?? 'webhook test failed' })
         }
-        const projects = (state?.projects ?? []).filter(p => cleanStr(p?.id)).map(p => ({
-          id: cleanStr(p.id), key: cleanStr(p.key), name: cleanStr(p.name),
-        }))
-        return sendJson(res, 200, { ok: true, projects })
-      }
+      },
+    }), `event-router: POST ${TEST_WEBHOOK_PATH}`)
 
-      if (action === 'preview') {
-        const drErr = validateDeskRouteInput(body.rule?.deskRoute)
-        if (drErr) return sendJson(res, 400, { message: drErr })
-        const rule = normalizeRule(body.rule)
-        if (!rule?.deskRoute) return sendJson(res, 400, { message: 'deskRoute is required' })
-        const mode = loopGuard.getModeState().mode
-        if (!curDoc.enabled || !rule.enabled) return sendJson(res, 200, { reason: 'disabled' })
-        if (mode === 'freeze') return sendJson(res, 200, { reason: 'freeze' })
-        if (typeof resolveBridges(ctx).chiefOfStaff?.enqueueEvent !== 'function') {
-          return sendJson(res, 200, { reason: 'unavailable' })
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: WEBHOOK_CONFIG_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+        const policyPatch = {}
+        if (body.enabled !== undefined) policyPatch.webhookEnabled = body.enabled === true
+        if (body.url !== undefined || body.webhookUrl !== undefined) {
+          try {
+            policyPatch.webhookUrl = normalizeWebhookUrl(body.url ?? body.webhookUrl)
+          } catch (error) {
+            return sendJson(res, 400, { message: error?.message ?? 'invalid webhookUrl' })
+          }
         }
-        const ruleResult = evaluateRules({ type: cleanStr(body.exampleType) }, {
-          ...curDoc, rules: [{ ...rule, match: {} }],
-        }, null)
-        const preview = resolveDeskDelivery({
-          policy: curDoc.policy, mode, ruleResult, hop: 0, maxHop: curDoc.policy.maxHop,
+        if (body.authMode !== undefined || body.webhookAuthMode !== undefined) {
+          policyPatch.webhookAuthMode = normalizeWebhookAuthMode(body.authMode ?? body.webhookAuthMode)
+        }
+        if (body.authHeader !== undefined || body.webhookAuthHeader !== undefined) {
+          policyPatch.webhookAuthHeader = singleLine(body.authHeader ?? body.webhookAuthHeader) || 'Authorization'
+        }
+        if (body.template !== undefined) {
+          policyPatch.webhookTemplate = isRecord(body.template) ? body.template : null
+        }
+        try {
+          await webhook.configure(body, policyPatch)
+          if (body.resume === true && store.getState().webhookPaused) {
+            webhook.resetFailures()
+            await store.saveState({ ...store.getState(), webhookPaused: false, webhookPausedReason: '' })
+          }
+          sendJson(res, 200, await buildPublicState())
+        } catch (error) {
+          sendJson(res, error?.code === 'INVALID_WEBHOOK' ? 400 : 500, { message: error?.message ?? 'failed to update webhook config' })
+        }
+      },
+    }), `event-router: POST ${WEBHOOK_CONFIG_PATH}`)
+
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: EVENTS_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        const url = new URL(req.url || EVENTS_PATH, 'http://localhost')
+        const levelParam = cleanStr(url.searchParams.get('attention') || url.searchParams.get('level')).toLowerCase()
+        const sourceParam = cleanStr(url.searchParams.get('source'))
+        const refParam = cleanStr(url.searchParams.get('ref') || url.searchParams.get('q')).toLowerCase()
+        const rawLimit = url.searchParams.get('limit')
+        const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number.parseInt(rawLimit, 10) : 60
+        const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(MAX_RECENT_EVENTS, parsedLimit) : 60
+
+        const countsByAttention = { silent: 0, auto_exec: 0, digest: 0, wake_owner: 0 }
+        const sourceSet = new Set()
+        for (const ev of recentEvents) {
+          if (countsByAttention[ev.attention] !== undefined) countsByAttention[ev.attention] += 1
+          if (ev.source) sourceSet.add(ev.source)
+        }
+
+        const filtered = recentEvents.filter(ev => {
+          if (levelParam && levelParam !== 'all' && ev.attention !== levelParam) return false
+          if (sourceParam && sourceParam !== 'all' && ev.source !== sourceParam) return false
+          if (refParam) {
+            const e = ev.entityRef ?? {}
+            const hay = [
+              ev.summary,
+              ev.type,
+              ev.source,
+              ev.eventId,
+              ev.correlationId,
+              e.id,
+              e.identifier,
+              e.sessionId,
+              e.taskId,
+            ].filter(Boolean).join(' ').toLowerCase()
+            if (!hay.includes(refParam)) return false
+          }
+          return true
         })
-        return sendJson(res, 200, { ...preview, dispatchEnabled: curDoc.policy.allowPaseoCosDispatchL2 === true })
-      }
 
-      if (action === 'create') {
-        const inputRule = isRecord(body.rule) ? body.rule : body
-        if (!ATTENTION_LEVELS.includes(inputRule.attention)) {
-          return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
-        }
-        const drErr = validateDeskRouteInput(inputRule.deskRoute)
-        if (drErr) return sendJson(res, 400, { message: drErr })
-        if (rulesList.length >= MAX_RULES) {
-          return sendJson(res, 400, { message: `rule limit (${MAX_RULES}) reached` })
-        }
-        const normalized = normalizeRule({
-          ...inputRule,
-          id: cleanStr(inputRule.id) || `user_rule_${Date.now().toString(36)}`,
-        }, rulesList.length)
-        if (!normalized) return sendJson(res, 400, { message: 'invalid rule definition' })
-        if (rulesList.some(r => r.id === normalized.id)) {
-          return sendJson(res, 409, { message: `rule "${normalized.id}" already exists` })
-        }
-        const nextRules = body.position === 'bottom' ? [...rulesList, normalized] : [normalized, ...rulesList]
-        await store.saveRules({ ...curDoc, rules: nextRules })
-        return sendJson(res, 200, { ok: true, rule: normalized, state: await buildPublicState() })
-      }
+        sendJson(res, 200, {
+          ok: true,
+          total: recentEvents.length,
+          filtered: filtered.length,
+          items: filtered.slice(-limit).toReversed().map(enrichEventRecord),
+          availableSources: [...sourceSet].toSorted(),
+          countsByAttention,
+        })
+      },
+    }), `event-router: GET ${EVENTS_PATH}`)
 
-      if (action === 'update') {
-        const inputRule = isRecord(body.rule) ? body.rule : body
-        const targetId = cleanStr(body.id || inputRule.id)
-        if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
-        const idx = rulesList.findIndex(r => r.id === targetId)
-        if (idx === -1) return sendJson(res, 404, { message: `rule "${targetId}" not found` })
-        const prev = rulesList[idx]
-        const nextAttention = inputRule.attention !== undefined ? inputRule.attention : prev.attention
-        if (!ATTENTION_LEVELS.includes(nextAttention)) {
-          return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: WEBHOOK_LOGS_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        const url = new URL(req.url || WEBHOOK_LOGS_PATH, 'http://localhost')
+        const rawLimit = url.searchParams.get('limit')
+        const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number.parseInt(rawLimit, 10) : 50
+        const limit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? Math.min(200, parsedLimit) : 50
+        const status = cleanStr(url.searchParams.get('status') || 'all').toLowerCase()
+        const data = await readWebhookLogs({ limit, status })
+        sendJson(res, 200, { ok: true, ...data })
+      },
+    }), `event-router: GET ${WEBHOOK_LOGS_PATH}`)
+
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: RULES_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+
+        const action = cleanStr(body.action).toLowerCase()
+        const curDoc = store.getRules()
+        const rulesList = [...curDoc.rules]
+
+        if (action === 'projects') {
+          const { taskBoard } = resolveBridges(ctx)
+          let state
+          try {
+            state = await taskBoard?.getState?.()
+          } catch {
+            return sendJson(res, 503, { message: 'Project list unavailable' })
+          }
+          const projects = (state?.projects ?? []).filter(p => cleanStr(p?.id)).map(p => ({
+            id: cleanStr(p.id), key: cleanStr(p.key), name: cleanStr(p.name),
+          }))
+          return sendJson(res, 200, { ok: true, projects })
         }
-        if (Object.hasOwn(inputRule, 'deskRoute')) {
+
+        if (action === 'preview') {
+          const drErr = validateDeskRouteInput(body.rule?.deskRoute)
+          if (drErr) return sendJson(res, 400, { message: drErr })
+          const rule = normalizeRule(body.rule)
+          if (!rule?.deskRoute) return sendJson(res, 400, { message: 'deskRoute is required' })
+          const mode = loopGuard.getModeState().mode
+          if (!curDoc.enabled || !rule.enabled) return sendJson(res, 200, { reason: 'disabled' })
+          if (mode === 'freeze') return sendJson(res, 200, { reason: 'freeze' })
+          if (typeof resolveBridges(ctx).chiefOfStaff?.enqueueEvent !== 'function') {
+            return sendJson(res, 200, { reason: 'unavailable' })
+          }
+          const ruleResult = evaluateRules({ type: cleanStr(body.exampleType) }, {
+            ...curDoc, rules: [{ ...rule, match: {} }],
+          }, null)
+          const preview = resolveDeskDelivery({
+            policy: curDoc.policy, mode, ruleResult, hop: 0, maxHop: curDoc.policy.maxHop,
+          })
+          return sendJson(res, 200, { ...preview, dispatchEnabled: curDoc.policy.allowPaseoCosDispatchL2 === true })
+        }
+
+        if (action === 'create') {
+          const inputRule = isRecord(body.rule) ? body.rule : body
+          if (!ATTENTION_LEVELS.includes(inputRule.attention)) {
+            return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
+          }
           const drErr = validateDeskRouteInput(inputRule.deskRoute)
           if (drErr) return sendJson(res, 400, { message: drErr })
-        }
-        const nextDeskRoute = Object.hasOwn(inputRule, 'deskRoute')
-          ? (inputRule.deskRoute === null ? undefined : normalizeDeskRoute(inputRule.deskRoute))
-          : prev.deskRoute
-        const updated = normalizeRule({
-          ...prev,
-          ...inputRule,
-          id: prev.id,
-          match: patchRuleMatch(prev.match, inputRule.match),
-          attention: nextAttention,
-          deskRoute: nextDeskRoute ?? undefined,
-        }, idx)
-        rulesList[idx] = updated
-        await store.saveRules({ ...curDoc, rules: rulesList })
-        return sendJson(res, 200, { ok: true, rule: updated, state: await buildPublicState() })
-      }
-
-      if (action === 'toggle') {
-        const targetId = cleanStr(body.id)
-        if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
-        const idx = rulesList.findIndex(r => r.id === targetId)
-        if (idx === -1) return sendJson(res, 404, { message: `rule "${targetId}" not found` })
-        const prev = rulesList[idx]
-        const enabled = typeof body.enabled === 'boolean' ? body.enabled : !prev.enabled
-        const updated = { ...prev, enabled }
-        rulesList[idx] = updated
-        await store.saveRules({ ...curDoc, rules: rulesList })
-        return sendJson(res, 200, { ok: true, rule: updated, state: await buildPublicState() })
-      }
-
-      if (action === 'delete') {
-        const targetId = cleanStr(body.id)
-        if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
-        const nextRules = rulesList.filter(r => r.id !== targetId)
-        if (nextRules.length === rulesList.length) {
-          return sendJson(res, 404, { message: `rule "${targetId}" not found` })
-        }
-        await store.saveRules({ ...curDoc, rules: nextRules })
-        return sendJson(res, 200, { ok: true, deletedId: targetId, state: await buildPublicState() })
-      }
-
-      if (action === 'from_event') {
-        const attention = cleanStr(body.attention)
-        if (!ATTENTION_LEVELS.includes(attention)) {
-          return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
-        }
-        const evId = cleanStr(body.eventId)
-        const found = evId ? recentEvents.find(ev => ev.eventId === evId) : null
-        const sourceEvent = found ?? (isRecord(body.event) ? body.event : null)
-        if (!sourceEvent || !cleanStr(sourceEvent.type)) {
-          return sendJson(res, 400, { message: 'eventId or event.type is required' })
-        }
-        const generated = buildRuleFromEvent(sourceEvent, attention, {
-          scope: body.scope,
-          title: body.title,
-        })
-        const matchKey = JSON.stringify(generated.match)
-        const existingIdx = rulesList.findIndex(r => r.id.startsWith('user_') && JSON.stringify(r.match) === matchKey)
-        let savedRule = generated
-        if (existingIdx !== -1) {
-          savedRule = {
-            ...rulesList[existingIdx],
-            enabled: true,
-            attention: normalizeAttentionLevel(attention, 'digest'),
-            ...(generated.title ? { title: generated.title } : {}),
-          }
-          rulesList[existingIdx] = savedRule
-        } else {
           if (rulesList.length >= MAX_RULES) {
             return sendJson(res, 400, { message: `rule limit (${MAX_RULES}) reached` })
           }
-          rulesList.unshift(generated)
+          const normalized = normalizeRule({
+            ...inputRule,
+            id: cleanStr(inputRule.id) || `user_rule_${Date.now().toString(36)}`,
+          }, rulesList.length)
+          if (!normalized) return sendJson(res, 400, { message: 'invalid rule definition' })
+          if (rulesList.some(r => r.id === normalized.id)) {
+            return sendJson(res, 409, { message: `rule "${normalized.id}" already exists` })
+          }
+          const nextRules = body.position === 'bottom' ? [...rulesList, normalized] : [normalized, ...rulesList]
+          await store.saveRules({ ...curDoc, rules: nextRules })
+          return sendJson(res, 200, { ok: true, rule: normalized, state: await buildPublicState() })
         }
-        await store.saveRules({ ...curDoc, rules: rulesList })
-        return sendJson(res, 200, { ok: true, rule: savedRule, state: await buildPublicState() })
-      }
 
-      if (action === 'update_policy') {
-        const p = isRecord(body.policy) ? body.policy : body
-        const patch = {}
-        if (p.dedupeWindowSec !== undefined) {
-          const val = typeof p.dedupeWindowSec === 'number' ? Math.trunc(p.dedupeWindowSec) : NaN
-          if (!Number.isFinite(val) || val < 5 || val > 3600) {
-            return sendJson(res, 400, { message: 'dedupeWindowSec must be between 5 and 3600' })
+        if (action === 'update') {
+          const inputRule = isRecord(body.rule) ? body.rule : body
+          const targetId = cleanStr(body.id || inputRule.id)
+          if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
+          const idx = rulesList.findIndex(r => r.id === targetId)
+          if (idx === -1) return sendJson(res, 404, { message: `rule "${targetId}" not found` })
+          const prev = rulesList[idx]
+          const nextAttention = inputRule.attention !== undefined ? inputRule.attention : prev.attention
+          if (!ATTENTION_LEVELS.includes(nextAttention)) {
+            return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
           }
-          patch.dedupeWindowSec = val
-        }
-        if (p.maxHop !== undefined) {
-          const val = typeof p.maxHop === 'number' ? Math.trunc(p.maxHop) : NaN
-          if (!Number.isInteger(val) || val < 1 || val > 5) {
-            return sendJson(res, 400, { message: 'maxHop must be an integer between 1 and 5' })
+          if (Object.hasOwn(inputRule, 'deskRoute')) {
+            const drErr = validateDeskRouteInput(inputRule.deskRoute)
+            if (drErr) return sendJson(res, 400, { message: drErr })
           }
-          patch.maxHop = val
+          const nextDeskRoute = Object.hasOwn(inputRule, 'deskRoute')
+            ? (inputRule.deskRoute === null ? undefined : normalizeDeskRoute(inputRule.deskRoute))
+            : prev.deskRoute
+          const updated = normalizeRule({
+            ...prev,
+            ...inputRule,
+            id: prev.id,
+            match: patchRuleMatch(prev.match, inputRule.match),
+            attention: nextAttention,
+            deskRoute: nextDeskRoute ?? undefined,
+          }, idx)
+          rulesList[idx] = updated
+          await store.saveRules({ ...curDoc, rules: rulesList })
+          return sendJson(res, 200, { ok: true, rule: updated, state: await buildPublicState() })
         }
-        if (p.barkDelayMs !== undefined) {
-          const val = typeof p.barkDelayMs === 'number' ? Math.trunc(p.barkDelayMs) : NaN
-          if (!Number.isInteger(val) || val < 0 || val > 600_000) {
-            return sendJson(res, 400, { message: 'barkDelayMs must be between 0 and 600000' })
-          }
-          patch.barkDelayMs = val
-        }
-        if (p.noticeBarkStrategy !== undefined) {
-          const val = cleanStr(p.noticeBarkStrategy).toLowerCase()
-          if (!['dsh_first', 'always_both', 'dsh_only'].includes(val)) {
-            return sendJson(res, 400, { message: 'noticeBarkStrategy must be dsh_first, always_both, or dsh_only' })
-          }
-          patch.noticeBarkStrategy = val
-        }
-        if (p.dshFirstBarkDelaySec !== undefined) {
-          const val = typeof p.dshFirstBarkDelaySec === 'number' ? Math.trunc(p.dshFirstBarkDelaySec) : NaN
-          if (!Number.isInteger(val) || val < 5 || val > 300) {
-            return sendJson(res, 400, { message: 'dshFirstBarkDelaySec must be between 5 and 300' })
-          }
-          patch.dshFirstBarkDelaySec = val
-        }
-        if (p.quietHours !== undefined) {
-          patch.quietHours = normalizeQuietHours(p.quietHours)
-        }
-        if (p.allowGrokDispatchL2 !== undefined) {
-          patch.allowGrokDispatchL2 = p.allowGrokDispatchL2 === true
-        }
-        if (p.allowPaseoCosDispatchL2 !== undefined) {
-          patch.allowPaseoCosDispatchL2 = p.allowPaseoCosDispatchL2 === true
-        }
-        if (p.defaultPaseoDeskId !== undefined) {
-          const val = cleanStr(p.defaultPaseoDeskId)
-          if (!val || !DESK_ID_RE.test(val)) {
-            return sendJson(res, 400, { message: 'defaultPaseoDeskId must match ^[a-z0-9][a-z0-9_-]{0,47}$' })
-          }
-          patch.defaultPaseoDeskId = val
-        }
-        if (Array.isArray(p.allowedDispatchProjects)) {
-          patch.allowedDispatchProjects = p.allowedDispatchProjects.map(v => cleanStr(v)).filter(Boolean)
-        }
-        if (Array.isArray(p.allowedCreateProjects)) {
-          patch.allowedCreateProjects = p.allowedCreateProjects.map(v => cleanStr(v)).filter(Boolean)
-        }
-        if (Object.keys(patch).length > 0) {
-          await store.updatePolicy(patch)
-        }
-        return sendJson(res, 200, { ok: true, state: await buildPublicState() })
-      }
 
-      return sendJson(res, 400, { message: 'action must be create, update, toggle, delete, from_event, or update_policy' })
-    },
-  }), `event-router: POST ${RULES_PATH}`)
+        if (action === 'toggle') {
+          const targetId = cleanStr(body.id)
+          if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
+          const idx = rulesList.findIndex(r => r.id === targetId)
+          if (idx === -1) return sendJson(res, 404, { message: `rule "${targetId}" not found` })
+          const prev = rulesList[idx]
+          const enabled = typeof body.enabled === 'boolean' ? body.enabled : !prev.enabled
+          const updated = { ...prev, enabled }
+          rulesList[idx] = updated
+          await store.saveRules({ ...curDoc, rules: rulesList })
+          return sendJson(res, 200, { ok: true, rule: updated, state: await buildPublicState() })
+        }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: SNOOZE_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
-
-      const action = cleanStr(body.action || 'add').toLowerCase()
-      if (action === 'remove' || action === 'delete' || action === 'clear') {
-        const result = await store.removeSnooze(body.id, { clearAll: action === 'clear' || body.clearAll === true })
-        if (!result.ok) return sendJson(res, 400, { message: result.message })
-        return sendJson(res, 200, { ok: true, removed: result.removed, state: await buildPublicState() })
-      }
-
-      if (action === 'add' || action === 'create') {
-        const ruleId = cleanStr(body.ruleId) || null
-        let type = cleanStr(body.type) || null
-        let source = cleanStr(body.source) || null
-        let entityId = cleanStr(body.entityId) || null
-        const deskId = cleanStr(body.deskId) || null
-        const evId = cleanStr(body.eventId)
-        const scope = cleanStr(body.scope)
-        if (evId) {
-          const ev = recentEvents.find(item => item.eventId === evId)
-          if (!ev) return sendJson(res, 404, { message: 'Event no longer available' })
-          if (scope !== 'entity' && scope !== 'type') {
-            return sendJson(res, 400, { message: 'Choose an entity or type snooze' })
+        if (action === 'delete') {
+          const targetId = cleanStr(body.id)
+          if (!targetId) return sendJson(res, 400, { message: 'rule id is required' })
+          const nextRules = rulesList.filter(r => r.id !== targetId)
+          if (nextRules.length === rulesList.length) {
+            return sendJson(res, 404, { message: `rule "${targetId}" not found` })
           }
-          if ((type && type !== ev.type) || (source && source !== ev.source)) {
-            return sendJson(res, 400, { message: 'Snooze does not match the event' })
+          await store.saveRules({ ...curDoc, rules: nextRules })
+          return sendJson(res, 200, { ok: true, deletedId: targetId, state: await buildPublicState() })
+        }
+
+        if (action === 'from_event') {
+          const attention = cleanStr(body.attention)
+          if (!ATTENTION_LEVELS.includes(attention)) {
+            return sendJson(res, 400, { message: `attention must be one of ${ATTENTION_LEVELS.join(', ')}` })
           }
-          type = ev.type
-          source = ev.source
-          if (scope === 'entity') {
-            const id = ev.entityRef?.id
-            if (!id || ev.entityRef.kind === 'system' || (entityId && entityId !== id)) {
-              return sendJson(res, 400, { message: 'Event has no matching entity' })
+          const evId = cleanStr(body.eventId)
+          const found = evId ? recentEvents.find(ev => ev.eventId === evId) : null
+          const sourceEvent = found ?? (isRecord(body.event) ? body.event : null)
+          if (!sourceEvent || !cleanStr(sourceEvent.type)) {
+            return sendJson(res, 400, { message: 'eventId or event.type is required' })
+          }
+          const generated = buildRuleFromEvent(sourceEvent, attention, {
+            scope: body.scope,
+            title: body.title,
+          })
+          const matchKey = JSON.stringify(generated.match)
+          const existingIdx = rulesList.findIndex(r => r.id.startsWith('user_') && JSON.stringify(r.match) === matchKey)
+          let savedRule = generated
+          if (existingIdx !== -1) {
+            savedRule = {
+              ...rulesList[existingIdx],
+              enabled: true,
+              attention: normalizeAttentionLevel(attention, 'digest'),
+              ...(generated.title ? { title: generated.title } : {}),
             }
-            entityId = id
+            rulesList[existingIdx] = savedRule
+          } else {
+            if (rulesList.length >= MAX_RULES) {
+              return sendJson(res, 400, { message: `rule limit (${MAX_RULES}) reached` })
+            }
+            rulesList.unshift(generated)
           }
+          await store.saveRules({ ...curDoc, rules: rulesList })
+          return sendJson(res, 200, { ok: true, rule: savedRule, state: await buildPublicState() })
         }
-        const ttlMinutes = typeof body.ttlMinutes === 'number' ? body.ttlMinutes : 120
-        const added = await store.addSnooze({
-          scope,
-          ruleId,
-          type,
-          source,
-          entityId,
-          deskId,
-          ttlMinutes,
-          reason: cleanStr(body.reason),
-          createdBy: 'owner',
-        })
-        if (!added.ok) return sendJson(res, 400, { message: added.message, code: added.code })
-        return sendJson(res, 200, { ok: true, snooze: added.snooze, state: await buildPublicState() })
+
+        if (action === 'update_policy') {
+          const p = isRecord(body.policy) ? body.policy : body
+          const patch = {}
+          if (p.dedupeWindowSec !== undefined) {
+            const val = typeof p.dedupeWindowSec === 'number' ? Math.trunc(p.dedupeWindowSec) : NaN
+            if (!Number.isFinite(val) || val < 5 || val > 3600) {
+              return sendJson(res, 400, { message: 'dedupeWindowSec must be between 5 and 3600' })
+            }
+            patch.dedupeWindowSec = val
+          }
+          if (p.maxHop !== undefined) {
+            const val = typeof p.maxHop === 'number' ? Math.trunc(p.maxHop) : NaN
+            if (!Number.isInteger(val) || val < 1 || val > 5) {
+              return sendJson(res, 400, { message: 'maxHop must be an integer between 1 and 5' })
+            }
+            patch.maxHop = val
+          }
+          if (p.barkDelayMs !== undefined) {
+            const val = typeof p.barkDelayMs === 'number' ? Math.trunc(p.barkDelayMs) : NaN
+            if (!Number.isInteger(val) || val < 0 || val > 600_000) {
+              return sendJson(res, 400, { message: 'barkDelayMs must be between 0 and 600000' })
+            }
+            patch.barkDelayMs = val
+          }
+          if (p.noticeBarkStrategy !== undefined) {
+            const val = cleanStr(p.noticeBarkStrategy).toLowerCase()
+            if (!['dsh_first', 'always_both', 'dsh_only'].includes(val)) {
+              return sendJson(res, 400, { message: 'noticeBarkStrategy must be dsh_first, always_both, or dsh_only' })
+            }
+            patch.noticeBarkStrategy = val
+          }
+          if (p.dshFirstBarkDelaySec !== undefined) {
+            const val = typeof p.dshFirstBarkDelaySec === 'number' ? Math.trunc(p.dshFirstBarkDelaySec) : NaN
+            if (!Number.isInteger(val) || val < 5 || val > 300) {
+              return sendJson(res, 400, { message: 'dshFirstBarkDelaySec must be between 5 and 300' })
+            }
+            patch.dshFirstBarkDelaySec = val
+          }
+          if (p.quietHours !== undefined) {
+            patch.quietHours = normalizeQuietHours(p.quietHours)
+          }
+          if (p.allowGrokDispatchL2 !== undefined) {
+            patch.allowGrokDispatchL2 = p.allowGrokDispatchL2 === true
+          }
+          if (p.allowPaseoCosDispatchL2 !== undefined) {
+            patch.allowPaseoCosDispatchL2 = p.allowPaseoCosDispatchL2 === true
+          }
+          if (p.defaultPaseoDeskId !== undefined) {
+            const val = cleanStr(p.defaultPaseoDeskId)
+            if (!val || !DESK_ID_RE.test(val)) {
+              return sendJson(res, 400, { message: 'defaultPaseoDeskId must match ^[a-z0-9][a-z0-9_-]{0,47}$' })
+            }
+            patch.defaultPaseoDeskId = val
+          }
+          if (Array.isArray(p.allowedDispatchProjects)) {
+            patch.allowedDispatchProjects = p.allowedDispatchProjects.map(v => cleanStr(v)).filter(Boolean)
+          }
+          if (Array.isArray(p.allowedCreateProjects)) {
+            patch.allowedCreateProjects = p.allowedCreateProjects.map(v => cleanStr(v)).filter(Boolean)
+          }
+          if (Object.keys(patch).length > 0) {
+            await store.updatePolicy(patch)
+          }
+          return sendJson(res, 200, { ok: true, state: await buildPublicState() })
+        }
+
+        return sendJson(res, 400, { message: 'action must be create, update, toggle, delete, from_event, or update_policy' })
+      },
+    }), `event-router: POST ${RULES_PATH}`)
+
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: SNOOZE_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+
+        const action = cleanStr(body.action || 'add').toLowerCase()
+        if (action === 'remove' || action === 'delete' || action === 'clear') {
+          const result = await store.removeSnooze(body.id, { clearAll: action === 'clear' || body.clearAll === true })
+          if (!result.ok) return sendJson(res, 400, { message: result.message })
+          return sendJson(res, 200, { ok: true, removed: result.removed, state: await buildPublicState() })
+        }
+
+        if (action === 'add' || action === 'create') {
+          const ruleId = cleanStr(body.ruleId) || null
+          let type = cleanStr(body.type) || null
+          let source = cleanStr(body.source) || null
+          let entityId = cleanStr(body.entityId) || null
+          const deskId = cleanStr(body.deskId) || null
+          const evId = cleanStr(body.eventId)
+          const scope = cleanStr(body.scope)
+          if (evId) {
+            const ev = recentEvents.find(item => item.eventId === evId)
+            if (!ev) return sendJson(res, 404, { message: 'Event no longer available' })
+            if (scope !== 'entity' && scope !== 'type') {
+              return sendJson(res, 400, { message: 'Choose an entity or type snooze' })
+            }
+            if ((type && type !== ev.type) || (source && source !== ev.source)) {
+              return sendJson(res, 400, { message: 'Snooze does not match the event' })
+            }
+            type = ev.type
+            source = ev.source
+            if (scope === 'entity') {
+              const id = ev.entityRef?.id
+              if (!id || ev.entityRef.kind === 'system' || (entityId && entityId !== id)) {
+                return sendJson(res, 400, { message: 'Event has no matching entity' })
+              }
+              entityId = id
+            }
+          }
+          const ttlMinutes = typeof body.ttlMinutes === 'number' ? body.ttlMinutes : 120
+          const added = await store.addSnooze({
+            scope,
+            ruleId,
+            type,
+            source,
+            entityId,
+            deskId,
+            ttlMinutes,
+            reason: cleanStr(body.reason),
+            createdBy: 'owner',
+          })
+          if (!added.ok) return sendJson(res, 400, { message: added.message, code: added.code })
+          return sendJson(res, 200, { ok: true, snooze: added.snooze, state: await buildPublicState() })
+        }
+
+        return sendJson(res, 400, { message: 'action must be add, remove, or clear' })
+      },
+    }), `event-router: POST ${SNOOZE_PATH}`)
+
+    const buildNoticesPayload = () => {
+      const rules = store.getRules()
+      return {
+        ok: true,
+        seq: noticeManager.getSeq(),
+        mode: loopGuard.getModeState().mode,
+        quietHoursActive: isWithinQuietHours(rules.policy?.quietHours),
+        serverTime: Date.now(),
+        items: noticeManager.listActive(),
       }
-
-      return sendJson(res, 400, { message: 'action must be add, remove, or clear' })
-    },
-  }), `event-router: POST ${SNOOZE_PATH}`)
-
-  const buildNoticesPayload = () => {
-    const rules = store.getRules()
-    return {
-      ok: true,
-      seq: noticeManager.getSeq(),
-      mode: loopGuard.getModeState().mode,
-      quietHoursActive: isWithinQuietHours(rules.policy?.quietHours),
-      serverTime: Date.now(),
-      items: noticeManager.listActive(),
     }
-  }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: NOTICES_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      sendJson(res, 200, buildNoticesPayload())
-    },
-  }), `event-router: GET ${NOTICES_PATH}`)
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: NOTICES_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        sendJson(res, 200, buildNoticesPayload())
+      },
+    }), `event-router: GET ${NOTICES_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: NOTICES_ACTION_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
-      const action = cleanStr(body.action).toLowerCase()
-      const { taskBoard } = resolveBridges(ctx)
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: NOTICES_ACTION_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+        const action = cleanStr(body.action).toLowerCase()
+        const { taskBoard } = resolveBridges(ctx)
 
-      if (action === 'ack') {
-        const noticeId = cleanStr(body.noticeId || body.id)
-        if (!noticeId) return sendJson(res, 400, { message: 'noticeId is required' })
-        const existing = noticeManager.findByIdOrKey(noticeId)
-        ackAlert(noticeId)
-        const sid = cleanStr(existing?.entityRef?.sessionId)
-        if (sid && typeof taskBoard?.acknowledgeSession === 'function') {
-          try { taskBoard.acknowledgeSession(sid) } catch {}
+        if (action === 'ack') {
+          const noticeId = cleanStr(body.noticeId || body.id)
+          if (!noticeId) return sendJson(res, 400, { message: 'noticeId is required' })
+          const existing = noticeManager.findByIdOrKey(noticeId)
+          ackAlert(noticeId)
+          const sid = cleanStr(existing?.entityRef?.sessionId)
+          if (sid && typeof taskBoard?.acknowledgeSession === 'function') {
+            try { taskBoard.acknowledgeSession(sid) } catch {}
+          }
+          return sendJson(res, 200, buildNoticesPayload())
         }
-        return sendJson(res, 200, buildNoticesPayload())
-      }
 
-      if (action === 'ack_all') {
-        const acked = noticeManager.ackAll()
-        for (const item of acked) {
+        if (action === 'ack_all') {
+          const acked = noticeManager.ackAll()
+          for (const item of acked) {
+            removeAlert(item.noticeKey)
+            cancelPendingBarkByEventOrNotice(item.id)
+            cancelPendingBarkByEventOrNotice(item.eventId)
+            if (item.entityRef?.sessionId && typeof taskBoard?.acknowledgeSession === 'function') {
+              try { taskBoard.acknowledgeSession(item.entityRef.sessionId) } catch {}
+            }
+          }
+          for (const k of Array.from(activeAlerts.keys())) removeAlert(k)
+          return sendJson(res, 200, buildNoticesPayload())
+        }
+
+        if (action === 'snooze') {
+          const noticeId = cleanStr(body.noticeId || body.id)
+          if (!noticeId) return sendJson(res, 400, { message: 'noticeId is required' })
+          const item = noticeManager.findByIdOrKey(noticeId)
+          if (!item) return sendJson(res, 404, { message: 'Notice not found' })
+          const ttlMinutes = typeof body.ttlMinutes === 'number' && Number.isFinite(body.ttlMinutes)
+            ? Math.trunc(body.ttlMinutes)
+            : 60
+          const hasEntity = Boolean(item.entityRef?.id && item.entityRef.kind !== 'system')
+          const scope = body.scope === 'type' || !hasEntity ? 'type' : 'entity'
+          const added = await store.addSnooze({
+            scope,
+            type: item.type,
+            source: item.source,
+            ...(scope === 'entity' ? { entityId: item.entityRef.id } : {}),
+            ttlMinutes,
+            reason: cleanStr(body.reason) || 'Snoozed from notice dock',
+            createdBy: 'owner',
+          })
+          if (!added.ok) return sendJson(res, 400, { message: added.message, code: added.code })
+          const expiresAtMs = Date.parse(added.snooze.expiresAt)
+          noticeManager.snoozeNotice(item.id, Number.isFinite(expiresAtMs) ? expiresAtMs : null)
           removeAlert(item.noticeKey)
           cancelPendingBarkByEventOrNotice(item.id)
           cancelPendingBarkByEventOrNotice(item.eventId)
-          if (item.entityRef?.sessionId && typeof taskBoard?.acknowledgeSession === 'function') {
-            try { taskBoard.acknowledgeSession(item.entityRef.sessionId) } catch {}
-          }
+          return sendJson(res, 200, { ...buildNoticesPayload(), snooze: added.snooze })
         }
-        for (const k of Array.from(activeAlerts.keys())) removeAlert(k)
-        return sendJson(res, 200, buildNoticesPayload())
-      }
 
-      if (action === 'snooze') {
-        const noticeId = cleanStr(body.noticeId || body.id)
-        if (!noticeId) return sendJson(res, 400, { message: 'noticeId is required' })
-        const item = noticeManager.findByIdOrKey(noticeId)
-        if (!item) return sendJson(res, 404, { message: 'Notice not found' })
-        const ttlMinutes = typeof body.ttlMinutes === 'number' && Number.isFinite(body.ttlMinutes)
-          ? Math.trunc(body.ttlMinutes)
-          : 60
-        const hasEntity = Boolean(item.entityRef?.id && item.entityRef.kind !== 'system')
-        const scope = body.scope === 'type' || !hasEntity ? 'type' : 'entity'
-        const added = await store.addSnooze({
-          scope,
-          type: item.type,
-          source: item.source,
-          ...(scope === 'entity' ? { entityId: item.entityRef.id } : {}),
-          ttlMinutes,
-          reason: cleanStr(body.reason) || 'Snoozed from notice dock',
-          createdBy: 'owner',
-        })
-        if (!added.ok) return sendJson(res, 400, { message: added.message, code: added.code })
-        const expiresAtMs = Date.parse(added.snooze.expiresAt)
-        noticeManager.snoozeNotice(item.id, Number.isFinite(expiresAtMs) ? expiresAtMs : null)
-        removeAlert(item.noticeKey)
-        cancelPendingBarkByEventOrNotice(item.id)
-        cancelPendingBarkByEventOrNotice(item.eventId)
-        return sendJson(res, 200, { ...buildNoticesPayload(), snooze: added.snooze })
-      }
-
-      if (action === 'view_session') {
-        const noticeId = cleanStr(body.noticeId || body.id)
-        const item = noticeId ? noticeManager.findByIdOrKey(noticeId) : null
-        if (item) {
-          cancelPendingBarkByEventOrNotice(item.id)
-          cancelPendingBarkByEventOrNotice(item.eventId)
-          if (item.type === 'owner.notice' || item.type === 'session.turn.error' || item.type.startsWith('bark.direct.')) {
-            ackAlert(item.id)
+        if (action === 'view_session') {
+          const noticeId = cleanStr(body.noticeId || body.id)
+          const item = noticeId ? noticeManager.findByIdOrKey(noticeId) : null
+          if (item) {
+            cancelPendingBarkByEventOrNotice(item.id)
+            cancelPendingBarkByEventOrNotice(item.eventId)
+            if (item.type === 'owner.notice' || item.type === 'session.turn.error' || item.type.startsWith('bark.direct.')) {
+              ackAlert(item.id)
+            }
           }
+          return sendJson(res, 200, buildNoticesPayload())
         }
-        return sendJson(res, 200, buildNoticesPayload())
-      }
 
-      return sendJson(res, 400, { message: 'action must be ack, ack_all, snooze, or view_session' })
-    },
-  }), `event-router: POST ${NOTICES_ACTION_PATH}`)
+        return sendJson(res, 400, { message: 'action must be ack, ack_all, snooze, or view_session' })
+      },
+    }), `event-router: POST ${NOTICES_ACTION_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: PRESENCE_PATH,
-    handler: async (req, res, peer) => {
-      if (!admitOwner(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
-      const updated = noticeManager.updatePresence(body)
-      if (!updated.ok) return sendJson(res, 400, { message: updated.message })
-      sendJson(res, 200, { ok: true, presence: noticeManager.getPresenceSummary() })
-    },
-  }), `event-router: POST ${PRESENCE_PATH}`)
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: PRESENCE_PATH,
+      handler: async (req, res, peer) => {
+        if (!admitOwner(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        if (!isRecord(body)) return sendJson(res, 400, { message: 'expected a JSON object' })
+        const updated = noticeManager.updatePresence(body)
+        if (!updated.ok) return sendJson(res, 400, { message: updated.message })
+        sendJson(res, 200, { ok: true, presence: noticeManager.getPresenceSummary() })
+      },
+    }), `event-router: POST ${PRESENCE_PATH}`)
+  })
 }

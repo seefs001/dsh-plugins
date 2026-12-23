@@ -67,6 +67,7 @@
             disabled: !!js "!ctx.get('profileContext')"
           - id: pi-tool-cordis
             name: '@deepseek-ai/dsh-tool-cordis'
+            disabled: !!js "!ctx.get('cordisInspect')"
           - id: pi-planning
             name: cordis:group
             group: true

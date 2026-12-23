@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import { addPiAiRequestTransform, catalogProvidersWithApi } from './pi-ai-hook.js'
 
 export const name = 'service-tier'
-export const inject = ['webServer', 'connection']
+export const inject = []
 
 export const RESPONSES_API = 'openai-responses'
 export const PI_AI_PACKAGE = '@deepseek-ai/dsh-llm-pi-ai'
@@ -163,51 +163,53 @@ export async function apply(ctx, config) {
     return true
   }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: STATE_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      const catalog = await catalogResponses()
-      sendJson(res, 200, { tiers, responsesProviders: responsesProviders(ctx.get('configEditor'), catalog), ultrafastModels: ULTRAFAST_MODELS })
-    },
-  }), `service-tier: GET ${STATE_PATH}`)
+  ctx.inject(['webServer', 'connection'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: STATE_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        const catalog = await catalogResponses()
+        sendJson(res, 200, { tiers, responsesProviders: responsesProviders(ctx.get('configEditor'), catalog), ultrafastModels: ULTRAFAST_MODELS })
+      },
+    }), `service-tier: GET ${STATE_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: SET_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      const { provider, model, tier } = body ?? {}
-      const valid = tier === null || supportsTier(model, tier)
-      if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model || !valid) {
-        return sendJson(res, 400, { message: 'expected provider, model and tier (priority, ultrafast or null)' })
-      }
-      const entry = ctx.fiber.entry
-      const editor = ctx.get('configEditor')
-      if (entry === undefined || editor === undefined) {
-        return sendJson(res, 500, { message: 'configuration cannot be saved in this profile' })
-      }
-      try {
-        let next
-        await editor.edit(entry, current => {
-          next = toggleTier(normalizeTiers(current.tiers), provider, model, tier)
-          return { ...current, tiers: next }
-        })
-        tiers = next
-        exportMirror(tiers)
-        sendJson(res, 200, { tiers })
-      } catch (error) {
-        sendJson(res, 409, { message: error?.message ?? String(error) })
-      }
-    },
-  }), `service-tier: POST ${SET_PATH}`)
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: SET_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        const { provider, model, tier } = body ?? {}
+        const valid = tier === null || supportsTier(model, tier)
+        if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model || !valid) {
+          return sendJson(res, 400, { message: 'expected provider, model and tier (priority, ultrafast or null)' })
+        }
+        const entry = ctx.fiber.entry
+        const editor = ctx.get('configEditor')
+        if (entry === undefined || editor === undefined) {
+          return sendJson(res, 500, { message: 'configuration cannot be saved in this profile' })
+        }
+        try {
+          let next
+          await editor.edit(entry, current => {
+            next = toggleTier(normalizeTiers(current.tiers), provider, model, tier)
+            return { ...current, tiers: next }
+          })
+          tiers = next
+          exportMirror(tiers)
+          sendJson(res, 200, { tiers })
+        } catch (error) {
+          sendJson(res, 409, { message: error?.message ?? String(error) })
+        }
+      },
+    }), `service-tier: POST ${SET_PATH}`)
+  })
 
   try {
     const installed = await hooked

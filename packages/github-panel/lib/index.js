@@ -69,7 +69,7 @@ import { createGitHubMaterializer } from './materializer.js'
 import { encodeTreeRefSegment, extractReadIntents } from './virtual-path.js'
 
 export const name = 'github-panel'
-export const inject = ['storageDomain', 'webServer', 'sessionController', 'workingDirectory']
+export const inject = ['storageDomain', 'workingDirectory']
 
 export const OVERVIEW_PATH = '/github-panel/overview'
 export const CONFIG_PATH = '/github-panel/config'
@@ -619,7 +619,7 @@ export function apply(ctx, config = {}) {
           },
         }
       }
-      const resolved = await ctx.sessionController.resolveAgent(sessionId)
+      const resolved = await ctx.get?.('sessionController')?.resolveAgent?.(sessionId)
       if (!resolved || 'error' in resolved || !resolved.agent) return { cwd: '', session: null }
       const session = resolved.agent.session
       const cwd = ctx.workingDirectory.get(session) ?? session?.header?.cwd ?? ''
@@ -1115,454 +1115,6 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: OVERVIEW_PATH,
-    handler: async (req, res, peer) => {
-      if (!requireOwner(res, peer)) return
-      if (req.method !== 'GET') {
-        res.writeHead(405, { allow: 'GET' })
-        res.end()
-        return
-      }
-      const { signal, cleanup } = makeSignal(res)
-      try {
-        const params = parseQuery(req)
-        const sessionId = params.get('sessionId') ?? ''
-        const force = params.get('refresh') === '1'
-        const [{ cwd, session }, links] = await Promise.all([
-          resolveSessionContext(sessionId),
-          readSessionLinks(sessionId),
-        ])
-        const target = await resolveRepoForCwd(cwd, force, signal)
-        const cacheOnly = !force && !autoFetch
-
-        const loadCachedOverview = async repoTarget => {
-          if (!repoTarget) return null
-          const mem = overviewCache.peek(`${repoTarget.host}/${repoTarget.fullName}`)
-          if (mem) return mem
-          const disk = await diskCache.readCachedOverview(repoTarget)
-          if (disk?.data?.repo) {
-            return { linked: true, authState: 'ready', ...disk.data }
-          }
-          return {
-            linked: true,
-            authState: 'idle',
-            repo: null,
-            pullRequests: [],
-            pullRequestsTotal: 0,
-            issues: [],
-            issuesTotal: 0,
-            latestRelease: null,
-          }
-        }
-
-        const runLoad = async () => {
-          const [overview, mentions] = await Promise.all([
-            target
-              ? (cacheOnly
-                ? loadCachedOverview(target)
-                : loadOverview(target, force, signal, { staleWhileRevalidate: true }))
-              : Promise.resolve(null),
-            cacheOnly
-              ? Promise.resolve(peekSessionMentions(session, target))
-              : resolveSessionMentions(session, target, force, signal),
-          ])
-          const linkedItems = await resolveLinkedItems(links.items, overview, mentions, force, signal, null, { cacheOnly })
-          return { overview, mentions, linkedItems }
-        }
-
-        const { overview, mentions, linkedItems } = !cacheOnly
-          ? await runWithGhContext({
-            caller: force ? 'dsh-github-panel (手动刷新)' : 'dsh-github-panel',
-            sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
-            repo: target?.fullName || '',
-            manual: force,
-          }, runLoad)
-          : await runLoad()
-        const revision = linkRevision(sessionId)
-        const linkData = revision === links.revision
-          ? { linkRevision: revision, linkedItems }
-          : { linkRevision: revision, linksStale: true }
-
-        if (validSessionId(sessionId)) {
-          if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
-          if (links.available && !linkData.linksStale) void projectLinks(links, linkedItems)
-          if (mentions.length > 0 || sessionMentionsView.has(sessionId.trim())) {
-            void updateSessionMentionsView(sessionId, mentions, { replace: true }).catch(() => {})
-          }
-        }
-
-        if (!target) {
-          sendJson(res, 200, { ok: true, value: { linked: false, mentions, ...linkData } })
-          return
-        }
-        sendJson(res, 200, { ok: true, value: { ...overview, remote: target, mentions, ...linkData } })
-      } catch (error) {
-        sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) })
-      } finally {
-        cleanup()
-      }
-    },
-  }), 'github-panel: overview route')
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: LINKS_PATH,
-    handler: async (req, res, peer) => {
-      if (!requireOwner(res, peer)) return
-      if (req.method !== 'POST') {
-        res.writeHead(405, { allow: 'POST' })
-        res.end()
-        return
-      }
-      const { signal, cleanup } = makeSignal(res)
-      try {
-        let body
-        try {
-          body = await readJsonBody(req)
-        } catch (error) {
-          sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : 'Invalid JSON body.' })
-          return
-        }
-        if (!validSessionId(body.sessionId)) {
-          sendJson(res, 400, { ok: false, message: 'Valid sessionId is required.' })
-          return
-        }
-        const sessionId = body.sessionId.trim()
-
-        if (body.action === 'remove') {
-          const key = typeof body.key === 'string' ? body.key.trim() : ''
-          if (!key) {
-            sendJson(res, 400, { ok: false, message: 'Reference key is required.' })
-            return
-          }
-          const opResult = await mutateLinks({ action: 'remove', sessionId, key })
-          await projectLinks(opResult)
-          sendJson(res, 200, { ok: true, value: {
-            removedKey: key, linkRevision: opResult.revision, linkedItems: opResult.items.map(fallbackLinkedItem),
-          } })
-          return
-        }
-
-        if (body.action !== 'add') {
-          sendJson(res, 400, { ok: false, message: 'Unknown link action.' })
-          return
-        }
-
-        const { cwd, session } = await resolveSessionContext(sessionId)
-        const target = await resolveRepoForCwd(cwd, false, signal)
-
-        let parsedRef = null
-        let isCustomInput = false
-        if (body.ref && typeof body.ref === 'object' && !Array.isArray(body.ref)) {
-          const validated = validateRepoTarget(body.ref.host, body.ref.owner, body.ref.repo, allowedHosts)
-          const number = typeof body.ref.number === 'number' ? body.ref.number : Number.NaN
-          if (!validated || !Number.isSafeInteger(number) || number <= 0) {
-            sendJson(res, 400, { ok: false, message: 'Invalid GitHub reference.' })
-            return
-          }
-          const kindHint = body.ref.kindHint === 'pr' || body.ref.kindHint === 'issue' ? body.ref.kindHint : 'auto'
-          const segment = kindHint === 'pr' ? 'pull' : 'issues'
-          parsedRef = {
-            key: `item:${validated.host}/${validated.fullName}#${number}`,
-            host: validated.host,
-            owner: validated.owner,
-            repo: validated.repo,
-            fullName: validated.fullName,
-            number,
-            kindHint,
-            url: `${validated.url}/${segment}/${number}`,
-          }
-        } else if (typeof body.input === 'string') {
-          isCustomInput = true
-          if (isDisallowedGitHubHostUrl(body.input, allowedHosts)) {
-            sendJson(res, 400, { ok: false, message: 'GitHub host is not in the allowed hosts list.' })
-            return
-          }
-          parsedRef = parseGitHubRefInput(body.input, target, allowedHosts)
-          if (!parsedRef) {
-            const localOnly = !target && /^(?:(?:PR|pull\s+request|issue)\s+)?#?[1-9]\d{0,9}$/i.test(body.input.trim())
-            sendJson(res, 400, {
-              ok: false,
-              message: localOnly
-                ? 'Enter a full GitHub URL or owner/repo#number when no repository is linked.'
-                : 'Invalid GitHub reference. Use a URL, owner/repo#123, or #123.',
-            })
-            return
-          }
-        } else {
-          sendJson(res, 400, { ok: false, message: 'A GitHub reference or input is required.' })
-          return
-        }
-
-        const keyLower = parsedRef.key.toLowerCase()
-        let resolvedItem = findCachedItem(keyLower, parsedRef, target)
-        if (!resolvedItem) {
-          const mentionRef = {
-            key: parsedRef.key,
-            kind: parsedRef.kindHint,
-            explicit: !isCustomInput,
-            host: parsedRef.host,
-            owner: parsedRef.owner,
-            repo: parsedRef.repo,
-            fullName: parsedRef.fullName,
-            number: parsedRef.number,
-            url: parsedRef.url,
-          }
-          try {
-            const resolvedList = await runWithGhContext(
-              {
-                caller: 'dsh-github-panel (关联条目)',
-                sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
-                repo: parsedRef.fullName,
-                manual: true,
-              },
-              () => raceWithSignal(
-                resolveGitHubMentions([mentionRef], sharedSignal(), { throwOnError: true }),
-                signal,
-              ),
-            )
-            if (resolvedList.length > 0) {
-              resolvedItem = resolvedList[0]
-              mentionsCache.set(`linked:${keyLower}`, resolvedList, MENTIONS_TTL_MS)
-            } else if (isCustomInput) {
-              sendJson(res, 404, { ok: false, message: 'Issue or pull request not found on GitHub.' })
-              return
-            }
-          } catch (error) {
-            const failure = classifyGhError(error, parsedRef.host)
-            sendJson(res, 502, { ok: false, authState: failure.authState, message: failure.message })
-            return
-          }
-        }
-
-        const canonicalOwner = resolvedItem?.owner || parsedRef.owner
-        const canonicalRepo = resolvedItem?.repo || parsedRef.repo
-        const canonicalKind = resolvedItem?.kind === 'pr' || resolvedItem?.kind === 'issue'
-          ? resolvedItem.kind
-          : parsedRef.kindHint
-        const canonicalRef = {
-          host: parsedRef.host,
-          owner: canonicalOwner,
-          repo: canonicalRepo,
-          number: parsedRef.number,
-          kindHint: canonicalKind,
-        }
-
-        const opResult = await mutateLinks({ action: 'add', sessionId, ref: canonicalRef })
-        const cachedOverview = target ? overviewCache.peek(`${target.host}/${target.fullName}`) : null
-        const cachedMentions = peekSessionMentions(session, target)
-        const normalizedExtra = resolvedItem
-          ? { ...resolvedItem, refKey: opResult.item.key }
-          : null
-        const linkedItems = await runWithGhContext(
-          {
-            caller: 'dsh-github-panel (关联条目)',
-            sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
-            repo: target?.fullName || (canonicalRef.owner ? `${canonicalRef.owner}/${canonicalRef.repo}` : ''),
-            manual: true,
-          },
-          () => resolveLinkedItems(opResult.items, cachedOverview, cachedMentions, false, signal, normalizedExtra, { cacheOnly: !autoFetch }),
-        )
-        const addedKeyLower = opResult.item.key.toLowerCase()
-        const added = linkedItems.find(item => item.refKey?.toLowerCase() === addedKeyLower) ?? normalizedExtra ?? fallbackLinkedItem(opResult.item)
-
-        if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
-        await projectLinks(opResult, linkedItems)
-        if (autoFetch && added && added.state !== 'UNKNOWN') {
-          void hydrateResolvedItems([added], { includeChecks: true, maxItems: 1, timeoutMs: HYDRATE_TIMEOUT_MS })
-        }
-
-        sendJson(res, 200, { ok: true, value: { added, linkedItems, linkRevision: opResult.revision } })
-      } catch (error) {
-        const status = error instanceof OpError ? 400 : 500
-        sendJson(res, status, { ok: false, message: error instanceof Error ? error.message : String(error) })
-      } finally {
-        cleanup()
-      }
-    },
-  }), 'github-panel: links route')
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: PR_CHECKS_PATH,
-    handler: async (req, res, peer) => {
-      if (!requireOwner(res, peer)) return
-      if (req.method !== 'GET') {
-        res.writeHead(405, { allow: 'GET' })
-        res.end()
-        return
-      }
-      const { signal, cleanup } = makeSignal(res)
-      let target = null
-      try {
-        const params = parseQuery(req)
-        const rawPr = params.get('pr') ?? ''
-        const prNumber = /^[1-9]\d{0,9}$/.test(rawPr) ? Number(rawPr) : 0
-        if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
-          sendJson(res, 400, { ok: false, message: 'Invalid pull request number.' })
-          return
-        }
-        const force = params.get('refresh') === '1'
-        const sessionId = params.get('sessionId') ?? ''
-        const host = params.get('host')
-        const owner = params.get('owner')
-        const repo = params.get('repo')
-        let resolvedFromSession = false
-        if (host || owner || repo) {
-          target = validateRepoTarget(host ?? '', owner ?? '', repo ?? '', allowedHosts)
-        } else {
-          const { cwd } = await resolveSessionContext(sessionId)
-          target = await resolveRepoForCwd(cwd, false, signal)
-          resolvedFromSession = Boolean(target)
-        }
-        if (!target) {
-          sendJson(res, 400, { ok: false, message: 'Repository is not an allowed GitHub target.' })
-          return
-        }
-        const resolved = target
-        if (resolvedFromSession && validSessionId(sessionId)) {
-          void diskCache.writeSessionRepo(sessionId, resolved).catch(() => {})
-        }
-        const value = await runWithGhContext(
-          {
-            caller: 'dsh-github-panel (CI检查)',
-            sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
-            repo: resolved.fullName,
-            manual: true,
-          },
-          () => loadPrChecks(resolved, prNumber, force, signal),
-        )
-        sendJson(res, 200, { ok: true, value })
-      } catch (error) {
-        const failure = classifyGhError(error, target?.host ?? 'github.com')
-        sendJson(res, 502, { ok: false, authState: failure.authState, message: failure.message })
-      } finally {
-        cleanup()
-      }
-    },
-  }), 'github-panel: pr checks route')
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: CONFIG_PATH,
-    handler: async (req, res, peer) => {
-      if (!requireOwner(res, peer)) return
-      if (req.method === 'GET') {
-        sendJson(res, 200, { ok: true, value: { hosts: [...allowedHosts] } })
-        return
-      }
-      if (req.method !== 'POST') {
-        res.writeHead(405, { allow: 'GET, POST' })
-        res.end()
-        return
-      }
-      try {
-        const body = await readJsonBody(req)
-        const nextSet = normalizeHosts(body.hosts)
-        const nextHosts = [...nextSet]
-        const entry = ctx.fiber?.entry
-        const editor = ctx.get('configEditor')
-        if (entry && editor) {
-          await editor.edit(entry, current => ({ ...current, hosts: nextHosts }))
-        }
-        allowedHosts = nextSet
-        detectCache.clear()
-        overviewCache.clear()
-        mentionsCache.clear()
-        checksCache.clear()
-        prDetailCache.clear()
-        issueDetailCache.clear()
-        currentPrCache.clear()
-        extractCache.clear()
-        sessionViewsHydrated.clear()
-        materializer.clear()
-        sendJson(res, 200, { ok: true, value: { hosts: nextHosts } })
-      } catch (error) {
-        sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : String(error) })
-      }
-    },
-  }), 'github-panel: config route')
-
-  const sseOwnerToken = Symbol('github-panel.dsh-fs.sse')
-  if (!bus.hostRuntime.sseOwner) {
-    bus.hostRuntime.sseOwner = sseOwnerToken
-    const clients = new Set()
-    const unsubChanges = bus.subscribeChanges(event => {
-      const frame = `data: ${JSON.stringify(event)}\n\n`
-      for (const client of clients) {
-        if (client.res.destroyed || client.res.writableEnded) {
-          clients.delete(client)
-          continue
-        }
-        if (client.filter && !client.filter.has(event.mount)) continue
-        try {
-          if (client.res.writableLength > 512 * 1024) {
-            client.res.end()
-            clients.delete(client)
-          } else {
-            client.res.write(frame)
-          }
-        } catch {
-          clients.delete(client)
-        }
-      }
-    })
-    const unregisterSse = ctx.webServer.register({
-      kind: 'exact',
-      path: DSH_FS_EVENTS_PATH,
-      handler: (req, res, peer) => {
-        if (!requireOwner(res, peer)) return
-        if (req.method !== 'GET') {
-          res.writeHead(405, { allow: 'GET', 'content-type': 'application/json; charset=utf-8' })
-          res.end(JSON.stringify({ message: 'GET only' }))
-          return
-        }
-        const params = parseQuery(req)
-        const mountsParam = params.get('mounts')
-        const filter = mountsParam
-          ? new Set(mountsParam.split(',').map(s => s.trim()).filter(Boolean))
-          : null
-        res.writeHead(200, {
-          'content-type': 'text/event-stream; charset=utf-8',
-          'cache-control': 'no-store',
-          connection: 'keep-alive',
-          'x-accel-buffering': 'no',
-        })
-        res.write('retry: 3000\n: connected\n\n')
-        const client = { res, filter }
-        clients.add(client)
-        let heartbeat = null
-        const drop = () => {
-          if (heartbeat !== null) {
-            clearInterval(heartbeat)
-            heartbeat = null
-          }
-          clients.delete(client)
-        }
-        heartbeat = setInterval(() => {
-          if (res.destroyed || res.writableEnded) {
-            drop()
-            return
-          }
-          try { res.write(': ping\n\n') } catch { drop() }
-        }, GH_AUTH_HEARTBEAT_MS)
-        heartbeat.unref?.()
-        res.once('close', drop)
-      },
-    })
-    ctx.effect(() => () => {
-      unsubChanges()
-      unregisterSse?.()
-      for (const client of clients) {
-        try { client.res.end() } catch {}
-      }
-      clients.clear()
-      if (bus.hostRuntime.sseOwner === sseOwnerToken) bus.hostRuntime.sseOwner = null
-    }, `github-panel: GET ${DSH_FS_EVENTS_PATH}`)
-  }
-
   async function resolveGhSessionTitle(sessionId) {
     if (!validSessionId(sessionId)) return ''
     const sid = sessionId.trim()
@@ -1595,36 +1147,486 @@ export function apply(ctx, config = {}) {
     ghAuthMonitor.dispose()
   }, 'github-panel: dispose gh auth monitor')
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: GH_AUTH_STATUS_PATH,
-    handler: async (req, res, peer) => {
-      if (!requireOwner(res, peer)) return
-      if (req.method !== 'GET') {
-        res.writeHead(405, { allow: 'GET' })
-        res.end()
-        return
-      }
-      await ghAuthMonitor.refresh()
-      sendJson(res, 200, { ok: true, value: ghAuthMonitor.getSnapshot() })
-    },
-  }), 'github-panel: gh auth status route')
+  ctx.inject(['webServer'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: OVERVIEW_PATH,
+      handler: async (req, res, peer) => {
+        if (!requireOwner(res, peer)) return
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET' })
+          res.end()
+          return
+        }
+        const { signal, cleanup } = makeSignal(res)
+        try {
+          const params = parseQuery(req)
+          const sessionId = params.get('sessionId') ?? ''
+          const force = params.get('refresh') === '1'
+          const [{ cwd, session }, links] = await Promise.all([
+            resolveSessionContext(sessionId),
+            readSessionLinks(sessionId),
+          ])
+          const target = await resolveRepoForCwd(cwd, force, signal)
+          const cacheOnly = !force && !autoFetch
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: GH_AUTH_RETRY_PATH,
-    handler: async (req, res, peer) => {
-      if (!requireOwner(res, peer)) return
-      if (req.method !== 'POST') {
-        res.writeHead(405, { allow: 'POST' })
-        res.end()
-        return
-      }
-      const cleared = await clearSharedGhCooldown()
-      await ghAuthMonitor.refresh()
-      sendJson(res, 200, { ok: cleared, value: ghAuthMonitor.getSnapshot() })
-    },
-  }), 'github-panel: gh auth retry route')
+          const loadCachedOverview = async repoTarget => {
+            if (!repoTarget) return null
+            const mem = overviewCache.peek(`${repoTarget.host}/${repoTarget.fullName}`)
+            if (mem) return mem
+            const disk = await diskCache.readCachedOverview(repoTarget)
+            if (disk?.data?.repo) {
+              return { linked: true, authState: 'ready', ...disk.data }
+            }
+            return {
+              linked: true,
+              authState: 'idle',
+              repo: null,
+              pullRequests: [],
+              pullRequestsTotal: 0,
+              issues: [],
+              issuesTotal: 0,
+              latestRelease: null,
+            }
+          }
+
+          const runLoad = async () => {
+            const [overview, mentions] = await Promise.all([
+              target
+                ? (cacheOnly
+                  ? loadCachedOverview(target)
+                  : loadOverview(target, force, signal, { staleWhileRevalidate: true }))
+                : Promise.resolve(null),
+              cacheOnly
+                ? Promise.resolve(peekSessionMentions(session, target))
+                : resolveSessionMentions(session, target, force, signal),
+            ])
+            const linkedItems = await resolveLinkedItems(links.items, overview, mentions, force, signal, null, { cacheOnly })
+            return { overview, mentions, linkedItems }
+          }
+
+          const { overview, mentions, linkedItems } = !cacheOnly
+            ? await runWithGhContext({
+              caller: force ? 'dsh-github-panel (手动刷新)' : 'dsh-github-panel',
+              sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+              repo: target?.fullName || '',
+              manual: force,
+            }, runLoad)
+            : await runLoad()
+          const revision = linkRevision(sessionId)
+          const linkData = revision === links.revision
+            ? { linkRevision: revision, linkedItems }
+            : { linkRevision: revision, linksStale: true }
+
+          if (validSessionId(sessionId)) {
+            if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
+            if (links.available && !linkData.linksStale) void projectLinks(links, linkedItems)
+            if (mentions.length > 0 || sessionMentionsView.has(sessionId.trim())) {
+              void updateSessionMentionsView(sessionId, mentions, { replace: true }).catch(() => {})
+            }
+          }
+
+          if (!target) {
+            sendJson(res, 200, { ok: true, value: { linked: false, mentions, ...linkData } })
+            return
+          }
+          sendJson(res, 200, { ok: true, value: { ...overview, remote: target, mentions, ...linkData } })
+        } catch (error) {
+          sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) })
+        } finally {
+          cleanup()
+        }
+      },
+    }), 'github-panel: overview route')
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: LINKS_PATH,
+      handler: async (req, res, peer) => {
+        if (!requireOwner(res, peer)) return
+        if (req.method !== 'POST') {
+          res.writeHead(405, { allow: 'POST' })
+          res.end()
+          return
+        }
+        const { signal, cleanup } = makeSignal(res)
+        try {
+          let body
+          try {
+            body = await readJsonBody(req)
+          } catch (error) {
+            sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : 'Invalid JSON body.' })
+            return
+          }
+          if (!validSessionId(body.sessionId)) {
+            sendJson(res, 400, { ok: false, message: 'Valid sessionId is required.' })
+            return
+          }
+          const sessionId = body.sessionId.trim()
+
+          if (body.action === 'remove') {
+            const key = typeof body.key === 'string' ? body.key.trim() : ''
+            if (!key) {
+              sendJson(res, 400, { ok: false, message: 'Reference key is required.' })
+              return
+            }
+            const opResult = await mutateLinks({ action: 'remove', sessionId, key })
+            await projectLinks(opResult)
+            sendJson(res, 200, { ok: true, value: {
+              removedKey: key, linkRevision: opResult.revision, linkedItems: opResult.items.map(fallbackLinkedItem),
+            } })
+            return
+          }
+
+          if (body.action !== 'add') {
+            sendJson(res, 400, { ok: false, message: 'Unknown link action.' })
+            return
+          }
+
+          const { cwd, session } = await resolveSessionContext(sessionId)
+          const target = await resolveRepoForCwd(cwd, false, signal)
+
+          let parsedRef = null
+          let isCustomInput = false
+          if (body.ref && typeof body.ref === 'object' && !Array.isArray(body.ref)) {
+            const validated = validateRepoTarget(body.ref.host, body.ref.owner, body.ref.repo, allowedHosts)
+            const number = typeof body.ref.number === 'number' ? body.ref.number : Number.NaN
+            if (!validated || !Number.isSafeInteger(number) || number <= 0) {
+              sendJson(res, 400, { ok: false, message: 'Invalid GitHub reference.' })
+              return
+            }
+            const kindHint = body.ref.kindHint === 'pr' || body.ref.kindHint === 'issue' ? body.ref.kindHint : 'auto'
+            const segment = kindHint === 'pr' ? 'pull' : 'issues'
+            parsedRef = {
+              key: `item:${validated.host}/${validated.fullName}#${number}`,
+              host: validated.host,
+              owner: validated.owner,
+              repo: validated.repo,
+              fullName: validated.fullName,
+              number,
+              kindHint,
+              url: `${validated.url}/${segment}/${number}`,
+            }
+          } else if (typeof body.input === 'string') {
+            isCustomInput = true
+            if (isDisallowedGitHubHostUrl(body.input, allowedHosts)) {
+              sendJson(res, 400, { ok: false, message: 'GitHub host is not in the allowed hosts list.' })
+              return
+            }
+            parsedRef = parseGitHubRefInput(body.input, target, allowedHosts)
+            if (!parsedRef) {
+              const localOnly = !target && /^(?:(?:PR|pull\s+request|issue)\s+)?#?[1-9]\d{0,9}$/i.test(body.input.trim())
+              sendJson(res, 400, {
+                ok: false,
+                message: localOnly
+                  ? 'Enter a full GitHub URL or owner/repo#number when no repository is linked.'
+                  : 'Invalid GitHub reference. Use a URL, owner/repo#123, or #123.',
+              })
+              return
+            }
+          } else {
+            sendJson(res, 400, { ok: false, message: 'A GitHub reference or input is required.' })
+            return
+          }
+
+          const keyLower = parsedRef.key.toLowerCase()
+          let resolvedItem = findCachedItem(keyLower, parsedRef, target)
+          if (!resolvedItem) {
+            const mentionRef = {
+              key: parsedRef.key,
+              kind: parsedRef.kindHint,
+              explicit: !isCustomInput,
+              host: parsedRef.host,
+              owner: parsedRef.owner,
+              repo: parsedRef.repo,
+              fullName: parsedRef.fullName,
+              number: parsedRef.number,
+              url: parsedRef.url,
+            }
+            try {
+              const resolvedList = await runWithGhContext(
+                {
+                  caller: 'dsh-github-panel (关联条目)',
+                  sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+                  repo: parsedRef.fullName,
+                  manual: true,
+                },
+                () => raceWithSignal(
+                  resolveGitHubMentions([mentionRef], sharedSignal(), { throwOnError: true }),
+                  signal,
+                ),
+              )
+              if (resolvedList.length > 0) {
+                resolvedItem = resolvedList[0]
+                mentionsCache.set(`linked:${keyLower}`, resolvedList, MENTIONS_TTL_MS)
+              } else if (isCustomInput) {
+                sendJson(res, 404, { ok: false, message: 'Issue or pull request not found on GitHub.' })
+                return
+              }
+            } catch (error) {
+              const failure = classifyGhError(error, parsedRef.host)
+              sendJson(res, 502, { ok: false, authState: failure.authState, message: failure.message })
+              return
+            }
+          }
+
+          const canonicalOwner = resolvedItem?.owner || parsedRef.owner
+          const canonicalRepo = resolvedItem?.repo || parsedRef.repo
+          const canonicalKind = resolvedItem?.kind === 'pr' || resolvedItem?.kind === 'issue'
+            ? resolvedItem.kind
+            : parsedRef.kindHint
+          const canonicalRef = {
+            host: parsedRef.host,
+            owner: canonicalOwner,
+            repo: canonicalRepo,
+            number: parsedRef.number,
+            kindHint: canonicalKind,
+          }
+
+          const opResult = await mutateLinks({ action: 'add', sessionId, ref: canonicalRef })
+          const cachedOverview = target ? overviewCache.peek(`${target.host}/${target.fullName}`) : null
+          const cachedMentions = peekSessionMentions(session, target)
+          const normalizedExtra = resolvedItem
+            ? { ...resolvedItem, refKey: opResult.item.key }
+            : null
+          const linkedItems = await runWithGhContext(
+            {
+              caller: 'dsh-github-panel (关联条目)',
+              sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+              repo: target?.fullName || (canonicalRef.owner ? `${canonicalRef.owner}/${canonicalRef.repo}` : ''),
+              manual: true,
+            },
+            () => resolveLinkedItems(opResult.items, cachedOverview, cachedMentions, false, signal, normalizedExtra, { cacheOnly: !autoFetch }),
+          )
+          const addedKeyLower = opResult.item.key.toLowerCase()
+          const added = linkedItems.find(item => item.refKey?.toLowerCase() === addedKeyLower) ?? normalizedExtra ?? fallbackLinkedItem(opResult.item)
+
+          if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
+          await projectLinks(opResult, linkedItems)
+          if (autoFetch && added && added.state !== 'UNKNOWN') {
+            void hydrateResolvedItems([added], { includeChecks: true, maxItems: 1, timeoutMs: HYDRATE_TIMEOUT_MS })
+          }
+
+          sendJson(res, 200, { ok: true, value: { added, linkedItems, linkRevision: opResult.revision } })
+        } catch (error) {
+          const status = error instanceof OpError ? 400 : 500
+          sendJson(res, status, { ok: false, message: error instanceof Error ? error.message : String(error) })
+        } finally {
+          cleanup()
+        }
+      },
+    }), 'github-panel: links route')
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: PR_CHECKS_PATH,
+      handler: async (req, res, peer) => {
+        if (!requireOwner(res, peer)) return
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET' })
+          res.end()
+          return
+        }
+        const { signal, cleanup } = makeSignal(res)
+        let target = null
+        try {
+          const params = parseQuery(req)
+          const rawPr = params.get('pr') ?? ''
+          const prNumber = /^[1-9]\d{0,9}$/.test(rawPr) ? Number(rawPr) : 0
+          if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
+            sendJson(res, 400, { ok: false, message: 'Invalid pull request number.' })
+            return
+          }
+          const force = params.get('refresh') === '1'
+          const sessionId = params.get('sessionId') ?? ''
+          const host = params.get('host')
+          const owner = params.get('owner')
+          const repo = params.get('repo')
+          let resolvedFromSession = false
+          if (host || owner || repo) {
+            target = validateRepoTarget(host ?? '', owner ?? '', repo ?? '', allowedHosts)
+          } else {
+            const { cwd } = await resolveSessionContext(sessionId)
+            target = await resolveRepoForCwd(cwd, false, signal)
+            resolvedFromSession = Boolean(target)
+          }
+          if (!target) {
+            sendJson(res, 400, { ok: false, message: 'Repository is not an allowed GitHub target.' })
+            return
+          }
+          const resolved = target
+          if (resolvedFromSession && validSessionId(sessionId)) {
+            void diskCache.writeSessionRepo(sessionId, resolved).catch(() => {})
+          }
+          const value = await runWithGhContext(
+            {
+              caller: 'dsh-github-panel (CI检查)',
+              sessionId: validSessionId(sessionId) ? sessionId.trim() : '',
+              repo: resolved.fullName,
+              manual: true,
+            },
+            () => loadPrChecks(resolved, prNumber, force, signal),
+          )
+          sendJson(res, 200, { ok: true, value })
+        } catch (error) {
+          const failure = classifyGhError(error, target?.host ?? 'github.com')
+          sendJson(res, 502, { ok: false, authState: failure.authState, message: failure.message })
+        } finally {
+          cleanup()
+        }
+      },
+    }), 'github-panel: pr checks route')
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: CONFIG_PATH,
+      handler: async (req, res, peer) => {
+        if (!requireOwner(res, peer)) return
+        if (req.method === 'GET') {
+          sendJson(res, 200, { ok: true, value: { hosts: [...allowedHosts] } })
+          return
+        }
+        if (req.method !== 'POST') {
+          res.writeHead(405, { allow: 'GET, POST' })
+          res.end()
+          return
+        }
+        try {
+          const body = await readJsonBody(req)
+          const nextSet = normalizeHosts(body.hosts)
+          const nextHosts = [...nextSet]
+          const entry = ctx.fiber?.entry
+          const editor = ctx.get('configEditor')
+          if (entry && editor) {
+            await editor.edit(entry, current => ({ ...current, hosts: nextHosts }))
+          }
+          allowedHosts = nextSet
+          detectCache.clear()
+          overviewCache.clear()
+          mentionsCache.clear()
+          checksCache.clear()
+          prDetailCache.clear()
+          issueDetailCache.clear()
+          currentPrCache.clear()
+          extractCache.clear()
+          sessionViewsHydrated.clear()
+          materializer.clear()
+          sendJson(res, 200, { ok: true, value: { hosts: nextHosts } })
+        } catch (error) {
+          sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }), 'github-panel: config route')
+
+    const sseOwnerToken = Symbol('github-panel.dsh-fs.sse')
+    if (!bus.hostRuntime.sseOwner) {
+      bus.hostRuntime.sseOwner = sseOwnerToken
+      const clients = new Set()
+      const unsubChanges = bus.subscribeChanges(event => {
+        const frame = `data: ${JSON.stringify(event)}\n\n`
+        for (const client of clients) {
+          if (client.res.destroyed || client.res.writableEnded) {
+            clients.delete(client)
+            continue
+          }
+          if (client.filter && !client.filter.has(event.mount)) continue
+          try {
+            if (client.res.writableLength > 512 * 1024) {
+              client.res.end()
+              clients.delete(client)
+            } else {
+              client.res.write(frame)
+            }
+          } catch {
+            clients.delete(client)
+          }
+        }
+      })
+      const unregisterSse = scope.webServer.register({
+        kind: 'exact',
+        path: DSH_FS_EVENTS_PATH,
+        handler: (req, res, peer) => {
+          if (!requireOwner(res, peer)) return
+          if (req.method !== 'GET') {
+            res.writeHead(405, { allow: 'GET', 'content-type': 'application/json; charset=utf-8' })
+            res.end(JSON.stringify({ message: 'GET only' }))
+            return
+          }
+          const params = parseQuery(req)
+          const mountsParam = params.get('mounts')
+          const filter = mountsParam
+            ? new Set(mountsParam.split(',').map(s => s.trim()).filter(Boolean))
+            : null
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'keep-alive',
+            'x-accel-buffering': 'no',
+          })
+          res.write('retry: 3000\n: connected\n\n')
+          const client = { res, filter }
+          clients.add(client)
+          let heartbeat = null
+          const drop = () => {
+            if (heartbeat !== null) {
+              clearInterval(heartbeat)
+              heartbeat = null
+            }
+            clients.delete(client)
+          }
+          heartbeat = setInterval(() => {
+            if (res.destroyed || res.writableEnded) {
+              drop()
+              return
+            }
+            try { res.write(': ping\n\n') } catch { drop() }
+          }, GH_AUTH_HEARTBEAT_MS)
+          heartbeat.unref?.()
+          res.once('close', drop)
+        },
+      })
+      scope.effect(() => () => {
+        unsubChanges()
+        unregisterSse?.()
+        for (const client of clients) {
+          try { client.res.end() } catch {}
+        }
+        clients.clear()
+        if (bus.hostRuntime.sseOwner === sseOwnerToken) bus.hostRuntime.sseOwner = null
+      }, `github-panel: GET ${DSH_FS_EVENTS_PATH}`)
+    }
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: GH_AUTH_STATUS_PATH,
+      handler: async (req, res, peer) => {
+        if (!requireOwner(res, peer)) return
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET' })
+          res.end()
+          return
+        }
+        await ghAuthMonitor.refresh()
+        sendJson(res, 200, { ok: true, value: ghAuthMonitor.getSnapshot() })
+      },
+    }), 'github-panel: gh auth status route')
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: GH_AUTH_RETRY_PATH,
+      handler: async (req, res, peer) => {
+        if (!requireOwner(res, peer)) return
+        if (req.method !== 'POST') {
+          res.writeHead(405, { allow: 'POST' })
+          res.end()
+          return
+        }
+        const cleared = await clearSharedGhCooldown()
+        await ghAuthMonitor.refresh()
+        sendJson(res, 200, { ok: cleared, value: ghAuthMonitor.getSnapshot() })
+      },
+    }), 'github-panel: gh auth retry route')
+  })
 
   async function resolveTargetDefaultRef(target, refArg, signal) {
     if (typeof refArg === 'string' && refArg.trim()) return refArg.trim()

@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 
 export const name = 'auto-review-model'
-export const inject = ['llm', 'webServer', 'connection', 'storageDomain']
+export const inject = ['llm', 'storageDomain']
 
 export const PURPOSE = 'auto-review'
 export const STATE_PATH = '/auto-review-model/state'
@@ -626,147 +626,149 @@ export function apply(ctx, config) {
     }
   }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: STATE_PATH,
-    handler: (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      sendJson(res, 200, state())
-    },
-  }), `auto-review-model: GET ${STATE_PATH}`)
+  ctx.inject(['webServer', 'connection'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: STATE_PATH,
+      handler: (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        sendJson(res, 200, state())
+      },
+    }), `auto-review-model: GET ${STATE_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: SET_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let body = null
-      try { body = JSON.parse(raw) } catch {}
-      const fields = ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt', 'ruleMode']
-      if (body === null || typeof body !== 'object' || fields.some(f => body[f] !== undefined && typeof body[f] !== 'string')) {
-        return sendJson(res, 400, { message: 'expected string fields provider, model, reasoningEffort, promptMode, prompt, ruleMode' })
-      }
-      const provider = str(body.provider)
-      const model = str(body.model)
-      if ((provider === '') !== (model === '')) {
-        return sendJson(res, 400, { message: 'set provider and model together, or clear both' })
-      }
-      const reasoningEffort = provider === '' ? '' : str(body.reasoningEffort)
-      const promptMode = body.promptMode ?? 'default'
-      if (!PROMPT_MODES.includes(promptMode)) {
-        return sendJson(res, 400, { message: `promptMode must be one of ${PROMPT_MODES.join(', ')}` })
-      }
-      const promptText = body.prompt ?? ''
-      if (promptText.length > MAX_PROMPT_CHARS) {
-        return sendJson(res, 400, { message: `prompt exceeds ${MAX_PROMPT_CHARS} characters` })
-      }
-      if (promptMode === 'replace' && promptText.trim() === '') {
-        return sendJson(res, 400, { message: 'replace mode needs a non-empty prompt' })
-      }
-      const nextRuleMode = body.ruleMode ?? ruleMode
-      if (!RULE_MODES.includes(nextRuleMode)) {
-        return sendJson(res, 400, { message: `ruleMode must be one of ${RULE_MODES.join(', ')}` })
-      }
-      const entry = ctx.fiber.entry
-      const editor = ctx.get('configEditor')
-      if (entry === undefined || editor === undefined) {
-        return sendJson(res, 500, { message: 'configuration cannot be saved in this profile' })
-      }
-      try {
-        await editor.edit(entry, current => ({ ...current, provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode }))
-      } catch (error) {
-        ctx.logger?.warn?.(`auto-review-model: failed to save settings: ${error?.message ?? error}`)
-        return sendJson(res, 409, { message: String(error?.message ?? error) })
-      }
-      exportConfigMirrors({ provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode })
-      sendJson(res, 200, { provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode, defaultPrompt: observedDefaultPrompt })
-    },
-  }), `auto-review-model: POST ${SET_PATH}`)
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: SET_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let body = null
+        try { body = JSON.parse(raw) } catch {}
+        const fields = ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt', 'ruleMode']
+        if (body === null || typeof body !== 'object' || fields.some(f => body[f] !== undefined && typeof body[f] !== 'string')) {
+          return sendJson(res, 400, { message: 'expected string fields provider, model, reasoningEffort, promptMode, prompt, ruleMode' })
+        }
+        const provider = str(body.provider)
+        const model = str(body.model)
+        if ((provider === '') !== (model === '')) {
+          return sendJson(res, 400, { message: 'set provider and model together, or clear both' })
+        }
+        const reasoningEffort = provider === '' ? '' : str(body.reasoningEffort)
+        const promptMode = body.promptMode ?? 'default'
+        if (!PROMPT_MODES.includes(promptMode)) {
+          return sendJson(res, 400, { message: `promptMode must be one of ${PROMPT_MODES.join(', ')}` })
+        }
+        const promptText = body.prompt ?? ''
+        if (promptText.length > MAX_PROMPT_CHARS) {
+          return sendJson(res, 400, { message: `prompt exceeds ${MAX_PROMPT_CHARS} characters` })
+        }
+        if (promptMode === 'replace' && promptText.trim() === '') {
+          return sendJson(res, 400, { message: 'replace mode needs a non-empty prompt' })
+        }
+        const nextRuleMode = body.ruleMode ?? ruleMode
+        if (!RULE_MODES.includes(nextRuleMode)) {
+          return sendJson(res, 400, { message: `ruleMode must be one of ${RULE_MODES.join(', ')}` })
+        }
+        const entry = ctx.fiber.entry
+        const editor = ctx.get('configEditor')
+        if (entry === undefined || editor === undefined) {
+          return sendJson(res, 500, { message: 'configuration cannot be saved in this profile' })
+        }
+        try {
+          await editor.edit(entry, current => ({ ...current, provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode }))
+        } catch (error) {
+          ctx.logger?.warn?.(`auto-review-model: failed to save settings: ${error?.message ?? error}`)
+          return sendJson(res, 409, { message: String(error?.message ?? error) })
+        }
+        exportConfigMirrors({ provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode })
+        sendJson(res, 200, { provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode, defaultPrompt: observedDefaultPrompt })
+      },
+    }), `auto-review-model: POST ${SET_PATH}`)
 
-  const sessionOf = req => {
-    const id = new URL(req.url ?? '/', 'http://x').searchParams.get('session')
-    return isSessionId(id) ? id : undefined
-  }
-  const logOf = async sessionId => (await ready).table('sessions').get(sessionId) ?? { updatedAt: 0, entries: [] }
+    const sessionOf = req => {
+      const id = new URL(req.url ?? '/', 'http://x').searchParams.get('session')
+      return isSessionId(id) ? id : undefined
+    }
+    const logOf = async sessionId => (await ready).table('sessions').get(sessionId) ?? { updatedAt: 0, entries: [] }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: LOG_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      const sessionId = sessionOf(req)
-      if (sessionId === undefined) return sendJson(res, 400, { message: 'session query parameter is required' })
-      try {
-        sendJson(res, 200, await logOf(sessionId))
-      } catch (error) {
-        sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
-      }
-    },
-  }), `auto-review-model: GET ${LOG_PATH}`)
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: LOG_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        const sessionId = sessionOf(req)
+        if (sessionId === undefined) return sendJson(res, 400, { message: 'session query parameter is required' })
+        try {
+          sendJson(res, 200, await logOf(sessionId))
+        } catch (error) {
+          sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
+        }
+      },
+    }), `auto-review-model: GET ${LOG_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: LOG_CLEAR_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const sessionId = sessionOf(req)
-      if (sessionId === undefined) return sendJson(res, 400, { message: 'session query parameter is required' })
-      try {
-        await clear(sessionId)
-        sendJson(res, 200, { updatedAt: Date.now(), entries: [] })
-      } catch (error) {
-        sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
-      }
-    },
-  }), `auto-review-model: POST ${LOG_CLEAR_PATH}`)
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: LOG_CLEAR_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const sessionId = sessionOf(req)
+        if (sessionId === undefined) return sendJson(res, 400, { message: 'session query parameter is required' })
+        try {
+          await clear(sessionId)
+          sendJson(res, 200, { updatedAt: Date.now(), entries: [] })
+        } catch (error) {
+          sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
+        }
+      },
+    }), `auto-review-model: POST ${LOG_CLEAR_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: LOG_EVENTS_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      const sessionId = sessionOf(req)
-      if (sessionId === undefined) return sendJson(res, 400, { message: 'session query parameter is required' })
-      let initial
-      try { initial = await logOf(sessionId) } catch (error) {
-        return sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
-      }
-      if (res.destroyed) return
-      if (closed) return sendJson(res, 503, { message: 'review log is unloading' })
-      res.writeHead(200, {
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-store',
-        connection: 'keep-alive',
-        'x-accel-buffering': 'no',
-      })
-      res.write(`retry: 3000\ndata: ${JSON.stringify(initial)}\n\n`)
-      const set = streams.get(sessionId) ?? new Set()
-      streams.set(sessionId, set)
-      set.add(res)
-      let heartbeat = null
-      const drop = () => {
-        clearInterval(heartbeat)
-        set.delete(res)
-        if (set.size === 0 && streams.get(sessionId) === set) streams.delete(sessionId)
-      }
-      heartbeat = setInterval(() => {
-        if (res.destroyed || res.writableEnded) { drop(); return }
-        res.write(': ping\n\n')
-      }, HEARTBEAT_MS)
-      heartbeat.unref?.()
-      res.once('close', drop)
-    },
-  }), `auto-review-model: GET ${LOG_EVENTS_PATH}`)
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: LOG_EVENTS_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        const sessionId = sessionOf(req)
+        if (sessionId === undefined) return sendJson(res, 400, { message: 'session query parameter is required' })
+        let initial
+        try { initial = await logOf(sessionId) } catch (error) {
+          return sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
+        }
+        if (res.destroyed) return
+        if (closed) return sendJson(res, 503, { message: 'review log is unloading' })
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        res.write(`retry: 3000\ndata: ${JSON.stringify(initial)}\n\n`)
+        const set = streams.get(sessionId) ?? new Set()
+        streams.set(sessionId, set)
+        set.add(res)
+        let heartbeat = null
+        const drop = () => {
+          clearInterval(heartbeat)
+          set.delete(res)
+          if (set.size === 0 && streams.get(sessionId) === set) streams.delete(sessionId)
+        }
+        heartbeat = setInterval(() => {
+          if (res.destroyed || res.writableEnded) { drop(); return }
+          res.write(': ping\n\n')
+        }, HEARTBEAT_MS)
+        heartbeat.unref?.()
+        res.once('close', drop)
+      },
+    }), `auto-review-model: GET ${LOG_EVENTS_PATH}`)
 
-  ctx.effect(() => () => {
-    for (const set of streams.values()) for (const res of set) res.end()
-    streams.clear()
-  }, 'auto-review-model: close review log streams')
+    scope.effect(() => () => {
+      for (const set of streams.values()) for (const res of set) res.end()
+      streams.clear()
+    }, 'auto-review-model: close review log streams')
+  })
 }

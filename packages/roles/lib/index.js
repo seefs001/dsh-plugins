@@ -5,7 +5,7 @@ import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './ds
 import { createRolesFsStore } from './fs-store.js'
 
 export const name = 'roles'
-export const inject = ['storageDomain', 'webServer', 'connection', 'systemPrompt']
+export const inject = ['storageDomain', 'systemPrompt']
 
 export const STATE_PATH = '/roles/state'
 export const OP_PATH = '/roles/op'
@@ -871,74 +871,76 @@ export function apply(ctx) {
     return true
   }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: STATE_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      try {
-        await ready
-        sendJson(res, 200, { ...snapshot(), builtinDefaults: BUILTIN_DEFAULTS })
-      } catch (error) {
-        sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
-      }
-    },
-  }), `roles: GET ${STATE_PATH}`)
+  ctx.inject(['webServer', 'connection'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: STATE_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        try {
+          await ready
+          sendJson(res, 200, { ...snapshot(), builtinDefaults: BUILTIN_DEFAULTS })
+        } catch (error) {
+          sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
+        }
+      },
+    }), `roles: GET ${STATE_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: OP_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
-      const raw = await readBody(req)
-      if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
-      let op = null
-      try { op = JSON.parse(raw) } catch {}
-      try {
-        sendJson(res, 200, await run(op))
-      } catch (error) {
-        if (error instanceof RoleConflict) return sendJson(res, 409, { ...snapshot(), message: error.message })
-        sendJson(res, error instanceof OpError ? 400 : 500, { message: error?.message ?? String(error) })
-      }
-    },
-  }), `roles: POST ${OP_PATH}`)
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: OP_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'POST') return sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+        const raw = await readBody(req)
+        if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
+        let op = null
+        try { op = JSON.parse(raw) } catch {}
+        try {
+          sendJson(res, 200, await run(op))
+        } catch (error) {
+          if (error instanceof RoleConflict) return sendJson(res, 409, { ...snapshot(), message: error.message })
+          sendJson(res, error instanceof OpError ? 400 : 500, { message: error?.message ?? String(error) })
+        }
+      },
+    }), `roles: POST ${OP_PATH}`)
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: EVENTS_PATH,
-    handler: async (req, res, peer) => {
-      if (rejected(res, peer)) return
-      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
-      try { await ready } catch (error) {
-        return sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
-      }
-      if (res.destroyed) return
-      if (closed) return sendJson(res, 503, { message: 'roles are unloading' })
-      res.writeHead(200, {
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-store',
-        connection: 'keep-alive',
-        'x-accel-buffering': 'no',
-      })
-      res.write(`retry: 3000\ndata: ${JSON.stringify(snapshot())}\n\n`)
-      streams.add(res)
-      let heartbeat = null
-      const drop = () => { clearInterval(heartbeat); streams.delete(res) }
-      heartbeat = setInterval(() => {
-        if (res.destroyed || res.writableEnded) { drop(); return }
-        res.write(': ping\n\n')
-      }, HEARTBEAT_MS)
-      heartbeat.unref?.()
-      res.once('close', drop)
-    },
-  }), `roles: GET ${EVENTS_PATH}`)
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: EVENTS_PATH,
+      handler: async (req, res, peer) => {
+        if (rejected(res, peer)) return
+        if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+        try { await ready } catch (error) {
+          return sendJson(res, 503, { message: `storage unavailable: ${error?.message ?? error}` })
+        }
+        if (res.destroyed) return
+        if (closed) return sendJson(res, 503, { message: 'roles are unloading' })
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        res.write(`retry: 3000\ndata: ${JSON.stringify(snapshot())}\n\n`)
+        streams.add(res)
+        let heartbeat = null
+        const drop = () => { clearInterval(heartbeat); streams.delete(res) }
+        heartbeat = setInterval(() => {
+          if (res.destroyed || res.writableEnded) { drop(); return }
+          res.write(': ping\n\n')
+        }, HEARTBEAT_MS)
+        heartbeat.unref?.()
+        res.once('close', drop)
+      },
+    }), `roles: GET ${EVENTS_PATH}`)
 
-  ctx.effect(() => () => {
-    for (const res of streams) res.end()
-    streams.clear()
-  }, 'roles: close event streams')
+    scope.effect(() => () => {
+      for (const res of streams) res.end()
+      streams.clear()
+    }, 'roles: close event streams')
+  })
 
   ctx.inject(['tools'], toolCtx => {
     const skillSchema = {

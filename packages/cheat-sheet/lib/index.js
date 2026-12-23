@@ -105,7 +105,7 @@ function parseQuery(req) {
 }
 
 export const name = 'cheat-sheet'
-export const inject = ['storageDomain', 'webServer', 'connection', 'tools']
+export const inject = ['storageDomain', 'tools']
 
 function sendJson(res, status, value, headers = {}) {
   res.statusCode = status
@@ -449,50 +449,52 @@ export async function apply(ctx) {
       })
   })
 
-  const register = (path, method, read, respond) => {
-    ctx.effect(() => ctx.webServer.register({
-      kind: 'exact', path,
-      async handler(req, res, peer) {
-        if (peer?.principal?.kind !== 'owner') {
-          sendJson(res, peer === undefined ? 401 : 403, { message: 'Connection is not authorized' })
-          return
-        }
-        if (req.method !== method) {
-          sendJson(res, 405, { message: 'Method not allowed' }, { allow: method })
-          return
-        }
-        try {
-          const payload = await respond(await read(req), req)
-          sendJson(res, 200, payload)
-        } catch (error) {
-          sendJson(res, error instanceof InputError ? 400 : 500, { message: error.message })
-        }
-      },
-    }), `cheat-sheet: ${path}`)
-  }
-  const respondWithDescriptions = async op => ({ ...await operate(op), ...await readDescriptions() })
-  register('/cheat-sheet/state', 'GET', () => ({ action: 'state' }), respondWithDescriptions)
-  register('/cheat-sheet/op', 'POST', readOp, respondWithDescriptions)
-  register('/cheat-sheet/manual-counts', 'GET', () => null, async () => {
-    await flushUses()
-    const state = domain.global.get()
-    const desc = await readDescriptions()
-    return {
-      manualCounts: state.manualCounts,
-      pinned: state.pinned,
-      sticky: state.sticky ?? [],
-      muted: state.muted ?? [],
-      ...desc,
+  ctx.inject(['webServer', 'connection'], scope => {
+    const register = (path, method, read, respond) => {
+      scope.effect(() => scope.webServer.register({
+        kind: 'exact', path,
+        async handler(req, res, peer) {
+          if (peer?.principal?.kind !== 'owner') {
+            sendJson(res, peer === undefined ? 401 : 403, { message: 'Connection is not authorized' })
+            return
+          }
+          if (req.method !== method) {
+            sendJson(res, 405, { message: 'Method not allowed' }, { allow: method })
+            return
+          }
+          try {
+            const payload = await respond(await read(req), req)
+            sendJson(res, 200, payload)
+          } catch (error) {
+            sendJson(res, error instanceof InputError ? 400 : 500, { message: error.message })
+          }
+        },
+      }), `cheat-sheet: ${path}`)
     }
+    const respondWithDescriptions = async op => ({ ...await operate(op), ...await readDescriptions() })
+    register('/cheat-sheet/state', 'GET', () => ({ action: 'state' }), respondWithDescriptions)
+    register('/cheat-sheet/op', 'POST', readOp, respondWithDescriptions)
+    register('/cheat-sheet/manual-counts', 'GET', () => null, async () => {
+      await flushUses()
+      const state = domain.global.get()
+      const desc = await readDescriptions()
+      return {
+        manualCounts: state.manualCounts,
+        pinned: state.pinned,
+        sticky: state.sticky ?? [],
+        muted: state.muted ?? [],
+        ...desc,
+      }
+    })
+    register('/cheat-sheet/session-skills', 'GET', req => parseQuery(req).get('sessionId') ?? '', async sessionId => {
+      await flushUses()
+      return getSessionSkills(sessionId)
+    })
+    register('/cheat-sheet/skill', 'GET', req => {
+      const q = parseQuery(req)
+      return { name: q.get('name') ?? '', sessionId: q.get('sessionId') ?? '' }
+    }, async ({ name: skillName, sessionId }) => readSkillDetail(skillName, sessionId))
   })
-  register('/cheat-sheet/session-skills', 'GET', req => parseQuery(req).get('sessionId') ?? '', async sessionId => {
-    await flushUses()
-    return getSessionSkills(sessionId)
-  })
-  register('/cheat-sheet/skill', 'GET', req => {
-    const q = parseQuery(req)
-    return { name: q.get('name') ?? '', sessionId: q.get('sessionId') ?? '' }
-  }, async ({ name: skillName, sessionId }) => readSkillDetail(skillName, sessionId))
 
   ctx.tools.register({
     name: 'cheat_sheet',
