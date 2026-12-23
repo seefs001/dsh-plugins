@@ -13,19 +13,19 @@ description: 在 DSH 创建或交付可独立阅读、编辑、批注或运行�
 - 只用当前受信服务的裸作品 ID，或核对来源完全一致后从 `/a/<id>` 提取，保留指定的 revision。内容和版本从官方服务回读。只展示已有作品，用官方 MCP 的 `entity_query({spaceId:id})` 回读（指定版另传 `revision`），核实后直达第 3 步。
 - 方向明确就自主规划和检查。写入前确认已有相应授权；目标不明、会覆盖用户修改或有不可逆影响时，说明具体影响再询问。
 
-## 2. 按需组合，写一次
+## 2. 渐进加载权威规范，按需组合写一次
 
-用户指定的形式优先。续改保留原结构，先复用已有元素。按需读取以下入口，已读的跳过：
+官方创作 Skills 由 Foldwork 服务端统一托管（同一份权威数据源，不依赖本地副本）。**严格按需渐进加载**：每次只按当前意图加载对应的 **1 个** Skill（直接调用 `skill({name})` 或 MCP `skill_guide({skill})`），其中的 `references/*.md` 仅在步骤明确引用时再通过 `skill_guide({skill,reference})` 拉取，严禁一次预读全部。
 
-| 用户意图 | 入口 |
+| 用户意图 | 加载的单一 Skill |
 | --- | --- |
-| 处理派发、图片锚点、批注或建议 | 先读[反馈](../artifacts-feedback/SKILL.md)，模式决定能否改稿 |
-| 查工作区原文、带出处整理 | 先读[资料](../artifacts-notebook/SKILL.md)，再选承载形式 |
-| 组织计划、架构、方案、数据概览或界面草图 | [画布](../artifacts-canvas/SKILL.md)，优先可编辑元素与组合 |
-| 写报告、提案、送审或查批复 | [文稿与评审](../artifacts-memorial/SKILL.md) |
-| 原生元素不足，需要计算、联动、实时订阅或明确要应用 | [微应用](../artifacts-live/SKILL.md)，只为需要运行的部分写代码 |
+| 处理派发、图片锚点、批注或建议 | `artifacts-feedback`（模式决定能否改稿） |
+| 查工作区原文、带出处整理 | `artifacts-notebook` |
+| 组织计划、架构图、子画布、方案、数据概览或界面草图 | `artifacts-canvas`（文档内架构/版图优先 `subcanvasInsert` 原生子画布） |
+| 写报告、提案、送审或查批复 | `artifacts-memorial` |
+| 原生元素不足，需要计算、联动、实时订阅或明确要应用 | `artifacts-live` |
 
-有本地源文件或需连续改稿，优先读[官方 CLI](references/cli.md)。实体编排、查资料、批注、派发和评审用官方 MCP，遵循[共用读写协议](../artifacts-canvas/references/authoring.md)。一次逻辑写入只走一个入口。需连接项目或文件时，编写应用前读[宿主数据](references/host-data.md)。
+有本地源文件或需连续改稿，优先读[官方 CLI](references/cli.md)。实体编排、查资料、批注、派发和评审用官方 MCP，遵循 `skill_guide({skill:"artifacts-canvas",reference:"authoring.md"})` 的共用读写协议。一次逻辑写入只走一个入口。需连接项目或文件时，编写应用前读[宿主数据](references/host-data.md)。
 
 专项中的 MCP 工具属于 `seefs_artifacts`。原生 Pi 在 codemode 中用 `await tools.mcp__seefs_artifacts__entity_query({spaceId:id})`；ACP 用 `dsh_mcp.call_tool({server:"seefs_artifacts",tool:"entity_query",arguments:{spaceId:id}})`。
 

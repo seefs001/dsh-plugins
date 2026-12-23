@@ -63,7 +63,7 @@ export async function apply(ctx) {
   const origin = trustedOrigin(process.env.SEEFS_ARTIFACTS_ORIGIN || process.env.SEEFS_ARTIFACTS_URL || 'http://127.0.0.1:3173')
   const history = await links(ctx, origin)
   const mcp = connect(ctx, origin, { onSubmitted: event => history.markSubmitted(event) })
-  registerSkills(ctx)
+  registerSkills(ctx, origin)
   ctx.effect(() => ctx.commands.register({
     definitionId: 'dsh-artifacts/open', name: 'artifact', description: '打开交付记录或指定作品',
     input: { hint: '作品 ID 或链接（可选）' }, recordInput: false, handler: ({ rawInput }) => open(origin, rawInput),
