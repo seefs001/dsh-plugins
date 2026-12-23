@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { runtimePath } from './setup.js'
+import { agentEnvPrefix, runtimePath } from './setup.js'
 
 const jobIdPattern = /^\d{13}-[0-9a-f-]{36}$/
 const root = 'root="${HOME:?}/.dsh-compute/jobs"'
@@ -13,7 +13,16 @@ export function inDirectory(cwd, command) {
 }
 
 export function agentCommand(prompt) {
-  return runtimePath('agent') + "\nprintf '%s' " + quote(prompt) + ' | dsh --profile headless --approval-policy never - 2>/dev/null'
+  return [
+    runtimePath('agent'),
+    agentEnvPrefix(),
+    'patch_file="${HOME:?}/.dsh-compute/agent-patch.yml"',
+    'if [ -r "$patch_file" ]; then',
+    "  printf '%s' " + quote(prompt) + ' | dsh --profile headless --patch "$patch_file" --approval-policy never - 2>/dev/null',
+    'else',
+    "  printf '%s' " + quote(prompt) + ' | dsh --profile headless --approval-policy never - 2>/dev/null',
+    'fi',
+  ].join('\n')
 }
 
 export function validJobId(value) {
@@ -44,10 +53,13 @@ function parseMeta(raw) {
 }
 
 const runner = `import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 const [,dir,session] = process.argv
-const args = ['--profile', 'headless', '--json', '--approval-policy', 'never']
+const patchFile = (process.env.HOME || '') + '/.dsh-compute/agent-patch.yml'
+const args = ['--profile', 'headless']
+if (process.env.HOME && existsSync(patchFile)) args.push('--patch', patchFile)
+args.push('--json', '--approval-policy', 'never')
 if (session) args.push('--session-id', session)
 const child = spawn('dsh', [...args, '-'], { stdio: ['inherit', 'pipe', 'pipe'] })
 let errBuf = ''
@@ -109,6 +121,7 @@ async function start(remote, prompt, cwd, session = '', parentJobId = '') {
       'mkdir "$dir/started" || exit 1',
       '(',
       runtimePath('agent'),
+      agentEnvPrefix(),
       inDirectory(cwd, "printf '%s' " + quote(prompt) + ' | node --input-type=module -e ' + quote(runner) + ' "$dir" ' + quote(session)),
       ') > "$dir/answer"',
       'rc=$?',

@@ -21,8 +21,15 @@ export async function openBackend({ backend, apiKey, provider }) {
     throw new TypeError('Unsupported compute backend')
   }
 
+  const secretSet = new Set([key])
+
   function text(value) {
-    return typeof value === 'string' ? value.replaceAll(key, '[redacted]') : ''
+    if (typeof value !== 'string') return ''
+    let out = value
+    for (const secret of secretSet) {
+      if (secret.length >= 4) out = out.replaceAll(secret, '[redacted]')
+    }
+    return out
   }
 
   const timeoutMs = 30 * 60 * 1000
@@ -58,20 +65,35 @@ export async function openBackend({ backend, apiKey, provider }) {
   }
 
   function wrap(instance) {
+    const instSecrets = new Set([key])
+    function redact(value) {
+      if (typeof value !== 'string') return ''
+      let out = value
+      for (const secret of instSecrets) {
+        if (secret.length >= 4) out = out.replaceAll(secret, '[redacted]')
+      }
+      return out
+    }
     function openProcess(command, options) {
       if (instance.processRuntime?.processes !== 'shell') throw new Error('Unsupported process runtime')
       return instance.startProcess(command, options)
     }
     return {
       ...summary(instance),
-      redact: text,
+      redact,
+      addSecret(secret) {
+        if (typeof secret === 'string' && secret.trim().length >= 4) {
+          instSecrets.add(secret.trim())
+          secretSet.add(secret.trim())
+        }
+      },
       async read(path) {
-        return text(await instance.filesystem.readFile(path))
+        return redact(await instance.filesystem.readFile(path))
       },
       async ls(path) {
         const rows = sortEntries(await instance.filesystem.readdir(path))
         return {
-          entries: rows.slice(0, 200).map(row => ({ name: text(row.name), type: row.type, size: row.size })),
+          entries: rows.slice(0, 200).map(row => ({ name: redact(row.name), type: row.type, size: row.size })),
           truncated: rows.length > 200,
         }
       },
@@ -93,7 +115,7 @@ export async function openBackend({ backend, apiKey, provider }) {
       },
       async exec(command, timeout) {
         const { stdout, stderr, exitCode } = await instance.runCommand(command, { timeout })
-        return { stdout: text(stdout), stderr: text(stderr), exitCode }
+        return { stdout: redact(stdout), stderr: redact(stderr), exitCode }
       },
     }
   }
@@ -115,11 +137,13 @@ export async function openBackend({ backend, apiKey, provider }) {
         timeoutMs,
       }
     },
-    async create(vault = false) {
+    async create(options = {}) {
       if (backend === 'agent37') return wrap(await instances.create())
+      const rawSecrets = Array.isArray(options?.secrets) ? options.secrets : []
+      const secrets = [...new Set(rawSecrets.filter(name => typeof name === 'string' && /^[A-Z_][A-Z0-9_]*$/.test(name)))].slice(0, 100)
       return wrap(await instances.create({
         ...placement,
-        ...(vault && { secrets: ['DEEPSEEK_API_KEY'] }),
+        ...(secrets.length > 0 && { secrets }),
         idempotencyKey: randomUUID(),
       }))
     },

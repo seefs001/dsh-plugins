@@ -36,6 +36,16 @@ export function runtimePath(target = 'shell') {
   ].join('\n')
 }
 
+export function agentEnvPrefix() {
+  return [
+    'if [ -r "${HOME:?}/.dsh-compute/agent.env" ]; then',
+    '  set -a',
+    '  . "${HOME:?}/.dsh-compute/agent.env"',
+    '  set +a',
+    'fi',
+  ].join('\n')
+}
+
 const nodeCheck = `node -e '
   const [major, minor, patch] = process.versions.node.split(".").map(Number)
   const supported = major > 26
@@ -84,14 +94,37 @@ function installer(target) {
 }
 
 function parseComponent(rawState, rawLog, extra = {}) {
-  if (!rawState || rawState === 'none') return { state: 'idle' }
+  if (!rawState || rawState === 'none') return { state: 'idle', ...extra }
   if (rawState === 'ready') return { state: 'ready', ...extra }
-  if (rawState === 'pending') return { state: 'pending' }
+  if (rawState === 'pending') return { state: 'pending', ...extra }
   const logTail = rawLog ? rawLog.trim().slice(-1800) : undefined
   return {
     state: 'failed',
     reason: reasons.has(rawState) ? rawState : 'unknown',
     ...(logTail ? { logTail } : {}),
+    ...extra,
+  }
+}
+
+function parseAgentMeta(raw) {
+  if (!raw || !raw.trim()) return null
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    return {
+      ...(typeof parsed.provider === 'string' && { provider: parsed.provider }),
+      ...(typeof parsed.model === 'string' && { model: parsed.model }),
+      ...(typeof parsed.reasoningEffort === 'string' && parsed.reasoningEffort && { reasoningEffort: parsed.reasoningEffort }),
+      ...(typeof parsed.baseURL === 'string' && parsed.baseURL && { baseURL: parsed.baseURL }),
+      ...(typeof parsed.apiKeyEnv === 'string' && parsed.apiKeyEnv && { apiKeyEnv: parsed.apiKeyEnv }),
+      ...(typeof parsed.authMode === 'string' && { authMode: parsed.authMode }),
+      ...(Array.isArray(parsed.vaultSecrets) && { vaultSecrets: parsed.vaultSecrets.filter(v => typeof v === 'string') }),
+      ...(Array.isArray(parsed.commonIds) && { commonIds: parsed.commonIds.filter(v => typeof v === 'string') }),
+      ...(typeof parsed.agentsMdSynced === 'boolean' && { agentsMdSynced: parsed.agentsMdSynced }),
+      ...(typeof parsed.updatedAt === 'string' && { updatedAt: parsed.updatedAt }),
+    }
+  } catch {
+    return null
   }
 }
 
@@ -109,7 +142,20 @@ export async function inspectSetup(instance) {
     's_shell=$(probe shell)',
     's_agent=$(probe agent)',
     'if [ "$s_shell" = none ] && [ -r "$HOME/.dsh-compute/daemon.mjs" ]; then s_shell=ready; fi',
-    'printf "SHELL=%s\\nAGENT=%s\\nWS=%s\\nKEY=%s\\n" "$s_shell" "$s_agent" "$HOME/workspace" "$([ -n "$DEEPSEEK_API_KEY" ] && printf yes || printf no)"',
+    'expected_env="DEEPSEEK_API_KEY"',
+    'if [ -r "$HOME/.dsh-compute/agent-meta.json" ]; then',
+    '  parsed_env=$(sed -n \'s/^[[:space:]]*"apiKeyEnv":[[:space:]]*"\\([A-Z_][A-Z0-9_]*\\)".*/\\1/p\' "$HOME/.dsh-compute/agent-meta.json" | head -n 1)',
+    '  if [ -n "$parsed_env" ]; then expected_env="$parsed_env"; fi',
+    'fi',
+    'has_key=$( ( [ -r "$HOME/.dsh-compute/agent.env" ] && { set -a; . "$HOME/.dsh-compute/agent.env"; set +a; }; val=$(printenv "$expected_env" 2>/dev/null || true); [ -n "$val" ] && printf yes || printf no ) )',
+    'has_patch=$([ -r "$HOME/.dsh-compute/agent-patch.yml" ] && printf yes || printf no)',
+    'has_md=$([ -r "$HOME/.dsh/AGENTS.md" ] && printf yes || printf no)',
+    'printf "SHELL=%s\\nAGENT=%s\\nWS=%s\\nKEY=%s\\nKEYENV=%s\\nPATCH=%s\\nAGENTSMD=%s\\n" "$s_shell" "$s_agent" "$HOME/workspace" "$has_key" "$expected_env" "$has_patch" "$has_md"',
+    'if [ -r "$HOME/.dsh-compute/agent-meta.json" ]; then',
+    '  printf -- "---AGENT_META---\\n"',
+    '  head -c 4096 "$HOME/.dsh-compute/agent-meta.json"',
+    '  printf "\\n"',
+    'fi',
     'if [ "$s_shell" != none ] && [ "$s_shell" != ready ] && [ "$s_shell" != pending ] && [ -f "$base/shell/install.log" ]; then',
     '  printf -- "---SHELL_LOG---\\n"',
     '  tail -n 20 "$base/shell/install.log" | head -c 2000',
@@ -124,22 +170,33 @@ export async function inspectSetup(instance) {
 
   if (result.exitCode !== 0) return instance.setup
 
-  const [headerPart, restAfterShell = ''] = result.stdout.split('---SHELL_LOG---\n')
-  const [shellLogRaw, agentLogRaw = ''] = restAfterShell.includes('---AGENT_LOG---\n')
-    ? restAfterShell.split('---AGENT_LOG---\n')
-    : headerPart.includes('---AGENT_LOG---\n')
-      ? ['', headerPart.split('---AGENT_LOG---\n')[1]]
-      : [restAfterShell, '']
+  const sections = {}
+  const markerRe = /^---(AGENT_META|SHELL_LOG|AGENT_LOG)---$/gm
+  const matches = [...result.stdout.matchAll(markerRe)]
+  const headerPart = matches.length ? result.stdout.slice(0, matches[0].index) : result.stdout
+  for (let i = 0; i < matches.length; i++) {
+    const start = matches[i].index + matches[i][0].length + 1
+    const end = i + 1 < matches.length ? matches[i + 1].index : result.stdout.length
+    sections[matches[i][1]] = result.stdout.slice(start, end)
+  }
 
-  const lines = headerPart.split('---AGENT_LOG---\n')[0].split('\n')
+  const lines = headerPart.split('\n')
   const map = Object.fromEntries(lines.filter(line => line.includes('=')).map(line => {
     const idx = line.indexOf('=')
     return [line.slice(0, idx), line.slice(idx + 1)]
   }))
 
   const workspace = /^\/[^\r\n\0]+\/workspace$/.test(map.WS || '') ? map.WS : null
-  const daemon = parseComponent(map.SHELL, shellLogRaw)
-  const agent = parseComponent(map.AGENT, agentLogRaw, { modelConfigured: map.KEY === 'yes' })
+  const agentConfig = parseAgentMeta(sections.AGENT_META || '')
+  const expectedApiKeyEnv = /^[A-Z_][A-Z0-9_]*$/.test(map.KEYENV || '') ? map.KEYENV : 'DEEPSEEK_API_KEY'
+  const daemon = parseComponent(map.SHELL, sections.SHELL_LOG || '')
+  const agent = parseComponent(map.AGENT, sections.AGENT_LOG || '', {
+    modelConfigured: map.KEY === 'yes',
+    expectedApiKeyEnv,
+    configSynced: map.PATCH === 'yes',
+    agentsMdPresent: map.AGENTSMD === 'yes',
+    ...(agentConfig ? { agentConfig } : {}),
+  })
 
   if ((daemon.state === 'ready' || agent.state === 'ready') && workspace) {
     instance.cwd ??= workspace
