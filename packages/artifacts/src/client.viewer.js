@@ -752,7 +752,23 @@ window.__ModuleLoader__.load({
       return { repo: state.remote.fullName, issues: state.issues.map(summary), pullRequests: state.pullRequests.map(summary) }
     }
 
-    function Connection({ item, remote, capabilities, request, sessionId, sessionTitle, activeGrant, t, cancel, grant }) {
+    function RawJsonPreview({ renderFactorySlot, value }) {
+      const [failed, setFailed] = useState(false)
+      const onLoadFailure = useCallback(() => setFailed(true), [])
+      const code = useMemo(() => JSON.stringify(value, null, 2), [value])
+      const fallback = h('pre', { className: 'sfa-pre' }, code)
+      if (failed || typeof renderFactorySlot !== 'function') return fallback
+      return h('div', { className: 'sfa-code-box' },
+        renderFactorySlot('code.viewer', {
+          code,
+          path: 'preview.json',
+          wrap: true,
+          partial: false,
+          onLoadFailure,
+        }, { fallback }))
+    }
+
+    function Connection({ item, remote, capabilities, request, sessionId, sessionTitle, activeGrant, renderFactorySlot, t, cancel, grant }) {
       const requestedKeys = useMemo(() => [...new Set(item.sources || [])], [item.sources])
       const isAvailable = useCallback(key => {
         if (key === 'project.git') return Boolean(remote.forgePanel)
@@ -937,7 +953,7 @@ window.__ModuleLoader__.load({
               variant: 'ghost', size: 'sm', className: 'sfa-more-btn',
               onClick: () => setShowRaw(v => !v),
             }, showRaw ? t('rawJsonHide') : t('rawJsonShow')),
-            showRaw && h('pre', { className: 'sfa-pre' }, JSON.stringify(preview, null, 2)))
+            showRaw && h(RawJsonPreview, { renderFactorySlot, value: preview }))
           : h(React.Fragment, null,
             h('p', { className: 'sfa-modal-note' }, t('shareNote')),
             requestedKeys.length > 0 && h(React.Fragment, null,
@@ -957,7 +973,7 @@ window.__ModuleLoader__.load({
     function Viewer({
       ctx, url, origin, sessionId, sessionTitle, activeSessionId, capabilities,
       item, rev, live, revision, compact, mode: initialMode, autoConnect, zh: chinese,
-      request, tabActions, tabVisible, canDockRight,
+      request, tabActions, tabVisible, canDockRight, renderFactorySlot,
       onBack, onToggleLive, onSwitchLiveAndConnect, onOpenInMain, onOpenInRight,
       onOpenTask, onOpenSession, onCopyLink, onCopyId, onClose,
     }) {
@@ -983,8 +999,8 @@ window.__ModuleLoader__.load({
       const t = useCallback(key => (chinese ? zh : en)[key], [chinese])
       const remote = useMemo(() => ({
         sessionApi: ctx.remote.session,
-        schedule: ctx.get('remote.schedule'),
-        forgePanel: ctx.get('remote.forgePanel'),
+        schedule: ctx.get('remote:schedule') ?? ctx.get('remote.schedule'),
+        forgePanel: ctx.get('remote:forgePanel') ?? ctx.get('remote.forgePanel'),
       }), [ctx])
 
       const triggerReload = useCallback(() => {
@@ -1308,7 +1324,7 @@ window.__ModuleLoader__.load({
                   }, t('openOnWeb')))),
             h('span', { className: 'sfa-overlay-meta' }, origin + (liveRev ? ' · v' + liveRev : '')))),
         canShare && choosing && h(Connection, {
-          item, remote, capabilities, request, sessionId, sessionTitle, activeGrant: grant, t,
+          item, remote, capabilities, request, sessionId, sessionTitle, activeGrant: grant, renderFactorySlot, t,
           cancel: () => choose(false),
           grant(value) {
             choose(false)
@@ -1373,6 +1389,8 @@ window.__ModuleLoader__.load({
 .sfa-summary-card strong{font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sfa-summary-card span{font-size:11px;color:var(--dsw-alias-label-secondary)}
 .sfa-pre{white-space:pre-wrap;max-height:34dvh;overflow:auto;margin:0;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-card-fill));font-family:var(--ds-font-family-code);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.sfa-code-box{min-width:0}
+.sfa-code-box:has([data-code-viewer],[data-code-viewer-loading]){display:flex;flex-direction:column;height:clamp(180px,34dvh,360px);border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-card-fill));overflow:hidden}
 .sfa-excerpt-card{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill)}
 .sfa-excerpt-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .sfa-alert{padding:8px 10px;border-radius:var(--dsw-radius-sm);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}

@@ -425,7 +425,7 @@ window.__ModuleLoader__.load({
                 if (result.outcome === 'requested') requested++
               } else {
                 if (kind === 'worktree') {
-                  await postCleanupAction({ action: 'remove-worktree', path: item.path })
+                  await postCleanupAction({ action: 'remove-worktree', workspaceId: item.workspaceId, path: item.path })
                 }
                 await ctx.workspaces.delete(item.workspaceId)
               }

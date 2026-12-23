@@ -39,7 +39,6 @@ const READ_ONLY_DSH_TOOL_ACTIONS = new Map([
   ['branch_switcher', new Set(['list'])],
   ['plugin_manager', new Set(['list'])],
   ['session_projects', new Set(['list'])],
-  ['title_model', new Set(['get'])],
 ])
 
 function parseObject(raw) {

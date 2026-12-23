@@ -43,7 +43,7 @@ export const PREFS_SCHEMA_MD = [
   '',
   'Read-only mirrors (managed via Web UI / profile configEditor / dedicated tools, never edit on disk):',
   '- `~/.dsh/ro/prefs/cheat-sheet-usage.json` - `{ counts, manualCounts, manualBackfilled, lastUsedAt }`',
-  '- `~/.dsh/ro/config/{service-tiers,model-efforts,title-model,bark-notify}.yaml`, `auto-review/*`, `pi-tools-defaults.json`',
+  '- `~/.dsh/ro/config/{service-tiers,model-efforts,bark-notify}.yaml`, `auto-review/*`, `pi-tools-defaults.json`',
   '',
 ].join('\n')
 

@@ -61,6 +61,8 @@ window.__ModuleLoader__.load({
       saved: 'Saved.',
       saveFailed: 'Save failed: ',
       warning: 'The review model must support structured JSON output; invalid responses block tool calls.',
+      nativeAuxActive: 'Built-in Auto review model setting is active ({target}). Clear the override above to defer model selection to DSH.',
+      nativeAuxConflict: 'Both Plugins → Auto review ({target}) and this override are set. If the built-in route fails pre-check, Auto review will error before this override runs.',
       promptTitle: 'Review prompt',
       promptMode: 'Mode',
       modeDefault: 'Built-in',
@@ -163,6 +165,8 @@ window.__ModuleLoader__.load({
       saved: '已保存。',
       saveFailed: '保存失败：',
       warning: '审查模型需支持结构化 JSON 输出，回复格式异常时会拦截工具调用。',
+      nativeAuxActive: '当前由 DSH 原生「自动审查」辅助模型配置接管（{target}）。',
+      nativeAuxConflict: '「插件 → 自动审查」已配置 {target}，同时此处也设置了覆写模型。若原生路由在预检阶段失败，会在本插件接管前报错，建议仅保留一处配置。',
       promptTitle: '审查提示词',
       promptMode: '模式',
       modeDefault: '内置',
@@ -816,6 +820,13 @@ window.__ModuleLoader__.load({
                   h(NativeSelect, { value: value.reasoningEffort, options: effortOptions, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === ''), ariaLabel: t('effort') })),
                 catalogStatus === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
                 catalogNotice,
+                saved?.nativeAuxiliary && value.provider === '' && saved.nativeAuxiliary.mode === 'exact'
+                  ? h('div', { className: 'arm-hint' }, t('nativeAuxActive', { target: `${saved.nativeAuxiliary.provider}/${saved.nativeAuxiliary.model}` }))
+                  : null,
+                saved?.nativeAuxiliary && value.provider !== '' && saved.nativeAuxiliary.mode === 'exact'
+                  && (saved.nativeAuxiliary.provider !== value.provider || saved.nativeAuxiliary.model !== value.model)
+                  ? h('div', { className: 'arm-note warn' }, t('nativeAuxConflict', { target: `${saved.nativeAuxiliary.provider}/${saved.nativeAuxiliary.model}` }))
+                  : null,
                 value.provider === '' ? null : h('div', { className: 'arm-note warn' }, t('warning')))),
             h('section', { className: 'arm-group' },
               h('h3', { className: 'arm-group-title' }, t('ruleTitle')),

@@ -781,7 +781,7 @@ window.__ModuleLoader__.load({
                     }, dict.openOnWeb, h(IconRightUpOutlineRegular, { size: 13 }))))))
         }
 
-        function Surface({ target, close, compact, tabActions, tabVisible }) {
+        function Surface({ target, close, compact, tabActions, tabVisible, renderFactorySlot }) {
           const zhNow = useZh()
           const dict = zhNow ? zh : en
           const [selection, select] = useState(target)
@@ -846,6 +846,7 @@ window.__ModuleLoader__.load({
                   tabActions,
                   tabVisible,
                   canDockRight,
+                  renderFactorySlot,
                   onBack: () => select({ sessionId: target.sessionId }),
                   onToggleLive: nextLive => select({ ...selection, live: nextLive, autoConnect: false }),
                   onSwitchLiveAndConnect: () => select({ ...selection, live: true, autoConnect: true }),
@@ -878,7 +879,7 @@ window.__ModuleLoader__.load({
             }))
         }
 
-        function Main({ useSessions }) {
+        function Main({ useSessions, renderFactorySlot }) {
           const sessionId = useSessions(s => Object.values(s.byId || {}).find(row => row.retainedBy?.mainView)?.id)
           const currentSelected = useSyncExternalStore(subscribe, () => selected)
           const target = currentSelected || { sessionId }
@@ -886,6 +887,7 @@ window.__ModuleLoader__.load({
           return h(Surface, {
             key: JSON.stringify(target),
             target,
+            renderFactorySlot,
             close: () => {
               emitSelected(null)
               ctx.layout.selectPanel(null)
@@ -893,7 +895,7 @@ window.__ModuleLoader__.load({
           })
         }
 
-        function Pane({ sessionId, useTabInfo }) {
+        function Pane({ sessionId, useTabInfo, renderFactorySlot }) {
           const info = useTabInfo()
           const params = info.tab.navigation?.params || {}
           const target = {
@@ -907,6 +909,7 @@ window.__ModuleLoader__.load({
             compact: true,
             tabActions: info.tab.actions,
             tabVisible: info.tab.visible,
+            renderFactorySlot,
             close: () => (info.tab.actions?.close ? info.tab.actions.close() : ctx.layout.closeRightbar()),
           })
         }

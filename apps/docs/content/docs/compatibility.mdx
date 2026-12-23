@@ -5,7 +5,7 @@ description: 原版 DSH 的可用入口、扩展版的附加功能，以及各�
 
 ## 原版与扩展版的功能差异
 
-下列插件可在原版 DSH 0.3.0-rc.4 上使用。插件按宿主提供的功能显示额外入口，不需要手动选择版本。
+下列插件可在原版 DSH 0.3.0-rc.4 及 0.4.0-alpha.1 上使用。插件按宿主提供的功能显示额外入口，不需要手动选择版本。
 
 | 插件 | 原版中的操作 | 支持相应扩展时 |
 | --- | --- | --- |
@@ -40,6 +40,8 @@ description: 原版 DSH 的可用入口、扩展版的附加功能，以及各�
 
 - **[叠作](/docs/plugins/artifacts)**：通过官方 MCP 或 CLI 创作。支持对话轮次插槽时显示交付卡；支持右栏时可并排打开，缺少右栏时使用主面板。也可用 `/artifact ID` 打开。未配置 MCP 时仍可展示，送审联动和反馈领取需要官方 MCP。
 - **ACP 工作台**：外部 CLI（Grok Build、Antigravity、Claude Code 等）使用自身账号与权限运行，不受 DSH 工具沙箱约束。
+- **自动审查模型（`dsh-auto-review-model`）**：DSH 0.4.0-alpha.1 起宿主在 **插件 → 自动审查** 内置了模型与推理强度选择；插件仍独家提供审查提示词覆写、只读规则预审引擎与会话审查日志抽屉，建议仅在宿主或插件中任选一处配置审查模型。
+- **工作区管理（`dsh-workspace-manager`）**：DSH 0.4.0-alpha.1 起工作区环境支持工作区级多文件夹；插件已适配 `workspaceRegistry.environments`，并继续提供会话级临时挂载、额外仓库 `AGENTS.md`/`CLAUDE.md` 载入与清理弹窗。
 - **GitHub 面板**：Host 端通过本机已登录的 `gh` CLI 访问 GitHub（支持私有仓库与 GitHub Enterprise），需先完成 `gh auth login`。
 - **Pi 工具**：搜索与文件查找调用运行环境中的 `rg` 与 `fd`（可通过 `rgCommand` / `fdCommand` 覆写）。
 - **AI 吉祥物**：首次渲染会向 `selinlee.github.io` 请求静态角色图片，素材适用独立的非商业条款。

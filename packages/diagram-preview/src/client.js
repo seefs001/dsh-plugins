@@ -1479,7 +1479,33 @@ window.__ModuleLoader__.load({
         }
         const toDataUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 
-        function Diagram({ lang, code, children, t, scheme, themeRevision, reserveHeight }) {
+        function diagramCodePath(lang, engine) {
+          const key = typeof lang === 'string' ? lang.trim().toLowerCase() : ''
+          if (engine === 'svg' || key === 'svg') return 'diagram.svg'
+          if (engine === 'echarts' || key === 'echarts' || key === 'json') return 'diagram.json'
+          if (key === 'jsonc' || key === 'json5') return 'diagram.jsonc'
+          if (key === 'yaml' || key === 'yml') return 'diagram.yaml'
+          if (key === 'dot' || engine === 'graphviz') return 'diagram.dot'
+          return `diagram.${key || engine || 'txt'}`
+        }
+
+        function CodeViewerBox({ renderFactorySlot, code, path, fallback }) {
+          const [failed, setFailed] = React.useState(false)
+          const onLoadFailure = React.useCallback(() => setFailed(true), [])
+          if (failed || typeof renderFactorySlot !== 'function' || typeof code !== 'string') {
+            return h('div', { className: 'dsh-diagram-code' }, fallback)
+          }
+          return h('div', { className: 'dsh-diagram-code' },
+            renderFactorySlot('code.viewer', {
+              code,
+              path,
+              wrap: true,
+              partial: false,
+              onLoadFailure,
+            }, { fallback }))
+        }
+
+        function Diagram({ lang, code, children, renderFactorySlot, t, scheme, themeRevision, reserveHeight }) {
           const engine = engines[lang]
           const reserve = reserveHeight > 0 ? Math.min(440, Math.max(112, Math.round(reserveHeight))) : undefined
           const [loaded, setLoaded] = React.useState(false)
@@ -1643,7 +1669,7 @@ window.__ModuleLoader__.load({
                 onClick: preview,
               })),
             showCode
-              ? h('div', { className: 'dsh-diagram-code' }, children)
+              ? h(CodeViewerBox, { renderFactorySlot, code, path: diagramCodePath(lang, engine), fallback: children })
               : picture
                 ? h('div', { className: 'dsh-diagram-body', style: loaded || !reserve ? undefined : { minHeight: reserve, boxSizing: 'border-box' } },
                   h('button', {
@@ -1691,7 +1717,7 @@ window.__ModuleLoader__.load({
           return h(Diagram, { ...props, scheme, themeRevision, reserveHeight: heightRef.current, key: `${props.lang}:${props.code}` })
         }
 
-        function JsonView({ lang, code, parsed, frameless = false, children, t }) {
+        function JsonView({ lang, code, parsed, frameless = false, children, renderFactorySlot, t }) {
           const JsonTreeComp = primitives?.JsonTree
           const ModalComp = primitives?.Modal
           const ButtonComp = primitives?.Button
@@ -1813,7 +1839,7 @@ window.__ModuleLoader__.load({
                   onClick: handleCopy,
                 }))),
             source
-              ? h('div', { className: 'dsh-diagram-code' }, children)
+              ? h(CodeViewerBox, { renderFactorySlot, code, path: diagramCodePath(lang, ''), fallback: children })
               : h('div', { className: 'dsh-diagram-json-body', 'data-text-interaction-exclude': '' },
                 h(JsonTreeComp, {
                   data: parsed.data,
@@ -1826,7 +1852,7 @@ window.__ModuleLoader__.load({
             inspectModal)
         }
 
-        function JsonFence({ lang, code, meta, streaming, children, t }) {
+        function JsonFence({ lang, code, meta, streaming, children, renderFactorySlot, t }) {
           const lowerLang = typeof lang === 'string' ? lang.trim().toLowerCase() : ''
           const parsed = React.useMemo(
             () => (streaming || !primitives?.JsonTree ? null : parseJsonFence(code, lowerLang)),
@@ -1834,7 +1860,7 @@ window.__ModuleLoader__.load({
           )
           if (!parsed) return children
           const frameless = typeof meta === 'string' && FRAMELESS_META_RE.test(meta)
-          return h(JsonView, { lang: lowerLang || 'json', code, parsed, frameless, children, t, key: `${lowerLang}:${frameless ? 1 : 0}:${code}` })
+          return h(JsonView, { lang: lowerLang || 'json', code, parsed, frameless, children, renderFactorySlot, t, key: `${lowerLang}:${frameless ? 1 : 0}:${code}` })
         }
 
         function DshUiFence({ code, streaming, children, sessionId, useSessions, t }) {
@@ -2104,6 +2130,11 @@ window.__ModuleLoader__.load({
 .dsh-diagram-error-text {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.dsh-diagram-code:has([data-code-viewer], [data-code-viewer-loading]) {
+  display: flex;
+  flex-direction: column;
+  height: clamp(180px, 42dvh, 440px);
 }
 .dsh-diagram-code .md-code-block {
   margin: 0 !important;

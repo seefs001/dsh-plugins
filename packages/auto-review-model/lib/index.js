@@ -591,15 +591,40 @@ export function apply(ctx, config) {
     return true
   }
 
-  const state = () => ({
-    provider: route?.provider ?? '',
-    model: route?.model ?? '',
-    reasoningEffort: route?.reasoningEffort ?? '',
-    promptMode: PROMPT_MODES.includes(config?.promptMode) ? config.promptMode : 'default',
-    prompt: typeof config?.prompt === 'string' ? config.prompt : '',
-    ruleMode,
-    defaultPrompt: observedDefaultPrompt,
-  })
+  const readAuxiliaryReviewTarget = () => {
+    const editor = ctx.get?.('configEditor')
+    if (!editor || typeof editor.entries !== 'function') return null
+    const slot = editor.entries().find(entry =>
+      entry.options?.id === 'auxiliary-model-auto-review'
+      && entry.options?.name === '@deepseek-ai/dsh-auxiliary-model/slot'
+      && !entry.options?.disabled)
+    if (!slot) return null
+    const modelVal = slot.fiber?.effectiveConfig?.model
+    const effortVal = typeof slot.fiber?.effectiveConfig?.reasoningEffort === 'string'
+      ? slot.fiber.effectiveConfig.reasoningEffort
+      : ''
+    if (modelVal && typeof modelVal === 'object' && modelVal.provider && modelVal.model) {
+      return { mode: 'exact', provider: modelVal.provider, model: modelVal.model, reasoningEffort: effortVal }
+    }
+    if (modelVal === 'auxiliary' || modelVal === 'primary') {
+      return { mode: modelVal, provider: '', model: '', reasoningEffort: effortVal }
+    }
+    return { mode: 'default', provider: '', model: '', reasoningEffort: effortVal }
+  }
+
+  const state = () => {
+    const nativeAuxiliary = readAuxiliaryReviewTarget()
+    return {
+      provider: route?.provider ?? '',
+      model: route?.model ?? '',
+      reasoningEffort: route?.reasoningEffort ?? '',
+      promptMode: PROMPT_MODES.includes(config?.promptMode) ? config.promptMode : 'default',
+      prompt: typeof config?.prompt === 'string' ? config.prompt : '',
+      ruleMode,
+      defaultPrompt: observedDefaultPrompt,
+      ...(nativeAuxiliary ? { nativeAuxiliary } : {}),
+    }
+  }
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

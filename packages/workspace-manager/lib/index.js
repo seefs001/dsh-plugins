@@ -10,6 +10,7 @@ import {
   registerMultiProjectFeature,
   resolveSessionCwd,
   safeSegment,
+  workspaceMainPath,
   writeRoAtomic,
 } from './projects.js'
 
@@ -61,8 +62,10 @@ async function runGit(cwd, args) {
   return stdout
 }
 
-async function inspect(workspace) {
-  const row = { workspaceId: workspace.id, path: workspace.path }
+async function inspect(ctx, workspace) {
+  const path = workspaceMainPath(ctx, workspace)
+  const row = { workspaceId: workspace.id, path }
+  if (!path) return { ...row, status: 'missing' }
   try {
     const entry = await stat(row.path)
     return { ...row, status: entry.isDirectory() ? 'directory' : 'not-directory' }
@@ -150,7 +153,9 @@ async function worktreeInUse(ctx, ws, currentWorkspaceId, scope) {
   const ids = ws.sessionIds ?? []
   if (ids.some(id => scope.ids.has(id))) return true
   try {
-    const root = await realpath(ws.path)
+    const wsPath = workspaceMainPath(ctx, ws)
+    if (!wsPath) return null
+    const root = await realpath(wsPath)
     if (scope.roots.some(cwd => isWithinDir(root, cwd))) return true
     const jobs = ctx.get?.('jobs')
     if (jobs && ids.some(id => jobs.list(id).some(job => job.owner === id && job.status === 'running'))) return true
@@ -224,7 +229,7 @@ export function apply(ctx) {
       if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
       try {
         const checks = []
-        for (const workspace of ctx.workspaceRegistry.list()) checks.push(await inspect(workspace))
+        for (const workspace of ctx.workspaceRegistry.list()) checks.push(await inspect(ctx, workspace))
         sendJson(res, 200, { checks })
       } catch (error) {
         sendJson(res, 503, { message: error.message ?? String(error) })
@@ -249,7 +254,7 @@ export function apply(ctx) {
         const invalidWorkspaces = []
         const cleanWorktrees = []
         const inspected = await mapPool(workspaces, SCAN_CONCURRENCY, async ws => {
-          const check = await inspect(ws)
+          const check = await inspect(ctx, ws)
           if (check.status === 'missing' || check.status === 'not-directory') {
             return { ws, check, wt: null }
           }
@@ -257,15 +262,15 @@ export function apply(ctx) {
           const inUse = await worktreeInUse(ctx, ws, currentWorkspaceId, scope)
           if (inUse === null) worktreesUnverified = true
           if (inUse !== false) return { ws, check, wt: null }
-          return { ws, check, wt: await inspectWorktree(ws.path, gitCache) }
+          return { ws, check, wt: await inspectWorktree(check.path, gitCache) }
         })
         for (const { ws, check, wt } of inspected) {
           if (check.status === 'missing' || check.status === 'not-directory') {
             if (ws.id !== currentWorkspaceId) {
               invalidWorkspaces.push({
                 workspaceId: ws.id,
-                title: ws.title || ws.path,
-                path: ws.path,
+                title: ws.title || check.path,
+                path: check.path,
                 status: check.status,
                 sessionCount: Array.isArray(ws.sessionIds) ? ws.sessionIds.length : 0,
               })
@@ -275,8 +280,8 @@ export function apply(ctx) {
           if (wt?.linked && wt.clean) {
             cleanWorktrees.push({
               workspaceId: ws.id,
-              title: ws.title || ws.path,
-              path: ws.path,
+              title: ws.title || check.path,
+              path: check.path,
               branch: wt.branch,
               sessionCount: Array.isArray(ws.sessionIds) ? ws.sessionIds.length : 0,
             })
@@ -351,9 +356,14 @@ export function apply(ctx) {
       }
 
       if (body.action === 'remove-worktree') {
-        const targetPath = typeof body.path === 'string' ? body.path : ''
-        const listed = ctx.workspaceRegistry.list().find(ws => ws.path === targetPath)
+        const targetWorkspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : ''
+        const rawTargetPath = typeof body.path === 'string' ? body.path : ''
+        const listed = targetWorkspaceId
+          ? ctx.workspaceRegistry.list().find(ws => ws.id === targetWorkspaceId && (!rawTargetPath || workspaceMainPath(ctx, ws) === rawTargetPath))
+          : ctx.workspaceRegistry.list().find(ws => workspaceMainPath(ctx, ws) === rawTargetPath)
         if (!listed) return sendJson(res, 404, { message: 'Workspace not found' })
+        const targetPath = workspaceMainPath(ctx, listed)
+        if (!targetPath) return sendJson(res, 404, { message: 'Workspace directory not found' })
         if (!isValidSessionId(body.currentSessionId) || typeof body.currentWorkspaceId !== 'string') {
           return sendJson(res, 409, { message: 'Cannot verify the current session and workspace; skipped for safety' })
         }
@@ -364,7 +374,7 @@ export function apply(ctx) {
         if (!wt.clean) return sendJson(res, 409, { message: 'Worktree has uncommitted changes; skipped for safety' })
         try {
           const scope = await activeScope(ctx, await listSessions(ctx), body.currentSessionId)
-          const current = ctx.workspaceRegistry.list().find(ws => ws.id === listed.id && ws.path === targetPath)
+          const current = ctx.workspaceRegistry.list().find(ws => ws.id === listed.id && workspaceMainPath(ctx, ws) === targetPath)
           if (!current) return sendJson(res, 409, { message: 'Workspace changed; scan again' })
           const inUse = await worktreeInUse(ctx, current, body.currentWorkspaceId, scope)
           if (inUse === null) return sendJson(res, 503, { message: 'Unable to verify active sessions; skipped for safety' })

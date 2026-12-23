@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-44 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
+43 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [Documentation (中文)](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -32,7 +32,6 @@ The plugins target stock DSH. On DSH 0.3.0-rc.4, manage groups from **Session Gr
 | [`dsh-model-favorites`](packages/model-favorites) | Star models in the model list to pin a Favorites section at the top and switch favorites directly from the model menu. | Host + Web |
 | [`dsh-model-reference`](packages/model-reference) | Type `#` in the composer to insert a model chip carrying that model's last reasoning effort and fast mode. | Host + Web |
 | [`dsh-service-tier`](packages/service-tier) | Switch `priority` (Fast) or `ultrafast` service tiers for OpenAI Responses requests. | Host + Web |
-| [`dsh-title-model`](packages/title-model) | Pick a separate model for session titles. | Host + Web |
 | [`dsh-subagent-model`](packages/subagent-model) | Shows a subagent's recorded model and reasoning effort in its composer. | Web |
 | [`dsh-auto-review-model`](packages/auto-review-model) | Route Auto review to a custom model and prompt, with a per-session review log. Requires `@deepseek-ai/dsh-experimental-auto-review`. | Host + Web |
 | [`dsh-roles`](packages/roles) | Manage roles (system prompt, inline skills, local skill references) in the sidebar, switch per session, or insert `#` role chips. | Host + Web |
@@ -115,7 +114,7 @@ If Plugin Manager reports `applied`, Host changes take effect immediately; if it
 
 - **DSH-FS v2 local file trees (`~/.dsh/fs/`, `~/.dsh/ro/`, `~/.dsh/run/<sessionId>/`, `<mainRepoRoot>/.dsh/shared/`)**:
   - **Writable business areas (`~/.dsh/fs/`)**: `board/` (`task-board`), `roles/` (`roles`), `snippets/` (`prompt-shortcut`), `prefs/{model-favorites,session-groups,cheat-sheet}.yaml`, and `paseo/` (`paseo-hub` local GitOps drafts). Protected by sync write validation (`pi-tools`), `fs.watch` conflict/error sidecars, and per-session `sandboxPolicy.registerWritableRoot`.
-  - **Host-authoritative read-only projections (`~/.dsh/ro/` and `~/.dsh/run/<sessionId>/view/`)**: `mounts.json`, `board/runtime.json`, `prefs/cheat-sheet-usage.json`, `config/{auto-review,bark-notify,service-tiers,model-efforts,title-model,pi-tools-defaults}`, `acp/`, `paseo/`, cross-session `github/<host>/<owner>/<repo>/` cache, `logs/{auto-review,bark-notify}`, and per-session `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`. One-way Host exports only; never reloaded as policy and never granted writable.
+  - **Host-authoritative read-only projections (`~/.dsh/ro/` and `~/.dsh/run/<sessionId>/view/`)**: `mounts.json`, `board/runtime.json`, `prefs/cheat-sheet-usage.json`, `config/{auto-review,bark-notify,service-tiers,model-efforts,pi-tools-defaults}`, `acp/`, `paseo/`, cross-session `github/<host>/<owner>/<repo>/` cache, `logs/{auto-review,bark-notify}`, and per-session `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`. One-way Host exports only; never reloaded as policy and never granted writable.
 - **Profile config (`cordis.patch.yml`)**: `model-reference`, `service-tier`, `auto-review-model`, `git-changes`, `github-panel` (`hosts`), `message-actions`, `web-access`, `image-gen`, `pi-mcp` (`disabledServers`, `eagerServers`), and `bark-notify` settings.
 - **Host storage domains (`~/.dsh/storages`)**: `model_favorites`, `session_groups`, `task_board`, `roles`, `cheat_sheet`, `prompt_shortcut`, `auto_review_log`, `message_actions`, `pi_tools_defaults`, `paseo_hub`, `acp_workbench`, `annotations`, `github_panel`, and `workspace_manager_projects` (legacy domains for DSH-FS migrated plugins are retained intact for rollback safety).
 - **DSH credentials**: `bark-notify/device` and `paseo-hub/{daemon,api}`.

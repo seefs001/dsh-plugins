@@ -637,8 +637,9 @@ export class HubBridge {
     let ownsSession = false
     try {
       await this.store.put(record)
+      const workspaceId = await this.listWorkspace(config.cwd)
       const created = await this.ctx.sessionController.create({
-        cwd: config.cwd,
+        ...(workspaceId ? { workspaceId } : { cwd: config.cwd }),
         sessionId,
         ...this.config.agentPreset ? { agentPreset: this.config.agentPreset } : {},
       })
@@ -673,7 +674,7 @@ export class HubBridge {
       if (record.hub !== null && this.ensureHubMcp) {
         await this.ensureHubMcp(sessionId, agent)
       }
-      await this.listWorkspace(record.cwd)
+      if (record.cwd !== config.cwd) await this.listWorkspace(record.cwd)
       this.journal.add({ kind: 'run.created', message: `Run started (${modeId}${record.model ? `, ${record.model}` : ''})`, sessionId })
       this.onFacetsChange?.()
       return sessionId
@@ -694,11 +695,13 @@ export class HubBridge {
   }
 
   async listWorkspace(cwd) {
-    if (this.config.listWorkspaces === false) return
+    if (this.config.listWorkspaces === false) return undefined
     try {
-      await this.ctx.workspaceController.create({ path: cwd })
+      const result = await this.ctx.workspaceController.create({ path: cwd })
+      return typeof result?.workspaceId === 'string' && result.workspaceId ? result.workspaceId : undefined
     } catch (error) {
       this.log('warn', `could not add ${cwd} to the workspace list: ${formatError(error)}`)
+      return undefined
     }
   }
 

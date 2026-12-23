@@ -7,16 +7,18 @@ window.__ModuleLoader__.load({
     const {
       DisclosureRow, TextShimmer,
       Menu, Modal, Button, Tag, Tooltip,
+      IconGitBranchOutlineRegular,
       IconBranchOutlineRegular,
       IconCheckOutlineRegular,
       IconPlusOutlineRegular,
       IconChevronDownOutlineRegular,
       IconInspectOutlineRegular,
     } = prim
+    const BranchGlyph = IconGitBranchOutlineRegular ?? IconBranchOutlineRegular
     const h = React.createElement
     const NS = 'branchSwitcher'
     const SLOT = 'conversation.hero.options'
-    const ENTRY = 'forge-panel.worktree'
+    const ENTRIES = ['worktree-ui.option', 'forge-panel.worktree']
     const EN = {
       switch: 'Switch branch', search: 'Search local branches', loading: 'Loading branches…', switching: 'Switching branch…',
       current: 'Current', detached: 'Detached HEAD', empty: 'No matching local branches.', retry: 'Retry', close: 'Close', cancel: 'Cancel',
@@ -66,7 +68,7 @@ window.__ModuleLoader__.load({
       return h('button', { type: 'button', ...rest }, icon, ...children)
     }
     function BranchIcon() {
-      if (IconBranchOutlineRegular) return h(IconBranchOutlineRegular, { size: 14 })
+      if (BranchGlyph) return h(BranchGlyph, { size: 14 })
       return null
     }
     function ChevronDownIcon() {
@@ -101,7 +103,8 @@ window.__ModuleLoader__.load({
           return data.value
         }
         function BranchSeat(props) {
-          const panel = props.usePanel(snapshot => snapshot.state)
+          const useWorktreeState = props.useWorktree ?? props.usePanel ?? (() => null)
+          const panel = useWorktreeState(snapshot => snapshot.state)
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
           const [pending, setPending] = React.useState(false)
           const [creating, setCreating] = React.useState(false)
@@ -219,7 +222,8 @@ window.__ModuleLoader__.load({
               const result = await request(props.sessionId, { action: 'switch', branch: target, root: snapshot.root, cwd: snapshot.cwd, current: snapshot.current })
               switched = true
               if (mounted.current) setListed(null)
-              const forgePanel = ctx.get?.('remote.forgePanel')
+              props.refresh?.()
+              const forgePanel = ctx.get?.('remote:forgePanel') ?? ctx.get?.('remote.forgePanel')
               if (typeof forgePanel?.refresh === 'function') {
                 try {
                   const refreshed = await forgePanel.refresh(props.sessionId)
@@ -266,7 +270,7 @@ window.__ModuleLoader__.load({
             label: h('span', { className: 'dbs-item', title: name },
               h('span', { className: 'dbs-name' }, name),
               name === listed?.current ? h('span', { className: 'dbs-note' }, t('current')) : null),
-            icon: IconBranchOutlineRegular ? h(IconBranchOutlineRegular, { size: 14 }) : undefined,
+            icon: BranchGlyph ? h(BranchGlyph, { size: 14 }) : undefined,
             disabled: pending || readonly,
           }))
           const menuExtra = h('div', { className: 'dbs-meta' },
@@ -395,7 +399,7 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'dbs-tv', 'data-inspect-scope': '', 'data-tool': 'branch_switcher', 'data-state': state },
             h(DisclosureRow, {
               rowClassName: 'dbs-tv-row',
-              icon: h(IconBranchOutlineRegular, { size: 14 }),
+              icon: BranchGlyph ? h(BranchGlyph, { size: 14 }) : undefined,
               title: t('tvTitle'),
               running,
               open,
@@ -477,13 +481,13 @@ window.__ModuleLoader__.load({
           let dispose
           let base
           const sync = () => {
-            const next = ctx.slots.entries(SLOT).find(entry => entry.options.id === ENTRY && entry.component !== SessionSeat)
+            const next = ENTRIES.map(id => ctx.slots.entries(SLOT).find(entry => entry.options.id === id && entry.component !== SessionSeat)).find(Boolean)
             if (next === base) return
             dispose?.(); dispose = undefined; base = next
             if (!base) return
             const original = base.component
             dispose = ctx.slots.register({
-              name: SLOT, id: ENTRY, priority: -10, order: base.options.order,
+              name: SLOT, id: base.options.id, priority: -10, order: base.options.order,
               locale: base.locale, inject: sessionId => ({ ...base.inject?.(sessionId), original }),
             }, SessionSeat)
           }

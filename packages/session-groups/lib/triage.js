@@ -269,11 +269,43 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
     } else {
       const editor = ctx.get?.('configEditor')
       if (editor && typeof editor.entries === 'function') {
-        const activeTitleGen = editor.entries().find(entry =>
-          TITLE_PROVIDERS.has(entry.options?.name) && !entry.options?.disabled && entry.fiber?.state === FIBER_ACTIVE)
-        const eff = activeTitleGen?.fiber?.effectiveConfig
-        if (eff?.provider && eff?.model) {
-          route = { provider: eff.provider, model: eff.model }
+        const allEntries = editor.entries()
+        const titleSlot = allEntries.find(entry =>
+          entry.options?.id === 'auxiliary-model-session-title'
+          && entry.options?.name === '@deepseek-ai/dsh-auxiliary-model/slot'
+          && !entry.options?.disabled)
+        const slotModel = titleSlot?.fiber?.effectiveConfig?.model
+        if (slotModel && typeof slotModel === 'object' && slotModel.provider && slotModel.model) {
+          route = {
+            provider: slotModel.provider,
+            model: slotModel.model,
+            ...(typeof titleSlot.fiber.effectiveConfig.reasoningEffort === 'string'
+              ? { reasoningEffort: titleSlot.fiber.effectiveConfig.reasoningEffort }
+              : {}),
+          }
+        } else if (slotModel !== 'primary') {
+          const auxEntry = allEntries.find(entry =>
+            entry.options?.name === '@deepseek-ai/dsh-auxiliary-model'
+            && !entry.options?.disabled
+            && entry.fiber?.state === FIBER_ACTIVE)
+          const auxModel = auxEntry?.fiber?.effectiveConfig?.model
+          if (auxModel && typeof auxModel === 'object' && auxModel.provider && auxModel.model) {
+            route = {
+              provider: auxModel.provider,
+              model: auxModel.model,
+              ...(typeof auxEntry.fiber.effectiveConfig.reasoningEffort === 'string'
+                ? { reasoningEffort: auxEntry.fiber.effectiveConfig.reasoningEffort }
+                : {}),
+            }
+          }
+        }
+        if (!route) {
+          const activeTitleGen = allEntries.find(entry =>
+            TITLE_PROVIDERS.has(entry.options?.name) && !entry.options?.disabled && entry.fiber?.state === FIBER_ACTIVE)
+          const eff = activeTitleGen?.fiber?.effectiveConfig
+          if (eff?.provider && eff?.model) {
+            route = { provider: eff.provider, model: eff.model }
+          }
         }
       }
       if (!route) {

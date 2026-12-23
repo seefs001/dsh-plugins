@@ -192,7 +192,23 @@ window.__ModuleLoader__.load({
           return bundle
         }
 
-        function LiveUiFence({ code, meta, streaming, children, sessionId, useSessions, inputActions, t }) {
+        function LiveUiCodeStage({ renderFactorySlot, code, fallback }) {
+          const [failed, setFailed] = React.useState(false)
+          const onLoadFailure = React.useCallback(() => setFailed(true), [])
+          if (failed || typeof renderFactorySlot !== 'function' || typeof code !== 'string') {
+            return h('div', { className: 'dsh-lui-code-stage' }, fallback)
+          }
+          return h('div', { className: 'dsh-lui-code-stage' },
+            renderFactorySlot('code.viewer', {
+              code,
+              path: 'live-ui.jsx',
+              wrap: true,
+              partial: false,
+              onLoadFailure,
+            }, { fallback }))
+        }
+
+        function LiveUiFence({ code, meta, streaming, children, sessionId, useSessions, inputActions, renderFactorySlot, t }) {
           const tr = React.useCallback((key, params) => {
             if (typeof t === 'function') {
               const out = t(key, params)
@@ -504,8 +520,11 @@ window.__ModuleLoader__.load({
           },
             header,
             viewMode === 'code'
-              ? h('div', { className: 'dsh-lui-code-stage' },
-                children || h('pre', { className: 'dsh-lui-raw-pre' }, h('code', null, typeof code === 'string' ? code : '')))
+              ? h(LiveUiCodeStage, {
+                renderFactorySlot,
+                code,
+                fallback: children || h('pre', { className: 'dsh-lui-raw-pre' }, h('code', null, typeof code === 'string' ? code : '')),
+              })
               : h('div', { className: 'dsh-lui-stage' }, errorBanner, previewContent),
             toast && (ToastComp
               ? h(ToastComp, {
@@ -652,6 +671,12 @@ window.__ModuleLoader__.load({
 }
 .dsh-lui-code-stage {
   min-width: 0;
+}
+.dsh-lui-code-stage:has([data-code-viewer], [data-code-viewer-loading]) {
+  display: flex;
+  flex-direction: column;
+  height: clamp(200px, 44dvh, 460px);
+  background: var(--dsw-alias-markdown-code-block);
 }
 .dsh-lui-raw-pre {
   margin: 0;

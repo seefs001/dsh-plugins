@@ -18,6 +18,18 @@ const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const roWriteQueues = new Map()
 
+export function workspaceMainPath(ctx, ws) {
+  if (typeof ws?.path === 'string' && ws.path) return ws.path
+  const envId = ws?.defaultEnvironmentId
+  if (envId && typeof ctx?.workspaceRegistry?.environments?.mainDirectory === 'function') {
+    try {
+      const dir = ctx.workspaceRegistry.environments.mainDirectory(envId)
+      if (typeof dir === 'string' && dir) return dir
+    } catch {}
+  }
+  return ''
+}
+
 export function getDshHomeDir() {
   const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
   return custom ? resolvePath(custom) : join(homedir(), '.dsh')
@@ -353,7 +365,8 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     if (isValidStoredPath(live?.header?.cwd)) return live.header.cwd
     const workspaces = ctx.workspaceRegistry?.list?.() ?? []
     const matched = workspaces.find(ws => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(sessionId))
-    return isValidStoredPath(matched?.path) ? matched.path : ''
+    const matchedPath = matched ? workspaceMainPath(ctx, matched) : ''
+    return isValidStoredPath(matchedPath) ? matchedPath : ''
   }
 
   const resolvePrimaryInfo = async (sessionId, liveSession = null) => {
@@ -366,14 +379,16 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   const defaultLabelFor = async canonicalPath => {
     const workspaces = ctx.workspaceRegistry?.list?.() ?? []
     for (const ws of workspaces) {
-      if (!ws?.path) continue
-      if (ws.path === canonicalPath && typeof ws.title === 'string' && ws.title.trim()) {
+      const wsPath = workspaceMainPath(ctx, ws)
+      if (!wsPath) continue
+      if (wsPath === canonicalPath && typeof ws.title === 'string' && ws.title.trim()) {
         return sanitizeLabel(ws.title, canonicalPath)
       }
     }
     for (const ws of workspaces) {
-      if (!ws?.path || typeof ws.title !== 'string' || !ws.title.trim()) continue
-      const cached = probeCache.get(ws.path)
+      const wsPath = workspaceMainPath(ctx, ws)
+      if (!wsPath || typeof ws.title !== 'string' || !ws.title.trim()) continue
+      const cached = probeCache.get(wsPath)
       if (cached?.canonical === canonicalPath) return sanitizeLabel(ws.title, canonicalPath)
     }
     return sanitizeLabel('', canonicalPath)

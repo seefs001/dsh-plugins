@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-44 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
+43 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [在线文档](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -32,7 +32,6 @@
 | [`dsh-model-favorites`](packages/model-favorites) | 在模型列表中为常用模型加星收藏，顶部自动置顶收藏分组，并在模型菜单中一键切换与排序。 | Host + Web |
 | [`dsh-model-reference`](packages/model-reference) | 输入 `#` 插入模型标签，携带该模型上次的推理强度和快速模式。 | Host + Web |
 | [`dsh-service-tier`](packages/service-tier) | 为 OpenAI Responses 请求切换快速（`priority`）或超快（`ultrafast`）档位。 | Host + Web |
-| [`dsh-title-model`](packages/title-model) | 为对话标题单独指定模型。 | Host + Web |
 | [`dsh-subagent-model`](packages/subagent-model) | 在子代理输入框右下角显示其记录的模型和推理强度。 | Web |
 | [`dsh-auto-review-model`](packages/auto-review-model) | 为 Auto review 单独指定模型和提示词，并查看会话审查日志。需要 `@deepseek-ai/dsh-experimental-auto-review`。 | Host + Web |
 | [`dsh-roles`](packages/roles) | 在侧栏管理带系统提示词与专属技能的角色，按会话切换或通过 `#` 快捷引用。 | Host + Web |
@@ -115,7 +114,7 @@ dsh plugin --profile web add "link:$PWD/packages/model-reference"
 
 - **DSH-FS v2 本地文件树（`~/.dsh/fs/`、`~/.dsh/ro/`、`~/.dsh/run/<sessionId>/`、`<mainRepoRoot>/.dsh/shared/`）**：
   - **可写业务域（`~/.dsh/fs/`）**：`board/`（`task-board`）、`roles/`（`roles`）、`snippets/`（`prompt-shortcut`）、`prefs/{model-favorites,session-groups,cheat-sheet}.yaml` 以及 `paseo/`（`paseo-hub` 本地 GitOps 草稿）。受同步写前校验（`pi-tools`）、`fs.watch` 冲突/错误侧车与按会话 `sandboxPolicy.registerWritableRoot` 保护。
-  - **宿主权威只读投影域（`~/.dsh/ro/` 与 `~/.dsh/run/<sessionId>/view/`）**：`mounts.json`、`board/runtime.json`、`prefs/cheat-sheet-usage.json`、`config/{auto-review,bark-notify,service-tiers,model-efforts,title-model,pi-tools-defaults}`、`acp/`、`paseo/`、跨会话共享 `github/<host>/<owner>/<repo>/` 缓存、`logs/{auto-review,bark-notify}` 以及会话视图 `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`。严格单向由 Host 导出，永不反向重载为策略，永不注册为可写根。
+  - **宿主权威只读投影域（`~/.dsh/ro/` 与 `~/.dsh/run/<sessionId>/view/`）**：`mounts.json`、`board/runtime.json`、`prefs/cheat-sheet-usage.json`、`config/{auto-review,bark-notify,service-tiers,model-efforts,pi-tools-defaults}`、`acp/`、`paseo/`、跨会话共享 `github/<host>/<owner>/<repo>/` 缓存、`logs/{auto-review,bark-notify}` 以及会话视图 `view/{annotations,agents,github,skills,workspaces,side-chat,explanations,search-cache}`。严格单向由 Host 导出，永不反向重载为策略，永不注册为可写根。
 - **profile 配置（`cordis.patch.yml`）**：`model-reference`、`service-tier`、`auto-review-model`、`git-changes`、`github-panel`（`hosts`）、`message-actions`、`web-access`、`image-gen`、`pi-mcp`（`disabledServers` / `eagerServers`）、`bark-notify`。
 - **Host storage domain（`~/.dsh/storages`）**：`model_favorites`、`session_groups`、`task_board`、`roles`、`cheat_sheet`、`prompt_shortcut`、`auto_review_log`、`message_actions`、`pi_tools_defaults`、`paseo_hub`、`acp_workbench`、`annotations`、`github_panel`、`workspace_manager_projects`（已迁入 DSH-FS 的旧存储域继续保留以保障回滚）。
 - **DSH credentials**：`bark-notify/device`、`paseo-hub/{daemon,api}`。

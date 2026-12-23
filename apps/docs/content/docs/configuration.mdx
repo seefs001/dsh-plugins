@@ -32,7 +32,7 @@ Host 对以下目录只写不读，即使在高权限模式下篡改磁盘文件
   - `mounts.json`：已启用插件的自注册挂载清单
   - `board/runtime.json`：`task-board` 关联会话实时运行态
   - `prefs/cheat-sheet-usage.json`：`cheat-sheet` 技能使用次数与手动调用统计
-  - `config/`：宿主权威配置的单向只读镜像，包含 `auto-review/{prompt.md,rules.yaml}`、`bark-notify.yaml`（不含 Device Key）、`service-tiers.yaml`、`model-efforts.yaml`、`title-model.yaml`、`pi-tools-defaults.json`
+  - `config/`：宿主权威配置的单向只读镜像，包含 `auto-review/{prompt.md,rules.yaml}`、`bark-notify.yaml`（不含 Device Key）、`service-tiers.yaml`、`model-efforts.yaml`、`pi-tools-defaults.json`
   - `acp/`：`providers/<providerId>.yaml`、`templates.json`、`usage.json`
   - `paseo/`：`status.json`、`runs/<runId>/journal.jsonl`
   - `github/<host>/<owner>/<repo>/`：跨会话、跨子代理共享的仓库级 GitHub 只读缓存（`index.json`、`overview.json`、`prs/<num>/{detail.md,checks.json}`、`issues/<num>/detail.md`，每仓 LRU 100 PR + 100 Issue，带 `fetchedAt` 新鲜度元信息）
@@ -54,7 +54,6 @@ Host 对以下目录只写不读，即使在高权限模式下篡改磁盘文件
 | `收藏模型` | 收藏模型列表与顺序（上限 200） | `~/.dsh/fs/prefs/model-favorites.yaml`（保留旧 `model_favorites` 域作回滚） |
 | `# 引用模型` | 每个 `provider/model` 最近使用的推理强度 | `cordis.patch.yml`（`efforts`）+ `~/.dsh/ro/config/model-efforts.yaml`（只读镜像） |
 | `快速模式` | 开启 `priority` / `ultrafast` 的 `provider/model` | `cordis.patch.yml`（`tiers`）+ `~/.dsh/ro/config/service-tiers.yaml`（只读镜像） |
-| `标题模型` | 标题生成器模型路由 | 对应原生标题生成器条目配置 + `~/.dsh/ro/config/title-model.yaml`（只读镜像） |
 | `自动审查模型` | 审查模型、推理强度、规则模式与提示词；审查日志（每会话上限 200 条，最多 300 会话） | `cordis.patch.yml` + Host `auto_review_log` 域 + `~/.dsh/ro/config/auto-review/` 与 `~/.dsh/ro/logs/auto-review/<sessionId>.jsonl`（只读镜像） |
 | `角色管理` | 角色库（上限 100）、专属技能与会话绑定（上限 2000） | `~/.dsh/fs/roles/`（保留旧 `roles` 域作回滚） |
 | `会话分组` | 分组、成员、顺序与组内置顶（上限 200） | `~/.dsh/fs/prefs/session-groups.yaml`（保留旧 `session_groups` 域作回滚）+ 折叠态在 `localStorage` |

@@ -223,6 +223,8 @@
                   thresholdRatio: 0.85
                   headroomTokens: 4096
                   maxTokens: 65536
+                  minSummaryTokens: 8192
+                  retainTail: false
                   summarizationProvider: !!js "process.env.DSH_PI_SUMMARY_PROVIDER ?? ''"
                   summarizationModel: !!js "process.env.DSH_PI_SUMMARY_MODEL ?? ''"
               - id: pi-command-compact

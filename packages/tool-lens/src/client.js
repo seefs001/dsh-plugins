@@ -983,7 +983,7 @@ window.__ModuleLoader__.load({
       const probe = async (sessionId, cwd) => {
         const key = `${sessionId}\n${cwd ?? ''}`
         if (cache.has(key)) return cache.get(key)
-        const forgePanel = typeof ctx.get === 'function' ? ctx.get('remote.forgePanel') : ctx.remote?.['forgePanel']
+        const forgePanel = typeof ctx.get === 'function' ? (ctx.get('remote:forgePanel') ?? ctx.get('remote.forgePanel')) : ctx.remote?.['forgePanel']
         if (typeof forgePanel?.follow !== 'function' || ctx.get?.('sessions')?.subagentAddress?.(sessionId) !== undefined) {
           return cwd ? { ready: true, root: cwd } : { ready: false, root: null }
         }

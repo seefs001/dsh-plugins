@@ -3320,7 +3320,7 @@ export class NativeAcp {
       if (this.children.has(route)) continue
       const dispose = this.ctx.subagents.registerProvider({
         name: route,
-        capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: true },
+        capabilities: { agentOptions: true, agentPreset: false, depthLimit: true },
         inheritsParentContext: false,
         continuable: true,
         agentRouteDefaults: { provider: route, model: 'default' },

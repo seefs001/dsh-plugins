@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Title model",
-    "description": "Use a separate model for session title generation without changing the conversation model or title strategy."
-  }
-}

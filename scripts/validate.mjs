@@ -36,7 +36,6 @@ const LEGACY_MISSING_CLIENT_TEST = new Set([
   'roles',
   'session-groups',
   'subagent-model',
-  'title-model',
 ])
 const DSH_FS_CANONICAL_FNS = [
   'getDshHomeDir',

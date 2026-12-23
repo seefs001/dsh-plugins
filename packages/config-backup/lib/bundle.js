@@ -46,6 +46,25 @@ import { diffCredentialKeys, mergeCredentialFile, sha256Hex } from './merge-file
 import { checkCoverage, checkReview, configHash, domainHash, domainState, indexBundle, reviewId } from './review.js'
 
 const SELF_ENTRY_ID = 'config-backup'
+const RETIRED_04_TITLE_PLUGINS = new Set([
+  '@deepseek-ai/dsh-session-title-first-prompt-llm',
+  '@deepseek-ai/dsh-session-title-all-prompts-llm',
+])
+const RETIRED_04_TRANSLATOR_KEYS = ['deepseekTimeoutMs', 'deepseekMaxOutputBytes', 'deepseekMaxConcurrency', 'deepseekBaseURL']
+
+function detectRetiredHostConfig(ctx, pluginName, desired) {
+  if (!ctx.get?.('auxiliaryModel') || !isPlainObject(desired)) return null
+  if (RETIRED_04_TITLE_PLUGINS.has(pluginName) && ('provider' in desired || 'model' in desired)) {
+    return 'Config contains retired provider/model keys (DSH 0.4+ configures title models via auxiliary-model-session-title)'
+  }
+  if (pluginName === '@deepseek-ai/dsh-compaction-basic' && 'compactionRetries' in desired) {
+    return 'Config contains retired compactionRetries key removed in DSH 0.4+'
+  }
+  if (pluginName === '@deepseek-ai/dsh-experimental-translator' && RETIRED_04_TRANSLATOR_KEYS.some(k => k in desired)) {
+    return 'Config contains retired translator deepseek* keys removed in DSH 0.4+'
+  }
+  return null
+}
 const STALE_MESSAGE = 'Changed on disk since preview; re-preview before applying'
 const MAX_DOMAIN_EXPORT_BYTES = 2 * 1024 * 1024
 
@@ -600,6 +619,22 @@ export async function previewImport(ctx, request = {}) {
     }
     const current = structuredClone(live.entry.options.config ?? {})
     const { desired, preservedSecrets, redactedPaths } = resolveDesiredConfig(item, current, live.inherited, expand)
+    const retiredReason = detectRetiredHostConfig(ctx, live.entry.options.name, desired)
+    if (retiredReason) {
+      configs.push({
+        id: item.id,
+        name: live.entry.options.name,
+        baseSha256: configHash(live.entry, current, live.inherited),
+        status: 'incompatible',
+        reason: retiredReason,
+        changes: [],
+        truncated: 0,
+        preservedSecrets,
+        redactedCount: redactedPaths.length,
+        defaultSelected: false,
+      })
+      continue
+    }
     const schema = schemaOf(live.entry)
     const secretPaths = [
       ...(schema ? collectSecretPaths(schema, current) : []),

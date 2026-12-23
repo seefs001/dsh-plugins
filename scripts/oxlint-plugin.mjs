@@ -292,8 +292,32 @@ const noRemovedHostApis = {
             message: 'DSH 0.3.0 removed SubagentProvider.prepareContinuable(). Set continuable: true (and inheritsParentContext) on the provider instead.',
           })
         }
+        if (packageMode && node.name === 'agentCarrier') {
+          context.report({
+            node,
+            message: 'DSH 0.4.0 removed agentCarrier. Use ctx.agents.get(sessionId) or agent handles instead.',
+          })
+        }
+        if (packageMode && node.name === 'parentAgentOptionsForDelegation') {
+          context.report({
+            node,
+            message: 'DSH 0.4.0 removed parentAgentOptionsForDelegation. Read parentAgent.model.current() instead.',
+          })
+        }
       },
       Literal(node) {
+        if (packageMode && node.value === 'agent/request-error') {
+          context.report({
+            node,
+            message: 'DSH 0.3.0-rc.4 replaced agent/request-error with agent/request-finish (check finish.kind === "error").',
+          })
+        }
+        if (packageMode && (node.value === '@deepseek-ai/dsh-agent-tool-presentation' || node.value === '@deepseek-ai/dsh-api-session-controller/client/directories')) {
+          context.report({
+            node,
+            message: `DSH 0.4.0 removed ${node.value}.`,
+          })
+        }
         if (clientMode && node.value === 'sessionActivities') {
           context.report({
             node,
@@ -422,6 +446,16 @@ const noRemovedHostApis = {
             context.report({
               node,
               message: 'Do not call sessionController.selectModel() for programmatic model overrides; it overwrites the global agentDefaultModel. Call ctx.get(\'llm\')?.resolveCallConfig?.(selection) and agent.model.select(selection) instead.',
+            })
+            return
+          }
+        }
+        if (packageMode && callee?.type === 'MemberExpression' && !callee.computed && (propName(callee.property) === 'on' || propName(callee.property) === 'once')) {
+          const thirdArg = node.arguments?.[2]
+          if (thirdArg?.type === 'Literal' && typeof thirdArg.value === 'boolean') {
+            context.report({
+              node: thirdArg,
+              message: 'DSH 0.4.0 / Cordis 4.2 removed boolean 3rd arg on .on()/.once(). Pass { prepend: true } instead.',
             })
             return
           }
@@ -1356,18 +1390,24 @@ const requireSwitchLabel = {
 
 const serverPackageInjectCache = new Map()
 
+function addInjectKey(out, key) {
+  out.add(key)
+  if (key.includes(':')) out.add(key.replaceAll(':', '.'))
+  else if (key.includes('.')) out.add(key.replaceAll('.', ':'))
+}
+
 function parseInjectNode(node) {
   const out = new Set()
   if (!node) return out
   if (node.type === 'ArrayExpression') {
     for (const el of node.elements) {
-      if (el?.type === 'Literal' && typeof el.value === 'string') out.add(el.value)
+      if (el?.type === 'Literal' && typeof el.value === 'string') addInjectKey(out, el.value)
     }
   } else if (node.type === 'ObjectExpression') {
     for (const prop of node.properties) {
       if (prop.type === 'Property' && !prop.computed) {
         const key = propName(prop.key)
-        if (key) out.add(key)
+        if (key) addInjectKey(out, key)
       }
     }
   }
@@ -1497,10 +1537,10 @@ const requireDeclaredInject = {
       const parent = node.parent?.type === 'ChainExpression' ? node.parent.parent : node.parent
       if (parent?.type === 'MemberExpression' && !parent.computed && unwrapChain(parent.object) === node) {
         const subProp = propName(parent.property)
-        if (subProp && nestedKnown.has(subProp) && !allowed.has(`${prop}.${subProp}`)) {
+        if (subProp && nestedKnown.has(subProp) && !allowed.has(`${prop}.${subProp}`) && !allowed.has(`${prop}:${subProp}`)) {
           context.report({
             node: parent,
-            message: `Nested service "${prop}.${subProp}" is accessed without declaring "${prop}.${subProp}" in inject. Declare both "${prop}" and "${prop}.${subProp}".`,
+            message: `Nested service "${prop}:${subProp}" is accessed without declaring "${prop}:${subProp}" (or "${prop}.${subProp}") in inject.`,
           })
         }
       }

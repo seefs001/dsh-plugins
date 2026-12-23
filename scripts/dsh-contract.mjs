@@ -70,12 +70,18 @@ function isSpecialProp(prop) {
     || prop.startsWith('_')
 }
 
+function addAssociatedAliases(out, key) {
+  out.add(key)
+  if (key.includes(':')) out.add(key.replaceAll(':', '.'))
+  else if (key.includes('.')) out.add(key.replaceAll('.', ':'))
+}
+
 export function normalizeInject(inject) {
   const out = new Set()
   if (Array.isArray(inject)) {
-    for (const item of inject) if (typeof item === 'string') out.add(item)
+    for (const item of inject) if (typeof item === 'string') addAssociatedAliases(out, item)
   } else if (inject && typeof inject === 'object') {
-    for (const key of Object.keys(inject)) out.add(key)
+    for (const key of Object.keys(inject)) addAssociatedAliases(out, key)
   }
   return out
 }
@@ -106,8 +112,8 @@ export function guardContext(ctx, allowed) {
       if (!nestedKnown || !value || typeof value !== 'object') return value
       return new Proxy(value, {
         get(subTarget, subProp, subReceiver) {
-          if (typeof subProp === 'string' && nestedKnown.has(subProp) && !allowed.has(`${prop}.${subProp}`)) {
-            throw new Error(`cannot get property "${prop}.${subProp}" without inject`)
+          if (typeof subProp === 'string' && nestedKnown.has(subProp) && !allowed.has(`${prop}.${subProp}`) && !allowed.has(`${prop}:${subProp}`)) {
+            throw new Error(`cannot get property "${prop}:${subProp}" without inject`)
           }
           return Reflect.get(subTarget, subProp, subReceiver)
         },
