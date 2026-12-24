@@ -188,6 +188,14 @@ window.__ModuleLoader__.load({
       newCompact: 'New',
       openCoS: 'Chief of Staff',
       handToCoS: 'Hand to Chief of Staff',
+      deskFilterLabel: 'Chief of Staff Desk',
+      allDesks: 'All Desks',
+      deskScopeAll: 'Fallback',
+      deskScopeProjects: 'Projects',
+      deskScopeStandalone: 'Standalone',
+      deskPaused: 'Paused',
+      clearDeskFilter: 'All Desks',
+      deskBadgeTip: 'Owned by desk: {name}',
       viewOptions: 'View options',
       filterStages: 'Stage',
       filterPriority: 'Priority',
@@ -1269,6 +1277,14 @@ window.__ModuleLoader__.load({
       newCompact: '新建',
       openCoS: '总控',
       handToCoS: '交给总控处理',
+      deskFilterLabel: '按总控席位筛选',
+      allDesks: '全部总控',
+      deskScopeAll: '全局兜底',
+      deskScopeProjects: '专职项目',
+      deskScopeStandalone: '独立领域',
+      deskPaused: '已暂停',
+      clearDeskFilter: '全部总控',
+      deskBadgeTip: '所属总控：{name}',
       viewOptions: '视图选项',
       filterStages: '阶段',
       filterPriority: '优先级',
@@ -16410,6 +16426,76 @@ window.__ModuleLoader__.load({
 
         const initialPrefs = React.useMemo(() => readPrefs(), [])
         const [projectFilter, setProjectFilter] = React.useState(initialPrefs.projectFilter ?? 'all')
+        const [deskFilter, setDeskFilter] = React.useState(
+          typeof initialPrefs.deskFilter === 'string' && initialPrefs.deskFilter.trim()
+            ? initialPrefs.deskFilter.trim()
+            : 'all',
+        )
+        const [cosTick, setCosTick] = React.useState(0)
+        React.useEffect(() => {
+          if (typeof window === 'undefined') return undefined
+          const bump = () => setCosTick(n => n + 1)
+          const off = window.__DSH_COS__?.subscribe?.(bump)
+          window.addEventListener?.('dsh:cos', bump)
+          const cur = window.__DSH_COS__?.getSnapshot?.()
+          if (cur && !cur.loaded) void window.__DSH_COS__?.refresh?.()
+          return () => {
+            off?.()
+            window.removeEventListener?.('dsh:cos', bump)
+          }
+        }, [])
+        const cosSnap = React.useMemo(() => {
+          if (typeof window === 'undefined') return null
+          return window.__DSH_COS__?.getSnapshot?.() ?? null
+        }, [cosTick])
+        const cosDesks = React.useMemo(
+          () => (Array.isArray(cosSnap?.desks) ? cosSnap.desks : []),
+          [cosSnap],
+        )
+        const activeDeskObj = React.useMemo(
+          () => (deskFilter !== 'all' ? (cosDesks.find(d => d.id === deskFilter) ?? null) : null),
+          [deskFilter, cosDesks],
+        )
+        const claimedProjectIds = React.useMemo(() => {
+          const map = cosSnap?.projectClaimMap
+          if (map && typeof map === 'object') return new Set(Object.keys(map))
+          const set = new Set()
+          for (const d of cosDesks) {
+            if (d.scope === 'projects') {
+              for (const pid of d.projectIds ?? []) set.add(pid)
+            } else if (d.scope === 'standalone' && d.defaultProjectId && d.defaultProjectId !== 'prj_general') {
+              set.add(d.defaultProjectId)
+            }
+          }
+          return set
+        }, [cosSnap, cosDesks])
+        const projectMatchesDesk = React.useCallback((pid, deskObj) => {
+          if (!deskObj) return true
+          if (!pid) return deskObj.scope === 'all'
+          if (deskObj.scope === 'projects') {
+            return Array.isArray(deskObj.projectIds) && deskObj.projectIds.includes(pid)
+          }
+          if (deskObj.scope === 'standalone') {
+            return Boolean(deskObj.defaultProjectId && pid === deskObj.defaultProjectId)
+          }
+          return !claimedProjectIds.has(pid)
+        }, [claimedProjectIds])
+        const taskMatchesDesk = React.useCallback((tk, deskObj) => {
+          if (!deskObj || !tk) return true
+          const dispMap = cosSnap?.dispatchedSessions
+          if (dispMap && Array.isArray(tk.sessionIds)) {
+            for (const sid of tk.sessionIds) {
+              const ownerId = dispMap[sid]
+              if (ownerId) return ownerId === deskObj.id
+            }
+          }
+          return projectMatchesDesk(tk.projectId, deskObj)
+        }, [cosSnap, projectMatchesDesk])
+        const scopedProjects = React.useMemo(() => {
+          const all = state?.projects ?? []
+          if (!activeDeskObj) return all
+          return all.filter(p => projectMatchesDesk(p.id, activeDeskObj))
+        }, [state, activeDeskObj, projectMatchesDesk])
         const [layout, setLayout] = React.useState(VALID_LAYOUTS.includes(initialPrefs.layout) ? initialPrefs.layout : 'board')
         const [groupBy, setGroupBy] = React.useState(['stage', 'priority', 'project', 'label'].includes(initialPrefs.groupBy) ? initialPrefs.groupBy : 'stage')
         const [subGroupBy, setSubGroupBy] = React.useState(['none', 'project', 'priority'].includes(initialPrefs.subGroupBy) ? initialPrefs.subGroupBy : 'none')
@@ -16590,6 +16676,7 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           writePrefs({
             projectFilter,
+            deskFilter,
             layout,
             groupBy,
             subGroupBy,
@@ -16602,11 +16689,23 @@ window.__ModuleLoader__.load({
             specRailOpen: specRailPref,
             collapsedCols: [...collapsedCols],
           })
-        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, routineSort, showClosed, compact, expandAllSubtasks, detailSurface, specRailPref, collapsedCols])
+        }, [projectFilter, deskFilter, layout, groupBy, subGroupBy, sortBy, routineSort, showClosed, compact, expandAllSubtasks, detailSurface, specRailPref, collapsedCols])
 
         React.useEffect(() => {
           setExpandedLimits({})
-        }, [projectFilter, layout, groupBy, subGroupBy, sortBy])
+        }, [projectFilter, deskFilter, layout, groupBy, subGroupBy, sortBy])
+
+        React.useEffect(() => {
+          if (cosSnap?.loaded && deskFilter !== 'all' && !cosDesks.some(d => d.id === deskFilter)) {
+            setDeskFilter('all')
+          }
+        }, [cosSnap, deskFilter, cosDesks])
+
+        React.useEffect(() => {
+          if (activeDeskObj && projectFilter !== 'all' && !projectMatchesDesk(projectFilter, activeDeskObj)) {
+            setProjectFilter('all')
+          }
+        }, [activeDeskObj, projectFilter, projectMatchesDesk])
 
         React.useEffect(() => {
           if (selectedTaskId) setSelectedRoutineId(null)
@@ -16693,11 +16792,18 @@ window.__ModuleLoader__.load({
 
         const scopedRoutines = React.useMemo(() => {
           return routines.filter(r => {
+            if (activeDeskObj) {
+              if (r.projectId === null) {
+                if (activeDeskObj.scope !== 'all') return false
+              } else if (!projectMatchesDesk(r.projectId, activeDeskObj)) {
+                return false
+              }
+            }
             if (projectFilter === 'all') return true
             if (projectOnlyRoutines) return r.projectId === projectFilter
             return r.projectId === projectFilter || r.projectId === null
           })
-        }, [routines, projectFilter, projectOnlyRoutines])
+        }, [routines, activeDeskObj, projectMatchesDesk, projectFilter, projectOnlyRoutines])
 
         const effectiveRoutineFilter = React.useMemo(() => {
           if (routineFilter === 'all') return 'all'
@@ -16831,12 +16937,13 @@ window.__ModuleLoader__.load({
           if (!state) return 0
           let count = 0
           for (const tk of state.tasks) {
+            if (activeDeskObj && !taskMatchesDesk(tk, activeDeskObj)) continue
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) continue
             const st = stageById.get(tk.statusId)
             if (st && isWaitingStage(st)) count += 1
           }
           return count
-        }, [state, projectFilter, stageById])
+        }, [state, activeDeskObj, taskMatchesDesk, projectFilter, stageById])
 
         const waitingOnlyActive = waitingStageKeys.length > 0
           && stageFilters.length === waitingStageKeys.length
@@ -16852,6 +16959,7 @@ window.__ModuleLoader__.load({
           if (!state) return 0
           let count = 0
           for (const tk of state.tasks) {
+            if (activeDeskObj && !taskMatchesDesk(tk, activeDeskObj)) continue
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) continue
             const st = stageById.get(tk.statusId)
             if (st && isClosedCategory(st.category)) continue
@@ -16859,7 +16967,7 @@ window.__ModuleLoader__.load({
             if (rt.state === 'needs_attention' || rt.state === 'ready') count += 1
           }
           return count
-        }, [state, projectFilter, stageById, runtime])
+        }, [state, activeDeskObj, taskMatchesDesk, projectFilter, stageById, runtime])
 
         const sortTaskList = React.useCallback(list => {
           return list.toSorted((a, b) => {
@@ -16882,6 +16990,7 @@ window.__ModuleLoader__.load({
           const q = search.trim().toLowerCase()
           const hasFacetFilter = Boolean(q || attentionOnly || stageFilters.length > 0 || priorityFilter !== 'all' || labelFilters.length > 0)
           const passesScope = tk => {
+            if (activeDeskObj && !taskMatchesDesk(tk, activeDeskObj)) return false
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) return false
             const st = stageById.get(tk.statusId)
             if (!showClosed && st && isClosedCategory(st.category)) return false
@@ -16944,7 +17053,7 @@ window.__ModuleLoader__.load({
           }
           const topList = state.tasks.filter(tk => includedIds.has(tk.id))
           return { tasks: sortTaskList(topList), autoExpanded }
-        }, [state, projectFilter, showClosed, stageFilters, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, tasksById, runtime, sortTaskList])
+        }, [state, activeDeskObj, taskMatchesDesk, projectFilter, showClosed, stageFilters, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, tasksById, runtime, sortTaskList])
 
         const visibleTasks = visibleView.tasks
         const autoExpandedParents = visibleView.autoExpanded
@@ -17289,6 +17398,7 @@ window.__ModuleLoader__.load({
             let relaxed = false
             setSelectedRoutineId(null)
             if (layout === 'routines') { setLayout('board'); relaxed = true }
+            if (activeDeskObj && !taskMatchesDesk(tk, activeDeskObj)) { setDeskFilter('all'); relaxed = true }
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) { setProjectFilter('all'); relaxed = true }
             const st = stageById.get(tk.statusId)
             if (!showClosed && st && isClosedCategory(st.category)) { setShowClosed(true); relaxed = true }
@@ -17366,6 +17476,10 @@ window.__ModuleLoader__.load({
             let relaxed = false
             setSpecView(null)
             if (layout !== 'routines') { setLayout('routines'); relaxed = true }
+            if (activeDeskObj) {
+              const rInDesk = rt.projectId === null ? activeDeskObj.scope === 'all' : projectMatchesDesk(rt.projectId, activeDeskObj)
+              if (!rInDesk) { setDeskFilter('all'); relaxed = true }
+            }
             if (projectFilter !== 'all') {
               if (rt.projectId === null && projectOnlyRoutines) { setProjectOnlyRoutines(false); relaxed = true }
               else if (rt.projectId !== null && rt.projectId !== projectFilter) { setProjectFilter(rt.projectId); relaxed = true }
@@ -17379,6 +17493,12 @@ window.__ModuleLoader__.load({
             el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
             return
           }
+          if (navTarget.deskId) {
+            if (!cosSnap?.loaded || cosDesks.some(d => d.id === navTarget.deskId)) {
+              setDeskFilter(navTarget.deskId)
+            }
+            if (!navTarget.projectId) setProjectFilter('all')
+          }
           if (navTarget.projectId && state.projects.some(p => p.id === navTarget.projectId)) {
             setProjectFilter(navTarget.projectId)
           }
@@ -17390,7 +17510,7 @@ window.__ModuleLoader__.load({
             setLayout(navTarget.layout)
           }
           lastHandledNavSeqRef.current = navSeq
-        }, [navSeq, selectedTaskId, pendingTaskRef, navTarget, snap?.loading, state, tasksById, routinesById, filteredRoutines, routineFilter, projectOnlyRoutines, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, stageFilters, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
+        }, [navSeq, selectedTaskId, pendingTaskRef, navTarget, snap?.loading, state, tasksById, routinesById, filteredRoutines, routineFilter, projectOnlyRoutines, stageById, projectById, runtime, layout, detailSurface, projectFilter, activeDeskObj, taskMatchesDesk, projectMatchesDesk, cosSnap, cosDesks, showClosed, isParentExpanded, stageFilters, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
 
         React.useEffect(() => {
           if (layout !== 'focus' || !state) return
@@ -18036,7 +18156,12 @@ window.__ModuleLoader__.load({
         const openNewTaskForCol = col => {
           const init = {}
           if (projectFilter !== 'all') init.projectId = projectFilter
-          else if (col?.isStage && col.stage?.projectId) init.projectId = col.stage.projectId
+          else if (activeDeskObj) {
+            const deskDefaultProj = activeDeskObj.defaultProjectId && scopedProjects.some(p => p.id === activeDeskObj.defaultProjectId)
+              ? activeDeskObj.defaultProjectId
+              : scopedProjects[0]?.id
+            if (deskDefaultProj) init.projectId = deskDefaultProj
+          } else if (col?.isStage && col.stage?.projectId) init.projectId = col.stage.projectId
           if (col?.isStage) init.statusId = col.id
           if (col?.priority) init.priority = col.priority
           if (col?.project) init.projectId = col.project.id
@@ -18047,8 +18172,13 @@ window.__ModuleLoader__.load({
         const submitQuickAdd = async col => {
           const title = quickAddTitle.trim()
           if (!title || quickAddBusy || !state) return
+          const deskDefaultProj = activeDeskObj
+            ? (activeDeskObj.defaultProjectId && scopedProjects.some(p => p.id === activeDeskObj.defaultProjectId)
+              ? activeDeskObj.defaultProjectId
+              : scopedProjects[0]?.id)
+            : null
           const targetProjectId = col?.project?.id
-            ?? (projectFilter !== 'all' ? projectFilter : (col?.isStage && col.stage?.projectId ? col.stage.projectId : state.projects[0]?.id))
+            ?? (projectFilter !== 'all' ? projectFilter : (deskDefaultProj || (col?.isStage && col.stage?.projectId ? col.stage.projectId : state.projects[0]?.id)))
           const destStatusId = col?.isStage ? resolveTargetStageId(col, targetProjectId) : null
           setQuickAddBusy(true)
           const res = await execOp({
@@ -18743,7 +18873,7 @@ window.__ModuleLoader__.load({
           specView, lightbox, openSpecView, routineFormState, runRoutineTarget, deleteRoutineTarget, selectedRoutineId, openNewRoutineModal,
         ])
 
-        const activeFilterCount = stageFilters.length + (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1)
+        const activeFilterCount = stageFilters.length + (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1) + (activeDeskObj ? 1 : 0)
         const selectedRoutine = selectedRoutineId ? routinesById.get(selectedRoutineId) ?? null : null
         const routinesTabLabel = dueRoutineCount > 0
           ? h('span', { className: 'tbp-tab-lbl' },
@@ -18911,17 +19041,50 @@ window.__ModuleLoader__.load({
                 h(BoardIcon, { size: 18 }),
                 h('h1', { className: 'tbp-brand-title' }, t('boardTitle'))),
               state ? h('div', { className: 'tbp-projects', role: 'group', 'aria-label': t('propProject') },
-                state.projects.length > 1 ? h('button', {
+                (cosDesks.length > 1 || Boolean(activeDeskObj)) ? h(PortalMenu, {
+                  align: 'start',
+                  selectedId: deskFilter,
+                  items: [
+                    { key: 'all', label: t('allDesks'), onSelect: () => setDeskFilter('all') },
+                    ...cosDesks.map(d => {
+                      const scopeKey = d.scope === 'projects' ? 'deskScopeProjects' : (d.scope === 'standalone' ? 'deskScopeStandalone' : 'deskScopeAll')
+                      const meta = [t(scopeKey), d.paused ? t('deskPaused') : '', d.alertCount > 0 ? `!${d.alertCount}` : (d.runningCount > 0 ? `${d.runningCount}` : '')].filter(Boolean).join(' · ')
+                      return {
+                        key: d.id,
+                        label: meta ? `${d.name} (${meta})` : d.name,
+                        icon: h('span', { className: 'tbp-dot', style: { background: d.color || 'var(--tbp-ac)' } }),
+                        onSelect: () => {
+                          setDeskFilter(d.id)
+                          if (projectFilter !== 'all' && !projectMatchesDesk(projectFilter, d)) setProjectFilter('all')
+                        },
+                      }
+                    }),
+                  ],
+                  trigger: ({ toggle }) => h('button', {
+                    type: 'button',
+                    className: 'tbp-desk-pill',
+                    'data-cos-desk-filter': deskFilter,
+                    'aria-label': t('deskFilterLabel'),
+                    'aria-pressed': Boolean(activeDeskObj),
+                    onClick: toggle,
+                  },
+                  activeDeskObj
+                    ? h('span', { className: 'tbp-dot', style: { background: activeDeskObj.color || 'var(--tbp-ac)' } })
+                    : h(IconSparkleRegular, { size: 12 }),
+                  h('span', { className: 'tbp-proj-name' }, activeDeskObj ? activeDeskObj.name : t('allDesks')),
+                  h(IconChevronDownOutlineRegular, { size: 11 })),
+                }) : null,
+                scopedProjects.length > 1 ? h('button', {
                   type: 'button',
                   className: 'tbp-proj-pill',
                   'aria-pressed': projectFilter === 'all',
                   onClick: () => setProjectFilter('all'),
                 }, t('allProjects')) : null,
-                state.projects.map(p => wrapTip(p.cwd ? `${displayProjectName(p.name)} · ${p.cwd}` : displayProjectName(p.name), h('button', {
+                scopedProjects.map(p => wrapTip(p.cwd ? `${displayProjectName(p.name)} · ${p.cwd}` : displayProjectName(p.name), h('button', {
                   key: p.id,
                   type: 'button',
                   className: 'tbp-proj-pill',
-                  'aria-pressed': projectFilter === p.id || (state.projects.length === 1 && projectFilter === 'all'),
+                  'aria-pressed': projectFilter === p.id || (scopedProjects.length === 1 && projectFilter === 'all'),
                   onClick: () => setProjectFilter(p.id),
                 },
                 h('span', { className: 'tbp-dot', style: { background: p.color } }),
@@ -18970,8 +19133,12 @@ window.__ModuleLoader__.load({
                   ? h(Button, {
                     size: 'sm', variant: 'ghost',
                     icon: h(IconSparkleRegular, { size: 13 }),
-                    onClick: () => window.__DSH_COS__.openDesk({ projectId: projectFilter !== 'all' ? projectFilter : undefined }),
-                  }, t('openCoS'))
+                    onClick: () => window.__DSH_COS__.openDesk(
+                      activeDeskObj
+                        ? { deskId: activeDeskObj.id }
+                        : { projectId: projectFilter !== 'all' ? projectFilter : undefined },
+                    ),
+                  }, activeDeskObj ? activeDeskObj.name : t('openCoS'))
                   : null,
                 h(Button, {
                   size: 'sm', variant: 'primary', disabled: !state,
@@ -19078,6 +19245,17 @@ window.__ModuleLoader__.load({
                     t('filters'),
                     activeFilterCount > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount) : null)))),
             showTools && filterBarOpen && layout !== 'routines' ? h('div', { className: 'tbp-filters' },
+              cosDesks.length > 1 ? h('div', { className: 'tbp-filter-group' },
+                h('span', { className: 'tbp-filter-label' }, t('openCoS')),
+                h(FilterChip, {
+                  active: deskFilter === 'all',
+                  onClick: () => setDeskFilter('all'),
+                }, t('allDesks')),
+                cosDesks.map(d => h(FilterChip, {
+                  key: d.id,
+                  active: deskFilter === d.id,
+                  onClick: () => setDeskFilter(cur => (cur === d.id ? 'all' : d.id)),
+                }, h('span', { className: 'tbp-dot', style: { background: d.color || 'var(--tbp-ac)' } }), d.name))) : null,
               availFilterStages.length > 0 ? h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterStages')),
                 h(FilterChip, {
@@ -19132,6 +19310,7 @@ window.__ModuleLoader__.load({
                 (activeFilterCount > 0 || attentionOnly || search) ? h(Button, {
                   size: 'sm', variant: 'ghost',
                   onClick: () => {
+                    setDeskFilter('all')
                     setStageFilters([])
                     setPriorityFilter('all')
                     setLabelFilters([])
@@ -21719,6 +21898,8 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 .tbp-brand-title{margin:0;font-size:20px;line-height:28px;font-weight:500;letter-spacing:-.015em;white-space:nowrap}
 .tbp-projects{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
 .tbp-proj-pill{display:inline-flex;align-items:center;gap:5px;height:28px;max-width:180px;min-width:0;padding:0 10px;border:.5px solid var(--tbp-b1);border-radius:999px;corner-shape:round;background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-desk-pill{display:inline-flex;align-items:center;gap:5px;height:28px;max-width:170px;min-width:0;padding:0 9px;border:.5px solid var(--tbp-b2);border-radius:999px;corner-shape:round;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-desk-pill[aria-pressed=true]{background:color-mix(in srgb,var(--tbp-ac) 12%,var(--tbp-col-bg));border-color:color-mix(in srgb,var(--tbp-ac) 42%,var(--tbp-b2));color:var(--tbp-t1);font-weight:500}
 .tbp-proj-pill[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
 .tbp-proj-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-proj-key{font-family:var(--tbp-mono);font-size:10px;color:var(--tbp-t3);flex:none}

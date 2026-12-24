@@ -20,6 +20,10 @@ import {
   shortHash,
   validateAndApplyTidyUpPlan,
 } from './state.js'
+import { MAX_DESK_SUBSCRIPTIONS, normalizeSubscription } from './subscriptions.js'
+import { MAX_NEEDS_YOU_ITEMS, normalizeNeedsYouItem } from './needs-you.js'
+import { MAX_CUSTOM_TEMPLATES, normalizeDeskTemplate } from './templates.js'
+import { archiveSynthesizedWorkerNotes, listWorkerNotes } from './shared-context.js'
 
 function defaultWikiIndex(deskName) {
   return [
@@ -226,9 +230,18 @@ export function createCosStore({ dshHome } = {}) {
 
   const deskDirOf = deskId => join(desksRoot, safeDeskId(deskId))
   const deskWikiDirOf = deskId => join(deskDirOf(deskId), 'wiki')
+  const deskWorkerNotesDirOf = deskId => join(deskDirOf(deskId), 'worker-notes')
   const deskInboxPathOf = deskId => join(deskDirOf(deskId), 'inbox.jsonl')
   const deskDispatchesPathOf = deskId => join(deskDirOf(deskId), 'dispatches.json')
   const dispatchPendingPathOf = deskId => join(deskDirOf(deskId), 'dispatch-pending.json')
+  const deskSubscriptionsPathOf = deskId => join(deskDirOf(deskId), 'subscriptions.json')
+  const deskNeedsYouPathOf = deskId => join(deskDirOf(deskId), 'needs-you.json')
+  const deskConsultChatsPathOf = deskId => join(deskDirOf(deskId), 'consult-chats.json')
+  const customTemplatesPath = join(cosDir, 'desks-templates.json')
+  const subscriptionsCache = new Map()
+  const needsYouCache = new Map()
+  const consultChatsCache = new Map()
+  let customTemplatesCache = null
   const actionDisplayDir = sessionId => join(home, 'chief-of-staff', 'action-displays', displayKey(sessionId))
 
   async function actionDisplays(sessionId, cardId, entries, record) {
@@ -262,12 +275,14 @@ export function createCosStore({ dshHome } = {}) {
     const id = safeDeskId(deskId)
     if (ensuredDeskDirs.has(id)) return
     const wikiDir = deskWikiDirOf(id)
+    const workerNotesDir = deskWorkerNotesDirOf(id)
     await Promise.all([
       mkdir(deskDirOf(id), { recursive: true }),
       mkdir(join(wikiDir, 'decisions'), { recursive: true }),
       mkdir(join(wikiDir, 'subsystems'), { recursive: true }),
       mkdir(join(wikiDir, 'loops'), { recursive: true }),
       mkdir(join(wikiDir, 'retros'), { recursive: true }),
+      mkdir(join(workerNotesDir, '_synthesized'), { recursive: true }),
     ])
     const idxPath = join(wikiDir, 'index.md')
     try {
@@ -1080,6 +1095,269 @@ export function createCosStore({ dshHome } = {}) {
           deskId: id,
           rev: shortHash(outcome.nextContent),
         }
+      })
+    },
+
+    deskWorkerNotesDir(deskId) {
+      return deskWorkerNotesDirOf(deskId)
+    },
+
+    async getWorkerNotes(deskId, opts = {}) {
+      const id = safeDeskId(deskId)
+      await ensureDeskDirs(id)
+      return listWorkerNotes(deskWorkerNotesDirOf(id), opts)
+    },
+
+    archiveWorkerNotes(deskId, fileNames = []) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        await ensureDeskDirs(id)
+        const res = await archiveSynthesizedWorkerNotes(deskWorkerNotesDirOf(id), fileNames)
+        if (res.moved.length > 0) bumpRev('wiki')
+        return res
+      })
+    },
+
+    async getSubscriptions(deskId) {
+      const id = safeDeskId(deskId)
+      if (subscriptionsCache.has(id)) return structuredClone(subscriptionsCache.get(id))
+      let items = []
+      try {
+        const parsed = JSON.parse(await readFile(deskSubscriptionsPathOf(id), 'utf8'))
+        items = (Array.isArray(parsed) ? parsed : [])
+          .map(raw => normalizeSubscription(raw, id))
+          .filter(Boolean)
+          .slice(0, MAX_DESK_SUBSCRIPTIONS)
+      } catch {
+        items = []
+      }
+      subscriptionsCache.set(id, structuredClone(items))
+      return items
+    },
+
+    upsertSubscription(deskId, rawSub) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        await ensureDeskDirs(id)
+        const cur = await this.getSubscriptions(id)
+        const norm = normalizeSubscription({ ...rawSub, deskId: id }, id)
+        if (!norm) throw new Error('Invalid subscription payload')
+        const idx = cur.findIndex(s => s.id === norm.id)
+        if (idx >= 0) {
+          cur[idx] = { ...cur[idx], ...norm, createdAt: cur[idx].createdAt, updatedAt: Date.now() }
+        } else {
+          if (cur.length >= MAX_DESK_SUBSCRIPTIONS) {
+            throw new Error(`Maximum ${MAX_DESK_SUBSCRIPTIONS} subscriptions per desk reached`)
+          }
+          cur.push(norm)
+        }
+        await writeFileAtomic(deskSubscriptionsPathOf(id), `${JSON.stringify(cur, null, 2)}\n`)
+        subscriptionsCache.set(id, structuredClone(cur))
+        bumpRev('extra')
+        return cur.find(s => s.id === norm.id)
+      })
+    },
+
+    updateSubscription(deskId, subscriptionId, updater) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await this.getSubscriptions(id)
+        const idx = cur.findIndex(s => s.id === subscriptionId)
+        if (idx < 0) return null
+        const patch = typeof updater === 'function' ? updater(structuredClone(cur[idx])) : updater
+        if (!patch) return cur[idx]
+        const nextItem = normalizeSubscription({ ...cur[idx], ...patch, id: cur[idx].id, deskId: id, updatedAt: Date.now() }, id)
+        if (!nextItem) return cur[idx]
+        cur[idx] = nextItem
+        await writeFileAtomic(deskSubscriptionsPathOf(id), `${JSON.stringify(cur, null, 2)}\n`)
+        subscriptionsCache.set(id, structuredClone(cur))
+        bumpRev('extra')
+        return nextItem
+      })
+    },
+
+    removeSubscription(deskId, subscriptionId) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await this.getSubscriptions(id)
+        const next = cur.filter(s => s.id !== subscriptionId)
+        if (next.length === cur.length) return false
+        await writeFileAtomic(deskSubscriptionsPathOf(id), `${JSON.stringify(next, null, 2)}\n`)
+        subscriptionsCache.set(id, structuredClone(next))
+        bumpRev('extra')
+        return true
+      })
+    },
+
+    async getNeedsYouItems(deskId) {
+      const id = safeDeskId(deskId)
+      if (needsYouCache.has(id)) return structuredClone(needsYouCache.get(id))
+      let items = []
+      try {
+        const parsed = JSON.parse(await readFile(deskNeedsYouPathOf(id), 'utf8'))
+        items = (Array.isArray(parsed) ? parsed : [])
+          .map(raw => normalizeNeedsYouItem(raw, id))
+          .filter(Boolean)
+          .slice(-MAX_NEEDS_YOU_ITEMS)
+      } catch {
+        items = []
+      }
+      needsYouCache.set(id, structuredClone(items))
+      return items
+    },
+
+    upsertNeedsYouItem(deskId, rawItem) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        await ensureDeskDirs(id)
+        const cur = await this.getNeedsYouItems(id)
+        const norm = normalizeNeedsYouItem({ ...rawItem, deskId: id }, id)
+        if (!norm) throw new Error('Invalid Needs You item payload')
+        const idx = cur.findIndex(it => it.id === norm.id || (norm.sourceKey && it.sourceKey === norm.sourceKey))
+        if (idx >= 0) {
+          cur[idx] = { ...cur[idx], ...norm, id: cur[idx].id, createdAt: cur[idx].createdAt, updatedAt: Date.now() }
+        } else {
+          cur.push(norm)
+        }
+        const trimmed = cur.slice(-MAX_NEEDS_YOU_ITEMS)
+        await writeFileAtomic(deskNeedsYouPathOf(id), `${JSON.stringify(trimmed, null, 2)}\n`)
+        needsYouCache.set(id, structuredClone(trimmed))
+        bumpRev('extra')
+        return trimmed.find(it => it.id === (idx >= 0 ? cur[idx].id : norm.id))
+      })
+    },
+
+    updateNeedsYouItem(deskId, itemId, updater) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await this.getNeedsYouItems(id)
+        const idx = cur.findIndex(it => it.id === itemId)
+        if (idx < 0) return null
+        const patch = typeof updater === 'function' ? updater(structuredClone(cur[idx])) : updater
+        if (!patch) return cur[idx]
+        const nextItem = normalizeNeedsYouItem({
+          ...cur[idx],
+          ...patch,
+          id: cur[idx].id,
+          deskId: id,
+          updatedAt: Date.now(),
+        }, id)
+        if (!nextItem) return cur[idx]
+        cur[idx] = nextItem
+        await writeFileAtomic(deskNeedsYouPathOf(id), `${JSON.stringify(cur, null, 2)}\n`)
+        needsYouCache.set(id, structuredClone(cur))
+        bumpRev('extra')
+        return nextItem
+      })
+    },
+
+    async getConsultChats(deskId) {
+      const id = safeDeskId(deskId)
+      if (consultChatsCache.has(id)) return structuredClone(consultChatsCache.get(id))
+      let items = []
+      try {
+        const parsed = JSON.parse(await readFile(deskConsultChatsPathOf(id), 'utf8'))
+        items = Array.isArray(parsed) ? parsed.slice(-60) : []
+      } catch {
+        items = []
+      }
+      consultChatsCache.set(id, structuredClone(items))
+      return items
+    },
+
+    recordConsultChat(deskId, record) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        await ensureDeskDirs(id)
+        const cur = await this.getConsultChats(id)
+        const clean = {
+          id: String(record.id || `c_${randomUUID().slice(0, 12)}`),
+          deskId: id,
+          fromDeskId: String(record.fromDeskId || ''),
+          fromDeskName: String(record.fromDeskName || record.fromDeskId || ''),
+          subject: String(record.subject || '').slice(0, 120),
+          questionPreview: String(record.questionPreview || '').slice(0, 320),
+          replyPreview: String(record.replyPreview || '').slice(0, 600),
+          sideChatSessionId: record.sideChatSessionId ? String(record.sideChatSessionId) : null,
+          mailId: record.mailId ? String(record.mailId) : null,
+          replyMailId: record.replyMailId ? String(record.replyMailId) : null,
+          status: String(record.status || 'completed'),
+          archived: Boolean(record.archived),
+          createdAt: Number.isInteger(record.createdAt) ? record.createdAt : Date.now(),
+          updatedAt: Date.now(),
+        }
+        const idx = cur.findIndex(c => c.id === clean.id)
+        if (idx >= 0) cur[idx] = { ...cur[idx], ...clean, createdAt: cur[idx].createdAt }
+        else cur.push(clean)
+        const trimmed = cur.slice(-60)
+        await writeFileAtomic(deskConsultChatsPathOf(id), `${JSON.stringify(trimmed, null, 2)}\n`)
+        consultChatsCache.set(id, structuredClone(trimmed))
+        bumpRev('extra')
+        return clean
+      })
+    },
+
+    archiveConsultChat(deskId, consultId) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await this.getConsultChats(id)
+        const idx = cur.findIndex(c => c.id === consultId)
+        if (idx < 0) return null
+        cur[idx] = { ...cur[idx], archived: true, updatedAt: Date.now() }
+        await writeFileAtomic(deskConsultChatsPathOf(id), `${JSON.stringify(cur, null, 2)}\n`)
+        consultChatsCache.set(id, structuredClone(cur))
+        bumpRev('extra')
+        return cur[idx]
+      })
+    },
+
+    async getCustomTemplates() {
+      if (customTemplatesCache) return structuredClone(customTemplatesCache)
+      let items = []
+      try {
+        const parsed = JSON.parse(await readFile(customTemplatesPath, 'utf8'))
+        items = (Array.isArray(parsed) ? parsed : [])
+          .map(raw => normalizeDeskTemplate(raw, { builtin: false }))
+          .filter(Boolean)
+          .slice(0, MAX_CUSTOM_TEMPLATES)
+      } catch {
+        items = []
+      }
+      customTemplatesCache = structuredClone(items)
+      return items
+    },
+
+    saveCustomTemplate(rawTemplate) {
+      return serialize(async () => {
+        await mkdir(cosDir, { recursive: true })
+        const cur = await this.getCustomTemplates()
+        const norm = normalizeDeskTemplate(rawTemplate, { builtin: false })
+        if (!norm) throw new Error('Invalid desk template payload')
+        const idx = cur.findIndex(t => t.id === norm.id)
+        if (idx >= 0) {
+          cur[idx] = { ...cur[idx], ...norm, createdAt: cur[idx].createdAt, updatedAt: Date.now() }
+        } else {
+          if (cur.length >= MAX_CUSTOM_TEMPLATES) {
+            throw new Error(`Maximum ${MAX_CUSTOM_TEMPLATES} custom templates reached`)
+          }
+          cur.push(norm)
+        }
+        await writeFileAtomic(customTemplatesPath, `${JSON.stringify(cur, null, 2)}\n`)
+        customTemplatesCache = structuredClone(cur)
+        bumpRev('extra')
+        return cur.find(t => t.id === norm.id)
+      })
+    },
+
+    deleteCustomTemplate(templateId) {
+      return serialize(async () => {
+        const cur = await this.getCustomTemplates()
+        const next = cur.filter(t => t.id !== templateId)
+        if (next.length === cur.length) return false
+        await writeFileAtomic(customTemplatesPath, `${JSON.stringify(next, null, 2)}\n`)
+        customTemplatesCache = structuredClone(next)
+        bumpRev('extra')
+        return true
       })
     },
   }

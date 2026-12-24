@@ -621,6 +621,9 @@ window.__ModuleLoader__.load({
           boardConnected: false,
           defaultDeskId: 'default',
           desks: [],
+          fleet: [],
+          templates: [],
+          executionTargets: [],
           sessionMap: new Map(),
           sidebarDesks: [],
           totalOwnerAlertCount: 0,
@@ -813,6 +816,9 @@ window.__ModuleLoader__.load({
               boardConnected: Boolean(data.boardConnected),
               defaultDeskId: defId,
               desks,
+              fleet: Array.isArray(data.fleet) ? data.fleet : [],
+              templates: Array.isArray(data.templates) ? data.templates : [],
+              executionTargets: Array.isArray(data.executionTargets) ? data.executionTargets : [],
               totalOwnerAlertCount: Number(data.totalOwnerAlertCount) || 0,
               allBoardProjects: Array.isArray(data.allBoardProjects) ? data.allBoardProjects : [],
               allBoardStages: Array.isArray(data.allBoardStages) ? data.allBoardStages : [],
@@ -941,9 +947,14 @@ window.__ModuleLoader__.load({
 
         const openBoard = (target = null) => navigatePanel('task-board', target && typeof target === 'object' ? target : (target ? { taskId: target } : null))
 
-        const deskBoardTarget = desk => (desk?.scope === 'standalone' && desk.defaultProjectId
-          ? { projectId: desk.defaultProjectId }
-          : (desk?.scope === 'projects' && desk.projectIds?.length === 1 ? { projectId: desk.projectIds[0] } : null))
+        const deskBoardTarget = desk => (desk?.id
+          ? {
+              deskId: desk.id,
+              ...(desk.scope === 'standalone' && desk.defaultProjectId
+                ? { projectId: desk.defaultProjectId }
+                : (desk.scope === 'projects' && desk.projectIds?.length === 1 ? { projectId: desk.projectIds[0] } : null)),
+            }
+          : null)
 
         const openBoardTask = (r, sid = '', source) => openBoard({
           source,
@@ -1120,10 +1131,28 @@ window.__ModuleLoader__.load({
         }
 
         const bus = {
-          version: 3,
+          version: 4,
           subscribe,
           isActiveSession: sid => Boolean(findViewBySession(snap, sid)),
           getActiveSessionId: deskId => findViewById(snap, deskId)?.desk?.activeSessionId ?? null,
+          getSnapshot: () => ({
+            loaded: snap.loaded,
+            defaultDeskId: snap.defaultDeskId,
+            desks: snap.desks.map(v => ({
+              id: v.desk.id,
+              name: v.desk.name,
+              color: v.desk.color,
+              scope: v.desk.scope,
+              paused: v.desk.paused === true,
+              projectIds: v.desk.projectIds ?? [],
+              defaultProjectId: v.desk.defaultProjectId ?? null,
+              runningCount: v.buckets?.running?.length ?? 0,
+              alertCount: deskAlertStats(v).blocked,
+            })),
+            projectClaimMap: snap.projectClaimMap,
+            dispatchedSessions: snap.dispatchedSessions,
+          }),
+          refresh: () => refresh(),
           openDesk: opts => void openDeskChat(opts),
           openDeskPanel: (deskId, modalMode, tab, wikiPage) => openDeskPanel(deskId, modalMode, tab, wikiPage),
           handTaskToCoS: info => void handTaskToCoS(info),
@@ -1253,65 +1282,39 @@ window.__ModuleLoader__.load({
 
         function ComposerDock({ sessionId, t: stT }) {
           const tr = stT ?? t
+          const views = useChatViews(true)
           const slice = useSlice(s => {
             const view = findViewBySession(s, sessionId)
             if (!view) return null
-            return { deskId: view.desk.id, items: view.unconsumedInbox ?? EMPTY_LIST, busy: s.busy }
+            return {
+              deskId: view.desk.id,
+              items: view.unconsumedInbox ?? EMPTY_LIST,
+              subscriptions: view.subscriptions ?? EMPTY_LIST,
+              schedules: view.schedules ?? EMPTY_LIST,
+              busy: s.busy,
+            }
           })
-          const [expanded, setExpanded] = React.useState(false)
           if (!slice) return null
-          const { deskId, items, busy } = slice
-          const count = items.length
-          if (count <= 0) return null
-
-          const sorted = sortInboxItems(items)
-          const first = sorted[0]
-          const hasBlocked = first.kind === 'needs_attention'
-          const single = count === 1 ? first : null
-          const primary = inboxTitle(tr, first)
-          const preview = inboxDetail(tr, first)
-
-          return h('section', {
-            className: 'cos-dk', 'data-urgent': hasBlocked ? '' : undefined, 'data-cos-dock': deskId,
-            'aria-label': primary,
-          },
-          h('div', { className: 'cos-dk-c' },
-            h('div', { className: 'cos-dk-h' },
-              h('button', {
-                type: 'button', className: 'cos-dk-l', 'aria-expanded': single ? undefined : expanded,
-                onClick: () => {
-                  if (single) openItemTarget(single, deskId, sessionId)
-                  else setExpanded(v => !v)
-                },
-              },
-              single ? h('span', { className: 'cos-dk-ic', 'aria-hidden': true }, inboxIcon(single, 9)) : h(StateDot, { state: hasBlocked ? 'warning' : 'done', size: 10 }),
-              clippedText('cos-dk-t', primary),
-              preview ? clippedText('cos-dk-p', preview) : null,
-              !single ? h('span', { className: 'cos-dk-ch' },
-                `+${count - 1}`,
-                h(expanded && IconChevronUpOutlineRegular ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 14 })) : null),
-              h('div', { className: 'cos-dk-a' },
-                wrapTip(tr('dkSyT'), h(Button, {
-                  size: 'sm', variant: 'ghost', className: 'cos-dk-s', disabled: busy,
-                  onClick: () => void syncInbox(deskId, { dismiss: false }),
-                }, tr('dkSy')), 'top'),
-                wrapTip(tr('dkDm'), h('button', {
-                  type: 'button', className: 'cos-dk-x', disabled: busy,
-                  'aria-label': tr('dkDm'), onClick: () => void syncInbox(deskId, { dismiss: true }),
-                }, h(IconCloseOutlineRegular, { size: 14 })), 'top'))),
-            !single && expanded ? h('ul', { className: 'cos-dk-ls' }, sorted.map(it =>
-              h('li', { key: it.id, className: `cos-dk-it${it.kind === 'needs_attention' ? ' is-w' : ''}` },
+          if (views?.ComposerDockBody) {
+            return h(views.ComposerDockBody, {
+              sessionId,
+              deskId: slice.deskId,
+              items: slice.items,
+              subscriptions: slice.subscriptions,
+              schedules: slice.schedules,
+              busy: slice.busy,
+              t: tr,
+            })
+          }
+          if (slice.items.length <= 0) return null
+          const first = sortInboxItems(slice.items)[0]
+          return h('section', { className: 'cos-dk', 'data-cos-dock': slice.deskId },
+            h('div', { className: 'cos-dk-c' },
+              h('div', { className: 'cos-dk-h' },
                 h('button', {
-                  type: 'button', className: 'cos-dk-ib',
-                  onClick: () => openItemTarget(it, deskId, sessionId),
-                },
-                h('span', { className: 'cos-dk-ic', 'aria-hidden': true }, inboxIcon(it, 8)),
-                clippedText('cos-dk-it-t', inboxTitle(tr, it)),
-                clippedText('cos-dk-it-m', inboxDetail(tr, it))),
-                wrapTip(tr('dkDmI'), h('button', {
-                  type: 'button', className: 'cos-dk-x', disabled: busy,
-                  'aria-label': tr('dkDmI'), onClick: () => void syncInbox(deskId, { dismiss: true, ids: [it.id] }),
-                }, h(IconCloseOutlineRegular, { size: 12 })), 'left')))) : null))
+                  type: 'button', className: 'cos-dk-l',
+                  onClick: () => openItemTarget(first, slice.deskId, sessionId),
+                }, clippedText('cos-dk-t', inboxTitle(tr, first))))))
         }
 
         function useRowContextMenu({ tr, desk, busy = false, defaultDeskId = 'default', allBoardStages = [], sessionId = '', dismissOverlay, btnCls = 'cos-rb' }) {
@@ -1492,6 +1495,7 @@ window.__ModuleLoader__.load({
 
         function RadarPanelSection({ sessionId, dismissOverlay, renderFactorySlot, t: stT }) {
           const tr = stT ?? t
+          const views = useChatViews(true)
           const slice = useSlice(s => {
             const view = findViewBySession(s, sessionId)
             if (!view) return null
@@ -1518,7 +1522,11 @@ window.__ModuleLoader__.load({
           })
           if (!view) return null
 
-          const { buckets, retroQueue, wiki } = view
+          const { buckets, retroQueue, wiki, needsYou } = view
+          const hasTypedNeedsYou = Boolean(
+            views?.NeedsYouRadarSection
+            && ((needsYou?.counts?.total ?? 0) > 0 || (needsYou?.counts?.snoozed ?? 0) > 0),
+          )
           const { needsAttention, running, ready, idleTasks, dueRoutines, settledDispatched } = buckets
           const awaitingReview = buckets.awaitingReview ?? []
           const jump = (sid, fallbackTask = null) => {
@@ -1543,20 +1551,22 @@ window.__ModuleLoader__.load({
               (hidden > 0 || open) ? foldRow(open ? tr('less') : tf(tr, 'moreN', { n: hidden }), open, () => setExp(p => ({ ...p, [key]: !p[key] })), title) : null)
           }
 
-          const hasLive = needsAttention.length + running.length + ready.length + awaitingReview.length + retroQueue.length + idleTasks.length + dueRoutines.length > 0
+          const hasLive = needsAttention.length + running.length + ready.length + awaitingReview.length + retroQueue.length + idleTasks.length + dueRoutines.length + (needsYou?.counts?.total ?? 0) > 0
 
           return h('div', { className: 'cos-rd', 'data-cos-radar': desk.id },
             !hasLive ? h('div', { className: 'cos-se' }, tr('empR')) : null,
-            group('attn', tr('attn'), needsAttention, r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
-              cls: 'cos-sw',
-              icon: h(StateDot, { state: r.reason === 'error' ? 'error' : 'warning', size: 10 }),
-              title: r.title,
-              detail: [r.identifier, trLookup(tr, 'rs_', r.reason)].filter(Boolean).join(' · '),
-              tip: r.detail || undefined,
-              onClick: () => jump(r.sessionId, r),
-              onContextMenu: e => rowCtx.openAt(e, 'task', r),
-              menu: rowCtx.menuBtn('task', r),
-            }))),
+            hasTypedNeedsYou
+              ? h(views.NeedsYouRadarSection, { desk, needsYou, busy, sessionId, dismissOverlay })
+              : group('attn', tr('attn'), needsAttention, r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
+                  cls: 'cos-sw',
+                  icon: h(StateDot, { state: r.reason === 'error' ? 'error' : 'warning', size: 10 }),
+                  title: r.title,
+                  detail: [r.identifier, trLookup(tr, 'rs_', r.reason)].filter(Boolean).join(' · '),
+                  tip: r.detail || undefined,
+                  onClick: () => jump(r.sessionId, r),
+                  onContextMenu: e => rowCtx.openAt(e, 'task', r),
+                  menu: rowCtx.menuBtn('task', r),
+                }))),
             group('run', tr('run'), running, r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
               icon: h(StateDot, { state: 'ongoing', size: 12 }),
               title: r.title,
@@ -1712,8 +1722,10 @@ window.__ModuleLoader__.load({
 
         const chatApi = {
           t, tf, trLookup, stageLabel, stagesForProject, fetchJson, reviewDetail, deskAlertStats, deskBoardTarget,
-          extractToolText, wrapTip, colorDot, isFn, isComp, isStr,
+          extractToolText, wrapTip, colorDot, isFn, isComp, isStr, clippedText,
+          sortInboxItems, inboxTitle, inboxDetail, inboxIcon, syncInbox, openItemTarget, toastOk, toastErr,
           IconCompass, IconShift, IconBoardMini,
+          IconChevronUpOutlineRegular, IconCloseOutlineRegular,
           useLocaleRev, useSlice, useRowContextMenu,
           findViewBySession, findViewById,
           refresh, loadModelCatalog, openSession, openArtifact, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
@@ -1794,9 +1806,12 @@ window.__ModuleLoader__.load({
         }
 
         function HeaderActionsSlot(props) {
-          const isCos = useSlice(s => Boolean(findViewBySession(s, props.sessionId)))
-          const views = useChatViews(isCos)
-          if (!isCos || !views?.HeaderActions) return null
+          const active = useSlice(s => Boolean(
+            findViewBySession(s, props.sessionId)
+            || (s.loaded && props.sessionId && !Object.prototype.hasOwnProperty.call(s.dispatchedSessions, props.sessionId) && s.desks.some(v => !v.desk.paused)),
+          ))
+          const views = useChatViews(active)
+          if (!active || !views?.HeaderActions) return null
           return h(views.HeaderActions, props)
         }
 
@@ -1916,7 +1931,7 @@ window.__ModuleLoader__.load({
         regSlot('conversation.session.header.actions', { id: PANEL_ID, order: 15, locale: NS }, HeaderActionsSlot)
         regSlot('conversation.session.header.utilities', { id: `${PANEL_ID}-back-to-desk`, order: 5, locale: NS }, BackToDeskSlot)
         regSlot('conversation.input.dock', { id: PANEL_ID, order: 10, locale: NS }, ComposerDock)
-        for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_artifact', 'cos_worker_inspect', 'cos_desk_send']) {
+        for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_artifact', 'cos_worker_inspect', 'cos_desk_send', 'cos_subscribe', 'cos_adopt_session', 'cos_propose_desk']) {
           regSlot('tool.call.toolview', { key: toolKey, locale: NS, priority: -10 }, CosToolRow)
         }
         regSlot('conversation.chat.event-notice', {

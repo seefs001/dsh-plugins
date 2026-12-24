@@ -754,7 +754,8 @@ window.__ModuleLoader__.load({
         const routineId = (isStr(obj?.routineId) && obj.routineId) || null
         const layout = (isStr(obj?.layout) && obj.layout) || (routineId ? 'routines' : null)
         const projectId = (isStr(obj?.projectId) && obj.projectId) || null
-        const navTarget = routineId || layout || projectId ? { routineId, layout, projectId } : null
+        const deskId = (isStr(obj?.deskId) && obj.deskId) || null
+        const navTarget = routineId || layout || projectId || deskId ? { routineId, layout, projectId, deskId } : null
         const returnSessionId = fromSessionId || obj?.sessionId || activeSessionId || ctx.get('sessions')?.activeSessionId?.getSnapshot?.() || snap.returnSessionId || ''
         const source = obj?.source ?? fromSource
         let needFetch = false

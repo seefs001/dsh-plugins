@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, isBehindModal,
+      Button, Checkbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, isBehindModal, writeClipboard,
       IconChevronDownOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconEditOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular,
       IconSearchOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular,
@@ -249,6 +249,64 @@ window.__ModuleLoader__.load({
         asOff: 'Off',
         asProg: 'Current shift: {n} loop run(s)',
         asLast: 'Last auto-shift: {time}',
+        tFl: 'Fleet',
+        flViewGrid: 'Grid',
+        flViewList: 'List',
+        flOpen: 'Chat',
+        flInspect: 'Inspect',
+        flExport: 'Save Template',
+        flExportOk: 'Saved template "{name}".',
+        flRun: '{n} running',
+        flNy: '{n} needs you',
+        flLis: '{n} listening',
+        flNotes: '{n} worker notes',
+        flConsults: '{n} consults',
+        tplPick: 'Start from Template (optional)',
+        tplBlank: 'Blank Desk',
+        tplCustomT: 'Saved Custom Templates',
+        tplDelOk: 'Template deleted.',
+        tplDel: 'Delete',
+        subT: 'Event Subscriptions',
+        subH: 'Watch GitHub PR/CI/Issues, inbound webhooks, router events, or Paseo triggers.',
+        subNew: 'Add Subscription',
+        subEmp: 'No event subscriptions configured yet.',
+        subName: 'Name',
+        subNameP: 'e.g. Watch CI failures',
+        subSrc: 'Source',
+        subAct: 'Action',
+        subRepo: 'Repo / Filter (optional)',
+        subRepoP: 'owner/repo',
+        subBranch: 'Branch (optional)',
+        subInstr: 'Standing Instruction (optional)',
+        subInstrP: 'What the desk should do when triggered…',
+        subAdd: 'Create Subscription',
+        subCancel: 'Cancel',
+        subOk: 'Subscription updated.',
+        subWhHint: 'Webhook created (copy token now, shown once):',
+        subWhCopy: 'Copy URL + Token',
+        subTest: 'Test',
+        subApprove: 'Approve',
+        subRemove: 'Remove',
+        subPending: 'Pending approval',
+        subHits: '{n} triggers',
+        exT: 'Execution Target',
+        exH: 'Default environment for dispatched workers (cloud/SSH activates when hosts are connected).',
+        exHost: 'Preferred Host',
+        exAuto: 'Auto-select first available',
+        exUnavail: 'No active host',
+        ex_local_worktree: 'Local Git Worktree',
+        ex_local_direct: 'Local Direct Workspace',
+        ex_compute_cloud: 'Cloud Sandbox (dsh-compute)',
+        ex_herdr_ssh: 'Remote SSH (dsh-herdr)',
+        wnT: 'Pending Worker Notes',
+        wnH: 'Operational discoveries written by workers in worker-notes/ awaiting Wiki synthesis.',
+        wnSynth: 'Archive Synthesized',
+        wnSynthOk: 'Archived {n} worker note(s).',
+        csT: 'Read-Only Consult Side Chats',
+        csH: 'Non-interruptive cross-desk consults answered from a read-only side chat without waking main chat.',
+        csArch: 'Archive',
+        csOpen: 'Open Side Chat',
+        csFrom: 'Consult from {name}',
       },
       zh: {
         empT: '当前席位一切正常',
@@ -485,6 +543,64 @@ window.__ModuleLoader__.load({
         asOff: '不限',
         asProg: '当前班次已执行 {n} 次循环',
         asLast: '上次自动换班：{time}',
+        tFl: '全席位舰队',
+        flViewGrid: '卡片',
+        flViewList: '列表',
+        flOpen: '对话',
+        flInspect: '查看',
+        flExport: '存为模板',
+        flExportOk: '已保存模板「{name}」。',
+        flRun: '{n} 运行中',
+        flNy: '{n} 待拍板',
+        flLis: '{n} 监听中',
+        flNotes: '{n} 笔记待提炼',
+        flConsults: '{n} 侧聊咨询',
+        tplPick: '从模板创建（可选）',
+        tplBlank: '空白席位',
+        tplCustomT: '已保存的自定义模板',
+        tplDelOk: '模板已删除。',
+        tplDel: '删除',
+        subT: '事件订阅器',
+        subH: '监听 GitHub PR/CI/Issue、入站 Webhook、事件路由或 Paseo 触发器。',
+        subNew: '新增订阅',
+        subEmp: '暂未配置事件订阅。',
+        subName: '名称',
+        subNameP: '例如：盯住 CI 失败',
+        subSrc: '事件源',
+        subAct: '触发动作',
+        subRepo: '仓库 / 过滤词（可选）',
+        subRepoP: 'owner/repo',
+        subBranch: '分支（可选）',
+        subInstr: '常驻指令（可选）',
+        subInstrP: '事件命中后总控应如何处理…',
+        subAdd: '创建订阅',
+        subCancel: '取消',
+        subOk: '订阅已更新。',
+        subWhHint: 'Webhook 已创建（令牌仅展示一次，请立即复制）：',
+        subWhCopy: '复制地址与令牌',
+        subTest: '测试',
+        subApprove: '批准',
+        subRemove: '移除',
+        subPending: '待审批',
+        subHits: '触发 {n} 次',
+        exT: '混合执行目标',
+        exH: '派发 Worker 的默认执行位置（云主机与 SSH 在检测到在线主机后自动可用）。',
+        exHost: '首选主机',
+        exAuto: '自动选择首个在线主机',
+        exUnavail: '暂无在线主机',
+        ex_local_worktree: '本地隔离 Worktree',
+        ex_local_direct: '本地直接工作区',
+        ex_compute_cloud: '云端沙箱 (dsh-compute)',
+        ex_herdr_ssh: '远端 SSH (dsh-herdr)',
+        wnT: '待提炼的 Worker 共享笔记',
+        wnH: 'Worker 在 worker-notes/ 落盘的实操发现，可在整理进 Wiki 后归档。',
+        wnSynth: '归档已提炼笔记',
+        wnSynthOk: '已归档 {n} 篇 Worker 笔记。',
+        csT: '只读跨席位咨询侧聊',
+        csH: '其他席位发起的 consult 咨询由只读侧聊应答，不打断当前席位主对话。',
+        csArch: '归档',
+        csOpen: '查看侧聊',
+        csFrom: '来自「{name}」的咨询',
       },
     }
 
@@ -924,6 +1040,7 @@ window.__ModuleLoader__.load({
 
       function DeskEditorModal({ mode, desk, state, catalog, onClose, onSaved }) {
         const isEdit = mode === 'edit' && Boolean(desk)
+        const [templateId, setTemplateId] = React.useState('')
         const [name, setName] = React.useState(isEdit ? desk.name : '')
         const [color, setColor] = React.useState(isEdit ? desk.color : DESK_COLORS[state.desks.length % DESK_COLORS.length])
         const [scope, setScope] = React.useState(isEdit ? desk.scope : 'standalone')
@@ -939,6 +1056,20 @@ window.__ModuleLoader__.load({
         const [confirmDel, setConfirmDel] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
         const [errMsg, setErrMsg] = React.useState('')
+        const templatesList = Array.isArray(state.templates) ? state.templates : []
+
+        const applyTemplate = tpl => {
+          if (!tpl) {
+            setTemplateId('')
+            return
+          }
+          setTemplateId(tpl.id)
+          if (!name.trim()) setName(tpl.name)
+          if (tpl.color) setColor(tpl.color)
+          if (tpl.scope) setScope(tpl.scope)
+          setFocusPrompt(tpl.focusPrompt || '')
+          setSkillsRaw(Array.isArray(tpl.skillsHint) ? tpl.skillsHint.join(', ') : '')
+        }
 
         const toggleProj = pid => setProjectIds(prev => (prev.includes(pid) ? prev.filter(x => x !== pid) : [...prev, pid]))
 
@@ -953,8 +1084,10 @@ window.__ModuleLoader__.load({
               const claim = state.projectClaimMap?.[pid]
               return claim && (!isEdit || claim.deskId !== desk.id)
             })
+            const useTpl = !isEdit && Boolean(templateId)
             const body = {
-              action: isEdit ? 'update' : 'create',
+              action: isEdit ? 'update' : (useTpl ? 'create_desk' : 'create'),
+              ...(useTpl ? { templateId } : {}),
               ...(isEdit ? { deskId: desk.id } : {}),
               name: name.trim(), color, scope,
               projectIds: scope === 'projects' ? projectIds : [],
@@ -966,7 +1099,7 @@ window.__ModuleLoader__.load({
               fastWorkerModelSelection,
               focusPrompt: focusPrompt.trim(), skillsHint,
             }
-            const res = await fetchJson('/chief-of-staff/desks', { method: 'POST', body })
+            const res = await fetchJson(useTpl ? '/chief-of-staff/templates' : '/chief-of-staff/desks', { method: 'POST', body })
             await refresh()
             toastOk(isEdit ? t('okSv') : tf(t, 'okCr', { name: res.desk?.name || name.trim() }))
             onSaved(res.desk?.id ?? desk?.id ?? null)
@@ -1010,6 +1143,21 @@ window.__ModuleLoader__.load({
         },
         h('form', { className: 'cos-fm', onSubmit: submit },
           errMsg ? h('div', { className: 'cos-er', role: 'alert' }, errMsg) : null,
+          !isEdit && templatesList.length > 0 ? h('div', { className: 'cos-fd' },
+            h('span', { className: 'cos-lb' }, t('tplPick')),
+            h('div', { className: 'cos-tpl-row' },
+              h('button', {
+                type: 'button',
+                className: `cos-tpl-chip${!templateId ? ' is-a' : ''}`,
+                onClick: () => applyTemplate(null),
+              }, t('tplBlank')),
+              templatesList.map(tpl => h('button', {
+                key: tpl.id,
+                type: 'button',
+                className: `cos-tpl-chip${templateId === tpl.id ? ' is-a' : ''}`,
+                title: tpl.description,
+                onClick: () => applyTemplate(tpl),
+              }, colorDot(tpl.color), h('span', null, tpl.name))))) : null,
           h('div', { className: 'cos-fd' },
             h('label', { className: 'cos-lb', htmlFor: 'cos-ed-name' }, t('dnL')),
             h(Input, { id: 'cos-ed-name', value: name, placeholder: t('dnP'), 'data-modal-autofocus': true, onChange: e => setName(e.target.value) })),
@@ -1346,10 +1494,26 @@ window.__ModuleLoader__.load({
           pendingOpenTab: s.pendingOpenTab,
           pendingWikiPage: s.pendingWikiPage,
           pendingReturn: s.pendingReturn,
+          fleet: s.fleet ?? [],
+          templates: s.templates ?? [],
+          executionTargets: s.executionTargets ?? [],
         }))
         const view = findViewById(state, state.selectedDeskId)
         const activeDeskId = view?.desk?.id ?? state.defaultDeskId
         const [activeTab, setActiveTab] = React.useState('overview')
+        const [fleetView, setFleetView] = React.useState('grid')
+        const [execTargetOpen, setExecTargetOpen] = React.useState(false)
+        const [execHostOpen, setExecHostOpen] = React.useState(false)
+        const [subFormOpen, setSubFormOpen] = React.useState(false)
+        const [subSourceOpen, setSubSourceOpen] = React.useState(false)
+        const [subActionOpen, setSubActionOpen] = React.useState(false)
+        const [subName, setSubName] = React.useState('')
+        const [subSource, setSubSource] = React.useState('github_ci')
+        const [subAction, setSubAction] = React.useState('notify_desk')
+        const [subRepo, setSubRepo] = React.useState('')
+        const [subBranch, setSubBranch] = React.useState('')
+        const [subInstr, setSubInstr] = React.useState('')
+        const [createdWebhook, setCreatedWebhook] = React.useState(null)
         const [wikiPage, setWikiPage] = React.useState('index.md')
         const [wikiContent, setWikiContent] = React.useState('')
         const [wikiLintPreview, setWikiLintPreview] = React.useState('')
@@ -1631,9 +1795,64 @@ window.__ModuleLoader__.load({
         const wikiCount = Array.isArray(wiki?.pages) ? wiki.pages.length : 0
         const tabs = [
           { value: 'overview', label: t('tOv'), id: 'cos-t-ov', panelId: 'cos-p-ov' },
+          { value: 'fleet', label: `${t('tFl')} · ${state.desks.length}`, id: 'cos-t-fl', panelId: 'cos-p-fl' },
           { value: 'wiki', label: wikiCount > 0 ? `${t('tWk')} · ${wikiCount}` : t('tWk'), id: 'cos-t-wk', panelId: 'cos-p-wk' },
           { value: 'settings', label: t('tSt'), id: 'cos-t-st', panelId: 'cos-p-st' },
         ]
+        const deskSubs = Array.isArray(view?.subscriptions) ? view.subscriptions : []
+        const deskNotes = Array.isArray(view?.workerNotes) ? view.workerNotes : []
+        const deskConsults = Array.isArray(view?.consultChats) ? view.consultChats : []
+        const customTemplates = (state.templates ?? []).filter(tpl => !tpl.builtin)
+        const execTargets = Array.isArray(state.executionTargets) ? state.executionTargets : []
+        const curExecTarget = desk?.dispatchDefaults?.executionTarget ?? (desk?.dispatchDefaults?.useWorktree ? 'local_worktree' : 'local_direct')
+        const curExecTargetObj = execTargets.find(et => et.id === curExecTarget) ?? null
+        const curExecHosts = Array.isArray(curExecTargetObj?.hosts) ? curExecTargetObj.hosts : []
+
+        const runSubAction = (action, extra = {}) => runSaving(async () => {
+          const res = await fetchJson('/chief-of-staff/subscriptions', {
+            method: 'POST',
+            body: { deskId: activeDeskId, action, ...extra },
+          })
+          if (res?.webhookToken && res?.webhookPath) {
+            setCreatedWebhook({ path: res.webhookPath, token: res.webhookToken })
+          }
+          await refresh()
+          toastOk(t('subOk'))
+        })
+
+        const exportDeskTpl = targetDesk => runSaving(async () => {
+          const res = await fetchJson('/chief-of-staff/templates', {
+            method: 'POST',
+            body: { action: 'export_desk', deskId: targetDesk.id, name: `${targetDesk.name} Template` },
+          })
+          await refresh()
+          toastOk(tf(t, 'flExportOk', { name: res?.template?.name || targetDesk.name }))
+        })
+
+        const removeCustomTpl = tplId => runSaving(async () => {
+          await fetchJson('/chief-of-staff/templates', { method: 'POST', body: { action: 'delete', templateId: tplId } })
+          await refresh()
+          toastOk(t('tplDelOk'))
+        })
+
+        const archiveNotesAll = () => runSaving(async () => {
+          const fileNames = deskNotes.map(n => n.name)
+          if (fileNames.length === 0) return
+          const res = await fetchJson('/chief-of-staff/wiki', {
+            method: 'POST',
+            body: { deskId: activeDeskId, action: 'synthesize_notes', fileNames },
+          })
+          await refresh()
+          toastOk(tf(t, 'wnSynthOk', { n: res?.moved?.length ?? fileNames.length }))
+        })
+
+        const archiveConsult = consultId => runSaving(async () => {
+          await fetchJson('/chief-of-staff/consult-chats', {
+            method: 'POST',
+            body: { deskId: activeDeskId, action: 'archive', consultId },
+          })
+          await refresh()
+        })
         const hasLive = buckets.needsAttention.length + unblockedRows.length + buckets.running.length + reviewRows.length + retroQueue.length + buckets.idleTasks.length + buckets.dueRoutines.length > 0
         const showQuietState = !hasLive && sortedInbox.length === 0
         const totalOverviewItems = sortedInbox.length + buckets.needsAttention.length + unblockedRows.length + buckets.running.length + reviewRows.length + retroQueue.length + buckets.idleTasks.length + buckets.dueRoutines.length + settledRows.length
@@ -2252,7 +2471,70 @@ window.__ModuleLoader__.load({
                   onContextMenu: e => rowCtx.openAt(e, 'task', r),
                   action: rowCtx.menuBtn('task', r),
                 })))) : null,
-                showSettled ? moreRows('settled', filteredSettled.length - 12) : null) : null) : null,
+                showSettled ? moreRows('settled', filteredSettled.length - 12) : null) : null,
+              deskConsults.length > 0 ? card(t('csT'), h('div', { className: 'cos-stk-sm' },
+                h('p', { className: 'cos-srh' }, t('csH')),
+                deskConsults.map(c => h('div', { key: c.id, className: 'cos-sch-it cos-lp-it' },
+                  h('div', { className: 'cos-sch-m' },
+                    h('div', { className: 'cos-cht' },
+                      h('span', { className: 'cos-sch-t' }, c.subject),
+                      h(Tag, { tone: 'outline' }, tf(t, 'csFrom', { name: c.fromDeskName || c.fromDeskId }))),
+                    c.replyPreview ? h('p', { className: 'cos-srh' }, c.replyPreview) : null),
+                  h('div', { className: 'cos-row-ac' },
+                    c.sideChatSessionId ? btn({ variant: 'outline', onClick: () => openSession(c.sideChatSessionId, desk.id) }, t('csOpen')) : null,
+                    btn({ variant: 'ghost', disabled: saving, onClick: () => void archiveConsult(c.id) }, t('csArch')))))),
+              null, '', 'cos-sec-consults', deskConsults.length) : null,
+              deskNotes.length > 0 ? card(t('wnT'), h('div', { className: 'cos-stk-sm' },
+                h('p', { className: 'cos-srh' }, t('wnH')),
+                deskNotes.slice(0, 6).map(n => h('div', { key: n.name, className: 'cos-sch-it' },
+                  h('div', { className: 'cos-sch-m' },
+                    h('span', { className: 'cos-sch-t' }, n.title || n.name),
+                    n.preview ? h('span', { className: 'cos-srh' }, n.preview.slice(0, 140)) : null))),
+                btn({ variant: 'outline', disabled: saving, onClick: () => void archiveNotesAll() }, t('wnSynth'))),
+              null, '', 'cos-sec-notes', deskNotes.length) : null) : null,
+            activeTab === 'fleet' ? h('section', { id: 'cos-p-fl', role: 'tabpanel', className: 'cos-stk' },
+              h('div', { className: 'cos-fl-bar' },
+                h('div', { className: 'cos-row-ac' },
+                  btn({ variant: fleetView === 'grid' ? 'primary' : 'outline', onClick: () => setFleetView('grid') }, t('flViewGrid')),
+                  btn({ variant: fleetView === 'list' ? 'primary' : 'outline', onClick: () => setFleetView('list') }, t('flViewList'))),
+                btn({ variant: 'primary', onClick: () => setModalMode('create') }, h(IconPlusOutlineRegular, { size: 14 }), t('newD'))),
+              h('div', { className: fleetView === 'grid' ? 'cos-fl-grid' : 'cos-fl-list' },
+                (state.fleet.length > 0 ? state.fleet : state.desks.map(v => ({
+                  deskId: v.desk.id, name: v.desk.name, color: v.desk.color, scope: v.desk.scope,
+                  paused: v.desk.paused, runningCount: v.buckets?.running?.length ?? 0,
+                  needsYouCounts: v.needsYou?.counts ?? { total: 0 }, listeningCount: (v.subscriptions?.length ?? 0) + (v.schedules?.length ?? 0),
+                  workerNotesCount: v.workerNotes?.length ?? 0, consultCount: v.consultChats?.length ?? 0,
+                  executionTarget: v.desk.dispatchDefaults?.executionTarget ?? 'local_direct',
+                }))).map(fl => {
+                  const fullDesk = state.desks.find(v => v.desk.id === fl.deskId)?.desk ?? null
+                  const nyTotal = fl.needsYouCounts?.total ?? 0
+                  return h('div', { key: fl.deskId, className: `cos-fl-card${fl.paused ? ' is-ps' : ''}` },
+                    h('div', { className: 'cos-fl-hd' },
+                      h('div', { className: 'cos-cht' },
+                        colorDot(fl.color),
+                        h('span', { className: 'cos-fl-name', title: fl.name }, fl.name),
+                        h(Tag, { tone: 'outline' }, t(`sc_${fl.scope}`) || fl.scope),
+                        fl.paused ? h(Tag, { tone: 'neutral' }, t('paused')) : null),
+                      h(Tag, { tone: 'outline' }, t(`ex_${fl.executionTarget}`) || fl.executionTarget)),
+                    h('div', { className: 'cos-fl-stats' },
+                      h(Tag, { tone: fl.runningCount > 0 ? 'accent' : 'outline' }, tf(t, 'flRun', { n: fl.runningCount })),
+                      h(Tag, { tone: nyTotal > 0 ? 'warning' : 'outline' }, tf(t, 'flNy', { n: nyTotal })),
+                      h(Tag, { tone: 'outline' }, tf(t, 'flLis', { n: fl.listeningCount })),
+                      fl.workerNotesCount > 0 ? h(Tag, { tone: 'outline' }, tf(t, 'flNotes', { n: fl.workerNotesCount })) : null,
+                      fl.consultCount > 0 ? h(Tag, { tone: 'outline' }, tf(t, 'flConsults', { n: fl.consultCount })) : null),
+                    h('div', { className: 'cos-fl-ac' },
+                      btn({ variant: 'primary', onClick: () => void openDeskChat(fl.deskId) }, t('flOpen')),
+                      btn({ variant: 'outline', onClick: () => { setSnap({ selectedDeskId: fl.deskId }); setActiveTab('overview') } }, t('flInspect')),
+                      fullDesk ? btn({ variant: 'ghost', disabled: saving, onClick: () => void togglePauseDesk(fullDesk) }, fl.paused ? t('resume') : t('pause')) : null,
+                      btn({ variant: 'ghost', disabled: saving, onClick: () => void triggerShift(fl.deskId) }, t('shift')),
+                      fullDesk ? btn({ variant: 'ghost', disabled: saving, onClick: () => void exportDeskTpl(fullDesk) }, t('flExport')) : null))
+                })),
+              customTemplates.length > 0 ? card(t('tplCustomT'), h('div', { className: 'cos-stk-sm' },
+                customTemplates.map(tpl => h('div', { key: tpl.id, className: 'cos-sch-it' },
+                  h('div', { className: 'cos-sch-m' },
+                    h('div', { className: 'cos-cht' }, colorDot(tpl.color), h('span', { className: 'cos-sch-t' }, tpl.name), h(Tag, { tone: 'outline' }, tpl.scope)),
+                    tpl.description ? h('span', { className: 'cos-srh' }, tpl.description) : null),
+                  btn({ variant: 'ghost', disabled: saving, onClick: () => void removeCustomTpl(tpl.id) }, t('tplDel')))))) : null) : null,
             activeTab === 'wiki' ? h('section', { id: 'cos-p-wk', role: 'tabpanel', className: 'cos-stk' },
               h('div', { className: 'cos-wk-shell' },
                 h('aside', { className: 'cos-wk-nav', 'aria-label': t('wkNav') },
@@ -2519,6 +2801,148 @@ window.__ModuleLoader__.load({
                 '',
                 'cos-sec-loops',
               ),
+              card(t('subT'), h('div', { className: 'cos-stk-sm' },
+                h('p', { className: 'cos-srh' }, t('subH')),
+                createdWebhook ? h('div', { className: 'cos-wh-box' },
+                  h('span', { className: 'cos-srh' }, t('subWhHint')),
+                  h('code', { className: 'cos-wh-code' }, `${createdWebhook.path}&token=${createdWebhook.token}`),
+                  btn({
+                    variant: 'outline',
+                    onClick: () => {
+                      const fullUrl = `${window.location.origin}${createdWebhook.path}&token=${createdWebhook.token}`
+                      void writeClipboard?.(fullUrl)
+                      toastOk(t('subWhCopy'))
+                    },
+                  }, t('subWhCopy'))) : null,
+                deskSubs.length > 0 ? h('div', { className: 'cos-lp-ls' }, deskSubs.map(sub =>
+                  h('div', { key: sub.id, className: 'cos-sch-it cos-lp-it' },
+                    h('div', { className: 'cos-sch-m' },
+                      h('div', { className: 'cos-cht' },
+                        h('span', { className: 'cos-sch-t' }, sub.name),
+                        h(Tag, { tone: sub.status === 'active' ? 'success' : (sub.status === 'pending_approval' ? 'warning' : 'neutral') }, sub.status === 'pending_approval' ? t('subPending') : (sub.status === 'active' ? t('schActive') : t('schPaused'))),
+                        h(Tag, { tone: 'outline' }, sub.source)),
+                      h('span', { className: 'cos-srh' }, [sub.scopeLabel, sub.action, tf(t, 'subHits', { n: sub.triggerCount ?? 0 })].filter(Boolean).join(' · '))),
+                    h('div', { className: 'cos-row-ac' },
+                      sub.status === 'pending_approval'
+                        ? btn({ variant: 'primary', disabled: saving, onClick: () => void runSubAction('resume', { subscriptionId: sub.id }) }, t('subApprove'))
+                        : btn({ variant: 'outline', disabled: saving, onClick: () => void runSubAction(sub.status === 'active' ? 'pause' : 'resume', { subscriptionId: sub.id }) }, sub.status === 'active' ? t('schPause') : t('schResume')),
+                      sub.status === 'active'
+                        ? btn({ variant: 'ghost', disabled: saving, onClick: () => void runSubAction('test_trigger', { subscriptionId: sub.id }) }, t('subTest'))
+                        : null,
+                      btn({ variant: 'ghost', disabled: saving, onClick: () => void runSubAction('remove', { subscriptionId: sub.id }) }, t('subRemove'))))))
+                  : h('p', { className: 'cos-mt' }, t('subEmp')),
+                subFormOpen ? h('div', { className: 'cos-lp-l2' },
+                  h('div', { className: 'cos-fd' },
+                    h('span', { className: 'cos-lb' }, t('subName')),
+                    h(Input, { value: subName, placeholder: t('subNameP'), onChange: e => setSubName(e.target.value) })),
+                  h('div', { className: 'cos-fr' },
+                    h('div', { className: 'cos-fd cos-gw' },
+                      h('span', { className: 'cos-lb' }, t('subSrc')),
+                      h(Menu, {
+                        open: subSourceOpen, onClose: () => setSubSourceOpen(false), portal: true, dense: true, selectedId: subSource,
+                        anchor: btn({ variant: 'outline', className: 'cos-sel', onClick: () => setSubSourceOpen(v => !v) }, h('span', null, subSource), h(IconChevronDownOutlineRegular, { size: 13 })),
+                        items: ['github_pr', 'github_ci', 'github_issue', 'webhook', 'router_event', 'paseo_trigger'].map(src => ({ id: src, label: src })),
+                        onSelect: id => { setSubSourceOpen(false); setSubSource(id) },
+                      })),
+                    h('div', { className: 'cos-fd cos-gw' },
+                      h('span', { className: 'cos-lb' }, t('subAct')),
+                      h(Menu, {
+                        open: subActionOpen, onClose: () => setSubActionOpen(false), portal: true, dense: true, selectedId: subAction,
+                        anchor: btn({ variant: 'outline', className: 'cos-sel', onClick: () => setSubActionOpen(v => !v) }, h('span', null, subAction), h(IconChevronDownOutlineRegular, { size: 13 })),
+                        items: ['notify_desk', 'wake_once', 'create_task'].map(ac => ({ id: ac, label: ac })),
+                        onSelect: id => { setSubActionOpen(false); setSubAction(id) },
+                      }))),
+                  h('div', { className: 'cos-fr' },
+                    h('div', { className: 'cos-fd cos-gw' },
+                      h('span', { className: 'cos-lb' }, t('subRepo')),
+                      h(Input, { value: subRepo, placeholder: t('subRepoP'), onChange: e => setSubRepo(e.target.value) })),
+                    h('div', { className: 'cos-fd cos-gw' },
+                      h('span', { className: 'cos-lb' }, t('subBranch')),
+                      h(Input, { value: subBranch, placeholder: 'main', onChange: e => setSubBranch(e.target.value) }))),
+                  h('div', { className: 'cos-fd' },
+                    h('span', { className: 'cos-lb' }, t('subInstr')),
+                    h(Input, { value: subInstr, placeholder: t('subInstrP'), onChange: e => setSubInstr(e.target.value) })),
+                  h('div', { className: 'cos-row-ac' },
+                    btn({
+                      variant: 'primary',
+                      disabled: saving || !subName.trim(),
+                      onClick: async () => {
+                        await runSubAction('create', {
+                          name: subName.trim(),
+                          source: subSource,
+                          deliveryAction: subAction,
+                          filter: {
+                            ...(subRepo.trim() ? { repo: subRepo.trim() } : {}),
+                            ...(subBranch.trim() ? { branch: subBranch.trim() } : {}),
+                          },
+                          instruction: subInstr.trim(),
+                        })
+                        setSubName('')
+                        setSubRepo('')
+                        setSubBranch('')
+                        setSubInstr('')
+                        setSubFormOpen(false)
+                      },
+                    }, t('subAdd')),
+                    btn({ variant: 'outline', onClick: () => setSubFormOpen(false) }, t('subCancel'))))
+                  : btn({ variant: 'outline', disabled: saving, onClick: () => setSubFormOpen(true) }, h(IconPlusOutlineRegular, { size: 14 }), t('subNew'))),
+              null, '', 'cos-sec-subs', deskSubs.length),
+              card(t('exT'), h('div', { className: 'cos-srl' },
+                h('div', { className: 'cos-sr' },
+                  h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('exT')), h('span', { className: 'cos-srh' }, t('exH'))),
+                  h(Menu, {
+                    open: execTargetOpen,
+                    onClose: () => setExecTargetOpen(false),
+                    portal: true,
+                    dense: true,
+                    align: 'end',
+                    selectedId: curExecTarget,
+                    anchor: btn({ variant: 'outline', className: 'cos-sel', disabled: saving, onClick: () => setExecTargetOpen(v => !v) },
+                      h('span', null, t(`ex_${curExecTarget}`) || curExecTarget),
+                      h(IconChevronDownOutlineRegular, { size: 13 })),
+                    items: ['local_worktree', 'local_direct', 'compute_cloud', 'herdr_ssh'].map(id => {
+                      const info = execTargets.find(et => et.id === id)
+                      const suffix = info && !info.available ? ` (${t('exUnavail')})` : ''
+                      return { id, label: `${t(`ex_${id}`) || id}${suffix}` }
+                    }),
+                    onSelect: id => {
+                      setExecTargetOpen(false)
+                      void updateSettings({
+                        dispatchDefaults: {
+                          ...desk.dispatchDefaults,
+                          executionTarget: id,
+                          useWorktree: id === 'local_worktree' ? true : (id === 'local_direct' ? false : desk.dispatchDefaults?.useWorktree === true),
+                        },
+                      })
+                    },
+                  })),
+                (curExecTarget === 'compute_cloud' || curExecTarget === 'herdr_ssh') ? h('div', { className: 'cos-sr' },
+                  h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('exHost'))),
+                  h(Menu, {
+                    open: execHostOpen,
+                    onClose: () => setExecHostOpen(false),
+                    portal: true,
+                    dense: true,
+                    align: 'end',
+                    selectedId: desk.dispatchDefaults?.targetHost || '__auto__',
+                    anchor: btn({ variant: 'outline', className: 'cos-sel', disabled: saving, onClick: () => setExecHostOpen(v => !v) },
+                      h('span', null, desk.dispatchDefaults?.targetHost || t('exAuto')),
+                      h(IconChevronDownOutlineRegular, { size: 13 })),
+                    items: [{ id: '__auto__', label: t('exAuto') }, ...curExecHosts.map(hItem => ({ id: hItem.id, label: hItem.label || hItem.id }))],
+                    onSelect: id => {
+                      setExecHostOpen(false)
+                      void updateSettings({
+                        dispatchDefaults: {
+                          ...desk.dispatchDefaults,
+                          targetHost: id === '__auto__' ? null : id,
+                        },
+                      })
+                    },
+                  })) : null,
+                h('div', { className: 'cos-sr' },
+                  h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('flExport'))),
+                  btn({ variant: 'outline', disabled: saving, onClick: () => void exportDeskTpl(desk) }, t('flExport')))),
+              null, '', 'cos-sec-exec'),
               desk.historySessionIds.length > 0 ? card(t('hist'),
                 h('div', { className: 'cos-pls' }, desk.historySessionIds.slice(0, 8).map((sid, idx) => h('div', { key: sid }, pageRow({
                   navKey: `hs:${sid}`,
@@ -2539,7 +2963,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.page.css': {
-        text: () => `.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--cf:var(--dsw-alias-card-fill);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-tc,.cos-kv,.cos-cnt,.cos-pr-s,.cos-env-v,.cos-wk-bc,.cos-mval,.cos-srh{font-variant-numeric:tabular-nums}.cos-pr-i,.cos-pr-btn,.cos-st-ic,.cos-ec-ic,.cos-go-ic,.cos-flt-clr{display:inline-flex;align-items:center;justify-content:center}.cos-dtab,.cos-pr-a,.cos-ftabs,.cos-ptg,.cos-mchip,.cos-cht,.cos-st-tg,.cos-wk-it{display:inline-flex;align-items:center}.cos-dt-l{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:10px;height:10px}.cos-mdt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:6px;height:6px}.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-stxt,.cos-wk-it-l,.cos-wk-bc,.cos-env-v,.cos-mval{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}.cos-ptg:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible,.cos-dtab:focus-visible,.cos-k.is-lk:focus-visible,.cos-mchip.is-lk:focus-visible,.cos-pr-btn:focus-visible,.cos-st-tg:focus-visible,.cos-wk-it:focus-visible,.cos-flt-clr:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ptg{padding:0;border:0;background:transparent;border-radius:var(--rx);cursor:pointer}.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fd,.cos-pl,.cos-wk-nav,.cos-wk-grp,.cos-wk-main,.cos-env-wrap,.cos-env-item,.cos-foc-box{display:flex;flex-direction:column;min-width:0}.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}.cos-in{max-width:960px;margin:0 auto;padding:20px 28px 44px;gap:16px}.cos-db-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:.5px solid var(--b1)}.cos-dts{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}.cos-dts::-webkit-scrollbar{display:none}.cos-new-btn{flex:none}.cos-cdh,.cos-phd,.cos-sr,.cos-pban,.cos-wk-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-phd{align-items:flex-start;gap:16px}.cos-ptr,.cos-pa,.cos-cda,.cos-tgs,.cos-fr,.cos-ea,.cos-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-cda{gap:6px;flex:none}.cos-cht{gap:8px;min-width:0}.cos-cnt{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c3);font-size:11.5px;font-weight:500;line-height:1}.cos-cnt.is-w{background:color-mix(in srgb,var(--wn) 14%,transparent);color:var(--wn)}.cos-cnt.is-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}.cos-dtab{flex:none;gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px;transition:background-color 120ms ease,color 120ms ease}.cos-dtab.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}.cos-tc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:16px;text-align:center}.cos-tc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}.cos-pid{gap:6px;flex:1 1 300px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}.cos-ps{margin:0;color:var(--c2);max-width:640px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-meta{gap:6px;margin-top:2px}.cos-mchip{gap:6px;max-width:280px;height:24px;padding:0 8px;border-radius:var(--rx);border:0;background:var(--cf);color:var(--c2);font:inherit;font-size:12px;line-height:1;transition:background-color 120ms ease,color 120ms ease}.cos-mchip.is-lk{cursor:pointer}.cos-mlbl{color:var(--c3);flex:none}.cos-pa{flex:none}.cos-tw{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.cos-seg{width:min(380px,100%)}.cos-ftabs{gap:4px}.cos-flt{position:relative;display:inline-flex;align-items:center;width:min(220px,100%)}.cos-flt-in{width:100%;font-size:12.5px}.cos-flt-clr{position:absolute;right:6px;width:20px;height:20px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-flt-kbd{position:absolute;right:8px;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:var(--rx);background:var(--hv);color:var(--c3);font:500 11px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);pointer-events:none}.cos-flt-emp{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:var(--rm);background:var(--cf);color:var(--c3);font-size:12.5px}.cos-flt-emp.is-in{padding:10px 8px;background:transparent}.cos-stk{gap:12px}.cos-pban{padding:10px 14px;border-radius:var(--rm);border:.5px solid color-mix(in srgb,var(--wn) 24%,transparent);background:color-mix(in srgb,var(--wn) 7%,var(--cf))}.cos-pban-t{font-size:12.5px;color:var(--c2)}.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:var(--rm);background:var(--cf);overflow:hidden}.cos-k{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left}.cos-k+.cos-k{border-left:.5px solid var(--b1)}.cos-k.is-lk{cursor:pointer;transition:background-color 120ms ease}.cos-kv{font-size:20px;line-height:26px;font-weight:600;color:var(--c1)}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}.cos-k.is-z .cos-kv{color:var(--c3);font-weight:500}.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}.cos-cd{gap:8px;padding:14px 16px;border-radius:var(--rm);background:var(--cf)}.cos-icd{background:color-mix(in srgb,var(--pr) 4%,var(--cf))}.cos-icd.is-w{background:color-mix(in srgb,var(--wn) 6%,var(--cf));box-shadow:inset 2px 0 0 var(--wn)}.cos-ucd{background:color-mix(in srgb,var(--ok) 5%,var(--cf));box-shadow:inset 2px 0 0 var(--ok)}.cos-cdhc{gap:2px}.cos-ch{margin:0;font-size:13.5px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}.cos-pls{gap:0}.cos-pls>div+div{border-top:.5px solid var(--b1)}.cos-pr{display:flex;align-items:center;gap:8px;min-height:42px;padding:6px 8px;border-radius:var(--rs);transition:background-color 120ms ease}.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 8%,transparent);box-shadow:inset 2px 0 0 var(--wn)}.cos-pr.is-foc{background:var(--hv);box-shadow:inset 2px 0 0 var(--pr)}.cos-pr.is-w.is-foc{background:color-mix(in srgb,var(--wn) 13%,transparent);box-shadow:inset 2.5px 0 0 var(--pr)}.cos-pr-i{width:18px;height:18px;flex:none;color:var(--c3)}.cos-pr-m{gap:2px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}.cos-pr-a{gap:4px;flex:none}.cos-pr-btn{width:28px;height:28px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-pr-btn:disabled{opacity:.45;cursor:default}.cos-go-ic{width:24px;height:24px;color:var(--c3);opacity:.7}.cos-ec{display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 20px;border-radius:var(--rm);background:var(--cf);text-align:center}.cos-ec.is-p{background:color-mix(in srgb,var(--wn) 6%,var(--cf))}.cos-ec-ic{width:38px;height:38px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);margin-bottom:2px}.cos-ec.is-p .cos-ec-ic{color:var(--wn);background:color-mix(in srgb,var(--wn) 12%,transparent)}.cos-et{margin:0;font-size:14.5px;line-height:21px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:6px;justify-content:center}.cos-st-box{border-radius:var(--rm);background:var(--cf);overflow:hidden}.cos-st-tg{width:100%;justify-content:flex-start;gap:8px;padding:10px 16px;border:0;background:transparent;color:var(--c2);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-st-ic{width:16px;height:16px;color:var(--c3);flex:none}.cos-st-lb{color:var(--c2)}.cos-st-ls{padding:6px 12px 10px;border-top:.5px solid var(--b1)}.cos-wk-shell{display:grid;grid-template-columns:240px minmax(0,1fr);border-radius:var(--rm);border:.5px solid var(--b1);background:var(--bg1);overflow:hidden;min-height:400px}.cos-wk-nav{gap:10px;padding:12px;border-right:.5px solid var(--b1);background:var(--cf)}.cos-wk-grp{gap:2px}.cos-wk-gl{padding:4px 8px 2px;font-size:11px;font-weight:600;color:var(--c3);text-transform:uppercase;letter-spacing:.03em}.cos-wk-it{width:100%;justify-content:flex-start;height:30px;padding:0 8px;border:0;border-radius:var(--rx);background:transparent;color:var(--c2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-wk-it.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-wk-it.is-foc{box-shadow:inset 2px 0 0 var(--pr);background:var(--hv);color:var(--c1)}.cos-wk-main{min-width:0}.cos-wk-hd{padding:10px 16px;border-bottom:.5px solid var(--b1);gap:10px;flex-wrap:nowrap}.cos-wk-hl{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}.cos-wk-mob{display:none;flex:none}.cos-wk-pk{max-width:200px;justify-content:space-between;gap:6px}.cos-wk-bc{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-wk-bd{padding:18px 22px 24px;min-width:0}.cos-md{max-width:72ch;font-size:13.5px;line-height:1.7}.cos-wk-pre{max-height:540px}.cos-wk-emp{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:36px 20px;text-align:center;color:var(--c3)}.cos-pre{margin:0;padding:14px;border-radius:var(--rs);background:var(--dsw-alias-markdown-code-block,var(--bg0));font-size:12px;line-height:1.55;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}.cos-mt{margin:0;color:var(--c3)}.cos-env-wrap{gap:14px}.cos-env-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px 16px}.cos-env-item{gap:4px}.cos-env-k{font-size:11.5px;font-weight:500;color:var(--c3)}.cos-env-v{font-size:13px;color:var(--c1)}.cos-foc-box{gap:4px;padding-top:12px;border-top:.5px solid var(--b1)}.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b1)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}.cos-sel{justify-content:space-between;gap:8px;max-width:280px}.cos-sel.is-s{min-width:72px}.cos-mp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.cos-mp.is-c{justify-content:flex-end}.cos-mp-b{justify-content:space-between;gap:8px;max-width:260px}.cos-mp-e{justify-content:space-between;gap:6px;min-width:108px;max-width:170px}.cos-mp-m{flex:1 1 200px;min-width:0;max-width:100%}.cos-mp-f{width:100%;max-width:100%;justify-content:space-between;gap:8px}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-sws{display:flex;align-items:center;gap:8px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;corner-shape:round;border:0;cursor:pointer;padding:0;transition:transform 120ms ease}.cos-swc[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg1),0 0 0 4px var(--c1);transform:scale(1.06)}.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b1);background:var(--bg0);max-height:160px;overflow:auto}.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}.cos-dg{color:var(--er)}.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}.cos-dm-wrap{display:flex;flex-direction:column;min-width:0}.cos-dm-body{padding:0 8px 8px 34px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--c2)}.cos-dm-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 8px 8px 34px;min-width:0}.cos-dm-chip{display:inline-flex;align-items:center;gap:5px;max-width:240px;height:22px;padding:0 8px;border:0;border-radius:var(--rx);background:var(--bg1);color:var(--c2);font:inherit;font-size:11.5px;line-height:1;transition:background-color 120ms ease,color 120ms ease}.cos-dm-chip.is-lk,.cos-dm-chip.is-src{cursor:pointer}.cos-dm-chip.is-lk{max-width:min(100%,240px);height:auto;min-height:22px;padding-block:3px;line-height:1.4;text-align:start}.cos-dm-chip.is-lk .cos-dm-cl{white-space:normal;overflow-wrap:anywhere}.cos-dm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dm-cl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sch-ls{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:.5px solid var(--b1)}.cos-lp-ls{display:flex;flex-direction:column;gap:0}.cos-lp-it{padding:10px 0}.cos-lp-it+.cos-lp-it{border-top:.5px solid var(--b1)}.cos-lp-l2{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b1);background:var(--bg0)}.cos-sch-it{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-sch-m{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 220px}.cos-sch-t{min-width:0;overflow-wrap:anywhere;font-size:12.5px;font-weight:500;color:var(--c1)}@media (hover:hover){.cos-dtab:hover,.cos-wk-it:hover,.cos-pr:has(button.cos-pr-b):hover,.cos-k.is-lk:hover,.cos-mchip.is-lk:hover,.cos-dm-chip.is-lk:hover,.cos-dm-chip.is-src:hover,.cos-pr-btn:hover:not(:disabled),.cos-st-tg:hover,.cos-flt-clr:hover{background:var(--hv)}.cos-dtab:hover,.cos-wk-it:hover,.cos-pr-btn:hover:not(:disabled),.cos-mchip.is-lk:hover,.cos-dm-chip.is-lk:hover,.cos-dm-chip.is-src:hover,.cos-st-tg:hover,.cos-flt-clr:hover{color:var(--c1)}.cos-pr.is-w:has(button.cos-pr-b):hover{background:color-mix(in srgb,var(--wn) 13%,transparent)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@container (max-width:680px){.cos-wk-shell{grid-template-columns:minmax(0,1fr);min-height:320px}.cos-wk-nav,.cos-wk-bc{display:none}.cos-wk-mob{display:flex}.cos-wk-bd{padding:14px 16px 20px}}@media (max-width:600px){.cos-in{padding:14px 16px 32px;gap:14px}.cos-flt{width:100%}.cos-flt-kbd{display:none}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}.cos-k+.cos-k{border-left:0}.cos-k:nth-child(even){border-left:.5px solid var(--b1)}.cos-k:nth-child(n+3){border-top:.5px solid var(--b1)}.cos-pr{padding:6px 8px}}@media (pointer:coarse){.cos-ta,.cos-flt-in input{font-size:16px}.cos-pr-btn{min-width:36px;min-height:36px}}@media (prefers-reduced-motion:reduce){.cos-dtab,.cos-mchip,.cos-flt-clr,.cos-k.is-lk,.cos-pr,.cos-pr-btn,.cos-st-tg,.cos-wk-it,.cos-swc{transition:none}}`,
+        text: () => `.cos-pg,.cos-md-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--cf:var(--dsw-alias-card-fill);--hv:var(--dsw-alias-interactive-bg-hover);--act:var(--dsw-specific-sidebar-nav-item-active,var(--dsw-alias-interactive-bg-active));--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-tc,.cos-kv,.cos-cnt,.cos-pr-s,.cos-env-v,.cos-wk-bc,.cos-mval,.cos-srh{font-variant-numeric:tabular-nums}.cos-pr-i,.cos-pr-btn,.cos-st-ic,.cos-ec-ic,.cos-go-ic,.cos-flt-clr{display:inline-flex;align-items:center;justify-content:center}.cos-dtab,.cos-pr-a,.cos-ftabs,.cos-ptg,.cos-mchip,.cos-cht,.cos-st-tg,.cos-wk-it{display:inline-flex;align-items:center}.cos-dt-l{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:10px;height:10px}.cos-mdt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:6px;height:6px}.cos-dtab-l,.cos-pr-t,.cos-pr-s,.cos-stxt,.cos-wk-it-l,.cos-wk-bc,.cos-env-v,.cos-mval{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-pr-b{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:10px;padding:2px 0}.cos-pr-b.is-s{cursor:default}.cos-ptg:focus-visible,.cos-swc:focus-visible,.cos-ta:focus-visible,.cos-dtab:focus-visible,.cos-k.is-lk:focus-visible,.cos-mchip.is-lk:focus-visible,.cos-pr-btn:focus-visible,.cos-st-tg:focus-visible,.cos-wk-it:focus-visible,.cos-flt-clr:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ptg{padding:0;border:0;background:transparent;border-radius:var(--rx);cursor:pointer}.cos-in,.cos-pid,.cos-stk,.cos-cd,.cos-cdhc,.cos-pls,.cos-pr-m,.cos-srl,.cos-src,.cos-fd,.cos-pl,.cos-wk-nav,.cos-wk-grp,.cos-wk-main,.cos-env-wrap,.cos-env-item,.cos-foc-box{display:flex;flex-direction:column;min-width:0}.cos-pre,.cos-mn{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}.cos-pg{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg0);color:var(--c1);font-size:13px;line-height:20px}.cos-pg *,.cos-pg *::before,.cos-pg *::after{box-sizing:border-box}.cos-in{max-width:960px;margin:0 auto;padding:20px 28px 44px;gap:16px}.cos-db-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:.5px solid var(--b1)}.cos-dts{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}.cos-dts::-webkit-scrollbar{display:none}.cos-new-btn{flex:none}.cos-cdh,.cos-phd,.cos-sr,.cos-pban,.cos-wk-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-phd{align-items:flex-start;gap:16px}.cos-ptr,.cos-pa,.cos-cda,.cos-tgs,.cos-fr,.cos-ea,.cos-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-cda{gap:6px;flex:none}.cos-cht{gap:8px;min-width:0}.cos-cnt{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c3);font-size:11.5px;font-weight:500;line-height:1}.cos-cnt.is-w{background:color-mix(in srgb,var(--wn) 14%,transparent);color:var(--wn)}.cos-cnt.is-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}.cos-dtab{flex:none;gap:6px;height:30px;padding:0 10px;border:0;border-radius:var(--rs);background:transparent;color:var(--c2);font:inherit;font-size:13px;cursor:pointer;max-width:220px;transition:background-color 120ms ease,color 120ms ease}.cos-dtab.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-dtab.is-p{opacity:.72}.cos-tc{min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:16px;text-align:center}.cos-tc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-tm{font-size:11px;color:var(--c3)}.cos-pid{gap:6px;flex:1 1 300px}.cos-pt{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}.cos-ps{margin:0;color:var(--c2);max-width:640px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-meta{gap:6px;margin-top:2px}.cos-mchip{gap:6px;max-width:280px;height:24px;padding:0 8px;border-radius:var(--rx);border:0;background:var(--cf);color:var(--c2);font:inherit;font-size:12px;line-height:1;transition:background-color 120ms ease,color 120ms ease}.cos-mchip.is-lk{cursor:pointer}.cos-mlbl{color:var(--c3);flex:none}.cos-pa{flex:none}.cos-tw{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.cos-seg{width:min(380px,100%)}.cos-ftabs{gap:4px}.cos-flt{position:relative;display:inline-flex;align-items:center;width:min(220px,100%)}.cos-flt-in{width:100%;font-size:12.5px}.cos-flt-clr{position:absolute;right:6px;width:20px;height:20px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-flt-kbd{position:absolute;right:8px;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:var(--rx);background:var(--hv);color:var(--c3);font:500 11px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);pointer-events:none}.cos-flt-emp{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:var(--rm);background:var(--cf);color:var(--c3);font-size:12.5px}.cos-flt-emp.is-in{padding:10px 8px;background:transparent}.cos-stk{gap:12px}.cos-pban{padding:10px 14px;border-radius:var(--rm);border:.5px solid color-mix(in srgb,var(--wn) 24%,transparent);background:color-mix(in srgb,var(--wn) 7%,var(--cf))}.cos-pban-t{font-size:12.5px;color:var(--c2)}.cos-ks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:var(--rm);background:var(--cf);overflow:hidden}.cos-k{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 16px;border:0;background:transparent;color:inherit;font:inherit;text-align:left}.cos-k+.cos-k{border-left:.5px solid var(--b1)}.cos-k.is-lk{cursor:pointer;transition:background-color 120ms ease}.cos-kv{font-size:20px;line-height:26px;font-weight:600;color:var(--c1)}.cos-kl{font-size:12px;line-height:16px;color:var(--c3)}.cos-k.is-z .cos-kv{color:var(--c3);font-weight:500}.cos-k.is-w .cos-kv{color:var(--wn)}.cos-k.is-a .cos-kv{color:var(--pr)}.cos-cd{gap:8px;padding:14px 16px;border-radius:var(--rm);background:var(--cf)}.cos-icd{background:color-mix(in srgb,var(--pr) 4%,var(--cf))}.cos-icd.is-w{background:color-mix(in srgb,var(--wn) 6%,var(--cf));box-shadow:inset 2px 0 0 var(--wn)}.cos-ucd{background:color-mix(in srgb,var(--ok) 5%,var(--cf));box-shadow:inset 2px 0 0 var(--ok)}.cos-cdhc{gap:2px}.cos-ch{margin:0;font-size:13.5px;line-height:20px;font-weight:600}.cos-cs{margin:0;font-size:12px;line-height:18px;color:var(--c2)}.cos-pls{gap:0}.cos-pls>div+div{border-top:.5px solid var(--b1)}.cos-pr{display:flex;align-items:center;gap:8px;min-height:42px;padding:6px 8px;border-radius:var(--rs);transition:background-color 120ms ease}.cos-pr.is-w{background:color-mix(in srgb,var(--wn) 8%,transparent);box-shadow:inset 2px 0 0 var(--wn)}.cos-pr.is-foc{background:var(--hv);box-shadow:inset 2px 0 0 var(--pr)}.cos-pr.is-w.is-foc{background:color-mix(in srgb,var(--wn) 13%,transparent);box-shadow:inset 2.5px 0 0 var(--pr)}.cos-pr-i{width:18px;height:18px;flex:none;color:var(--c3)}.cos-pr-m{gap:2px;flex:1 1 auto}.cos-pr-t{font-size:13px;line-height:19px;font-weight:500}.cos-pr-s{font-size:12px;line-height:17px;color:var(--c3)}.cos-pr-a{gap:4px;flex:none}.cos-pr-btn{width:28px;height:28px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-pr-btn:disabled{opacity:.45;cursor:default}.cos-go-ic{width:24px;height:24px;color:var(--c3);opacity:.7}.cos-ec{display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 20px;border-radius:var(--rm);background:var(--cf);text-align:center}.cos-ec.is-p{background:color-mix(in srgb,var(--wn) 6%,var(--cf))}.cos-ec-ic{width:38px;height:38px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);margin-bottom:2px}.cos-ec.is-p .cos-ec-ic{color:var(--wn);background:color-mix(in srgb,var(--wn) 12%,transparent)}.cos-et{margin:0;font-size:14.5px;line-height:21px;font-weight:600;color:var(--c1)}.cos-eh{margin:0;max-width:420px;color:var(--c2)}.cos-ea{margin-top:6px;justify-content:center}.cos-st-box{border-radius:var(--rm);background:var(--cf);overflow:hidden}.cos-st-tg{width:100%;justify-content:flex-start;gap:8px;padding:10px 16px;border:0;background:transparent;color:var(--c2);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-st-ic{width:16px;height:16px;color:var(--c3);flex:none}.cos-st-lb{color:var(--c2)}.cos-st-ls{padding:6px 12px 10px;border-top:.5px solid var(--b1)}.cos-wk-shell{display:grid;grid-template-columns:240px minmax(0,1fr);border-radius:var(--rm);border:.5px solid var(--b1);background:var(--bg1);overflow:hidden;min-height:400px}.cos-wk-nav{gap:10px;padding:12px;border-right:.5px solid var(--b1);background:var(--cf)}.cos-wk-grp{gap:2px}.cos-wk-gl{padding:4px 8px 2px;font-size:11px;font-weight:600;color:var(--c3);text-transform:uppercase;letter-spacing:.03em}.cos-wk-it{width:100%;justify-content:flex-start;height:30px;padding:0 8px;border:0;border-radius:var(--rx);background:transparent;color:var(--c2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-wk-it.is-a{background:var(--act);color:var(--c1);font-weight:500}.cos-wk-it.is-foc{box-shadow:inset 2px 0 0 var(--pr);background:var(--hv);color:var(--c1)}.cos-wk-main{min-width:0}.cos-wk-hd{padding:10px 16px;border-bottom:.5px solid var(--b1);gap:10px;flex-wrap:nowrap}.cos-wk-hl{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}.cos-wk-mob{display:none;flex:none}.cos-wk-pk{max-width:200px;justify-content:space-between;gap:6px}.cos-wk-bc{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-wk-bd{padding:18px 22px 24px;min-width:0}.cos-md{max-width:72ch;font-size:13.5px;line-height:1.7}.cos-wk-pre{max-height:540px}.cos-wk-emp{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:36px 20px;text-align:center;color:var(--c3)}.cos-pre{margin:0;padding:14px;border-radius:var(--rs);background:var(--dsw-alias-markdown-code-block,var(--bg0));font-size:12px;line-height:1.55;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word}.cos-mt{margin:0;color:var(--c3)}.cos-env-wrap{gap:14px}.cos-env-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px 16px}.cos-env-item{gap:4px}.cos-env-k{font-size:11.5px;font-weight:500;color:var(--c3)}.cos-env-v{font-size:13px;color:var(--c1)}.cos-foc-box{gap:4px;padding-top:12px;border-top:.5px solid var(--b1)}.cos-sr{gap:16px;padding:12px 0;border-top:.5px solid var(--b1)}.cos-sr:first-child{border-top:0;padding-top:2px}.cos-sr:last-child{padding-bottom:2px}.cos-src{gap:2px;flex:1 1 240px}.cos-srlb{font-weight:500}.cos-ht2{font-size:12px;line-height:17px;color:var(--c3)}.cos-sel{justify-content:space-between;gap:8px;max-width:280px}.cos-sel.is-s{min-width:72px}.cos-mp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.cos-mp.is-c{justify-content:flex-end}.cos-mp-b{justify-content:space-between;gap:8px;max-width:260px}.cos-mp-e{justify-content:space-between;gap:6px;min-width:108px;max-width:170px}.cos-mp-m{flex:1 1 200px;min-width:0;max-width:100%}.cos-mp-f{width:100%;max-width:100%;justify-content:space-between;gap:8px}.cos-fr{align-items:flex-start;gap:12px}.cos-gw{flex:1 1 220px}.cos-fd{gap:6px}.cos-lb{font-size:12.5px;font-weight:500;color:var(--c2)}.cos-sws{display:flex;align-items:center;gap:8px;min-height:28px}.cos-swc{width:20px;height:20px;border-radius:999px;corner-shape:round;border:0;cursor:pointer;padding:0;transition:transform 120ms ease}.cos-swc[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg1),0 0 0 4px var(--c1);transform:scale(1.06)}.cos-pl{gap:8px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b1);background:var(--bg0);max-height:160px;overflow:auto}.cos-ta{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--rs);border:.5px solid var(--b2);background:var(--bg0);color:var(--c1);font:inherit;font-size:13px;line-height:1.5;resize:vertical}.cos-dg{color:var(--er)}.cos-er{padding:8px 10px;border-radius:var(--rs);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12.5px}.cos-dm-wrap{display:flex;flex-direction:column;min-width:0}.cos-dm-body{padding:0 8px 8px 34px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--c2)}.cos-dm-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 8px 8px 34px;min-width:0}.cos-dm-chip{display:inline-flex;align-items:center;gap:5px;max-width:240px;height:22px;padding:0 8px;border:0;border-radius:var(--rx);background:var(--bg1);color:var(--c2);font:inherit;font-size:11.5px;line-height:1;transition:background-color 120ms ease,color 120ms ease}.cos-dm-chip.is-lk,.cos-dm-chip.is-src{cursor:pointer}.cos-dm-chip.is-lk{max-width:min(100%,240px);height:auto;min-height:22px;padding-block:3px;line-height:1.4;text-align:start}.cos-dm-chip.is-lk .cos-dm-cl{white-space:normal;overflow-wrap:anywhere}.cos-dm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dm-cl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sch-ls{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:.5px solid var(--b1)}.cos-lp-ls{display:flex;flex-direction:column;gap:0}.cos-lp-it{padding:10px 0}.cos-lp-it+.cos-lp-it{border-top:.5px solid var(--b1)}.cos-lp-l2{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border-radius:var(--rs);border:.5px solid var(--b1);background:var(--bg0)}.cos-sch-it{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cos-sch-m{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 220px}.cos-sch-t{min-width:0;overflow-wrap:anywhere;font-size:12.5px;font-weight:500;color:var(--c1)}@media (hover:hover){.cos-dtab:hover,.cos-wk-it:hover,.cos-pr:has(button.cos-pr-b):hover,.cos-k.is-lk:hover,.cos-mchip.is-lk:hover,.cos-dm-chip.is-lk:hover,.cos-dm-chip.is-src:hover,.cos-pr-btn:hover:not(:disabled),.cos-st-tg:hover,.cos-flt-clr:hover{background:var(--hv)}.cos-dtab:hover,.cos-wk-it:hover,.cos-pr-btn:hover:not(:disabled),.cos-mchip.is-lk:hover,.cos-dm-chip.is-lk:hover,.cos-dm-chip.is-src:hover,.cos-st-tg:hover,.cos-flt-clr:hover{color:var(--c1)}.cos-pr.is-w:has(button.cos-pr-b):hover{background:color-mix(in srgb,var(--wn) 13%,transparent)}.cos-dg:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@container (max-width:680px){.cos-wk-shell{grid-template-columns:minmax(0,1fr);min-height:320px}.cos-wk-nav,.cos-wk-bc{display:none}.cos-wk-mob{display:flex}.cos-wk-bd{padding:14px 16px 20px}}@media (max-width:600px){.cos-in{padding:14px 16px 32px;gap:14px}.cos-flt{width:100%}.cos-flt-kbd{display:none}.cos-ks{grid-template-columns:repeat(2,minmax(0,1fr))}.cos-k+.cos-k{border-left:0}.cos-k:nth-child(even){border-left:.5px solid var(--b1)}.cos-k:nth-child(n+3){border-top:.5px solid var(--b1)}.cos-pr{padding:6px 8px}}@media (pointer:coarse){.cos-ta,.cos-flt-in input{font-size:16px}.cos-pr-btn{min-width:36px;min-height:36px}}@media (prefers-reduced-motion:reduce){.cos-dtab,.cos-mchip,.cos-flt-clr,.cos-k.is-lk,.cos-pr,.cos-pr-btn,.cos-st-tg,.cos-wk-it,.cos-swc{transition:none}}.cos-tpl-row{display:flex;flex-wrap:wrap;gap:6px}.cos-tpl-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg0);color:var(--c2);font:inherit;font-size:12px;cursor:pointer}.cos-tpl-chip.is-a{border-color:var(--pr);color:var(--c1);background:color-mix(in srgb,var(--pr) 10%,var(--bg0))}.cos-fl-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.cos-fl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}.cos-fl-list{display:flex;flex-direction:column;gap:8px}.cos-fl-card{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:.5px solid var(--b2);border-radius:var(--rm);background:var(--cf)}.cos-fl-card.is-ps{opacity:.72}.cos-fl-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cos-fl-name{font-size:13.5px;font-weight:600;color:var(--c1);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}.cos-fl-stats{display:flex;flex-wrap:wrap;gap:6px}.cos-fl-ac{display:flex;flex-wrap:wrap;gap:6px}.cos-row-ac{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.cos-stk-sm{display:flex;flex-direction:column;gap:8px}.cos-wh-box{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:.5px solid var(--wn);border-radius:var(--rs);background:color-mix(in srgb,var(--wn) 8%,transparent)}.cos-wh-code{font-size:11.5px;overflow-wrap:anywhere;color:var(--c1)}`,
       },
     },
   }),

@@ -87,6 +87,19 @@ export const LOOP_DENIED_TOOLS = new Set([
   'shell',
 ])
 
+export const CONSULT_SIDECHAT_ALLOWED_TOOLS = new Set([
+  'cos_overview',
+  'cos_wiki',
+  'read',
+  'grep',
+  'find',
+  'ls',
+])
+
+export const CONSULT_SENSITIVE_PATH_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|.*(?:secret|credential|raw-key-pin|id_rsa|id_ed25519|token|password)[^\\/]*|\.ssh|\.aws|\.npmrc|\.netrc)(?:$|[\\/])/i
+
+export const EXECUTION_TARGET_VALUES = ['local_worktree', 'local_direct', 'compute_cloud', 'herdr_ssh']
+
 const QUIET_MARKER_RE = new RegExp(`^[\`*_]*${BOT_QUIET_MARKER}(?:[\`*_.!]*|[^\\s_]\\S{0,12})$`, 'u')
 const DATE_RE = /\b20\d{2}-\d{2}-\d{2}\b/
 const SKILL_CJK_PUNCT = '，。？！；：、（）【】「」『』《》〈〉“”‘’'
@@ -288,12 +301,18 @@ export function normalizeDispatchDefaults(raw) {
     : null
   const maxConcurrentWorkers = parseOptionalIntInRange(src.maxConcurrentWorkers, 1, MAX_CONCURRENT_WORKERS_CAP)
   const maxDispatchesPerRun = parseOptionalIntInRange(src.maxDispatchesPerRun, 1, MAX_DISPATCHES_PER_RUN_CAP)
+  const rawTarget = typeof src.executionTarget === 'string' ? src.executionTarget.trim() : ''
+  const executionTarget = EXECUTION_TARGET_VALUES.includes(rawTarget) ? rawTarget : null
+  const rawTargetHost = typeof src.targetHost === 'string' ? src.targetHost.trim().slice(0, 120) : ''
+  const targetHost = rawTargetHost || null
   return {
     useWorktree,
     branchPrefix,
     baseRef,
     maxConcurrentWorkers,
     maxDispatchesPerRun,
+    ...(executionTarget ? { executionTarget } : {}),
+    ...(targetHost ? { targetHost } : {}),
   }
 }
 
@@ -933,6 +952,14 @@ export function normalizeDispatchRecord(raw = {}) {
     ...(raw.useWorktree === true ? { useWorktree: true } : {}),
     ...(branchName ? { branchName } : {}),
     ...(baseRef ? { baseRef } : {}),
+    ...(typeof raw.executionTarget === 'string' && EXECUTION_TARGET_VALUES.includes(raw.executionTarget.trim())
+      ? { executionTarget: raw.executionTarget.trim() }
+      : {}),
+    ...(typeof raw.targetHost === 'string' && raw.targetHost.trim()
+      ? { targetHost: raw.targetHost.trim().slice(0, 120) }
+      : {}),
+    ...(raw.adopted === true ? { adopted: true } : {}),
+    ...(raw.adoptedAt != null ? { adoptedAt: parseOptionalTimestamp(raw.adoptedAt) } : {}),
     ...(workerTier ? { workerTier } : {}),
     ...(modelSelection ? { modelSelection } : {}),
     ...(raw.workerTierFallback === true ? { workerTierFallback: true } : {}),
@@ -2059,7 +2086,9 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
   parts.push(
     '',
     '## Operational Wiki & Procedures',
-    `- Desk Wiki root: \`${wikiRoot || `~/.dsh/fs/board/chief-of-staff/desks/${d.id}/wiki`}\` (isolated to desk \`${d.id}\`; start from \`index.md\`; use \`cos_wiki\` for safe indexed ingest/lint).`,
+    `- Desk Wiki root: \`${wikiRoot || `~/.dsh/fs/board/chief-of-staff/desks/${d.id}/wiki`}\` (isolated to desk \`${d.id}\`; start from \`index.md\`; use \`cos_wiki\` for safe indexed ingest/lint and \`action: "notes"\` / \`"synthesize_notes"\` to harvest worker notes).`,
+    '- Shared Worker Context: every dispatched worker receives read-only pointers to desk `wiki/` and a writable `worker-notes/` drop path. Synthesize accumulated worker notes into dated `wiki/` pages during retro or tidy-up.',
+    '- Event Subscriptions, Hybrid Execution, Consults & Desk Proposals: use `cos_subscribe` to propose event triggers (GitHub PR/CI/Issue, webhook, router event, Paseo trigger; owner approves in Needs You before activation); pass `executionTarget` (`local_worktree`, `local_direct`, `compute_cloud`, `herdr_ssh`) on `cos_dispatch` when remote/cloud capacity fits; use `cos_adopt_session` to adopt an existing conversation into this desk; `cos_desk_send` with `kind: "consult"` runs a non-interruptive read-only side chat on the peer desk; use `cos_propose_desk` to propose creating a new specialized desk for owner approval.',
     `- Cross-tool personal memory: when storing durable lessons into Nowledge Mem, include label \`cos:${d.id}\` to keep domain recall sharp.`,
     '- History rule: date every claim (`YYYY-MM-DD`); cite `repo@commit` for code facts; never write bare "currently/now"; supersede old entries without deleting history.',
     '- Built-in Retro procedure: on failed/frictional or sampled (1-in-5) tasks, first inspect the worker with `cos_worker_inspect` (only for inspectable sessions; if denied or unavailable, stop immediately, use the task summary or request human review, never switch workspace or chase logs), ingest lessons into `wiki/retros/` via `cos_wiki` (pass `dismissRetroSessionId` to close the retro candidate), and propose concrete environment improvements.',

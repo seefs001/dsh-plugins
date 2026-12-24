@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { attachSessionLifecycleBus, setBoundedMap } from './session-lifecycle.js'
 import {
@@ -8,6 +9,8 @@ import {
   AUTO_WAKE_MAX_CONSECUTIVE,
   AUTO_WAKE_POLICIES,
   BOT_QUIET_MARKER,
+  CONSULT_SENSITIVE_PATH_RE,
+  CONSULT_SIDECHAT_ALLOWED_TOOLS,
   DEFAULT_DESK_ID,
   DEFAULT_PROJECT_ID,
   DESK_COLORS,
@@ -22,6 +25,7 @@ import {
   DESK_MAIL_WAKE_PAIR_CAP,
   DESK_MAIL_WAKE_WINDOW_MS,
   DESK_SCOPES,
+  EXECUTION_TARGET_VALUES,
   LOOP_DENIED_TOOLS,
   LOOP_ID_RE,
   LOOP_MAX_DISPATCHES_CAP,
@@ -91,6 +95,8 @@ import {
   taskBelongsToDesk,
 } from './state.js'
 import { createCosStore } from './store.js'
+import { createCosExtensions } from './extensions.js'
+import { SUBSCRIPTION_ACTIONS, SUBSCRIPTION_SOURCES } from './subscriptions.js'
 
 export const name = 'chief-of-staff'
 export const inject = ['webServer', 'connection', 'sessionController', 'workingDirectory', 'systemPrompt']
@@ -110,6 +116,12 @@ export const SETTINGS_PATH = '/chief-of-staff/settings'
 export const ARTIFACT_PATH = '/chief-of-staff/artifact'
 export const ACTION_DISPLAYS_PATH = '/chief-of-staff/action-displays'
 export const TASK_ACTION_PATH = '/chief-of-staff/task-action'
+export const NEEDS_YOU_PATH = '/chief-of-staff/needs-you'
+export const SUBSCRIPTIONS_PATH = '/chief-of-staff/subscriptions'
+export const WEBHOOK_PATH = '/chief-of-staff/webhook'
+export const ADOPT_PATH = '/chief-of-staff/adopt'
+export const TEMPLATES_PATH = '/chief-of-staff/templates'
+export const CONSULT_CHATS_PATH = '/chief-of-staff/consult-chats'
 export const CHIEF_OF_STAFF_BRIDGE_KEY = Symbol.for('dsh-plugins.chief-of-staff.v1')
 
 const SOURCE_KIND = 'chief-of-staff'
@@ -129,6 +141,8 @@ const COS_TOOLS = new Set([
   'cos_artifact',
   'cos_worker_inspect',
   'cos_desk_send',
+  'cos_subscribe',
+  'cos_adopt_session',
 ])
 const MAX_BODY_BYTES = 128 * 1024
 const PROMPT_TIMEOUT_MS = 30_000
@@ -371,6 +385,28 @@ function parseDispatchDefaultsInput(raw, existing = null) {
         )
       }
       merged.maxDispatchesPerRun = n
+    }
+  }
+  if (raw.executionTarget !== undefined) {
+    if (raw.executionTarget === null || raw.executionTarget === '') {
+      delete merged.executionTarget
+    } else if (typeof raw.executionTarget !== 'string' || !EXECUTION_TARGET_VALUES.includes(raw.executionTarget.trim())) {
+      throw new CosHttpError(
+        `dispatchDefaults.executionTarget must be one of ${EXECUTION_TARGET_VALUES.join(', ')}`,
+        400,
+        'invalid_dispatch_defaults',
+      )
+    } else {
+      merged.executionTarget = raw.executionTarget.trim()
+    }
+  }
+  if (raw.targetHost !== undefined) {
+    if (raw.targetHost === null || raw.targetHost === '') {
+      delete merged.targetHost
+    } else if (typeof raw.targetHost !== 'string') {
+      throw new CosHttpError('dispatchDefaults.targetHost must be a string or null', 400, 'invalid_dispatch_defaults')
+    } else {
+      merged.targetHost = raw.targetHost.trim().slice(0, 120)
     }
   }
   return normalizeDispatchDefaults(merged)
@@ -1116,6 +1152,8 @@ export function apply(ctx) {
   let runtimeMetaRev = 0
   let cachedFullState = null
   let actionCardsAvailable = false
+  let extensions = null
+  let githubPollTimer = null
 
   const bumpRuntimeMetaRev = () => {
     runtimeMetaRev += 1
@@ -1410,6 +1448,11 @@ export function apply(ctx) {
     if (callerSessionId) {
       const byCaller = findDeskByActiveSession(registry, callerSessionId)
       if (byCaller) return byCaller
+      const consultMode = getActiveTurnMode(callerSessionId)
+      if (consultMode?.mode === 'consult-sidechat' && consultMode.deskId) {
+        const byConsult = registry.desks.find(d => d.id === consultMode.deskId)
+        if (byConsult) return byConsult
+      }
     }
     const projId = typeof opts.projectId === 'string' && opts.projectId.trim() ? opts.projectId.trim() : ''
     if (projId) {
@@ -1437,13 +1480,23 @@ export function apply(ctx) {
   }
 
   const buildDeskView = async (desk, boardState, runtimeSnap, allDispatches, { includeWiki = true, hostSchedules = null } = {}) => {
-    const [inbox, wikiIndex, deskSched] = await Promise.all([
+    const [inbox, wikiIndex, deskSched, subscriptions, workerNotes, consultChats] = await Promise.all([
       store.getInbox(desk.id),
       includeWiki ? store.readWikiIndex(desk.id, desk.name) : Promise.resolve(null),
       collectDeskSchedules(desk, hostSchedules),
+      extensions ? extensions.listSubscriptionsForDesk(desk.id).catch(() => []) : Promise.resolve([]),
+      store.getWorkerNotes(desk.id, { limit: 12 }).catch(() => []),
+      extensions ? extensions.listConsultChatsForDesk(desk.id).catch(() => []) : Promise.resolve([]),
     ])
     const visible = visibleWorkerInbox(desk.id, inbox, allDispatches)
     const buckets = collectOverviewBucketsForDesk(desk, registry, boardState, runtimeSnap, allDispatches, visible)
+    const needsYou = extensions
+      ? await extensions.getNeedsYouQueueForDesk(desk, buckets, boardState, subscriptions).catch(() => ({
+          active: [],
+          snoozed: [],
+          counts: { total: 0, snoozed: 0, grant_request: 0, decision: 0, pr_action: 0, fyi: 0 },
+        }))
+      : { active: [], snoozed: [], counts: { total: 0, snoozed: 0, grant_request: 0, decision: 0, pr_action: 0, fyi: 0 } }
     const decorateInboxForView = entry => {
       const isExternalBridge = entry.kind === 'paseo_event'
         || entry.kind === 'router_event'
@@ -1490,6 +1543,10 @@ export function apply(ctx) {
       ownerAlertCount,
       retroQueue,
       schedules: deskSched.items,
+      subscriptions,
+      needsYou,
+      workerNotes,
+      consultChats,
       loops: loopsView,
       autoShift: desk.autoShift,
       wiki: wikiIndex
@@ -1641,11 +1698,21 @@ export function apply(ctx) {
     const picked = (selectedDeskId && deskViews.find(v => v.desk.id === selectedDeskId))
       ?? deskViews.find(v => v.desk.id === registry.defaultDeskId)
       ?? deskViews[0]
+    const [executionTargets, templates] = extensions
+      ? await Promise.all([
+          extensions.getExecutionTargetsCatalog().catch(() => []),
+          extensions.listAllTemplates().catch(() => []),
+        ])
+      : [[], []]
+    const fleet = extensions ? extensions.buildFleetSummary(deskViews) : []
     return {
       boardConnected: Boolean(tb),
       registry,
       defaultDeskId: registry.defaultDeskId,
       desks: deskViews,
+      fleet,
+      templates,
+      executionTargets,
       totalOwnerAlertCount,
       allBoardProjects,
       allBoardStages,
@@ -3318,6 +3385,19 @@ export function apply(ctx) {
     cachedFullState = null
     bumpRuntimeMetaRev()
 
+    if (extensions && (kind === 'paseo_event' || kind === 'router_event')) {
+      void extensions.dispatchEventToMatchingSubscriptions({
+        source: kind === 'paseo_event' ? 'paseo_trigger' : 'router_event',
+        eventType: eventType || kind,
+        triggerName: trigger || '',
+        repo: projectSlug || '',
+        title: subject || summary,
+        summary,
+        body: body || summary,
+        dedupeKey: dedupeKey || savedEntry?.id,
+      }).catch(() => {})
+    }
+
     let wokeSessionId = null
     let activeDispatchGrant = null
     if (effectiveDelivery === 'wake_once') {
@@ -3505,6 +3585,41 @@ export function apply(ctx) {
     }
 
     const callerMode = getActiveTurnMode(callerSessionId)
+    if (kind === 'consult' && opts.delivery !== 'inbox' && extensions) {
+      const consultMailId = `mail_${randomUUID().slice(0, 12)}`
+      const sideResult = await extensions.runConsultSideChat({
+        fromDesk,
+        toDesk,
+        subject,
+        body,
+        refs,
+        hop,
+        threadId: threadId || consultMailId,
+        mailId: consultMailId,
+      })
+      return {
+        ok: true,
+        id: consultMailId,
+        toDeskName: toDesk.name,
+        fromDeskName: fromDesk.name,
+        fromDeskId: fromDesk.id,
+        toDeskId: toDesk.id,
+        kind,
+        subject,
+        hop,
+        threadId: threadId || consultMailId,
+        ...(replyToId ? { replyToId } : {}),
+        ...(refs ? { refs } : {}),
+        delivery: 'side_chat',
+        effectiveDelivery: 'side_chat',
+        interruptedTargetMainChat: false,
+        sideChatSessionId: sideResult.sideChatSessionId,
+        replyMailId: sideResult.replyMailId,
+        replyPreview: sideResult.replyPreview,
+        consult: sideResult.consult,
+        deduplicated: false,
+      }
+    }
     const res = await enqueueDeskEvent(toDesk.id, {
       kind: 'desk_mail',
       source: 'desk_mail',
@@ -4277,8 +4392,20 @@ export function apply(ctx) {
     const explicitIdemKey = typeof opts.idempotencyKey === 'string' ? opts.idempotencyKey.trim() : ''
     if (explicitIdemKey.length > 160) throw new CosHttpError('Idempotency key too long', 400, 'invalid_idempotency_key')
     const defaults = targetDesk.dispatchDefaults ?? normalizeDispatchDefaults({})
+    const execPlan = extensions
+      ? await extensions.resolveExecutionForDispatch({
+          desk: targetDesk,
+          requestedTarget: opts.executionTarget,
+          requestedHost: opts.targetHost,
+          requestedUseWorktree: typeof opts.useWorktree === 'boolean' ? opts.useWorktree : undefined,
+        })
+      : null
+    const effectiveExecutionTarget = execPlan?.executionTarget ?? (defaults.useWorktree ? 'local_worktree' : 'local_direct')
+    const effectiveTargetHost = execPlan?.targetHost ?? null
     const effectiveUseWorktree = (activeGrant && activeGrant.requireWorktree !== false)
-      || (typeof opts.useWorktree === 'boolean' ? opts.useWorktree : defaults.useWorktree === true)
+      || (typeof opts.useWorktree === 'boolean'
+        ? opts.useWorktree
+        : (execPlan ? execPlan.useWorktree : defaults.useWorktree === true))
     const explicitBranchName = cleanOptStr(opts.branchName, 128) || null
     const effectiveBaseRef = cleanOptStr(opts.baseRef, 128) || defaults.baseRef || null
     if (opts.roleId != null && (typeof opts.roleId !== 'string' || !opts.roleId.trim() || opts.roleId.trim().length > 128)) {
@@ -4663,7 +4790,16 @@ export function apply(ctx) {
         const overlapNotice = overlap.length
           ? 'Other workers have declared edits to these paths. Coordinate a single integrator before editing them: ' + JSON.stringify(overlap)
           : ''
-        const combinedBrief = [pointerBrief, loopGuardNote, overlapNotice].filter(Boolean).join('\n\n')
+        const sharedCtx = extensions
+          ? await extensions.prepareWorkerSharedContext({
+              desk: targetDesk,
+              taskId: effectiveTaskId,
+              identifier: matchedIdent,
+              title: matchedTask?.title || cleanTitle,
+              executionNote: execPlan?.executionNote || '',
+            }).catch(() => null)
+          : null
+        const combinedBrief = [pointerBrief, loopGuardNote, overlapNotice, sharedCtx?.block].filter(Boolean).join('\n\n')
         const metadata = {
           dispatchId, fingerprint, ...(idempotencyKeyHash ? { idempotencyKeyHash } : {}),
           taskId: effectiveTaskId, projectId: resolvedProjectId, deskId: targetDesk.id,
@@ -4773,6 +4909,8 @@ export function apply(ctx) {
             ...(roleId ? { roleId } : {}),
             ...(branchName ? { branchName } : {}),
             ...(baseRef ? { baseRef } : {}),
+            ...(effectiveExecutionTarget ? { executionTarget: effectiveExecutionTarget } : {}),
+            ...(effectiveTargetHost ? { targetHost: effectiveTargetHost } : {}),
             workerTier: resolvedWorkerModel.workerTier,
             ...(actualModel ? { modelSelection: actualModel } : {}),
             ...(resolvedWorkerModel.fallbackToDefault ? { workerTierFallback: true } : {}),
@@ -5568,6 +5706,28 @@ export function apply(ctx) {
       v: 1, kind: 'task', id: linkedTask, identifier: created.linked.identifier,
       title: created.linked.title, capturedAt: Date.now(),
     })
+    if (extensions) {
+      const normalizedOpts = normalizeDecisionOptions(opts.options)
+      await extensions.createNeedsYouItem(targetDesk.id, {
+        kind: 'decision',
+        title,
+        summary: cleanOptStr(opts.summary ?? opts.decisionPrompt, 600) || `Decision brief submitted (${artifactId})`,
+        options: normalizedOpts.map((opt, idx) => ({
+          id: opt.id ?? `opt_${idx + 1}`,
+          label: opt.label ?? String(opt),
+          ...(opt.description ? { summary: opt.description } : {}),
+          ...(idx === 0 && opts.recommendedOptionId == null ? { recommended: true } : {}),
+        })),
+        ...(opts.recommendedOptionId ? { recommendedOptionId: cleanOptStr(opts.recommendedOptionId, 48) } : {}),
+        refs: {
+          artifactId,
+          ...(linkedTask ? { taskId: linkedTask } : {}),
+          ...(created.linked?.identifier ? { identifier: created.linked.identifier } : {}),
+          ...(sessionId ? { sessionId } : {}),
+        },
+        sourceKey: `artifact:${artifactId}`,
+      }).catch(() => {})
+    }
     return {
       ok: true,
       deskId: targetDesk.id,
@@ -5586,12 +5746,23 @@ export function apply(ctx) {
   }
 
   const runReplyOnlyWikiLint = async desk => {
-    const wikiIndex = await store.readWikiIndex(desk.id, desk.name)
+    const [wikiIndex, pendingNotes] = await Promise.all([
+      store.readWikiIndex(desk.id, desk.name),
+      store.getWorkerNotes(desk.id, { limit: 12 }).catch(() => []),
+    ])
+    const notesBlock = pendingNotes.length > 0
+      ? [
+          '',
+          `Pending worker-notes to synthesize (${pendingNotes.length}):`,
+          ...pendingNotes.map(n => `- ${n.name}: ${n.title} — ${cleanSingleLine(n.preview, 200)}`),
+        ]
+      : []
     const prompt = [
       `You are running a tool-free (reply-only) Chief of Staff Wiki Tidy-up for desk "${desk.name}" (${desk.id}).`,
       'All inputs are provided below. Do NOT invoke any tools.',
       'Return ONLY a JSON object: {"ops":[{"op":"superseded"|"retire"|"update"|"add","line":1,"hash":"abcd","text":"...","note":"..."}]}',
       'Rules: never retire/remove lines tagged [keep]; never retire more than 25% of bullet lines; every added entry must include a YYYY-MM-DD date.',
+      ...notesBlock,
       '',
       'Current wiki/index.md (line#hash):',
       wikiIndex.numbered,
@@ -5603,6 +5774,7 @@ export function apply(ctx) {
       rev: wikiIndex.rev,
       cron: desk.nightlyTidyUp?.cron ?? staggeredNightlyCron(desk.id),
       numberedIndex: wikiIndex.numbered,
+      pendingWorkerNotes: pendingNotes,
       promptPreview: prompt,
     }
   }
@@ -6084,6 +6256,19 @@ export function apply(ctx) {
           reason: 'REPLY_ONLY: This turn runs without tools; respond directly without calling any tools.',
         }
       }
+      if (modeEntry?.mode === 'consult-sidechat') {
+        const args = exec.arguments ?? exec.args ?? {}
+        const toolAllowed = CONSULT_SIDECHAT_ALLOWED_TOOLS.has(exec.name)
+          && (exec.name !== 'cos_wiki' || ['index', 'read', 'notes'].includes(args.action))
+        const pathArg = String(args.path ?? args.page ?? args.file ?? '')
+        if (!toolAllowed || (pathArg && CONSULT_SENSITIVE_PATH_RE.test(pathArg))) {
+          return {
+            kind: 'deny',
+            reason: `CONSULT_SIDECHAT_READONLY: Tool "${exec.name}" or sensitive path is host-blocked in read-only peer consult side chats.`,
+          }
+        }
+        return next()
+      }
       const hasL2CosDispatchGrant = (
         modeEntry?.mode === 'auto-relay'
         || (modeEntry?.mode === 'loop' && modeEntry.loopMode === 'autonomy_l2')
@@ -6196,6 +6381,12 @@ export function apply(ctx) {
           useWorktree: { type: 'boolean', description: 'Launch worker in an isolated git worktree (defaults to desk dispatchDefaults.useWorktree).' },
           branchName: { type: 'string', description: 'Optional branch name when useWorktree is true (defaults to desk dispatchDefaults.branchPrefix if configured).' },
           baseRef: { type: 'string', description: 'Optional git base ref when useWorktree is true (defaults to desk dispatchDefaults.baseRef).' },
+          executionTarget: {
+            type: 'string',
+            enum: EXECUTION_TARGET_VALUES,
+            description: 'Optional execution target: local_worktree, local_direct, compute_cloud (when dsh-compute is active), or herdr_ssh (when dsh-herdr has SSH machines).',
+          },
+          targetHost: { type: 'string', maxLength: 120, description: 'Optional remote host id/label when executionTarget is compute_cloud or herdr_ssh.' },
           force: { type: 'boolean', description: 'Override unmet prerequisite dependencies (unmet_dependencies) and dispatch anyway.' },
           allowDuplicate: { type: 'boolean', description: 'Allow dispatching another worker even when this task already has an active worker.' },
           idempotencyKey: { type: 'string', maxLength: 160, description: 'Optional desk-scoped retry key (60s window). Reuse only for the same task and parameters. Use a new key for intentional repeat work.' },
@@ -6349,7 +6540,7 @@ export function apply(ctx) {
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['index', 'read', 'ingest', 'lint_preview', 'apply_tidy_up'] },
+          action: { type: 'string', enum: ['index', 'read', 'ingest', 'lint_preview', 'apply_tidy_up', 'notes', 'synthesize_notes'] },
           page: { type: 'string', description: 'Relative markdown path under desk wiki/ (e.g. decisions/architecture.md).' },
           title: { type: 'string' },
           claim: { type: 'string' },
@@ -6360,6 +6551,7 @@ export function apply(ctx) {
           dismissRetroSessionId: { type: 'string', description: 'Optional worker sessionId whose retro_candidate entry should be dismissed when ingesting into retros/.' },
           expectedRev: { type: 'string' },
           ops: { type: 'array', items: { type: 'object' } },
+          fileNames: { type: 'array', items: { type: 'string' }, description: 'Worker note filenames to archive after synthesizing into wiki (for action=synthesize_notes).' },
         },
         required: ['action'],
         additionalProperties: false,
@@ -6382,6 +6574,19 @@ export function apply(ctx) {
             return runReplyOnlyWikiLint(desk)
           case 'apply_tidy_up':
             return store.applyWikiTidyUp(desk.id, { expectedRev: args.expectedRev, ops: args.ops })
+          case 'notes':
+            return {
+              ok: true,
+              deskId: desk.id,
+              workerNotesDir: store.deskWorkerNotesDir(desk.id),
+              notes: await store.getWorkerNotes(desk.id, { limit: 20 }),
+            }
+          case 'synthesize_notes':
+            return {
+              ok: true,
+              deskId: desk.id,
+              ...(await store.archiveWorkerNotes(desk.id, args.fileNames ?? [])),
+            }
           default:
             throw new Error(`Unknown cos_wiki action: ${args?.action}`)
         }
@@ -6486,6 +6691,100 @@ export function apply(ctx) {
         }
       },
     }), 'chief-of-staff: cos_desk_send tool')
+
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: 'cos_subscribe',
+      host: 'independent',
+      description: 'List, propose, pause, or remove event subscriptions (GitHub PR/CI/Issue, inbound webhook, router event, Paseo trigger) for the current Chief of Staff desk. Newly proposed subscriptions wait in Needs You for owner approval before activating.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'propose', 'pause', 'remove'] },
+          subscriptionId: { type: 'string' },
+          name: { type: 'string', maxLength: 100 },
+          source: { type: 'string', enum: SUBSCRIPTION_SOURCES },
+          deliveryAction: { type: 'string', enum: SUBSCRIPTION_ACTIONS },
+          filter: {
+            type: 'object',
+            properties: {
+              repo: { type: 'string' },
+              branch: { type: 'string' },
+              triggerName: { type: 'string' },
+              eventTypes: { type: 'array', items: { type: 'string' } },
+              labels: { type: 'array', items: { type: 'string' } },
+              containsText: { type: 'string' },
+              onlyFailing: { type: 'boolean' },
+            },
+            additionalProperties: false,
+          },
+          instruction: { type: 'string', maxLength: 1000 },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
+        return extensions.manageSubscription(args ?? {}, sid, { ownerInitiated: false })
+      },
+    }), 'chief-of-staff: cos_subscribe tool')
+
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: 'cos_adopt_session',
+      host: 'independent',
+      description: 'Adopt an existing standalone DSH conversation into the current Chief of Staff desk dispatches and task board without restarting context.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Existing DSH conversation session id to adopt.' },
+          taskId: { type: 'string', description: 'Optional existing task id or identifier to link.' },
+          title: { type: 'string', description: 'Optional task title when creating a board card.' },
+          projectId: { type: 'string' },
+          note: { type: 'string', maxLength: 1000 },
+        },
+        required: ['sessionId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
+        return extensions.adoptSessionIntoDesk(args ?? {}, sid)
+      },
+    }), 'chief-of-staff: cos_adopt_session tool')
+
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: 'cos_propose_desk',
+      host: 'independent',
+      description: 'Propose creating a new specialized Chief of Staff desk (optionally from a template) when recurring work warrants its own coordinator. Submits a grant_request card in Needs You for owner approval.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', maxLength: 80 },
+          scope: { type: 'string', enum: DESK_SCOPES },
+          templateId: { type: 'string', maxLength: 48 },
+          focusPrompt: { type: 'string', maxLength: 4000 },
+          projectIds: { type: 'array', items: { type: 'string' } },
+          cwd: { type: 'string', maxLength: 240 },
+          reason: { type: 'string', maxLength: 600 },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const sid = exec?.agent?.session?.id ?? exec?.agent?.id ?? null
+        return extensions.proposeDesk(args ?? {}, sid)
+      },
+    }), 'chief-of-staff: cos_propose_desk tool')
   })
 
   const actionDesk = (deskId, sid) => {
@@ -8022,6 +8321,209 @@ export function apply(ctx) {
     },
   }), `chief-of-staff: POST ${TASK_ACTION_PATH}`)
 
+  extensions = createCosExtensions({
+    ctx,
+    store,
+    CosHttpError,
+    getRegistry: () => registry,
+    setRegistry: next => { registry = next },
+    getTaskBoard,
+    ensureReady,
+    resolveTargetDesk,
+    enqueueDeskEvent,
+    handleDesksOp: handleDesksAction,
+    invalidateStateCache: () => {
+      cachedFullState = null
+      bumpRuntimeMetaRev()
+    },
+    setTurnMode: (sid, info) => {
+      setActiveTurnMode(sid, info.mode, info.deskId)
+    },
+    clearTurnMode: sid => {
+      if (sid) activeTurnMode.delete(sid)
+    },
+    extractLastAssistantText,
+    dshHome: process.env.DSH_HOME || join(homedir(), '.dsh'),
+  })
+
+  githubPollTimer = setInterval(() => {
+    if (closed) return
+    void extensions.pollGithubSubscriptions().catch(() => {})
+  }, 60_000)
+  githubPollTimer.unref?.()
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: NEEDS_YOU_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method === 'GET') {
+        try {
+          await ensureReady()
+          const url = new URL(req.url || NEEDS_YOU_PATH, 'http://localhost')
+          const desk = resolveTargetDesk({ deskId: url.searchParams.get('deskId') || undefined }, null)
+          const tb = getTaskBoard()
+          const [boardState, runtimeSnap, allDispatches, subs] = await Promise.all([
+            tb ? tb.getState().catch(() => null) : Promise.resolve(null),
+            tb ? tb.getRuntimeSnapshot().catch(() => null) : Promise.resolve(null),
+            store.getAllDispatches(registry),
+            extensions.listSubscriptionsForDesk(desk.id),
+          ])
+          const inbox = await store.getInbox(desk.id)
+          const buckets = collectOverviewBucketsForDesk(desk, registry, boardState, runtimeSnap, allDispatches, inbox)
+          const queue = await extensions.getNeedsYouQueueForDesk(desk, buckets, boardState, subs)
+          return sendJson(res, 200, { ok: true, deskId: desk.id, ...queue })
+        } catch (err) {
+          return sendError(res, err, 400)
+        }
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'GET or POST only' }, { allow: 'GET, POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        const result = await extensions.actOnNeedsYou(body)
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: ${NEEDS_YOU_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: SUBSCRIPTIONS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method === 'GET') {
+        try {
+          await ensureReady()
+          const url = new URL(req.url || SUBSCRIPTIONS_PATH, 'http://localhost')
+          const desk = resolveTargetDesk({ deskId: url.searchParams.get('deskId') || undefined }, null)
+          const subscriptions = await extensions.listSubscriptionsForDesk(desk.id)
+          return sendJson(res, 200, { ok: true, deskId: desk.id, subscriptions })
+        } catch (err) {
+          return sendError(res, err, 400)
+        }
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'GET or POST only' }, { allow: 'GET, POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        const result = await extensions.manageSubscription(body, null, { ownerInitiated: true })
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: ${SUBSCRIPTIONS_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: WEBHOOK_PATH,
+    handler: async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        const url = new URL(req.url || WEBHOOK_PATH, 'http://localhost')
+        const deskId = url.searchParams.get('deskId') || body.deskId || ''
+        const subscriptionId = url.searchParams.get('subscriptionId') || body.subscriptionId || ''
+        const headerToken = req.headers?.['x-cos-token']
+        const token = (typeof headerToken === 'string' && headerToken.trim())
+          || url.searchParams.get('token')
+          || ''
+        const result = await extensions.handleInboundWebhook({
+          deskId,
+          subscriptionId,
+          token,
+          payload: body,
+        })
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: POST ${WEBHOOK_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ADOPT_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        const result = await extensions.adoptSessionIntoDesk(body, null)
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: POST ${ADOPT_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: TEMPLATES_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method === 'GET') {
+        try {
+          await ensureReady()
+          const templates = await extensions.listAllTemplates()
+          return sendJson(res, 200, { ok: true, templates })
+        } catch (err) {
+          return sendError(res, err, 400)
+        }
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'GET or POST only' }, { allow: 'GET, POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        const action = cleanOptStr(body.action, 40)
+        let result
+        if (action === 'create_desk') result = await extensions.createDeskFromTemplate(body)
+        else if (action === 'export_desk') result = await extensions.exportDeskAsTemplate(body)
+        else if (action === 'delete') result = await extensions.deleteCustomTemplate(body.templateId ?? body.id)
+        else if (action === 'propose_desk') result = await extensions.proposeDesk(body, null)
+        else throw new CosHttpError(`Unsupported templates action "${action}"`, 400, 'unsupported_action')
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: ${TEMPLATES_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: CONSULT_CHATS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method === 'GET') {
+        try {
+          await ensureReady()
+          const url = new URL(req.url || CONSULT_CHATS_PATH, 'http://localhost')
+          const desk = resolveTargetDesk({ deskId: url.searchParams.get('deskId') || undefined }, null)
+          const consultChats = await extensions.listConsultChatsForDesk(desk.id)
+          return sendJson(res, 200, { ok: true, deskId: desk.id, consultChats })
+        } catch (err) {
+          return sendError(res, err, 400)
+        }
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'GET or POST only' }, { allow: 'GET, POST' })
+      const body = await readJsonBody(req, res)
+      if (!body) return
+      try {
+        const desk = resolveTargetDesk(body, null)
+        if (body.action !== 'archive') throw new CosHttpError('Only archive action is supported', 400, 'unsupported_action')
+        const result = await extensions.archiveConsultChat(desk.id, cleanOptStr(body.consultId ?? body.id, 80))
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendError(res, err, 400)
+      }
+    },
+  }), `chief-of-staff: ${CONSULT_CHATS_PATH}`)
+
   const proposeActionCard = async (opts = {}, callerSessionId = null) => {
     await ensureReady()
     const firstAction = Array.isArray(opts.actions) ? opts.actions[0] : null
@@ -8180,6 +8682,21 @@ export function apply(ctx) {
     deleteLoop(opts = {}, callerSessionId = null) {
       return deleteDeskLoop(opts, callerSessionId)
     },
+    actOnNeedsYou(opts = {}) {
+      return extensions.actOnNeedsYou(opts)
+    },
+    manageSubscription(opts = {}, callerSessionId = null, flags = {}) {
+      return extensions.manageSubscription(opts, callerSessionId, flags)
+    },
+    adoptSession(opts = {}, callerSessionId = null) {
+      return extensions.adoptSessionIntoDesk(opts, callerSessionId)
+    },
+    listTemplates() {
+      return extensions.listAllTemplates()
+    },
+    proposeDesk(opts = {}, callerSessionId = null) {
+      return extensions.proposeDesk(opts, callerSessionId)
+    },
   }
   if (typeof ctx.provide === 'function') {
     ctx.provide('chiefOfStaff', chiefOfStaffService)
@@ -8194,6 +8711,10 @@ export function apply(ctx) {
   ctx.effect(() => () => {
     closed = true
     cachedFullState = null
+    if (githubPollTimer) {
+      clearInterval(githubPollTimer)
+      githubPollTimer = null
+    }
     lifecycle.dispose()
     for (const timer of autoRelayTimersByDesk.values()) {
       clearTimeout(timer)
