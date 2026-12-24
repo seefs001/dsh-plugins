@@ -107,7 +107,6 @@ window.__ModuleLoader__.load({
       sessionUnbound: 'Unbound terminal from chat',
       sessionPanelEmpty: 'No terminals linked to this session.',
       newBoundShell: 'New terminal for chat',
-      sessionPanelOfflineStart: 'Herdr offline · Open to start',
       sessionPanelOfflineOpen: 'Herdr offline · Open to reconnect',
       sectionBound: 'Linked',
       sectionNearby: 'Workspace',
@@ -203,7 +202,6 @@ window.__ModuleLoader__.load({
       sessionUnbound: '已取消会话关联',
       sessionPanelEmpty: '当前会话暂无关联终端。',
       newBoundShell: '为当前会话新建终端',
-      sessionPanelOfflineStart: 'Herdr 未启动 · 点击打开',
       sessionPanelOfflineOpen: 'Herdr 已断开 · 点击打开',
       sectionBound: '已关联',
       sectionNearby: '同目录',
@@ -2301,6 +2299,7 @@ window.__ModuleLoader__.load({
 
         function SessionPanelActions({ sessionId }) {
           const { count, warn } = useSnap(s => {
+            if (s.coreStatus !== 'ready') return { count: 0, warn: false }
             let c = 0
             let w = false
             for (const term of s.liveTerminals) {
@@ -2329,6 +2328,11 @@ window.__ModuleLoader__.load({
             if (!sessionId || !inputActions) return undefined
             return store.registerInputActions(sessionId, inputActions)
           }, [sessionId, inputActions])
+          React.useEffect(() => {
+            store.probeIfIdle()
+          }, [sessionId])
+
+          if (snap.coreStatus !== 'ready') return null
 
           const bound = []
           const nearby = []
@@ -2341,7 +2345,7 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const canLaunch = snap.isReady || (snap.bridgeStatus === 'idle' && snap.coreStatus === 'ready')
+          const canLaunch = snap.isReady || snap.bridgeStatus === 'idle' || snap.bridgeStatus === 'connecting'
 
           const startBound = () => {
             if (!canLaunch) { store.openInStage(null); return }
@@ -2423,9 +2427,7 @@ window.__ModuleLoader__.load({
             h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
               canLaunch ? h(IconPlusOutlineRegular, { size: 14 }) : h(IconWarningTriangleOutlineRegular, { size: 14 })),
             h('span', { 'data-row-part': 'content' },
-              canLaunch
-                ? t('newBoundShell')
-                : (snap.bridgeStatus === 'open' || snap.bridgeStatus === 'idle' ? t('sessionPanelOfflineStart') : t('sessionPanelOfflineOpen'))))))
+              canLaunch ? t('newBoundShell') : t('sessionPanelOfflineOpen')))))
         }
 
         const regSlot = (name, opts, comp) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, comp))
