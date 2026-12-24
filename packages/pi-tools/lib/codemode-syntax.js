@@ -20,6 +20,8 @@ export const CODEMODE_STRING_GUIDANCE = [
 ].join('\n')
 
 const NODE_GLOBAL_REFERENCE_RE = /^Script error:\nReferenceError:\s*(?:require|module|exports|process|Buffer|__dirname|__filename|setTimeout|setInterval|clearTimeout|clearInterval|fetch|fs|path|os)\s+is not defined/m
+const SANDBOX_IMPORT_TYPEERROR_RE = /^Script error:\nTypeError:\s*Cannot import\b/m
+const REGEX_SYNTAX_ERROR_RE = /^Script error:\nSyntaxError:\s*Invalid regular expression\b/m
 const TDZ_GLOBAL_SHADOW_RE = /^Script error:\nReferenceError:\s*(?:Cannot access '([A-Za-z_$][A-Za-z0-9_$]*)' before initialization|([A-Za-z_$][A-Za-z0-9_$]*) is not initialized)/m
 const CODEMODE_GLOBALS = new Set([
   'api', 'tools', 'console', 'store', 'load', 'text', 'image', 'exit',
@@ -98,6 +100,14 @@ function isLikelyTruncatedTemplate(code, errorText) {
   return !/[;})\]]$/.test(trimmed)
 }
 
+function regexEscapeHint(errorText, errorLine) {
+  if (!REGEX_SYNTAX_ERROR_RE.test(errorText)) return ''
+  if (/\\\\[()[\]/]/.test(errorText) || /\\\\[()[\]/]/.test(errorLine) || errorText.includes('Unterminated group')) {
+    return 'Inside a JavaScript /.../ regex literal, escape metacharacters once (for example /\\(/, not /\\\\(/; double-escaping turns \\\\ into a literal backslash and leaves ( unclosed), or pass a string to new RegExp(...). '
+  }
+  return ''
+}
+
 function templateBacktickHint(code, errorLine) {
   if (typeof code !== 'string' || !code.includes('`')) return ''
   if (code.includes('String.raw`')) {
@@ -126,7 +136,7 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
       result,
       'Codemode JSON parse recovery\n'
         + 'JSON.parse() failed on runtime data rather than JavaScript source syntax. '
-        + 'Tool results may be plain text, truncated with a header/footer, or partially sliced via offset/limit. A “Script completed” transcript is display text, not JSON. Use structuredContent when available; samples are previews, not the full value. '
+        + 'Tool results may be plain text, truncated with a header/footer (tools.read truncates at 50 KB or 2000 lines with a trailing [...] notice, even when a file is under 50 KB), or partially sliced via offset/limit. A “Script completed” transcript is display text, not JSON. Use structuredContent when available; samples are previews, not the full value. '
         + 'Inspect the actual prefix (for example text(raw.slice(0, 300))) or read the complete file/output before calling JSON.parse().',
     )
   }
@@ -144,17 +154,17 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
   }
 
   const zeroCalls = attemptedCalls === 0 && result.details?.calls?.length === 0
+  if (zeroCalls && (NODE_GLOBAL_REFERENCE_RE.test(error.text) || SANDBOX_IMPORT_TYPEERROR_RE.test(error.text))) {
+    return appendGuidance(
+      result,
+      'Codemode sandbox environment recovery\n'
+        + 'No nested tool calls were made. MoeJS codemode is a pure JavaScript sandbox with no Node or Web APIs (no require, import, fs, path, os, process, Buffer, fetch, or timers). '
+        + 'Use await tools.read, tools.ls, tools.find, tools.grep, tools.edit, tools.write, or tools.bash for all I/O '
+        + '(read/ls/find/grep/edit/write resolve to strings; bash resolves to { output, exit_code, truncated, full_output_path? }, not .stdout). '
+        + 'Correct the cause before resubmitting codemode; do not repeat unchanged code, enable tools, or change permissions.',
+    )
+  }
   if (zeroCalls && /^Script error:\n(?:SyntaxError|ReferenceError):/m.test(error.text)) {
-    if (NODE_GLOBAL_REFERENCE_RE.test(error.text)) {
-      return appendGuidance(
-        result,
-        'Codemode sandbox environment recovery\n'
-          + 'No nested tool calls were made. MoeJS codemode is a pure JavaScript sandbox with no Node or Web APIs (no require, import, fs, path, os, process, Buffer, fetch, or timers). '
-          + 'Use await tools.read, tools.ls, tools.find, tools.grep, tools.edit, tools.write, or tools.bash for all I/O '
-          + '(read/ls/find/grep/edit/write resolve to strings; bash resolves to { output, exit_code, truncated, full_output_path? }, not .stdout). '
-          + 'Correct the cause before resubmitting codemode; do not repeat unchanged code, enable tools, or change permissions.',
-      )
-    }
     const tdzMatch = TDZ_GLOBAL_SHADOW_RE.exec(error.text)
     const shadowedName = tdzMatch?.[1] ?? tdzMatch?.[2]
     if (shadowedName && CODEMODE_GLOBALS.has(shadowedName)) {
@@ -196,13 +206,14 @@ export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code 
       ? formatSourceExcerpt(code, lineNo, colNo)
       : ''
     const backtickHint = !reference ? templateBacktickHint(code, errorLine) : ''
+    const regexHint = !reference ? regexEscapeHint(error.text, errorLine) : ''
     return appendGuidance(
       result,
       (reference ? 'Codemode JavaScript reference recovery\n' : 'Codemode JavaScript syntax recovery\n')
         + 'No nested tool calls were made. '
         + (reference
           ? 'Check undeclared JavaScript names. If ${...} was intended as literal tool input, prevent JavaScript interpolation; String.raw still evaluates it. '
-          : `${excerpt}${backtickHint}Use the reported location to correct the JavaScript source. `)
+          : `${excerpt}${backtickHint}${regexHint}Use the reported location to correct the JavaScript source. `)
         + 'Correct the cause before resubmitting codemode with its existing input; do not repeat unchanged code, enable tools, or change permissions.\n\n'
         + CODEMODE_STRING_GUIDANCE,
     )

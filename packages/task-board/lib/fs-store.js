@@ -3491,7 +3491,7 @@ export function createBoardFsStore({
       const [dir, name, ...extra] = path.split('/')
       if (!name || extra.length || !(
         (dir === 'tasks' && (TASK_MD_RE.test(name) || TASK_NOTES_RE.test(name)))
-        || (dir === 'sessions' && SESSION_JSON_RE.test(name))
+        || (dir === 'sessions' && SESSION_JSON_RE.test(name) && !name.endsWith('.error.json'))
         || (dir === 'routines' && ROUTINE_MD_RE.test(name) && !name.endsWith('.conflict.md'))
         || (dir === 'schema' && ['projects.yaml', 'stages.yaml', 'labels.yaml', 'settings.yaml', 'assets.json'].includes(name))
       )) throw new Error('Invalid pending board path')
@@ -4445,6 +4445,7 @@ export function createBoardFsStore({
     const sessionLinks = {}
     const sessEntries = await readdir(sessDir, { withFileTypes: true })
     for (const entry of sessEntries) {
+      if (entry.name.endsWith('.error.json') || entry.name.endsWith('.conflict.md')) continue
       const sessMatch = SESSION_JSON_RE.exec(entry.name)
       if (!sessMatch) continue
       try {

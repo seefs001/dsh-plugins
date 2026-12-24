@@ -67,7 +67,11 @@ export function withToolNameGuidance(result, callable) {
   if (match) {
     const matches = matchingNames(match[1], callable)
     let text
-    if (matches.length) {
+    if (match[1] === 'tool_search') {
+      text = 'tool_search is a top-level tool, not a property on tools inside codemode. Use await api({ query: "..." }) or searchTools("...") inside codemode.'
+    } else if (match[1] === 'codemode') {
+      text = 'Already inside codemode; call await tools.<name>(args) directly.'
+    } else if (matches.length) {
       text = `Available tool names: ${matches.map(toolAccessor).join(', ')}`
     } else {
       if (!/^mcp[._]/iu.test(match[1])) return result

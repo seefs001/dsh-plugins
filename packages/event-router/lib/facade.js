@@ -512,7 +512,7 @@ export function createFacade(ctx, router) {
     const kind = cleanStr(args.kind).toLowerCase()
     const ref = cleanStr(args.ref)
     const rawLimit = args.eventLimit
-    const eventLimit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+    const eventLimit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit >= 0
       ? Math.min(MAX_EVENT_LIMIT, Math.trunc(rawLimit))
       : DEFAULT_EVENT_LIMIT
     if (!ref) {
@@ -522,7 +522,7 @@ export function createFacade(ctx, router) {
       return { ok: false, error: 'invalid_ref', message: 'Expected a bare artifact ID', redacted: true }
     }
     const { taskBoard, artifacts } = resolveBridges(ctx)
-    const recentEvents = router.getRecentEvents({ ref, limit: eventLimit })
+    const recentEvents = eventLimit === 0 ? [] : router.getRecentEvents({ ref, limit: eventLimit })
 
     if (kind === 'task') {
       if (typeof taskBoard?.getState !== 'function') {
@@ -1495,7 +1495,7 @@ export function createFacade(ctx, router) {
         properties: {
           kind: { type: 'string', enum: ['task', 'session', 'artifact', 'run', 'terminal'], description: 'Entity kind to inspect.' },
           ref: { type: 'string', description: 'Entity ID, task identifier (e.g. DP-108), session ID, bare artifact ID, run ID, or terminal address.' },
-          eventLimit: { type: 'number', minimum: 1, maximum: 50, description: 'Maximum number of recent router events to return (default 15).' },
+          eventLimit: { type: 'number', minimum: 0, maximum: 50, description: 'Maximum number of recent router events to return (default 15; pass 0 to omit recent events).' },
         },
         required: ['kind', 'ref'],
         additionalProperties: false,
