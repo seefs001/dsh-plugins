@@ -40,6 +40,8 @@
                     })()
           - id: pi-tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              catalogDescriptionMaxLength: 200
           - id: pi-time-context
             name: '@deepseek-ai/dsh-time-context'
           - id: pi-jobs
@@ -141,21 +143,19 @@
               # High-frequency global tools kept in top-level declarations; all other auto-discovered
               # global plugin tools inherit globalExposure: codemode with live one-line summaries.
               globalTools:
-                - grok_search
-                - openai_search
                 - spawn_agent
                 - interrupt_agent
-                - session_search
-                - session_event_search
-                - session_event_read
-                - session_event_trace
-                - session_trace
-                - enter_worktree
-                - exit_worktree
               # Scoped or opt-in tools deferred into codemode even when enabled.
               codemodeTools:
                 - plugin_manager
                 - plugin_market
+                - cordis_inspect
+                - web_fetch
+                - list_subagent_models
+                - job_list
+                - job_output
+                - job_kill
+                - wait_agent
                 - board_read
                 - board_write
                 - roles

@@ -140,6 +140,12 @@ export function createDefinitions(cwd, operations, names = Object.keys(factories
       const path = { ...properties.path, description: `Search root (default: cwd). ${FIND_PATH_GUIDE}` }
       return { ...tool, parameters: { ...tool.parameters, properties: { ...properties, path } } }
     }
+    if (name === 'write') {
+      return {
+        ...tool,
+        description: `${tool.description} Prefer edit for existing files and a short bash script for large generated/boilerplate files (>150 lines) to avoid slow full-file streaming.`,
+      }
+    }
     if (name !== 'bash') return tool
     const status = {
       expectedProbe: { type: 'boolean', description: 'Set true when a non-zero exit is an expected probe result.' },

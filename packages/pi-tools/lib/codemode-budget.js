@@ -16,7 +16,7 @@ const HOST_DESCRIPTION = [
   CODEMODE_DESCRIPTION
     .replace('Before first use,', 'For unfamiliar tools,')
     .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`),
-  'Use `Promise.allSettled` for independent reads so one missing path cannot abort the batch. Filter `r.status === "fulfilled" ? r.value : String(r.reason)` before output. Unfinished calls are cancelled on exit.',
+  'Use direct tools for a single read/edit/bash call; use codemode when batching 2+ calls or filtering large output. Use `Promise.allSettled` for independent reads so one missing path cannot abort the batch. Filter `r.status === "fulfilled" ? r.value : String(r.reason)` before output. Unfinished calls are cancelled on exit.',
   `MoeJS: tools.read truncates at 50 KB / 2000 lines with a trailing [...] notice (never JSON.parse >50 KB or >2000-line files via tools.read; filter with tools.bash). Batch text shares ~${TEXT_BUDGET} chars by default; overflow links to a file. Only successful scripts commit store() writes. load(key) returns undefined on a miss. store(): ${MAX_STORE_VALUE_CHARS} JSON chars/value, ${MAX_STORE_TOTAL_CHARS} chars total including keys. Use session scratch for larger data.`,
   'Helpers (including ALL_TOOLS, searchTools, describeTool, describeNamespace) are globals, not tools. Missing tools throw even with `?.`; check `"name" in tools` first.',
 ].join('\n')
