@@ -149,39 +149,80 @@ export async function discoverExecutionTargets({ ctx, dshHome }) {
     { id: 'local_direct', kind: 'local_direct', label: 'Local Direct Workspace', available: true, hosts: [] },
   ]
 
-  const cloudHosts = []
+  const policySvc = ctx?.get?.('execHostPolicy')
+  const canBindExecHost = typeof policySvc?.setAllowedHosts === 'function'
+    && typeof policySvc?.setCurrentHost === 'function'
+    && typeof policySvc?.currentHost === 'function'
+
+  const execHostEntries = []
+  const execHostById = new Map()
   try {
     const execHostsSvc = ctx?.get?.('execHosts')
     const listed = typeof execHostsSvc?.list === 'function'
       ? await Promise.resolve(execHostsSvc.list())
       : (Array.isArray(execHostsSvc?.hosts) ? execHostsSvc.hosts : [])
     for (const host of Array.isArray(listed) ? listed : []) {
-      const hostId = cleanStr(host?.id ?? host?.hostId, 120)
-      if (!hostId || hostId === 'local') continue
-      cloudHosts.push({
+      const hostId = cleanStr(host?.handle ?? host?.id ?? host?.hostId, 120)
+      if (!hostId || hostId === 'local' || execHostById.has(hostId)) continue
+      const label = cleanStr(host?.displayName ?? host?.label ?? host?.name ?? hostId, 120)
+      const rawProvider = cleanStr(host?.provider ?? host?.kind ?? '', 48).toLowerCase()
+      const isSshHost = rawProvider === 'ssh'
+        || hostId.startsWith('ssh:')
+        || hostId.startsWith('ssh-')
+      const provider = rawProvider || (hostId.startsWith('compute-') ? 'compute' : (isSshHost ? 'ssh' : 'exec-host'))
+      const entry = {
         id: hostId,
-        label: cleanStr(host?.label ?? host?.name ?? hostId, 120),
-        provider: cleanStr(host?.provider ?? host?.kind ?? 'remote', 48),
-      })
+        handle: hostId,
+        label,
+        provider,
+        isSshHost,
+        bindable: canBindExecHost,
+        execHostHandle: hostId,
+        bindingMode: canBindExecHost ? 'exec_host' : 'unmanaged',
+      }
+      execHostById.set(hostId, entry)
+      execHostEntries.push(entry)
     }
   } catch {}
+
+  const cloudHosts = []
+  const seenCloud = new Set()
+  for (const entry of execHostEntries) {
+    if (entry.isSshHost) continue
+    seenCloud.add(entry.id)
+    cloudHosts.push({
+      id: entry.id,
+      handle: entry.handle,
+      label: entry.label,
+      provider: entry.provider,
+      bindable: entry.bindable,
+      execHostHandle: entry.execHostHandle,
+      bindingMode: entry.bindingMode,
+    })
+  }
 
   try {
     const wsReg = ctx?.get?.('workspaceRegistry')
     const envs = wsReg?.environments && typeof wsReg.environments.list === 'function'
       ? wsReg.environments.list()
       : []
-    const seen = new Set(cloudHosts.map(h => h.id))
     for (const env of Array.isArray(envs) ? envs : []) {
       const envId = cleanStr(env?.id, 120)
       const hostId = cleanStr(env?.execHostId ?? env?.hostId, 120)
-      if (!hostId || hostId === 'local' || seen.has(hostId)) continue
-      seen.add(hostId)
+      if (!hostId || hostId === 'local' || seenCloud.has(hostId)) continue
+      const registered = execHostById.get(hostId)
+      if (registered?.isSshHost) continue
+      seenCloud.add(hostId)
+      const bindable = Boolean(registered?.bindable)
       cloudHosts.push({
         id: hostId,
+        handle: registered?.handle ?? hostId,
         environmentId: envId || null,
-        label: cleanStr(env?.name ?? hostId, 120),
-        provider: 'exec-host',
+        label: cleanStr(env?.name ?? registered?.label ?? hostId, 120),
+        provider: registered?.provider ?? 'exec-host',
+        bindable,
+        execHostHandle: bindable ? registered.handle : null,
+        bindingMode: bindable ? 'exec_host' : 'unmanaged',
       })
     }
   } catch {}
@@ -190,11 +231,25 @@ export async function discoverExecutionTargets({ ctx, dshHome }) {
     id: 'compute_cloud',
     kind: 'compute_cloud',
     label: 'Cloud Sandbox (dsh-compute)',
-    available: cloudHosts.length > 0,
+    available: cloudHosts.some(h => h.bindable),
+    bindable: canBindExecHost && cloudHosts.some(h => h.bindable),
     hosts: cloudHosts,
   })
 
+  const matchExecHostForSsh = (addr, label) => {
+    const candidates = [addr, label, `ssh:${addr}`, `ssh-${addr}`]
+      .filter(Boolean)
+      .map(s => s.toLowerCase())
+    for (const entry of execHostEntries) {
+      const idLow = entry.id.toLowerCase()
+      const labelLow = entry.label.toLowerCase()
+      if (candidates.includes(idLow) || candidates.includes(labelLow)) return entry
+    }
+    return null
+  }
+
   const sshHosts = []
+  const seenSsh = new Set()
   if (dshHome) {
     try {
       const raw = await readFile(join(dshHome, 'ro', 'herdr', 'machines.json'), 'utf8')
@@ -202,14 +257,35 @@ export async function discoverExecutionTargets({ ctx, dshHome }) {
       const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.machines) ? parsed.machines : [])
       for (const m of list) {
         const addr = cleanStr(m?.addr ?? m?.host ?? m?.id ?? m?.name, 120)
-        if (!addr) continue
+        if (!addr || seenSsh.has(addr)) continue
+        seenSsh.add(addr)
+        const label = cleanStr(m?.label ?? m?.name ?? addr, 120)
+        const matchedExec = matchExecHostForSsh(addr, label)
+        const bindable = Boolean(matchedExec?.bindable)
         sshHosts.push({
           id: addr,
-          label: cleanStr(m?.label ?? m?.name ?? addr, 120),
+          label,
           online: m?.online !== false,
+          bindable,
+          execHostHandle: bindable ? matchedExec.handle : null,
+          bindingMode: bindable ? 'exec_host' : 'herdr_terminal',
         })
       }
     } catch {}
+  }
+
+  for (const entry of execHostEntries) {
+    if (!entry.isSshHost || seenSsh.has(entry.id)) continue
+    seenSsh.add(entry.id)
+    sshHosts.push({
+      id: entry.id,
+      handle: entry.handle,
+      label: entry.label,
+      online: true,
+      bindable: entry.bindable,
+      execHostHandle: entry.execHostHandle,
+      bindingMode: entry.bindingMode,
+    })
   }
 
   targets.push({
@@ -217,6 +293,7 @@ export async function discoverExecutionTargets({ ctx, dshHome }) {
     kind: 'herdr_ssh',
     label: 'Remote SSH (dsh-herdr)',
     available: sshHosts.length > 0,
+    bindable: sshHosts.some(h => h.bindable),
     hosts: sshHosts,
   })
 

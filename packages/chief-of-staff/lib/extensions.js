@@ -80,9 +80,11 @@ export function createCosExtensions(deps) {
     enqueueDeskEvent,
     handleDesksOp,
     invalidateStateCache,
-    setTurnMode,
-    clearTurnMode,
-    extractLastAssistantText,
+    registerPendingConsultTurn,
+    cancelPendingConsultTurn,
+    isConsultSettled,
+    isConsultSideChatSession,
+    withAdoptionLock,
     dshHome,
   } = deps
 
@@ -262,7 +264,7 @@ export function createCosExtensions(deps) {
       const item = await createNeedsYouItem(targetDesk.id, {
         kind,
         title,
-        summary: cleanStr(body.summary, 1000),
+        summary: cleanStr(body.summary, 4000),
         options: body.options,
         recommendedOptionId: body.recommendedOptionId,
         grant: body.grant,
@@ -289,7 +291,7 @@ export function createCosExtensions(deps) {
         kind: projKind,
         status: 'open',
         title: projTitle,
-        summary: cleanStr(body.summary, 1000),
+        summary: cleanStr(body.summary, 4000),
         pr: body.pr,
         refs: body.refs,
         sourceKey: cleanStr(body.sourceKey, 160) || itemId,
@@ -719,58 +721,132 @@ export function createCosExtensions(deps) {
       || defaultTarget
       || (defaults.useWorktree ? 'local_worktree' : 'local_direct')
     const chosenHost = cleanStr(requestedHost, 120) || defaults.targetHost || null
+    const localFallbackTarget = (requestedUseWorktree ?? defaults.useWorktree === true)
+      ? 'local_worktree'
+      : 'local_direct'
     const targetEntry = catalog.find(t => t.id === chosenTarget)
     let warning = null
     let effectiveTarget = chosenTarget
     let effectiveHost = chosenHost
+    let execHostHandle = null
+    let bindingMode = 'local'
+    let degraded = false
     let executionNote = ''
 
     if (chosenTarget === 'compute_cloud' || chosenTarget === 'herdr_ssh') {
       const hosts = targetEntry?.hosts ?? []
       if (hosts.length === 0) {
-        effectiveTarget = defaults.useWorktree ? 'local_worktree' : 'local_direct'
+        effectiveTarget = localFallbackTarget
         effectiveHost = null
+        degraded = true
         warning = {
           code: 'execution_target_unavailable',
-          message: `Requested executionTarget "${chosenTarget}" has no active host; fell back to ${effectiveTarget}.`,
+          message: `Requested executionTarget "${chosenTarget}" has no active host; degraded to ${effectiveTarget}.`,
           requestedTarget: chosenTarget,
-          fallbackTarget: effectiveTarget,
+          ...(chosenHost ? { requestedHost: chosenHost } : null),
+          actualTarget: effectiveTarget,
         }
       } else {
+        const lowerChosen = chosenHost ? chosenHost.toLowerCase() : ''
         const matchedHost = chosenHost
-          ? hosts.find(h => h.id === chosenHost || h.label === chosenHost)
-          : hosts[0]
-        if (!matchedHost) {
-          effectiveHost = hosts[0].id
+          ? hosts.find(h =>
+              h.id === chosenHost
+              || h.label === chosenHost
+              || h.handle === chosenHost
+              || h.id?.toLowerCase() === lowerChosen
+              || h.label?.toLowerCase() === lowerChosen)
+          : (hosts.find(h => h.bindable && h.online !== false)
+            ?? hosts.find(h => h.online !== false)
+            ?? hosts[0])
+        const selected = matchedHost ?? hosts.find(h => h.bindable && h.online !== false) ?? hosts[0]
+        const substituted = Boolean(chosenHost && !matchedHost)
+
+        if (chosenTarget === 'herdr_ssh' && selected.online === false) {
+          effectiveTarget = localFallbackTarget
+          effectiveHost = null
+          degraded = true
           warning = {
-            code: 'execution_host_substituted',
-            message: `Requested host "${chosenHost}" was not found; routed to "${effectiveHost}".`,
+            code: 'execution_host_offline',
+            message: `Requested SSH host "${selected.id}" is offline; degraded to ${effectiveTarget}.`,
+            requestedTarget: chosenTarget,
+            requestedHost: chosenHost || selected.id,
+            actualTarget: effectiveTarget,
           }
+        } else if (selected.bindable && selected.execHostHandle) {
+          effectiveTarget = chosenTarget
+          effectiveHost = selected.id
+          execHostHandle = selected.execHostHandle
+          bindingMode = 'exec_host'
+          if (substituted) {
+            warning = {
+              code: 'execution_host_substituted',
+              message: `Requested host "${chosenHost}" was not found; routed to "${effectiveHost}".`,
+              requestedTarget: chosenTarget,
+              requestedHost: chosenHost,
+              actualTarget: effectiveTarget,
+              actualHost: effectiveHost,
+            }
+          }
+          executionNote = chosenTarget === 'compute_cloud'
+            ? `Cloud sandbox execution host bound (${effectiveHost}); workspace commands and file tools run on this remote host.`
+            : `Remote SSH execution host bound (${effectiveHost}); workspace commands and file tools run on this remote host.`
+        } else if (chosenTarget === 'herdr_ssh') {
+          effectiveTarget = localFallbackTarget
+          effectiveHost = null
+          bindingMode = 'herdr_terminal'
+          degraded = true
+          const hostRef = selected.id
+          warning = {
+            code: substituted ? 'execution_host_substituted_local' : 'execution_host_unmanaged_ssh',
+            message: substituted
+              ? `Requested SSH host "${chosenHost}" was not found and "${hostRef}" has no exec-host-ssh session binding; worker session runs locally (${effectiveTarget}) and must use the herdr tool for remote commands on "${hostRef}".`
+              : `Remote SSH machine "${hostRef}" is available only via herdr terminals (no exec-host-ssh session binding); worker session runs locally (${effectiveTarget}) and must use the herdr tool for remote commands on "${hostRef}".`,
+            requestedTarget: chosenTarget,
+            requestedHost: chosenHost || hostRef,
+            actualTarget: effectiveTarget,
+            herdrHost: hostRef,
+          }
+          executionNote = `Worker session runs locally (${effectiveTarget}); target SSH machine "${hostRef}" is not bound as a native execution host, so use the herdr tool targeting "${hostRef}" for remote commands.`
         } else {
-          effectiveHost = matchedHost.id
+          effectiveTarget = localFallbackTarget
+          effectiveHost = null
+          degraded = true
+          warning = {
+            code: 'execution_host_binding_unavailable',
+            message: `Requested executionTarget "${chosenTarget}" (${selected.id}) cannot bind session host (execHostPolicy or registered execHost unavailable); degraded to ${effectiveTarget}.`,
+            requestedTarget: chosenTarget,
+            requestedHost: chosenHost || selected.id,
+            actualTarget: effectiveTarget,
+          }
         }
-        executionNote = chosenTarget === 'compute_cloud'
-          ? `Cloud sandbox target selected (${effectiveHost}); prefer compute_remote / remote exec host tools for heavy builds and tests.`
-          : `Remote SSH target selected (${effectiveHost}); use herdr terminal on "${effectiveHost}" for remote execution.`
       }
     }
 
-    const effectiveUseWorktree = effectiveTarget === 'local_worktree'
-      ? true
-      : effectiveTarget === 'local_direct'
-        ? false
-        : (requestedUseWorktree ?? defaults.useWorktree === true)
+    const effectiveUseWorktree = execHostHandle
+      ? false
+      : effectiveTarget === 'local_worktree'
+        ? true
+        : effectiveTarget === 'local_direct'
+          ? false
+          : (requestedUseWorktree ?? defaults.useWorktree === true)
 
     return {
+      requestedExecutionTarget: chosenTarget,
+      requestedTargetHost: chosenHost,
       executionTarget: effectiveTarget,
       targetHost: effectiveHost,
+      execHostHandle,
+      bindingMode,
+      degraded,
       useWorktree: effectiveUseWorktree,
       executionNote,
       warning,
     }
   }
 
-  const adoptSessionIntoDesk = async (body = {}, callerSessionId = null) => {
+  const runAdoptLocked = fn => (typeof withAdoptionLock === 'function' ? withAdoptionLock(fn) : fn())
+
+  const adoptSessionIntoDesk = async (body = {}, callerSessionId = null) => runAdoptLocked(async () => {
     await ensureReady()
     const targetDesk = resolveTargetDesk(body, callerSessionId)
     const sessionId = cleanStr(body.sessionId, 160)
@@ -779,14 +855,47 @@ export function createCosExtensions(deps) {
     if (reg.desks.some(d => d.activeSessionId === sessionId)) {
       throw new CosHttpError('Cannot adopt an active Chief of Staff desk session as a worker', 409, 'cannot_adopt_desk_session')
     }
-    const existingDispatches = await store.getDispatches(targetDesk.id)
-    const already = existingDispatches.find(r => r.sessionId === sessionId)
-    if (already) {
-      return { ok: true, adopted: false, alreadyTracked: true, deskId: targetDesk.id, record: already }
+    if (typeof isConsultSideChatSession === 'function' && isConsultSideChatSession(sessionId)) {
+      throw new CosHttpError('Cannot adopt a read-only consult side-chat session as a worker', 409, 'cannot_adopt_consult_session')
+    }
+
+    const existingOwner = await store.findSessionOwner(sessionId, reg)
+    if (existingOwner) {
+      if (existingOwner.kind === 'desk_session') {
+        throw new CosHttpError('Cannot adopt an active Chief of Staff desk session as a worker', 409, 'cannot_adopt_desk_session')
+      }
+      if (existingOwner.deskId === targetDesk.id && existingOwner.kind === 'dispatch' && existingOwner.record) {
+        return { ok: true, adopted: false, alreadyTracked: true, deskId: targetDesk.id, record: existingOwner.record }
+      }
+      if (existingOwner.deskId !== targetDesk.id) {
+        throw new CosHttpError(
+          `Session "${sessionId}" is already managed by desk "${existingOwner.deskName || existingOwner.deskId}" (${existingOwner.deskId})`,
+          409,
+          'worker_owned_by_another_desk',
+          { sessionId, ownerDeskId: existingOwner.deskId, targetDeskId: targetDesk.id },
+        )
+      }
+      throw new CosHttpError(
+        `Session "${sessionId}" already has a pending dispatch in desk "${targetDesk.name}"`,
+        409,
+        'dispatch_in_progress',
+        { sessionId, deskId: targetDesk.id },
+      )
     }
 
     const tb = getTaskBoard()
-    let taskId = cleanStr(body.taskId, 80) || null
+    const boardDispatchMeta = typeof tb?.getDispatchMeta === 'function' ? tb.getDispatchMeta(sessionId) : null
+    if (boardDispatchMeta?.deskId && boardDispatchMeta.deskId !== targetDesk.id) {
+      throw new CosHttpError(
+        `Session "${sessionId}" is already managed by desk "${boardDispatchMeta.deskId}"`,
+        409,
+        'worker_owned_by_another_desk',
+        { sessionId, ownerDeskId: boardDispatchMeta.deskId, targetDeskId: targetDesk.id },
+      )
+    }
+
+    const requestedTaskRef = cleanStr(body.taskId, 80) || null
+    let taskId = requestedTaskRef
     let identifier = cleanStr(body.identifier, 40) || null
     let projectId = cleanStr(body.projectId, 80) || targetDesk.defaultProjectId || targetDesk.projectIds?.[0] || null
     let title = cleanStr(body.title, 180)
@@ -811,46 +920,114 @@ export function createCosExtensions(deps) {
 
     if (!title) title = `Adopted session ${sessionId.slice(0, 12)}`
 
+    let linkedOnBoard = false
     if (tb) {
+      let boardState
       try {
-        const boardState = await tb.getState()
-        if (taskId) {
-          const found = (boardState?.tasks ?? []).find(t => t.id === taskId || t.identifier === taskId)
-          if (found) {
-            taskId = found.id
-            identifier = found.identifier ?? identifier
-            projectId = found.projectId ?? projectId
-            title = found.title ?? title
-          }
+        boardState = await tb.getState()
+      } catch (err) {
+        throw new CosHttpError(
+          `Failed to read task board state before adopting session: ${cleanStr(err?.message, 160) || 'unavailable'}`,
+          503,
+          'board_unavailable',
+          { sessionId },
+        )
+      }
+      const projKeyById = new Map((boardState?.projects ?? []).map(p => [p.id, p.key || 'TASK']))
+      if (taskId) {
+        const taskLower = taskId.toLowerCase()
+        const found = (boardState?.tasks ?? []).find(t => {
+          if (t.id === taskId || t.identifier === taskId) return true
+          const ident = `${projKeyById.get(t.projectId) || 'TASK'}-${t.number}`
+          return ident.toLowerCase() === taskLower
+        })
+        if (!found) {
+          throw new CosHttpError(`Task "${taskId}" not found on board`, 404, 'task_not_found', { taskId, sessionId })
         }
-        if (!taskId) {
-          const proj = (boardState?.projects ?? []).find(p => p.id === projectId)
-            ?? (boardState?.projects ?? [])[0]
-          if (proj) {
-            projectId = proj.id
-            if (!cwd && proj.cwd) cwd = proj.cwd
-          }
-          const created = await tb.runOp({
+        taskId = found.id
+        identifier = found.identifier ?? `${projKeyById.get(found.projectId) || 'TASK'}-${found.number}`
+        projectId = found.projectId ?? projectId
+        title = found.title ?? title
+        const allDispatches = await store.getAllDispatches(reg)
+        const taskOwner = allDispatches.find(d => d.taskId === taskId && !d.settledAt && d.deskId && d.deskId !== targetDesk.id)
+        if (taskOwner) {
+          throw new CosHttpError(
+            `Task "${identifier}" currently has an active worker managed by desk "${taskOwner.deskId}"`,
+            409,
+            'worker_owned_by_another_desk',
+            { sessionId, taskId, identifier, ownerDeskId: taskOwner.deskId, targetDeskId: targetDesk.id },
+          )
+        }
+      }
+      if (!taskId) {
+        if (typeof tb.runOp !== 'function') {
+          throw new CosHttpError('Task board operation API unavailable', 503, 'board_unavailable', { sessionId })
+        }
+        const proj = (boardState?.projects ?? []).find(p => p.id === projectId)
+          ?? (boardState?.projects ?? [])[0]
+        if (proj) {
+          projectId = proj.id
+          if (!cwd && proj.cwd) cwd = proj.cwd
+        }
+        let created
+        try {
+          created = await tb.runOp({
             action: 'create_task',
             title,
             description: cleanStr(body.note, 1000) || `Adopted existing DSH conversation (${sessionId}) into desk "${targetDesk.name}".`,
             ...(projectId ? { projectId } : null),
           }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId })
-          taskId = created?.result?.task?.id ?? null
-          identifier = created?.result?.task?.identifier ?? identifier
+        } catch (err) {
+          throw new CosHttpError(
+            `Failed to create board task for adopted session: ${cleanStr(err?.message, 160) || 'create_failed'}`,
+            502,
+            'board_create_failed',
+            { sessionId },
+          )
         }
-        if (taskId && typeof tb.runOp === 'function') {
-          await tb.runOp({
-            action: 'link_session',
-            taskId,
-            sessionId,
-          }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId }).catch(() => {})
+        if (created?.ok === false || !created?.result?.task?.id) {
+          throw new CosHttpError(
+            `Failed to create board task for adopted session: ${cleanStr(created?.message || created?.error, 160) || 'missing_task_id'}`,
+            502,
+            'board_create_failed',
+            { sessionId },
+          )
         }
-      } catch {}
+        taskId = created.result.task.id
+        identifier = created.result.task.identifier
+          ?? `${projKeyById.get(created.result.task.projectId ?? projectId) || 'TASK'}-${created.result.task.number}`
+      }
+      if (typeof tb.runOp !== 'function') {
+        throw new CosHttpError('Task board link_session unavailable', 503, 'board_link_failed', { sessionId, taskId, identifier })
+      }
+      let linkRes
+      try {
+        linkRes = await tb.runOp({
+          action: 'link_session',
+          taskId,
+          sessionId,
+        }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId })
+      } catch (err) {
+        throw new CosHttpError(
+          `Failed to link session "${sessionId}" to task "${identifier || taskId}": ${cleanStr(err?.message, 160) || 'link_failed'}`,
+          409,
+          'board_link_failed',
+          { sessionId, taskId, identifier },
+        )
+      }
+      if (linkRes?.ok === false || linkRes?.error) {
+        throw new CosHttpError(
+          `Failed to link session "${sessionId}" to task "${identifier || taskId}": ${cleanStr(linkRes?.message || linkRes?.error, 160) || 'link_rejected'}`,
+          409,
+          'board_link_failed',
+          { sessionId, taskId, identifier },
+        )
+      }
+      linkedOnBoard = true
     }
 
     const now = Date.now()
-    const record = await store.recordDispatch(targetDesk.id, {
+    const adoptResult = await store.adoptDispatch(targetDesk.id, {
       dispatchId: `adopt_${randomUUID().slice(0, 12)}`,
       sessionId,
       deskId: targetDesk.id,
@@ -864,7 +1041,39 @@ export function createCosExtensions(deps) {
       executionTarget: 'local_direct',
       watch: 'inbox',
       createdAt: now,
-    })
+    }, { registry: getRegistry() })
+
+    if (!adoptResult?.ok) {
+      if (linkedOnBoard && tb && taskId && typeof tb.runOp === 'function') {
+        await tb.runOp({
+          action: 'unlink_session',
+          taskId,
+          sessionId,
+        }, { author: 'agent', sessionId: callerSessionId ?? targetDesk.activeSessionId }).catch(() => {})
+      }
+      const code = adoptResult?.code || 'worker_owned_by_another_desk'
+      throw new CosHttpError(
+        code === 'cannot_adopt_desk_session'
+          ? 'Cannot adopt an active Chief of Staff desk session as a worker'
+          : `Session "${sessionId}" is already managed by desk "${adoptResult?.ownerDeskName || adoptResult?.ownerDeskId || 'unknown'}"`,
+        409,
+        code,
+        {
+          sessionId,
+          ...(adoptResult?.ownerDeskId ? { ownerDeskId: adoptResult.ownerDeskId } : null),
+          targetDeskId: targetDesk.id,
+        },
+      )
+    }
+
+    if (adoptResult.alreadyTracked) {
+      return { ok: true, adopted: false, alreadyTracked: true, deskId: targetDesk.id, record: adoptResult.record }
+    }
+
+    const record = adoptResult.record
+    if (typeof tb?.hydrateDispatchedMeta === 'function') {
+      try { tb.hydrateDispatchedMeta([record]) } catch {}
+    }
 
     await store.appendInbox(targetDesk.id, {
       kind: 'worker_adopted',
@@ -877,6 +1086,79 @@ export function createCosExtensions(deps) {
     })
     invalidateStateCache()
     return { ok: true, adopted: true, deskId: targetDesk.id, record }
+  })
+
+  const completeConsultSideChat = async (consult, { replyText = '', status = 'completed', reason = '' } = {}) => {
+    const cleanReply = typeof replyText === 'string' ? replyText.trim() : ''
+    const cleanReason = cleanStr(reason, 160)
+    let finalReply = cleanReply
+    if (status === 'aborted' || status === 'failed') {
+      const reasonSuffix = cleanReason ? ` (${cleanReason})` : ''
+      finalReply = cleanReply
+        ? `${cleanReply}\n\n[Read-only consult ${status}${reasonSuffix}]`
+        : `Read-only side chat (${consult.sideChatSessionId || 'unavailable'}) ${status}${reasonSuffix} for consult "${consult.subject}" on desk "${consult.toDeskName}".${consult.fallbackSummary ? ` ${consult.fallbackSummary}` : ''}`
+    } else if (status === 'empty' || (!finalReply && status === 'completed')) {
+      finalReply = `Read-only side chat (${consult.sideChatSessionId || 'unknown'}) finished consult "${consult.subject}" for desk "${consult.toDeskName}" without a text reply.`
+    }
+
+    let replyMailId = null
+    const nextHop = Math.min(DESK_MAIL_MAX_HOP, (Number.isInteger(consult.hop) ? consult.hop : 1) + 1)
+    try {
+      const replyRes = await enqueueDeskEvent(consult.fromDeskId, {
+        kind: 'desk_mail',
+        source: 'desk_mail',
+        fromDeskId: consult.toDeskId,
+        fromDeskName: consult.toDeskName,
+        fromDeskColor: consult.toDeskColor,
+        mailKind: 'reply',
+        subject: `Re: ${consult.subject}`.slice(0, 120),
+        body: finalReply.slice(0, 3800),
+        ...(consult.refs ? { refs: consult.refs } : null),
+        delivery: 'inbox',
+        hop: nextHop,
+        replyToId: consult.mailId,
+        threadId: consult.threadId || consult.mailId,
+        audience: 'coordinator_only',
+      })
+      replyMailId = replyRes?.entry?.id ?? null
+    } catch {}
+
+    await store.appendInbox(consult.toDeskId, {
+      kind: 'consult_note',
+      source: 'desk_mail',
+      audience: 'coordinator_only',
+      fromDeskId: consult.fromDeskId,
+      fromDeskName: consult.fromDeskName,
+      mailKind: 'fyi',
+      subject: `[Side-chat consult] ${consult.subject}`.slice(0, 120),
+      summary: status === 'completed' || status === 'snapshot'
+        ? `Read-only side chat answered consult from "${consult.fromDeskName}" (${consult.subject.slice(0, 80)}) without interrupting main chat.`
+        : `Read-only side chat consult from "${consult.fromDeskName}" (${consult.subject.slice(0, 80)}) ended with status "${status}".`,
+      body: finalReply.slice(0, 600),
+    }).catch(() => {})
+
+    const consultRecord = await store.recordConsultChat(consult.toDeskId, {
+      id: consult.consultId,
+      fromDeskId: consult.fromDeskId,
+      fromDeskName: consult.fromDeskName,
+      subject: consult.subject,
+      questionPreview: consult.questionPreview,
+      replyPreview: finalReply.slice(0, 600),
+      sideChatSessionId: consult.sideChatSessionId ?? null,
+      mailId: consult.mailId,
+      replyMailId,
+      status,
+      ...(cleanReason ? { reason: cleanReason } : null),
+      archived: false,
+      createdAt: consult.createdAt,
+    })
+    invalidateStateCache()
+    return {
+      consultRecord,
+      replyMailId,
+      replyPreview: finalReply.slice(0, 600),
+      status,
+    }
   }
 
   const runConsultSideChat = async ({
@@ -905,6 +1187,7 @@ export function createCosExtensions(deps) {
       .slice(-6)
       .map(e => `- [${e.kind}] ${cleanStr(e.summary, 100)}`)
       .join('\n')
+    const fallbackSummary = `Snapshot summary from desk "${toDesk.name}": ${wikiIndex.pages.length} wiki pages, ${dispatches.filter(d => !d.settledAt).length} active workers.`
 
     const sidePrompt = [
       `[READ-ONLY PEER CONSULT SIDE CHAT for desk "${toDesk.name}" (${toDesk.id})]`,
@@ -926,14 +1209,31 @@ export function createCosExtensions(deps) {
       fenceQuotedText(body, 'untrusted-peer-consult'),
     ].filter(Boolean).join('\n')
 
-    let sideChatSessionId = null
-    let replyText = ''
-    let status = 'completed'
+    const baseConsult = {
+      consultId,
+      fromDeskId: fromDesk.id,
+      fromDeskName: fromDesk.name,
+      toDeskId: toDesk.id,
+      toDeskName: toDesk.name,
+      toDeskColor: toDesk.color,
+      subject,
+      questionPreview: body.slice(0, 320),
+      refs: refs ?? null,
+      hop,
+      threadId: threadId || mailId,
+      mailId,
+      sideChatSessionId: null,
+      requestId: null,
+      createdAt: now,
+      fallbackSummary,
+    }
 
     const canCreateSession = typeof ctx.sessionController?.create === 'function'
       && typeof ctx.sessionController?.prompt === 'function'
 
     if (canCreateSession) {
+      let sideChatSessionId = null
+      let requestId = null
       try {
         const created = await ctx.sessionController.create({
           title: `Consult: ${fromDesk.name} -> ${toDesk.name} (${subject.slice(0, 40)})`,
@@ -941,109 +1241,150 @@ export function createCosExtensions(deps) {
           ...(toDesk.defaultModelSelection ? { modelSelection: toDesk.defaultModelSelection } : null),
         })
         sideChatSessionId = created?.sessionId ?? created?.id ?? null
-        if (sideChatSessionId) {
-          setTurnMode(sideChatSessionId, {
-            mode: 'consult-sidechat',
-            deskId: toDesk.id,
-            fromDeskId: fromDesk.id,
-            consultId,
+        if (!sideChatSessionId) {
+          throw new Error('Side chat session creation did not return sessionId')
+        }
+        requestId = randomUUID()
+        const consultMeta = {
+          ...baseConsult,
+          sideChatSessionId,
+          requestId,
+        }
+        registerPendingConsultTurn?.(requestId, sideChatSessionId, toDesk.id, consultMeta)
+        const resp = await ctx.sessionController.prompt({
+          requestId,
+          sessionId: sideChatSessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: sidePrompt }],
+        }, AbortSignal.timeout(CONSULT_PROMPT_TIMEOUT_MS))
+
+        if (resp?.accepted === false || resp?.error) {
+          cancelPendingConsultTurn?.(requestId, sideChatSessionId)
+          throw new Error(cleanStr(resp?.error?.message || resp?.error || 'Consult prompt rejected', 120))
+        }
+
+        const syncReply = extractAssistantReply(resp)
+        if (syncReply) {
+          cancelPendingConsultTurn?.(requestId, sideChatSessionId)
+          if (typeof isConsultSettled === 'function' && isConsultSettled(consultId)) {
+            const existing = (await store.getConsultChats(toDesk.id)).find(c => c.id === consultId)
+            return {
+              ok: true,
+              mode: 'read_only_side_chat',
+              status: existing?.status ?? 'completed',
+              pending: false,
+              interruptedTargetMainChat: false,
+              consult: existing ?? null,
+              replyPreview: existing?.replyPreview ?? syncReply.slice(0, 600),
+              replyMailId: existing?.replyMailId ?? null,
+              sideChatSessionId,
+            }
+          }
+          const completed = await completeConsultSideChat(consultMeta, {
+            replyText: syncReply,
+            status: 'completed',
           })
-          try {
-            const resp = await ctx.sessionController.prompt({
-              sessionId: sideChatSessionId,
-              mode: 'queue',
-              content: [{ type: 'text', text: sidePrompt }],
-            }, AbortSignal.timeout(CONSULT_PROMPT_TIMEOUT_MS))
-            replyText = extractAssistantReply(resp)
-            if (!replyText && typeof extractLastAssistantText === 'function') {
-              const liveSess = ctx.get?.('sessions')?.get?.(sideChatSessionId)
-              const events = typeof liveSess?.snapshotEvents === 'function' ? liveSess.snapshotEvents() : []
-              for (let i = events.length - 1; i >= 0; i--) {
-                const txt = extractLastAssistantText(events[i])
-                if (txt) {
-                  replyText = txt
-                  break
-                }
-              }
-            }
-            if (!replyText && resp?.accepted === true) {
-              status = 'running'
-              replyText = `Read-only side chat (${sideChatSessionId}) accepted consult "${subject}" for desk "${toDesk.name}".`
-            }
-          } finally {
-            clearTurnMode(sideChatSessionId)
+          return {
+            ok: true,
+            mode: 'read_only_side_chat',
+            status: completed.status,
+            pending: false,
+            interruptedTargetMainChat: false,
+            consult: completed.consultRecord,
+            replyPreview: completed.replyPreview,
+            replyMailId: completed.replyMailId,
+            sideChatSessionId,
           }
         }
+
+        if (resp?.accepted !== true) {
+          cancelPendingConsultTurn?.(requestId, sideChatSessionId)
+          throw new Error('Consult prompt was not accepted by session controller')
+        }
+
+        if (typeof isConsultSettled === 'function' && isConsultSettled(consultId)) {
+          const existing = (await store.getConsultChats(toDesk.id)).find(c => c.id === consultId)
+          return {
+            ok: true,
+            mode: 'read_only_side_chat',
+            status: existing?.status ?? 'completed',
+            pending: false,
+            interruptedTargetMainChat: false,
+            consult: existing ?? null,
+            replyPreview: existing?.replyPreview ?? '',
+            replyMailId: existing?.replyMailId ?? null,
+            sideChatSessionId,
+          }
+        }
+
+        const consultRecord = await store.recordConsultChat(toDesk.id, {
+          id: consultId,
+          fromDeskId: fromDesk.id,
+          fromDeskName: fromDesk.name,
+          subject,
+          questionPreview: body.slice(0, 320),
+          replyPreview: '',
+          sideChatSessionId,
+          mailId,
+          replyMailId: null,
+          status: 'running',
+          archived: false,
+          createdAt: now,
+        })
+        invalidateStateCache()
+        return {
+          ok: true,
+          mode: 'read_only_side_chat',
+          status: consultRecord?.status ?? 'running',
+          pending: (consultRecord?.status ?? 'running') === 'running',
+          interruptedTargetMainChat: false,
+          consult: consultRecord,
+          replyPreview: consultRecord?.replyPreview ?? '',
+          replyMailId: consultRecord?.replyMailId ?? null,
+          sideChatSessionId,
+        }
       } catch (err) {
-        status = 'fallback'
-        replyText = `Side chat unavailable (${cleanStr(err?.message, 120)}); snapshot summary from desk "${toDesk.name}": ${wikiIndex.pages.length} wiki pages, ${dispatches.filter(d => !d.settledAt).length} active workers.`
+        if (requestId) cancelPendingConsultTurn?.(requestId, sideChatSessionId)
+        const errMsg = cleanStr(err?.message, 120)
+        const fallbackText = `Side chat unavailable (${errMsg || 'prompt_failed'}); ${fallbackSummary}`
+        const completed = await completeConsultSideChat({ ...baseConsult, sideChatSessionId }, {
+          replyText: fallbackText,
+          status: 'fallback',
+          reason: errMsg,
+        })
+        return {
+          ok: true,
+          mode: 'read_only_side_chat',
+          status: completed.status,
+          pending: false,
+          interruptedTargetMainChat: false,
+          consult: completed.consultRecord,
+          replyPreview: completed.replyPreview,
+          replyMailId: completed.replyMailId,
+          sideChatSessionId,
+        }
       }
-    } else {
-      status = 'snapshot'
-      replyText = [
-        `Read-only snapshot reply from desk "${toDesk.name}" (${toDesk.id}):`,
-        `Wiki pages: ${wikiIndex.pages.slice(0, 8).join(', ') || 'none'}`,
-        activeDispatchLines ? `Active workers:\n${activeDispatchLines}` : 'Active workers: none',
-      ].join('\n')
     }
 
-    let replyMailId = null
-    const nextHop = Math.min(DESK_MAIL_MAX_HOP, (Number.isInteger(hop) ? hop : 1) + 1)
-    try {
-      const replyRes = await enqueueDeskEvent(fromDesk.id, {
-        kind: 'desk_mail',
-        source: 'desk_mail',
-        fromDeskId: toDesk.id,
-        fromDeskName: toDesk.name,
-        fromDeskColor: toDesk.color,
-        mailKind: 'reply',
-        subject: `Re: ${subject}`.slice(0, 120),
-        body: replyText.slice(0, 3800),
-        ...(refs ? { refs } : null),
-        delivery: 'inbox',
-        hop: nextHop,
-        replyToId: mailId,
-        threadId: threadId || mailId,
-        audience: 'coordinator_only',
-      })
-      replyMailId = replyRes?.entry?.id ?? null
-    } catch {}
-
-    await store.appendInbox(toDesk.id, {
-      kind: 'consult_note',
-      source: 'desk_mail',
-      audience: 'coordinator_only',
-      fromDeskId: fromDesk.id,
-      fromDeskName: fromDesk.name,
-      mailKind: 'fyi',
-      subject: `[Side-chat consult] ${subject}`.slice(0, 120),
-      summary: `Read-only side chat answered consult from "${fromDesk.name}" (${subject.slice(0, 80)}) without interrupting main chat.`,
-      body: replyText.slice(0, 600),
+    const snapshotText = [
+      `Read-only snapshot reply from desk "${toDesk.name}" (${toDesk.id}):`,
+      `Wiki pages: ${wikiIndex.pages.slice(0, 8).join(', ') || 'none'}`,
+      activeDispatchLines ? `Active workers:\n${activeDispatchLines}` : 'Active workers: none',
+    ].join('\n')
+    const completed = await completeConsultSideChat(baseConsult, {
+      replyText: snapshotText,
+      status: 'snapshot',
     })
-
-    const consultRecord = await store.recordConsultChat(toDesk.id, {
-      id: consultId,
-      fromDeskId: fromDesk.id,
-      fromDeskName: fromDesk.name,
-      subject,
-      questionPreview: body.slice(0, 320),
-      replyPreview: replyText.slice(0, 600),
-      sideChatSessionId,
-      mailId,
-      replyMailId,
-      status,
-      archived: false,
-      createdAt: now,
-    })
-    invalidateStateCache()
     return {
       ok: true,
       mode: 'read_only_side_chat',
+      status: completed.status,
+      pending: false,
       interruptedTargetMainChat: false,
-      consult: consultRecord,
-      replyPreview: replyText.slice(0, 600),
-      replyMailId,
-      sideChatSessionId,
+      consult: completed.consultRecord,
+      replyPreview: completed.replyPreview,
+      replyMailId: completed.replyMailId,
+      sideChatSessionId: null,
     }
   }
 
@@ -1209,6 +1550,7 @@ export function createCosExtensions(deps) {
     prepareWorkerSharedContext,
     resolveExecutionForDispatch,
     adoptSessionIntoDesk,
+    completeConsultSideChat,
     runConsultSideChat,
     listAllTemplates,
     createDeskFromTemplate,

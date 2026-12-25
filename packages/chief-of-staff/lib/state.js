@@ -934,6 +934,14 @@ export function normalizeDispatchRecord(raw = {}) {
     ? raw.writePaths.slice(0, 32).filter(p => typeof p === 'string' && p.trim() && p.length <= 256
         && !/^(?:[\\/]|[A-Za-z]:)|(?:^|[\\/])\.\.(?:[\\/]|$)|[\r\n\0]/.test(p))
     : []
+  const execWarning = raw.executionWarning && typeof raw.executionWarning === 'object'
+    && typeof raw.executionWarning.code === 'string' && raw.executionWarning.code.trim()
+    && typeof raw.executionWarning.message === 'string' && raw.executionWarning.message.trim()
+    ? {
+        code: raw.executionWarning.code.trim().slice(0, 80),
+        message: raw.executionWarning.message.trim().slice(0, 320),
+      }
+    : null
   return {
     sessionId,
     ...(Array.isArray(raw.writePaths) && (writePaths.length || raw.writePaths.length === 0) ? { writePaths } : {}),
@@ -949,6 +957,7 @@ export function normalizeDispatchRecord(raw = {}) {
     projectId: typeof raw.projectId === 'string' ? raw.projectId : null,
     ...(title ? { title } : {}),
     ...(cwd ? { cwd } : {}),
+    ...(typeof raw.remoteCwd === 'string' && raw.remoteCwd.trim() ? { remoteCwd: raw.remoteCwd.trim().slice(0, 260) } : {}),
     ...(raw.useWorktree === true ? { useWorktree: true } : {}),
     ...(branchName ? { branchName } : {}),
     ...(baseRef ? { baseRef } : {}),
@@ -958,6 +967,14 @@ export function normalizeDispatchRecord(raw = {}) {
     ...(typeof raw.targetHost === 'string' && raw.targetHost.trim()
       ? { targetHost: raw.targetHost.trim().slice(0, 120) }
       : {}),
+    ...(typeof raw.requestedExecutionTarget === 'string' && EXECUTION_TARGET_VALUES.includes(raw.requestedExecutionTarget.trim())
+      ? { requestedExecutionTarget: raw.requestedExecutionTarget.trim() }
+      : {}),
+    ...(typeof raw.requestedTargetHost === 'string' && raw.requestedTargetHost.trim()
+      ? { requestedTargetHost: raw.requestedTargetHost.trim().slice(0, 120) }
+      : {}),
+    ...(raw.executionDegraded === true ? { executionDegraded: true } : {}),
+    ...(execWarning ? { executionWarning: execWarning } : {}),
     ...(raw.adopted === true ? { adopted: true } : {}),
     ...(raw.adoptedAt != null ? { adoptedAt: parseOptionalTimestamp(raw.adoptedAt) } : {}),
     ...(workerTier ? { workerTier } : {}),
@@ -1839,6 +1856,13 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
           ...(latestCos.rec?.workerTier ? { workerTier: latestCos.rec.workerTier } : {}),
           ...(latestCos.rec?.modelSelection ? { modelSelection: latestCos.rec.modelSelection } : {}),
           ...(latestCos.rec?.workerTierFallback === true ? { workerTierFallback: true } : {}),
+          ...(latestCos.rec?.executionTarget ? { executionTarget: latestCos.rec.executionTarget } : {}),
+          ...(latestCos.rec?.targetHost ? { targetHost: latestCos.rec.targetHost } : {}),
+          ...(latestCos.rec?.remoteCwd ? { remoteCwd: latestCos.rec.remoteCwd } : {}),
+          ...(latestCos.rec?.requestedExecutionTarget ? { requestedExecutionTarget: latestCos.rec.requestedExecutionTarget } : {}),
+          ...(latestCos.rec?.requestedTargetHost ? { requestedTargetHost: latestCos.rec.requestedTargetHost } : {}),
+          ...(latestCos.rec?.executionDegraded === true ? { executionDegraded: true } : {}),
+          ...(latestCos.rec?.executionWarning ? { executionWarning: latestCos.rec.executionWarning } : {}),
           settledAt: latestCos.rec?.settledAt ?? null,
           updatedAt: Math.max(Number(task.updatedAt) || 0, latestCos.ts),
         })
@@ -1882,6 +1906,13 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
       ...(dispatchRec?.workerTier ? { workerTier: dispatchRec.workerTier } : {}),
       ...(dispatchRec?.modelSelection ? { modelSelection: dispatchRec.modelSelection } : {}),
       ...(dispatchRec?.workerTierFallback === true ? { workerTierFallback: true } : {}),
+      ...(dispatchRec?.executionTarget ? { executionTarget: dispatchRec.executionTarget } : {}),
+      ...(dispatchRec?.targetHost ? { targetHost: dispatchRec.targetHost } : {}),
+      ...(dispatchRec?.remoteCwd ? { remoteCwd: dispatchRec.remoteCwd } : {}),
+      ...(dispatchRec?.requestedExecutionTarget ? { requestedExecutionTarget: dispatchRec.requestedExecutionTarget } : {}),
+      ...(dispatchRec?.requestedTargetHost ? { requestedTargetHost: dispatchRec.requestedTargetHost } : {}),
+      ...(dispatchRec?.executionDegraded === true ? { executionDegraded: true } : {}),
+      ...(dispatchRec?.executionWarning ? { executionWarning: dispatchRec.executionWarning } : {}),
       settledAt: dispatchRec?.settledAt ?? null,
       ...(diagnostics && typeof diagnostics === 'object' ? { diagnostics } : {}),
       updatedAt: Number(best?.rt?.updatedAt ?? current?.ts ?? dispatchRec?.settledAt ?? dispatchRec?.createdAt ?? task.updatedAt) || 0,

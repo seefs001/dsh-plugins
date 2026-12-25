@@ -11,6 +11,21 @@ export const MAX_NEEDS_YOU_ITEMS = 120
 export const MAX_SNOOZE_MS = 72 * 60 * 60 * 1000
 
 const cleanStr = (v, max = 240) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const cleanMultiline = (v, max = 4000) => {
+  if (typeof v !== 'string') return ''
+  return v
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, max)
+}
+const cleanOptText = (v, max = 120) => {
+  if (typeof v !== 'string') return ''
+  const s = v.replace(/\s+/g, ' ').trim()
+  if (!s || s === '[object Object]') return ''
+  return s.slice(0, max)
+}
 
 export function resolveSnoozeUntil(presetOrMs, now = Date.now()) {
   if (typeof presetOrMs === 'number' && Number.isFinite(presetOrMs) && presetOrMs > 0) {
@@ -37,16 +52,34 @@ export function normalizeNeedsYouOptions(raw, recommendedOptionId = null) {
   const seen = new Set()
   for (let i = 0; i < raw.length && out.length < 8; i++) {
     const item = raw[i]
-    if (!item || typeof item !== 'object') continue
+    if (typeof item === 'string') {
+      const label = cleanOptText(item, 240)
+      const id = `opt_${i + 1}`
+      if (!label || seen.has(id)) continue
+      seen.add(id)
+      const recommended = recommendedOptionId != null && id === recommendedOptionId
+      out.push({
+        id,
+        label,
+        ...(recommended ? { recommended: true } : {}),
+      })
+      continue
+    }
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const id = cleanStr(item.id || `opt_${i + 1}`, 48)
-    const label = cleanStr(item.label || item.title, 120)
+    const rawLabel = cleanOptText(item.label, 240)
+    const rawTitle = cleanOptText(item.title, 240)
+    const rawName = cleanOptText(item.name || item.value, 240)
+    const rawSummary = cleanOptText(item.summary || item.description, 480)
+    const label = rawLabel || rawTitle || rawName || rawSummary
+    const summary = rawSummary && rawSummary !== label ? rawSummary : ''
     if (!id || !label || seen.has(id)) continue
     seen.add(id)
     const recommended = item.recommended === true || (recommendedOptionId != null && id === recommendedOptionId)
     out.push({
       id,
       label,
-      ...(cleanStr(item.summary || item.description, 320) ? { summary: cleanStr(item.summary || item.description, 320) } : {}),
+      ...(summary ? { summary } : {}),
       ...(recommended ? { recommended: true } : {}),
     })
   }
@@ -176,7 +209,7 @@ export function normalizeNeedsYouItem(raw, deskId = 'default') {
     kind,
     status,
     title,
-    summary: cleanStr(raw.summary, 1000),
+    summary: cleanMultiline(raw.summary, 4000),
     ...(effectiveRec ? { recommendedOptionId: effectiveRec } : {}),
     ...(options.length > 0 ? { options } : {}),
     ...(grant ? { grant } : {}),

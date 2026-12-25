@@ -298,6 +298,7 @@ window.__ModuleLoader__.load({
         ex_local_direct: 'Local Direct Workspace',
         ex_compute_cloud: 'Cloud Sandbox (dsh-compute)',
         ex_herdr_ssh: 'Remote SSH (dsh-herdr)',
+        exDegraded: 'Degraded to local',
         wnT: 'Pending Worker Notes',
         wnH: 'Operational discoveries written by workers in worker-notes/ awaiting Wiki synthesis.',
         wnSynth: 'Archive Synthesized',
@@ -592,6 +593,7 @@ window.__ModuleLoader__.load({
         ex_local_direct: '本地直接工作区',
         ex_compute_cloud: '云端沙箱 (dsh-compute)',
         ex_herdr_ssh: '远端 SSH (dsh-herdr)',
+        exDegraded: '已降级本地',
         wnT: '待提炼的 Worker 共享笔记',
         wnH: 'Worker 在 worker-notes/ 落盘的实操发现，可在整理进 Wiki 后归档。',
         wnSynth: '归档已提炼笔记',
@@ -2398,14 +2400,21 @@ window.__ModuleLoader__.load({
                 'cos-sec-unblk',
               ) : null,
               filteredRun.length > 0 ? card(t('run'),
-                h('div', { className: 'cos-pls' }, filteredRun.map(r => h('div', { key: `r:${r.taskId}:${r.sessionId}` }, pageRow({
-                  navKey: `rn:${r.taskId}:${r.sessionId}`,
-                  icon: h(StateDot, { state: 'ongoing', size: 12 }), title: r.title,
-                  sub: [r.identifier, stageLabel(t, r.stage)].filter(Boolean).join(' · '),
-                  onClick: () => (r.sessionId ? openSession(r.sessionId, desk.id) : openBoardTask(r)),
-                  onContextMenu: e => rowCtx.openAt(e, 'task', r),
-                  action: rowCtx.menuBtn('task', r),
-                })))), null, '', 'cos-sec-run', filteredRun.length) : null,
+                h('div', { className: 'cos-pls' }, filteredRun.map(r => {
+                  const execTag = r.executionDegraded
+                    ? t('exDegraded')
+                    : ((r.executionTarget === 'compute_cloud' || r.executionTarget === 'herdr_ssh')
+                        ? [r.executionTarget, r.targetHost].filter(Boolean).join('@')
+                        : '')
+                  return h('div', { key: `r:${r.taskId}:${r.sessionId}` }, pageRow({
+                    navKey: `rn:${r.taskId}:${r.sessionId}`,
+                    icon: h(StateDot, { state: 'ongoing', size: 12 }), title: r.title,
+                    sub: [r.identifier, stageLabel(t, r.stage), execTag, r.executionWarning?.message].filter(Boolean).join(' · '),
+                    onClick: () => (r.sessionId ? openSession(r.sessionId, desk.id) : openBoardTask(r)),
+                    onContextMenu: e => rowCtx.openAt(e, 'task', r),
+                    action: rowCtx.menuBtn('task', r),
+                  }))
+                })), null, '', 'cos-sec-run', filteredRun.length) : null,
               reviewCount > 0 ? card(t('kRt'),
                 reviewGroups.map(({ key, ready, visible, matches }) => h('div', { key, className: 'cos-pls' },
                   h('div', { className: 'cos-cht' }, h('h3', { className: 'cos-ch' }, t(key)), h('span', { className: 'cos-cnt' }, matches.length)),

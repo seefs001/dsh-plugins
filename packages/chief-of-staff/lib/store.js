@@ -765,6 +765,94 @@ export function createCosStore({ dshHome } = {}) {
       })
     },
 
+    findSessionOwner(sessionId, registry) {
+      return serialize(async () => {
+        const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : ''
+        if (!cleanSid) return null
+        const reg = registry ?? await readRegistryRaw()
+        for (const desk of reg.desks ?? []) {
+          if (desk.activeSessionId === cleanSid) {
+            return { kind: 'desk_session', deskId: desk.id, deskName: desk.name, record: null }
+          }
+        }
+        for (const desk of reg.desks ?? []) {
+          const id = safeDeskId(desk.id)
+          const [dispatches, pending] = await Promise.all([
+            recoverDispatches(id),
+            readPendingRaw(id),
+          ])
+          const existing = dispatches.find(item => item.sessionId === cleanSid)
+          if (existing) {
+            return { kind: 'dispatch', deskId: id, deskName: desk.name, record: structuredClone(existing) }
+          }
+          const pendingMatch = pending.find(entry => entry.sessionId === cleanSid || entry.record?.sessionId === cleanSid)
+          if (pendingMatch) {
+            return { kind: 'pending_dispatch', deskId: id, deskName: desk.name, record: structuredClone(pendingMatch.record ?? pendingMatch) }
+          }
+        }
+        return null
+      })
+    },
+
+    adoptDispatch(deskId, record, { registry } = {}) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const norm = normalizeDispatchRecord({ ...record, deskId: id })
+        if (!norm) return { ok: false, code: 'invalid_record', record: null }
+        const reg = registry ?? await readRegistryRaw()
+        for (const desk of reg.desks ?? []) {
+          if (desk.activeSessionId === norm.sessionId) {
+            return {
+              ok: false,
+              code: 'cannot_adopt_desk_session',
+              ownerDeskId: desk.id,
+              ownerDeskName: desk.name,
+            }
+          }
+        }
+        let existingInTarget = null
+        for (const desk of reg.desks ?? []) {
+          const did = safeDeskId(desk.id)
+          const [dispatches, pending] = await Promise.all([
+            recoverDispatches(did),
+            readPendingRaw(did),
+          ])
+          const found = dispatches.find(item => item.sessionId === norm.sessionId)
+          if (found) {
+            if (did === id) {
+              existingInTarget = found
+              continue
+            }
+            return {
+              ok: false,
+              code: 'worker_owned_by_another_desk',
+              ownerDeskId: did,
+              ownerDeskName: desk.name,
+              record: structuredClone(found),
+            }
+          }
+          const pendingMatch = pending.find(entry => entry.sessionId === norm.sessionId || entry.record?.sessionId === norm.sessionId)
+          if (pendingMatch && did !== id) {
+            return {
+              ok: false,
+              code: 'worker_owned_by_another_desk',
+              ownerDeskId: did,
+              ownerDeskName: desk.name,
+            }
+          }
+        }
+        if (existingInTarget) {
+          return { ok: true, alreadyTracked: true, record: structuredClone(existingInTarget) }
+        }
+        await ensureDeskDirs(id)
+        const cur = await readDispatchesRaw(id)
+        const filtered = cur.filter(item => item.sessionId !== norm.sessionId)
+        filtered.push(norm)
+        await writeDispatchesRaw(id, filtered)
+        return { ok: true, alreadyTracked: false, record: norm }
+      })
+    },
+
     getPendingDispatches(deskId) {
       return serialize(async () => structuredClone(await readPendingRaw(safeDeskId(deskId))))
     },
@@ -1282,13 +1370,21 @@ export function createCosStore({ dshHome } = {}) {
           mailId: record.mailId ? String(record.mailId) : null,
           replyMailId: record.replyMailId ? String(record.replyMailId) : null,
           status: String(record.status || 'completed'),
+          ...(typeof record.reason === 'string' && record.reason.trim() ? { reason: record.reason.trim().slice(0, 160) } : {}),
           archived: Boolean(record.archived),
           createdAt: Number.isInteger(record.createdAt) ? record.createdAt : Date.now(),
           updatedAt: Date.now(),
         }
         const idx = cur.findIndex(c => c.id === clean.id)
-        if (idx >= 0) cur[idx] = { ...cur[idx], ...clean, createdAt: cur[idx].createdAt }
-        else cur.push(clean)
+        if (idx >= 0) {
+          const prev = cur[idx]
+          if (clean.status === 'running' && prev.status && prev.status !== 'running') {
+            return prev
+          }
+          cur[idx] = { ...prev, ...clean, createdAt: prev.createdAt }
+        } else {
+          cur.push(clean)
+        }
         const trimmed = cur.slice(-60)
         await writeFileAtomic(deskConsultChatsPathOf(id), `${JSON.stringify(trimmed, null, 2)}\n`)
         consultChatsCache.set(id, structuredClone(trimmed))

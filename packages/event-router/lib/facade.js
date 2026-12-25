@@ -105,6 +105,10 @@ async function submitForReview({ chiefOfStaff, artifacts }, proposal, sessionId,
 
 function normalizeOptionsList(options, recommendedOption) {
   const rec = cleanStr(recommendedOption)
+  const cleanOpt = v => {
+    const s = singleLine(v)
+    return s && s !== '[object Object]' ? s : ''
+  }
   if (!Array.isArray(options) || options.length === 0) {
     return [
       { title: 'Approve and proceed', description: 'Approve this proposal and run the requested action.', recommended: true },
@@ -113,17 +117,18 @@ function normalizeOptionsList(options, recommendedOption) {
   }
   return options.slice(0, 8).map((item, idx) => {
     if (typeof item === 'string') {
-      const title = singleLine(item)
+      const title = cleanOpt(item)
       return {
         title: title || `Option ${idx + 1}`,
         description: '',
         recommended: rec ? title === rec : idx === 0,
       }
     }
-    const title = singleLine(item?.title || `Option ${idx + 1}`)
+    const rawDesc = cleanOpt(item?.description || item?.summary || '')
+    const title = cleanOpt(item?.title) || cleanOpt(item?.label) || cleanOpt(item?.name || item?.value) || rawDesc || `Option ${idx + 1}`
     return {
       title,
-      description: singleLine(item?.description || ''),
+      description: rawDesc && rawDesc !== title ? rawDesc : '',
       recommended: typeof item?.recommended === 'boolean' ? item.recommended : (rec ? title === rec : idx === 0),
     }
   })
