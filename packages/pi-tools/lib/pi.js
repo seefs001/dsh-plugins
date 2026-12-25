@@ -143,6 +143,12 @@ export function createDefinitions(cwd, operations, names = Object.keys(factories
       ...(operations ? { operations: operations[name] } : {}),
       ...(name === 'bash' ? { exposeSessionEnvironment: false } : {}),
     })
+    if (name === 'read') {
+      return {
+        ...tool,
+        description: `${tool.description} Supports inline path selectors (\`file:10-50\`, \`file:tail=80\` or \`file:-80\`, \`file:conflicts\`, \`data.json?$.key\`) and lists directory entries when given a directory path.`,
+      }
+    }
     if (name === 'edit') {
       return {
         ...tool,

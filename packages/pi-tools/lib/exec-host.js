@@ -13,6 +13,7 @@ import {
 } from './pi.js'
 import { resolveEditBatch } from './edit-matcher.js'
 import { executeSloppyEdit } from './sloppy-edit.js'
+import { applyReadSelector, formatDirectoryRead, parseReadSelector } from './read-selector.js'
 import { findPaths } from './search.js'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
@@ -533,6 +534,8 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
       readFile,
       readTextBounded,
       readTextForDiff,
+      stat: async path => (await statInfo(path)).info,
+      listDir: async path => (await runFs({ op: 'listDir', path: mapPath(path) })).entries,
       access,
       detectImageMimeType: async path => {
         const res = await runFs({ op: 'readHeader', path: mapPath(path), length: 4100 })
@@ -626,9 +629,46 @@ export async function executeRemoteTool(name, input, { operations, remoteInfo, h
 
   if (name === 'read') {
     throwIfRemoteAborted(signal)
-    const targetPath = resolveTarget(input.path)
+    const parsed = parseReadSelector(input.path)
+    let rawDisplayPath = input.path
+    let targetPath = resolveTarget(input.path)
+    let activeSelector = { kind: 'none' }
+    const literalStat = operations.read.stat ? await operations.read.stat(targetPath) : null
+    throwIfRemoteAborted(signal)
+    if (literalStat?.type === 'directory' && operations.read.listDir) {
+      const entries = await operations.read.listDir(targetPath)
+      const listed = formatDirectoryRead(rawDisplayPath, targetPath, entries)
+      return { content: listed.content, details: undefined, meta: listed.meta, structuredContent: listed.content[0].text }
+    }
+    if (!literalStat && parsed.selector.kind !== 'none') {
+      const baseTarget = resolveTarget(parsed.basePath)
+      const baseStat = operations.read.stat ? await operations.read.stat(baseTarget) : null
+      throwIfRemoteAborted(signal)
+      if (baseStat?.type === 'directory' && operations.read.listDir) {
+        const entries = await operations.read.listDir(baseTarget)
+        const listed = formatDirectoryRead(parsed.basePath, baseTarget, entries)
+        return { content: listed.content, details: undefined, meta: listed.meta, structuredContent: listed.content[0].text }
+      }
+      if (baseStat?.type === 'file') {
+        rawDisplayPath = parsed.basePath
+        targetPath = baseTarget
+        activeSelector = parsed.selector
+      }
+    }
     await operations.read.access(targetPath)
     throwIfRemoteAborted(signal)
+    if (activeSelector.kind !== 'none') {
+      const buffer = await operations.read.readFile(targetPath)
+      throwIfRemoteAborted(signal)
+      const applied = applyReadSelector(buffer, activeSelector, rawDisplayPath)
+      if (applied.isError) return applied
+      return {
+        content: applied.content,
+        details: applied.truncation ? { truncation: applied.truncation } : undefined,
+        structuredContent: toReadOutput(applied.content),
+        selectorTarget: { path: targetPath, displayPath: rawDisplayPath, firstLine: applied.firstLine ?? 1 },
+      }
+    }
     const mimeType = operations.read.detectImageMimeType
       ? await operations.read.detectImageMimeType(targetPath)
       : undefined

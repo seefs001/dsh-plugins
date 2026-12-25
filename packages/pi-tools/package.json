@@ -38,6 +38,7 @@
     "runner",
     "build",
     "client.js",
+    "client.context.js",
     "locale",
     "icon.svg",
     "cordis.patch.yml",

@@ -71,6 +71,8 @@ window.__ModuleLoader__.load({
       dshFsMissingField: 'Missing required field "{field}"',
       dshFsValidationFailed: 'Validation failed ({code})',
       dshFsCommitItems: '{count} items',
+      contextCmd: 'Context',
+      contextCmdDesc: 'Inspect session token breakdown',
     }
     const zh = {
       tools: '工具', chooseTools: '选择本对话的工具', customTools: '工具：已启用 {selected}/{total}（已自定义）',
@@ -130,6 +132,8 @@ window.__ModuleLoader__.load({
       dshFsMissingField: '缺少必填字段「{field}」',
       dshFsValidationFailed: '校验失败（{code}）',
       dshFsCommitItems: '{count} 项',
+      contextCmd: '上下文透视',
+      contextCmdDesc: '查看会话 Token 构成',
     }
 
     function isPiCall(owner) {
@@ -1304,6 +1308,36 @@ window.__ModuleLoader__.load({
           : null) : null)
     }
 
+    let ctxModal = { open: false, id: '', Comp: null }
+    let ctxLoading = false
+    const ctxSubs = new Set()
+    const subCtx = fn => (ctxSubs.add(fn), () => ctxSubs.delete(fn))
+    const emitCtx = next => {
+      ctxModal = next
+      for (const fn of ctxSubs) fn()
+    }
+    const openCtx = id => {
+      let Comp = ctxModal.Comp
+      if (!Comp && typeof require.syncChunk === 'function') {
+        try { Comp = require.syncChunk('./client.context.js')?.createContextView?.() ?? null } catch {}
+      }
+      emitCtx({ open: true, id, Comp })
+      if (!Comp && !ctxLoading && typeof require.async === 'function') {
+        ctxLoading = true
+        require.async('./client.context.js').then(mod => {
+          const built = mod?.createContextView?.() ?? null
+          if (built) emitCtx({ ...ctxModal, Comp: built })
+        }).catch(() => {}).finally(() => { ctxLoading = false })
+      }
+    }
+
+    function ContextHost({ lang }) {
+      const s = React.useSyncExternalStore(subCtx, () => ctxModal)
+      return s.open && s.Comp
+        ? h(s.Comp, { open: true, sessionId: s.id, lang, onClose: () => emitCtx({ ...ctxModal, open: false }) })
+        : null
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -1312,6 +1346,28 @@ window.__ModuleLoader__.load({
           name: 'conversation.hero.options', id: 'pi-tools', locale: NS,
           inject: sessionId => ({ sessionId }),
         }, PiToolOptions))
+        const subLoc = typeof ctx.locale.subscribe === 'function' ? fn => ctx.locale.subscribe(fn) : () => () => {}
+        const snapLoc = typeof ctx.locale.getSnapshot === 'function' ? () => ctx.locale.getSnapshot() : () => 'en'
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock', id: 'pi-tools-context', order: 99, locale: NS,
+        }, function BoundContextHost() {
+          return h(ContextHost, { lang: resolveLang(React.useSyncExternalStore(subLoc, snapLoc)) })
+        }))
+        ctx.inject?.(['commandUi'], scope => {
+          scope.effect(() => {
+            const spec = {
+              label: () => ctx.locale.bind(NS)('contextCmd'),
+              description: () => ctx.locale.bind(NS)('contextCmdDesc'),
+              icon: IconBrowseOutlineRegular,
+              available: s => Boolean(s?.sessionId),
+              ui: { kind: 'action', run: s => openCtx(s.sessionId) },
+            }
+            try { return scope.commandUi.register({ name: 'context', ...spec }) } catch (e) {
+              if (!String(e?.message ?? e).includes('duplicate contribution')) throw e
+              return scope.commandUi.register({ name: 'pi-context', ...spec })
+            }
+          })
+        })
         ctx.slots.inject('tool.call.toolview', function* () {
           const boundCt = ctx.locale.bind('conversation')
           const boundPiT = ctx.locale.bind(NS)

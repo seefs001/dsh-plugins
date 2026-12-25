@@ -12,7 +12,7 @@
   "jsPlugins": ["./scripts/oxlint-plugin.mjs"],
   "ignorePatterns": [
     "packages/*/lib/client*.js",
-    "packages/pi-tools/client.js",
+    "packages/pi-tools/client*.js",
     "packages/pi-tools/lib/generated/**",
     "apps/docs/.next/**",
     "apps/docs/.source/**",

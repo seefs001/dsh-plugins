@@ -38,6 +38,9 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 - **重复读取拦截**：会话内按内容哈希追踪未改动文件的重复 `read` 与已注入的 `agent-instructions`，确认原内容仍在当前上下文（未被压缩或裁剪）且为直接调用时，改返回精简去重回执避免重复灌入上下文，并在 `edit` / `write` 后失效；`codemode` 子调用与短片段保留全文并附提示。
 - **文件回执**：读图时标明路径。`write` 返回保存后的行数和 UTF-8 字节数。`edit` 返回替换次数和最多 3,000 字符的差异；若 DSH-FS 规范化了内容，则提示重新读取，不展示写入前的差异摘要。
 - **容错编辑与多模式**：`edit` 内置四级锚点匹配（精确 → Unicode 与行尾空白归一 → 缩进/空白容错并按缩进差自动重排替换文本 → 标识符守卫的高置信度行级模糊匹配）、独立 `…` 块省略匹配与失配时的最接近块差异诊断；除默认 JSON `replace` 模式外，支持可选 `sloppy` 原始文本多文件原子编辑（`@@:open` / `@@:find` / `@@:rep` / `@@:repn` / `@@:before` / `@@:after`）以及按模型子串路由（`editModelVariants`）。
+- **智能读取与路径规则**：`read` 支持路径内联选择器（`file:10-50`、`file:tail=80`/`file:-80`、`file:conflicts`、`data.json?$.key`）与目录直读兜底（自动列出目录项而非报 `EISDIR`）；当 `read`/`edit`/`write` 触及嵌套子目录或命中 `pathRules` 时，每会话一次自动注入最近子目录的 `AGENTS.md`/`CLAUDE.md` 与对应规则。
+- **Shell 意图拦截**：可选开启（`bashInterceptor: true`，默认关闭）。开启后 `bash` 在直连（非管道 stdin、非重定向）场景下拦截 `cat`/`head`/`tail`/`sed -i`/常规 `grep`/`find`，引导改走对应结构化工具（保留 `rg -q`/`rg -l`/`rg -m`、`ast-grep` 与管道流水线）。
+- **`/context` 上下文构成透视**：支持在会话中输入 `/context` 打开上下文分析弹窗，展示模型窗口占用、缓存命中率、分类 Token 分布、按工具汇总输出、最大单次工具输出与系统提示词分段，支持一键复制 Markdown。
 - **编辑差异与实时轨迹**：成功的 `edit` 在直接调用和 `codemode` 子步骤中均可展开「编辑差异」查看增删行；`codemode` 子步骤默认折叠，折叠时显示执行进度和失败步数。
 - **`tool_search` 与延迟插件工具**：预设默认启用 `globalExposure: codemode`，除 `globalTools` 中的高频全局工具外，其余自动发现的插件工具与 `codemodeTools` 默认不放入顶层工具声明，而是在运行时按各工具 `description` 自动生成一行发现索引（MCP 服务器按命名空间列出摘要），通过 `api(...)` 或 `tool_search` 按需查签名并在 `codemode` 内调用，不改写顶层工具声明以保持前缀缓存稳定；参数名不符合模型声明规范的直曝工具也会自动降级到 `codemode`。
 - **Skill 正文提醒**：请求前自动追踪哪些 Skill 的完整指令仍保留在上下文中，避免重复加载。
@@ -76,6 +79,6 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 
 ## 配置项
 
-`cordis.patch.yml` 中 `dsh-pi-tools` 支持：`tools`、`codemode`、`toolSearch`、`scopedTools`、`excludedGlobalTools`、`globalTools`（保留为顶层直调的全局工具）、`globalExposure`（自动发现全局工具默认暴露方式，`direct` 或 `codemode`）、`codemodeTools`、`optInTools`、`mcpServers`、`mcpExposure`、`editMode`（`replace` 或 `sloppy`，默认 `replace`，可由环境变量 `PI_EDIT_VARIANT` 覆盖）、`editModelVariants`（按模型名最长子串覆写编辑模式）、`editFuzzyMatch`（默认 `true`）、`editFuzzyThreshold`（默认 `0.95`）、`maxParallel`（默认 `10`）、`rgCommand`、`fdCommand`；前端展示、DSH-FS 根级运行时与 `/pi-tools/options` 路由通过 `presentationOnly: true` 挂载。
+`cordis.patch.yml` 中 `dsh-pi-tools` 支持：`tools`、`codemode`、`toolSearch`、`scopedTools`、`excludedGlobalTools`、`globalTools`（保留为顶层直调的全局工具）、`globalExposure`（自动发现全局工具默认暴露方式，`direct` 或 `codemode`）、`codemodeTools`、`optInTools`、`mcpServers`、`mcpExposure`、`editMode`（`replace` 或 `sloppy`，默认 `replace`，可由环境变量 `PI_EDIT_VARIANT` 覆盖）、`editModelVariants`（按模型名最长子串覆写编辑模式）、`editFuzzyMatch`（默认 `true`）、`editFuzzyThreshold`（默认 `0.95`）、`bashInterceptor`（默认 `false`）、`autoPathInstructions`（默认 `true`）、`pathRules`（按 glob 触发的会话级一次性规则列表）、`maxParallel`（默认 `10`）、`rgCommand`、`fdCommand`；前端展示、DSH-FS 根级运行时与 `/pi-tools/options` 路由通过 `presentationOnly: true` 挂载。
 
 更多说明见[在线文档](https://seefs001.github.io/dsh-plugins/docs/plugins/pi-tools)。

@@ -67,6 +67,17 @@ export const Config = Schema.object({
     .description('Enable progressive whitespace/indentation normalization and high-confidence fuzzy matching for edit anchors.'),
   editFuzzyThreshold: Schema.number().min(0.5).max(1).default(0.95)
     .description('Minimum similarity threshold (0.5-1.0) for fuzzy line-window edit anchor matching.'),
+  bashInterceptor: Schema.boolean().default(false)
+    .description('Block standalone bash file/search anti-patterns (cat/head/tail/sed -i/simple grep/find) when dedicated Pi tools are enabled.'),
+  autoPathInstructions: Schema.boolean().default(true)
+    .description('Inject nearest subdirectory AGENTS.md or CLAUDE.md once per session when read/edit/write touches nested paths.'),
+  pathRules: Schema.array(Schema.object({
+    id: Schema.string().min(1),
+    globs: Schema.array(Schema.string().min(1)).min(1),
+    tools: Schema.array(Schema.union(['read', 'edit', 'write'])).default(['read', 'edit', 'write']),
+    rule: Schema.string().min(1),
+  })).default([])
+    .description('Glob-triggered contextual rules injected once per session on matching read/edit/write paths.'),
   maxParallel: Schema.natural().min(1).default(10),
   rgCommand: Schema.string().default('rg'),
   fdCommand: Schema.string().default('fd'),

@@ -29,6 +29,10 @@ import { describeFileChange, describeMultiFileChange, labelImage } from './file-
 import { resolveEditBatch } from './edit-matcher.js'
 import { editOptionsOf } from './edit-mode.js'
 import { executeSloppyEdit, runWithOrderedQueues, sloppyEditDefinition } from './sloppy-edit.js'
+import { applyReadSelector, formatDirectoryRead, parseReadSelector } from './read-selector.js'
+import { checkBashInterception } from './bash-interceptor.js'
+import { PathRuleTracker } from './path-rules.js'
+import { observePiAiRequest, registerContextRoute } from './context-report.js'
 import { formatDirectRepeatNote, ReadTracker } from './read-tracker.js'
 import { Config, normalizeConfig } from './harness.js'
 import { STATE_META, stateDefinition } from './state.js'
@@ -199,9 +203,20 @@ function visibleDocumentTitle(path, text) {
 
 const REMOTE_FS_TOOLS = new Set(['read', 'write', 'edit', 'find', 'ls'])
 
+function appendResultNote(result, note) {
+  if (!note || !result || !Array.isArray(result.content)) return
+  const last = result.content.at(-1)
+  if (last?.type === 'text') {
+    last.text = `${last.text}\n\n${note}`
+  } else {
+    result.content.push({ type: 'text', text: note })
+  }
+}
+
 export function createTools(ctx, config = normalizeConfig(), executor, toolOptions = {}) {
   const errors = new WeakMap()
   const readTracker = executor?.readTracker ?? new ReadTracker()
+  const pathRules = executor?.pathRules ?? new PathRuleTracker()
   return piDefinitions(ctx.workingDirectory.defaultDirectory, config).map(definition => ({
     ...schemaOf(definition),
     host: definition.name === 'tool_search' ? 'independent' : 'bound',
@@ -258,6 +273,9 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         let findBasePath
         let editError
         let editBatch
+        let readSelectorInfo = null
+        let readDirMeta = null
+        let bashIntercepted = false
         let interceptedError = null
         let commitReceipt = null
         let committedFile
@@ -399,7 +417,23 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             }
           }
           try {
-            if (definition.name === 'grep') {
+            if (definition.name === 'bash' && config.bashInterceptor === true && typeof input.command === 'string') {
+              const availableTools = executor?.loadout
+                ? ['read', 'edit', 'grep', 'find'].filter(toolName => executor.loadout.enabled(toolName, exec.agent, exec.toolStep))
+                : config.tools
+              const hit = checkBashInterception(input.command, availableTools)
+              if (hit.block) {
+                bashIntercepted = true
+                result = {
+                  isError: true,
+                  content: [{ type: 'text', text: hit.message }],
+                  structuredContent: { ok: false, code: 'bash_intercepted', suggestedTool: hit.suggestedTool, rule: hit.rule },
+                }
+              }
+            }
+            if (bashIntercepted) {
+              file = undefined
+            } else if (definition.name === 'grep') {
               result = await runGrep(input, operations.grep)
             } else if (useRemoteFsExecutor) {
               result = await executeRemoteTool(definition.name, input, {
@@ -409,6 +443,40 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 signal: exec.signal,
                 ...(definition.name === 'edit' ? { matchOptions } : {}),
               })
+              if (definition.name === 'read' && result?.meta?.shape === 'paths') readDirMeta = result.meta
+              if (definition.name === 'read' && result?.selectorTarget) readSelectorInfo = result.selectorTarget
+            } else if (definition.name === 'read' && typeof input.path === 'string') {
+              const parsed = parseReadSelector(input.path)
+              const literalTarget = resolveTargetPath(input.path)
+              const literalStat = operations.read.stat ? await operations.read.stat(literalTarget) : null
+              if (literalStat?.type === 'directory' && operations.read.listDir) {
+                const listed = formatDirectoryRead(input.path, literalTarget, await operations.read.listDir(literalTarget))
+                readDirMeta = listed.meta
+                result = { content: listed.content, details: undefined, structuredContent: listed.content[0].text }
+              } else if (!literalStat && parsed.selector.kind !== 'none') {
+                const baseTarget = resolveTargetPath(parsed.basePath)
+                const baseStat = operations.read.stat ? await operations.read.stat(baseTarget) : null
+                if (baseStat?.type === 'directory' && operations.read.listDir) {
+                  const listed = formatDirectoryRead(parsed.basePath, baseTarget, await operations.read.listDir(baseTarget))
+                  readDirMeta = listed.meta
+                  result = { content: listed.content, details: undefined, structuredContent: listed.content[0].text }
+                } else if (baseStat?.type === 'file') {
+                  const buf = await operations.read.readFile(baseTarget)
+                  const applied = applyReadSelector(buf, parsed.selector, parsed.basePath)
+                  readSelectorInfo = { path: baseTarget, displayPath: parsed.basePath, firstLine: applied.firstLine ?? 1 }
+                  result = applied.isError
+                    ? applied
+                    : {
+                      content: applied.content,
+                      details: applied.truncation ? { truncation: applied.truncation } : undefined,
+                      structuredContent: applied.content[0]?.text ?? '',
+                    }
+                } else {
+                  result = await tool.execute(exec.callId, input, exec.signal)
+                }
+              } else {
+                result = await tool.execute(exec.callId, input, exec.signal)
+              }
             } else if (definition.name === 'edit' && isSloppyEdit) {
               result = await executeSloppyEdit({
                 input: input.input,
@@ -521,6 +589,16 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 ...(diffs.length ? { diffs } : {}),
                 ...(entries.length > 1 ? { fileCount: entries.length } : {}),
               }
+              if (!remoteInfo) {
+                const ruleNote = await pathRules.collectForPaths({
+                  session: exec.agent?.session,
+                  cwd,
+                  toolName: 'edit',
+                  paths: entries.map(item => item.file.path),
+                  config,
+                })
+                appendResultNote(result, ruleNote)
+              }
             }
           } else if (interceptedError) {
             result = {
@@ -548,15 +626,31 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 ...(capturedBeforeBytes !== null ? { beforeBytes: capturedBeforeBytes } : {}),
               } : {}),
             }
+            if (!remoteInfo && (definition.name === 'edit' || definition.name === 'write')) {
+              const ruleNote = await pathRules.collectForPaths({
+                session: exec.agent?.session,
+                cwd,
+                toolName: definition.name,
+                paths: [target],
+                config,
+              })
+              appendResultNote(result, ruleNote)
+            }
+          } else if (definition.name === 'read' && readDirMeta) {
+            meta = readDirMeta
           } else if (definition.name === 'read' && result.structuredContent?.type === 'image') {
             labelImage(result, input.path)
           } else if (definition.name === 'read' && typeof input.path === 'string') {
-            const target = resolveTargetPath(input.path)
-            const offset = Number.isInteger(input.offset) && input.offset >= 1 ? input.offset : 1
+            const target = readSelectorInfo ? readSelectorInfo.path : resolveTargetPath(input.path)
+            const offset = readSelectorInfo
+              ? readSelectorInfo.firstLine
+              : (Number.isInteger(input.offset) && input.offset >= 1 ? input.offset : 1)
             file = { path: target, line: offset }
             const text = result.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-            meta = readLinesMeta(target, readBuffer, text, offset, input.limit, result.details?.truncation) ?? { path: target }
-            if (!result.isError) {
+            meta = readSelectorInfo
+              ? { path: target }
+              : (readLinesMeta(target, readBuffer, text, offset, input.limit, result.details?.truncation) ?? { path: target })
+            if (!result.isError && !readSelectorInfo) {
               const repeatHit = executor?.readTracker?.observeRead(exec.agent?.session, {
                 path: trackerPath(target),
                 displayPath: input.path,
@@ -587,6 +681,16 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 }
               }
             }
+            if (!result.isError && !remoteInfo) {
+              const ruleNote = await pathRules.collectForPaths({
+                session: exec.agent?.session,
+                cwd,
+                toolName: 'read',
+                paths: [target],
+                config,
+              })
+              appendResultNote(result, ruleNote)
+            }
             const documentTitle = offset === 1 && visibleDocumentTitle(target, text)
             if (documentTitle) meta.documentTitle = documentTitle
           } else if (definition.name === 'grep' && result.meta) {
@@ -604,7 +708,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               total: result.details?.entryLimitReached ? operations.listedTotal : capturedPaths.length,
               truncated: Boolean(result.details?.resultLimitReached || result.details?.entryLimitReached || result.details?.truncation?.truncated),
             }
-          } else if (definition.name === 'bash') {
+          } else if (definition.name === 'bash' && !bashIntercepted) {
             const hostTruncation = operations.hostTruncation
             if (!exec.parent || result.isError) await formatBashOutput(result, hostTruncation)
             applyBashHostTruncation(result, hostTruncation)
@@ -663,7 +767,7 @@ async function installRequestTransforms(ctx) {
   }, 'pi-tools: model request compatibility')
   try {
     const sampling = codemodeSamplingTransform()
-    const installed = await addPiAiRequestTransform(request => messagesPrefillTransform(sampling(request)))
+    const installed = await addPiAiRequestTransform(request => observePiAiRequest(messagesPrefillTransform(sampling(request))))
     if (disposed) installed.remove()
     else hook = installed
   } catch (error) {
@@ -786,9 +890,11 @@ export async function apply(ctx, rawConfig = {}) {
   if (config.presentationOnly) {
     attachDshFsHostRuntime(ctx)
     registerOptionsRoute(ctx)
+    registerContextRoute(ctx)
     await installRequestTransforms(ctx)
     return
   }
+  registerContextRoute(ctx)
   await registerSkillContext(ctx)
   const selection = await ctx.sessionProjections.register(selectionDefinition)
   const definitions = piDefinitions(ctx.workingDirectory.defaultDirectory, config)

@@ -106,6 +106,8 @@ export function createOperations(ctx, exec, cwd, config = {}) {
       readFile,
       readTextBounded,
       readTextForDiff,
+      stat: async path => ctx.fs.stat(await resolve(path), signal),
+      listDir: async path => ctx.fs.listDir(await resolve(path), signal),
       access: async path => { await file(path) },
       detectImageMimeType: async path => detectImageMimeType(await ctx.fs.readByteRange(
         await resolve(path), { offset: 0, length: 4100 }, signal,
