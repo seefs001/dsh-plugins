@@ -2,18 +2,17 @@ import { posix, win32 } from 'node:path'
 import {
   DEFAULT_MAX_BYTES,
   accessErrorText,
-  applyEditsToNormalizedContent,
   applyReplacementsToOriginal,
   detectImageMimeType,
   formatSize,
   generateEditDiff,
-  normalizeToLF,
   processImage,
   relativizeFindResultPath,
-  splitBom,
   truncateHead,
   withFileMutationQueue,
 } from './pi.js'
+import { resolveEditBatch } from './edit-matcher.js'
+import { executeSloppyEdit } from './sloppy-edit.js'
 import { findPaths } from './search.js'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
@@ -619,7 +618,7 @@ function mutationQueueKey(hostId, targetPath, platform) {
   return `remote:${hostId ?? ''}:${normalized}`
 }
 
-export async function executeRemoteTool(name, input, { operations, remoteInfo, hostId, signal }) {
+export async function executeRemoteTool(name, input, { operations, remoteInfo, hostId, signal, matchOptions }) {
   const cwd = remoteInfo.cwd
   const platform = resolveRemotePlatform(remoteInfo.platform, cwd)
   const pathApi = platform === 'win32' ? win32 : posix
@@ -710,6 +709,39 @@ export async function executeRemoteTool(name, input, { operations, remoteInfo, h
   }
 
   if (name === 'edit') {
+    if (typeof input.input === 'string' && !input.path && !input.edits) {
+      return executeSloppyEdit({
+        input: input.input,
+        resolveFile: async rawPath => {
+          const targetPath = resolveTarget(rawPath)
+          try {
+            await operations.edit.access(targetPath)
+          } catch (error) {
+            throwIfRemoteAborted(signal)
+            return { error: `Could not edit file: ${rawPath}. ${accessErrorText(error)}.` }
+          }
+          return {
+            shown: rawPath,
+            absolutePath: targetPath,
+            queueKey: mutationQueueKey(hostId, targetPath, platform),
+          }
+        },
+        readFile: targetPath => operations.edit.readFile(targetPath),
+        writeFile: async (target, finalContent, beforeBuf) => {
+          await operations.edit.writeFile(target.absolutePath, finalContent)
+          return {
+            committedFile: { path: target.absolutePath, text: finalContent, normalized: false },
+            capturedBefore: beforeBuf.length <= 2 * 1024 * 1024 && !beforeBuf.includes(0) ? beforeBuf.toString('utf8') : null,
+            commitReceipt: null,
+          }
+        },
+        withQueue: withFileMutationQueue,
+        generateEditDiff,
+        applyReplacementsToOriginal,
+        matchOptions,
+        signal,
+      })
+    }
     if (!Array.isArray(input.edits) || input.edits.length === 0) {
       throw new Error('Edit tool input is invalid. edits must contain at least one replacement.')
     }
@@ -724,14 +756,16 @@ export async function executeRemoteTool(name, input, { operations, remoteInfo, h
       }
       throwIfRemoteAborted(signal)
       const buffer = await operations.edit.readFile(targetPath)
-      const rawContent = buffer.toString('utf-8')
       throwIfRemoteAborted(signal)
-      const { bom, text: content } = splitBom(rawContent)
-      const normalizedContent = normalizeToLF(content)
-      const { baseContent, newContent, replacements } = applyEditsToNormalizedContent(normalizedContent, input.edits, input.path)
-      const editDiff = generateEditDiff(input.path, baseContent, newContent, replacements)
+      const resolved = resolveEditBatch(buffer, input.edits, { ...matchOptions, path: input.path })
+      if (!resolved.ok) return resolved.error
+      const editDiff = generateEditDiff(input.path, resolved.normalizedContent, resolved.newContent, resolved.replacements)
       throwIfRemoteAborted(signal)
-      const finalContent = bom + (content === normalizedContent ? newContent : applyReplacementsToOriginal(content, replacements))
+      const finalContent = resolved.bom + (
+        resolved.originalContent === resolved.normalizedContent
+          ? resolved.newContent
+          : applyReplacementsToOriginal(resolved.originalContent, resolved.replacements)
+      )
       await operations.edit.writeFile(targetPath, finalContent)
       throwIfRemoteAborted(signal)
       return {

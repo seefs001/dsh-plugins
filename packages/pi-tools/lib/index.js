@@ -1,13 +1,34 @@
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
-import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, personaPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolsGuidePrompt } from './pi.js'
+import {
+  accessErrorText,
+  applyReplacementsToOriginal,
+  codemodeSection,
+  createDefinitions,
+  createToolSearchToolDefinition,
+  findFile,
+  generateEditDiff,
+  jsonValue,
+  mcpServersContext,
+  modelPrompt,
+  personaPrompt,
+  PI_VERSION,
+  prepareArguments,
+  readCandidates,
+  resolveToCwd,
+  schemaOf,
+  toolsGuidePrompt,
+  withFileMutationQueue,
+} from './pi.js'
 import { PROMPT_SECTION_ROLES, registerPromptSectionRole } from './prompt-policy.js'
 import { createOperations } from './operations.js'
 import { createRemoteOperations, executeRemoteTool, resolveRemoteCwd, resolveRemoteInputPath } from './exec-host.js'
 import { applyBashHostTruncation, bashStatus, formatBashOutput } from './bash-diagnostic.js'
-import { describeFileChange, labelImage } from './file-feedback.js'
-import { checkEditBatch } from './edit-preflight.js'
+import { describeFileChange, describeMultiFileChange, labelImage } from './file-feedback.js'
+import { resolveEditBatch } from './edit-matcher.js'
+import { editOptionsOf } from './edit-mode.js'
+import { executeSloppyEdit, runWithOrderedQueues, sloppyEditDefinition } from './sloppy-edit.js'
 import { formatDirectRepeatNote, ReadTracker } from './read-tracker.js'
 import { Config, normalizeConfig } from './harness.js'
 import { STATE_META, stateDefinition } from './state.js'
@@ -242,25 +263,32 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         let committedFile
         const bus = getDshFsBus()
         const sessionId = exec.agent?.session?.id
-        const runValidatedWrite = async (rawPath, text, origWrite) => {
+        const matchOptions = editOptionsOf(config)
+        const performValidatedWrite = async (rawPath, text, beforeText, origWrite) => {
           const targetPath = resolveTargetPath(rawPath)
           if (remoteInfo) {
             await origWrite(targetPath, text)
-            committedFile = { path: targetPath, text, normalized: false }
-            return
+            return {
+              committedFile: { path: targetPath, text, normalized: false },
+              commitReceipt: null,
+              interceptedError: null,
+            }
           }
           const canonicalPath = await canonicalizeNearest(targetPath)
           const validation = await bus.validateWrite({
             path: targetPath,
             canonicalPath,
-            beforeText: capturedBefore,
+            beforeText,
             afterText: text,
             sessionId,
             cwd,
           })
           if (validation && validation.ok === false) {
-            interceptedError = validation.error ?? { code: 'validation_error', path: canonicalPath }
-            return
+            return {
+              committedFile: null,
+              commitReceipt: null,
+              interceptedError: validation.error ?? { code: 'validation_error', path: canonicalPath },
+            }
           }
           const finalText = typeof validation?.normalizedText === 'string' ? validation.normalizedText : text
           const finalPath = typeof validation?.canonicalPath === 'string' ? validation.canonicalPath : canonicalPath
@@ -268,7 +296,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           const committed = await bus.commitWrite({
             path: targetPath,
             canonicalPath: finalPath,
-            beforeText: capturedBefore,
+            beforeText,
             afterText: finalText,
             sessionId,
             cwd,
@@ -277,27 +305,43 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           if (committed?.ok === false) {
             const error = committed.error
             const currentRev = error?.currentRev ?? committed.currentRev
-            interceptedError = {
-              path: finalPath,
-              code: committed.code ?? (currentRev == null ? 'commit_rejected' : 'rev_conflict'),
-              ...(typeof error === 'string' ? { hint: error } : error),
-              ...(currentRev == null ? {} : { currentRev }),
-              ok: false,
+            return {
+              committedFile: null,
+              commitReceipt: null,
+              interceptedError: {
+                path: finalPath,
+                code: committed.code ?? (currentRev == null ? 'commit_rejected' : 'rev_conflict'),
+                ...(typeof error === 'string' ? { hint: error } : error),
+                ...(currentRev == null ? {} : { currentRev }),
+                ok: false,
+              },
             }
-            return
           }
-          committedFile = { path: finalPath, text: finalText, normalized: text !== finalText }
+          const nextCommitted = { path: finalPath, text: finalText, normalized: text !== finalText }
           const extra = {
             ...validation?.receipt,
             ...committed?.receipt,
           }
+          let receipt = null
           if (finalPath !== canonicalPath || Object.keys(extra).length > 0) {
             for (const key of ['title', 'stageName', 'renamedFrom', 'previousTitle']) {
               if (key in extra) extra[key] = shortField(extra[key])
             }
-            commitReceipt = { canonicalPath: finalPath, ...extra }
+            receipt = { canonicalPath: finalPath, ...extra }
           }
+          return { committedFile: nextCommitted, commitReceipt: receipt, interceptedError: null }
         }
+        const runValidatedWrite = async (rawPath, text, origWrite) => {
+          const outcome = await performValidatedWrite(rawPath, text, capturedBefore, origWrite)
+          if (outcome.interceptedError) {
+            interceptedError = outcome.interceptedError
+            return
+          }
+          committedFile = outcome.committedFile
+          commitReceipt = outcome.commitReceipt
+        }
+        const origEditRead = definition.name === 'edit' ? operations.edit.readFile : null
+        const origEditWrite = definition.name === 'edit' ? operations.edit.writeFile : null
         if (definition.name === 'read') {
           const readFile = operations.read.readFile
           operations.read.readFile = async path => {
@@ -305,20 +349,14 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             return readBuffer
           }
         } else if (definition.name === 'edit') {
-          const origRead = operations.edit.readFile
-          const origWrite = operations.edit.writeFile
           operations.edit = {
             ...operations.edit,
             readFile: async path => {
-              const buf = await origRead(path)
-              if (editBatch?.length) {
-                editError = checkEditBatch(buf, editBatch)
-                if (editError) throw new Error(editError.content[0].text)
-              }
+              const buf = await origEditRead(path)
               capturedBefore = buf.length <= MAX_EDIT_DIFF_BYTES && !buf.includes(0) ? buf.toString('utf8') : null
               return buf
             },
-            writeFile: async (path, text) => runValidatedWrite(path, text, origWrite),
+            writeFile: async (path, text) => runValidatedWrite(path, text, origEditWrite),
           }
         } else if (definition.name === 'write') {
           const origWrite = operations.write.writeFile
@@ -346,7 +384,8 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             ? definition
             : createDefinitions(cwd, operations, [definition.name])[0]
           const input = prepareArguments(tool, args, exec)
-          if (definition.name === 'edit') editBatch = input.edits
+          const isSloppyEdit = definition.name === 'edit' && typeof input.input === 'string' && !input.path && !input.edits
+          if (definition.name === 'edit' && !isSloppyEdit) editBatch = input.edits
           if (definition.name === 'write' && typeof input.path === 'string') {
             try {
               const beforePath = remoteInfo ? resolveTargetPath(input.path) : input.path
@@ -360,16 +399,87 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             }
           }
           try {
-            result = definition.name === 'grep'
-              ? await runGrep(input, operations.grep)
-              : useRemoteFsExecutor
-                ? await executeRemoteTool(definition.name, input, {
-                  operations,
-                  remoteInfo,
-                  hostId: exec.host.id,
-                  signal: exec.signal,
-                })
-                : await tool.execute(exec.callId, input, exec.signal)
+            if (definition.name === 'grep') {
+              result = await runGrep(input, operations.grep)
+            } else if (useRemoteFsExecutor) {
+              result = await executeRemoteTool(definition.name, input, {
+                operations,
+                remoteInfo,
+                hostId: exec.host.id,
+                signal: exec.signal,
+                ...(definition.name === 'edit' ? { matchOptions } : {}),
+              })
+            } else if (definition.name === 'edit' && isSloppyEdit) {
+              result = await executeSloppyEdit({
+                input: input.input,
+                resolveFile: async rawPath => {
+                  const candidates = readCandidates(rawPath, cwd)
+                  const lookup = await findFile(candidates, candidate => operations.edit.access(candidate), 'custom', exec.signal)
+                  const { spelling: shown, absolutePath } = lookup.candidate
+                  if (lookup.kind === 'failed') {
+                    return { error: `Could not edit file: ${shown}. ${accessErrorText(lookup.error)}.` }
+                  }
+                  return { shown, absolutePath, queueKey: absolutePath }
+                },
+                readFile: targetPath => origEditRead(targetPath),
+                writeFile: async (target, finalContent, beforeBuf) => {
+                  const before = beforeBuf.length <= MAX_EDIT_DIFF_BYTES && !beforeBuf.includes(0) ? beforeBuf.toString('utf8') : null
+                  const outcome = await performValidatedWrite(target.absolutePath, finalContent, before, origEditWrite)
+                  if (outcome.interceptedError) {
+                    return {
+                      error: { ok: false, ...outcome.interceptedError },
+                      errorText: formatValidationError(outcome.interceptedError),
+                    }
+                  }
+                  return {
+                    committedFile: outcome.committedFile,
+                    commitReceipt: outcome.commitReceipt,
+                    capturedBefore: before,
+                  }
+                },
+                withQueue: withFileMutationQueue,
+                generateEditDiff,
+                applyReplacementsToOriginal,
+                matchOptions,
+                signal: exec.signal,
+              })
+            } else if (definition.name === 'edit') {
+              if (!Array.isArray(input.edits) || input.edits.length === 0) {
+                throw new Error('Edit tool input is invalid. edits must contain at least one replacement.')
+              }
+              const candidates = readCandidates(input.path, cwd)
+              result = await runWithOrderedQueues(candidates.map(item => item.absolutePath), withFileMutationQueue, async () => {
+                if (exec.signal?.aborted) throw new Error('Operation aborted')
+                const lookup = await findFile(candidates, candidate => operations.edit.access(candidate), 'custom', exec.signal)
+                if (exec.signal?.aborted) throw new Error('Operation aborted')
+                const { spelling: shown, absolutePath } = lookup.candidate
+                if (lookup.kind === 'failed') {
+                  throw new Error(`Could not edit file: ${shown}. ${accessErrorText(lookup.error)}.`)
+                }
+                const buffer = await operations.edit.readFile(absolutePath)
+                if (exec.signal?.aborted) throw new Error('Operation aborted')
+                const resolved = resolveEditBatch(buffer, input.edits, { ...matchOptions, path: shown })
+                if (!resolved.ok) {
+                  editError = resolved.error
+                  return resolved.error
+                }
+                const editDiff = generateEditDiff(shown, resolved.normalizedContent, resolved.newContent, resolved.replacements)
+                if (exec.signal?.aborted) throw new Error('Operation aborted')
+                const finalContent = resolved.bom + (
+                  resolved.originalContent === resolved.normalizedContent
+                    ? resolved.newContent
+                    : applyReplacementsToOriginal(resolved.originalContent, resolved.replacements)
+                )
+                await operations.edit.writeFile(absolutePath, finalContent)
+                if (exec.signal?.aborted) throw new Error('Operation aborted')
+                return {
+                  content: [{ type: 'text', text: `Successfully replaced ${input.edits.length} block(s) in ${shown}.` }],
+                  details: editDiff,
+                }
+              })
+            } else {
+              result = await tool.execute(exec.callId, input, exec.signal)
+            }
           } catch (error) {
             if (exec.signal?.aborted) throw error
             if (definition.name === 'read' && error?.code === 'ENOENT' && !remoteInfo) {
@@ -383,7 +493,36 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
             result = { isError: true, content: [{ type: 'text', text: error?.message ?? String(error) }] }
           }
           if (editError) result = editError
-          if (interceptedError) {
+          if (isSloppyEdit && Array.isArray(result?.landed) && result.landed.length > 0) {
+            for (const item of result.landed) {
+              const target = item.writeResult?.committedFile?.path ?? item.absolutePath
+              executor?.readTracker?.invalidate(exec.agent?.session, trackerPath(item.absolutePath))
+              if (target !== item.absolutePath) executor?.readTracker?.invalidate(exec.agent?.session, trackerPath(target))
+            }
+            if (!result.isError) {
+              const entries = result.landed.map(item => ({
+                displayPath: item.writeResult?.commitReceipt?.canonicalPath ?? item.path,
+                file: item.writeResult?.committedFile ?? { path: item.absolutePath, text: '', normalized: false },
+                count: item.count,
+                receipt: item.writeResult?.commitReceipt ?? null,
+                capturedBefore: item.writeResult?.capturedBefore ?? null,
+              }))
+              const summary = describeMultiFileChange(entries, result.details?.diff)
+              const receipts = entries.map(item => item.receipt).filter(Boolean).map(formatCommitReceipt)
+              result.content = [{ type: 'text', text: receipts.length ? `${summary}\n${receipts.join('\n')}` : summary }]
+              const firstTarget = entries[0].file.path
+              file = { path: firstTarget, line: result.details?.firstChangedLine ?? 1 }
+              const diffs = entries.map(item => {
+                const omit = item.capturedBefore === null && item.file.text.length > MAX_DIFF_SNAPSHOT_CHARS
+                return omit ? null : compactDiffEntry(item.file.path, item.capturedBefore, item.file.text)
+              }).filter(Boolean)
+              meta = {
+                path: firstTarget,
+                ...(diffs.length ? { diffs } : {}),
+                ...(entries.length > 1 ? { fileCount: entries.length } : {}),
+              }
+            }
+          } else if (interceptedError) {
             result = {
               isError: true,
               content: [{ type: 'text', text: formatValidationError(interceptedError) }],
@@ -744,7 +883,10 @@ export async function apply(ctx, rawConfig = {}) {
     replacement: 'The active tool loadout changed. Follow the updated tool list and guidelines below.',
     text: ({ scope, toolStep, modelSelection }) => {
       loadout.captureStep(scope, toolStep, modelSelection)
-      const selected = definitions.filter(tool => loadout.enabled(tool.name, scope, toolStep))
+      const editMode = loadout.editModeOf(scope, toolStep)
+      const selected = definitions
+        .filter(tool => loadout.enabled(tool.name, scope, toolStep))
+        .map(tool => (tool.name === 'edit' && editMode === 'sloppy' ? sloppyEditDefinition() : tool))
       return toolsGuidePrompt(selected)
     },
     interpolate: false,

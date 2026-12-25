@@ -53,7 +53,7 @@ export const { createToolSearchToolDefinition } = search
 export const { toToolExposure } = mcp
 export { CODEMODE_DESCRIPTION, codemodeSection, offeredToolsLine, searchCatalog, isMcpInputSchemaDeclarable, mcpServerSummary }
 export const { relativizeFindResultPath } = find
-export const { resolveToCwd } = paths
+export const { findFile, readCandidates, resolveToCwd } = paths
 export const { writeOutputFile } = outputFiles
 export const { sliceHead, sliceTail, truncateHead, truncateLine, formatSize, DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH } = truncation
 export const { accessErrorText, applyEditsToNormalizedContent, applyReplacementsToOriginal, generateEditDiff, normalizeToLF } = editDiff
@@ -143,6 +143,16 @@ export function createDefinitions(cwd, operations, names = Object.keys(factories
       ...(operations ? { operations: operations[name] } : {}),
       ...(name === 'bash' ? { exposeSessionEnvironment: false } : {}),
     })
+    if (name === 'edit') {
+      return {
+        ...tool,
+        description: `${tool.description} Tolerates minor whitespace/indentation drift and supports a standalone \`…\` line in oldText (and optionally newText) to elide unchanged middle lines.`,
+        promptGuidelines: [
+          ...(tool.promptGuidelines ?? []),
+          'For long blocks with unchanged middles, put a standalone `…` line in oldText (and in newText to preserve the omitted lines verbatim).',
+        ],
+      }
+    }
     if (name === 'find') {
       const { properties } = tool.parameters
       const path = { ...properties.path, description: `Search root (default: cwd). ${FIND_PATH_GUIDE}` }
@@ -195,6 +205,10 @@ export function schemaOf(tool) {
 
 export function prepareArguments(tool, args, exec) {
   const input = jsonValue(args)
+  if (tool.name === 'edit' && input && typeof input === 'object' && !Array.isArray(input)
+    && typeof input.input === 'string' && !Object.hasOwn(input, 'path') && !Object.hasOwn(input, 'edits')) {
+    return { input: input.input }
+  }
   const prepared = tool.prepareArguments ? tool.prepareArguments(input) : input
   if (Object.hasOwn(factories, tool.name) && prepared && typeof prepared === 'object' && !Array.isArray(prepared)) {
     const { properties, required = [] } = tool.parameters

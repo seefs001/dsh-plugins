@@ -6,6 +6,8 @@ import { appendSelection, isSelectionEvent, liveLoadouts } from './selection.js'
 import { savedDefaultsOf } from './defaults.js'
 import { INTERNAL_PREFIX } from './reconcile.js'
 import { stripToolsPrefix } from './claude-aliases.js'
+import { modelKeyOf, resolveEditMode } from './edit-mode.js'
+import { sloppyEditDefinition } from './sloppy-edit.js'
 
 export { INTERNAL_PREFIX }
 export const RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
@@ -133,6 +135,7 @@ export class PiLoadout {
     this.sources = new Set()
     this.ownEntries = new Map()
     this.resourceWrapped = new WeakMap()
+    this.sloppyEditWrapped = new WeakMap()
     this.agentBindings = new Map()
     this.state = state
     this.selection = selection
@@ -243,11 +246,34 @@ export class PiLoadout {
     if (!toolStep || this.steps.has(toolStep) || this.disposed) return
     const agent = toolStep.agent ?? scope
     const provider = modelSelection?.provider ?? currentProvider(agent)
+    const editMode = resolveEditMode(this.config, modelKeyOf(modelSelection, agent))
     const tools = new Map()
     for (const tool of this.rawDefinitions(agent)) {
       if (this.enabled(tool.name, agent)) tools.set(tool.name, tool)
     }
-    this.steps.set(toolStep, { provider, tools, loaded: new Set(this.stateOf(agent).loaded) })
+    this.steps.set(toolStep, { provider, editMode, tools, loaded: new Set(this.stateOf(agent).loaded) })
+  }
+
+  editModeOf(scope, toolStep) {
+    const captured = toolStep ? this.steps.get(toolStep)?.editMode : undefined
+    if (captured) return captured
+    return resolveEditMode(this.config, modelKeyOf(undefined, toolStep?.agent ?? scope))
+  }
+
+  withEditVariant(tool, scope, toolStep) {
+    if (!tool || tool.name !== 'edit') return tool
+    if (this.editModeOf(scope, toolStep) !== 'sloppy') return tool
+    let wrapped = this.sloppyEditWrapped.get(tool)
+    if (!wrapped) {
+      const sloppy = sloppyEditDefinition()
+      wrapped = {
+        ...tool,
+        description: sloppy.description,
+        parameters: structuredClone(sloppy.parameters),
+      }
+      this.sloppyEditWrapped.set(tool, wrapped)
+    }
+    return wrapped
   }
 
   isAcpExecution(agent, toolStep) {
@@ -387,7 +413,7 @@ export class PiLoadout {
   liveDefinition(name, scope, toolStep) {
     const live = this.rawDefinition(name, scope)
     if (!live || (toolStep && this.steps.get(toolStep)?.tools.get(name) !== live)) return undefined
-    return this.enabled(name, scope) ? live : undefined
+    return this.enabled(name, scope) ? this.withEditVariant(live, scope, toolStep) : undefined
   }
 
   rawDefinitions(scope, toolStep) {
@@ -427,13 +453,15 @@ export class PiLoadout {
   }
 
   directDefinitions(scope, toolStep) {
-    return this.rawDefinitions(scope, toolStep).filter(tool => this.isDirect(tool, scope, toolStep))
+    return this.rawDefinitions(scope, toolStep)
+      .filter(tool => this.isDirect(tool, scope, toolStep))
+      .map(tool => this.withEditVariant(tool, scope, toolStep))
   }
 
   callableDefinitions(scope, toolStep) {
-    return this.rawDefinitions(scope, toolStep).filter(tool =>
-      !isDirectOnly(tool.name) && this.enabled(tool.name, scope, toolStep),
-    )
+    return this.rawDefinitions(scope, toolStep)
+      .filter(tool => !isDirectOnly(tool.name) && this.enabled(tool.name, scope, toolStep))
+      .map(tool => this.withEditVariant(tool, scope, toolStep))
   }
 
   knownCatalogTools(scope) {

@@ -59,6 +59,14 @@ export const Config = Schema.object({
     .description('Allowed non-MCP tool names omitted from top-level tool declarations when codemode is active; callable inside codemode and discoverable via tool_search.'),
   mcpServers: Schema.array(Schema.string()).default([]),
   mcpExposure: Schema.union(['direct', 'codemode', 'deferred', 'hidden']).default('codemode'),
+  editMode: Schema.union(['replace', 'sloppy']).default('replace')
+    .description('Default edit tool wire format: replace (JSON edits[]) or sloppy (raw @@:open / @@:find / @@:rep blocks).'),
+  editModelVariants: Schema.dict(Schema.union(['replace', 'sloppy'])).default({})
+    .description('Per-model edit mode overrides keyed by case-insensitive model substring (longest match wins).'),
+  editFuzzyMatch: Schema.boolean().default(true)
+    .description('Enable progressive whitespace/indentation normalization and high-confidence fuzzy matching for edit anchors.'),
+  editFuzzyThreshold: Schema.number().min(0.5).max(1).default(0.95)
+    .description('Minimum similarity threshold (0.5-1.0) for fuzzy line-window edit anchor matching.'),
   maxParallel: Schema.natural().min(1).default(10),
   rgCommand: Schema.string().default('rg'),
   fdCommand: Schema.string().default('fd'),

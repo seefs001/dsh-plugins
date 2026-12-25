@@ -140,7 +140,10 @@ window.__ModuleLoader__.load({
       }
       const args = owner.block?.args
       if (!args) return false
-      if (owner.toolName === 'edit' || owner.toolName === 'write' || owner.toolName === 'read') {
+      if (owner.toolName === 'edit') {
+        return Boolean((args.has?.('path') && !args.has?.('file_path')) || args.has?.('input'))
+      }
+      if (owner.toolName === 'write' || owner.toolName === 'read') {
         return Boolean(args.has?.('path') && !args.has?.('file_path'))
       }
       return false
@@ -692,7 +695,7 @@ window.__ModuleLoader__.load({
       const loaded = Array.isArray(details.loaded) ? details.loaded.filter(name => typeof name === 'string') : []
       const elapsed = settled ? duration(block.time - block.callTime) : ''
       const kb = state === 'running'
-        ? streamingKb(block, toolName === 'codemode' ? ['code'] : toolName === 'write' ? ['content'] : toolName === 'edit' ? ['oldText', 'newText'] : [])
+        ? streamingKb(block, toolName === 'codemode' ? ['code'] : toolName === 'write' ? ['content'] : toolName === 'edit' ? ['oldText', 'newText', 'input'] : [])
         : null
       const codeInput = toolName === 'codemode'
         ? (typeof args.code === 'string' ? args.code : toolArgs?.text?.('code') ?? '')
@@ -754,6 +757,7 @@ window.__ModuleLoader__.load({
       const documentTitle = meta.documentTitle || (toolName === 'read' && /\/\.dsh\/fs\/board\/tasks\//.test(path)
         ? /^---\r?\n(?:(?!---)[^\n]*\n)*?title:[ \t]*["']?([^\n\r]+?)["']?\r?$/m.exec(text)?.[1] : '')
       const fileTip = isFileTool ? [receiptTip || documentTitle, `${t('open')}: ${path}${line ? `:${line}` : ''}`].filter(Boolean).join('\n') : ''
+      const extraFiles = toolName === 'edit' && diffs && diffs.length > 1 ? ` +${diffs.length - 1}` : ''
       const fileButton = isFileTool ? h('button', {
         type: 'button',
         className: 'pi-tools-file',
@@ -764,7 +768,7 @@ window.__ModuleLoader__.load({
           if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
           fileContextProps?.onKeyDown?.(event)
         },
-      }, h(TextShimmer, null, entity || [`${fileLabel}${line && toolName !== 'write' ? `:${line}` : ''}`, documentTitle].filter(Boolean).join(' · '))) : null
+      }, h(TextShimmer, null, entity || [`${fileLabel}${line && toolName !== 'write' ? `:${line}` : ''}${extraFiles}`, documentTitle].filter(Boolean).join(' · '))) : null
 
       const collapsedContent = state === 'preparing' ? null : h(React.Fragment, null,
         isFileTool ? h(React.Fragment, null,
