@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "提示词优化",
+    "description": "在输入框右侧一键优化草稿，支持动态读取 /poteto-help、/sharpen 等本机 Skill 或自定义优化预设，发送前流式审阅与对比。"
+  }
+}

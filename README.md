@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-43 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
+44 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [Documentation (中文)](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -76,6 +76,7 @@ The plugins target stock DSH. On DSH 0.3.0-rc.4, manage groups from **Session Gr
 
 | Package | What it does | Runs in |
 |---|---|---|
+| [`dsh-prompt-optimizer`](packages/prompt-optimizer) | Optimize composer drafts or selected text inline with Poteto (`/poteto-help`), Sharpen, Clear, or custom skill-backed modes, streaming review, and diff comparison before sending. | Host + Web |
 | [`dsh-prompt-shortcut`](packages/prompt-shortcut) | Save reusable text snippets on DSH Host (synced across browsers), search, import/export, and insert at cursor. | Host + Web |
 | [`dsh-cheat-sheet`](packages/cheat-sheet) | Unified Skill Hub with composer sticky/quick skill chips, bilingual `/` menu, workflow stage routing & custom recipes, live session usage tracking, and `SKILL.md` asset management. | Host + Web |
 | [`dsh-web-access`](packages/web-access) | Provide `grok_search` (web + X) and `openai_search` backed by existing Responses providers. | Host + Web |

@@ -67,6 +67,7 @@ Host 对以下目录只写不读，即使在高权限模式下篡改磁盘文件
 | `Wait, what? 回复解释` | 专用解释模型与推理强度；最近 200 份解释缓存 | `cordis.patch.yml` + Host `message_actions` 域 + `<run>/view/explanations/<messageId>-<hash8>.md` |
 | `ACP 工作台` | 提供方、隐藏模型、模式/选项默认值、会话绑定、运行摘要与子代理视图 | Host `acp_workbench` 域 + `~/.dsh/ro/acp/` + `<run>/view/agents/` + UI 折叠态在 `localStorage` |
 | `AI 吉祥物` | 位置、尺寸、收起状态与动画偏好 | 浏览器 `localStorage`（`dsh-ai-mascot:preferences`） |
+| `提示词优化` | 默认优化模式、上下文开关、专用模型与自定义模式 | `cordis.patch.yml`（无 `configEditor` 时回退 `~/.dsh/prompt-optimizer.json`） |
 | `常用片段` | 文本片段库（上限 200 条，含置顶与最近使用时间） | `~/.dsh/fs/snippets/`（保留旧 `prompt_shortcut` 域作回滚；无 Host 存储时回退 `localStorage`） |
 | `技能速查` | 置顶技能；观察使用次数与手动调用次数 | `~/.dsh/fs/prefs/cheat-sheet.yaml` + `~/.dsh/ro/prefs/cheat-sheet-usage.json`（保留旧 `cheat_sheet` 域作回滚） |
 | `联网搜索` | 搜索工具开关、模型、子工具与超时；搜索结果缓存 | `cordis.patch.yml` + `<run>/view/search-cache/<ts>-<slug>.md` |

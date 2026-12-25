@@ -1,0 +1,668 @@
+import { randomBytes } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  DEFAULT_SETTINGS,
+  MAX_DRAFT_CHARS,
+  MAX_REFINE_CHARS,
+  buildOptimizationMessages,
+  extractStreamPreview,
+  findMode,
+  listModes,
+  normalizeSettings,
+  parseOptimizeOutput,
+} from './engine.js'
+
+export const name = 'prompt-optimizer'
+export const inject = ['webServer', 'connection', 'llm']
+export const OP_PATH = '/prompt-optimizer/op'
+
+const MAX_BODY_BYTES = 128 * 1024
+const MAX_REF_BYTES = 16 * 1024
+const MAX_CONTEXT_TURNS = 4
+const MAX_TURN_CHARS = 480
+const MAX_CONTEXT_TOTAL_CHARS = 1800
+const SKILL_TIMEOUT_MS = 8_000
+const LLM_TIMEOUT_MS = 90_000
+
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolve(custom) : join(homedir(), '.dsh')
+}
+
+function getFallbackConfigPath() {
+  return join(getDshHomeDir(), 'prompt-optimizer.json')
+}
+
+function isWithinDir(root, target) {
+  if (typeof root !== 'string' || typeof target !== 'string' || root.includes('\0') || target.includes('\0')) return false
+  const rel = relative(resolve(root), resolve(target))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+async function readFallbackSettings() {
+  try {
+    const raw = await readFile(getFallbackConfigPath(), 'utf8')
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+async function writeFallbackSettings(settings) {
+  const target = getFallbackConfigPath()
+  const dir = dirname(target)
+  await mkdir(dir, { recursive: true })
+  const tmp = join(dir, `.prompt-optimizer.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, `${JSON.stringify(settings, null, 2)}\n`, 'utf8')
+    await chmod(tmp, 0o600).catch(() => {})
+    await rename(tmp, target)
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+async function readJsonBody(req) {
+  let bytes = 0
+  const chunks = []
+  for await (const chunk of req) {
+    bytes += chunk.length
+    if (bytes > MAX_BODY_BYTES) throw new Error('Request body is too large')
+    chunks.push(chunk)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8')
+  const body = raw ? JSON.parse(raw) : {}
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error('Expected a JSON object body')
+  }
+  return body
+}
+
+function extractTextFromContent(content) {
+  if (typeof content === 'string') return content.trim()
+  if (!Array.isArray(content)) return ''
+  const parts = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+      parts.push(block.text.trim())
+    }
+  }
+  return parts.join('\n').trim()
+}
+
+function truncateText(text, max) {
+  const cleaned = String(text ?? '').replace(/\s+\n/g, '\n').trim()
+  if (cleaned.length <= max) return cleaned
+  return `${cleaned.slice(0, max - 1).trimEnd()}…`
+}
+
+function collectTurnsFromMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return []
+  const picked = []
+  for (let i = messages.length - 1; i >= 0 && picked.length < MAX_CONTEXT_TURNS; i -= 1) {
+    const msg = messages[i]
+    if (!msg || (msg.role !== 'user' && msg.role !== 'assistant')) continue
+    const text = extractTextFromContent(msg.content)
+    if (!text) continue
+    picked.push({ role: msg.role, text: truncateText(text, MAX_TURN_CHARS) })
+  }
+  const ordered = picked.toReversed()
+  const bounded = []
+  let total = 0
+  for (let i = ordered.length - 1; i >= 0; i -= 1) {
+    const item = ordered[i]
+    if (total + item.text.length > MAX_CONTEXT_TOTAL_CHARS && bounded.length > 0) break
+    total += item.text.length
+    bounded.push(item)
+  }
+  return bounded.toReversed()
+}
+
+function collectTurnsFromEvents(events) {
+  if (!Array.isArray(events) || events.length === 0) return []
+  const messages = []
+  for (const event of events) {
+    if (!event || typeof event !== 'object') continue
+    if (event.type === 'user/message' || event.type === 'user') {
+      const text = extractTextFromContent(event.content ?? event.message?.content ?? event.text)
+      if (text) messages.push({ role: 'user', content: text })
+    } else if (event.type === 'assistant/message' || event.type === 'assistant') {
+      const text = extractTextFromContent(event.content ?? event.message?.content ?? event.text)
+      if (text) messages.push({ role: 'assistant', content: text })
+    }
+  }
+  return collectTurnsFromMessages(messages)
+}
+
+function routeFromEvents(events) {
+  if (!Array.isArray(events)) return null
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i]
+    const cfg = ev?.config ?? ev?.modelConfig ?? ev?.request?.config ?? ev?.header?.config
+    if (cfg && typeof cfg.provider === 'string' && cfg.provider && typeof cfg.model === 'string' && cfg.model) {
+      return {
+        provider: cfg.provider,
+        model: cfg.model,
+        ...(typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
+      }
+    }
+    if (typeof ev?.provider === 'string' && ev.provider && typeof ev?.model === 'string' && ev.model) {
+      return {
+        provider: ev.provider,
+        model: ev.model,
+        ...(typeof ev.reasoningEffort === 'string' && ev.reasoningEffort ? { reasoningEffort: ev.reasoningEffort } : {}),
+      }
+    }
+  }
+  return null
+}
+
+function hasPersistedFields(obj) {
+  if (!obj || typeof obj !== 'object') return false
+  return Object.keys(obj).some(key => key in DEFAULT_SETTINGS)
+}
+
+export class PromptOptimizerService {
+  constructor(ctx, initialConfig) {
+    this.ctx = ctx
+    this.initialConfig = initialConfig && typeof initialConfig === 'object' ? initialConfig : {}
+    this.settings = normalizeSettings(this.initialConfig)
+    this.hydrated = false
+    this.hydratePromise = null
+    this.saveQueue = Promise.resolve()
+  }
+
+  async ensureHydrated() {
+    if (this.hydrated) return this.settings
+    if (!this.hydratePromise) {
+      this.hydratePromise = (async () => {
+        if (!hasPersistedFields(this.initialConfig)) {
+          const fallback = await readFallbackSettings()
+          if (fallback) {
+            this.settings = normalizeSettings(fallback)
+          }
+        }
+        this.hydrated = true
+        return this.settings
+      })()
+    }
+    return this.hydratePromise
+  }
+
+  async readSessionMeta(sessionId) {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    if (!sid) return { live: null, cwd: '', headerConfig: null, readEvents: null }
+    const sessions = this.ctx.get('sessions')
+    const live = typeof sessions?.get === 'function' ? sessions.get(sid) ?? null : null
+    if (live) {
+      let header = null
+      try { header = live.requestHeader?.() ?? null } catch {}
+      const cwd = typeof header?.cwd === 'string' ? header.cwd : (typeof live.cwd === 'string' ? live.cwd : '')
+      const cfg = header?.config ?? null
+      const headerConfig = cfg && cfg.provider && cfg.model
+        ? {
+          provider: cfg.provider,
+          model: cfg.model,
+          ...(typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
+        }
+        : null
+      return { live, cwd, headerConfig, readEvents: null }
+    }
+    const query = this.ctx.get('sessionQuery')
+    let cwd = ''
+    let headerConfig = null
+    if (typeof query?.observeSession === 'function') {
+      try {
+        const obs = await query.observeSession(sid)
+        if (typeof obs?.header?.cwd === 'string') cwd = obs.header.cwd
+        const cfg = obs?.header?.config ?? obs?.header?.modelSelection ?? null
+        if (cfg && typeof cfg.provider === 'string' && cfg.provider && typeof cfg.model === 'string' && cfg.model) {
+          headerConfig = {
+            provider: cfg.provider,
+            model: cfg.model,
+            ...(typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
+          }
+        }
+      } catch {}
+    }
+    return { live: null, cwd, headerConfig, readEvents: typeof query?.readSession === 'function' ? query.readSession.bind(query, sid) : null }
+  }
+
+  async withSkillScope(sessionId, fn) {
+    const registry = this.ctx.get('skills')
+    if (!registry) return null
+    const { live, cwd } = await this.readSessionMeta(sessionId)
+    const presets = this.ctx.get('agentPresets')
+    let lease = null
+    if (!live && typeof presets?.acquireScope === 'function') {
+      try { lease = await presets.acquireScope() } catch { lease = null }
+    }
+    try {
+      const scope = live ?? lease?.key
+      return await fn(registry, { cwd, scope })
+    } finally {
+      await lease?.[Symbol.asyncDispose]?.()
+    }
+  }
+
+  async listAvailableSkills(sessionId, signal) {
+    const result = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
+      if (typeof registry.list !== 'function') return []
+      const listSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(SKILL_TIMEOUT_MS)])
+        : AbortSignal.timeout(SKILL_TIMEOUT_MS)
+      const items = await registry.list({
+        ...(cwd ? { cwd } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+        signal: listSignal,
+      })
+      if (!Array.isArray(items)) return []
+      return items
+        .filter(item => item && typeof item.name === 'string' && item.name && item.invocation?.userInvocable !== false)
+        .map(item => ({
+          name: item.name,
+          description: typeof item.description === 'string' ? item.description.trim().slice(0, 140) : '',
+        }))
+        .toSorted((a, b) => a.name.localeCompare(b.name))
+    }).catch(() => [])
+    return Array.isArray(result) ? result : []
+  }
+
+  async loadSkillBundle(skillName, extraRefRel, sessionId, signal) {
+    if (!skillName) return { skillContent: '', extraReference: '', loadedName: null }
+    const bundle = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
+      if (typeof registry.get !== 'function') return null
+      const getSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(SKILL_TIMEOUT_MS)])
+        : AbortSignal.timeout(SKILL_TIMEOUT_MS)
+      const skill = await registry.get(skillName, {
+        ...(cwd ? { cwd } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+        signal: getSignal,
+      })
+      if (!skill || typeof skill.content !== 'string' || !skill.content.trim()) return null
+      let extraReference = ''
+      if (extraRefRel) {
+        const baseDir = skill.resourceBase?.kind === 'directory' && typeof skill.resourceBase.path === 'string'
+          ? skill.resourceBase.path
+          : (typeof skill.path === 'string' && skill.path ? dirname(skill.path) : '')
+        if (baseDir) {
+          const refPath = resolve(baseDir, extraRefRel)
+          if (isWithinDir(baseDir, refPath)) {
+            try {
+              const rawRef = await readFile(refPath, 'utf8')
+              extraReference = rawRef.slice(0, MAX_REF_BYTES).trim()
+            } catch {}
+          }
+        }
+      }
+      return {
+        skillContent: skill.content.trim(),
+        extraReference,
+        loadedName: skill.name || skillName,
+      }
+    }).catch(() => null)
+    return bundle ?? { skillContent: '', extraReference: '', loadedName: null }
+  }
+
+  async resolveRoute(sessionId, signal) {
+    await this.ensureHydrated()
+    const llm = this.ctx.llm
+    const providers = new Set(
+      (typeof llm.listProviders === 'function' ? llm.listProviders() : []).map(p => p.id),
+    )
+
+    const tryResolve = async candidate => {
+      if (!candidate || !candidate.provider || !candidate.model) return null
+      if (providers.size > 0 && !providers.has(candidate.provider)) return null
+      if (typeof llm.resolveCallConfig !== 'function') return candidate
+      try {
+        return await llm.resolveCallConfig(candidate, signal)
+      } catch {
+        if (candidate.reasoningEffort) {
+          try {
+            return await llm.resolveCallConfig({ provider: candidate.provider, model: candidate.model }, signal)
+          } catch {}
+        }
+        return null
+      }
+    }
+
+    if (this.settings.provider && this.settings.model) {
+      if (providers.size > 0 && !providers.has(this.settings.provider)) {
+        throw new Error('The configured optimizer model provider is unavailable. Choose another model in settings.')
+      }
+      const explicit = await tryResolve({
+        provider: this.settings.provider,
+        model: this.settings.model,
+        ...(this.settings.reasoningEffort ? { reasoningEffort: this.settings.reasoningEffort } : {}),
+      })
+      if (!explicit) {
+        throw new Error('The configured optimizer model could not be resolved. Check your model settings.')
+      }
+      return explicit
+    }
+
+    const sessionMeta = await this.readSessionMeta(sessionId)
+    if (sessionMeta.headerConfig) {
+      const fromLive = await tryResolve(sessionMeta.headerConfig)
+      if (fromLive) return fromLive
+    }
+
+    if (sessionMeta.readEvents) {
+      try {
+        const snap = await sessionMeta.readEvents()
+        const fromEvents = await tryResolve(routeFromEvents(snap?.events))
+        if (fromEvents) return fromEvents
+      } catch {}
+    }
+
+    const defaultModel = this.ctx.get('agentDefaultModel')
+    if (typeof defaultModel?.currentSelection === 'function') {
+      try {
+        const sel = await defaultModel.currentSelection()
+        const fromDefault = await tryResolve(sel)
+        if (fromDefault) return fromDefault
+      } catch {}
+    }
+
+    const modelController = this.ctx.get('modelController')
+    if (typeof modelController?.catalog === 'function') {
+      try {
+        const { groups } = await modelController.catalog()
+        for (const group of groups ?? []) {
+          for (const item of group?.models ?? []) {
+            const picked = await tryResolve({ provider: group.id, model: item.id })
+            if (picked) return picked
+          }
+        }
+      } catch {}
+    }
+
+    throw new Error('No available model found. Configure a provider or choose a model in Prompt Optimizer settings.')
+  }
+
+  async extractContext(sessionId, includeContext) {
+    if (!includeContext || !sessionId) return { turns: [], workspaceName: '' }
+    const sessionMeta = await this.readSessionMeta(sessionId)
+    const workspaceName = sessionMeta.cwd ? basename(sessionMeta.cwd) : ''
+    if (sessionMeta.live) {
+      let messages = []
+      try { messages = sessionMeta.live.deriveMessages?.() ?? [] } catch {}
+      return { turns: collectTurnsFromMessages(messages), workspaceName }
+    }
+    if (sessionMeta.readEvents) {
+      try {
+        const snap = await sessionMeta.readEvents()
+        return { turns: collectTurnsFromEvents(snap?.events), workspaceName }
+      } catch {}
+    }
+    return { turns: [], workspaceName }
+  }
+
+  async getState(op, signal) {
+    await this.ensureHydrated()
+    const includeCatalog = Boolean(op?.includeCatalog)
+    const includeSkills = Boolean(op?.includeSkills)
+    const sessionId = typeof op?.sessionId === 'string' ? op.sessionId : ''
+    let groups = []
+    let failures = []
+    if (includeCatalog) {
+      const modelController = this.ctx.get('modelController')
+      if (typeof modelController?.catalog === 'function') {
+        try {
+          const cat = await modelController.catalog()
+          groups = Array.isArray(cat?.groups) ? cat.groups : []
+          failures = Array.isArray(cat?.failures) ? cat.failures : []
+        } catch {}
+      }
+    }
+    const availableSkills = includeSkills ? await this.listAvailableSkills(sessionId, signal) : []
+    return {
+      settings: this.settings,
+      modes: listModes(this.settings),
+      availableSkills,
+      groups,
+      failures,
+      canSave: true,
+    }
+  }
+
+  async saveSettings(op, signal) {
+    await this.ensureHydrated()
+    const next = normalizeSettings(op?.settings ?? op)
+    if (Boolean(next.provider) !== Boolean(next.model)) {
+      throw new Error('Select both a provider and a model, or clear both to follow the active session.')
+    }
+    if (next.provider && next.model) {
+      const modelController = this.ctx.get('modelController')
+      if (typeof modelController?.catalog === 'function') {
+        const { groups } = await modelController.catalog()
+        const selected = groups?.find(g => g.id === next.provider)?.models?.find(m => m.id === next.model)
+        if (!selected) {
+          throw new Error('The selected model is unavailable. Refresh the model list.')
+        }
+        if (next.reasoningEffort && !selected.reasoning?.efforts?.some(e => e.id === next.reasoningEffort)) {
+          throw new Error('Unsupported reasoning effort for this model.')
+        }
+      }
+    }
+    signal?.throwIfAborted()
+    const run = this.saveQueue.then(async () => {
+      const entry = this.ctx.fiber?.entry
+      const editor = this.ctx.get('configEditor')
+      let persistedInProfile = false
+      if (entry !== undefined && typeof editor?.edit === 'function') {
+        try {
+          await editor.edit(entry, current => ({ ...current, ...next }))
+          persistedInProfile = true
+        } catch {}
+      }
+      if (!persistedInProfile) {
+        await writeFallbackSettings(next)
+      }
+      this.settings = next
+      return {
+        settings: this.settings,
+        modes: listModes(this.settings),
+        persistedInProfile,
+      }
+    })
+    this.saveQueue = run.catch(() => {})
+    return run
+  }
+
+  async optimize(op, signal, emit) {
+    await this.ensureHydrated()
+    const draft = typeof op?.draft === 'string' ? op.draft : ''
+    if (!draft.trim()) throw new Error('Enter a prompt draft before optimizing.')
+    if (draft.length > MAX_DRAFT_CHARS) {
+      throw new Error(`Draft is too long (maximum ${MAX_DRAFT_CHARS} characters).`)
+    }
+    const refineInstruction = typeof op?.refineInstruction === 'string' ? op.refineInstruction.trim() : ''
+    if (refineInstruction.length > MAX_REFINE_CHARS) {
+      throw new Error(`Refinement instruction is too long (maximum ${MAX_REFINE_CHARS} characters).`)
+    }
+    const previousResult = typeof op?.previousResult === 'string' ? op.previousResult.slice(0, MAX_DRAFT_CHARS) : ''
+    const sessionId = typeof op?.sessionId === 'string' ? op.sessionId : ''
+    const selectionOnly = Boolean(op?.selectionOnly)
+    const includeContext = typeof op?.includeContext === 'boolean' ? op.includeContext : this.settings.includeContext
+    const mode = findMode(this.settings, op?.modeId)
+
+    const llmSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(LLM_TIMEOUT_MS)])
+      : AbortSignal.timeout(LLM_TIMEOUT_MS)
+
+    const [route, skillBundle, contextData, availableSkills] = await Promise.all([
+      this.resolveRoute(sessionId, llmSignal),
+      this.loadSkillBundle(mode.skillName, mode.extraRefRel, sessionId, llmSignal),
+      this.extractContext(sessionId, includeContext),
+      mode.routeSkills ? this.listAvailableSkills(sessionId, llmSignal) : Promise.resolve([]),
+    ])
+
+    llmSignal.throwIfAborted()
+
+    const contextUsed = contextData.turns.length > 0
+    emit({
+      type: 'meta',
+      modeId: mode.id,
+      route: {
+        provider: route.provider,
+        model: route.model,
+        ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+      },
+      contextUsed,
+      skillLoaded: skillBundle.loadedName,
+    })
+
+    const { system, messages } = buildOptimizationMessages({
+      mode,
+      skillContent: skillBundle.skillContent,
+      extraReference: skillBundle.extraReference,
+      availableSkills,
+      draft,
+      selectionOnly,
+      contextTurns: contextData.turns,
+      workspaceName: contextData.workspaceName,
+      previousResult,
+      refineInstruction,
+    })
+
+    const blocks = new Map()
+    let finish = null
+    let rawOutput = ''
+    let lastPreview = ''
+    const pushPreview = () => {
+      rawOutput = [...blocks.entries()].toSorted((a, b) => a[0] - b[0]).map(([, v]) => v).join('\n\n')
+      const preview = extractStreamPreview(rawOutput)
+      if (preview !== lastPreview) {
+        lastPreview = preview
+        emit({ type: 'preview', text: preview })
+      }
+    }
+    for await (const chunk of this.ctx.llm.stream({
+      ...route,
+      system,
+      messages,
+      maxTokens: 2048,
+      purpose: 'prompt-optimizer',
+      signal: llmSignal,
+    })) {
+      llmSignal.throwIfAborted()
+      if (chunk.type === 'text-delta') {
+        const piece = typeof chunk.text === 'string' ? chunk.text : (typeof chunk.delta === 'string' ? chunk.delta : '')
+        if (piece) {
+          const idx = typeof chunk.index === 'number' ? chunk.index : 0
+          blocks.set(idx, (blocks.get(idx) ?? '') + piece)
+          pushPreview()
+        }
+      } else if (chunk.type === 'block-end' && chunk.block?.type === 'text' && typeof chunk.block.text === 'string') {
+        const idx = typeof chunk.index === 'number' ? chunk.index : 0
+        blocks.set(idx, chunk.block.text)
+        pushPreview()
+      } else if (chunk.type === 'finish') {
+        finish = chunk.reason
+      } else if (chunk.type === 'error') {
+        throw new Error(chunk.error?.message ?? 'Model stream failed')
+      }
+    }
+    llmSignal.throwIfAborted()
+    if (finish && finish.kind !== 'stop' && finish.kind !== 'max-tokens') {
+      throw new Error(finish.failure?.message ?? `Generation did not complete (${finish.kind})`)
+    }
+
+    const parsed = parseOptimizeOutput(rawOutput, draft)
+    if (!parsed.optimizedPrompt) {
+      throw new Error('The model returned an empty prompt. Try again or switch modes.')
+    }
+
+    return {
+      ...parsed,
+      modeId: mode.id,
+      route: {
+        provider: route.provider,
+        model: route.model,
+        ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+      },
+      contextUsed,
+      skillLoaded: skillBundle.loadedName,
+    }
+  }
+}
+
+export function apply(ctx, config) {
+  const service = new PromptOptimizerService(ctx, config)
+  const lifetime = new AbortController()
+  const active = new Set()
+
+  ctx.effect(() => async () => {
+    lifetime.abort()
+    await Promise.allSettled(active)
+  }, 'prompt-optimizer: lifecycle')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: OP_PATH,
+    handler: async (req, res, peer) => {
+      if (peer?.principal?.kind !== 'owner') {
+        res.writeHead(peer === undefined ? 401 : 403)
+        res.end()
+        return
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST' })
+        res.end()
+        return
+      }
+      const controller = new AbortController()
+      const abort = () => { if (!res.writableEnded) controller.abort() }
+      res.on('close', abort)
+      const send = payload => {
+        if (!res.destroyed && !res.writableEnded) {
+          res.write(`${JSON.stringify(payload)}\n`)
+        }
+      }
+
+      try {
+        const body = await readJsonBody(req)
+        res.writeHead(200, {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-accel-buffering': 'no',
+        })
+        let value
+        if (body.action === 'save_settings') {
+          value = await service.saveSettings(body, controller.signal)
+        } else {
+          const signal = AbortSignal.any([controller.signal, lifetime.signal])
+          const task = body.action === 'get_state'
+            ? service.getState(body, signal)
+            : body.action === 'optimize'
+              ? service.optimize(body, signal, send)
+              : Promise.reject(new Error(`Unsupported action: ${String(body.action ?? '')}`))
+          active.add(task)
+          task.finally(() => active.delete(task)).catch(() => {})
+          value = await task
+        }
+        send({ type: 'done', value })
+      } catch (error) {
+        if (error?.name === 'AbortError') return
+        if (!res.headersSent) {
+          res.writeHead(400, {
+            'content-type': 'application/x-ndjson; charset=utf-8',
+            'cache-control': 'no-store',
+          })
+        }
+        send({ type: 'error', message: error?.message ?? String(error) })
+      } finally {
+        res.off('close', abort)
+        if (!res.writableEnded) res.end()
+      }
+    },
+  }), 'prompt-optimizer: owner HTTP operations')
+}

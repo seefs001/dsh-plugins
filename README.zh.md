@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-43 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
+44 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [在线文档](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -76,6 +76,7 @@
 
 | 包 | 作用 | 运行位置 |
 |---|---|---|
+| [`dsh-prompt-optimizer`](packages/prompt-optimizer) | 在输入框右侧一键优化草稿或选中片段，支持动态读取 `/poteto-help`、`/sharpen` 等本机 Skill 或自定义规则，发送前流式审阅与 Diff 对比。 | Host + Web |
 | [`dsh-prompt-shortcut`](packages/prompt-shortcut) | 在 DSH Host 跨浏览器收藏常用话术，支持导入导出与 `/snippets`，搜索后插入光标处。 | Host + Web |
 | [`dsh-cheat-sheet`](packages/cheat-sheet) | 搜索会话技能、置顶常用项、按实际使用次数排序并直接插入 `/命令`，同时将 `/` 菜单中的技能按手动调用次数从多到少排列。 | Host + Web |
 | [`dsh-web-access`](packages/web-access) | 提供 `grok_search`（网页与 X）和 `openai_search`，复用已有 Responses provider 的托管搜索。 | Host + Web |
