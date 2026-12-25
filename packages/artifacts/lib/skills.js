@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -5,7 +6,10 @@ import { fileURLToPath } from 'node:url'
 const BUNDLED_RANK = 600
 const INDEX_TTL_MS = 5 * 60 * 1000
 const FETCH_TIMEOUT_MS = 3500
+const MAX_REDIRECTS = 3
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const SHA256_HEX = /^[a-f0-9]{64}$/
 
 function stripFrontmatter(raw) {
   const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(raw)
@@ -18,7 +22,43 @@ function combineSignal(outer, timeoutMs) {
   return typeof AbortSignal.any === 'function' ? AbortSignal.any([outer, timeout]) : outer
 }
 
+function resolveSameOriginUrl(raw, expectedOrigin, baseUrl = expectedOrigin) {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  const parsed = URL.parse(raw, baseUrl)
+  if (!parsed || parsed.origin !== expectedOrigin || parsed.username || parsed.password) return null
+  return parsed.href
+}
+
+function normalizeSha256(value) {
+  if (value === undefined || value === null || value === '') return ''
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().replace(/^sha256:/i, '').toLowerCase()
+  return SHA256_HEX.test(normalized) ? normalized : null
+}
+
+async function fetchSameOrigin(rawUrl, options, expectedOrigin) {
+  let currentUrl = resolveSameOriginUrl(rawUrl, expectedOrigin)
+  if (!currentUrl) return null
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(currentUrl, { ...options, redirect: 'manual' })
+    if (res.url && !resolveSameOriginUrl(res.url, expectedOrigin)) {
+      await res.body?.cancel?.().catch(() => {})
+      return null
+    }
+    if (!REDIRECT_STATUSES.has(res.status)) return res
+    const location = res.headers?.get?.('location')
+    await res.body?.cancel?.().catch(() => {})
+    if (!location || hop === MAX_REDIRECTS) return null
+    const nextUrl = resolveSameOriginUrl(location, expectedOrigin, currentUrl)
+    if (!nextUrl) return null
+    currentUrl = nextUrl
+  }
+  return null
+}
+
 function createRemoteProvider(origin, control) {
+  const parsedOrigin = new URL(origin)
+  const expectedOrigin = parsedOrigin.origin
   const cleanOrigin = origin.replace(/\/+$/, '')
   const indexUrl = `${cleanOrigin}/skills/index.json`
   let cached = null
@@ -30,10 +70,11 @@ function createRemoteProvider(origin, control) {
     const headers = {}
     if (cached?.etag) headers['if-none-match'] = cached.etag
     try {
-      const res = await fetch(indexUrl, {
+      const res = await fetchSameOrigin(indexUrl, {
         headers,
         signal: combineSignal(signal ?? control.signal, FETCH_TIMEOUT_MS),
-      })
+      }, expectedOrigin)
+      if (!res) return null
       if (res.status === 304 && cached) {
         cached = { ...cached, at: now }
         return cached
@@ -45,9 +86,10 @@ function createRemoteProvider(origin, control) {
       for (const item of data.skills) {
         if (!item || typeof item.name !== 'string' || !SKILL_NAME.test(item.name)) continue
         if (item.name === 'artifacts-dsh') continue
-        const skillUrl = typeof item.url === 'string' && item.url.startsWith(cleanOrigin)
-          ? item.url
-          : `${cleanOrigin}/skills/${encodeURIComponent(item.name)}/SKILL.md`
+        const sha256 = normalizeSha256(item.sha256)
+        if (sha256 === null) continue
+        const fallbackUrl = `${cleanOrigin}/skills/${encodeURIComponent(item.name)}/SKILL.md`
+        const skillUrl = resolveSameOriginUrl(item.url, expectedOrigin) || fallbackUrl
         const refs = Array.isArray(item.references)
           ? item.references.map(r => (typeof r?.path === 'string' ? r.path : '')).filter(Boolean)
           : []
@@ -59,7 +101,7 @@ function createRemoteProvider(origin, control) {
           provider: 'foldwork-remote',
           rank: BUNDLED_RANK,
           resourceBase: { kind: 'url', url: `${cleanOrigin}/skills/${encodeURIComponent(item.name)}/` },
-          locator: { url: skillUrl, sha256: typeof item.sha256 === 'string' ? item.sha256 : '', references: refs },
+          locator: { url: skillUrl, sha256, references: refs },
         })
       }
       cached = { at: now, etag: res.headers.get('etag') || '', candidates }
@@ -78,16 +120,24 @@ function createRemoteProvider(origin, control) {
     },
     async get(candidate, options) {
       const locator = candidate?.locator
-      if (!locator || typeof locator.url !== 'string') return undefined
-      const cacheKey = `${locator.url}#${locator.sha256 || ''}`
+      const targetUrl = resolveSameOriginUrl(locator?.url, expectedOrigin)
+      if (!targetUrl) return undefined
+      const expectedSha = normalizeSha256(locator?.sha256)
+      if (expectedSha === null) return undefined
+      const cacheKey = `${targetUrl}#${expectedSha}`
       let body = bodyCache.get(cacheKey)
       if (body === undefined) {
         try {
-          const res = await fetch(locator.url, {
+          const res = await fetchSameOrigin(targetUrl, {
             signal: combineSignal(options?.signal ?? control.signal, FETCH_TIMEOUT_MS),
-          })
-          if (!res.ok) return undefined
-          body = stripFrontmatter(await res.text()).trim()
+          }, expectedOrigin)
+          if (!res || !res.ok) return undefined
+          const raw = await res.text()
+          if (expectedSha) {
+            const actualSha = createHash('sha256').update(raw, 'utf8').digest('hex')
+            if (actualSha !== expectedSha) return undefined
+          }
+          body = stripFrontmatter(raw).trim()
           bodyCache.set(cacheKey, body)
         } catch {
           return undefined
