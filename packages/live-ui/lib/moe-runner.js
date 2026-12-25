@@ -4,11 +4,30 @@ import { fileURLToPath } from 'node:url'
 
 const CALL_TIMEOUT_MS = 1500
 const IDLE_RETIRE_MS = 120_000
+const ORPHAN_TTL_MS = 30 * 60_000
 const CLOSE_TIMEOUT_MS = 2000
+const MAX_TRACKED_INSTANCES = 64
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+const EVICTION_ERRORS = new Set([
+  'Memory limit exceeded',
+  'Sandbox execution timed out',
+  'Sandbox initialization failed',
+])
 
 export function resolveBinaryPath(platform = process.platform, arch = process.arch) {
   const ext = platform === 'win32' ? '.exe' : ''
   return fileURLToPath(new URL(`../bin/${platform}-${arch}/moejs-live-ui${ext}`, import.meta.url))
+}
+
+export function scopeInstanceId(clientId, instanceId) {
+  if (typeof instanceId !== 'string' || instanceId.length === 0) return ''
+  if (clientId === undefined || clientId === null || clientId === '') {
+    return `u:${instanceId}`
+  }
+  if (typeof clientId !== 'string' || !CLIENT_ID_RE.test(clientId)) {
+    throw new Error('Invalid MoeJS clientId')
+  }
+  return `c:${clientId}:${instanceId}`
 }
 
 function normalizeReply(frame) {
@@ -30,13 +49,92 @@ export class MoeLiveUiRunner {
     this.idleRetireMs = typeof options.idleRetireMs === 'number' && options.idleRetireMs > 0
       ? options.idleRetireMs
       : IDLE_RETIRE_MS
+    this.orphanTtlMs = typeof options.orphanTtlMs === 'number' && options.orphanTtlMs > 0
+      ? options.orphanTtlMs
+      : ORPHAN_TTL_MS
+    this.maxTrackedInstances = typeof options.maxTrackedInstances === 'number' && options.maxTrackedInstances > 0
+      ? Math.trunc(options.maxTrackedInstances)
+      : MAX_TRACKED_INSTANCES
     this.child = null
     this.lines = null
     this.exited = false
     this.closed = false
     this.nextId = 0
     this.pending = new Map()
+    this.activeInstances = new Map()
+    this.lastDisposeId = new Map()
     this.idleTimer = null
+  }
+
+  touchInstance(scopedId) {
+    if (typeof scopedId !== 'string' || scopedId.length === 0) return
+    this.activeInstances.delete(scopedId)
+    this.activeInstances.set(scopedId, Date.now())
+    while (this.activeInstances.size > this.maxTrackedInstances) {
+      const oldestKey = this.activeInstances.keys().next().value
+      if (oldestKey === undefined) break
+      this.activeInstances.delete(oldestKey)
+    }
+  }
+
+  pruneOrphanInstances(now = Date.now()) {
+    for (const [id, touchedAt] of this.activeInstances) {
+      if (now - touchedAt >= this.orphanTtlMs) {
+        this.activeInstances.delete(id)
+      } else {
+        break
+      }
+    }
+  }
+
+  latestActiveAt() {
+    let latest = 0
+    for (const touchedAt of this.activeInstances.values()) {
+      if (touchedAt > latest) latest = touchedAt
+    }
+    return latest
+  }
+
+  reconcileActiveState(entry, reply) {
+    const { op, scopedId, id } = entry
+    if (op === 'stats') {
+      if (reply.ok && reply.active === 0) this.activeInstances.clear()
+      return
+    }
+    if (!scopedId) return
+    if (op === 'dispose') {
+      this.activeInstances.delete(scopedId)
+      return
+    }
+    const disposedAfter = (this.lastDisposeId.get(scopedId) ?? 0) > id
+    if (disposedAfter) return
+    if (op === 'update') {
+      if (reply.ok) {
+        this.touchInstance(scopedId)
+      } else if (EVICTION_ERRORS.has(reply.error)) {
+        this.activeInstances.delete(scopedId)
+      } else if (this.activeInstances.has(scopedId)) {
+        this.touchInstance(scopedId)
+      }
+      return
+    }
+    if (op === 'event') {
+      if (reply.ok) {
+        this.touchInstance(scopedId)
+      } else if (reply.error === 'Sandbox instance not initialized' || EVICTION_ERRORS.has(reply.error)) {
+        this.activeInstances.delete(scopedId)
+      } else if (this.activeInstances.has(scopedId)) {
+        this.touchInstance(scopedId)
+      }
+      return
+    }
+    if (op === 'reset') {
+      if (reply.ok) {
+        if (this.activeInstances.has(scopedId)) this.touchInstance(scopedId)
+      } else if (EVICTION_ERRORS.has(reply.error)) {
+        this.activeInstances.delete(scopedId)
+      }
+    }
   }
 
   isRunning() {
@@ -63,10 +161,27 @@ export class MoeLiveUiRunner {
       this.child.stdin?.unref?.()
       this.child.stdout?.unref?.()
       this.clearIdleTimer()
+      const now = Date.now()
+      this.pruneOrphanInstances(now)
+      if (this.activeInstances.size === 0) {
+        this.idleTimer = setTimeout(() => {
+          this.idleTimer = null
+          if (this.pending.size === 0 && this.activeInstances.size === 0) this.retireIdle()
+        }, this.idleRetireMs)
+        this.idleTimer.unref?.()
+        return
+      }
+      const orphanDelay = Math.max(1, this.latestActiveAt() + this.orphanTtlMs - now)
       this.idleTimer = setTimeout(() => {
         this.idleTimer = null
-        if (this.pending.size === 0) this.retireIdle()
-      }, this.idleRetireMs)
+        if (this.pending.size !== 0) return
+        this.pruneOrphanInstances(Date.now())
+        if (this.activeInstances.size === 0) {
+          this.retireIdle()
+        } else {
+          this.syncIdleRef()
+        }
+      }, orphanDelay)
       this.idleTimer.unref?.()
       return
     }
@@ -77,12 +192,14 @@ export class MoeLiveUiRunner {
   }
 
   retireIdle() {
-    if (this.pending.size > 0 || !this.child) return
+    if (this.pending.size > 0 || this.activeInstances.size > 0 || !this.child) return
     const child = this.child
     const lines = this.lines
     this.child = null
     this.lines = null
     this.exited = true
+    this.activeInstances.clear()
+    this.lastDisposeId.clear()
     this.clearIdleTimer()
     lines?.close()
     if (child.pid !== undefined && !child.killed && child.exitCode === null && child.signalCode === null) {
@@ -96,6 +213,8 @@ export class MoeLiveUiRunner {
     this.child = null
     this.lines = null
     this.exited = true
+    this.activeInstances.clear()
+    this.lastDisposeId.clear()
     this.clearIdleTimer()
     lines?.close()
     const entries = [...this.pending.values()]
@@ -135,8 +254,11 @@ export class MoeLiveUiRunner {
       if (!entry) return
       clearTimeout(entry.timer)
       this.pending.delete(frame.id)
+      const reply = normalizeReply(frame)
+      this.reconcileActiveState(entry, reply)
+      if (this.pending.size === 0) this.lastDisposeId.clear()
       this.syncIdleRef()
-      entry.resolve(normalizeReply(frame))
+      entry.resolve(reply)
     })
 
     child.on('error', err => {
@@ -157,20 +279,38 @@ export class MoeLiveUiRunner {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) || typeof payload.op !== 'string' || !payload.op) {
       return Promise.reject(new Error('Invalid MoeJS runner payload'))
     }
+    const { clientId, ...wirePayload } = payload
+    let scopedId = ''
+    if (typeof wirePayload.instanceId === 'string' && wirePayload.instanceId.length > 0) {
+      try {
+        scopedId = scopeInstanceId(clientId, wirePayload.instanceId)
+      } catch (err) {
+        return Promise.reject(err)
+      }
+      wirePayload.instanceId = scopedId
+    }
+    if (wirePayload.op === 'dispose' && !this.isRunning()) {
+      if (scopedId) this.activeInstances.delete(scopedId)
+      return Promise.resolve({ ok: true })
+    }
     const id = ++this.nextId
-    const line = `${JSON.stringify({ ...payload, id })}\n`
+    const line = `${JSON.stringify({ ...wirePayload, id })}\n`
     let child
     try {
       child = this.ensureChild()
     } catch (err) {
       return Promise.reject(err)
     }
+    if (wirePayload.op === 'dispose' && scopedId) {
+      this.lastDisposeId.set(scopedId, id)
+      this.activeInstances.delete(scopedId)
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.failChild(child, new Error('MoeJS runner timed out'))
       }, this.callTimeoutMs)
       timer.unref?.()
-      this.pending.set(id, { resolve, reject, timer })
+      this.pending.set(id, { resolve, reject, timer, op: wirePayload.op, scopedId, id })
       this.syncIdleRef()
       try {
         child.stdin.write(line)
@@ -183,6 +323,8 @@ export class MoeLiveUiRunner {
   async close() {
     this.closed = true
     this.clearIdleTimer()
+    this.activeInstances.clear()
+    this.lastDisposeId.clear()
     const entries = [...this.pending.values()]
     this.pending.clear()
     const closeErr = new Error('MoeJS runner closed')

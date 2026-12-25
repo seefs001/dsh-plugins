@@ -23,6 +23,7 @@ window.__ModuleLoader__.load({
       copyFailed: 'Copy failed',
       draftFilled: 'Draft filled, review and press Enter to send',
       openFileFallback: 'File path copied',
+      stateResetNotice: 'Interactive state was reset, please try again',
       renderError: 'Unable to render Live UI',
       showCode: 'View source',
       prev: 'Previous',
@@ -48,6 +49,7 @@ window.__ModuleLoader__.load({
       copyFailed: '复制失败',
       draftFilled: '已填入输入框草稿，确认后按回车发送',
       openFileFallback: '已复制文件路径',
+      stateResetNotice: '交互状态已重置，请重新操作',
       renderError: '无法渲染交互界面',
       showCode: '查看源码',
       prev: '上一步',
@@ -63,6 +65,18 @@ window.__ModuleLoader__.load({
     }
 
     let nextInstanceSeq = 0
+
+    function createClientScopeId() {
+      if (typeof globalThis !== 'undefined' && typeof globalThis.crypto?.randomUUID === 'function') {
+        return globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 24)
+      }
+      if (typeof globalThis !== 'undefined' && typeof globalThis.crypto?.getRandomValues === 'function') {
+        const bytes = new Uint8Array(12)
+        globalThis.crypto.getRandomValues(bytes)
+        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+      }
+      return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+    }
 
     function safeCopy(text) {
       if (primitives?.writeClipboard) return primitives.writeClipboard(text)
@@ -99,6 +113,7 @@ window.__ModuleLoader__.load({
         let bundlePromise = null
         let sharedPool = null
         let disposed = false
+        const clientScopeId = createClientScopeId()
         const waiters = new Set()
 
         function readSyncChunks() {
@@ -139,7 +154,7 @@ window.__ModuleLoader__.load({
 
         function getSharedPool(sandboxMod) {
           if (disposed || !sandboxMod?.createSandboxPool) return null
-          if (!sharedPool) sharedPool = sandboxMod.createSandboxPool()
+          if (!sharedPool) sharedPool = sandboxMod.createSandboxPool({ clientId: clientScopeId })
           return sharedPool
         }
 
@@ -229,8 +244,9 @@ window.__ModuleLoader__.load({
           const metaTitle = React.useMemo(() => extractMetaTitle(meta), [meta])
 
           const instanceIdRef = React.useRef('')
-          if (!instanceIdRef.current) instanceIdRef.current = `lui_${++nextInstanceSeq}`
+          if (!instanceIdRef.current) instanceIdRef.current = `lui_${clientScopeId}_${++nextInstanceSeq}`
           const seqRef = React.useRef(0)
+          const appliedSeqRef = React.useRef(0)
           const lastTreeRef = React.useRef(null)
           const streamingRef = React.useRef(Boolean(streaming))
           streamingRef.current = Boolean(streaming)
@@ -292,6 +308,10 @@ window.__ModuleLoader__.load({
 
           const actionRef = React.useRef(handleAction)
           actionRef.current = handleAction
+          const trRef = React.useRef(tr)
+          trRef.current = tr
+          const showToastRef = React.useRef(showToast)
+          showToastRef.current = showToast
 
           React.useEffect(() => () => {
             if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
@@ -305,8 +325,11 @@ window.__ModuleLoader__.load({
             const id = instanceIdRef.current
             const unsub = pool.mount(id, msg => {
               if (!msg || typeof msg !== 'object') return
-              if (typeof msg.seq === 'number' && msg.seq < seqRef.current) return
               if (msg.type === 'render') {
+                if (typeof msg.seq === 'number') {
+                  if (msg.seq < appliedSeqRef.current) return
+                  appliedSeqRef.current = msg.seq
+                }
                 if (msg.tree !== undefined) lastTreeRef.current = msg.tree
                 if (typeof msg.dirty === 'boolean') setDirty(msg.dirty)
                 const nextTree = lastTreeRef.current
@@ -316,10 +339,14 @@ window.__ModuleLoader__.load({
                   tree: nextTree,
                   error: '',
                 }))
+                if (msg.recovered) {
+                  showToastRef.current(trRef.current('stateResetNotice'), 'warning')
+                }
                 if (Array.isArray(msg.intents)) {
                   for (const intent of msg.intents) actionRef.current(intent)
                 }
               } else if (msg.type === 'error') {
+                if (typeof msg.seq === 'number' && msg.seq < seqRef.current) return
                 if (streamingRef.current) {
                   if (lastTreeRef.current != null) return
                   setStatus(prev => ({ ...prev, phase: 'streaming-empty' }))
@@ -329,7 +356,7 @@ window.__ModuleLoader__.load({
                   ...prev,
                   phase: 'error',
                   tree: lastTreeRef.current,
-                  error: typeof msg.error === 'string' ? msg.error : tr('renderError'),
+                  error: typeof msg.error === 'string' ? msg.error : trRef.current('renderError'),
                 }))
               }
             })
@@ -337,7 +364,7 @@ window.__ModuleLoader__.load({
               unsub()
               pool.dispose(id)
             }
-          }, [loaded, tr])
+          }, [loaded])
 
           const runCompileAndUpdate = React.useCallback((src, isStreaming) => {
             if (!loaded) return

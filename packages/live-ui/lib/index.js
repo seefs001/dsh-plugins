@@ -7,6 +7,9 @@ export const OP_PATH = '/live-ui/op'
 const MOEJS_VERSION = '0.2.0-alpha.5'
 const MAX_BODY_BYTES = 256 * 1024
 const MAX_INSTANCE_ID_LEN = 128
+const MAX_CLIENT_ID_LEN = 64
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+const CLIENT_ID_HEADER = 'x-live-ui-client-id'
 const ALLOWED_OPS = new Set(['update', 'event', 'reset', 'dispose'])
 
 function sendJson(res, status, body) {
@@ -41,7 +44,30 @@ async function readBody(req) {
   return parsed
 }
 
-function buildRunnerPayload(body) {
+function parseClientId(raw) {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') {
+    throw Object.assign(new Error('Valid clientId is required'), { status: 400 })
+  }
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || trimmed.length > MAX_CLIENT_ID_LEN || !CLIENT_ID_RE.test(trimmed)) {
+    throw Object.assign(new Error('Valid clientId is required'), { status: 400 })
+  }
+  return trimmed
+}
+
+function extractClientId(body, req) {
+  const bodyClientId = Object.hasOwn(body, 'clientId') ? parseClientId(body.clientId) : undefined
+  const rawHeader = req?.headers?.[CLIENT_ID_HEADER]
+  const headerVal = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader
+  const headerClientId = headerVal !== undefined ? parseClientId(headerVal) : undefined
+  if (bodyClientId && headerClientId && bodyClientId !== headerClientId) {
+    throw Object.assign(new Error('Conflicting clientId in header and body'), { status: 400 })
+  }
+  return bodyClientId || headerClientId || ''
+}
+
+function buildRunnerPayload(body, req) {
   const { op, instanceId } = body
   if (typeof op !== 'string' || !ALLOWED_OPS.has(op)) {
     throw Object.assign(new Error('Unsupported live-ui op'), { status: 400 })
@@ -49,7 +75,11 @@ function buildRunnerPayload(body) {
   if (typeof instanceId !== 'string' || instanceId.length === 0 || instanceId.length > MAX_INSTANCE_ID_LEN) {
     throw Object.assign(new Error('Valid instanceId is required'), { status: 400 })
   }
+  const clientId = extractClientId(body, req)
   const payload = { op, instanceId }
+  if (clientId) {
+    payload.clientId = clientId
+  }
   if (typeof body.seq === 'number' && Number.isFinite(body.seq)) {
     payload.seq = Math.trunc(body.seq)
   }
@@ -132,7 +162,7 @@ export function apply(ctx) {
         let payload
         try {
           const body = await readBody(req)
-          payload = buildRunnerPayload(body)
+          payload = buildRunnerPayload(body, req)
         } catch (err) {
           const status = typeof err?.status === 'number' ? err.status : 400
           sendJson(res, status, { ok: false, error: err instanceof Error ? err.message : String(err) })

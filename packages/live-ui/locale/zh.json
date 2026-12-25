@@ -14,6 +14,7 @@
     "copyFailed": "复制失败",
     "draftFilled": "已填入输入框草稿",
     "openFileFallback": "已复制文件路径",
+    "stateResetNotice": "交互状态已重置，请重新操作",
     "renderError": "无法渲染交互界面",
     "showCode": "查看源码",
     "prev": "上一步",

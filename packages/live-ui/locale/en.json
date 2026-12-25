@@ -14,6 +14,7 @@
     "copyFailed": "Copy failed",
     "draftFilled": "Filled into composer draft",
     "openFileFallback": "File path copied",
+    "stateResetNotice": "Interactive state was reset, please try again",
     "renderError": "Unable to render Live UI",
     "showCode": "View source",
     "prev": "Previous",
