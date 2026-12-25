@@ -1,7 +1,7 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import {
   DEFAULT_SETTINGS,
   MAX_DRAFT_CHARS,
@@ -13,6 +13,12 @@ import {
   normalizeSettings,
   parseOptimizeOutput,
 } from './engine.js'
+import {
+  OPTIMIZER_TOOL_SCHEMAS,
+  createOptimizerToolbox,
+  formatSkillBlock,
+  isWithinDir,
+} from './tools.js'
 
 export const name = 'prompt-optimizer'
 export const inject = ['webServer', 'connection', 'llm']
@@ -24,7 +30,8 @@ const MAX_CONTEXT_TURNS = 4
 const MAX_TURN_CHARS = 480
 const MAX_CONTEXT_TOTAL_CHARS = 1800
 const SKILL_TIMEOUT_MS = 8_000
-const LLM_TIMEOUT_MS = 90_000
+const LLM_TIMEOUT_MS = 120_000
+const MAX_AGENT_STEPS = 8
 
 function getDshHomeDir() {
   const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
@@ -33,12 +40,6 @@ function getDshHomeDir() {
 
 function getFallbackConfigPath() {
   return join(getDshHomeDir(), 'prompt-optimizer.json')
-}
-
-function isWithinDir(root, target) {
-  if (typeof root !== 'string' || typeof target !== 'string' || root.includes('\0') || target.includes('\0')) return false
-  const rel = relative(resolve(root), resolve(target))
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 async function readFallbackSettings() {
@@ -167,6 +168,87 @@ function hasPersistedFields(obj) {
   return Object.keys(obj).some(key => key in DEFAULT_SETTINGS)
 }
 
+async function runSingleLlmStep(llm, request, signal, onPreview) {
+  const assembled = new Map()
+  const textParts = new Map()
+  const toolDrafts = new Map()
+  let finish = null
+  let replayState
+  let lastPreview = ''
+  let sawToolCall = false
+
+  const emitPreviewIfReady = () => {
+    if (sawToolCall) return
+    const combined = [...textParts.entries()]
+      .toSorted((a, b) => a[0] - b[0])
+      .map(([, v]) => v)
+      .join('\n\n')
+    const preview = extractStreamPreview(combined)
+    if (preview && preview !== lastPreview) {
+      lastPreview = preview
+      onPreview(preview)
+    }
+  }
+
+  for await (const chunk of llm.stream({ ...request, signal })) {
+    signal?.throwIfAborted()
+    if (chunk.type === 'text-delta') {
+      const piece = typeof chunk.text === 'string' ? chunk.text : (typeof chunk.delta === 'string' ? chunk.delta : '')
+      if (piece) {
+        const idx = typeof chunk.index === 'number' ? chunk.index : 0
+        textParts.set(idx, (textParts.get(idx) ?? '') + piece)
+        emitPreviewIfReady()
+      }
+    } else if (chunk.type === 'tool-call-delta') {
+      sawToolCall = true
+      const idx = typeof chunk.index === 'number' ? chunk.index : 0
+      const prev = toolDrafts.get(idx) ?? { type: 'tool-call', id: chunk.id || `call_${idx}`, name: '', arguments: '' }
+      if (chunk.id) prev.id = chunk.id
+      if (chunk.name) prev.name = chunk.name
+      if (typeof chunk.argumentsDelta === 'string') prev.arguments += chunk.argumentsDelta
+      toolDrafts.set(idx, prev)
+    } else if (chunk.type === 'block-end' && chunk.block && typeof chunk.block === 'object') {
+      const idx = typeof chunk.index === 'number' ? chunk.index : assembled.size
+      assembled.set(idx, chunk.block)
+      if (chunk.block.type === 'tool-call') {
+        sawToolCall = true
+      } else if (chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
+        textParts.set(idx, chunk.block.text)
+        emitPreviewIfReady()
+      }
+    } else if (chunk.type === 'finish') {
+      finish = chunk.reason
+      if (chunk.replayState !== undefined) replayState = chunk.replayState
+    } else if (chunk.type === 'error') {
+      throw new Error(chunk.error?.message ?? 'Model stream failed')
+    }
+  }
+
+  signal?.throwIfAborted()
+
+  const allIndexes = new Set([...assembled.keys(), ...textParts.keys(), ...toolDrafts.keys()])
+  const blocks = [...allIndexes]
+    .toSorted((a, b) => a - b)
+    .map(idx => {
+      if (assembled.has(idx)) return assembled.get(idx)
+      if (toolDrafts.has(idx)) return toolDrafts.get(idx)
+      return { type: 'text', text: textParts.get(idx) ?? '' }
+    })
+    .filter(Boolean)
+
+  const toolCalls = blocks.filter(b => b.type === 'tool-call' && typeof b.name === 'string' && b.name)
+  const textOutput = blocks
+    .filter(b => b.type === 'text' && typeof b.text === 'string')
+    .map(b => b.text)
+    .join('\n\n')
+
+  if (finish && finish.kind !== 'stop' && finish.kind !== 'tool-calls' && finish.kind !== 'max-tokens') {
+    throw new Error(finish.failure?.message ?? `Generation did not complete (${finish.kind})`)
+  }
+
+  return { blocks, toolCalls, textOutput, finish, replayState }
+}
+
 export class PromptOptimizerService {
   constructor(ctx, initialConfig) {
     this.ctx = ctx
@@ -274,7 +356,7 @@ export class PromptOptimizerService {
   }
 
   async loadSkillBundle(skillName, extraRefRel, sessionId, signal) {
-    if (!skillName) return { skillContent: '', extraReference: '', loadedName: null }
+    if (!skillName) return { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
     const bundle = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
       if (typeof registry.get !== 'function') return null
       const getSignal = signal
@@ -302,12 +384,14 @@ export class PromptOptimizerService {
         }
       }
       return {
+        skill,
+        invokedSkillBlock: formatSkillBlock(skill),
         skillContent: skill.content.trim(),
         extraReference,
         loadedName: skill.name || skillName,
       }
     }).catch(() => null)
-    return bundle ?? { skillContent: '', extraReference: '', loadedName: null }
+    return bundle ?? { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
   }
 
   async resolveRoute(sessionId, signal) {
@@ -388,21 +472,22 @@ export class PromptOptimizerService {
   }
 
   async extractContext(sessionId, includeContext) {
-    if (!includeContext || !sessionId) return { turns: [], workspaceName: '' }
     const sessionMeta = await this.readSessionMeta(sessionId)
-    const workspaceName = sessionMeta.cwd ? basename(sessionMeta.cwd) : ''
+    const cwd = sessionMeta.cwd || ''
+    const workspaceName = cwd ? basename(cwd) : ''
+    if (!includeContext || !sessionId) return { turns: [], workspaceName, cwd }
     if (sessionMeta.live) {
       let messages = []
       try { messages = sessionMeta.live.deriveMessages?.() ?? [] } catch {}
-      return { turns: collectTurnsFromMessages(messages), workspaceName }
+      return { turns: collectTurnsFromMessages(messages), workspaceName, cwd }
     }
     if (sessionMeta.readEvents) {
       try {
         const snap = await sessionMeta.readEvents()
-        return { turns: collectTurnsFromEvents(snap?.events), workspaceName }
+        return { turns: collectTurnsFromEvents(snap?.events), workspaceName, cwd }
       } catch {}
     }
-    return { turns: [], workspaceName }
+    return { turns: [], workspaceName, cwd }
   }
 
   async getState(op, signal) {
@@ -493,6 +578,9 @@ export class PromptOptimizerService {
     const selectionOnly = Boolean(op?.selectionOnly)
     const includeContext = typeof op?.includeContext === 'boolean' ? op.includeContext : this.settings.includeContext
     const mode = findMode(this.settings, op?.modeId)
+    const useTools = typeof op?.useTools === 'boolean'
+      ? op.useTools
+      : (this.settings.useTools !== false && mode.defaultUseTools !== false)
 
     const llmSignal = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(LLM_TIMEOUT_MS)])
@@ -507,21 +595,53 @@ export class PromptOptimizerService {
 
     llmSignal.throwIfAborted()
 
+    const toolbox = useTools
+      ? createOptimizerToolbox({
+        cwd: contextData.cwd,
+        sessionId,
+        withSkillScope: this.withSkillScope.bind(this),
+      })
+      : null
+    if (toolbox && skillBundle.skill) {
+      await toolbox.registerSkillBase(skillBundle.skill)
+    }
+
     const contextUsed = contextData.turns.length > 0
+    const routeMeta = {
+      provider: route.provider,
+      model: route.model,
+      ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+    }
+
     emit({
       type: 'meta',
       modeId: mode.id,
-      route: {
-        provider: route.provider,
-        model: route.model,
-        ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
-      },
+      route: routeMeta,
       contextUsed,
+      toolsEnabled: useTools,
       skillLoaded: skillBundle.loadedName,
     })
 
-    const { system, messages } = buildOptimizationMessages({
+    const toolTrace = []
+    if (skillBundle.loadedName) {
+      const preloadId = 'preload-skill'
+      const extraName = skillBundle.extraReference && mode.extraRefRel ? basename(mode.extraRefRel) : ''
+      const entry = {
+        id: preloadId,
+        name: 'skill',
+        detail: `/${skillBundle.loadedName}`,
+        ok: true,
+        summary: extraName ? `+ ${extraName}` : '',
+        meta: { kind: 'skill', extraRef: extraName },
+      }
+      toolTrace.push(entry)
+      emit({ type: 'tool-start', id: preloadId, name: 'skill', detail: entry.detail })
+      emit({ type: 'tool-end', ...entry })
+    }
+
+    const built = buildOptimizationMessages({
       mode,
+      invokedSkillBlock: skillBundle.invokedSkillBlock,
       skillContent: skillBundle.skillContent,
       extraReference: skillBundle.extraReference,
       availableSkills,
@@ -529,54 +649,94 @@ export class PromptOptimizerService {
       selectionOnly,
       contextTurns: contextData.turns,
       workspaceName: contextData.workspaceName,
+      cwd: contextData.cwd,
+      useTools,
       previousResult,
       refineInstruction,
     })
 
-    const blocks = new Map()
-    let finish = null
-    let rawOutput = ''
-    let lastPreview = ''
-    const pushPreview = () => {
-      rawOutput = [...blocks.entries()].toSorted((a, b) => a[0] - b[0]).map(([, v]) => v).join('\n\n')
-      const preview = extractStreamPreview(rawOutput)
-      if (preview !== lastPreview) {
-        lastPreview = preview
-        emit({ type: 'preview', text: preview })
+    const messages = [...built.messages]
+    let finalText = ''
+
+    for (let step = 0; step < (useTools ? MAX_AGENT_STEPS : 1); step += 1) {
+      const allowToolsThisStep = Boolean(useTools && step < MAX_AGENT_STEPS - 1)
+      const stepRes = await runSingleLlmStep(
+        this.ctx.llm,
+        {
+          ...route,
+          system: built.system,
+          messages,
+          ...(allowToolsThisStep ? { tools: OPTIMIZER_TOOL_SCHEMAS } : {}),
+          maxTokens: 2048,
+          purpose: 'prompt-optimizer',
+        },
+        llmSignal,
+        preview => emit({ type: 'preview', text: preview }),
+      )
+
+      if (!allowToolsThisStep || stepRes.toolCalls.length === 0) {
+        finalText = stepRes.textOutput
+        break
       }
-    }
-    for await (const chunk of this.ctx.llm.stream({
-      ...route,
-      system,
-      messages,
-      maxTokens: 2048,
-      purpose: 'prompt-optimizer',
-      signal: llmSignal,
-    })) {
-      llmSignal.throwIfAborted()
-      if (chunk.type === 'text-delta') {
-        const piece = typeof chunk.text === 'string' ? chunk.text : (typeof chunk.delta === 'string' ? chunk.delta : '')
-        if (piece) {
-          const idx = typeof chunk.index === 'number' ? chunk.index : 0
-          blocks.set(idx, (blocks.get(idx) ?? '') + piece)
-          pushPreview()
+
+      messages.push({
+        id: randomUUID(),
+        role: 'assistant',
+        content: stepRes.blocks,
+        source: {
+          kind: 'model',
+          provider: route.provider,
+          model: route.model,
+          ...(stepRes.replayState !== undefined ? { replayState: stepRes.replayState } : {}),
+        },
+      })
+
+      const callEntries = stepRes.toolCalls.map(call => {
+        let parsedArgs = {}
+        try { parsedArgs = JSON.parse(call.arguments || '{}') } catch {}
+        const detail = toolbox.describeCall(call.name, parsedArgs)
+        const id = call.id || `call_${step}_${toolTrace.length}`
+        emit({ type: 'tool-start', id, name: call.name, detail })
+        return { call, id, detail }
+      })
+
+      const executed = await Promise.all(callEntries.map(async ({ call, id, detail }) => {
+        try {
+          const out = await toolbox.execute(call.name, call.arguments, llmSignal)
+          const traceItem = { id, name: call.name, detail, ok: !out.isError, summary: out.summary || '', ...(out.meta ? { meta: out.meta } : {}) }
+          toolTrace.push(traceItem)
+          emit({ type: 'tool-end', ...traceItem })
+          return { call, isError: Boolean(out.isError), text: out.text }
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error
+          const msg = error?.message || String(error)
+          const traceItem = { id, name: call.name, detail, ok: false, summary: msg.slice(0, 64) }
+          toolTrace.push(traceItem)
+          emit({ type: 'tool-end', ...traceItem })
+          return { call, isError: true, text: `Error: ${msg}` }
         }
-      } else if (chunk.type === 'block-end' && chunk.block?.type === 'text' && typeof chunk.block.text === 'string') {
-        const idx = typeof chunk.index === 'number' ? chunk.index : 0
-        blocks.set(idx, chunk.block.text)
-        pushPreview()
-      } else if (chunk.type === 'finish') {
-        finish = chunk.reason
-      } else if (chunk.type === 'error') {
-        throw new Error(chunk.error?.message ?? 'Model stream failed')
+      }))
+
+      for (const item of executed) {
+        messages.push({
+          id: randomUUID(),
+          role: 'tool',
+          toolCallId: item.call.id,
+          isError: item.isError,
+          content: [{ type: 'text', text: item.text }],
+          source: { kind: 'tool', callId: item.call.id },
+        })
       }
-    }
-    llmSignal.throwIfAborted()
-    if (finish && finish.kind !== 'stop' && finish.kind !== 'max-tokens') {
-      throw new Error(finish.failure?.message ?? `Generation did not complete (${finish.kind})`)
+
+      if (step === MAX_AGENT_STEPS - 2) {
+        messages.push({
+          role: 'user',
+          content: [{ type: 'text', text: 'You have gathered enough context. Now output ONLY the final <prompt>...</prompt> and <meta>...</meta> blocks.' }],
+        })
+      }
     }
 
-    const parsed = parseOptimizeOutput(rawOutput, draft)
+    const parsed = parseOptimizeOutput(finalText, draft)
     if (!parsed.optimizedPrompt) {
       throw new Error('The model returned an empty prompt. Try again or switch modes.')
     }
@@ -584,13 +744,11 @@ export class PromptOptimizerService {
     return {
       ...parsed,
       modeId: mode.id,
-      route: {
-        provider: route.provider,
-        model: route.model,
-        ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
-      },
+      route: routeMeta,
       contextUsed,
+      toolsEnabled: useTools,
       skillLoaded: skillBundle.loadedName,
+      toolTrace,
     }
   }
 }

@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
       modeClear: 'Clear & Direct',
       modeClearDesc: 'Tighten structure and clarity without expanding scope',
       optimizing: 'Optimizing…',
+      runningTool: 'Running {tool}…',
       ready: 'Optimized prompt',
       failed: 'Optimization failed',
       openModelSettings: 'Model settings',
@@ -55,6 +56,21 @@ window.__ModuleLoader__.load({
       contextOn: 'Use recent chat',
       contextOff: 'Draft only',
       contextHint: 'Include the last few messages from this chat as reference',
+      toolsOn: 'Tools & Skills',
+      toolsOff: 'Text only',
+      toolsHint: 'Allow read-only workspace lookup and skill loading (skill, read, search)',
+      traceSummary: 'Used {n} read-only tool & skill steps',
+      traceRunning: 'Gathering context with tools & skills…',
+      toolSkill: 'Load skill',
+      toolListSkills: 'List skills',
+      toolReadFile: 'Read file',
+      toolListDir: 'List folder',
+      toolSearchFiles: 'Search workspace',
+      traceAllSkills: 'all installed',
+      traceLines: '{n} lines',
+      traceMatches: '{n} matches',
+      traceSkillsCount: '{n} skills',
+      traceEntries: '{n} items',
       diff: 'Compare',
       edit: 'Edit',
       diffPath: 'Draft -> Optimized',
@@ -86,6 +102,8 @@ window.__ModuleLoader__.load({
       defaultModeLabel: 'Default mode',
       defaultContextLabel: 'Include recent conversation context by default',
       defaultContextHint: 'Helps resolve references like “fix this bug” without writing anything to the main chat.',
+      defaultToolsLabel: 'Allow read-only tools & local skills by default',
+      defaultToolsHint: 'Lets Poteto, Sharpen, and skill-backed modes inspect workspace files, load skills, and read skill references (strictly read-only).',
       modelSection: 'Optimizer model',
       modelHint: 'Use the current chat model or pick a faster dedicated model for prompt rewriting.',
       followSession: 'Follow active session model',
@@ -140,6 +158,7 @@ window.__ModuleLoader__.load({
       modeClear: '清晰表达',
       modeClearDesc: '理顺逻辑与结构，去口语废话且不扩需求',
       optimizing: '正在优化…',
+      runningTool: '正在执行{tool}…',
       ready: '优化结果',
       failed: '优化失败',
       openModelSettings: '配置模型',
@@ -147,6 +166,21 @@ window.__ModuleLoader__.load({
       contextOn: '参考对话',
       contextOff: '仅看草稿',
       contextHint: '自动参考当前会话最近几轮对话，不写入主聊天记录',
+      toolsOn: '工具与技能',
+      toolsOff: '纯文本',
+      toolsHint: '允许调用只读工具读取本机 Skill、引用文档与工作区代码',
+      traceSummary: '已调用 {n} 次只读工具与 Skill',
+      traceRunning: '正在通过工具与 Skill 核对上下文…',
+      toolSkill: '加载 Skill',
+      toolListSkills: '检索技能',
+      toolReadFile: '读取文件',
+      toolListDir: '查看目录',
+      toolSearchFiles: '搜索代码',
+      traceAllSkills: '全部技能',
+      traceLines: '{n} 行',
+      traceMatches: '{n} 处命中',
+      traceSkillsCount: '{n} 个技能',
+      traceEntries: '{n} 项',
       diff: '对比',
       edit: '编辑',
       diffPath: '原草稿 -> 优化后',
@@ -178,6 +212,8 @@ window.__ModuleLoader__.load({
       defaultModeLabel: '默认一键模式',
       defaultContextLabel: '默认参考最近几轮对话',
       defaultContextHint: '让“把这个 bug 修了”这类省略表达也能被准确理解，不污染主会话。',
+      defaultToolsLabel: '默认启用只读工具与 Skill 调用',
+      defaultToolsHint: '让 Poteto、深度锐化等模式可真实加载 Skill、阅读引用文档并检索工作区代码（严格只读，不修改任何文件）。',
       modelSection: '优化模型',
       modelHint: '默认跟随当前会话模型，也可以单独指定更快的模型来重写提示词。',
       followSession: '跟随当前会话模型',
@@ -218,6 +254,7 @@ window.__ModuleLoader__.load({
     const DEFAULT_CLIENT_SETTINGS = {
       defaultMode: 'poteto',
       includeContext: true,
+      useTools: true,
       provider: '',
       model: '',
       reasoningEffort: '',
@@ -225,10 +262,38 @@ window.__ModuleLoader__.load({
     }
 
     const DEFAULT_CLIENT_MODES = [
-      { id: 'poteto', builtin: true, name: '', description: '', skillName: 'poteto-help', instruction: '' },
-      { id: 'sharpen', builtin: true, name: '', description: '', skillName: 'sharpen', instruction: '' },
-      { id: 'clear', builtin: true, name: '', description: '', skillName: '', instruction: '' },
+      { id: 'poteto', builtin: true, name: '', description: '', skillName: 'poteto-help', instruction: '', defaultUseTools: true },
+      { id: 'sharpen', builtin: true, name: '', description: '', skillName: 'sharpen', instruction: '', defaultUseTools: true },
+      { id: 'clear', builtin: true, name: '', description: '', skillName: '', instruction: '', defaultUseTools: false },
     ]
+
+    function toolActionLabel(name, t) {
+      if (name === 'skill') return t('toolSkill')
+      if (name === 'list_skills') return t('toolListSkills')
+      if (name === 'read_file') return t('toolReadFile')
+      if (name === 'list_dir') return t('toolListDir')
+      if (name === 'search_files') return t('toolSearchFiles')
+      return name
+    }
+
+    function formatTraceDetail(item, t) {
+      if (item.detail) return item.detail
+      if (item.name === 'list_skills') return t('traceAllSkills')
+      return ''
+    }
+
+    function formatTraceSummary(item, t) {
+      const m = item.meta
+      if (m && typeof m === 'object') {
+        if (m.kind === 'skill') return m.extraRef ? `+ ${m.extraRef}` : ''
+        if (m.kind === 'lines' && typeof m.count === 'number') return t('traceLines', { n: m.count })
+        if (m.kind === 'matches' && typeof m.count === 'number') return t('traceMatches', { n: m.count })
+        if (m.kind === 'skills' && typeof m.count === 'number') return t('traceSkillsCount', { n: m.count })
+        if (m.kind === 'entries' && typeof m.count === 'number') return t('traceEntries', { n: m.count })
+      }
+      if (item.summary && item.summary === item.detail) return ''
+      return item.summary || ''
+    }
 
     function escapeRegExp(str) {
       return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -373,6 +438,7 @@ window.__ModuleLoader__.load({
         phase: 'idle',
         modeId: config.settings.defaultMode || 'poteto',
         includeContext: config.settings.includeContext !== false,
+        useTools: config.settings.useTools !== false,
         originalDraft: '',
         sourceText: '',
         selectionOnly: false,
@@ -382,6 +448,8 @@ window.__ModuleLoader__.load({
         editedText: '',
         result: null,
         meta: null,
+        toolTrace: [],
+        traceOpen: false,
         showDiff: false,
         refineOpen: false,
         refineText: '',
@@ -466,6 +534,7 @@ window.__ModuleLoader__.load({
         span,
         modeId,
         includeContext,
+        useTools,
         previousResult,
         refineInstruction,
         keepOrigin,
@@ -490,9 +559,14 @@ window.__ModuleLoader__.load({
         if (!sourceText.trim()) return
 
         const effectiveModeId = modeId || prev.modeId || config.settings.defaultMode || 'poteto'
+        const modeObj = (config.modes || DEFAULT_CLIENT_MODES).find(m => m.id === effectiveModeId)
+        const modeDefaultTools = modeObj ? modeObj.defaultUseTools !== false : true
         const effectiveContext = typeof includeContext === 'boolean'
           ? includeContext
           : (prev.open ? prev.includeContext : config.settings.includeContext !== false)
+        const effectiveUseTools = typeof useTools === 'boolean'
+          ? useTools
+          : (config.settings.useTools !== false && modeDefaultTools)
         const nextSeq = prev.seq + 1
         const ctrl = new AbortController()
         controllers.set(sessionId, ctrl)
@@ -502,6 +576,7 @@ window.__ModuleLoader__.load({
           phase: 'streaming',
           modeId: effectiveModeId,
           includeContext: effectiveContext,
+          useTools: effectiveUseTools,
           originalDraft,
           sourceText,
           selectionOnly: hasSelection,
@@ -511,6 +586,8 @@ window.__ModuleLoader__.load({
           editedText: previousResult ? prev.editedText : '',
           result: previousResult ? prev.result : null,
           meta: null,
+          toolTrace: [],
+          traceOpen: false,
           showDiff: false,
           addedChecks: {},
           error: '',
@@ -527,6 +604,7 @@ window.__ModuleLoader__.load({
               selectionOnly: hasSelection,
               modeId: effectiveModeId,
               includeContext: effectiveContext,
+              useTools: effectiveUseTools,
               previousResult: previousResult || '',
               refineInstruction: refineInstruction || '',
             },
@@ -536,6 +614,20 @@ window.__ModuleLoader__.load({
               if (cur.seq !== nextSeq) return
               if (ev.type === 'meta') {
                 patchSession(sessionId, { meta: ev })
+              } else if (ev.type === 'tool-start') {
+                const nextTrace = [
+                  ...cur.toolTrace.filter(item => item.id !== ev.id),
+                  { id: ev.id, name: ev.name, detail: ev.detail || '', status: 'running', summary: '' },
+                ]
+                patchSession(sessionId, { toolTrace: nextTrace })
+              } else if (ev.type === 'tool-end') {
+                const exists = cur.toolTrace.some(item => item.id === ev.id)
+                const nextTrace = exists
+                  ? cur.toolTrace.map(item => (item.id === ev.id
+                    ? { ...item, status: ev.ok ? 'done' : 'error', summary: ev.summary || '', meta: ev.meta }
+                    : item))
+                  : [...cur.toolTrace, { id: ev.id, name: ev.name, detail: ev.detail || '', status: ev.ok ? 'done' : 'error', summary: ev.summary || '', meta: ev.meta }]
+                patchSession(sessionId, { toolTrace: nextTrace })
               } else if (ev.type === 'preview' && typeof ev.text === 'string') {
                 patchSession(sessionId, { streamPreview: ev.text })
               }
@@ -544,12 +636,23 @@ window.__ModuleLoader__.load({
           const cur = getSession(sessionId)
           if (cur.seq !== nextSeq) return
           const optimized = value?.optimizedPrompt || cur.streamPreview || ''
+          const finalTrace = Array.isArray(value?.toolTrace) && value.toolTrace.length > 0
+            ? value.toolTrace.map(item => ({
+              id: item.id,
+              name: item.name,
+              detail: item.detail || '',
+              status: item.ok === false ? 'error' : 'done',
+              summary: item.summary || '',
+              meta: item.meta,
+            }))
+            : cur.toolTrace
           patchSession(sessionId, {
             phase: 'ready',
             streamPreview: optimized,
             editedText: optimized,
             result: value ?? null,
-            meta: value ? { modeId: value.modeId, route: value.route, contextUsed: value.contextUsed, skillLoaded: value.skillLoaded } : cur.meta,
+            meta: value ? { modeId: value.modeId, route: value.route, contextUsed: value.contextUsed, toolsEnabled: value.toolsEnabled, skillLoaded: value.skillLoaded } : cur.meta,
+            toolTrace: finalTrace,
             refineText: '',
             error: '',
           })
@@ -860,7 +963,16 @@ window.__ModuleLoader__.load({
                 }),
                 h('span', { className: 'po-check-copy' },
                   h('span', { className: 'po-check-title' }, t('defaultContextLabel')),
-                  h('span', { className: 'po-set-muted' }, t('defaultContextHint'))))),
+                  h('span', { className: 'po-set-muted' }, t('defaultContextHint')))),
+              h('label', { className: 'po-check-row' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: form.useTools !== false,
+                  onChange: e => patch({ useTools: e.target.checked }),
+                }),
+                h('span', { className: 'po-check-copy' },
+                  h('span', { className: 'po-check-title' }, t('defaultToolsLabel')),
+                  h('span', { className: 'po-set-muted' }, t('defaultToolsHint'))))),
 
             h('section', { className: 'po-set-card' },
               h('h4', { className: 'po-set-heading' }, t('modelSection')),
@@ -1320,6 +1432,8 @@ window.__ModuleLoader__.load({
           const missingChecks = Array.isArray(snap.result?.missingChecks) ? snap.result.missingChecks : []
           const summary = snap.result?.summary || ''
           const routeText = snap.meta?.route?.model ? snap.meta.route.model : ''
+          const traceItems = Array.isArray(snap.toolTrace) ? snap.toolTrace : []
+          const activeTool = traceItems.find(item => item.status === 'running')
 
           const rerun = (overrides = {}) => {
             void store.startOptimize({
@@ -1329,6 +1443,9 @@ window.__ModuleLoader__.load({
               span: snap.span,
               modeId: overrides.modeId || snap.modeId,
               includeContext: typeof overrides.includeContext === 'boolean' ? overrides.includeContext : snap.includeContext,
+              useTools: typeof overrides.useTools === 'boolean'
+                ? overrides.useTools
+                : (overrides.modeId ? undefined : snap.useTools),
               previousResult: overrides.previousResult || '',
               refineInstruction: overrides.refineInstruction || '',
               keepOrigin: true,
@@ -1430,7 +1547,9 @@ window.__ModuleLoader__.load({
             h('div', { className: 'po-dock-title-group' },
               h('span', { className: streaming ? 'po-dot po-dot-busy' : failed ? 'po-dot po-dot-err' : 'po-dot', 'aria-hidden': true }),
               h('span', { className: 'po-dock-status' },
-                streaming ? t('optimizing') : failed ? t('failed') : t('ready')),
+                streaming
+                  ? (activeTool ? t('runningTool', { tool: toolActionLabel(activeTool.name, t) }) : t('optimizing'))
+                  : failed ? t('failed') : t('ready')),
               h('button', {
                 ref: modeAnchorRef,
                 type: 'button',
@@ -1442,7 +1561,19 @@ window.__ModuleLoader__.load({
               }, h('span', null, modeName), renderIcon(IconChevronDownOutlineRegular, 11)),
               snap.selectionOnly ? h('span', { className: 'po-badge' }, t('selectionBadge')) : null),
 
-            h('div', { className: 'po-dock-head-ops' },
+            h('div', { className: 'po-dock-pills' },
+              renderTip(t('toolsHint'),
+                h('button', {
+                  type: 'button',
+                  className: snap.useTools ? 'po-pill po-pill-on' : 'po-pill',
+                  disabled: streaming,
+                  'aria-pressed': snap.useTools,
+                  onClick: () => {
+                    const nextTools = !snap.useTools
+                    store.patchSession(sessionId, { useTools: nextTools })
+                    rerun({ useTools: nextTools })
+                  },
+                }, snap.useTools ? t('toolsOn') : t('toolsOff'))),
               renderTip(t('contextHint'),
                 h('button', {
                   type: 'button',
@@ -1462,18 +1593,18 @@ window.__ModuleLoader__.load({
                   'aria-pressed': snap.showDiff,
                   onClick: () => store.patchSession(sessionId, { showDiff: !snap.showDiff }),
                 }, renderIcon(IconCompareSplitOutlineRegular, 13), h('span', null, snap.showDiff ? t('edit') : t('diff')))
-                : null,
-              renderButton({
-                variant: 'ghost',
-                size: 'sm',
-                className: 'po-icon-btn',
-                'aria-label': streaming ? t('stop') : t('close'),
-                icon: renderIcon(streaming ? IconStopFillRegular : IconCloseOutlineRegular, 14),
-                onClick: () => {
-                  if (streaming) store.stopSession(sessionId)
-                  else store.closeSession(sessionId)
-                },
-              }))),
+                : null),
+            renderButton({
+              variant: 'ghost',
+              size: 'sm',
+              className: 'po-icon-btn po-dock-close',
+              'aria-label': streaming ? t('stop') : t('close'),
+              icon: renderIcon(IconCloseOutlineRegular, 14),
+              onClick: () => {
+                if (streaming) store.stopSession(sessionId)
+                else store.closeSession(sessionId)
+              },
+            })),
 
           Menu
             ? h(Menu, {
@@ -1496,6 +1627,44 @@ window.__ModuleLoader__.load({
               },
               onClose: () => setModeMenuOpen(false),
             })
+            : null,
+
+          traceItems.length > 0
+            ? h('div', { className: 'po-trace' },
+              streaming
+                ? h('div', { className: 'po-trace-list' },
+                  traceItems.map(item =>
+                    h('div', { key: item.id, className: 'po-trace-row' },
+                      h('span', {
+                        className: item.status === 'running'
+                          ? 'po-trace-dot po-trace-dot-run'
+                          : item.status === 'error' ? 'po-trace-dot po-trace-dot-err' : 'po-trace-dot po-trace-dot-ok',
+                        'aria-hidden': true,
+                      }),
+                      h('span', { className: 'po-trace-act' }, toolActionLabel(item.name, t)),
+                      formatTraceDetail(item, t) ? h('span', { className: 'po-trace-detail' }, formatTraceDetail(item, t)) : null,
+                      formatTraceSummary(item, t) ? h('span', { className: 'po-trace-sum' }, formatTraceSummary(item, t)) : null)))
+                : h(React.Fragment, null,
+                  h('button', {
+                    type: 'button',
+                    className: 'po-trace-toggle',
+                    'aria-expanded': snap.traceOpen,
+                    onClick: () => store.patchSession(sessionId, { traceOpen: !snap.traceOpen }),
+                  },
+                  renderIcon(IconChevronDownOutlineRegular, 12, { className: snap.traceOpen ? 'po-trace-chev po-trace-chev-open' : 'po-trace-chev' }),
+                  h('span', null, t('traceSummary', { n: traceItems.length }))),
+                  snap.traceOpen
+                    ? h('div', { className: 'po-trace-list' },
+                      traceItems.map(item =>
+                        h('div', { key: item.id, className: 'po-trace-row' },
+                          h('span', {
+                            className: item.status === 'error' ? 'po-trace-dot po-trace-dot-err' : 'po-trace-dot po-trace-dot-ok',
+                            'aria-hidden': true,
+                          }),
+                          h('span', { className: 'po-trace-act' }, toolActionLabel(item.name, t)),
+                          formatTraceDetail(item, t) ? h('span', { className: 'po-trace-detail' }, formatTraceDetail(item, t)) : null,
+                          formatTraceSummary(item, t) ? h('span', { className: 'po-trace-sum' }, formatTraceSummary(item, t)) : null)))
+                    : null))
             : null,
 
           streaming || hasText || !failed
@@ -1730,19 +1899,34 @@ window.__ModuleLoader__.load({
 .po-menu-desc{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary);white-space:normal;overflow-wrap:anywhere}
 .po-dock{box-sizing:border-box;flex:none;margin:0 auto 8px;width:calc(100% - var(--dsh-composer-side-clearance,16px) * 2 - var(--dsh-composer-dock-inset,6px) * 4);max-width:calc(var(--dsh-composer-card-max-width,760px) - var(--dsh-composer-dock-inset,6px) * 4);border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-soft);overflow:hidden;display:flex;flex-direction:column}
 @media (max-width:600px),(hover:none),(pointer:coarse){.po-dock,.po-undo-bar{width:calc(100% - 16px)}}
-.po-dock-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 7px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);flex-wrap:wrap}
-.po-dock-title-group{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
+.po-dock-head{flex:none;display:flex;align-items:center;gap:6px 8px;padding:8px 10px 7px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);flex-wrap:wrap}
+.po-dock-title-group{order:1;display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
 .po-dock-status{font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .po-dot{width:7px;height:7px;border-radius:50%;corner-shape:round;flex:none;background:var(--dsw-alias-brand-primary,#3b82f6)}
 .po-dot-err{background:var(--dsw-alias-state-error-primary,#dc2626)}
 .po-dot-busy{animation:po-pulse 1s ease-in-out infinite}
-.po-dock-head-ops{display:flex;align-items:center;gap:4px;flex:none}
+.po-dock-pills{order:2;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.po-dock-close{order:3;flex:none}
+@media (max-width:560px){.po-dock-close{order:2}.po-dock-pills{order:3;flex-basis:100%}.po-trace-sum{max-width:34%}}
 .po-pill{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;cursor:pointer;white-space:nowrap}
 .po-pill-on{color:var(--dsw-alias-brand-primary,#3b82f6);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 10%,transparent)}
 .po-pill:disabled{opacity:.55;cursor:default}
 .po-badge{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:var(--dsw-radius-xs,4px);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 12%,transparent);color:var(--dsw-alias-brand-primary,#3b82f6);font-size:11px;font-weight:500;flex:none}
 .po-icon-btn.po-icon-btn{width:24px;height:24px;min-width:24px;padding:0}
 .po-dock-body{flex:none;padding:10px 12px;max-height:min(38dvh,300px);overflow-y:auto;overscroll-behavior:contain}
+.po-trace{flex:none;padding:6px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,transparent) 50%,transparent);display:flex;flex-direction:column;gap:5px}
+.po-trace-toggle{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;line-height:16px;cursor:pointer}
+.po-trace-chev{flex:none;transform:rotate(-90deg);transition:transform .15s}
+.po-trace-chev-open{transform:rotate(0deg)}
+.po-trace-list{display:flex;flex-direction:column;gap:4px;max-height:128px;overflow-y:auto;overscroll-behavior:contain}
+.po-trace-row{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:16px;min-width:0}
+.po-trace-dot{width:6px;height:6px;border-radius:50%;corner-shape:round;flex:none}
+.po-trace-dot-run{background:var(--dsw-alias-brand-primary,#3b82f6);animation:po-pulse 1s ease-in-out infinite}
+.po-trace-dot-ok{background:var(--dsw-alias-state-success-primary,#16a34a)}
+.po-trace-dot-err{background:var(--dsw-alias-state-error-primary,#dc2626)}
+.po-trace-act{flex:none;font-weight:500;color:var(--dsw-alias-label-primary)}
+.po-trace-detail{min-width:0;flex:1 1 auto;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.po-trace-sum{flex:none;max-width:44%;color:var(--dsw-alias-label-tertiary);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .po-stream-box{font-size:13px;line-height:1.55;color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}
 .po-caret{display:inline-block;width:6px;height:14px;margin-left:2px;vertical-align:-2px;border-radius:1px;background:var(--dsw-alias-brand-primary,#3b82f6);animation:po-pulse .9s step-end infinite}
 .po-skeleton{display:flex;flex-direction:column;gap:8px;padding:4px 0}
@@ -1817,7 +2001,7 @@ window.__ModuleLoader__.load({
   .po-editor,.po-refine-input,.po-text-input,.po-set-textarea{font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){
-  .po-split,.po-dot-busy,.po-caret,.po-skeleton span,.po-split[data-busy="true"] .po-spark-icon{animation:none;transition:none}
+  .po-split,.po-dot-busy,.po-caret,.po-skeleton span,.po-split[data-busy="true"] .po-spark-icon,.po-trace-dot-run,.po-trace-chev{animation:none;transition:none}
 }
 `,
       },
