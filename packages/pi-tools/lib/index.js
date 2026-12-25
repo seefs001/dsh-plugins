@@ -4,8 +4,8 @@ import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { codemodeSection, createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, modelPrompt, personaPrompt, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolsGuidePrompt } from './pi.js'
 import { PROMPT_SECTION_ROLES, registerPromptSectionRole } from './prompt-policy.js'
 import { createOperations } from './operations.js'
-import { createRemoteOperations, resolveRemoteCwd, resolveRemoteInputPath } from './exec-host.js'
-import { bashStatus, formatBashOutput } from './bash-diagnostic.js'
+import { createRemoteOperations, executeRemoteTool, resolveRemoteCwd, resolveRemoteInputPath } from './exec-host.js'
+import { applyBashHostTruncation, bashStatus, formatBashOutput } from './bash-diagnostic.js'
 import { describeFileChange, labelImage } from './file-feedback.js'
 import { checkEditBatch } from './edit-preflight.js'
 import { formatDirectRepeatNote, ReadTracker } from './read-tracker.js'
@@ -176,6 +176,8 @@ function visibleDocumentTitle(path, text) {
   return shortField(title.replace(/^'(.*)'$/, '$1').replaceAll("''", "'"))
 }
 
+const REMOTE_FS_TOOLS = new Set(['read', 'write', 'edit', 'find', 'ls'])
+
 export function createTools(ctx, config = normalizeConfig(), executor, toolOptions = {}) {
   const errors = new WeakMap()
   const readTracker = executor?.readTracker ?? new ReadTracker()
@@ -339,15 +341,16 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           capturedPaths = operations.listedPaths
         }
         try {
-          const tool = definition.name === 'grep' ? definition : createDefinitions(cwd, operations, [definition.name])[0]
-          const rawInput = prepareArguments(tool, args, exec)
-          const input = remoteInfo && typeof rawInput?.path === 'string' && (rawInput.path === '~' || rawInput.path.startsWith('~/') || (remoteInfo.platform === 'win32' && rawInput.path.startsWith('~\\')))
-            ? { ...rawInput, path: resolveTargetPath(rawInput.path) }
-            : rawInput
+          const useRemoteFsExecutor = Boolean(remoteInfo && REMOTE_FS_TOOLS.has(definition.name))
+          const tool = definition.name === 'grep' || useRemoteFsExecutor
+            ? definition
+            : createDefinitions(cwd, operations, [definition.name])[0]
+          const input = prepareArguments(tool, args, exec)
           if (definition.name === 'edit') editBatch = input.edits
           if (definition.name === 'write' && typeof input.path === 'string') {
             try {
-              const before = await operations.read.readTextForDiff(input.path, MAX_DIFF_CAPTURE_BYTES)
+              const beforePath = remoteInfo ? resolveTargetPath(input.path) : input.path
+              const before = await operations.read.readTextForDiff(beforePath, MAX_DIFF_CAPTURE_BYTES)
               capturedBeforeStatus = before.status
               capturedBeforeBytes = typeof before.size === 'number' ? before.size : null
               capturedBefore = before.status === 'ok' ? before.text : null
@@ -359,7 +362,14 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           try {
             result = definition.name === 'grep'
               ? await runGrep(input, operations.grep)
-              : await tool.execute(exec.callId, input, exec.signal)
+              : useRemoteFsExecutor
+                ? await executeRemoteTool(definition.name, input, {
+                  operations,
+                  remoteInfo,
+                  hostId: exec.host.id,
+                  signal: exec.signal,
+                })
+                : await tool.execute(exec.callId, input, exec.signal)
           } catch (error) {
             if (exec.signal?.aborted) throw error
             if (definition.name === 'read' && error?.code === 'ENOENT' && !remoteInfo) {
@@ -456,8 +466,10 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               truncated: Boolean(result.details?.resultLimitReached || result.details?.entryLimitReached || result.details?.truncation?.truncated),
             }
           } else if (definition.name === 'bash') {
-            if (!exec.parent || result.isError) await formatBashOutput(result)
-            meta = { cwd, ...bashStatus(result, input, operations.exitCode) }
+            const hostTruncation = operations.hostTruncation
+            if (!exec.parent || result.isError) await formatBashOutput(result, hostTruncation)
+            applyBashHostTruncation(result, hostTruncation)
+            meta = { cwd, ...bashStatus(result, input, operations.exitCode, hostTruncation) }
           }
           if (commitReceipt && !result.isError) meta.dshFsCommit = commitReceipt
         } finally {

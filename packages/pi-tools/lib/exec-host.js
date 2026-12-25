@@ -1,5 +1,19 @@
 import { posix, win32 } from 'node:path'
-import { detectImageMimeType } from './pi.js'
+import {
+  DEFAULT_MAX_BYTES,
+  accessErrorText,
+  applyEditsToNormalizedContent,
+  applyReplacementsToOriginal,
+  detectImageMimeType,
+  formatSize,
+  generateEditDiff,
+  normalizeToLF,
+  processImage,
+  relativizeFindResultPath,
+  splitBom,
+  truncateHead,
+  withFileMutationQueue,
+} from './pi.js'
 import { findPaths } from './search.js'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
@@ -8,10 +22,40 @@ const PASSTHROUGH_RESULT = {
   safeParse: value => ({ success: true, data: value }),
 }
 
+function hasWindowsRoot(value) {
+  return typeof value === 'string' && (/^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\') || value.startsWith('//'))
+}
+
+function isWindowsStylePath(value) {
+  return typeof value === 'string' && (/^[a-zA-Z]:(?:[\\/]|$)/.test(value) || value.startsWith('\\\\'))
+}
+
+export function resolveRemotePlatform(platform, cwd) {
+  if (platform === 'win32') return 'win32'
+  if (typeof platform === 'string' && platform) return platform
+  return isWindowsStylePath(cwd) ? 'win32' : 'linux'
+}
+
+export function resolveRemotePathApi(platform, cwd) {
+  return resolveRemotePlatform(platform, cwd) === 'win32' ? win32 : posix
+}
+
 function remoteResolvePath(rawPath, cwd, platform) {
-  const pathApi = platform === 'win32' ? win32 : posix
   if (typeof rawPath !== 'string' || !rawPath) return cwd
-  return pathApi.isAbsolute(rawPath) ? pathApi.normalize(rawPath) : pathApi.resolve(cwd, rawPath)
+  if (platform === 'win32') {
+    if (hasWindowsRoot(rawPath)) return win32.resolve(rawPath)
+    if (hasWindowsRoot(cwd)) {
+      const driveRel = /^([a-zA-Z]):(.*)$/.exec(rawPath)
+      if (driveRel && cwd.slice(0, 2).toLowerCase() !== `${driveRel[1].toLowerCase()}:`) {
+        return win32.resolve(`${driveRel[1]}:\\`, driveRel[2])
+      }
+      return win32.resolve(cwd, rawPath)
+    }
+    return win32.normalize(win32.join(cwd, rawPath))
+  }
+  if (posix.isAbsolute(rawPath)) return posix.resolve(rawPath)
+  if (posix.isAbsolute(cwd)) return posix.resolve(cwd, rawPath)
+  return posix.normalize(posix.join(cwd, rawPath))
 }
 
 function isRemoteErrno(code) {
@@ -49,7 +93,7 @@ async function remoteFsAction(request, env) {
     if (raw === '~' || raw.startsWith('~/') || (env.platform === 'win32' && raw.startsWith('~\\'))) {
       return raw
     }
-    return pathApi.isAbsolute(raw) ? pathApi.normalize(raw) : pathApi.resolve(baseCwd, raw)
+    return pathApi.resolve(baseCwd, raw)
   }
   const toErrno = (code, message) => Object.assign(new Error(message), { code })
 
@@ -111,29 +155,52 @@ async function remoteBashAction(request, env) {
     directory = (await env.fs.stat(cwd)).isDirectory()
   } catch {}
   if (!directory) return { kind: 'workdir', cwd }
+  const maxMessageBytes = Number.isFinite(env.limits?.maxMessageBytes) ? env.limits.maxMessageBytes : 1024 * 1024
+  const maxBytes = Number.isFinite(request.maxBytes) && request.maxBytes >= 0 ? request.maxBytes : maxMessageBytes
+  const budget = Math.max(0, Math.min(maxBytes, Math.floor((maxMessageBytes - 4096 - 2 * cwd.length) / 4)))
+  const tail = (text, discarded) => {
+    const bytes = Buffer.from(text, 'utf8')
+    if (bytes.length <= budget) return { text, truncated: Boolean(discarded) }
+    let start = bytes.length - budget
+    while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++
+    return { text: bytes.subarray(start).toString('utf8'), truncated: true }
+  }
   const result = await env.exec(['/usr/bin/env', 'bash', '-c', request.command], { cwd })
+  const stdout = tail(result.stdout, result.stdoutTruncated)
+  const stderr = tail(result.stderr, result.stderrTruncated)
   return {
     kind: 'exited',
     cwd,
     exitCode: result.exitCode,
     signal: result.signal,
-    stdout: result.stdout,
-    stderr: result.stderr,
-    stdoutTruncated: result.stdoutTruncated,
-    stderrTruncated: result.stderrTruncated,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    stdoutTruncated: stdout.truncated,
+    stderrTruncated: stderr.truncated,
   }
 }
 
 async function remoteSearchAction(request, env) {
   const workdir = request.cwd ?? env.cwd
-  let executable
-  if (request.kind === 'rg') {
-    if (env.ripgrep) {
-      executable = env.ripgrep
-    } else {
-      const probe = await env.exec(['/usr/bin/env', 'sh', '-c', 'command -v rg || true'], { cwd: workdir })
-      executable = probe.stdout.trim().split('\n')[0] || ''
+  const findExecutable = async names => {
+    if (env.platform === 'win32') {
+      for (const name of names) {
+        try {
+          const probe = await env.exec(['where.exe', name], { cwd: workdir })
+          if (probe.exitCode === 0) {
+            const first = probe.stdout.trim().split(/\r?\n/)[0]?.trim() || ''
+            if (first) return first
+          }
+        } catch {}
+      }
+      return ''
     }
+    const expr = names.map(name => `command -v ${name}`).join(' || ')
+    const probe = await env.exec(['/usr/bin/env', 'sh', '-c', `${expr} || true`], { cwd: workdir })
+    return probe.stdout.trim().split(/\r?\n/)[0]?.trim() || ''
+  }
+  if (request.kind === 'rg') {
+    const executable = env.ripgrep || await findExecutable(['rg'])
     if (!executable) {
       return { kind: 'missing', tool: 'rg', platform: env.platform }
     }
@@ -144,11 +211,11 @@ async function remoteSearchAction(request, env) {
       signal: result.signal,
       stdout: result.stdout,
       stderr: result.stderr,
-      stdoutTruncated: result.stdoutTruncated,
+      stdoutTruncated: Boolean(result.stdoutTruncated),
+      stderrTruncated: Boolean(result.stderrTruncated),
     }
   }
-  const probe = await env.exec(['/usr/bin/env', 'sh', '-c', 'command -v fd || command -v fdfind || true'], { cwd: workdir })
-  const fdBin = probe.stdout.trim().split('\n')[0] || ''
+  const fdBin = await findExecutable(['fd', 'fdfind'])
   if (fdBin) {
     const result = await env.exec([fdBin, ...request.args], { cwd: workdir })
     return {
@@ -157,14 +224,16 @@ async function remoteSearchAction(request, env) {
       signal: result.signal,
       stdout: result.stdout,
       stderr: result.stderr,
-      stdoutTruncated: result.stdoutTruncated,
+      stdoutTruncated: Boolean(result.stdoutTruncated),
+      stderrTruncated: Boolean(result.stderrTruncated),
     }
   }
-  const rgBin = env.ripgrep || (await env.exec(['/usr/bin/env', 'sh', '-c', 'command -v rg || true'], { cwd: workdir })).stdout.trim().split('\n')[0] || ''
+  const rgBin = env.ripgrep || await findExecutable(['rg'])
   if (rgBin) {
     const rgArgs = ['--files', '--hidden', '--color=never', '--no-config']
     if (request.glob) {
-      const normalized = String(request.glob).replace(/^(?:\.\/)+/, '')
+      const rawGlob = env.platform === 'win32' ? String(request.glob).replaceAll('\\', '/') : String(request.glob)
+      const normalized = rawGlob.replace(/^(?:\.\/)+/, '')
       const pattern = normalized.includes('/') && !normalized.startsWith('/') ? `/${normalized}` : normalized
       rgArgs.push(normalized === normalized.toLowerCase() ? '--iglob' : '--glob', pattern)
     }
@@ -176,14 +245,16 @@ async function remoteSearchAction(request, env) {
       signal: result.signal,
       stdout: result.stdout,
       stderr: result.stderr,
-      stdoutTruncated: result.stdoutTruncated,
+      stdoutTruncated: Boolean(result.stdoutTruncated),
+      stderrTruncated: Boolean(result.stderrTruncated),
       fallback: 'rg',
     }
   }
   const root = request.root || workdir
   const limit = Number.isInteger(request.limit) && request.limit > 0 ? request.limit : 1000
   const globToRegex = raw => {
-    const cleaned = String(raw || '*').replace(/^(?:\.\/)+/, '')
+    const rawGlob = env.platform === 'win32' ? String(raw || '*').replaceAll('\\', '/') : String(raw || '*')
+    const cleaned = rawGlob.replace(/^(?:\.\/)+/, '')
     const caseInsensitive = cleaned === cleaned.toLowerCase()
     let out = ''
     for (let i = 0; i < cleaned.length; i++) {
@@ -233,6 +304,7 @@ async function remoteSearchAction(request, env) {
     stdout: found.join('\n'),
     stderr: '',
     stdoutTruncated: false,
+    stderrTruncated: false,
     fallback: 'fs',
   }
 }
@@ -265,24 +337,24 @@ export async function resolveRemoteCwd(ctx, exec) {
   if (!target) return null
   const { execHosts, handle } = requireExecHosts(ctx, target)
   const caps = await execHosts.capabilities(handle, { signal: exec.signal })
+  const cwd = target.cwd ?? caps.cwd
   return {
-    cwd: target.cwd ?? caps.cwd,
-    platform: caps.platform ?? 'linux',
+    cwd,
+    platform: resolveRemotePlatform(caps.platform, cwd),
     home: caps.home,
   }
 }
 
-export function resolveRemoteInputPath(rawPath, cwd, platform = 'linux', home) {
+export function resolveRemoteInputPath(rawPath, cwd, platform, home) {
+  const targetPlatform = resolveRemotePlatform(platform, cwd)
   if (typeof rawPath !== 'string' || !rawPath) return cwd
-  const pathApi = platform === 'win32' ? win32 : posix
+  const pathApi = targetPlatform === 'win32' ? win32 : posix
   let value = rawPath
-  if (home) {
-    if (value === '~') value = home
-    else if (value.startsWith('~/') || (platform === 'win32' && value.startsWith('~\\'))) {
-      value = pathApi.join(home, value.slice(2))
-    }
+  if (value === '~' || value.startsWith('~/') || (targetPlatform === 'win32' && value.startsWith('~\\'))) {
+    if (!home) return value
+    value = value === '~' ? home : pathApi.join(home, value.slice(2))
   }
-  return remoteResolvePath(value, cwd, platform)
+  return remoteResolvePath(value, cwd, targetPlatform)
 }
 
 export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
@@ -290,7 +362,7 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
   const { execHosts, handle, runners } = requireExecHosts(ctx, target)
   const signal = exec.signal
   const cwd = remoteInfo.cwd
-  const platform = remoteInfo.platform || 'linux'
+  const platform = resolveRemotePlatform(remoteInfo.platform, cwd)
   const home = remoteInfo.home
   const pathApi = platform === 'win32' ? win32 : posix
   const policy = ctx.sandboxPolicy?.resolve({ session: exec.agent?.session })
@@ -390,8 +462,10 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
       if (res.kind === 'missing') {
         throw new Error(`${res.tool} is not installed on host "${target.id}" (${res.platform})`)
       }
+      const stdoutTruncated = Boolean(res.stdoutTruncated)
+      const stderrTruncated = Boolean(res.stderrTruncated)
       let limited = false
-      if (res.stdout) {
+      if (!stdoutTruncated && res.stdout) {
         const rows = res.stdout.split(/\r?\n/)
         for (const row of rows) {
           if (onLine(row) === false) {
@@ -405,6 +479,8 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
         signal: res.signal,
         stderr: (res.stderr || '').trim(),
         limited,
+        stdoutTruncated,
+        stderrTruncated,
       }
     })()
     pending.add(task)
@@ -414,6 +490,7 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
 
   let listing
   let exitCode
+  let hostTruncation = null
   const listedPaths = []
 
   return {
@@ -469,6 +546,7 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
       mkdir: async () => {},
     },
     get exitCode() { return exitCode },
+    get hostTruncation() { return hostTruncation },
     bash: {
       async exec(command, workdir, { signal: callSignal, timeout, onData }) {
         if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0)) {
@@ -505,6 +583,11 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
           if (outcome.kind === 'workdir') {
             throw new Error(`workdir "${outcome.cwd}" is not a directory on host "${target.id}"`)
           }
+          const stdoutTruncated = Boolean(outcome.stdoutTruncated)
+          const stderrTruncated = Boolean(outcome.stderrTruncated)
+          hostTruncation = (stdoutTruncated || stderrTruncated)
+            ? { stdoutTruncated, stderrTruncated }
+            : null
           if (outcome.stdout) onData(Buffer.from(outcome.stdout, 'utf8'))
           if (outcome.stderr) onData(Buffer.from(outcome.stderr, 'utf8'))
           exitCode = outcome.exitCode
@@ -519,4 +602,249 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
       },
     },
   }
+}
+
+function throwIfRemoteAborted(signal) {
+  if (signal?.aborted) throw new Error('Operation aborted')
+}
+
+function toReadOutput(content) {
+  const text = content.find(block => block.type === 'text')?.text ?? ''
+  const image = content.find(block => block.type === 'image')
+  return image ? { type: 'image', data: image.data, mimeType: image.mimeType, note: text } : text
+}
+
+function mutationQueueKey(hostId, targetPath, platform) {
+  const normalized = platform === 'win32' ? targetPath.toLowerCase() : targetPath
+  return `remote:${hostId ?? ''}:${normalized}`
+}
+
+export async function executeRemoteTool(name, input, { operations, remoteInfo, hostId, signal }) {
+  const cwd = remoteInfo.cwd
+  const platform = resolveRemotePlatform(remoteInfo.platform, cwd)
+  const pathApi = platform === 'win32' ? win32 : posix
+  const resolveTarget = rawPath => resolveRemoteInputPath(rawPath, cwd, platform, remoteInfo.home)
+
+  if (name === 'read') {
+    throwIfRemoteAborted(signal)
+    const targetPath = resolveTarget(input.path)
+    await operations.read.access(targetPath)
+    throwIfRemoteAborted(signal)
+    const mimeType = operations.read.detectImageMimeType
+      ? await operations.read.detectImageMimeType(targetPath)
+      : undefined
+    throwIfRemoteAborted(signal)
+    let content
+    let details
+    if (mimeType) {
+      const buffer = await operations.read.readFile(targetPath)
+      throwIfRemoteAborted(signal)
+      const processed = await processImage(buffer, mimeType, { autoResizeImages: true })
+      throwIfRemoteAborted(signal)
+      if (!processed.ok) {
+        content = [{ type: 'text', text: `Read image file ${input.path} [${mimeType}]\n${processed.message}` }]
+      } else {
+        let textNote = `Read image file ${input.path} [${processed.mimeType}]`
+        if (processed.hints.length > 0) textNote += `\n${processed.hints.join('\n')}`
+        content = [
+          { type: 'text', text: textNote },
+          { type: 'image', data: processed.data, mimeType: processed.mimeType },
+        ]
+      }
+    } else {
+      const buffer = await operations.read.readFile(targetPath)
+      throwIfRemoteAborted(signal)
+      const { offset, limit } = input
+      const startLine = offset ? Math.max(0, offset - 1) : 0
+      const startLineDisplay = startLine + 1
+      const allLines = buffer.toString('utf-8').split('\n')
+      const totalFileLines = allLines.length
+      if (startLine >= totalFileLines) {
+        throw new Error(`Offset ${offset} is beyond end of file (${totalFileLines} lines total)`)
+      }
+      const endLine = limit === undefined ? undefined : Math.min(startLine + limit, totalFileLines)
+      const truncation = truncateHead(allLines.slice(startLine, endLine).join('\n'))
+      const firstLineBytes = truncation.firstLineExceedsLimit ? Buffer.byteLength(allLines[startLine], 'utf-8') : 0
+      const userLimitedLines = limit === undefined ? undefined : Math.min(startLine + limit, totalFileLines) - startLine
+      let outputText
+      if (truncation.firstLineExceedsLimit) {
+        const firstLineSize = formatSize(firstLineBytes)
+        outputText = `[Line ${startLineDisplay} is ${firstLineSize}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLineDisplay}p' ${input.path} | head -c ${DEFAULT_MAX_BYTES}]`
+        details = { truncation }
+      } else if (truncation.truncated) {
+        const endLineDisplay = startLineDisplay + truncation.outputLines - 1
+        const nextOffset = endLineDisplay + 1
+        outputText = truncation.content
+        if (truncation.truncatedBy === 'lines') {
+          outputText += `\n\n[Showing lines ${startLineDisplay}-${endLineDisplay} of ${totalFileLines}. Use offset=${nextOffset} to continue.]`
+        } else {
+          outputText += `\n\n[Showing lines ${startLineDisplay}-${endLineDisplay} of ${totalFileLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Use offset=${nextOffset} to continue.]`
+        }
+        details = { truncation }
+      } else if (userLimitedLines !== undefined && startLine + userLimitedLines < totalFileLines) {
+        const remaining = totalFileLines - (startLine + userLimitedLines)
+        const nextOffset = startLine + userLimitedLines + 1
+        outputText = `${truncation.content}\n\n[${remaining} more lines in file. Use offset=${nextOffset} to continue.]`
+      } else {
+        outputText = truncation.content
+      }
+      content = [{ type: 'text', text: outputText }]
+    }
+    return { content, details, structuredContent: toReadOutput(content) }
+  }
+
+  if (name === 'write') {
+    const targetPath = resolveTarget(input.path)
+    const dir = pathApi.dirname(targetPath)
+    return withFileMutationQueue(mutationQueueKey(hostId, targetPath, platform), async () => {
+      throwIfRemoteAborted(signal)
+      await operations.write.mkdir(dir)
+      throwIfRemoteAborted(signal)
+      await operations.write.writeFile(targetPath, input.content)
+      throwIfRemoteAborted(signal)
+      return {
+        content: [{ type: 'text', text: `Successfully wrote to ${input.path}` }],
+        details: undefined,
+      }
+    })
+  }
+
+  if (name === 'edit') {
+    if (!Array.isArray(input.edits) || input.edits.length === 0) {
+      throw new Error('Edit tool input is invalid. edits must contain at least one replacement.')
+    }
+    const targetPath = resolveTarget(input.path)
+    return withFileMutationQueue(mutationQueueKey(hostId, targetPath, platform), async () => {
+      throwIfRemoteAborted(signal)
+      try {
+        await operations.edit.access(targetPath)
+      } catch (error) {
+        throwIfRemoteAborted(signal)
+        throw new Error(`Could not edit file: ${input.path}. ${accessErrorText(error)}.`, { cause: error })
+      }
+      throwIfRemoteAborted(signal)
+      const buffer = await operations.edit.readFile(targetPath)
+      const rawContent = buffer.toString('utf-8')
+      throwIfRemoteAborted(signal)
+      const { bom, text: content } = splitBom(rawContent)
+      const normalizedContent = normalizeToLF(content)
+      const { baseContent, newContent, replacements } = applyEditsToNormalizedContent(normalizedContent, input.edits, input.path)
+      const editDiff = generateEditDiff(input.path, baseContent, newContent, replacements)
+      throwIfRemoteAborted(signal)
+      const finalContent = bom + (content === normalizedContent ? newContent : applyReplacementsToOriginal(content, replacements))
+      await operations.edit.writeFile(targetPath, finalContent)
+      throwIfRemoteAborted(signal)
+      return {
+        content: [{ type: 'text', text: `Successfully replaced ${input.edits.length} block(s) in ${input.path}.` }],
+        details: editDiff,
+      }
+    })
+  }
+
+  if (name === 'find') {
+    throwIfRemoteAborted(signal)
+    const searchPath = resolveTarget(input.path || '.')
+    const effectiveLimit = Math.max(1, Math.floor(input.limit ?? 1000))
+    if (!(await operations.find.exists(searchPath))) {
+      throw new Error(`Path not found: ${searchPath}`)
+    }
+    throwIfRemoteAborted(signal)
+    const results = await operations.find.glob(input.pattern, searchPath, {
+      ignore: ['**/node_modules/**', '**/.git/**'],
+      limit: effectiveLimit + 1,
+    })
+    throwIfRemoteAborted(signal)
+    if (results.length === 0) {
+      return {
+        content: [{ type: 'text', text: 'No files found matching pattern' }],
+        details: undefined,
+      }
+    }
+    const resultLimitReached = results.length > effectiveLimit
+    const relativized = results
+      .slice(0, effectiveLimit)
+      .map(entry => relativizeFindResultPath(entry, searchPath, pathApi))
+    const truncation = truncateHead(relativized.join('\n'), { maxLines: Number.MAX_SAFE_INTEGER })
+    let resultOutput = truncation.content
+    const details = {}
+    const notices = []
+    if (resultLimitReached) {
+      notices.push(`${effectiveLimit} results limit reached`)
+      details.resultLimitReached = effectiveLimit
+    }
+    if (truncation.truncated) {
+      notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`)
+      details.truncation = truncation
+    }
+    if (notices.length > 0) {
+      resultOutput += `\n\n[${notices.join('. ')}]`
+    }
+    return {
+      content: [{ type: 'text', text: resultOutput }],
+      details: Object.keys(details).length > 0 ? details : undefined,
+    }
+  }
+
+  if (name === 'ls') {
+    throwIfRemoteAborted(signal)
+    const dirPath = resolveTarget(input.path || '.')
+    const effectiveLimit = Math.max(1, Math.floor(input.limit ?? 500))
+    if (!(await operations.ls.exists(dirPath))) {
+      throw new Error(`Path not found: ${dirPath}`)
+    }
+    throwIfRemoteAborted(signal)
+    const dirStat = await operations.ls.stat(dirPath)
+    if (!dirStat.isDirectory()) {
+      throw new Error(`Not a directory: ${dirPath}`)
+    }
+    let entries
+    try {
+      entries = await operations.ls.readdir(dirPath)
+    } catch (error) {
+      throw new Error(`Cannot read directory: ${error.message}`, { cause: error })
+    }
+    throwIfRemoteAborted(signal)
+    entries.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+    const results = []
+    let entryLimitReached = false
+    for (const entry of entries) {
+      if (results.length >= effectiveLimit) {
+        entryLimitReached = true
+        break
+      }
+      const fullPath = pathApi.join(dirPath, entry)
+      let suffix = ''
+      try {
+        const entryStat = await operations.ls.stat(fullPath)
+        if (entryStat.isDirectory()) suffix = '/'
+      } catch {
+        continue
+      }
+      results.push(entry + suffix)
+    }
+    if (results.length === 0) {
+      return { content: [{ type: 'text', text: '(empty directory)' }], details: undefined }
+    }
+    const truncation = truncateHead(results.join('\n'), { maxLines: Number.MAX_SAFE_INTEGER })
+    let output = truncation.content
+    const details = {}
+    const notices = []
+    if (entryLimitReached) {
+      notices.push(`${effectiveLimit} entries limit reached. Use limit=${effectiveLimit * 2} for more`)
+      details.entryLimitReached = effectiveLimit
+    }
+    if (truncation.truncated) {
+      notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`)
+      details.truncation = truncation
+    }
+    if (notices.length > 0) {
+      output += `\n\n[${notices.join('. ')}]`
+    }
+    return {
+      content: [{ type: 'text', text: output }],
+      details: Object.keys(details).length > 0 ? details : undefined,
+    }
+  }
+
+  throw new Error(`Unsupported remote tool: ${name}`)
 }

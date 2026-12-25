@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import { REDACTION_MARKER } from './backend.js'
 import { runtimePath } from './setup.js'
 import { agentCommand, inDirectory, operateJob, validJobId } from './jobs.js'
 
@@ -11,10 +12,40 @@ const ACCESS = {
 export const modes = Object.keys(ACCESS)
 export const operations = new Set(Object.values(ACCESS).flat())
 
-export class InputError extends Error {}
+export class InputError extends Error {
+  constructor(message, options = {}) {
+    super(message)
+    if (typeof options.code === 'string' && options.code) this.code = options.code
+    if (Number.isInteger(options.status)) this.status = options.status
+  }
+}
 
-export function requireInput(ok, reason) {
-  if (!ok) throw new InputError(reason)
+export function requireInput(ok, reason, options) {
+  if (!ok) throw new InputError(reason, options)
+}
+
+function normalizeRead(raw) {
+  if (typeof raw === 'string') return { text: raw, redacted: false, redactionCount: 0 }
+  const count = Number.isInteger(raw?.redactionCount) && raw.redactionCount > 0 ? raw.redactionCount : 0
+  return {
+    text: typeof raw?.text === 'string' ? raw.text : '',
+    redacted: Boolean(raw?.redacted),
+    redactionCount: raw?.redacted ? Math.max(count, 1) : 0,
+  }
+}
+
+function isNotFoundError(err) {
+  if (!err) return false
+  if (err.code === 'ENOENT' || err.status === 404) return true
+  const msg = typeof err.message === 'string' ? err.message : String(err)
+  return /\bENOENT\b|no such file|not found|does not exist|\(404\)/i.test(msg)
+}
+
+function redactedWriteError() {
+  return new InputError(
+    '目标文件包含已脱敏的密钥，禁止写入含 [redacted] 占位符的整文件覆盖以免破坏原密钥。请在终端或远程工作区中直接修改。',
+    { code: 'redacted_file_write_blocked', status: 409 },
+  )
 }
 
 export function resolvePath(input, cwd) {
@@ -47,8 +78,17 @@ export function prepare(binding, args, enforceMode = true) {
   if (['ls', 'read', 'write', 'mkdir', 'cd'].includes(action)) {
     const path = resolvePath(args.path || (action === 'ls' ? cwd || '/' : ''), action === 'cd' ? null : cwd)
     const label = { ls: '列出目录', read: '读取', write: '写入', mkdir: '创建目录', cd: '设置工作目录' }[action]
-    if (action === 'write') requireInput(typeof content === 'string' && Buffer.byteLength(content) <= 65536, '写入内容须为不超过 64 KiB 的文本。')
-    return { action, path, content, reason: label + ' ' + path + (action === 'write' ? ' (' + Buffer.byteLength(content) + ' bytes)' : '') }
+    if (action === 'write') {
+      requireInput(typeof content === 'string' && Buffer.byteLength(content) <= 65536, '写入内容须为不超过 64 KiB 的文本。')
+      if (args.redacted === true) throw redactedWriteError()
+    }
+    return {
+      action,
+      path,
+      content,
+      ...(args.redacted !== undefined && { redacted: Boolean(args.redacted) }),
+      reason: label + ' ' + path + (action === 'write' ? ' (' + Buffer.byteLength(content) + ' bytes)' : ''),
+    }
   }
   if (action === 'jobs') return { action, reason: '查询远端后台任务列表' }
   if (action === 'job' || action === 'stop') {
@@ -63,19 +103,48 @@ export function prepare(binding, args, enforceMode = true) {
   return { action, command, prompt, reason: operation + (cwd ? ' @ ' + cwd : '') + '\n' + input }
 }
 
-export async function operate(instance, args) {
+export async function operate(instance, args, sessionCwd = instance.cwd) {
   const { remote } = instance
   const { action, path } = args
+  const effectiveCwd = sessionCwd ?? instance.cwd ?? null
   if (action === 'cd') {
     const result = await remote.exec(inDirectory(path, 'pwd -P'), 15000)
     requireInput(result.exitCode === 0, '远端工作目录不存在或无法访问。')
-    instance.cwd = resolvePath(result.stdout.replace(/\r?\n$/, ''), null)
-    return { cwd: instance.cwd }
+    const nextCwd = resolvePath(result.stdout.replace(/\r?\n$/, ''), null)
+    return { cwd: nextCwd }
   }
   if (action === 'ls') return { path, ...await remote.ls(path) }
-  if (action === 'read') return { path, ...readBounded(await remote.read(path)) }
+  if (action === 'read') {
+    const file = normalizeRead(await remote.read(path))
+    instance.redactedPaths ??= new Set()
+    if (file.redacted) instance.redactedPaths.add(path)
+    else instance.redactedPaths.delete(path)
+    return {
+      path,
+      ...readBounded(file.text),
+      redacted: file.redacted,
+      redactionCount: file.redactionCount,
+    }
+  }
   if (action === 'write') {
+    if (args.redacted) throw redactedWriteError()
+    if (args.content.includes(REDACTION_MARKER)) {
+      let targetRedacted = false
+      let readFailed = false
+      try {
+        const existing = normalizeRead(await remote.read(path))
+        targetRedacted = existing.redacted
+      } catch (err) {
+        if (!isNotFoundError(err)) readFailed = true
+      }
+      if (targetRedacted || (readFailed && instance.redactedPaths?.has(path))) {
+        throw redactedWriteError()
+      }
+    }
     await remote.write(path, args.content)
+    if (instance.redactedPaths && !args.content.includes(REDACTION_MARKER)) {
+      instance.redactedPaths.delete(path)
+    }
     return { path, bytes: Buffer.byteLength(args.content) }
   }
   if (action === 'mkdir') {
@@ -83,7 +152,7 @@ export async function operate(instance, args) {
     return { path }
   }
   if (action === 'agent') {
-    const { stdout, stderr, exitCode } = await remote.exec(inDirectory(instance.cwd, agentCommand(args.prompt)), 90000)
+    const { stdout, stderr, exitCode } = await remote.exec(inDirectory(effectiveCwd, agentCommand(args.prompt)), 90000)
     return {
       exitCode,
       answer: bounded(stdout),
@@ -94,8 +163,8 @@ export async function operate(instance, args) {
     }
   }
   if (action === 'exec') {
-    const { stdout, stderr, exitCode } = await remote.exec(inDirectory(instance.cwd, runtimePath('shell') + '\n' + args.command), 60000)
+    const { stdout, stderr, exitCode } = await remote.exec(inDirectory(effectiveCwd, runtimePath('shell') + '\n' + args.command), 60000)
     return { exitCode, stdout: bounded(stdout), stderr: bounded(stderr) }
   }
-  return operateJob(remote, args, instance.cwd)
+  return operateJob(remote, args, effectiveCwd)
 }

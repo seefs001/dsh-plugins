@@ -14,11 +14,15 @@ if (manifest.version !== PI_VERSION) {
 }
 
 // external: @earendil-works/pi-coding-agent does not export tool factories separately from its CLI
-const [read, bash, edit, write, mime, prompt, shell, find, grep, ls, codemode, search, truncation, outputFiles, paths, mcp, mcpPrompt, config] = await Promise.all([
+const [read, bash, edit, write, editDiff, mutationQueue, textUtils, imageProcess, mime, prompt, shell, find, grep, ls, codemode, search, truncation, outputFiles, paths, mcp, mcpPrompt, config] = await Promise.all([
   'core/tools/read.js',
   'core/tools/bash.js',
   'core/tools/edit.js',
   'core/tools/write.js',
+  'core/tools/edit-diff.js',
+  'core/tools/file-mutation-queue.js',
+  'utils/text.js',
+  'utils/image-process.js',
   'utils/mime.js',
   'core/system-prompt.js',
   'utils/shell.js',
@@ -52,6 +56,10 @@ export const { relativizeFindResultPath } = find
 export const { resolveToCwd } = paths
 export const { writeOutputFile } = outputFiles
 export const { sliceHead, sliceTail, truncateHead, truncateLine, formatSize, DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH } = truncation
+export const { accessErrorText, applyEditsToNormalizedContent, applyReplacementsToOriginal, generateEditDiff, normalizeToLF } = editDiff
+export const { withFileMutationQueue } = mutationQueue
+export const { splitBom } = textUtils
+export const { processImage } = imageProcess
 export const detectImageMimeType = mime.detectSupportedImageMimeType
 export const getShellConfig = shell.getShellConfig
 

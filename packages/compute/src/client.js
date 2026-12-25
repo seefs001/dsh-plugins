@@ -143,6 +143,8 @@ window.__ModuleLoader__.load({
       cwdUpdated: 'Working directory updated.',
       fileTruncatedHint: 'File exceeds 64 KiB (preview only). Edit in a remote workspace or terminal.',
       fileBinaryHint: 'Binary file cannot be edited as text.',
+      fileRedactedTag: 'Redacted',
+      fileRedactedHint: 'Secrets were redacted; whole-file edit disabled to protect originals. Edit in terminal.',
       noFileSelected: 'Select a file to preview or edit.',
       bytesUnit: 'B',
 
@@ -318,6 +320,8 @@ window.__ModuleLoader__.load({
       cwdUpdated: '工作目录已更新。',
       fileTruncatedHint: '文件超过 64 KiB，仅支持预览，请在远程工作区或终端中编辑。',
       fileBinaryHint: '二进制文件无法以文本方式编辑。',
+      fileRedactedTag: '已脱敏',
+      fileRedactedHint: '含脱敏密钥，已禁用整文件编辑以防覆盖原值，请在终端中修改。',
       noFileSelected: '点击左侧或上方文件以查看或编辑。',
       bytesUnit: 'B',
 
@@ -760,7 +764,7 @@ window.__ModuleLoader__.load({
             setBadge(sessionId, st.binding)
             patch(prev => ({
               status: st,
-              cwdInput: st.binding?.cwd || prev.cwdInput || '',
+              cwdInput: st.binding?.cwd ?? (prev.status?.binding?.id === st.binding?.id ? prev.cwdInput : ''),
               view: st.binding && prev.view === 'switch' ? 'switch' : 'main',
             }))
             if ((alsoList || !st.binding) && st.configured && !st.busy) {
@@ -879,19 +883,23 @@ window.__ModuleLoader__.load({
             }
           }
 
+          const clearInstanceState = () => ({
+            cwdInput: '', folder: null, previewFile: null, jobs: [], jobsLoaded: false, activeJob: null, ptyText: '',
+          })
+
           async function handleConfirmCreate() {
             const mode = state.preset === 'files' ? 'files' : state.preset === 'agent' ? 'agent' : 'shell'
             const setup = mode !== 'files' && (state.autoSetup || state.vault)
             const res = await exec('create', { mode, setup, vault: mode === 'agent' && state.vault })
             if (!res) return
-            patch({ confirm: null, view: 'main', tab: mode === 'files' ? 'files' : mode === 'agent' ? 'agent' : 'overview', folder: null, previewFile: null, jobs: [], jobsLoaded: false, activeJob: null, ptyText: '' })
+            patch({ confirm: null, view: 'main', tab: mode === 'files' ? 'files' : mode === 'agent' ? 'agent' : 'overview', ...clearInstanceState() })
             await syncStatus(false)
           }
 
           async function handleAttach(id, mode = 'shell') {
             const res = await exec('attach', { id, mode })
             if (!res) return
-            patch({ view: 'main', tab: 'overview', folder: null, previewFile: null, jobs: [], jobsLoaded: false, activeJob: null, ptyText: '', confirm: null })
+            patch({ view: 'main', tab: 'overview', confirm: null, ...clearInstanceState() })
             await syncStatus(false)
           }
 
@@ -953,7 +961,7 @@ window.__ModuleLoader__.load({
               if (kind === 'destroy') {
                 const res = await exec('destroy', { id: state.confirmTarget })
                 if (res) {
-                  patch({ confirm: null, view: 'main', folder: null, previewFile: null, jobs: [], jobsLoaded: false, activeJob: null, ptyText: '' })
+                  patch({ confirm: null, view: 'main', ...clearInstanceState() })
                   await syncStatus(true)
                 }
               } else if (kind === 'stop') {
@@ -1265,7 +1273,7 @@ window.__ModuleLoader__.load({
                           const r = await exec('detach')
                           if (r) {
                             setBadge(sessionId, null)
-                            patch({ folder: null, previewFile: null, ptyText: '', jobs: [], jobsLoaded: false, activeJob: null })
+                            patch(clearInstanceState())
                             await syncStatus(true)
                           }
                         },
@@ -1293,13 +1301,22 @@ window.__ModuleLoader__.load({
 
             async function openFile(targetPath) {
               const res = await exec('read', { path: targetPath })
-              if (res) patch({ previewFile: res, editing: false, editPath: res.path, editContent: res.text })
+              if (res) {
+                patch({
+                  previewFile: res,
+                  editing: false,
+                  editPath: res.redacted ? '' : res.path,
+                  editContent: res.redacted ? '' : res.text,
+                })
+              }
             }
 
+            const editTarget = state.editPath.trim()
+            const blockedRedacted = Boolean(state.previewFile?.redacted && state.previewFile.path === editTarget)
+
             async function saveEdit() {
-              const target = state.editPath.trim()
-              if (!target) return
-              const res = await exec('write', { path: target, content: state.editContent })
+              if (!editTarget || blockedRedacted) return
+              const res = await exec('write', { path: editTarget, content: state.editContent })
               if (res) {
                 patch({ editing: false, previewFile: { path: res.path, text: state.editContent } })
                 await browse(base)
@@ -1398,7 +1415,12 @@ window.__ModuleLoader__.load({
                     h('strong', null, t('editing')),
                     h('div', { className: 'dcompute-row' },
                       h(Button, { size: 'sm', variant: 'outline', disabled: state.busy, onClick: () => patch({ editing: false }) }, t('cancelEdit')),
-                      h(Button, { size: 'sm', variant: 'primary', disabled: state.busy || !state.editPath.trim(), onClick: saveEdit }, t('saveFile')))),
+                      h(Button, {
+                        size: 'sm',
+                        variant: 'primary',
+                        disabled: state.busy || !editTarget || blockedRedacted,
+                        onClick: saveEdit,
+                      }, t('saveFile')))),
                   h(Input, {
                     className: 'dcompute-input',
                     value: state.editPath,
@@ -1417,7 +1439,9 @@ window.__ModuleLoader__.load({
                   }))
                 : state.previewFile && h('div', { className: 'dcompute-card' },
                   h('div', { className: 'dcompute-card-head' },
-                    h('code', { className: 'dcompute-code-id' }, state.previewFile.path),
+                    h('div', { className: 'dcompute-item-title-row' },
+                      h('code', { className: 'dcompute-code-id' }, state.previewFile.path),
+                      state.previewFile.redacted && h(Tag, { tone: 'warning' }, t('fileRedactedTag'))),
                     h('div', { className: 'dcompute-row' },
                       !state.previewFile.binary && h(Button, {
                         size: 'sm', variant: 'ghost', icon: h(IconCopyOutlineRegular, { size: 13 }),
@@ -1425,9 +1449,13 @@ window.__ModuleLoader__.load({
                       }, t(state.copied ? 'copied' : 'copy')),
                       !state.previewFile.binary && !state.previewFile.truncated && h(Button, {
                         size: 'sm', variant: 'outline', icon: h(IconEditOutlineRegular, { size: 13 }),
-                        disabled: state.busy,
-                        onClick: () => patch({ editing: true, editPath: state.previewFile.path, editContent: state.previewFile.text }),
+                        disabled: state.busy || Boolean(state.previewFile.redacted),
+                        onClick: () => {
+                          if (state.previewFile.redacted) return
+                          patch({ editing: true, editPath: state.previewFile.path, editContent: state.previewFile.text })
+                        },
                       }, t('editFile')))),
+                  state.previewFile.redacted && h('div', { className: 'dcompute-banner-warn', role: 'status' }, h('span', null, t('fileRedactedHint'))),
                   state.previewFile.binary && h('div', { className: 'dcompute-hint' }, t('fileBinaryHint')),
                   state.previewFile.truncated && h('div', { className: 'dcompute-hint' }, t('fileTruncatedHint')),
                   !state.previewFile.binary && h('pre', { className: 'dcompute-code-view' }, state.previewFile.text || ' ')))

@@ -1,7 +1,19 @@
-import { basename, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path'
+import { basename, posix, relative, resolve, win32 } from 'node:path'
 import { Minimatch } from 'minimatch'
 import { createInterface } from 'node:readline'
 import { DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, formatSize, relativizeFindResultPath, truncateHead, truncateLine } from './pi.js'
+
+function formatSearchStderr(result, fallback) {
+  const stderr = result.stderr || ''
+  if (!stderr) {
+    return result.stderrTruncated
+      ? `${fallback} (stderr output was truncated by the execution host)`
+      : fallback
+  }
+  return result.stderrTruncated
+    ? `[earlier stderr output truncated by execution host]\n${stderr}`
+    : stderr
+}
 
 // external: Pi grep has no injectable spawn operation, so run rg through DSH subprocess
 export async function runLines(ctx, command, args, cwd, signal, policy, onLine) {
@@ -43,17 +55,18 @@ export async function runLines(ctx, command, args, cwd, signal, policy, onLine) 
 }
 
 export async function findPaths(ops, pattern, root, limit, platform = process.platform) {
+  const windows = platform === 'win32'
+  const pathMod = windows ? win32 : posix
   const args = ['--color=never', '--hidden']
   let insideGit = false
-  for (let current = root; ; current = dirname(current)) {
-    if (await ops.exists(join(current, '.git'))) { insideGit = true; break }
-    if (dirname(current) === current) break
+  for (let current = root; ; current = pathMod.dirname(current)) {
+    if (await ops.exists(pathMod.join(current, '.git'))) { insideGit = true; break }
+    if (pathMod.dirname(current) === current) break
   }
   if (!insideGit) args.push('--no-require-git')
-  const windows = platform === 'win32'
   let glob = (windows ? pattern.replaceAll('\\', '/') : pattern).replace(/^(?:\.\/)+/, '')
   const pathGlob = glob.includes('/')
-  const anchored = pathGlob && !isAbsolute(glob)
+  const anchored = pathGlob && !pathMod.isAbsolute(glob)
   const ignoreCase = glob === glob.toLowerCase()
   // external: fd --full-path glob matching is version-dependent on Windows
   const matcher = windows && pathGlob
@@ -73,17 +86,20 @@ export async function findPaths(ops, pattern, root, limit, platform = process.pl
     args.push('--', glob, root)
   }
   const paths = []
-  const pathMod = platform === 'win32' ? win32 : posix
   const result = await ops.lines('fd', args, line => {
     if (!line) return
-    const cleaned = line.startsWith('./') ? line.slice(2) : line
+    const cleaned = line.startsWith('./') || (windows && line.startsWith('.\\')) ? line.slice(2) : line
     const path = relativizeFindResultPath(cleaned, root, pathMod)
-    if (matcher && !matcher.match(anchored ? path : cleaned)) return
+    const matchTarget = anchored ? path : (windows ? cleaned.replaceAll('\\', '/') : cleaned)
+    if (matcher && !matcher.match(matchTarget)) return
     paths.push(path)
     if (paths.length >= limit) return false
   })
+  if (result.stdoutTruncated) {
+    throw new Error('find produced more raw output than the execution host can return, so earlier output was discarded; narrow the search path or pattern and retry')
+  }
   if (result.exitCode !== 0 && result.exitCode !== 1 && paths.length === 0) {
-    throw new Error(result.stderr || `fd exited with code ${result.exitCode}`)
+    throw new Error(formatSearchStderr(result, `fd exited with code ${result.exitCode}`))
   }
   return paths
 }
@@ -154,8 +170,11 @@ export async function runGrep(args, ops) {
       if (matchLimitReached && !(trailing && number < trailingEnd)) return false
     }
   }, directory ? root : undefined)
+  if (result.stdoutTruncated) {
+    throw new Error('grep produced more raw output than the execution host can return, so earlier output was discarded; narrow the pattern, path, or glob and retry')
+  }
   if (!result.limited && result.exitCode !== 0 && result.exitCode !== 1) {
-    throw new Error(result.stderr || `ripgrep exited with code ${result.exitCode}`)
+    throw new Error(formatSearchStderr(result, `ripgrep exited with code ${result.exitCode}`))
   }
   if (!count) {
     return {

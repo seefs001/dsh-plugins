@@ -77,6 +77,7 @@ export function parseCommand(rawInput) {
     if (args.length === 1) return { action, id: args[0], mode: 'shell' }
     if (args.length === 2) return { action, id: args[0], mode: args[1] }
   }
+  if (action === 'reconnect' && args.length === 1) return { action, id: args[0] }
   if (action === 'create') {
     if (args.length === 1 && args[0] === 'confirm') return { action, mode: 'shell' }
     if (args.length === 2 && args[1] === 'confirm') {
@@ -115,13 +116,37 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
   const sessionLinks = new Map()
   const detachedSessions = new WeakSet()
   const busySessions = new Set()
-  const busyInstances = new Set()
+  const busyInstances = new Map()
   const disposed = new WeakSet()
   let closed = false
   let client
   let clientKey
   let epoch = 0
   let syncPromise = null
+
+  function validCwd(value) {
+    return typeof value === 'string' && value.startsWith('/') && !/[\0\r\n]/.test(value) ? value : null
+  }
+
+  function resolveSessionCwd(link, instance) {
+    return link?.cwd ?? instance?.cwd ?? null
+  }
+
+  async function withInstanceLock(instanceId, label, fn) {
+    if (!instanceId) return fn()
+    if (busyInstances.has(instanceId)) {
+      throw new InputError('该实例正在执行其他操作，请稍候。', { code: 'instance_busy', status: 409 })
+    }
+    const token = { id: instanceId, label }
+    busyInstances.set(instanceId, token)
+    try {
+      return await fn()
+    } finally {
+      if (busyInstances.get(instanceId) === token) {
+        busyInstances.delete(instanceId)
+      }
+    }
+  }
 
   function parseComputeHandle(handle) {
     const prefix = 'compute-' + backend + '-'
@@ -158,6 +183,8 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     const remote = await sdk.connect(instanceId)
     check()
     requireInput(remote.id && remote.id === instanceId, '实例 ID 不匹配。')
+    const raced = instances.get(remote.id)
+    if (raced) return raced
     const { id, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
     const created = {
       id,
@@ -222,7 +249,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     return syncPromise
   }
 
-  function formatBinding(instance, mode) {
+  function formatBinding(instance, mode, cwd = instance?.cwd ?? null) {
     if (!instance) return null
     const reg = hostRegs.get(instance.id) ?? instance.host
     const primary = mode === 'agent' ? instance.setup.agent : instance.setup.daemon
@@ -231,7 +258,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       id: instance.id,
       provider: instance.provider,
       mode,
-      cwd: instance.cwd,
+      cwd,
       host: reg?.handle,
       hostName: reg?.displayName,
       terminal: Boolean(instance.terminal),
@@ -254,7 +281,11 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       const hostInstId = parseComputeHandle(host?.id)
       const inst = hostInstId ? instances.get(hostInstId) : null
       if (inst) {
-        const autoLink = { instanceId: inst.id, mode: 'shell' }
+        const autoLink = {
+          instanceId: inst.id,
+          mode: 'shell',
+          cwd: validCwd(host?.cwd) ?? inst.cwd ?? null,
+        }
         sessionLinks.set(session, autoLink)
         return { link: autoLink, instance: inst }
       }
@@ -315,16 +346,17 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     return sdk
   }
 
-  async function terminalAction(instance, args, signal, check, apiKey) {
+  async function terminalAction(instance, args, signal, check, apiKey, sessionCwd) {
     const { operation, line } = args
     requireInput(['open', 'read', 'send', 'interrupt', 'close'].includes(operation), '无效的终端操作。')
+    const redactText = value => (instance.remote.redact ? instance.remote.redact(value) : value.replaceAll(apiKey, '[redacted]'))
     if (operation === 'close') {
       closeTerminal(instance)
       return { ended: true, text: '' }
     }
     if (operation === 'open') {
       if (!instance.terminal) {
-        const handle = await openTerminal(instance.remote, instance.cwd, signal)
+        const handle = await openTerminal(instance.remote, sessionCwd ?? instance.cwd, signal)
         try { check() } catch (error) {
           handle.close()
           throw error
@@ -333,7 +365,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       }
       const { text, ended } = instance.terminal.snapshot()
       if (ended) closeTerminal(instance)
-      return { text: text.replaceAll(apiKey, '[redacted]'), ended }
+      return { text: redactText(text), ended }
     }
     requireInput(instance.terminal, '请先打开终端。')
     const term = instance.terminal
@@ -343,7 +375,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     }
     const { text, ended } = term.snapshot()
     if (ended && instance.terminal === term) closeTerminal(instance)
-    return { text: text.replaceAll(apiKey, '[redacted]'), ended }
+    return { text: redactText(text), ended }
   }
 
   async function doShare(instance, signal, check) {
@@ -422,9 +454,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
 
       if (action === 'destroy') {
         requireInput(VALID_ID_RE.test(id), '实例 ID 无效。')
-        requireInput(!busyInstances.has(id), '该实例正在执行其他操作，请稍候。')
-        busyInstances.add(id)
-        try {
+        return await withInstanceLock(id, 'destroy', async () => {
           let alreadyGone = false
           try {
             await sdk.destroy(id)
@@ -435,33 +465,12 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
           }
           removeInstance(id)
           return { destroyed: id, ...(alreadyGone && { alreadyGone: true }) }
-        } finally {
-          busyInstances.delete(id)
-        }
+        })
       }
 
       if (action === 'provision') {
         requireInput(getHosts() && conversations?.preparePath, '当前宿主未启用官方「主机」插件，无法挂载原生云端工作区。')
-        let targetInst
-        if (id) {
-          requireInput(VALID_ID_RE.test(id), '实例 ID 无效。')
-          targetInst = await connectOrGetInstance(id, signal)
-        } else {
-          const remote = await sdk.create(false)
-          requireInput(remote.id, '创建未返回有效实例 ID，请刷新实例列表核对。')
-          const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
-          targetInst = {
-            id: remote.id,
-            provider: remote.provider,
-            cwd: null,
-            remote,
-            setup: { daemon: { state: 'idle' }, agent: { state: 'idle' } },
-            info: { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
-          }
-          instances.set(targetInst.id, targetInst)
-        }
-        busyInstances.add(targetInst.id)
-        try {
+        const finishProvision = async targetInst => {
           await ensureDaemonReady(targetInst, { signal })
           check()
           const host = await doShare(targetInst, signal, check)
@@ -474,13 +483,35 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
             displayName: host.displayName,
             cwd: prepared.cwd,
           }
-        } finally {
-          busyInstances.delete(targetInst.id)
         }
+        if (id) {
+          requireInput(VALID_ID_RE.test(id), '实例 ID 无效。')
+          return await withInstanceLock(id, 'provision', async () => {
+            const targetInst = await connectOrGetInstance(id, signal)
+            check()
+            return await finishProvision(targetInst)
+          })
+        }
+        const remote = await sdk.create(false)
+        requireInput(remote.id, '创建未返回有效实例 ID，请刷新实例列表核对。')
+        const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
+        const targetInst = {
+          id: remote.id,
+          provider: remote.provider,
+          cwd: null,
+          remote,
+          setup: { daemon: { state: 'idle' }, agent: { state: 'idle' } },
+          info: { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
+        }
+        return await withInstanceLock(targetInst.id, 'provision', async () => {
+          instances.set(targetInst.id, targetInst)
+          return await finishProvision(targetInst)
+        })
       }
 
       throw new InputError('需要有效的 DSH 会话。')
     } catch (error) {
+      if (error instanceof InputError) throw error
       throw new InputError(remoteError(error, action))
     }
   }
@@ -503,18 +534,23 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       }
       const currentHost = conversations?.currentHost?.(session)
       const hostInstId = parseComputeHandle(currentHost?.id)
-      if (hostInstId && apiKey && !instances.has(hostInstId) && !detachedSessions.has(session)) {
-        try {
-          const inst = await connectOrGetInstance(hostInstId, signal)
-          if (currentHost?.cwd && currentHost.cwd.startsWith('/')) inst.cwd ??= currentHost.cwd
-          await inspectSetup(inst).catch(() => {})
-          ensureLazyHost(hostInstId)
-        } catch {}
-      }
       const freshLinked = getLink(session)
       const freshInst = freshLinked?.instance ?? null
       const freshMode = freshLinked?.link.mode ?? 'shell'
-      const staleId = !freshInst ? hostInstId : null
+      const freshCwd = resolveSessionCwd(freshLinked?.link, freshInst)
+      const disconnectedHostId = !freshInst && hostInstId && !detachedSessions.has(session) ? hostInstId : null
+      const cachedHostReg = disconnectedHostId ? hostRegs.get(disconnectedHostId) : null
+      const reconnectHint = disconnectedHostId ? {
+        id: disconnectedHostId,
+        connected: false,
+        cwd: validCwd(currentHost?.cwd) ?? cachedHostReg?.cwd ?? null,
+        host: currentHost?.id ?? cachedHostReg?.handle ?? null,
+        hostName: cachedHostReg?.displayName ?? null,
+        shared: Boolean(cachedHostReg),
+        action: 'reconnect',
+        command: '/compute reconnect ' + disconnectedHostId,
+        hint: 'Bound remote instance is not connected in memory (status is local-only and does not probe remotely). Reconnect explicitly via the Compute panel ("Reconnect host"), HTTP action "reconnect", or "/compute reconnect ' + disconnectedHostId + '" (then "/compute inspect" to probe runtime status).',
+      } : null
       return {
         backend,
         createProvider: provider,
@@ -522,11 +558,12 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         configured: Boolean(apiKey),
         canShare: Boolean(getHosts()),
         localModel: !isTool ? conversations?.model(session) : undefined,
-        currentHost: !isTool ? currentHost : undefined,
-        reconnectHint: !isTool && staleId ? { id: staleId, cwd: currentHost.cwd } : null,
+        currentHost: !isTool ? currentHost : (disconnectedHostId ? currentHost : undefined),
+        reconnectHint,
         sharedHosts: !isTool ? sharedHostsSummary() : undefined,
-        binding: formatBinding(freshInst, freshMode),
-        busy: busySessions.has(session) || (freshInst ? busyInstances.has(freshInst.id) : false),
+        binding: formatBinding(freshInst, freshMode, freshCwd),
+        busy: busySessions.has(session)
+          || (freshInst ? busyInstances.has(freshInst.id) : (disconnectedHostId ? busyInstances.has(disconnectedHostId) : false)),
       }
     }
 
@@ -548,7 +585,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       requireInput(instance, '尚未绑定实例。')
       requireInput(modes.includes(args.mode), '无效的模式，仅支持 files、shell、agent。')
       linked.link.mode = args.mode
-      return { mode: args.mode, binding: formatBinding(instance, args.mode) }
+      return { mode: args.mode, binding: formatBinding(instance, args.mode, resolveSessionCwd(linked.link, instance)) }
     }
 
     if (action === 'detach') {
@@ -561,9 +598,12 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     if (action === 'unshare') {
       const targetId = id || instance?.id
       requireInput(targetId && hostRegs.has(targetId), '该实例未共享为执行主机。')
-      unsharedManual.add(targetId)
-      unregisterHost(targetId)
-      return { unshared: targetId }
+      return await withInstanceLock(targetId, 'unshare', async () => {
+        requireInput(hostRegs.has(targetId), '该实例未共享为执行主机。')
+        unsharedManual.add(targetId)
+        unregisterHost(targetId)
+        return { unshared: targetId }
+      })
     }
 
     const connecting = action === 'create' || action === 'attach' || action === 'reconnect'
@@ -589,114 +629,177 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       requireInput(/^[a-z0-9][a-z0-9-]*$/.test(provider), 'DSH_COMPUTE_PROVIDER 应为提供商名称或 auto。')
     }
 
-    const lockInstId = !connecting && action !== 'list' && action !== 'plan' ? instance?.id : null
-    if (lockInstId) requireInput(!busyInstances.has(lockInstId), '该实例正在执行其他操作，请稍候。')
+    const lockInstId = (action === 'attach' || action === 'reconnect')
+      ? id
+      : (!connecting && action !== 'list' && action !== 'plan' ? instance?.id : null)
 
     busySessions.add(session)
-    if (lockInstId) busyInstances.add(lockInstId)
 
     try {
-      const apiKey = await credential()
-      requireInput(apiKey, 'Host 未配置 ' + keyName + '。请勿将密钥写进命令或会话。')
-      check()
-
-      if (action === 'setup') {
-        requireInput(!args.target || ['shell', 'agent'].includes(args.target), '无效的环境目标。')
-        const target = args.target || (mode === 'agent' ? 'agent' : 'shell')
-        const res = await startSetup(instance, target)
-        return { ...res, binding: formatBinding(instance, mode) }
-      }
-
-      if (action === 'terminal') {
-        return await terminalAction(instance, args, signal, check, apiKey)
-      }
-
-      if (action === 'share') {
-        const host = await doShare(instance, signal, check)
-        return {
-          host: host.handle,
-          displayName: host.displayName,
-          cwd: instance.cwd || host.cwd,
-          message: '已接入本机 DSH。可以直接新建远程开发会话，或在侧栏选择「添加其他机器上的文件夹」。',
-        }
-      }
-
-      if (action === 'workspace') {
-        requireInput(conversations && !isTool, '当前宿主不支持一键新建远程会话。')
-        const host = await doShare(instance, signal, check)
+      return await withInstanceLock(lockInstId, action, async () => {
+        const apiKey = await credential()
+        requireInput(apiKey, 'Host 未配置 ' + keyName + '。请勿将密钥写进命令或会话。')
         check()
-        return await conversations.open(session, host, instance.cwd, signal, check)
-      }
 
-      if (operations.has(action)) {
-        if (['start', 'resume', 'agent'].includes(action) && instance.setup.agent.state === 'pending') {
-          await inspectSetup(instance)
-          requireInput(instance.setup.agent.state === 'ready', '远端 DSH 环境还未就绪，请稍候查看进度。')
+        if (action === 'setup') {
+          requireInput(!args.target || ['shell', 'agent'].includes(args.target), '无效的环境目标。')
+          const target = args.target || (mode === 'agent' ? 'agent' : 'shell')
+          const res = await startSetup(instance, target)
+          if (!linked.link.cwd && instance.cwd) linked.link.cwd = instance.cwd
+          const sessionCwd = resolveSessionCwd(linked.link, instance)
+          return { ...res, cwd: sessionCwd, binding: formatBinding(instance, mode, sessionCwd) }
+        }
+
+        if (action === 'terminal') {
+          return await terminalAction(instance, args, signal, check, apiKey, resolveSessionCwd(linked.link, instance))
+        }
+
+        if (action === 'share') {
+          const host = await doShare(instance, signal, check)
+          if (!linked.link.cwd && instance.cwd) linked.link.cwd = instance.cwd
+          return {
+            host: host.handle,
+            displayName: host.displayName,
+            cwd: resolveSessionCwd(linked.link, instance) || host.cwd,
+            message: '已接入本机 DSH。可以直接新建远程开发会话，或在侧栏选择「添加其他机器上的文件夹」。',
+          }
+        }
+
+        if (action === 'workspace') {
+          requireInput(conversations && !isTool, '当前宿主不支持一键新建远程会话。')
+          const host = await doShare(instance, signal, check)
+          if (!linked.link.cwd && instance.cwd) linked.link.cwd = instance.cwd
           check()
+          return await conversations.open(session, host, resolveSessionCwd(linked.link, instance), signal, check)
         }
-        const request = prepare({ mode, cwd: instance.cwd }, args, isTool)
-        if (approve) {
-          const allowed = await approve('[' + backend + ' / ' + instance.id + '] ' + request.reason).catch(() => false)
-          requireInput(allowed, '未获得 DSH 单次批准，未执行远端操作。')
-        }
-        check()
-        return { instanceId: instance.id, ...await operate(instance, request) }
-      }
 
-      const sdk = await ensureClient(apiKey, check)
-
-      if (action === 'plan') return await sdk.plan()
-      if (action === 'list') {
-        const listed = await sdk.list()
-        reconcileHosts(listed)
-        return {
-          backend,
-          instances: listed.map(item => ({
-            ...item,
-            shared: hostRegs.has(item.id),
-            attached: instances.has(item.id),
-            linkedSessions: linkedCount(item.id),
-          })),
-        }
-      }
-
-      if (action === 'destroy') {
-        let alreadyGone = false
-        try {
-          await sdk.destroy(instance.id)
-        } catch (err) {
-          const status = err?.status ?? /^Agent37 API error \((\d{3})\) on /.exec(err?.message)?.[1]
-          if (String(status) !== '404') throw err
-          alreadyGone = true
-        }
-        removeInstance(instance.id)
-        return { destroyed: instance.id, ...(alreadyGone && { alreadyGone: true }) }
-      }
-
-      if (action === 'inspect') {
-        const remote = await sdk.connect(instance.id)
-        check()
-        const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
-        instance.info = { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd }
-        await inspectSetup(instance)
-        return {
-          ...instance.info,
-          setup: formatBinding(instance, mode).setup,
-          components: instance.setup,
-          cwd: instance.cwd,
-          host: hostRegs.get(instance.id)?.handle,
-          terminal: Boolean(instance.terminal),
-        }
-      }
-
-      if (action === 'attach' || action === 'reconnect') {
-        let targetInst = instances.get(id)
-        if (!targetInst) {
-          const remote = await sdk.connect(id)
+        if (operations.has(action)) {
+          if (['start', 'resume', 'agent'].includes(action) && instance.setup.agent.state === 'pending') {
+            await inspectSetup(instance)
+            requireInput(instance.setup.agent.state === 'ready', '远端 DSH 环境还未就绪，请稍候查看进度。')
+            check()
+          }
+          const sessionCwd = resolveSessionCwd(linked.link, instance)
+          const request = prepare({ mode, cwd: sessionCwd }, args, isTool)
+          if (approve) {
+            const allowed = await approve('[' + backend + ' / ' + instance.id + '] ' + request.reason).catch(() => false)
+            requireInput(allowed, '未获得 DSH 单次批准，未执行远端操作。')
+          }
           check()
-          requireInput(remote.id && remote.id === id, '实例 ID 不匹配，请刷新列表核对。')
+          const result = await operate(instance, request, sessionCwd)
+          if (action === 'cd' && result?.cwd) {
+            const currentLink = sessionLinks.get(session)
+            if (currentLink && currentLink.instanceId === instance.id) {
+              currentLink.cwd = result.cwd
+            }
+          }
+          return { instanceId: instance.id, ...result }
+        }
+
+        const sdk = await ensureClient(apiKey, check)
+
+        if (action === 'plan') return await sdk.plan()
+        if (action === 'list') {
+          const listed = await sdk.list()
+          reconcileHosts(listed)
+          return {
+            backend,
+            instances: listed.map(item => ({
+              ...item,
+              shared: hostRegs.has(item.id),
+              attached: instances.has(item.id),
+              linkedSessions: linkedCount(item.id),
+            })),
+          }
+        }
+
+        if (action === 'destroy') {
+          let alreadyGone = false
+          try {
+            await sdk.destroy(instance.id)
+          } catch (err) {
+            const status = err?.status ?? /^Agent37 API error \((\d{3})\) on /.exec(err?.message)?.[1]
+            if (String(status) !== '404') throw err
+            alreadyGone = true
+          }
+          removeInstance(instance.id)
+          return { destroyed: instance.id, ...(alreadyGone && { alreadyGone: true }) }
+        }
+
+        if (action === 'inspect') {
+          const remote = await sdk.connect(instance.id)
+          check()
           const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
-          targetInst = {
+          instance.info = { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd }
+          await inspectSetup(instance)
+          if (!linked.link.cwd && instance.cwd) linked.link.cwd = instance.cwd
+          const sessionCwd = resolveSessionCwd(linked.link, instance)
+          return {
+            ...instance.info,
+            setup: formatBinding(instance, mode, sessionCwd).setup,
+            components: instance.setup,
+            cwd: sessionCwd,
+            host: hostRegs.get(instance.id)?.handle,
+            terminal: Boolean(instance.terminal),
+          }
+        }
+
+        if (action === 'attach' || action === 'reconnect') {
+          let targetInst = instances.get(id)
+          if (!targetInst) {
+            const remote = await sdk.connect(id)
+            check()
+            requireInput(remote.id && remote.id === id, '实例 ID 不匹配，请刷新列表核对。')
+            const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
+            targetInst = {
+              id: remote.id,
+              provider: remote.provider,
+              cwd: null,
+              remote,
+              setup: { daemon: { state: 'idle' }, agent: { state: 'idle' } },
+              info: { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
+            }
+            instances.set(targetInst.id, targetInst)
+            await inspectSetup(targetInst).catch(() => {})
+          } else if (targetInst.setup.daemon.state === 'idle' && targetInst.setup.agent.state === 'idle') {
+            await inspectSetup(targetInst).catch(() => {})
+          }
+          requireInput(!closed && !disposed.has(session), '会话已关闭。')
+          const prevLink = sessionLinks.get(session)
+          let nextCwd = prevLink?.instanceId === targetInst.id
+            ? (prevLink.cwd ?? targetInst.cwd ?? null)
+            : (targetInst.cwd ?? null)
+          if (action === 'reconnect') {
+            const curHost = conversations?.currentHost?.(session)
+            const curHostCwd = validCwd(curHost?.cwd)
+            if (curHostCwd) {
+              nextCwd = curHostCwd
+              targetInst.cwd ??= curHostCwd
+            }
+          }
+          const nextLink = { instanceId: targetInst.id, mode: targetMode, cwd: nextCwd }
+          detachedSessions.delete(session)
+          sessionLinks.set(session, nextLink)
+          ensureLazyHost(targetInst.id)
+          if (action === 'reconnect' && getHosts()) {
+            await doShare(targetInst, signal, check)
+            if (!nextLink.cwd && targetInst.cwd) nextLink.cwd = targetInst.cwd
+          }
+          const sessionCwd = resolveSessionCwd(nextLink, targetInst)
+          return {
+            ...targetInst.info,
+            mode: targetMode,
+            cwd: sessionCwd,
+            components: targetInst.setup,
+            binding: formatBinding(targetInst, targetMode, sessionCwd),
+          }
+        }
+
+        if (action === 'create') {
+          const remote = await sdk.create(Boolean(args.vault))
+          requireInput(remote.id, '创建未返回有效实例 ID，请刷新实例列表核对。')
+          const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
+          const newInst = {
             id: remote.id,
             provider: remote.provider,
             cwd: null,
@@ -704,66 +807,39 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
             setup: { daemon: { state: 'idle' }, agent: { state: 'idle' } },
             info: { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
           }
-          instances.set(targetInst.id, targetInst)
-          await inspectSetup(targetInst).catch(() => {})
-        } else if (targetInst.setup.daemon.state === 'idle' && targetInst.setup.agent.state === 'idle') {
-          await inspectSetup(targetInst).catch(() => {})
+          return await withInstanceLock(newInst.id, 'create', async () => {
+            instances.set(newInst.id, newInst)
+            ensureLazyHost(newInst.id)
+            let nextLink = null
+            if (!closed && !disposed.has(session)) {
+              detachedSessions.delete(session)
+              nextLink = { instanceId: newInst.id, mode: targetMode, cwd: newInst.cwd ?? null }
+              sessionLinks.set(session, nextLink)
+            }
+            let setupRes = {}
+            if (Boolean(args.setup) && !signal?.aborted) {
+              setupRes = await startSetup(newInst, targetMode === 'agent' ? 'agent' : 'shell')
+              if (nextLink && !nextLink.cwd && newInst.cwd) nextLink.cwd = newInst.cwd
+            }
+            const sessionCwd = resolveSessionCwd(nextLink, newInst)
+            return {
+              ...newInst.info,
+              mode: targetMode,
+              ...setupRes,
+              cwd: sessionCwd,
+              components: newInst.setup,
+              binding: formatBinding(newInst, targetMode, sessionCwd),
+            }
+          })
         }
-        requireInput(!closed && !disposed.has(session), '会话已关闭。')
-        detachedSessions.delete(session)
-        sessionLinks.set(session, { instanceId: targetInst.id, mode: targetMode })
-        ensureLazyHost(targetInst.id)
-        if (action === 'reconnect') {
-          const curHost = conversations?.currentHost?.(session)
-          if (curHost?.cwd && curHost.cwd.startsWith('/')) targetInst.cwd = curHost.cwd
-          if (getHosts()) await doShare(targetInst, signal, check)
-        }
-        return {
-          ...targetInst.info,
-          mode: targetMode,
-          cwd: targetInst.cwd,
-          components: targetInst.setup,
-          binding: formatBinding(targetInst, targetMode),
-        }
-      }
 
-      if (action === 'create') {
-        const remote = await sdk.create(Boolean(args.vault))
-        requireInput(remote.id, '创建未返回有效实例 ID，请刷新实例列表核对。')
-        const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
-        const newInst = {
-          id: remote.id,
-          provider: remote.provider,
-          cwd: null,
-          remote,
-          setup: { daemon: { state: 'idle' }, agent: { state: 'idle' } },
-          info: { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
-        }
-        instances.set(newInst.id, newInst)
-        ensureLazyHost(newInst.id)
-        if (!closed && !disposed.has(session)) {
-          detachedSessions.delete(session)
-          sessionLinks.set(session, { instanceId: newInst.id, mode: targetMode })
-        }
-        let setupRes = {}
-        if (Boolean(args.setup) && !signal?.aborted) {
-          setupRes = await startSetup(newInst, targetMode === 'agent' ? 'agent' : 'shell')
-        }
-        return {
-          ...newInst.info,
-          mode: targetMode,
-          ...setupRes,
-          components: newInst.setup,
-          binding: formatBinding(newInst, targetMode),
-        }
-      }
-
-      throw new InputError(HELP)
+        throw new InputError(HELP)
+      })
     } catch (error) {
+      if (error instanceof InputError) throw error
       throw new InputError(remoteError(error, action))
     } finally {
       busySessions.delete(session)
-      if (lockInstId) busyInstances.delete(lockInstId)
       if (disposed.has(session)) sessionLinks.delete(session)
     }
   }
@@ -780,6 +856,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       instances.clear()
       sessionLinks.clear()
       unsharedManual.clear()
+      busyInstances.clear()
     },
   }
 }

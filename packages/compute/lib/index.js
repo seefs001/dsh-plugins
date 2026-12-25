@@ -114,8 +114,12 @@ export function apply(ctx) {
             throw new Error('sessionId is required')
           }
         } catch (error) {
-          status = 400
-          body = { ok: false, message: error instanceof Error ? error.message : String(error) }
+          status = Number.isInteger(error?.status) ? error.status : 400
+          body = {
+            ok: false,
+            ...(typeof error?.code === 'string' && error.code && { code: error.code }),
+            message: error instanceof Error ? error.message : String(error),
+          }
         } finally {
           res.off?.('close', onClose)
         }

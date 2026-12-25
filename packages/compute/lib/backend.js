@@ -1,5 +1,21 @@
 import { randomUUID } from 'node:crypto'
 
+export const REDACTION_MARKER = '[redacted]'
+
+function redactWith(secrets, value) {
+  if (typeof value !== 'string') return { text: '', redacted: false, redactionCount: 0 }
+  let out = value
+  let redactionCount = 0
+  const ordered = [...secrets].filter(s => s.length >= 4).toSorted((a, b) => b.length - a.length)
+  for (const secret of ordered) {
+    if (!out.includes(secret)) continue
+    const parts = out.split(secret)
+    redactionCount += parts.length - 1
+    out = parts.join(REDACTION_MARKER)
+  }
+  return { text: out, redacted: redactionCount > 0, redactionCount }
+}
+
 export async function openBackend({ backend, apiKey, provider }) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) {
     throw Object.assign(new Error('Missing API key'), { code: 'no_credentials' })
@@ -24,12 +40,7 @@ export async function openBackend({ backend, apiKey, provider }) {
   const secretSet = new Set([key])
 
   function text(value) {
-    if (typeof value !== 'string') return ''
-    let out = value
-    for (const secret of secretSet) {
-      if (secret.length >= 4) out = out.replaceAll(secret, '[redacted]')
-    }
-    return out
+    return redactWith(secretSet, value).text
   }
 
   const timeoutMs = 30 * 60 * 1000
@@ -66,13 +77,11 @@ export async function openBackend({ backend, apiKey, provider }) {
 
   function wrap(instance) {
     const instSecrets = new Set([key])
+    function redactDetails(value) {
+      return redactWith(instSecrets, value)
+    }
     function redact(value) {
-      if (typeof value !== 'string') return ''
-      let out = value
-      for (const secret of instSecrets) {
-        if (secret.length >= 4) out = out.replaceAll(secret, '[redacted]')
-      }
-      return out
+      return redactDetails(value).text
     }
     function openProcess(command, options) {
       if (instance.processRuntime?.processes !== 'shell') throw new Error('Unsupported process runtime')
@@ -88,7 +97,7 @@ export async function openBackend({ backend, apiKey, provider }) {
         }
       },
       async read(path) {
-        return redact(await instance.filesystem.readFile(path))
+        return redactDetails(await instance.filesystem.readFile(path))
       },
       async ls(path) {
         const rows = sortEntries(await instance.filesystem.readdir(path))
