@@ -328,7 +328,7 @@ window.__ModuleLoader__.load({
               renderBtn({
                 ref: button, variant: 'ghost', size: 'sm', className: 'dbs-chip', disabled: pending || readonly,
                 'aria-label': `${t('switch')}: ${label}`, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: toggleMenu,
-              }, h(BranchIcon), h('span', { className: 'dbs-label', title: label }, label), h(ChevronDownIcon))),
+              }, h(BranchIcon), h('span', { className: 'dbs-label', title: Tooltip ? undefined : label }, label), h(ChevronDownIcon))),
             h(Tip, { label: worktreeBlocked ? props.t(`worktree.blocked.${panel.worktree.blocker}`) : t('worktreeHint'), side: 'top' },
               renderBtn({
                 variant: 'ghost', size: 'sm', className: 'dbs-toggle', icon: h(PlusIcon),

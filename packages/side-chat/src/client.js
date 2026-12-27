@@ -690,6 +690,13 @@ window.__ModuleLoader__.load({
             return () => clearTimeout(timer)
           }, [sessionId, state.notice])
 
+          React.useEffect(() => {
+            const el = inputRef.current
+            if (!state.open || !el) return
+            el.style.height = 'auto'
+            el.style.height = `${Math.min(el.scrollHeight, 110)}px`
+          }, [state.open, state.draft])
+
           if (!state.open || !canOpen(sessionId)) return null
 
           const latestTurn = state.turns.at(-1)
@@ -1011,7 +1018,7 @@ window.__ModuleLoader__.load({
   padding:1px 7px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);
   color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 .sc-btw-pill[data-tone=cached]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-state-success-tertiary);box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-success-secondary)}
-.sc-btw-pill[data-tone=warn]{color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-label-secondary))}
+.sc-btw-pill[data-tone=warn]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .sc-btw-actions{flex:none;display:flex;align-items:center;gap:2px}
 
 .sc-btw-body{max-height:min(290px,calc(45dvh - env(safe-area-inset-top,0px)));overflow-y:auto;overscroll-behavior:contain;padding:10px 12px;display:flex;flex-direction:column;gap:12px}
@@ -1039,7 +1046,7 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb,var(--dsw-alias-bg-base) 45%,transparent)}
 .sc-btw-quote{margin:0;padding:5px 8px 5px 10px}
 .sc-btw-row{display:flex;align-items:flex-end;gap:8px;min-width:0}
-.sc-btw-input{flex:1;min-width:0;min-height:32px;max-height:110px;resize:none;padding:6px 8px;border:.5px solid var(--dsw-alias-border-l1);
+.sc-btw-input{box-sizing:border-box;flex:1;min-width:0;min-height:32px;max-height:110px;overflow-y:auto;resize:none;padding:6px 8px;border:.5px solid var(--dsw-alias-border-l1);
   border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-specific-input-major,var(--dsw-alias-card-fill));
   color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:19px;outline:0}
 .sc-btw-input:focus{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}

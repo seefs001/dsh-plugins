@@ -452,7 +452,7 @@ window.__ModuleLoader__.load({
                       },
                     },
                     h(FileTypeIcon, { path: image.path, size: 14 }),
-                    h('span', { className: 'ig-file-path', title: image.path }, locate ? t('locateImage') : shortPath(image.path, cwd, home)),
+                    h('span', { className: 'ig-file-path', title: Tooltip ? undefined : image.path }, locate ? t('locateImage') : shortPath(image.path, cwd, home)),
                     dims ? h('span', { className: 'ig-file-size' }, dims) : null)
                     return h('div', { key: `${image.path}:${index}`, className: 'ig-meta-item' },
                       h('div', { className: 'ig-meta-line' },
@@ -769,7 +769,7 @@ label.ig-row:has(:disabled){cursor:default}
 .ig-tail-files{display:flex;flex-wrap:wrap;gap:6px}
 .ig-tail-chip{display:inline-flex;align-items:center;gap:5px;max-width:min(100%,300px);height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer}
 .ig-tail-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ig-tail-chip:focus{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.ig-tail-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (pointer:coarse){.ig-copy.ig-copy,.ig-tail-chip,.ig-file-link{min-height:36px;height:auto}.ig-manual input{min-height:36px;font-size:16px}}
 @media (hover:hover){.ig-tail-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
 ` },

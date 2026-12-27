@@ -241,7 +241,8 @@ window.__ModuleLoader__.load({
         }), 'model-reference: codec source')
 
         const { ReferenceChip, MenuSurface, useAnchoredMaxHeight, IconSparkleRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
-        const useMenuMaxHeight = useAnchoredMaxHeight
+        const fallbackMaxHeight = () => 0
+        const useMenuMaxHeight = typeof useAnchoredMaxHeight === 'function' ? useAnchoredMaxHeight : fallbackMaxHeight
         ctx.slots.inject('conversation.input.reference.icon', () => ctx.slots.register({
           name: 'conversation.input.reference.icon', key: SOURCE,
         }, function DraftModelReferenceIcon({ size, className }) {
@@ -514,9 +515,10 @@ window.__ModuleLoader__.load({
               const it = entry.item
               const i = entry.flatIndex
               return h('button', {
-                key: it.key, id: `${listId}-opt-${i}`, type: 'button', role: 'option',
+                key: it.key, id: `${listId}-opt-${i}`, type: 'button', role: 'option', tabIndex: -1,
                 className: 'mh-item', 'aria-selected': i === activeIndex,
-                onMouseDown: ev => { ev.preventDefault(); pick(entry) },
+                onMouseDown: ev => { ev.preventDefault() },
+                onClick: () => pick(entry),
                 onMouseMove: i === activeIndex ? undefined : () => setIndex(i),
               },
               h('span', { className: 'mh-hash', 'aria-hidden': true }, it.prefix ?? '#'),
@@ -556,7 +558,7 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .mh-anchor{display:none}
-.mh-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:60;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow:hidden;padding:4px;border-radius:var(--dsw-radius-lg,12px);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
+.mh-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:95;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow:hidden;padding:4px;border-radius:var(--dsw-radius-lg,12px);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
 .mh-menu.is-fallback{background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter)}
 .mh-viewport{display:flex;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 @media (max-width:768px),(pointer:coarse){.mh-menu.is-fallback{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
@@ -570,7 +572,7 @@ window.__ModuleLoader__.load({
 .mh-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 .mh-desc{flex:0 1 auto;min-width:0;max-width:45%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
-[data-composer-card] span[title^="#"]>span[aria-hidden="true"]{display:none}
+[data-composer-card] [data-composer-chip="model-reference"]>span[title^="#"]>span[aria-hidden="true"]:first-child{display:none}
 ` },
     },
   }),

@@ -100,7 +100,8 @@ function NativeSelect({ value, options, onChange, disabled, ariaLabel, searchLab
     if (opt.type === 'separator') heading = [opt]
     else if (opt.type === 'label') heading.push(opt)
     else if (!query || [opt.triggerLabel, opt.label, opt.value].join(' ').toLowerCase().includes(query)) {
-      items.push(...heading, { id: String(opt.value), label: opt.label, disabled: opt.disabled })
+      const prefix = items.length === 0 ? heading.filter(item => item.type !== 'separator') : heading
+      items.push(...prefix, { id: String(opt.value), label: opt.label, disabled: opt.disabled })
       heading = []
     }
   }

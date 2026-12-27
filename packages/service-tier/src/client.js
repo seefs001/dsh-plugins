@@ -102,6 +102,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false)
       const selectedId = tier ?? 'default'
       const selected = t(tier === 'ultrafast' ? 'ultrafast' : tier === 'priority' ? 'label' : 'default')
+      const shortLabel = t(tier === 'ultrafast' ? 'ultrafast' : tier === 'priority' ? 'label' : 'standard')
       const label = `${t('speed')}: ${selected}`
       const isDouble = tier === 'ultrafast'
 
@@ -111,7 +112,7 @@ window.__ModuleLoader__.load({
             ref: button, variant: 'ghost', size: 'sm', className: 'st-btn', disabled: saving, 'aria-busy': saving,
             'data-active': tier !== undefined, 'data-wide': true, 'aria-label': label,
             'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(v => !v),
-          }, h(Bolt, { on: tier !== undefined, double: isDouble }), h(Chevron))),
+          }, h(Bolt, { on: tier !== undefined, double: isDouble }), h('span', { className: 'st-label' }, shortLabel), h(Chevron))),
         Menu
           ? h(Menu, {
             open: open && !saving,
@@ -138,8 +139,8 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'modelDirectories'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'en', { label: 'Fast', fastOn: 'Fast: On ({model})', fastOff: 'Fast: Off ({model})', speed: 'Service tier · all sessions using this provider and model', retry: 'Could not load service tiers. Retry', default: 'Default speed', ultrafast: 'Ultrafast', saving: 'Saving service tier…', failed: 'Could not save service tier: ' }), 'service-tier: en')
-        ctx.effect(() => ctx.locale.register(NS, 'zh', { label: '快速', fastOn: '快速模式：已开启（{model}）', fastOff: '快速模式：已关闭（{model}）', speed: '服务档位 · 使用此提供商和模型的所有会话', retry: '服务档位读取失败，点击重试', default: '默认速度', ultrafast: '超快', saving: '正在保存服务档位…', failed: '服务档位保存失败：' }), 'service-tier: zh')
+        ctx.effect(() => ctx.locale.register(NS, 'en', { label: 'Fast', standard: 'Standard', fastOn: 'Fast: On ({model})', fastOff: 'Fast: Off ({model})', speed: 'Service tier · all sessions using this provider and model', retry: 'Could not load service tiers. Retry', default: 'Default speed', ultrafast: 'Ultrafast', saving: 'Saving service tier…', failed: 'Could not save service tier: ' }), 'service-tier: en')
+        ctx.effect(() => ctx.locale.register(NS, 'zh', { label: '快速', standard: '标准', fastOn: '快速模式：已开启（{model}）', fastOff: '快速模式：已关闭（{model}）', speed: '服务档位 · 使用此提供商和模型的所有会话', retry: '服务档位读取失败，点击重试', default: '默认速度', ultrafast: '超快', saving: '正在保存服务档位…', failed: '服务档位保存失败：' }), 'service-tier: zh')
         const t = ctx.locale.bind(NS)
         ctx.effect(() => {
           store.report = message => {
@@ -152,9 +153,13 @@ window.__ModuleLoader__.load({
         }, 'service-tier: notify')
 
         function FastToggle({ directory }) {
-          React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
+          const subscribeLocale = React.useCallback(fn => ctx.locale.subscribe(fn), [])
+          const getLocaleSnap = React.useCallback(() => ctx.locale.getSnapshot(), [])
+          React.useSyncExternalStore(subscribeLocale, getLocaleSnap)
           const { tiers, providers, ultrafastModels, saving, failure, readFailed } = useTiers()
-          const dir = React.useSyncExternalStore(directory.subscribe.bind(directory), directory.getSnapshot.bind(directory))
+          const subscribeDir = React.useCallback(fn => directory.subscribe(fn), [directory])
+          const getDirSnap = React.useCallback(() => directory.getSnapshot(), [directory])
+          const dir = React.useSyncExternalStore(subscribeDir, getDirSnap)
           const catalog = React.useRef(dir?.groups)
           React.useEffect(() => {
             store.load(catalog.current !== dir?.groups)
@@ -168,7 +173,7 @@ window.__ModuleLoader__.load({
           const current = dir?.current
           if (!current) return null
           if (readFailed) return h(Tip, { label: t('retry') },
-            renderBtn({ className: 'st-btn', 'aria-label': t('retry'), onClick: () => store.load() }, '↻'))
+            renderBtn({ className: 'st-btn', 'data-icon-only': true, 'aria-label': t('retry'), onClick: () => store.load() }, '↻'))
           if (!providers.includes(current.provider)) return null
           const route = `${current.provider}/${current.model}`
           const tier = tiers[route]
@@ -186,7 +191,7 @@ window.__ModuleLoader__.load({
                   variant: 'ghost', size: 'sm', className: 'st-btn', disabled: saving, 'aria-busy': saving,
                   'data-active': on, 'aria-pressed': on, 'aria-label': stateLabel,
                   onClick: () => setTier(on ? null : 'priority'),
-                }, h(Bolt, { on }))),
+                }, h(Bolt, { on }), h('span', { className: 'st-label' }, t('label')))),
             errorNode && createPortal && typeof document !== 'undefined' && document.body
               ? createPortal(errorNode, document.body)
               : errorNode)
@@ -206,8 +211,11 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.st-btn.st-btn{display:inline-flex;align-items:center;justify-content:center;gap:2px;min-width:28px;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background-color .15s,color .15s}
-.st-btn.st-btn[data-wide=true]{width:auto;padding:0 5px}
+.st-btn.st-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;width:auto;height:28px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
+.st-btn.st-btn[data-icon-only=true]{width:28px;padding:0}
+.st-btn.st-btn[data-wide=true]{width:auto;padding:0 6px}
+.st-label{font-size:12px;line-height:18px;font-weight:500}
+.st-btn[data-active=false] .st-label{font-weight:400;opacity:.85}
 .st-btn svg{flex:none}
 .st-chev{opacity:.72}
 .st-btn.st-btn:disabled{opacity:.6;cursor:wait}
@@ -217,7 +225,11 @@ window.__ModuleLoader__.load({
 .st-btn.st-btn[data-active=true]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 @media (hover:hover){.st-btn.st-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.st-btn.st-btn[data-active=true]:hover:not(:disabled){color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}}
 @media (prefers-reduced-motion:reduce){.st-btn.st-btn{transition:none}}
-@media (pointer:coarse){.st-btn.st-btn{min-width:32px;width:32px;height:32px}.st-btn.st-btn[data-wide=true]{width:auto;padding:0 6px}}
+@container (max-width:460px){.st-label{display:none}.st-btn.st-btn:not([data-wide=true]){width:28px;padding:0}}
+@media (max-width:600px){.st-label{display:none}.st-btn.st-btn:not([data-wide=true]){width:28px;padding:0}}
+[data-composer-compact] .st-label{display:none}
+[data-composer-compact] .st-btn.st-btn:not([data-wide=true]){width:28px;padding:0}
+@media (pointer:coarse){.st-btn.st-btn{min-width:32px;height:32px}.st-btn.st-btn[data-icon-only=true]{width:32px}.st-btn.st-btn[data-wide=true]{width:auto;padding:0 6px}}
 ` },
     },
   }),

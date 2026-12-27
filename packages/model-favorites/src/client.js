@@ -96,6 +96,7 @@ window.__ModuleLoader__.load({
 .mf-badged-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .mf-badge{min-width:0;flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis}
 .mf-star{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-left:-3px;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;opacity:.48;transition:opacity .12s,color .12s,background-color .12s}
+.mf-star:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 .mf-star[data-favorited="true"]{color:var(--dsw-alias-state-warn-primary);opacity:1}
 [role="menuitemradio"][data-highlighted] .mf-star,[role="menuitemradio"]:focus-visible .mf-star{opacity:.85}
 [role="menuitemradio"][data-highlighted] .mf-star[data-favorited="true"]{opacity:1}
@@ -104,10 +105,15 @@ window.__ModuleLoader__.load({
 @media (pointer:coarse){.mf-star{width:36px;height:36px;margin:-7px 0 -7px -8px}}
 .mf-group{padding-bottom:4px;margin-bottom:4px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mf-group-title{display:flex;align-items:center;justify-content:space-between;padding:5px 7px 3px;font-size:11px;line-height:15px;font-weight:500;color:var(--dsw-alias-label-tertiary);user-select:none}
+.mf-opt-row{display:flex;align-items:center;gap:2px;width:100%;box-sizing:border-box;padding-left:4px;border-radius:var(--dsw-radius-md,8px)}
+.mf-opt-row:focus-within .mf-star{opacity:.85}
+.mf-opt-row:focus-within .mf-star[data-favorited="true"]{opacity:1}
+.mf-opt-row .mf-star{margin-left:0}
 .mf-opt{flex:none;box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:5px 7px;border:0;border-radius:var(--dsw-radius-md,8px);outline:none;background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;text-align:left;cursor:pointer}
+.mf-opt-main{flex:1 1 auto;min-width:0;width:auto}
 .mf-opt:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
 .mf-opt:focus-visible{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1.5px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-@media (hover:hover){.mf-opt:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
+@media (hover:hover){.mf-opt:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.mf-opt-row:not([data-disabled="true"]):hover{background:var(--dsw-alias-interactive-bg-hover)}.mf-opt-row:hover .mf-star{opacity:.85}.mf-opt-row:hover .mf-star[data-favorited="true"]{opacity:1}.mf-opt-row .mf-opt-main:hover:not(:disabled){background:transparent}}
 .mf-opt-copy{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px}
 .mf-opt-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mf-opt-provider{min-width:0;flex:0 1 auto;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
@@ -122,8 +128,16 @@ window.__ModuleLoader__.load({
 .mf-cell-value{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--dsw-alias-label-tertiary)}
 .mf-section .mf-cell{height:30px;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .mf-section .mf-cell-label{font-weight:600}
+.mf-manage-cta{flex:0 0 auto;margin-left:auto;display:inline-flex;align-items:center;height:20px;padding:0 7px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 28%,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xs,6px);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);color:var(--dsw-alias-state-business-primary);font-size:11px;font-weight:500;line-height:16px;transition:background-color 120ms ease,border-color 120ms ease}
+@media (hover:hover){.mf-section .mf-cell:hover:not(:disabled) .mf-manage-cta{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,var(--dsw-alias-border-l2))}}
 .mf-quick-star{flex:none;display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
-.mf-quick-list{flex:0 1000 auto;min-height:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.mf-quick-wrap{position:relative;flex:0 1000 auto;min-height:0;display:flex;flex-direction:column}
+.mf-quick-wrap[data-more="true"]::after{content:'';position:absolute;left:0;right:6px;bottom:0;height:24px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))))}
+.mf-quick-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l3)) transparent}
+.mf-quick-list::-webkit-scrollbar{width:5px}
+.mf-quick-list::-webkit-scrollbar-track{background:transparent}
+.mf-quick-list::-webkit-scrollbar-thumb{border-radius:999px;corner-shape:round;background:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l3))}
+@media (hover:hover){.mf-quick-list::-webkit-scrollbar-thumb:hover{background:var(--dsw-alias-scrollbar-hover-l2,var(--dsw-alias-border-l4))}}
 .mf-pane{display:flex;flex-direction:column;gap:2px}
 .mf-pane-top{padding-bottom:4px;margin-bottom:2px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mf-pane-row{display:flex;align-items:center;gap:2px;border-radius:var(--dsw-radius-md,8px)}
@@ -159,7 +173,7 @@ window.__ModuleLoader__.load({
 .mf-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .mf-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
 @media (max-width:600px){.mf-opt-provider{max-width:72px}.mf-section .mf-cell,.mf-opt{min-height:38px}}
-@media (prefers-reduced-motion:reduce){.mf-star{transition:none}}
+@media (prefers-reduced-motion:reduce){.mf-star,.mf-manage-cta{transition:none}}
 `
 
     const favoriteKey = (provider, model) => `${provider}\0${model}`
@@ -712,7 +726,7 @@ window.__ModuleLoader__.load({
                 const activeRow = !isSearch
                   ? target?.closest?.('button[role="menuitemradio"]')
                   : groupsEl.querySelector?.('button[role="menuitemradio"][data-highlighted]')
-                const star = activeRow?.querySelector?.('.mf-star')
+                const star = activeRow?.querySelector?.('.mf-star') ?? activeRow?.closest?.('.mf-opt-row')?.querySelector?.('.mf-star')
                 if (star) {
                   event.preventDefault()
                   event.stopPropagation()
@@ -775,18 +789,13 @@ window.__ModuleLoader__.load({
             filtered.map(entry => {
               const selected = dir.current?.provider === entry.provider.id && dir.current?.model === entry.model.id
               const isPending = dir.pending?.provider === entry.provider.id && dir.pending?.model === entry.model.id
-              return h('button', {
+              return h('div', {
                 key: favoriteKey(entry.provider.id, entry.model.id),
-                type: 'button',
-                role: 'menuitemradio',
-                'aria-checked': selected,
-                className: 'mf-opt',
-                disabled: busy,
-                title: `${entry.model.name} · ${entry.provider.name}`,
-                onClick: () => pick(entry),
+                className: 'mf-opt-row',
+                'data-disabled': busy ? 'true' : undefined,
               },
-              h('span', {
-                role: 'button',
+              h('button', {
+                type: 'button',
                 tabIndex: -1,
                 className: 'mf-star',
                 'data-favorited': 'true',
@@ -800,6 +809,15 @@ window.__ModuleLoader__.load({
                   void store.toggle(entry.provider.id, entry.model.id)
                 },
               }, h(StarIcon, { filled: true })),
+              h('button', {
+                type: 'button',
+                role: 'menuitemradio',
+                'aria-checked': selected,
+                className: 'mf-opt mf-opt-main',
+                disabled: busy,
+                title: `${entry.model.name} · ${entry.provider.name}`,
+                onClick: () => pick(entry),
+              },
               h('span', { className: 'mf-opt-copy' },
                 h('span', { className: 'mf-opt-name' }, renderBadgeName(ctx, entry.model, 'option')),
                 h('span', { className: 'mf-opt-provider', title: entry.provider.name }, entry.provider.name)),
@@ -808,7 +826,7 @@ window.__ModuleLoader__.load({
                   ? (StateDot ? h(StateDot, { state: 'ongoing' }) : '…')
                   : selected
                     ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular) : '✓')
-                    : null))
+                    : null)))
             }))
         }
 
@@ -879,6 +897,8 @@ window.__ModuleLoader__.load({
             () => directory.store.getSnapshot(),
           )
           const [switchingKey, setSwitchingKey] = React.useState(null)
+          const quickListRef = React.useRef(null)
+          const [hasMore, setHasMore] = React.useState(false)
 
           React.useEffect(() => {
             void store.ensureLoaded()
@@ -890,6 +910,26 @@ window.__ModuleLoader__.load({
             [favState.favorites, dir.groups, accountName],
           )
           const available = resolved.filter(item => item.available)
+          const syncMore = () => {
+            const el = quickListRef.current
+            if (!el) {
+              setHasMore(false)
+              return
+            }
+            setHasMore(el.scrollHeight - el.clientHeight - el.scrollTop > 4)
+          }
+
+          React.useEffect(() => {
+            syncMore()
+            const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(syncMore) : null
+            const el = quickListRef.current
+            const ro = el && typeof ResizeObserver === 'function' ? new ResizeObserver(syncMore) : null
+            ro?.observe(el)
+            return () => {
+              if (raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
+              ro?.disconnect()
+            }
+          }, [available.length])
           const nameCounts = new Map()
           for (const item of available) nameCounts.set(item.model.name, (nameCounts.get(item.model.name) ?? 0) + 1)
           const busy = locked || switchingKey !== null || dir.pending !== null
@@ -927,10 +967,11 @@ window.__ModuleLoader__.load({
               'data-model-menu-pane': PANE_KEY,
               onClick: () => openPane({ key: PANE_KEY, title: t('favorites') }),
             },
-            h('span', { className: 'mf-cell-label' }, t('favorites'), ' · ', favState.favorites.length),
-            h('span', { className: 'mf-cell-value' }, t('manage'))),
+            h('span', { className: 'mf-cell-label' }, t('favorites'), ' · ', available.length),
+            h('span', { className: 'mf-cell-value mf-manage-cta' }, t('manage'))),
             available.length > 0
-              ? h('div', { className: 'mf-quick-list scrollable' },
+              ? h('div', { className: 'mf-quick-wrap', 'data-more': hasMore ? 'true' : undefined },
+                h('div', { ref: quickListRef, className: 'mf-quick-list scrollable', onScroll: syncMore },
                   available.map(entry => {
                     const key = favoriteKey(entry.provider.id, entry.model.id)
                     const selected = dir.current?.provider === entry.provider.id && dir.current?.model === entry.model.id
@@ -956,7 +997,7 @@ window.__ModuleLoader__.load({
                         : selected
                           ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular) : '✓')
                           : null))
-                  }))
+                  })))
               : null)
         }
 

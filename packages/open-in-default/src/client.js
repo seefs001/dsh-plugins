@@ -103,11 +103,18 @@ window.__ModuleLoader__.load({
       return apps.includes(choice) ? choice : apps[0]
     }
 
-    function resolveSessionPath(sessionId, list, workspaces) {
+    function resolveSessionPath(sessionId, list, workspaces, environments) {
       const row = list?.byId?.[sessionId]
       if (row?.cwd) return row.cwd
       const ws = (workspaces?.items ?? []).find(item => Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId))
-      return ws?.path || ''
+      const direct = ws?.mainDirectory || ws?.directory || ws?.path
+      if (direct) return direct
+      if (ws?.defaultEnvironmentId && Array.isArray(environments)) {
+        const env = environments.find(item => item?.environmentId === ws.defaultEnvironmentId)
+        const envDir = env?.mainDirectory || env?.directory || env?.path || env?.resources?.find?.(r => r?.kind === 'directory' || r?.path)?.path
+        if (envDir) return envDir
+      }
+      return ''
     }
 
     function AppIcon({ appId, size = 14 }) {
@@ -133,7 +140,7 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(NS)
         const tf = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, () => String(v)), t(key))
 
-        let state = { apps: null, choice: readChoice(), busy: false }
+        let state = { apps: null, choice: readChoice(), busy: false, error: '' }
         const listeners = new Set()
         const store = {
           getSnapshot: () => state,
@@ -146,6 +153,13 @@ window.__ModuleLoader__.load({
 
         let alive = true
         let appsRequested = false
+        let errorTimer = null
+        const clearErrorTimer = () => {
+          if (errorTimer !== null) {
+            clearTimeout(errorTimer)
+            errorTimer = null
+          }
+        }
         const controller = new AbortController()
         const loadApps = async () => {
           if (appsRequested) return
@@ -169,6 +183,7 @@ window.__ModuleLoader__.load({
           window.addEventListener('storage', onStorage)
           return () => {
             alive = false
+            clearErrorTimer()
             controller.abort()
             window.removeEventListener('storage', onStorage)
             listeners.clear()
@@ -177,7 +192,11 @@ window.__ModuleLoader__.load({
 
         const notify = (text, ok) => {
           const menus = ctx.get?.('contextMenus')
-          if (typeof menus?.notify === 'function') menus.notify(text, ok)
+          if (typeof menus?.notify === 'function') {
+            menus.notify(text, ok)
+            return true
+          }
+          return false
         }
 
         const chooseDefault = appId => {
@@ -189,7 +208,8 @@ window.__ModuleLoader__.load({
 
         const launch = async (appId, path) => {
           if (state.busy || !appId || !path) return
-          update({ busy: true })
+          clearErrorTimer()
+          update({ busy: true, error: '' })
           try {
             const res = await fetch(OPEN_ROUTE, {
               method: 'POST',
@@ -204,7 +224,15 @@ window.__ModuleLoader__.load({
             const lang = ctx.locale.getSnapshot().active
             const base = tf('openFailed', { app: resolveAppName(appId, lang) })
             const detail = error?.message ? String(error.message) : ''
-            notify(detail ? `${base}: ${detail}` : base, false)
+            const msg = detail ? `${base}: ${detail}` : base
+            if (!notify(msg, false) && alive) {
+              update({ error: msg })
+              clearErrorTimer()
+              errorTimer = setTimeout(() => {
+                errorTimer = null
+                if (alive) update({ error: '' })
+              }, 5000)
+            }
           } finally {
             if (alive) update({ busy: false })
           }
@@ -214,9 +242,11 @@ window.__ModuleLoader__.load({
         const subscribePathSources = onStoreChange => {
           const offSessions = ctx.sessions.list.subscribe(onStoreChange)
           const offWorkspaces = ctx.workspaces.list.subscribe(onStoreChange)
+          const offEnvs = ctx.workspaces.environments?.subscribe?.(onStoreChange)
           return () => {
             if (typeof offSessions === 'function') offSessions()
             if (typeof offWorkspaces === 'function') offWorkspaces()
+            if (typeof offEnvs === 'function') offEnvs()
           }
         }
 
@@ -227,7 +257,12 @@ window.__ModuleLoader__.load({
           const execHost = useProjection('workingDirectoryHost')
           const path = React.useSyncExternalStore(
             subscribePathSources,
-            () => resolveSessionPath(sessionId, ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot()),
+            () => resolveSessionPath(
+              sessionId,
+              ctx.sessions.list.getSnapshot(),
+              ctx.workspaces.list.getSnapshot(),
+              ctx.workspaces.environments?.getSnapshot?.(),
+            ),
           )
           const view = useSource(store)
           const [menuOpen, setMenuOpen] = React.useState(false)
@@ -251,12 +286,13 @@ window.__ModuleLoader__.load({
             ? h(Tooltip, { label, side: 'bottom', delayMs: 500, disabled, portal: true }, node)
             : node)
 
-          const mainBtn = wrapTooltip(openLabel, h('button', {
+          const mainTip = view.error || openLabel
+          const mainBtn = wrapTooltip(mainTip, h('button', {
             type: 'button',
             className: 'oid-main',
             disabled: view.busy,
-            title: Tooltip ? undefined : openLabel,
-            'aria-label': openLabel,
+            title: Tooltip ? undefined : mainTip,
+            'aria-label': mainTip,
             onClick: () => void launch(preferred, path),
           },
           h(AppIcon, { appId: preferred, size: 14 }),
@@ -284,9 +320,10 @@ window.__ModuleLoader__.load({
           ]
 
           return h(React.Fragment, null,
-            h('div', { ref: anchorRef, className: 'oid-split', 'data-open-in-default': '' },
+            h('div', { ref: anchorRef, className: 'oid-split', 'data-open-in-default': '', 'data-error': view.error ? 'true' : undefined },
               mainBtn,
               arrowBtn),
+            view.error ? h('span', { className: 'oid-error', role: 'status', 'aria-live': 'polite', title: view.error }, view.error) : null,
             hasMenu && Menu ? h(Menu, {
               open: menuOpen && !view.busy,
               anchorRef,
@@ -318,6 +355,8 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .oid-split{display:inline-flex;align-items:stretch;box-sizing:border-box;height:28px;overflow:hidden;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--dsw-radius-sm,8px);background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);flex:none}
+.oid-split[data-error=true]{box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-error-primary)}
+.oid-error{max-width:180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:6px;font-size:11px;line-height:18px;color:var(--dsw-alias-state-error-primary)}
 .oid-main,.oid-arrow{display:inline-flex;align-items:center;justify-content:center;border:0;background:none;color:inherit;cursor:pointer;font-size:12px;line-height:18px;white-space:nowrap;transition:background-color .12s ease,color .12s ease}
 .oid-main{gap:5px;min-width:28px;padding:0 8px;max-width:140px}
 .oid-arrow{min-width:24px;padding:0 5px 0 4px;border-left:.5px solid var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));color:var(--dsw-alias-label-secondary)}
