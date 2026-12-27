@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { devNull, tmpdir } from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
@@ -251,10 +251,11 @@ test('branch-switcher rejects bare-repository-shaped non-repo directories and su
   try {
     const repo = path.join(base, 'repo')
     mkdirSync(repo)
-    execFileSync('git', ['init', '-b', 'main'], { cwd: repo })
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
-    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo })
-    execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/acme/demo.git'], { cwd: repo })
+    const gitOpts = { cwd: repo, env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' } }
+    execFileSync('git', ['init', '-b', 'main'], gitOpts)
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], gitOpts)
+    execFileSync('git', ['config', 'user.name', 'Test'], gitOpts)
+    execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/acme/demo.git'], gitOpts)
 
     const makeRealAgent = targetCwd => {
       const subprocess = {
@@ -308,9 +309,9 @@ test('branch-switcher rejects bare-repository-shaped non-repo directories and su
     assert.equal(unbornNoop.current, 'main')
 
     writeFileSync(path.join(repo, 'a.txt'), 'hi\n')
-    execFileSync('git', ['add', 'a.txt'], { cwd: repo })
-    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo })
-    execFileSync('git', ['checkout', '-b', 'feat/never-pushed'], { cwd: repo })
+    execFileSync('git', ['add', 'a.txt'], gitOpts)
+    execFileSync('git', ['commit', '-m', 'init'], gitOpts)
+    execFileSync('git', ['checkout', '-b', 'feat/never-pushed'], gitOpts)
 
     const listed = await switcher.run(makeRealAgent(repo), { action: 'list' })
     assert.equal(listed.current, 'feat/never-pushed')
