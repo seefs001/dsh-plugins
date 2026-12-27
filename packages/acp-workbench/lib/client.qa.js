@@ -47,7 +47,7 @@ ${g.length?`${o("answerPrefix")}${g.join(" / ")}`:o("skipped")}`}).join(`
 .aw-qa-rec{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:10px;line-height:16px}
 .aw-qa-opt-desc{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 .aw-qr-row{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0}
-.aw-qr-width{max-width:min(calc(var(--dsh-chat-content-width,748px) * 0.702),82%);min-width:0}
+.aw-qr-width{max-width:min(var(--dsh-chat-bubble-max-width,calc(var(--dsh-chat-content-width,748px) * 0.702)),82%);min-width:0}
 .aw-qr-bubble{text-align:left;overflow-wrap:anywhere}
 .aw-qa-bubble-fb{padding:12px 16px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-bubble,var(--dsw-alias-card-fill))}
 .aw-qr-inner{display:flex;flex-direction:column;gap:8px;min-width:0}
