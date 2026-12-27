@@ -533,6 +533,9 @@ window.__ModuleLoader__.load({
           fleet: [],
           templates: [],
           executionTargets: [],
+          availableEngines: { dshAvailable: true, acpAvailable: false, acpProviders: [] },
+          githubBridge: { available: false, read: false, write: false, allowedHosts: [], expectedAccountByHost: {}, authState: 'unavailable' },
+          webhookConfig: { enabled: false, updatedAt: null },
           sessionMap: new Map(),
           sidebarDesks: [],
           totalOwnerAlertCount: 0,
@@ -728,6 +731,28 @@ window.__ModuleLoader__.load({
               fleet: Array.isArray(data.fleet) ? data.fleet : [],
               templates: Array.isArray(data.templates) ? data.templates : [],
               executionTargets: Array.isArray(data.executionTargets) ? data.executionTargets : [],
+              availableEngines: data.availableEngines && typeof data.availableEngines === 'object'
+                ? {
+                    dshAvailable: data.availableEngines.dshAvailable !== false,
+                    acpAvailable: data.availableEngines.acpAvailable === true,
+                    acpProviders: Array.isArray(data.availableEngines.acpProviders) ? data.availableEngines.acpProviders : [],
+                  }
+                : { dshAvailable: true, acpAvailable: false, acpProviders: [] },
+              githubBridge: data.githubBridge && typeof data.githubBridge === 'object'
+                ? {
+                    available: data.githubBridge.available === true,
+                    read: data.githubBridge.read === true,
+                    write: data.githubBridge.write === true,
+                    allowedHosts: Array.isArray(data.githubBridge.allowedHosts) ? data.githubBridge.allowedHosts : [],
+                    expectedAccountByHost: data.githubBridge.expectedAccountByHost && typeof data.githubBridge.expectedAccountByHost === 'object'
+                      ? data.githubBridge.expectedAccountByHost
+                      : {},
+                    authState: typeof data.githubBridge.authState === 'string' ? data.githubBridge.authState : 'unavailable',
+                  }
+                : { available: false, read: false, write: false, allowedHosts: [], expectedAccountByHost: {}, authState: 'unavailable' },
+              webhookConfig: data.webhookConfig && typeof data.webhookConfig === 'object'
+                ? { enabled: data.webhookConfig.enabled === true, updatedAt: data.webhookConfig.updatedAt ?? null }
+                : { enabled: false, updatedAt: null },
               totalOwnerAlertCount: Number(data.totalOwnerAlertCount) || 0,
               allBoardProjects: Array.isArray(data.allBoardProjects) ? data.allBoardProjects : [],
               allBoardStages: Array.isArray(data.allBoardStages) ? data.allBoardStages : [],
@@ -1257,10 +1282,80 @@ window.__ModuleLoader__.load({
 
         let chatViews = null
         let chatPromise = null
+        let evViews = null
+        let evPromise = null
+        let offEvLocale = null
+        let evReq = null
+        const evListeners = new Set()
+        const evReqListeners = new Set()
+        const setEvReq = next => {
+          evReq = next
+          for (const fn of evReqListeners) fn()
+        }
+        const evApi = {
+          t, relTime, fetchJson, isComp, toastOk,
+          useLocaleRev, useSlice, refresh,
+          openArtifact, openBoardTask, openSession,
+          registerEvidenceLocale(ns, copy) {
+            offEvLocale?.()
+            return (offEvLocale = ctx.locale.register(ns, copy))
+          },
+          bindEvidenceLocale: ns => ctx.locale.bind(ns),
+        }
+        const initEvidence = mod => (evViews || (typeof mod?.createEvidenceViews === 'function' ? (evViews = mod.createEvidenceViews(evApi)) : null))
+        const loadEvidence = () => {
+          if (evViews) return Promise.resolve(evViews)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const built = initEvidence(require.syncChunk('./client.evidence.js'))
+              if (built) return Promise.resolve(built)
+            } catch {}
+          }
+          if (!evPromise && typeof require.async === 'function') {
+            evPromise = require.async('./client.evidence.js').then(mod => {
+              const built = initEvidence(mod)
+              for (const fn of evListeners) fn()
+              return built
+            }, err => { evPromise = null; throw err })
+          }
+          return evPromise ?? Promise.resolve(null)
+        }
+        const openEv = (kind, p) => {
+          setEvReq({ kind, ...p })
+          void loadEvidence().catch(e => toastErr(e?.message || String(e)))
+        }
+        const openEvidenceGallery = p => { if (p?.taskId) openEv('gallery', p) }
+        const openEvidenceLightbox = p => openEv('lightbox', p)
+        const openPrActionConfirm = p => { if (p?.pr) openEv('pr_confirm', p) }
+        function CosEvidenceHost() {
+          const req = React.useSyncExternalStore(
+            cb => { evReqListeners.add(cb); return () => { evReqListeners.delete(cb) } },
+            () => evReq,
+          )
+          const [views, setViews] = React.useState(() => evViews)
+          React.useEffect(() => {
+            if (!req || views) return undefined
+            if (evViews) { setViews(evViews); return undefined }
+            let alive = true
+            const onReady = () => { if (alive && evViews) setViews(evViews) }
+            evListeners.add(onReady)
+            void loadEvidence().then(v => { if (alive && v) setViews(v) }, () => {})
+            return () => { alive = false; evListeners.delete(onReady) }
+          }, [req, views])
+          const ready = evViews || views
+          if (!req || !ready?.EvidenceOverlayHost) return null
+          return h(ready.EvidenceOverlayHost, {
+            request: req,
+            onClose: () => setEvReq(null),
+            onUpdate: setEvReq,
+          })
+        }
+
         let offChatLocale = null
         const chatListeners = new Set()
 
         const chatApi = {
+          openEvidenceGallery, openEvidenceLightbox, openPrActionConfirm,
           t, tf, trLookup, stageLabel, stagesForProject, fetchJson, reviewDetail, retroDetail, relTime, deskAlertStats, deskBoardTarget,
           extractToolText, wrapTip, colorDot, isFn, isComp, isStr, clippedText, btn, panelRow, copyIdText,
           sortInboxItems, inboxTitle, inboxDetail, inboxIcon, syncInbox, openItemTarget, toastOk, toastErr,
@@ -1419,6 +1514,122 @@ window.__ModuleLoader__.load({
           return h(views.BackToDeskButton, { ...props, deskId })
         }
 
+        const QUIET_NO_REPLY_RE = /^[\s`*_~"'“”‘’([{【「『<（]*NO_REPLY[\s`*_~"'“”‘’)\]}】」』>）.!。！]*$/u
+
+        function extractQuietNoReplyText(node, groupPart, turnProcess) {
+          const data = node?.data
+          if (!data || data.status !== 'settled' || groupPart === 'reasoning') return null
+          const blocks = Array.isArray(data.blocks) ? data.blocks : null
+          if (!blocks || blocks.length === 0) return null
+          const reasoningHidden = turnProcess !== undefined
+            && turnProcess.foldable
+            && turnProcess.spec?.answerStep === data.step
+            && turnProcess.spec?.inlineReasoning
+            && !turnProcess.open
+          const parts = []
+          for (const block of blocks) {
+            if (!block || typeof block !== 'object') continue
+            if (block.kind === 'tool-call') continue
+            if (block.kind === 'reasoning') {
+              if (groupPart === 'response') continue
+              if (typeof block.text === 'string' && block.text.trim() && !reasoningHidden) return null
+              continue
+            }
+            if (block.kind !== 'text') return null
+            if (typeof block.text === 'string' && block.text.trim()) parts.push(block.text.trim())
+          }
+          if (parts.length === 0) return null
+          const joined = parts.join('\n')
+          if (joined.includes('\n')) return null
+          return QUIET_NO_REPLY_RE.test(joined) ? joined : null
+        }
+
+        function mirrorComponent(Component, module, Tag, names) {
+          return function CosMirror(props) {
+            const { renderSlot, renderSlotChain } = props
+            const slots = React.useMemo(() => (names.size
+              ? {
+                  renderSlot: (key, ...args) => renderSlot(names.get(key), ...args),
+                  ...(renderSlotChain && { renderSlotChain: (key, ...args) => renderSlotChain(names.get(key), ...args) }),
+                }
+              : null), [renderSlot, renderSlotChain])
+            const body = h(Component, slots ? { ...props, ...slots } : props)
+            return module ? h(Tag, { style: { display: 'contents' }, 'data-plugin': module }, body) : body
+          }
+        }
+
+        // external: only the declaring assistant-step renderer may dispatch its child slots; relay registrations under private names.
+        function mirrorSlot(source, target) {
+          const active = new Map()
+          const sync = () => {
+            const entries = ctx.slots.entriesOfSlot(source)
+            for (const [entry, dispose] of active) {
+              if (!entries.includes(entry)) {
+                dispose()
+                active.delete(entry)
+              }
+            }
+            for (const entry of entries) {
+              if (active.has(entry)) continue
+              const names = new Map(Object.keys(entry.children ?? {}).map(key => [key, `chief-of-staff.mirror.${key}`]))
+              const children = entry.children && Object.fromEntries([...names].map(([key, alias]) => [alias, entry.children[key]]))
+              const Tag = ctx.slots.spec?.(source)?.inline ? 'span' : 'div'
+              const { component, options, ...declaration } = entry
+              const dispose = ctx.slots.register({ ...declaration, ...options, name: target, children }, mirrorComponent(component, entry.module, Tag, names))
+              const nested = [...names].map(([key, alias]) => mirrorSlot(key, alias))
+              active.set(entry, () => {
+                for (const stop of nested) stop()
+                dispose()
+              })
+            }
+          }
+          sync()
+          const off = ctx.slots.subscribe(source, sync)
+          return () => {
+            off?.()
+            for (const dispose of active.values()) dispose()
+            active.clear()
+          }
+        }
+
+        function CosAssistantStepSlot(props) {
+          const localeRev = useLocaleRev()
+          const isCos = useSlice(s => Boolean(findViewBySession(s, props.sessionId, true)))
+          const quietText = isCos ? extractQuietNoReplyText(props.node, props.groupPart, props.turnProcess) : null
+          const views = useChatViews(Boolean(quietText))
+          const base = typeof ctx.slots.entries === 'function'
+            ? ctx.slots.entries('conversation.chat.node').find(e => e?.options?.key === 'assistant-step' && e.component !== CosAssistantStepSlot) ?? null
+            : null
+          const baseInjected = React.useMemo(
+            () => base?.options?.inject?.(props.sessionId),
+            [base, props.sessionId],
+          )
+          const baseT = React.useMemo(
+            () => (base?.options?.locale ? ctx.locale.bind(base.options.locale) : props.t),
+            [base, localeRev, props.t],
+          )
+          const remappedRenderSlot = React.useCallback((slotName, slotProps, opts) => {
+            if (!isFn(props.renderSlot)) return null
+            const mapped = slotName === 'conversation.chat.reasoning.body'
+              ? 'chief-of-staff.reasoning.body'
+              : (slotName === 'conversation.chat.message.images' ? 'chief-of-staff.message.images' : slotName)
+            return props.renderSlot(mapped, slotProps, opts)
+          }, [props.renderSlot])
+
+          if (quietText) {
+            if (views?.QuietReplyPill) return h(views.QuietReplyPill, { rawText: quietText, t: props.t })
+            return h('div', { className: 'cos-qr-f', 'data-cos-quiet-reply': 'collapsed' }, quietText)
+          }
+          const BaseComp = base?.component
+          if (!BaseComp) return null
+          return h(BaseComp, {
+            ...props,
+            ...(baseInjected && typeof baseInjected === 'object' ? baseInjected : {}),
+            t: baseT,
+            renderSlot: remappedRenderSlot,
+          })
+        }
+
         function TurnReceiptSlot(props) {
           const isCos = useSlice(s => s.sessionMap.has(props.sessionId))
           const turnNum = typeof props.turn === 'number' ? props.turn : props.turn?.turn
@@ -1457,6 +1668,7 @@ window.__ModuleLoader__.load({
         }
 
         const pageApi = {
+          openEvidenceGallery, openEvidenceLightbox, openPrActionConfirm,
           t, tf, trLookup, stageLabel, inboxTitle, inboxDetail, reviewDetail, retroDetail, relTime,
           sortInboxItems, inboxIcon, deskAlertStats, copyIdText,
           wrapTip, colorDot, isFn, isComp, isStr, IconCompass, IconShift, IconBoardMini,
@@ -1533,6 +1745,7 @@ window.__ModuleLoader__.load({
         regSlot('sidebar.session.row.hover', { id: 'chief-of-staff-row-hover', order: 20, locale: NS }, SessionRowHover)
         regSlot('main', { key: PANEL_ID, locale: NS }, LazyDeskMainPage)
         regSlot('shell.overlay', { id: 'chief-of-staff-toast', order: 1035, locale: NS }, CosToastHost)
+        regSlot('shell.overlay', { id: 'chief-of-staff-evidence', order: 1036, locale: NS }, CosEvidenceHost)
         ctx.slots.inject('conversation.session.panel.section', function* () {
           yield ctx.slots.register({ name: 'conversation.session.panel.section', id: PANEL_ID, order: 138, locale: NS, label: () => t('radar') }, RadarPanelSection)
           yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: PANEL_ID, locale: NS }, RadarPanelActions)
@@ -1540,7 +1753,7 @@ window.__ModuleLoader__.load({
         regSlot('conversation.session.header.actions', { id: PANEL_ID, order: 15, locale: NS }, HeaderActionsSlot)
         regSlot('conversation.session.header.utilities', { id: `${PANEL_ID}-back-to-desk`, order: 5, locale: NS }, BackToDeskSlot)
         regSlot('conversation.input.dock', { id: PANEL_ID, order: 10, locale: NS }, ComposerDock)
-        for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_artifact', 'cos_worker_inspect', 'cos_desk_send', 'cos_subscribe', 'cos_adopt_session', 'cos_propose_desk']) {
+        for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_artifact', 'cos_worker_inspect', 'cos_desk_send', 'cos_subscribe', 'cos_adopt_session', 'cos_propose_desk', 'cos_pr_watch']) {
           regSlot('tool.call.toolview', { key: toolKey, locale: NS, priority: -10 }, CosToolRow)
         }
         regSlot('conversation.chat.event-notice', {
@@ -1554,6 +1767,21 @@ window.__ModuleLoader__.load({
           locale: NS,
           inject: sessionId => ({ sessionId }),
         }, TurnReceiptSlot)
+        if (typeof ctx.slots.entries === 'function'
+          && typeof ctx.slots.entriesOfSlot === 'function'
+          && typeof ctx.slots.subscribe === 'function') {
+          regSlot('conversation.chat.node', {
+            key: 'assistant-step',
+            priority: -10,
+            locale: NS,
+            children: {
+              'chief-of-staff.reasoning.body': { kind: 'single', scope: 'session' },
+              'chief-of-staff.message.images': { kind: 'single', scope: 'session' },
+            },
+          }, CosAssistantStepSlot)
+          ctx.slots.inject('chief-of-staff.reasoning.body', () => mirrorSlot('conversation.chat.reasoning.body', 'chief-of-staff.reasoning.body'))
+          ctx.slots.inject('chief-of-staff.message.images', () => mirrorSlot('conversation.chat.message.images', 'chief-of-staff.message.images'))
+        }
 
         ctx.inject(['actionCards'], scope => {
           const off = scope.actionCards?.register?.({
@@ -1623,12 +1851,16 @@ window.__ModuleLoader__.load({
           snap = { ...snap, toast: null }
           if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onWakeRefresh)
           if (typeof window !== 'undefined') window.removeEventListener?.('focus', onWakeRefresh)
+          evReq = null
           listeners.clear()
           pageListeners.clear()
           chatListeners.clear()
+          evListeners.clear()
+          evReqListeners.clear()
           jumpedFromDesk.clear()
           if (typeof window !== 'undefined' && window.__DSH_COS__ === bus) delete window.__DSH_COS__
           offNav?.()
+          offEvLocale?.()
           offChatLocale?.()
           offPageLocale?.()
           offLocale?.()
@@ -1639,7 +1871,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.cos-bd,.cos-dk,.cos-ha-lt,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd{display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-ha-lt{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht-lt{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn-lt{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:8px;height:8px}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:8px;padding:0}.cos-dk-l:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}.cos-sb-h,.cos-sb-r{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box}.cos-sb-h{height:26px;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-r{height:32px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}.cos-sb-r.is-ps{opacity:.72}.cos-sb-h:focus-visible,.cos-sb-r:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht,.cos-sb-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-sb-m{flex:none;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.cos-sb-c{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-secondary)}.cos-sb-c.is-al{color:var(--dsw-alias-state-warn-primary)}.cos-sb-p,.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.cos-sb-l{display:flex;flex-direction:column;gap:1px}@media (hover:hover){.cos-sb-h:hover,.cos-sb-r:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:32px}.cos-sb-r{min-height:36px}}`,
+        text: () => `.cos-bd,.cos-dk,.cos-ha-lt,.cos-pg-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd{display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-ha-lt{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht-lt{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn-lt{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:8px;height:8px}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:8px;padding:0}.cos-dk-l:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}.cos-sb-h,.cos-sb-r{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box}.cos-sb-h{height:26px;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-r{height:32px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}.cos-sb-r.is-ps{opacity:.72}.cos-sb-h:focus-visible,.cos-sb-r:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht,.cos-sb-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-sb-m{flex:none;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.cos-sb-c{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-secondary)}.cos-sb-c.is-al{color:var(--dsw-alias-state-warn-primary)}.cos-sb-p,.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.cos-sb-l{display:flex;flex-direction:column;gap:1px}@media (hover:hover){.cos-sb-h:hover,.cos-sb-r:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:32px}.cos-sb-r{min-height:36px}}.cos-qr-f{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}`,
       },
     },
   }),

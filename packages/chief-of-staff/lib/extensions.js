@@ -14,12 +14,17 @@ import {
   SUBSCRIPTION_ACTIONS,
   SUBSCRIPTION_ID_RE,
   SUBSCRIPTION_SOURCES,
+  WEBHOOK_SIGNATURE_HEADER,
+  WEBHOOK_TIMESTAMP_HEADER,
+  detectInboundWebhookScheme,
   diffGithubOverviewForSubscriptions,
-  generateWebhookToken,
+  generateWebhookSecret,
   hashWebhookToken,
   matchEventToSubscription,
+  redactRemoteAddr,
+  redactUserAgent,
   summarizeSubscription,
-  verifyWebhookToken,
+  verifyInboundWebhookSignature,
 } from './subscriptions.js'
 import {
   GRANT_KINDS,
@@ -47,6 +52,12 @@ import {
 } from './shared-context.js'
 
 const MAX_SEEN_SUB_KEYS = 400
+const MAX_WEBHOOK_REPLAY_KEYS = 2000
+const WEBHOOK_REPLAY_TTL_MS = 600_000
+const WEBHOOK_RATE_WINDOW_MS = 60_000
+const WEBHOOK_RATE_MAX_REMOTE = 60
+const WEBHOOK_RATE_MAX_SUB = 30
+const WEBHOOK_RATE_MAX_BUCKETS = 500
 const EXEC_TARGET_CACHE_MS = 15_000
 const GITHUB_CACHE_MS = 30_000
 const CONSULT_PROMPT_TIMEOUT_MS = 25_000
@@ -88,10 +99,13 @@ export function createCosExtensions(deps) {
     isConsultSideChatSession,
     withAdoptionLock,
     withDeskGuardrailLock,
+    steerWorker,
     dshHome,
   } = deps
 
   const seenSubKeys = new Map()
+  const webhookReplaySeen = new Map()
+  const webhookRateBuckets = new Map()
   const githubSnapshotsByRepo = new Map()
   let execTargetCache = { at: 0, items: null }
   let githubOverviewsCache = { at: 0, items: [] }
@@ -108,6 +122,80 @@ export function createCosExtensions(deps) {
       if (oldest) seenSubKeys.delete(oldest)
     }
     return false
+  }
+
+  const rememberWebhookReplay = (key, nowMs = Date.now()) => {
+    if (!key) return false
+    const existing = webhookReplaySeen.get(key)
+    if (typeof existing === 'number' && existing > nowMs) return true
+    if (webhookReplaySeen.size >= MAX_WEBHOOK_REPLAY_KEYS) {
+      for (const [k, exp] of webhookReplaySeen) {
+        if (exp <= nowMs) webhookReplaySeen.delete(k)
+      }
+      while (webhookReplaySeen.size >= MAX_WEBHOOK_REPLAY_KEYS) {
+        const first = webhookReplaySeen.keys().next().value
+        if (first === undefined) break
+        webhookReplaySeen.delete(first)
+      }
+    }
+    webhookReplaySeen.set(key, nowMs + WEBHOOK_REPLAY_TTL_MS)
+    return false
+  }
+
+  const checkWebhookRateLimit = (bucketKey, limit, nowMs = Date.now()) => {
+    const cutoff = nowMs - WEBHOOK_RATE_WINDOW_MS
+    let stamps = webhookRateBuckets.get(bucketKey)
+    if (stamps) {
+      stamps = stamps.filter(ts => ts > cutoff)
+      if (stamps.length === 0) webhookRateBuckets.delete(bucketKey)
+    } else {
+      stamps = []
+    }
+    if (stamps.length >= limit) {
+      webhookRateBuckets.set(bucketKey, stamps)
+      return false
+    }
+    stamps.push(nowMs)
+    if (!webhookRateBuckets.has(bucketKey) && webhookRateBuckets.size >= WEBHOOK_RATE_MAX_BUCKETS) {
+      const first = webhookRateBuckets.keys().next().value
+      if (first !== undefined) webhookRateBuckets.delete(first)
+    }
+    webhookRateBuckets.set(bucketKey, stamps)
+    return true
+  }
+
+  const recordWebhookAudit = async entry => {
+    await store.appendWebhookAudit({
+      id: `wha_${randomUUID().slice(0, 10)}`,
+      timestamp: Date.now(),
+      ...entry,
+    }).catch(() => {})
+  }
+
+  const getWebhookConfig = async () => {
+    await ensureReady()
+    return await store.getWebhookConfig()
+  }
+
+  const setWebhookEnabled = async enabled => {
+    await ensureReady()
+    const webhookConfig = await store.setWebhookConfig({ enabled: enabled === true })
+    invalidateStateCache()
+    return { ok: true, webhookConfig }
+  }
+
+  const getWebhookAudit = async ({ limit = 50, deskId = null } = {}) => {
+    await ensureReady()
+    const [webhookConfig, entries] = await Promise.all([
+      store.getWebhookConfig(),
+      store.getWebhookAudit({ limit, deskId }),
+    ])
+    return {
+      ok: true,
+      enabled: webhookConfig.enabled,
+      updatedAt: webhookConfig.updatedAt,
+      entries,
+    }
   }
 
   const getExecutionTargetsCatalog = async (force = false) => {
@@ -162,16 +250,19 @@ export function createCosExtensions(deps) {
     return extractOpenPrsFromOverviews(filtered, 16)
   }
 
-  const getNeedsYouQueueForDesk = async (desk, buckets, boardState, subscriptions = []) => {
-    const [storedItems, githubPrs] = await Promise.all([
+  const getNeedsYouQueueForDesk = async (desk, buckets, boardState, subscriptions = [], prWatches = null) => {
+    const [storedItems, githubPrs, watches] = await Promise.all([
       store.getNeedsYouItems(desk.id),
       getGithubPrsForDesk(desk, boardState, subscriptions).catch(() => []),
+      Array.isArray(prWatches) ? Promise.resolve(prWatches) : store.getPrWatches(desk.id).catch(() => []),
     ])
     return buildUnifiedNeedsYouQueue({
       deskId: desk.id,
       storedItems,
       buckets,
       githubPrs,
+      prWatches: watches,
+      boardState,
     })
   }
 
@@ -249,6 +340,28 @@ export function createCosExtensions(deps) {
       })
       const updated = await handleDesksOp({ action: 'update', deskId: desk.id, dispatchDefaults: nextDefaults })
       return { applied: 'execution_target_updated', desk: updated.desk }
+    }
+    if (grantKind === 'pr_auto_heal') {
+      const autoHealMode = cleanStr(payload.autoHealMode, 32)
+      if (autoHealMode !== 'stage_only' && autoHealMode !== 'push_pr_branch') {
+        throw new CosHttpError('Invalid pr_auto_heal mode', 400, 'invalid_heal_mode')
+      }
+      const watches = await store.getPrWatches(desk.id)
+      const watchId = cleanStr(payload.watchId, 80)
+      const repo = cleanStr(payload.repo, 160)
+      const number = Number.isInteger(payload.number) ? payload.number : null
+      const host = cleanStr(payload.host, 128) || 'github.com'
+      const matched = watches.find(w =>
+        (watchId && w.id === watchId)
+        || (repo && number && w.repo.toLowerCase() === repo.toLowerCase() && w.number === number && w.host.toLowerCase() === host.toLowerCase()),
+      )
+      const saved = await store.upsertPrWatch(desk.id, {
+        ...(matched ?? { host, repo, number }),
+        autoHealMode,
+        ...(payload.healEngine ? { healEngine: cleanStr(payload.healEngine, 64) } : {}),
+        ...(matched?.state === 'paused_manual' ? { state: 'watching', pauseReason: null } : {}),
+      })
+      return { applied: 'pr_auto_heal_enabled', watch: saved }
     }
     throw new CosHttpError(`Unsupported grant kind "${grantKind}"`, 400, 'unsupported_grant')
   }
@@ -410,15 +523,37 @@ export function createCosExtensions(deps) {
         ? (existing.options ?? []).find(o => o.id === optionId) ?? null
         : null
       const keepOpen = action === 'reply' && body.resolve === false
+      const stallSessionId = existing.sourceKey?.startsWith('stall:') ? cleanStr(existing.refs?.sessionId, 128) : ''
+      let stallEffect = null
+      if (action === 'resolve' && stallSessionId && typeof steerWorker === 'function') {
+        if (optionId === 'steer') {
+          stallEffect = await steerWorker({
+            deskId: targetDesk.id,
+            sessionId: stallSessionId,
+            behavior: 'steer',
+            message: note || 'Status check: you have been silent for a while. Please share a brief update or report if you are blocked.',
+          }, null, { ownerInitiated: true })
+        } else if (optionId === 'interrupt') {
+          stallEffect = await steerWorker({
+            deskId: targetDesk.id,
+            sessionId: stallSessionId,
+            behavior: 'interrupt',
+            ...(note ? { message: note } : {}),
+          }, null, { ownerInitiated: true })
+        }
+      }
+      const resolvedFp = cleanStr(body.stateFingerprint, 320) || existing.stateFingerprint || ''
       const updated = await store.updateNeedsYouItem(targetDesk.id, existing.id, {
         status: keepOpen ? 'open' : 'resolved',
         resolvedAt: keepOpen ? null : now,
         snoozedUntil: null,
+        ...(stallSessionId && resolvedFp ? { dismissedFingerprint: resolvedFp } : null),
         resolution: {
           action,
           ...(optionId ? { optionId } : null),
           ...(pickedOpt ? { optionLabel: pickedOpt.label } : null),
           ...(note ? { note } : null),
+          ...(stallSessionId && resolvedFp ? { stateFingerprint: resolvedFp } : null),
           by: 'owner',
           at: now,
         },
@@ -437,7 +572,7 @@ export function createCosExtensions(deps) {
         ...(existing.refs?.taskId ? { taskId: existing.refs.taskId } : null),
       }).catch(() => {})
       invalidateStateCache()
-      return { ok: true, item: updated }
+      return { ok: true, item: updated, ...(stallEffect ? { effect: stallEffect } : null) }
     }
 
     throw new CosHttpError(`Unsupported needs-you action "${action}"`, 400, 'unsupported_action')
@@ -462,11 +597,16 @@ export function createCosExtensions(deps) {
       : `${slugifyDeskId(rawName, source).slice(0, 36)}-${randomUUID().slice(0, 6)}`
     const rawDeliveryAction = body.deliveryAction ?? body.action
     const action = SUBSCRIPTION_ACTIONS.includes(rawDeliveryAction) ? rawDeliveryAction : 'notify_desk'
-    let webhookToken = null
+    let webhookSecret = null
     let webhookTokenHash = null
+    let webhookSecretConfigured = false
+    let webhookSecretUpdatedAt = null
     if (source === 'webhook') {
-      webhookToken = generateWebhookToken()
-      webhookTokenHash = hashWebhookToken(webhookToken)
+      webhookSecret = generateWebhookSecret()
+      webhookTokenHash = hashWebhookToken(webhookSecret)
+      webhookSecretConfigured = true
+      webhookSecretUpdatedAt = Date.now()
+      await store.setWebhookSecret(targetDesk.id, subId, webhookSecret)
     }
     const status = ownerInitiated ? 'active' : 'pending_approval'
     const grantId = ownerInitiated ? null : `ny_sub_${randomUUID().slice(0, 10)}`
@@ -483,6 +623,8 @@ export function createCosExtensions(deps) {
       grantId,
       createdBy: ownerInitiated ? 'owner' : 'agent',
       webhookTokenHash,
+      webhookSecretConfigured,
+      webhookSecretUpdatedAt,
     })
 
     let grantItem = null
@@ -515,7 +657,14 @@ export function createCosExtensions(deps) {
     return {
       ok: true,
       subscription: summarizeSubscription(saved),
-      ...(webhookToken ? { webhookToken, webhookPath: `/chief-of-staff/webhook?deskId=${encodeURIComponent(targetDesk.id)}&subscriptionId=${encodeURIComponent(saved.id)}` } : null),
+      ...(ownerInitiated && webhookSecret
+        ? {
+            webhookSecret,
+            webhookPath: `/chief-of-staff/webhook?deskId=${encodeURIComponent(targetDesk.id)}&subscriptionId=${encodeURIComponent(saved.id)}`,
+            webhookSignatureHeader: WEBHOOK_SIGNATURE_HEADER,
+            webhookTimestampHeader: WEBHOOK_TIMESTAMP_HEADER,
+          }
+        : null),
       ...(grantItem ? { grantItem, pendingApproval: true } : { pendingApproval: false }),
     }
   }
@@ -614,6 +763,7 @@ export function createCosExtensions(deps) {
       const cur = subs.find(s => s.id === subId)
       const removed = await store.removeSubscription(targetDesk.id, subId)
       if (!removed) throw new CosHttpError(`Subscription "${subId}" not found`, 404, 'subscription_not_found')
+      await store.deleteWebhookSecret(targetDesk.id, subId).catch(() => {})
       if (cur?.grantId) {
         await store.updateNeedsYouItem(targetDesk.id, cur.grantId, {
           status: 'dismissed',
@@ -622,6 +772,31 @@ export function createCosExtensions(deps) {
       }
       invalidateStateCache()
       return { ok: true, removed: true, subscriptionId: subId }
+    }
+    if (action === 'rotate_secret') {
+      if (!ownerInitiated) throw new CosHttpError('Owner required for rotate_secret', 403, 'forbidden')
+      const subs = await store.getSubscriptions(targetDesk.id)
+      const cur = subs.find(s => s.id === subId)
+      if (!cur || cur.source !== 'webhook') {
+        throw new CosHttpError(`Webhook subscription "${subId}" not found`, 404, 'subscription_not_found')
+      }
+      const nextSecret = generateWebhookSecret()
+      const now = Date.now()
+      await store.setWebhookSecret(targetDesk.id, cur.id, nextSecret)
+      const updated = await store.updateSubscription(targetDesk.id, cur.id, {
+        webhookTokenHash: hashWebhookToken(nextSecret),
+        webhookSecretConfigured: true,
+        webhookSecretUpdatedAt: now,
+      })
+      invalidateStateCache()
+      return {
+        ok: true,
+        subscription: summarizeSubscription(updated || cur),
+        webhookSecret: nextSecret,
+        webhookPath: `/chief-of-staff/webhook?deskId=${encodeURIComponent(targetDesk.id)}&subscriptionId=${encodeURIComponent(cur.id)}`,
+        webhookSignatureHeader: WEBHOOK_SIGNATURE_HEADER,
+        webhookTimestampHeader: WEBHOOK_TIMESTAMP_HEADER,
+      }
     }
     if (action === 'test_trigger') {
       if (!ownerInitiated) throw new CosHttpError('Owner required for test_trigger', 403, 'forbidden')
@@ -640,20 +815,136 @@ export function createCosExtensions(deps) {
     throw new CosHttpError(`Unsupported subscription action "${action}"`, 400, 'unsupported_action')
   }
 
-  const handleInboundWebhook = async ({ deskId, subscriptionId, token, payload }) => {
+  const handleInboundWebhook = async ({
+    method = 'POST',
+    path = '/chief-of-staff/webhook',
+    deskId = '',
+    subscriptionId = '',
+    rawBody = Buffer.alloc(0),
+    headers = {},
+    remoteAddress = '',
+    userAgent = '',
+  }) => {
+    const rawBuf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''), 'utf8')
+    const bodyBytes = rawBuf.length
+    const remoteSummary = redactRemoteAddr(remoteAddress)
+    const uaSummary = redactUserAgent(userAgent)
+    const detectedScheme = detectInboundWebhookScheme(headers)
+    let cleanDesk = cleanStr(deskId, 48)
+    let cleanSub = cleanStr(subscriptionId, 48)
+
+    const reject = async (httpStatus, code, message, extraAudit = {}) => {
+      await recordWebhookAudit({
+        outcome: 'rejected',
+        reason: code,
+        httpStatus,
+        method,
+        path,
+        deskId: cleanDesk || null,
+        subscriptionId: cleanSub || null,
+        signatureScheme: detectedScheme,
+        bodyBytes,
+        remoteSummary,
+        uaSummary,
+        deliveryId: null,
+        matched: false,
+        delivered: false,
+        ...extraAudit,
+      })
+      throw new CosHttpError(message, httpStatus, code)
+    }
+
     await ensureReady()
-    const cleanDesk = cleanStr(deskId, 48)
-    const cleanSub = cleanStr(subscriptionId, 48)
+    const whCfg = await store.getWebhookConfig()
+    if (!whCfg.enabled) {
+      await reject(403, 'webhook_disabled', 'Inbound webhook is disabled. Enable it in Chief of Staff Settings.')
+    }
+    if (!checkWebhookRateLimit(`ip:${remoteSummary}`, WEBHOOK_RATE_MAX_REMOTE)) {
+      await reject(429, 'rate_limited', 'Too many inbound webhook requests')
+    }
+
+    let parsedBody = null
+    let jsonParseFailed = false
+    const tryParseBody = () => {
+      if (parsedBody !== null || jsonParseFailed) return parsedBody
+      const trimmed = rawBuf.toString('utf8').trim()
+      if (!trimmed) {
+        parsedBody = {}
+        return parsedBody
+      }
+      try {
+        const val = JSON.parse(trimmed)
+        if (!val || typeof val !== 'object' || Array.isArray(val)) {
+          jsonParseFailed = true
+          return null
+        }
+        parsedBody = val
+        return parsedBody
+      } catch {
+        jsonParseFailed = true
+        return null
+      }
+    }
+
+    if (!cleanDesk || !cleanSub) {
+      const peek = tryParseBody()
+      if (!peek) {
+        await reject(400, 'invalid_json', 'JSON object required')
+      }
+      if (!cleanDesk) cleanDesk = cleanStr(peek.deskId, 48)
+      if (!cleanSub) cleanSub = cleanStr(peek.subscriptionId, 48)
+    }
+
     const desk = getRegistry().desks.find(d => d.id === cleanDesk)
-    if (!desk || desk.paused) throw new CosHttpError('Desk not available', 404, 'desk_not_found')
+    if (!desk || desk.paused) {
+      await reject(404, 'desk_not_found', 'Desk not available')
+    }
     const subs = await store.getSubscriptions(desk.id)
     const sub = subs.find(s => s.id === cleanSub && s.source === 'webhook')
-    if (!sub) throw new CosHttpError('Webhook subscription not found', 404, 'subscription_not_found')
-    if (sub.status !== 'active') throw new CosHttpError('Webhook subscription is not active', 409, 'subscription_inactive')
-    if (!verifyWebhookToken(token, sub.webhookTokenHash)) {
-      throw new CosHttpError('Invalid webhook token', 401, 'invalid_webhook_token')
+    if (!sub) {
+      await reject(404, 'subscription_not_found', 'Webhook subscription not found')
     }
-    const obj = payload && typeof payload === 'object' ? payload : { body: String(payload ?? '') }
+    if (sub.status !== 'active') {
+      await reject(409, 'subscription_inactive', 'Webhook subscription is not active')
+    }
+    if (!checkWebhookRateLimit(`sub:${desk.id}:${sub.id}`, WEBHOOK_RATE_MAX_SUB)) {
+      await reject(429, 'rate_limited', 'Subscription webhook rate limit exceeded')
+    }
+
+    const secret = await store.getWebhookSecret(desk.id, sub.id)
+    const ver = verifyInboundWebhookSignature({
+      secret,
+      rawBody: rawBuf,
+      headers,
+    })
+    if (!ver.ok) {
+      const errMessages = {
+        missing_signature: 'Webhook signature headers are required',
+        invalid_timestamp: 'Webhook timestamp header must be Unix epoch seconds',
+        timestamp_expired: 'Webhook timestamp is outside the allowed replay window',
+        secret_not_configured: 'Webhook signing secret is not configured; rotate the secret in Settings',
+        invalid_signature: 'Invalid webhook signature',
+      }
+      await reject(401, ver.reason, errMessages[ver.reason] || 'Invalid webhook signature', {
+        signatureScheme: ver.scheme,
+        deliveryId: ver.deliveryId,
+      })
+    }
+    if (ver.replayKey && rememberWebhookReplay(`${desk.id}:${sub.id}:${ver.replayKey}`)) {
+      await reject(401, 'replay_detected', 'Webhook delivery replay detected', {
+        signatureScheme: ver.scheme,
+        deliveryId: ver.deliveryId,
+      })
+    }
+
+    const obj = tryParseBody()
+    if (!obj) {
+      await reject(400, 'invalid_json', 'JSON object required', {
+        signatureScheme: ver.scheme,
+        deliveryId: ver.deliveryId,
+      })
+    }
+
     const event = {
       source: 'webhook',
       eventType: cleanStr(obj.eventType ?? obj.event ?? obj.type, 80) || 'webhook.received',
@@ -664,13 +955,65 @@ export function createCosExtensions(deps) {
       summary: cleanStr(obj.summary ?? obj.title ?? obj.message, 220) || `Inbound webhook for ${sub.name}`,
       body: typeof obj.body === 'string' ? obj.body : JSON.stringify(obj).slice(0, 1200),
       url: cleanStr(obj.url, 320),
-      dedupeKey: cleanStr(obj.dedupeKey ?? obj.deliveryId ?? obj.id, 120) || undefined,
+      dedupeKey: cleanStr(obj.dedupeKey ?? obj.deliveryId ?? ver.deliveryId ?? obj.id, 120) || undefined,
     }
     if (!matchEventToSubscription(sub, event)) {
+      await recordWebhookAudit({
+        outcome: 'ignored',
+        reason: 'filter_unmatched',
+        httpStatus: 200,
+        method,
+        path,
+        deskId: desk.id,
+        subscriptionId: sub.id,
+        signatureScheme: ver.scheme,
+        bodyBytes,
+        remoteSummary,
+        uaSummary,
+        deliveryId: ver.deliveryId,
+        matched: false,
+        delivered: false,
+      })
       return { ok: true, matched: false, delivered: false }
     }
-    const res = await triggerSubscriptionDelivery(desk, sub, event)
-    return { ok: true, matched: true, ...res }
+    try {
+      const res = await triggerSubscriptionDelivery(desk, sub, event)
+      await recordWebhookAudit({
+        outcome: res.deduplicated ? 'ignored' : 'accepted',
+        reason: res.deduplicated ? 'deduplicated' : 'delivered',
+        httpStatus: 200,
+        method,
+        path,
+        deskId: desk.id,
+        subscriptionId: sub.id,
+        signatureScheme: ver.scheme,
+        bodyBytes,
+        remoteSummary,
+        uaSummary,
+        deliveryId: ver.deliveryId,
+        matched: true,
+        delivered: Boolean(res.delivered),
+      })
+      return { ok: true, matched: true, ...res }
+    } catch (err) {
+      await recordWebhookAudit({
+        outcome: 'rejected',
+        reason: err instanceof CosHttpError ? err.code : 'delivery_error',
+        httpStatus: err instanceof CosHttpError ? err.status : 500,
+        method,
+        path,
+        deskId: desk.id,
+        subscriptionId: sub.id,
+        signatureScheme: ver.scheme,
+        bodyBytes,
+        remoteSummary,
+        uaSummary,
+        deliveryId: ver.deliveryId,
+        matched: true,
+        delivered: false,
+      })
+      throw err
+    }
   }
 
   const dispatchEventToMatchingSubscriptions = async (event, preloadedSubsByDesk = null) => {
@@ -1593,6 +1936,10 @@ export function createCosExtensions(deps) {
     proposeOrCreateSubscription,
     manageSubscription,
     handleInboundWebhook,
+    recordWebhookAudit,
+    getWebhookConfig,
+    setWebhookEnabled,
+    getWebhookAudit,
     dispatchEventToMatchingSubscriptions,
     pollGithubSubscriptions,
     prepareWorkerSharedContext,

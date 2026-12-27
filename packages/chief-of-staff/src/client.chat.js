@@ -64,7 +64,15 @@ window.__ModuleLoader__.load({
       'upsert_loop',
       'toggle_loop',
       'delete_loop',
+      'pr_comment',
+      'pr_approve',
+      'pr_merge',
+      'pr_fix_ci',
     ])
+    const HIGH_RISK_PR_OPS = new Set(['pr_approve', 'pr_merge'])
+    const PR_ACTION_OPS = new Set(['pr_comment', 'pr_approve', 'pr_merge', 'pr_fix_ci'])
+    const PR_SHA_40_RE = /^[0-9a-f]{40}$/i
+    const PR_MERGE_METHODS = new Set(['squash', 'merge', 'rebase'])
     const MAX_ACTION_ITEMS = 8
     const MAX_SUBCALL_DEPTH = 16
     const normalizeSteerBehavior = raw => {
@@ -181,6 +189,7 @@ window.__ModuleLoader__.load({
       const pickedGroups = new Set()
       for (const item of actions) {
         if (rawResults[item.id]?.ok === true || supersededSet.has(item.id)) continue
+        if (HIGH_RISK_PR_OPS.has(item.op)) continue
         const g = groupOf.get(item.id)
         if (g) {
           if (item.recommended === true && !pickedGroups.has(g)) {
@@ -253,6 +262,7 @@ window.__ModuleLoader__.load({
         tv_cos_artifact: 'Submit decision brief',
         tv_cos_worker_inspect: 'Inspect worker',
         tv_cos_desk_send: 'Send desk mail',
+        tv_cos_pr_watch: 'PR Watch',
         tvIn: 'IN',
         tvOut: 'OUT',
         tvIns: 'Inspect',
@@ -377,6 +387,11 @@ window.__ModuleLoader__.load({
         acReadPaths: 'Planned reads',
         acWritePaths: 'Planned edits',
         acBase: 'Requested base',
+        qrLabel: 'Quiet check · No reply needed',
+        qrShow: 'View raw',
+        qrHide: 'Hide raw',
+        qrCopy: 'Copy',
+        qrCopied: 'Copied.',
         acSuggested: 'Suggested tier',
         acTier_risk: 'High risk or broad scope',
         acTier_unclear: 'Scope or acceptance criteria unclear',
@@ -467,8 +482,7 @@ window.__ModuleLoader__.load({
         adConflictDir: 'Another worker uses this directory',
         adForce: 'Ignore unfinished prerequisites',
         adDuplicate: 'Allow another worker on the same task',
-        adNotify: 'Notify on completion',
-        adInbox: 'Report to desk only',
+        adWatchDefault: 'Completion notifications follow desk settings',
         adP_urgent: 'Urgent',
         adP_high: 'High priority',
         adP_medium: 'Medium priority',
@@ -521,8 +535,20 @@ window.__ModuleLoader__.load({
         adO_enabled: 'Enabled',
         adO_paused: 'Paused',
         adO_deleted: 'Loop deleted',
+        adO_commented: 'Comment posted',
+        adO_approved: 'PR approved',
+        adO_merged: 'PR merged',
+        adO_already_merged: 'PR already merged',
         adO_skipped: 'Skipped',
         adO_failed: 'Failed. Check the target and retry.',
+        adPr: 'Pull Request',
+        adPrWriteUnavailable: 'Enable dsh-github-panel write actions to execute.',
+        adPrAccountMismatch: 'Active gh account does not match expected account.',
+        adPrStale: 'PR is closed or head commit changed. Refresh before retrying.',
+        adPrDraft: 'Draft PR cannot be merged.',
+        adPrConflict: 'PR has merge conflicts.',
+        adPrCiFailing: 'PR has failing CI checks.',
+        adPrUnknown: 'PR write result is unknown. Check GitHub before retrying.',
         adRoutine: 'Routine',
         adArtifact: 'Artifact',
         adReviewed: 'I have reviewed the changes',
@@ -566,6 +592,33 @@ window.__ModuleLoader__.load({
         acOp_upsert_loop: 'Loop',
         acOp_toggle_loop: 'Toggle Loop',
         acOp_delete_loop: 'Delete Loop',
+        acOp_pr_comment: 'PR Comment',
+        acOp_pr_approve: 'Approve PR',
+        acOp_pr_merge: 'Merge PR',
+        acOp_pr_fix_ci: 'Fix PR CI',
+        acPrConfirmApprove: 'Confirm Approve',
+        acPrConfirmMerge: 'Confirm Merge',
+        acPrSingleOnly: 'Requires explicit single-click confirmation (excluded from batch execution).',
+        acPrAccount: 'GitHub Account',
+        acPrBranch: 'Branches',
+        acPrSha: 'Head SHA',
+        acPrMethod: 'Merge Method',
+        acPrBody: 'Comment / Review Body',
+        acPrRepo: 'Repository',
+        nyPrQuickT: 'Owner PR Actions (L3)',
+        nyPrFixCi: 'Fix CI',
+        nyPrComment: 'Comment',
+        nyPrApprove: 'Approve',
+        nyPrMerge: 'Merge',
+        nyPrResumeWatch: 'Resume Watch',
+        nyPrConfirmBtn: 'Confirm & Execute',
+        nyPrCancelAct: 'Cancel Action',
+        nyPrBodyPh: 'Enter PR comment or approval note…',
+        nyPrWriteDisabled: 'Enable dsh-github-panel write actions to run Comment, Approve, or Merge.',
+        nyPrHeadMissing: 'Live head SHA unavailable. Refresh PR Watch before Approve/Merge.',
+        nyPrActionOk: 'PR action completed.',
+        nyPrWatchResumed: 'PR Watch resumed.',
+        nyPrConfirmSummary: 'Verify target PR, head commit SHA, and active GitHub account before executing.',
         acLoopReport: 'Report Only',
         acLoopL2: 'L2 Auto',
         acSchPause: 'Pause',
@@ -597,6 +650,13 @@ window.__ModuleLoader__.load({
         acExpAutoBranchDef: 'Auto branch',
         acExpBaseRef: 'base {ref}',
         acExpModel: 'Worker Model',
+        acExpEngine: 'Engine',
+        acExpAcpMode: 'ACP Mode',
+        tvEngines: 'Engines',
+        tvEngine: 'Engine',
+        tvAcpMode: 'ACP Mode',
+        tvAcpDegraded: 'Degraded to DSH',
+        tvAcpPending: '{n} pending approval',
         acExpCfgFast: 'Desk Settings',
         acExpSkills: 'Skills',
         acExpInherited: 'desk default',
@@ -676,6 +736,14 @@ window.__ModuleLoader__.load({
         nySn24h: '24 hours',
         nyUnsnooze: 'Wake',
         nyDismiss: 'Dismiss',
+        evOpen: 'View all evidence',
+        evReq: '{done}/{total} required',
+        evCount: '{n} checks',
+        evImg: '{n} shots',
+        evPatch: '{n} patch',
+        evBrief: '{n} brief',
+        evPr: '{n} PR',
+        evThumbAlt: 'Open screenshot',
         nyOpenBrief: 'Open brief',
         nyOpenPr: 'Open PR',
         nyOpenWork: 'Inspect',
@@ -729,6 +797,7 @@ window.__ModuleLoader__.load({
         tv_cos_artifact: '送审决策稿',
         tv_cos_worker_inspect: '检查工作会话',
         tv_cos_desk_send: '跨席位发信',
+        tv_cos_pr_watch: 'PR 盯梢',
         tvIn: '输入',
         tvOut: '输出',
         tvIns: '查看',
@@ -853,6 +922,11 @@ window.__ModuleLoader__.load({
         acReadPaths: '计划读取',
         acWritePaths: '计划修改',
         acBase: '指定基线',
+        qrLabel: '静默确认 · 无需回复',
+        qrShow: '查看原文',
+        qrHide: '收起',
+        qrCopy: '复制',
+        qrCopied: '已复制。',
         acSuggested: '建议档位',
         acTier_risk: '高风险或跨范围',
         acTier_unclear: '范围或验收条件不明确',
@@ -943,8 +1017,7 @@ window.__ModuleLoader__.load({
         adConflictDir: '同目录已有工作会话',
         adForce: '强制跳过未完成的依赖',
         adDuplicate: '允许重复派发',
-        adNotify: '完成后通知',
-        adInbox: '完成后只回报总控',
+        adWatchDefault: '完成通知跟随席位设置',
         adP_urgent: '紧急',
         adP_high: '高优先级',
         adP_medium: '中优先级',
@@ -997,8 +1070,20 @@ window.__ModuleLoader__.load({
         adO_enabled: '已启用',
         adO_paused: '已暂停',
         adO_deleted: '已删除循环',
+        adO_commented: '已发布评论',
+        adO_approved: '已批准 PR',
+        adO_merged: '已合入 PR',
+        adO_already_merged: 'PR 已合入',
         adO_skipped: '已跳过',
         adO_failed: '执行失败，请核对目标后重试',
+        adPr: 'Pull Request',
+        adPrWriteUnavailable: '请先启用 dsh-github-panel 写操作开关再执行。',
+        adPrAccountMismatch: '当前 gh 登录账号与预期账号不符，已拒绝写入。',
+        adPrStale: 'PR 已关闭或提交已变化，请刷新核对后再试。',
+        adPrDraft: 'Draft PR 不可合入。',
+        adPrConflict: 'PR 存在合并冲突，不可合入。',
+        adPrCiFailing: 'PR 存在失败的 CI 检查，不可合入。',
+        adPrUnknown: 'PR 写入结果未知，请先前往 GitHub 核对再决定是否重试。',
         adRoutine: '巡检模板',
         adArtifact: '作品',
         adReviewed: '已核对变更',
@@ -1042,6 +1127,33 @@ window.__ModuleLoader__.load({
         acOp_upsert_loop: '定时循环',
         acOp_toggle_loop: '启停循环',
         acOp_delete_loop: '删除循环',
+        acOp_pr_comment: '评论 PR',
+        acOp_pr_approve: '批准 PR',
+        acOp_pr_merge: '合入 PR',
+        acOp_pr_fix_ci: '派修 CI',
+        acPrConfirmApprove: '确认批准',
+        acPrConfirmMerge: '确认合入',
+        acPrSingleOnly: '高危写操作需单项显式确认，不参与一键批量执行。',
+        acPrAccount: 'GitHub 账号',
+        acPrBranch: '分支流向',
+        acPrSha: '当前提交 SHA',
+        acPrMethod: '合入方式',
+        acPrBody: '评论 / 审阅正文',
+        acPrRepo: '仓库',
+        nyPrQuickT: '主人 PR 操作（L3 审批）',
+        nyPrFixCi: '一键派修 CI',
+        nyPrComment: '评论',
+        nyPrApprove: '批准',
+        nyPrMerge: '合入',
+        nyPrResumeWatch: '恢复盯梢',
+        nyPrConfirmBtn: '确认并执行',
+        nyPrCancelAct: '取消操作',
+        nyPrBodyPh: '填写 PR 评论或审阅附言…',
+        nyPrWriteDisabled: '需启用 dsh-github-panel 写操作后方可执行评论、批准或合入。',
+        nyPrHeadMissing: '缺少实时 head SHA，请先刷新 PR 盯梢后再批准或合入。',
+        nyPrActionOk: 'PR 操作已执行。',
+        nyPrWatchResumed: 'PR 盯梢已恢复。',
+        nyPrConfirmSummary: '执行前请核对目标仓库、最新提交 SHA 与当前 gh 登录账号。',
         acLoopReport: '只读分诊',
         acLoopL2: 'L2 自动',
         acSchPause: '暂停',
@@ -1073,6 +1185,13 @@ window.__ModuleLoader__.load({
         acExpAutoBranchDef: '自动分支',
         acExpBaseRef: '基线 {ref}',
         acExpModel: 'Worker 模型',
+        acExpEngine: '执行引擎',
+        acExpAcpMode: 'ACP 模式',
+        tvEngines: '可用引擎',
+        tvEngine: '执行引擎',
+        tvAcpMode: 'ACP 模式',
+        tvAcpDegraded: '已降级 DSH',
+        tvAcpPending: '{n} 项待确认',
         acExpCfgFast: '前往席位设置',
         acExpSkills: '技能',
         acExpInherited: '继承席位',
@@ -1152,6 +1271,14 @@ window.__ModuleLoader__.load({
         nySn24h: '24 小时',
         nyUnsnooze: '恢复',
         nyDismiss: '忽略',
+        evOpen: '查看全部证据',
+        evReq: '{done}/{total} 必需证据',
+        evCount: '{n} 项证据',
+        evImg: '{n} 截图',
+        evPatch: '{n} 补丁',
+        evBrief: '{n} 简报',
+        evPr: '{n} PR',
+        evThumbAlt: '查看截图',
         nyOpenBrief: '查看简报',
         nyOpenPr: '打开 PR',
         nyOpenWork: '查看会话',
@@ -1790,6 +1917,7 @@ window.__ModuleLoader__.load({
           ...(reason ? { reason } : {}),
           ...(group ? { group } : {}),
         }
+        const watch = item.watch === 'notify' || item.watch === 'inbox' ? item.watch : undefined
         if (op === 'dispatch') {
           const taskId = cleanRawStr(item.taskId, 128)
           const identifier = cleanRawStr(item.identifier, 64)
@@ -1805,7 +1933,6 @@ window.__ModuleLoader__.load({
           const skills = Array.isArray(item.skills)
             ? item.skills.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()).slice(0, 16)
             : undefined
-          const watch = item.watch === 'notify' ? 'notify' : (item.watch === 'inbox' ? 'inbox' : '')
           actions.push({
             ...base,
             taskId,
@@ -1827,6 +1954,8 @@ window.__ModuleLoader__.load({
             writePaths: item.writePaths,
             recommendedWorkerTier: normalizeWorkerTier(item.recommendedWorkerTier),
             workerTierReason: cleanRawStr(item.workerTierReason, 32),
+            ...(cleanRawStr(item.engine, 64) ? { engine: cleanRawStr(item.engine, 64) } : {}),
+            ...(cleanRawStr(item.acpModeId, 64) ? { acpModeId: cleanRawStr(item.acpModeId, 64) } : {}),
             ...(skills !== undefined ? { skills } : {}),
             ...(rawTier ? { workerTier: rawTier } : {}),
             ...(modelSelection ? { modelSelection } : {}),
@@ -1864,7 +1993,12 @@ window.__ModuleLoader__.load({
         } else if (op === 'run_routine') {
           const routineId = cleanRawStr(item.routineId, 128)
           if (!routineId) return null
-          actions.push({ ...base, routineId })
+          actions.push({
+            ...base,
+            routineId,
+            ...(typeof item.autoStart === 'boolean' ? { autoStart: item.autoStart } : {}),
+            ...(watch ? { watch } : {}),
+          })
         } else if (op === 'open_artifact') {
           const artifactId = item.artifactId
           if (!isArtifactId(artifactId)) return null
@@ -1939,6 +2073,50 @@ window.__ModuleLoader__.load({
           const loopId = cleanRawStr(item.loopId ?? item.key, 48)
           if (!loopId) return null
           actions.push({ ...base, loopId })
+        } else if (PR_ACTION_OPS.has(op)) {
+          const repo = cleanRawStr(item.repo, 160)
+          const number = Number.isInteger(item.number) ? item.number : null
+          if (!repo || !repo.includes('/') || !number || number <= 0) return null
+          const host = cleanRawStr(item.host, 128) || 'github.com'
+          const expectedHeadSha = cleanRawStr(item.expectedHeadSha, 64)
+          const expectedAccount = cleanRawStr(item.expectedAccount, 64)
+          if (op === 'pr_comment') {
+            const body = cleanRawStr(item.body, 8000)
+            if (!body) return null
+            actions.push({ ...base, host, repo, number, body, expectedHeadSha, expectedAccount })
+          } else if (op === 'pr_approve') {
+            if (!PR_SHA_40_RE.test(expectedHeadSha)) return null
+            actions.push({ ...base, host, repo, number, expectedHeadSha, expectedAccount, body: cleanRawStr(item.body, 4000), explicitSingleClickOnly: true })
+          } else if (op === 'pr_merge') {
+            const mergeMethod = cleanRawStr(item.mergeMethod, 16).toLowerCase()
+            if (!PR_MERGE_METHODS.has(mergeMethod) || !PR_SHA_40_RE.test(expectedHeadSha)) return null
+            actions.push({
+              ...base,
+              host,
+              repo,
+              number,
+              mergeMethod,
+              expectedHeadSha,
+              expectedAccount,
+              commitTitle: cleanRawStr(item.commitTitle, 256),
+              commitMessage: cleanRawStr(item.commitMessage, 4000),
+              explicitSingleClickOnly: true,
+            })
+          } else {
+            actions.push({
+              ...base,
+              host,
+              repo,
+              number,
+              expectedHeadSha,
+              projectId: cleanRawStr(item.projectId ?? item.project, 128),
+              taskId: cleanRawStr(item.taskId, 128),
+              engine: cleanRawStr(item.engine, 64),
+              acpModeId: cleanRawStr(item.acpModeId, 64),
+              useWorktree: typeof item.useWorktree === 'boolean' ? item.useWorktree : true,
+              brief: cleanRawStr(item.brief ?? item.prompt, 4000),
+            })
+          }
         }
       }
       return { deskId, actions }
@@ -1948,10 +2126,11 @@ window.__ModuleLoader__.load({
       'id', 'op', 'label', 'reason', 'group', 'taskId', 'identifier', 'title', 'name', 'stage', 'statusId',
       'sessionId', 'routineId', 'artifactId', 'scheduleId', 'key', 'scheduleKey', 'loopId', 'mode',
       'cron', 'timeZone', 'projectId', 'project', 'cwd', 'branchName', 'baseRef', 'priority', 'watch',
-      'workerTier', 'recommendedWorkerTier', 'roleId', 'message', 'behavior', 'handoffNote',
+      'workerTier', 'recommendedWorkerTier', 'engine', 'acpModeId', 'roleId', 'message', 'behavior', 'handoffNote',
+      'host', 'repo', 'expectedHeadSha', 'expectedAccount', 'mergeMethod', 'body', 'commitTitle',
     ])
     const STREAM_BOOL_FIELDS = new Set([
-      'recommended', 'useWorktree', 'active', 'enabled', 'requireWorktree', 'force', 'allowDuplicate',
+      'recommended', 'useWorktree', 'autoStart', 'active', 'enabled', 'requireWorktree', 'force', 'allowDuplicate',
     ])
 
     const readJsonString = (src, start) => {
@@ -2012,6 +2191,7 @@ window.__ModuleLoader__.load({
         statusId: cleanRawStr(raw.statusId, 128),
         sessionId: cleanRawStr(raw.sessionId, 128),
         routineId: cleanRawStr(raw.routineId, 128),
+        ...(typeof raw.autoStart === 'boolean' ? { autoStart: raw.autoStart } : {}),
         artifactId: isArtifactId(raw.artifactId) ? raw.artifactId : '',
         scheduleId: cleanRawStr(raw.scheduleId, 128),
         key: cleanRawStr(raw.key ?? raw.scheduleKey, 64),
@@ -2025,6 +2205,8 @@ window.__ModuleLoader__.load({
         ...(skills !== undefined ? { skills } : {}),
         workerTier: normalizeWorkerTier(raw.workerTier),
         recommendedWorkerTier: normalizeWorkerTier(raw.recommendedWorkerTier),
+        ...(cleanRawStr(raw.engine, 64) ? { engine: cleanRawStr(raw.engine, 64) } : {}),
+        ...(cleanRawStr(raw.acpModeId, 64) ? { acpModeId: cleanRawStr(raw.acpModeId, 64) } : {}),
         roleId: cleanRawStr(raw.roleId, 128),
         ...(normalizeModelSel(raw.modelSelection) ? { modelSelection: normalizeModelSel(raw.modelSelection) } : {}),
         ...(typeof raw.active === 'boolean' ? { active: raw.active } : {}),
@@ -2203,6 +2385,7 @@ window.__ModuleLoader__.load({
         findViewBySession,
         refresh, loadModelCatalog, openSession, openArtifact, openBoard, openBoardTask, openBoardRoutine, openDeskPanel,
         openDeskChat, triggerShift, triggerRetro, dismissRetro, togglePauseDesk, runTaskAction, registerChatLocale, bindChatLocale,
+        openEvidenceGallery, openEvidenceLightbox,
       } = api
 
       const FOLD_LIMIT = 5
@@ -2401,6 +2584,32 @@ window.__ModuleLoader__.load({
         return raw || ct('wtWsDef')
       }
 
+      const dispatchEngineBadgeOf = (item, desk, result, availableEngines) => {
+        const providers = Array.isArray(availableEngines?.acpProviders) ? availableEngines.acpProviders : []
+        const labelFor = rawId => {
+          const clean = String(rawId || '').trim()
+          if (!clean || clean.toLowerCase() === 'dsh') return ''
+          const bare = clean.replace(/^acp[:-]/i, '')
+          const found = providers.find(p =>
+            p.id.toLowerCase() === bare.toLowerCase()
+            || p.route?.toLowerCase() === clean.toLowerCase()
+            || p.label?.toLowerCase() === clean.toLowerCase(),
+          )
+          return found?.label || bare
+        }
+        const ok = result?.ok === true
+        const rawEng = ok
+          ? (result.acpProviderId || (result.engine && result.engine !== 'dsh' ? result.engine : ''))
+          : (item?.engine || (item?.modelSelection?.provider?.startsWith('acp-') ? item.modelSelection.provider : '') || (!item?.modelSelection && desk?.dispatchDefaults?.defaultEngine && desk.dispatchDefaults.defaultEngine !== 'dsh' ? desk.dispatchDefaults.defaultEngine : ''))
+        if (!rawEng || String(rawEng).trim().toLowerCase() === 'dsh') return null
+        const label = labelFor(rawEng)
+        if (!label) return null
+        const modeId = ok
+          ? (result.acpModeId || '')
+          : (item?.acpModeId || (!item?.engine && !item?.modelSelection ? desk?.dispatchDefaults?.defaultAcpModeId || '' : ''))
+        return { label, modeId }
+      }
+
       const dispatchModelInfo = (item, desk, result, pending, catalog) => {
         const { tier, modelSelection, fallback } = pending ? resolveClientDispatchTier(item, desk) : {
           tier: normalizeResolvedTier(result?.workerTier),
@@ -2507,6 +2716,7 @@ window.__ModuleLoader__.load({
       }
 
       const actionKind = it => {
+        if (PR_ACTION_OPS.has(it.op)) return 'Pr'
         if (it.op === 'steer') return 'Worker'
         if (it.op === 'run_routine') return 'Routine'
         if (it.op === 'open_artifact') return 'Artifact'
@@ -2532,6 +2742,13 @@ window.__ModuleLoader__.load({
       const actionError = code => ({
         missing: ct('adMissing'), unavailable: ct('adUnavailable'), forbidden: ct('adForbidden'),
         desk_missing: ct('adDeskMissing'), conflict: ct('adConflict'), changed: ct('adChanged'),
+        github_write_unavailable: ct('adPrWriteUnavailable'),
+        account_mismatch: ct('adPrAccountMismatch'),
+        stale: ct('adPrStale'),
+        pr_draft: ct('adPrDraft'),
+        pr_conflict: ct('adPrConflict'),
+        ci_failing: ct('adPrCiFailing'),
+        unknown: ct('adPrUnknown'),
       })[code] || ct('adO_failed')
       const launchWarning = result => result?.bookkeepingPending ? ct('acPendingRecord')
         : result?.code === 'dispatch_precondition_failed' ? parts(ct('acPrecondition'), result.taskId &&
@@ -2544,10 +2761,11 @@ window.__ModuleLoader__.load({
       }
       const actionState = enabled => typeof enabled === 'boolean' ? ct(enabled ? 'adOn' : 'adOff') : ''
       const actionMode = mode => mode === 'autonomy_l2' ? ct('acLoopL2') : mode === 'report_only' ? ct('acLoopReport') : ''
-      const actionFlags = it => parts(
+      const watchLabel = watch => ct(watch === 'notify' ? 'tvNotify' : watch === 'inbox' ? 'tvInboxOnly' : 'adWatchDefault')
+      const actionFlags = (it, watch) => parts(
         it.force && ct('adForce'), it.allowDuplicate && ct('adDuplicate'),
         !it.taskId && !it.identifier && trLookup(ct, 'adP_', it.priority),
-        it.watch === 'notify' ? ct('adNotify') : it.watch === 'inbox' ? ct('adInbox') : '',
+        watchLabel(it.watch || watch),
       )
       const actionTime = (raw, kind, zone) => {
         if (!raw) return ''
@@ -2686,6 +2904,21 @@ window.__ModuleLoader__.load({
       }
 
       const actionSummary = (it, d, tr, intent) => {
+        if (PR_ACTION_OPS.has(it.op)) {
+          const repoRef = d.repo || it.repo ? `${d.repo || it.repo}#${d.prNumber || it.number || ''}` : ''
+          const branchFlow = d.headRefName && d.baseRefName ? `${d.headRefName} → ${d.baseRefName}` : ''
+          const shaShort = (d.headSha || it.expectedHeadSha || '').slice(0, 7)
+          const account = d.viewerLogin || d.expectedAccount || it.expectedAccount
+          const method = it.op === 'pr_merge' ? (d.mergeMethod || it.mergeMethod || '') : ''
+          return parts(
+            repoRef,
+            branchFlow,
+            shaShort,
+            method && method.toUpperCase(),
+            account && `@${account}`,
+            intent && it.op === 'pr_fix_ci' && (it.engine || ''),
+          )
+        }
         const project = d.projectName
         if (it.op === 'set_stage' || it.op === 'mark_done') {
           const from = stageLabel(tr, d.stageName)
@@ -2701,7 +2934,7 @@ window.__ModuleLoader__.load({
             actionText(d.workspaceName), isolated && actionText(d.branchName),
             actionText(d.roleId || (intent && it.roleId)),
             isolated && actionText(d.baseRef) && tf(ct, 'acExpBaseRef', { ref: actionText(d.baseRef) }),
-            intent && d.workspaceConflict && ct('adConflictDir'), intent && actionFlags(it))
+            intent && d.workspaceConflict && ct('adConflictDir'), intent && actionFlags(it, d.watch))
         }
         if (it.op === 'steer') {
           return parts(project, d.id && actionValue('SessionCode', shortSid(d.id)),
@@ -2709,7 +2942,11 @@ window.__ModuleLoader__.load({
             intent && it.behavior === 'interrupt' && ct(it.message ? 'adAndSend' : 'acSteerPureAbort'))
         }
         if (it.op === 'shift') return intent ? parts(change(d.deskName || d.title, ct('adNewSession')), ct(it.handoffNote ? 'adWithNote' : 'adWithoutNote')) : ''
-        if (it.op === 'run_routine') return parts(project, intent && typeof d.autoStart === 'boolean' && ct(d.autoStart ? 'adAuto' : 'adNoAuto'))
+        if (it.op === 'run_routine') {
+          const autoStart = it.autoStart ?? d.autoStart
+          if (!intent || (it.partial && autoStart == null)) return project
+          return parts(project, ct(autoStart ? 'adAuto' : 'adNoAuto'), autoStart && watchLabel(it.watch || d.watch))
+        }
         if (it.op === 'open_artifact') return trLookup(ct, 'adS_', d.state) || actionText(d.state)
         const save = it.op.startsWith('upsert_')
         const remove = it.op === 'delete_loop'
@@ -3031,6 +3268,37 @@ window.__ModuleLoader__.load({
         return index
       }
 
+      function QuietReplyPill({ rawText }) {
+        useLocaleRev()
+        const [open, setOpen] = React.useState(false)
+        return h('div', {
+          className: 'cos-qr',
+          'data-cos-quiet-reply': open ? 'expanded' : 'collapsed',
+        },
+        h('button', {
+          type: 'button',
+          className: 'cos-qr-pill',
+          'aria-expanded': open,
+          onClick: () => setOpen(v => !v),
+        },
+        h('span', { className: 'cos-qr-dot', 'aria-hidden': true }),
+        h('span', { className: 'cos-qr-lb' }, ct('qrLabel')),
+        h('span', { className: 'cos-qr-sep', 'aria-hidden': true }, '·'),
+        h('span', { className: 'cos-qr-act' }, ct(open ? 'qrHide' : 'qrShow')),
+        isComp(IconChevronRightOutlineRegular)
+          ? h('span', { className: `cos-qr-ch${open ? ' is-o' : ''}`, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: 12 }))
+          : null),
+        open ? h('div', { className: 'cos-qr-body', 'data-cos-quiet-reply-raw': '' },
+          h('pre', { className: 'cos-qr-raw' }, rawText),
+          h('button', {
+            type: 'button',
+            className: 'cos-qr-cp',
+            onClick: async () => {
+              if (await copyIdText(rawText)) toastOk(ct('qrCopied'))
+            },
+          }, ct('qrCopy'))) : null)
+      }
+
       function TurnReceiptCard({ turn, sessionId, useChat, t: stT }) {
         useLocaleRev()
         const tr = stT ?? t
@@ -3324,6 +3592,11 @@ window.__ModuleLoader__.load({
 
         if (toolName === 'cos_dispatch') {
           const launch = pendingDispatch ? a : p
+          const engineBadge = dispatchEngineBadgeOf(a, deskCtx, pendingDispatch ? null : p, getSnap()?.availableEngines)
+          if (engineBadge || p?.acpDegraded) {
+            add(ct('tvEngine'), parts(engineBadge?.label || p?.engine, p?.acpDegraded && ct('tvAcpDegraded')))
+          }
+          add(ct('tvAcpMode'), p?.acpModeId || a.acpModeId)
           const model = dispatchModelInfo(a, deskCtx, p, pendingDispatch, modelCatalog)
           if (model) add(ct('tvModel'), model.label, { title: model.title })
           add(ct('tvCwd'), p?.remoteCwd || p?.cwd, { mono: true })
@@ -3334,7 +3607,8 @@ window.__ModuleLoader__.load({
           )
           add(ct('tvExecTarget'), execActual)
           if (p?.executionWarning?.message) add(ct('tvExecWarn'), p.executionWarning.message, { multiline: true })
-          add(ct('tvWatch'), ct((p?.watch || a.watch) === 'notify' ? 'tvNotify' : 'tvInboxOnly'))
+          const watch = p?.watch || a.watch || (pendingDispatch && deskCtx?.dispatchDefaults?.watch)
+          add(ct('tvWatch'), watchLabel(watch))
           if (typeof launch?.useWorktree === 'boolean') add(ct('tvWt'), launch.useWorktree
             ? parts(ct('acExpWtIso'), launch.branchName, launch.baseRef && tf(ct, 'acExpBaseRef', { ref: launch.baseRef }))
             : ct('acExpWtMain'))
@@ -3382,6 +3656,15 @@ window.__ModuleLoader__.load({
             ].filter(Boolean)
             add(ct('tvRadar'), counts.length > 0 ? counts.join(' · ') : ct('ntClear'))
           }
+          if (p?.availableEngines) {
+            const engNames = [
+              p.availableEngines.dshAvailable !== false ? 'DSH' : '',
+              ...(Array.isArray(p.availableEngines.acpProviders)
+                ? p.availableEngines.acpProviders.map(ep => ep.label || ep.id)
+                : []),
+            ].filter(Boolean)
+            if (engNames.length > 0) add(ct('tvEngines'), engNames.join(' · '))
+          }
           if (p?.wiki?.pages) {
             add(ct('tvWiki'), tf(tr, 'wikiN', { n: p.wiki.pages.length }), p?.desk?.id ? { onClick: () => openDeskPanel(p.desk.id, null, 'wiki') } : {})
           }
@@ -3423,6 +3706,7 @@ window.__ModuleLoader__.load({
           const stateText = [
             stateLabel(p?.runtime?.state || p?.display?.state),
             p?.acp?.state ? `ACP: ${stateLabel(p.acp.state) || p.acp.state}` : '',
+            p?.acp?.pendingInteractions?.length ? tf(ct, 'tvAcpPending', { n: p.acp.pendingInteractions.length }) : '',
             p?.acp?.lastError || p?.acp?.lastTurnError ? tr('rs_error') : '',
           ].filter(Boolean).join(' · ')
           add(ct('tvState'), stateText, { tone: (p?.acp?.lastError || p?.acp?.lastTurnError) ? 'error' : '' })
@@ -3457,6 +3741,14 @@ window.__ModuleLoader__.load({
             add(ct('tvWiki'), name || ct('tvPage'), fromDeskId ? { onClick: () => openDeskPanel(fromDeskId, null, 'wiki', page) } : {})
           }
           add(ct('tvBody'), a.body, { multiline: true })
+        } else if (toolName === 'cos_pr_watch') {
+          add(ct('tvAction'), a.action)
+          add(ct('acPrRepo'), p?.watch ? `${p.watch.repo}#${p.watch.number}` : (a.repo ? `${a.repo}${a.number ? `#${a.number}` : ''}` : a.url))
+          if (p?.watch) {
+            add(ct('tvState'), parts(p.watch.state, p.watch.pauseReason, p.watch.autoHealMode))
+            if (p.watch.lastKnownHeadSha) add(ct('acPrSha'), p.watch.lastKnownHeadSha.slice(0, 7), { mono: true })
+          }
+          if (Array.isArray(p?.watches)) add(ct('tvRadar'), String(p.watches.length))
         }
 
         const recentEvents = toolName === 'cos_worker_inspect' && Array.isArray(p?.recentEvents)
@@ -3569,7 +3861,8 @@ window.__ModuleLoader__.load({
             h(CosToolExpandedBody, { toolName, st, args, payload, text, inText, outText, inspect, sessionId, t: tr })) : null))
       }
 
-      const actionReference = it => it.identifier || it.taskId || it.sessionId || it.routineId || it.artifactId || it.loopId || it.scheduleId || it.key || ''
+      const actionReference = it => (PR_ACTION_OPS.has(it.op) && it.repo && it.number ? `${it.repo}#${it.number}` : '')
+        || it.identifier || it.taskId || it.sessionId || it.routineId || it.artifactId || it.loopId || it.scheduleId || it.key || ''
       const actionOutcome = (it, snapshot, res) => {
         if (res?.ok !== true) return ''
         if (isInterrupt(it)) return steerOutcome({ ...res, behavior: it.behavior })
@@ -3622,7 +3915,8 @@ window.__ModuleLoader__.load({
         const now = current && parts(actionText(current.title), current.identifier, actionSummary(it, current, tr, !ok && !skipped))
         const changed = !code && current && first && (
           ['id', 'taskId', 'deskId', 'projectId', 'title', 'statusId', 'targetStatusId', 'enabled', 'targetEnabled', 'isNew',
-            'useWorktree', 'workspaceName', 'workspaceConflict', 'branchName', 'baseRef', 'scheduleId', 'loopId', 'mode', 'timing', 'timezone']
+            'useWorktree', 'workspaceName', 'workspaceConflict', 'branchName', 'baseRef', 'scheduleId', 'loopId', 'mode', 'timing', 'timezone',
+            'headSha', 'viewerLogin', 'expectedAccount', 'state', 'isDraft', 'mergeMethod']
             .some(key => first[key] !== current[key]))
         const showCurrent = now && (failed || (ok && (!historic ||
           ['title', 'identifier', 'stageName', 'enabled', 'projectName', 'mode', 'timing'].some(key =>
@@ -3722,6 +4016,7 @@ window.__ModuleLoader__.load({
           const out = []
           const seenGroups = new Set()
           for (const a of runnableActions) {
+            if (HIGH_RISK_PR_OPS.has(a.op)) continue
             if (!baseSet.has(a.id)) continue
             const g = groupInfo.groupOf.get(a.id)
             if (g) {
@@ -3737,6 +4032,7 @@ window.__ModuleLoader__.load({
           const out = []
           const seenGroups = new Set()
           for (const a of runnableActions) {
+            if (HIGH_RISK_PR_OPS.has(a.op)) continue
             if (a.recommended !== true) continue
             const g = groupInfo.groupOf.get(a.id)
             if (g) {
@@ -3750,6 +4046,7 @@ window.__ModuleLoader__.load({
         const selectAllTargetIds = React.useMemo(() => {
           const currentGroupChoice = new Map()
           for (const a of runnableActions) {
+            if (HIGH_RISK_PR_OPS.has(a.op)) continue
             const g = groupInfo.groupOf.get(a.id)
             if (g && effectiveSelectedSet.has(a.id) && !currentGroupChoice.has(g)) {
               currentGroupChoice.set(g, a.id)
@@ -3757,6 +4054,7 @@ window.__ModuleLoader__.load({
           }
           const groupPick = new Map(currentGroupChoice)
           for (const a of runnableActions) {
+            if (HIGH_RISK_PR_OPS.has(a.op)) continue
             const g = groupInfo.groupOf.get(a.id)
             if (!g || currentGroupChoice.has(g)) continue
             if (!groupPick.has(g)) {
@@ -3769,6 +4067,7 @@ window.__ModuleLoader__.load({
           }
           const out = []
           for (const a of runnableActions) {
+            if (HIGH_RISK_PR_OPS.has(a.op)) continue
             const g = groupInfo.groupOf.get(a.id)
             if (!g || groupPick.get(g) === a.id) out.push(a.id)
           }
@@ -3841,9 +4140,12 @@ window.__ModuleLoader__.load({
           ? decision.data.runningBatchDone
           : (serverRunningItemIds !== null ? Math.max(0, batchTotal - serverRunningItemIds.length) : 0)
         const canInteract = !isDismissed && runnableCount > 0 && (phase === undefined || phase === 'partial' || phase === 'failed')
-        const showSelectionUi = totalCount > 1 && (runnableCount > 1 || Boolean(check)) && canInteract
+        const showSelectionUi = totalCount > 1 && (runnableCount > 1 || Boolean(check)) && canInteract && runnableActions.some(a => !HIGH_RISK_PR_OPS.has(a.op))
         const showFooter = !unconfirmed && (canInteract || isRunning)
-        const activeTargetIds = showSelectionUi ? effectiveSelectedIds : runnableActions.map(a => a.id)
+        const batchRunnable = runnableActions.filter(a => !HIGH_RISK_PR_OPS.has(a.op))
+        const activeTargetIds = showSelectionUi
+          ? effectiveSelectedIds
+          : (batchRunnable.length > 0 ? batchRunnable.map(a => a.id) : EMPTY_ARR)
         const firstQueuedId = activeBatchIds[0] || ''
         const executable = activeTargetIds.length > 0 && activeTargetIds.every(canExecute)
         const skippedCount = totalCount - completedCount - runnableCount
@@ -4046,6 +4348,11 @@ window.__ModuleLoader__.load({
               : effWt === false ? parts(ct('acExpWtMain'), d.workspaceName) : ct('adNotRecorded')
             add(ct('acExpWt'), wtVal)
             add(ct('acRole'), res?.ok ? res.roleId || (it.roleId && ct('adNotRecorded')) : d.roleId || it.roleId)
+            const expEngBadge = dispatchEngineBadgeOf(it, deskCtx.desk, res?.ok ? res : null, getSnap()?.availableEngines)
+            if (expEngBadge || res?.acpDegraded) {
+              add(ct('acExpEngine'), parts(expEngBadge?.label || res?.engine, res?.acpDegraded && ct('tvAcpDegraded')))
+            }
+            if (expEngBadge?.modeId) add(ct('acExpAcpMode'), expEngBadge.modeId, null, true)
             add(ct('acSuggested'), suggestedTier(res?.ok ? res : it))
             add(ct('acRequested'), parts(res?.requestedRoleId, formatModelFull(res?.requestedModelSelection)))
             if (res?.requestedBaseRef && res.requestedBaseRef !== res.baseRef) add(ct('acBase'), res.requestedBaseRef)
@@ -4074,7 +4381,7 @@ window.__ModuleLoader__.load({
                 : `${effSkills.join(', ')} (${ct('acExpInherited')})`
               rows.push({ label: ct('acExpSkills'), value: skillsVal, mono: true })
             }
-            add(ct('acExpFlags'), actionFlags(it))
+            add(ct('acExpFlags'), actionFlags(it, res?.watch || d.watch))
             if (it.description) blocks.push({ label: ct('acExpDesc'), text: it.description })
             if (it.brief) blocks.push({ label: ct('tvBrief'), text: it.brief })
           } else if (it.op === 'steer') {
@@ -4107,6 +4414,17 @@ window.__ModuleLoader__.load({
               rows.push({ label: ct('acExpActive'), value: ct(it.enabled ? 'acSchResume' : 'acSchPause') })
             }
             if (it.playbookContent) blocks.push({ label: ct('acExpPlaybook'), text: it.playbookContent })
+          } else if (PR_ACTION_OPS.has(it.op)) {
+            add(ct('acPrRepo'), `${d.repo || it.repo}#${d.prNumber || it.number}`, null, true)
+            if (d.headRefName && d.baseRefName) add(ct('acPrBranch'), `${d.headRefName} → ${d.baseRefName}`, null, true)
+            if (d.headSha || it.expectedHeadSha) add(ct('acPrSha'), (d.headSha || it.expectedHeadSha).slice(0, 12), null, true)
+            if (it.op === 'pr_merge') add(ct('acPrMethod'), (d.mergeMethod || it.mergeMethod || '').toUpperCase(), null, true)
+            if (d.viewerLogin || d.expectedAccount || it.expectedAccount) {
+              add(ct('acPrAccount'), `@${d.viewerLogin || d.expectedAccount || it.expectedAccount}`, null, true)
+            }
+            if (it.body) blocks.push({ label: ct('acPrBody'), text: it.body })
+            if (it.commitMessage) blocks.push({ label: ct('acExpDesc'), text: it.commitMessage })
+            if (it.brief) blocks.push({ label: ct('tvBrief'), text: it.brief })
           }
           return rows.length > 0 || blocks.length > 0 ? { rows, blocks } : null
         }
@@ -4191,11 +4509,14 @@ window.__ModuleLoader__.load({
               const record = lookup.card?.items?.[it.id]
               const plan = it.op === 'dispatch' && record?.recommendedWorkerTier
                 ? { ...it, recommendedWorkerTier: record.recommendedWorkerTier, workerTierReason: record.workerTierReason } : it
+              const engineBadge = it.op === 'dispatch' && !superseded && !isDismissed
+                ? dispatchEngineBadgeOf(plan, deskCtx.desk, ok ? res : null, getSnap()?.availableEngines)
+                : null
               const resolvedTier = it.op !== 'dispatch' || superseded || isDismissed ? null
                 : ok ? dispatchModelInfo(it, null, res, false, null)
                   : deskCtx.desk || it.modelSelection ? resolveClientDispatchTier(plan, deskCtx, res, tierOverrides[it.id]) : null
               const canToggleTier = Boolean(
-                resolvedTier && !ok && !superseded && !isThisRunning && !isQueued && canInteract && !isRunning && !it.modelSelection && hasFastTier,
+                resolvedTier && !engineBadge && !ok && !superseded && !isThisRunning && !isQueued && canInteract && !isRunning && !it.modelSelection && hasFastTier,
               )
               const expandedData = buildExpandedData(plan, res, resolvedTier, view)
               const isExpanded = Boolean(expandedData && expandedSet?.has(it.id))
@@ -4211,37 +4532,43 @@ window.__ModuleLoader__.load({
                     : view.taskId && it.op !== 'open_artifact'
                       ? mkLinkBtn(tr('opBd'), () => openBoardTask({ taskId: view.taskId }, sessionId))
                       : null
-              const tierStrip = resolvedTier
+              const tierStrip = (engineBadge || resolvedTier)
                 ? h('div', { className: 'cos-ac-tm' },
-                  ok ? h('span', { className: 'cos-ac-md', title: resolvedTier.title }, resolvedTier.label)
-                    : canToggleTier
-                    ? wrapTip(ct('wtSwitchTip'), h('button', {
-                        type: 'button',
-                        className: `cos-ac-tg${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`,
-                        'aria-pressed': resolvedTier.tier === 'fast',
-                        'aria-label': ct('wtSwitchTip'),
-                        'data-cos-tier-toggle': it.id,
-                        onClick: e => {
-                          e.stopPropagation()
-                          const nextTier = resolvedTier.tier === 'fast' ? 'default' : 'fast'
-                          setTierState(prev => ({
-                            cardId: cardIdKey,
-                            map: { ...(prev && prev.cardId === cardIdKey ? prev.map : {}), [it.id]: nextTier },
-                          }))
+                  engineBadge
+                    ? h(Tag, { tone: 'outline', className: 'cos-ac-eng' }, parts(engineBadge.label, engineBadge.modeId))
+                    : null,
+                  resolvedTier && (!engineBadge || ok)
+                    ? (ok ? h('span', { className: 'cos-ac-md', title: resolvedTier.title }, resolvedTier.label)
+                      : canToggleTier
+                      ? wrapTip(ct('wtSwitchTip'), h('button', {
+                          type: 'button',
+                          className: `cos-ac-tg${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`,
+                          'aria-pressed': resolvedTier.tier === 'fast',
+                          'aria-label': ct('wtSwitchTip'),
+                          'data-cos-tier-toggle': it.id,
+                          onClick: e => {
+                            e.stopPropagation()
+                            const nextTier = resolvedTier.tier === 'fast' ? 'default' : 'fast'
+                            setTierState(prev => ({
+                              cardId: cardIdKey,
+                              map: { ...(prev && prev.cardId === cardIdKey ? prev.map : {}), [it.id]: nextTier },
+                            }))
+                          },
                         },
-                      },
-                      h('span', { className: `cos-ac-tgo${resolvedTier.tier !== 'fast' ? ' is-on' : ''}` }, ct('wtDefault')),
-                      h('span', { className: `cos-ac-tgo${resolvedTier.tier === 'fast' ? ' is-on' : ''}` }, ct('wtFast'))), 'top')
-                    : h('span', {
-                        className: `cos-ac-tb${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`,
-                        title: resolvedTier.fallback ? ct('wtFallback') : undefined,
-                      }, `${tierLabelOf(resolvedTier.tier)}${resolvedTier.fallback ? ` (${ct('wtFbTag')})` : ''}`),
-                  !ok && h('span', {
+                        h('span', { className: `cos-ac-tgo${resolvedTier.tier !== 'fast' ? ' is-on' : ''}` }, ct('wtDefault')),
+                        h('span', { className: `cos-ac-tgo${resolvedTier.tier === 'fast' ? ' is-on' : ''}` }, ct('wtFast'))), 'top')
+                      : h('span', {
+                          className: `cos-ac-tb${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`,
+                          title: resolvedTier.fallback ? ct('wtFallback') : undefined,
+                        }, `${tierLabelOf(resolvedTier.tier)}${resolvedTier.fallback ? ` (${ct('wtFbTag')})` : ''}`))
+                    : null,
+                  !ok && resolvedTier && !engineBadge && h('span', {
                     className: 'cos-ac-md',
                     title: modelTitleOf(resolvedTier.modelSelection, resolvedTier.fallback),
                   }, modelLabelOf(resolvedTier.modelSelection, modelCatalog)))
                 : null
-              const selectionCtrl = showSelectionUi
+              const isHighRiskPr = HIGH_RISK_PR_OPS.has(it.op)
+              const selectionCtrl = showSelectionUi && !isHighRiskPr
                 ? (effectiveGroup
                   ? (() => {
                     const checked = ok || isSelected
@@ -4322,6 +4649,22 @@ window.__ModuleLoader__.load({
                           stop.queueCount > 0 && !stop.token && tf(ct, 'acQueueLocked', { n: stop.queueCount }))) : null,
                       failed ? h('span', { className: 'cos-ac-ie', role: 'alert' },
                         isInterrupt(it) && (res.stopStatus || res.sendStatus) ? steerOutcome({ ...res, behavior: it.behavior }) : view.failedReason) : null,
+                      canInteract && isHighRiskPr && !ok && !superseded ? h('div', { className: 'cos-ac-pr-box' },
+                        h('div', { className: 'cos-ac-pr-meta' },
+                          h('span', { className: 'cos-ac-pr-code' }, `${view.source.repo || it.repo}#${view.source.prNumber || it.number}`),
+                          view.source.headRefName && view.source.baseRefName ? h('span', { className: 'cos-ac-pr-code' }, `${view.source.headRefName} → ${view.source.baseRefName}`) : null,
+                          (view.source.headSha || it.expectedHeadSha) ? h('span', { className: 'cos-ac-pr-code' }, (view.source.headSha || it.expectedHeadSha).slice(0, 7)) : null,
+                          it.op === 'pr_merge' && it.mergeMethod ? h(Tag, { tone: 'warning', size: 'sm' }, it.mergeMethod.toUpperCase()) : null,
+                          (view.source.viewerLogin || view.source.expectedAccount || it.expectedAccount) ? h('span', { className: 'cos-ac-pr-code' }, `@${view.source.viewerLogin || view.source.expectedAccount || it.expectedAccount}`) : null),
+                        h('div', { className: 'cos-ac-pr-foot' },
+                          h('span', { className: 'cos-ac-pr-hint' }, ct('acPrSingleOnly')),
+                          h(Button, {
+                            size: 'sm',
+                            variant: 'primary',
+                            className: it.op === 'pr_merge' ? 'cos-ac-pr-merge-btn' : undefined,
+                            disabled: isRunning || !canExecute(it.id),
+                            onClick: () => void runVerb('execute_item', { itemId: it.id }, it),
+                          }, it.op === 'pr_merge' ? ct('acPrConfirmMerge') : ct('acPrConfirmApprove')))) : null,
                       canInteract && needsReview(it.id) ? h('div', { className: 'cos-ac-review' },
                         failed ? null : h('span', null, ct('adChanged')),
                         h(Button, {
@@ -4382,7 +4725,7 @@ window.__ModuleLoader__.load({
                   size: 'sm', variant: 'ghost', disabled: isRunning,
                   onClick: () => void runVerb('dismiss'),
                 }, pending === 'dismiss' ? ct('acWorking') : ct('acDismiss')),
-                h(Button, {
+                activeTargetIds.length > 0 ? h(Button, {
                   size: 'sm', variant: 'primary',
                   disabled: isRunning || !executable,
                   onClick: () => void runVerb('execute', buildExecutePayload(activeTargetIds), null, activeTargetIds),
@@ -4390,7 +4733,7 @@ window.__ModuleLoader__.load({
                   ? h(React.Fragment, null,
                     h(StateDot, { state: 'ongoing', size: 12 }),
                     batchTotal > 1 ? tf(ct, 'acRunningBtn', { done: batchDone, total: batchTotal }) : ct('acWorking'))
-                  : primaryLabel))) : null))
+                  : primaryLabel) : null)) : null))
       }
 
       function CosActionCardStreamingBody({ code, draft, summary, t: stT }) {
@@ -4429,7 +4772,10 @@ window.__ModuleLoader__.load({
                 const view = actionPresentation(it, deskCtx, tr, { streaming: true })
                 const opLabel = formatActionOpLabel(it)
                 const groupHintText = actionGroup(groupInfo, groupInfo.groupOf.get(it.id))
-                const resolvedTier = it.op === 'dispatch' && (deskCtx.desk || it.modelSelection)
+                const streamEngineBadge = it.op === 'dispatch'
+                  ? dispatchEngineBadgeOf(it, deskCtx.desk, null, getSnap()?.availableEngines)
+                  : null
+                const resolvedTier = it.op === 'dispatch' && !streamEngineBadge && (deskCtx.desk || it.modelSelection)
                   ? resolveClientDispatchTier(it, deskCtx) : null
                 return h('li', {
                   key: it.id || `s-${idx}`,
@@ -4443,9 +4789,12 @@ window.__ModuleLoader__.load({
                           h('span', { className: 'cos-ac-il' }, view.label), view.number ? h('span', { className: 'cos-ac-number' }, view.number) : null,
                           it.recommended === true ? h(Tag, { tone: 'info', className: 'cos-ac-rec' }, ct('acRec')) : null,
                           groupHintText ? h('span', { className: 'cos-ac-grp' }, groupHintText) : null),
-                        resolvedTier ? h('div', { className: 'cos-ac-tm' },
-                          h('span', { className: `cos-ac-tb${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`, title: resolvedTier.fallback ? ct('wtFallback') : undefined }, `${tierLabelOf(resolvedTier.tier)}${resolvedTier.fallback ? ` (${ct('wtFbTag')})` : ''}`),
-                          h('span', { className: 'cos-ac-md', title: modelTitleOf(resolvedTier.modelSelection, resolvedTier.fallback) }, modelLabelOf(resolvedTier.modelSelection, modelCatalog))) : null,
+                        streamEngineBadge
+                          ? h('div', { className: 'cos-ac-tm' },
+                              h(Tag, { tone: 'outline', className: 'cos-ac-eng' }, parts(streamEngineBadge.label, streamEngineBadge.modeId)))
+                          : resolvedTier ? h('div', { className: 'cos-ac-tm' },
+                              h('span', { className: `cos-ac-tb${resolvedTier.tier === 'fast' ? ' is-fast' : ''}`, title: resolvedTier.fallback ? ct('wtFallback') : undefined }, `${tierLabelOf(resolvedTier.tier)}${resolvedTier.fallback ? ` (${ct('wtFbTag')})` : ''}`),
+                              h('span', { className: 'cos-ac-md', title: modelTitleOf(resolvedTier.modelSelection, resolvedTier.fallback) }, modelLabelOf(resolvedTier.modelSelection, modelCatalog))) : null,
                         view.meta ? h('span', { className: 'cos-ac-id' }, view.meta) : null)),
                     it.partial
                       ? h('div', { className: 'cos-ac-ia' }, h(StateDot, { state: 'ongoing', size: 12 }))
@@ -5118,8 +5467,99 @@ window.__ModuleLoader__.load({
         return recOpt ? recOpt.id : opts[0].id
       }
 
+      const isSafeThumbSrc = src => {
+        if (typeof src !== 'string' || /\s/.test(src)) return false
+        for (let i = 0; i < src.length; i += 1) {
+          const c = src.charCodeAt(i)
+          if (c < 32 || c === 127) return false
+        }
+        return src.startsWith('/task-board/asset?id=') || src.startsWith('/task-board/file-raw?')
+      }
+
+      function EvidenceStrip({ summary, deskId, taskId, title = '', identifier = '', cls = '' }) {
+        const [broken, setBroken] = React.useState(() => new Set())
+        if (!summary || !taskId) return null
+        const reqTotal = Array.isArray(summary.required) ? summary.required.length : 0
+        const missCount = Array.isArray(summary.missingRequired) ? summary.missingRequired.length : 0
+        const reqDone = Math.max(0, reqTotal - missCount)
+        const segs = []
+        if (reqTotal > 0) segs.push(tf(ct, 'evReq', { done: reqDone, total: reqTotal }))
+        else if ((summary.count || 0) > 0) segs.push(tf(ct, 'evCount', { n: summary.count }))
+        if ((summary.imageCount || 0) > 0) segs.push(tf(ct, 'evImg', { n: summary.imageCount }))
+        if ((summary.patchCount || 0) > 0) segs.push(tf(ct, 'evPatch', { n: summary.patchCount }))
+        if ((summary.artifactCount || 0) > 0) segs.push(tf(ct, 'evBrief', { n: summary.artifactCount }))
+        if ((summary.prCount || 0) > 0) segs.push(tf(ct, 'evPr', { n: summary.prCount }))
+        const thumbs = (Array.isArray(summary.thumbs) ? summary.thumbs : []).filter(th => isSafeThumbSrc(th?.src)).slice(0, 3)
+        if (segs.length === 0 && thumbs.length === 0) return null
+        const moreImgs = Math.max(0, (summary.imageCount || 0) - thumbs.length)
+        const pillCls = `cos-ev-pill${reqTotal > 0 ? (missCount > 0 ? ' is-warn' : ' is-ok') : ''}`
+        return h('div', {
+          className: `cos-ev-strip${cls ? ` ${cls}` : ''}`,
+          onClick: e => e.stopPropagation(),
+          onKeyDown: e => e.stopPropagation(),
+        },
+        segs.length > 0
+          ? h('button', {
+              type: 'button',
+              className: pillCls,
+              title: ct('evOpen'),
+              onClick: e => {
+                e.stopPropagation()
+                openEvidenceGallery?.({ deskId, taskId, title, identifier })
+              },
+            }, segs.join(' · '))
+          : null,
+        thumbs.length > 0
+          ? h('div', { className: 'cos-ev-ths' },
+              thumbs.map((th, idx) => {
+                const isBroken = broken.has(th.src)
+                return h('button', {
+                  key: th.src,
+                  type: 'button',
+                  className: `cos-ev-th${isBroken ? ' is-broken' : ''}`,
+                  title: th.title || ct('evThumbAlt'),
+                  'aria-label': th.title || ct('evThumbAlt'),
+                  onClick: e => {
+                    e.stopPropagation()
+                    if (isBroken) {
+                      openEvidenceGallery?.({ deskId, taskId, title, identifier, initialTab: 'images' })
+                      return
+                    }
+                    openEvidenceLightbox?.({
+                      items: thumbs.map(tItem => ({ src: tItem.src, alt: tItem.title || '' })),
+                      index: idx,
+                    })
+                  },
+                }, isBroken
+                  ? h('span', { className: 'cos-ev-th-fb', 'aria-hidden': true }, '!')
+                  : h('img', {
+                      src: th.src,
+                      alt: th.title || '',
+                      loading: 'lazy',
+                      onError: () => setBroken(prev => {
+                        if (prev.has(th.src)) return prev
+                        const next = new Set(prev)
+                        next.add(th.src)
+                        return next
+                      }),
+                    }))
+              }),
+              moreImgs > 0
+                ? h('button', {
+                    type: 'button',
+                    className: 'cos-ev-th-more',
+                    title: ct('evOpen'),
+                    onClick: e => {
+                      e.stopPropagation()
+                      openEvidenceGallery?.({ deskId, taskId, title, identifier, initialTab: 'images' })
+                    },
+                  }, `+${moreImgs}`)
+                : null)
+          : null)
+      }
+
       const NeedsYouCard = React.memo(function NeedsYouCard({
-        item, isSnoozed, itemBusy, menuOpen, localeRev, snoozeMenuItems,
+        deskId, item, isSnoozed, itemBusy, menuOpen, localeRev, snoozeMenuItems,
         onOpenModal, onToggleMenu, onCloseMenu, onOverflowSelect,
       }) {
         const kindLbl = ct(`nyKind_${item.kind}`) || item.kind
@@ -5211,6 +5651,15 @@ window.__ModuleLoader__.load({
               }))),
           h('div', { className: 'cos-ny-t', title: item.title }, item.title),
           excerpt ? h('div', { className: 'cos-ny-ex' }, excerpt) : null,
+          item.evidenceSummary && item.refs?.taskId
+            ? h(EvidenceStrip, {
+                summary: item.evidenceSummary,
+                deskId,
+                taskId: item.refs.taskId,
+                title: item.title,
+                identifier: item.refs.identifier || '',
+              })
+            : null,
           h('div', { className: 'cos-ny-ft' },
             footMeta ? h('span', { className: 'cos-ny-fm' }, footMeta) : h('span', { className: 'cos-ny-fm' }),
             h('span', { className: 'cos-ny-cta' },
@@ -5219,17 +5668,27 @@ window.__ModuleLoader__.load({
       })
 
       function NeedsYouDecisionModal({
-        modalItem, modalIsSnoozed, modalFocusReply, itemBusy, mdLabels, snoozeMenuItems,
-        onClose, onRunAction, onNavigateBrief, onNavigatePr, onNavigateSession,
+        desk, githubBridge, modalItem, modalIsSnoozed, modalFocusReply, itemBusy, mdLabels, snoozeMenuItems,
+        onClose, onRunAction, onRunPrAction, onResumePrWatch, onNavigateBrief, onNavigatePr, onNavigateSession,
       }) {
         const [selectedOptionId, setSelectedOptionId] = React.useState(() => defaultOptionIdFor(modalItem))
         const [noteDraft, setNoteDraft] = React.useState('')
         const [modalSnoozeOpen, setModalSnoozeOpen] = React.useState(false)
+        const [prOp, setPrOp] = React.useState('')
+        const [prMergeMethod, setPrMergeMethod] = React.useState('squash')
+        const [prMethodOpen, setPrMethodOpen] = React.useState(false)
+        const [prBody, setPrBody] = React.useState('')
+        const [prError, setPrError] = React.useState('')
 
         React.useEffect(() => {
           setSelectedOptionId(defaultOptionIdFor(modalItem))
           setNoteDraft('')
           setModalSnoozeOpen(false)
+          setPrOp('')
+          setPrMergeMethod('squash')
+          setPrMethodOpen(false)
+          setPrBody('')
+          setPrError('')
         }, [modalItem?.id])
 
         const renderedSummary = React.useMemo(
@@ -5241,12 +5700,42 @@ window.__ModuleLoader__.load({
         const kindLbl = ct(`nyKind_${modalItem.kind}`) || modalItem.kind
         const isGrant = modalItem.kind === 'grant_request' && modalItem.grant
         const isPr = modalItem.kind === 'pr_action' && modalItem.pr
+        const prData = isPr ? modalItem.pr : null
+        const ghWriteEnabled = githubBridge?.available === true && githubBridge?.write === true
+        const prHasFullSha = Boolean(prData?.headSha && PR_SHA_40_RE.test(prData.headSha))
+        const prHost = prData?.host || 'github.com'
+        const prExpectedAccount = desk?.githubExpectedAccount || githubBridge?.expectedAccountByHost?.[prHost] || ''
+        const prWatchPaused = Boolean(
+          prData?.watchId
+          && (prData.watchState === 'paused_human_takeover' || prData.watchState === 'paused_circuit_open' || prData.watchState === 'paused_manual'),
+        )
         const opts = Array.isArray(modalItem.options) ? modalItem.options : EMPTY_ARR
         const hasOpts = opts.length > 0
         const activeOptId = selectedOptionId && opts.some(o => o.id === selectedOptionId)
           ? selectedOptionId
           : defaultOptionIdFor(modalItem)
         const trimmedNote = noteDraft.trim()
+
+        const submitPrOp = async () => {
+          if (!prData || !prOp || itemBusy) return
+          setPrError('')
+          try {
+            await onRunPrAction(modalItem, {
+              op: prOp,
+              host: prHost,
+              repo: prData.repo,
+              number: prData.number,
+              ...(prData.headSha ? { expectedHeadSha: prData.headSha } : {}),
+              ...(prExpectedAccount ? { expectedAccount: prExpectedAccount } : {}),
+              ...(prOp === 'pr_merge' ? { mergeMethod: prMergeMethod } : {}),
+              ...(prBody.trim() ? { body: prBody.trim() } : {}),
+            })
+            setPrOp('')
+            setPrBody('')
+          } catch (err) {
+            setPrError(err?.message || ct('adO_failed'))
+          }
+        }
 
         const submitPrimary = () => {
           if (itemBusy) return
@@ -5380,6 +5869,110 @@ window.__ModuleLoader__.load({
                     ? h(MarkdownText, { text: renderedSummary, labels: mdLabels, variant: 'body', omitHtml: true })
                     : h('div', { className: 'cos-ny-md-fb' }, renderedSummary))
               : null,
+            modalItem.evidenceSummary && modalItem.refs?.taskId
+              ? h(EvidenceStrip, {
+                  summary: modalItem.evidenceSummary,
+                  deskId: desk.id,
+                  taskId: modalItem.refs.taskId,
+                  title: modalItem.title,
+                  identifier: modalItem.refs.identifier || '',
+                })
+              : null,
+            isPr && !modalIsSnoozed
+              ? h('div', { className: 'cos-ny-pr-box' },
+                  h('div', { className: 'cos-ny-sec-t' }, ct('nyPrQuickT')),
+                  h('div', { className: 'cos-ac-pr-meta' },
+                    prData.branch ? h('span', { className: 'cos-ac-pr-code' }, prData.baseBranch ? `${prData.branch} → ${prData.baseBranch}` : prData.branch) : null,
+                    prData.headSha ? h('span', { className: 'cos-ac-pr-code' }, prData.headSha.slice(0, 7)) : null,
+                    prData.checksStatus ? h(Tag, { tone: prData.checksStatus.toLowerCase() === 'success' ? 'success' : (['failure', 'error', 'failed'].includes(prData.checksStatus.toLowerCase()) ? 'danger' : 'outline'), size: 'sm' }, prData.checksStatus) : null,
+                    prData.watchState ? h(Tag, { tone: prWatchPaused ? 'warning' : 'outline', size: 'sm' }, prData.watchState) : null,
+                    prExpectedAccount ? h('span', { className: 'cos-ac-pr-code' }, `@${prExpectedAccount}`) : null),
+                  h('div', { className: 'cos-ny-pr-acts' },
+                    h(Button, {
+                      size: 'sm',
+                      variant: prOp === 'pr_fix_ci' ? 'primary' : 'outline',
+                      disabled: itemBusy,
+                      onClick: () => { setPrOp(cur => (cur === 'pr_fix_ci' ? '' : 'pr_fix_ci')); setPrError('') },
+                    }, ct('nyPrFixCi')),
+                    h(Button, {
+                      size: 'sm',
+                      variant: prOp === 'pr_comment' ? 'primary' : 'outline',
+                      disabled: itemBusy || !ghWriteEnabled,
+                      onClick: () => { setPrOp(cur => (cur === 'pr_comment' ? '' : 'pr_comment')); setPrError('') },
+                    }, ct('nyPrComment')),
+                    h(Button, {
+                      size: 'sm',
+                      variant: prOp === 'pr_approve' ? 'primary' : 'outline',
+                      disabled: itemBusy || !ghWriteEnabled || !prHasFullSha,
+                      onClick: () => { setPrOp(cur => (cur === 'pr_approve' ? '' : 'pr_approve')); setPrError('') },
+                    }, ct('nyPrApprove')),
+                    h(Button, {
+                      size: 'sm',
+                      variant: prOp === 'pr_merge' ? 'primary' : 'outline',
+                      disabled: itemBusy || !ghWriteEnabled || !prHasFullSha || prData.isDraft === true || prData.mergeable === 'CONFLICTING',
+                      onClick: () => { setPrOp(cur => (cur === 'pr_merge' ? '' : 'pr_merge')); setPrError('') },
+                    }, ct('nyPrMerge')),
+                    prWatchPaused
+                      ? h(Button, {
+                          size: 'sm',
+                          variant: 'outline',
+                          disabled: itemBusy,
+                          onClick: () => void onResumePrWatch(modalItem, prData.watchId),
+                        }, ct('nyPrResumeWatch'))
+                      : null),
+                  !ghWriteEnabled ? h('div', { className: 'cos-ac-pr-hint' }, ct('nyPrWriteDisabled')) : null,
+                  ghWriteEnabled && !prHasFullSha ? h('div', { className: 'cos-ac-pr-hint' }, ct('nyPrHeadMissing')) : null,
+                  prOp
+                    ? h('div', { className: 'cos-ny-pr-cfm' },
+                        h('div', { className: 'cos-ac-pr-hint' }, ct('nyPrConfirmSummary')),
+                        prOp === 'pr_merge'
+                          ? h(Menu, {
+                              open: prMethodOpen,
+                              onClose: () => setPrMethodOpen(false),
+                              portal: true,
+                              dense: true,
+                              selectedId: prMergeMethod,
+                              anchor: h(Button, {
+                                size: 'sm',
+                                variant: 'outline',
+                                disabled: itemBusy,
+                                onClick: () => setPrMethodOpen(v => !v),
+                              }, `${ct('acPrMethod')}: ${prMergeMethod.toUpperCase()}`),
+                              items: [
+                                { id: 'squash', label: 'SQUASH' },
+                                { id: 'merge', label: 'MERGE' },
+                                { id: 'rebase', label: 'REBASE' },
+                              ],
+                              onSelect: id => { setPrMethodOpen(false); setPrMergeMethod(id) },
+                            })
+                          : null,
+                        (prOp === 'pr_comment' || prOp === 'pr_approve')
+                          ? h('textarea', {
+                              className: 'cos-ny-ta',
+                              rows: 2,
+                              value: prBody,
+                              disabled: itemBusy,
+                              placeholder: ct('nyPrBodyPh'),
+                              onChange: e => setPrBody(e.target.value),
+                            })
+                          : null,
+                        prError ? h('div', { className: 'cos-ac-ie', role: 'alert' }, prError) : null,
+                        h('div', { className: 'cos-ny-pr-acts' },
+                          h(Button, {
+                            size: 'sm',
+                            variant: 'primary',
+                            className: prOp === 'pr_merge' ? 'cos-ac-pr-merge-btn' : undefined,
+                            disabled: itemBusy || (prOp === 'pr_comment' && !prBody.trim()),
+                            onClick: () => void submitPrOp(),
+                          }, ct('nyPrConfirmBtn')),
+                          h(Button, {
+                            size: 'sm',
+                            variant: 'ghost',
+                            disabled: itemBusy,
+                            onClick: () => { setPrOp(''); setPrError('') },
+                          }, ct('nyPrCancelAct'))))
+                    : null)
+              : null,
             hasOpts && !modalIsSnoozed
               ? h('div', { className: 'cos-ny-opt-sec' },
                   h('div', { className: 'cos-ny-sec-t' }, ct('nyOptionsHeading')),
@@ -5476,6 +6069,47 @@ window.__ModuleLoader__.load({
           setModalFocusReply(false)
         }, [])
 
+        const githubBridge = useSlice(s => s.githubBridge)
+        const runPrAction = React.useCallback(async (item, payload) => {
+          setActingId(item.id)
+          try {
+            await fetchJson('/chief-of-staff/pr-action', {
+              method: 'POST',
+              body: {
+                deskId: desk.id,
+                ...payload,
+              },
+            })
+            toastOk?.(ct('nyPrActionOk'))
+            void refresh()
+            if (payload.op === 'pr_merge' || payload.op === 'pr_fix_ci') {
+              setModalId('')
+            }
+          } finally {
+            setActingId(cur => (cur === item.id ? '' : cur))
+          }
+        }, [desk.id])
+
+        const resumePrWatch = React.useCallback(async (item, watchId) => {
+          setActingId(item.id)
+          try {
+            await fetchJson('/chief-of-staff/pr-watch', {
+              method: 'POST',
+              body: {
+                deskId: desk.id,
+                action: 'resume',
+                watchId,
+              },
+            })
+            toastOk?.(ct('nyPrWatchResumed'))
+            void refresh()
+          } catch (err) {
+            toastErr?.(err?.message || ct('nyErr'))
+          } finally {
+            setActingId(cur => (cur === item.id ? '' : cur))
+          }
+        }, [desk.id])
+
         const runNy = React.useCallback(async (item, payload, { closeModal = false } = {}) => {
           setActingId(item.id)
           try {
@@ -5556,6 +6190,7 @@ window.__ModuleLoader__.load({
             }, tf(ct, 'nySnoozed', { n: snoozedItems.length })) : null),
           h('div', { className: 'cos-ny-ls' }, activeItems.map(it => h(NeedsYouCard, {
             key: it.id,
+            deskId: desk.id,
             item: it,
             isSnoozed: false,
             itemBusy: busy || actingId === it.id,
@@ -5570,6 +6205,7 @@ window.__ModuleLoader__.load({
           showSnoozed && snoozedItems.length > 0
             ? h('div', { className: 'cos-ny-ls is-sn' }, snoozedItems.map(it => h(NeedsYouCard, {
                 key: it.id,
+                deskId: desk.id,
                 item: it,
                 isSnoozed: true,
                 itemBusy: busy || actingId === it.id,
@@ -5583,6 +6219,8 @@ window.__ModuleLoader__.load({
               })))
             : null,
           modalItem ? h(NeedsYouDecisionModal, {
+            desk,
+            githubBridge,
             modalItem,
             modalIsSnoozed,
             modalFocusReply,
@@ -5591,6 +6229,8 @@ window.__ModuleLoader__.load({
             snoozeMenuItems,
             onClose: closeDecisionModal,
             onRunAction: runNy,
+            onRunPrAction: runPrAction,
+            onResumePrWatch: resumePrWatch,
             onNavigateBrief: navigateToBrief,
             onNavigatePr: navigateToPr,
             onNavigateSession: navigateToSession,
@@ -5680,16 +6320,25 @@ window.__ModuleLoader__.load({
           !hasLive ? h('div', { className: 'cos-se' }, ct('empR')) : null,
           hasTypedNeedsYou
             ? h(NeedsYouRadarSection, { desk, needsYou, busy, sessionId, dismissOverlay })
-            : group('attn', tr('attn'), needsAttention, r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
-                cls: 'cos-sw',
-                icon: h(StateDot, { state: r.reason === 'error' ? 'error' : 'warning', size: 10 }),
-                title: r.title,
-                detail: [r.identifier, trLookup(tr, 'rs_', r.reason)].filter(Boolean).join(' · '),
-                tip: r.detail || undefined,
-                onClick: () => jump(r.sessionId, r),
-                onContextMenu: e => rowCtx.openAt(e, 'task', r),
-                menu: rowCtx.menuBtn('task', r),
-              }))),
+            : group('attn', tr('attn'), needsAttention, r => h('div', { key: `${r.taskId}:${r.sessionId}` },
+                panelRow({
+                  cls: 'cos-sw',
+                  icon: h(StateDot, { state: r.reason === 'error' ? 'error' : 'warning', size: 10 }),
+                  title: r.title,
+                  detail: [r.identifier, trLookup(tr, 'rs_', r.reason)].filter(Boolean).join(' · '),
+                  tip: r.detail || undefined,
+                  onClick: () => jump(r.sessionId, r),
+                  onContextMenu: e => rowCtx.openAt(e, 'task', r),
+                  menu: rowCtx.menuBtn('task', r),
+                }),
+                r.evidenceSummary ? h(EvidenceStrip, {
+                  summary: r.evidenceSummary,
+                  deskId: desk.id,
+                  taskId: r.taskId,
+                  title: r.title,
+                  identifier: r.identifier,
+                  cls: 'is-row',
+                }) : null)),
           group('run', tr('run'), running, r => h('div', { key: `${r.taskId}:${r.sessionId}` }, panelRow({
             icon: h(StateDot, { state: 'ongoing', size: 12 }),
             title: r.title,
@@ -5698,15 +6347,24 @@ window.__ModuleLoader__.load({
             onContextMenu: e => rowCtx.openAt(e, 'task', r),
             menu: rowCtx.menuBtn('task', r),
           }))),
-          [ready, awaitingReview].map((rows, i) => group('rev' + i, tr(i ? 'stFn' : 'stRd'), rows, r => h('div', { key: r.taskId }, panelRow({
-            icon: h(StateDot, { state: i ? 'warning' : 'done', size: 10 }),
-            title: r.title,
-            detail: reviewDetail(tr, r),
-            onClick: () => jump(r.sessionId, r),
-            onContextMenu: e => rowCtx.openAt(e, 'task', r),
-            trail: i ? null : rowCtx.doneBtn(r),
-            menu: rowCtx.menuBtn('task', r),
-          })))),
+          [ready, awaitingReview].map((rows, i) => group('rev' + i, tr(i ? 'stFn' : 'stRd'), rows, r => h('div', { key: r.taskId },
+            panelRow({
+              icon: h(StateDot, { state: i ? 'warning' : 'done', size: 10 }),
+              title: r.title,
+              detail: reviewDetail(tr, r),
+              onClick: () => jump(r.sessionId, r),
+              onContextMenu: e => rowCtx.openAt(e, 'task', r),
+              trail: i ? null : rowCtx.doneBtn(r),
+              menu: rowCtx.menuBtn('task', r),
+            }),
+            r.evidenceSummary ? h(EvidenceStrip, {
+              summary: r.evidenceSummary,
+              deskId: desk.id,
+              taskId: r.taskId,
+              title: r.title,
+              identifier: r.identifier,
+              cls: 'is-row',
+            }) : null))),
           group('ret', tr('retQ'), retroQueue, q => h('div', { key: `q:${q.id}` }, panelRow({
             icon: h(IconSparkleRegular, { size: 14 }),
             title: q.title || q.identifier || tr('rTag'),
@@ -5766,6 +6424,7 @@ window.__ModuleLoader__.load({
         useRowContextMenu,
         DeleteTaskModal,
         ContextNoticeRow,
+        QuietReplyPill,
         TurnReceiptCard,
         CosToolRow,
         CosToolExpandedBody,
@@ -5784,12 +6443,12 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.chat.css': {
-        text: () => `.cos-rd,.cos-spm,.cos-md-dlg,.cos-tv,.cos-ha,.cos-bk,.cos-ch-lk,.cos-cn-b,.cos-cn-hv,.cos-rc,.cos-tv-s,.cos-ac{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ha{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hc{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-hn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-bk{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;height:28px;min-width:28px;max-width:196px;padding:0 9px 0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--rs);background:transparent;color:var(--c2);font-size:12px;font-weight:500;line-height:18px;white-space:nowrap;cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-bk:disabled{opacity:.55;cursor:default}.cos-bk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-2px;background:var(--hv);color:var(--c1)}.cos-bk-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--c3)}.cos-bk-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c1)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color 120ms ease}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn-tx,.cos-cn-mv,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box;transition:background-color 120ms ease}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-hv{display:flex;flex-direction:column;gap:4px;min-width:0}.cos-cn-hvm{min-width:0;font-size:11.5px;line-height:16px;color:var(--c2);overflow-wrap:anywhere}.cos-cn-hvl{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;list-style:none}.cos-cn-hvr{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px}.cos-cn-hvmr{font-size:11px;line-height:16px;color:var(--c3);font-variant-numeric:tabular-nums}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 4px;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c3)}button.cos-rc-hd{border:0;background:transparent;cursor:pointer;font-family:inherit;min-height:28px}button.cos-rc-hd:focus-visible{outline:2px solid var(--rg);outline-offset:-2px}.cos-ac-stop{font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-stop label{display:flex;align-items:center;gap:6px;min-height:28px;color:var(--c1)}.cos-rc-hc{margin-inline-start:auto;font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-width:0;min-height:42px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:30px;height:30px;border-radius:var(--rs);background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c3)}.cos-rc-bd{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;min-width:0;font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-id{margin-inline-start:6px;color:var(--c3);font-weight:400;user-select:text}.cos-rc-st{flex:1 1 9em;font-variant-numeric:tabular-nums}.cos-rc-bd .cos-rc-st,.cos-rc-bd .cos-rc-t{white-space:normal;overflow-wrap:anywhere}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:6px}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-variant-numeric:tabular-nums;color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1);border-radius:var(--rm)}.cos-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500;color:var(--c1)}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-sel{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding:6px 4px;border-top:.5px solid var(--b1)}.cos-ac-sel-c{font-size:12px;line-height:18px;color:var(--c3);font-variant-numeric:tabular-nums;white-space:nowrap}.cos-ac-sel-a{display:inline-flex;align-items:center;gap:2px;flex-wrap:wrap}.cos-ac-ls{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;border-top:.5px solid var(--b1)}.cos-ac-ls.has-sel{margin-top:0}.cos-ac-it{display:flex;flex-direction:column;min-width:0;padding:7px 4px;border-bottom:.5px solid var(--b1);box-sizing:border-box;transition:background-color 120ms ease}.cos-ac-it.is-ok{background:color-mix(in srgb,var(--ok) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-run{background:color-mix(in srgb,var(--pr) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-e{background:color-mix(in srgb,var(--er) 7%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-sup .cos-ac-im{opacity:.56}.cos-ac-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:24px}.cos-ac-cb{flex:none;gap:0}.cos-ac-cb>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cos-ac-rg{display:inline-flex;align-items:center;flex:none}.cos-ac-rd{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:16px;height:16px;padding:0;border:1.5px solid var(--b3);border-radius:999px;corner-shape:round;background:var(--bg1);cursor:pointer;flex:none;transition:border-color 120ms ease,background-color 120ms ease}.cos-ac-rd.is-on{border-color:var(--pr);background:var(--pr)}.cos-ac-rdd{width:6px;height:6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-label-on-color);opacity:0;transform:scale(.5);transition:opacity 120ms ease,transform 120ms ease}.cos-ac-rd.is-on .cos-ac-rdd{opacity:1;transform:scale(1)}.cos-ac-rd:disabled{opacity:.5;cursor:default}.cos-ac-rd:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:2px}.cos-ac-run{display:inline-flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}.cos-ac-rt,.cos-ac-rs{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-q,.cos-ac-sup{font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}.cos-ac-sk{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 4px;border-top:.5px solid var(--b1)}.cos-ac-skb{display:inline-block;height:12px;border-radius:var(--rx);background:var(--dsw-alias-bg-skeleton)}.cos-ac-ss{display:flex;flex-direction:column;gap:4px}.cos-ac-st-t{font-size:16px;line-height:1.5;font-weight:500;color:var(--c1)}.cos-ac-st-b{margin:0;font-size:13px;line-height:1.7;color:var(--c2)}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-row{flex-wrap:wrap}.cos-ac-row>.cos-ac-im{flex-basis:220px}.cos-ac-ia{margin-inline-start:auto;flex-wrap:wrap;max-width:100%}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-top{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;min-width:0}.cos-ac .cos-ac-il,.cos-ac .cos-ac-id,.cos-ac .cos-ac-dk{white-space:normal;overflow-wrap:anywhere}.cos-ac-number{font-size:11px;color:var(--c2);user-select:text;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.cos-ac-review{display:flex;flex-wrap:wrap;align-items:center;gap:4px;color:var(--er);font-size:12px}.cos-ac-hr,.cos-ac-hd,.cos-ac-acts{flex-wrap:wrap}.cos-ac-il{flex:0 1 auto;font-size:13px;line-height:19px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c1)}.cos-ac-rec{flex:none}.cos-ac-grp{flex:none;max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--c3);padding:0 5px;border-radius:999px;corner-shape:round;background:var(--bg1);border:.5px solid var(--b1)}.cos-ac-tm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;margin-top:2px}.cos-ac-tb{display:inline-flex;align-items:center;padding:0 6px;height:18px;border-radius:999px;corner-shape:round;border:.5px solid var(--b2);background:var(--cf);color:var(--c2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;flex:none}.cos-ac-tb.is-fast{border-color:color-mix(in srgb,var(--pr) 36%,transparent);background:color-mix(in srgb,var(--pr) 10%,transparent);color:var(--pr)}.cos-ac-tg{display:inline-flex;align-items:center;gap:1px;padding:1px;height:20px;border-radius:999px;corner-shape:round;border:.5px solid var(--b2);background:var(--bg1);color:var(--c3);font-size:11px;font-weight:500;line-height:1;cursor:pointer;flex:none;transition:border-color 120ms ease,background-color 120ms ease}.cos-ac-tgo{display:inline-flex;align-items:center;padding:0 6px;height:16px;border-radius:999px;corner-shape:round;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.cos-ac-tgo.is-on{background:var(--cf);color:var(--c1);box-shadow:0 0 0 .5px var(--b1)}.cos-ac-tg.is-fast .cos-ac-tgo.is-on{background:color-mix(in srgb,var(--pr) 14%,transparent);color:var(--pr);box-shadow:none}.cos-ac-md{font-size:11.5px;line-height:16px;color:var(--c2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(260px,100%)}.cos-rc-tm{display:inline-flex;align-items:center;padding:0 5px;height:16px;border-radius:999px;corner-shape:round;border:.5px solid var(--b2);background:var(--bg1);color:var(--c2);font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap;flex:none;max-width:min(220px,100%);overflow:hidden;text-overflow:ellipsis}.cos-rc-tm.is-fast{border-color:color-mix(in srgb,var(--pr) 36%,transparent);background:color-mix(in srgb,var(--pr) 10%,transparent);color:var(--pr)}.cos-ac-id{font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-eb{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-ac-ec{display:inline-flex;align-items:center;justify-content:center;transition:transform 140ms ease}.cos-ac-eb[aria-expanded="true"] .cos-ac-ec{transform:rotate(90deg)}.cos-ac-exp{display:flex;flex-direction:column;gap:8px;margin:8px 0 2px 4px;padding:8px 10px;border-left:1.5px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1);min-width:0}.cos-ac-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-ac-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-ac-v{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-size:12px;line-height:18px;color:var(--c1);min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.cos-ac-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-ac-vsub{font-size:11.5px;color:var(--c3);overflow-wrap:anywhere}.cos-ac-vsub.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px}.cos-ac-exp-lk{display:inline-flex;align-items:center;gap:3px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;font-weight:500;cursor:pointer;text-align:left;max-width:100%;overflow-wrap:anywhere}.cos-ac-blk{display:flex;flex-direction:column;gap:4px;min-width:0}.cos-ac-blkl{font-size:11px;line-height:16px;font-weight:500;color:var(--c3)}.cos-ac-pre{margin:0;padding:8px 10px;border:.5px solid var(--b1);border-radius:var(--rx);background:var(--cf);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;line-height:1.5;color:var(--c2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;overscroll-behavior:contain}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible,.cos-ac-tg:focus-visible,.cos-ac-eb:focus-visible,.cos-ac-exp-lk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-bk:hover:not(:disabled),.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover,.cos-ac-eb:hover{background:var(--hv)}.cos-bk:hover:not(:disabled),.cos-bk:hover:not(:disabled) .cos-bk-ic,.cos-rc-ib:hover:not(:disabled),.cos-ac-eb:hover{color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-ac-it:hover{background:var(--hv)}.cos-ac-tg:hover,.cos-ac-rd:hover:not(:disabled){border-color:var(--pr)}.cos-cn-wlk:hover,.cos-tv-vlk:hover,.cos-ac-exp-lk:hover{text-decoration:underline}}@media (pointer:coarse){.cos-ac-eb{width:32px;height:32px}.cos-ac-rd::after{content:"";position:absolute;inset:-8px}}@container (max-width:460px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}}@media (max-width:600px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}.cos-cn-act{display:none}.cos-hi{display:none}.cos-hn{max-width:96px}.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-sel{flex-wrap:wrap}.cos-ac-row{flex-wrap:wrap}.cos-ac-kv{grid-template-columns:minmax(0,1fr);gap:2px}}@media (prefers-reduced-motion:reduce){.cos-bk,.cos-ch-lk,.cos-cn-row,.cos-rc-row,.cos-rc-ib,.cos-ac-it,.cos-ac-tg,.cos-ac-tgo,.cos-ac-rd,.cos-ac-rdd,.cos-ac-eb,.cos-ac-ec{transition:none}}.cos-dk-stack{display:flex;flex-direction:column;gap:var(--dsh-composer-stack-gap,6px)}.cos-lis-w{display:flex;flex-direction:column;gap:4px}.cos-lis-pill{display:inline-flex;max-width:100%;box-sizing:border-box;align-items:center;gap:6px;align-self:flex-start;height:24px;padding:0 10px;border:.5px solid var(--b2);border-radius:999px;corner-shape:round;background:var(--cf);color:var(--c2);font:inherit;font-size:11.5px;font-weight:500;cursor:pointer}.cos-lis-pill.is-p{border-color:var(--wn);color:var(--wn)}.cos-lis-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-lis-bd{padding:0 5px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn);font-size:10.5px;font-weight:600}.cos-lis-pop{padding:8px 10px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1)}.cos-lis-ls{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.cos-lis-it{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cos-lis-m{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px;flex-wrap:wrap}.cos-lis-n{font-size:12px;font-weight:500;color:var(--c1);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}.cos-lis-sc{font-size:11px;color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-lis-ac{display:flex;align-items:center;gap:4px;flex:none}.cos-lis-emp{font-size:12px;color:var(--c3)}.cos-ny-g,.cos-ny-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--fg:var(--dsw-alias-label-on-color);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ny-g,.cos-ny-ls,.cos-ny-c,.cos-ny-dlg-bd,.cos-ny-md,.cos-ny-opt-sec,.cos-ny-opt-ls,.cos-ny-opt-b,.cos-ny-note{min-width:0}.cos-ny-g{display:flex;flex-direction:column;gap:6px}.cos-ny-ls{display:flex;flex-direction:column;gap:6px}.cos-ny-c{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--cf);cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}.cos-ny-c.is-grant_request{border-color:color-mix(in srgb,var(--wn) 45%,var(--b2))}.cos-ny-c.is-sn{opacity:.72}.cos-ny-c:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ny-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}.cos-ny-tags{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}.cos-ny-snb{font-size:11px;color:var(--c3);white-space:nowrap}.cos-ny-mw{flex:none;display:inline-flex;align-items:center}.cos-ny-more{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);font:inherit;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-ny-more:disabled{opacity:.45;cursor:default}.cos-ny-more:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ny-t{font-size:12.5px;font-weight:600;line-height:1.35;color:var(--c1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-ny-ex{font-size:12px;line-height:1.4;color:var(--c2);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-ny-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;padding-top:5px;border-top:.5px solid var(--b1)}.cos-ny-fm{font-size:11px;color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-ny-cta{display:inline-flex;align-items:center;gap:2px;font-size:12px;font-weight:500;color:var(--pr);white-space:nowrap;flex:none}.cos-ny-snt{margin-left:auto;border:0;background:transparent;color:var(--c3);font:inherit;font-size:11px;cursor:pointer}.cos-ny-dlg{width:min(720px,100%);max-height:100%}.cos-ny-dlg-ct{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}.cos-ny-dlg-bd{display:flex;flex-direction:column;gap:14px;padding-bottom:4px}.cos-ny-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cos-ny-meta-l,.cos-ny-meta-r{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.cos-ny-mid{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;color:var(--c3)}.cos-ny-ul{font-size:12.5px;line-height:1.5;color:var(--c1);padding:8px 10px;border:.5px solid color-mix(in srgb,var(--wn) 38%,var(--b2));border-radius:var(--rs);background:color-mix(in srgb,var(--wn) 10%,transparent);overflow-wrap:anywhere}.cos-ny-md{font-size:13.5px;line-height:1.65;color:var(--c1);overflow-wrap:anywhere}.cos-ny-md>div{max-width:100%}.cos-ny-md table{width:max-content;min-width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.5}.cos-ny-md div:has(>table){max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:8px 0;border:.5px solid var(--b2);border-radius:var(--rs)}.cos-ny-md table :is(th,td){padding:6px 10px;border-bottom:.5px solid var(--b1);text-align:left;vertical-align:top}.cos-ny-md table th{background:var(--bg1);font-weight:600;color:var(--c1);white-space:nowrap}.cos-ny-md table tr:last-child td{border-bottom:0}.cos-ny-md-fb{font-size:13px;line-height:1.6;color:var(--c1);white-space:pre-wrap;overflow-wrap:anywhere}.cos-ny-opt-sec{display:flex;flex-direction:column;gap:8px}.cos-ny-sec-t{font-size:12px;font-weight:600;color:var(--c2)}.cos-ny-opt-ls{display:flex;flex-direction:column;gap:8px}.cos-ny-opt{display:flex;align-items:flex-start;gap:10px;width:100%;box-sizing:border-box;height:auto;min-height:44px;padding:10px 12px;border:1px solid var(--b2);border-radius:var(--rs);background:var(--cf);color:var(--c1);font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;transition:border-color 120ms ease,background-color 120ms ease}.cos-ny-opt:disabled{opacity:.55;cursor:default}.cos-ny-opt.is-sel{border-color:var(--pr);background:color-mix(in srgb,var(--pr) 8%,var(--cf))}.cos-ny-opt:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ny-rad{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-top:2px;border:1.5px solid var(--b3);border-radius:999px;corner-shape:round;background:transparent;color:var(--fg);transition:border-color 120ms ease,background-color 120ms ease}.cos-ny-rad.is-sel{border-color:var(--pr);background:var(--pr)}.cos-ny-opt-b{display:flex;flex-direction:column;gap:4px;flex:1 1 auto}.cos-ny-opt-hd{display:flex;align-items:flex-start;flex-wrap:wrap;gap:6px;min-width:0}.cos-ny-opt-lbl{font-size:13px;font-weight:600;line-height:1.45;color:var(--c1);overflow-wrap:anywhere}.cos-ny-rec{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--pr) 14%,transparent);color:var(--pr);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;flex:none;margin-top:1px}.cos-ny-opt-ds{font-size:12px;line-height:1.5;color:var(--c2);overflow-wrap:anywhere}.cos-ny-note{display:flex;flex-direction:column;gap:6px}.cos-ny-ta{width:100%;box-sizing:border-box;min-height:60px;padding:8px 10px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c1);font:inherit;font-size:12.5px;line-height:1.5;resize:vertical}.cos-ny-ta:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px;border-color:var(--pr)}.cos-ny-dlg-ft{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-ny-dlg-fl,.cos-ny-dlg-fr{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.cos-ny-dlg-fr{margin-left:auto}@media (hover:hover){.cos-ny-c:hover{background:var(--cfh);border-color:var(--b3)}.cos-ny-more:hover:not(:disabled){background:var(--hv);color:var(--c1)}.cos-ny-opt:hover:not(:disabled){border-color:var(--b3);background:var(--cfh)}.cos-ny-opt.is-sel:hover:not(:disabled){border-color:var(--pr);background:color-mix(in srgb,var(--pr) 10%,var(--cf))}}@media (max-width:640px){.cos-ny-root{align-items:flex-end;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 0 0}.cos-ny-dlg{width:100%;max-height:88dvh;border-radius:var(--rl) var(--rl) 0 0}.cos-ny-dlg-ft{padding-bottom:env(safe-area-inset-bottom,0px)}}@media (pointer:coarse){.cos-ny-ta{font-size:16px}.cos-ny-more{min-width:32px;min-height:32px}}@media (prefers-reduced-motion:reduce){.cos-ny-c,.cos-ny-more,.cos-ny-opt,.cos-ny-rad{transition:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap;font-variant-numeric:tabular-nums}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sc{font-variant-numeric:tabular-nums}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-rb{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-rb:hover,.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover{background:var(--hv)}.cos-rb:hover,.cos-dk-x:hover:not(:disabled){color:var(--c1)}}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk-it-m{font-variant-numeric:tabular-nums}.cos-dk-x{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;width:24px;height:24px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-x:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-dk-p,.cos-dk-it-t,.cos-dk-it-m,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dk-ib{gap:8px;padding:5px 8px}.cos-dk-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--c3)}.cos-dk-p{flex:none;max-width:40%;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-p-mob{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:18px;color:var(--c2)}.cos-dk-ch{flex:none;gap:2px;font:var(--dsw-font-xxs-12);color:var(--c2)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}
+        text: () => `.cos-rd,.cos-spm,.cos-md-dlg,.cos-tv,.cos-ha,.cos-bk,.cos-ch-lk,.cos-cn-b,.cos-cn-hv,.cos-rc,.cos-tv-s,.cos-ac,.cos-qr{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg1:var(--dsw-alias-bg-layer-1);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ha{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hc{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}.cos-hc.is-w{background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn)}.cos-hn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:128px;color:var(--c1)}.cos-hp{font-size:11px;color:var(--c3)}.cos-bk{display:inline-flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;height:28px;min-width:28px;max-width:196px;padding:0 9px 0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--rs);background:transparent;color:var(--c2);font-size:12px;font-weight:500;line-height:18px;white-space:nowrap;cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-bk:disabled{opacity:.55;cursor:default}.cos-bk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-2px;background:var(--hv);color:var(--c1)}.cos-bk-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--c3)}.cos-bk-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c1)}.cos-ch-lk{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none;transition:background-color 120ms ease}.cos-ch-tb{gap:4px;height:22px;padding-inline:6px;font-size:11.5px;color:var(--c3)}.cos-cn-tx,.cos-cn-mv,.cos-rc-t,.cos-rc-st,.cos-ac-il,.cos-ac-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-b{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--c2)}.cos-cn-ls{display:flex;flex-direction:column;gap:2px}.cos-cn-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;padding:3px 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--c1);font:inherit;font-size:12.5px;line-height:18px;text-align:left;width:100%;box-sizing:border-box;transition:background-color 120ms ease}.cos-cn-row.is-lk{cursor:pointer}.cos-cn-id{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-cn-tx{flex:1 1 auto;color:var(--c1)}.cos-cn-dt{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--c3);white-space:nowrap}.cos-cn-go{display:inline-flex;align-items:center;flex:none;color:var(--c3)}.cos-cn-meta{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:17px;padding:0 4px}.cos-cn-mk{flex:none;color:var(--c3);font-weight:500}.cos-cn-mv{flex:1 1 auto;color:var(--c2)}.cos-cn-wlk{padding:0;border:0;background:transparent;color:var(--pr);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-cn-emp{font-size:12px;color:var(--c3);padding:2px 4px}.cos-cn-hv{display:flex;flex-direction:column;gap:4px;min-width:0}.cos-cn-hvm{min-width:0;font-size:11.5px;line-height:16px;color:var(--c2);overflow-wrap:anywhere}.cos-cn-hvl{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;list-style:none}.cos-cn-hvr{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px}.cos-cn-hvmr{font-size:11px;line-height:16px;color:var(--c3);font-variant-numeric:tabular-nums}.cos-rc{box-sizing:border-box;display:flex;flex-direction:column;width:100%;margin:4px 0;border:.5px solid var(--b1);border-radius:var(--rm);background:var(--cf);color:var(--c1);overflow:hidden}.cos-rc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 4px;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-rc-hl{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--c3)}button.cos-rc-hd{border:0;background:transparent;cursor:pointer;font-family:inherit;min-height:28px}button.cos-rc-hd:focus-visible{outline:2px solid var(--rg);outline-offset:-2px}.cos-ac-stop{font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-stop label{display:flex;align-items:center;gap:6px;min-height:28px;color:var(--c1)}.cos-rc-hc{margin-inline-start:auto;font-variant-numeric:tabular-nums}.cos-rc-ls{display:flex;flex-direction:column}.cos-rc-row{display:flex;align-items:center;gap:6px;min-width:0;min-height:42px;padding:6px 10px;box-sizing:border-box;transition:background-color 120ms ease}.cos-rc-row+.cos-rc-row{border-top:.5px solid var(--b1)}.cos-rc-row.is-w{box-shadow:inset 2px 0 0 var(--wn)}.cos-rc-row.is-e{box-shadow:inset 2px 0 0 var(--er)}.cos-rc-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cos-rc-main:disabled{cursor:default}.cos-rc-ic{display:grid;place-items:center;flex:none;box-sizing:border-box;width:30px;height:30px;border-radius:var(--rs);background:var(--dsw-alias-card-tile-fill,var(--bg1));color:var(--c3)}.cos-rc-bd{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-rc-t{font-size:13px;line-height:20px;font-weight:500;color:var(--c1)}.cos-rc-s{display:flex;align-items:center;flex-wrap:wrap;gap:2px 5px;min-width:0;font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-rc-row.is-e .cos-rc-s{color:var(--er)}.cos-rc-id{margin-inline-start:6px;color:var(--c3);font-weight:400;user-select:text}.cos-rc-st{flex:1 1 9em;font-variant-numeric:tabular-nums}.cos-rc-bd .cos-rc-st,.cos-rc-bd .cos-rc-t{white-space:normal;overflow-wrap:anywhere}.cos-rc-tr{display:flex;align-items:center;gap:2px;flex:none}.cos-rc-ob{flex:none}.cos-rc-ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-rc-ib:disabled{opacity:.45;cursor:default}.cos-tv-s{display:flex;flex-direction:column;gap:8px;min-width:0}.cos-tv-err{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--rx);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er);font-size:12px;line-height:17px}.cos-tv-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-tv-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-tv-v{margin:0;font-size:12.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--c1);min-width:0;overflow-wrap:anywhere}.cos-tv-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-tv-v.is-ml{white-space:pre-wrap;max-height:110px;overflow:auto;color:var(--c2)}.cos-tv-v.is-e{color:var(--er)}.cos-tv-vlk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;text-align:left;cursor:pointer;max-width:100%;overflow-wrap:anywhere}.cos-tv-ev{display:flex;flex-direction:column;gap:4px;padding-top:6px}.cos-tv-evl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}.cos-tv-evi{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:11.5px;line-height:16px}.cos-tv-evt{flex:none;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-variant-numeric:tabular-nums;color:var(--c3)}.cos-tv-evs{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-tv-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}.cos-ac{display:flex;flex-direction:column;min-width:0;color:var(--c1);border-radius:var(--rm)}.cos-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px}.cos-ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:.5px solid var(--b1);font-size:12px;line-height:1.5;color:var(--c2)}.cos-ac-hl,.cos-ac-hr{display:inline-flex;align-items:center;gap:8px;min-width:0}.cos-ac-hl{font-weight:500;color:var(--c1)}.cos-ac-dk{color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-ac-bg{flex:none;color:var(--c3);font-variant-numeric:tabular-nums}.cos-ac-b{padding:14px 20px 18px}.cos-ac-sel{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding:6px 4px;border-top:.5px solid var(--b1)}.cos-ac-sel-c{font-size:12px;line-height:18px;color:var(--c3);font-variant-numeric:tabular-nums;white-space:nowrap}.cos-ac-sel-a{display:inline-flex;align-items:center;gap:2px;flex-wrap:wrap}.cos-ac-ls{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;border-top:.5px solid var(--b1)}.cos-ac-ls.has-sel{margin-top:0}.cos-ac-it{display:flex;flex-direction:column;min-width:0;padding:7px 4px;border-bottom:.5px solid var(--b1);box-sizing:border-box;transition:background-color 120ms ease}.cos-ac-it.is-ok{background:color-mix(in srgb,var(--ok) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-run{background:color-mix(in srgb,var(--pr) 6%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-e{background:color-mix(in srgb,var(--er) 7%,transparent);padding-inline:8px;border-radius:var(--rs)}.cos-ac-it.is-sup .cos-ac-im{opacity:.56}.cos-ac-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:24px}.cos-ac-cb{flex:none;gap:0}.cos-ac-cb>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cos-ac-rg{display:inline-flex;align-items:center;flex:none}.cos-ac-rd{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:16px;height:16px;padding:0;border:1.5px solid var(--b3);border-radius:999px;corner-shape:round;background:var(--bg1);cursor:pointer;flex:none;transition:border-color 120ms ease,background-color 120ms ease}.cos-ac-rd.is-on{border-color:var(--pr);background:var(--pr)}.cos-ac-rdd{width:6px;height:6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-label-on-color);opacity:0;transform:scale(.5);transition:opacity 120ms ease,transform 120ms ease}.cos-ac-rd.is-on .cos-ac-rdd{opacity:1;transform:scale(1)}.cos-ac-rd:disabled{opacity:.5;cursor:default}.cos-ac-rd:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:2px}.cos-ac-run{display:inline-flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}.cos-ac-rt,.cos-ac-rs{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-q,.cos-ac-sup{font-size:11.5px;line-height:16px;color:var(--c3);white-space:nowrap}.cos-ac-sk{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 4px;border-top:.5px solid var(--b1)}.cos-ac-skb{display:inline-block;height:12px;border-radius:var(--rx);background:var(--dsw-alias-bg-skeleton)}.cos-ac-ss{display:flex;flex-direction:column;gap:4px}.cos-ac-st-t{font-size:16px;line-height:1.5;font-weight:500;color:var(--c1)}.cos-ac-st-b{margin:0;font-size:13px;line-height:1.7;color:var(--c2)}.cos-ac-im{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}.cos-ac-row{flex-wrap:wrap}.cos-ac-row>.cos-ac-im{flex-basis:220px}.cos-ac-ia{margin-inline-start:auto;flex-wrap:wrap;max-width:100%}.cos-ac-op{flex:none}.cos-ac-ic{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-width:0}.cos-ac-top{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;min-width:0}.cos-ac .cos-ac-il,.cos-ac .cos-ac-id,.cos-ac .cos-ac-dk{white-space:normal;overflow-wrap:anywhere}.cos-ac-number{font-size:11px;color:var(--c2);user-select:text;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.cos-ac-review{display:flex;flex-wrap:wrap;align-items:center;gap:4px;color:var(--er);font-size:12px}.cos-ac-hr,.cos-ac-hd,.cos-ac-acts{flex-wrap:wrap}.cos-ac-il{flex:0 1 auto;font-size:13px;line-height:19px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c1)}.cos-ac-rec{flex:none}.cos-ac-grp{flex:none;max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--c3);padding:0 5px;border-radius:999px;corner-shape:round;background:var(--bg1);border:.5px solid var(--b1)}.cos-ac-tm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;margin-top:2px}.cos-ac-tb{display:inline-flex;align-items:center;padding:0 6px;height:18px;border-radius:999px;corner-shape:round;border:.5px solid var(--b2);background:var(--cf);color:var(--c2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;flex:none}.cos-ac-tb.is-fast{border-color:color-mix(in srgb,var(--pr) 36%,transparent);background:color-mix(in srgb,var(--pr) 10%,transparent);color:var(--pr)}.cos-ac-tg{display:inline-flex;align-items:center;gap:1px;padding:1px;height:20px;border-radius:999px;corner-shape:round;border:.5px solid var(--b2);background:var(--bg1);color:var(--c3);font-size:11px;font-weight:500;line-height:1;cursor:pointer;flex:none;transition:border-color 120ms ease,background-color 120ms ease}.cos-ac-tgo{display:inline-flex;align-items:center;padding:0 6px;height:16px;border-radius:999px;corner-shape:round;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.cos-ac-tgo.is-on{background:var(--cf);color:var(--c1);box-shadow:0 0 0 .5px var(--b1)}.cos-ac-tg.is-fast .cos-ac-tgo.is-on{background:color-mix(in srgb,var(--pr) 14%,transparent);color:var(--pr);box-shadow:none}.cos-ac-md{font-size:11.5px;line-height:16px;color:var(--c2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(260px,100%)}.cos-rc-tm{display:inline-flex;align-items:center;padding:0 5px;height:16px;border-radius:999px;corner-shape:round;border:.5px solid var(--b2);background:var(--bg1);color:var(--c2);font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap;flex:none;max-width:min(220px,100%);overflow:hidden;text-overflow:ellipsis}.cos-rc-tm.is-fast{border-color:color-mix(in srgb,var(--pr) 36%,transparent);background:color-mix(in srgb,var(--pr) 10%,transparent);color:var(--pr)}.cos-ac-id{font-size:11.5px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--c3)}.cos-ac-ie{font-size:11.5px;line-height:16px;color:var(--er);overflow-wrap:anywhere}.cos-ac-ia{display:flex;align-items:center;gap:6px;flex:none}.cos-ac-eb{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;transition:background-color 120ms ease,color 120ms ease}.cos-ac-ec{display:inline-flex;align-items:center;justify-content:center;transition:transform 140ms ease}.cos-ac-eb[aria-expanded="true"] .cos-ac-ec{transform:rotate(90deg)}.cos-ac-exp{display:flex;flex-direction:column;gap:8px;margin:8px 0 2px 4px;padding:8px 10px;border-left:1.5px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1);min-width:0}.cos-ac-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;align-items:baseline}.cos-ac-k{font-size:11.5px;line-height:18px;font-weight:500;color:var(--c3);white-space:nowrap}.cos-ac-v{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-size:12px;line-height:18px;color:var(--c1);min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.cos-ac-v.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}.cos-ac-vsub{font-size:11.5px;color:var(--c3);overflow-wrap:anywhere}.cos-ac-vsub.is-m{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px}.cos-ac-exp-lk{display:inline-flex;align-items:center;gap:3px;padding:0;border:0;background:transparent;color:var(--pr);font:inherit;font-weight:500;cursor:pointer;text-align:left;max-width:100%;overflow-wrap:anywhere}.cos-ac-blk{display:flex;flex-direction:column;gap:4px;min-width:0}.cos-ac-blkl{font-size:11px;line-height:16px;font-weight:500;color:var(--c3)}.cos-ac-pre{margin:0;padding:8px 10px;border:.5px solid var(--b1);border-radius:var(--rx);background:var(--cf);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;line-height:1.5;color:var(--c2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;overscroll-behavior:contain}.cos-ac-st{margin:12px 0 0;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--c2)}.cos-ac-err{margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--er)}.cos-ac-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;flex-wrap:wrap}.cos-ac-sc{font-size:12px;line-height:1.5;color:var(--c3)}.cos-ac-acts{display:flex;align-items:center;gap:8px;margin-left:auto}.cos-ch-lk:focus-visible,.cos-cn-row.is-lk:focus-visible,.cos-cn-wlk:focus-visible,.cos-rc-main:focus-visible,.cos-rc-ib:focus-visible,.cos-tv-vlk:focus-visible,.cos-ac-tg:focus-visible,.cos-ac-eb:focus-visible,.cos-ac-exp-lk:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-bk:hover:not(:disabled),.cos-ch-lk:hover,.cos-cn-row.is-lk:hover,.cos-rc-ib:hover,.cos-ac-eb:hover{background:var(--hv)}.cos-bk:hover:not(:disabled),.cos-bk:hover:not(:disabled) .cos-bk-ic,.cos-rc-ib:hover:not(:disabled),.cos-ac-eb:hover{color:var(--c1)}.cos-rc-row:hover{background:var(--cfh)}.cos-ac-it:hover{background:var(--hv)}.cos-ac-tg:hover,.cos-ac-rd:hover:not(:disabled){border-color:var(--pr)}.cos-cn-wlk:hover,.cos-tv-vlk:hover,.cos-ac-exp-lk:hover{text-decoration:underline}}@media (pointer:coarse){.cos-ac-eb{width:32px;height:32px}.cos-ac-rd::after{content:"";position:absolute;inset:-8px}}@container (max-width:460px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}}@media (max-width:600px){.cos-bk{padding:0 8px}.cos-bk-tx{display:none}.cos-cn-act{display:none}.cos-hi{display:none}.cos-hn{max-width:96px}.cos-ac-hd{padding:8px 14px}.cos-ac-b{padding:12px 14px 16px}.cos-ac-sel{flex-wrap:wrap}.cos-ac-row{flex-wrap:wrap}.cos-ac-kv{grid-template-columns:minmax(0,1fr);gap:2px}}@media (prefers-reduced-motion:reduce){.cos-bk,.cos-ch-lk,.cos-cn-row,.cos-rc-row,.cos-rc-ib,.cos-ac-it,.cos-ac-tg,.cos-ac-tgo,.cos-ac-rd,.cos-ac-rdd,.cos-ac-eb,.cos-ac-ec{transition:none}}.cos-dk-stack{display:flex;flex-direction:column;gap:var(--dsh-composer-stack-gap,6px)}.cos-lis-w{display:flex;flex-direction:column;gap:4px}.cos-lis-pill{display:inline-flex;max-width:100%;box-sizing:border-box;align-items:center;gap:6px;align-self:flex-start;height:24px;padding:0 10px;border:.5px solid var(--b2);border-radius:999px;corner-shape:round;background:var(--cf);color:var(--c2);font:inherit;font-size:11.5px;font-weight:500;cursor:pointer}.cos-lis-pill.is-p{border-color:var(--wn);color:var(--wn)}.cos-lis-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-lis-bd{padding:0 5px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--wn) 16%,transparent);color:var(--wn);font-size:10.5px;font-weight:600}.cos-lis-pop{padding:8px 10px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1)}.cos-lis-ls{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.cos-lis-it{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cos-lis-m{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px;flex-wrap:wrap}.cos-lis-n{font-size:12px;font-weight:500;color:var(--c1);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}.cos-lis-sc{font-size:11px;color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.cos-lis-ac{display:flex;align-items:center;gap:4px;flex:none}.cos-lis-emp{font-size:12px;color:var(--c3)}.cos-ny-g,.cos-ny-dlg{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--cc:var(--dsw-alias-label-caption);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--cf:var(--dsw-alias-card-fill);--cfh:var(--dsw-alias-card-fill-hover);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--ok:var(--dsw-alias-state-success-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--fg:var(--dsw-alias-label-on-color);--rx:var(--dsw-radius-xs,4px);--rs:var(--dsw-radius-sm,8px);--rm:var(--dsw-radius-md,12px);--rl:var(--dsw-radius-lg,16px);--rg:var(--dsw-focus-ring-color,var(--pr));font-family:var(--dsw-font-family)}.cos-ny-g,.cos-ny-ls,.cos-ny-c,.cos-ny-dlg-bd,.cos-ny-md,.cos-ny-opt-sec,.cos-ny-opt-ls,.cos-ny-opt-b,.cos-ny-note{min-width:0}.cos-ny-g{display:flex;flex-direction:column;gap:6px}.cos-ny-ls{display:flex;flex-direction:column;gap:6px}.cos-ny-c{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--cf);cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}.cos-ny-c.is-grant_request{border-color:color-mix(in srgb,var(--wn) 45%,var(--b2))}.cos-ny-c.is-sn{opacity:.72}.cos-ny-c:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ny-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}.cos-ny-tags{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}.cos-ny-snb{font-size:11px;color:var(--c3);white-space:nowrap}.cos-ny-mw{flex:none;display:inline-flex;align-items:center}.cos-ny-more{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);font:inherit;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-ny-more:disabled{opacity:.45;cursor:default}.cos-ny-more:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ny-t{font-size:12.5px;font-weight:600;line-height:1.35;color:var(--c1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-ny-ex{font-size:12px;line-height:1.4;color:var(--c2);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cos-ny-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;padding-top:5px;border-top:.5px solid var(--b1)}.cos-ny-fm{font-size:11px;color:var(--c3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-ny-cta{display:inline-flex;align-items:center;gap:2px;font-size:12px;font-weight:500;color:var(--pr);white-space:nowrap;flex:none}.cos-ny-snt{margin-left:auto;border:0;background:transparent;color:var(--c3);font:inherit;font-size:11px;cursor:pointer}.cos-ny-dlg{width:min(720px,100%);max-height:100%}.cos-ny-dlg-ct{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}.cos-ny-dlg-bd{display:flex;flex-direction:column;gap:14px;padding-bottom:4px}.cos-ny-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cos-ny-meta-l,.cos-ny-meta-r{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}.cos-ny-mid{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;color:var(--c3)}.cos-ny-ul{font-size:12.5px;line-height:1.5;color:var(--c1);padding:8px 10px;border:.5px solid color-mix(in srgb,var(--wn) 38%,var(--b2));border-radius:var(--rs);background:color-mix(in srgb,var(--wn) 10%,transparent);overflow-wrap:anywhere}.cos-ny-md{font-size:13.5px;line-height:1.65;color:var(--c1);overflow-wrap:anywhere}.cos-ny-md>div{max-width:100%}.cos-ny-md table{width:max-content;min-width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.5}.cos-ny-md div:has(>table){max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:8px 0;border:.5px solid var(--b2);border-radius:var(--rs)}.cos-ny-md table :is(th,td){padding:6px 10px;border-bottom:.5px solid var(--b1);text-align:left;vertical-align:top}.cos-ny-md table th{background:var(--bg1);font-weight:600;color:var(--c1);white-space:nowrap}.cos-ny-md table tr:last-child td{border-bottom:0}.cos-ny-md-fb{font-size:13px;line-height:1.6;color:var(--c1);white-space:pre-wrap;overflow-wrap:anywhere}.cos-ny-opt-sec{display:flex;flex-direction:column;gap:8px}.cos-ny-sec-t{font-size:12px;font-weight:600;color:var(--c2)}.cos-ny-opt-ls{display:flex;flex-direction:column;gap:8px}.cos-ny-opt{display:flex;align-items:flex-start;gap:10px;width:100%;box-sizing:border-box;height:auto;min-height:44px;padding:10px 12px;border:1px solid var(--b2);border-radius:var(--rs);background:var(--cf);color:var(--c1);font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;transition:border-color 120ms ease,background-color 120ms ease}.cos-ny-opt:disabled{opacity:.55;cursor:default}.cos-ny-opt.is-sel{border-color:var(--pr);background:color-mix(in srgb,var(--pr) 8%,var(--cf))}.cos-ny-opt:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-ny-rad{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-top:2px;border:1.5px solid var(--b3);border-radius:999px;corner-shape:round;background:transparent;color:var(--fg);transition:border-color 120ms ease,background-color 120ms ease}.cos-ny-rad.is-sel{border-color:var(--pr);background:var(--pr)}.cos-ny-opt-b{display:flex;flex-direction:column;gap:4px;flex:1 1 auto}.cos-ny-opt-hd{display:flex;align-items:flex-start;flex-wrap:wrap;gap:6px;min-width:0}.cos-ny-opt-lbl{font-size:13px;font-weight:600;line-height:1.45;color:var(--c1);overflow-wrap:anywhere}.cos-ny-rec{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--pr) 14%,transparent);color:var(--pr);font-size:11px;font-weight:600;line-height:1;white-space:nowrap;flex:none;margin-top:1px}.cos-ny-opt-ds{font-size:12px;line-height:1.5;color:var(--c2);overflow-wrap:anywhere}.cos-ny-note{display:flex;flex-direction:column;gap:6px}.cos-ny-ta{width:100%;box-sizing:border-box;min-height:60px;padding:8px 10px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c1);font:inherit;font-size:12.5px;line-height:1.5;resize:vertical}.cos-ny-ta:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px;border-color:var(--pr)}.cos-ny-dlg-ft{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-ny-dlg-fl,.cos-ny-dlg-fr{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.cos-ny-dlg-fr{margin-left:auto}@media (hover:hover){.cos-ny-c:hover{background:var(--cfh);border-color:var(--b3)}.cos-ny-more:hover:not(:disabled){background:var(--hv);color:var(--c1)}.cos-ny-opt:hover:not(:disabled){border-color:var(--b3);background:var(--cfh)}.cos-ny-opt.is-sel:hover:not(:disabled){border-color:var(--pr);background:color-mix(in srgb,var(--pr) 10%,var(--cf))}}@media (max-width:640px){.cos-ny-root{align-items:flex-end;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 0 0}.cos-ny-dlg{width:100%;max-height:88dvh;border-radius:var(--rl) var(--rl) 0 0}.cos-ny-dlg-ft{padding-bottom:env(safe-area-inset-bottom,0px)}}@media (pointer:coarse){.cos-ny-ta{font-size:16px}.cos-ny-more{min-width:32px;min-height:32px}}@media (prefers-reduced-motion:reduce){.cos-ny-c,.cos-ny-more,.cos-ny-opt,.cos-ny-rad{transition:none}}.cos-spm{font:var(--dsw-font-xxs-12);color:var(--c3);white-space:nowrap;font-variant-numeric:tabular-nums}.cos-spm.is-w{color:var(--wn);font-weight:500}.cos-rd,.cos-sg,.cos-sl,.cos-fm{display:flex;flex-direction:column;min-width:0}.cos-rd{gap:6px}.cos-sh{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 2px;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--c3)}.cos-sc{font-variant-numeric:tabular-nums}.cos-sw{background:color-mix(in srgb,var(--wn) 7%,transparent)}.cos-sm{color:var(--c2)}.cos-se{padding:4px 6px;font:var(--dsw-font-xxs-12);color:var(--c3)}.cos-sf{padding-top:4px;border-top:.5px solid var(--b2)}.cos-rb{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none}.cos-rb:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}@media (hover:hover){.cos-rb:hover,.cos-dk-x:hover:not(:disabled),.cos-dk-it:hover,.cos-tv-lk:hover{background:var(--hv)}.cos-rb:hover,.cos-dk-x:hover:not(:disabled){color:var(--c1)}}.cos-ib{width:28px;min-width:28px;padding:0;color:var(--c2)}.cos-dk-it-m{font-variant-numeric:tabular-nums}.cos-dk-x{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:var(--rx);background:transparent;color:var(--c3);cursor:pointer;flex:none;width:24px;height:24px}.cos-dk-x:disabled{opacity:.45;cursor:default}.cos-dk-x:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-ch,.cos-dk-a,.cos-tv-lk{display:inline-flex;align-items:center}.cos-dk-p,.cos-dk-it-t,.cos-dk-it-m,.cos-tv-sm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dk-ib{gap:8px;padding:5px 8px}.cos-dk-ic{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--c3)}.cos-dk-p{flex:none;max-width:40%;font-size:13px;line-height:20px;color:var(--c2)}.cos-dk-p-mob{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:18px;color:var(--c2)}.cos-dk-ch{flex:none;gap:2px;font:var(--dsw-font-xxs-12);color:var(--c2)}.cos-dk-a{gap:2px;flex:none}.cos-dk-s{height:26px;padding-inline:8px;font-size:12px;font-weight:500;color:var(--pr)}
 [data-event-notice][data-event-notice-kind^="chief-of-staff"]{container-type:inline-size}
 @container (max-width:420px){.cos-dk-h{flex-wrap:wrap;padding:6px 8px 6px 10px;row-gap:4px}.cos-dk-l{flex:1 1 100%;width:100%;gap:6px;min-height:28px}.cos-dk-t{flex:1 1 auto}.cos-dk-l .cos-dk-p{display:none}.cos-dk-ch{margin-left:auto}.cos-dk-a{flex:1 1 100%;width:100%;gap:6px;padding-left:18px}.cos-dk-p-mob{display:block;flex:1 1 auto}.cos-dk-s{margin-left:auto}[data-event-notice-kind^="chief-of-staff"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice-kind^="chief-of-staff"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span{display:none}}
 @media (max-width:480px){.cos-dk-h{flex-wrap:wrap;padding:6px 8px 6px 10px;row-gap:4px}.cos-dk-l{flex:1 1 100%;width:100%;gap:6px;min-height:28px}.cos-dk-t{flex:1 1 auto}.cos-dk-l .cos-dk-p{display:none}.cos-dk-ch{margin-left:auto}.cos-dk-a{flex:1 1 100%;width:100%;gap:6px;padding-left:18px}.cos-dk-p-mob{display:block;flex:1 1 auto}.cos-dk-s{margin-left:auto}}
 @media (max-width:600px){[data-event-notice][data-event-notice-kind^="chief-of-staff"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice][data-event-notice-kind^="chief-of-staff"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span{display:none}}
-@media (pointer:coarse){.cos-dk-l{min-height:32px}.cos-dk-s{min-height:32px;padding-inline:10px}.cos-dk-x{width:32px;height:32px}}.cos-dk-ls{list-style:none;margin:0;padding:4px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:2px;max-height:184px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:30px;border-radius:var(--rs);padding-right:4px}.cos-dk-it.is-w{background:color-mix(in srgb,var(--wn) 9%,transparent)}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;max-width:45%;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-tv,.cos-tv-b,.cos-tv-c{display:flex;flex-direction:column;min-width:0}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}.cos-md-dlg{width:min(520px,100%);max-height:100%;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.cos-del-dlg{width:min(420px,100%)}.cos-md-ct{flex:1 1 auto;min-height:0;overflow:hidden}.cos-md-ct>:first-child{flex:none}.cos-md-ct>:not(:first-child):last-child{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-block:2px}.cos-md-ct+*{flex:none}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}`,
+@media (pointer:coarse){.cos-dk-l{min-height:32px}.cos-dk-s{min-height:32px;padding-inline:10px}.cos-dk-x{width:32px;height:32px}}.cos-dk-ls{list-style:none;margin:0;padding:4px 6px 6px;border-top:.5px solid var(--b2);display:flex;flex-direction:column;gap:2px;max-height:184px;overflow-y:auto;overscroll-behavior:contain}.cos-dk-it{display:flex;align-items:center;gap:4px;min-height:30px;border-radius:var(--rs);padding-right:4px}.cos-dk-it.is-w{background:color-mix(in srgb,var(--wn) 9%,transparent)}.cos-dk-it-t{flex:1 1 auto;font-size:12.5px;line-height:18px;color:var(--c1)}.cos-dk-it-m{flex:none;max-width:45%;font-size:11.5px;line-height:16px;color:var(--c3)}.cos-tv,.cos-tv-b,.cos-tv-c{display:flex;flex-direction:column;min-width:0}.cos-tv-r{min-width:0}.cos-tv-t,.cos-tv-sm{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.cos-tv-t{color:var(--c2)}.cos-tv-sm{flex:1 1 auto}.cos-tv-sm.is-e,.cos-tv-p.is-e{color:var(--er)}.cos-tv-sp{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cos-tv-lk{gap:3px;height:22px;padding:0 6px;border:0;border-radius:var(--rx);background:transparent;color:var(--pr);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex:none}.cos-tv-b{gap:8px;margin:4px 0 4px 4px;padding:8px 10px;border-left:1px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1)}.cos-tv-io{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}.cos-tv-c{gap:4px}.cos-tv-l{font-size:11px;font-weight:500;color:var(--c3)}.cos-tv-p{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);margin:0;max-height:180px;overflow:auto;font-size:11.5px;line-height:1.45;color:var(--c2);white-space:pre-wrap;word-break:break-word}.cos-fb{margin:0;line-height:1.6;color:var(--c2);white-space:pre-wrap}.cos-srh{font-size:12px;line-height:17px;color:var(--c3)}.cos-md-dlg{width:min(520px,100%);max-height:100%;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.cos-del-dlg{width:min(420px,100%)}.cos-md-ct{flex:1 1 auto;min-height:0;overflow:hidden}.cos-md-ct>:first-child{flex:none}.cos-md-ct>:not(:first-child):last-child{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-block:2px}.cos-md-ct+*{flex:none}.cos-fm{gap:14px}.cos-mf{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%}.cos-mfr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cos-db{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-qr{display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:100%;min-width:0;margin:2px 0}.cos-qr-pill{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;min-height:26px;padding:3px 10px;border:.5px solid var(--b2);border-radius:999px;corner-shape:round;background:var(--bg1);color:var(--c3);font:inherit;font-size:12px;line-height:18px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease,border-color 120ms ease}.cos-qr-pill:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:1px;color:var(--c2)}.cos-qr-dot{width:6px;height:6px;border-radius:999px;corner-shape:round;background:var(--cc);flex:none}.cos-qr-lb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c2)}.cos-qr-sep{flex:none;opacity:.6}.cos-qr-act{flex:none;color:var(--c3);font-size:11.5px}.cos-qr-ch{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--cc);transition:transform 140ms ease}.cos-qr-ch.is-o{transform:rotate(90deg)}.cos-qr-body{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;max-width:min(420px,100%);min-width:0;padding:6px 10px;border-left:1.5px solid var(--b3);border-radius:0 var(--rs) var(--rs) 0;background:var(--bg1);box-sizing:border-box}.cos-qr-raw{margin:0;min-width:0;flex:1 1 auto;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:1.5;color:var(--c2);white-space:pre-wrap;overflow-wrap:anywhere}.cos-qr-cp{flex:none;height:22px;padding:0 7px;border:.5px solid var(--b2);border-radius:var(--rx);background:transparent;color:var(--c3);font:inherit;font-size:11.5px;cursor:pointer}@media (hover:hover){.cos-qr-pill:hover{background:var(--hv);border-color:var(--b3);color:var(--c2)}.cos-qr-cp:hover{background:var(--hv);color:var(--c1)}}@media (max-width:480px){.cos-qr-pill{padding:4px 9px;font-size:11.5px}.cos-qr-body{width:100%}}@media (pointer:coarse){.cos-qr-pill{min-height:32px}.cos-qr-cp{min-height:28px}}.cos-ac-pr-box{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding:8px 10px;border:.5px solid color-mix(in srgb,var(--wn) 42%,var(--b2));border-radius:var(--rs);background:color-mix(in srgb,var(--wn) 7%,var(--bg1))}.cos-ac-pr-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}.cos-ac-pr-code{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;color:var(--c1);padding:1px 6px;border-radius:var(--rx);background:var(--cf);border:.5px solid var(--b2);overflow-wrap:anywhere}.cos-ac-pr-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cos-ac-pr-hint{font-size:11.5px;line-height:1.45;color:var(--c2)}.cos-ac-pr-merge-btn{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}.cos-ny-pr-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1)}.cos-ny-pr-acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.cos-ny-pr-cfm{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid color-mix(in srgb,var(--wn) 45%,var(--b2));border-radius:var(--rs);background:color-mix(in srgb,var(--wn) 6%,var(--cf))}.cos-ev-strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;margin-top:4px}.cos-ev-strip.is-row{padding:0 8px 6px 26px}.cos-ev-pill{display:inline-flex;align-items:center;max-width:100%;padding:2px 8px;border:.5px solid var(--b2);border-radius:999px;corner-shape:round;background:var(--bg1);color:var(--c2);font:inherit;font-size:11px;line-height:16px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-ev-pill.is-ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 42%,transparent);color:var(--dsw-alias-state-success-primary)}.cos-ev-pill.is-warn{border-color:color-mix(in srgb,var(--wn) 48%,transparent);color:var(--wn)}.cos-ev-ths{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}.cos-ev-th{display:inline-flex;align-items:center;justify-content:center;width:36px;height:28px;padding:0;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs,4px);overflow:hidden;background:var(--bg1);cursor:pointer;flex:none}.cos-ev-th img{width:100%;height:100%;object-fit:cover;display:block}.cos-ev-th.is-broken{border-style:dashed;color:var(--c3)}.cos-ev-th-fb{font-size:11px;font-weight:600}.cos-ev-th-more{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 6px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs,4px);background:var(--bg1);color:var(--c2);font:inherit;font-size:11px;font-variant-numeric:tabular-nums;cursor:pointer}.cos-ev-pill:focus-visible,.cos-ev-th:focus-visible,.cos-ev-th-more:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}@media (hover:hover){.cos-ev-pill:hover,.cos-ev-th-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--c1)}.cos-ev-th:hover{border-color:var(--dsw-alias-state-business-primary)}}`,
       },
     },
   }),

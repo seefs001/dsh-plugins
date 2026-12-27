@@ -1,3 +1,5 @@
+import { buildTaskEvidenceSummary } from './state.js'
+
 export const NEEDS_YOU_KINDS = ['decision', 'grant_request', 'pr_action', 'fyi']
 export const GRANT_KINDS = [
   'subscription',
@@ -5,6 +7,7 @@ export const GRANT_KINDS = [
   'cross_repo_access',
   'l2_promotion',
   'execution_target',
+  'pr_auto_heal',
 ]
 export const NEEDS_YOU_STATUSES = ['open', 'approved', 'rejected', 'resolved', 'dismissed']
 export const MAX_NEEDS_YOU_ITEMS = 120
@@ -113,6 +116,15 @@ export function describeGrantUnlock(grantKind, payload = {}) {
     const host = cleanStr(p.targetHost, 120)
     return `Updates desk default execution target to "${target}"${host ? ` on host "${host}"` : ''}.`
   }
+  if (grantKind === 'pr_auto_heal') {
+    const repo = cleanStr(p.repo, 160)
+    const num = Number.isInteger(p.number) ? `#${p.number}` : ''
+    const mode = cleanStr(p.autoHealMode, 32) || 'stage_only'
+    const modeDesc = mode === 'push_pr_branch'
+      ? 'worktree auto-fix with non-force push to PR head branch (max 3 rounds)'
+      : 'worktree auto-fix staging local diff without push (max 3 rounds)'
+    return `Enables PR auto-heal (${mode}) for ${repo}${num}: ${modeDesc}.`
+  }
   return 'Grants the requested capability change for this desk.'
 }
 
@@ -153,6 +165,16 @@ export function validateGrantPayload(grantKind, payload) {
     }
     return { ok: true }
   }
+  if (grantKind === 'pr_auto_heal') {
+    const mode = cleanStr(payload.autoHealMode, 32)
+    if (!cleanStr(payload.repo, 160) || !Number.isInteger(payload.number) || payload.number <= 0) {
+      return { ok: false, error: 'pr_auto_heal grant requires repo and positive PR number' }
+    }
+    if (mode !== 'stage_only' && mode !== 'push_pr_branch') {
+      return { ok: false, error: 'pr_auto_heal autoHealMode must be stage_only or push_pr_branch' }
+    }
+    return { ok: true }
+  }
   return { ok: true }
 }
 
@@ -182,15 +204,41 @@ export function normalizeNeedsYouItem(raw, deskId = 'default') {
   }
   let pr = null
   if (kind === 'pr_action' && raw.pr && typeof raw.pr === 'object') {
+    const failingChecks = Array.isArray(raw.pr.failingChecks)
+      ? raw.pr.failingChecks
+        .filter(c => c && typeof c === 'object' && cleanStr(c.name, 120))
+        .slice(0, 5)
+        .map(c => ({
+          name: cleanStr(c.name, 120),
+          conclusion: cleanStr(c.conclusion, 40) || null,
+          detailsUrl: cleanStr(c.detailsUrl, 320) || null,
+        }))
+      : []
+    const host = cleanStr(raw.pr.host, 128)
+    const headSha = cleanStr(raw.pr.headSha, 64)
+    const watchId = cleanStr(raw.pr.watchId, 80)
+    const watchState = cleanStr(raw.pr.watchState, 40)
+    const pauseReason = cleanStr(raw.pr.pauseReason, 40)
+    const baseBranch = cleanStr(raw.pr.baseBranch, 120)
     pr = {
+      ...(host ? { host } : {}),
       repo: cleanStr(raw.pr.repo, 160),
       number: Number.isInteger(raw.pr.number) ? raw.pr.number : null,
       url: cleanStr(raw.pr.url, 320),
       author: cleanStr(raw.pr.author, 80),
       branch: cleanStr(raw.pr.branch, 120),
+      ...(baseBranch ? { baseBranch } : {}),
+      ...(headSha ? { headSha } : {}),
+      ...(watchId ? { watchId } : {}),
+      ...(watchState ? { watchState } : {}),
+      ...(pauseReason ? { pauseReason } : {}),
+      ...(Number.isInteger(raw.pr.healRound) && raw.pr.healRound >= 0 ? { healRound: raw.pr.healRound } : {}),
+      ...(Number.isInteger(raw.pr.healCap) && raw.pr.healCap > 0 ? { healCap: raw.pr.healCap } : {}),
+      ...(typeof raw.pr.isDraft === 'boolean' ? { isDraft: raw.pr.isDraft } : {}),
       checksStatus: cleanStr(raw.pr.checksStatus, 40),
       reviewDecision: cleanStr(raw.pr.reviewDecision, 40),
       mergeable: cleanStr(raw.pr.mergeable, 40),
+      ...(failingChecks.length > 0 ? { failingChecks } : {}),
     }
   }
   const refs = raw.refs && typeof raw.refs === 'object' && !Array.isArray(raw.refs)
@@ -228,11 +276,21 @@ export function normalizeNeedsYouItem(raw, deskId = 'default') {
 
 function computePrActionLabel(pr) {
   if (!pr || typeof pr !== 'object') return ''
-  const checksBad = ['failure', 'error', 'failed'].includes(String(pr.checksStatus || '').toLowerCase())
-  const reviewNeeded = pr.reviewDecision === 'CHANGES_REQUESTED' || pr.reviewDecision === 'REVIEW_REQUIRED' || !pr.reviewDecision
-  const readyToMerge = pr.reviewDecision === 'APPROVED' && !checksBad
+  if (pr.watchState === 'paused_circuit_open') {
+    return pr.pauseReason === 'comment_cap' ? 'Comment cap paused' : 'Auto-heal circuit open'
+  }
+  if (pr.watchState === 'paused_human_takeover') return 'Human takeover'
+  const checksStatus = String(pr.checksStatus || '').toLowerCase()
+  const checksPending = ['pending', 'expected'].includes(checksStatus)
+  const checksBad = ['failure', 'error', 'failed'].includes(checksStatus)
+  const conflict = String(pr.mergeable || '').toUpperCase() === 'CONFLICTING'
   if (checksBad) return 'CI failing'
+  if (conflict) return 'Merge conflict'
+  if (checksPending && pr.watchId) return ''
+  const reviewNeeded = pr.reviewDecision === 'CHANGES_REQUESTED' || pr.reviewDecision === 'REVIEW_REQUIRED' || !pr.reviewDecision
+  const readyToMerge = pr.reviewDecision === 'APPROVED' && !checksBad && !conflict && pr.isDraft !== true
   if (readyToMerge) return 'Ready to merge'
+  if (pr.reviewDecision === 'CHANGES_REQUESTED') return 'Changes requested'
   if (reviewNeeded) return 'Review needed'
   return ''
 }
@@ -241,10 +299,17 @@ export function computeNeedsYouStateFingerprint({ kind, pr, actionLabel, reason,
   const ts = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : 0
   if (kind === 'pr_action' || pr) {
     const label = cleanStr(actionLabel, 40) || computePrActionLabel(pr)
+    const headSha = cleanStr(pr?.headSha, 64).toLowerCase()
+    const watchState = cleanStr(pr?.watchState, 40)
+    const pauseReason = cleanStr(pr?.pauseReason, 40)
     const checks = cleanStr(pr?.checksStatus, 40).toLowerCase()
     const review = cleanStr(pr?.reviewDecision, 40).toUpperCase()
+    const mergeable = cleanStr(pr?.mergeable, 40).toUpperCase()
     const prTs = typeof pr?.updatedAtMs === 'number' && Number.isFinite(pr.updatedAtMs) ? pr.updatedAtMs : ts
-    return `pr:${label}|${checks}|${review}|${prTs}`
+    if (headSha) {
+      return `pr:${label}|${headSha}|${watchState}|${pauseReason}|${checks}|${review}|${mergeable}`
+    }
+    return `pr:${label}|${checks}|${review}|${mergeable}|${prTs}`
   }
   return `task:${cleanStr(reason, 48)}|${cleanStr(summary, 320)}|${ts}`
 }
@@ -261,11 +326,22 @@ function isDismissedStateUnchanged(dismissedItem, current) {
   }
   if (current.kind === 'pr_action' && dismissedItem.pr) {
     const prevLabel = computePrActionLabel(dismissedItem.pr)
+    const prevSha = cleanStr(dismissedItem.pr.headSha, 64).toLowerCase()
+    const curSha = cleanStr(current.pr?.headSha, 64).toLowerCase()
+    const prevWatch = cleanStr(dismissedItem.pr.watchState, 40)
+    const curWatch = cleanStr(current.pr?.watchState, 40)
     const prevChecks = cleanStr(dismissedItem.pr.checksStatus, 40).toLowerCase()
     const prevReview = cleanStr(dismissedItem.pr.reviewDecision, 40).toUpperCase()
+    const prevMerge = cleanStr(dismissedItem.pr.mergeable, 40).toUpperCase()
     const curChecks = cleanStr(current.pr?.checksStatus, 40).toLowerCase()
     const curReview = cleanStr(current.pr?.reviewDecision, 40).toUpperCase()
-    return prevLabel === current.actionLabel && prevChecks === curChecks && prevReview === curReview
+    const curMerge = cleanStr(current.pr?.mergeable, 40).toUpperCase()
+    return prevLabel === current.actionLabel
+      && prevSha === curSha
+      && prevWatch === curWatch
+      && prevChecks === curChecks
+      && prevReview === curReview
+      && prevMerge === curMerge
   }
   return cleanStr(dismissedItem.summary, 320) === cleanStr(current.summary, 320)
 }
@@ -282,24 +358,37 @@ export function buildUnifiedNeedsYouQueue({
   storedItems = [],
   buckets = null,
   githubPrs = [],
+  prWatches = [],
+  boardState = null,
   now = Date.now(),
 }) {
   const bySourceKey = new Map()
   const dismissedBySourceKey = new Map()
+  const watchedPrKeys = new Set()
   const active = []
   const snoozed = []
   const linkedTaskIds = new Set()
+  const stalledWorkers = Array.isArray(buckets?.stalledWorkers) ? buckets.stalledWorkers : []
+  const activeStallSourceKeys = new Set(
+    stalledWorkers.filter(w => w?.sessionId && w?.tier).map(w => `stall:${w.sessionId}`),
+  )
 
   for (const raw of Array.isArray(storedItems) ? storedItems : []) {
     const item = normalizeNeedsYouItem(raw, deskId)
     if (!item) continue
-    if (item.status === 'dismissed' && item.sourceKey) {
+    if (
+      (item.status === 'dismissed' || (item.status === 'resolved' && item.sourceKey?.startsWith('stall:')))
+      && item.sourceKey
+    ) {
       const prev = dismissedBySourceKey.get(item.sourceKey)
       const prevTs = prev?.resolvedAt || prev?.updatedAt || 0
       const curTs = item.resolvedAt || item.updatedAt || 0
       if (!prev || curTs >= prevTs) dismissedBySourceKey.set(item.sourceKey, item)
     }
     if (item.status !== 'open') continue
+    if (item.sourceKey?.startsWith('stall:') && !activeStallSourceKeys.has(item.sourceKey)) {
+      continue
+    }
     if (item.sourceKey) bySourceKey.set(item.sourceKey, item)
     if (item.refs?.taskId) linkedTaskIds.add(item.refs.taskId)
     const isSnoozed = item.snoozedUntil != null && item.snoozedUntil > now
@@ -308,9 +397,94 @@ export function buildUnifiedNeedsYouQueue({
     else active.push(enriched)
   }
 
+  for (const watch of Array.isArray(prWatches) ? prWatches : []) {
+    if (!watch || !watch.repo || !Number.isInteger(watch.number)) continue
+    const sourceKey = `pr:${watch.repo}#${watch.number}`
+    watchedPrKeys.add(sourceKey.toLowerCase())
+    if (bySourceKey.has(sourceKey)) continue
+    if (
+      watch.state === 'settled_merged'
+      || watch.state === 'settled_closed'
+      || watch.state === 'expired'
+      || watch.state === 'paused_manual'
+      || watch.state === 'healing'
+    ) {
+      continue
+    }
+    const pr = {
+      host: cleanStr(watch.host, 128) || 'github.com',
+      repo: watch.repo,
+      number: watch.number,
+      url: cleanStr(watch.url, 320),
+      author: cleanStr(watch.author, 80),
+      branch: cleanStr(watch.headRefName, 120),
+      baseBranch: cleanStr(watch.baseRefName, 120),
+      headSha: cleanStr(watch.lastKnownHeadSha, 64),
+      watchId: cleanStr(watch.id, 80),
+      watchState: cleanStr(watch.state, 40),
+      pauseReason: cleanStr(watch.pauseReason, 40),
+      healRound: Number.isInteger(watch.consecutiveAutoFixes) ? watch.consecutiveAutoFixes : 0,
+      healCap: Number.isInteger(watch.maxAutoFixes) ? watch.maxAutoFixes : 3,
+      isDraft: watch.isDraft === true,
+      checksStatus: cleanStr(watch.checksStatus, 40),
+      reviewDecision: cleanStr(watch.reviewDecision, 40),
+      mergeable: cleanStr(watch.mergeable, 40),
+      failingChecks: Array.isArray(watch.failingChecks) ? watch.failingChecks.slice(0, 5) : [],
+    }
+    const actionLabel = computePrActionLabel(pr)
+    if (!actionLabel) continue
+    const updatedAt = typeof watch.lastPolledAt === 'number' && Number.isFinite(watch.lastPolledAt)
+      ? watch.lastPolledAt
+      : (typeof watch.lastActivityAt === 'number' && Number.isFinite(watch.lastActivityAt) ? watch.lastActivityAt : now)
+    const healTag = pr.watchState === 'paused_circuit_open'
+      ? ` · ${pr.healRound}/${pr.healCap} rounds`
+      : (pr.healRound > 0 ? ` · heal ${pr.healRound}/${pr.healCap}` : '')
+    const shaTag = pr.headSha ? ` · ${pr.headSha.slice(0, 7)}` : ''
+    const failingNames = pr.failingChecks.map(c => c.name).filter(Boolean).slice(0, 3).join(', ')
+    const summary = `${pr.repo} · ${actionLabel}${healTag}${shaTag}${pr.author ? ` · @${pr.author}` : ''}${failingNames ? ` · Failing: ${failingNames}` : ''}`
+    const stateFingerprint = computeNeedsYouStateFingerprint({
+      kind: 'pr_action',
+      pr,
+      actionLabel,
+      summary,
+      updatedAt,
+    })
+    if (isDismissedStateUnchanged(dismissedBySourceKey.get(sourceKey), {
+      kind: 'pr_action',
+      fingerprint: stateFingerprint,
+      actionLabel,
+      pr,
+      summary,
+      sourceUpdatedAt: updatedAt,
+    })) {
+      continue
+    }
+    active.push({
+      id: `proj_${sourceKey.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
+      deskId,
+      kind: 'pr_action',
+      status: 'open',
+      title: `#${pr.number} ${cleanStr(watch.title || pr.repo, 140)}`,
+      summary,
+      pr,
+      refs: {
+        ...(watch.taskId ? { taskId: watch.taskId } : {}),
+        ...(watch.identifier ? { identifier: watch.identifier } : {}),
+      },
+      sourceKey,
+      stateFingerprint,
+      snoozedUntil: null,
+      snoozed: false,
+      persisted: false,
+      createdAt: watch.createdAt || updatedAt,
+      updatedAt,
+    })
+  }
+
   for (const pr of Array.isArray(githubPrs) ? githubPrs : []) {
     if (!pr || !pr.repo || !Number.isInteger(pr.number)) continue
     const sourceKey = `pr:${pr.repo}#${pr.number}`
+    if (watchedPrKeys.has(sourceKey.toLowerCase())) continue
     if (bySourceKey.has(sourceKey)) continue
     const actionLabel = computePrActionLabel(pr)
     if (!actionLabel) continue
@@ -411,6 +585,109 @@ export function buildUnifiedNeedsYouQueue({
       updatedAt: task.updatedAt || now,
     })
   }
+
+  for (const worker of stalledWorkers) {
+    if (!worker?.sessionId || !worker?.tier) continue
+    const sourceKey = `stall:${worker.sessionId}`
+    const kind = worker.tier === 'waiting_followup' ? 'decision' : 'fyi'
+    const turnEpochStr = String(worker.turnEpoch ?? 0)
+    const detectedAt = typeof worker.detectedAt === 'number' && Number.isFinite(worker.detectedAt) ? worker.detectedAt : 0
+    const stateFingerprint = computeNeedsYouStateFingerprint({
+      kind,
+      reason: worker.tier,
+      summary: turnEpochStr,
+      updatedAt: detectedAt,
+    })
+    const existingOpen = bySourceKey.get(sourceKey)
+    if (existingOpen) {
+      if (existingOpen.stateFingerprint === stateFingerprint) continue
+      const snIdx = snoozed.findIndex(it => it.id === existingOpen.id)
+      if (snIdx >= 0) snoozed.splice(snIdx, 1)
+      const acIdx = active.findIndex(it => it.id === existingOpen.id)
+      if (acIdx >= 0) active.splice(acIdx, 1)
+    }
+    const prevClosed = dismissedBySourceKey.get(sourceKey)
+    const closedFp = cleanStr(prevClosed?.dismissedFingerprint || prevClosed?.resolution?.stateFingerprint, 320)
+    if (prevClosed && closedFp && closedFp === stateFingerprint) {
+      continue
+    }
+    const silentMin = Math.max(1, Math.floor((worker.silentMs ?? 0) / 60_000))
+    const label = cleanStr(worker.identifier || worker.taskId || worker.sessionId.slice(-8), 64)
+    const toolLabel = cleanStr(worker.toolName, 48)
+    const title = worker.tier === 'waiting_followup'
+      ? `${label} stalled for ${silentMin}m`
+      : worker.tier === 'tool_quiet'
+        ? `${label} tool ${toolLabel || 'call'} quiet ${silentMin}m`
+        : `${label} model silent ${silentMin}m`
+    const taskTitle = cleanStr(worker.title, 120)
+    const phaseDetail = worker.phase === 'tool_wait'
+      ? `Waiting on tool ${toolLabel || 'call'} for ${silentMin}m with no result.`
+      : `Waiting on model output for ${silentMin}m with no stream or message.`
+    const summary = cleanStr(taskTitle ? `${taskTitle} · ${phaseDetail}` : phaseDetail, 320)
+    const options = normalizeNeedsYouOptions([
+      { id: 'inspect', label: 'Inspect session', description: 'Open the worker session to inspect live state.' },
+      { id: 'steer', label: 'Send status check', description: 'Send a lightweight check-in prompt to the worker.' },
+      { id: 'interrupt', label: 'Interrupt stalled turn', description: 'Interrupt the stalled turn so you can retry or reassign.' },
+    ], worker.tier === 'waiting_followup' ? 'interrupt' : 'inspect')
+    active.push({
+      id: `proj_stall_${worker.sessionId.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
+      deskId,
+      kind,
+      status: 'open',
+      title,
+      summary,
+      options,
+      recommendedOptionId: worker.tier === 'waiting_followup' ? 'interrupt' : 'inspect',
+      refs: {
+        sessionId: worker.sessionId,
+        ...(worker.taskId ? { taskId: worker.taskId } : {}),
+        ...(worker.identifier ? { identifier: worker.identifier } : {}),
+      },
+      sourceKey,
+      stateFingerprint,
+      snoozedUntil: null,
+      snoozed: false,
+      persisted: false,
+      createdAt: detectedAt || now,
+      updatedAt: detectedAt || now,
+    })
+  }
+
+  const evidenceByTaskId = new Map()
+  for (const list of [buckets?.needsAttention, buckets?.ready, buckets?.awaitingReview]) {
+    if (!Array.isArray(list)) continue
+    for (const row of list) {
+      if (row?.taskId && 'evidenceSummary' in row) {
+        evidenceByTaskId.set(row.taskId, row.evidenceSummary ?? null)
+      }
+    }
+  }
+  const boardProjectsById = boardState
+    ? new Map((Array.isArray(boardState.projects) ? boardState.projects : []).map(p => [p.id, p]))
+    : null
+  const boardTasksById = boardState
+    ? new Map((Array.isArray(boardState.tasks) ? boardState.tasks : []).map(t => [t.id, t]))
+    : null
+  const attachEvidenceSummary = item => {
+    const taskId = item?.refs?.taskId
+    if (!taskId) return
+    if (!boardState && !evidenceByTaskId.has(taskId)) {
+      item.evidenceSummary = null
+      return
+    }
+    if (evidenceByTaskId.has(taskId)) {
+      item.evidenceSummary = evidenceByTaskId.get(taskId)
+      return
+    }
+    const rawTask = boardTasksById?.get(taskId) ?? null
+    const summary = rawTask
+      ? buildTaskEvidenceSummary(rawTask, boardProjectsById?.get(rawTask.projectId) ?? null, prWatches)
+      : null
+    evidenceByTaskId.set(taskId, summary)
+    item.evidenceSummary = summary
+  }
+  for (const item of active) attachEvidenceSummary(item)
+  for (const item of snoozed) attachEvidenceSummary(item)
 
   const sortFn = (a, b) => {
     const pa = KIND_PRIORITY[a.kind] ?? 9

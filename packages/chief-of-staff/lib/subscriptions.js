@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 
 export const SUBSCRIPTION_SOURCES = [
   'github_pr',
@@ -11,6 +11,10 @@ export const SUBSCRIPTION_SOURCES = [
 export const SUBSCRIPTION_ACTIONS = ['notify_desk', 'wake_once', 'create_task']
 export const SUBSCRIPTION_STATUSES = ['pending_approval', 'active', 'paused']
 export const MAX_DESK_SUBSCRIPTIONS = 24
+export const MAX_WEBHOOK_AUDIT_ENTRIES = 200
+export const WEBHOOK_REPLAY_WINDOW_SEC = 300
+export const WEBHOOK_SIGNATURE_HEADER = 'X-DSH-Signature'
+export const WEBHOOK_TIMESTAMP_HEADER = 'X-DSH-Timestamp'
 export const SUBSCRIPTION_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 
 const cleanStr = (v, max = 240) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -33,6 +37,10 @@ export function generateWebhookToken() {
   return randomBytes(24).toString('base64url')
 }
 
+export function generateWebhookSecret() {
+  return randomBytes(32).toString('base64url')
+}
+
 export function hashWebhookToken(token) {
   return createHash('sha256').update(String(token ?? '')).digest('hex')
 }
@@ -45,6 +53,227 @@ export function verifyWebhookToken(token, storedHash) {
   const expected = Buffer.from(storedHash, 'hex')
   if (actual.length !== expected.length) return false
   return timingSafeEqual(actual, expected)
+}
+
+function timingSafeEqualBuf(actual, expected) {
+  if (!Buffer.isBuffer(actual) || !Buffer.isBuffer(expected) || actual.length === 0 || actual.length !== expected.length) {
+    return false
+  }
+  return timingSafeEqual(actual, expected)
+}
+
+function readSingleHeader(headers, lowerName) {
+  if (!headers || typeof headers !== 'object') return ''
+  const raw = headers[lowerName]
+  if (typeof raw === 'string') return raw.trim()
+  if (Array.isArray(raw) && raw.length === 1 && typeof raw[0] === 'string') return raw[0].trim()
+  return ''
+}
+
+function parseEpochSeconds(raw) {
+  if (typeof raw !== 'string' || !/^\d{10}$/.test(raw)) return null
+  const val = Number(raw)
+  return Number.isSafeInteger(val) ? val : null
+}
+
+function decodeSha256HexHeader(raw) {
+  if (typeof raw !== 'string') return null
+  const m = /^sha256=([0-9a-f]{64})$/i.exec(raw.trim())
+  if (!m) return null
+  return Buffer.from(m[1], 'hex')
+}
+
+export function computeDshWebhookSignature(secret, timestampSec, rawBody) {
+  const rawBuf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''), 'utf8')
+  const digest = createHmac('sha256', String(secret ?? ''))
+    .update(`${timestampSec}.`, 'utf8')
+    .update(rawBuf)
+    .digest('hex')
+  return `sha256=${digest}`
+}
+
+export function detectInboundWebhookScheme(headers = {}) {
+  if (readSingleHeader(headers, 'x-dsh-signature') || readSingleHeader(headers, 'x-dsh-timestamp')) {
+    return 'dsh-hmac-sha256'
+  }
+  if (readSingleHeader(headers, 'webhook-signature') || readSingleHeader(headers, 'webhook-timestamp') || readSingleHeader(headers, 'webhook-id')) {
+    return 'standard-webhooks-v1'
+  }
+  if (readSingleHeader(headers, 'x-hub-signature-256')) {
+    return 'github-hmac-sha256'
+  }
+  return 'none'
+}
+
+export function verifyInboundWebhookSignature({
+  secret,
+  rawBody,
+  headers = {},
+  nowSec = Math.floor(Date.now() / 1000),
+  windowSec = WEBHOOK_REPLAY_WINDOW_SEC,
+} = {}) {
+  const rawBuf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''), 'utf8')
+  const dshSig = readSingleHeader(headers, 'x-dsh-signature')
+  const dshTsRaw = readSingleHeader(headers, 'x-dsh-timestamp')
+  if (dshSig || dshTsRaw) {
+    if (!dshSig || !dshTsRaw) {
+      return { ok: false, scheme: 'dsh-hmac-sha256', reason: 'missing_signature', timestampSec: null, replayKey: null, deliveryId: null }
+    }
+    const ts = parseEpochSeconds(dshTsRaw)
+    if (ts === null) {
+      return { ok: false, scheme: 'dsh-hmac-sha256', reason: 'invalid_timestamp', timestampSec: null, replayKey: null, deliveryId: null }
+    }
+    if (Math.abs(nowSec - ts) > windowSec) {
+      return { ok: false, scheme: 'dsh-hmac-sha256', reason: 'timestamp_expired', timestampSec: ts, replayKey: null, deliveryId: null }
+    }
+    const provided = decodeSha256HexHeader(dshSig)
+    if (!provided) {
+      return { ok: false, scheme: 'dsh-hmac-sha256', reason: 'invalid_signature', timestampSec: ts, replayKey: null, deliveryId: null }
+    }
+    if (typeof secret !== 'string' || !secret) {
+      return { ok: false, scheme: 'dsh-hmac-sha256', reason: 'secret_not_configured', timestampSec: ts, replayKey: null, deliveryId: null }
+    }
+    const expected = createHmac('sha256', secret).update(`${ts}.`, 'utf8').update(rawBuf).digest()
+    if (!timingSafeEqualBuf(provided, expected)) {
+      return { ok: false, scheme: 'dsh-hmac-sha256', reason: 'invalid_signature', timestampSec: ts, replayKey: null, deliveryId: null }
+    }
+    const deliveryId = cleanStr(readSingleHeader(headers, 'x-dsh-delivery'), 64) || null
+    return {
+      ok: true,
+      scheme: 'dsh-hmac-sha256',
+      reason: 'verified',
+      timestampSec: ts,
+      replayKey: `dsh:${ts}:${provided.toString('hex')}`,
+      deliveryId,
+    }
+  }
+
+  const stdSig = readSingleHeader(headers, 'webhook-signature')
+  const stdTsRaw = readSingleHeader(headers, 'webhook-timestamp')
+  const stdId = readSingleHeader(headers, 'webhook-id')
+  if (stdSig || stdTsRaw || stdId) {
+    if (!stdSig || !stdTsRaw || !stdId) {
+      return { ok: false, scheme: 'standard-webhooks-v1', reason: 'missing_signature', timestampSec: null, replayKey: null, deliveryId: null }
+    }
+    const ts = parseEpochSeconds(stdTsRaw)
+    if (ts === null) {
+      return { ok: false, scheme: 'standard-webhooks-v1', reason: 'invalid_timestamp', timestampSec: null, replayKey: null, deliveryId: cleanStr(stdId, 64) || null }
+    }
+    if (Math.abs(nowSec - ts) > windowSec) {
+      return { ok: false, scheme: 'standard-webhooks-v1', reason: 'timestamp_expired', timestampSec: ts, replayKey: null, deliveryId: cleanStr(stdId, 64) || null }
+    }
+    if (typeof secret !== 'string' || !secret) {
+      return { ok: false, scheme: 'standard-webhooks-v1', reason: 'secret_not_configured', timestampSec: ts, replayKey: null, deliveryId: cleanStr(stdId, 64) || null }
+    }
+    const keyBytes = secret.startsWith('whsec_')
+      ? Buffer.from(secret.slice(6), 'base64')
+      : Buffer.from(secret, 'utf8')
+    if (keyBytes.length === 0) {
+      return { ok: false, scheme: 'standard-webhooks-v1', reason: 'secret_not_configured', timestampSec: ts, replayKey: null, deliveryId: cleanStr(stdId, 64) || null }
+    }
+    const expected = createHmac('sha256', keyBytes).update(`${stdId}.${ts}.`, 'utf8').update(rawBuf).digest()
+    const parts = stdSig.split(/\s+/).filter(Boolean).slice(0, 8)
+    let matched = false
+    for (const part of parts) {
+      const m = /^v1,([A-Za-z0-9+/=]+)$/.exec(part)
+      if (!m) continue
+      const provided = Buffer.from(m[1], 'base64')
+      if (timingSafeEqualBuf(provided, expected)) {
+        matched = true
+        break
+      }
+    }
+    if (!matched) {
+      return { ok: false, scheme: 'standard-webhooks-v1', reason: 'invalid_signature', timestampSec: ts, replayKey: null, deliveryId: cleanStr(stdId, 64) || null }
+    }
+    return {
+      ok: true,
+      scheme: 'standard-webhooks-v1',
+      reason: 'verified',
+      timestampSec: ts,
+      replayKey: `std:${stdId}`,
+      deliveryId: cleanStr(stdId, 64) || null,
+    }
+  }
+
+  const hubSig = readSingleHeader(headers, 'x-hub-signature-256')
+  if (hubSig) {
+    const ghDelivery = cleanStr(readSingleHeader(headers, 'x-github-delivery'), 64) || null
+    const provided = decodeSha256HexHeader(hubSig)
+    if (!provided) {
+      return { ok: false, scheme: 'github-hmac-sha256', reason: 'invalid_signature', timestampSec: null, replayKey: null, deliveryId: ghDelivery }
+    }
+    if (typeof secret !== 'string' || !secret) {
+      return { ok: false, scheme: 'github-hmac-sha256', reason: 'secret_not_configured', timestampSec: null, replayKey: null, deliveryId: ghDelivery }
+    }
+    const expected = createHmac('sha256', secret).update(rawBuf).digest()
+    if (!timingSafeEqualBuf(provided, expected)) {
+      return { ok: false, scheme: 'github-hmac-sha256', reason: 'invalid_signature', timestampSec: null, replayKey: null, deliveryId: ghDelivery }
+    }
+    return {
+      ok: true,
+      scheme: 'github-hmac-sha256',
+      reason: 'verified',
+      timestampSec: null,
+      replayKey: ghDelivery ? `gh:${ghDelivery}` : null,
+      deliveryId: ghDelivery,
+    }
+  }
+
+  return { ok: false, scheme: 'none', reason: 'missing_signature', timestampSec: null, replayKey: null, deliveryId: null }
+}
+
+export function redactRemoteAddr(rawAddr) {
+  if (typeof rawAddr !== 'string') return 'unknown'
+  const clean = rawAddr.trim().replace(/^::ffff:/i, '')
+  if (!clean) return 'unknown'
+  if (clean === '127.0.0.1' || clean === '::1' || clean === 'localhost') return clean
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(clean)
+  if (v4) return `${v4[1]}.${v4[2]}.x.x`
+  if (clean.includes(':')) {
+    const segs = clean.split(':').filter(Boolean).slice(0, 2)
+    return segs.length > 0 ? `${segs.join(':')}::*` : 'ipv6:*'
+  }
+  return 'redacted'
+}
+
+export function redactUserAgent(rawUa) {
+  if (typeof rawUa !== 'string') return 'unknown'
+  const stripped = rawUa
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/(?:bearer|token|secret|key|auth)[\s:=]+\S+/gi, '[redacted]')
+    .trim()
+    .slice(0, 64)
+  return stripped || 'unknown'
+}
+
+const AUDIT_OUTCOMES = new Set(['accepted', 'ignored', 'rejected'])
+const AUDIT_SCHEMES = new Set(['dsh-hmac-sha256', 'standard-webhooks-v1', 'github-hmac-sha256', 'none'])
+
+export function normalizeWebhookAuditEntry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const outcome = AUDIT_OUTCOMES.has(raw.outcome) ? raw.outcome : 'rejected'
+  const signatureScheme = AUDIT_SCHEMES.has(raw.signatureScheme) ? raw.signatureScheme : 'none'
+  const httpStatus = Number.isInteger(raw.httpStatus) && raw.httpStatus >= 100 && raw.httpStatus <= 599 ? raw.httpStatus : 500
+  const bodyBytes = Number.isInteger(raw.bodyBytes) && raw.bodyBytes >= 0 ? raw.bodyBytes : 0
+  return {
+    id: cleanStr(raw.id, 48) || `wha_${Date.now().toString(36)}`,
+    timestamp: Number.isInteger(raw.timestamp) ? raw.timestamp : Date.now(),
+    outcome,
+    reason: cleanStr(raw.reason, 64) || 'error',
+    httpStatus,
+    method: cleanStr(raw.method, 16) || 'POST',
+    path: cleanStr(raw.path, 96) || '/chief-of-staff/webhook',
+    deskId: cleanStr(raw.deskId, 48) || null,
+    subscriptionId: cleanStr(raw.subscriptionId, 48) || null,
+    signatureScheme,
+    bodyBytes,
+    remoteSummary: cleanStr(raw.remoteSummary, 64) || 'unknown',
+    uaSummary: cleanStr(raw.uaSummary, 64) || 'unknown',
+    deliveryId: cleanStr(raw.deliveryId, 64) || null,
+    matched: typeof raw.matched === 'boolean' ? raw.matched : null,
+    delivered: typeof raw.delivered === 'boolean' ? raw.delivered : null,
+  }
 }
 
 export function normalizeSubscriptionFilter(raw) {
@@ -90,6 +319,8 @@ export function normalizeSubscription(raw, deskId = 'default') {
     webhookTokenHash: typeof raw.webhookTokenHash === 'string' && raw.webhookTokenHash.length === 64
       ? raw.webhookTokenHash
       : null,
+    webhookSecretConfigured: raw.webhookSecretConfigured === true,
+    webhookSecretUpdatedAt: Number.isInteger(raw.webhookSecretUpdatedAt) ? raw.webhookSecretUpdatedAt : null,
     createdAt: Number.isInteger(raw.createdAt) ? raw.createdAt : now,
     updatedAt: Number.isInteger(raw.updatedAt) ? raw.updatedAt : now,
     lastTriggeredAt: Number.isInteger(raw.lastTriggeredAt) ? raw.lastTriggeredAt : null,
@@ -256,7 +487,9 @@ export function summarizeSubscription(sub) {
     scopeLabel: scopeParts.join(' · ') || sub.source,
     instruction: sub.instruction,
     grantId: sub.grantId,
-    hasWebhookToken: Boolean(sub.webhookTokenHash),
+    hasWebhookToken: Boolean(sub.webhookTokenHash || sub.webhookSecretConfigured),
+    hasWebhookSecret: Boolean(sub.webhookSecretConfigured),
+    webhookSecretUpdatedAt: sub.webhookSecretUpdatedAt ?? null,
     lastTriggeredAt: sub.lastTriggeredAt,
     triggerCount: sub.triggerCount,
     lastError: sub.lastError,
