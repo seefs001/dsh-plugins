@@ -1,4 +1,38 @@
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const loadHostCredentialScanner = async () => {
+  try {
+    const mod = await import('@deepseek-ai/dsh-util-text-secrets')
+    if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+  } catch {}
+  const anchor = process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, 'package.json') : process.argv[1]
+  if (!anchor) return null
+  try {
+    const req = createRequire(anchor)
+    try {
+      const mod = await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+      if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+    } catch {}
+    const hostReq = createRequire(req.resolve('@deepseek-ai/dsh-client-ui-secret-mask/package.json'))
+    const mod = await import(pathToFileURL(hostReq.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+    return typeof mod?.CredentialScanner === 'function' ? new mod.CredentialScanner() : null
+  } catch { return null }
+}
+const hostCredentialScanner = await loadHostCredentialScanner()
+
+function redactWithScanner(text) {
+  if (!hostCredentialScanner || !text) return text
+  let out = ''
+  let pos = 0
+  while (hostCredentialScanner.find(text, pos)) {
+    out += text.slice(pos, hostCredentialScanner.start) + '[redacted]'
+    pos = hostCredentialScanner.end
+  }
+  return pos === 0 ? text : out + text.slice(pos)
+}
 
 export const ENVELOPE_SCHEMA_VERSION = 1
 
@@ -72,6 +106,7 @@ export function redactString(input, extraSecrets = []) {
       }
     }
   }
+  out = redactWithScanner(out)
   for (const pattern of SECRET_VALUE_PATTERNS) {
     if (pattern.source.includes('https?:')) {
       out = out.replace(pattern, '$1[redacted]:[redacted]@')

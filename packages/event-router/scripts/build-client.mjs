@@ -16,6 +16,7 @@ async function minifyClientSource(relSrc) {
     loader: 'js',
     minify: true,
     target: 'es2022',
+    charset: 'utf8',
     legalComments: 'none',
   })
   return `${res.code.trimEnd()}\n`
@@ -49,6 +50,7 @@ const [clientJs, noticeJs, pageResult] = await Promise.all([
     external: [...ALLOWED_EXTERNALS],
     define: { 'process.env.NODE_ENV': '"production"' },
     minify: true,
+    charset: 'utf8',
     legalComments: 'none',
     metafile: true,
     write: false,

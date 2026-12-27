@@ -726,9 +726,10 @@ export async function apply(ctx, config = {}) {
 
   function ingestEnvelopeWithMeta(rawEnvelope, options = {}) {
     if (closed) return null
+    const now = Date.now()
     const rulesDoc = store.getRules()
-    const stateDoc = store.getState()
-    const ruleResult = evaluateRules(rawEnvelope, rulesDoc, stateDoc)
+    const stateDoc = store.getState(now)
+    const ruleResult = evaluateRules(rawEnvelope, rulesDoc, stateDoc, now, { snoozesPruned: true })
     const guarded = loopGuard.evaluate(rawEnvelope, ruleResult.attention)
     const finalEnv = guarded.envelope
 

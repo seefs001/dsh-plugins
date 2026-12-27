@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { attachSessionLifecycleBus, setBoundedMap } from './session-lifecycle.js'
 import {
   AUTO_RELAY_DENIED_TOOLS,
@@ -11,6 +11,8 @@ import {
   BOT_QUIET_MARKER,
   CONSULT_SENSITIVE_PATH_RE,
   CONSULT_SIDECHAT_ALLOWED_TOOLS,
+  isConsultSensitivePath,
+  stripReadInlineSelectors,
   DEFAULT_DESK_ID,
   DEFAULT_PROJECT_ID,
   DESK_COLORS,
@@ -1687,10 +1689,25 @@ export function apply(ctx) {
   const computeStateFingerprint = async (selectedDeskId = null) => {
     await ensureReady()
     const tb = getTaskBoard()
-    const [runtimeSnap, rulesMeta] = await Promise.all([
+    const now = Date.now()
+    const [runtimeSnap, rulesMeta, allNeedsYou] = await Promise.all([
       tb ? tb.getRuntimeSnapshot().catch(() => null) : Promise.resolve(null),
       store.getSharedRulesMeta(),
+      Promise.all(registry.desks.map(d => store.getNeedsYouItems(d.id).catch(() => []))),
     ])
+    let earliestDueSnooze = 0
+    let dueSnoozeCount = 0
+    for (const items of allNeedsYou) {
+      for (const item of items) {
+        if (item.status === 'open' && item.snoozedUntil != null && item.snoozedUntil <= now) {
+          dueSnoozeCount += 1
+          if (earliestDueSnooze === 0 || item.snoozedUntil < earliestDueSnooze) {
+            earliestDueSnooze = item.snoozedUntil
+          }
+        }
+      }
+    }
+    const githubCacheAt = extensions?.getGithubOverviewsCacheAt?.() ?? 0
     const revs = store.getRevisions()
     const normDeskId = selectedDeskId || registry.defaultDeskId
     const rtDigest = runtimeSnap
@@ -1713,6 +1730,8 @@ export function apply(ctx) {
       rulesMeta.exists ? `${rulesMeta.mtimeMs}:${rulesMeta.size}` : '0',
       runtimeMetaRev,
       rtDigest,
+      `${dueSnoozeCount}:${earliestDueSnooze}`,
+      githubCacheAt,
     ].join('|')
     return { etag: `"cos-${shortHash(raw)}"`, tb, runtimeSnap }
   }
@@ -6501,8 +6520,67 @@ export function apply(ctx) {
         const args = exec.arguments ?? exec.args ?? {}
         const toolAllowed = CONSULT_SIDECHAT_ALLOWED_TOOLS.has(exec.name)
           && (exec.name !== 'cos_wiki' || ['index', 'read', 'notes'].includes(args.action))
-        const pathArg = String(args.path ?? args.page ?? args.file ?? '')
-        if (!toolAllowed || (pathArg && CONSULT_SENSITIVE_PATH_RE.test(pathArg))) {
+        const rawPathArg = String(args.path ?? args.page ?? args.file ?? '')
+        const rawGlobArg = String(args.glob ?? (exec.name === 'find' ? (args.pattern ?? '') : ''))
+        const sensitiveHit = isConsultSensitivePath(rawPathArg)
+          || isConsultSensitivePath(rawGlobArg)
+          || (rawGlobArg && CONSULT_SENSITIVE_PATH_RE.test(rawGlobArg))
+        let scopeDenied = false
+        if (toolAllowed && !sensitiveHit && (exec.name === 'read' || exec.name === 'grep' || exec.name === 'find' || exec.name === 'ls')) {
+          const targetDeskId = modeEntry.deskId
+          const strippedPath = stripReadInlineSelectors(rawPathArg)
+          if (!targetDeskId || !strippedPath) {
+            scopeDenied = true
+          } else {
+            const targetDesk = findDeskById(registry, targetDeskId)
+            const baseCwd = targetDesk?.cwd || process.cwd()
+            const candidateAbs = isAbsolute(strippedPath) ? resolvePath(strippedPath) : resolvePath(baseCwd, strippedPath)
+            const allowedRoots = [
+              resolvePath(store.deskWikiDirOf(targetDeskId)),
+              resolvePath(store.deskWorkerNotesDir(targetDeskId)),
+            ]
+            const canonicalizeNearest = async absPath => {
+              const resolved = resolvePath(absPath)
+              const parts = []
+              let cur = resolved
+              while (true) {
+                try {
+                  const real = await realpath(cur)
+                  return parts.length > 0 ? join(real, ...parts.toReversed()) : real
+                } catch {
+                  const parent = resolvePath(cur, '..')
+                  if (parent === cur) return resolved
+                  parts.push(cur.slice(parent.length).replace(/^[\\/]+/, ''))
+                  cur = parent
+                }
+              }
+            }
+            const realCandidate = await canonicalizeNearest(candidateAbs)
+            let withinAllowed = false
+            for (const rootDir of allowedRoots) {
+              const realRoot = await canonicalizeNearest(rootDir)
+              const rel = relative(realRoot, realCandidate)
+              if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) {
+                withinAllowed = true
+                break
+              }
+            }
+            if (!withinAllowed) scopeDenied = true
+          }
+          if (!scopeDenied && rawGlobArg) {
+            const cleanGlob = rawGlobArg.trim()
+            if (
+              cleanGlob.startsWith('/')
+              || cleanGlob.startsWith('\\')
+              || cleanGlob.startsWith('~')
+              || /^[a-zA-Z]:/.test(cleanGlob)
+              || /(?:^|[\\/])\.\.(?:$|[\\/])/.test(cleanGlob)
+            ) {
+              scopeDenied = true
+            }
+          }
+        }
+        if (!toolAllowed || sensitiveHit || scopeDenied) {
           return {
             kind: 'deny',
             reason: `CONSULT_SIDECHAT_READONLY: Tool "${exec.name}" or sensitive path is host-blocked in read-only peer consult side chats.`,
@@ -8598,6 +8676,8 @@ export function apply(ctx) {
     registerPendingConsultTurn,
     cancelPendingConsultTurn,
     isConsultSettled: consultId => settledConsultIds.has(consultId),
+    markConsultSettled,
+    withDeskGuardrailLock,
     isConsultSideChatSession: sid => {
       if (!sid) return false
       const active = getActiveTurnMode(sid)
@@ -8632,7 +8712,7 @@ export function apply(ctx) {
             store.getAllDispatches(registry),
             extensions.listSubscriptionsForDesk(desk.id),
           ])
-          const inbox = await store.getInbox(desk.id)
+          const inbox = visibleWorkerInbox(desk.id, await store.getInbox(desk.id), allDispatches)
           const buckets = collectOverviewBucketsForDesk(desk, registry, boardState, runtimeSnap, allDispatches, inbox)
           const queue = await extensions.getNeedsYouQueueForDesk(desk, buckets, boardState, subs)
           return sendJson(res, 200, { ok: true, deskId: desk.id, ...queue })

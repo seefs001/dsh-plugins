@@ -216,12 +216,58 @@ export function normalizeNeedsYouItem(raw, deskId = 'default') {
     ...(pr ? { pr } : {}),
     refs,
     sourceKey: cleanStr(raw.sourceKey, 160) || null,
+    ...(cleanStr(raw.stateFingerprint, 320) ? { stateFingerprint: cleanStr(raw.stateFingerprint, 320) } : {}),
+    ...(cleanStr(raw.dismissedFingerprint, 320) ? { dismissedFingerprint: cleanStr(raw.dismissedFingerprint, 320) } : {}),
     snoozedUntil: Number.isInteger(raw.snoozedUntil) ? raw.snoozedUntil : null,
     createdAt: Number.isInteger(raw.createdAt) ? raw.createdAt : now,
     updatedAt: Number.isInteger(raw.updatedAt) ? raw.updatedAt : now,
     resolvedAt: Number.isInteger(raw.resolvedAt) ? raw.resolvedAt : null,
     resolution: raw.resolution && typeof raw.resolution === 'object' ? raw.resolution : null,
   }
+}
+
+function computePrActionLabel(pr) {
+  if (!pr || typeof pr !== 'object') return ''
+  const checksBad = ['failure', 'error', 'failed'].includes(String(pr.checksStatus || '').toLowerCase())
+  const reviewNeeded = pr.reviewDecision === 'CHANGES_REQUESTED' || pr.reviewDecision === 'REVIEW_REQUIRED' || !pr.reviewDecision
+  const readyToMerge = pr.reviewDecision === 'APPROVED' && !checksBad
+  if (checksBad) return 'CI failing'
+  if (readyToMerge) return 'Ready to merge'
+  if (reviewNeeded) return 'Review needed'
+  return ''
+}
+
+export function computeNeedsYouStateFingerprint({ kind, pr, actionLabel, reason, summary, updatedAt } = {}) {
+  const ts = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : 0
+  if (kind === 'pr_action' || pr) {
+    const label = cleanStr(actionLabel, 40) || computePrActionLabel(pr)
+    const checks = cleanStr(pr?.checksStatus, 40).toLowerCase()
+    const review = cleanStr(pr?.reviewDecision, 40).toUpperCase()
+    const prTs = typeof pr?.updatedAtMs === 'number' && Number.isFinite(pr.updatedAtMs) ? pr.updatedAtMs : ts
+    return `pr:${label}|${checks}|${review}|${prTs}`
+  }
+  return `task:${cleanStr(reason, 48)}|${cleanStr(summary, 320)}|${ts}`
+}
+
+function isDismissedStateUnchanged(dismissedItem, current) {
+  if (!dismissedItem || dismissedItem.status !== 'dismissed') return false
+  const storedFp = cleanStr(dismissedItem.dismissedFingerprint || dismissedItem.resolution?.stateFingerprint, 320)
+  if (storedFp) return storedFp === current.fingerprint
+  const dismissedAt = typeof dismissedItem.resolvedAt === 'number' && Number.isFinite(dismissedItem.resolvedAt)
+    ? dismissedItem.resolvedAt
+    : (typeof dismissedItem.updatedAt === 'number' && Number.isFinite(dismissedItem.updatedAt) ? dismissedItem.updatedAt : 0)
+  if (current.sourceUpdatedAt > 0 && dismissedAt > 0 && current.sourceUpdatedAt > dismissedAt) {
+    return false
+  }
+  if (current.kind === 'pr_action' && dismissedItem.pr) {
+    const prevLabel = computePrActionLabel(dismissedItem.pr)
+    const prevChecks = cleanStr(dismissedItem.pr.checksStatus, 40).toLowerCase()
+    const prevReview = cleanStr(dismissedItem.pr.reviewDecision, 40).toUpperCase()
+    const curChecks = cleanStr(current.pr?.checksStatus, 40).toLowerCase()
+    const curReview = cleanStr(current.pr?.reviewDecision, 40).toUpperCase()
+    return prevLabel === current.actionLabel && prevChecks === curChecks && prevReview === curReview
+  }
+  return cleanStr(dismissedItem.summary, 320) === cleanStr(current.summary, 320)
 }
 
 const KIND_PRIORITY = {
@@ -239,6 +285,7 @@ export function buildUnifiedNeedsYouQueue({
   now = Date.now(),
 }) {
   const bySourceKey = new Map()
+  const dismissedBySourceKey = new Map()
   const active = []
   const snoozed = []
   const linkedTaskIds = new Set()
@@ -246,9 +293,15 @@ export function buildUnifiedNeedsYouQueue({
   for (const raw of Array.isArray(storedItems) ? storedItems : []) {
     const item = normalizeNeedsYouItem(raw, deskId)
     if (!item) continue
+    if (item.status === 'dismissed' && item.sourceKey) {
+      const prev = dismissedBySourceKey.get(item.sourceKey)
+      const prevTs = prev?.resolvedAt || prev?.updatedAt || 0
+      const curTs = item.resolvedAt || item.updatedAt || 0
+      if (!prev || curTs >= prevTs) dismissedBySourceKey.set(item.sourceKey, item)
+    }
+    if (item.status !== 'open') continue
     if (item.sourceKey) bySourceKey.set(item.sourceKey, item)
     if (item.refs?.taskId) linkedTaskIds.add(item.refs.taskId)
-    if (item.status !== 'open') continue
     const isSnoozed = item.snoozedUntil != null && item.snoozedUntil > now
     const enriched = { ...item, snoozed: isSnoozed, persisted: true }
     if (isSnoozed) snoozed.push(enriched)
@@ -259,22 +312,34 @@ export function buildUnifiedNeedsYouQueue({
     if (!pr || !pr.repo || !Number.isInteger(pr.number)) continue
     const sourceKey = `pr:${pr.repo}#${pr.number}`
     if (bySourceKey.has(sourceKey)) continue
-    const checksBad = ['failure', 'error', 'failed'].includes(String(pr.checksStatus || '').toLowerCase())
-    const reviewNeeded = pr.reviewDecision === 'CHANGES_REQUESTED' || pr.reviewDecision === 'REVIEW_REQUIRED' || !pr.reviewDecision
-    const readyToMerge = pr.reviewDecision === 'APPROVED' && !checksBad
-    if (!checksBad && !reviewNeeded && !readyToMerge) continue
-    const actionLabel = checksBad
-      ? 'CI failing'
-      : readyToMerge
-        ? 'Ready to merge'
-        : 'Review needed'
+    const actionLabel = computePrActionLabel(pr)
+    if (!actionLabel) continue
+    const prUpdatedAt = typeof pr.updatedAtMs === 'number' && Number.isFinite(pr.updatedAtMs) ? pr.updatedAtMs : 0
+    const summary = `${pr.repo} · ${actionLabel}${pr.author ? ` · @${pr.author}` : ''}`
+    const stateFingerprint = computeNeedsYouStateFingerprint({
+      kind: 'pr_action',
+      pr,
+      actionLabel,
+      summary,
+      updatedAt: prUpdatedAt,
+    })
+    if (isDismissedStateUnchanged(dismissedBySourceKey.get(sourceKey), {
+      kind: 'pr_action',
+      fingerprint: stateFingerprint,
+      actionLabel,
+      pr,
+      summary,
+      sourceUpdatedAt: prUpdatedAt,
+    })) {
+      continue
+    }
     active.push({
       id: `proj_${sourceKey.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
       deskId,
       kind: 'pr_action',
       status: 'open',
       title: `#${pr.number} ${cleanStr(pr.title, 140)}`,
-      summary: `${pr.repo} · ${actionLabel}${pr.author ? ` · @${pr.author}` : ''}`,
+      summary,
       pr: {
         repo: pr.repo,
         number: pr.number,
@@ -287,6 +352,7 @@ export function buildUnifiedNeedsYouQueue({
       },
       refs: {},
       sourceKey,
+      stateFingerprint,
       snoozedUntil: null,
       snoozed: false,
       persisted: false,
@@ -307,19 +373,37 @@ export function buildUnifiedNeedsYouQueue({
         : task.reason === 'blocked'
           ? 'Worker blocked'
           : 'Needs attention'
+    const summary = cleanStr(task.summary || reasonText, 320)
+    const taskUpdatedAt = typeof task.updatedAt === 'number' && Number.isFinite(task.updatedAt) ? task.updatedAt : 0
+    const stateFingerprint = computeNeedsYouStateFingerprint({
+      kind: 'decision',
+      reason: task.reason,
+      summary,
+      updatedAt: taskUpdatedAt,
+    })
+    if (isDismissedStateUnchanged(dismissedBySourceKey.get(sourceKey), {
+      kind: 'decision',
+      fingerprint: stateFingerprint,
+      reason: task.reason,
+      summary,
+      sourceUpdatedAt: taskUpdatedAt,
+    })) {
+      continue
+    }
     active.push({
       id: `proj_task_${task.taskId}`,
       deskId,
       kind: 'decision',
       status: 'open',
       title: `${task.identifier ? `${task.identifier} ` : ''}${cleanStr(task.title, 140)}`,
-      summary: cleanStr(task.summary || reasonText, 320),
+      summary,
       refs: {
         taskId: task.taskId,
         ...(task.identifier ? { identifier: task.identifier } : {}),
         ...(task.sessionId ? { sessionId: task.sessionId } : {}),
       },
       sourceKey,
+      stateFingerprint,
       snoozedUntil: null,
       snoozed: false,
       persisted: false,

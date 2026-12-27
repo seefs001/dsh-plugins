@@ -900,7 +900,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
                     onChange: () => void onToggleRule(rule),
                   }),
                   h('span', { className: 'erp-hits' }, tf('ruleHits', { n: rule.hitCount ?? 0 })),
-                  scopes.map(tag => h(Tag, { key: tag.text, tone: tag.tone }, tag.text))),
+                  scopes.map(tag => h(Tag, { key: tag.text, tone: tag.tone, className: 'erp-scope-tag' }, tag.text))),
                 h('div', { className: 'erp-rule-ops' },
                   h(Button, {
                     variant: 'ghost',

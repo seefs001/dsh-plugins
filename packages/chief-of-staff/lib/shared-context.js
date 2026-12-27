@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, stat } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 export const EXECUTION_TARGETS = ['local_worktree', 'local_direct', 'compute_cloud', 'herdr_ssh']
@@ -27,31 +27,52 @@ export function buildWorkerNoteRelPath({ taskId, identifier, title }) {
   return slug ? `${stamp}-${prefix}-${slug}.md` : `${stamp}-${prefix}.md`
 }
 
+const WORKER_NOTE_HEAD_BYTES = 2048
+const WORKER_NOTE_CONCURRENCY = 16
+
+async function mapBounded(items, concurrency, worker) {
+  if (items.length === 0) return []
+  const out = Array.from({ length: items.length })
+  let nextIdx = 0
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const idx = nextIdx
+      nextIdx += 1
+      if (idx >= items.length) break
+      out[idx] = await worker(items[idx], idx)
+    }
+  })
+  await Promise.all(workers)
+  return out
+}
+
+async function readFileHead(fullPath, maxBytes = WORKER_NOTE_HEAD_BYTES) {
+  const fh = await open(fullPath, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes)
+    const { bytesRead } = await fh.read(buf, 0, maxBytes, 0)
+    return buf.subarray(0, bytesRead).toString('utf8')
+  } finally {
+    await fh.close()
+  }
+}
+
 export async function listWorkerNotes(workerNotesDir, { limit = 20, includeSynthesized = false } = {}) {
-  const results = []
+  const cap = Math.max(1, limit)
+  const candidates = []
   let entries = []
   try {
     entries = await readdir(workerNotesDir, { withFileTypes: true })
   } catch {
-    return results
+    return []
   }
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue
-    const full = join(workerNotesDir, entry.name)
-    try {
-      const st = await stat(full)
-      const content = await readFile(full, 'utf8')
-      const firstLine = content.split('\n').map(l => l.trim()).find(Boolean) ?? ''
-      results.push({
-        name: entry.name,
-        path: full,
-        size: st.size,
-        mtimeMs: Math.round(st.mtimeMs),
-        title: firstLine.replace(/^#+\s*/, '').slice(0, 120) || entry.name,
-        preview: content.trim().slice(0, MAX_WORKER_NOTE_PREVIEW_CHARS),
-        synthesized: false,
-      })
-    } catch {}
+    candidates.push({
+      name: entry.name,
+      path: join(workerNotesDir, entry.name),
+      synthesized: false,
+    })
   }
   if (includeSynthesized) {
     const synthDir = join(workerNotesDir, '_synthesized')
@@ -59,24 +80,58 @@ export async function listWorkerNotes(workerNotesDir, { limit = 20, includeSynth
       const synthEntries = await readdir(synthDir, { withFileTypes: true })
       for (const entry of synthEntries) {
         if (!entry.isFile() || !entry.name.endsWith('.md')) continue
-        const full = join(synthDir, entry.name)
-        try {
-          const st = await stat(full)
-          results.push({
-            name: `_synthesized/${entry.name}`,
-            path: full,
-            size: st.size,
-            mtimeMs: Math.round(st.mtimeMs),
-            title: entry.name,
-            preview: '',
-            synthesized: true,
-          })
-        } catch {}
+        candidates.push({
+          name: `_synthesized/${entry.name}`,
+          path: join(synthDir, entry.name),
+          title: entry.name,
+          synthesized: true,
+        })
       }
     } catch {}
   }
-  results.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return results.slice(0, Math.max(1, limit))
+  const statted = (await mapBounded(candidates, WORKER_NOTE_CONCURRENCY, async item => {
+    try {
+      const st = await stat(item.path)
+      return {
+        ...item,
+        size: st.size,
+        mtimeMs: Math.round(st.mtimeMs),
+      }
+    } catch {
+      return null
+    }
+  })).filter(Boolean)
+  statted.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  const top = statted.slice(0, cap)
+  const enriched = await mapBounded(top, WORKER_NOTE_CONCURRENCY, async item => {
+    if (item.synthesized) {
+      return {
+        name: item.name,
+        path: item.path,
+        size: item.size,
+        mtimeMs: item.mtimeMs,
+        title: item.title || item.name,
+        preview: '',
+        synthesized: true,
+      }
+    }
+    try {
+      const content = await readFileHead(item.path, WORKER_NOTE_HEAD_BYTES)
+      const firstLine = content.split('\n').map(l => l.trim()).find(Boolean) ?? ''
+      return {
+        name: item.name,
+        path: item.path,
+        size: item.size,
+        mtimeMs: item.mtimeMs,
+        title: firstLine.replace(/^#+\s*/, '').slice(0, 120) || item.name,
+        preview: content.trim().slice(0, MAX_WORKER_NOTE_PREVIEW_CHARS),
+        synthesized: false,
+      }
+    } catch {
+      return null
+    }
+  })
+  return enriched.filter(Boolean)
 }
 
 export async function archiveSynthesizedWorkerNotes(workerNotesDir, fileNames = []) {

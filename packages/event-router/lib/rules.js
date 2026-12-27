@@ -642,10 +642,18 @@ export function normalizeRulesDoc(raw) {
   }
 }
 
+function getSnoozeExpiresAtMs(item) {
+  if (!item || typeof item !== 'object') return NaN
+  if (typeof item.expiresAtMs === 'number' && Number.isFinite(item.expiresAtMs)) return item.expiresAtMs
+  return item.expiresAt ? Date.parse(item.expiresAt) : NaN
+}
+
 export function normalizeSnooze(raw) {
   if (!isRecord(raw)) return null
   const expiresAt = cleanStr(raw.expiresAt)
-  const expMs = expiresAt ? Date.parse(expiresAt) : NaN
+  const expMs = expiresAt
+    ? Date.parse(expiresAt)
+    : (typeof raw.expiresAtMs === 'number' && Number.isFinite(raw.expiresAtMs) ? raw.expiresAtMs : NaN)
   if (!Number.isFinite(expMs) || (raw.scope === 'entity' && !cleanStr(raw.entityId))) return null
   return {
     id: cleanStr(raw.id) || `snz_${randomUUID().slice(0, 8)}`,
@@ -659,15 +667,19 @@ export function normalizeSnooze(raw) {
     createdBy: cleanStr(raw.createdBy) || 'owner',
     createdAt: cleanStr(raw.createdAt) || new Date().toISOString(),
     expiresAt: new Date(expMs).toISOString(),
+    expiresAtMs: expMs,
   }
 }
 
 export function pruneExpiredSnoozes(snoozes, now = Date.now()) {
-  if (!Array.isArray(snoozes)) return []
-  return snoozes.filter(item => {
-    const ms = Date.parse(item?.expiresAt ?? '')
-    return Number.isFinite(ms) && ms > now
-  }).slice(-MAX_SNOOZES)
+  if (!Array.isArray(snoozes) || snoozes.length === 0) return []
+  const out = []
+  for (let i = 0; i < snoozes.length; i += 1) {
+    const item = snoozes[i]
+    const ms = getSnoozeExpiresAtMs(item)
+    if (Number.isFinite(ms) && ms > now) out.push(item)
+  }
+  return out.length > MAX_SNOOZES ? out.slice(-MAX_SNOOZES) : out
 }
 
 export function normalizeStateDoc(raw, now = Date.now()) {
@@ -718,16 +730,18 @@ function matchesRuleCondition(envelope, match) {
     const pid = cleanStr(envelope.entityRef?.projectId)
     if (!pid || !match.projectIds.includes(pid)) return false
   }
-  const triggerList = [
-    ...(Array.isArray(match.triggers) ? match.triggers : []),
-    ...(Array.isArray(match.triggerNames) ? match.triggerNames : []),
-  ].map(v => cleanStr(v)).filter(Boolean)
-  if (triggerList.length > 0) {
-    const candidates = [
-      cleanStr(envelope.payload?.trigger),
-      cleanStr(envelope.payload?.triggerName),
-    ].filter(Boolean)
-    if (candidates.length === 0 || !candidates.some(c => triggerList.includes(c))) return false
+  if (match.triggers || match.triggerNames) {
+    const triggerList = [
+      ...(Array.isArray(match.triggers) ? match.triggers : []),
+      ...(Array.isArray(match.triggerNames) ? match.triggerNames : []),
+    ].map(v => cleanStr(v)).filter(Boolean)
+    if (triggerList.length > 0) {
+      const candidates = [
+        cleanStr(envelope.payload?.trigger),
+        cleanStr(envelope.payload?.triggerName),
+      ].filter(Boolean)
+      if (candidates.length === 0 || !candidates.some(c => triggerList.includes(c))) return false
+    }
   }
   if (Array.isArray(match.projectSlugs) && match.projectSlugs.length > 0) {
     const candidates = [
@@ -794,7 +808,7 @@ export function resolveDeskDelivery({ policy, mode, ruleResult, requestedDeliver
   return { effectiveDelivery, downgradeReason, canMintL2 }
 }
 
-export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now()) {
+export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now(), options = null) {
   const doc = rulesDoc ?? normalizeRulesDoc({})
   if (doc.enabled === false) {
     return { attention: 'silent', matchedRuleId: 'router_disabled', snoozedBy: null, deskRoute: null }
@@ -817,9 +831,16 @@ export function evaluateRules(envelope, rulesDoc, stateDoc, now = Date.now()) {
   const protectedSystemType = envelope.type === 'router.mode.changed'
     || envelope.type === 'router.webhook.health'
     || envelope.type === 'grok.act.approval_required'
-  if (!protectedSystemType && Array.isArray(stateDoc?.snoozes)) {
-    const activeSnoozes = pruneExpiredSnoozes(stateDoc.snoozes, now)
-    for (const snooze of activeSnoozes) {
+  if (!protectedSystemType && Array.isArray(stateDoc?.snoozes) && stateDoc.snoozes.length > 0) {
+    const prePruned = options?.snoozesPruned === true
+    const snoozes = stateDoc.snoozes
+    const startIdx = snoozes.length > MAX_SNOOZES ? snoozes.length - MAX_SNOOZES : 0
+    for (let i = startIdx; i < snoozes.length; i += 1) {
+      const snooze = snoozes[i]
+      if (!prePruned) {
+        const expMs = getSnoozeExpiresAtMs(snooze)
+        if (!Number.isFinite(expMs) || expMs <= now) continue
+      }
       if (matchesSnooze(envelope, matchedRuleId, snooze)) {
         return { attention: 'silent', matchedRuleId, snoozedBy: snooze.id, deskRoute: null, noticeDelivery: null }
       }
@@ -1018,25 +1039,30 @@ export function createRouterStore(ctx, options = {}) {
   let unregisterMount = null
 
   const queueWrite = fn => {
-    writeChain = writeChain.then(fn, fn)
-    return writeChain
+    const run = writeChain.then(fn, fn)
+    writeChain = run.catch(() => {})
+    return run
   }
 
-  const persistRules = async nextDoc => {
-    rulesDoc = normalizeRulesDoc(nextDoc)
-    const text = `${serializeYaml(rulesDoc)}\n`
-    await queueWrite(() => writeFileAtomic(rulesPath, text, { echoSuppressor, skipIfUnchanged: true }))
+  const persistRules = nextDocOrUpdater => queueWrite(async () => {
+    const candidate = typeof nextDocOrUpdater === 'function' ? nextDocOrUpdater(rulesDoc) : nextDocOrUpdater
+    const normalized = normalizeRulesDoc(candidate)
+    const text = `${serializeYaml(normalized)}\n`
+    await writeFileAtomic(rulesPath, text, { echoSuppressor, skipIfUnchanged: true })
+    rulesDoc = normalized
     getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'rules.yaml' })
     return rulesDoc
-  }
+  })
 
-  const persistState = async nextState => {
-    stateDoc = normalizeStateDoc(nextState)
-    const text = `${serializeYaml(stateDoc)}\n`
-    await queueWrite(() => writeFileAtomic(statePath, text, { echoSuppressor, skipIfUnchanged: true }))
+  const persistState = nextStateOrUpdater => queueWrite(async () => {
+    const candidate = typeof nextStateOrUpdater === 'function' ? nextStateOrUpdater(stateDoc) : nextStateOrUpdater
+    const normalized = normalizeStateDoc(candidate)
+    const text = `${serializeYaml(normalized)}\n`
+    await writeFileAtomic(statePath, text, { echoSuppressor, skipIfUnchanged: true })
+    stateDoc = normalized
     getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'state.yaml' })
     return stateDoc
-  }
+  })
 
   const init = async () => {
     await mkdir(rootDir, { recursive: true })
@@ -1103,30 +1129,32 @@ export function createRouterStore(ctx, options = {}) {
           }
           return { ok: true }
         },
-        async commitWrite(input) {
-          const target = cleanStr(input?.canonicalPath || input?.path)
-          const base = basename(target)
-          let content = typeof input?.content === 'string' ? input.content : null
-          if (content === null) {
-            try { content = await readFile(target, 'utf8') } catch { return undefined }
-          }
-          if (base === 'rules.yaml') {
-            const checked = validateRulesYamlContent(content)
-            if (!checked.ok) return { ok: false, error: checked }
-            rulesDoc = checked.value
-            options.onRulesChange?.(rulesDoc)
-            getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'rules.yaml' })
-            return { ok: true, mount: ROUTER_MOUNT_ID, path: 'rules.yaml' }
-          }
-          if (base === 'state.yaml') {
-            const checked = validateStateYamlContent(content, stateDoc)
-            if (!checked.ok) return { ok: false, error: checked }
-            stateDoc = checked.value
-            options.onStateChange?.(stateDoc)
-            getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'state.yaml' })
-            return { ok: true, mount: ROUTER_MOUNT_ID, path: 'state.yaml' }
-          }
-          return undefined
+        commitWrite(input) {
+          return queueWrite(async () => {
+            const target = cleanStr(input?.canonicalPath || input?.path)
+            const base = basename(target)
+            let content = typeof input?.content === 'string' ? input.content : null
+            if (content === null) {
+              try { content = await readFile(target, 'utf8') } catch { return undefined }
+            }
+            if (base === 'rules.yaml') {
+              const checked = validateRulesYamlContent(content)
+              if (!checked.ok) return { ok: false, error: checked }
+              rulesDoc = checked.value
+              options.onRulesChange?.(rulesDoc)
+              getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'rules.yaml' })
+              return { ok: true, mount: ROUTER_MOUNT_ID, path: 'rules.yaml' }
+            }
+            if (base === 'state.yaml') {
+              const checked = validateStateYamlContent(content, stateDoc)
+              if (!checked.ok) return { ok: false, error: checked }
+              stateDoc = checked.value
+              options.onStateChange?.(stateDoc)
+              getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'state.yaml' })
+              return { ok: true, mount: ROUTER_MOUNT_ID, path: 'state.yaml' }
+            }
+            return undefined
+          })
         },
       })
     }
@@ -1164,6 +1192,7 @@ export function createRouterStore(ctx, options = {}) {
       }
     }
     const now = Date.now()
+    const expMs = now + Math.round(mins * 60_000)
     const entry = {
       id: `snz_${randomUUID().slice(0, 8)}`,
       ...(scope === 'entity' ? { scope } : {}),
@@ -1175,30 +1204,44 @@ export function createRouterStore(ctx, options = {}) {
       reason: singleLine(reason),
       createdBy: cleanStr(createdBy) || 'owner',
       createdAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + Math.round(mins * 60_000)).toISOString(),
+      expiresAt: new Date(expMs).toISOString(),
+      expiresAtMs: expMs,
     }
-    const nextSnoozes = [...pruneExpiredSnoozes(stateDoc.snoozes, now), entry].slice(-MAX_SNOOZES)
-    await persistState({ ...stateDoc, snoozes: nextSnoozes })
+    await persistState(cur => ({
+      ...cur,
+      snoozes: [...pruneExpiredSnoozes(cur.snoozes, now), entry].slice(-MAX_SNOOZES),
+    }))
     return { ok: true, snooze: entry }
   }
 
   const removeSnooze = async (id, { clearAll = false } = {}) => {
     const now = Date.now()
-    const active = pruneExpiredSnoozes(stateDoc.snoozes, now)
     if (clearAll === true) {
-      const removed = active.length
-      await persistState({ ...stateDoc, snoozes: [] })
+      let removed = 0
+      await persistState(cur => {
+        const active = pruneExpiredSnoozes(cur.snoozes, now)
+        removed = active.length
+        return { ...cur, snoozes: [] }
+      })
       return { ok: true, removed }
     }
     const targetId = cleanStr(id)
     if (!targetId) {
       return { ok: false, code: 'missing_snooze_id', message: 'Snooze id is required' }
     }
-    const next = active.filter(item => item.id !== targetId)
-    const removed = active.length - next.length
-    if (removed > 0) {
-      await persistState({ ...stateDoc, snoozes: next })
-    }
+    let removed = 0
+    await queueWrite(async () => {
+      const active = pruneExpiredSnoozes(stateDoc.snoozes, now)
+      const next = active.filter(item => item.id !== targetId)
+      removed = active.length - next.length
+      if (removed > 0) {
+        const normalized = normalizeStateDoc({ ...stateDoc, snoozes: next })
+        const text = `${serializeYaml(normalized)}\n`
+        await writeFileAtomic(statePath, text, { echoSuppressor, skipIfUnchanged: true })
+        stateDoc = normalized
+        getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'state.yaml' })
+      }
+    })
     return { ok: true, removed }
   }
 
@@ -1217,13 +1260,13 @@ export function createRouterStore(ctx, options = {}) {
     schemaPath,
     init,
     getRules: () => rulesDoc,
-    getState: () => ({
+    getState: (now = Date.now()) => ({
       ...stateDoc,
-      snoozes: pruneExpiredSnoozes(stateDoc.snoozes),
+      snoozes: pruneExpiredSnoozes(stateDoc.snoozes, now),
     }),
     saveRules: persistRules,
     saveState: persistState,
-    updatePolicy: patch => persistRules({ ...rulesDoc, policy: { ...rulesDoc.policy, ...patch } }),
+    updatePolicy: patch => persistRules(cur => ({ ...cur, policy: { ...cur.policy, ...patch } })),
     addSnooze,
     removeSnooze,
     dispose,

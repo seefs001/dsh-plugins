@@ -1,4 +1,27 @@
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const loadHostCredentialScanner = async () => {
+  try {
+    const mod = await import('@deepseek-ai/dsh-util-text-secrets')
+    if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+  } catch {}
+  const anchor = process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, 'package.json') : process.argv[1]
+  if (!anchor) return null
+  try {
+    const req = createRequire(anchor)
+    try {
+      const mod = await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+      if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+    } catch {}
+    const hostReq = createRequire(req.resolve('@deepseek-ai/dsh-client-ui-secret-mask/package.json'))
+    const mod = await import(pathToFileURL(hostReq.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+    return typeof mod?.CredentialScanner === 'function' ? new mod.CredentialScanner() : null
+  } catch { return null }
+}
+const hostCredentialScanner = await loadHostCredentialScanner()
 
 export const BOT_QUIET_MARKER = 'NO_REPLY'
 export const DEFAULT_DESK_ID = 'default'
@@ -96,7 +119,20 @@ export const CONSULT_SIDECHAT_ALLOWED_TOOLS = new Set([
   'ls',
 ])
 
-export const CONSULT_SENSITIVE_PATH_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|.*(?:secret|credential|raw-key-pin|id_rsa|id_ed25519|token|password)[^\\/]*|\.ssh|\.aws|\.npmrc|\.netrc)(?:$|[\\/])/i
+export const CONSULT_SENSITIVE_PATH_RE = /(?:^|[\\/])(?:[^\\/]*\.env(?:\.[^\\/]*)?|.*(?:secret|credential|raw-key-pin|id_rsa|id_ed25519|token|password)[^\\/]*|\*?\.ssh|\*?\.aws|\*?\.npmrc|\*?\.netrc)(?:$|[\\/])/i
+
+export function stripReadInlineSelectors(rawPath) {
+  const trimmed = String(rawPath ?? '').trim()
+  if (!trimmed) return ''
+  return trimmed
+    .replace(/\?\$.*$/, '')
+    .replace(/:(?:\d+.*|tail=.*|-\d+|conflicts)$/i, '')
+}
+
+export function isConsultSensitivePath(rawPath) {
+  const stripped = stripReadInlineSelectors(rawPath)
+  return Boolean(stripped && CONSULT_SENSITIVE_PATH_RE.test(stripped))
+}
 
 export const EXECUTION_TARGET_VALUES = ['local_worktree', 'local_direct', 'compute_cloud', 'herdr_ssh']
 
@@ -1381,7 +1417,7 @@ const DISPLAY_INSTRUCTION = /\{\{|\$\{|<\||<\/?(?:system|assistant|user|prompt|i
 function displayText(raw, limit) {
   if (typeof raw !== 'string') return
   const text = raw.replace(/[\n\r\t]/g, ' ').replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim()
-  if (!text || DISPLAY_PATH.test(text) || DISPLAY_SECRET.test(text) || DISPLAY_INSTRUCTION.test(text)) return
+  if (!text || DISPLAY_PATH.test(text) || DISPLAY_SECRET.test(text) || hostCredentialScanner?.find(text, 0) || DISPLAY_INSTRUCTION.test(text)) return
   if (text.length <= limit) return text
   const points = Array.from(text)
   return points.length > limit ? points.slice(0, limit - 1).join('') + '…' : text
@@ -1393,7 +1429,7 @@ export function sanitizeDisplay(raw) {
   for (const key of DISPLAY_CODES) {
     const value = raw[key]
     const valid = raw.kind === 'artifact' && key === 'id' ? isArtifactId(value) : typeof value === 'string' && /^[\w.:-]{1,128}$/.test(value)
-    if (valid && !DISPLAY_SECRET.test(value) && !DISPLAY_INSTRUCTION.test(value)) out[key] = value
+    if (valid && !DISPLAY_SECRET.test(value) && !hostCredentialScanner?.find(value, 0) && !DISPLAY_INSTRUCTION.test(value)) out[key] = value
   }
   for (const [key, limit] of Object.entries(DISPLAY_TEXT_LIMITS)) {
     const value = displayText(raw[key], limit)

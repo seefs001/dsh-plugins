@@ -41,7 +41,7 @@
   ],
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.2.3-alpha.4"
+    "dsh": ">=0.4.0-alpha.2"
   },
   "publishConfig": {
     "access": "public"
@@ -60,7 +60,7 @@
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-session-panel",
         "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-commands",
+        "@deepseek-ai/dsh-client-commands",
         "@deepseek-ai/dsh-client-ui-tool"
       ]
     }

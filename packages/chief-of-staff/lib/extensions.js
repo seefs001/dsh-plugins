@@ -25,6 +25,7 @@ import {
   GRANT_KINDS,
   NEEDS_YOU_KINDS,
   buildUnifiedNeedsYouQueue,
+  computeNeedsYouStateFingerprint,
   describeGrantUnlock,
   resolveSnoozeUntil,
   validateGrantPayload,
@@ -83,8 +84,10 @@ export function createCosExtensions(deps) {
     registerPendingConsultTurn,
     cancelPendingConsultTurn,
     isConsultSettled,
+    markConsultSettled,
     isConsultSideChatSession,
     withAdoptionLock,
+    withDeskGuardrailLock,
     dshHome,
   } = deps
 
@@ -295,6 +298,7 @@ export function createCosExtensions(deps) {
         pr: body.pr,
         refs: body.refs,
         sourceKey: cleanStr(body.sourceKey, 160) || itemId,
+        ...(cleanStr(body.stateFingerprint, 320) ? { stateFingerprint: cleanStr(body.stateFingerprint, 320) } : null),
       })
     }
     if (!existing) throw new CosHttpError(`Needs You item "${itemId}" not found`, 404, 'item_not_found')
@@ -314,63 +318,89 @@ export function createCosExtensions(deps) {
     }
 
     if (action === 'dismiss') {
+      const nextSummary = cleanStr(body.summary, 4000) || existing.summary
+      const nextPr = body.pr ?? existing.pr
+      const stateFingerprint = cleanStr(body.stateFingerprint, 320)
+        || existing.stateFingerprint
+        || computeNeedsYouStateFingerprint({
+          kind: existing.kind,
+          pr: nextPr,
+          actionLabel: body.actionLabel,
+          reason: body.reason,
+          summary: nextSummary,
+          updatedAt: typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt)
+            ? body.updatedAt
+            : (typeof existing.updatedAt === 'number' && Number.isFinite(existing.updatedAt) ? existing.updatedAt : 0),
+        })
       const updated = await store.updateNeedsYouItem(targetDesk.id, existing.id, {
         status: 'dismissed',
+        ...(body.pr ? { pr: body.pr } : null),
+        ...(cleanStr(body.summary, 4000) ? { summary: cleanStr(body.summary, 4000) } : null),
+        dismissedFingerprint: stateFingerprint,
         resolvedAt: now,
         snoozedUntil: null,
-        resolution: { action: 'dismiss', by: 'owner', at: now },
+        resolution: { action: 'dismiss', by: 'owner', at: now, stateFingerprint },
       })
       invalidateStateCache()
       return { ok: true, item: updated }
     }
 
-    if (action === 'approve_grant') {
-      if (existing.kind !== 'grant_request' || !existing.grant) {
-        throw new CosHttpError('Item is not a grant_request', 400, 'not_a_grant')
+    if (action === 'approve_grant' || action === 'reject_grant') {
+      const runGrantAction = async () => {
+        const fresh = await store.getNeedsYouItems(targetDesk.id)
+        const current = fresh.find(it => it.id === existing.id) ?? null
+        if (!current) throw new CosHttpError(`Needs You item "${itemId}" not found`, 404, 'item_not_found')
+        if (current.status !== 'open') {
+          throw new CosHttpError(`Needs You item "${current.id}" is already ${current.status}`, 409, 'already_resolved')
+        }
+        if (current.kind !== 'grant_request' || !current.grant) {
+          throw new CosHttpError('Item is not a grant_request', 400, 'not_a_grant')
+        }
+        const actionNow = Date.now()
+        if (action === 'approve_grant') {
+          const effectResult = await executeGrant(targetDesk, current.grant)
+          const updated = await store.updateNeedsYouItem(targetDesk.id, current.id, {
+            status: 'approved',
+            resolvedAt: actionNow,
+            snoozedUntil: null,
+            resolution: { action: 'approve_grant', by: 'owner', at: actionNow, note: cleanStr(body.note, 500) },
+          })
+          await enqueueDeskEvent(targetDesk.id, {
+            kind: 'needs_you_resolution',
+            source: 'chief-of-staff',
+            audience: 'coordinator_only',
+            summary: `Owner approved grant "${current.title}": ${current.grant.unlocks}`,
+            body: cleanStr(body.note, 500) || current.grant.unlocks,
+            delivery: 'inbox',
+          }).catch(() => {})
+          invalidateStateCache()
+          return { ok: true, item: updated, effect: effectResult }
+        }
+        if (current.grant.grantKind === 'subscription' && current.grant.payload?.subscriptionId) {
+          await store.removeSubscription(targetDesk.id, current.grant.payload.subscriptionId).catch(() => {})
+        }
+        const note = cleanStr(body.note, 500)
+        const updated = await store.updateNeedsYouItem(targetDesk.id, current.id, {
+          status: 'rejected',
+          resolvedAt: actionNow,
+          snoozedUntil: null,
+          resolution: { action: 'reject_grant', by: 'owner', at: actionNow, note },
+        })
+        await enqueueDeskEvent(targetDesk.id, {
+          kind: 'needs_you_resolution',
+          source: 'chief-of-staff',
+          audience: 'coordinator_only',
+          summary: `Owner rejected grant "${current.title}"${note ? ` (${note})` : ''}`,
+          body: note || 'Rejected by owner.',
+          delivery: 'inbox',
+        }).catch(() => {})
+        invalidateStateCache()
+        return { ok: true, item: updated }
       }
-      const effectResult = await executeGrant(targetDesk, existing.grant)
-      const updated = await store.updateNeedsYouItem(targetDesk.id, existing.id, {
-        status: 'approved',
-        resolvedAt: now,
-        snoozedUntil: null,
-        resolution: { action: 'approve_grant', by: 'owner', at: now, note: cleanStr(body.note, 500) },
-      })
-      await enqueueDeskEvent(targetDesk.id, {
-        kind: 'needs_you_resolution',
-        source: 'chief-of-staff',
-        audience: 'coordinator_only',
-        summary: `Owner approved grant "${existing.title}": ${existing.grant.unlocks}`,
-        body: cleanStr(body.note, 500) || existing.grant.unlocks,
-        delivery: 'inbox',
-      }).catch(() => {})
-      invalidateStateCache()
-      return { ok: true, item: updated, effect: effectResult }
-    }
-
-    if (action === 'reject_grant') {
-      if (existing.kind !== 'grant_request' || !existing.grant) {
-        throw new CosHttpError('Item is not a grant_request', 400, 'not_a_grant')
-      }
-      if (existing.grant.grantKind === 'subscription' && existing.grant.payload?.subscriptionId) {
-        await store.removeSubscription(targetDesk.id, existing.grant.payload.subscriptionId).catch(() => {})
-      }
-      const note = cleanStr(body.note, 500)
-      const updated = await store.updateNeedsYouItem(targetDesk.id, existing.id, {
-        status: 'rejected',
-        resolvedAt: now,
-        snoozedUntil: null,
-        resolution: { action: 'reject_grant', by: 'owner', at: now, note },
-      })
-      await enqueueDeskEvent(targetDesk.id, {
-        kind: 'needs_you_resolution',
-        source: 'chief-of-staff',
-        audience: 'coordinator_only',
-        summary: `Owner rejected grant "${existing.title}"${note ? ` (${note})` : ''}`,
-        body: note || 'Rejected by owner.',
-        delivery: 'inbox',
-      }).catch(() => {})
-      invalidateStateCache()
-      return { ok: true, item: updated }
+      const lockKey = `ny:${targetDesk.id}:${existing.id}`
+      return typeof withDeskGuardrailLock === 'function'
+        ? withDeskGuardrailLock(lockKey, runGrantAction)
+        : runGrantAction()
     }
 
     if (action === 'resolve' || action === 'reply') {
@@ -643,13 +673,15 @@ export function createCosExtensions(deps) {
     return { ok: true, matched: true, ...res }
   }
 
-  const dispatchEventToMatchingSubscriptions = async event => {
+  const dispatchEventToMatchingSubscriptions = async (event, preloadedSubsByDesk = null) => {
     await ensureReady()
     const reg = getRegistry()
     let matchedCount = 0
     for (const desk of reg.desks) {
       if (desk.paused) continue
-      const subs = await store.getSubscriptions(desk.id)
+      const subs = preloadedSubsByDesk
+        ? (preloadedSubsByDesk.get(desk.id) ?? [])
+        : await store.getSubscriptions(desk.id)
       for (const sub of subs) {
         if (!matchEventToSubscription(sub, event)) continue
         matchedCount += 1
@@ -662,13 +694,14 @@ export function createCosExtensions(deps) {
   const pollGithubSubscriptions = async () => {
     await ensureReady()
     const reg = getRegistry()
+    const subsByDesk = new Map()
     let hasGhSubs = false
     for (const desk of reg.desks) {
       if (desk.paused) continue
       const subs = await store.getSubscriptions(desk.id)
-      if (subs.some(s => s.status === 'active' && (s.source === 'github_pr' || s.source === 'github_ci' || s.source === 'github_issue'))) {
+      subsByDesk.set(desk.id, subs)
+      if (!hasGhSubs && subs.some(s => s.status === 'active' && (s.source === 'github_pr' || s.source === 'github_ci' || s.source === 'github_issue'))) {
         hasGhSubs = true
-        break
       }
     }
     if (!hasGhSubs) return 0
@@ -679,7 +712,7 @@ export function createCosExtensions(deps) {
       const { nextSnapshot, events } = diffGithubOverviewForSubscriptions(prev, ov.overview, ov.repoKey)
       githubSnapshotsByRepo.set(ov.repoKey, nextSnapshot)
       for (const ev of events) {
-        dispatched += await dispatchEventToMatchingSubscriptions(ev)
+        dispatched += await dispatchEventToMatchingSubscriptions(ev, subsByDesk)
       }
     }
     return dispatched
@@ -1280,6 +1313,7 @@ export function createCosExtensions(deps) {
               sideChatSessionId,
             }
           }
+          markConsultSettled?.(consultId)
           const completed = await completeConsultSideChat(consultMeta, {
             replyText: syncReply,
             status: 'completed',
@@ -1345,6 +1379,20 @@ export function createCosExtensions(deps) {
         }
       } catch (err) {
         if (requestId) cancelPendingConsultTurn?.(requestId, sideChatSessionId)
+        if (typeof isConsultSettled === 'function' && isConsultSettled(consultId)) {
+          const existing = (await store.getConsultChats(toDesk.id)).find(c => c.id === consultId)
+          return {
+            ok: true,
+            mode: 'read_only_side_chat',
+            status: existing?.status ?? 'completed',
+            pending: false,
+            interruptedTargetMainChat: false,
+            consult: existing ?? null,
+            replyPreview: existing?.replyPreview ?? '',
+            replyMailId: existing?.replyMailId ?? null,
+            sideChatSessionId,
+          }
+        }
         const errMsg = cleanStr(err?.message, 120)
         const fallbackText = `Side chat unavailable (${errMsg || 'prompt_failed'}); ${fallbackSummary}`
         const completed = await completeConsultSideChat({ ...baseConsult, sideChatSessionId }, {
@@ -1563,6 +1611,7 @@ export function createCosExtensions(deps) {
     isValidExecutionTarget,
     isValidGrantKind,
     isValidDeskId,
+    getGithubOverviewsCacheAt: () => githubOverviewsCache.at,
     DEFAULT_DESK_ID,
   }
 }

@@ -90,9 +90,11 @@ window.__ModuleLoader__.load({
       h('circle', { cx: 7, cy: 9, r: 0.9 }))
     }
 
+    const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null)
+
     function readSavedPos() {
       try {
-        const raw = localStorage.getItem(POS_KEY)
+        const raw = prefStore()?.getItem(POS_KEY)
         if (!raw) return null
         const p = JSON.parse(raw)
         if (
@@ -118,8 +120,8 @@ window.__ModuleLoader__.load({
 
     function writeSavedPos(pos) {
       try {
-        if (!pos) localStorage.removeItem(POS_KEY)
-        else localStorage.setItem(POS_KEY, JSON.stringify(pos))
+        if (!pos) prefStore()?.removeItem(POS_KEY)
+        else prefStore()?.setItem(POS_KEY, JSON.stringify(pos))
       } catch {}
     }
 

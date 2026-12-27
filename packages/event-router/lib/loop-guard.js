@@ -189,10 +189,13 @@ export function createLoopGuard(options = {}) {
     dispatchGrants.clear()
   }
 
+  let lastDedupePruneAt = 0
+
   const pruneDedupe = now => {
     for (const [key, entry] of dedupeCache) {
       if (entry.expiresAt <= now) dedupeCache.delete(key)
     }
+    lastDedupePruneAt = now
   }
 
   const pruneCorrelations = now => {
@@ -320,7 +323,7 @@ export function createLoopGuard(options = {}) {
     const now = nowFn()
     const prev = dedupeCache.get(key)
     if (prev && prev.expiresAt > now) return true
-    if (dedupeCache.size >= DEDUPE_MAX_ENTRIES) pruneDedupe(now)
+    if (dedupeCache.size >= DEDUPE_MAX_ENTRIES && now - lastDedupePruneAt >= 1000) pruneDedupe(now)
     const ttl = isTerminal ? Math.max(terminalDedupeTtlMs, resolveDedupeTtlMs()) : resolveDedupeTtlMs()
     setLru(dedupeCache, key, { expiresAt: now + ttl }, DEDUPE_MAX_ENTRIES)
     return false

@@ -199,6 +199,7 @@ export function createCosStore({ dshHome } = {}) {
   const dispatchesCache = new Map()
   const dispatchPendingCache = new Map()
   const wikiIndexCache = new Map()
+  const workerNotesCache = new Map()
   let stateRev = 0
   let registryRev = 0
   let inboxRev = 0
@@ -507,6 +508,7 @@ export function createCosStore({ dshHome } = {}) {
         dispatchesCache.delete(id)
         dispatchPendingCache.delete(id)
         wikiIndexCache.delete(id)
+        workerNotesCache.delete(id)
         const src = deskDirOf(id)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const dest = join(archivedRoot, `${id}-${stamp}`)
@@ -1193,7 +1195,38 @@ export function createCosStore({ dshHome } = {}) {
     async getWorkerNotes(deskId, opts = {}) {
       const id = safeDeskId(deskId)
       await ensureDeskDirs(id)
-      return listWorkerNotes(deskWorkerNotesDirOf(id), opts)
+      const dir = deskWorkerNotesDirOf(id)
+      const limit = Math.max(1, Number.isInteger(opts.limit) ? opts.limit : 20)
+      const includeSynthesized = opts.includeSynthesized === true
+      const [dirStat, synthStat] = await Promise.all([
+        stat(dir).catch(() => null),
+        includeSynthesized ? stat(join(dir, '_synthesized')).catch(() => null) : Promise.resolve(null),
+      ])
+      const dirMtimeMs = dirStat ? dirStat.mtimeMs : 0
+      const synthMtimeMs = synthStat ? synthStat.mtimeMs : 0
+      const optKey = `${limit}:${includeSynthesized ? 1 : 0}`
+      const cached = workerNotesCache.get(id)
+      if (
+        cached
+        && cached.dirMtimeMs === dirMtimeMs
+        && (!includeSynthesized || cached.synthMtimeMs === synthMtimeMs)
+        && cached.byOpt.has(optKey)
+      ) {
+        return structuredClone(cached.byOpt.get(optKey))
+      }
+      const notes = await listWorkerNotes(dir, { limit, includeSynthesized })
+      const nextEntry = cached && cached.dirMtimeMs === dirMtimeMs && (!includeSynthesized || cached.synthMtimeMs === synthMtimeMs)
+        ? cached
+        : { dirMtimeMs, synthMtimeMs, byOpt: new Map() }
+      if (includeSynthesized) nextEntry.synthMtimeMs = synthMtimeMs
+      nextEntry.byOpt.set(optKey, structuredClone(notes))
+      workerNotesCache.set(id, nextEntry)
+      return notes
+    },
+
+    invalidateWorkerNotesCache(deskId) {
+      if (deskId) workerNotesCache.delete(safeDeskId(deskId))
+      else workerNotesCache.clear()
     },
 
     archiveWorkerNotes(deskId, fileNames = []) {
@@ -1201,6 +1234,7 @@ export function createCosStore({ dshHome } = {}) {
         const id = safeDeskId(deskId)
         await ensureDeskDirs(id)
         const res = await archiveSynthesizedWorkerNotes(deskWorkerNotesDirOf(id), fileNames)
+        workerNotesCache.delete(id)
         if (res.moved.length > 0) bumpRev('wiki')
         return res
       })

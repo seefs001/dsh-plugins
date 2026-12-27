@@ -188,7 +188,8 @@ export function diffGithubOverviewForSubscriptions(prevSnapshot, nextOverview, r
           checksFailed: true,
           dedupeKey: `gh:ci:${repoKey}#${num}:${updatedAt || sig}`,
         })
-      } else if (reviewDecision && reviewDecision !== old.reviewDecision) {
+      }
+      if (reviewDecision && reviewDecision !== old.reviewDecision) {
         events.push({
           source: 'github_pr',
           eventType: `pr.review.${reviewDecision.toLowerCase()}`,
