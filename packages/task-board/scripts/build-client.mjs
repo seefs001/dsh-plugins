@@ -20,6 +20,7 @@ const sharedBundleOpts = {
   external: [...ALLOWED_EXTERNALS],
   define: { 'process.env.NODE_ENV': '"production"' },
   minify: true,
+  charset: 'utf8',
   metafile: true,
   write: false,
 }
@@ -30,6 +31,7 @@ async function minifyClientSource(relSrc) {
     loader: 'js',
     minify: true,
     target: 'es2022',
+    charset: 'utf8',
     legalComments: 'none',
   })
   return `${res.code.trimEnd()}\n`
@@ -50,10 +52,12 @@ function validateChunkOutput(fileName, code) {
   }
 }
 
-const [clientJs, boardJs, inlineJs, editorResult, detailResult] = await Promise.all([
+const [clientJs, boardJs, inlineJs, routinesJs, manageJs, editorResult, detailResult] = await Promise.all([
   minifyClientSource('src/client.js'),
   minifyClientSource('src/client.board.js'),
   minifyClientSource('src/client.inline.js'),
+  minifyClientSource('src/client.routines.js'),
+  minifyClientSource('src/client.manage.js'),
   build({ ...sharedBundleOpts, legalComments: 'eof', entryPoints: ['src/client.editor.js'] }),
   build({ ...sharedBundleOpts, legalComments: 'none', entryPoints: ['src/detail/index.js'] }),
 ])
@@ -126,6 +130,8 @@ const chunkOutputs = [
   ['client.js', clientJs],
   ['client.board.js', boardJs],
   ['client.inline.js', inlineJs],
+  ['client.routines.js', routinesJs],
+  ['client.manage.js', manageJs],
   ['client.editor.js', editorChunk],
   ['client.detail.js', detailChunk],
 ]

@@ -23,6 +23,7 @@ import {
   STAGE_CATEGORIES,
   STALE_GATES,
   applyOp,
+  buildDependencyIndexes,
   buildKickoffPrompt,
   computeDueRoutines,
   extractTaskAssetIds,
@@ -1436,6 +1437,7 @@ export function apply(ctx) {
         if (emittedUnblockKeys.size > 0) {
           const nextTasksById = new Map(next.tasks.map(t => [t.id, t]))
           const nextStagesById = new Map(next.stages.map(s => [s.id, s]))
+          const nextDepIndexes = buildDependencyIndexes(next)
           for (const taskId of Array.from(emittedUnblockKeys.keys())) {
             const liveTask = nextTasksById.get(taskId)
             const liveStage = liveTask ? nextStagesById.get(liveTask.statusId) : null
@@ -1443,7 +1445,7 @@ export function apply(ctx) {
               emittedUnblockKeys.delete(taskId)
               continue
             }
-            const depState = getTaskDependencyState(next, liveTask)
+            const depState = getTaskDependencyState(next, liveTask, nextDepIndexes)
             if (depState.isBlockedByDeps || depState.dependsOn.length === 0) {
               emittedUnblockKeys.delete(taskId)
             }

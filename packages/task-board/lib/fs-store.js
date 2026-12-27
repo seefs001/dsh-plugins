@@ -3515,7 +3515,7 @@ export function createBoardFsStore({
       const old = oldTasks.get(task.id)
       const renamed = !old || taskIdentifier(prev, old) !== ident
       put(`tasks/${ident}.md`, renamed || !taskCoreEqual(old, task), () => serializeTaskMd(next, task))
-      put(`tasks/${ident}.notes.jsonl`, renamed || JSON.stringify(old.notes) !== JSON.stringify(task.notes),
+      put(`tasks/${ident}.notes.jsonl`, renamed || (old.notes !== task.notes && JSON.stringify(old.notes) !== JSON.stringify(task.notes)),
         task.notes.length ? () => serializeNotesJsonl(task.notes) : null)
     }
     for (const task of oldTasks.values()) {
@@ -4294,16 +4294,44 @@ export function createBoardFsStore({
     const projectByKey = new Map(tempState.projects.map(p => [p.key.toUpperCase(), p]))
     const projectById = new Map(tempState.projects.map(p => [p.id, p]))
 
-    const routines = []
+    const readBatch = async (entries, worker, concurrency = 16) => {
+      if (entries.length === 0) return []
+      const results = Array.from({ length: entries.length })
+      let cursor = 0
+      const runners = Array.from({ length: Math.min(concurrency, entries.length) }, async () => {
+        while (true) {
+          const idx = cursor
+          cursor += 1
+          if (idx >= entries.length) break
+          results[idx] = await worker(entries[idx], idx)
+        }
+      })
+      await Promise.all(runners)
+      return results
+    }
+
     const routineEntries = await readdir(rDir, { withFileTypes: true })
+    const routineTargets = []
     for (const entry of routineEntries) {
       if (entry.name.endsWith('.conflict.md')) continue
       const routineMatch = ROUTINE_MD_RE.exec(entry.name)
       if (!routineMatch) continue
-      const fileId = routineMatch[1]
+      routineTargets.push({ entry, fileId: routineMatch[1] })
+    }
+    const routineReads = await readBatch(routineTargets, async target => {
       try {
-        const raw = await readDocument(rDir, entry)
-        const doc = parseFrontmatterDoc(raw)
+        return { ok: true, raw: await readDocument(rDir, target.entry) }
+      } catch (error) {
+        return { ok: false, error }
+      }
+    })
+    const routines = []
+    for (let i = 0; i < routineTargets.length; i += 1) {
+      const { entry, fileId } = routineTargets[i]
+      const readRes = routineReads[i]
+      try {
+        if (!readRes.ok) throw readRes.error
+        const doc = parseFrontmatterDoc(readRes.raw)
         if (!doc.ok) throw new Error(doc.error.hint)
         if (typeof doc.data.title !== 'string' || !doc.data.title.trim()) throw new Error('Missing routine title')
         const d = doc.data
@@ -4347,15 +4375,46 @@ export function createBoardFsStore({
 
     const notesByIdent = new Map()
     const taskEntries = await readdir(tDir, { withFileTypes: true })
-
+    const noteTargets = []
+    const taskTargets = []
     for (const entry of taskEntries) {
       const notesMatch = TASK_NOTES_RE.exec(entry.name)
-      if (!notesMatch) continue
-      const ident = `${notesMatch[1]}-${notesMatch[2]}`
+      if (notesMatch) {
+        noteTargets.push({ entry, ident: `${notesMatch[1]}-${notesMatch[2]}` })
+        continue
+      }
+      const taskMatch = TASK_MD_RE.exec(entry.name)
+      if (taskMatch) {
+        const fileKey = taskMatch[1].toUpperCase()
+        const fileNum = Number(taskMatch[2])
+        taskTargets.push({ entry, fileKey, fileNum, ident: `${fileKey}-${fileNum}` })
+      }
+    }
+
+    const [noteReads, taskReads] = await Promise.all([
+      readBatch(noteTargets, async target => {
+        try {
+          return { ok: true, raw: await readDocument(tDir, target.entry) }
+        } catch (error) {
+          return { ok: false, error }
+        }
+      }),
+      readBatch(taskTargets, async target => {
+        try {
+          return { ok: true, raw: await readDocument(tDir, target.entry) }
+        } catch (error) {
+          return { ok: false, error }
+        }
+      }),
+    ])
+
+    for (let i = 0; i < noteTargets.length; i += 1) {
+      const { entry, ident } = noteTargets[i]
+      const readRes = noteReads[i]
       try {
-        const raw = await readDocument(tDir, entry)
+        if (!readRes.ok) throw readRes.error
         const parsedNotes = []
-        for (const line of raw.split('\n')) {
+        for (const line of readRes.raw.split('\n')) {
           const trimmed = line.trim()
           if (!trimmed) continue
           const obj = JSON.parse(trimmed)
@@ -4376,15 +4435,12 @@ export function createBoardFsStore({
     }
 
     const tasks = []
-    for (const entry of taskEntries) {
-      const taskMatch = TASK_MD_RE.exec(entry.name)
-      if (!taskMatch) continue
-      const fileKey = taskMatch[1].toUpperCase()
-      const fileNum = Number(taskMatch[2])
-      const ident = `${fileKey}-${fileNum}`
+    for (let i = 0; i < taskTargets.length; i += 1) {
+      const { entry, fileKey, fileNum, ident } = taskTargets[i]
+      const readRes = taskReads[i]
       try {
-        const raw = await readDocument(tDir, entry)
-        const doc = parseFrontmatterDoc(raw)
+        if (!readRes.ok) throw readRes.error
+        const doc = parseFrontmatterDoc(readRes.raw)
         if (!doc.ok) throw new Error(doc.error.hint)
         const d = doc.data
         const proj = projectById.get(d.project) ?? projectByKey.get(fileKey)
@@ -4444,16 +4500,29 @@ export function createBoardFsStore({
 
     const sessionLinks = {}
     const sessEntries = await readdir(sessDir, { withFileTypes: true })
+    const sessTargets = []
     for (const entry of sessEntries) {
       if (entry.name.endsWith('.error.json') || entry.name.endsWith('.conflict.md')) continue
       const sessMatch = SESSION_JSON_RE.exec(entry.name)
       if (!sessMatch) continue
+      sessTargets.push({ entry, seg: sessMatch[1] })
+    }
+    const sessReads = await readBatch(sessTargets, async target => {
       try {
-        const raw = await readDocument(sessDir, entry)
-        const parsed = JSON.parse(raw)
+        return { ok: true, raw: await readDocument(sessDir, target.entry) }
+      } catch (error) {
+        return { ok: false, error }
+      }
+    })
+    for (let i = 0; i < sessTargets.length; i += 1) {
+      const { entry, seg } = sessTargets[i]
+      const readRes = sessReads[i]
+      try {
+        if (!readRes.ok) throw readRes.error
+        const parsed = JSON.parse(readRes.raw)
         if (isRecord(parsed) && parsed.activeTaskId === null) continue
         if (!isRecord(parsed) || typeof parsed.activeTaskId !== 'string' || !parsed.activeTaskId) throw new Error('Invalid session binding')
-        const sid = typeof parsed.sessionId === 'string' && parsed.sessionId.trim() ? parsed.sessionId.trim() : sessMatch[1]
+        const sid = typeof parsed.sessionId === 'string' && parsed.sessionId.trim() ? parsed.sessionId.trim() : seg
         sessionLinks[sid] = {
           activeTaskId: parsed.activeTaskId,
           ...(Number.isInteger(parsed.boundSpecRev) && parsed.boundSpecRev >= 1 ? { boundSpecRev: parsed.boundSpecRev } : {}),
@@ -4463,17 +4532,28 @@ export function createBoardFsStore({
         foundAny = true
       } catch (error) {
         await diagnose(join(sessDir, entry.name), error)
-        const sid = Object.keys(base.sessionLinks).find(key => safePathSegment(key) === sessMatch[1])
+        const sid = Object.keys(base.sessionLinks).find(key => safePathSegment(key) === seg)
         if (sid) sessionLinks[sid] = base.sessionLinks[sid]
       }
     }
 
     if (!foundAny) return { foundAny: false, state: base }
-    const hydratedLookup = { projects, tasks }
+    const taskIdById = new Map()
+    const taskIdByIdent = new Map()
+    for (const task of tasks) {
+      taskIdById.set(task.id, task.id)
+      const proj = projectById.get(task.projectId)
+      if (proj) taskIdByIdent.set(`${proj.key.toUpperCase()}-${task.number}`, task.id)
+    }
     for (const task of tasks) {
       if (!Array.isArray(task.dependsOn) || task.dependsOn.length === 0) continue
-      task.dependsOn = task.dependsOn
-        .map(token => resolveTask(hydratedLookup, token)?.id ?? token)
+      task.dependsOn = task.dependsOn.map(token => {
+        if (typeof token !== 'string') return token
+        const exact = taskIdById.get(token)
+        if (exact) return exact
+        const identHit = taskIdByIdent.get(token.trim().toUpperCase())
+        return identHit ?? token
+      })
     }
     const hydrated = normalizeState({
       version: 1,

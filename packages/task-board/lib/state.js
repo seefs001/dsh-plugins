@@ -1205,24 +1205,24 @@ export function normalizeState(raw) {
       task.parentTaskId = null
     }
   }
-  const acceptedDeps = []
+  const depsById = new Map()
   for (const task of tasks) {
     const filtered = (Array.isArray(task.dependsOn) ? task.dependsOn : [])
       .filter(depId => seenTaskIds.has(depId) && depId !== task.id)
       .slice(0, MAX_DEPENDS_ON_PER_TASK)
     if (filtered.length === 0) {
       task.dependsOn = []
-      acceptedDeps.push({ id: task.id, dependsOn: [] })
+      depsById.set(task.id, [])
       continue
     }
     const cleanDeps = []
     for (const depId of filtered) {
-      if (!detectDependencyCycle(acceptedDeps, task.id, [...cleanDeps, depId])) {
+      if (!detectDependencyCycleInMap(depsById, task.id, [depId])) {
         cleanDeps.push(depId)
       }
     }
     task.dependsOn = cleanDeps
-    acceptedDeps.push({ id: task.id, dependsOn: cleanDeps })
+    depsById.set(task.id, cleanDeps)
   }
   for (const routine of routines) {
     if (routine.lastTaskId && !seenTaskIds.has(routine.lastTaskId)) {
@@ -1411,12 +1411,8 @@ export function computeDependsOnHash(dependsOn) {
   return createHash('sha256').update(sorted.join(',')).digest('hex').slice(0, 8)
 }
 
-export function detectDependencyCycle(tasks, taskId, candidateDependsOn) {
+function detectDependencyCycleInMap(depsById, taskId, candidateDependsOn) {
   if (!isId(taskId) || !Array.isArray(candidateDependsOn) || candidateDependsOn.length === 0) return null
-  const depsById = new Map()
-  for (const t of Array.isArray(tasks) ? tasks : []) {
-    if (t && isId(t.id)) depsById.set(t.id, Array.isArray(t.dependsOn) ? t.dependsOn : [])
-  }
   const visited = new Set()
   const parent = new Map()
   const queue = []
@@ -1453,6 +1449,15 @@ export function detectDependencyCycle(tasks, taskId, candidateDependsOn) {
     }
   }
   return null
+}
+
+export function detectDependencyCycle(tasks, taskId, candidateDependsOn) {
+  if (!isId(taskId) || !Array.isArray(candidateDependsOn) || candidateDependsOn.length === 0) return null
+  const depsById = new Map()
+  for (const t of Array.isArray(tasks) ? tasks : []) {
+    if (t && isId(t.id)) depsById.set(t.id, Array.isArray(t.dependsOn) ? t.dependsOn : [])
+  }
+  return detectDependencyCycleInMap(depsById, taskId, candidateDependsOn)
 }
 
 function resolveDependencyRefs(state, rawRefs, { taskId = null, field = 'dependsOn' } = {}) {

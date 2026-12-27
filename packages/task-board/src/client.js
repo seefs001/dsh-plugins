@@ -3,19 +3,17 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, Menu, Pill, TextShimmer, Toast, Tooltip,
-      IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
-      IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
-      IconRightUpOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+      DiffBlock, DisclosureRow, InspectButton, Menu, Pill, TextShimmer, Toast, Tooltip,
+      IconCloseOutlineRegular, IconEditOutlineRegular,
+      IconEllipsisOutlineRegular, IconInspectOutlineRegular,
+      IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'task-board'
     const PANEL_ID = 'task-board'
     const CONV_SLOT = 'task-board/conversation'
-    const PANEL_FOLD_LIMIT = 5
     const MUTED_DOT = 'var(--dsw-alias-label-tertiary)'
     const STAGE_CATS = ['unstarted', 'started', 'completed', 'cancelled']
-    const PRIO_DISPLAY = ['urgent', 'high', 'medium', 'low', 'none']
     const BOARD_FS_MARKER = '/.dsh/fs/board/'
     const FS_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
     const TASK_INLINE_RE = /\b([A-Z][A-Z0-9_]{1,11}-\d+)\b/g
@@ -225,8 +223,7 @@ window.__ModuleLoader__.load({
     }
 
 
-    const IconBolt = () => h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true },
-      h('path', { d: 'M9.2 1.5 3.5 9h4l-.8 5.5L12.5 7h-4z', fill: 'currentColor' }))
+
 
     const IconBoard = ({ size = 16 }) => h('svg', {
       width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
@@ -236,7 +233,7 @@ window.__ModuleLoader__.load({
     h('path', { d: 'M5.25 5.25v5.5M8 5.25v3.5M10.75 5.25v5.5' }))
 
     const isClosed = cat => cat === 'completed' || cat === 'cancelled'
-    const isComposingEvent = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
+
     const errMsg = e => (e instanceof Error ? e.message : String(e))
     const formatOpError = (err, tr) => {
       const code = err?.code
@@ -894,7 +891,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.models'],
+      inject: ['slots', 'locale', 'remote', 'remote:models'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'task-board: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'task-board: zh')
@@ -1126,9 +1123,23 @@ window.__ModuleLoader__.load({
         const useCos = sid => React.useSyncExternalStore(fn => {
           const w = typeof window !== 'undefined' && window
           if (!w) return () => {}
-          const u = w.__DSH_COS__?.subscribe?.(fn)
-          w.addEventListener?.('dsh:cos', fn)
-          return () => { u?.(); w.removeEventListener?.('dsh:cos', fn) }
+          let unsub = null
+          const attach = () => {
+            if (!unsub && typeof w.__DSH_COS__?.subscribe === 'function') {
+              unsub = w.__DSH_COS__.subscribe(fn)
+            }
+          }
+          attach()
+          const onCos = () => {
+            attach()
+            fn()
+          }
+          w.addEventListener?.('dsh:cos', onCos)
+          return () => {
+            unsub?.()
+            unsub = null
+            w.removeEventListener?.('dsh:cos', onCos)
+          }
         }, () => Boolean(sid && typeof window !== 'undefined' && window.__DSH_COS__?.isActiveSession?.(sid)), () => false)
 
         function SessionPanelActions({ sessionId, t: stT }) {
@@ -1151,399 +1162,7 @@ window.__ModuleLoader__.load({
           return badge.txt ? h('span', { className: `tbc-pg tbc-e${badge.ready ? ' is-ready' : ''}` }, badge.txt) : null
         }
 
-        function SessionPanelSection({ sessionId, dismissOverlay, renderFactorySlot, t: stT }) {
-          const isCos = useCos(sessionId)
-          const tr = stT ?? t
-          const { genState, canGen } = useSlice(store, snap => {
-            const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
-            return {
-              loaded: snap.loaded,
-              rev: snap.rev,
-              activeId: activeTask?.id ?? '',
-              mentionSig: mentionedTasks.map(m => m.id).join('|'),
-              genState: snap.genBySession?.[sessionId] ?? null,
-              canGen: snap.capabilities?.generate !== false,
-            }
-          }, shallowEq)
 
-          const [quickOpen, setQuickOpen] = React.useState(false)
-          const [draft, setDraft] = React.useState('')
-          const [stageOpen, setStageOpen] = React.useState(false)
-          const [prioOpen, setPrioOpen] = React.useState(false)
-          const [actMenuOpen, setActMenuOpen] = React.useState(false)
-          const [linkMenuOpen, setLinkMenuOpen] = React.useState(false)
-          const [subsExpanded, setSubsExpanded] = React.useState(false)
-          const [mentionsExpanded, setMentionsExpanded] = React.useState(false)
-          const [hoverBusyId, setHoverBusyId] = React.useState('')
-          const [delSubId, setDelSubId] = React.useState('')
-          const [busy, setBusy] = React.useState(false)
-          const [err, setErr] = React.useState('')
-          const [isConflict, setIsConflict] = React.useState(false)
-
-          React.useEffect(() => {
-            if (sessionId) store.setActiveSession(sessionId)
-            setQuickOpen(false)
-            setSubsExpanded(false)
-            setMentionsExpanded(false)
-            setHoverBusyId('')
-            setDelSubId('')
-            if (modalState?.kind === 'unlink' && modalState.sessionId !== sessionId) setModal(null)
-            setErr('')
-            setIsConflict(false)
-          }, [sessionId])
-
-          if (isCos) return null
-
-          const snap = store.getSnapshot()
-          const state = snap.state
-          const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
-          const stageById = new Map((state?.stages ?? []).map(s => [s.id, s]))
-          const projectById = new Map((state?.projects ?? []).map(p => [p.id, p]))
-          const multiProject = (state?.projects?.length ?? 0) > 1
-          const subs = activeTask && state
-            ? state.tasks.filter(tk => tk.parentTaskId === activeTask.id).toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
-            : []
-          const activeStages = activeTask && state ? stagesFor(state, activeTask.projectId) : []
-          const openTasks = prioritizeForCwd(state, openTasksOf(state), cwdOf(sessionId))
-
-          const openOnBoard = taskId => {
-            dismissOverlay?.()
-            store.openBoard(taskId, true, sessionId)
-          }
-          const peek = taskId => {
-            dismissOverlay?.()
-            peekTask(taskId, sessionId)
-          }
-
-          const startGen = (mode, targetTaskId = '', focus = '', includeSubtasks) => {
-            void store.generateFromSession({
-              sessionId,
-              mode,
-              targetTaskId,
-              focus,
-              lang: getLang(),
-              cwd: cwdOf(sessionId),
-              ...(typeof includeSubtasks === 'boolean' ? { includeSubtasks } : {}),
-            })
-          }
-
-          const runOp = async (op, ok) => {
-            setBusy(true); setErr(''); setIsConflict(false)
-            try {
-              await store.operate(op)
-              ok?.()
-            } catch (e) {
-              setIsConflict(e?.status === 409 || e?.code === 'version_conflict')
-              setErr(formatOpError(e, tr))
-            } finally { setBusy(false) }
-          }
-
-          const toggleTarget = (sub, done) => {
-            const stages = stagesFor(state, sub.projectId)
-            return done ? stages.find(s => !isClosed(s.category)) : stages.find(s => s.category === 'completed')
-          }
-
-          const createQuick = e => {
-            e?.preventDefault?.()
-            const title = draft.trim()
-            if (!title || busy) return
-            const cwd = cwdOf(sessionId)
-            void runOp({ action: 'create_task', title, sessionId, linkCurrentSession: true, ...(cwd ? { cwd } : {}) }, () => {
-              setDraft('')
-              setQuickOpen(false)
-            })
-          }
-
-          const part = (p, o, ...c) => h('span', { 'data-row-part': p, ...o }, ...c)
-          const dot = (bg, cls = 'tbc-dt') => h('span', { className: cls, style: { background: bg || MUTED_DOT }, 'aria-hidden': true })
-          const panelRow = ({ kind, cls, lead, icon, title, titleCls, detail, onClick, bodyProps, trail, trailProps, menu }) => h('div', {
-            'data-session-panel-row': '',
-            ...(kind ? { 'data-tbc-row': kind } : {}),
-            ...(cls ? { className: cls } : {}),
-          },
-          lead ?? null,
-          hBtn({ 'data-row-part': 'body', onClick, ...bodyProps },
-            icon ? part('icon', { 'aria-hidden': true }, icon) : null,
-            detail
-              ? part('lines', null, part('content', titleCls ? { className: titleCls } : null, title), part('detail', null, detail))
-              : part('content', titleCls ? { className: titleCls } : null, title)),
-          trail ? part('trailing', trailProps, trail) : null,
-          menu ? part('menu', null, menu) : null)
-
-          const projectLabelOf = tk => {
-            if (!multiProject) return ''
-            const prj = projectById.get(tk.projectId)
-            return prj?.name && prj.name !== prj.key ? prj.name : ''
-          }
-
-          const renderTaskDetails = (tk, extraLine = '') => {
-            if (!isFn(renderFactorySlot)) return null
-            const stage = stageById.get(tk.statusId) ?? null
-            const taskRt = taskRtOf(tk, snap.runtime)
-            const stateDot = taskRt?.state === ATTN
-              ? (isErrReason(taskRt.reason) ? 'error' : 'warning')
-              : taskRt?.state === 'running'
-                ? 'ongoing'
-                : (stage?.category === 'completed' ? 'done' : 'idle')
-            const metaLine = [taskIdent(state, tk), projectLabelOf(tk), tk.priority && tk.priority !== 'none' ? tr(`p_${tk.priority}`) : ''].filter(Boolean).join(' · ')
-            const descLine = isStr(tk.description) ? tk.description.replace(/\s+/g, ' ').trim().slice(0, 280) : ''
-            return renderFactorySlot('conversation.session.panel.details', {
-              title: tk.title,
-              lines: [metaLine, extraLine, descLine].filter(Boolean),
-              ...(stage?.name ? { status: { state: stateDot, label: stageLbl(stage.name) } } : {}),
-            })
-          }
-
-          const wrapHover = (anchor, content, disabled = false) => (HoverCard && content
-            ? h(HoverCard, {
-              grouped: true,
-              side: 'start',
-              gap: 16,
-              surface: 'theme',
-              disabled: Boolean(disabled),
-              anchor,
-              content,
-            })
-            : anchor)
-
-          const renderFold = (key, group, expanded, hidden, onToggle) => {
-            if (!isFn(renderFactorySlot)) return null
-            const label = expanded ? tr('showLess') : tf(tr, 'showMore', { n: hidden })
-            return h('li', { key }, renderFactorySlot('conversation.session.panel.fold', {
-              expanded, label, name: tf(tr, 'foldName', { label, group }), onToggle,
-            }))
-          }
-
-          const hoverTrail = (id, openCls = false) => ({
-            className: openCls ? 'tbc-ra is-open' : 'tbc-ra',
-            onPointerEnter: () => setHoverBusyId(id),
-            onPointerLeave: () => setHoverBusyId(cur => (cur === id ? '' : cur)),
-          })
-          const activeStage = activeTask ? stageById.get(activeTask.statusId) ?? null : null
-          const activeStageColor = activeStage?.color || MUTED_DOT
-          const activeIdent = activeTask ? taskIdent(state, activeTask) : ''
-          const subDone = subs.filter(s => stageById.get(s.statusId)?.category === 'completed').length
-          const subsFoldable = subs.length > PANEL_FOLD_LIMIT + 1
-          const shownSubs = subsFoldable && !subsExpanded ? subs.slice(0, PANEL_FOLD_LIMIT) : subs
-          const mentionFoldable = mentionedTasks.length > PANEL_FOLD_LIMIT + 1
-          const shownMentions = mentionFoldable && !mentionsExpanded ? mentionedTasks.slice(0, PANEL_FOLD_LIMIT) : mentionedTasks
-
-          const activeRow = activeTask ? panelRow({
-            kind: 'bound',
-            icon: dot(activeStageColor, 'tbc-dt tbc-dt-row'),
-            title: activeTask.title,
-            detail: [activeIdent, projectLabelOf(activeTask)].filter(Boolean).join(' · '),
-            onClick: () => peek(activeTask.id),
-            menu: h(Menu, {
-              open: actMenuOpen, onClose: () => setActMenuOpen(false), portal: true, dense: true, align: 'end',
-              anchor: hBtn({
-                'aria-label': tr('moreActs'), 'aria-haspopup': 'menu', 'aria-expanded': actMenuOpen,
-                onClick: e => { e.stopPropagation(); setActMenuOpen(v => !v) },
-              }, h(IconEllipsisOutlineRegular, { size: 16 })),
-              items: taskMenuItems(tr, busy, canGen),
-              onSelect: id => {
-                setActMenuOpen(false)
-                if (id === 'open') openOnBoard(activeTask.id)
-                else if (id === 'gen_update') startGen('update', activeTask.id)
-                else if (id === 'gen_create') startGen('create')
-                else if (id === 'unlink') setModal({ kind: 'unlink', sessionId, taskId: activeTask.id, ident: activeIdent, title: activeTask.title })
-              },
-            }),
-          }) : null
-
-          const sparkle = IconSparkleRegular ? h(IconSparkleRegular, { size: 16 }) : null
-          const dismissBtn = stop => hBtn({
-            className: 'tbc-dx', 'aria-label': tr('dismiss'),
-            onClick: e => { if (stop) e.stopPropagation(); store.clearGenerate(sessionId) },
-          }, h(IconCloseOutlineRegular, { size: 12 }))
-          const genDraft = genState?.result?.draft
-          const genRow = !genState ? null
-            : genState.status === 'running' ? panelRow({
-              kind: 'gen',
-              cls: 'tbc-gen',
-              icon: sparkle,
-              title: h(TextShimmer, null, tr('genWorking')),
-              onClick: () => setModal({ kind: 'generate', sessionId }),
-              trail: hBtn({
-                className: 'tbc-bb',
-                onClick: e => { e.stopPropagation(); store.cancelGenerate(sessionId) },
-              }, tr('cancel')),
-            })
-              : genState.status === 'ready' ? panelRow({
-                kind: 'gen',
-                cls: 'tbc-gen is-ready',
-                icon: sparkle,
-                title: genDraft?.kind === 'update'
-                  ? tf(tr, 'genReadyUpd', { id: genDraft.identifier || activeIdent })
-                  : tf(tr, 'genReady', { n: genDraft?.tasks?.length ?? 0 }),
-                detail: tr('genReadyHint'),
-                onClick: () => setModal({ kind: 'generate', sessionId }),
-                trail: dismissBtn(true),
-              })
-                : genState.status === 'error' ? h('div', { className: 'tbc-gen-err', role: 'alert' },
-                  h('span', { className: 'tbc-er tbc-e', style: { flex: 1 } }, genState.error),
-                  hBtn({
-                    className: 'tbc-bb',
-                    onClick: () => startGen(genState.mode || 'create', genState.targetTaskId || '', genState.focus || '', genState.includeSubtasks),
-                  }, tr('genRetry')),
-                  dismissBtn(false))
-                  : null
-
-          const body = h('div', { className: 'tbc-c tbc-sc', 'data-task-board-section': '' },
-            err ? h('div', { className: 'tbc-r', style: { padding: '2px 6px' } },
-              h('p', { className: 'tbc-er', role: 'alert', style: { flex: 1 } }, err),
-              isConflict ? h(Button, {
-                size: 'sm', variant: 'outline', disabled: busy,
-                onClick: () => { setErr(''); setIsConflict(false); void store.refresh({ force: true, sessionId }) },
-              }, tr('reload')) : null) : null,
-            genRow,
-            activeTask ? h(React.Fragment, null,
-              wrapHover(activeRow, renderTaskDetails(activeTask, subs.length > 0 ? `${tr('subtasks')} ${subDone}/${subs.length}` : ''), actMenuOpen),
-              h('div', { className: 'tbc-props' },
-                h(Menu, {
-                  open: stageOpen, onClose: () => setStageOpen(false), portal: true, dense: true, align: 'start',
-                  selectedId: activeTask.statusId,
-                  anchor: hBtn({
-                    className: 'tbc-pill-sel', disabled: busy,
-                    'aria-label': tr('stage'), 'aria-haspopup': 'menu', 'aria-expanded': stageOpen,
-                    onClick: () => setStageOpen(v => !v),
-                  }, dot(activeStageColor), h('span', { className: 'tbc-e' }, stageLbl(activeStage?.name) || tr('stage')), h(IconChevronDownOutlineRegular, { size: 12 })),
-                  items: activeStages.map(st => ({ id: st.id, label: stageLbl(st.name), icon: dot(st.color) })),
-                  onSelect: id => {
-                    setStageOpen(false)
-                    if (id !== activeTask.statusId) void runOp({ action: 'update_task', taskId: activeTask.id, statusId: id, expectedVersion: activeTask.version })
-                  },
-                }),
-                h(Menu, {
-                  open: prioOpen, onClose: () => setPrioOpen(false), portal: true, dense: true, align: 'start',
-                  selectedId: activeTask.priority,
-                  anchor: hBtn({
-                    className: `tbc-pill-sel${activeTask.priority === 'none' ? ' is-muted' : ''}`, disabled: busy,
-                    'aria-label': tr('priority'), 'aria-haspopup': 'menu', 'aria-expanded': prioOpen,
-                    onClick: () => setPrioOpen(v => !v),
-                  }, h('span', { className: 'tbc-e' }, tr(`p_${activeTask.priority}`)), h(IconChevronDownOutlineRegular, { size: 12 })),
-                  items: PRIO_DISPLAY.map(p => ({ id: p, label: tr(`p_${p}`) })),
-                  onSelect: id => {
-                    setPrioOpen(false)
-                    if (id !== activeTask.priority) void runOp({ action: 'update_task', taskId: activeTask.id, priority: id, expectedVersion: activeTask.version })
-                  },
-                })),
-              subs.length > 0 ? h('div', { className: 'tbc-gr' },
-                h('div', { className: 'tbc-sh' }, h('span', { className: 'tbc-e' }, tr('subtasks')), h('span', { className: 'tbc-scn' }, `${subDone}/${subs.length}`)),
-                h('ul', { className: 'tbc-ls' },
-                  shownSubs.map(sub => {
-                    const done = stageById.get(sub.statusId)?.category === 'completed'
-                    const target = toggleTarget(sub, done)
-                    const reason = !target && (getLang() === 'zh'
-                      ? done ? '请先配置开放阶段' : '请先配置完成阶段'
-                      : done ? 'Add an open stage first' : 'Add a completed stage first')
-                    const isDel = delSubId === sub.id
-                    const subRow = panelRow({
-                      kind: 'subtask',
-                      lead: h('span', { className: 'tbc-ckw', title: reason || undefined },
-                        h(Checkbox, { className: 'tbc-ck', checked: done, disabled: busy || !target, label: reason || sub.title,
-                          onChange: () => target && void runOp({ action: 'update_task', taskId: sub.id, statusId: target.id, expectedVersion: sub.version }) })),
-                      title: sub.title,
-                      titleCls: done ? 'tbc-dn' : undefined,
-                      onClick: () => peek(sub.id),
-                      trailProps: hoverTrail(sub.id, isDel),
-                      trail: isDel
-                        ? h(React.Fragment, null,
-                          hBtn({
-                            className: 'tbc-bb tbc-bb-d', disabled: busy,
-                            onClick: e => { e.stopPropagation(); setHoverBusyId(''); void runOp({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version }, () => setDelSubId('')) },
-                          }, tr('del')),
-                          hBtn({
-                            className: 'tbc-dx', 'aria-label': tr('cancel'),
-                            onClick: e => { e.stopPropagation(); setDelSubId('') },
-                          }, h(IconCloseOutlineRegular, { size: 12 })))
-                        : wrapTip(tr('delSub'), hBtn({
-                          className: 'tbc-dx tbc-dx-d', disabled: busy, 'aria-label': `${tr('delSub')} ${sub.title}`,
-                          onClick: e => { e.stopPropagation(); setHoverBusyId(''); setDelSubId(sub.id) },
-                        }, h(IconTrashOutlineRegular, { size: 13 })), 'top'),
-                    })
-                    return h('li', { key: sub.id }, wrapHover(subRow, renderTaskDetails(sub), hoverBusyId === sub.id || isDel))
-                  }),
-                  subsFoldable ? renderFold('subs-fold', tr('subtasks'), subsExpanded, subs.length - PANEL_FOLD_LIMIT, () => setSubsExpanded(v => !v)) : null)) : null)
-              : h(React.Fragment, null,
-                canGen && genState?.status !== 'running' && genState?.status !== 'ready' ? panelRow({
-                  kind: 'gen-act',
-                  cls: 'tbc-gen-act',
-                  icon: sparkle,
-                  title: tr('genFromChat'),
-                  onClick: () => startGen('create'),
-                  trailProps: { className: 'tbc-ra' },
-                  trail: wrapTip(tr('genWithFocus'), hBtn({
-                    className: 'tbc-dx', 'aria-label': tr('genWithFocus'),
-                    onClick: e => { e.stopPropagation(); setModal({ kind: 'generate', sessionId, mode: 'create', promptFirst: true }) },
-                  }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
-                }) : null,
-                panelRow({
-                  cls: 'tbc-tr',
-                  icon: h(IconPlusOutlineRegular, { size: 16 }),
-                  title: tr('linkOrNew'),
-                  onClick: () => setQuickOpen(v => !v),
-                  bodyProps: { 'aria-expanded': quickOpen },
-                }),
-                quickOpen ? h('div', { className: 'tbc-quick' },
-                  h('form', { className: 'tbc-r', onSubmit: createQuick },
-                    h(Input, {
-                      className: 'tbc-input', value: draft, disabled: busy, placeholder: tr('newPh'), 'aria-label': tr('newPh'),
-                      onChange: e => setDraft(e.target.value),
-                      onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
-                    }),
-                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || !draft.trim() }, tr('create'))),
-                  h('div', { className: 'tbc-quick-acts' },
-                    openTasks.length > 0 ? h(Menu, {
-                      open: linkMenuOpen, onClose: () => setLinkMenuOpen(false), portal: true, dense: true, align: 'start',
-                      anchor: h(Button, {
-                        size: 'sm', variant: 'outline', disabled: busy,
-                        icon: h(IconLinkOutlineRegular, { size: 13 }),
-                        onClick: () => setLinkMenuOpen(v => !v),
-                      }, tr('linkEx')),
-                      items: openTasks.slice(0, 24).map(tk => ({ id: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}`, icon: dot(stageById.get(tk.statusId)?.color) })),
-                      onSelect: id => {
-                        setLinkMenuOpen(false)
-                        void runOp({ action: 'set_session_active_task', sessionId, taskId: id }, () => setQuickOpen(false))
-                      },
-                    }) : null,
-                    h(Button, {
-                      size: 'sm', variant: 'outline', disabled: busy,
-                      icon: h(IconEditOutlineRegular, { size: 13 }),
-                      onClick: () => {
-                        const seedTitle = draft.trim()
-                        setDraft('')
-                        setQuickOpen(false)
-                        setModal({ sessionId, initialTitle: seedTitle })
-                      },
-                    }, tr('fullCreate')))) : null),
-            mentionedTasks.length > 0 ? h('div', { className: 'tbc-gr' },
-              h('div', { className: 'tbc-sh' }, h('span', { className: 'tbc-e' }, tr('mentioned')), h('span', { className: 'tbc-scn' }, String(mentionedTasks.length))),
-              h('ul', { className: 'tbc-ls' },
-                shownMentions.map(mt => {
-                  const mtStage = stageById.get(mt.statusId) ?? null
-                  const mtIdent = taskIdent(state, mt)
-                  const mtDetail = [mtIdent, stageLbl(mtStage?.name), mt.priority && mt.priority !== 'none' ? tr(`p_${mt.priority}`) : ''].filter(Boolean).join(' · ')
-                  const bindTip = activeTask ? tf(tr, 'bindReplaceTip', { id: activeIdent }) : tr('bindThis')
-                  const mtRow = panelRow({
-                    kind: 'mentioned',
-                    icon: dot(mtStage?.color, 'tbc-dt tbc-dt-row'),
-                    title: mt.title,
-                    titleCls: isClosed(mtStage?.category) ? 'tbc-dn' : undefined,
-                    detail: mtDetail,
-                    onClick: () => peek(mt.id),
-                    trailProps: hoverTrail(mt.id),
-                    trail: wrapTip(bindTip, hBtn({
-                      className: 'tbc-bb', disabled: busy, 'aria-label': `${tr('bindChat')} ${mtIdent}`,
-                      onClick: e => { e.stopPropagation(); setHoverBusyId(''); void runOp({ action: 'set_session_active_task', sessionId, taskId: mt.id }) },
-                    }, tr('bindChat')), 'top'),
-                  })
-                  return h('li', { key: mt.id }, wrapHover(mtRow, renderTaskDetails(mt), hoverBusyId === mt.id))
-                }),
-                mentionFoldable ? renderFold('mentions-fold', tr('mentioned'), mentionsExpanded, mentionedTasks.length - PANEL_FOLD_LIMIT, () => setMentionsExpanded(v => !v)) : null)) : null)
-
-          return HoverCardGroup ? h(HoverCardGroup, null, body) : body
-        }
 
         const taskMenuItems = (tr, disabled = false, canGen = false) => {
           const sp = IconSparkleRegular ? h(IconSparkleRegular, { size: 14 }) : null
@@ -1646,189 +1265,13 @@ window.__ModuleLoader__.load({
           return h(React.Fragment, null, modalNode, toastNode)
         }
 
-        function HashMenuBody({ sessionId, useInput, inputActions, bus: activeBus, busRev }) {
-          const localeSnap = React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
-          const listId = React.useId()
-          const draftRev = useInput(s => s.draftRev)
-          const phase = useInput(s => s.phase)
-          const anchorRef = React.useRef(null)
-          const cardRef = React.useRef(null)
-          const frameRef = React.useRef(0)
-          const [hit, setHit] = React.useState(null)
-          const openRef = React.useRef(false)
-          openRef.current = hit !== null
-          const [index, setIndex] = React.useState(0)
-          const [sourceTick, setSourceTick] = React.useState(0)
-          const dismissed = React.useRef(null)
 
-          const card = React.useCallback(() => {
-            if (cardRef.current?.isConnected) return cardRef.current
-            const next = anchorRef.current?.closest('[data-composer-card]') ?? null
-            cardRef.current = next
-            return next
-          }, [])
-          React.useLayoutEffect(() => {
-            cardRef.current = anchorRef.current?.closest('[data-composer-card]') ?? null
-          }, [])
-          const recompute = React.useCallback(() => {
-            frameRef.current = 0
-            if (phase !== 'plain' && phase !== 'claimed') { setHit(null); return }
-            const found = detectHash(card())
-            if (!found) { dismissed.current = null; setHit(null); return }
-            if (dismissed.current === found.query) { setHit(null); return }
-            setHit(prev => (prev && prev.query === found.query && prev.length === found.length ? prev : found))
-          }, [phase, card])
-          const scheduleRecompute = React.useCallback(() => {
-            if (frameRef.current) return
-            frameRef.current = requestAnimationFrame(recompute)
-          }, [recompute])
-          React.useEffect(() => { scheduleRecompute() }, [scheduleRecompute, draftRev])
-          React.useEffect(() => {
-            const onSelectionChange = () => {
-              if (!openRef.current) {
-                const c = card()
-                const active = typeof document !== 'undefined' ? document.activeElement : null
-                if (!c || !active || !c.contains(active)) return
-              }
-              scheduleRecompute()
-            }
-            document.addEventListener('selectionchange', onSelectionChange)
-            return () => {
-              document.removeEventListener('selectionchange', onSelectionChange)
-              if (frameRef.current) { cancelAnimationFrame(frameRef.current); frameRef.current = 0 }
-            }
-          }, [card, scheduleRecompute])
-
-          const open = hit !== null
-          const sources = React.useMemo(() => activeBus.listSources(), [activeBus, busRev])
-          React.useEffect(() => {
-            if (!open) return undefined
-            const bump = () => setSourceTick(n => n + 1)
-            const offs = sources.map(src => {
-              src.onOpen?.(sessionId)
-              return src.subscribe?.(sessionId, bump)
-            }).filter(Boolean)
-            return () => { for (const off of offs) off() }
-          }, [open, sources, sessionId])
-
-          const { sections, flat } = React.useMemo(() => {
-            if (!open) return { sections: [], flat: [] }
-            const nextSections = []
-            const nextFlat = []
-            for (const source of sources) {
-              const items = source.getItems(sessionId, hit.query)
-              if (!items.length) continue
-              const mapped = items.map(item => {
-                const entry = { source, item, flatIndex: nextFlat.length }
-                nextFlat.push(entry)
-                return entry
-              })
-              nextSections.push({ id: source.id, title: source.title(), items: mapped })
-            }
-            return { sections: nextSections, flat: nextFlat }
-          }, [open, sources, sessionId, hit, sourceTick, localeSnap])
-
-          React.useEffect(() => { setIndex(0) }, [hit?.query])
-          const visible = open && flat.length > 0
-          const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
-
-          const pick = React.useCallback(entry => {
-            if (!hit || !entry) return
-            const caret = inputActions.captureInsertion()
-            const span = { start: caret.end - hit.length, end: caret.end, draftRev: caret.draftRev }
-            entry.source.pick(entry.item.raw, { sessionId, span, inputActions })
-            setHit(null)
-          }, [hit, inputActions, sessionId])
-
-          const dismiss = React.useCallback(() => {
-            if (hit) dismissed.current = hit.query
-            setHit(null)
-          }, [hit])
-
-          React.useEffect(() => {
-            if (!visible) return undefined
-            const hasModalDialog = () => typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup]'))
-            if (hasModalDialog()) { dismiss(); return undefined }
-            const onKey = ev => {
-              if (ev.defaultPrevented || isComposingEvent(ev)) return
-              if (hasModalDialog()) { dismiss(); return }
-              if (ev.key === 'Escape') {
-                dismiss()
-                ev.preventDefault()
-                ev.stopPropagation()
-                ev.stopImmediatePropagation()
-                return
-              }
-              const c = card()
-              const target = ev.target
-              if (!c || !(target instanceof Node) || !c.contains(target)) return
-              const inEditable = target instanceof HTMLElement
-                && (target.isContentEditable || Boolean(target.closest('input, textarea, [contenteditable="true"], .ProseMirror')))
-              if (!inEditable || target.closest('[data-composer-composing]')) return
-              let handled = true
-              if (ev.key === 'ArrowDown') setIndex(i => (i + 1) % flat.length)
-              else if (ev.key === 'ArrowUp') setIndex(i => (i - 1 + flat.length) % flat.length)
-              else if (ev.key === 'Tab' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
-                if (ev.shiftKey) dismiss()
-                else if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
-              } else if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.getModifierState?.('AltGraph') && !(ev.ctrlKey && ev.metaKey)) {
-                if (!ev.repeat) pick(flat[Math.min(index, flat.length - 1)])
-              } else handled = false
-              if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
-            }
-            const onDown = ev => {
-              const c = card()
-              if (!(ev.target instanceof Node) || c?.contains(ev.target)) return
-              dismiss()
-            }
-            window.addEventListener('keydown', onKey, true)
-            document.addEventListener('pointerdown', onDown, true)
-            return () => {
-              window.removeEventListener('keydown', onKey, true)
-              document.removeEventListener('pointerdown', onDown, true)
-            }
-          }, [visible, flat, index, pick, dismiss])
-
-          React.useEffect(() => {
-            if (visible) document.getElementById(`${listId}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' })
-          }, [visible, activeIndex, listId])
-
-          return h(React.Fragment, null,
-            h('span', { ref: anchorRef, className: 'tbc-hm-anchor' }),
-            visible ? h('div', { className: 'tbc-hm-menu', role: 'listbox', 'aria-label': t('hashAria'), 'aria-activedescendant': `${listId}-opt-${activeIndex}` },
-              sections.map(sec => h(React.Fragment, { key: sec.id },
-                h('div', { className: 'tbc-hm-title', role: 'presentation' }, sec.title),
-                sec.items.map(entry => {
-                  const it = entry.item
-                  const i = entry.flatIndex
-                  return h('button', {
-                    key: it.key, id: `${listId}-opt-${i}`, type: 'button', role: 'option',
-                    className: 'tbc-hm-item', 'aria-selected': i === activeIndex,
-                    onMouseDown: ev => { ev.preventDefault(); pick(entry) },
-                    onMouseMove: i === activeIndex ? undefined : () => setIndex(i),
-                  },
-                  h('span', { className: 'tbc-hm-hash', 'aria-hidden': true }, it.prefix ?? '#'),
-                  h('span', { className: 'tbc-hm-name' }, it.name),
-                  it.meta || it.fast ? h('span', { className: 'tbc-hm-meta' },
-                    it.meta ? h('span', null, it.meta) : null,
-                    it.fast ? h('span', { className: 'tbc-hm-fast', role: 'img', 'aria-label': t('fast') }, h(IconBolt)) : null) : null,
-                  it.desc ? h('span', { className: 'tbc-hm-desc' }, it.desc) : null)
-                })))) : null)
-        }
-
-        function HashMenu(props) {
-          const activeBus = hashMenuBus()
-          const busRev = React.useSyncExternalStore(
-            fn => (activeBus ? activeBus.subscribe(fn) : () => {}),
-            () => (activeBus ? activeBus.getSnapshot() : 0))
-          if (!activeBus || !activeBus.isActiveHost(PANEL_ID)) return null
-          return h(HashMenuBody, { ...props, bus: activeBus, busRev })
-        }
 
         const api = {
           ctx, store, openSession: store.openSession, IconBoard, sessionEntryOf, showOverlayToast,
-          t, tf, cwdOf, resolveSession, openTasksOf, taskIdent, useSlice,
+          t, tf, cwdOf, resolveSession, openTasksOf, taskIdent, useSlice, shallowEq,
           peekTask, stagesFor, taskRtOf, isClosed, isErrReason, stageLbl, getLang, ATTN,
+          useCos, wrapTip, setModal, getModalState: () => modalState, taskMenuItems, detectHash,
           formatOpError: (err, tr) => formatOpError(err, tr ?? t),
           convSlot: CONV_SLOT,
           navigatePanel: (panelId, target) => {
@@ -1887,10 +1330,23 @@ window.__ModuleLoader__.load({
         const LazyEmbeddedConversation = createLazyView('EmbeddedConversation', true)
         const LazyOverlayModal = createLazyView('OverlayModal', true)
         const LazySettingsSection = createLazyView('SettingsSection')
-        const LazyTaskInline = chunk('./client.inline.js', mod => {
+        const inlineChunk = chunk('./client.inline.js', mod => {
+          if (isFn(mod?.createInlineViews)) return mod.createInlineViews(api)
           const fn = isFn(mod) ? mod : (mod?.createInlinePill ?? mod?.default)
           return { pill: isFn(fn) ? fn(api) : null }
-        }).view('pill', true)
+        })
+        const LazyTaskInline = inlineChunk.view('pill', true)
+        const LazySessionPanelSection = inlineChunk.view('SessionPanelSection', true)
+        const LazyHashMenuBody = inlineChunk.view('HashMenuBody', true)
+
+        function HashMenu(props) {
+          const activeBus = hashMenuBus()
+          const busRev = React.useSyncExternalStore(
+            fn => (activeBus ? activeBus.subscribe(fn) : () => {}),
+            () => (activeBus ? activeBus.getSnapshot() : 0))
+          if (!activeBus || !activeBus.isActiveHost(PANEL_ID)) return null
+          return h(LazyHashMenuBody, { ...props, bus: activeBus, busRev })
+        }
 
         const bus = hashMenuBus()
         if (bus) {
@@ -2013,7 +1469,7 @@ window.__ModuleLoader__.load({
         regSlot('main', { key: PANEL_ID, locale: NS, children: { [CONV_SLOT]: { kind: 'single', scope: 'session' } } }, LazyBoardPage)
         regSlot(CONV_SLOT, {}, LazyEmbeddedConversation)
         ctx.slots.inject('conversation.session.panel.section', function* () {
-          yield ctx.slots.register({ name: 'conversation.session.panel.section', id: PANEL_ID, order: 140, locale: NS, label: () => t('panel') }, SessionPanelSection)
+          yield ctx.slots.register({ name: 'conversation.session.panel.section', id: PANEL_ID, order: 140, locale: NS, label: () => t('panel') }, LazySessionPanelSection)
           yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: PANEL_ID, locale: NS }, SessionPanelActions)
         })
         regSlot('conversation.composer.dock', { id: PANEL_ID, order: 12, locale: NS }, ComposerDock)
@@ -2028,7 +1484,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-hm-menu,.tbc-modal{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover);--er:var(--dsw-alias-state-error-primary);--pr:var(--dsw-alias-state-business-primary);--fg:var(--dsw-alias-label-on-color);--rs:var(--dsw-radius-sm);--rm:var(--dsw-radius-md);--rx:var(--dsw-radius-xs);--f12:var(--dsw-font-xxs-12)}.tbc-bd,.tbc-pg,[data-tbc-row] [data-row-part=detail],.tbc-sh{font-variant-numeric:tabular-nums}.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick,.tbc-hm-menu{display:flex;flex-direction:column}.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick{min-width:0}.tbc-r,.tbc-tv-pills,.tbc-props,.tbc-quick-acts,.tbc-gen-err,.tbc-hm-item{display:flex;align-items:center;gap:6px}.tbc-r,.tbc-gen-err{min-width:0}.tbc-e,.tbc-hm-name,.tbc-hm-desc{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-meta,.tbc-hm-fast{display:inline-flex;align-items:center}.tbc-bd,.tbc-ckw,.tbc-bb,.tbc-dx,.tbc-ac{justify-content:center}.tbc-sr,.tbc-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.tbc-sep,.tbc-dt,.tbc-scn,.tbc-ckw,.tbc-di,.tbc-sp,.tbc-ds,.tbc-dx,.tbc-hm-hash,.tbc-hm-name,.tbc-hm-meta{flex:none}.tbc-sep{width:2px;height:2px;margin:0 8px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-caption)}.tbc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.tbc-sum.is-e,.tbc-er,.tbc-t[data-error]{color:var(--er)}.tbc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.tbc-tv-body{gap:6px;margin:4px 0 4px 4px}.tbc-tv-pills{flex-wrap:wrap}.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-item{cursor:pointer}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-di{white-space:nowrap}.tbc-tv-pill,.tbc-ins,.tbc-gen.is-ready,.tbc-gen-err,.tbc-dp,.tbc-ac{border-radius:var(--rs)}.tbc-pg,.tbc-pill-sel.is-muted,.tbc-sh,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-title,.tbc-hm-meta,.tbc-hm-desc{color:var(--c3)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-quick{background:var(--bg1)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb{border:.5px solid var(--b2)}.tbc-tv-pill{gap:4px;height:22px;padding:0 8px;color:var(--c1);font:inherit;font-size:11.5px}.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.tbc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.tbc-is::-webkit-scrollbar{width:6px;height:6px}.tbc-is::-webkit-scrollbar-track{margin:6px 0;background:0 0}.tbc-is::-webkit-scrollbar-thumb{border-radius:999px;corner-shape:round;background:var(--b2)}.tbc-idv{grid-column:1/-1;height:.5px;background:var(--b2)}.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.tbc-t{white-space:pre-wrap;word-break:break-word;color:var(--c2)}.tbc-ins{gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);background:0 0;color:var(--c2);font:inherit;font-size:12px;transition:opacity 120ms,background-color 120ms,color 120ms}.tbc-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-weight:600;font-size:11px;line-height:1}.tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--f12)}.tbc-pg.is-ready{color:var(--pr)}.tbc-dt{width:7px;height:7px;border-radius:50%;corner-shape:round}.tbc-dt-row{width:8px;height:8px}.tbc-sc .tbc-tr{color:var(--c2)}.tbc-sc .tbc-tr [data-row-part=icon]{color:var(--c3)}.tbc-sc :is(.tbc-gen-act,.tbc-gen) [data-row-part=icon]{color:var(--pr)}.tbc-sc .tbc-gen.is-ready{background:var(--dsw-alias-state-business-tertiary)}.tbc-gen-err{padding:4px 6px;margin-bottom:2px;background:var(--dsw-alias-interactive-bg-hover-danger)}.tbc-sc .tbc-dn{color:var(--c3);text-decoration:line-through}.tbc-pill-sel,.tbc-dk,.tbc-dp{overflow:hidden}.tbc-pill-sel,.tbc-t,.tbc-dp{min-width:0}.tbc-pill-sel{gap:5px;height:24px;padding:0 7px;border-radius:var(--rx);color:var(--c1);font:var(--f12);max-width:100%}.tbc-props{flex-wrap:wrap;padding:0 6px 4px 30px}.tbc-gr{margin-top:4px;padding-top:4px;border-top:.5px solid var(--b1)}.tbc-ls{margin:0;padding:0;list-style:none}.tbc-sh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;padding:0 6px 2px;font:var(--f12)}.tbc-scn{opacity:.85}.tbc-ckw{position:relative;z-index:1;width:16px;height:16px}.tbc-ck{padding:4px;margin:-4px}.tbc-ra{gap:4px}.tbc-bb{height:22px;padding:0 8px;border-radius:var(--rx);color:var(--c2);font:var(--f12);font-weight:500;line-height:1;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}.tbc-bb-d{border-color:transparent;background:var(--er);color:var(--fg)}.tbc-quick,.tbc-hm-menu,.tbc-hm-item{border-radius:var(--rm)}.tbc-hm-menu{box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}.tbc-quick{gap:6px;margin:2px 0 4px;padding:6px;border:.5px solid var(--b1)}.tbc-quick-acts{flex-wrap:wrap}.tbc-input.tbc-input{display:flex;width:100%;min-width:0}.tbc-quick .tbc-input{flex:1 1 0;width:auto}.tbc-dk{flex:0 1 auto;min-width:84px;max-width:280px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-item{border:0;background:0 0}.tbc-dp{gap:5px;max-width:100%;padding:0 7px;font:inherit;line-height:inherit}.tbc-di{font-weight:500;color:var(--c2)}.tbc-sp{color:var(--b2)}.tbc-dx,.tbc-ac{padding:0}.tbc-dx{width:20px;height:20px;border-radius:var(--rx)}.tbc-ac{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px))}.tbc-er{margin:0;font-size:12px}.tbc-hm-anchor{display:none}.tbc-hm-menu{position:absolute;inset:auto 0 calc(100% + 4px) 0;z-index:68;max-height:min(320px,45dvh);padding:4px;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--b1)}.tbc-hm-title{padding:5px 8px 2px;font-size:11px;line-height:15px}.tbc-hm-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--b1)}.tbc-hm-item{width:100%;min-height:34px;padding:6px 8px;color:var(--c1);font:inherit;font-size:13px;line-height:20px;text-align:left}.tbc-hm-item[aria-selected=true]{background:var(--hv)}.tbc-hm-hash{width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--c3))}.tbc-hm-name{max-width:55%}.tbc-hm-meta{gap:4px;font-size:12px}.tbc-hm-fast{color:var(--dsw-alias-state-warn-primary)}.tbc-hm-desc{flex:1;text-align:right;font-size:12px}@media (hover:hover){.tbc-ins{opacity:0}[data-inspect-scope]:hover .tbc-ins,[data-inspect-scope]:focus-within .tbc-ins,.tbc-ins:focus-visible{opacity:1}.tbc-sc .tbc-tr:hover{color:var(--c1)}.tbc-sc .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act]) .tbc-ra,[data-tbc-row=subtask] .tbc-ra:not(.is-open){display:none}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act],[data-tbc-row=subtask]):is(:hover,:focus-within) .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-bb-d:hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--er) 86%,var(--c1));color:var(--fg)}:is(.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):hover{background:var(--hv);color:var(--c1)}.tbc-dx-d:hover{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@media (pointer:coarse){.tbc-ins{opacity:1}.tbc-bb{height:26px;padding:0 10px}.tbc-dx{width:28px;height:28px}.tbc-pill-sel{height:30px}}@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input{font-size:16px}}@media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@container (max-width:460px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@media (prefers-reduced-motion:reduce){.tbc-ins,.tbc-bb{transition:none}}:is(.tbc-ins,.tbc-bb,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--pr));outline-offset:1px}` },
+      'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-modal{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover);--er:var(--dsw-alias-state-error-primary);--pr:var(--dsw-alias-state-business-primary);--fg:var(--dsw-alias-label-on-color);--rs:var(--dsw-radius-sm);--rm:var(--dsw-radius-md);--rx:var(--dsw-radius-xs);--f12:var(--dsw-font-xxs-12)}.tbc-bd,.tbc-pg,[data-tbc-row] [data-row-part=detail],.tbc-sh{font-variant-numeric:tabular-nums}.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick{display:flex;flex-direction:column;min-width:0}.tbc-r,.tbc-tv-pills,.tbc-props,.tbc-quick-acts,.tbc-gen-err{display:flex;align-items:center;gap:6px}.tbc-r,.tbc-gen-err{min-width:0}.tbc-e{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac{display:inline-flex;align-items:center}.tbc-bd,.tbc-ckw,.tbc-bb,.tbc-dx,.tbc-ac{justify-content:center}.tbc-sr,.tbc-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.tbc-sep,.tbc-dt,.tbc-scn,.tbc-ckw,.tbc-di,.tbc-sp,.tbc-ds,.tbc-dx{flex:none}.tbc-sep{width:2px;height:2px;margin:0 8px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-caption)}.tbc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.tbc-sum.is-e,.tbc-er,.tbc-t[data-error]{color:var(--er)}.tbc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.tbc-tv-body{gap:6px;margin:4px 0 4px 4px}.tbc-tv-pills{flex-wrap:wrap}.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-dx,.tbc-ac{cursor:pointer}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-dp,.tbc-di{white-space:nowrap}.tbc-tv-pill,.tbc-ins,.tbc-gen.is-ready,.tbc-gen-err,.tbc-dp,.tbc-ac{border-radius:var(--rs)}.tbc-pg,.tbc-pill-sel.is-muted,.tbc-sh,.tbc-dp,.tbc-dx,.tbc-ac{color:var(--c3)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb,.tbc-quick{background:var(--bg1)}.tbc-tv-pill,.tbc-pill-sel,.tbc-bb{border:.5px solid var(--b2)}.tbc-tv-pill{gap:4px;height:22px;padding:0 8px;color:var(--c1);font:inherit;font-size:11.5px}.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.tbc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.tbc-is::-webkit-scrollbar{width:6px;height:6px}.tbc-is::-webkit-scrollbar-track{margin:6px 0;background:0 0}.tbc-is::-webkit-scrollbar-thumb{border-radius:999px;corner-shape:round;background:var(--b2)}.tbc-idv{grid-column:1/-1;height:.5px;background:var(--b2)}.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.tbc-t{white-space:pre-wrap;word-break:break-word;color:var(--c2)}.tbc-ins{gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);background:0 0;color:var(--c2);font:inherit;font-size:12px;transition:opacity 120ms,background-color 120ms,color 120ms}.tbc-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-weight:600;font-size:11px;line-height:1}.tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--f12)}.tbc-pg.is-ready{color:var(--pr)}.tbc-dt{width:7px;height:7px;border-radius:50%;corner-shape:round}.tbc-dt-row{width:8px;height:8px}.tbc-sc .tbc-tr{color:var(--c2)}.tbc-sc .tbc-tr [data-row-part=icon]{color:var(--c3)}.tbc-sc :is(.tbc-gen-act,.tbc-gen) [data-row-part=icon]{color:var(--pr)}.tbc-sc .tbc-gen.is-ready{background:var(--dsw-alias-state-business-tertiary)}.tbc-gen-err{padding:4px 6px;margin-bottom:2px;background:var(--dsw-alias-interactive-bg-hover-danger)}.tbc-sc .tbc-dn{color:var(--c3);text-decoration:line-through}.tbc-pill-sel,.tbc-dk,.tbc-dp{overflow:hidden}.tbc-pill-sel,.tbc-t,.tbc-dp{min-width:0}.tbc-pill-sel{gap:5px;height:24px;padding:0 7px;border-radius:var(--rx);color:var(--c1);font:var(--f12);max-width:100%}.tbc-props{flex-wrap:wrap;padding:0 6px 4px 30px}.tbc-gr{margin-top:4px;padding-top:4px;border-top:.5px solid var(--b1)}.tbc-ls{margin:0;padding:0;list-style:none}.tbc-sh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;padding:0 6px 2px;font:var(--f12)}.tbc-scn{opacity:.85}.tbc-ckw{position:relative;z-index:1;width:16px;height:16px}.tbc-ck{padding:4px;margin:-4px}.tbc-ra{gap:4px}.tbc-bb{height:22px;padding:0 8px;border-radius:var(--rx);color:var(--c2);font:var(--f12);font-weight:500;line-height:1;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}.tbc-bb-d{border-color:transparent;background:var(--er);color:var(--fg)}.tbc-quick{border-radius:var(--rm);gap:6px;margin:2px 0 4px;padding:6px;border:.5px solid var(--b1)}.tbc-quick-acts{flex-wrap:wrap}.tbc-input.tbc-input{display:flex;width:100%;min-width:0}.tbc-quick .tbc-input{flex:1 1 0;width:auto}.tbc-dk{flex:0 1 auto;min-width:84px;max-width:280px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}.tbc-dp,.tbc-dx,.tbc-ac{border:0;background:0 0}.tbc-dp{gap:5px;max-width:100%;padding:0 7px;font:inherit;line-height:inherit}.tbc-di{font-weight:500;color:var(--c2)}.tbc-sp{color:var(--b2)}.tbc-dx,.tbc-ac{padding:0}.tbc-dx{width:20px;height:20px;border-radius:var(--rx)}.tbc-ac{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px))}.tbc-er{margin:0;font-size:12px}@media (hover:hover){.tbc-ins{opacity:0}[data-inspect-scope]:hover .tbc-ins,[data-inspect-scope]:focus-within .tbc-ins,.tbc-ins:focus-visible{opacity:1}.tbc-sc .tbc-tr:hover{color:var(--c1)}.tbc-sc .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act]) .tbc-ra,[data-tbc-row=subtask] .tbc-ra:not(.is-open){display:none}:is([data-tbc-row=mentioned],[data-tbc-row=gen-act],[data-tbc-row=subtask]):is(:hover,:focus-within) .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-bb-d:hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--er) 86%,var(--c1));color:var(--fg)}:is(.tbc-tv-pill,.tbc-ins,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):hover{background:var(--hv);color:var(--c1)}.tbc-dx-d:hover{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}@media (pointer:coarse){.tbc-ins{opacity:1}.tbc-bb{height:26px;padding:0 10px}.tbc-dx{width:28px;height:28px}.tbc-pill-sel{height:30px}}@media (max-width:768px),(pointer:coarse){.tbc-input{min-height:36px}.tbc-input input{font-size:16px}}@media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@container (max-width:460px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}@media (prefers-reduced-motion:reduce){.tbc-ins,.tbc-bb{transition:none}}:is(.tbc-ins,.tbc-bb,.tbc-pill-sel,.tbc-dp,.tbc-dx,.tbc-ac):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--pr));outline-offset:1px}` },
     },
   }),
 })
