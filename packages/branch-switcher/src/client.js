@@ -6,13 +6,17 @@ window.__ModuleLoader__.load({
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
       DisclosureRow, TextShimmer,
-      Menu, Modal, Button, Tag, Tooltip,
+      Menu, MenuItemButton, Modal, Button, Tag, Tooltip,
       IconGitBranchOutlineRegular,
       IconBranchOutlineRegular,
       IconCheckOutlineRegular,
+      IconCloseOutlineRegular,
+      IconDownloadOutlineRegular,
+      IconLoadingOutlineRegular,
       IconPlusOutlineRegular,
       IconChevronDownOutlineRegular,
       IconInspectOutlineRegular,
+      IconWarningTriangleOutlineRegular,
     } = prim
     const BranchGlyph = IconGitBranchOutlineRegular ?? IconBranchOutlineRegular
     const h = React.createElement
@@ -33,11 +37,30 @@ window.__ModuleLoader__.load({
       behind: '↓{n} behind target',
       branchSynced: 'Up to date with target',
       hint: 'Switches the shared working directory for all sessions using it.',
-      local: 'Local branches only.',
+      local: 'Local branches only. Branches with a configured upstream can pull updates directly.',
+      pull: 'Pull {upstream}',
+      pullBehind: 'Pull {upstream} (↓{n})',
+      pulling: 'Pulling {upstream}…',
+      pullReadonly: 'Pulling updates is unavailable in read-only mode.',
+      upstreamGone: 'gone',
+      pullBlockedTitle: 'Pull stopped for {branch}',
+      pullReasonMergeConflict: 'Merge conflict with {upstream}. Repository left untouched.',
+      pullReasonDirty: 'Uncommitted local changes overlap with {upstream}. Repository left untouched.',
+      pullReasonInProgress: 'Repository has an unfinished {state} in progress.',
+      pullReasonNoUpstream: 'No upstream tracking branch is configured for {branch}.',
+      pullReasonUpstreamMissing: 'Configured upstream {upstream} could not be found.',
+      pullReasonOtherWorktree: 'Checked out in another worktree ({path}).',
+      pullReasonGitTooOld: 'Safe diverged pull requires Git 2.38+ ({version}).',
+      pullReasonUnrelated: 'Commit histories with {upstream} are unrelated.',
+      pullReasonUnborn: 'Branch has no commits yet.',
+      pullReasonRefChanged: 'Branch changed while pulling. Please retry.',
+      pullReasonFailed: 'Failed to pull {upstream}: {detail}',
+      pullFilesLabel: 'Affected files ({n})',
       worktree: 'New worktree', worktreeBusy: 'Creating worktree…', worktreeHint: 'Create an isolated checkout when the first message is sent.',
       readonly: 'Branch switching is unavailable in read-only mode.',
       refreshFailed: 'Switched branches, though the panel failed to refresh:', changed: 'Switched to {branch}', choose: 'Switch to {branch}',
       tvTitle: 'Branch switcher', tvStopped: 'Stopped', tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT', tvCount: '{n} branches',
+      tvPull: 'Pull upstream', tvUpToDate: 'Up to date', tvFastForward: 'Fast-forwarded', tvMerged: 'Merged', tvConflict: 'Conflict', tvBlocked: 'Blocked',
     }
     const ZH = {
       switch: '切换分支', search: '搜索本地分支', loading: '正在加载分支…', switching: '正在切换分支…',
@@ -53,11 +76,30 @@ window.__ModuleLoader__.load({
       behind: '相对目标落后 ↓{n}',
       branchSynced: '与目标分支提交一致',
       hint: '切换当前共享目录的分支，共用该目录的会话会同步变更。',
-      local: '仅限已有本地分支。',
+      local: '仅限已有本地分支；已配置上游的分支可直接拉取更新。',
+      pull: '拉取 {upstream}',
+      pullBehind: '拉取 {upstream}（↓{n}）',
+      pulling: '正在拉取 {upstream}…',
+      pullReadonly: '只读模式下不能拉取更新。',
+      upstreamGone: '上游已删',
+      pullBlockedTitle: '已阻止拉取 {branch}',
+      pullReasonMergeConflict: '与 {upstream} 存在合并冲突，未拉取且未修改仓库。',
+      pullReasonDirty: '本地未提交改动与 {upstream} 更新重叠，未拉取且未修改仓库。',
+      pullReasonInProgress: '仓库存在未完成的 {state} 状态，未执行拉取。',
+      pullReasonNoUpstream: '分支 {branch} 未配置上游跟踪分支，未自动猜测远端。',
+      pullReasonUpstreamMissing: '配置的上游 {upstream} 不存在或已失效。',
+      pullReasonOtherWorktree: '该分支已在其他工作树（{path}）检出，未覆盖。',
+      pullReasonGitTooOld: '分叉冲突预检需要 Git 2.38+（当前 {version}），已安全阻止。',
+      pullReasonUnrelated: '与 {upstream} 的提交历史不相关，未执行合并。',
+      pullReasonUnborn: '该分支尚无提交。',
+      pullReasonRefChanged: '拉取期间分支已变化，请重试。',
+      pullReasonFailed: '拉取 {upstream} 失败：{detail}',
+      pullFilesLabel: '涉及文件（{n}）',
       worktree: '新建工作树', worktreeBusy: '正在创建工作树…', worktreeHint: '发送首条消息时创建独立工作目录。',
       readonly: '只读模式下不能切换分支。',
       refreshFailed: '分支已切换，但面板刷新失败：', changed: '已切换到 {branch}', choose: '切换到 {branch}',
       tvTitle: '切换分支', tvStopped: '已中止', tvInspect: '查看', tvInput: '输入', tvOutput: '输出', tvCount: '{n} 个分支',
+      tvPull: '拉取上游', tvUpToDate: '已是最新', tvFastForward: '已快进更新', tvMerged: '已合并更新', tvConflict: '存在冲突', tvBlocked: '已阻止',
     }
     function Tip({ label, side = 'top', disabled = false, children }) {
       if (Tooltip) return h(Tooltip, { label, side, portal: true, disabled }, children)
@@ -83,13 +125,67 @@ window.__ModuleLoader__.load({
       if (IconCheckOutlineRegular) return h(IconCheckOutlineRegular, { size: 12 })
       return null
     }
+    function DownloadIcon() {
+      if (IconDownloadOutlineRegular) return h(IconDownloadOutlineRegular, { size: 14 })
+      return h('span', { 'aria-hidden': true }, '↓')
+    }
+    function LoadingIcon() {
+      if (IconLoadingOutlineRegular) return h(IconLoadingOutlineRegular, { size: 14, className: 'dbs-spin' })
+      return h('span', { 'aria-hidden': true }, '…')
+    }
+    function CloseIcon() {
+      if (IconCloseOutlineRegular) return h(IconCloseOutlineRegular, { size: 12 })
+      return h('span', { 'aria-hidden': true }, '×')
+    }
+    function WarningIcon() {
+      if (IconWarningTriangleOutlineRegular) return h(IconWarningTriangleOutlineRegular, { size: 14 })
+      return null
+    }
+    function BranchRowItem({ icon, current, disabled, onSelect, children }) {
+      if (MenuItemButton) {
+        return h(MenuItemButton, { icon, current, disabled, onSelect }, children)
+      }
+      return h('button', {
+        type: 'button',
+        role: 'menuitem',
+        className: 'dbs-row-fallback',
+        disabled,
+        'aria-current': current ? 'page' : undefined,
+        onClick: onSelect,
+      }, icon, children)
+    }
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN))
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH))
         const t = ctx.locale.bind(NS)
-        const tf = (key, branch) => t(key).replace('{branch}', () => branch)
+        const fmt = (key, vars) => {
+          let out = t(key)
+          for (const [k, v] of Object.entries(vars ?? {})) {
+            out = out.replace(`{${k}}`, () => String(v ?? ''))
+          }
+          return out
+        }
+        const tf = (key, branch) => fmt(key, { branch })
+        function describePullNotice(notice) {
+          if (!notice) return ''
+          const branch = notice.branch ?? ''
+          const upstream = notice.upstream ?? ''
+          switch (notice.reason) {
+            case 'merge_conflict': return fmt('pullReasonMergeConflict', { branch, upstream })
+            case 'dirty_worktree': return fmt('pullReasonDirty', { branch, upstream })
+            case 'repo_in_progress': return fmt('pullReasonInProgress', { state: notice.inProgress || 'git' })
+            case 'no_upstream': return fmt('pullReasonNoUpstream', { branch })
+            case 'upstream_missing': return fmt('pullReasonUpstreamMissing', { branch, upstream })
+            case 'checked_out_elsewhere': return fmt('pullReasonOtherWorktree', { path: notice.worktreePath || '' })
+            case 'git_too_old': return fmt('pullReasonGitTooOld', { version: notice.gitVersion || '' })
+            case 'unrelated_histories': return fmt('pullReasonUnrelated', { branch, upstream })
+            case 'unborn_branch': return fmt('pullReasonUnborn', { branch })
+            case 'ref_changed': return fmt('pullReasonRefChanged', { branch })
+            default: return fmt('pullReasonFailed', { upstream: upstream || branch, detail: notice.message || '' })
+          }
+        }
         async function request(sessionId, args, signal) {
           const response = await fetch('branch-switcher/op', {
             method: 'POST',
@@ -109,6 +205,8 @@ window.__ModuleLoader__.load({
           const [pending, setPending] = React.useState(false)
           const [creating, setCreating] = React.useState(false)
           const [loading, setLoading] = React.useState(false)
+          const [pullingBranch, setPullingBranch] = React.useState(null)
+          const [pullNotice, setPullNotice] = React.useState(null)
           const [listed, setListed] = React.useState(null)
           const [query, setQuery] = React.useState('')
           const [error, setError] = React.useState(null)
@@ -120,8 +218,10 @@ window.__ModuleLoader__.load({
           const rootRef = React.useRef(null)
           const button = React.useRef(null)
           const latestList = React.useRef(0)
+          const latestPull = React.useRef(0)
           const listAbort = React.useRef(null)
           const checkAbort = React.useRef(null)
+          const pullAbort = React.useRef(null)
           const mounted = React.useRef(true)
           React.useEffect(() => {
             mounted.current = true
@@ -129,6 +229,7 @@ window.__ModuleLoader__.load({
               mounted.current = false
               listAbort.current?.abort()
               checkAbort.current?.abort()
+              pullAbort.current?.abort()
             }
           }, [])
           const readonly = panel?.worktree.blocker === 'read-only'
@@ -163,23 +264,83 @@ window.__ModuleLoader__.load({
             const timer = setTimeout(() => { if (mounted.current) setMessage('') }, 4000)
             return () => clearTimeout(timer)
           }, [message])
-          async function load() {
+          async function load({ silent = false } = {}) {
             const id = ++latestList.current
             const active = () => mounted.current && latestList.current === id
             listAbort.current?.abort()
             const controller = new AbortController()
             listAbort.current = controller
-            setLoading(true); setError(null); setListed(null)
+            if (!silent) {
+              setLoading(true); setError(null); setListed(null)
+            }
             try {
               const result = await request(props.sessionId, { action: 'list' }, controller.signal)
-              if (active()) setListed(result)
-            } catch (failure) { if (active()) setError(failure.message) }
-            finally { if (active()) setLoading(false) }
+              if (active()) {
+                setListed(result)
+                setError(null)
+              }
+            } catch (failure) {
+              if (active() && !silent && failure?.name !== 'AbortError') setError(failure.message)
+            }
+            finally { if (active() && !silent) setLoading(false) }
           }
           function toggleMenu() {
             if (open) { close(); return }
-            setQuery(''); setMessage(''); setConfirmTarget(null); setOpen(true)
+            setQuery(''); setMessage(''); setConfirmTarget(null); setPullNotice(null); setOpen(true)
             void load()
+          }
+          async function pullBranch(target) {
+            if (!target || !listed || pending || readonly || pullingBranch) return
+            const id = ++latestPull.current
+            const active = () => mounted.current && latestPull.current === id
+            pullAbort.current?.abort()
+            const controller = new AbortController()
+            pullAbort.current = controller
+            setPullingBranch(target)
+            setError(null)
+            setPullNotice(prev => (prev?.branch === target ? null : prev))
+            try {
+              const result = await request(
+                props.sessionId,
+                { action: 'pull', branch: target, root: listed.root, cwd: listed.cwd },
+                controller.signal,
+              )
+              if (!active()) return
+              if (result?.status === 'updated' || result?.status === 'up_to_date') {
+                setPullNotice(null)
+                void load({ silent: true })
+                if (result.status === 'updated' && result.isCurrent) {
+                  props.refresh?.()
+                  const forgePanel = ctx.get?.('remote:forgePanel')
+                  if (typeof forgePanel?.refresh === 'function') {
+                    void Promise.resolve(forgePanel.refresh(props.sessionId)).catch(() => {})
+                  }
+                  if (typeof BroadcastChannel === 'function' && props.sessionId) {
+                    try {
+                      const ch = new BroadcastChannel('dsh-github-panel')
+                      BroadcastChannel.prototype.postMessage.call(ch, { type: 'refresh', sessionId: props.sessionId })
+                      ch.close()
+                    } catch {}
+                  }
+                }
+              } else {
+                setPullNotice(result)
+                void load({ silent: true })
+              }
+            } catch (failure) {
+              if (active() && failure?.name !== 'AbortError') {
+                const info = listed?.tracking?.[target]
+                setPullNotice({
+                  status: 'blocked',
+                  reason: 'fetch_failed',
+                  branch: target,
+                  upstream: info?.upstream ?? '',
+                  message: failure?.message || String(failure),
+                })
+              }
+            } finally {
+              if (active()) setPullingBranch(null)
+            }
           }
           function cancelConfirm() {
             if (pending) return
@@ -265,14 +426,81 @@ window.__ModuleLoader__.load({
           }
           if (!panel?.worktree.editable || panel.worktree.blocker === 'not-git' || state?.state !== 'ready') return null
           const worktreeBlocked = panel.worktree.blocker !== null
-          const menuItems = loading ? [] : rows.map(name => ({
-            id: name,
-            label: h('span', { className: 'dbs-item', title: name },
-              h('span', { className: 'dbs-name' }, name),
-              name === listed?.current ? h('span', { className: 'dbs-note' }, t('current')) : null),
-            icon: BranchGlyph ? h(BranchGlyph, { size: 14 }) : undefined,
-            disabled: pending || readonly,
-          }))
+          const noticeFiles = Array.isArray(pullNotice?.conflicts) && pullNotice.conflicts.length > 0
+            ? pullNotice.conflicts
+            : Array.isArray(pullNotice?.dirtyFiles) && pullNotice.dirtyFiles.length > 0
+              ? pullNotice.dirtyFiles
+              : []
+          const pullNoticeNode = pullNotice
+            ? h('div', { className: `dbs-notice${pullNotice.status === 'conflict' ? ' is-conflict' : ''}`, role: 'alert' },
+              h('div', { className: 'dbs-notice-head' },
+                h('span', { className: 'dbs-notice-title' },
+                  h(WarningIcon),
+                  h('span', null, fmt('pullBlockedTitle', { branch: pullNotice.branch ?? '' }))),
+                h('button', {
+                  type: 'button',
+                  className: 'dbs-notice-close',
+                  'aria-label': t('close'),
+                  onClick: () => setPullNotice(null),
+                }, h(CloseIcon))),
+              h('p', { className: 'dbs-notice-desc' }, describePullNotice(pullNotice)),
+              noticeFiles.length > 0
+                ? h('div', { className: 'dbs-notice-files-wrap' },
+                  h('span', { className: 'dbs-notice-files-label' }, fmt('pullFilesLabel', { n: noticeFiles.length })),
+                  h('ul', { className: 'dbs-notice-files' },
+                    noticeFiles.map(file => h('li', { key: file, className: 'dbs-notice-file', title: file }, file))))
+                : null)
+            : null
+          const branchRows = loading ? null : rows.map(name => {
+            const isCurrent = name === listed?.current
+            const info = listed?.tracking?.[name] ?? null
+            const hasUpstream = Boolean(info?.upstream)
+            const behindCount = info && !info.gone && Number.isSafeInteger(info.behind) ? info.behind : 0
+            const aheadCount = info && !info.gone && Number.isSafeInteger(info.ahead) ? info.ahead : 0
+            const isPulling = pullingBranch === name
+            const pullLabel = readonly
+              ? t('pullReadonly')
+              : isPulling
+                ? fmt('pulling', { upstream: info?.upstream ?? name })
+                : behindCount > 0
+                  ? fmt('pullBehind', { upstream: info?.upstream ?? name, n: behindCount })
+                  : fmt('pull', { upstream: info?.upstream ?? name })
+            const trackNode = info
+              ? (info.gone
+                ? h('span', { className: 'dbs-track is-gone' }, t('upstreamGone'))
+                : (aheadCount > 0 || behindCount > 0)
+                  ? h('span', { className: 'dbs-tracks' },
+                    aheadCount > 0 ? h('span', { className: 'dbs-track is-ahead' }, `↑${aheadCount}`) : null,
+                    behindCount > 0 ? h('span', { className: 'dbs-track is-behind' }, `↓${behindCount}`) : null)
+                  : null)
+              : null
+            return h('div', { key: name, className: 'dbs-row' },
+              h('div', { className: 'dbs-row-main' },
+                h(BranchRowItem, {
+                  icon: BranchGlyph ? h(BranchGlyph, { size: 14 }) : undefined,
+                  current: isCurrent,
+                  disabled: pending || readonly || Boolean(pullingBranch),
+                  onSelect: () => { requestSwitchBranch(name) },
+                }, h('span', { className: 'dbs-item', title: hasUpstream ? `${name} · ${info.upstream}` : name },
+                  h('span', { className: 'dbs-name' }, name),
+                  trackNode,
+                  isCurrent ? h('span', { className: 'dbs-note' }, t('current')) : null,
+                  isCurrent ? h('span', { className: 'dbs-current-check', 'aria-hidden': true }, h(CheckIcon)) : null))),
+              hasUpstream
+                ? h(Tip, { label: pullLabel, side: 'top' },
+                  h('button', {
+                    type: 'button',
+                    className: `dbs-pull-btn${behindCount > 0 ? ' is-behind' : ''}${isPulling ? ' is-busy' : ''}`,
+                    'aria-label': pullLabel,
+                    'aria-busy': isPulling || undefined,
+                    disabled: pending || readonly || Boolean(pullingBranch),
+                    onClick: event => {
+                      event.stopPropagation()
+                      void pullBranch(name)
+                    },
+                  }, isPulling ? h(LoadingIcon) : h(DownloadIcon)))
+                : null)
+          })
           const menuExtra = h('div', { className: 'dbs-meta' },
             pending ? h('p', { className: 'dbs-hint', role: 'status' }, t('switching')) : null,
             error ? h('div', { className: 'dbs-err-row' },
@@ -348,8 +576,7 @@ window.__ModuleLoader__.load({
                 side: 'bottom',
                 maxVisibleRows: 8,
                 listClassName: 'dbs-menu',
-                selectedId: listed?.current ?? undefined,
-                items: menuItems,
+                items: [],
                 search: {
                   value: query,
                   onChange: value => setQuery(value),
@@ -357,9 +584,8 @@ window.__ModuleLoader__.load({
                   clearLabel: query ? t('close') : undefined,
                   emptyMessage: loading ? t('loading') : (listed && !rows.length ? t('empty') : undefined),
                 },
-                onSelect: name => { requestSwitchBranch(name) },
                 onClose: close,
-              }, menuExtra)
+              }, pullNoticeNode, branchRows, menuExtra)
               : null)
         }
         function BranchToolRow({ phase, block, inspect, useDisclosure }) {
@@ -386,11 +612,23 @@ window.__ModuleLoader__.load({
           else if (state === 'error') detail = text.split('\n')[0] || ''
           else if (action === 'switch' && typeof args.branch === 'string') {
             detail = typeof args.current === 'string' && args.current ? `${args.current} → ${args.branch}` : args.branch
+          } else if (action === 'pull') {
+            const target = typeof payload?.branch === 'string' ? payload.branch : (typeof args.branch === 'string' ? args.branch : '')
+            const outcome = payload?.status === 'up_to_date'
+              ? t('tvUpToDate')
+              : payload?.status === 'updated'
+                ? (payload.strategy === 'merge' ? t('tvMerged') : t('tvFastForward'))
+                : payload?.status === 'conflict'
+                  ? t('tvConflict')
+                  : payload?.status === 'blocked'
+                    ? t('tvBlocked')
+                    : ''
+            detail = [target, outcome].filter(Boolean).join(' · ')
           } else if (Array.isArray(payload?.branches)) {
             const count = t('tvCount').replace('{n}', String(payload.branches.length))
             detail = payload.current ? `${payload.current} · ${count}` : count
           }
-          const operation = action === 'list' ? t('tvList') : action === 'switch' ? t('switch') : ''
+          const operation = action === 'list' ? t('tvList') : action === 'switch' ? t('switch') : action === 'pull' ? t('tvPull') : ''
           const summary = [operation, detail].filter(Boolean).join(' · ')
           const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
@@ -504,10 +742,40 @@ window.__ModuleLoader__.load({
 .dbs-root{display:inline-flex;flex:0 1 auto;align-items:center;gap:2px;min-width:0;max-width:100%}
 .dbs-chip.dbs-chip,.dbs-toggle.dbs-toggle{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:500;line-height:20px;white-space:nowrap}
 .dbs-chip{max-width:180px}.dbs-chip svg,.dbs-toggle svg{flex:none}.dbs-label{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.dbs-menu.dbs-menu{width:min(340px,calc(100vw - 24px))}
-.dbs-item{display:flex;align-items:center;gap:8px;min-width:0;width:100%}
-.dbs-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
-.dbs-note{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}
+.dbs-menu.dbs-menu{width:min(360px,calc(100vw - 24px))}
+.dbs-row{display:flex;align-items:center;gap:2px;min-width:0;width:100%}
+.dbs-row-main{flex:1 1 auto;min-width:0}
+.dbs-row-main>div{width:100%;min-width:0}
+.dbs-row-fallback{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:6px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);text-align:left;cursor:pointer}
+.dbs-row-fallback:focus-visible{background:var(--dsw-alias-interactive-bg-hover)}
+.dbs-row-fallback:disabled{opacity:.5;cursor:not-allowed}
+.dbs-item{display:flex;align-items:center;gap:6px;min-width:0;width:100%}
+.dbs-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
+.dbs-tracks{display:inline-flex;align-items:center;gap:4px;flex:none}
+.dbs-track{flex:none;padding:0 5px;border-radius:var(--dsw-radius-xs,5px);font-size:11px;line-height:17px;font-variant-numeric:tabular-nums;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
+.dbs-track.is-behind{color:var(--dsw-alias-brand-text,var(--dsw-alias-brand-primary))}
+.dbs-track.is-gone{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.dbs-note{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11.5px}
+.dbs-current-check{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-label-secondary)}
+.dbs-pull-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;margin-inline-end:2px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
+.dbs-pull-btn:focus-visible{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dbs-pull-btn.is-behind{color:var(--dsw-alias-brand-text,var(--dsw-alias-brand-primary))}
+.dbs-pull-btn:disabled{opacity:.45;cursor:not-allowed}
+.dbs-spin{animation:dbs-rot 900ms linear infinite}
+@keyframes dbs-rot{to{transform:rotate(360deg)}}
+.dbs-notice{display:flex;flex-direction:column;gap:5px;margin:4px 4px 6px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill,var(--dsw-alias-markdown-code-block))}
+.dbs-notice.is-conflict{border-color:var(--dsw-alias-state-error-primary)}
+.dbs-notice-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.dbs-notice-title{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--dsw-alias-state-error-primary);font-size:12px;font-weight:600;line-height:16px;overflow-wrap:anywhere}
+.dbs-notice-title svg{flex:none}
+.dbs-notice-close{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.dbs-notice-close:focus-visible{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+@media(hover:hover){.dbs-row-fallback:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dbs-pull-btn:hover:not(:disabled),.dbs-notice-close:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.dbs-notice-desc{margin:0;color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
+.dbs-notice-files-wrap{display:flex;flex-direction:column;gap:3px}
+.dbs-notice-files-label{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:14px}
+.dbs-notice-files{margin:0;padding:4px 6px;list-style:none;max-height:92px;overflow-y:auto;overscroll-behavior:contain;border-radius:var(--dsw-radius-xs,6px);background:var(--dsw-alias-markdown-code-block);display:flex;flex-direction:column;gap:2px}
+.dbs-notice-file{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px;line-height:16px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dbs-meta{display:flex;flex-direction:column;gap:2px;margin-top:6px;padding:8px 10px 4px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dbs-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
 .dbs-small{color:var(--dsw-alias-label-tertiary);font-size:11px}
@@ -553,8 +821,8 @@ window.__ModuleLoader__.load({
 .dbs-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .dbs-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dbs-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-@media(prefers-reduced-motion:reduce){.dbs-tv-inspect{transition:none}}
-@media(pointer:coarse){.dbs-chip.dbs-chip,.dbs-toggle.dbs-toggle{min-height:36px}.dbs-tv-inspect{width:36px;height:36px}}
+@media(prefers-reduced-motion:reduce){.dbs-tv-inspect,.dbs-pull-btn{transition:none}.dbs-spin{animation:none}}
+@media(pointer:coarse){.dbs-chip.dbs-chip,.dbs-toggle.dbs-toggle{min-height:36px}.dbs-pull-btn{width:34px;height:34px}.dbs-notice-close{width:30px;height:30px}.dbs-tv-inspect{width:36px;height:36px}}
 ` },
     },
   }),

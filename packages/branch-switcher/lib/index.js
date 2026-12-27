@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 export const name = 'branch-switcher'
@@ -48,6 +49,20 @@ const MAX_OUTPUT = 1024 * 1024
 const MAX_BODY = 64 * 1024
 const MAX_EXEC_CACHE = 16
 const LOCAL_HEAD_PREFIX = 'refs/heads/'
+const REMOTE_REF_PREFIX = 'refs/remotes/'
+const FOR_EACH_REF_FORMAT = '%(refname:lstrip=2)%00%(upstream:short)%00%(upstream)%00%(upstream:track,nobracket)'
+const IN_PROGRESS_MARKERS = [
+  ['MERGE_HEAD', 'merge'],
+  ['REBASE_HEAD', 'rebase'],
+  ['rebase-merge', 'rebase'],
+  ['rebase-apply', 'rebase'],
+  ['CHERRY_PICK_HEAD', 'cherry-pick'],
+  ['REVERT_HEAD', 'revert'],
+  ['BISECT_LOG', 'bisect'],
+  [path.join('sequencer', 'head'), 'cherry-pick'],
+  [path.join('sequencer', 'todo'), 'cherry-pick'],
+]
+const FETCH_TIMEOUT_MS = 60_000
 const RETRYABLE_EXEC_CODES = new Set(['ENOENT', 'EACCES', 'ENOEXEC', 'UNKNOWN'])
 const STRIPPED_GIT_ENV = [
   'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
@@ -128,7 +143,15 @@ function isSameOrAncestorPath(ancestor, target) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
 }
 
-async function resolveWorktreeRoot(git) {
+function canonicalizePath(target) {
+  try {
+    return realpathSync(target)
+  } catch {
+    return path.resolve(target)
+  }
+}
+
+async function resolveWorktreeInfo(git) {
   const output = (await git([
     'rev-parse',
     '--is-inside-work-tree',
@@ -148,7 +171,160 @@ async function resolveWorktreeRoot(git) {
   if (isSameOrAncestorPath(gitDir, root) || isSameOrAncestorPath(gitDir, canonicalCwd)) {
     throw new Error('Current directory is not inside a Git work tree')
   }
-  return root
+  return { root, gitDir }
+}
+
+function parseBranchListOutput(output) {
+  const branches = []
+  const tracking = {}
+  let hasMetadata = false
+  for (const line of output.split(/\r?\n/)) {
+    if (!line) continue
+    if (!line.includes('\0')) {
+      branches.push(line)
+      continue
+    }
+    hasMetadata = true
+    const [branchName, upstreamShortRaw = '', upstreamRef = '', track = ''] = line.split('\0')
+    if (!branchName) continue
+    branches.push(branchName)
+    if (!upstreamShortRaw && !upstreamRef) continue
+    const upstream = upstreamShortRaw || (
+      upstreamRef.startsWith(REMOTE_REF_PREFIX)
+        ? upstreamRef.slice(REMOTE_REF_PREFIX.length)
+        : upstreamRef.startsWith(LOCAL_HEAD_PREFIX)
+          ? upstreamRef.slice(LOCAL_HEAD_PREFIX.length)
+          : upstreamRef
+    )
+    const gone = track === 'gone'
+    const aheadMatch = !gone ? /\bahead\s+(\d+)/.exec(track) : null
+    const behindMatch = !gone ? /\bbehind\s+(\d+)/.exec(track) : null
+    tracking[branchName] = {
+      upstream,
+      ahead: gone ? null : (aheadMatch ? Number(aheadMatch[1]) : 0),
+      behind: gone ? null : (behindMatch ? Number(behindMatch[1]) : 0),
+      gone,
+    }
+  }
+  return { branches, tracking: hasMetadata ? tracking : null }
+}
+
+function detectRepoInProgress(gitDir) {
+  for (const [marker, state] of IN_PROGRESS_MARKERS) {
+    if (existsSync(path.join(gitDir, marker))) return state
+  }
+  return null
+}
+
+function parseGitVersion(text) {
+  const match = /git version (\d+)\.(\d+)(?:\.(\d+))?/i.exec(text)
+  if (!match) return null
+  return {
+    raw: match[0].replace(/^git version\s+/i, ''),
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: match[3] ? Number(match[3]) : 0,
+  }
+}
+
+function supportsMergeTreeWriteTree(version) {
+  if (!version) return false
+  return version.major > 2 || (version.major === 2 && version.minor >= 38)
+}
+
+function parseWorktreeBranches(output) {
+  const entries = []
+  let currentPath = null
+  let currentBranch = null
+  const flush = () => {
+    if (currentPath && currentBranch) {
+      entries.push({ path: currentPath, branchRef: currentBranch })
+    }
+    currentPath = null
+    currentBranch = null
+  }
+  for (const line of output.split(/\r?\n/)) {
+    if (!line) {
+      flush()
+      continue
+    }
+    if (line.startsWith('worktree ')) currentPath = line.slice('worktree '.length)
+    else if (line.startsWith('branch ')) currentBranch = line.slice('branch '.length)
+  }
+  flush()
+  return entries
+}
+
+function parsePorcelainStatusZ(raw) {
+  const dirty = new Set()
+  const staged = new Set()
+  const entries = raw.split('\0')
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    if (!entry || entry.length < 4) continue
+    const x = entry[0]
+    const y = entry[1]
+    const file = entry.slice(3)
+    if (!file) continue
+    dirty.add(file)
+    if (x !== ' ' && x !== '?' && x !== '!') staged.add(file)
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+      const orig = entries[i + 1]
+      if (orig) {
+        dirty.add(orig)
+        if (x !== ' ' && x !== '?' && x !== '!') staged.add(orig)
+        i++
+      }
+    }
+  }
+  return { dirty, staged }
+}
+
+function parseNullDelimitedPaths(raw) {
+  const paths = new Set()
+  for (const entry of raw.split('\0')) {
+    if (entry) paths.add(entry)
+  }
+  return paths
+}
+
+function pathsOverlap(a, b) {
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+
+function findOverlappingPaths(dirtySet, incomingSet) {
+  const matched = new Set()
+  for (const item of dirtySet) {
+    for (const incoming of incomingSet) {
+      if (pathsOverlap(item, incoming)) {
+        matched.add(item)
+        break
+      }
+    }
+  }
+  return [...matched].toSorted()
+}
+
+function parseMergeTreeOutput(raw) {
+  const separatorIndex = raw.indexOf('\0\0')
+  const header = separatorIndex >= 0 ? raw.slice(0, separatorIndex) : raw
+  const tokens = header.split('\0')
+  const treeOid = tokens[0] || ''
+  const conflicts = [...new Set(tokens.slice(1).filter(Boolean))].toSorted()
+  return { treeOid, conflicts }
+}
+
+function formatUpstreamLabel(remote, mergeRef) {
+  const shortBranch = mergeRef.startsWith(LOCAL_HEAD_PREFIX)
+    ? mergeRef.slice(LOCAL_HEAD_PREFIX.length)
+    : mergeRef
+  return remote === '.' ? shortBranch : `${remote}/${shortBranch}`
+}
+
+function revParseBranchUpstreamArgs(flag, branch) {
+  return branch.startsWith('-')
+    ? ['rev-parse', flag, '--end-of-options', `${branch}@{upstream}`]
+    : ['rev-parse', flag, `${branch}@{upstream}`]
 }
 
 function hasStartedTurn(ctx, session, fallbackAgents) {
@@ -169,7 +345,9 @@ export class BranchSwitcher {
 
   async run(agent, args, callerSignal) {
     if (!agent) throw new Error('A Session is required')
-    if (!args || !['list', 'check', 'switch'].includes(args.action)) throw new Error('Expected action: list, check, or switch')
+    if (!args || !['list', 'check', 'switch', 'pull'].includes(args.action)) {
+      throw new Error('Expected action: list, check, switch, or pull')
+    }
     const operation = new AbortController()
     const signal = AbortSignal.any([this.signal, operation.signal, ...(callerSignal ? [callerSignal] : [])])
     const ctx = agent.ctx
@@ -181,8 +359,9 @@ export class BranchSwitcher {
     }
     const session = agent.session
     const cwd = workingDirectory.get(session)
-    const git = async (argv, allowed = [0]) => {
-      const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+    const git = async (argv, allowed = [0], opts = {}) => {
+      const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 15_000
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       const policy = sandboxPolicy.resolve({ session })
       const env = buildGitEnv()
       const runOnce = async () => {
@@ -207,7 +386,11 @@ export class BranchSwitcher {
           const stderr = child.collected.stderr.readFrom(0)
           if (!allowed.includes(outcome.exitCode)) throw new Error(stderr.text.trim() || `git ${argv[0]} failed (${outcome.signal ?? outcome.exitCode})`)
           if (stdout.lossy || stderr.lossy) throw new Error('Git output exceeded 1 MiB; narrow the repository branch list')
-          return { text: stdout.text.trimEnd(), exitCode: outcome.exitCode }
+          return {
+            text: opts.raw ? stdout.text : stdout.text.trimEnd(),
+            stderr: stderr.text.trim(),
+            exitCode: outcome.exitCode,
+          }
         } catch (error) {
           throw { error, key, cache }
         } finally {
@@ -242,11 +425,12 @@ export class BranchSwitcher {
       if (status.exitCode !== 0) return null
       return { dirtyCount: status.text.split(/\r?\n/).filter(line => line && !line.startsWith('# ')).length }
     }
-    const root = await resolveWorktreeRoot(git)
+    const { root, gitDir } = await resolveWorktreeInfo(git)
     if (args.action === 'list') {
       const branch = await current()
-      const refs = (await git(['for-each-ref', '--sort=-committerdate', '--format=%(refname:lstrip=2)', 'refs/heads/'])).text
-      const branches = refs ? refs.split(/\r?\n/).filter(Boolean) : []
+      const refs = (await git(['for-each-ref', '--sort=-committerdate', `--format=${FOR_EACH_REF_FORMAT}`, LOCAL_HEAD_PREFIX])).text
+      const parsed = refs ? parseBranchListOutput(refs) : { branches: [], tracking: null }
+      const branches = parsed.branches
       const summary = await readStatusSummary()
       return {
         root,
@@ -254,6 +438,7 @@ export class BranchSwitcher {
         current: branch,
         branches: branch ? [branch, ...branches.filter(value => value !== branch)] : branches,
         ...summary,
+        ...(parsed.tracking ? { tracking: parsed.tracking } : null),
       }
     }
     if (args.action === 'check') {
@@ -272,6 +457,478 @@ export class BranchSwitcher {
         ahead: match ? Number(match[1]) : null,
         behind: match ? Number(match[2]) : null,
       }
+    }
+    if (args.action === 'pull') {
+      if (typeof args.branch !== 'string' || !args.branch || args.branch.includes('\0')) {
+        throw new Error('An existing local branch is required')
+      }
+      if ((args.root !== undefined && args.root !== root) || (args.cwd !== undefined && args.cwd !== cwd)) {
+        throw new Error('Refresh the branch list before pulling')
+      }
+      const targetBranch = args.branch
+      const targetRef = `${LOCAL_HEAD_PREFIX}${targetBranch}`
+      return agent.runMaintenance(async maintenanceSignal => {
+        const abort = () => { operation.abort(maintenanceSignal.reason) }
+        maintenanceSignal.addEventListener('abort', abort, { once: true })
+        try {
+          maintenanceSignal.throwIfAborted()
+          signal.throwIfAborted()
+          const policy = sandboxPolicy.resolve({ session })
+          if (policy.mode === 'read-only') throw new Error('Pulling upstream updates is unavailable in read-only mode')
+          if (workingDirectory.get(session) !== cwd) throw new Error('The Session directory changed; refresh the branch list')
+
+          const inProgress = detectRepoInProgress(gitDir)
+          if (inProgress) {
+            return {
+              status: 'blocked',
+              reason: 'repo_in_progress',
+              branch: targetBranch,
+              inProgress,
+              message: `Repository has an unfinished ${inProgress} operation in progress.`,
+            }
+          }
+          const unmerged = await git(['ls-files', '--unmerged'], [0, 1])
+          if (unmerged.exitCode === 0 && unmerged.text.trim()) {
+            return {
+              status: 'blocked',
+              reason: 'repo_in_progress',
+              branch: targetBranch,
+              inProgress: 'unmerged',
+              message: 'Repository has unresolved unmerged index entries.',
+            }
+          }
+
+          const currentBranch = await current()
+          const localRev = await git(['rev-parse', '--verify', '--quiet', `${targetRef}^{commit}`], [0, 1])
+          if (localRev.exitCode !== 0 || !localRev.text.trim()) {
+            if (currentBranch === targetBranch) {
+              return {
+                status: 'blocked',
+                reason: 'unborn_branch',
+                branch: targetBranch,
+                message: `Branch "${targetBranch}" has no commits yet.`,
+              }
+            }
+            throw new Error(`Local branch "${targetBranch}" does not exist`)
+          }
+          const localOid = localRev.text.trim()
+
+          const remoteCfg = await git(['config', '--get', '--', `branch.${targetBranch}.remote`], [0, 1])
+          const mergeCfg = await git(['config', '--get', '--', `branch.${targetBranch}.merge`], [0, 1])
+          const remoteName = remoteCfg.exitCode === 0 ? remoteCfg.text.trim() : ''
+          const mergeRef = mergeCfg.exitCode === 0 ? mergeCfg.text.trim() : ''
+          if (!remoteName || !mergeRef) {
+            return {
+              status: 'blocked',
+              reason: 'no_upstream',
+              branch: targetBranch,
+              message: `Branch "${targetBranch}" has no configured upstream tracking branch.`,
+            }
+          }
+
+          const fallbackUpstream = formatUpstreamLabel(remoteName, mergeRef)
+          let upstreamRef = ''
+          let upstreamShort = fallbackUpstream
+
+          if (remoteName === '.') {
+            upstreamRef = mergeRef.startsWith('refs/') ? mergeRef : `${LOCAL_HEAD_PREFIX}${mergeRef}`
+            upstreamShort = upstreamRef.startsWith(LOCAL_HEAD_PREFIX)
+              ? upstreamRef.slice(LOCAL_HEAD_PREFIX.length)
+              : upstreamRef
+          } else {
+            const fetchRef = mergeRef.startsWith('refs/') ? mergeRef : `${LOCAL_HEAD_PREFIX}${mergeRef}`
+            maintenanceSignal.throwIfAborted()
+            const fetched = await git(['fetch', '--no-tags', '--', remoteName, fetchRef], [0, 1, 128], { timeoutMs: FETCH_TIMEOUT_MS })
+            if (fetched.exitCode !== 0) {
+              const missing = /couldn't find remote ref|no such ref|remote ref .* does not exist/i.test(fetched.stderr)
+              return {
+                status: 'blocked',
+                reason: missing ? 'upstream_missing' : 'fetch_failed',
+                branch: targetBranch,
+                upstream: fallbackUpstream,
+                message: fetched.stderr || `Failed to fetch ${fallbackUpstream}`,
+              }
+            }
+            const fullUpstream = await git(revParseBranchUpstreamArgs('--symbolic-full-name', targetBranch), [0, 1, 128])
+            if (fullUpstream.exitCode !== 0 || !fullUpstream.text.trim()) {
+              return {
+                status: 'blocked',
+                reason: 'upstream_missing',
+                branch: targetBranch,
+                upstream: fallbackUpstream,
+                message: `Configured upstream "${fallbackUpstream}" is not available as a tracking ref.`,
+              }
+            }
+            upstreamRef = fullUpstream.text.trim()
+            const shortRes = await git(revParseBranchUpstreamArgs('--abbrev-ref', targetBranch), [0, 1, 128])
+            if (shortRes.exitCode === 0 && shortRes.text.trim()) {
+              upstreamShort = shortRes.text.trim()
+            } else if (upstreamRef.startsWith(REMOTE_REF_PREFIX)) {
+              upstreamShort = upstreamRef.slice(REMOTE_REF_PREFIX.length)
+            }
+          }
+
+          const upstreamRev = await git(['rev-parse', '--verify', '--quiet', `${upstreamRef}^{commit}`], [0, 1])
+          if (upstreamRev.exitCode !== 0 || !upstreamRev.text.trim()) {
+            return {
+              status: 'blocked',
+              reason: 'upstream_missing',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              message: `Configured upstream "${upstreamShort}" could not be resolved.`,
+            }
+          }
+          const upstreamOid = upstreamRev.text.trim()
+
+          const counts = await git(['rev-list', '--left-right', '--count', `${localOid}...${upstreamOid}`], [0, 1, 128])
+          const countMatch = counts.exitCode === 0 ? /^(\d+)\s+(\d+)$/.exec(counts.text.trim()) : null
+          if (!countMatch) throw new Error(`Failed to compare ${targetBranch} with ${upstreamShort}`)
+          const ahead = Number(countMatch[1])
+          const behind = Number(countMatch[2])
+          const isCurrent = currentBranch === targetBranch
+
+          if (behind === 0) {
+            return {
+              status: 'up_to_date',
+              strategy: 'none',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind: 0,
+              pulledCount: 0,
+              beforeOid: localOid,
+              afterOid: localOid,
+              isCurrent,
+            }
+          }
+
+          const wtResult = await git(['worktree', 'list', '--porcelain'], [0, 1])
+          if (wtResult.exitCode === 0 && wtResult.text) {
+            const canonicalRoot = canonicalizePath(root)
+            const otherWt = parseWorktreeBranches(wtResult.text).find(
+              entry => entry.branchRef === targetRef && canonicalizePath(entry.path) !== canonicalRoot,
+            )
+            if (otherWt) {
+              return {
+                status: 'blocked',
+                reason: 'checked_out_elsewhere',
+                branch: targetBranch,
+                upstream: upstreamShort,
+                upstreamRef,
+                ahead,
+                behind,
+                worktreePath: otherWt.path,
+                message: `Branch "${targetBranch}" is checked out in another worktree (${otherWt.path}).`,
+              }
+            }
+          }
+
+          if (ahead === 0) {
+            if (!isCurrent) {
+              maintenanceSignal.throwIfAborted()
+              const updated = await git([
+                'update-ref',
+                '-m',
+                `branch-switcher: fast-forward ${targetBranch} to ${upstreamShort}`,
+                targetRef,
+                upstreamOid,
+                localOid,
+              ], [0, 1, 128])
+              if (updated.exitCode !== 0) {
+                return {
+                  status: 'blocked',
+                  reason: 'ref_changed',
+                  branch: targetBranch,
+                  upstream: upstreamShort,
+                  upstreamRef,
+                  ahead,
+                  behind,
+                  message: updated.stderr || `Branch "${targetBranch}" changed concurrently; refresh and retry.`,
+                }
+              }
+              return {
+                status: 'updated',
+                strategy: 'fast-forward',
+                branch: targetBranch,
+                upstream: upstreamShort,
+                upstreamRef,
+                ahead: 0,
+                behind: 0,
+                pulledCount: behind,
+                beforeOid: localOid,
+                afterOid: upstreamOid,
+                isCurrent: false,
+              }
+            }
+
+            const statusRaw = (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], [0], { raw: true })).text
+            const { dirty } = parsePorcelainStatusZ(statusRaw)
+            const incomingRaw = (await git(['diff', '--name-only', '-z', localOid, upstreamOid], [0], { raw: true })).text
+            const incoming = parseNullDelimitedPaths(incomingRaw)
+            const overlapping = findOverlappingPaths(dirty, incoming)
+            if (overlapping.length > 0) {
+              return {
+                status: 'blocked',
+                reason: 'dirty_worktree',
+                branch: targetBranch,
+                upstream: upstreamShort,
+                upstreamRef,
+                ahead: 0,
+                behind,
+                conflicts: overlapping,
+                dirtyFiles: overlapping,
+                message: `Uncommitted local changes overlap with incoming updates: ${overlapping.join(', ')}`,
+              }
+            }
+
+            const headNow = await current()
+            const headOidNow = (await git(['rev-parse', '--verify', 'HEAD'])).text.trim()
+            if (headNow !== targetBranch || headOidNow !== localOid) {
+              return {
+                status: 'blocked',
+                reason: 'ref_changed',
+                branch: targetBranch,
+                upstream: upstreamShort,
+                upstreamRef,
+                ahead: 0,
+                behind,
+                message: `Branch "${targetBranch}" changed concurrently; refresh and retry.`,
+              }
+            }
+
+            maintenanceSignal.throwIfAborted()
+            const merged = await git(['merge', '--ff-only', '--', upstreamOid], [0, 1, 128])
+            if (merged.exitCode !== 0) {
+              return {
+                status: 'blocked',
+                reason: 'dirty_worktree',
+                branch: targetBranch,
+                upstream: upstreamShort,
+                upstreamRef,
+                ahead: 0,
+                behind,
+                message: merged.stderr || `Fast-forward merge for "${targetBranch}" was rejected by Git.`,
+              }
+            }
+            return {
+              status: 'updated',
+              strategy: 'fast-forward',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead: 0,
+              behind: 0,
+              pulledCount: behind,
+              beforeOid: localOid,
+              afterOid: upstreamOid,
+              isCurrent: true,
+            }
+          }
+
+          const versionOut = (await git(['--version'])).text
+          const gitVersion = parseGitVersion(versionOut)
+          if (!supportsMergeTreeWriteTree(gitVersion)) {
+            return {
+              status: 'blocked',
+              reason: 'git_too_old',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              gitVersion: gitVersion?.raw ?? versionOut,
+              message: `Safe conflict pre-check for diverged branches requires Git 2.38+ (found ${gitVersion?.raw ?? versionOut}).`,
+            }
+          }
+
+          maintenanceSignal.throwIfAborted()
+          const mergeTree = await git(
+            ['merge-tree', '--write-tree', '--name-only', '-z', localOid, upstreamOid],
+            [0, 1, 128, 129],
+            { raw: true },
+          )
+          if (mergeTree.exitCode === 129) {
+            return {
+              status: 'blocked',
+              reason: 'git_too_old',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              gitVersion: gitVersion?.raw ?? versionOut,
+              message: `Git does not support merge-tree --write-tree (${gitVersion?.raw ?? versionOut}).`,
+            }
+          }
+          if (mergeTree.exitCode === 128) {
+            const unrelated = /unrelated histories/i.test(mergeTree.stderr)
+            return {
+              status: unrelated ? 'blocked' : 'conflict',
+              reason: unrelated ? 'unrelated_histories' : 'merge_conflict',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              conflicts: [],
+              message: mergeTree.stderr || `Cannot merge ${upstreamShort} into ${targetBranch}.`,
+            }
+          }
+          const parsedTree = parseMergeTreeOutput(mergeTree.text)
+          if (mergeTree.exitCode === 1) {
+            return {
+              status: 'conflict',
+              reason: 'merge_conflict',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              conflicts: parsedTree.conflicts,
+              message: parsedTree.conflicts.length > 0
+                ? `Merge conflict with ${upstreamShort} in ${parsedTree.conflicts.join(', ')}`
+                : `Merge conflict with ${upstreamShort}`,
+            }
+          }
+          const mergedTreeOid = parsedTree.treeOid
+          if (!mergedTreeOid) throw new Error('git merge-tree did not return a merged tree OID')
+
+          const mergeMessage = `Merge ${upstreamShort} into ${targetBranch}`
+
+          if (!isCurrent) {
+            maintenanceSignal.throwIfAborted()
+            const commitRes = await git(
+              ['commit-tree', mergedTreeOid, '-p', localOid, '-p', upstreamOid, '-m', mergeMessage],
+              [0, 1, 128],
+            )
+            if (commitRes.exitCode !== 0 || !commitRes.text.trim()) {
+              throw new Error(commitRes.stderr || `Failed to create merge commit for "${targetBranch}"`)
+            }
+            const mergeCommitOid = commitRes.text.trim()
+            const updated = await git([
+              'update-ref',
+              '-m',
+              `branch-switcher: merge ${upstreamShort} into ${targetBranch}`,
+              targetRef,
+              mergeCommitOid,
+              localOid,
+            ], [0, 1, 128])
+            if (updated.exitCode !== 0) {
+              return {
+                status: 'blocked',
+                reason: 'ref_changed',
+                branch: targetBranch,
+                upstream: upstreamShort,
+                upstreamRef,
+                ahead,
+                behind,
+                message: updated.stderr || `Branch "${targetBranch}" changed concurrently; refresh and retry.`,
+              }
+            }
+            return {
+              status: 'updated',
+              strategy: 'merge',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead: ahead + 1,
+              behind: 0,
+              pulledCount: behind,
+              beforeOid: localOid,
+              afterOid: mergeCommitOid,
+              isCurrent: false,
+            }
+          }
+
+          const statusRaw = (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], [0], { raw: true })).text
+          const { dirty, staged } = parsePorcelainStatusZ(statusRaw)
+          if (staged.size > 0) {
+            const stagedFiles = [...staged].toSorted()
+            return {
+              status: 'blocked',
+              reason: 'dirty_worktree',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              conflicts: stagedFiles,
+              dirtyFiles: stagedFiles,
+              message: `Staged local changes must be committed or unstaged before merging: ${stagedFiles.join(', ')}`,
+            }
+          }
+
+          const diffTreeRaw = (await git(['diff', '--name-only', '-z', localOid, mergedTreeOid], [0], { raw: true })).text
+          const diffIncomingRaw = (await git(['diff', '--name-only', '-z', `${localOid}...${upstreamOid}`], [0], { raw: true })).text
+          const incoming = new Set([
+            ...parseNullDelimitedPaths(diffTreeRaw),
+            ...parseNullDelimitedPaths(diffIncomingRaw),
+          ])
+          const overlapping = findOverlappingPaths(dirty, incoming)
+          if (overlapping.length > 0) {
+            return {
+              status: 'blocked',
+              reason: 'dirty_worktree',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              conflicts: overlapping,
+              dirtyFiles: overlapping,
+              message: `Uncommitted local changes overlap with incoming updates: ${overlapping.join(', ')}`,
+            }
+          }
+
+          const headNow = await current()
+          const headOidNow = (await git(['rev-parse', '--verify', 'HEAD'])).text.trim()
+          if (headNow !== targetBranch || headOidNow !== localOid) {
+            return {
+              status: 'blocked',
+              reason: 'ref_changed',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              message: `Branch "${targetBranch}" changed concurrently; refresh and retry.`,
+            }
+          }
+
+          maintenanceSignal.throwIfAborted()
+          const merged = await git(['merge', '--no-edit', '-m', mergeMessage, '--', upstreamOid], [0, 1, 128])
+          if (merged.exitCode !== 0) {
+            return {
+              status: 'blocked',
+              reason: 'dirty_worktree',
+              branch: targetBranch,
+              upstream: upstreamShort,
+              upstreamRef,
+              ahead,
+              behind,
+              message: merged.stderr || `Merge for "${targetBranch}" was rejected by Git.`,
+            }
+          }
+          const afterOid = (await git(['rev-parse', '--verify', 'HEAD'])).text.trim()
+          return {
+            status: 'updated',
+            strategy: 'merge',
+            branch: targetBranch,
+            upstream: upstreamShort,
+            upstreamRef,
+            ahead: ahead + 1,
+            behind: 0,
+            pulledCount: behind,
+            beforeOid: localOid,
+            afterOid,
+            isCurrent: true,
+          }
+        } finally {
+          maintenanceSignal.removeEventListener('abort', abort)
+        }
+      })
     }
     if (typeof args.branch !== 'string' || !args.branch || args.branch.includes('\0')) throw new Error('An existing local branch is required')
     if (typeof args.root !== 'string' || args.root !== root || (args.cwd !== undefined && args.cwd !== cwd) || !Object.hasOwn(args, 'current')) {
@@ -376,8 +1033,8 @@ export function apply(ctx) {
   })
   ctx.effect(() => ctx.commands.register({
     name: COMMAND,
-    description: 'List local branches or switch an existing branch before the first message. Switching affects every Session sharing this checkout.',
-    input: { hint: '{"action":"list"} or {"action":"switch","branch":"name","root":"...","current":"..."}' },
+    description: 'List local branches, switch an existing branch before the first message, or safely pull configured upstream updates for a branch.',
+    input: { hint: '{"action":"list"}, {"action":"switch","branch":"name","root":"...","current":"..."}, or {"action":"pull","branch":"name"}' },
     handler: async ({ agent, rawInput, signal }) => {
       try {
         return { kind: 'success', text: JSON.stringify(await run(agent, JSON.parse(rawInput), signal)) }
@@ -388,10 +1045,11 @@ export function apply(ctx) {
   }), 'branch-switcher: user command')
   ctx.effect(() => ctx.tools.register({
     name: 'branch_switcher',
-    description: 'List local Git branches (action: list) or switch an existing local branch before the first message (action: switch with branch, root, and current from list). Changes the shared working directory; does not create, fetch, stash, reset, or force-switch.',
+    description: 'List local Git branches (action: list), switch an existing local branch before the first message (action: switch with branch, root, and current from list), or safely pull configured upstream updates for a branch after zero-side-effect conflict pre-check (action: pull with branch). Does not create branches, guess remotes, stash, reset, or leave partial merges.',
     parameters: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'switch'] }, branch: { type: 'string' },
-      root: { type: 'string' }, current: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+      action: { type: 'string', enum: ['list', 'switch', 'pull'] }, branch: { type: 'string' },
+      root: { type: 'string' }, cwd: { type: 'string' },
+      current: { oneOf: [{ type: 'string' }, { type: 'null' }] },
     }, required: ['action'], additionalProperties: false },
     output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     timeoutMs: 120_000,
