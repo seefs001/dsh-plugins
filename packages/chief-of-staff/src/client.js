@@ -1598,16 +1598,24 @@ window.__ModuleLoader__.load({
           const quietText = isCos ? extractQuietNoReplyText(props.node, props.groupPart, props.turnProcess) : null
           const views = useChatViews(Boolean(quietText))
           const base = typeof ctx.slots.entries === 'function'
-            ? ctx.slots.entries('conversation.chat.node').find(e => e?.options?.key === 'assistant-step' && e.component !== CosAssistantStepSlot) ?? null
+            ? (() => {
+                const all = ctx.slots.entries('conversation.chat.node')
+                  .filter(e => e?.options?.key === 'assistant-step')
+                  .toSorted((a, b) => (a.options?.priority ?? 0) - (b.options?.priority ?? 0))
+                const idx = all.findIndex(e => e.component === CosAssistantStepSlot)
+                return idx >= 0 ? all[idx + 1] ?? null : all.find(e => e.component !== CosAssistantStepSlot) ?? null
+              })()
             : null
-          const baseInjected = React.useMemo(
-            () => base?.options?.inject?.(props.sessionId),
-            [base, props.sessionId],
-          )
-          const baseT = React.useMemo(
-            () => (base?.options?.locale ? ctx.locale.bind(base.options.locale) : props.t),
-            [base, localeRev, props.t],
-          )
+          const baseInjected = React.useMemo(() => {
+            const injectFn = base?.inject ?? base?.options?.inject
+            return typeof injectFn === 'function' ? injectFn(props.sessionId) : undefined
+          }, [base, props.sessionId])
+          const baseT = React.useMemo(() => {
+            const baseLocale = base?.locale ?? base?.options?.locale
+            if (!baseLocale) return props.t
+            const bound = ctx.locale.bind(baseLocale)
+            return (key, params) => bound(key, params)
+          }, [base, localeRev, props.t])
           const remappedRenderSlot = React.useCallback((slotName, slotProps, opts) => {
             if (!isFn(props.renderSlot)) return null
             const mapped = slotName === 'conversation.chat.reasoning.body'

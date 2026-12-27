@@ -1095,7 +1095,7 @@ window.__ModuleLoader__.load({
             if (!base) return null
             const injected = base.inject?.(sessionId) ?? base.options?.inject?.(sessionId)
             const boundT = ctx.locale.bind(base.locale ?? base.options?.locale ?? 'conversation')
-            return { ...(injected && typeof injected === 'object' ? injected : {}), t: boundT }
+            return { ...(injected && typeof injected === 'object' ? injected : {}), t: (key, params) => boundT(key, params) }
           }, [base, sessionId, localeRev])
           if (!base) return null
           const BaseComp = base.component

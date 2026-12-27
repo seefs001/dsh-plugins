@@ -1519,7 +1519,11 @@ window.__ModuleLoader__.load({
           }
           const useBoundT = ns => {
             const localeSnap = useSource(ctx.locale)
-            return React.useMemo(() => (ns ? ctx.locale.bind(ns) : null), [ns, localeSnap?.revision, localeSnap?.active])
+            return React.useMemo(() => {
+              if (!ns) return null
+              const bound = ctx.locale.bind(ns)
+              return (key, params) => bound(key, params)
+            }, [ns, localeSnap?.revision, localeSnap?.active])
           }
           const heroFlowSource = {
             getSnapshot: () => ctx.slots.entries(HERO_FLOW).length > 0,

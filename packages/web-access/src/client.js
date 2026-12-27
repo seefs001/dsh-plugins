@@ -165,7 +165,7 @@ window.__ModuleLoader__.load({
       return {
         noResults: ct('web.noResults'),
         sourcesTruncated: ct('web.sourcesTruncated'),
-        http: code => ct('web.http', { code }),
+        http: ct('web.http'),
         contentTruncated: ct('web.contentTruncated'),
         markdown: {
           code: {
@@ -177,7 +177,7 @@ window.__ModuleLoader__.load({
               unwrapLabel: ct('codeBlock.unwrap'),
             },
           },
-          footnotes: ct('web.footnotes'),
+          footnotes: ct('markdown.footnotes'),
         },
       }
     }

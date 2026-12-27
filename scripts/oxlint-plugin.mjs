@@ -1250,7 +1250,36 @@ const safeSlotShadowing = {
     const registerCalls = []
     const componentDelegations = []
     const unguardedInjectCalls = []
+    const misplacedEntryOptionsReads = []
     let readsSlotEntries = false
+
+    function hasTopLevelEntryProp(node, prop) {
+      let found = false
+      visitFunctionScope(node, true, inner => {
+        if (found || inner.type !== 'MemberExpression' || inner.computed) return
+        if (propName(inner.property) !== prop) return
+        const obj = unwrapChain(inner.object)
+        if (obj?.type === 'MemberExpression' && !obj.computed && propName(obj.property) === 'options') return
+        found = true
+      })
+      return found
+    }
+
+    function isFallbackOfTopLevelEntryProp(node, prop) {
+      let cur = node
+      while (cur?.parent) {
+        const p = cur.parent
+        if (p.type === 'ChainExpression' || (p.type === 'CallExpression' && p.callee === cur)) {
+          cur = p
+          continue
+        }
+        if (p.type === 'LogicalExpression' && (p.operator === '??' || p.operator === '||') && p.right === cur) {
+          return hasTopLevelEntryProp(p.left, prop)
+        }
+        return false
+      }
+      return false
+    }
 
     function containsLocaleBind(node) {
       let hit = null
@@ -1267,6 +1296,16 @@ const safeSlotShadowing = {
     }
 
     return {
+      MemberExpression(node) {
+        if (node.computed) return
+        const prop = propName(node.property)
+        if (prop !== 'locale' && prop !== 'inject') return
+        const obj = unwrapChain(node.object)
+        if (obj?.type !== 'MemberExpression' || obj.computed || propName(obj.property) !== 'options') return
+        if (!isFallbackOfTopLevelEntryProp(node, prop)) {
+          misplacedEntryOptionsReads.push({ node, prop })
+        }
+      },
       CallExpression(node) {
         if (isSlotsCall(node, 'entries')) {
           readsSlotEntries = true
@@ -1362,6 +1401,12 @@ const safeSlotShadowing = {
         }
 
         if (readsSlotEntries) {
+          for (const { node, prop } of misplacedEntryOptionsReads) {
+            context.report({
+              node,
+              message: `DSH StoredEntry exposes "${prop}" at top-level (entry.${prop}), not entry.options.${prop}. Read entry.${prop} ?? entry.options?.${prop}.`,
+            })
+          }
           for (const call of unguardedInjectCalls) {
             context.report({
               node: call,
