@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { request as httpRequest } from 'node:http'
-import { request as httpsRequest } from 'node:https'
+import { Agent as HttpAgent, request as httpRequest } from 'node:http'
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,17 @@ const SAFE_HEADER_VALUE_RE = /^[\x21-\x7e]+$/u
 const SAFE_ASCII_TEXT_RE = /^[\x20-\x7e]+$/u
 const IGNORED_OUTPUT_ERROR_CODES = new Set(['EPIPE', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END', 'ECONNRESET'])
 const RETRYABLE_CONNECTION_ERROR_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE'])
+const MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
+const SHUTDOWN_GRACE_MS = 10_000
+const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 16 })
+const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets: 16 })
+let activeDirectBridges = 0
+function destroyKeepAliveAgents() {
+  try { httpAgent.destroy() } catch {}
+  try { httpsAgent.destroy() } catch {}
+}
+process.once('exit', destroyKeepAliveAgents)
 export const DEFAULT_DISCOVERY_SERVER = HOST_TOOLS_SERVER_NAME
 
 function safeHeaderValue(value) {
@@ -167,12 +178,14 @@ export function buildForwardHeaders(parsed, { token, protocolVersion, sessionId,
   return headers
 }
 
-function directFetch(rawUrl, { method = 'POST', headers = {}, body = '', signal } = {}) {
+function directFetch(rawUrl, { method = 'POST', headers = {}, body = '', signal, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = {}) {
   const target = new URL(rawUrl)
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
     return Promise.reject(new Error(`Unsupported MCP bridge protocol: ${target.protocol}`))
   }
-  const send = target.protocol === 'https:' ? httpsRequest : httpRequest
+  const isHttps = target.protocol === 'https:'
+  const send = isHttps ? httpsRequest : httpRequest
+  const agent = isHttps ? httpsAgent : httpAgent
   const payload = typeof body === 'string'
     ? Buffer.from(body, 'utf8')
     : Buffer.isBuffer(body)
@@ -190,9 +203,19 @@ function directFetch(rawUrl, { method = 'POST', headers = {}, body = '', signal 
       settled = true
       fn(value)
     }
-    const req = send(target, { method, headers: reqHeaders, agent: false, signal }, res => {
+    const req = send(target, { method, headers: reqHeaders, agent, signal }, res => {
       const chunks = []
-      res.on('data', chunk => { chunks.push(chunk) })
+      let totalBytes = 0
+      res.on('data', chunk => {
+        totalBytes += chunk.length
+        if (totalBytes > MAX_MESSAGE_BYTES) {
+          const err = new Error('MCP bridge response exceeds 16 MiB')
+          req.destroy(err)
+          done(rejectPromise, err)
+          return
+        }
+        chunks.push(chunk)
+      })
       res.on('error', err => done(rejectPromise, err))
       res.on('close', () => {
         if (!res.complete) done(rejectPromise, new Error('MCP bridge response closed prematurely'))
@@ -216,6 +239,13 @@ function directFetch(rawUrl, { method = 'POST', headers = {}, body = '', signal 
         })
       })
     })
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      req.setTimeout(timeoutMs, () => {
+        const err = new Error(`MCP bridge request timed out after ${timeoutMs}ms`)
+        req.destroy(err)
+        done(rejectPromise, err)
+      })
+    }
     req.on('error', err => done(rejectPromise, err))
     req.end(payload)
   })
@@ -257,11 +287,32 @@ export function createStdioBridge({
   let protocolVersion
   let sessionId
   let discoveredTarget = null
+  let refreshPromise = null
+  let shutdownTimer = null
   const activeControllers = new Set()
+  const usesDirectAgent = fetchImpl === directFetch
+  if (usesDirectAgent) activeDirectBridges += 1
+
+  const loadDescriptor = () => {
+    if (!refreshPromise) {
+      refreshPromise = readBridgeDescriptor(resolvedBridgeFile, resolvedServer).finally(() => {
+        refreshPromise = null
+      })
+    }
+    return refreshPromise
+  }
 
   const finish = code => {
     if (exited) return
     exited = true
+    if (shutdownTimer !== null) {
+      clearTimeout(shutdownTimer)
+      shutdownTimer = null
+    }
+    if (usesDirectAgent) {
+      activeDirectBridges = Math.max(0, activeDirectBridges - 1)
+      if (activeDirectBridges === 0) destroyKeepAliveAgents()
+    }
     onExit(code)
   }
 
@@ -357,10 +408,11 @@ export function createStdioBridge({
     const hasId = Boolean(parsed && typeof parsed === 'object' && Object.hasOwn(parsed, 'id'))
     const controller = new AbortController()
     activeControllers.add(controller)
+    let activeTarget = null
     try {
       let target = discoveryMode ? discoveredTarget : { url, token }
       if (discoveryMode && !target) {
-        const loaded = await readBridgeDescriptor(resolvedBridgeFile, resolvedServer)
+        const loaded = await loadDescriptor()
         if (!loaded.ok) {
           if (hasId) {
             writeMessage({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: loaded.message } })
@@ -370,6 +422,7 @@ export function createStdioBridge({
         discoveredTarget = loaded
         target = loaded
       }
+      activeTarget = target
 
       let response
       try {
@@ -378,16 +431,16 @@ export function createStdioBridge({
         if (!discoveryMode || !isRetryableConnectionError(error) || outputClosed || controller.signal.aborted) {
           throw error
         }
-        const refreshed = await readBridgeDescriptor(resolvedBridgeFile, resolvedServer)
+        const refreshed = await loadDescriptor()
         if (!refreshed.ok) {
-          discoveredTarget = null
+          if (discoveredTarget === target) discoveredTarget = null
           if (hasId) {
             writeMessage({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: refreshed.message } })
           }
           return
         }
         if (refreshed.url === target.url && refreshed.token === target.token) {
-          discoveredTarget = null
+          if (discoveredTarget === target) discoveredTarget = null
           if (hasId) {
             const displayPath = formatBridgePathForMessage(resolvedBridgeFile)
             writeMessage({
@@ -402,34 +455,43 @@ export function createStdioBridge({
           return
         }
         discoveredTarget = refreshed
+        activeTarget = refreshed
         sessionId = undefined
         try {
           response = await sendRequest(refreshed, parsed, rawLine, controller.signal)
         } catch (retryError) {
-          if (isRetryableConnectionError(retryError)) discoveredTarget = null
+          if (isRetryableConnectionError(retryError) && discoveredTarget === refreshed) discoveredTarget = null
           throw retryError
         }
       }
 
+      let prefetchedText = null
       if (discoveryMode && response.status === 401) {
-        await response.text().catch(() => {})
-        const refreshed = await readBridgeDescriptor(resolvedBridgeFile, resolvedServer)
+        prefetchedText = await response.text().catch(() => '')
+        const failedTarget = activeTarget
+        const refreshed = await loadDescriptor()
         if (!refreshed.ok) {
-          discoveredTarget = null
+          if (discoveredTarget === failedTarget) discoveredTarget = null
           if (hasId) {
             writeMessage({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: refreshed.message } })
           }
           return
         }
-        discoveredTarget = refreshed
-        sessionId = undefined
-        response = await sendRequest(refreshed, parsed, rawLine, controller.signal)
+        if (failedTarget && refreshed.url === failedTarget.url && refreshed.token === failedTarget.token) {
+          if (discoveredTarget === failedTarget) discoveredTarget = null
+        } else {
+          discoveredTarget = refreshed
+          activeTarget = refreshed
+          sessionId = undefined
+          prefetchedText = null
+          response = await sendRequest(refreshed, parsed, rawLine, controller.signal)
+        }
       }
 
       const headerSession = safeHeaderValue(response.headers?.get?.('mcp-session-id'))
       if (headerSession) sessionId = headerSession
       const headerVersion = safeHeaderValue(response.headers?.get?.('mcp-protocol-version'))
-      const text = await response.text()
+      const text = prefetchedText !== null ? prefetchedText : await response.text()
       if (outputClosed) return
       if (!hasId) return
       if (!response.ok) {
@@ -462,7 +524,9 @@ export function createStdioBridge({
       }
       writeLine(`${trimmed}\n`)
     } catch (error) {
-      if (discoveryMode && isRetryableConnectionError(error)) discoveredTarget = null
+      if (discoveryMode && isRetryableConnectionError(error) && activeTarget && discoveredTarget === activeTarget) {
+        discoveredTarget = null
+      }
       if (outputClosed || controller.signal.aborted) return
       if (hasId) {
         const message = discoveryMode && isRetryableConnectionError(error)
@@ -482,6 +546,10 @@ export function createStdioBridge({
   const rl = createInterface({ input, crlfDelay: Infinity })
   rl.on('line', line => {
     if (outputClosed) return
+    if (line.length > MAX_MESSAGE_BYTES || (line.length * 3 > MAX_MESSAGE_BYTES && Buffer.byteLength(line) > MAX_MESSAGE_BYTES)) {
+      writeMessage({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request exceeds 16 MiB' } })
+      return
+    }
     const trimmed = line.trim()
     if (!trimmed) return
     inFlight++
@@ -493,6 +561,14 @@ export function createStdioBridge({
   rl.on('close', () => {
     inputEnded = true
     maybeExit()
+    if (!exited && inFlight > 0 && shutdownTimer === null) {
+      shutdownTimer = setTimeout(() => {
+        shutdownTimer = null
+        abortAll()
+        finish(0)
+      }, SHUTDOWN_GRACE_MS)
+      shutdownTimer.unref?.()
+    }
   })
 
   return {

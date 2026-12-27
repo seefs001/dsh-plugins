@@ -35,9 +35,10 @@ async function inputOf(req) {
   const chunks = []
   let size = 0
   for await (const chunk of req) {
-    size += chunk.length
-    if (size > 8192) throw new Error('Request too large')
-    chunks.push(chunk)
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+    size += buf.byteLength
+    if (size > 8192) throw Object.assign(new Error('Request too large'), { status: 413 })
+    chunks.push(buf)
   }
   return JSON.parse(Buffer.concat(chunks).toString())
 }
@@ -48,14 +49,21 @@ function routes(ctx, info) {
       kind: 'exact', path: '/artifacts/op',
       async handler(req, res, peer) {
         const reply = (status, value) => {
+          if (res.writableEnded || res.destroyed) return
           res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
           res.end(JSON.stringify(value))
         }
         if (peer?.principal?.kind !== 'owner') return reply(peer ? 403 : 401, {})
         if (req.method !== 'POST') return reply(405, {})
-        if (req.headers['content-type']?.split(';')[0] !== 'application/json') return reply(415, {})
+        const rawCt = Array.isArray(req.headers['content-type'])
+          ? req.headers['content-type'][0]
+          : req.headers['content-type']
+        if (rawCt?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return reply(415, {})
         try { reply(200, await info(await inputOf(req))) }
-        catch (error) { reply(400, { error: error.message }) }
+        catch (error) {
+          const status = typeof error?.status === 'number' ? error.status : 400
+          reply(status, { error: error instanceof Error ? error.message : String(error) })
+        }
       },
     }))
   })
@@ -73,11 +81,7 @@ export async function apply(ctx) {
   routes(ctx, async ({ action, sessionId, id, key }) => {
     if (action === 'info') {
       const scope = await contextFor(ctx, sessionId, { lenient: true })
-      const [session, project, recent] = await Promise.all([
-        history.listRows(scope, 'session'),
-        history.listRows(scope, 'project'),
-        history.listRows(scope, 'recent'),
-      ])
+      const { session, project, recent } = await history.listRowsBundle(scope)
       const enriched = await enrichContext(ctx, scope, { session, project, recent })
       const mcpStatus = mcp.status()
       return {

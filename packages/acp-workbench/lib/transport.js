@@ -76,7 +76,9 @@ export class AcpConnection {
     this.stopping = false
     this.decoder = new StringDecoder('utf8')
     this.stderrDecoder = new StringDecoder('utf8')
-    this.buffer = ''
+    this.chunks = []
+    this.bufferedUnits = 0
+    this.bufferedBytes = 0
     this.notificationTail = Promise.resolve()
     if (!child?.stdin || !child?.stdout || !child?.stderr) throw new Error('ACP requires piped stdin, stdout and stderr')
     child.on?.('error', error => this.fail(error))
@@ -103,13 +105,23 @@ export class AcpConnection {
   }
 
   consume(text) {
-    if (this.closed) return
-    this.buffer += text
+    if (this.closed || !text) return
     let start = 0
     let newline
-    while ((newline = this.buffer.indexOf('\n', start)) !== -1) {
-      const line = this.buffer.slice(start, newline).trim()
+    while ((newline = text.indexOf('\n', start)) !== -1) {
+      const segment = text.slice(start, newline)
       start = newline + 1
+      let rawLine
+      if (this.chunks.length > 0) {
+        if (segment) this.chunks.push(segment)
+        rawLine = this.chunks.join('')
+        this.chunks.length = 0
+        this.bufferedUnits = 0
+        this.bufferedBytes = 0
+      } else {
+        rawLine = segment
+      }
+      const line = rawLine.trim()
       if (!line) continue
       let message
       try { message = JSON.parse(line) } catch {
@@ -123,10 +135,14 @@ export class AcpConnection {
       this.receive(message)
       if (this.closed) return
     }
-    this.buffer = this.buffer.slice(start)
-    const units = this.buffer.length
-    if (units > MAX_FRAME_BYTES || (units * 3 > MAX_FRAME_BYTES && Buffer.byteLength(this.buffer) > MAX_FRAME_BYTES)) {
-      this.fail(new Error('ACP frame exceeds 16 MiB'))
+    const remainder = start === 0 ? text : text.slice(start)
+    if (remainder) {
+      this.chunks.push(remainder)
+      this.bufferedUnits += remainder.length
+      this.bufferedBytes += Buffer.byteLength(remainder)
+      if (this.bufferedUnits > MAX_FRAME_BYTES || this.bufferedBytes > MAX_FRAME_BYTES) {
+        this.fail(new Error('ACP frame exceeds 16 MiB'))
+      }
     }
   }
 
@@ -199,7 +215,9 @@ export class AcpConnection {
   fail(error) {
     if (this.closed) return
     this.closed = true
-    this.buffer = ''
+    this.chunks.length = 0
+    this.bufferedUnits = 0
+    this.bufferedBytes = 0
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
       pending.reject(error)

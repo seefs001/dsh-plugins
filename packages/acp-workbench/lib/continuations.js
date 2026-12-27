@@ -462,12 +462,18 @@ export function installContinuations(native, isRoute) {
     deliverFollowNotice(entry.parentId, `Subagent ${entry.childName} finished background work`, body)
   }))
 
-  disposers.push(ctx.on('workspace/session-archived', ({ sessionId }) => {
+  const dropFollowingFor = sessionId => {
     if (!sessionId) return
     stopFollowing(sessionId)
     for (const [childId, entry] of following) {
       if (entry.parentId === sessionId) stopFollowing(childId)
     }
+  }
+  disposers.push(ctx.on('workspace/session-archived', ({ sessionId }) => {
+    dropFollowingFor(sessionId)
+  }))
+  disposers.push(ctx.on('workspace/session-deleted', request => {
+    for (const sessionId of request?.sessionIds ?? []) dropFollowingFor(sessionId)
   }))
 
   disposers.push(ctx.on('agent/inbox/inserted', ({ agent, message }) => {

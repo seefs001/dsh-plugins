@@ -140,17 +140,53 @@ export async function links(ctx, origin) {
   })
   let tail = Promise.resolve()
 
+  const MAX_LIST_ROWS = 120
+
   async function listRows(scope, mode = 'session') {
     await tail
-    const all = domain.global.get().filter(row => row.origin === origin)
-    if (mode === 'recent') return all.slice(0, 120)
-    if (!scope) return []
-    if (mode === 'project') {
-      if (!scope.cwd) return scope.sessionId ? all.filter(row => row.sessionId === scope.sessionId).slice(0, 120) : []
-      return all.filter(row => row.cwd === scope.cwd).slice(0, 120)
+    const rows = domain.global.get()
+    const out = []
+    for (let i = 0; i < rows.length && out.length < MAX_LIST_ROWS; i++) {
+      const row = rows[i]
+      if (row.origin !== origin) continue
+      if (mode === 'recent') {
+        out.push(row)
+      } else if (!scope) {
+        break
+      } else if (mode === 'project') {
+        if (scope.cwd ? row.cwd === scope.cwd : (scope.sessionId && row.sessionId === scope.sessionId)) {
+          out.push(row)
+        }
+      } else if (scope.sessionId && row.sessionId === scope.sessionId && (!scope.cwd || row.cwd === scope.cwd)) {
+        out.push(row)
+      }
     }
-    if (!scope.sessionId) return []
-    return all.filter(row => row.sessionId === scope.sessionId && (!scope.cwd || row.cwd === scope.cwd))
+    return out
+  }
+
+  async function listRowsBundle(scope) {
+    await tail
+    const rows = domain.global.get()
+    const session = []
+    const project = []
+    const recent = []
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      if (row.origin !== origin) continue
+      if (recent.length < MAX_LIST_ROWS) recent.push(row)
+      if (scope) {
+        if (project.length < MAX_LIST_ROWS && (scope.cwd ? row.cwd === scope.cwd : (scope.sessionId && row.sessionId === scope.sessionId))) {
+          project.push(row)
+        }
+        if (session.length < MAX_LIST_ROWS && scope.sessionId && row.sessionId === scope.sessionId && (!scope.cwd || row.cwd === scope.cwd)) {
+          session.push(row)
+        }
+      }
+      if (recent.length >= MAX_LIST_ROWS && (!scope || (project.length >= MAX_LIST_ROWS && session.length >= MAX_LIST_ROWS))) {
+        break
+      }
+    }
+    return { session, project, recent }
   }
 
   async function list(scope, project = false) {
@@ -219,5 +255,5 @@ export async function links(ctx, origin) {
     return write
   }
 
-  return { list, listRows, save, markSubmitted }
+  return { list, listRows, listRowsBundle, save, markSubmitted }
 }

@@ -41,8 +41,6 @@ const SHORT_SENTENCE_CHARS = 60
 const DEFAULT_LIST_LIMIT = 50
 const MAX_LIST_LIMIT = 200
 const MAX_DESC_SERVERS = 12
-const STALE_CURSOR_RETRYABLE_TOOLS = new Set(['session_search', 'session_event_search'])
-const MAX_STALE_CURSOR_RETRIES = 2
 const HOST_VIRTUAL_MCP_SERVERS = new Map([
 ])
 const EXCLUDED_HOST_TOOL_PREFIXES = [
@@ -358,11 +356,14 @@ function sortedNames(names) {
 
 export function parseMcpToolName(publicName, knownServers = []) {
   if (typeof publicName !== 'string' || !publicName.startsWith(MCP_TOOL_PREFIX)) return null
-  for (const server of knownServers) {
-    const prefix = `${MCP_TOOL_PREFIX}${server}__`
-    if (publicName.startsWith(prefix)) {
-      const toolName = publicName.slice(prefix.length)
-      if (toolName) return { server, toolName }
+  if (knownServers.length > 0) {
+    for (let i = 0; i < knownServers.length; i++) {
+      const server = knownServers[i]
+      const prefix = `${MCP_TOOL_PREFIX}${server}__`
+      if (publicName.startsWith(prefix)) {
+        const toolName = publicName.slice(prefix.length)
+        if (toolName) return { server, toolName }
+      }
     }
   }
   const sep = publicName.indexOf('__', MCP_TOOL_PREFIX.length)
@@ -711,23 +712,10 @@ function emitForwardedToolResult(ctx, exec, result) {
 }
 
 async function executeForwardedDefinition(definition, args, exec) {
-  for (let attempt = 0; ; attempt++) {
-    exec.signal.throwIfAborted()
-    try {
-      const value = await definition.execute(args, exec)
-      exec.signal.throwIfAborted()
-      return value
-    } catch (error) {
-      if (
-        !STALE_CURSOR_RETRYABLE_TOOLS.has(definition.name)
-        || error?.code !== 'SESSION_QUERY_STALE_CURSOR'
-        || exec.signal.aborted
-        || attempt >= MAX_STALE_CURSOR_RETRIES
-      ) {
-        throw error
-      }
-    }
-  }
+  exec.signal.throwIfAborted()
+  const value = await definition.execute(args, exec)
+  exec.signal.throwIfAborted()
+  return value
 }
 
 function forwardedFailure(error, { toolName, caller, external = false } = {}) {
@@ -906,24 +894,79 @@ function parseProxyArguments(raw) {
   return { ok: false, error: 'arguments must be a JSON object.' }
 }
 
-function collectCodemodeExternalTools(ctx, scope, excludedNames = new Set(), { external = false } = {}) {
-  const servers = discoverDshMcpServers(ctx, scope, excludedNames, { external })
-  const definitionsByName = new Map(
-    visibleDefinitions(ctx, scope)
-      .filter(definition => typeof definition?.name === 'string')
-      .map(definition => [definition.name, definition]),
-  )
+function collectMcpCatalog(ctx, scope, excludedNames = new Set(), { external = false } = {}) {
+  const states = managerServerStates(ctx)
+  const multiSepServers = []
+  const servers = new Set()
+  const buckets = new Map()
+
+  for (const [name, info] of states) {
+    if (name.includes('__')) multiSepServers.push(name)
+    if (excludedNames.has(name) || !SERVER_NAME_RE.test(name)) continue
+    if (info.configured && ACTIVE_MANAGER_STATES.has(info.state)) servers.add(name)
+  }
+  if (multiSepServers.length > 1) multiSepServers.sort((a, b) => b.length - a.length)
+
+  for (const definition of visibleDefinitions(ctx, scope)) {
+    const defName = definition?.name
+    if (typeof defName !== 'string' || !defName) continue
+    if (defName.startsWith(MCP_TOOL_PREFIX)) {
+      const parsed = parseMcpToolName(defName, multiSepServers)
+      if (!parsed || excludedNames.has(parsed.server)) continue
+      const info = states.get(parsed.server)
+      if (info && (!info.configured || BLOCKED_MANAGER_STATES.has(info.state))) continue
+      servers.add(parsed.server)
+      let bucket = buckets.get(parsed.server)
+      if (!bucket) {
+        bucket = []
+        buckets.set(parsed.server, bucket)
+      }
+      bucket.push({
+        name: parsed.toolName,
+        description: typeof definition.description === 'string' ? definition.description : '',
+        inputSchema: normalizeInputSchema(definition.parameters),
+        definition,
+      })
+      continue
+    }
+    const virtualServer = virtualServerForTool(defName)
+    if (!virtualServer) continue
+    if (external && isExternalSessionOnlyTool(definition)) continue
+    if (excludedNames.has(virtualServer)) continue
+    servers.add(virtualServer)
+    let bucket = buckets.get(virtualServer)
+    if (!bucket) {
+      bucket = []
+      buckets.set(virtualServer, bucket)
+    }
+    bucket.push({
+      name: defName,
+      description: typeof definition.description === 'string' ? definition.description : '',
+      inputSchema: normalizeInputSchema(definition.parameters),
+      definition,
+    })
+  }
+
+  const sortedServers = [...servers].toSorted()
+  for (const bucket of buckets.values()) {
+    bucket.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  }
+  return { servers: sortedServers, buckets }
+}
+
+function buildCodemodeExternalTools(catalog) {
   const collected = []
-  for (const server of servers) {
+  for (const server of catalog.servers) {
+    const bucket = catalog.buckets.get(server)
+    if (!bucket || bucket.length === 0) continue
     const isHostServer = server === HOST_TOOLS_SERVER_NAME
-    for (const item of listForwardedMcpTools(ctx, server, scope, { external })) {
+    for (const item of bucket) {
       if (isHostServer && item.name === HOST_PROMPT.cuaTool) continue
       const name = isHostServer
         ? item.name
         : `${MCP_TOOL_PREFIX}${server}__${item.name}`
-      const definition = definitionsByName.get(name)
-      const outputSchema = isPlainObject(definition?.output?.schema)
-        ? definition.output.schema
+      const outputSchema = isPlainObject(item.definition?.output?.schema)
+        ? item.definition.output.schema
         : undefined
       collected.push({
         name,
@@ -939,10 +982,16 @@ function collectCodemodeExternalTools(ctx, scope, excludedNames = new Set(), { e
   return collected
 }
 
-export function describeCodemodeMcpTool(ctx, scope, excludedNames = new Set(), { external = false } = {}) {
+function collectCodemodeExternalTools(ctx, scope, excludedNames = new Set(), { external = false } = {}) {
+  return buildCodemodeExternalTools(collectMcpCatalog(ctx, scope, excludedNames, { external }))
+}
+
+export function describeCodemodeMcpTool(ctx, scope, excludedNames = new Set(), { external = false, catalog } = {}) {
   const bridge = getCodemodeBridge()
   if (!bridge) return null
-  const externalTools = collectCodemodeExternalTools(ctx, scope, excludedNames, { external })
+  const externalTools = catalog
+    ? buildCodemodeExternalTools(catalog)
+    : collectCodemodeExternalTools(ctx, scope, excludedNames, { external })
   const described = bridge.describe({ externalTools })
   if (!described || typeof described !== 'object') return null
   const baseDescription = typeof described.description === 'string'
@@ -987,7 +1036,8 @@ function buildProxyMcpInstructions(servers, hasCodemode = false) {
 }
 
 export function proxyMcpToolList(ctx, scope, excludedNames = new Set(), { allowCodemode = true, external = false } = {}) {
-  const servers = discoverDshMcpServers(ctx, scope, excludedNames, { external })
+  const catalog = collectMcpCatalog(ctx, scope, excludedNames, { external })
+  const servers = catalog.servers
   const listed = servers.slice(0, MAX_DESC_SERVERS).join(', ')
   const suffix = servers.length > MAX_DESC_SERVERS ? `, +${servers.length - MAX_DESC_SERVERS} more` : ''
   const listDescription = servers.length
@@ -1035,7 +1085,7 @@ export function proxyMcpToolList(ctx, scope, excludedNames = new Set(), { allowC
       },
     },
   ]
-  const codemodeTool = allowCodemode ? describeCodemodeMcpTool(ctx, scope, excludedNames, { external }) : null
+  const codemodeTool = allowCodemode ? describeCodemodeMcpTool(ctx, scope, excludedNames, { external, catalog }) : null
   if (codemodeTool) tools.push(codemodeTool)
   return tools
 }

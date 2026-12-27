@@ -7,6 +7,8 @@ const BUNDLED_RANK = 600
 const INDEX_TTL_MS = 5 * 60 * 1000
 const FETCH_TIMEOUT_MS = 3500
 const MAX_REDIRECTS = 3
+const MAX_BODY_BYTES = 256 * 1024
+const MAX_BODY_CACHE = 64
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SHA256_HEX = /^[a-f0-9]{64}$/
@@ -16,10 +18,104 @@ function stripFrontmatter(raw) {
   return match ? raw.slice(match[0].length) : raw
 }
 
-function combineSignal(outer, timeoutMs) {
-  const timeout = AbortSignal.timeout(timeoutMs)
-  if (!outer) return timeout
-  return typeof AbortSignal.any === 'function' ? AbortSignal.any([outer, timeout]) : outer
+function combineSignals(signals, timeoutMs) {
+  const list = []
+  for (const s of signals) {
+    if (s) list.push(s)
+  }
+  list.push(AbortSignal.timeout(timeoutMs))
+  if (list.length === 1) return list[0]
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any(list) : list[0]
+}
+
+async function readBoundedBytes(res, maxBytes) {
+  const rawLen = res.headers?.get?.('content-length')
+  if (typeof rawLen === 'string' && rawLen.trim() !== '') {
+    const declared = Number(rawLen)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await res.body?.cancel?.().catch(() => {})
+      return null
+    }
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value) continue
+        const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+        total += chunk.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {})
+          return null
+        }
+        chunks.push(chunk)
+      }
+      return Buffer.concat(chunks, total)
+    } catch {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+  }
+  const buf = Buffer.from(await res.arrayBuffer())
+  if (buf.byteLength > maxBytes) return null
+  return buf
+}
+
+async function joinInFlight(map, key, externalSignal, controlSignal, startFn) {
+  if (externalSignal?.aborted || controlSignal?.aborted) {
+    return { aborted: true, value: undefined }
+  }
+  let entry = map.get(key)
+  if (!entry) {
+    const sharedCtrl = new AbortController()
+    const fetchSignal = combineSignals([controlSignal, sharedCtrl.signal], FETCH_TIMEOUT_MS)
+    entry = { waiters: 0, ctrl: sharedCtrl, settled: false, promise: null }
+    entry.promise = Promise.resolve()
+      .then(() => startFn(fetchSignal))
+      .finally(() => {
+        entry.settled = true
+        if (map.get(key) === entry) map.delete(key)
+      })
+    map.set(key, entry)
+  }
+  entry.waiters += 1
+  if (!externalSignal) {
+    try {
+      return { aborted: false, value: await entry.promise }
+    } finally {
+      entry.waiters -= 1
+    }
+  }
+  return new Promise(resolve => {
+    let done = false
+    const onAbort = () => {
+      if (done) return
+      done = true
+      entry.waiters -= 1
+      if (entry.waiters <= 0 && !entry.settled) {
+        entry.ctrl.abort(externalSignal.reason)
+      }
+      resolve({ aborted: true, value: undefined })
+    }
+    externalSignal.addEventListener('abort', onAbort, { once: true })
+    entry.promise.then(value => {
+      if (done) return
+      done = true
+      externalSignal.removeEventListener('abort', onAbort)
+      entry.waiters -= 1
+      resolve({ aborted: false, value })
+    }, () => {
+      if (done) return
+      done = true
+      externalSignal.removeEventListener('abort', onAbort)
+      entry.waiters -= 1
+      resolve({ aborted: false, value: undefined })
+    })
+  })
 }
 
 function resolveSameOriginUrl(raw, expectedOrigin, baseUrl = expectedOrigin) {
@@ -63,52 +159,89 @@ function createRemoteProvider(origin, control) {
   const indexUrl = `${cleanOrigin}/skills/index.json`
   let cached = null
   const bodyCache = new Map()
+  const indexInFlight = new Map()
+  const bodyInFlight = new Map()
+
+  function readBodyCache(cacheKey) {
+    const entry = bodyCache.get(cacheKey)
+    if (!entry) return undefined
+    if (!entry.pinned && Date.now() - entry.at >= INDEX_TTL_MS) {
+      bodyCache.delete(cacheKey)
+      return undefined
+    }
+    bodyCache.delete(cacheKey)
+    bodyCache.set(cacheKey, entry)
+    return entry.body
+  }
+
+  function writeBodyCache(cacheKey, body, pinned) {
+    bodyCache.delete(cacheKey)
+    bodyCache.set(cacheKey, { body, at: Date.now(), pinned })
+    while (bodyCache.size > MAX_BODY_CACHE) {
+      const oldestKey = bodyCache.keys().next().value
+      if (oldestKey === undefined) break
+      bodyCache.delete(oldestKey)
+    }
+  }
 
   async function fetchIndex(signal) {
     const now = Date.now()
     if (cached && now - cached.at < INDEX_TTL_MS) return cached
-    const headers = {}
-    if (cached?.etag) headers['if-none-match'] = cached.etag
-    try {
-      const res = await fetchSameOrigin(indexUrl, {
-        headers,
-        signal: combineSignal(signal ?? control.signal, FETCH_TIMEOUT_MS),
-      }, expectedOrigin)
-      if (!res) return null
-      if (res.status === 304 && cached) {
-        cached = { ...cached, at: now }
+    const externalSignal = signal && signal !== control.signal ? signal : null
+    const joined = await joinInFlight(indexInFlight, indexUrl, externalSignal, control.signal, async fetchSignal => {
+      const headers = {}
+      if (cached?.etag) headers['if-none-match'] = cached.etag
+      try {
+        const res = await fetchSameOrigin(indexUrl, {
+          headers,
+          signal: fetchSignal,
+        }, expectedOrigin)
+        if (!res) return null
+        if (res.status === 304) {
+          await res.body?.cancel?.().catch(() => {})
+          if (!cached) return null
+          cached = { ...cached, at: Date.now() }
+          return cached
+        }
+        if (!res.ok) {
+          await res.body?.cancel?.().catch(() => {})
+          return null
+        }
+        const buf = await readBoundedBytes(res, MAX_BODY_BYTES)
+        if (!buf) return null
+        let text = buf.toString('utf8')
+        if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+        const data = JSON.parse(text)
+        if (!data || !Array.isArray(data.skills)) return null
+        const candidates = []
+        for (const item of data.skills) {
+          if (!item || typeof item.name !== 'string' || !SKILL_NAME.test(item.name)) continue
+          if (item.name === 'artifacts-dsh') continue
+          const sha256 = normalizeSha256(item.sha256)
+          if (sha256 === null) continue
+          const fallbackUrl = `${cleanOrigin}/skills/${encodeURIComponent(item.name)}/SKILL.md`
+          const skillUrl = resolveSameOriginUrl(item.url, expectedOrigin) || fallbackUrl
+          const refs = Array.isArray(item.references)
+            ? item.references.map(r => (typeof r?.path === 'string' ? r.path : '')).filter(Boolean)
+            : []
+          candidates.push({
+            name: item.name,
+            description: typeof item.description === 'string' ? item.description : item.name,
+            invocation: { modelInvocable: true, userInvocable: true },
+            source: 'remote',
+            provider: 'foldwork-remote',
+            rank: BUNDLED_RANK,
+            resourceBase: { kind: 'url', url: `${cleanOrigin}/skills/${encodeURIComponent(item.name)}/` },
+            locator: { url: skillUrl, sha256, references: refs },
+          })
+        }
+        cached = { at: Date.now(), etag: res.headers.get('etag') || '', candidates }
+        return cached
+      } catch {
         return cached
       }
-      if (!res.ok) return null
-      const data = await res.json()
-      if (!data || !Array.isArray(data.skills)) return null
-      const candidates = []
-      for (const item of data.skills) {
-        if (!item || typeof item.name !== 'string' || !SKILL_NAME.test(item.name)) continue
-        if (item.name === 'artifacts-dsh') continue
-        const sha256 = normalizeSha256(item.sha256)
-        if (sha256 === null) continue
-        const fallbackUrl = `${cleanOrigin}/skills/${encodeURIComponent(item.name)}/SKILL.md`
-        const skillUrl = resolveSameOriginUrl(item.url, expectedOrigin) || fallbackUrl
-        const refs = Array.isArray(item.references)
-          ? item.references.map(r => (typeof r?.path === 'string' ? r.path : '')).filter(Boolean)
-          : []
-        candidates.push({
-          name: item.name,
-          description: typeof item.description === 'string' ? item.description : item.name,
-          invocation: { modelInvocable: true, userInvocable: true },
-          source: 'remote',
-          provider: 'foldwork-remote',
-          rank: BUNDLED_RANK,
-          resourceBase: { kind: 'url', url: `${cleanOrigin}/skills/${encodeURIComponent(item.name)}/` },
-          locator: { url: skillUrl, sha256, references: refs },
-        })
-      }
-      cached = { at: now, etag: res.headers.get('etag') || '', candidates }
-      return cached
-    } catch {
-      return cached
-    }
+    })
+    return joined.aborted ? cached : joined.value
   }
 
   return {
@@ -125,23 +258,36 @@ function createRemoteProvider(origin, control) {
       const expectedSha = normalizeSha256(locator?.sha256)
       if (expectedSha === null) return undefined
       const cacheKey = `${targetUrl}#${expectedSha}`
-      let body = bodyCache.get(cacheKey)
+      let body = readBodyCache(cacheKey)
       if (body === undefined) {
-        try {
-          const res = await fetchSameOrigin(targetUrl, {
-            signal: combineSignal(options?.signal ?? control.signal, FETCH_TIMEOUT_MS),
-          }, expectedOrigin)
-          if (!res || !res.ok) return undefined
-          const raw = await res.text()
-          if (expectedSha) {
-            const actualSha = createHash('sha256').update(raw, 'utf8').digest('hex')
-            if (actualSha !== expectedSha) return undefined
+        const externalSignal = options?.signal && options.signal !== control.signal ? options.signal : null
+        const joined = await joinInFlight(bodyInFlight, cacheKey, externalSignal, control.signal, async fetchSignal => {
+          try {
+            const res = await fetchSameOrigin(targetUrl, {
+              signal: fetchSignal,
+            }, expectedOrigin)
+            if (!res) return undefined
+            if (!res.ok) {
+              await res.body?.cancel?.().catch(() => {})
+              return undefined
+            }
+            const buf = await readBoundedBytes(res, MAX_BODY_BYTES)
+            if (!buf) return undefined
+            if (expectedSha) {
+              const actualSha = createHash('sha256').update(buf).digest('hex')
+              if (actualSha !== expectedSha) return undefined
+            }
+            let raw = buf.toString('utf8')
+            if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1)
+            const nextBody = stripFrontmatter(raw).trim()
+            writeBodyCache(cacheKey, nextBody, Boolean(expectedSha))
+            return nextBody
+          } catch {
+            return undefined
           }
-          body = stripFrontmatter(raw).trim()
-          bodyCache.set(cacheKey, body)
-        } catch {
-          return undefined
-        }
+        })
+        if (joined.aborted || joined.value === undefined) return undefined
+        body = joined.value
       }
       const refHint = locator.references?.length
         ? `\n\n按需加载参考文档（仅在步骤明确引用时通过 MCP skill_guide({skill:"${candidate.name}",reference:"<文件名>"}) 或上方 Base URL 读取）：${locator.references.map(r => r.replace(/^references\//, '')).join(', ')}`

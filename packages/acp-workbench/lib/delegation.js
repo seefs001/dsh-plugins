@@ -319,7 +319,10 @@ export async function createChildWorktree(sourceCwd, { name, branch, baseRef } =
     await runGit(sourceCwd, ['show-ref', '--verify', '--quiet', `refs/heads/${chosenBranch}`], signal)
     branchExists = true
   } catch {}
-  const createdBranch = !(branchExists && !baseRef)
+  if (branchExists && baseRef) {
+    throw new Error(`Branch "${chosenBranch}" already exists and cannot be combined with baseRef "${safeBase}"`)
+  }
+  const createdBranch = !branchExists
   const args = createdBranch
     ? ['worktree', 'add', '-b', chosenBranch, targetPath, safeBase]
     : ['worktree', 'add', targetPath, chosenBranch]
@@ -417,6 +420,9 @@ const MCP_TOOL_LIST = Object.values(TOOL_SPECS).map(spec => ({
   inputSchema: spec.parameters,
 }))
 
+const EXTERNAL_UNSUPPORTED_TOOLS = new Set(['spawn_agent', 'send_message', 'interrupt_agent'])
+const EXTERNAL_MCP_TOOL_LIST = MCP_TOOL_LIST.filter(tool => !EXTERNAL_UNSUPPORTED_TOOLS.has(tool.name))
+
 async function readJsonBody(req) {
   let bytes = 0
   const chunks = []
@@ -430,6 +436,7 @@ async function readJsonBody(req) {
 }
 
 function writeJson(res, status, payload, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders })
   res.end(JSON.stringify(payload))
 }
@@ -517,10 +524,11 @@ export class DelegationHub {
     const task = this.externalBridgeQueue.catch(() => {}).then(async () => {
       if (this.externalBridgeDisposed || generation !== this.externalBridgeGeneration) return false
       await writePrivateJsonAtomic(targetPath, descriptor)
-      if (this.externalBridgeDisposed || generation !== this.externalBridgeGeneration) {
+      if (this.externalBridgeDisposed) {
         await removeOwnedBridgeFile(targetPath).catch(() => {})
         return false
       }
+      if (generation !== this.externalBridgeGeneration) return false
       this.externalBridgePublishedUrl = descriptor.url
       this.externalBridgeWrittenPath = targetPath
       return true
@@ -1092,6 +1100,7 @@ export class DelegationHub {
 
     const childId = randomUUID()
     let activation
+    let savedPrefs = false
     try {
       if (target.isAcp && typeof args.modeId === 'string' && args.modeId.trim()) {
         const requestedMode = args.modeId.trim()
@@ -1101,6 +1110,7 @@ export class DelegationHub {
           ...(preserveBypass ? { bypass: true } : {}),
           options: {},
         })
+        savedPrefs = true
       }
 
       activation = await this.ctx.subagents.startActivation({
@@ -1117,6 +1127,13 @@ export class DelegationHub {
         signal,
       })
     } catch (error) {
+      if (savedPrefs) {
+        if (typeof this.native.deletePreferences === 'function') {
+          this.native.deletePreferences(childId, target.route)
+        } else if (this.native.sessionOptions && typeof this.native.preferenceKey === 'function') {
+          this.native.sessionOptions.delete(this.native.preferenceKey(childId, target.route))
+        }
+      }
       if (worktree) {
         await runGit(worktree.repoRoot, ['worktree', 'remove', '--force', worktree.path]).catch(() => {})
         if (worktree.createdBranch) {
@@ -1602,7 +1619,8 @@ export class DelegationHub {
       }
 
       if (method === 'tools/list') {
-        writeJson(res, 200, { jsonrpc: '2.0', id, result: attachMeta({ tools: MCP_TOOL_LIST }) }, responseHeaders)
+        const tools = isExternal && !caller ? EXTERNAL_MCP_TOOL_LIST : MCP_TOOL_LIST
+        writeJson(res, 200, { jsonrpc: '2.0', id, result: attachMeta({ tools }) }, responseHeaders)
         return
       }
 

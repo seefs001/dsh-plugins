@@ -2534,6 +2534,57 @@ export class NativeAcp {
     }
   }
 
+  workspaceEnvironmentDirectoriesFor(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return []
+    const wsReg = this.ctx.get?.('workspaceRegistry')
+    if (typeof wsReg?.environments?.get !== 'function') return []
+    const findWs = sid => {
+      if (typeof wsReg.resolveBySession === 'function') {
+        try {
+          const hit = wsReg.resolveBySession(sid)
+          if (hit) return hit
+        } catch {}
+      }
+      const list = typeof wsReg.list === 'function' ? wsReg.list() : []
+      return Array.isArray(list) ? list.find(ws => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(sid)) ?? null : null
+    }
+    const sessionsSvc = this.ctx.get?.('sessions')
+    const live = sessionsSvc?.get?.(sessionId) ?? null
+    let ws = findWs(sessionId)
+    if (!ws) {
+      const visited = new Set([sessionId])
+      let cur = live
+      for (let depth = 0; depth < 8 && cur; depth++) {
+        const parentId = cur?.header?.parentSession
+        if (typeof parentId !== 'string' || !parentId || visited.has(parentId)) break
+        visited.add(parentId)
+        ws = findWs(parentId)
+        if (ws) break
+        cur = sessionsSvc?.get?.(parentId) ?? null
+      }
+    }
+    const envId = ws?.defaultEnvironmentId
+    if (!envId) return []
+    let env = null
+    try { env = wsReg.environments.get(envId) } catch {}
+    const resources = Array.isArray(env?.resources) ? env.resources : []
+    if (resources.length === 0) return []
+    const exclude = new Set()
+    if (live?.header?.cwd) exclude.add(live.header.cwd)
+    try {
+      const activeCwd = live ? this.ctx.get?.('workingDirectory')?.get?.(live) : ''
+      if (activeCwd) exclude.add(activeCwd)
+    } catch {}
+    if (exclude.size === 0 && typeof resources[0]?.path === 'string') exclude.add(resources[0].path)
+    const dirs = []
+    for (const resource of resources) {
+      if (resource?.kind && resource.kind !== 'dir') continue
+      const dirPath = resource?.path
+      if (typeof dirPath === 'string' && isAbsolute(dirPath) && !exclude.has(dirPath)) dirs.push(dirPath)
+    }
+    return dirs
+  }
+
   async workspaceProjectDirectoriesFor(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) return []
     const dirs = []
@@ -2543,6 +2594,7 @@ export class NativeAcp {
       seen.add(value)
       dirs.push(value)
     }
+    for (const dir of this.workspaceEnvironmentDirectoriesFor(sessionId)) add(dir)
     const lookup = globalThis[Symbol.for('dsh-plugins.workspace-projects.v1')]
     if (typeof lookup === 'function') {
       try {
@@ -3166,6 +3218,10 @@ export class NativeAcp {
     }
   }
 
+  deletePreferences(sessionId, route) {
+    this.sessionOptions.delete(this.preferenceKey(sessionId, route))
+  }
+
   route(providerId) { return ACP_ROUTE_PREFIX + providerId }
   cwd(agent) { return this.ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd }
 
@@ -3255,12 +3311,15 @@ export class NativeAcp {
       })
       return active ? [...rest, { kind: 'acp-session' }] : rest
     }))
-    this.disposers.push(this.ctx.on('workspace/session-stop', async ({ sessionId }) => {
-      const current = this.active.get(sessionId)
-      if (current) current.controller.abort(new Error('Native DSH session archived'))
-      await Promise.all(this.sessions(sessionId, false).map(s => this.manager.disconnect(s, 'native-session-archived').catch(error => this.manager.log?.(error.message))))
+    this.disposers.push(this.ctx.on('workspace/session-stop', async request => {
+      const ids = Array.isArray(request?.sessionIds) ? request.sessionIds : []
+      await Promise.all(ids.map(async sessionId => {
+        const current = this.active.get(sessionId)
+        if (current) current.controller.abort(new Error('Native DSH session stopped'))
+        await Promise.all(this.sessions(sessionId, false).map(s => this.manager.disconnect(s, 'native-session-stopped').catch(error => this.manager.log?.(error.message))))
+      }))
     }))
-    this.disposers.push(this.ctx.on('workspace/session-archived', async ({ sessionId }) => {
+    const releaseSessionState = async sessionId => {
       this.delegation.revokeSession(sessionId)
       this.clearSessionOptions(sessionId)
       this.clearSuppressedContext(sessionId)
@@ -3268,7 +3327,15 @@ export class NativeAcp {
       this.dshFsInjectedSessions.delete(sessionId)
       this.clearAgentViewState(sessionId)
       await Promise.all(this.sessions(sessionId, false).map(s => this.manager.disconnect(s, 'native-session-archived').catch(error => this.manager.log?.(error.message))))
+    }
+    this.disposers.push(this.ctx.on('workspace/session-archived', async ({ sessionId }) => {
+      await releaseSessionState(sessionId)
       this.manager.changed()
+    }))
+    this.disposers.push(this.ctx.on('workspace/session-deleted', async request => {
+      const ids = Array.isArray(request?.sessionIds) ? request.sessionIds : []
+      await Promise.all(ids.map(sessionId => releaseSessionState(sessionId)))
+      if (ids.length > 0) this.manager.changed()
     }))
     this.disposers.push(this.ctx.on('workspace/session-unarchiving', () => {
       this.manager.changed()

@@ -46,7 +46,10 @@ window.__ModuleLoader__.load({
       frame.allowFullscreen = true
       frame.title = title
       frame.referrerPolicy = 'no-referrer'
-      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox')
+      const sameOriginEmbed = app.origin === location.origin
+      frame.setAttribute('sandbox', sameOriginEmbed
+        ? 'allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox'
+        : 'allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox')
       frame.style.cssText = 'display:block;width:100%;height:100%;border:0'
       app.pathname = '/a/' + encodeURIComponent(id)
       app.search = new URLSearchParams({ embed: mode, hostOrigin: location.origin }).toString()
@@ -666,17 +669,29 @@ window.__ModuleLoader__.load({
           h('pre', { className: 'sfa-pre' }, item.text)))))
     }
 
-    async function filesFor(key, chosen, t) {
-      const entries = []
+    async function filesFor(key, chosen, t, prevCache) {
       const glob = key.startsWith('glob:')
       const name = key.split('://')[1]
       check(chosen?.length, t('errPickMissing'))
       check(chosen.length <= 12 && (glob || chosen.length === 1), t('errPickCount'))
+      const resolvedFiles = []
+      const sigParts = []
       for (const handle of chosen) {
         const file = handle.getFile ? await handle.getFile() : handle
         const path = file.name
         check(file.size <= 524288, t('errFileSize'))
         check(!path.startsWith('.') && (glob ? path.endsWith(name.slice(1)) : path === name), t('errFileName'))
+        resolvedFiles.push(file)
+        sigParts.push(`${path}\0${file.size}\0${file.lastModified}`)
+      }
+      const sig = sigParts.join('\n')
+      const cached = prevCache?.get(key)
+      if (cached && cached.sig === sig) {
+        return cached.value
+      }
+      const entries = []
+      for (const file of resolvedFiles) {
+        const path = file.name
         let content
         try {
           content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
@@ -694,7 +709,9 @@ window.__ModuleLoader__.load({
           data: parsed, frontmatter: null, mtimeMs: file.lastModified, exists: true, error: '',
         })
       }
-      return glob ? entries : entries[0]
+      const result = glob ? entries : entries[0]
+      if (prevCache) prevCache.set(key, { sig, value: result })
+      return result
     }
 
     const projection = key => key.startsWith('file:workspace://dsh/')
@@ -804,6 +821,7 @@ window.__ModuleLoader__.load({
         return requestedKeys.filter(key => isAvailable(key) && !filePicker(key))
       })
       const [files, pick] = useState(() => activeGrant?.files || {})
+      const fileMetaCacheRef = useRef(new Map())
       const scope = useRef(null)
 
       useEffect(() => {
@@ -834,7 +852,7 @@ window.__ModuleLoader__.load({
           } else if (key.startsWith('project.')) {
             native[key.slice(8)] = true
           } else {
-            data[key] = await filesFor(key, files[key], t)
+            data[key] = await filesFor(key, files[key], t, fileMetaCacheRef.current)
           }
         }
         return { ...data, ...await snapshot(remote, sessionId, native, signal, t) }
@@ -999,8 +1017,8 @@ window.__ModuleLoader__.load({
       const t = useCallback(key => (chinese ? zh : en)[key], [chinese])
       const remote = useMemo(() => ({
         sessionApi: ctx.remote.session,
-        schedule: ctx.get('remote:schedule') ?? ctx.get('remote.schedule'),
-        forgePanel: ctx.get('remote:forgePanel') ?? ctx.get('remote.forgePanel'),
+        schedule: ctx.get('remote:schedule'),
+        forgePanel: ctx.get('remote:forgePanel'),
       }), [ctx])
 
       const triggerReload = useCallback(() => {
@@ -1031,58 +1049,105 @@ window.__ModuleLoader__.load({
         })
       }, [t])
 
+      const sessionTitleRef = useRef(sessionTitle)
+      sessionTitleRef.current = sessionTitle
+      const itemTitleRef = useRef(item.title)
+      itemTitleRef.current = item.title
+      const entityIdRef = useRef(item.entityId)
+      entityIdRef.current = item.entityId
+      const reviewRef = useRef(review)
+      reviewRef.current = review
+      const tRef = useRef(t)
+      tRef.current = t
+      const appRef = useRef(null)
+
+      useEffect(() => {
+        if (appRef.current?.frame) {
+          appRef.current.frame.title = item.title || item.id
+        }
+      }, [item.title, item.id])
+
       useEffect(() => {
         const controller = new AbortController()
         const { signal } = controller
         let stop = null
         let timer = null
+        let syncInFlight = false
+        let syncController = null
         const theme = () => ctx.theme.getTheme().active.colorScheme
         const link = new URL(url)
+        const reviewBridge = (...args) => reviewRef.current(...args)
+        const tBridge = key => tRef.current(key)
         const opts = canShare
-          ? bindings(remote, sessionId, sessionTitle, link, grant?.data || {}, review, t)
+          ? bindings(remote, sessionId, sessionTitleRef.current, link, grant?.data || {}, reviewBridge, tBridge)
           : { id: item.id, origin: link.origin, revision, readOnly: revision !== undefined }
         setStatus({ phase: 'loading', liveRev: undefined })
         const app = mountArtifact(container.current, {
           ...opts,
           mode,
           theme: theme(),
-          title: item.title || item.id,
+          title: itemTitleRef.current || item.id,
           onEvent(name, payload) {
             if (signal.aborted || payload?.id !== item.id) return
             if (!['loading', 'ready', 'rendered', 'auth-required', 'load-error', 'render-error'].includes(name)) return
             setStatus({ phase: name, liveRev: payload.rev })
-            if (name === 'ready' && item.entityId) app.select([item.entityId])
+            if (name === 'ready' && entityIdRef.current) app.select([entityIdRef.current])
           },
           onClose: () => {
             if (!signal.aborted) setStatus(prev => ({ ...prev, phase: 'connect' }))
             controller.abort()
           },
         })
+        appRef.current = app
         const current = { ...grant?.data }
         async function refreshSync() {
-          if (signal.aborted || !grant?.follow) return
+          if (signal.aborted || !grant?.follow || syncInFlight) return
+          clearTimeout(timer)
+          timer = null
+          syncInFlight = true
+          const runController = new AbortController()
+          syncController = runController
+          const runSignal = typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([signal, runController.signal])
+            : runController.signal
           try {
             if (!document.hidden && visibleRef.current && app.frame.getClientRects().length) {
-              const data = await grant.follow(signal)
-              if (signal.aborted) return
+              const data = await grant.follow(runSignal)
+              if (signal.aborted || runController.signal.aborted) return
               setSyncError('')
               for (const [key, value] of Object.entries(data)) {
                 const previous = current[key]
-                const same = projection(key)
-                  ? value?.content === previous?.content
-                  : JSON.stringify(value) === JSON.stringify(previous)
+                const same = value === previous
+                  || (projection(key)
+                    ? value?.content === previous?.content
+                    : JSON.stringify(value) === JSON.stringify(previous))
                 if (same) continue
                 app.publish(key, value)
                 current[key] = value
               }
             }
-            timer = setTimeout(refreshSync, 5000)
+            if (!signal.aborted && !runController.signal.aborted) {
+              timer = setTimeout(refreshSync, 5000)
+            }
           } catch (err) {
-            if (!signal.aborted) setSyncError(err?.message || t('failed'))
+            if (!signal.aborted && !runController.signal.aborted) {
+              setSyncError(err?.message || tRef.current('failed'))
+            }
+          } finally {
+            if (syncController === runController) {
+              syncController = null
+              syncInFlight = false
+            }
           }
         }
         syncTriggerRef.current = () => {
           clearTimeout(timer)
+          timer = null
+          if (syncInFlight) {
+            syncController?.abort()
+            syncController = null
+            syncInFlight = false
+          }
           setSyncError('')
           void refreshSync()
         }
@@ -1095,13 +1160,16 @@ window.__ModuleLoader__.load({
           if (!signal.aborted) setStatus(prev => ({ ...prev, phase: 'connect' }))
         })
         return () => {
+          if (appRef.current === app) appRef.current = null
           syncTriggerRef.current = null
+          syncController?.abort()
+          syncController = null
           controller.abort()
           clearTimeout(timer)
           stop?.()
           app.destroy()
         }
-      }, [url, sessionId, sessionTitle, revision, mode, grant, retry, canShare, ctx, remote, item.id, item.title, item.entityId, review, t])
+      }, [url, sessionId, revision, mode, grant, retry, canShare, ctx, remote, item.id])
 
       const blockingError = ['connect', 'auth-required', 'load-error'].includes(phase)
       const dotState = blockingError ? (phase === 'auth-required' ? 'warning' : 'error')
@@ -1266,7 +1334,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setMoreMenuOpen(v => !v),
                 })),
             }),
-            !compact && h(Tooltip, { label: t('close'), side: 'bottom', portal: true },
+            onClose && !compact && h(Tooltip, { label: t('close'), side: 'bottom', portal: true },
               h(Button, {
                 variant: 'ghost', size: 'sm', className: 'sfa-icon-btn',
                 'aria-label': t('close'),

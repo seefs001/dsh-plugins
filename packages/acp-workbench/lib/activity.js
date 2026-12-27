@@ -20,7 +20,7 @@ export function classifyCancelCause(error) {
   if (error.name === 'AbortError') return { cause: 'aborted', reason: null }
   if (error instanceof Error) {
     if (error.message === 'Native request canceled') return { cause: 'aborted', reason: null }
-    if (error.message === 'Native DSH session archived') return { cause: 'archived', reason: null }
+    if (error.message === 'Native DSH session archived' || error.message === 'Native DSH session stopped' || error.message === 'session stopped') return { cause: 'archived', reason: null }
     if (error.message === 'Native DSH agent disposed') return { cause: 'disposed', reason: null }
     if (error.message === 'ACP integration unloaded') return { cause: 'unloaded', reason: null }
   }

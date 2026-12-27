@@ -246,6 +246,10 @@ window.__ModuleLoader__.load({
       let pending = null
       let gen = 0
       function refresh(delivered) {
+        if (listeners.size === 0 && typeof delivered !== 'function') {
+          state = null
+          return
+        }
         gen += 1
         const token = gen
         pending?.abort()
@@ -253,14 +257,20 @@ window.__ModuleLoader__.load({
         pending = controller
         const update = value => {
           if (controller.signal.aborted || token !== gen) return
+          if (listeners.size === 0) {
+            state = null
+            return
+          }
           state = value
           listeners.forEach(fn => fn())
         }
         request('info', sessionId ? { sessionId } : {}, controller.signal).then(value => {
+          if (pending === controller) pending = null
           update(value)
           if (controller.signal.aborted || token !== gen) return
           if (typeof delivered === 'function') delivered(value.items?.[0])
         }, error => {
+          if (pending === controller) pending = null
           if (controller.signal.aborted || token !== gen) return
           update({ error })
         })
@@ -449,7 +459,7 @@ window.__ModuleLoader__.load({
     const Viewer = React.lazy?.(() => require.async('./client.viewer.js').then(mod => ({ default: mod.Viewer })))
 
     return {
-      inject: ['slots', 'locale', 'layout', 'remote', 'remote.commands', 'remote.session', 'theme'],
+      inject: ['slots', 'locale', 'layout', 'remote', 'remote:commands', 'remote:session', 'theme'],
       apply(ctx) {
         const isZh = () => ctx.locale.getSnapshot().active.startsWith('zh')
         const label = () => isZh() ? zh.panelTitle : en.panelTitle
@@ -460,6 +470,15 @@ window.__ModuleLoader__.load({
         let selected = null
         let lastNavSeq = 0
         let openId = 0
+        let openRightTimer = null
+
+        const cancelOpenInRight = () => {
+          if (openRightTimer !== null) {
+            clearTimeout(openRightTimer)
+            openRightTimer = null
+          }
+        }
+        ctx.effect(() => cancelOpenInRight)
 
         const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn) }
         const emitSelected = next => {
@@ -467,6 +486,7 @@ window.__ModuleLoader__.load({
           listeners.forEach(fn => fn())
         }
         const main = target => {
+          cancelOpenInRight()
           emitSelected({ ...target, openId: ++openId })
           ctx.layout.selectPanel(PANEL_ID)
         }
@@ -480,8 +500,10 @@ window.__ModuleLoader__.load({
           }
         }
         const openInRight = params => {
+          cancelOpenInRight()
           if (!side) return false
-          const target = { ...params, openId: ++openId }
+          const runId = ++openId
+          const target = { ...params, openId: runId }
           if (target.sessionId && activeSession(ctx) !== target.sessionId) {
             ctx.get?.('uiWorkspace')?.openSession?.(target.sessionId)
           }
@@ -490,14 +512,17 @@ window.__ModuleLoader__.load({
           if (tryOpenTab(target)) return true
           let tries = 0
           const schedule = () => {
+            openRightTimer = null
+            if (!side || openId !== runId) return
             if (tryOpenTab(target)) return
             tries += 1
-            if (tries < 20) setTimeout(schedule, 40)
+            if (tries < 20) openRightTimer = setTimeout(schedule, 40)
           }
-          setTimeout(schedule, 0)
+          openRightTimer = setTimeout(schedule, 0)
           return true
         }
         const open = params => {
+          cancelOpenInRight()
           const target = { ...params, openId: ++openId }
           const active = activeSession(ctx)
           if (!params.inMain && side && target.sessionId && (!active || active === target.sessionId) && tryOpenTab(target)) {
@@ -507,6 +532,7 @@ window.__ModuleLoader__.load({
         }
         const openSession = sid => {
           if (!sid) return
+          cancelOpenInRight()
           ctx.get?.('uiWorkspace')?.openSession?.(sid)
           ctx.layout.selectPanel(null)
         }
@@ -574,30 +600,38 @@ window.__ModuleLoader__.load({
             feed = next
             if (!feed) return
             let opened = null
-            let turnHadTool = false
+            let turnHadDeliveryTool = false
             const calls = new Set()
             off = feed.subscribe(() => {
               const { change } = feed.getSnapshot()
               if (change.kind === 'replace') {
-                turnHadTool = false
+                turnHadDeliveryTool = false
                 calls.clear()
-                channels.get(sessionId)?.refresh()
+                const existing = channels.get(sessionId)
+                if (existing && !existing.idle()) existing.refresh()
                 return
               }
               if (change.kind !== 'append') return
               for (const { event } of change.entries) {
                 const { type, data } = event
                 if (type === 'tool/call') {
-                  turnHadTool = true
-                  if (DELIVERY_TOOLS.has(data.name)) calls.add(data.callId)
+                  if (DELIVERY_TOOLS.has(data.name)) {
+                    turnHadDeliveryTool = true
+                    calls.add(data.callId)
+                  }
                   continue
                 }
-                if (type === 'tool/ptc-dispatch') turnHadTool = true
+                if (type === 'tool/ptc-dispatch' && DELIVERY_TOOLS.has(data.name)) {
+                  turnHadDeliveryTool = true
+                }
                 const delivery = type === 'tool/ptc-dispatch'
                   ? DELIVERY_TOOLS.has(data.name) && !data.isError
                   : type === 'tool/result' && calls.delete(data.message?.toolCallId) && !data.message?.isError
-                const isToolTurnEnd = type === 'turn/end' && turnHadTool
-                if (type === 'turn/end') turnHadTool = false
+                const isToolTurnEnd = type === 'turn/end' && turnHadDeliveryTool
+                if (type === 'turn/end') {
+                  turnHadDeliveryTool = false
+                  calls.clear()
+                }
                 if (!delivery && !isToolTurnEnd) continue
                 const ch = getChannel(sessionId)
                 ch.refresh(item => {
@@ -697,7 +731,7 @@ window.__ModuleLoader__.load({
                     icon: h(IconRefreshOutlineRegular, { size: 15 }),
                     onClick: onRefresh,
                   })),
-                !compact && h(Tooltip, { label: dict.close, side: 'bottom', portal: true },
+                close && !compact && h(Tooltip, { label: dict.close, side: 'bottom', portal: true },
                   h(Button, {
                     variant: 'ghost', size: 'sm', className: 'sfa-icon-btn',
                     'aria-label': dict.close,
@@ -826,7 +860,7 @@ window.__ModuleLoader__.load({
             id
               ? h(React.Suspense, { fallback: status(dict.opening) },
                 h(Viewer, {
-                  key: [id, item?.updatedAt || '', revision ?? 'live'].join(':'),
+                  key: [id, revision ?? 'live'].join(':'),
                   ctx,
                   item: item || selection,
                   zh: zhNow,
@@ -888,10 +922,6 @@ window.__ModuleLoader__.load({
             key: JSON.stringify(target),
             target,
             renderFactorySlot,
-            close: () => {
-              emitSelected(null)
-              ctx.layout.selectPanel(null)
-            },
           })
         }
 
@@ -975,7 +1005,8 @@ window.__ModuleLoader__.load({
 .sfa-hub-controls{display:flex;flex-direction:column;gap:10px}
 .sfa-scope-tabs{width:100%}
 .sfa-search-row{display:flex;align-items:center;gap:6px;min-width:0}
-.sfa-search-input{flex:1;min-width:0}
+.sfa-search-input{flex:1;min-width:0;padding:0 12px}
+.sfa-search-input input{min-width:0;padding-inline:2px 6px;text-overflow:ellipsis}
 .sfa-banner{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);font-size:12px;line-height:18px}
 .sfa-banner[data-tone='warning']{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 28%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 7%,var(--dsw-alias-card-fill))}
 .sfa-banner[data-tone='info']{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 6%,var(--dsw-alias-card-fill))}
@@ -1015,8 +1046,8 @@ window.__ModuleLoader__.load({
 .sfa-empty-box p{margin:0;max-width:420px}
 .sfa-empty-mark{display:grid;place-items:center;width:48px;height:48px;border-radius:var(--dsw-radius-lg);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-tertiary)}
 .sfa-empty-link{display:inline-flex;align-items:center;gap:4px;padding:5px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);font-size:12px;text-decoration:none;transition:background-color 120ms ease,color 120ms ease}
-@media(max-width:600px){.sfa-header{padding:0 10px}}
-@media(pointer:coarse){.sfa-search-input input{font-size:16px}.sfa-card-hit{min-height:44px}.sfa-rev-pill,.sfa-meta-chip{padding:4px 9px}}
+@media(max-width:600px){.sfa-header{padding:0 10px}.sfa-hub-scroll{padding:12px}.sfa-card{padding:10px 12px;gap:10px}.sfa-card-open{display:none}}
+@media(pointer:coarse){.sfa-search-input{min-height:40px;padding:0 12px}.sfa-search-input input{font-size:16px}.sfa-card-hit{min-height:44px}.sfa-rev-pill,.sfa-meta-chip{padding:4px 9px}}
 @media(prefers-reduced-motion:reduce){.sfa-card,.sfa-card-open,.sfa-icon-link,.sfa-meta-chip,.sfa-rev-pill,.sfa-direct-open,.sfa-turn-toggle,.sfa-empty-link{transition:none}}
 ` },
     },
