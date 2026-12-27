@@ -28,8 +28,116 @@ const MAX_REVIEW_COMMENT_BYTES = 8 * 1024
 const MAX_RELEASE_BODY_BYTES = 64 * 1024
 const MAX_RECURSIVE_TREE_ENTRIES = 4000
 const MAX_CODE_SEARCH_PATHS = 20
+const MAX_WATCH_FAILING_CHECKS = 20
+const MAX_WATCH_COMMENT_EXCERPT = 600
+const RUN_ID_URL_RE = /\/actions\/runs\/(\d+)/
 
 const VALID_OWNER_SEGMENT = /^[A-Za-z0-9._-]+$/
+const VALID_GH_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\[bot\])?$/
+
+const PR_WATCH_SNAPSHOT_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) {
+      number
+      url
+      title
+      state
+      isDraft
+      headRefName
+      baseRefName
+      headRefOid
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      updatedAt
+      author {
+        login
+        __typename
+      }
+      commits(last: 5) {
+        nodes {
+          commit {
+            oid
+            committedDate
+            author {
+              user { login }
+              email
+            }
+            committer {
+              user { login }
+            }
+            statusCheckRollup {
+              state
+              contexts(last: 50) {
+                nodes {
+                  __typename
+                  ... on CheckRun {
+                    databaseId
+                    name
+                    conclusion
+                    status
+                    detailsUrl
+                    checkSuite {
+                      app { slug }
+                      workflowRun { databaseId }
+                    }
+                  }
+                  ... on StatusContext {
+                    id
+                    context
+                    state
+                    targetUrl
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      comments(last: 20) {
+        nodes {
+          id
+          author {
+            login
+            __typename
+          }
+          body
+          createdAt
+          url
+        }
+      }
+      reviews(last: 20) {
+        nodes {
+          id
+          author {
+            login
+            __typename
+          }
+          state
+          body
+          submittedAt
+          createdAt
+          url
+          comments(last: 10) {
+            nodes {
+              id
+              author {
+                login
+                __typename
+              }
+              body
+              createdAt
+              url
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`
 
 function hasControlChar(value) {
   for (let i = 0; i < value.length; i++) {
@@ -926,4 +1034,249 @@ export async function searchGitHubRepoCode(target, pattern, subPath = '', signal
     if (paths.length >= MAX_CODE_SEARCH_PATHS) break
   }
   return paths
+}
+
+function parseIsoMs(raw) {
+  if (typeof raw !== 'string' || !raw) return 0
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function cleanExcerpt(text, maxLen = MAX_WATCH_COMMENT_EXCERPT) {
+  if (typeof text !== 'string') return ''
+  const normalized = text.replace(/\r\n?/g, '\n').trim()
+  if (normalized.length <= maxLen) return normalized
+  return normalized.slice(0, maxLen)
+}
+
+function classifyWatchCheckRun(node) {
+  const status = String(node?.status ?? '').toUpperCase()
+  const conclusion = String(node?.conclusion ?? '').toUpperCase()
+  if (status && status !== 'COMPLETED') return 'pending'
+  if (!conclusion) return 'pending'
+  if (conclusion === 'SUCCESS' || conclusion === 'NEUTRAL' || conclusion === 'SKIPPED') return 'passed'
+  return 'failed'
+}
+
+function classifyWatchStatusContext(node) {
+  const state = String(node?.state ?? '').toUpperCase()
+  if (state === 'SUCCESS') return 'passed'
+  if (state === 'PENDING' || state === 'EXPECTED' || !state) return 'pending'
+  return 'failed'
+}
+
+function extractWorkflowRunId(node) {
+  const direct = node?.checkSuite?.workflowRun?.databaseId
+  if (Number.isSafeInteger(direct) && direct > 0) return direct
+  const url = typeof node?.detailsUrl === 'string' ? node.detailsUrl : ''
+  const match = RUN_ID_URL_RE.exec(url)
+  if (!match) return null
+  const parsed = Number.parseInt(match[1], 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+function normalizeCheckRollup(rollup) {
+  const rawState = typeof rollup?.state === 'string' ? rollup.state.toUpperCase() : 'NONE'
+  const validStates = new Set(['PENDING', 'SUCCESS', 'FAILURE', 'ERROR', 'EXPECTED', 'NONE'])
+  const rollupState = validStates.has(rawState) ? rawState : 'NONE'
+  const nodes = Array.isArray(rollup?.contexts?.nodes) ? rollup.contexts.nodes : []
+  let passed = 0
+  let failed = 0
+  let pending = 0
+  const failing = []
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object') continue
+    if (node.__typename === 'CheckRun') {
+      const bucket = classifyWatchCheckRun(node)
+      if (bucket === 'passed') passed += 1
+      else if (bucket === 'pending') pending += 1
+      else {
+        failed += 1
+        if (failing.length < MAX_WATCH_FAILING_CHECKS) {
+          failing.push({
+            kind: 'check',
+            id: Number.isSafeInteger(node.databaseId) ? node.databaseId : null,
+            runId: extractWorkflowRunId(node),
+            name: String(node.name ?? ''),
+            conclusion: typeof node.conclusion === 'string' ? node.conclusion : null,
+            detailsUrl: typeof node.detailsUrl === 'string' ? node.detailsUrl : null,
+            appSlug: typeof node.checkSuite?.app?.slug === 'string' ? node.checkSuite.app.slug : null,
+          })
+        }
+      }
+    } else if (node.__typename === 'StatusContext') {
+      const bucket = classifyWatchStatusContext(node)
+      if (bucket === 'passed') passed += 1
+      else if (bucket === 'pending') pending += 1
+      else {
+        failed += 1
+        if (failing.length < MAX_WATCH_FAILING_CHECKS) {
+          failing.push({
+            kind: 'status',
+            id: null,
+            runId: null,
+            name: String(node.context ?? ''),
+            conclusion: typeof node.state === 'string' ? node.state : null,
+            detailsUrl: typeof node.targetUrl === 'string' ? node.targetUrl : null,
+            appSlug: null,
+          })
+        }
+      }
+    }
+  }
+  const total = passed + failed + pending
+  const terminalRollup = rollupState === 'SUCCESS' || rollupState === 'FAILURE' || rollupState === 'ERROR'
+  const pendingRollup = rollupState === 'PENDING' || rollupState === 'EXPECTED'
+  const terminal = total > 0
+    ? (pending === 0 && !pendingRollup)
+    : terminalRollup
+  return {
+    rollupState,
+    terminal,
+    total,
+    passed,
+    failed,
+    pending,
+    failing,
+  }
+}
+
+export async function fetchGitHubViewerLogin(host = 'github.com', signal, options = {}) {
+  const allowedHosts = options.allowedHosts ?? normalizeHosts()
+  const cleanHost = typeof host === 'string' ? host.trim().toLowerCase() : 'github.com'
+  if (!cleanHost || !allowedHosts.has(cleanHost)) {
+    throw new Error(`Disallowed GitHub host: ${String(host ?? '')}`)
+  }
+  const stdout = await runGh(['api', 'user', '--hostname', cleanHost, '--jq', '.login'], signal)
+  const login = stdout.trim()
+  if (!login || hasControlChar(login) || !VALID_GH_LOGIN_RE.test(login)) {
+    throw new Error(`Unable to determine GitHub viewer login for ${cleanHost}.`)
+  }
+  return { host: cleanHost, login }
+}
+
+export async function fetchGitHubPrWatchSnapshot(target, prNumber, signal, options = {}) {
+  const validated = resolveTarget(target, options)
+  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+    throw new Error('Pull request number must be a positive integer.')
+  }
+  const payload = await runGhGraphqlTolerant([
+    'api', 'graphql',
+    '--hostname', validated.host,
+    '-f', `query=${PR_WATCH_SNAPSHOT_QUERY}`,
+    '-F', `owner=${validated.owner}`,
+    '-F', `name=${validated.repo}`,
+    '-F', `number=${prNumber}`,
+  ], signal)
+  const pr = payload?.data?.repository?.pullRequest
+  if (!pr) {
+    const gqlErr = Array.isArray(payload?.errors) && payload.errors[0]?.message
+      ? payload.errors[0].message
+      : `Pull request #${prNumber} not found.`
+    throw new Error(gqlErr)
+  }
+  const commitNodes = Array.isArray(pr.commits?.nodes) ? pr.commits.nodes : []
+  const recentCommits = []
+  let lastRollup = null
+  for (const wrapper of commitNodes) {
+    const commit = wrapper?.commit
+    if (!commit || typeof commit !== 'object') continue
+    if (commit.statusCheckRollup) lastRollup = commit.statusCheckRollup
+    recentCommits.push({
+      oid: typeof commit.oid === 'string' ? commit.oid : '',
+      committedAtMs: parseIsoMs(commit.committedDate),
+      authorLogin: typeof commit.author?.user?.login === 'string' ? commit.author.user.login : null,
+      committerLogin: typeof commit.committer?.user?.login === 'string' ? commit.committer.user.login : null,
+      authorEmail: typeof commit.author?.email === 'string' ? commit.author.email : null,
+    })
+  }
+  const latestCommit = recentCommits[recentCommits.length - 1]
+  const headSha = typeof pr.headRefOid === 'string' && pr.headRefOid
+    ? pr.headRefOid
+    : (latestCommit?.oid || '')
+
+  const seenComments = new Set()
+  const comments = []
+  const pushComment = item => {
+    if (!item?.id || seenComments.has(item.id)) return
+    seenComments.add(item.id)
+    comments.push(item)
+  }
+
+  for (const node of Array.isArray(pr.comments?.nodes) ? pr.comments.nodes : []) {
+    if (!node?.id) continue
+    pushComment({
+      id: String(node.id),
+      kind: 'issue_comment',
+      authorLogin: typeof node.author?.login === 'string' ? node.author.login : '',
+      authorTypename: typeof node.author?.__typename === 'string' ? node.author.__typename : 'User',
+      bodyExcerpt: cleanExcerpt(node.body),
+      createdAtMs: parseIsoMs(node.createdAt),
+      url: typeof node.url === 'string' ? node.url : null,
+    })
+  }
+
+  for (const rev of Array.isArray(pr.reviews?.nodes) ? pr.reviews.nodes : []) {
+    if (!rev?.id) continue
+    const reviewState = typeof rev.state === 'string' ? rev.state : undefined
+    const bodyExcerpt = cleanExcerpt(rev.body)
+    if (bodyExcerpt || (reviewState && reviewState !== 'COMMENTED' && reviewState !== 'PENDING')) {
+      pushComment({
+        id: String(rev.id),
+        kind: 'review',
+        authorLogin: typeof rev.author?.login === 'string' ? rev.author.login : '',
+        authorTypename: typeof rev.author?.__typename === 'string' ? rev.author.__typename : 'User',
+        ...(reviewState ? { state: reviewState } : {}),
+        bodyExcerpt,
+        createdAtMs: parseIsoMs(rev.submittedAt || rev.createdAt),
+        url: typeof rev.url === 'string' ? rev.url : null,
+      })
+    }
+    for (const rc of Array.isArray(rev.comments?.nodes) ? rev.comments.nodes : []) {
+      if (!rc?.id) continue
+      pushComment({
+        id: String(rc.id),
+        kind: 'review_comment',
+        authorLogin: typeof rc.author?.login === 'string' ? rc.author.login : '',
+        authorTypename: typeof rc.author?.__typename === 'string' ? rc.author.__typename : 'User',
+        bodyExcerpt: cleanExcerpt(rc.body),
+        createdAtMs: parseIsoMs(rc.createdAt),
+        url: typeof rc.url === 'string' ? rc.url : null,
+      })
+    }
+  }
+  comments.sort((a, b) => a.createdAtMs - b.createdAtMs)
+
+  const prState = pr.state === 'MERGED' || pr.state === 'CLOSED' ? pr.state : 'OPEN'
+  const mergeable = pr.mergeable === 'MERGEABLE' || pr.mergeable === 'CONFLICTING' ? pr.mergeable : 'UNKNOWN'
+  const reviewDecision = pr.reviewDecision === 'APPROVED' || pr.reviewDecision === 'CHANGES_REQUESTED' || pr.reviewDecision === 'REVIEW_REQUIRED'
+    ? pr.reviewDecision
+    : null
+
+  return {
+    host: validated.host,
+    repo: typeof payload?.data?.repository?.nameWithOwner === 'string'
+      ? payload.data.repository.nameWithOwner
+      : validated.fullName,
+    number: Number.isInteger(pr.number) ? pr.number : prNumber,
+    url: typeof pr.url === 'string' ? pr.url : `${validated.url}/pull/${prNumber}`,
+    title: typeof pr.title === 'string' ? pr.title : '',
+    state: prState,
+    isDraft: pr.isDraft === true,
+    headRefName: typeof pr.headRefName === 'string' ? pr.headRefName : '',
+    baseRefName: typeof pr.baseRefName === 'string' ? pr.baseRefName : '',
+    headSha,
+    mergeable,
+    mergeStateStatus: typeof pr.mergeStateStatus === 'string' ? pr.mergeStateStatus : 'UNKNOWN',
+    reviewDecision,
+    author: {
+      login: typeof pr.author?.login === 'string' ? pr.author.login : '',
+      typename: typeof pr.author?.__typename === 'string' ? pr.author.__typename : 'User',
+    },
+    updatedAtMs: parseIsoMs(pr.updatedAt),
+    recentCommits,
+    checks: normalizeCheckRollup(lastRollup),
+    comments,
+    fetchedAtMs: Date.now(),
+  }
 }

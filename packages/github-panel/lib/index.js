@@ -36,11 +36,20 @@ import {
   fetchGitHubPrDiff,
   fetchGitHubPrList,
   fetchGitHubPrReviews,
+  fetchGitHubPrWatchSnapshot,
   fetchGitHubReleaseByTag,
   fetchGitHubReleases,
   fetchGitHubRepoTree,
+  fetchGitHubViewerLogin,
   searchGitHubRepoCode,
 } from './github-extra.js'
+import {
+  commentPr,
+  mergePr,
+  normalizeExpectedAccountByHost,
+  rerunFailedChecks,
+  submitPrReview,
+} from './github-write.js'
 import {
   classifyGhError,
   detectGitHubRepo,
@@ -80,6 +89,9 @@ export const GH_AUTH_RETRY_PATH = '/github-panel/gh-auth/retry'
 export const GH_AUTH_MOUNT_ID = 'gh-auth'
 export const GITHUB_REF_SOURCE_KIND = 'github-reference'
 export const GITHUB_FETCH_TOOL = 'github_fetch'
+export const GITHUB_PANEL_BRIDGE_KEY = Symbol.for('dsh-plugins.github-panel.v1')
+
+const VIEWER_LOGIN_TTL_MS = 10 * 60_000
 
 const DSH_FS_EVENTS_PATH = '/dsh-fs/events'
 const GH_AUTH_HEARTBEAT_MS = 25_000
@@ -462,6 +474,8 @@ function buildKnownItemsMap(overview, mentions, extraItem = null) {
 
 export function apply(ctx, config = {}) {
   let allowedHosts = normalizeHosts(config?.hosts)
+  let enableWriteActions = config?.enableWriteActions !== false
+  let expectedAccountByHost = normalizeExpectedAccountByHost(config?.expectedAccountByHost)
   const autoFetch = config?.autoFetch === true
   const lifetime = new AbortController()
   const detectCache = new TtlCache(MAX_CACHE_ENTRIES)
@@ -471,6 +485,7 @@ export function apply(ctx, config = {}) {
   const prDetailCache = new TtlCache(MAX_CACHE_ENTRIES)
   const issueDetailCache = new TtlCache(MAX_CACHE_ENTRIES)
   const currentPrCache = new TtlCache(MAX_CACHE_ENTRIES)
+  const viewerLoginCache = new TtlCache(32)
   const extractCache = new Map()
   const sessionMentionsView = new Map()
   const sessionViewsHydrated = new Map()
@@ -538,6 +553,7 @@ export function apply(ctx, config = {}) {
     prDetailCache.clear()
     issueDetailCache.clear()
     currentPrCache.clear()
+    viewerLoginCache.clear()
     extractCache.clear()
     sessionMentionsView.clear()
     sessionViewsHydrated.clear()
@@ -1178,6 +1194,147 @@ export function apply(ctx, config = {}) {
     ghAuthMonitor.dispose()
   }, 'github-panel: dispose gh auth monitor')
 
+  function resolveBridgeAuthState() {
+    const snap = ghAuthMonitor.getSnapshot()
+    if (!snap) return 'unknown'
+    if (snap.phase === 'cooldown' || snap.cooldown?.active) return 'cooldown'
+    if (snap.lastOutcome?.status === 'aborted' && (Date.now() - (snap.lastOutcome.finishedAt ?? 0)) <= 60_000) {
+      return 'cancelled'
+    }
+    return 'ready'
+  }
+
+  function combineBridgeSignal(signal) {
+    return signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal
+  }
+
+  async function bridgeGetViewerLogin({ host = 'github.com', force = false, signal } = {}) {
+    const cleanHost = typeof host === 'string' && host.trim() ? host.trim().toLowerCase() : 'github.com'
+    if (!allowedHosts.has(cleanHost)) {
+      return { ok: false, code: 'disallowed_host', message: `Host "${cleanHost}" is not in allowedHosts.` }
+    }
+    if (resolveBridgeAuthState() === 'cooldown') {
+      const snap = ghAuthMonitor.getSnapshot()
+      const retryAfterMs = Math.max(0, (snap?.cooldown?.untilMs ?? 0) - Date.now())
+      return { ok: false, code: 'cooldown', retryAfterMs, message: '1Password authorization is cooling down.' }
+    }
+    try {
+      const combined = combineBridgeSignal(signal)
+      const result = await viewerLoginCache.load(
+        cleanHost,
+        VIEWER_LOGIN_TTL_MS,
+        Boolean(force),
+        () => runWithGhContext(
+          { caller: 'dsh-github-panel (bridge viewer)', manual: Boolean(force) },
+          () => fetchGitHubViewerLogin(cleanHost, combined, { allowedHosts }),
+        ),
+        combined,
+      )
+      return { ok: true, host: result.host, login: result.login }
+    } catch (error) {
+      const failure = classifyGhError(error, cleanHost)
+      return {
+        ok: false,
+        code: failure.authState === 'cooldown' ? 'cooldown' : (failure.authState === 'unauthenticated' ? 'unauthenticated' : 'failed'),
+        ...(typeof failure.cooldownSeconds === 'number' ? { retryAfterMs: failure.cooldownSeconds * 1000 } : {}),
+        message: failure.message,
+      }
+    }
+  }
+
+  async function bridgeFetchPrWatchSnapshot({ host = 'github.com', owner, repo, number, signal } = {}) {
+    const target = validateRepoTarget(host || 'github.com', owner, repo, allowedHosts)
+    if (!target) {
+      return { ok: false, code: 'disallowed_target', message: `Repository ${String(owner ?? '')}/${String(repo ?? '')} on host ${String(host ?? '')} is not allowed.` }
+    }
+    if (!Number.isInteger(number) || number <= 0) {
+      return { ok: false, code: 'invalid_number', message: 'Pull request number must be a positive integer.' }
+    }
+    if (resolveBridgeAuthState() === 'cooldown') {
+      const snap = ghAuthMonitor.getSnapshot()
+      const retryAfterMs = Math.max(0, (snap?.cooldown?.untilMs ?? 0) - Date.now())
+      return { ok: false, code: 'cooldown', retryAfterMs, message: '1Password authorization is cooling down.' }
+    }
+    try {
+      const combined = combineBridgeSignal(signal)
+      const snapshot = await runWithGhContext(
+        { caller: 'dsh-github-panel (pr-watch)', repo: target.fullName, manual: false },
+        () => fetchGitHubPrWatchSnapshot(target, number, combined, { allowedHosts }),
+      )
+      return { ok: true, snapshot }
+    } catch (error) {
+      const failure = classifyGhError(error, target.host)
+      return {
+        ok: false,
+        code: failure.authState === 'cooldown'
+          ? 'cooldown'
+          : (failure.authState === 'rate-limited'
+              ? 'rate_limited'
+              : (failure.authState === 'unauthenticated'
+                  ? 'unauthenticated'
+                  : (failure.authState === 'not-found' ? 'not_found' : 'failed'))),
+        ...(typeof failure.cooldownSeconds === 'number' ? { retryAfterMs: failure.cooldownSeconds * 1000 } : {}),
+        message: failure.message,
+      }
+    }
+  }
+
+  function makeWriteRuntime() {
+    return {
+      enableWriteActions,
+      allowedHosts,
+      expectedAccountByHost,
+      getViewerLogin: bridgeGetViewerLogin,
+    }
+  }
+
+  async function runBridgeWrite(actionName, params, fn) {
+    if (resolveBridgeAuthState() === 'cooldown') {
+      const snap = ghAuthMonitor.getSnapshot()
+      const retryAfterMs = Math.max(0, (snap?.cooldown?.untilMs ?? 0) - Date.now())
+      return {
+        ok: false,
+        status: 503,
+        code: 'cooldown',
+        unknown: false,
+        retryAfterMs,
+        message: '1Password authorization is cooling down.',
+      }
+    }
+    const repoLabel = params?.owner && params?.repo ? `${params.owner}/${params.repo}` : ''
+    const combined = combineBridgeSignal(params?.signal)
+    return await runWithGhContext(
+      { caller: `dsh-github-panel (${actionName})`, repo: repoLabel, manual: true },
+      () => fn({ ...params, signal: combined }, makeWriteRuntime()),
+    )
+  }
+
+  const githubPanelBridge = Object.freeze({
+    version: 1,
+    capabilities() {
+      return {
+        read: true,
+        write: enableWriteActions === true,
+        allowedHosts: [...allowedHosts],
+        expectedAccountByHost: { ...expectedAccountByHost },
+        authState: resolveBridgeAuthState(),
+      }
+    },
+    getViewerLogin: bridgeGetViewerLogin,
+    fetchPrWatchSnapshot: bridgeFetchPrWatchSnapshot,
+    commentPr: params => runBridgeWrite('pr_comment', params, commentPr),
+    submitPrReview: params => runBridgeWrite('pr_review', params, submitPrReview),
+    mergePr: params => runBridgeWrite('pr_merge', params, mergePr),
+    rerunFailedChecks: params => runBridgeWrite('pr_rerun_checks', params, rerunFailedChecks),
+  })
+
+  globalThis[GITHUB_PANEL_BRIDGE_KEY] = githubPanelBridge
+  ctx.effect(() => () => {
+    if (globalThis[GITHUB_PANEL_BRIDGE_KEY] === githubPanelBridge) {
+      delete globalThis[GITHUB_PANEL_BRIDGE_KEY]
+    }
+  }, 'github-panel: bridge service')
+
   ctx.inject(['webServer'], scope => {
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
@@ -1514,7 +1671,14 @@ export function apply(ctx, config = {}) {
       handler: async (req, res, peer) => {
         if (!requireOwner(res, peer)) return
         if (req.method === 'GET') {
-          sendJson(res, 200, { ok: true, value: { hosts: [...allowedHosts] } })
+          sendJson(res, 200, {
+            ok: true,
+            value: {
+              hosts: [...allowedHosts],
+              enableWriteActions,
+              expectedAccountByHost: { ...expectedAccountByHost },
+            },
+          })
           return
         }
         if (req.method !== 'POST') {
@@ -1524,14 +1688,27 @@ export function apply(ctx, config = {}) {
         }
         try {
           const body = await readJsonBody(req)
-          const nextSet = normalizeHosts(body.hosts)
+          const nextSet = body.hosts !== undefined ? normalizeHosts(body.hosts) : allowedHosts
           const nextHosts = [...nextSet]
+          const nextEnableWrite = typeof body.enableWriteActions === 'boolean'
+            ? body.enableWriteActions
+            : enableWriteActions
+          const nextExpectedByHost = body.expectedAccountByHost !== undefined
+            ? normalizeExpectedAccountByHost(body.expectedAccountByHost)
+            : expectedAccountByHost
           const entry = ctx.fiber?.entry
           const editor = ctx.get('configEditor')
           if (entry && editor) {
-            await editor.edit(entry, current => ({ ...current, hosts: nextHosts }))
+            await editor.edit(entry, current => ({
+              ...current,
+              hosts: nextHosts,
+              enableWriteActions: nextEnableWrite,
+              expectedAccountByHost: nextExpectedByHost,
+            }))
           }
           allowedHosts = nextSet
+          enableWriteActions = nextEnableWrite
+          expectedAccountByHost = nextExpectedByHost
           detectCache.clear()
           overviewCache.clear()
           mentionsCache.clear()
@@ -1539,10 +1716,18 @@ export function apply(ctx, config = {}) {
           prDetailCache.clear()
           issueDetailCache.clear()
           currentPrCache.clear()
+          viewerLoginCache.clear()
           extractCache.clear()
           sessionViewsHydrated.clear()
           materializer.clear()
-          sendJson(res, 200, { ok: true, value: { hosts: nextHosts } })
+          sendJson(res, 200, {
+            ok: true,
+            value: {
+              hosts: nextHosts,
+              enableWriteActions: nextEnableWrite,
+              expectedAccountByHost: { ...nextExpectedByHost },
+            },
+          })
         } catch (error) {
           sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : String(error) })
         }
