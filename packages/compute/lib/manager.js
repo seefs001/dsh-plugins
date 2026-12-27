@@ -111,18 +111,59 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
   const provider = direct ? 'agent37' : process.env.DSH_COMPUTE_PROVIDER ?? 'agent37'
 
   const instances = new Map()
+  const connectingInstances = new Map()
+  const destroyingInstances = new Set()
+  const destroyVersions = new Map()
   const hostRegs = new Map()
   const unsharedManual = new Set()
   const sessionLinks = new Map()
   const detachedSessions = new WeakSet()
   const busySessions = new Set()
   const busyInstances = new Map()
+  const activeOps = new Map()
   const disposed = new WeakSet()
   let closed = false
   let client
   let clientKey
   let epoch = 0
   let syncPromise = null
+
+  function awaitWithSignal(promise, signal) {
+    if (!signal) return promise
+    if (signal.aborted) return Promise.reject(new InputError('操作已取消。'))
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(new InputError('操作已取消。'))
+      signal.addEventListener('abort', onAbort, { once: true })
+      promise.then(
+        value => { signal.removeEventListener('abort', onAbort); resolve(value) },
+        error => { signal.removeEventListener('abort', onAbort); reject(error) },
+      )
+    })
+  }
+
+  function bumpDestroyVersion(instanceId) {
+    destroyVersions.set(instanceId, (destroyVersions.get(instanceId) ?? 0) + 1)
+  }
+
+  function trackOp(sessionId, controller) {
+    if (!sessionId) return () => {}
+    let set = activeOps.get(sessionId)
+    if (!set) {
+      set = new Set()
+      activeOps.set(sessionId, set)
+    }
+    set.add(controller)
+    return () => {
+      set.delete(controller)
+      if (set.size === 0) activeOps.delete(sessionId)
+    }
+  }
+
+  function abortActiveOps(sessionId) {
+    const set = activeOps.get(sessionId)
+    if (!set) return
+    for (const ctrl of set) ctrl.abort()
+  }
 
   function validCwd(value) {
     return typeof value === 'string' && value.startsWith('/') && !/[\0\r\n]/.test(value) ? value : null
@@ -173,30 +214,53 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
   }
 
   async function connectOrGetInstance(instanceId, signal) {
+    requireInput(!destroyingInstances.has(instanceId) && busyInstances.get(instanceId)?.label !== 'destroy', '该实例正在销毁，无法连接。', { code: 'instance_destroying', status: 409 })
     const existing = instances.get(instanceId)
     if (existing) return existing
-    const apiKey = await credential()
-    requireInput(apiKey, 'Host 未配置 ' + keyName + '。')
-    const runEpoch = epoch
-    const check = () => requireInput(!closed && !signal?.aborted && epoch === runEpoch, '操作已取消。')
-    const sdk = await ensureClient(apiKey, check)
-    const remote = await sdk.connect(instanceId)
-    check()
-    requireInput(remote.id && remote.id === instanceId, '实例 ID 不匹配。')
-    const raced = instances.get(remote.id)
-    if (raced) return raced
-    const { id, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
-    const created = {
-      id,
-      provider: placed,
-      cwd: null,
-      remote,
-      setup: { daemon: { state: 'idle' }, agent: { state: 'idle' } },
-      info: { id, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
-      ...(hostRegs.has(id) && { host: hostRegs.get(id) }),
+    const inflight = connectingInstances.get(instanceId)
+    if (inflight) {
+      const connected = await awaitWithSignal(inflight, signal)
+      requireInput(!closed && !signal?.aborted && !destroyingInstances.has(instanceId), '操作已取消。')
+      return connected
     }
-    instances.set(id, created)
-    return created
+    const runEpoch = epoch
+    const startDestroyVer = destroyVersions.get(instanceId) ?? 0
+    const pending = (async () => {
+      const apiKey = await credential()
+      requireInput(apiKey, 'Host 未配置 ' + keyName + '。')
+      const guard = () => requireInput(
+        !closed && epoch === runEpoch && !destroyingInstances.has(instanceId)
+          && (destroyVersions.get(instanceId) ?? 0) === startDestroyVer,
+        '操作已取消。',
+      )
+      guard()
+      const sdk = await ensureClient(apiKey, guard)
+      const remote = await sdk.connect(instanceId)
+      guard()
+      requireInput(remote.id && remote.id === instanceId, '实例 ID 不匹配。')
+      const raced = instances.get(remote.id)
+      if (raced) return raced
+      const { id, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
+      const created = {
+        id,
+        provider: placed,
+        cwd: null,
+        remote,
+        setup: { daemon: { state: 'idle' }, agent: { state: 'idle' } },
+        info: { id, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
+        ...(hostRegs.has(id) && { host: hostRegs.get(id) }),
+      }
+      instances.set(id, created)
+      return created
+    })()
+    connectingInstances.set(instanceId, pending)
+    try {
+      return await awaitWithSignal(pending, signal)
+    } finally {
+      if (connectingInstances.get(instanceId) === pending) {
+        connectingInstances.delete(instanceId)
+      }
+    }
   }
 
   function ensureLazyHost(instanceId) {
@@ -315,6 +379,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
   }
 
   function removeInstance(instanceId) {
+    bumpDestroyVersion(instanceId)
     unregisterHost(instanceId)
     unsharedManual.delete(instanceId)
     const inst = instances.get(instanceId)
@@ -327,13 +392,39 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     }
   }
 
+  function cancelSessionById(sessionId) {
+    if (!sessionId) return
+    abortActiveOps(sessionId)
+  }
+
   function disposeSession(session) {
     disposed.add(session)
     sessionLinks.delete(session)
+    const sid = session?.id ?? session?.header?.id
+    if (sid) abortActiveOps(sid)
+  }
+
+  function disposeSessionById(sessionId) {
+    if (!sessionId) return
+    abortActiveOps(sessionId)
+    for (const session of sessionLinks.keys()) {
+      if ((session?.id ?? session?.header?.id) === sessionId) {
+        disposed.add(session)
+        sessionLinks.delete(session)
+      }
+    }
+    for (const session of busySessions) {
+      if ((session?.id ?? session?.header?.id) === sessionId) {
+        disposed.add(session)
+      }
+    }
   }
 
   async function ensureClient(apiKey, check) {
     if (clientKey && clientKey !== apiKey) {
+      if (busyInstances.size > 0) {
+        throw new InputError('有实例操作正在执行，暂无法切换凭据，请稍后再试。', { code: 'instance_busy', status: 409 })
+      }
       epoch++
       client = undefined
       clientKey = undefined
@@ -440,6 +531,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
 
       if (action === 'list') {
         const listed = await sdk.list()
+        check()
         reconcileHosts(listed)
         return {
           backend,
@@ -455,16 +547,22 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       if (action === 'destroy') {
         requireInput(VALID_ID_RE.test(id), '实例 ID 无效。')
         return await withInstanceLock(id, 'destroy', async () => {
-          let alreadyGone = false
+          destroyingInstances.add(id)
+          bumpDestroyVersion(id)
           try {
-            await sdk.destroy(id)
-          } catch (err) {
-            const status = err?.status ?? /^Agent37 API error \((\d{3})\) on /.exec(err?.message)?.[1]
-            if (String(status) !== '404') throw err
-            alreadyGone = true
+            let alreadyGone = false
+            try {
+              await sdk.destroy(id)
+            } catch (err) {
+              const status = err?.status ?? /^Agent37 API error \((\d{3})\) on /.exec(err?.message)?.[1]
+              if (String(status) !== '404') throw err
+              alreadyGone = true
+            }
+            removeInstance(id)
+            return { destroyed: id, ...(alreadyGone && { alreadyGone: true }) }
+          } finally {
+            destroyingInstances.delete(id)
           }
-          removeInstance(id)
-          return { destroyed: id, ...(alreadyGone && { alreadyGone: true }) }
         })
       }
 
@@ -492,7 +590,8 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
             return await finishProvision(targetInst)
           })
         }
-        const remote = await sdk.create(false)
+        const remote = await sdk.create({})
+        check()
         requireInput(remote.id, '创建未返回有效实例 ID，请刷新实例列表核对。')
         const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
         const targetInst = {
@@ -504,6 +603,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
           info: { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
         }
         return await withInstanceLock(targetInst.id, 'provision', async () => {
+          check()
           instances.set(targetInst.id, targetInst)
           return await finishProvision(targetInst)
         })
@@ -572,15 +672,39 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     const mode = linked?.link.mode ?? 'shell'
 
     requireInput(!busySessions.has(session), '此会话有远端操作正在进行。')
+    const opAbort = new AbortController()
+    const onParentAbort = () => opAbort.abort()
+    if (signal?.aborted) opAbort.abort()
+    else signal?.addEventListener?.('abort', onParentAbort, { once: true })
+    const untrackOp = trackOp(session.id, opAbort)
+    const opSignal = opAbort.signal
+    const cleanupOp = () => {
+      untrackOp()
+      signal?.removeEventListener?.('abort', onParentAbort)
+    }
+
     const runEpoch = epoch
-    const check = () => requireInput(!closed && !signal?.aborted && !disposed.has(session) && epoch === runEpoch, '操作已取消。')
-    check()
+    const check = () => requireInput(!closed && !opSignal.aborted && !disposed.has(session) && epoch === runEpoch, '操作已取消。')
+    try {
+      check()
+    } catch (error) {
+      cleanupOp()
+      throw error
+    }
 
     if (action === 'provision') {
-      return runGlobal(args, signal)
+      busySessions.add(session)
+      try {
+        return await runGlobal(args, opSignal)
+      } finally {
+        busySessions.delete(session)
+        cleanupOp()
+        if (disposed.has(session)) sessionLinks.delete(session)
+      }
     }
 
     if (action === 'mode') {
+      cleanupOp()
       requireInput(!isTool, '工具无权修改访问模式。')
       requireInput(instance, '尚未绑定实例。')
       requireInput(modes.includes(args.mode), '无效的模式，仅支持 files、shell、agent。')
@@ -589,6 +713,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     }
 
     if (action === 'detach') {
+      cleanupOp()
       const detachedId = instance?.id ?? null
       sessionLinks.delete(session)
       detachedSessions.add(session)
@@ -596,37 +721,46 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     }
 
     if (action === 'unshare') {
-      const targetId = id || instance?.id
-      requireInput(targetId && hostRegs.has(targetId), '该实例未共享为执行主机。')
-      return await withInstanceLock(targetId, 'unshare', async () => {
-        requireInput(hostRegs.has(targetId), '该实例未共享为执行主机。')
-        unsharedManual.add(targetId)
-        unregisterHost(targetId)
-        return { unshared: targetId }
-      })
+      try {
+        const targetId = id || instance?.id
+        requireInput(targetId && hostRegs.has(targetId), '该实例未共享为执行主机。')
+        return await withInstanceLock(targetId, 'unshare', async () => {
+          requireInput(hostRegs.has(targetId), '该实例未共享为执行主机。')
+          unsharedManual.add(targetId)
+          unregisterHost(targetId)
+          return { unshared: targetId }
+        })
+      } finally {
+        cleanupOp()
+      }
     }
 
     const connecting = action === 'create' || action === 'attach' || action === 'reconnect'
     const targetMode = args.mode && modes.includes(args.mode) ? args.mode : 'shell'
 
-    if (connecting) {
-      if (args.vault) requireInput(!direct && targetMode === 'agent', '组织密钥库只适用于平台的智能体实例。')
-      if (action === 'attach' || action === 'reconnect') {
-        requireInput(VALID_ID_RE.test(id), '实例 ID 无效。')
+    try {
+      if (connecting) {
+        if (args.vault) requireInput(!direct && targetMode === 'agent', '组织密钥库只适用于平台的智能体实例。')
+        if (action === 'attach' || action === 'reconnect') {
+          requireInput(VALID_ID_RE.test(id), '实例 ID 无效。')
+        }
+      } else if (action === 'plan') {
+        requireInput(!direct, 'Agent37 直连不支持平台报价，也不会设置自动释放时间。')
+      } else if (action !== 'list') {
+        requireInput(instance, '尚未绑定实例。请先选择或创建一台云主机。')
+        if (['setup', 'share', 'workspace', 'destroy', 'terminal'].includes(action)) {
+          const expected = id || instance.id
+          requireInput(expected === instance.id, '实例 ID 与当前绑定不一致，操作已拒绝。')
+        }
       }
-    } else if (action === 'plan') {
-      requireInput(!direct, 'Agent37 直连不支持平台报价，也不会设置自动释放时间。')
-    } else if (action !== 'list') {
-      requireInput(instance, '尚未绑定实例。请先选择或创建一台云主机。')
-      if (['setup', 'share', 'workspace', 'destroy', 'terminal'].includes(action)) {
-        const expected = id || instance.id
-        requireInput(expected === instance.id, '实例 ID 与当前绑定不一致，操作已拒绝。')
-      }
-    }
 
-    requireInput(['router', 'agent37'].includes(backend), 'DSH_COMPUTE_BACKEND 仅支持 router 或 agent37。')
-    if (action === 'create' || action === 'plan') {
-      requireInput(/^[a-z0-9][a-z0-9-]*$/.test(provider), 'DSH_COMPUTE_PROVIDER 应为提供商名称或 auto。')
+      requireInput(['router', 'agent37'].includes(backend), 'DSH_COMPUTE_BACKEND 仅支持 router 或 agent37。')
+      if (action === 'create' || action === 'plan') {
+        requireInput(/^[a-z0-9][a-z0-9-]*$/.test(provider), 'DSH_COMPUTE_PROVIDER 应为提供商名称或 auto。')
+      }
+    } catch (error) {
+      cleanupOp()
+      throw error
     }
 
     const lockInstId = (action === 'attach' || action === 'reconnect')
@@ -651,11 +785,11 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         }
 
         if (action === 'terminal') {
-          return await terminalAction(instance, args, signal, check, apiKey, resolveSessionCwd(linked.link, instance))
+          return await terminalAction(instance, args, opSignal, check, apiKey, resolveSessionCwd(linked.link, instance))
         }
 
         if (action === 'share') {
-          const host = await doShare(instance, signal, check)
+          const host = await doShare(instance, opSignal, check)
           if (!linked.link.cwd && instance.cwd) linked.link.cwd = instance.cwd
           return {
             host: host.handle,
@@ -667,10 +801,10 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
 
         if (action === 'workspace') {
           requireInput(conversations && !isTool, '当前宿主不支持一键新建远程会话。')
-          const host = await doShare(instance, signal, check)
+          const host = await doShare(instance, opSignal, check)
           if (!linked.link.cwd && instance.cwd) linked.link.cwd = instance.cwd
           check()
-          return await conversations.open(session, host, resolveSessionCwd(linked.link, instance), signal, check)
+          return await conversations.open(session, host, resolveSessionCwd(linked.link, instance), opSignal, check)
         }
 
         if (operations.has(action)) {
@@ -701,6 +835,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         if (action === 'plan') return await sdk.plan()
         if (action === 'list') {
           const listed = await sdk.list()
+          check()
           reconcileHosts(listed)
           return {
             backend,
@@ -714,16 +849,22 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         }
 
         if (action === 'destroy') {
-          let alreadyGone = false
+          destroyingInstances.add(instance.id)
+          bumpDestroyVersion(instance.id)
           try {
-            await sdk.destroy(instance.id)
-          } catch (err) {
-            const status = err?.status ?? /^Agent37 API error \((\d{3})\) on /.exec(err?.message)?.[1]
-            if (String(status) !== '404') throw err
-            alreadyGone = true
+            let alreadyGone = false
+            try {
+              await sdk.destroy(instance.id)
+            } catch (err) {
+              const status = err?.status ?? /^Agent37 API error \((\d{3})\) on /.exec(err?.message)?.[1]
+              if (String(status) !== '404') throw err
+              alreadyGone = true
+            }
+            removeInstance(instance.id)
+            return { destroyed: instance.id, ...(alreadyGone && { alreadyGone: true }) }
+          } finally {
+            destroyingInstances.delete(instance.id)
           }
-          removeInstance(instance.id)
-          return { destroyed: instance.id, ...(alreadyGone && { alreadyGone: true }) }
         }
 
         if (action === 'inspect') {
@@ -782,7 +923,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
           sessionLinks.set(session, nextLink)
           ensureLazyHost(targetInst.id)
           if (action === 'reconnect' && getHosts()) {
-            await doShare(targetInst, signal, check)
+            await doShare(targetInst, opSignal, check)
             if (!nextLink.cwd && targetInst.cwd) nextLink.cwd = targetInst.cwd
           }
           const sessionCwd = resolveSessionCwd(nextLink, targetInst)
@@ -796,7 +937,8 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         }
 
         if (action === 'create') {
-          const remote = await sdk.create(Boolean(args.vault))
+          const remote = await sdk.create(args.vault ? { secrets: ['DEEPSEEK_API_KEY'] } : {})
+          check()
           requireInput(remote.id, '创建未返回有效实例 ID，请刷新实例列表核对。')
           const { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd } = remote
           const newInst = {
@@ -808,6 +950,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
             info: { id: instanceId, provider: placed, status, createdAt, timeoutMs, rate, costUsd },
           }
           return await withInstanceLock(newInst.id, 'create', async () => {
+            check()
             instances.set(newInst.id, newInst)
             ensureLazyHost(newInst.id)
             let nextLink = null
@@ -817,7 +960,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
               sessionLinks.set(session, nextLink)
             }
             let setupRes = {}
-            if (Boolean(args.setup) && !signal?.aborted) {
+            if (Boolean(args.setup) && !opSignal.aborted) {
               setupRes = await startSetup(newInst, targetMode === 'agent' ? 'agent' : 'shell')
               if (nextLink && !nextLink.cwd && newInst.cwd) nextLink.cwd = newInst.cwd
             }
@@ -840,20 +983,29 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       throw new InputError(remoteError(error, action))
     } finally {
       busySessions.delete(session)
+      cleanupOp()
       if (disposed.has(session)) sessionLinks.delete(session)
     }
   }
 
   return {
     syncHosts,
+    cancelSessionById,
     disposeSession,
+    disposeSessionById,
     run,
     dispose() {
       closed = true
       epoch++
+      for (const controllers of activeOps.values()) {
+        for (const ctrl of controllers) ctrl.abort()
+      }
+      activeOps.clear()
       for (const id of hostRegs.keys()) unregisterHost(id)
       for (const inst of instances.values()) closeTerminal(inst)
       instances.clear()
+      connectingInstances.clear()
+      destroyingInstances.clear()
       sessionLinks.clear()
       unsharedManual.clear()
       busyInstances.clear()

@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto'
 import { watch } from 'node:fs'
-import { lstat, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,6 +14,7 @@ const DIR_PROBE_INTERVAL_MS = 10_000
 const REFRESH_DEBOUNCE_MS = 40
 const STALE_RUNTIME_MS = 600_000
 const MAX_RECENT_CALLS = 20
+const MAX_RECENT_TAIL_BYTES = 64 * 1024
 const MAX_QUEUE_ITEMS = 16
 const MAX_TRACKED_IDS = 64
 const MAX_TITLE_CACHE = 128
@@ -256,15 +258,62 @@ function normalizeHistoryItem(raw) {
   }
 }
 
-async function readRecentCalls(callsJsonlPath) {
-  let raw = ''
+async function readRecentCalls(callsJsonlPath, cache) {
+  let info
   try {
-    raw = await readFile(callsJsonlPath, 'utf8')
+    info = await stat(callsJsonlPath)
   } catch {
+    if (cache) {
+      cache.mtimeMs = -1
+      cache.size = -1
+      cache.items = []
+    }
     return []
   }
-  if (!raw) return []
-  const lines = raw.split(/\r?\n/u).filter(Boolean)
+  if (!info.isFile() || info.size === 0) {
+    if (cache) {
+      cache.mtimeMs = info.mtimeMs
+      cache.size = info.size
+      cache.items = []
+    }
+    return []
+  }
+  if (cache && cache.mtimeMs === info.mtimeMs && cache.size === info.size) {
+    return cache.items
+  }
+  const offset = Math.max(0, info.size - MAX_RECENT_TAIL_BYTES)
+  const readLen = info.size - offset
+  let raw = ''
+  let fh
+  try {
+    fh = await open(callsJsonlPath, 'r')
+    const buf = Buffer.allocUnsafe(readLen)
+    let filled = 0
+    while (filled < readLen) {
+      const { bytesRead } = await fh.read(buf, filled, readLen - filled, offset + filled)
+      if (bytesRead <= 0) break
+      filled += bytesRead
+    }
+    raw = buf.subarray(0, filled).toString('utf8')
+  } catch {
+    return []
+  } finally {
+    if (fh) await fh.close().catch(() => {})
+  }
+  if (!raw) {
+    if (cache) {
+      cache.mtimeMs = info.mtimeMs
+      cache.size = info.size
+      cache.items = []
+    }
+    return []
+  }
+  let text = raw
+  if (offset > 0) {
+    const firstNl = text.indexOf('\n')
+    text = firstNl >= 0 ? text.slice(firstNl + 1) : ''
+  }
+  const lines = text.split(/\r?\n/u).filter(Boolean)
   const out = []
   for (let i = lines.length - 1; i >= 0 && out.length < MAX_RECENT_CALLS; i -= 1) {
     try {
@@ -272,6 +321,11 @@ async function readRecentCalls(callsJsonlPath) {
       const item = normalizeHistoryItem(parsed)
       if (item) out.push(item)
     } catch {}
+  }
+  if (cache) {
+    cache.mtimeMs = info.mtimeMs
+    cache.size = info.size
+    cache.items = out
   }
   return out
 }
@@ -298,7 +352,7 @@ export async function clearSharedGhCooldown(stateDir = process.env.DSH_GH_OP_STA
     if (error?.code === 'ENOENT') return true
     return false
   }
-  const tmpPath = join(stateDir, `.cooldown.clear.${process.pid}.${Date.now()}.tmp`)
+  const tmpPath = join(stateDir, `.cooldown.clear.${process.pid}.${Date.now()}.${randomBytes(3).toString('hex')}.tmp`)
   const payload = JSON.stringify({
     schemaVersion: 1,
     cooldownUntilMs: 0,
@@ -357,11 +411,14 @@ export function createGhAuthMonitor({
   let debounceTimer = null
   let promoteTimer = null
   let watchdogTimer = null
+  let cooldownTimer = null
   let inflightRefresh = null
   let refreshQueued = false
+  let lastRefreshedAt = 0
   let seq = 0
   let lastSig = ''
 
+  const recentCache = { mtimeMs: -1, size: -1, items: [] }
   const listeners = new Set()
   const visibleRequestIds = new Set()
   const slowNotifiedIds = new Set()
@@ -434,19 +491,35 @@ export function createGhAuthMonitor({
     }
   }
 
-  function syncWatchdog(shouldRun) {
-    if (!shouldRun) {
+  function clearCooldownTimer() {
+    if (cooldownTimer !== null) {
+      clearTimeout(cooldownTimer)
+      cooldownTimer = null
+    }
+  }
+
+  function syncTimers(hasActive, cooldownUntilMs, now) {
+    if (!hasActive) {
       if (watchdogTimer !== null) {
         clearInterval(watchdogTimer)
         watchdogTimer = null
       }
-      return
+    } else if (watchdogTimer === null && !closed) {
+      watchdogTimer = setInterval(() => {
+        void refresh().catch(() => {})
+      }, WATCHDOG_INTERVAL_MS)
+      watchdogTimer.unref?.()
     }
-    if (watchdogTimer !== null || closed) return
-    watchdogTimer = setInterval(() => {
-      void refresh()
-    }, WATCHDOG_INTERVAL_MS)
-    watchdogTimer.unref?.()
+
+    clearCooldownTimer()
+    if (!hasActive && !closed && cooldownUntilMs > now) {
+      const delay = Math.min(2_147_483_647, Math.max(25, cooldownUntilMs - now + 25))
+      cooldownTimer = setTimeout(() => {
+        cooldownTimer = null
+        void refresh().catch(() => {})
+      }, delay)
+      cooldownTimer.unref?.()
+    }
   }
 
   function scheduleRefresh(delayMs = REFRESH_DEBOUNCE_MS) {
@@ -454,7 +527,7 @@ export function createGhAuthMonitor({
     if (debounceTimer !== null) return
     debounceTimer = setTimeout(() => {
       debounceTimer = null
-      void refresh()
+      void refresh().catch(() => {})
     }, delayMs)
     debounceTimer.unref?.()
   }
@@ -513,17 +586,18 @@ export function createGhAuthMonitor({
     dirProbeTimer = setInterval(() => {
       if (closed) return
       attachWatchers()
-      if (stateWatcher || runtimeWatcher) void refresh()
+      if (stateWatcher || runtimeWatcher) void refresh().catch(() => {})
     }, DIR_PROBE_INTERVAL_MS)
     dirProbeTimer.unref?.()
   }
 
   async function loadAggregate() {
     const now = Date.now()
-    const [cooldownDoc, recent] = await Promise.all([
+    const [cooldownDoc, recentRaw] = await Promise.all([
       readJsonFile(cooldownPath),
-      readRecentCalls(callsJsonlPath),
+      readRecentCalls(callsJsonlPath, recentCache),
     ])
+    const recent = recentRaw.map(item => ({ ...item }))
 
     let runtimeFiles = []
     try {
@@ -649,7 +723,7 @@ export function createGhAuthMonitor({
     if (Number.isFinite(nextPromotionMs)) {
       promoteTimer = setTimeout(() => {
         promoteTimer = null
-        void refresh()
+        void refresh().catch(() => {})
       }, Math.max(25, nextPromotionMs))
       promoteTimer.unref?.()
     }
@@ -689,7 +763,7 @@ export function createGhAuthMonitor({
       })
     }
 
-    syncWatchdog(Boolean(activeView || cooldown.active))
+    syncTimers(Boolean(activeView), cooldown.active ? cooldown.untilMs : 0, now)
 
     return {
       schemaVersion: 1,
@@ -718,6 +792,7 @@ export function createGhAuthMonitor({
           refreshQueued = false
           const next = await loadAggregate()
           if (closed) return snapshot
+          lastRefreshedAt = Date.now()
           const sig = snapshotSignature(next)
           if (sig !== lastSig) {
             seq += 1
@@ -740,11 +815,14 @@ export function createGhAuthMonitor({
 
   attachWatchers()
   if (!stateWatcher || !runtimeWatcher) ensureDirProbe()
-  void refresh()
+  void refresh().catch(() => {})
 
   return {
     getSnapshot() {
       return snapshot
+    },
+    getLastRefreshedAt() {
+      return lastRefreshedAt
     },
     refresh,
     subscribe(listener) {
@@ -757,7 +835,7 @@ export function createGhAuthMonitor({
       listeners.clear()
       titleCache.clear()
       clearPromoteTimer()
-      syncWatchdog(false)
+      syncTimers(false, 0, 0)
       if (debounceTimer !== null) {
         clearTimeout(debounceTimer)
         debounceTimer = null

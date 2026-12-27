@@ -88,7 +88,13 @@ process.exitCode = result ? code : 1`
 async function previousSession(remote, jobId) {
   const result = await remote.exec(root + '\ncat "$root/' + jobId + '/session"', 15000)
   if (result.exitCode !== 0) return null
-  const { session, cwd } = JSON.parse(result.stdout)
+  let parsed
+  try {
+    parsed = JSON.parse(result.stdout)
+  } catch {
+    return null
+  }
+  const { session, cwd } = parsed ?? {}
   if (!/^session-[a-f0-9-]{36}$/.test(session) || typeof cwd !== 'string' || !cwd.startsWith('/') || /[\0\r\n]/.test(cwd)) return null
   return { session, cwd }
 }

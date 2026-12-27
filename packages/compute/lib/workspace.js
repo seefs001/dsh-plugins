@@ -1,7 +1,27 @@
-import { posix } from 'node:path'
+import { createRequire } from 'node:module'
+import { join, posix } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { REDACTION_MARKER } from './backend.js'
 import { runtimePath } from './setup.js'
 import { agentCommand, inDirectory, operateJob, validJobId } from './jobs.js'
+
+const loadHostTextDetection = async () => {
+  try { return await import('@deepseek-ai/dsh-util-text-detection') } catch {}
+  const anchor = process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, 'package.json') : process.argv[1]
+  if (!anchor) return null
+  try {
+    const req = createRequire(anchor)
+    try { return await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-util-text-detection')).href) } catch {}
+    const hostReq = createRequire(req.resolve('@deepseek-ai/dsh-workspace-changes/package.json'))
+    return await import(pathToFileURL(hostReq.resolve('@deepseek-ai/dsh-util-text-detection')).href)
+  } catch { return null }
+}
+const hostTextDetection = await loadHostTextDetection()
+const isBinaryBytes = bytes => (
+  typeof hostTextDetection?.isBinary === 'function'
+    ? hostTextDetection.isBinary(bytes)
+    : bytes.subarray(0, 8000).includes(0)
+)
 
 const ACCESS = {
   files: ['ls', 'read', 'write', 'mkdir'],
@@ -24,6 +44,8 @@ export function requireInput(ok, reason, options) {
   if (!ok) throw new InputError(reason, options)
 }
 
+const READ_MAX_BYTES = 65536
+
 function normalizeRead(raw) {
   if (typeof raw === 'string') return { text: raw, redacted: false, redactionCount: 0 }
   const count = Number.isInteger(raw?.redactionCount) && raw.redactionCount > 0 ? raw.redactionCount : 0
@@ -31,6 +53,9 @@ function normalizeRead(raw) {
     text: typeof raw?.text === 'string' ? raw.text : '',
     redacted: Boolean(raw?.redacted),
     redactionCount: raw?.redacted ? Math.max(count, 1) : 0,
+    ...(Number.isInteger(raw?.bytes) && { bytes: raw.bytes }),
+    ...(typeof raw?.truncated === 'boolean' && { truncated: raw.truncated }),
+    ...(typeof raw?.binary === 'boolean' && { binary: raw.binary }),
   }
 }
 
@@ -62,10 +87,10 @@ function bounded(text) {
 }
 
 function readBounded(raw) {
-  const bytes = Buffer.byteLength(raw, 'utf8')
-  if (raw.includes('\0')) return { text: '', bytes, truncated: false, binary: true }
-  if (bytes <= 65536) return { text: raw, bytes, truncated: false, binary: false }
   const buf = Buffer.from(raw, 'utf8')
+  const bytes = buf.length
+  if (isBinaryBytes(buf)) return { text: '', bytes, truncated: false, binary: true }
+  if (bytes <= 65536) return { text: raw, bytes, truncated: false, binary: false }
   let end = 65536
   while (end > 0 && (buf[end] & 0xc0) === 0x80) end--
   return { text: buf.subarray(0, end).toString('utf8'), bytes, truncated: true, binary: false }
@@ -115,13 +140,16 @@ export async function operate(instance, args, sessionCwd = instance.cwd) {
   }
   if (action === 'ls') return { path, ...await remote.ls(path) }
   if (action === 'read') {
-    const file = normalizeRead(await remote.read(path))
+    const file = normalizeRead(await remote.read(path, { maxBytes: READ_MAX_BYTES }))
     instance.redactedPaths ??= new Set()
     if (file.redacted) instance.redactedPaths.add(path)
     else instance.redactedPaths.delete(path)
+    const boundedResult = file.bytes !== undefined && typeof file.truncated === 'boolean' && typeof file.binary === 'boolean'
+      ? { text: file.text, bytes: file.bytes, truncated: file.truncated, binary: file.binary }
+      : readBounded(file.text)
     return {
       path,
-      ...readBounded(file.text),
+      ...boundedResult,
       redacted: file.redacted,
       redactionCount: file.redactionCount,
     }
@@ -132,7 +160,7 @@ export async function operate(instance, args, sessionCwd = instance.cwd) {
       let targetRedacted = false
       let readFailed = false
       try {
-        const existing = normalizeRead(await remote.read(path))
+        const existing = normalizeRead(await remote.read(path, { maxBytes: READ_MAX_BYTES }))
         targetRedacted = existing.redacted
       } catch (err) {
         if (!isNotFoundError(err)) readFailed = true

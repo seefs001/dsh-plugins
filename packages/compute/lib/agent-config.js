@@ -216,30 +216,37 @@ function unwrapVolatile(value) {
   return value
 }
 
-export function sanitizePlain(value, depth = 0) {
+export function sanitizePlain(value, depth = 0, ancestors = new WeakSet(), memo = new WeakMap()) {
   if (depth > 16) return undefined
   const unwrapped = unwrapVolatile(value)
   if (unwrapped === null || unwrapped === undefined) return unwrapped
   if (typeof unwrapped === 'boolean' || typeof unwrapped === 'string') return unwrapped
   if (typeof unwrapped === 'number') return Number.isFinite(unwrapped) ? unwrapped : undefined
-  if (Array.isArray(unwrapped)) {
-    const arr = []
-    for (const item of unwrapped) {
-      const clean = sanitizePlain(item, depth + 1)
-      if (clean !== undefined) arr.push(clean)
+  if (typeof unwrapped !== 'object') return undefined
+  if (ancestors.has(unwrapped)) return undefined
+  if (memo.has(unwrapped)) return memo.get(unwrapped)
+  ancestors.add(unwrapped)
+  try {
+    if (Array.isArray(unwrapped)) {
+      const arr = []
+      for (const item of unwrapped) {
+        const clean = sanitizePlain(item, depth + 1, ancestors, memo)
+        if (clean !== undefined) arr.push(clean)
+      }
+      memo.set(unwrapped, arr)
+      return arr
     }
-    return arr
-  }
-  if (typeof unwrapped === 'object') {
     const out = {}
     for (const [k, v] of Object.entries(unwrapped)) {
       if (typeof v === 'function' || typeof v === 'symbol') continue
-      const clean = sanitizePlain(v, depth + 1)
+      const clean = sanitizePlain(v, depth + 1, ancestors, memo)
       if (clean !== undefined) out[k] = clean
     }
+    memo.set(unwrapped, out)
     return out
+  } finally {
+    ancestors.delete(unwrapped)
   }
-  return undefined
 }
 
 const SIMPLE_YAML_KEY = /^[A-Za-z0-9_-]+$/
@@ -383,6 +390,8 @@ export async function collectLocalAgentCatalog(ctx, session, resolveKey, savedPr
   const piAiEntry = entryMap.get('llm-pi-ai')
   const piAiProviders = isRecord(piAiEntry?.providers) ? piAiEntry.providers : {}
 
+  const pendingDiscovery = []
+
   for (const [id, rawCfg] of Object.entries(piAiProviders)) {
     if (!PROVIDER_ID_RE.test(id) || id.startsWith('acp-') || !isRecord(rawCfg)) continue
     seenIds.add(id)
@@ -394,22 +403,11 @@ export async function collectLocalAgentCatalog(ctx, session, resolveKey, savedPr
     const apiKeyEnv = isValidEnvName(cfg.apiKeyEnv)
       ? cfg.apiKeyEnv
       : (Array.isArray(meta?.nativeAuth?.env) ? meta.nativeAuth.env.find(isValidEnvName) ?? '' : '')
-    let models = parseModelsFromProfile(cfg.models)
-    if (models.length === 0 && typeof llm?.listModels === 'function') {
-      try {
-        const discovered = await llm.listModels(id)
-        if (Array.isArray(discovered)) {
-          models = discovered
-            .filter(m => typeof m?.id === 'string' && m.id.trim())
-            .slice(0, 60)
-            .map(m => ({ id: m.id.trim(), name: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id.trim(), reasoningEfforts: [] }))
-        }
-      } catch {}
-    }
+    const models = parseModelsFromProfile(cfg.models)
     const overrideBaseURL = savedPrefs.baseURLOverrides[id] || ''
     const effectiveBaseURL = overrideBaseURL || baseURL
     providerConfigs.set(id, { kind: 'pi-ai', config: cfg, defaultBaseURL: baseURL, defaultApiKeyEnv: apiKeyEnv })
-    providers.push({
+    const entry = {
       id,
       displayName: typeof cfg.displayName === 'string' && cfg.displayName.trim() ? cfg.displayName.trim() : (meta?.displayName || id),
       kind: 'pi-ai',
@@ -421,7 +419,11 @@ export async function collectLocalAgentCatalog(ctx, session, resolveKey, savedPr
       sourceLoopback: isLoopbackUrl(baseURL),
       apiKeyEnv,
       models,
-    })
+    }
+    if (models.length === 0 && typeof llm?.listModels === 'function') {
+      pendingDiscovery.push({ entry, id, limit: 60, reasoningEfforts: [] })
+    }
+    providers.push(entry)
   }
 
   if (!seenIds.has('deepseek-official')) {
@@ -430,25 +432,11 @@ export async function collectLocalAgentCatalog(ctx, session, resolveKey, savedPr
       ? dsCfg.baseURL.trim()
       : (process.env.DEEPSEEK_BASE_URL?.trim() || DEFAULT_DEEPSEEK_BASE_URL)
     const dsKeyEnv = isValidEnvName(dsCfg.apiKeyEnv) ? dsCfg.apiKeyEnv : 'DEEPSEEK_API_KEY'
-    let dsModels = parseModelsFromProfile(dsCfg.models)
-    if (dsModels.length === 0 && typeof llm?.listModels === 'function') {
-      try {
-        const discovered = await llm.listModels('deepseek-official')
-        if (Array.isArray(discovered)) {
-          dsModels = discovered
-            .filter(m => typeof m?.id === 'string' && m.id.trim())
-            .slice(0, 30)
-            .map(m => ({ id: m.id.trim(), name: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id.trim(), reasoningEfforts: ['off', 'low', 'high', 'max'] }))
-        }
-      } catch {}
-    }
-    if (dsModels.length === 0) {
-      dsModels = [{ id: DEFAULT_DEEPSEEK_MODEL, name: 'DeepSeek Flash', reasoningEfforts: ['off', 'low', 'high', 'max'] }]
-    }
+    const dsModels = parseModelsFromProfile(dsCfg.models)
     const overrideBaseURL = savedPrefs.baseURLOverrides['deepseek-official'] || ''
     const effectiveBaseURL = overrideBaseURL || dsBaseURL
     providerConfigs.set('deepseek-official', { kind: 'deepseek', config: dsCfg, defaultBaseURL: dsBaseURL, defaultApiKeyEnv: dsKeyEnv })
-    providers.push({
+    const dsEntry = {
       id: 'deepseek-official',
       displayName: 'DeepSeek',
       kind: 'deepseek',
@@ -460,7 +448,41 @@ export async function collectLocalAgentCatalog(ctx, session, resolveKey, savedPr
       sourceLoopback: isLoopbackUrl(dsBaseURL),
       apiKeyEnv: dsKeyEnv,
       models: dsModels,
-    })
+    }
+    if (dsModels.length === 0 && typeof llm?.listModels === 'function') {
+      pendingDiscovery.push({
+        entry: dsEntry,
+        id: 'deepseek-official',
+        limit: 30,
+        reasoningEfforts: ['off', 'low', 'high', 'max'],
+        fallback: [{ id: DEFAULT_DEEPSEEK_MODEL, name: 'DeepSeek Flash', reasoningEfforts: ['off', 'low', 'high', 'max'] }],
+      })
+    } else if (dsModels.length === 0) {
+      dsEntry.models = [{ id: DEFAULT_DEEPSEEK_MODEL, name: 'DeepSeek Flash', reasoningEfforts: ['off', 'low', 'high', 'max'] }]
+    }
+    providers.push(dsEntry)
+  }
+
+  if (pendingDiscovery.length > 0) {
+    const discoveredList = await Promise.allSettled(pendingDiscovery.map(item => llm.listModels(item.id)))
+    for (let i = 0; i < pendingDiscovery.length; i++) {
+      const item = pendingDiscovery[i]
+      const res = discoveredList[i]
+      if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+        const mapped = res.value
+          .filter(m => typeof m?.id === 'string' && m.id.trim())
+          .slice(0, item.limit)
+          .map(m => ({
+            id: m.id.trim(),
+            name: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id.trim(),
+            reasoningEfforts: [...item.reasoningEfforts],
+          }))
+        if (mapped.length > 0) item.entry.models = mapped
+      }
+      if (item.entry.models.length === 0 && item.fallback) {
+        item.entry.models = item.fallback
+      }
+    }
   }
 
   const keyEnvSet = new Set(providers.map(p => p.apiKeyEnv).filter(isValidEnvName))
@@ -744,8 +766,17 @@ export async function applyAgentConfig(instance, plan) {
 
   if (envKeys.length > 0) {
     const lines = envKeys.map(k => 'export ' + k + '=' + shellQuote(plan.envEntries[k]))
-    await remote.write(envPath, lines.join('\n') + '\n')
-    postCmds.push('chmod 600 ' + shellQuote(envPath))
+    const envContent = lines.join('\n') + '\n'
+    const writeEnvCmd = [
+      'umask 077',
+      'tmp=' + shellQuote(envPath) + '.tmp.$$',
+      'rm -f "$tmp"',
+      "printf '%s' " + shellQuote(envContent) + ' > "$tmp"',
+      'chmod 600 "$tmp"',
+      'mv -f "$tmp" ' + shellQuote(envPath),
+    ].join(' && ')
+    const envRes = await remote.exec(writeEnvCmd, 15000)
+    requireInput(envRes.exitCode === 0, '写入云主机密钥环境文件失败。')
   } else if (plan.clearEnvFile) {
     postCmds.push('rm -f ' + shellQuote(envPath))
   }

@@ -2,18 +2,81 @@ import { randomUUID } from 'node:crypto'
 
 export const REDACTION_MARKER = '[redacted]'
 
-function redactWith(secrets, value) {
-  if (typeof value !== 'string') return { text: '', redacted: false, redactionCount: 0 }
-  let out = value
-  let redactionCount = 0
-  const ordered = [...secrets].filter(s => s.length >= 4).toSorted((a, b) => b.length - a.length)
-  for (const secret of ordered) {
-    if (!out.includes(secret)) continue
-    const parts = out.split(secret)
-    redactionCount += parts.length - 1
-    out = parts.join(REDACTION_MARKER)
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function shellQuote(value) {
+  return "'" + String(value).replaceAll("'", "'\\''") + "'"
+}
+
+function trimUtf8Buffer(buf, maxBytes) {
+  if (buf.length <= maxBytes) return buf
+  let end = maxBytes
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--
+  return buf.subarray(0, end)
+}
+
+export function createRedactor(initial = []) {
+  const secrets = new Set()
+  let compiled = null
+  let dirty = true
+
+  function add(secret) {
+    if (typeof secret !== 'string') return
+    const trimmed = secret.trim()
+    if (trimmed.length < 4 || secrets.has(trimmed)) return
+    secrets.add(trimmed)
+    dirty = true
   }
-  return { text: out, redacted: redactionCount > 0, redactionCount }
+
+  for (const item of initial) add(item)
+
+  function getPattern() {
+    if (!dirty) return compiled
+    dirty = false
+    if (secrets.size === 0) {
+      compiled = null
+      return null
+    }
+    const ordered = [...secrets].toSorted((a, b) => b.length - a.length)
+    compiled = new RegExp(ordered.map(escapeRegExp).join('|'), 'g')
+    return compiled
+  }
+
+  function redactDetails(value) {
+    if (typeof value !== 'string') return { text: '', redacted: false, redactionCount: 0 }
+    const pattern = getPattern()
+    if (!pattern) return { text: value, redacted: false, redactionCount: 0 }
+    pattern.lastIndex = 0
+    let redactionCount = 0
+    const text = value.replace(pattern, () => {
+      redactionCount += 1
+      return REDACTION_MARKER
+    })
+    return { text, redacted: redactionCount > 0, redactionCount }
+  }
+
+  return {
+    add,
+    redactDetails,
+    redact: value => redactDetails(value).text,
+  }
+}
+
+const redactorCache = new WeakMap()
+
+export function redactWith(secrets, value) {
+  if (typeof value !== 'string') return { text: '', redacted: false, redactionCount: 0 }
+  if (secrets instanceof Set) {
+    let entry = redactorCache.get(secrets)
+    if (!entry || entry.size !== secrets.size) {
+      entry = { size: secrets.size, redactor: createRedactor(secrets) }
+      redactorCache.set(secrets, entry)
+    }
+    return entry.redactor.redactDetails(value)
+  }
+  return createRedactor(secrets || []).redactDetails(value)
 }
 
 export async function openBackend({ backend, apiKey, provider }) {
@@ -37,10 +100,10 @@ export async function openBackend({ backend, apiKey, provider }) {
     throw new TypeError('Unsupported compute backend')
   }
 
-  const secretSet = new Set([key])
+  const backendRedactor = createRedactor([key])
 
   function text(value) {
-    return redactWith(secretSet, value).text
+    return backendRedactor.redact(value)
   }
 
   const timeoutMs = 30 * 60 * 1000
@@ -76,12 +139,12 @@ export async function openBackend({ backend, apiKey, provider }) {
   }
 
   function wrap(instance) {
-    const instSecrets = new Set([key])
+    const instRedactor = createRedactor([key])
     function redactDetails(value) {
-      return redactWith(instSecrets, value)
+      return instRedactor.redactDetails(value)
     }
     function redact(value) {
-      return redactDetails(value).text
+      return instRedactor.redact(value)
     }
     function openProcess(command, options) {
       if (instance.processRuntime?.processes !== 'shell') throw new Error('Unsupported process runtime')
@@ -91,13 +154,61 @@ export async function openBackend({ backend, apiKey, provider }) {
       ...summary(instance),
       redact,
       addSecret(secret) {
-        if (typeof secret === 'string' && secret.trim().length >= 4) {
-          instSecrets.add(secret.trim())
-          secretSet.add(secret.trim())
-        }
+        instRedactor.add(secret)
+        backendRedactor.add(secret)
       },
-      async read(path) {
-        return redactDetails(await instance.filesystem.readFile(path))
+      async read(path, options) {
+        const maxBytes = Number.isInteger(options?.maxBytes) && options.maxBytes > 0 ? options.maxBytes : 0
+        if (maxBytes > 0 && typeof instance.runCommand === 'function') {
+          const readCap = maxBytes + 512
+          const script = [
+            'p=' + shellQuote(path),
+            '[ -e "$p" ] || exit 44',
+            '[ -f "$p" ] && [ -r "$p" ] || exit 45',
+            'size=$(wc -c < "$p") || exit 46',
+            'printf "%s\\n" "$size"',
+            'head -c ' + readCap + ' "$p" | base64 | tr -d "\\r\\n"',
+          ].join('\n')
+          try {
+            const { stdout, exitCode } = await instance.runCommand(script, { timeout: 15000 })
+            if (exitCode === 44) throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT', status: 404 })
+            if (exitCode === 0) {
+              const nl = stdout.indexOf('\n')
+              const sizeStr = (nl >= 0 ? stdout.slice(0, nl) : stdout).trim()
+              const totalBytes = /^\d+$/.test(sizeStr) ? Number(sizeStr) : null
+              if (totalBytes !== null) {
+                const b64 = nl >= 0 ? stdout.slice(nl + 1).trim() : ''
+                const buf = b64 ? Buffer.from(b64, 'base64') : Buffer.alloc(0)
+                if (buf.includes(0)) {
+                  return { text: '', bytes: totalBytes, truncated: false, binary: true, redacted: false, redactionCount: 0 }
+                }
+                const decoded = trimUtf8Buffer(buf, readCap).toString('utf8')
+                const details = redactDetails(decoded)
+                if (totalBytes <= maxBytes) {
+                  return { ...details, bytes: Buffer.byteLength(details.text, 'utf8'), truncated: false, binary: false }
+                }
+                const cappedText = trimUtf8Buffer(Buffer.from(details.text, 'utf8'), maxBytes).toString('utf8')
+                return { ...details, text: cappedText, bytes: totalBytes, truncated: true, binary: false }
+              }
+            }
+          } catch (err) {
+            if (err?.code === 'ENOENT' || err?.status === 404) throw err
+          }
+        }
+        const raw = await instance.filesystem.readFile(path)
+        if (maxBytes > 0 && typeof raw === 'string') {
+          const totalBytes = Buffer.byteLength(raw, 'utf8')
+          if (raw.includes('\0')) {
+            return { text: '', bytes: totalBytes, truncated: false, binary: true, redacted: false, redactionCount: 0 }
+          }
+          if (totalBytes > maxBytes) {
+            const prefix = trimUtf8Buffer(Buffer.from(raw, 'utf8'), maxBytes + 512).toString('utf8')
+            const details = redactDetails(prefix)
+            const cappedText = trimUtf8Buffer(Buffer.from(details.text, 'utf8'), maxBytes).toString('utf8')
+            return { ...details, text: cappedText, bytes: totalBytes, truncated: true, binary: false }
+          }
+        }
+        return redactDetails(raw)
       },
       async ls(path) {
         const rows = sortEntries(await instance.filesystem.readdir(path))
@@ -148,7 +259,9 @@ export async function openBackend({ backend, apiKey, provider }) {
     },
     async create(options = {}) {
       if (backend === 'agent37') return wrap(await instances.create())
-      const rawSecrets = Array.isArray(options?.secrets) ? options.secrets : []
+      const rawSecrets = options === true
+        ? ['DEEPSEEK_API_KEY']
+        : (Array.isArray(options?.secrets) ? options.secrets : [])
       const secrets = [...new Set(rawSecrets.filter(name => typeof name === 'string' && /^[A-Z_][A-Z0-9_]*$/.test(name)))].slice(0, 100)
       return wrap(await instances.create({
         ...placement,

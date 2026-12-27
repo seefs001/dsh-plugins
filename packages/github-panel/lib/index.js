@@ -721,16 +721,44 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   })
 
-  function lookupExtraWorkspaceDirs(sessionId) {
+  function lookupExtraWorkspaceDirs(sessionId, primaryCwd = '') {
     if (!sessionId) return []
-    const lookup = globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY]
-    if (typeof lookup !== 'function') return []
-    try {
-      const dirs = lookup(sessionId)
-      return Array.isArray(dirs) ? dirs.filter(d => typeof d === 'string' && d.trim()) : []
-    } catch {
-      return []
+    const out = []
+    const seen = new Set()
+    const add = value => {
+      const clean = typeof value === 'string' ? value.trim() : ''
+      if (!clean || clean === primaryCwd || seen.has(clean)) return
+      seen.add(clean)
+      out.push(clean)
     }
+    const wsReg = ctx.get?.('workspaceRegistry')
+    if (typeof wsReg?.environments?.get === 'function') {
+      try {
+        const ws = typeof wsReg.resolveBySession === 'function'
+          ? wsReg.resolveBySession(sessionId)
+          : (wsReg.list?.() ?? []).find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
+        const env = ws?.defaultEnvironmentId ? wsReg.environments.get(ws.defaultEnvironmentId) : null
+        const resources = Array.isArray(env?.resources) ? env.resources : []
+        const exclude = new Set([primaryCwd].filter(Boolean))
+        const live = ctx.get?.('sessions')?.get?.(sessionId)
+        if (live?.header?.cwd) exclude.add(live.header.cwd)
+        if (exclude.size === 0 && typeof resources[0]?.path === 'string') exclude.add(resources[0].path)
+        for (const resource of resources) {
+          if (resource?.kind && resource.kind !== 'dir') continue
+          if (typeof resource?.path === 'string' && !exclude.has(resource.path)) add(resource.path)
+        }
+      } catch {}
+    }
+    const lookup = globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY]
+    if (typeof lookup === 'function') {
+      try {
+        const dirs = lookup(sessionId)
+        if (Array.isArray(dirs)) {
+          for (const d of dirs) add(d)
+        }
+      } catch {}
+    }
+    return out
   }
 
   async function hydrateSessionViews(session) {
@@ -738,7 +766,7 @@ export function apply(ctx, config = {}) {
     const sessionId = typeof session.id === 'string' ? session.id.trim() : ''
     if (!validSessionId(sessionId)) return
     const primaryCwd = ctx.workingDirectory.get(session) ?? session.header?.cwd ?? ''
-    const extraDirs = lookupExtraWorkspaceDirs(sessionId)
+    const extraDirs = lookupExtraWorkspaceDirs(sessionId, primaryCwd)
     const dirs = []
     const seenDirs = new Set()
     for (const rawDir of [primaryCwd, ...extraDirs]) {
@@ -811,7 +839,10 @@ export function apply(ctx, config = {}) {
         currentPrKey,
         CURRENT_PR_TTL_MS,
         false,
-        () => fetchGitHubCurrentBranchPr(primary, branch, sharedSignal(), { allowedHosts }),
+        () => runWithGhContext(
+          { caller: 'dsh-github-panel (当前分支 PR)', sessionId },
+          () => fetchGitHubCurrentBranchPr(primary, branch, sharedSignal(), { allowedHosts }),
+        ),
         detectSignal,
       )
       if (!lifetime.signal.aborted) {
@@ -1606,7 +1637,14 @@ export function apply(ctx, config = {}) {
           res.end()
           return
         }
-        await ghAuthMonitor.refresh()
+        let force = false
+        try {
+          force = new URL(req.url || GH_AUTH_STATUS_PATH, 'http://localhost').searchParams.get('force') === '1'
+        } catch {}
+        const lastAt = typeof ghAuthMonitor.getLastRefreshedAt === 'function' ? ghAuthMonitor.getLastRefreshedAt() : 0
+        if (force || Date.now() - lastAt >= 200) {
+          await ghAuthMonitor.refresh()
+        }
         sendJson(res, 200, { ok: true, value: ghAuthMonitor.getSnapshot() })
       },
     }), 'github-panel: gh auth status route')

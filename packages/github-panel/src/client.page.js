@@ -6,7 +6,34 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { Button } = require('@deepseek-ai/dsh-client-ui-primitives')
 
-    function ConfigPanel({ t }) {
+    const PAGE_DICTS = {
+      en: {
+        cfgTitle: 'GitHub',
+        cfgHint: 'Choose which hosts the GitHub panel can use.',
+        cfgHosts: 'Allowed hosts',
+        cfgFormat: 'Enter one hostname per line, or separate them with commas.',
+        cfgSave: 'Save',
+        cfgSaving: 'Saving…',
+        cfgSaved: 'Hosts saved.',
+        cfgFailed: 'Could not save hosts: ',
+        cfgInvalid: 'The host list could not be verified.',
+      },
+      zh: {
+        cfgTitle: 'GitHub',
+        cfgHint: '选择 GitHub 面板可以使用的主机。',
+        cfgHosts: '允许的主机',
+        cfgFormat: '每行填写一个主机名，或用逗号分隔。',
+        cfgSave: '保存',
+        cfgSaving: '保存中…',
+        cfgSaved: '主机配置已保存。',
+        cfgFailed: '保存主机失败：',
+        cfgInvalid: '无法确认主机列表。',
+      },
+    }
+
+    function ConfigPanel({ t: baseT, locale }) {
+      const dict = typeof locale === 'string' && locale.toLowerCase().startsWith('zh') ? PAGE_DICTS.zh : PAGE_DICTS.en
+      const t = key => dict[key] ?? baseT?.(key) ?? PAGE_DICTS.en[key] ?? key
       const [text, setText] = React.useState('')
       const [savedHosts, setSavedHosts] = React.useState(null)
       const [attempt, setAttempt] = React.useState(0)

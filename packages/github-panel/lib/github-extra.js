@@ -1,5 +1,22 @@
 import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { buildGhEnv, execResolvedCli, normalizeHosts, resolveCliExecutable, validateRepoTarget } from './github.js'
+
+const loadHostTextDetection = async () => {
+  try { return await import('@deepseek-ai/dsh-util-text-detection') } catch {}
+  const anchor = process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, 'package.json') : process.argv[1]
+  if (!anchor) return null
+  try {
+    const req = createRequire(anchor)
+    try { return await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-util-text-detection')).href) } catch {}
+    const hostReq = createRequire(req.resolve('@deepseek-ai/dsh-workspace-changes/package.json'))
+    return await import(pathToFileURL(hostReq.resolve('@deepseek-ai/dsh-util-text-detection')).href)
+  } catch { return null }
+}
+const hostTextDetection = await loadHostTextDetection()
+const BINARY_PROBE_BYTES = hostTextDetection?.BINARY_PROBE_BYTES ?? 8000
 
 const GH_TIMEOUT_MS = 15_000
 const GH_STREAM_TIMEOUT_MS = 20_000
@@ -11,7 +28,6 @@ const MAX_REVIEW_COMMENT_BYTES = 8 * 1024
 const MAX_RELEASE_BODY_BYTES = 64 * 1024
 const MAX_RECURSIVE_TREE_ENTRIES = 4000
 const MAX_CODE_SEARCH_PATHS = 20
-const BINARY_PROBE_BYTES = 8192
 
 const VALID_OWNER_SEGMENT = /^[A-Za-z0-9._-]+$/
 
@@ -137,11 +153,8 @@ function truncateUtf8Tail(buf, maxBytes, prefix = '[... earlier output omitted .
 }
 
 function isBinaryBuffer(buf) {
-  const limit = Math.min(buf.length, BINARY_PROBE_BYTES)
-  for (let i = 0; i < limit; i++) {
-    if (buf[i] === 0) return true
-  }
-  return false
+  if (typeof hostTextDetection?.isBinary === 'function') return hostTextDetection.isBinary(buf)
+  return buf.subarray(0, BINARY_PROBE_BYTES).includes(0)
 }
 
 async function runGh(args, signal, timeoutMs = GH_TIMEOUT_MS, maxBuffer = MAX_JSON_BUFFER) {

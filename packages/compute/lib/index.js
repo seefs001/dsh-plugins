@@ -58,6 +58,15 @@ export function apply(ctx) {
 
   ctx.effect(() => () => manager.dispose(), 'compute: release local bindings')
   ctx.on('session/disposed', session => manager.disposeSession(session))
+  ctx.on('workspace/session-stop', request => {
+    for (const sessionId of request?.sessionIds ?? []) manager.cancelSessionById(sessionId)
+  })
+  ctx.on('workspace/session-archived', request => {
+    for (const sessionId of request?.sessionIds ?? []) manager.disposeSessionById(sessionId)
+  })
+  ctx.on('workspace/session-deleted', request => {
+    for (const sessionId of request?.sessionIds ?? []) manager.disposeSessionById(sessionId)
+  })
 
   ctx.inject(['execHosts', 'execHostPolicy', 'execHostOption'], scope => {
     scope.effect(() => {

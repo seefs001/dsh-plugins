@@ -54,6 +54,75 @@ window.__ModuleLoader__.load({
       return haystack.includes(needle)
     }
 
+    const DRAWER_DICTS = {
+      en: {
+        linkModalTitle: 'Link Issue or PR',
+        linkInputPhRepo: 'Filter this conversation and recent open items, or paste a link',
+        pickerScope: 'Conversation, linked items and up to 15 recently updated open PRs and 15 open issues.',
+        pickerScopeLocal: 'This conversation and linked items only.',
+        pickerSearchRepo: 'Search repository',
+        linkInputPhUrl: 'Filter conversation and linked items, or paste a link',
+        linkFilterLabel: 'Filter by type',
+        filterAll: 'All',
+        filterPrs: 'PRs',
+        filterIssues: 'Issues',
+        linkDirectAction: 'Link',
+        linking: 'Linking…',
+        pickerGroupMentions: 'From this conversation',
+        pickerGroupOtherLinked: 'Other linked',
+        pickerGroupPrs: 'Recent open pull requests',
+        pickerGroupIssues: 'Recent open issues',
+        pickerEmptyRepo: 'No local matches. Paste a GitHub URL, owner/repo#123, or #123 to link.',
+        pickerEmptyUrl: 'No local matches. Paste a GitHub URL or owner/repo#123 to link.',
+        pickerLinkedCount: '{n} linked',
+        close: 'Close',
+        done: 'Done',
+        checksSummary: '{failed} failed · {pending} running · {passed} passed',
+        checksNone: 'No failing checks',
+        checksRefresh: 'Refresh checks',
+        checksLog: 'Log tail',
+        checksMore: 'More failing checks on GitHub',
+        ciTimedOut: 'Timed out',
+        ciCancelled: 'Cancelled',
+        ciActionRequired: 'Action required',
+        askAgentCi: 'Ask Agent to fix CI',
+        promptCi: 'Please investigate the failing CI checks on PR {ref} ({title}) and propose a fix:\n{url}\nFailing checks: {checks}',
+      },
+      zh: {
+        linkModalTitle: '关联 Issue / PR',
+        linkInputPhRepo: '筛选本对话及近期开放项，或粘贴链接',
+        pickerScope: '本对话、已关联项，以及最近更新的开放 PR 和 Issue（各最多 15 项）。',
+        pickerScopeLocal: '仅筛选本对话及已关联项。',
+        pickerSearchRepo: '到仓库搜索',
+        linkInputPhUrl: '筛选本对话及已关联项，或粘贴链接',
+        linkFilterLabel: '按类型筛选',
+        filterAll: '全部',
+        filterPrs: 'PR',
+        filterIssues: 'Issue',
+        linkDirectAction: '关联',
+        linking: '关联中…',
+        pickerGroupMentions: '本对话已有数据',
+        pickerGroupOtherLinked: '其他已关联',
+        pickerGroupPrs: '近期开放的 PR',
+        pickerGroupIssues: '近期开放的 Issue',
+        pickerEmptyRepo: '没有匹配的本地条目。粘贴 GitHub 链接、owner/repo#123 或 #123 即可直接关联。',
+        pickerEmptyUrl: '没有匹配的本地条目。粘贴 GitHub 链接或 owner/repo#123 即可直接关联。',
+        pickerLinkedCount: '已关联 {n} 项',
+        close: '关闭',
+        done: '完成',
+        checksSummary: '{failed} 失败 · {pending} 运行中 · {passed} 通过',
+        checksNone: '没有失败的检查',
+        checksRefresh: '刷新检查',
+        checksLog: '日志末尾',
+        checksMore: '在 GitHub 查看更多失败检查',
+        ciTimedOut: '已超时',
+        ciCancelled: '已取消',
+        ciActionRequired: '需要操作',
+        askAgentCi: '让 Agent 修复 CI',
+        promptCi: '请帮我排查 PR {ref}（{title}）失败的 CI 检查并给出修复方案：\n{url}\n失败检查：{checks}',
+      },
+    }
+
     function createDrawerViews(api) {
       const {
         fmt,
@@ -67,7 +136,14 @@ window.__ModuleLoader__.load({
         TipIconBtn,
         insertReference,
         notify,
+        readLocale,
       } = api
+
+      const makeT = baseT => {
+        const lang = typeof readLocale === 'function' ? readLocale() : 'en'
+        const dict = typeof lang === 'string' && lang.toLowerCase().startsWith('zh') ? DRAWER_DICTS.zh : DRAWER_DICTS.en
+        return key => dict[key] ?? baseT?.(key) ?? DRAWER_DICTS.en[key] ?? key
+      }
 
       function pickerStatusTag(item, t) {
         if (item.state === 'MERGED') return h(Tag, { tone: 'neutral' }, t('merged'))
@@ -92,7 +168,8 @@ window.__ModuleLoader__.load({
         }, open ? h(CodeBlock, { code: logTail, showHeader: false, className: 'ghp-ci-log' }) : null)
       }
 
-      function ChecksDrawer({ sessionId, pr, inputActions, t }) {
+      function ChecksDrawer({ sessionId, pr, inputActions, t: baseT }) {
+        const t = makeT(baseT)
         const [state, setState] = React.useState({ loading: true, data: null, error: null })
         const ctrlRef = React.useRef(null)
         const { host, owner, repo, number } = pr
@@ -171,7 +248,8 @@ window.__ModuleLoader__.load({
           }, t('checksMore')))
       }
 
-      function LinkPickerModal({ data, store, onClose, t }) {
+      function LinkPickerModal({ data, store, onClose, t: baseT }) {
+        const t = makeT(baseT)
         const [query, setQuery] = React.useState('')
         const [kindFilter, setKindFilter] = React.useState('all')
         const [pendingKeys, setPendingKeys] = React.useState(() => new Set())
@@ -499,7 +577,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.drawer.css': { text: () => `.ghp-ci,.ghp-picker-modal{--g1:var(--dsw-alias-label-primary);--g2:var(--dsw-alias-label-secondary);--g3:var(--dsw-alias-label-tertiary);--ge:var(--dsw-alias-state-error-primary);--gw:var(--dsw-alias-state-warn-primary);--gb:var(--dsw-alias-state-business-primary);--gh:var(--dsw-alias-interactive-bg-hover);--gr:var(--dsw-radius-sm);--gf:var(--dsw-font-xxs-12)}.ghp-ci,.ghp-ci-list,.ghp-ci-item,.ghp-picker,.ghp-picker-controls,.ghp-picker-list,.ghp-picker-group,.ghp-picker-items{display:flex;flex-direction:column;min-width:0}.ghp-ci-list,.ghp-picker-items{margin:0;padding:0;list-style:none}.ghp-ci-sum,.ghp-ci-link,.ghp-picker-direct-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghp-ci-note,.ghp-ci-path,.ghp-picker-group-head,.ghp-picker-summary,.ghp-picker-empty{color:var(--g3)}.ghp-pick-snippet{color:var(--g2)}.ghp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}[role=dialog].ghp-picker-modal{width:min(540px,100%);max-height:100%}.ghp-pm-c{min-height:0;overflow-y:auto;overscroll-behavior:contain}.ghp-picker{gap:10px}.ghp-picker-controls{gap:8px}.ghp-picker-scope{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px}.ghp-picker-direct{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border-radius:var(--gr);background:var(--dsw-alias-card-fill)}.ghp-picker-direct-label{flex:1 1 auto;color:var(--g1);font:var(--dsw-font-xs-13);font-weight:500;font-variant-numeric:tabular-nums}.ghp-picker-err{padding:6px 10px;border-radius:var(--gr);background:color-mix(in srgb,var(--ge) 8%,transparent);color:var(--ge);font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-picker-list{gap:10px;max-height:min(54dvh,400px);overflow-y:auto;overscroll-behavior:contain;padding-right:2px}.ghp-picker-group{gap:2px}.ghp-picker-group-head{padding:4px 4px 2px;font:var(--gf);font-variant-numeric:tabular-nums}.ghp-picker-items{gap:0}.ghp-pick-row{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:7px 8px;border-radius:var(--gr);border-bottom:.5px solid var(--dsw-alias-border-l1);transition:background-color 120ms ease}.ghp-pick-row:last-child{border-bottom:0}.ghp-pick-row[data-linked]{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}.ghp-pick-row[data-active=true]{background:var(--gh);box-shadow:inset 2px 0 0 var(--gb)}.ghp-pick-btn{flex:1 1 auto;display:flex;flex-direction:column;gap:3px;min-width:0;padding:0;border:0;background:0 0;color:var(--g1);text-align:left;cursor:pointer}.ghp-pick-btn:disabled{opacity:.55;cursor:default}.ghp-pick-btn:focus-visible,.ghp-ci-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--gb));outline-offset:1px;border-radius:var(--dsw-radius-xs)}.ghp-pick-top{display:flex;align-items:flex-start;gap:6px;min-width:0}.ghp-pick-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:18px}.ghp-pick-title{flex:1 1 auto;min-width:0;font:var(--dsw-font-xs-13);line-height:18px;white-space:normal;overflow-wrap:anywhere}.ghp-pick-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-left:20px;color:var(--g3);font:var(--gf);line-height:16px;font-variant-numeric:tabular-nums}.ghp-pick-snippet{padding-left:20px;font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-picker-empty{padding:20px 12px;text-align:center;font:var(--dsw-font-xs-13);line-height:18px}.ghp-picker-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}.ghp-picker-summary{font:var(--gf);font-variant-numeric:tabular-nums}.ghp-ci{gap:6px;margin:0 0 6px 24px;padding:8px 10px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);color:var(--g2);font:var(--gf);line-height:16px}.ghp-ci-head{display:flex;align-items:center;gap:4px;min-width:0}.ghp-ci-sum{flex:1 1 auto;font-variant-numeric:tabular-nums}.ghp-ci-list{gap:0}.ghp-ci-item{gap:3px;padding:6px 0;border-top:.5px solid var(--dsw-alias-border-l1)}.ghp-ci-item:first-child{padding-top:2px;border-top:0}.ghp-ci-item:last-child{padding-bottom:0}.ghp-ci-name{display:flex;align-items:baseline;gap:6px;min-width:0}.ghp-ci-link{flex:0 1 auto;padding:0;border:0;background:0 0;color:var(--g1);font:inherit;font-weight:500;text-align:left;cursor:pointer}.ghp-ci-concl{flex:none;color:var(--ge);font-variant-numeric:tabular-nums}.ghp-ci-note{overflow-wrap:anywhere}.ghp-ci-ann{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 0 0 8px;list-style:none;border-left:2px solid color-mix(in srgb,var(--ge) 40%,transparent);overflow-wrap:anywhere}.ghp-ci-path{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-variant-numeric:tabular-nums}.ghp-ci-log.ghp-ci-log,.ghp-ci-log.ghp-ci-log:not(:last-child){max-height:240px;margin:4px 0 0;border:0;border-radius:var(--gr);background:var(--dsw-alias-markdown-code-block);overflow:auto;overscroll-behavior:contain;font-size:11px;font-variant-numeric:tabular-nums}.ghp-ci-log pre{margin:0}.ghp-ci-more.ghp-ci-more{align-self:flex-start;padding:0 6px;height:24px;font-size:12px}@media (hover:hover){.ghp-pick-row:hover{background:var(--gh)}.ghp-ci-link:hover{text-decoration:underline}}@media (max-width:600px){.ghp-ci{margin-left:6px}}@media (max-width:767px){[role=presentation]:has(>.ghp-picker-modal){padding-bottom:max(24px,env(safe-area-inset-bottom))}}@media (pointer:coarse){.ghp-picker-controls input{font-size:16px}}@media (prefers-reduced-motion:reduce){.ghp-pick-row{transition:none}}` },
+      'client.drawer.css': { text: () => `.ghp-ci,.ghp-picker-modal{--g1:var(--dsw-alias-label-primary);--g2:var(--dsw-alias-label-secondary);--g3:var(--dsw-alias-label-tertiary);--ge:var(--dsw-alias-state-error-primary);--gw:var(--dsw-alias-state-warn-primary);--gb:var(--dsw-alias-state-business-primary);--gh:var(--dsw-alias-interactive-bg-hover);--gr:var(--dsw-radius-sm);--gf:var(--dsw-font-xxs-12)}.ghp-ci,.ghp-ci-list,.ghp-ci-item,.ghp-picker,.ghp-picker-controls,.ghp-picker-list,.ghp-picker-group,.ghp-picker-items{display:flex;flex-direction:column;min-width:0}.ghp-ci-list,.ghp-picker-items{margin:0;padding:0;list-style:none}.ghp-ci-sum,.ghp-ci-link,.ghp-picker-direct-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghp-ci-note,.ghp-ci-path,.ghp-picker-group-head,.ghp-picker-summary,.ghp-picker-empty{color:var(--g3)}.ghp-pick-snippet{color:var(--g2)}.ghp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}[role=dialog].ghp-picker-modal{width:min(540px,100%);max-height:100%}.ghp-pm-c{min-height:0;overflow-y:auto;overscroll-behavior:contain}.ghp-picker{gap:10px}.ghp-picker-controls{gap:8px}.ghp-picker-scope{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px}.ghp-picker-direct{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border-radius:var(--gr);background:var(--dsw-alias-card-fill)}.ghp-picker-direct-label{flex:1 1 auto;color:var(--g1);font:var(--dsw-font-xs-13);font-weight:500;font-variant-numeric:tabular-nums}.ghp-picker-err{padding:6px 10px;border-radius:var(--gr);background:color-mix(in srgb,var(--ge) 8%,transparent);color:var(--ge);font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-picker-list{gap:10px;max-height:min(54dvh,400px);overflow-y:auto;overscroll-behavior:contain;padding-right:2px}.ghp-picker-group{gap:2px}.ghp-picker-group-head{padding:4px 4px 2px;font:var(--gf);font-variant-numeric:tabular-nums}.ghp-picker-items{gap:0}.ghp-pick-row{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:7px 8px;border-radius:var(--gr);border-bottom:.5px solid var(--dsw-alias-border-l1);transition:background-color 120ms ease}.ghp-pick-row:last-child{border-bottom:0}.ghp-pick-row[data-linked]{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}.ghp-pick-row[data-active=true]{background:var(--gh);box-shadow:inset 2px 0 0 var(--gb)}.ghp-pick-btn{flex:1 1 auto;display:flex;flex-direction:column;gap:3px;min-width:0;padding:0;border:0;background:0 0;color:var(--g1);text-align:left;cursor:pointer}.ghp-pick-btn:disabled{opacity:.55;cursor:default}.ghp-pick-btn:focus-visible,.ghp-ci-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--gb));outline-offset:1px;border-radius:var(--dsw-radius-xs)}.ghp-pick-top{display:flex;align-items:flex-start;gap:6px;min-width:0}.ghp-pick-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:18px}.ghp-pick-title{flex:1 1 auto;min-width:0;font:var(--dsw-font-xs-13);line-height:18px;white-space:normal;overflow-wrap:anywhere}.ghp-pick-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-left:20px;color:var(--g3);font:var(--gf);line-height:16px;font-variant-numeric:tabular-nums}.ghp-pick-snippet{padding-left:20px;font:var(--gf);line-height:16px;overflow-wrap:anywhere}.ghp-picker-empty{padding:20px 12px;text-align:center;font:var(--dsw-font-xs-13);line-height:18px}.ghp-picker-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}.ghp-picker-summary{font:var(--gf);font-variant-numeric:tabular-nums}.ghp-ci{gap:6px;margin:0 0 6px 24px;padding:8px 10px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);color:var(--g2);font:var(--gf);line-height:16px}.ghp-ci-head{display:flex;align-items:center;gap:4px;min-width:0}.ghp-ci-sum{flex:1 1 auto;font-variant-numeric:tabular-nums}.ghp-ci-list{gap:0}.ghp-ci-item{gap:3px;padding:6px 0;border-top:.5px solid var(--dsw-alias-border-l1)}.ghp-ci-item:first-child{padding-top:2px;border-top:0}.ghp-ci-item:last-child{padding-bottom:0}.ghp-ci-name{display:flex;align-items:baseline;gap:6px;min-width:0}.ghp-ci-link{flex:0 1 auto;padding:0;border:0;background:0 0;color:var(--g1);font:inherit;font-weight:500;text-align:left;cursor:pointer}.ghp-ci-concl{flex:none;color:var(--ge);font-variant-numeric:tabular-nums}.ghp-ci-note{overflow-wrap:anywhere}.ghp-ci-ann{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 0 0 8px;list-style:none;border-left:2px solid color-mix(in srgb,var(--ge) 40%,transparent);overflow-wrap:anywhere}.ghp-ci-path{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-variant-numeric:tabular-nums}.ghp-ci-log.ghp-ci-log,.ghp-ci-log.ghp-ci-log:not(:last-child){max-height:240px;margin:4px 0 0;border:0;border-radius:var(--gr);background:var(--dsw-alias-markdown-code-block);overflow:auto;overscroll-behavior:contain;font-size:11px;font-variant-numeric:tabular-nums}.ghp-ci-log pre{margin:0}.ghp-ci-more.ghp-ci-more{align-self:flex-start;padding:0 6px;height:24px;font-size:12px}@media (hover:hover){.ghp-pick-row:hover{background:var(--gh)}.ghp-ci-link:hover{text-decoration:underline}}@media (max-width:600px){.ghp-ci{margin-left:6px}}@media (max-width:767px){}@media (pointer:coarse){.ghp-picker-controls input{font-size:16px}}@media (prefers-reduced-motion:reduce){.ghp-pick-row{transition:none}}` },
     },
   }),
 })

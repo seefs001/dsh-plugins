@@ -291,7 +291,8 @@ window.__ModuleLoader__.load({
       const queue = snapshot?.queue || []
       const cooldown = snapshot?.cooldown
       const cooldownLeft = cooldown?.active ? Math.max(0, Math.ceil((cooldown.untilMs - now) / 1000)) : 0
-      const needTicker = Boolean(snapshot && (promoted.length || modalOpen))
+      const needTicker = Boolean(snapshot && (promoted.length > 0 || cooldownLeft > 0))
+      const busyRef = React.useRef(false)
 
       React.useEffect(() => {
         if (!needTicker) return undefined
@@ -313,7 +314,8 @@ window.__ModuleLoader__.load({
       }, [])
 
       const runRetry = React.useCallback(async sessionId => {
-        if (busy) return
+        if (busyRef.current) return
+        busyRef.current = true
         setBusy(true)
         try {
           const ok = typeof onRetryOverview === 'function'
@@ -325,12 +327,14 @@ window.__ModuleLoader__.load({
             showToast({ kind: 'warn', holdMs: 3200, text: dict.clearFailed })
           }
         } finally {
+          busyRef.current = false
           setBusy(false)
         }
-      }, [busy, clearToast, dict.clearFailed, onRetryOverview, showToast])
+      }, [clearToast, dict.clearFailed, onRetryOverview, showToast])
 
       const runClearCooldown = React.useCallback(async () => {
-        if (busy) return
+        if (busyRef.current) return
+        busyRef.current = true
         setBusy(true)
         try {
           const ok = typeof onClearCooldown === 'function'
@@ -340,9 +344,10 @@ window.__ModuleLoader__.load({
             ? { kind: 'success', holdMs: 2200, text: dict.cleared }
             : { kind: 'warn', holdMs: 3200, text: dict.clearFailed })
         } finally {
+          busyRef.current = false
           setBusy(false)
         }
-      }, [busy, dict.clearFailed, dict.cleared, onClearCooldown, showToast])
+      }, [dict.clearFailed, dict.cleared, onClearCooldown, showToast])
 
       React.useEffect(() => {
         if (!snapshot) {

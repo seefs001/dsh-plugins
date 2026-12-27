@@ -44,8 +44,6 @@ window.__ModuleLoader__.load({
     const NS = 'githubPanel'
     const SECTION_ID = 'github'
     const CHANNEL_NAME = 'dsh-github-panel'
-    const HIGHLIGHT_NAME = 'dsh-github-mention'
-    const HIGHLIGHT_MS = 2400
     const REFRESH_THROTTLE_MS = 60_000
     const GH_CLI_URL = 'https://cli.github.com'
     const MAX_SESSIONS = 24
@@ -53,8 +51,6 @@ window.__ModuleLoader__.load({
     const PR_FOLD_LIMIT = 3
     const ISSUE_FOLD_LIMIT = 3
     const PROGRESS_SEP = '\u2002·\u2002'
-    const SKIP_TEXT_NODES = 'script,style,textarea,[contenteditable="true"],[data-composer-seat],.katex-mathml,[data-text-interaction-exclude],.sr-only,[aria-hidden="true"]:not(.katex-html)'
-    const FLASH_BLOCKS = 'p,li,pre,td,th,blockquote,h1,h2,h3,h4,h5,h6,dd,dt,figcaption,[data-message-bubble]'
 
 
     const DICTS = {
@@ -110,27 +106,6 @@ window.__ModuleLoader__.load({
         linkedToast: 'Linked to this session',
         unlinkedToast: 'Unlinked from this session',
         linkFailed: 'Could not update link',
-        linkModalTitle: 'Link Issue or PR',
-        linkInputPhRepo: 'Filter this conversation and recent open items, or paste a link',
-        pickerScope: 'Conversation, linked items and up to 15 recently updated open PRs and 15 open issues.',
-        pickerScopeLocal: 'This conversation and linked items only.',
-        pickerSearchRepo: 'Search repository',
-        linkInputPhUrl: 'Filter conversation and linked items, or paste a link',
-        linkFilterLabel: 'Filter by type',
-        filterAll: 'All',
-        filterPrs: 'PRs',
-        filterIssues: 'Issues',
-        linkDirectAction: 'Link',
-        linking: 'Linking…',
-        pickerGroupMentions: 'From this conversation',
-        pickerGroupOtherLinked: 'Other linked',
-        pickerGroupPrs: 'Recent open pull requests',
-        pickerGroupIssues: 'Recent open issues',
-        pickerEmptyRepo: 'No local matches. Paste a GitHub URL, owner/repo#123, or #123 to link.',
-        pickerEmptyUrl: 'No local matches. Paste a GitHub URL or owner/repo#123 to link.',
-        pickerLinkedCount: '{n} linked',
-        close: 'Close',
-        done: 'Done',
         mentioned: 'Mentioned in chat',
         pullRequests: 'Pull Requests',
         issues: 'Issues',
@@ -174,28 +149,9 @@ window.__ModuleLoader__.load({
         hideChecks: 'Hide CI checks',
         checksLoading: 'Loading checks…',
         checksFailed: 'Could not load checks',
-        checksSummary: '{failed} failed · {pending} running · {passed} passed',
-        checksNone: 'No failing checks',
-        checksRefresh: 'Refresh checks',
-        checksLog: 'Log tail',
-        checksMore: 'More failing checks on GitHub',
-        ciTimedOut: 'Timed out',
-        ciCancelled: 'Cancelled',
-        ciActionRequired: 'Action required',
-        askAgentCi: 'Ask Agent to fix CI',
-        promptCi: 'Please investigate the failing CI checks on PR {ref} ({title}) and propose a fix:\n{url}\nFailing checks: {checks}',
-        cfgTitle: 'GitHub',
-        cfgHint: 'Choose which hosts the GitHub panel can use.',
-        cfgHosts: 'Allowed hosts',
         cfgHistory: 'GitHub, Git & SSH activity',
-        cfgFormat: 'Enter one hostname per line, or separate them with commas.',
-        cfgSave: 'Save',
-        cfgSaving: 'Saving…',
-        cfgSaved: 'Hosts saved.',
-        cfgFailed: 'Could not save hosts: ',
         cfgLoading: 'Loading hosts…',
         cfgLoadFailed: 'Could not load saved hosts. Retry before editing.',
-        cfgInvalid: 'The host list could not be verified.',
         boardUnavailable: 'Task or board unavailable. Check the task and retry.',
         sourceUnavailable: 'Could not return to the original GitHub item.',
         toBoardTask: 'Create board task',
@@ -255,28 +211,7 @@ window.__ModuleLoader__.load({
         linkedToast: '已关联到此会话',
         unlinkedToast: '已取消关联',
         linkFailed: '更新关联失败',
-        linkModalTitle: '关联 Issue / PR',
-        linkInputPhRepo: '筛选本对话及近期开放项，或粘贴链接',
-        pickerScope: '本对话、已关联项，以及最近更新的开放 PR 和 Issue（各最多 15 项）。',
-        pickerScopeLocal: '仅筛选本对话及已关联项。',
-        pickerSearchRepo: '到仓库搜索',
-        linkInputPhUrl: '筛选本对话及已关联项，或粘贴链接',
-        linkFilterLabel: '按类型筛选',
-        filterAll: '全部',
-        filterPrs: 'PR',
-        filterIssues: 'Issue',
-        linkDirectAction: '关联',
-        linking: '关联中…',
-        pickerGroupMentions: '本对话已有数据',
-        pickerGroupOtherLinked: '其他已关联',
-        pickerGroupPrs: '近期开放的 PR',
-        pickerGroupIssues: '近期开放的 Issue',
-        pickerEmptyRepo: '当前候选中没有匹配项。可粘贴 GitHub 链接、owner/repo#123 或 #123 直接关联。',
-        pickerEmptyUrl: '当前候选中没有匹配项。可粘贴 GitHub 链接或 owner/repo#123 直接关联。',
-        pickerLinkedCount: '已关联 {n} 项',
-        close: '关闭',
-        done: '完成',
-        mentioned: '对话提及',
+        mentioned: '对话中提及',
         pullRequests: 'Pull Requests',
         issues: 'Issues',
         latestRelease: '最新发布',
@@ -319,28 +254,9 @@ window.__ModuleLoader__.load({
         hideChecks: '收起 CI 检查',
         checksLoading: '正在读取检查…',
         checksFailed: '读取检查失败',
-        checksSummary: '{failed} 失败 · {pending} 运行中 · {passed} 通过',
-        checksNone: '没有失败的检查',
-        checksRefresh: '刷新检查',
-        checksLog: '日志末尾',
-        checksMore: '在 GitHub 查看更多失败检查',
-        ciTimedOut: '已超时',
-        ciCancelled: '已取消',
-        ciActionRequired: '需要操作',
-        askAgentCi: '让 Agent 修复 CI',
-        promptCi: '请帮我排查 PR {ref}（{title}）失败的 CI 检查并给出修复方案：\n{url}\n失败检查：{checks}',
-        cfgTitle: 'GitHub',
-        cfgHint: '选择 GitHub 面板可以使用的主机。',
-        cfgHosts: '允许的主机',
         cfgHistory: 'GitHub、Git 与 SSH 调用记录',
-        cfgFormat: '每行填写一个主机名，或用逗号分隔。',
-        cfgSave: '保存',
-        cfgSaving: '保存中…',
-        cfgSaved: '主机配置已保存。',
-        cfgFailed: '保存主机失败：',
         cfgLoading: '正在读取主机配置…',
         cfgLoadFailed: '无法读取已保存的主机配置，请重试后再编辑。',
-        cfgInvalid: '无法确认主机列表。',
         boardUnavailable: '无法打开任务，请确认任务仍存在且看板已启用。',
         sourceUnavailable: '无法定位原来的 GitHub 条目。',
         toBoardTask: '转看板任务',
@@ -385,200 +301,9 @@ window.__ModuleLoader__.load({
     h('path', { d: 'M2.75 8.2V3.75a1 1 0 0 1 1-1H8.2l5.05 5.05a1 1 0 0 1 0 1.4l-4.05 4.05a1 1 0 0 1-1.4 0L2.75 8.2z' }),
     h('circle', { cx: 5.75, cy: 5.75, r: 0.9, fill: 'currentColor', stroke: 'none' }))
 
-    const isSpace = c => c === 32 || c === 160 || (c >= 9 && c <= 13) || c === 0x2028 || c === 0x2029 || c === 0x3000 || c === 0xFEFF || (c >= 0x2000 && c <= 0x200B)
-
-    function compactLower(text) {
-      let out = ''
-      for (let i = 0; i < text.length; i++) if (!isSpace(text.charCodeAt(i))) out += text[i]
-      return out.toLowerCase()
-    }
-
     function normalizeUrlForMatch(raw) {
       if (typeof raw !== 'string') return ''
       return raw.trim().replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase()
-    }
-
-    function waitTwoFrames() {
-      return new Promise(resolve => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      })
-    }
-
-    function findConversationRoot(sessionId) {
-      const roots = document.querySelectorAll('[data-conversation-content]')
-      for (const el of roots) {
-        if (el.getAttribute('data-conversation-session') === sessionId) return el
-      }
-      return document.querySelector('[data-conversation-content]')
-    }
-
-    function findNodeElement(root, occ) {
-      if (!root || !occ?.nodeKey) return null
-      let fallback = null
-      for (const el of root.querySelectorAll('[data-chat-node-key]')) {
-        if (el.getAttribute('data-chat-node-key') !== occ.nodeKey) continue
-        if (el.getAttribute('data-chat-group-part') !== 'reasoning') return el
-        if (!fallback) fallback = el
-      }
-      return fallback
-    }
-
-    function revealInConversation(el, root) {
-      let changed = false
-      for (let p = el; p !== null && p !== root; p = p.parentElement) {
-        if (p.hidden || p.getAttribute('hidden') === 'until-found') {
-          p.dispatchEvent(new Event('beforematch', { bubbles: true }))
-          changed = true
-        }
-        if (p.tagName === 'DETAILS' && !p.open) {
-          p.open = true
-          changed = true
-        }
-      }
-      if (el.hasAttribute('data-turn-process-hidden')) {
-        const turn = el.getAttribute('data-chat-turn')
-        if (turn) {
-          for (const btn of root.querySelectorAll('button[data-turn-process]')) {
-            if (btn.getAttribute('data-turn-process') === turn && btn.getAttribute('aria-expanded') === 'false') {
-              btn.click()
-              changed = true
-              break
-            }
-          }
-        }
-      }
-      return changed
-    }
-
-    function findRangeInScope(scope, occ, item, preferLast) {
-      if (!scope) return null
-      const doc = scope.ownerDocument
-      const targetUrl = normalizeUrlForMatch(item?.url)
-      const matchUrl = occ?.matchText && /^https?:\/\//i.test(occ.matchText) ? normalizeUrlForMatch(occ.matchText) : ''
-
-      if (targetUrl || matchUrl) {
-        const anchors = [...scope.querySelectorAll('a[href]')]
-        const ordered = preferLast ? anchors.toReversed() : anchors
-        for (const a of ordered) {
-          const href = normalizeUrlForMatch(a.href)
-          if (!href) continue
-          const hit = (matchUrl && (href === matchUrl || href.startsWith(`${matchUrl}/`)))
-            || (targetUrl && (href === targetUrl || href.startsWith(`${targetUrl}/`)))
-          if (hit) {
-            const range = doc.createRange()
-            range.selectNodeContents(a)
-            return range
-          }
-        }
-      }
-
-      const candidates = []
-      if (occ?.matchText) candidates.push(compactLower(occ.matchText))
-      if (item?.kind !== 'run' && item?.number) {
-        if (item.fullName) candidates.push(compactLower(`${item.fullName}#${item.number}`))
-        candidates.push(`#${item.number}`)
-      }
-      if (item?.url) candidates.push(compactLower(item.url))
-      const needles = [...new Set(candidates.filter(Boolean))]
-      if (needles.length === 0) return null
-
-      const walker = doc.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
-        acceptNode(node) {
-          const parent = node.parentElement
-          if (parent === null || parent.closest(SKIP_TEXT_NODES)) return NodeFilter.FILTER_REJECT
-          return NodeFilter.FILTER_ACCEPT
-        },
-      })
-      const nodes = []
-      const nodeOf = []
-      const offsetOf = []
-      let flat = ''
-      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-        const data = node.data
-        const n = nodes.push(node) - 1
-        for (let i = 0; i < data.length; i++) {
-          if (isSpace(data.charCodeAt(i))) continue
-          flat += data[i].toLowerCase()
-          nodeOf.push(n)
-          offsetOf.push(i)
-        }
-      }
-
-      for (const needle of needles) {
-        const start = preferLast ? flat.lastIndexOf(needle) : flat.indexOf(needle)
-        if (start < 0) continue
-        const end = start + needle.length - 1
-        const range = doc.createRange()
-        range.setStart(nodes[nodeOf[start]], offsetOf[start])
-        range.setEnd(nodes[nodeOf[end]], offsetOf[end] + 1)
-        return range
-      }
-      return null
-    }
-
-    function inScrollerView(target, scroller) {
-      const rect = target.getBoundingClientRect()
-      if (rect.width === 0 && rect.height === 0) return false
-      const box = scroller?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
-      return rect.bottom > box.top + 8 && rect.top < box.bottom - 8
-    }
-
-    // external: Tail-follow can move the host scroll container as content grows.
-    function scrollTargetIntoView(target, block) {
-      const scroller = block.closest('[data-conversation-scroll]')
-      const rect = target.getBoundingClientRect()
-      if (scroller !== null && rect.height > 0) {
-        const box = scroller.getBoundingClientRect()
-        const delta = rect.height > box.height * 0.6
-          ? rect.top - box.top - 80
-          : rect.top + rect.height / 2 - (box.top + box.height / 2)
-        scroller.scrollTop += delta
-      }
-      if (!inScrollerView(target, scroller)) block.scrollIntoView({ block: 'center', behavior: 'instant' })
-      return scroller
-    }
-
-    function createMentionHighlighter() {
-      let clearTimer = null
-      let relandTimer = null
-      let flashed = null
-
-      function clear() {
-        if (clearTimer !== null) clearTimeout(clearTimer)
-        if (relandTimer !== null) clearTimeout(relandTimer)
-        clearTimer = null
-        relandTimer = null
-        if (globalThis.CSS?.highlights) CSS.highlights.delete(HIGHLIGHT_NAME)
-        if (flashed !== null) {
-          flashed.removeAttribute('data-ghp-flash')
-          flashed = null
-        }
-      }
-
-      function apply(range, fallbackEl) {
-        clear()
-        const block = range
-          ? (range.startContainer.parentElement?.closest(FLASH_BLOCKS) ?? range.startContainer.parentElement ?? fallbackEl)
-          : (fallbackEl?.querySelector?.('[data-message-bubble]') ?? fallbackEl)
-        if (!block || !block.isConnected) return false
-        const target = range ?? block
-        const scroller = scrollTargetIntoView(target, block)
-        relandTimer = setTimeout(() => {
-          const connected = range ? range.startContainer.isConnected : block.isConnected
-          if (connected && !inScrollerView(target, scroller)) scrollTargetIntoView(target, block)
-        }, 150)
-        if (range && globalThis.Highlight && globalThis.CSS?.highlights) {
-          CSS.highlights.set(HIGHLIGHT_NAME, new Highlight(range))
-        }
-        flashed = block
-        flashed.removeAttribute('data-ghp-flash')
-        void flashed.offsetWidth
-        flashed.setAttribute('data-ghp-flash', '')
-        clearTimer = setTimeout(clear, HIGHLIGHT_MS)
-        return true
-      }
-
-      return { apply, clear }
     }
 
     function fmt(template, vars = {}) {
@@ -1044,11 +769,52 @@ window.__ModuleLoader__.load({
       return `${item.kind}:${item.fullName}:${item.number}`
     }
 
+    const HIDDEN_MAP_KEY = 'dsh-github-panel:hidden-by-session.v1'
+    const MAX_HIDDEN_SESSIONS = 64
+    const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null)
+
+    function readHiddenMap() {
+      try {
+        const parsed = JSON.parse(prefStore()?.getItem(HIDDEN_MAP_KEY) ?? '{}')
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+      } catch {
+        return {}
+      }
+    }
+
+    function writeHiddenMap(map) {
+      try {
+        const keys = Object.keys(map)
+        if (keys.length === 0) {
+          prefStore()?.removeItem(HIDDEN_MAP_KEY)
+          return
+        }
+        const trimmed = keys.length > MAX_HIDDEN_SESSIONS
+          ? Object.fromEntries(keys.slice(-MAX_HIDDEN_SESSIONS).map(k => [k, map[k]]))
+          : map
+        prefStore()?.setItem(HIDDEN_MAP_KEY, JSON.stringify(trimmed))
+      } catch {}
+    }
+
     function readHiddenMentions(sessionId) {
       if (!sessionId) return new Set()
+      const map = readHiddenMap()
+      const entry = map[sessionId]
+      if (Array.isArray(entry)) {
+        return new Set(entry.filter(v => typeof v === 'string'))
+      }
       try {
-        const raw = JSON.parse(localStorage.getItem(`dsh-github-panel:hidden:${sessionId}`) ?? '[]')
-        return new Set(Array.isArray(raw) ? raw.filter(v => typeof v === 'string') : [])
+        const legacyKey = `dsh-github-panel:hidden:${sessionId}`
+        const legacyRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(legacyKey) : null
+        if (!legacyRaw) return new Set()
+        const parsed = JSON.parse(legacyRaw)
+        const list = Array.isArray(parsed) ? parsed.filter(v => typeof v === 'string').slice(-64) : []
+        if (list.length > 0) {
+          map[sessionId] = list
+          writeHiddenMap(map)
+        }
+        localStorage.removeItem(legacyKey)
+        return new Set(list)
       } catch {
         return new Set()
       }
@@ -1056,11 +822,11 @@ window.__ModuleLoader__.load({
 
     function writeHiddenMentions(sessionId, set) {
       if (!sessionId) return
-      try {
-        const list = [...set].slice(-64)
-        if (list.length === 0) localStorage.removeItem(`dsh-github-panel:hidden:${sessionId}`)
-        else localStorage.setItem(`dsh-github-panel:hidden:${sessionId}`, JSON.stringify(list))
-      } catch {}
+      const map = readHiddenMap()
+      const list = [...set].slice(-64)
+      delete map[sessionId]
+      if (list.length > 0) map[sessionId] = list
+      writeHiddenMap(map)
     }
 
     function citeTextForMention(item) {
@@ -1092,7 +858,8 @@ window.__ModuleLoader__.load({
         const translate = ctx.locale.bind(NS)
 
         const registry = createStoreRegistry()
-        const highlighter = createMentionHighlighter()
+        let actionsApi = null
+        let actionsPromise = null
         let pickerSessionId = null
         const pickerSubs = new Set()
         const subscribePicker = fn => { pickerSubs.add(fn); return () => pickerSubs.delete(fn) }
@@ -1105,7 +872,7 @@ window.__ModuleLoader__.load({
           pickerSessionId = null
           pickerSubs.clear()
           registry.dispose()
-          highlighter.clear()
+          actionsApi?.clearHighlight?.()
         }, 'github-panel: store registry')
 
         const notify = (text, ok = true) => {
@@ -1178,106 +945,54 @@ window.__ModuleLoader__.load({
           return () => unsubscribeNav?.()
         }, 'github-panel: task return')
 
+        const initActions = mod => {
+          if (!actionsApi && typeof mod?.createActions === 'function') {
+            actionsApi = mod.createActions({
+              ctx,
+              fmt,
+              notify,
+              normalizeUrlForMatch,
+              getTaskBoardBridge,
+              findBoardTaskForUrl,
+              taskName,
+              panelNav,
+            })
+          }
+          return actionsApi
+        }
+        const loadActions = () => {
+          if (actionsApi) return Promise.resolve(actionsApi)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const built = initActions(require.syncChunk('./client.actions.js'))
+              if (built) return Promise.resolve(built)
+            } catch {}
+          }
+          if (!actionsPromise && typeof require.async === 'function') {
+            actionsPromise = require.async('./client.actions.js').then(mod => initActions(mod)).catch(err => {
+              actionsPromise = null
+              throw err
+            })
+          }
+          return actionsPromise ?? Promise.resolve(null)
+        }
+
         async function handleBoardTask(source, item, expectedId, cwdHint, t, dismissOverlay) {
-          const { sessionId, kind, repo: repoName } = source
-          const bridge = getTaskBoardBridge()
-          const existing = findBoardTaskForUrl(item.url)
-          if (!bridge || (expectedId && existing?.id !== expectedId)) {
+          const api = await loadActions().catch(() => null)
+          if (!api?.handleBoardTask) {
             notify(t('boardUnavailable'), false)
             return
           }
-          if (existing) {
-            const taskId = existing.id
-            const origin = { panelId: 'github-panel', target: source }
-            try {
-              const result = panelNav()?.navigate?.('task-board', { taskId, sessionId, source: origin })
-              if (!result?.handled) {
-                if (typeof bridge.openBoard !== 'function' || await bridge.openBoard(taskId, true, sessionId, origin) === false) {
-                  notify(t('boardUnavailable'), false)
-                  return
-                }
-              }
-              dismissOverlay?.()
-            } catch {
-              notify(t('boardUnavailable'), false)
-            }
-            return
-          }
-          const isPr = kind === 'pr'
-          const refLabel = repoName ? `${repoName}#${item.number}` : `#${item.number}`
-          const title = `[${isPr ? 'PR' : 'Issue'} #${item.number}] ${item.title || refLabel}`.slice(0, 200)
-          const descLines = [
-            `${isPr ? 'GitHub Pull Request' : 'GitHub Issue'}: ${refLabel}`,
-            item.author ? `Author: @${item.author}` : '',
-            item.url,
-          ].filter(Boolean)
-          const cwd = cwdHint || ctx.get('sessions')?.list?.getSnapshot?.()?.byId?.[sessionId]?.cwd || ''
-          try {
-            const res = await bridge.operate({
-              action: 'create_task',
-              title,
-              description: descLines.join('\n'),
-              links: [{ kind: 'github', subtype: isPr ? 'pr' : 'issue', ref: item.url, title: `${refLabel}: ${item.title || ''}`.trim().slice(0, 180) }],
-              ...(cwd ? { cwd } : {}),
-            })
-            const created = findBoardTaskForUrl(item.url)
-            const ident = res?.result?.identifier || res?.identifier || created?.ident
-            const savedTitle = created?.title || res?.result?.task?.title || res?.result?.title || title
-            notify(fmt(t('boardTaskCreated'), { task: taskName({ ident, title: savedTitle }) }), true)
-          } catch {
-            notify(t('boardTaskFailed'), false)
-          }
+          return await api.handleBoardTask(source, item, expectedId, cwdHint, t, dismissOverlay)
         }
 
         async function jumpToMention(sessionId, item, occurrenceIndex, dismissOverlay, t) {
-          const occurrences = Array.isArray(item?.occurrences) ? item.occurrences : []
-          if (occurrences.length === 0) {
+          const api = await loadActions().catch(() => null)
+          if (!api?.jumpToMention) {
             notify(t('mentionNotFound'), false)
             return false
           }
-          const idx = ((occurrenceIndex % occurrences.length) + occurrences.length) % occurrences.length
-          const occ = occurrences[idx]
-          dismissOverlay?.()
-
-          const root = findConversationRoot(sessionId)
-          if (!root) {
-            notify(t('mentionNotFound'), false)
-            return false
-          }
-
-          let targetEl = findNodeElement(root, occ)
-          if (!targetEl && Number.isSafeInteger(occ.seq)) {
-            const session = ctx.get('sessions')?.binding?.(sessionId)?.session
-            if (typeof session?.loadThrough === 'function') {
-              try {
-                await session.loadThrough(occ.seq)
-                await waitTwoFrames()
-                targetEl = findNodeElement(root, occ)
-              } catch {}
-            }
-          }
-
-          if (targetEl && revealInConversation(targetEl, root)) {
-            await waitTwoFrames()
-            targetEl = findNodeElement(root, occ) ?? targetEl
-          }
-
-          const scope = targetEl ?? root.querySelector('[data-chat-flow]') ?? root
-          let range = findRangeInScope(scope, occ, item, !targetEl)
-          if (!targetEl && range && revealInConversation(range.startContainer.parentElement, root)) {
-            await waitTwoFrames()
-            range = findRangeInScope(scope, occ, item, true) ?? range
-          }
-
-          const ok = highlighter.apply(range, targetEl)
-          if (!ok) {
-            notify(t('mentionNotFound'), false)
-            return false
-          }
-          if (occurrences.length > 1) {
-            notify(fmt(t('locatedMention'), { i: idx + 1, n: occurrences.length }), true)
-          }
-          return true
+          return await api.jumpToMention(sessionId, item, occurrenceIndex, dismissOverlay, t)
         }
 
         async function copyText(text, t) {
@@ -1311,6 +1026,7 @@ window.__ModuleLoader__.load({
               TipIconBtn,
               insertReference,
               notify,
+              readLocale,
             })
           }
           return drawerViews
@@ -1966,17 +1682,19 @@ window.__ModuleLoader__.load({
 
         function ConfigPanelLoader(props) {
           const { mod, failed, retry } = usePageMod()
-          if (mod) return h(mod.ConfigPanel, props)
+          const locale = React.useSyncExternalStore(subscribeLocale, readLocale, () => 'en')
+          if (mod) return h(mod.ConfigPanel, { ...props, locale })
           return h('div', { className: 'ghp-quiet', role: 'status' },
             props.t(failed ? 'cfgLoadFailed' : 'cfgLoading'),
             failed && h(Button, { size: 'sm', variant: 'outline', onClick: retry }, props.t('retry')))
         }
 
         function LazyConfigPanel(props) {
+          const locale = React.useSyncExternalStore(subscribeLocale, readLocale, () => 'en')
           if (!pageMod && typeof require.syncChunk === 'function') {
             try { pageMod = require.syncChunk('./client.page.js') } catch {}
           }
-          if (pageMod) return h(pageMod.ConfigPanel, props)
+          if (pageMod) return h(pageMod.ConfigPanel, { ...props, locale })
           return h(ConfigPanelLoader, props)
         }
 
@@ -2149,8 +1867,9 @@ window.__ModuleLoader__.load({
           authSnap = next
           for (const fn of authSnapListeners) fn()
         }
+        const isDocHidden = () => typeof document !== 'undefined' && Boolean(document.hidden)
         const fetchAuthStatus = async () => {
-          if (authDisposed || !authSnapListeners.size || typeof fetch !== 'function' || document.hidden) return
+          if (authDisposed || !authSnapListeners.size || typeof fetch !== 'function' || isDocHidden()) return
           if (authFetching) {
             authFetchPending = true
             return
@@ -2165,7 +1884,7 @@ window.__ModuleLoader__.load({
           } catch {}
           if (authFetching !== controller) return
           authFetching = null
-          if (!document.hidden && (next || !authFetchPending)) emitAuthSnap(next)
+          if (!isDocHidden() && (next || !authFetchPending)) emitAuthSnap(next)
           if (authFetchPending) {
             authFetchPending = false
             void fetchAuthStatus()
@@ -2178,21 +1897,21 @@ window.__ModuleLoader__.load({
           emitAuthSnap(null)
         }
         const onAuthVis = () => {
-          if (document.hidden) pauseAuth()
+          if (isDocHidden()) pauseAuth()
           else if (!authFetching) void fetchAuthStatus()
         }
         const closeAuthStream = () => {
           authUnsubBus?.()
           authUnsubBus = null
-          document.removeEventListener?.('visibilitychange', onAuthVis)
-          window.removeEventListener?.('focus', onAuthVis)
+          if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onAuthVis)
+          if (typeof window !== 'undefined') window.removeEventListener?.('focus', onAuthVis)
           pauseAuth()
         }
         const openAuthStream = () => {
           if (authDisposed || authUnsubBus) return
           authUnsubBus = getDshFsEventsBus()?.subscribe('gh-auth', fetchAuthStatus)
-          document.addEventListener?.('visibilitychange', onAuthVis)
-          window.addEventListener?.('focus', onAuthVis)
+          if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onAuthVis)
+          if (typeof window !== 'undefined') window.addEventListener?.('focus', onAuthVis)
           onAuthVis()
         }
         const subscribeAuthSnap = fn => {
@@ -2241,9 +1960,15 @@ window.__ModuleLoader__.load({
           const mod = React.useSyncExternalStore(subscribeAuthMod, () => authMod, () => null)
           const modalOpen = React.useSyncExternalStore(subscribeAuthMod, () => authDetails, () => false)
           const locale = React.useSyncExternalStore(subscribeLocale, readLocale, () => 'en')
+          const shouldLoad = Boolean(
+            modalOpen
+            || snapshot?.running?.length
+            || snapshot?.cooldown?.active
+            || snapshot?.lastOutcome,
+          )
           React.useEffect(() => {
-            if (!mod) void loadAuthMod().catch(() => {})
-          }, [mod])
+            if (!mod && shouldLoad) void loadAuthMod().catch(() => {})
+          }, [mod, shouldLoad])
           if (!mod?.GhAuthOverlay) return null
           return h(mod.GhAuthOverlay, {
             snapshot,

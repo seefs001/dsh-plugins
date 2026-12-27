@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 
-const fallbackVersion = '0.3.0-rc.4'
+const fallbackVersion = '0.4.0-alpha.2'
 const nodeVersion = '24.22.3'
 const reasons = new Set(['npm', 'node', 'install', 'runtime', 'workspace', 'network'])
 
