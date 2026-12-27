@@ -36,6 +36,7 @@ window.__ModuleLoader__.load({
       added: 'Added',
       before: 'Before',
       after: 'After',
+      diffTruncated: 'Showing first 250 changed lines ({count} omitted)',
     }
 
     const ZH_STRINGS = {
@@ -62,6 +63,7 @@ window.__ModuleLoader__.load({
       added: '已新增',
       before: '修改前',
       after: '修改后',
+      diffTruncated: '仅显示前 250 行变更（其余 {count} 行已省略）',
     }
 
     let nextInstanceSeq = 0
@@ -140,12 +142,19 @@ window.__ModuleLoader__.load({
             ]).then(([compiler, sandbox, renderer]) => {
               if (!disposed && compiler && sandbox && renderer) {
                 bundle = { compiler, sandbox, renderer }
-                for (const fn of waiters) fn()
+                const pending = [...waiters]
                 waiters.clear()
+                for (const fn of pending) {
+                  try { fn() } catch {}
+                }
+                return bundle
               }
-              return bundle
+              bundlePromise = null
+              waiters.clear()
+              return null
             }).catch(() => {
               bundlePromise = null
+              waiters.clear()
               return null
             })
           }
@@ -312,11 +321,26 @@ window.__ModuleLoader__.load({
           trRef.current = tr
           const showToastRef = React.useRef(showToast)
           showToastRef.current = showToast
+          const mountedRef = React.useRef(true)
 
-          React.useEffect(() => () => {
-            if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
-            if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
+              if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+            }
           }, [])
+
+          React.useEffect(() => {
+            if (!toast || primitives?.Toast) return undefined
+            const timer = setTimeout(() => {
+              if (mountedRef.current) {
+                setToast(prev => (prev && prev.id === toast.id ? null : prev))
+              }
+            }, 2600)
+            return () => clearTimeout(timer)
+          }, [toast])
 
           React.useEffect(() => {
             if (!loaded) return undefined
@@ -366,7 +390,8 @@ window.__ModuleLoader__.load({
             }
           }, [loaded])
 
-          const runCompileAndUpdate = React.useCallback((src, isStreaming) => {
+          const runCompileAndUpdateRef = React.useRef(null)
+          runCompileAndUpdateRef.current = (src, isStreaming) => {
             if (!loaded) return
             const pool = getSharedPool(loaded.sandbox)
             if (!pool || typeof loaded.compiler?.compileLiveUi !== 'function') return
@@ -376,7 +401,7 @@ window.__ModuleLoader__.load({
                 setStatus(prev => (prev.title === res.title ? prev : { ...prev, title: res.title }))
               }
               const nextSeq = ++seqRef.current
-              pool.update(instanceIdRef.current, res.code, nextSeq)
+              pool.update(instanceIdRef.current, res.code, nextSeq, { repaired: Boolean(res.repaired) })
               return
             }
             if (isStreaming) {
@@ -387,14 +412,14 @@ window.__ModuleLoader__.load({
             }
             const errText = res?.error
               ? (res.line ? `L${res.line}: ${res.error}` : res.error)
-              : tr('renderError')
+              : trRef.current('renderError')
             setStatus(prev => ({
               ...prev,
               phase: 'error',
               tree: lastTreeRef.current,
               error: errText,
             }))
-          }, [loaded, tr])
+          }
 
           React.useEffect(() => {
             if (!loaded) return undefined
@@ -406,7 +431,7 @@ window.__ModuleLoader__.load({
               }
               pendingCodeRef.current = null
               lastRunAtRef.current = Date.now()
-              runCompileAndUpdate(src, false)
+              runCompileAndUpdateRef.current?.(src, false)
               return undefined
             }
             const now = Date.now()
@@ -418,7 +443,7 @@ window.__ModuleLoader__.load({
               }
               pendingCodeRef.current = null
               lastRunAtRef.current = now
-              runCompileAndUpdate(src, true)
+              runCompileAndUpdateRef.current?.(src, true)
             } else {
               pendingCodeRef.current = src
               if (!throttleTimerRef.current) {
@@ -427,12 +452,12 @@ window.__ModuleLoader__.load({
                   const queued = pendingCodeRef.current
                   pendingCodeRef.current = null
                   lastRunAtRef.current = Date.now()
-                  if (queued !== null) runCompileAndUpdate(queued, streamingRef.current)
+                  if (queued !== null) runCompileAndUpdateRef.current?.(queued, streamingRef.current)
                 }, Math.max(8, THROTTLE_MS - elapsed))
               }
             }
             return undefined
-          }, [loaded, code, streaming, runCompileAndUpdate])
+          }, [loaded, code, streaming])
 
           const handleEvent = React.useCallback((handlerId, payload) => {
             if (!loaded || !handlerId) return
@@ -453,15 +478,19 @@ window.__ModuleLoader__.load({
           const handleCopyRaw = React.useCallback(() => {
             const raw = typeof code === 'string' ? code : ''
             void safeCopy(raw).then(ok => {
+              if (!mountedRef.current) return
               if (!ok) {
-                showToast(tr('copyFailed'), 'warning')
+                showToastRef.current(trRef.current('copyFailed'), 'warning')
                 return
               }
               setCopiedCode(true)
               if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-              copyTimerRef.current = setTimeout(() => setCopiedCode(false), 1400)
+              copyTimerRef.current = setTimeout(() => {
+                copyTimerRef.current = null
+                if (mountedRef.current) setCopiedCode(false)
+              }, 1400)
             })
-          }, [code, showToast, tr])
+          }, [code])
 
           const displayTitle = status.title || metaTitle || tr('title')
           const Renderer = loaded?.renderer?.LiveUiRenderer

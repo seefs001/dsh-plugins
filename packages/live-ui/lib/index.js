@@ -8,9 +8,10 @@ const MOEJS_VERSION = '0.2.0-alpha.5'
 const MAX_BODY_BYTES = 256 * 1024
 const MAX_INSTANCE_ID_LEN = 128
 const MAX_CLIENT_ID_LEN = 64
+const MAX_BATCH_DISPOSE = 64
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const CLIENT_ID_HEADER = 'x-live-ui-client-id'
-const ALLOWED_OPS = new Set(['update', 'event', 'reset', 'dispose'])
+const ALLOWED_OPS = new Set(['update', 'event', 'reset', 'dispose', 'batchDispose'])
 
 function sendJson(res, status, body) {
   if (res.writableEnded || res.destroyed) return
@@ -72,10 +73,25 @@ function buildRunnerPayload(body, req) {
   if (typeof op !== 'string' || !ALLOWED_OPS.has(op)) {
     throw Object.assign(new Error('Unsupported live-ui op'), { status: 400 })
   }
+  const clientId = extractClientId(body, req)
+  if (op === 'batchDispose') {
+    if (!Array.isArray(body.instanceIds) || body.instanceIds.length === 0 || body.instanceIds.length > MAX_BATCH_DISPOSE) {
+      throw Object.assign(new Error('Valid instanceIds array is required'), { status: 400 })
+    }
+    const instanceIds = []
+    for (const rawId of body.instanceIds) {
+      if (typeof rawId !== 'string' || rawId.length === 0 || rawId.length > MAX_INSTANCE_ID_LEN) {
+        throw Object.assign(new Error('Valid instanceId is required'), { status: 400 })
+      }
+      instanceIds.push(rawId)
+    }
+    const payload = { op, instanceIds }
+    if (clientId) payload.clientId = clientId
+    return payload
+  }
   if (typeof instanceId !== 'string' || instanceId.length === 0 || instanceId.length > MAX_INSTANCE_ID_LEN) {
     throw Object.assign(new Error('Valid instanceId is required'), { status: 400 })
   }
-  const clientId = extractClientId(body, req)
   const payload = { op, instanceId }
   if (clientId) {
     payload.clientId = clientId
@@ -88,6 +104,9 @@ function buildRunnerPayload(body, req) {
       throw Object.assign(new Error('code must be a string'), { status: 400 })
     }
     payload.code = body.code
+    if (typeof body.repaired === 'boolean') {
+      payload.repaired = body.repaired
+    }
   } else if (op === 'event') {
     if (typeof body.handlerId !== 'string' || body.handlerId.length === 0 || body.handlerId.length > MAX_INSTANCE_ID_LEN) {
       throw Object.assign(new Error('Valid handlerId is required'), { status: 400 })

@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
             inFlight: false,
             controller: null,
             queue: [],
-            lastCode: null,
+            lastGoodCode: null,
             lastHadTree: false,
             disposed: false,
           }
@@ -68,6 +68,7 @@ window.__ModuleLoader__.load({
         const body = { op: req.op, instanceId, clientId, seq: req.seq }
         if (req.op === 'update') {
           body.code = req.code
+          if (req.repaired) body.repaired = true
         } else if (req.op === 'event') {
           body.handlerId = req.handlerId
           if (req.value !== undefined) body.value = req.value
@@ -83,6 +84,23 @@ window.__ModuleLoader__.load({
             keepalive: true,
             headers: buildHeaders(),
             body: JSON.stringify({ op: 'dispose', instanceId, clientId }),
+          })
+          if (req && typeof req.catch === 'function') req.catch(() => {})
+        } catch {}
+      }
+
+      function sendBatchDispose(instanceIds) {
+        if (typeof fetch !== 'function' || !Array.isArray(instanceIds) || instanceIds.length === 0) return
+        if (instanceIds.length === 1) {
+          sendDispose(instanceIds[0])
+          return
+        }
+        try {
+          const req = fetch(OP_URL, {
+            method: 'POST',
+            keepalive: true,
+            headers: buildHeaders(),
+            body: JSON.stringify({ op: 'batchDispose', instanceIds, clientId }),
           })
           if (req && typeof req.catch === 'function') req.catch(() => {})
         } catch {}
@@ -135,9 +153,10 @@ window.__ModuleLoader__.load({
       }
 
       async function recoverInstance(instanceId, rec, seq, controller, markRecovered) {
+        if (typeof rec.lastGoodCode !== 'string' || rec.lastGoodCode.length === 0) return
         const signal = controller ? controller.signal : undefined
         const { res, data } = await postOp(
-          { op: 'update', instanceId, clientId, code: rec.lastCode, seq },
+          { op: 'update', instanceId, clientId, code: rec.lastGoodCode, seq },
           signal,
         )
         if (!isAlive(instanceId, rec)) return
@@ -166,13 +185,16 @@ window.__ModuleLoader__.load({
           if (!isAlive(instanceId, rec)) return
           if (res.ok && data && data.ok === true) {
             const result = data.result && typeof data.result === 'object' ? data.result : {}
+            if (req.op === 'update' && Object.hasOwn(result, 'tree') && result.tree != null) {
+              rec.lastGoodCode = req.code
+            }
             const isBlankReset = req.op === 'reset'
               && result.tree === null
               && !result.dirty
               && (typeof result.stateCount !== 'number' || result.stateCount === 0)
               && rec.lastHadTree
-              && typeof rec.lastCode === 'string'
-              && rec.lastCode.length > 0
+              && typeof rec.lastGoodCode === 'string'
+              && rec.lastGoodCode.length > 0
             if (isBlankReset) {
               await recoverInstance(instanceId, rec, req.seq, controller, false)
               return
@@ -185,8 +207,8 @@ window.__ModuleLoader__.load({
             if (
               req.op === 'event'
               && errMsg === NOT_INITIALIZED_ERROR
-              && typeof rec.lastCode === 'string'
-              && rec.lastCode.length > 0
+              && typeof rec.lastGoodCode === 'string'
+              && rec.lastGoodCode.length > 0
             ) {
               const recoverySeq = dropStaleQueuedEvents(rec, req.seq)
               await recoverInstance(instanceId, rec, recoverySeq, controller, true)
@@ -221,9 +243,6 @@ window.__ModuleLoader__.load({
         if (destroyed || typeof fetch !== 'function') return
         const rec = getRecord(instanceId)
         if (rec.disposed) return
-        if (req.op === 'update') {
-          rec.lastCode = req.code
-        }
         if (!rec.inFlight) {
           void pump(instanceId, rec, req)
           return
@@ -261,11 +280,10 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const onPageHide = () => {
-        if (destroyed) return
-        for (const id of records.keys()) {
-          sendDispose(id)
-        }
+      const onPageHide = event => {
+        if (destroyed || event?.persisted) return
+        const ids = [...records.keys()]
+        if (ids.length > 0) sendBatchDispose(ids)
       }
 
       const hasPageHide = typeof window !== 'undefined'
@@ -291,11 +309,12 @@ window.__ModuleLoader__.load({
           }
         },
 
-        update(instanceId, compiledCode, seq) {
+        update(instanceId, compiledCode, seq, opts) {
           enqueue(instanceId, {
             op: 'update',
             code: typeof compiledCode === 'string' ? compiledCode : '',
             seq,
+            repaired: Boolean(opts?.repaired),
           })
         },
 
@@ -324,7 +343,7 @@ window.__ModuleLoader__.load({
           if (rec) {
             rec.disposed = true
             rec.queue.length = 0
-            rec.lastCode = null
+            rec.lastGoodCode = null
             rec.lastHadTree = false
             if (rec.controller) {
               try { rec.controller.abort() } catch {}
@@ -345,7 +364,7 @@ window.__ModuleLoader__.load({
           for (const rec of records.values()) {
             rec.disposed = true
             rec.queue.length = 0
-            rec.lastCode = null
+            rec.lastGoodCode = null
             rec.lastHadTree = false
             if (rec.controller) {
               try { rec.controller.abort() } catch {}
@@ -353,9 +372,7 @@ window.__ModuleLoader__.load({
             }
           }
           records.clear()
-          for (const id of ids) {
-            sendDispose(id)
-          }
+          if (ids.length > 0) sendBatchDispose(ids)
         },
       }
     }

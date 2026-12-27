@@ -26,6 +26,7 @@
     "removed": "Removed",
     "added": "Added",
     "before": "Before",
-    "after": "After"
+    "after": "After",
+    "diffTruncated": "Showing first 250 changed lines ({count} omitted)"
   }
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	js "github.com/MoeForge/moejs"
@@ -18,21 +19,25 @@ import (
 var runtimeSource string
 
 const (
-	maxInstances = 64
-	execTimeout  = 250 * time.Millisecond
-	memoryLimit  = 16 << 20
+	maxInstances          = 64
+	maxPendingPerInstance = 4
+	execTimeout           = 250 * time.Millisecond
+	memoryLimit           = 16 << 20
 )
 
 var emptyResetResult = json.RawMessage(`{"tree":null,"stateCount":0,"dirty":false,"warnings":[],"intents":[]}`)
 
 type requestFrame struct {
-	ID         int64           `json:"id"`
-	Op         string          `json:"op"`
-	InstanceID string          `json:"instanceId"`
-	Code       string          `json:"code"`
-	HandlerID  string          `json:"handlerId"`
-	Value      json.RawMessage `json:"value"`
-	Seq        *int64          `json:"seq,omitempty"`
+	ID          int64           `json:"id"`
+	Op          string          `json:"op"`
+	InstanceID  string          `json:"instanceId"`
+	InstanceIDs []string        `json:"instanceIds,omitempty"`
+	TargetID    int64           `json:"targetId,omitempty"`
+	Code        string          `json:"code"`
+	HandlerID   string          `json:"handlerId"`
+	Value       json.RawMessage `json:"value"`
+	Seq         *int64          `json:"seq,omitempty"`
+	Repaired    bool            `json:"repaired,omitempty"`
 }
 
 type responseFrame struct {
@@ -43,6 +48,47 @@ type responseFrame struct {
 	Result     json.RawMessage `json:"result,omitempty"`
 	Error      string          `json:"error,omitempty"`
 	Active     *int            `json:"active,omitempty"`
+}
+
+type opControl struct {
+	mu       sync.Mutex
+	canceled bool
+	cancelFn context.CancelFunc
+}
+
+func (c *opControl) setCancel(fn context.CancelFunc) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled {
+		if fn != nil {
+			fn()
+		}
+		return false
+	}
+	c.cancelFn = fn
+	return true
+}
+
+func (c *opControl) clearCancel() {
+	c.mu.Lock()
+	c.cancelFn = nil
+	c.mu.Unlock()
+}
+
+func (c *opControl) cancel() {
+	c.mu.Lock()
+	c.canceled = true
+	fn := c.cancelFn
+	c.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (c *opControl) isCanceled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.canceled
 }
 
 type liveInst struct {
@@ -56,6 +102,8 @@ type liveInst struct {
 	resetFn    js.Value
 	lruElem    *list.Element
 	tail       chan struct{}
+	pending    int
+	disposed   atomic.Bool
 }
 
 func (inst *liveInst) interrupt(reason any) {
@@ -122,6 +170,8 @@ type manager struct {
 	instances     map[string]*liveInst
 	lru           *list.List
 	runtimeScript *js.Script
+	opMu          sync.Mutex
+	ops           map[int64]*opControl
 }
 
 func newManager(runtimeScript *js.Script) *manager {
@@ -129,28 +179,76 @@ func newManager(runtimeScript *js.Script) *manager {
 		instances:     make(map[string]*liveInst),
 		lru:           list.New(),
 		runtimeScript: runtimeScript,
+		ops:           make(map[int64]*opControl),
 	}
 }
 
-func (m *manager) get(id string) (*liveInst, chan struct{}, chan struct{}) {
+func (m *manager) registerOp(id int64) *opControl {
+	ctrl := &opControl{}
+	if id == 0 {
+		return ctrl
+	}
+	m.opMu.Lock()
+	m.ops[id] = ctrl
+	m.opMu.Unlock()
+	return ctrl
+}
+
+func (m *manager) unregisterOp(id int64) {
+	if id == 0 {
+		return
+	}
+	m.opMu.Lock()
+	delete(m.ops, id)
+	m.opMu.Unlock()
+}
+
+func (m *manager) cancelOp(id int64) {
+	if id == 0 {
+		return
+	}
+	m.opMu.Lock()
+	ctrl := m.ops[id]
+	m.opMu.Unlock()
+	if ctrl != nil {
+		ctrl.cancel()
+	}
+}
+
+func (m *manager) releasePending(inst *liveInst) {
+	m.mu.Lock()
+	if inst.pending > 0 {
+		inst.pending--
+	}
+	m.mu.Unlock()
+}
+
+func (m *manager) get(id string) (*liveInst, chan struct{}, chan struct{}, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inst, ok := m.instances[id]
 	if !ok {
-		return nil, nil, nil
+		return nil, nil, nil, false
 	}
+	if inst.pending >= maxPendingPerInstance {
+		return nil, nil, nil, true
+	}
+	inst.pending++
 	m.lru.MoveToFront(inst.lruElem)
 	prev := inst.tail
 	done := make(chan struct{})
 	inst.tail = done
-	return inst, prev, done
+	return inst, prev, done, false
 }
 
-func (m *manager) getOrCreate(id string) (*liveInst, chan struct{}, chan struct{}) {
+func (m *manager) getOrCreate(id string) (*liveInst, chan struct{}, chan struct{}, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inst, ok := m.instances[id]
 	if ok {
+		if inst.pending >= maxPendingPerInstance {
+			return nil, nil, nil, true
+		}
 		m.lru.MoveToFront(inst.lruElem)
 	} else {
 		for m.lru.Len() >= maxInstances {
@@ -161,19 +259,22 @@ func (m *manager) getOrCreate(id string) (*liveInst, chan struct{}, chan struct{
 			victim := oldest.Value.(*liveInst)
 			m.lru.Remove(oldest)
 			delete(m.instances, victim.id)
+			victim.disposed.Store(true)
 			victim.interrupt(context.Canceled)
 		}
 		inst = &liveInst{id: id}
 		inst.lruElem = m.lru.PushFront(inst)
 		m.instances[id] = inst
 	}
+	inst.pending++
 	prev := inst.tail
 	done := make(chan struct{})
 	inst.tail = done
-	return inst, prev, done
+	return inst, prev, done, false
 }
 
 func (m *manager) evict(id string, inst *liveInst) {
+	inst.disposed.Store(true)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if cur, ok := m.instances[id]; ok && cur == inst {
@@ -194,6 +295,7 @@ func (m *manager) dispose(id string) {
 			m.lru.Remove(inst.lruElem)
 			inst.lruElem = nil
 		}
+		inst.disposed.Store(true)
 	}
 	m.mu.Unlock()
 	if ok {
@@ -256,12 +358,62 @@ func formatJSError(rt *js.Runtime, err error) string {
 	return err.Error()
 }
 
-func (m *manager) runOp(inst *liveInst, req requestFrame) responseFrame {
+func (m *manager) runOp(inst *liveInst, req requestFrame, ctrl *opControl) responseFrame {
+	if inst.disposed.Load() {
+		return responseFrame{
+			ID:         req.ID,
+			OK:         false,
+			InstanceID: req.InstanceID,
+			Seq:        req.Seq,
+			Error:      "Sandbox instance disposed",
+		}
+	}
+	if ctrl != nil && ctrl.isCanceled() {
+		return responseFrame{
+			ID:         req.ID,
+			OK:         false,
+			InstanceID: req.InstanceID,
+			Seq:        req.Seq,
+			Error:      "Sandbox request canceled",
+		}
+	}
+
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 
+	if inst.disposed.Load() {
+		return responseFrame{
+			ID:         req.ID,
+			OK:         false,
+			InstanceID: req.InstanceID,
+			Seq:        req.Seq,
+			Error:      "Sandbox instance disposed",
+		}
+	}
+	if ctrl != nil && ctrl.isCanceled() {
+		return responseFrame{
+			ID:         req.ID,
+			OK:         false,
+			InstanceID: req.InstanceID,
+			Seq:        req.Seq,
+			Error:      "Sandbox request canceled",
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
 	defer cancel()
+	if ctrl != nil {
+		if !ctrl.setCancel(cancel) {
+			return responseFrame{
+				ID:         req.ID,
+				OK:         false,
+				InstanceID: req.InstanceID,
+				Seq:        req.Seq,
+				Error:      "Sandbox request canceled",
+			}
+		}
+		defer ctrl.clearCancel()
+	}
 
 	if err := inst.ensureRuntime(ctx, m.runtimeScript); err != nil {
 		m.evict(req.InstanceID, inst)
@@ -294,7 +446,7 @@ func (m *manager) runOp(inst *liveInst, req requestFrame) responseFrame {
 			if err != nil {
 				return err
 			}
-			res, callErr = rt.CallFunction(inst.updateFn, inst.apiObj, fn)
+			res, callErr = rt.CallFunction(inst.updateFn, inst.apiObj, fn, js.Bool(req.Repaired))
 		case "event":
 			val := js.Undefined()
 			if len(req.Value) > 0 && string(req.Value) != "undefined" {
@@ -344,13 +496,26 @@ func (m *manager) runOp(inst *liveInst, req requestFrame) responseFrame {
 			}
 		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			if inst.disposed.Load() {
+				return responseFrame{
+					ID:         req.ID,
+					OK:         false,
+					InstanceID: req.InstanceID,
+					Seq:        req.Seq,
+					Error:      "Sandbox instance disposed",
+				}
+			}
 			m.evict(req.InstanceID, inst)
+			errMsg := "Sandbox execution timed out"
+			if ctrl != nil && ctrl.isCanceled() {
+				errMsg = "Sandbox request canceled"
+			}
 			return responseFrame{
 				ID:         req.ID,
 				OK:         false,
 				InstanceID: req.InstanceID,
 				Seq:        req.Seq,
-				Error:      "Sandbox execution timed out",
+				Error:      errMsg,
 			}
 		}
 		msg := formatJSError(inst.rt, err)
@@ -401,6 +566,21 @@ func main() {
 		}
 
 		switch req.Op {
+		case "ping":
+			writeResp(responseFrame{
+				ID: req.ID,
+				OK: true,
+			})
+		case "cancel":
+			if req.TargetID > 0 {
+				mgr.cancelOp(req.TargetID)
+			}
+			if req.ID != 0 {
+				writeResp(responseFrame{
+					ID: req.ID,
+					OK: true,
+				})
+			}
 		case "stats":
 			active := mgr.count()
 			writeResp(responseFrame{
@@ -417,27 +597,60 @@ func main() {
 				OK:         true,
 				InstanceID: req.InstanceID,
 			})
+		case "batchDispose":
+			for _, id := range req.InstanceIDs {
+				if id != "" {
+					mgr.dispose(id)
+				}
+			}
+			writeResp(responseFrame{
+				ID: req.ID,
+				OK: true,
+			})
 		case "update":
 			if req.InstanceID == "" {
 				writeResp(responseFrame{ID: req.ID, OK: false, Error: "instanceId is required"})
 				continue
 			}
-			inst, prev, done := mgr.getOrCreate(req.InstanceID)
+			inst, prev, done, busy := mgr.getOrCreate(req.InstanceID)
+			if busy {
+				writeResp(responseFrame{
+					ID:         req.ID,
+					OK:         false,
+					InstanceID: req.InstanceID,
+					Seq:        req.Seq,
+					Error:      "Sandbox instance is busy",
+				})
+				continue
+			}
+			ctrl := mgr.registerOp(req.ID)
 			wg.Add(1)
-			go func(r requestFrame, target *liveInst, waitPrev, signalDone chan struct{}) {
+			go func(r requestFrame, target *liveInst, waitPrev, signalDone chan struct{}, c *opControl) {
 				defer wg.Done()
+				defer mgr.unregisterOp(r.ID)
 				defer close(signalDone)
+				defer mgr.releasePending(target)
 				if waitPrev != nil {
 					<-waitPrev
 				}
-				writeResp(mgr.runOp(target, r))
-			}(req, inst, prev, done)
+				writeResp(mgr.runOp(target, r, c))
+			}(req, inst, prev, done, ctrl)
 		case "event":
 			if req.InstanceID == "" {
 				writeResp(responseFrame{ID: req.ID, OK: false, Error: "instanceId is required"})
 				continue
 			}
-			inst, prev, done := mgr.get(req.InstanceID)
+			inst, prev, done, busy := mgr.get(req.InstanceID)
+			if busy {
+				writeResp(responseFrame{
+					ID:         req.ID,
+					OK:         false,
+					InstanceID: req.InstanceID,
+					Seq:        req.Seq,
+					Error:      "Sandbox instance is busy",
+				})
+				continue
+			}
 			if inst == nil {
 				writeResp(responseFrame{
 					ID:         req.ID,
@@ -448,21 +661,34 @@ func main() {
 				})
 				continue
 			}
+			ctrl := mgr.registerOp(req.ID)
 			wg.Add(1)
-			go func(r requestFrame, target *liveInst, waitPrev, signalDone chan struct{}) {
+			go func(r requestFrame, target *liveInst, waitPrev, signalDone chan struct{}, c *opControl) {
 				defer wg.Done()
+				defer mgr.unregisterOp(r.ID)
 				defer close(signalDone)
+				defer mgr.releasePending(target)
 				if waitPrev != nil {
 					<-waitPrev
 				}
-				writeResp(mgr.runOp(target, r))
-			}(req, inst, prev, done)
+				writeResp(mgr.runOp(target, r, c))
+			}(req, inst, prev, done, ctrl)
 		case "reset":
 			if req.InstanceID == "" {
 				writeResp(responseFrame{ID: req.ID, OK: false, Error: "instanceId is required"})
 				continue
 			}
-			inst, prev, done := mgr.get(req.InstanceID)
+			inst, prev, done, busy := mgr.get(req.InstanceID)
+			if busy {
+				writeResp(responseFrame{
+					ID:         req.ID,
+					OK:         false,
+					InstanceID: req.InstanceID,
+					Seq:        req.Seq,
+					Error:      "Sandbox instance is busy",
+				})
+				continue
+			}
 			if inst == nil {
 				writeResp(responseFrame{
 					ID:         req.ID,
@@ -473,15 +699,18 @@ func main() {
 				})
 				continue
 			}
+			ctrl := mgr.registerOp(req.ID)
 			wg.Add(1)
-			go func(r requestFrame, target *liveInst, waitPrev, signalDone chan struct{}) {
+			go func(r requestFrame, target *liveInst, waitPrev, signalDone chan struct{}, c *opControl) {
 				defer wg.Done()
+				defer mgr.unregisterOp(r.ID)
 				defer close(signalDone)
+				defer mgr.releasePending(target)
 				if waitPrev != nil {
 					<-waitPrev
 				}
-				writeResp(mgr.runOp(target, r))
-			}(req, inst, prev, done)
+				writeResp(mgr.runOp(target, r, c))
+			}(req, inst, prev, done, ctrl)
 		default:
 			writeResp(responseFrame{
 				ID:    req.ID,

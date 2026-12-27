@@ -317,8 +317,17 @@ window.__ModuleLoader__.load({
       const len = src.length
       let i = pos + 1
       let depth = 1
+      let prevKind = ''
+      let prevVal = ''
+      let prevWasControlClose = false
+      let pendingControl = false
+      const parenStack = []
       while (i < len && depth > 0) {
         const ch = src[i]
+        if (isWs(ch)) {
+          i += 1
+          continue
+        }
         if (isLineCommentAt(src, i)) {
           i += 2
           while (i < len && src.charCodeAt(i) !== 10) i += 1
@@ -334,6 +343,10 @@ window.__ModuleLoader__.load({
           const end = scanStringEnd(src, i, ch)
           if (end < 0) return len
           i = end
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
           continue
         }
         if (ch === '`') {
@@ -353,13 +366,436 @@ window.__ModuleLoader__.load({
             }
             i += 1
           }
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
           continue
         }
-        if (ch === openCh) depth += 1
-        else if (ch === closeCh) depth -= 1
+        if (ch === '/' && canStartRegex(prevKind, prevVal, prevWasControlClose)) {
+          const end = scanRegexEnd(src, i)
+          if (end < 0) return len
+          i = end
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (isIdentStart(ch)) {
+          const start = i
+          while (i < len && isIdentPart(src[i])) i += 1
+          const word = src.slice(start, i)
+          const isMember = prevKind === 'punct' && (prevVal === '.' || prevVal === '?.')
+          pendingControl = !isMember && CONTROL_COND_KEYWORDS.has(word)
+          prevKind = 'ident'
+          prevVal = word
+          prevWasControlClose = false
+          continue
+        }
+        if (isDigit(ch)) {
+          i += 1
+          while (i < len && (isIdentPart(src[i]) || src[i] === '.')) i += 1
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === openCh) {
+          depth += 1
+        } else if (ch === closeCh) {
+          depth -= 1
+          if (depth === 0) return i + 1
+        }
+        if (ch === '(') {
+          parenStack.push(pendingControl)
+          pendingControl = false
+          prevKind = 'punct'
+          prevVal = '('
+          prevWasControlClose = false
+          i += 1
+          continue
+        }
+        if (ch === ')') {
+          const wasCtrl = parenStack.length > 0 ? parenStack.pop() : false
+          prevKind = 'punct'
+          prevVal = ')'
+          prevWasControlClose = wasCtrl
+          pendingControl = false
+          i += 1
+          continue
+        }
+        const multi = matchMultiOp(src, i)
+        if (multi) {
+          i += multi.length
+          prevKind = 'punct'
+          prevVal = multi
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        prevKind = 'punct'
+        prevVal = ch
+        prevWasControlClose = false
+        pendingControl = false
         i += 1
       }
       return i
+    }
+
+    function splitForClauses(header) {
+      const len = header.length
+      const semis = []
+      let i = 0
+      let prevKind = ''
+      let prevVal = ''
+      let prevWasControlClose = false
+      let pendingControl = false
+      while (i < len) {
+        const ch = header[i]
+        if (isWs(ch)) {
+          i += 1
+          continue
+        }
+        if (isLineCommentAt(header, i)) {
+          i += 2
+          while (i < len && header.charCodeAt(i) !== 10) i += 1
+          continue
+        }
+        if (isBlockCommentAt(header, i)) {
+          i += 2
+          while (i < len && !isBlockCommentEndAt(header, i)) i += 1
+          if (i < len) i += 2
+          continue
+        }
+        if (ch === '"' || ch === "'") {
+          const end = scanStringEnd(header, i, ch)
+          i = end < 0 ? len : end
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '`') {
+          i += 1
+          while (i < len) {
+            if (header[i] === '\\') {
+              i += 2
+              continue
+            }
+            if (header[i] === '`') {
+              i += 1
+              break
+            }
+            if (header[i] === '$' && header[i + 1] === '{') {
+              i = skipBalanced(header, i + 1, '{', '}')
+              continue
+            }
+            i += 1
+          }
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '/' && canStartRegex(prevKind, prevVal, prevWasControlClose)) {
+          const end = scanRegexEnd(header, i)
+          i = end < 0 ? len : end
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '(') {
+          i = skipBalanced(header, i, '(', ')')
+          prevKind = 'punct'
+          prevVal = ')'
+          prevWasControlClose = pendingControl
+          pendingControl = false
+          continue
+        }
+        if (ch === '[') {
+          i = skipBalanced(header, i, '[', ']')
+          prevKind = 'punct'
+          prevVal = ']'
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '{') {
+          i = skipBalanced(header, i, '{', '}')
+          prevKind = 'punct'
+          prevVal = '}'
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === ';') {
+          semis.push(i)
+          i += 1
+          prevKind = 'punct'
+          prevVal = ';'
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (isIdentStart(ch)) {
+          const start = i
+          while (i < len && isIdentPart(header[i])) i += 1
+          const word = header.slice(start, i)
+          const isMember = prevKind === 'punct' && (prevVal === '.' || prevVal === '?.')
+          pendingControl = !isMember && CONTROL_COND_KEYWORDS.has(word)
+          prevKind = 'ident'
+          prevVal = word
+          prevWasControlClose = false
+          continue
+        }
+        if (isDigit(ch)) {
+          i += 1
+          while (i < len && (isIdentPart(header[i]) || header[i] === '.')) i += 1
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        const multi = matchMultiOp(header, i)
+        if (multi) {
+          i += multi.length
+          prevKind = 'punct'
+          prevVal = multi
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        i += 1
+        prevKind = 'punct'
+        prevVal = ch
+        prevWasControlClose = false
+        pendingControl = false
+      }
+      return semis
+    }
+
+    function scanSingleStatementEnd(code, startPos, stopBeforeWhile) {
+      const len = code.length
+      let i = skipWsAndCommentsRaw(code, startPos)
+      if (i >= len) return len
+      if (code[i] === ';') return i + 1
+      if (code[i] === '{') return skipBalanced(code, i, '{', '}')
+      if (isIdentStart(code[i])) {
+        const wStart = i
+        let wEnd = i
+        while (wEnd < len && isIdentPart(code[wEnd])) wEnd += 1
+        const word = code.slice(wStart, wEnd)
+        const afterWord = skipWsAndCommentsRaw(code, wEnd)
+        if (code[afterWord] === ':' && word !== 'default') {
+          return scanSingleStatementEnd(code, afterWord + 1, stopBeforeWhile)
+        }
+        if (word === 'if' || word === 'while' || word === 'with') {
+          if (code[afterWord] === '(') {
+            const afterCond = skipBalanced(code, afterWord, '(', ')')
+            let end = scanSingleStatementEnd(code, afterCond, false)
+            if (word === 'if') {
+              const nextPos = skipWsAndCommentsRaw(code, end)
+              if (code.startsWith('else', nextPos) && !isIdentPart(code[nextPos + 4])) {
+                end = scanSingleStatementEnd(code, nextPos + 4, false)
+              }
+            }
+            return end
+          }
+        } else if (word === 'for') {
+          let headPos = afterWord
+          if (code.startsWith('await', headPos) && !isIdentPart(code[headPos + 5])) {
+            headPos = skipWsAndCommentsRaw(code, headPos + 5)
+          }
+          if (code[headPos] === '(') {
+            const afterCond = skipBalanced(code, headPos, '(', ')')
+            return scanSingleStatementEnd(code, afterCond, false)
+          }
+        } else if (word === 'do') {
+          const afterBody = scanSingleStatementEnd(code, afterWord, true)
+          let p = skipWsAndCommentsRaw(code, afterBody)
+          if (code.startsWith('while', p) && !isIdentPart(code[p + 5])) {
+            p = skipWsAndCommentsRaw(code, p + 5)
+            if (code[p] === '(') {
+              p = skipBalanced(code, p, '(', ')')
+              const maybeSemi = skipWsAndCommentsRaw(code, p)
+              if (code[maybeSemi] === ';') return maybeSemi + 1
+              return p
+            }
+          }
+          return afterBody
+        } else if (word === 'switch') {
+          if (code[afterWord] === '(') {
+            const afterCond = skipBalanced(code, afterWord, '(', ')')
+            const bracePos = skipWsAndCommentsRaw(code, afterCond)
+            if (code[bracePos] === '{') return skipBalanced(code, bracePos, '{', '}')
+          }
+        } else if (word === 'try') {
+          if (code[afterWord] === '{') {
+            let p = skipBalanced(code, afterWord, '{', '}')
+            let next = skipWsAndCommentsRaw(code, p)
+            if (code.startsWith('catch', next) && !isIdentPart(code[next + 5])) {
+              next = skipWsAndCommentsRaw(code, next + 5)
+              if (code[next] === '(') next = skipWsAndCommentsRaw(code, skipBalanced(code, next, '(', ')'))
+              if (code[next] === '{') {
+                p = skipBalanced(code, next, '{', '}')
+                next = skipWsAndCommentsRaw(code, p)
+              }
+            }
+            if (code.startsWith('finally', next) && !isIdentPart(code[next + 7])) {
+              next = skipWsAndCommentsRaw(code, next + 7)
+              if (code[next] === '{') p = skipBalanced(code, next, '{', '}')
+            }
+            return p
+          }
+        }
+      }
+      let prevKind = ''
+      let prevVal = ''
+      let prevWasControlClose = false
+      let pendingControl = false
+      while (i < len) {
+        const ch = code[i]
+        if (ch === '\n') {
+          const dangling = (prevKind === 'punct' && DANGLING_PUNCT.has(prevVal))
+            || (prevKind === 'ident' && DANGLING_KEYWORDS.has(prevVal))
+          if (prevKind && !dangling) {
+            const nextPos = skipWsAndCommentsRaw(code, i + 1)
+            const nextCh = code[nextPos]
+            if (!nextCh || (nextCh !== '.' && nextCh !== '(' && nextCh !== '[' && nextCh !== '?' && nextCh !== ':' && nextCh !== '+' && nextCh !== '-' && nextCh !== '*' && nextCh !== '/' && nextCh !== '%' && nextCh !== '&' && nextCh !== '|' && nextCh !== '^' && nextCh !== '=' && nextCh !== ',')) {
+              return i
+            }
+          }
+          i += 1
+          continue
+        }
+        if (isWs(ch)) {
+          i += 1
+          continue
+        }
+        if (isLineCommentAt(code, i)) {
+          i += 2
+          while (i < len && code.charCodeAt(i) !== 10) i += 1
+          continue
+        }
+        if (isBlockCommentAt(code, i)) {
+          i += 2
+          while (i < len && !isBlockCommentEndAt(code, i)) i += 1
+          if (i < len) i += 2
+          continue
+        }
+        if (ch === ';') return i + 1
+        if (ch === '}') return i
+        if (ch === '"' || ch === "'") {
+          const end = scanStringEnd(code, i, ch)
+          i = end < 0 ? len : end
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '`') {
+          i += 1
+          while (i < len) {
+            if (code[i] === '\\') {
+              i += 2
+              continue
+            }
+            if (code[i] === '`') {
+              i += 1
+              break
+            }
+            if (code[i] === '$' && code[i + 1] === '{') {
+              i = skipBalanced(code, i + 1, '{', '}')
+              continue
+            }
+            i += 1
+          }
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '/' && canStartRegex(prevKind, prevVal, prevWasControlClose)) {
+          const end = scanRegexEnd(code, i)
+          i = end < 0 ? len : end
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '(') {
+          i = skipBalanced(code, i, '(', ')')
+          prevKind = 'punct'
+          prevVal = ')'
+          prevWasControlClose = pendingControl
+          pendingControl = false
+          continue
+        }
+        if (ch === '[') {
+          i = skipBalanced(code, i, '[', ']')
+          prevKind = 'punct'
+          prevVal = ']'
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (ch === '{') {
+          i = skipBalanced(code, i, '{', '}')
+          prevKind = 'punct'
+          prevVal = '}'
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        if (isIdentStart(ch)) {
+          const start = i
+          while (i < len && isIdentPart(code[i])) i += 1
+          const word = code.slice(start, i)
+          const isMember = prevKind === 'punct' && (prevVal === '.' || prevVal === '?.')
+          if (stopBeforeWhile && !isMember && word === 'while' && prevKind) {
+            return start
+          }
+          pendingControl = !isMember && CONTROL_COND_KEYWORDS.has(word)
+          prevKind = 'ident'
+          prevVal = word
+          prevWasControlClose = false
+          continue
+        }
+        if (isDigit(ch)) {
+          i += 1
+          while (i < len && (isIdentPart(code[i]) || code[i] === '.')) i += 1
+          prevKind = 'lit'
+          prevVal = ''
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        const multi = matchMultiOp(code, i)
+        if (multi) {
+          i += multi.length
+          prevKind = 'punct'
+          prevVal = multi
+          prevWasControlClose = false
+          pendingControl = false
+          continue
+        }
+        i += 1
+        prevKind = 'punct'
+        prevVal = ch
+        prevWasControlClose = false
+        pendingControl = false
+      }
+      return len
     }
 
     function looksLikeComponentInit(src, eqEnd) {
@@ -1973,7 +2409,8 @@ window.__ModuleLoader__.load({
           continue
         }
         if (ch === '`') {
-          const start = i
+          let segStart = i
+          let closed = false
           i += 1
           while (i < len) {
             if (code[i] === '\\') {
@@ -1982,45 +2419,25 @@ window.__ModuleLoader__.load({
             }
             if (code[i] === '`') {
               i += 1
+              out += code.slice(segStart, i)
+              closed = true
               break
             }
             if (code[i] === '$' && code[i + 1] === '{') {
               const exprStart = i + 2
               const exprEnd = skipBalanced(code, i + 1, '{', '}')
-              out += code.slice(start, exprStart)
-              out += injectLoopGuards(code.slice(exprStart, Math.max(exprStart, exprEnd - 1)))
-              out += '}'
+              out += code.slice(segStart, exprStart)
+              const hasClose = exprEnd > exprStart && code[exprEnd - 1] === '}'
+              out += injectLoopGuards(code.slice(exprStart, hasClose ? exprEnd - 1 : exprEnd))
+              if (hasClose) out += '}'
               i = exprEnd
-              break
+              segStart = i
+              continue
             }
             i += 1
           }
-          if (code[i - 1] === '`') {
-            out += code.slice(start, i)
-          } else {
-            let tailStart = i
-            while (i < len) {
-              if (code[i] === '\\') {
-                i += 2
-                continue
-              }
-              if (code[i] === '`') {
-                i += 1
-                out += code.slice(tailStart, i)
-                break
-              }
-              if (code[i] === '$' && code[i + 1] === '{') {
-                const exprStart = i + 2
-                const exprEnd = skipBalanced(code, i + 1, '{', '}')
-                out += code.slice(tailStart, exprStart)
-                out += injectLoopGuards(code.slice(exprStart, Math.max(exprStart, exprEnd - 1)))
-                out += '}'
-                i = exprEnd
-                tailStart = i
-                continue
-              }
-              i += 1
-            }
+          if (!closed && segStart < len) {
+            out += code.slice(segStart, len)
           }
           prevKind = 'lit'
           prevVal = ''
@@ -2048,16 +2465,31 @@ window.__ModuleLoader__.load({
           const nextNonWs = skipWsAndCommentsRaw(code, i)
           const isPropKey = code[nextNonWs] === ':' && prevKind === 'punct' && (prevVal === '{' || prevVal === ',')
 
-          if (!isMember && !isPropKey && word === 'do' && code[nextNonWs] === '{') {
-            out += code.slice(start, nextNonWs + 1)
-            out += ' __rt.tick();'
-            braceStack.push('do')
-            i = nextNonWs + 1
-            prevKind = 'punct'
-            prevVal = '{'
-            prevWasControlClose = false
-            pendingControl = false
-            continue
+          if (!isMember && !isPropKey && word === 'do') {
+            if (code[nextNonWs] === '{') {
+              out += code.slice(start, nextNonWs + 1)
+              out += ' __rt.tick();'
+              braceStack.push('do')
+              i = nextNonWs + 1
+              prevKind = 'punct'
+              prevVal = '{'
+              prevWasControlClose = false
+              pendingControl = false
+              continue
+            }
+            if (nextNonWs < len) {
+              const stmtEnd = scanSingleStatementEnd(code, nextNonWs, true)
+              const bodyCode = injectLoopGuards(code.slice(nextNonWs, stmtEnd))
+              const needsSemi = bodyCode.trimEnd().length > 0 && !/[;}]$/.test(bodyCode.trimEnd())
+              out += `${word} { __rt.tick(); ${bodyCode}${needsSemi ? ';' : ''} }`
+              skipNextWhile = true
+              i = stmtEnd
+              prevKind = 'punct'
+              prevVal = '}'
+              prevWasControlClose = false
+              pendingControl = false
+              continue
+            }
           }
 
           if (!isMember && !isPropKey && (word === 'for' || word === 'while')) {
@@ -2078,8 +2510,12 @@ window.__ModuleLoader__.load({
             if (code[headPos] === '(') {
               const afterParen = skipBalanced(code, headPos, '(', ')')
               const bodyPos = skipWsAndCommentsRaw(code, afterParen)
+              const hasCloseParen = afterParen > headPos + 1 && code[afterParen - 1] === ')'
+              const headerInner = code.slice(headPos + 1, hasCloseParen ? afterParen - 1 : afterParen)
               if (code[bodyPos] === '{') {
-                out += code.slice(start, bodyPos + 1)
+                out += code.slice(start, headPos + 1)
+                out += injectLoopGuards(headerInner)
+                out += code.slice(hasCloseParen ? afterParen - 1 : afterParen, bodyPos + 1)
                 out += ' __rt.tick();'
                 braceStack.push('block')
                 i = bodyPos + 1
@@ -2089,8 +2525,40 @@ window.__ModuleLoader__.load({
                 pendingControl = false
                 continue
               }
+              if (word === 'while') {
+                const guardedCond = injectLoopGuards(headerInner)
+                out += code.slice(start, headPos + 1)
+                out += `(__rt.tick(), (${guardedCond}))`
+                out += hasCloseParen ? ')' : ''
+                i = afterParen
+                prevKind = 'punct'
+                prevVal = ')'
+                prevWasControlClose = true
+                pendingControl = false
+                continue
+              }
+              const semis = splitForClauses(headerInner)
+              if (semis.length === 2) {
+                const initPart = injectLoopGuards(headerInner.slice(0, semis[0]))
+                const testRaw = headerInner.slice(semis[0] + 1, semis[1])
+                const updatePart = injectLoopGuards(headerInner.slice(semis[1] + 1))
+                const guardedTest = testRaw.trim()
+                  ? `(__rt.tick(), (${injectLoopGuards(testRaw)}))`
+                  : '(__rt.tick(), true)'
+                out += code.slice(start, headPos + 1)
+                out += `${initPart};${guardedTest};${updatePart}`
+                out += hasCloseParen ? ')' : ''
+                i = afterParen
+                prevKind = 'punct'
+                prevVal = ')'
+                prevWasControlClose = true
+                pendingControl = false
+                continue
+              }
               if (code[bodyPos] === ';') {
-                out += code.slice(start, bodyPos)
+                out += code.slice(start, headPos + 1)
+                out += injectLoopGuards(headerInner)
+                out += code.slice(hasCloseParen ? afterParen - 1 : afterParen, bodyPos)
                 out += ' { __rt.tick(); }'
                 i = bodyPos + 1
                 prevKind = 'punct'
@@ -2099,18 +2567,17 @@ window.__ModuleLoader__.load({
                 pendingControl = false
                 continue
               }
-              if (word === 'while') {
-                const condInner = code.slice(headPos + 1, afterParen - 1)
-                out += code.slice(start, headPos + 1)
-                out += `(__rt.tick(), (${condInner}))`
-                out += code.slice(afterParen - 1, afterParen)
-                i = afterParen
-                prevKind = 'punct'
-                prevVal = ')'
-                prevWasControlClose = true
-                pendingControl = false
-                continue
-              }
+              const stmtEnd = scanSingleStatementEnd(code, bodyPos, false)
+              out += code.slice(start, headPos + 1)
+              out += injectLoopGuards(headerInner)
+              out += hasCloseParen ? ')' : ''
+              out += ` { __rt.tick(); ${injectLoopGuards(code.slice(bodyPos, stmtEnd))} }`
+              i = stmtEnd
+              prevKind = 'punct'
+              prevVal = '}'
+              prevWasControlClose = false
+              pendingControl = false
+              continue
             }
           }
 

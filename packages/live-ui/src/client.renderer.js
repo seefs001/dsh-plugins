@@ -540,6 +540,14 @@
   color: var(--dsw-alias-file-diff-deleted-marker, var(--dsw-alias-state-error-primary));
   text-decoration: line-through;
 }
+.dsh-lui-diff-trunc {
+  padding: 5px 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  text-align: center;
+}
 .dsh-lui-field {
   display: flex;
   flex-direction: column;
@@ -987,8 +995,23 @@
       const MAX_DEPTH = 16
       const MAX_STRING_LEN = 16000
       const NO_SELECT_ATTR = { 'data-text-interaction-exclude': '' }
-      const UNSAFE_CSS_RE = /url\s*\(|expression\s*\(|javascript\s*:|@import|behavior\s*:/i
+      const UNSAFE_CSS_RE = /\\|\/\*|url\s*\(|image-set\s*\(|cross-fade\s*\(|src\s*\(|element\s*\(|expression\s*\(|javascript\s*:|@import|behavior\s*:/i
       const SAFE_HASH_RE = /^#[A-Za-z0-9_-]+$/
+      const SAFE_SVG_FRAGMENT_URL_RE = /^url\(\s*#[A-Za-z0-9_-]+\s*\)$/
+      const SVG_FRAGMENT_URL_ATTRS = new Set(['fill', 'stroke', 'clipPath', 'markerStart', 'markerMid', 'markerEnd'])
+      const COLOR_STYLE_KEYS = new Set(['color', 'backgroundColor', 'borderColor'])
+      const SAFE_COLOR_CHARS_RE = /^[#a-zA-Z0-9\s(),.%/_+-]+$/
+      const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+      const SAFE_COLOR_WORD_RE = /^[a-z]{3,24}$/i
+      const CSS_FUNC_RE = /([a-z-]+)\s*\(/gi
+      const SAFE_COLOR_FUNCS = new Set(['var', 'rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'lab', 'lch', 'hwb', 'color', 'color-mix'])
+      const SAFE_BG_FUNCS = new Set([
+        'var', 'rgb', 'rgba', 'hsl', 'hsla', 'oklch', 'oklab', 'lab', 'lch', 'hwb', 'color', 'color-mix',
+        'linear-gradient', 'radial-gradient', 'conic-gradient',
+        'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient',
+      ])
+      const DIFF_MAX_CORE = 250
+      let segFallbackSeq = 0
 
       const GAP_MAP = { xs: 4, sm: 8, md: 12, lg: 18 }
       const TAG_TONES = new Set(['neutral', 'info', 'success', 'warning', 'danger', 'accent'])
@@ -1073,6 +1096,7 @@
         copyCode: 'Copy',
         copied: 'Copied',
         selectPlaceholder: 'Select…',
+        diffTruncated: 'Showing first 250 changed lines ({count} omitted)',
       }
 
       function formatText(t, key, params) {
@@ -1131,6 +1155,31 @@
         return fallback
       }
 
+      function isSafeColorValue(trimmed, allowGradient) {
+        if (!trimmed || trimmed.length > 160 || UNSAFE_CSS_RE.test(trimmed) || trimmed.includes('//')) return false
+        if (!SAFE_COLOR_CHARS_RE.test(trimmed)) return false
+        let depth = 0
+        for (let i = 0; i < trimmed.length; i++) {
+          const ch = trimmed[i]
+          if (ch === '(') depth++
+          else if (ch === ')') {
+            depth--
+            if (depth < 0) return false
+          }
+        }
+        if (depth !== 0) return false
+        const allowedFuncs = allowGradient ? SAFE_BG_FUNCS : SAFE_COLOR_FUNCS
+        CSS_FUNC_RE.lastIndex = 0
+        let hasFunc = false
+        let match
+        while ((match = CSS_FUNC_RE.exec(trimmed)) !== null) {
+          hasFunc = true
+          if (!allowedFuncs.has(match[1].toLowerCase())) return false
+        }
+        if (hasFunc) return true
+        return SAFE_HEX_COLOR_RE.test(trimmed) || SAFE_COLOR_WORD_RE.test(trimmed)
+      }
+
       function sanitizeStyle(raw) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
         const out = {}
@@ -1143,7 +1192,17 @@
             hasAny = true
           } else if (typeof val === 'string') {
             const trimmed = val.trim()
-            if (trimmed && trimmed.length <= 160 && !UNSAFE_CSS_RE.test(trimmed)) {
+            if (key === 'background') {
+              if (isSafeColorValue(trimmed, true)) {
+                out[key] = trimmed
+                hasAny = true
+              }
+            } else if (COLOR_STYLE_KEYS.has(key)) {
+              if (isSafeColorValue(trimmed, false)) {
+                out[key] = trimmed
+                hasAny = true
+              }
+            } else if (trimmed && trimmed.length <= 160 && !UNSAFE_CSS_RE.test(trimmed)) {
               out[key] = trimmed
               hasAny = true
             }
@@ -1192,40 +1251,74 @@
       function safeColor(raw, fallback) {
         if (typeof raw !== 'string') return fallback
         const trimmed = raw.trim()
-        if (!trimmed || trimmed.length > 64 || UNSAFE_CSS_RE.test(trimmed)) return fallback
+        if (!trimmed || trimmed.length > 64 || !isSafeColorValue(trimmed, false)) return fallback
         return trimmed
       }
 
       function computeLcsDiff(beforeArr, afterArr) {
-        const n = Math.min(beforeArr.length, 250)
-        const m = Math.min(afterArr.length, 250)
-        const a = beforeArr.slice(0, n)
-        const b = afterArr.slice(0, m)
-        const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
-        for (let i = n - 1; i >= 0; i--) {
-          for (let j = m - 1; j >= 0; j--) {
-            dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
-          }
-        }
+        const totalA = beforeArr.length
+        const totalB = afterArr.length
+        const minLen = Math.min(totalA, totalB)
+        let prefix = 0
+        while (prefix < minLen && beforeArr[prefix] === afterArr[prefix]) prefix++
+        let suffix = 0
+        const maxSuffix = minLen - prefix
+        while (suffix < maxSuffix && beforeArr[totalA - 1 - suffix] === afterArr[totalB - 1 - suffix]) suffix++
+
+        const coreALen = totalA - prefix - suffix
+        const coreBLen = totalB - prefix - suffix
+        const n = Math.min(coreALen, DIFF_MAX_CORE)
+        const m = Math.min(coreBLen, DIFF_MAX_CORE)
+        const truncated = coreALen > DIFF_MAX_CORE || coreBLen > DIFF_MAX_CORE
+        const omitted = Math.max(0, coreALen - n) + Math.max(0, coreBLen - m)
+
         const ops = []
-        let i = 0
-        let j = 0
-        while (i < n && j < m) {
-          if (a[i] === b[j]) {
-            ops.push({ kind: 'eq', text: a[i] })
-            i++
-            j++
-          } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-            ops.push({ kind: 'del', text: a[i] })
-            i++
-          } else {
-            ops.push({ kind: 'add', text: b[j] })
-            j++
+        for (let k = 0; k < prefix; k++) ops.push({ kind: 'eq', text: beforeArr[k] })
+
+        if (n === 0) {
+          for (let j = 0; j < m; j++) ops.push({ kind: 'add', text: afterArr[prefix + j] })
+        } else if (m === 0) {
+          for (let i = 0; i < n; i++) ops.push({ kind: 'del', text: beforeArr[prefix + i] })
+        } else {
+          const stride = m + 1
+          const dp = new Uint16Array((n + 1) * stride)
+          for (let i = n - 1; i >= 0; i--) {
+            const row = i * stride
+            const nextRow = (i + 1) * stride
+            const aItem = beforeArr[prefix + i]
+            for (let j = m - 1; j >= 0; j--) {
+              if (aItem === afterArr[prefix + j]) {
+                dp[row + j] = dp[nextRow + j + 1] + 1
+              } else {
+                const down = dp[nextRow + j]
+                const right = dp[row + j + 1]
+                dp[row + j] = down >= right ? down : right
+              }
+            }
           }
+          let i = 0
+          let j = 0
+          while (i < n && j < m) {
+            const aItem = beforeArr[prefix + i]
+            const bItem = afterArr[prefix + j]
+            if (aItem === bItem) {
+              ops.push({ kind: 'eq', text: aItem })
+              i++
+              j++
+            } else if (dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]) {
+              ops.push({ kind: 'del', text: aItem })
+              i++
+            } else {
+              ops.push({ kind: 'add', text: bItem })
+              j++
+            }
+          }
+          while (i < n) ops.push({ kind: 'del', text: beforeArr[prefix + i++] })
+          while (j < m) ops.push({ kind: 'add', text: afterArr[prefix + j++] })
         }
-        while (i < n) { ops.push({ kind: 'del', text: a[i++] }) }
-        while (j < m) { ops.push({ kind: 'add', text: b[j++] }) }
-        return ops
+
+        for (let k = totalA - suffix; k < totalA; k++) ops.push({ kind: 'eq', text: beforeArr[k] })
+        return { ops, truncated, omitted }
       }
 
       function makeMdLabels(t) {
@@ -1434,41 +1527,68 @@
         const afterStr = clampStr(p.after ?? '')
         const mode = p.mode === 'split' ? 'split' : 'inline'
         const title = clampStr(p.title ?? '', 160)
-        const beforeLines = beforeStr.split('\n')
-        const afterLines = afterStr.split('\n')
-        const isSingleLineWordDiff = mode === 'inline' && beforeLines.length === 1 && afterLines.length === 1
 
-        if (isSingleLineWordDiff) {
-          const wBefore = beforeStr.split(/(\s+)/)
-          const wAfter = afterStr.split(/(\s+)/)
-          const ops = computeLcsDiff(wBefore, wAfter)
-          let addCount = 0
-          let delCount = 0
-          for (const op of ops) {
-            if (op.kind === 'add' && op.text.trim()) addCount++
-            else if (op.kind === 'del' && op.text.trim()) delCount++
+        const computed = React.useMemo(() => {
+          const beforeLines = beforeStr.split('\n')
+          const afterLines = afterStr.split('\n')
+          const isSingleLineWordDiff = mode === 'inline' && beforeLines.length === 1 && afterLines.length === 1
+          if (isSingleLineWordDiff) {
+            const wBefore = beforeStr.split(/(\s+)/)
+            const wAfter = afterStr.split(/(\s+)/)
+            const res = computeLcsDiff(wBefore, wAfter)
+            let addCount = 0
+            let delCount = 0
+            for (const op of res.ops) {
+              if (op.kind === 'add' && op.text.trim()) addCount++
+              else if (op.kind === 'del' && op.text.trim()) delCount++
+            }
+            return {
+              wordMode: true,
+              ops: res.ops,
+              truncated: res.truncated,
+              omitted: res.omitted,
+              added: addCount,
+              removed: delCount,
+            }
           }
+          const res = computeLcsDiff(beforeLines, afterLines)
+          let added = 0
+          let removed = 0
+          for (const op of res.ops) {
+            if (op.kind === 'add') added++
+            else if (op.kind === 'del') removed++
+          }
+          return {
+            wordMode: false,
+            ops: res.ops,
+            beforeOps: mode === 'split' ? res.ops.filter(o => o.kind !== 'add') : null,
+            afterOps: mode === 'split' ? res.ops.filter(o => o.kind !== 'del') : null,
+            truncated: res.truncated,
+            omitted: res.omitted,
+            added,
+            removed,
+          }
+        }, [beforeStr, afterStr, mode])
+
+        const truncNotice = computed.truncated
+          ? h('div', { className: 'dsh-lui-diff-trunc', role: 'status' }, formatText(t, 'diffTruncated', { count: computed.omitted }))
+          : null
+
+        if (computed.wordMode) {
           return h('div', { className: 'dsh-lui-diff' },
             h('div', { className: 'dsh-lui-diff-head' },
               h('span', null, title || 'Diff'),
               h('span', { className: 'dsh-lui-diff-stats' },
-                h('span', { className: 'dsh-lui-diff-stat-add' }, `+${addCount}`),
-                h('span', { className: 'dsh-lui-diff-stat-del' }, `-${delCount}`))),
+                h('span', { className: 'dsh-lui-diff-stat-add' }, `+${computed.added}`),
+                h('span', { className: 'dsh-lui-diff-stat-del' }, `-${computed.removed}`))),
             h('div', { className: 'dsh-lui-diff-lines' },
               h('div', { className: 'dsh-lui-diff-line' },
-                ops.map((op, idx) => op.kind === 'add'
+                computed.ops.map((op, idx) => op.kind === 'add'
                   ? h('span', { key: idx, className: 'dsh-lui-diff-word-add' }, op.text)
                   : op.kind === 'del'
                     ? h('span', { key: idx, className: 'dsh-lui-diff-word-del' }, op.text)
-                    : h('span', { key: idx }, op.text)))))
-        }
-
-        const ops = computeLcsDiff(beforeLines, afterLines)
-        let added = 0
-        let removed = 0
-        for (const op of ops) {
-          if (op.kind === 'add') added++
-          else if (op.kind === 'del') removed++
+                    : h('span', { key: idx }, op.text)))),
+            truncNotice)
         }
 
         const renderLines = list => list.map((op, idx) => h('div', {
@@ -1483,17 +1603,18 @@
           h('div', { className: 'dsh-lui-diff-head' },
             h('span', null, title || 'Diff'),
             h('span', { className: 'dsh-lui-diff-stats' },
-              h('span', { className: 'dsh-lui-diff-stat-add' }, `+${added} ${formatText(t, 'added')}`),
-              h('span', { className: 'dsh-lui-diff-stat-del' }, `-${removed} ${formatText(t, 'removed')}`))),
+              h('span', { className: 'dsh-lui-diff-stat-add' }, `+${computed.added} ${formatText(t, 'added')}`),
+              h('span', { className: 'dsh-lui-diff-stat-del' }, `-${computed.removed} ${formatText(t, 'removed')}`))),
           mode === 'split'
             ? h('div', { className: 'dsh-lui-diff-split dsh-lui-diff-lines' },
               h('div', { className: 'dsh-lui-diff-col' },
                 h('div', { className: 'dsh-lui-diff-col-title' }, formatText(t, 'before')),
-                renderLines(ops.filter(o => o.kind !== 'add'))),
+                renderLines(computed.beforeOps)),
               h('div', { className: 'dsh-lui-diff-col' },
                 h('div', { className: 'dsh-lui-diff-col-title' }, formatText(t, 'after')),
-                renderLines(ops.filter(o => o.kind !== 'del'))))
-            : h('div', { className: 'dsh-lui-diff-lines' }, renderLines(ops)))
+                renderLines(computed.afterOps)))
+            : h('div', { className: 'dsh-lui-diff-lines' }, renderLines(computed.ops)),
+          truncNotice)
       }
 
       function SliderView({ p, ctx }) {
@@ -2042,6 +2163,11 @@
             continue
           }
           if (typeof val === 'string') {
+            const trimmed = val.trim()
+            if (SVG_FRAGMENT_URL_ATTRS.has(mapped) && SAFE_SVG_FRAGMENT_URL_RE.test(trimmed)) {
+              out[mapped] = trimmed
+              continue
+            }
             if (UNSAFE_CSS_RE.test(val)) continue
             out[mapped] = clampStr(val, 4000)
           } else if (typeof val === 'number' && Number.isFinite(val)) {
@@ -2146,7 +2272,12 @@
             desc ? h('span', { className: 'dsh-lui-toggle-desc' }, desc) : null))
       }
 
-      function renderSegmented(p, key, ctx) {
+      const useSafeId = typeof React.useId === 'function' ? React.useId : () => ''
+      function SegmentedView({ p, ctx }) {
+        const reactId = useSafeId()
+        const fallbackRef = React.useRef('')
+        if (!reactId && !fallbackRef.current) fallbackRef.current = `s${++segFallbackSeq}`
+        const segId = `dsh-lui-seg-${reactId || fallbackRef.current}`
         const options = normalizeOptions(p.options ?? p.items)
         if (options.length === 0) return null
         const value = clampStr(p.value ?? options[0].value, 200)
@@ -2155,16 +2286,16 @@
           if (isHandler(p.onChange)) ctx.onEvent?.(p.onChange.__h, next)
         }
         if (SegComp) {
-          return h('div', { key, ...NO_SELECT_ATTR },
+          return h('div', { ...NO_SELECT_ATTR },
             h(SegComp, {
-              id: `dsh-lui-seg-${String(key)}`,
+              id: segId,
               value,
               label: clampStr(p.label ?? 'Options', 80),
               options: options.map(o => ({ value: o.value, label: o.label })),
               onChange,
             }))
         }
-        return h('div', { key, className: 'dsh-lui-seg', role: 'radiogroup', ...NO_SELECT_ATTR },
+        return h('div', { className: 'dsh-lui-seg', role: 'radiogroup', ...NO_SELECT_ATTR },
           options.map(o => h('button', {
             key: o.value,
             type: 'button',
@@ -2176,19 +2307,38 @@
           }, o.label)))
       }
 
-      function renderInput(p, key, ctx) {
+      function LiveUiInput({ p, ctx }) {
         const InputComp = primitives?.Input
         const inputType = p.type === 'number' ? 'number' : 'text'
         const label = clampStr(p.label ?? '', 120)
         const placeholder = clampStr(p.placeholder ?? '', 160)
-        const val = p.value == null ? '' : clampStr(p.value, 4000)
+        const serverVal = p.value == null ? '' : clampStr(p.value, 4000)
         const disabled = Boolean(p.disabled)
         const min = inputType === 'number' ? toNum(p.min, undefined) : undefined
         const max = inputType === 'number' ? toNum(p.max, undefined) : undefined
         const step = inputType === 'number' ? toNum(p.step, undefined) : undefined
 
-        const handleChange = e => {
-          const raw = e.target.value
+        const [draft, setDraft] = React.useState(serverVal)
+        const focusedRef = React.useRef(false)
+        const composingRef = React.useRef(false)
+        const pendingDraftRef = React.useRef(null)
+        const lastServerRef = React.useRef(serverVal)
+
+        React.useEffect(() => {
+          if (serverVal === lastServerRef.current) return
+          lastServerRef.current = serverVal
+          if (!focusedRef.current && !composingRef.current) {
+            pendingDraftRef.current = null
+            setDraft(serverVal)
+          } else if (pendingDraftRef.current !== null && serverVal === pendingDraftRef.current) {
+            pendingDraftRef.current = null
+            setDraft(serverVal)
+          } else if (pendingDraftRef.current === null && !composingRef.current) {
+            setDraft(serverVal)
+          }
+        }, [serverVal])
+
+        const emitValue = raw => {
           if (!isHandler(p.onChange)) return
           if (inputType === 'number') {
             const n = toNum(raw, NaN)
@@ -2197,38 +2347,66 @@
             ctx.onEvent?.(p.onChange.__h, raw)
           }
         }
+
+        const handleChange = e => {
+          const raw = e.target.value
+          setDraft(raw)
+          if (composingRef.current || e.nativeEvent?.isComposing) return
+          pendingDraftRef.current = raw
+          emitValue(raw)
+        }
+
+        const handleFocus = () => {
+          focusedRef.current = true
+        }
+
+        const handleBlur = () => {
+          focusedRef.current = false
+          composingRef.current = false
+          pendingDraftRef.current = null
+          setDraft(lastServerRef.current)
+        }
+
+        const handleCompositionStart = () => {
+          composingRef.current = true
+        }
+
+        const handleCompositionEnd = e => {
+          composingRef.current = false
+          const raw = e.target.value
+          setDraft(raw)
+          pendingDraftRef.current = raw
+          emitValue(raw)
+        }
+
         const handleKeyDown = e => {
           if (e.nativeEvent?.isComposing || e.keyCode === 229) return
         }
 
-        const ctrl = InputComp
-          ? h(InputComp, {
-            type: inputType,
-            value: val,
-            placeholder,
-            disabled,
-            min,
-            max,
-            step,
-            'aria-label': label || placeholder || 'Input',
-            onChange: handleChange,
-            onKeyDown: handleKeyDown,
-          })
-          : h('input', {
-            type: inputType,
-            className: 'dsh-lui-input-native',
-            value: val,
-            placeholder,
-            disabled,
-            min,
-            max,
-            step,
-            'aria-label': label || placeholder || 'Input',
-            onChange: handleChange,
-            onKeyDown: handleKeyDown,
-          })
+        const displayVal = (focusedRef.current || composingRef.current) ? draft : serverVal
 
-        return h('div', { key, className: 'dsh-lui-field', ...NO_SELECT_ATTR },
+        const inputProps = {
+          type: inputType,
+          value: displayVal,
+          placeholder,
+          disabled,
+          min,
+          max,
+          step,
+          'aria-label': label || placeholder || 'Input',
+          onChange: handleChange,
+          onFocus: handleFocus,
+          onBlur: handleBlur,
+          onCompositionStart: handleCompositionStart,
+          onCompositionEnd: handleCompositionEnd,
+          onKeyDown: handleKeyDown,
+        }
+
+        const ctrl = InputComp
+          ? h(InputComp, inputProps)
+          : h('input', { ...inputProps, className: 'dsh-lui-input-native' })
+
+        return h('div', { className: 'dsh-lui-field', ...NO_SELECT_ATTR },
           label ? h('span', { className: 'dsh-lui-field-label' }, label) : null,
           ctrl)
       }
@@ -2425,7 +2603,7 @@
         },
 
         Segmented(p, _c, _depth, key, _budget, ctx) {
-          return renderSegmented(p, key, ctx)
+          return h(SegmentedView, { key, p, ctx })
         },
 
         Tabs(p, c, depth, key, budget, ctx) {
@@ -2444,7 +2622,7 @@
         },
 
         Input(p, _c, _depth, key, _budget, ctx) {
-          return renderInput(p, key, ctx)
+          return h(LiveUiInput, { key, p, ctx })
         },
 
         Stepper(p, _c, _depth, key, _budget, ctx) {
@@ -2555,7 +2733,7 @@
         if (tag === 'input') {
           if (p.type === 'range') return h(SliderView, { key, p, ctx })
           if (p.type === 'checkbox') return renderCheckbox(p, key, ctx)
-          return renderInput(p, key, ctx)
+          return h(LiveUiInput, { key, p, ctx })
         }
         const safeProps = { key }
         const st = sanitizeStyle(p.style)

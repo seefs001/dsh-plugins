@@ -26,6 +26,7 @@
     "removed": "已删除",
     "added": "已新增",
     "before": "修改前",
-    "after": "修改后"
+    "after": "修改后",
+    "diffTruncated": "仅显示前 250 行变更（其余 {count} 行已省略）"
   }
 }

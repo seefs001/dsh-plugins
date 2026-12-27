@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 const CALL_TIMEOUT_MS = 1500
+const HEALTH_PING_TIMEOUT_MS = 500
 const IDLE_RETIRE_MS = 120_000
 const ORPHAN_TTL_MS = 30 * 60_000
 const CLOSE_TIMEOUT_MS = 2000
@@ -46,6 +47,9 @@ export class MoeLiveUiRunner {
     this.callTimeoutMs = typeof options.callTimeoutMs === 'number' && options.callTimeoutMs > 0
       ? options.callTimeoutMs
       : CALL_TIMEOUT_MS
+    this.healthPingTimeoutMs = typeof options.healthPingTimeoutMs === 'number' && options.healthPingTimeoutMs > 0
+      ? options.healthPingTimeoutMs
+      : HEALTH_PING_TIMEOUT_MS
     this.idleRetireMs = typeof options.idleRetireMs === 'number' && options.idleRetireMs > 0
       ? options.idleRetireMs
       : IDLE_RETIRE_MS
@@ -64,6 +68,7 @@ export class MoeLiveUiRunner {
     this.activeInstances = new Map()
     this.lastDisposeId = new Map()
     this.idleTimer = null
+    this.healthPingId = 0
   }
 
   touchInstance(scopedId) {
@@ -96,9 +101,16 @@ export class MoeLiveUiRunner {
   }
 
   reconcileActiveState(entry, reply) {
-    const { op, scopedId, id } = entry
+    const { op, scopedId, scopedIds, id } = entry
+    if (op === 'ping' || op === 'cancel') return
     if (op === 'stats') {
       if (reply.ok && reply.active === 0) this.activeInstances.clear()
+      return
+    }
+    if (op === 'batchDispose') {
+      if (Array.isArray(scopedIds)) {
+        for (const sid of scopedIds) this.activeInstances.delete(sid)
+      }
       return
     }
     if (!scopedId) return
@@ -213,6 +225,7 @@ export class MoeLiveUiRunner {
     this.child = null
     this.lines = null
     this.exited = true
+    this.healthPingId = 0
     this.activeInstances.clear()
     this.lastDisposeId.clear()
     this.clearIdleTimer()
@@ -225,6 +238,54 @@ export class MoeLiveUiRunner {
     }
     if (child.pid !== undefined && !child.killed && child.exitCode === null && child.signalCode === null) {
       child.kill('SIGKILL')
+    }
+  }
+
+  sendCancel(child, targetId) {
+    if (this.child !== child || !this.isRunning()) return
+    try {
+      child.stdin.write(`${JSON.stringify({ op: 'cancel', targetId })}\n`)
+    } catch (err) {
+      this.failChild(child, err instanceof Error ? err : new Error(String(err)))
+    }
+  }
+
+  probeChildHealth(child) {
+    if (this.closed || this.child !== child || !this.isRunning()) return
+    if (this.healthPingId !== 0 && this.pending.has(this.healthPingId)) return
+    const pingId = ++this.nextId
+    this.healthPingId = pingId
+    const line = `${JSON.stringify({ op: 'ping', id: pingId })}\n`
+    const timer = setTimeout(() => {
+      if (this.pending.delete(pingId)) {
+        if (this.healthPingId === pingId) this.healthPingId = 0
+        this.failChild(child, new Error('MoeJS runner health check timed out'))
+      }
+    }, this.healthPingTimeoutMs)
+    timer.unref?.()
+    this.pending.set(pingId, {
+      resolve: reply => {
+        if (this.healthPingId === pingId) this.healthPingId = 0
+        if (!reply?.ok) {
+          this.failChild(child, new Error('MoeJS runner health check failed'))
+        }
+      },
+      reject: () => {
+        if (this.healthPingId === pingId) this.healthPingId = 0
+      },
+      timer,
+      op: 'ping',
+      scopedId: '',
+      id: pingId,
+    })
+    this.syncIdleRef()
+    try {
+      child.stdin.write(line)
+    } catch (err) {
+      if (this.healthPingId === pingId) this.healthPingId = 0
+      this.pending.delete(pingId)
+      clearTimeout(timer)
+      this.failChild(child, err instanceof Error ? err : new Error(String(err)))
     }
   }
 
@@ -281,7 +342,27 @@ export class MoeLiveUiRunner {
     }
     const { clientId, ...wirePayload } = payload
     let scopedId = ''
-    if (typeof wirePayload.instanceId === 'string' && wirePayload.instanceId.length > 0) {
+    let scopedIds = null
+    if (wirePayload.op === 'batchDispose') {
+      if (!Array.isArray(wirePayload.instanceIds)) {
+        return Promise.reject(new Error('Invalid MoeJS batchDispose payload'))
+      }
+      scopedIds = []
+      try {
+        for (const rawId of wirePayload.instanceIds) {
+          if (typeof rawId === 'string' && rawId.length > 0) {
+            scopedIds.push(scopeInstanceId(clientId, rawId))
+          }
+        }
+      } catch (err) {
+        return Promise.reject(err)
+      }
+      wirePayload.instanceIds = scopedIds
+      if (scopedIds.length === 0 || !this.isRunning()) {
+        for (const sid of scopedIds) this.activeInstances.delete(sid)
+        return Promise.resolve({ ok: true })
+      }
+    } else if (typeof wirePayload.instanceId === 'string' && wirePayload.instanceId.length > 0) {
       try {
         scopedId = scopeInstanceId(clientId, wirePayload.instanceId)
       } catch (err) {
@@ -304,13 +385,27 @@ export class MoeLiveUiRunner {
     if (wirePayload.op === 'dispose' && scopedId) {
       this.lastDisposeId.set(scopedId, id)
       this.activeInstances.delete(scopedId)
+    } else if (wirePayload.op === 'batchDispose' && scopedIds) {
+      for (const sid of scopedIds) {
+        this.lastDisposeId.set(sid, id)
+        this.activeInstances.delete(sid)
+      }
     }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.failChild(child, new Error('MoeJS runner timed out'))
+        if (!this.pending.delete(id)) return
+        if (this.pending.size === 0) this.lastDisposeId.clear()
+        this.syncIdleRef()
+        reject(new Error('MoeJS runner timed out'))
+        if (wirePayload.op === 'ping') {
+          this.failChild(child, new Error('MoeJS runner health check timed out'))
+          return
+        }
+        this.sendCancel(child, id)
+        this.probeChildHealth(child)
       }, this.callTimeoutMs)
       timer.unref?.()
-      this.pending.set(id, { resolve, reject, timer, op: wirePayload.op, scopedId, id })
+      this.pending.set(id, { resolve, reject, timer, op: wirePayload.op, scopedId, scopedIds, id })
       this.syncIdleRef()
       try {
         child.stdin.write(line)
@@ -322,6 +417,7 @@ export class MoeLiveUiRunner {
 
   async close() {
     this.closed = true
+    this.healthPingId = 0
     this.clearIdleTimer()
     this.activeInstances.clear()
     this.lastDisposeId.clear()

@@ -4,6 +4,9 @@
   const MAX_DEPTH = 18
   const MAX_COMPONENT_DEPTH = 24
   const MAX_STRING = 16000
+  const MAX_ARRAY_LEN = 256
+  const MAX_OBJECT_KEYS = 64
+  const MAX_PROPS_BYTES = 256 * 1024
   const MAX_SYNC_PASSES = 8
   const MAX_INTENTS = 4
   const FRAGMENT = '__FRAGMENT__'
@@ -47,6 +50,34 @@
     let nodeCount = 0
     let nodeLimitWarned = false
     let depthLimitWarned = false
+    let propsBytes = 0
+    let arrayLimitWarned = false
+    let objectKeyLimitWarned = false
+    let propsBudgetWarned = false
+    let usedSlots = null
+    let lastRepaired = false
+
+    function chargePropsBytes(n) {
+      propsBytes += n
+      if (propsBytes > MAX_PROPS_BYTES) {
+        if (!propsBudgetWarned) {
+          propsBudgetWarned = true
+          warnings.push('Serialized props budget exceeded')
+        }
+        return false
+      }
+      return true
+    }
+
+    function pruneMap(map, keep) {
+      const stale = []
+      map.forEach(function (_v, k) {
+        if (!keep.has(k)) stale.push(k)
+      })
+      for (let i = 0; i < stale.length; i += 1) {
+        map.delete(stale[i])
+      }
+    }
 
     function nextSlotKey(key) {
       if (componentStack.length === 0) {
@@ -59,7 +90,9 @@
       const base = frame.path + '::' + (hasKey ? 'k:' + String(key) : 'i:' + idx)
       const seenCount = frame.usedKeys.get(base) || 0
       frame.usedKeys.set(base, seenCount + 1)
-      return seenCount === 0 ? base : base + '#' + seenCount
+      const slot = seenCount === 0 ? base : base + '#' + seenCount
+      if (usedSlots) usedSlots.add(slot)
+      return slot
     }
 
     function registerHandler(fn) {
@@ -70,13 +103,31 @@
     }
 
     function sanitizeValue(val, depth, allowFn, seen) {
-      if (val === null || val === undefined) return val === null ? null : undefined
+      if (val === undefined) return undefined
+      if (propsBytes > MAX_PROPS_BYTES) {
+        if (!propsBudgetWarned) {
+          propsBudgetWarned = true
+          warnings.push('Serialized props budget exceeded')
+        }
+        return undefined
+      }
+      if (val === null) {
+        return chargePropsBytes(4) ? null : undefined
+      }
       const t = typeof val
-      if (t === 'string') return truncateString(val)
-      if (t === 'boolean') return val
-      if (t === 'number') return Number.isFinite(val) ? val : null
+      if (t === 'string') {
+        const s = truncateString(val)
+        return chargePropsBytes(s.length + 2) ? s : undefined
+      }
+      if (t === 'boolean') {
+        return chargePropsBytes(5) ? val : undefined
+      }
+      if (t === 'number') {
+        return chargePropsBytes(8) ? (Number.isFinite(val) ? val : null) : undefined
+      }
       if (t === 'function') {
-        return allowFn ? registerHandler(val) : undefined
+        if (!allowFn) return undefined
+        return chargePropsBytes(16) ? registerHandler(val) : undefined
       }
       if (t !== 'object') return undefined
       if (val.__liveUiNode === 1) {
@@ -87,25 +138,55 @@
       seen.add(val)
       try {
         if (Array.isArray(val)) {
+          if (!chargePropsBytes(2)) return undefined
           const arr = []
-          for (let i = 0; i < val.length; i += 1) {
+          let limit = val.length
+          if (limit > MAX_ARRAY_LEN) {
+            limit = MAX_ARRAY_LEN
+            if (!arrayLimitWarned) {
+              arrayLimitWarned = true
+              warnings.push('Array prop truncated to ' + MAX_ARRAY_LEN + ' items')
+            }
+          }
+          for (let i = 0; i < limit; i += 1) {
+            if (propsBytes > MAX_PROPS_BYTES) {
+              if (!propsBudgetWarned) {
+                propsBudgetWarned = true
+                warnings.push('Serialized props budget exceeded')
+              }
+              break
+            }
             const item = sanitizeValue(val[i], depth + 1, false, seen)
             if (item !== undefined) arr.push(item)
           }
           return arr
         }
         if (val instanceof Date) {
-          return Number.isNaN(val.getTime()) ? null : val.toISOString()
+          const iso = Number.isNaN(val.getTime()) ? null : val.toISOString()
+          return chargePropsBytes(iso ? iso.length + 2 : 4) ? iso : undefined
         }
         if (isPlainObject(val)) {
+          if (!chargePropsBytes(2)) return undefined
           const obj = {}
           const keys = Object.keys(val)
+          let kept = 0
           for (let i = 0; i < keys.length; i += 1) {
             const k = keys[i]
             if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+            if (kept >= MAX_OBJECT_KEYS) {
+              if (!objectKeyLimitWarned) {
+                objectKeyLimitWarned = true
+                warnings.push('Object prop truncated to ' + MAX_OBJECT_KEYS + ' keys')
+              }
+              break
+            }
+            if (!chargePropsBytes(k.length + 4)) break
             const isEvtKey = k.length > 2 && k.charCodeAt(0) === 111 && k.charCodeAt(1) === 110 && k.charCodeAt(2) >= 65 && k.charCodeAt(2) <= 90
             const cleaned = sanitizeValue(val[k], depth + 1, isEvtKey, seen)
-            if (cleaned !== undefined) obj[k] = cleaned
+            if (cleaned !== undefined) {
+              obj[k] = cleaned
+              kept += 1
+            }
           }
           return obj
         }
@@ -172,11 +253,23 @@
       const cleanProps = {}
       if (node.props && typeof node.props === 'object') {
         const keys = Object.keys(node.props)
+        let kept = 0
         for (let i = 0; i < keys.length; i += 1) {
           const k = keys[i]
           if (k === 'children' || k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+          if (kept >= MAX_OBJECT_KEYS) {
+            if (!objectKeyLimitWarned) {
+              objectKeyLimitWarned = true
+              warnings.push('Object prop truncated to ' + MAX_OBJECT_KEYS + ' keys')
+            }
+            break
+          }
+          if (!chargePropsBytes(k.length + 4)) break
           const cleaned = sanitizeValue(node.props[k], depth, true, seen)
-          if (cleaned !== undefined) cleanProps[k] = cleaned
+          if (cleaned !== undefined) {
+            cleanProps[k] = cleaned
+            kept += 1
+          }
         }
       }
       const cleanChildren = serializeChildren(node.children || [], depth, seen)
@@ -336,9 +429,10 @@
       },
     })
 
-    function render() {
+    function render(isRepaired) {
       let pass = 0
       let tree = null
+      let finalUsedSlots = null
       do {
         needsRerender = false
         handlers = new Map()
@@ -346,20 +440,32 @@
         nodeCount = 0
         nodeLimitWarned = false
         depthLimitWarned = false
+        propsBytes = 0
+        arrayLimitWarned = false
+        objectKeyLimitWarned = false
+        propsBudgetWarned = false
+        usedSlots = new Set()
         componentStack = [{ path: 'root', hookIdx: 0, usedKeys: new Map(), childCounts: new Map() }]
         try {
           const raw = currentFn(rt)
           tree = serializeNode(raw, 0, new WeakSet())
+          finalUsedSlots = usedSlots
         } finally {
           componentStack = []
+          usedSlots = null
         }
         pass += 1
       } while (needsRerender && pass < MAX_SYNC_PASSES)
+      if (!isRepaired && finalUsedSlots) {
+        pruneMap(stateMap, finalUsedSlots)
+        pruneMap(memoMap, finalUsedSlots)
+        pruneMap(refMap, finalUsedSlots)
+      }
       return tree
     }
 
     return {
-      update(fn) {
+      update(fn, repaired) {
         if (typeof fn !== 'function') {
           throw new Error('Compiled code did not produce a function')
         }
@@ -368,7 +474,8 @@
         warnings = []
         inEventHandler = false
         currentFn = fn
-        const tree = render()
+        lastRepaired = Boolean(repaired)
+        const tree = render(lastRepaired)
         return {
           tree,
           stateCount: stateMap.size,
@@ -394,7 +501,7 @@
             inEventHandler = false
           }
         }
-        const tree = render()
+        const tree = render(lastRepaired)
         return {
           tree,
           stateCount: stateMap.size,
@@ -413,7 +520,7 @@
         refMap.clear()
         handlers.clear()
         dirty = false
-        const tree = currentFn ? render() : null
+        const tree = currentFn ? render(lastRepaired) : null
         return {
           tree,
           stateCount: stateMap.size,
