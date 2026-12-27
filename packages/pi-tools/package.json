@@ -39,6 +39,7 @@
     "build",
     "client.js",
     "client.context.js",
+    "client.picker.js",
     "locale",
     "icon.svg",
     "cordis.patch.yml",
@@ -54,7 +55,7 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.2.3-alpha.4"
+    "dsh": ">=0.4.0-alpha.2"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",
@@ -74,7 +75,8 @@
         "@deepseek-ai/dsh-client-ui-agent-preset",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-resources",
-        "@deepseek-ai/dsh-api-remotes"
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-commands"
       ]
     }
   }

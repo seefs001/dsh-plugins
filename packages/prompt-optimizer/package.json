@@ -40,14 +40,19 @@
     "README.md"
   ],
   "engines": {
-    "dsh": ">=0.2.3-alpha.4"
+    "dsh": ">=0.4.0-alpha.2"
   },
   "dsh": {
     "bundle": {
       "patch": "cordis.patch.yml"
     },
     "client": {
-      "platform": "web"
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings-general"
+      ]
     }
   }
 }

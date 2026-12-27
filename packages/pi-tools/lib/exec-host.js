@@ -9,7 +9,6 @@ import {
   processImage,
   relativizeFindResultPath,
   truncateHead,
-  withFileMutationQueue,
 } from './pi.js'
 import { resolveEditBatch } from './edit-matcher.js'
 import { executeSloppyEdit } from './sloppy-edit.js'
@@ -17,6 +16,42 @@ import { applyReadSelector, formatDirectoryRead, parseReadSelector } from './rea
 import { findPaths } from './search.js'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
+const remoteMutationQueues = new Map()
+let remoteRegistrationQueue = Promise.resolve()
+
+export async function withRemoteMutationQueues(keys, fn) {
+  const unique = [...new Set(keys.filter(key => typeof key === 'string' && key.length > 0))].toSorted()
+  if (unique.length === 0) return fn()
+  const registration = remoteRegistrationQueue.then(() => {
+    const currentQueues = unique.map(key => remoteMutationQueues.get(key) ?? Promise.resolve())
+    let releaseNext
+    const nextQueue = new Promise(resolveQueue => {
+      releaseNext = resolveQueue
+    })
+    const currentQueue = Promise.all(currentQueues)
+    const chainedQueue = currentQueue.then(() => nextQueue)
+    for (const key of unique) remoteMutationQueues.set(key, chainedQueue)
+    return { unique, currentQueue, chainedQueue, releaseNext }
+  })
+  remoteRegistrationQueue = registration.then(() => undefined, () => undefined)
+  const { unique: lockedKeys, currentQueue, chainedQueue, releaseNext } = await registration
+  await currentQueue
+  try {
+    return await fn()
+  } finally {
+    releaseNext()
+    for (const key of lockedKeys) {
+      if (remoteMutationQueues.get(key) === chainedQueue) {
+        remoteMutationQueues.delete(key)
+      }
+    }
+  }
+}
+
+export async function withRemoteMutationQueue(key, fn) {
+  return withRemoteMutationQueues([key], fn)
+}
+withRemoteMutationQueue.withQueues = withRemoteMutationQueues
 
 const PASSTHROUGH_RESULT = {
   safeParse: value => ({ success: true, data: value }),
@@ -254,8 +289,58 @@ async function remoteSearchAction(request, env) {
   const limit = Number.isInteger(request.limit) && request.limit > 0 ? request.limit : 1000
   const globToRegex = raw => {
     const rawGlob = env.platform === 'win32' ? String(raw || '*').replaceAll('\\', '/') : String(raw || '*')
-    const cleaned = rawGlob.replace(/^(?:\.\/)+/, '')
+    const cleaned = rawGlob
+      .replace(/^(?:\.\/)+/, '')
+      .replace(/\*{2,}/g, '**')
+      .replace(/(?:\*\*\/)+/g, '**/')
+      .replace(/(?:\/\*\*)+/g, '/**')
     const caseInsensitive = cleaned === cleaned.toLowerCase()
+    const doubleStarCount = cleaned.split('**').length - 1
+    if (doubleStarCount > 4) {
+      const targetPattern = caseInsensitive ? cleaned.toLowerCase() : cleaned
+      const matchDp = input => {
+        const str = caseInsensitive ? input.toLowerCase() : input
+        const pLen = targetPattern.length
+        const sLen = str.length
+        let prev = new Uint8Array(sLen + 1)
+        let curr = new Uint8Array(sLen + 1)
+        prev[0] = 1
+        for (let pi = 0; pi < pLen; pi++) {
+          curr.fill(0)
+          const ch = targetPattern[pi]
+          if (ch === '*' && targetPattern[pi + 1] === '*') {
+            pi++
+            const skipSlash = targetPattern[pi + 1] === '/'
+            if (skipSlash) pi++
+            let seen = false
+            for (let si = 0; si <= sLen; si++) {
+              if (prev[si]) seen = true
+              if (seen && (!skipSlash || si === 0 || str[si - 1] === '/' || prev[si])) curr[si] = 1
+            }
+          } else if (ch === '*') {
+            for (let si = 0; si <= sLen; si++) {
+              if (prev[si]) {
+                curr[si] = 1
+                for (let k = si; k < sLen && str[k] !== '/'; k++) curr[k + 1] = 1
+              }
+            }
+          } else if (ch === '?') {
+            for (let si = 0; si < sLen; si++) {
+              if (prev[si] && str[si] !== '/') curr[si + 1] = 1
+            }
+          } else {
+            for (let si = 0; si < sLen; si++) {
+              if (prev[si] && str[si] === ch) curr[si + 1] = 1
+            }
+          }
+          const swap = prev
+          prev = curr
+          curr = swap
+        }
+        return prev[sLen] === 1
+      }
+      return { test: matchDp, hasSlash: cleaned.includes('/') }
+    }
     let out = ''
     for (let i = 0; i < cleaned.length; i++) {
       const ch = cleaned[i]
@@ -275,9 +360,9 @@ async function remoteSearchAction(request, env) {
       }
     }
     const re = new RegExp(`^${out}$`, caseInsensitive ? 'i' : '')
-    return { re, hasSlash: cleaned.includes('/') }
+    return { test: candidate => re.test(candidate), hasSlash: cleaned.includes('/') }
   }
-  const { re, hasSlash } = globToRegex(request.glob)
+  const { test: matchGlob, hasSlash } = globToRegex(request.glob)
   const skipped = new Set(['.git', 'node_modules'])
   const found = []
   const walk = async (dir, relPrefix) => {
@@ -292,7 +377,7 @@ async function remoteSearchAction(request, env) {
       const full = env.path.join(dir, name)
       const isDir = entry.isDirectory()
       const candidate = hasSlash ? rel : name
-      if (re.test(candidate)) found.push(isDir ? `${rel}/` : rel)
+      if (matchGlob(candidate)) found.push(isDir ? `${rel}/` : rel)
       if (isDir) await walk(full, rel)
     }
   }
@@ -565,11 +650,12 @@ export function createRemoteOperations(ctx, exec, remoteInfo, config = {}) {
           timedOut = true
           timeoutController.abort(new Error(`timeout:${timeout}`))
         }, timeout * 1000)
-        const runSignal = timeoutController
-          ? AbortSignal.any([effectiveSignal, timeoutController.signal])
-          : effectiveSignal
-        const sandbox = await resolveSandbox()
         try {
+          const signals = [effectiveSignal, timeoutController?.signal].filter(Boolean)
+          const runSignal = signals.length > 1
+            ? AbortSignal.any(signals)
+            : (signals[0] ?? undefined)
+          const sandbox = await resolveSandbox()
           const outcome = await runners.bash(handle, {
             command,
             cwd: workdir ? mapPath(workdir) : cwd,
@@ -735,7 +821,7 @@ export async function executeRemoteTool(name, input, { operations, remoteInfo, h
   if (name === 'write') {
     const targetPath = resolveTarget(input.path)
     const dir = pathApi.dirname(targetPath)
-    return withFileMutationQueue(mutationQueueKey(hostId, targetPath, platform), async () => {
+    return withRemoteMutationQueue(mutationQueueKey(hostId, targetPath, platform), async () => {
       throwIfRemoteAborted(signal)
       await operations.write.mkdir(dir)
       throwIfRemoteAborted(signal)
@@ -775,7 +861,7 @@ export async function executeRemoteTool(name, input, { operations, remoteInfo, h
             commitReceipt: null,
           }
         },
-        withQueue: withFileMutationQueue,
+        withQueue: withRemoteMutationQueue,
         generateEditDiff,
         applyReplacementsToOriginal,
         matchOptions,
@@ -786,7 +872,7 @@ export async function executeRemoteTool(name, input, { operations, remoteInfo, h
       throw new Error('Edit tool input is invalid. edits must contain at least one replacement.')
     }
     const targetPath = resolveTarget(input.path)
-    return withFileMutationQueue(mutationQueueKey(hostId, targetPath, platform), async () => {
+    return withRemoteMutationQueue(mutationQueueKey(hostId, targetPath, platform), async () => {
       throwIfRemoteAborted(signal)
       try {
         await operations.edit.access(targetPath)

@@ -19,7 +19,7 @@ import {
   resolveToCwd,
   schemaOf,
   toolsGuidePrompt,
-  withFileMutationQueue,
+  withFileMutationQueues,
 } from './pi.js'
 import { PROMPT_SECTION_ROLES, registerPromptSectionRole } from './prompt-policy.js'
 import { createOperations } from './operations.js'
@@ -28,7 +28,7 @@ import { applyBashHostTruncation, bashStatus, formatBashOutput } from './bash-di
 import { describeFileChange, describeMultiFileChange, labelImage } from './file-feedback.js'
 import { resolveEditBatch } from './edit-matcher.js'
 import { editOptionsOf } from './edit-mode.js'
-import { executeSloppyEdit, runWithOrderedQueues, sloppyEditDefinition } from './sloppy-edit.js'
+import { executeSloppyEdit, sloppyEditDefinition } from './sloppy-edit.js'
 import { applyReadSelector, formatDirectoryRead, parseReadSelector } from './read-selector.js'
 import { checkBashInterception } from './bash-interceptor.js'
 import { PathRuleTracker } from './path-rules.js'
@@ -380,7 +380,18 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           const origWrite = operations.write.writeFile
           operations.write = {
             ...operations.write,
-            writeFile: async (path, text) => runValidatedWrite(path, text, origWrite),
+            writeFile: async (path, text) => {
+              try {
+                const before = await operations.read.readTextForDiff(path, MAX_DIFF_CAPTURE_BYTES)
+                capturedBeforeStatus = before.status
+                capturedBeforeBytes = typeof before.size === 'number' ? before.size : null
+                capturedBefore = before.status === 'ok' ? before.text : null
+              } catch {
+                capturedBeforeStatus = 'unreadable'
+                capturedBefore = null
+              }
+              return runValidatedWrite(path, text, origWrite)
+            },
           }
         } else if (definition.name === 'find') {
           const origGlob = operations.find.glob
@@ -404,18 +415,6 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           const input = prepareArguments(tool, args, exec)
           const isSloppyEdit = definition.name === 'edit' && typeof input.input === 'string' && !input.path && !input.edits
           if (definition.name === 'edit' && !isSloppyEdit) editBatch = input.edits
-          if (definition.name === 'write' && typeof input.path === 'string') {
-            try {
-              const beforePath = remoteInfo ? resolveTargetPath(input.path) : input.path
-              const before = await operations.read.readTextForDiff(beforePath, MAX_DIFF_CAPTURE_BYTES)
-              capturedBeforeStatus = before.status
-              capturedBeforeBytes = typeof before.size === 'number' ? before.size : null
-              capturedBefore = before.status === 'ok' ? before.text : null
-            } catch {
-              capturedBeforeStatus = 'unreadable'
-              capturedBefore = null
-            }
-          }
           try {
             if (definition.name === 'bash' && config.bashInterceptor === true && typeof input.command === 'string') {
               const availableTools = executor?.loadout
@@ -505,7 +504,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                     capturedBefore: before,
                   }
                 },
-                withQueue: withFileMutationQueue,
+                withQueue: withFileMutationQueues,
                 generateEditDiff,
                 applyReplacementsToOriginal,
                 matchOptions,
@@ -516,7 +515,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 throw new Error('Edit tool input is invalid. edits must contain at least one replacement.')
               }
               const candidates = readCandidates(input.path, cwd)
-              result = await runWithOrderedQueues(candidates.map(item => item.absolutePath), withFileMutationQueue, async () => {
+              result = await withFileMutationQueues(candidates.map(item => item.absolutePath), async () => {
                 if (exec.signal?.aborted) throw new Error('Operation aborted')
                 const lookup = await findFile(candidates, candidate => operations.edit.access(candidate), 'custom', exec.signal)
                 if (exec.signal?.aborted) throw new Error('Operation aborted')
@@ -598,6 +597,13 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                   config,
                 })
                 appendResultNote(result, ruleNote)
+              }
+            } else {
+              const landedPaths = result.landed.map(item => item.writeResult?.commitReceipt?.canonicalPath ?? item.path)
+              const note = `Note: ${landedPaths.length} earlier file${landedPaths.length === 1 ? '' : 's'} already landed before this error: ${landedPaths.join(', ')}`
+              appendResultNote(result, note)
+              if (result.structuredContent && typeof result.structuredContent === 'object') {
+                result.structuredContent = { ...result.structuredContent, landed: landedPaths }
               }
             }
           } else if (interceptedError) {

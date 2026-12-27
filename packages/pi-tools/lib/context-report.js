@@ -2,6 +2,7 @@ export const CONTEXT_PATH = '/pi-tools/context'
 
 const MAX_MODEL_WINDOWS = 128
 const MAX_TOP_ITEMS = 8
+const IMAGE_BLOCK_TOKENS = 1200
 const CJK_RE = /[\u3000-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/gu
 const liveModelWindows = new Map()
 const liveRequestSnapshots = new Map()
@@ -70,9 +71,25 @@ function contentToText(content) {
     else if (typeof block.thinking === 'string') parts.push(block.thinking)
     else if (typeof block.reasoning === 'string') parts.push(block.reasoning)
     else if (block.type === 'tool-call') parts.push(String(block.name ?? '') + String(block.arguments ?? ''))
-    else if (block.type === 'image') parts.push('[image:1200tok]')
   }
   return parts.join('\n')
+}
+
+function estimateContentTokens(content) {
+  if (typeof content === 'string') return estimateTokens(content)
+  if (!Array.isArray(content)) return 0
+  let total = 0
+  const parts = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    if (block.type === 'image') total += IMAGE_BLOCK_TOKENS
+    else if (typeof block.text === 'string') parts.push(block.text)
+    else if (typeof block.thinking === 'string') parts.push(block.thinking)
+    else if (typeof block.reasoning === 'string') parts.push(block.reasoning)
+    else if (block.type === 'tool-call') parts.push(String(block.name ?? '') + String(block.arguments ?? ''))
+  }
+  if (parts.length > 0) total += estimateTokens(parts.join('\n'))
+  return total
 }
 
 function splitSystemSections(systemText) {
@@ -181,7 +198,7 @@ export function buildContextReport(sessionId, events = []) {
     if (ev.type === 'turn/start') {
       turns++
     } else if (ev.type === 'user/message' && data) {
-      userTokens += estimateTokens(contentToText(data.content))
+      userTokens += estimateContentTokens(data.content)
     } else if (ev.type === 'assistant/message' && data) {
       if (data.usage && typeof data.usage === 'object') lastUsage = data.usage
       const blocks = Array.isArray(data.message?.content) ? data.message.content : []
@@ -191,6 +208,8 @@ export function buildContextReport(sessionId, events = []) {
           reasoningTokens += estimateTokens(block.thinking ?? block.reasoning ?? block.text ?? '')
         } else if (block.type === 'tool-call') {
           toolCallTokens += estimateTokens(String(block.name ?? '') + String(block.arguments ?? ''))
+        } else if (block.type === 'image') {
+          assistantTextTokens += IMAGE_BLOCK_TOKENS
         } else if (typeof block.text === 'string') {
           assistantTextTokens += estimateTokens(block.text)
         }
@@ -201,7 +220,7 @@ export function buildContextReport(sessionId, events = []) {
       const callId = data.message.toolCallId ?? data.message.source?.callId ?? ''
       const toolName = callNameById.get(callId) ?? 'tool'
       const text = contentToText(data.message.content)
-      const tokens = estimateTokens(text)
+      const tokens = estimateContentTokens(data.message.content)
       toolResultTokens += tokens
       const prev = resultByTool.get(toolName) ?? { name: toolName, calls: 0, tokens: 0 }
       prev.calls += 1
@@ -222,7 +241,7 @@ export function buildContextReport(sessionId, events = []) {
     ? live.systemPromptText
     : latestSystemText
   const systemTokens = estimateTokens(effectiveSystemText)
-  const toolsList = live?.tools?.length && live.tools.length >= latestTools.length
+  const toolsList = Array.isArray(live?.tools)
     ? live.tools.map(t => ({ name: t.name, tokens: Math.max(1, Math.ceil(t.chars / 4)) }))
     : latestTools
   const toolsTokens = toolsList.reduce((sum, item) => sum + item.tokens, 0)

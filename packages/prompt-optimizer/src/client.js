@@ -7,7 +7,6 @@ window.__ModuleLoader__.load({
     const {
       Button,
       DiffBlock,
-      Input,
       Menu,
       Modal,
       Tooltip,
@@ -22,7 +21,6 @@ window.__ModuleLoader__.load({
       IconRefreshOutlineRegular,
       IconSettingsOutlineRegular,
       IconPlusOutlineRegular,
-      IconTrashOutlineRegular,
       IconEditOutlineRegular,
       IconStopFillRegular,
     } = prim
@@ -30,11 +28,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'promptOptimizer'
     const OP_PATH = '/prompt-optimizer/op'
+    const MAX_CACHED_SESSIONS = 32
 
     const EN = {
       title: 'Prompt Optimizer',
       settingsTitle: 'Prompt Optimizer',
-      settingsDesc: 'Configure the default optimization style, model, and custom skill-backed presets.',
       trigger: 'Optimize prompt',
       triggerSelection: 'Optimize selected text',
       triggerEmpty: 'Type a prompt to optimize (Ctrl/Cmd+Shift+E)',
@@ -98,37 +96,6 @@ window.__ModuleLoader__.load({
       missingLabel: 'Optional additions',
       addedTag: 'Added',
       openSettings: 'Modes & model settings…',
-      defaultBehavior: 'Default behavior',
-      defaultModeLabel: 'Default mode',
-      defaultContextLabel: 'Include recent conversation context by default',
-      defaultContextHint: 'Helps resolve references like “fix this bug” without writing anything to the main chat.',
-      defaultToolsLabel: 'Allow read-only tools & local skills by default',
-      defaultToolsHint: 'Lets Poteto, Sharpen, and skill-backed modes inspect workspace files, load skills, and read skill references (strictly read-only).',
-      modelSection: 'Optimizer model',
-      modelHint: 'Use the current chat model or pick a faster dedicated model for prompt rewriting.',
-      followSession: 'Follow active session model',
-      searchModels: 'Filter models…',
-      reasoningEffort: 'Reasoning effort',
-      modelDefault: 'Model default',
-      unavailable: '(unavailable)',
-      customModes: 'Custom modes',
-      customModesHint: 'Bind any installed local skill or write your own optimization instructions.',
-      newMode: 'New mode',
-      editMode: 'Edit mode',
-      modeName: 'Name',
-      modeNamePlaceholder: 'e.g. Reframe / RFC Polish',
-      modeDesc: 'Short description (optional)',
-      modeDescPlaceholder: 'Shown in the mode menu',
-      bindSkill: 'Local skill (optional)',
-      noSkill: 'None (instructions only)',
-      customInstruction: 'Optimization instructions',
-      customInstructionPlaceholder: 'Describe how the prompt should be rewritten (optional if a skill is bound)',
-      saveMode: 'Done',
-      deleteMode: 'Delete',
-      noCustomModes: 'No custom modes yet.',
-      saveSettings: 'Save changes',
-      saving: 'Saving…',
-      saved: 'Settings saved',
       loading: 'Loading…',
       retry: 'Retry',
       emptyResult: 'No optimized text yet.',
@@ -144,7 +111,6 @@ window.__ModuleLoader__.load({
     const ZH = {
       title: '提示词优化',
       settingsTitle: '提示词优化',
-      settingsDesc: '配置默认优化模式、专用模型，以及绑定本机 Skill 或自定义规则的优化预设。',
       trigger: '优化提示词',
       triggerSelection: '优化选中内容',
       triggerEmpty: '输入内容后即可优化（Ctrl/Cmd+Shift+E）',
@@ -208,37 +174,6 @@ window.__ModuleLoader__.load({
       missingLabel: '可点选补充',
       addedTag: '已添加',
       openSettings: '配置模式与模型…',
-      defaultBehavior: '默认行为',
-      defaultModeLabel: '默认一键模式',
-      defaultContextLabel: '默认参考最近几轮对话',
-      defaultContextHint: '让“把这个 bug 修了”这类省略表达也能被准确理解，不污染主会话。',
-      defaultToolsLabel: '默认启用只读工具与 Skill 调用',
-      defaultToolsHint: '让 Poteto、深度锐化等模式可真实加载 Skill、阅读引用文档并检索工作区代码（严格只读，不修改任何文件）。',
-      modelSection: '优化模型',
-      modelHint: '默认跟随当前会话模型，也可以单独指定更快的模型来重写提示词。',
-      followSession: '跟随当前会话模型',
-      searchModels: '筛选模型…',
-      reasoningEffort: '推理强度',
-      modelDefault: '模型默认',
-      unavailable: '（不可用）',
-      customModes: '自定义模式',
-      customModesHint: '直接绑定本机已安装的任意 Skill，或填写自定义优化指令。',
-      newMode: '新建模式',
-      editMode: '编辑模式',
-      modeName: '名称',
-      modeNamePlaceholder: '例如：专业术语重构 / 文档润色',
-      modeDesc: '简短说明（可选）',
-      modeDescPlaceholder: '显示在模式切换菜单中',
-      bindSkill: '绑定本机 Skill（可选）',
-      noSkill: '不绑定（仅使用下方指令）',
-      customInstruction: '优化指令',
-      customInstructionPlaceholder: '描述希望如何重写提示词（已绑定 Skill 时可留空作为补充规则）',
-      saveMode: '完成',
-      deleteMode: '删除',
-      noCustomModes: '暂无自定义模式。',
-      saveSettings: '保存设置',
-      saving: '保存中…',
-      saved: '设置已保存',
       loading: '加载中…',
       retry: '重试',
       emptyResult: '暂无优化结果。',
@@ -345,6 +280,14 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function parseNdjsonLine(line) {
+      try {
+        return JSON.parse(line)
+      } catch {
+        return null
+      }
+    }
+
     async function callOp(body, signal, onEvent) {
       const res = await fetch(OP_PATH, {
         method: 'POST',
@@ -357,7 +300,10 @@ window.__ModuleLoader__.load({
       })
       if (!res.body) {
         const text = await res.text()
-        if (!res.ok) throw new Error(text || `HTTP ${res.status}`)
+        if (!res.ok) {
+          const parsed = parseNdjsonLine(text.trim())
+          throw new Error(parsed?.message || `HTTP ${res.status}`)
+        }
         return JSON.parse(text)
       }
       const reader = res.body.getReader()
@@ -365,6 +311,15 @@ window.__ModuleLoader__.load({
       let buf = ''
       let doneValue
       let errMsg = ''
+      const handleLine = rawLine => {
+        const line = rawLine.trim()
+        if (!line) return
+        const msg = parseNdjsonLine(line)
+        if (!msg || typeof msg !== 'object') return
+        if (msg.type === 'error') errMsg = msg.message || 'Request failed'
+        else if (msg.type === 'done') doneValue = msg.value
+        else if (onEvent) onEvent(msg)
+      }
       try {
         while (true) {
           const { done, value } = await reader.read()
@@ -372,30 +327,30 @@ window.__ModuleLoader__.load({
           buf += dec.decode(value, { stream: true })
           let nl = buf.indexOf('\n')
           while (nl >= 0) {
-            const line = buf.slice(0, nl).trim()
+            handleLine(buf.slice(0, nl))
             buf = buf.slice(nl + 1)
-            if (line) {
-              const msg = JSON.parse(line)
-              if (msg.type === 'error') errMsg = msg.message || 'Request failed'
-              else if (msg.type === 'done') doneValue = msg.value
-              else if (onEvent) onEvent(msg)
-            }
             nl = buf.indexOf('\n')
           }
         }
-        const tail = buf.trim()
-        if (tail) {
-          const msg = JSON.parse(tail)
-          if (msg.type === 'error') errMsg = msg.message || 'Request failed'
-          else if (msg.type === 'done') doneValue = msg.value
-          else if (onEvent) onEvent(msg)
+        buf += dec.decode()
+        let nl = buf.indexOf('\n')
+        while (nl >= 0) {
+          handleLine(buf.slice(0, nl))
+          buf = buf.slice(nl + 1)
+          nl = buf.indexOf('\n')
         }
+        if (buf.trim()) handleLine(buf)
       } finally {
         try { reader.releaseLock() } catch {}
       }
       if (errMsg) throw new Error(errMsg)
       if (!res.ok && doneValue === undefined) throw new Error(`HTTP ${res.status}`)
       return doneValue
+    }
+
+    function resolveLang(snap) {
+      const raw = typeof snap === 'string' ? snap : (snap?.active ?? snap?.locale ?? snap?.lang ?? '')
+      return typeof raw === 'string' && raw.toLowerCase().startsWith('zh') ? 'zh' : 'en'
     }
 
     function modeDisplayName(mode, t) {
@@ -415,6 +370,33 @@ window.__ModuleLoader__.load({
       return mode.skillName ? t('skillTag', { name: mode.skillName }) : ''
     }
 
+    const EMPTY_SESSION = Object.freeze({
+      open: false,
+      phase: 'idle',
+      modeId: '',
+      includeContext: true,
+      useTools: true,
+      originalDraft: '',
+      sourceText: '',
+      selectionOnly: false,
+      span: null,
+      draftRev: 0,
+      streamPreview: '',
+      editedText: '',
+      result: null,
+      meta: null,
+      toolTrace: Object.freeze([]),
+      traceOpen: false,
+      showDiff: false,
+      refineOpen: false,
+      refineText: '',
+      addedChecks: Object.freeze({}),
+      error: '',
+      conflict: false,
+      undo: null,
+      seq: 0,
+    })
+
     function createStore() {
       let config = {
         loaded: false,
@@ -429,53 +411,49 @@ window.__ModuleLoader__.load({
       let settingsSessionId = ''
       const sessions = new Map()
       const controllers = new Map()
-      const listeners = new Set()
+      const globalListeners = new Set()
+      const configListeners = new Set()
+      const modalListeners = new Set()
+      const sessionListeners = new Map()
 
-      const notify = () => { listeners.forEach(fn => fn()) }
+      const notifyConfig = () => {
+        configListeners.forEach(fn => fn())
+        globalListeners.forEach(fn => fn())
+      }
 
-      const emptySession = () => ({
-        open: false,
-        phase: 'idle',
-        modeId: config.settings.defaultMode || 'poteto',
-        includeContext: config.settings.includeContext !== false,
-        useTools: config.settings.useTools !== false,
-        originalDraft: '',
-        sourceText: '',
-        selectionOnly: false,
-        span: null,
-        draftRev: 0,
-        streamPreview: '',
-        editedText: '',
-        result: null,
-        meta: null,
-        toolTrace: [],
-        traceOpen: false,
-        showDiff: false,
-        refineOpen: false,
-        refineText: '',
-        addedChecks: {},
-        error: '',
-        conflict: false,
-        undo: null,
-        seq: 0,
-      })
+      const notifyModal = () => {
+        modalListeners.forEach(fn => fn())
+        globalListeners.forEach(fn => fn())
+      }
+
+      const notifySession = sessionId => {
+        const set = sessionListeners.get(sessionId)
+        if (set) set.forEach(fn => fn())
+        globalListeners.forEach(fn => fn())
+      }
 
       const getSession = sessionId => {
-        if (!sessionId) return emptySession()
-        let entry = sessions.get(sessionId)
-        if (!entry) {
-          entry = emptySession()
-          sessions.set(sessionId, entry)
-        }
-        return entry
+        if (!sessionId) return EMPTY_SESSION
+        return sessions.get(sessionId) ?? EMPTY_SESSION
       }
 
       const patchSession = (sessionId, patch) => {
         if (!sessionId) return
-        const prev = getSession(sessionId)
+        const prev = sessions.get(sessionId) ?? EMPTY_SESSION
         const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }
+        if (sessions.has(sessionId)) sessions.delete(sessionId)
         sessions.set(sessionId, next)
-        notify()
+        while (sessions.size > MAX_CACHED_SESSIONS) {
+          const oldest = sessions.keys().next().value
+          if (oldest === undefined) break
+          sessions.delete(oldest)
+          const oldCtrl = controllers.get(oldest)
+          if (oldCtrl) {
+            controllers.delete(oldest)
+            try { oldCtrl.abort() } catch {}
+          }
+        }
+        notifySession(sessionId)
       }
 
       const abortSession = sessionId => {
@@ -490,7 +468,7 @@ window.__ModuleLoader__.load({
         const needFull = Boolean(opts.includeCatalog || opts.includeSkills)
         if (config.loading && !needFull) return config
         config = { ...config, loading: true }
-        notify()
+        notifyConfig()
         try {
           const data = await callOp({
             action: 'get_state',
@@ -512,7 +490,7 @@ window.__ModuleLoader__.load({
         } catch {
           config = { ...config, loading: false }
         }
-        notify()
+        notifyConfig()
         return config
       }
 
@@ -524,7 +502,7 @@ window.__ModuleLoader__.load({
           settings: data.settings ?? config.settings,
           modes: Array.isArray(data.modes) && data.modes.length > 0 ? data.modes : config.modes,
         }
-        notify()
+        notifyConfig()
       }
 
       const startOptimize = async ({
@@ -686,28 +664,55 @@ window.__ModuleLoader__.load({
           phase: keepText ? 'ready' : 'idle',
           open: Boolean(keepText),
           editedText: keepText,
+          seq: cur.seq + 1,
         })
       }
 
       const closeSession = sessionId => {
         abortSession(sessionId)
+        const cur = getSession(sessionId)
         patchSession(sessionId, {
           open: false,
           phase: 'idle',
+          streamPreview: '',
+          editedText: '',
           error: '',
           conflict: false,
           refineOpen: false,
           refineText: '',
+          seq: cur.seq + 1,
         })
       }
 
       return {
         subscribe(fn) {
-          listeners.add(fn)
-          return () => listeners.delete(fn)
+          globalListeners.add(fn)
+          return () => globalListeners.delete(fn)
+        },
+        subscribeConfig(fn) {
+          configListeners.add(fn)
+          return () => configListeners.delete(fn)
+        },
+        subscribeModal(fn) {
+          modalListeners.add(fn)
+          return () => modalListeners.delete(fn)
+        },
+        subscribeSession(sessionId, fn) {
+          if (!sessionId) return () => {}
+          let set = sessionListeners.get(sessionId)
+          if (!set) {
+            set = new Set()
+            sessionListeners.set(sessionId, set)
+          }
+          set.add(fn)
+          return () => {
+            set.delete(fn)
+            if (set.size === 0) sessionListeners.delete(sessionId)
+          }
         },
         getConfig: () => config,
         getSession,
+        sessionCount: () => sessions.size,
         patchSession,
         loadConfig,
         applySaved,
@@ -719,11 +724,11 @@ window.__ModuleLoader__.load({
         openSettingsModal(sessionId) {
           settingsModalOpen = true
           settingsSessionId = sessionId || ''
-          notify()
+          notifyModal()
         },
         closeSettingsModal() {
           settingsModalOpen = false
-          notify()
+          notifyModal()
         },
         disposeAll() {
           for (const ctrl of controllers.values()) {
@@ -731,14 +736,9 @@ window.__ModuleLoader__.load({
           }
           controllers.clear()
           sessions.clear()
+          sessionListeners.clear()
         },
       }
-    }
-
-    let tmpModeCounter = 0
-    function nextTmpModeId() {
-      tmpModeCounter += 1
-      return `mode-${Date.now().toString(36)}-${tmpModeCounter}`
     }
 
     function renderIcon(IconComp, size = 15, extra = {}) {
@@ -751,45 +751,35 @@ window.__ModuleLoader__.load({
       return h('button', { type: 'button', ...rest }, icon || null, ...children)
     }
 
-    function MenuSelect({ label, selectedId, items, onSelect, className = '', ariaLabel, disabled = false }) {
-      const [open, setOpen] = React.useState(false)
-      const anchorRef = React.useRef(null)
-      return h(React.Fragment, null,
-        renderButton({
-          ref: anchorRef,
-          variant: 'secondary',
-          size: 'sm',
-          disabled,
-          className: `po-menu-trigger${className ? ` ${className}` : ''}`,
-          'aria-label': ariaLabel || label,
-          'aria-haspopup': 'menu',
-          'aria-expanded': open,
-          onClick: () => setOpen(v => !v),
-        },
-        h('span', { className: 'po-menu-trigger-text' }, label),
-        renderIcon(IconChevronDownOutlineRegular, 12, { className: 'po-menu-trigger-chev' })),
-        Menu
-          ? h(Menu, {
-            open: open && !disabled,
-            portal: true,
-            anchorRef,
-            side: 'bottom',
-            align: 'start',
-            autoFocus: true,
-            selectedId,
-            items,
-            onSelect: id => {
-              setOpen(false)
-              onSelect(id)
-            },
-            onClose: () => setOpen(false),
-          })
-          : null)
-    }
-
     function renderTip(label, child, opts = {}) {
       if (!Tooltip || !label) return child
       return h(Tooltip, { label, side: opts.side || 'top', portal: true, disabled: Boolean(opts.disabled) }, child)
+    }
+
+    let settingsPanelCache = null
+    let settingsPanelPromise = null
+    function loadSettingsPanel() {
+      if (settingsPanelCache) return Promise.resolve(settingsPanelCache)
+      if (typeof require.syncChunk === 'function') {
+        try {
+          const built = require.syncChunk('./client.settings.js')?.createSettingsPanel?.() ?? null
+          if (built) {
+            settingsPanelCache = built
+            return Promise.resolve(built)
+          }
+        } catch {}
+      }
+      if (!settingsPanelPromise && typeof require.async === 'function') {
+        settingsPanelPromise = require.async('./client.settings.js')
+          .then(mod => {
+            const built = mod?.createSettingsPanel?.() ?? null
+            if (built) settingsPanelCache = built
+            return built
+          })
+          .catch(() => null)
+          .finally(() => { settingsPanelPromise = null })
+      }
+      return settingsPanelPromise ?? Promise.resolve(null)
     }
 
     return {
@@ -809,337 +799,51 @@ window.__ModuleLoader__.load({
         }
 
         function useStoreConfig() {
-          return React.useSyncExternalStore(store.subscribe, store.getConfig)
+          return React.useSyncExternalStore(store.subscribeConfig, store.getConfig)
         }
 
         function useSessionSnap(sessionId) {
+          const subscribe = React.useCallback(
+            fn => store.subscribeSession(sessionId, fn),
+            [sessionId],
+          )
           return React.useSyncExternalStore(
-            store.subscribe,
+            subscribe,
             () => store.getSession(sessionId),
           )
         }
 
         function useModalOpen() {
-          return React.useSyncExternalStore(store.subscribe, store.isModalOpen)
+          return React.useSyncExternalStore(store.subscribeModal, store.isModalOpen)
         }
 
-        function SettingsPanel({ sessionId, onSaved }) {
-          useLocaleSnap()
-          const cfg = useStoreConfig()
-          const [draft, setDraft] = React.useState(null)
-          const [filter, setFilter] = React.useState('')
-          const [editingMode, setEditingMode] = React.useState(null)
-          const [saving, setSaving] = React.useState(false)
-          const [error, setError] = React.useState('')
-          const [notice, setNotice] = React.useState('')
-          const loadedRef = React.useRef(false)
+        function SettingsPanel(props) {
+          const locSnap = useLocaleSnap()
+          const [PanelComp, setPanelComp] = React.useState(() => settingsPanelCache)
 
           React.useEffect(() => {
-            if (loadedRef.current) return
-            loadedRef.current = true
-            void store.loadConfig({ includeCatalog: true, includeSkills: true, sessionId })
-          }, [sessionId])
-
-          React.useEffect(() => {
-            if (cfg.loaded && !draft) {
-              setDraft({
-                ...cfg.settings,
-                customModes: (cfg.settings.customModes || []).map(m => ({ ...m })),
-              })
-            }
-          }, [cfg.loaded, cfg.settings, draft])
-
-          const form = draft || cfg.settings
-          const allModes = [
-            ...DEFAULT_CLIENT_MODES,
-            ...(form.customModes || []),
-          ]
-          const groups = cfg.groups || []
-          const q = filter.trim().toLowerCase()
-          const filteredGroups = React.useMemo(() => {
-            if (!q) return groups
-            return groups
-              .map(g => ({
-                ...g,
-                models: (g.models || []).filter(m =>
-                  `${g.name || g.id} ${m.name || m.id}`.toLowerCase().includes(q),
-                ),
-              }))
-              .filter(g => g.models.length > 0)
-          }, [groups, q])
-
-          const selectedModel = React.useMemo(() => {
-            if (!form.provider || !form.model) return null
-            return groups.find(g => g.id === form.provider)?.models?.find(m => m.id === form.model) || null
-          }, [groups, form.provider, form.model])
-
-          const efforts = selectedModel?.reasoning?.efforts || []
-          const dirty = React.useMemo(() => {
-            if (!draft) return false
-            return JSON.stringify(draft) !== JSON.stringify(cfg.settings)
-          }, [draft, cfg.settings])
-
-          const patch = fn => {
-            setDraft(prev => {
-              const base = prev || { ...cfg.settings, customModes: (cfg.settings.customModes || []).map(m => ({ ...m })) }
-              return typeof fn === 'function' ? fn(base) : { ...base, ...fn }
+            if (PanelComp) return undefined
+            let alive = true
+            void loadSettingsPanel().then(comp => {
+              if (alive && comp) setPanelComp(() => comp)
             })
-            setError('')
-            setNotice('')
+            return () => { alive = false }
+          }, [PanelComp])
+
+          if (!PanelComp) {
+            return h('p', { className: 'po-set-loading', role: 'status' }, t('loading'))
           }
-
-          const commitCustomMode = () => {
-            if (!editingMode) return
-            const name = editingMode.name.trim()
-            const skillName = editingMode.skillName.trim()
-            const instruction = editingMode.instruction.trim()
-            if (!name || (!skillName && !instruction)) return
-            patch(prev => {
-              const list = [...(prev.customModes || [])]
-              const item = {
-                id: editingMode.id || nextTmpModeId(),
-                builtin: false,
-                name,
-                description: editingMode.description.trim(),
-                skillName,
-                instruction,
-              }
-              const idx = list.findIndex(m => m.id === item.id)
-              if (idx >= 0) list[idx] = item
-              else list.push(item)
-              return { ...prev, customModes: list }
-            })
-            setEditingMode(null)
-          }
-
-          const removeCustomMode = id => {
-            patch(prev => {
-              const list = (prev.customModes || []).filter(m => m.id !== id)
-              const nextDefault = prev.defaultMode === id ? 'poteto' : prev.defaultMode
-              return { ...prev, defaultMode: nextDefault, customModes: list }
-            })
-          }
-
-          const save = async () => {
-            if (!draft || saving) return
-            setSaving(true)
-            setError('')
-            setNotice('')
-            try {
-              const saved = await callOp({ action: 'save_settings', settings: draft })
-              store.applySaved(saved)
-              setDraft({
-                ...saved.settings,
-                customModes: (saved.settings.customModes || []).map(m => ({ ...m })),
-              })
-              setNotice(t('saved'))
-              if (onSaved) onSaved()
-            } catch (e) {
-              setError(e?.message || String(e))
-            } finally {
-              setSaving(false)
-            }
-          }
-
-          return h('div', { className: 'po-settings' },
-            h('p', { className: 'po-set-desc' }, t('settingsDesc')),
-
-            h('section', { className: 'po-set-card' },
-              h('h4', { className: 'po-set-heading' }, t('defaultBehavior')),
-              h('div', { className: 'po-set-row' },
-                h('span', { className: 'po-set-label' }, t('defaultModeLabel')),
-                h(MenuSelect, {
-                  ariaLabel: t('defaultModeLabel'),
-                  label: modeDisplayName(allModes.find(m => m.id === (form.defaultMode || 'poteto')) || allModes[0], t),
-                  selectedId: form.defaultMode || 'poteto',
-                  items: allModes.map(m => ({ id: m.id, label: modeDisplayName(m, t) })),
-                  onSelect: id => patch({ defaultMode: id }),
-                })),
-              h('label', { className: 'po-check-row' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: form.includeContext !== false,
-                  onChange: e => patch({ includeContext: e.target.checked }),
-                }),
-                h('span', { className: 'po-check-copy' },
-                  h('span', { className: 'po-check-title' }, t('defaultContextLabel')),
-                  h('span', { className: 'po-set-muted' }, t('defaultContextHint')))),
-              h('label', { className: 'po-check-row' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: form.useTools !== false,
-                  onChange: e => patch({ useTools: e.target.checked }),
-                }),
-                h('span', { className: 'po-check-copy' },
-                  h('span', { className: 'po-check-title' }, t('defaultToolsLabel')),
-                  h('span', { className: 'po-set-muted' }, t('defaultToolsHint'))))),
-
-            h('section', { className: 'po-set-card' },
-              h('h4', { className: 'po-set-heading' }, t('modelSection')),
-              h('p', { className: 'po-set-muted' }, t('modelHint')),
-              groups.length > 0
-                ? h(React.Fragment, null,
-                  Input
-                    ? h(Input, {
-                      value: filter,
-                      onChange: e => setFilter(e.target.value),
-                      placeholder: t('searchModels'),
-                      className: 'po-filter-input',
-                    })
-                    : h('input', {
-                      type: 'search',
-                      value: filter,
-                      onChange: e => setFilter(e.target.value),
-                      placeholder: t('searchModels'),
-                      className: 'po-text-input',
-                    }),
-                  h('div', { className: 'po-set-row' },
-                    h(MenuSelect, {
-                      className: 'po-menu-trigger-wide',
-                      ariaLabel: t('modelSection'),
-                      label: form.provider && form.model
-                        ? (selectedModel ? `${selectedModel.name || selectedModel.id} (${form.provider})` : `${form.provider} / ${form.model} ${t('unavailable')}`)
-                        : t('followSession'),
-                      selectedId: form.provider && form.model ? JSON.stringify([form.provider, form.model]) : '__follow__',
-                      items: [
-                        { id: '__follow__', label: t('followSession') },
-                        ...filteredGroups.flatMap(g => [
-                          { type: 'label', id: `grp:${g.id}`, text: g.name || g.id },
-                          ...(g.models || []).map(m => ({
-                            id: JSON.stringify([g.id, m.id]),
-                            label: m.name || m.id,
-                          })),
-                        ]),
-                      ],
-                      onSelect: id => {
-                        if (id === '__follow__') {
-                          patch({ provider: '', model: '', reasoningEffort: '' })
-                          return
-                        }
-                        try {
-                          const [provider, model] = JSON.parse(id)
-                          patch({ provider, model, reasoningEffort: '' })
-                        } catch {}
-                      },
-                    })),
-                  efforts.length > 0
-                    ? h('div', { className: 'po-set-row' },
-                      h('span', { className: 'po-set-label' }, t('reasoningEffort')),
-                      h(MenuSelect, {
-                        ariaLabel: t('reasoningEffort'),
-                        label: efforts.find(ef => ef.id === form.reasoningEffort)?.label || form.reasoningEffort || t('modelDefault'),
-                        selectedId: form.reasoningEffort || '__default__',
-                        items: [
-                          { id: '__default__', label: t('modelDefault') },
-                          ...efforts.map(ef => ({ id: ef.id, label: ef.label || ef.id })),
-                        ],
-                        onSelect: id => patch({ reasoningEffort: id === '__default__' ? '' : id }),
-                      }))
-                    : null)
-                : h('p', { className: 'po-set-muted' }, cfg.loading ? t('loading') : t('followSession'))),
-
-            h('section', { className: 'po-set-card' },
-              h('div', { className: 'po-set-head-bar' },
-                h('div', null,
-                  h('h4', { className: 'po-set-heading' }, t('customModes')),
-                  h('p', { className: 'po-set-muted' }, t('customModesHint'))),
-                renderButton({
-                  variant: 'secondary',
-                  size: 'sm',
-                  className: 'po-nowrap-btn',
-                  icon: renderIcon(IconPlusOutlineRegular, 14),
-                  onClick: () => setEditingMode({ id: '', name: '', description: '', skillName: '', instruction: '' }),
-                }, t('newMode'))),
-
-              editingMode
-                ? h('div', { className: 'po-mode-editor' },
-                  h('div', { className: 'po-field' },
-                    h('label', { className: 'po-set-label' }, t('modeName')),
-                    h('input', {
-                      type: 'text',
-                      className: 'po-text-input',
-                      value: editingMode.name,
-                      placeholder: t('modeNamePlaceholder'),
-                      onChange: e => setEditingMode(v => ({ ...v, name: e.target.value })),
-                    })),
-                  h('div', { className: 'po-field' },
-                    h('label', { className: 'po-set-label' }, t('modeDesc')),
-                    h('input', {
-                      type: 'text',
-                      className: 'po-text-input',
-                      value: editingMode.description,
-                      placeholder: t('modeDescPlaceholder'),
-                      onChange: e => setEditingMode(v => ({ ...v, description: e.target.value })),
-                    })),
-                  h('div', { className: 'po-field' },
-                    h('span', { className: 'po-set-label' }, t('bindSkill')),
-                    h(MenuSelect, {
-                      className: 'po-menu-trigger-wide',
-                      ariaLabel: t('bindSkill'),
-                      label: editingMode.skillName ? `/${editingMode.skillName}` : t('noSkill'),
-                      selectedId: editingMode.skillName || '__none__',
-                      items: [
-                        { id: '__none__', label: t('noSkill') },
-                        ...(cfg.availableSkills || []).map(s => ({
-                          id: s.name,
-                          label: `/${s.name}${s.description ? ` · ${s.description.slice(0, 48)}` : ''}`,
-                        })),
-                      ],
-                      onSelect: id => setEditingMode(v => ({ ...v, skillName: id === '__none__' ? '' : id })),
-                    })),
-                  h('div', { className: 'po-field' },
-                    h('label', { className: 'po-set-label' }, t('customInstruction')),
-                    h('textarea', {
-                      className: 'po-set-textarea',
-                      rows: 3,
-                      value: editingMode.instruction,
-                      placeholder: t('customInstructionPlaceholder'),
-                      onChange: e => setEditingMode(v => ({ ...v, instruction: e.target.value })),
-                    })),
-                  h('div', { className: 'po-editor-actions' },
-                    renderButton({ variant: 'ghost', size: 'sm', onClick: () => setEditingMode(null) }, t('cancel')),
-                    renderButton({
-                      variant: 'primary',
-                      size: 'sm',
-                      disabled: !editingMode.name.trim() || (!editingMode.skillName.trim() && !editingMode.instruction.trim()),
-                      onClick: commitCustomMode,
-                    }, t('saveMode'))))
-                : null,
-
-              (form.customModes || []).length === 0
-                ? h('p', { className: 'po-set-muted' }, t('noCustomModes'))
-                : h('div', { className: 'po-mode-list' },
-                  (form.customModes || []).map(m =>
-                    h('div', { key: m.id, className: 'po-mode-item' },
-                      h('div', { className: 'po-mode-item-body' },
-                        h('div', { className: 'po-mode-item-name' }, m.name),
-                        h('div', { className: 'po-set-muted po-truncate' },
-                          [m.skillName ? `/${m.skillName}` : '', m.description || m.instruction].filter(Boolean).join(' · '))),
-                      h('div', { className: 'po-mode-item-ops' },
-                        renderButton({
-                          variant: 'ghost',
-                          size: 'sm',
-                          'aria-label': t('editMode'),
-                          icon: renderIcon(IconEditOutlineRegular, 14),
-                          onClick: () => setEditingMode({ ...m }),
-                        }),
-                        renderButton({
-                          variant: 'ghost',
-                          size: 'sm',
-                          'aria-label': t('deleteMode'),
-                          icon: renderIcon(IconTrashOutlineRegular, 14),
-                          onClick: () => removeCustomMode(m.id),
-                        })))))),
-
-            error ? h('p', { className: 'po-error', role: 'alert' }, error) : null,
-            notice ? h('p', { className: 'po-notice', role: 'status' }, notice) : null,
-            h('div', { className: 'po-set-footer' },
-              renderButton({
-                variant: 'primary',
-                size: 'sm',
-                disabled: saving || !dirty,
-                onClick: save,
-              }, saving ? t('saving') : t('saveSettings'))))
+          return h(PanelComp, {
+            ...props,
+            store,
+            callOp,
+            useLocaleSnap,
+            useStoreConfig,
+            t,
+            modeDisplayName,
+            defaultModes: DEFAULT_CLIENT_MODES,
+            lang: resolveLang(locSnap),
+          })
         }
 
         function Trigger(props) {
@@ -1279,6 +983,8 @@ window.__ModuleLoader__.load({
                 onPointerDown: () => {
                   pressedSpanRef.current = props.inputActions?.captureInsertion?.() ?? null
                 },
+                onPointerCancel: () => { pressedSpanRef.current = null },
+                onBlur: () => { pressedSpanRef.current = null },
                 onClick: handleMainClick,
               }, renderIcon(streaming ? IconStopFillRegular : IconSparkleRegular, 15, { className: streaming ? 'po-stop-icon' : 'po-spark-icon' })),
               { disabled: menuOpen }),
@@ -1293,6 +999,8 @@ window.__ModuleLoader__.load({
                 onPointerDown: () => {
                   pressedSpanRef.current = props.inputActions?.captureInsertion?.() ?? null
                 },
+                onPointerCancel: () => { pressedSpanRef.current = null },
+                onBlur: () => { pressedSpanRef.current = null },
                 onClick: () => setMenuOpen(v => !v),
               }, renderIcon(IconChevronDownOutlineRegular, 11)),
               { disabled: menuOpen })),
@@ -1310,7 +1018,9 @@ window.__ModuleLoader__.load({
                 onSelect: id => {
                   setMenuOpen(false)
                   if (id === 'action:settings') {
-                    store.openSettingsModal(sessionId)
+                    const nav = ctx.get?.('settingsNavigation')
+                    if (typeof nav?.open === 'function') nav.open({ section: 'prompt-optimizer' })
+                    else store.openSettingsModal(sessionId)
                   } else if (id === 'action:undo') {
                     handleUndo()
                   } else if (id.startsWith('mode:')) {
@@ -1368,6 +1078,8 @@ window.__ModuleLoader__.load({
             const onKeyDown = e => {
               if (e.isComposing || e.keyCode === 229) return
               if (e.key === 'Escape') {
+                if (modeMenuOpen || store.isModalOpen()) return
+                if (typeof document.querySelector === 'function' && document.querySelector('[role="dialog"], [role="menu"]')) return
                 e.preventDefault()
                 e.stopPropagation()
                 if (snap.phase === 'streaming') store.stopSession(sessionId)
@@ -1376,7 +1088,7 @@ window.__ModuleLoader__.load({
             }
             document.addEventListener('keydown', onKeyDown, true)
             return () => document.removeEventListener('keydown', onKeyDown, true)
-          }, [snap.open, snap.phase, sessionId])
+          }, [snap.open, snap.phase, modeMenuOpen, sessionId])
 
           React.useEffect(() => {
             if (snap.refineOpen) {
@@ -1810,7 +1522,11 @@ window.__ModuleLoader__.load({
                   variant: 'ghost',
                   size: 'sm',
                   icon: renderIcon(IconSettingsOutlineRegular, 14),
-                  onClick: () => store.openSettingsModal(sessionId),
+                  onClick: () => {
+                    const nav = ctx.get?.('settingsNavigation')
+                    if (typeof nav?.open === 'function') nav.open({ section: 'prompt-optimizer' })
+                    else store.openSettingsModal(sessionId)
+                  },
                 }, t('openModelSettings'))
                 : null,
               renderButton({
@@ -1879,6 +1595,7 @@ window.__ModuleLoader__.load({
           id: 'prompt-optimizer',
         }, SettingsIcon))
       },
+      _internal: { createStore, callOp, EMPTY_SESSION },
     }
   },
   meta: () => ({
@@ -1958,36 +1675,7 @@ window.__ModuleLoader__.load({
 .po-dock-err{margin:0;padding:6px 12px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3)}
 .po-error{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary,#dc2626)}
 .po-notice{font-size:12px;line-height:18px;color:var(--dsw-alias-brand-primary,#3b82f6)}
-.po-settings{display:flex;flex-direction:column;gap:14px;padding:2px 0}
-.po-set-desc{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-.po-set-card{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}
-.po-set-heading{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.po-set-head-bar{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.po-nowrap-btn.po-nowrap-btn{flex:none;white-space:nowrap}
-.po-set-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.po-set-label{font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}
-.po-set-muted{margin:0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-tertiary)}
-.po-truncate{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.po-menu-trigger.po-menu-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;min-width:180px;max-width:100%;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base)}
-.po-menu-trigger-wide.po-menu-trigger-wide{width:100%}
-.po-menu-trigger-text{min-width:0;flex:1 1 auto;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.po-menu-trigger-chev{flex:none;opacity:.72}
-.po-text-input,.po-set-textarea{box-sizing:border-box;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;outline:none}
-.po-text-input{width:100%;height:32px;padding:0 10px}
-.po-set-textarea{width:100%;padding:8px 10px;line-height:1.5;resize:vertical}
-.po-text-input:focus,.po-set-textarea:focus{border-color:var(--dsw-alias-brand-primary,#3b82f6)}
-.po-check-row{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
-.po-check-row input{margin-top:3px;flex:none}
-.po-check-copy{display:flex;flex-direction:column;gap:2px}
-.po-check-title{font-size:13px;color:var(--dsw-alias-label-primary)}
-.po-mode-editor{display:flex;flex-direction:column;gap:8px;padding:10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,transparent)}
-.po-field{display:flex;flex-direction:column;gap:4px}
-.po-editor-actions,.po-set-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px}
-.po-mode-list{display:flex;flex-direction:column;gap:6px}
-.po-mode-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,transparent)}
-.po-mode-item-body{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:2px}
-.po-mode-item-name{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
-.po-mode-item-ops{display:flex;align-items:center;gap:2px;flex:none}
+.po-set-loading{margin:0;padding:8px 0;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 @keyframes po-pulse{0%,100%{opacity:1}50%{opacity:.38}}
 @media (hover:hover){
   .po-split[data-empty="true"]:hover{opacity:1}
@@ -1998,7 +1686,7 @@ window.__ModuleLoader__.load({
   .po-main-btn.po-main-btn,.po-drop-btn.po-drop-btn,.po-pill,.po-chip{min-height:36px}
   .po-main-btn.po-main-btn{min-width:36px}
   .po-drop-btn.po-drop-btn{min-width:24px}
-  .po-editor,.po-refine-input,.po-text-input,.po-set-textarea{font-size:16px}
+  .po-editor,.po-refine-input{font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){
   .po-split,.po-dot-busy,.po-caret,.po-skeleton span,.po-split[data-busy="true"] .po-spark-icon,.po-trace-dot-run,.po-trace-chev{animation:none;transition:none}

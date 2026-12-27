@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { minimatch } from 'minimatch'
 
@@ -6,6 +6,8 @@ const INSTRUCTION_FILENAMES = ['AGENTS.md', 'CLAUDE.md']
 const MAX_INSTRUCTION_BYTES = 8 * 1024
 const MAX_DIR_DEPTH = 12
 const MAX_SEEN_PER_SESSION = 256
+const MAX_NEGATIVE_CACHE = 512
+const NEGATIVE_CACHE_TTL_MS = 30_000
 
 function toPosix(pathValue) {
   return String(pathValue ?? '').replaceAll('\\', '/')
@@ -16,6 +18,26 @@ function isInsideDir(targetPath, rootDir) {
   return rel !== '' && !rel.startsWith('..') && !rel.startsWith('/') && !/^[A-Za-z]:/u.test(rel)
 }
 
+function trimIncompleteUtf8Tail(buf) {
+  let end = buf.length
+  if (end === 0) return buf
+  let cont = 0
+  while (end > 0 && (buf[end - 1] & 0xc0) === 0x80 && cont < 3) {
+    end--
+    cont++
+  }
+  if (end === 0) return buf.subarray(0, 0)
+  const lead = buf[end - 1]
+  let expected = 1
+  if ((lead & 0x80) === 0) expected = 1
+  else if ((lead & 0xe0) === 0xc0) expected = 2
+  else if ((lead & 0xf0) === 0xe0) expected = 3
+  else if ((lead & 0xf8) === 0xf0) expected = 4
+  else return buf.subarray(0, end - 1)
+  const actual = buf.length - (end - 1)
+  return actual < expected ? buf.subarray(0, end - 1) : buf
+}
+
 async function readInstructionFile(filePath) {
   let info
   try {
@@ -24,21 +46,34 @@ async function readInstructionFile(filePath) {
     return null
   }
   if (!info.isFile() || info.size === 0) return null
+  let fh
   try {
-    const buf = await readFile(filePath)
-    if (buf.includes(0)) return null
-    const text = buf.length > MAX_INSTRUCTION_BYTES
-      ? `${buf.subarray(0, MAX_INSTRUCTION_BYTES).toString('utf8')}\n[… truncated]`
-      : buf.toString('utf8')
+    fh = await open(filePath, 'r')
+    const toRead = Math.min(info.size, MAX_INSTRUCTION_BYTES + 1)
+    const buf = Buffer.allocUnsafe(toRead)
+    let offset = 0
+    while (offset < toRead) {
+      const { bytesRead } = await fh.read(buf, offset, toRead - offset, offset)
+      if (bytesRead <= 0) break
+      offset += bytesRead
+    }
+    const filled = buf.subarray(0, offset)
+    if (filled.includes(0)) return null
+    const truncated = filled.length > MAX_INSTRUCTION_BYTES || info.size > MAX_INSTRUCTION_BYTES
+    const slice = truncated ? trimIncompleteUtf8Tail(filled.subarray(0, MAX_INSTRUCTION_BYTES)) : filled
+    const text = truncated ? `${slice.toString('utf8')}\n[… truncated]` : slice.toString('utf8')
     return text.trim() || null
   } catch {
     return null
+  } finally {
+    await fh?.close().catch(() => {})
   }
 }
 
 export class PathRuleTracker {
   constructor() {
     this.seen = new WeakMap()
+    this.missing = new WeakMap()
   }
 
   seenFor(session) {
@@ -49,6 +84,36 @@ export class PathRuleTracker {
       this.seen.set(session, set)
     }
     return set
+  }
+
+  missingFor(session) {
+    if (!session || typeof session !== 'object') return null
+    let map = this.missing.get(session)
+    if (!map) {
+      map = new Map()
+      this.missing.set(session, map)
+    }
+    return map
+  }
+
+  isRecentlyMissing(session, docPath) {
+    const map = this.missingFor(session)
+    if (!map) return false
+    const ts = map.get(docPath)
+    if (ts === undefined) return false
+    if (Date.now() - ts < NEGATIVE_CACHE_TTL_MS) return true
+    map.delete(docPath)
+    return false
+  }
+
+  markMissing(session, docPath) {
+    const map = this.missingFor(session)
+    if (!map) return
+    if (map.size >= MAX_NEGATIVE_CACHE && !map.has(docPath)) {
+      const oldest = map.keys().next().value
+      if (oldest !== undefined) map.delete(oldest)
+    }
+    map.set(docPath, Date.now())
   }
 
   markIfNew(session, key) {
@@ -92,8 +157,12 @@ export class PathRuleTracker {
             if (docPath === targetPath) continue
             const key = `doc:${docPath}`
             if (this.seenFor(session)?.has(key)) continue
+            if (this.isRecentlyMissing(session, docPath)) continue
             const body = await readInstructionFile(docPath)
-            if (!body) continue
+            if (!body) {
+              this.markMissing(session, docPath)
+              continue
+            }
             if (this.markIfNew(session, key)) {
               const relDoc = toPosix(relative(rootDir, docPath))
               notes.push(`<path-rule source="${relDoc}">\n${body}\n</path-rule>`)

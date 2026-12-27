@@ -1,14 +1,13 @@
-import { execFile } from 'node:child_process'
-import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
 
 const MAX_READ_LINES = 250
 const DEFAULT_READ_LINES = 140
 const MAX_READ_BYTES = 18 * 1024
+const MAX_FILE_READ_BYTES = 1024 * 1024
+const BINARY_SNIFF_BYTES = 8 * 1024
 const MAX_DIR_ENTRIES = 120
 const MAX_SEARCH_MATCHES = 40
 const MAX_SEARCH_CHARS = 8 * 1024
@@ -19,6 +18,27 @@ const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', '.t
 
 const SENSITIVE_NAME_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|credentials(?:\.json)?|secrets?(?:\.[^\\/]*)?|raw-key-pins\.json|astrlink\.db.*|control-session(?:-dev)?\.json|id_rsa|id_ed25519|.*\.pem|.*\.key)$/i
 const SENSITIVE_DIR_RE = /(?:com\.astrlink\.desktop|\.astrlink|\.ssh|\.aws|\.gnupg)/i
+const RG_SENSITIVE_EXCLUDES = [
+  '!.env',
+  '!.env.*',
+  '!*.pem',
+  '!*.key',
+  '!credentials',
+  '!credentials.json',
+  '!secret',
+  '!secret.*',
+  '!secrets',
+  '!secrets.*',
+  '!id_rsa',
+  '!id_ed25519',
+  '!raw-key-pins.json',
+  '!astrlink.db*',
+  '!control-session*.json',
+  '!.ssh/**',
+  '!.aws/**',
+  '!.gnupg/**',
+  '!.astrlink/**',
+]
 
 export const OPTIMIZER_TOOL_SCHEMAS = Object.freeze([
   Object.freeze({
@@ -149,13 +169,172 @@ function parseJsonArgs(raw) {
   }
 }
 
-async function fallbackSearch(rootDir, pattern, signal) {
-  let re
-  try {
-    re = new RegExp(pattern, 'i')
-  } catch {
-    re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+function compileSimpleGlob(rawGlob) {
+  if (typeof rawGlob !== 'string' || !rawGlob.trim()) return null
+  const cleaned = rawGlob
+    .trim()
+    .replaceAll('\\', '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\*{2,}/g, '**')
+    .replace(/(?:\*\*\/)+/g, '**/')
+  const hasSlash = cleaned.includes('/')
+  let out = ''
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i]
+    if (ch === '*') {
+      if (cleaned[i + 1] === '*') {
+        if (cleaned[i + 2] === '/') { out += '(?:.*/)?'; i += 2 }
+        else { out += '.*'; i += 1 }
+      } else {
+        out += '[^/]*'
+      }
+    } else if (ch === '?') {
+      out += '[^/]'
+    } else if ('\\^$.|+()[]{}'.includes(ch)) {
+      out += `\\${ch}`
+    } else {
+      out += ch
+    }
   }
+  const re = new RegExp(`^${out}$`, 'i')
+  return relPath => {
+    const posixRel = relPath.replaceAll('\\', '/')
+    return re.test(hasSlash ? posixRel : basename(posixRel))
+  }
+}
+
+async function readHeadBuffer(filePath, maxBytes) {
+  let fh
+  try {
+    fh = await open(filePath, 'r')
+    const buf = Buffer.allocUnsafe(maxBytes)
+    let offset = 0
+    while (offset < maxBytes) {
+      const { bytesRead } = await fh.read(buf, offset, maxBytes - offset, offset)
+      if (bytesRead <= 0) break
+      offset += bytesRead
+    }
+    return buf.subarray(0, offset)
+  } finally {
+    await fh?.close().catch(() => {})
+  }
+}
+
+function makeAbortError(reason) {
+  if (reason instanceof Error && reason.name === 'AbortError') return reason
+  const err = new Error(typeof reason === 'string' && reason ? reason : 'Operation aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+function spawnRgSearch(rgArgs, searchRoot, signal) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false
+    let timedOut = false
+    let hitLimit = false
+    let stdoutBuf = ''
+    let stderrBuf = ''
+    const hits = []
+
+    const child = spawn('rg', rgArgs, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+
+    const cleanup = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onExternalAbort)
+    }
+
+    const finish = (err, value) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (err) rejectPromise(err)
+      else resolvePromise(value)
+    }
+
+    const killChild = () => {
+      try { child.kill('SIGTERM') } catch {}
+    }
+
+    const onExternalAbort = () => {
+      killChild()
+      finish(makeAbortError(signal?.reason))
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      killChild()
+    }, SEARCH_TIMEOUT_MS)
+
+    if (signal) {
+      if (signal.aborted) {
+        onExternalAbort()
+        return
+      }
+      signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+
+    const pushLine = rawLine => {
+      const line = rawLine.replace(/\r$/, '')
+      if (!line) return
+      const stripped = line.startsWith(searchRoot + sep) ? line.slice(searchRoot.length + 1) : line
+      const colonIdx = stripped.indexOf(':')
+      const filePart = colonIdx > 0 ? stripped.slice(0, colonIdx) : stripped
+      if (isSensitivePath(filePart) || isSensitivePath(resolve(searchRoot, filePart))) return
+      hits.push(stripped)
+      if (hits.length >= MAX_SEARCH_MATCHES) {
+        hitLimit = true
+        killChild()
+      }
+    }
+
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', chunk => {
+      if (hitLimit || settled) return
+      stdoutBuf += chunk
+      let nl = stdoutBuf.indexOf('\n')
+      while (nl !== -1) {
+        pushLine(stdoutBuf.slice(0, nl))
+        stdoutBuf = stdoutBuf.slice(nl + 1)
+        if (hitLimit) break
+        nl = stdoutBuf.indexOf('\n')
+      }
+    })
+
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', chunk => {
+      if (stderrBuf.length < 4096) stderrBuf += chunk.slice(0, 4096 - stderrBuf.length)
+    })
+
+    child.on('error', err => {
+      finish(err)
+    })
+
+    child.on('close', code => {
+      if (!hitLimit && stdoutBuf.trim()) pushLine(stdoutBuf)
+      if (signal?.aborted) {
+        finish(makeAbortError(signal.reason))
+        return
+      }
+      if (timedOut) {
+        finish(null, { kind: 'timeout', hits })
+        return
+      }
+      if (hitLimit || code === 0 || code === 1) {
+        finish(null, { kind: 'ok', hits })
+        return
+      }
+      finish(null, { kind: 'error', code, stderr: stderrBuf.trim(), hits })
+    })
+  })
+}
+
+async function fallbackSearch(rootDir, pattern, glob, signal) {
+  const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(escaped, 'i')
+  const globMatch = compileSimpleGlob(glob)
   const hits = []
   const queue = [rootDir]
   let scannedFiles = 0
@@ -177,16 +356,18 @@ async function fallbackSearch(rootDir, pattern, signal) {
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name)) queue.push(full)
       } else if (entry.isFile()) {
+        const rel = relative(rootDir, full)
+        if (globMatch && !globMatch(rel)) continue
         scannedFiles += 1
         try {
           const st = await lstat(full)
           if (st.size > 256 * 1024) continue
-          const text = await readFile(full, 'utf8')
-          if (text.includes('\0')) continue
-          const lines = text.split('\n')
+          const buf = await readFile(full)
+          if (buf.includes(0)) continue
+          const lines = buf.toString('utf8').split('\n')
           for (let i = 0; i < lines.length && hits.length < MAX_SEARCH_MATCHES; i += 1) {
             if (re.test(lines[i])) {
-              hits.push(`${relative(rootDir, full)}:${i + 1}: ${lines[i].trim().slice(0, 220)}`)
+              hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 220)}`)
             }
           }
         } catch {}
@@ -197,26 +378,69 @@ async function fallbackSearch(rootDir, pattern, signal) {
 }
 
 export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initialSkillDirs = [] }) {
-  const allowedRoots = new Set()
-  const allowedFiles = new Set()
+  const pendingRoots = new Set()
+  const pendingFiles = new Set()
+  const realAllowedRoots = new Set()
+  const realAllowedFiles = new Set()
+  let rootsInitPromise = null
+  let realCwdCache = null
   const dshHome = getDshHomeDir()
-  allowedFiles.add(resolve(dshHome, 'pstack-models.md'))
-  allowedFiles.add(resolve(dshHome, 'AGENTS.md'))
+  pendingFiles.add(resolve(dshHome, 'pstack-models.md'))
+  pendingFiles.add(resolve(dshHome, 'AGENTS.md'))
 
   const addRoot = dir => {
     if (typeof dir !== 'string' || !dir.trim()) return
     const abs = resolve(expandTilde(dir))
-    if (!isSensitivePath(abs)) allowedRoots.add(abs)
+    if (!isSensitivePath(abs)) pendingRoots.add(abs)
   }
 
-  const addSkillTree = dir => {
+  const resolveAndCacheRoot = async dir => {
+    const abs = resolve(expandTilde(dir))
+    if (isSensitivePath(abs)) return
+    try {
+      const real = await realpath(abs)
+      if (real && !isSensitivePath(real)) realAllowedRoots.add(real)
+    } catch {}
+  }
+
+  const resolveAndCacheFile = async filePath => {
+    const abs = resolve(expandTilde(filePath))
+    if (isSensitivePath(abs)) return
+    try {
+      const real = await realpath(abs)
+      if (real && !isSensitivePath(real)) realAllowedFiles.add(real)
+    } catch {}
+  }
+
+  const ensureAllowedResolved = async () => {
+    if (!rootsInitPromise) {
+      rootsInitPromise = (async () => {
+        const rootTasks = [...pendingRoots].map(dir => resolveAndCacheRoot(dir))
+        const fileTasks = [...pendingFiles].map(file => resolveAndCacheFile(file))
+        await Promise.all([...rootTasks, ...fileTasks])
+        if (cwd) {
+          try {
+            realCwdCache = await realpath(resolve(expandTilde(cwd)))
+          } catch {
+            realCwdCache = resolve(expandTilde(cwd))
+          }
+        }
+      })()
+    }
+    await rootsInitPromise
+  }
+
+  const addSkillTree = async dir => {
     addRoot(dir)
+    await resolveAndCacheRoot(dir)
     const parent = dirname(dir)
     if (basename(parent) === 'skills') {
       addRoot(parent)
+      await resolveAndCacheRoot(parent)
       const grand = dirname(parent)
       if (grand && grand !== homedir() && grand !== sep) {
         addRoot(grand)
+        await resolveAndCacheRoot(grand)
       }
     }
   }
@@ -227,10 +451,10 @@ export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initial
       : (typeof skill?.path === 'string' && skill.path ? dirname(skill.path) : '')
     if (!baseDir) return ''
     const absBase = resolve(baseDir)
-    addSkillTree(absBase)
+    await addSkillTree(absBase)
     try {
       const realBase = await realpath(absBase)
-      if (realBase && realBase !== absBase) addSkillTree(realBase)
+      if (realBase && realBase !== absBase) await addSkillTree(realBase)
     } catch {}
     return absBase
   }
@@ -241,6 +465,7 @@ export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initial
   for (const dir of initialSkillDirs) addRoot(dir)
 
   const checkReadable = async rawPath => {
+    await ensureAllowedResolved()
     const expanded = expandTilde(rawPath)
     if (!expanded) throw new Error('Path is required.')
     const candidate = isAbsolute(expanded)
@@ -249,16 +474,20 @@ export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initial
     if (isSensitivePath(candidate)) {
       throw new Error('Access denied for sensitive path.')
     }
-    let resolvedReal = candidate
+    let resolvedReal
     try {
       resolvedReal = await realpath(candidate)
-    } catch {}
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+        throw new Error(`Path not found: ${rawPath}`, { cause: error })
+      }
+      throw error
+    }
     if (isSensitivePath(resolvedReal)) {
       throw new Error('Access denied for sensitive path.')
     }
-    const allowed = allowedFiles.has(candidate)
-      || allowedFiles.has(resolvedReal)
-      || [...allowedRoots].some(root => isWithinDir(root, candidate) || isWithinDir(root, resolvedReal))
+    const allowed = realAllowedFiles.has(resolvedReal)
+      || [...realAllowedRoots].some(root => isWithinDir(root, resolvedReal))
     if (!allowed) {
       throw new Error(`Path is outside allowed workspace and skill directories: ${rawPath}`)
     }
@@ -351,7 +580,22 @@ export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initial
           meta: { kind: 'entries', count: list.length },
         }
       }
-      const raw = await readFile(target, 'utf8')
+      if (st.size > MAX_FILE_READ_BYTES) {
+        const head = await readHeadBuffer(target, Math.min(st.size, BINARY_SNIFF_BYTES))
+        if (head.includes(0)) {
+          return { isError: true, text: `Cannot read binary file: ${shortPathLabel(target, cwd)}`, summary: 'binary file' }
+        }
+        return {
+          isError: true,
+          text: `File is too large to read (${st.size} bytes exceeds ${MAX_FILE_READ_BYTES} bytes limit). Use search_files to inspect specific matches.`,
+          summary: 'file too large',
+        }
+      }
+      const buf = await readFile(target)
+      if (buf.includes(0)) {
+        return { isError: true, text: `Cannot read binary file: ${shortPathLabel(target, cwd)}`, summary: 'binary file' }
+      }
+      const raw = buf.toString('utf8')
       const allLines = raw.split('\n')
       const rawOffset = args.offset !== undefined && args.offset !== null ? Number(args.offset) : 1
       const offset = Number.isFinite(rawOffset) && rawOffset >= 1 ? Math.floor(rawOffset) : 1
@@ -396,39 +640,59 @@ export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initial
       const pattern = String(args.pattern ?? '').trim()
       if (!pattern) return { isError: true, text: 'Missing required parameter: pattern', summary: 'missing pattern' }
       if (!cwd) return { isError: true, text: 'No workspace directory is attached to this session.', summary: 'no workspace' }
-      const searchRoot = args.path ? await checkReadable(args.path) : resolve(cwd)
-      if (!isWithinDir(cwd, searchRoot)) {
+      await ensureAllowedResolved()
+      const realCwd = realCwdCache ?? resolve(expandTilde(cwd))
+      const searchRoot = args.path ? await checkReadable(args.path) : realCwd
+      if (!isWithinDir(realCwd, searchRoot)) {
         return { isError: true, text: 'search_files is limited to the current workspace directory.', summary: 'outside workspace' }
       }
+      const globFilter = typeof args.glob === 'string' && args.glob.trim() ? args.glob.trim() : ''
       const rgArgs = ['--no-heading', '--line-number', '--max-count', '8', '--max-columns', '220', '--color', 'never']
-      if (typeof args.glob === 'string' && args.glob.trim()) {
-        rgArgs.push('--glob', args.glob.trim())
+      for (const exclude of RG_SENSITIVE_EXCLUDES) {
+        rgArgs.push('--glob', exclude)
+      }
+      if (globFilter) {
+        rgArgs.push('--glob', globFilter)
       }
       rgArgs.push('--', pattern, searchRoot)
       let lines = []
       try {
-        const searchSignal = signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(SEARCH_TIMEOUT_MS)])
-          : AbortSignal.timeout(SEARCH_TIMEOUT_MS)
-        const { stdout } = await execFileAsync('rg', rgArgs, {
-          maxBuffer: 256 * 1024,
-          signal: searchSignal,
-        })
-        lines = stdout
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-          .slice(0, MAX_SEARCH_MATCHES)
-          .map(line => (line.startsWith(searchRoot + sep) ? line.slice(searchRoot.length + 1) : line))
+        const outcome = await spawnRgSearch(rgArgs, searchRoot, signal)
+        if (outcome.kind === 'timeout') {
+          if (outcome.hits.length > 0) {
+            lines = outcome.hits
+          } else {
+            return {
+              isError: true,
+              text: 'Search timed out; narrow the path or glob pattern.',
+              summary: 'timed out',
+            }
+          }
+        } else if (outcome.kind === 'error') {
+          return {
+            isError: true,
+            text: outcome.stderr || `Search failed with exit code ${outcome.code}.`,
+            summary: 'search error',
+          }
+        } else {
+          lines = outcome.hits
+        }
       } catch (err) {
         if (err?.code === 'ENOENT') {
-          lines = await fallbackSearch(searchRoot, pattern, signal)
-        } else if (err?.code === 1) {
-          lines = []
+          lines = await fallbackSearch(searchRoot, pattern, globFilter, signal)
         } else if (err?.name === 'AbortError') {
-          throw err
+          if (signal?.aborted) throw err
+          return {
+            isError: true,
+            text: 'Search timed out; narrow the path or glob pattern.',
+            summary: 'timed out',
+          }
         } else {
-          lines = await fallbackSearch(searchRoot, pattern, signal)
+          return {
+            isError: true,
+            text: err instanceof Error ? err.message : String(err),
+            summary: 'search error',
+          }
         }
       }
       const text = lines.length > 0

@@ -123,11 +123,20 @@ window.__ModuleLoader__.load({
         const [nonce, setNonce] = React.useState(0)
 
         React.useEffect(() => {
+          setData(null)
+          setError('')
+        }, [sessionId])
+
+        React.useEffect(() => {
           if (!open || !sessionId) return undefined
           let cancelled = false
+          const controller = new AbortController()
           setLoading(true)
           setError('')
-          fetch(`/pi-tools/context?sessionId=${encodeURIComponent(sessionId)}`, { cache: 'no-store' })
+          fetch(`pi-tools/context?sessionId=${encodeURIComponent(sessionId)}`, {
+            cache: 'no-store',
+            signal: controller.signal,
+          })
             .then(async res => {
               const payload = await res.json().catch(() => ({}))
               if (!res.ok) throw new Error(payload.message || `HTTP ${res.status}`)
@@ -137,13 +146,17 @@ window.__ModuleLoader__.load({
               if (!cancelled) setData(payload)
             })
             .catch(err => {
-              if (!cancelled) setError(err instanceof Error ? err.message : tr(lang, 'loadError'))
+              if (cancelled || err?.name === 'AbortError') return
+              setError(err instanceof Error && err.message ? err.message : '__loadError')
             })
             .finally(() => {
               if (!cancelled) setLoading(false)
             })
-          return () => { cancelled = true }
-        }, [open, sessionId, nonce, lang])
+          return () => {
+            cancelled = true
+            controller.abort()
+          }
+        }, [open, sessionId, nonce])
 
         React.useEffect(() => {
           if (!copied) return undefined
@@ -179,7 +192,7 @@ window.__ModuleLoader__.load({
         const content = loading && !data
           ? h('p', { className: 'pi-ctx-status', role: 'status' }, t('loading'))
           : error
-            ? h('p', { className: 'pi-ctx-error', role: 'alert' }, error)
+            ? h('p', { className: 'pi-ctx-error', role: 'alert' }, error === '__loadError' ? t('loadError') : error)
             : data
               ? h('div', { className: 'pi-ctx-body' },
                 h('div', { className: 'pi-ctx-summary' },
@@ -275,7 +288,6 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.context.css': { text: () => `
-[role="presentation"]:has(>.pi-tools-context-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .pi-tools-context-modal.pi-tools-context-modal{width:min(760px,100%);max-height:100%}
 .pi-ctx-body{display:flex;flex-direction:column;gap:14px;min-width:0;max-height:66dvh;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
 .pi-ctx-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}

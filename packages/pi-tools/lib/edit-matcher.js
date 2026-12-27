@@ -3,6 +3,12 @@ const IDENT_SAFE_FUZZY_THRESHOLD = 0.92
 const DOMINANT_FUZZY_MIN = 0.97
 const DOMINANT_FUZZY_DELTA = 0.08
 const MAX_FUZZY_SCAN_LINES = 20_000
+const FULL_CLOSEST_SCAN_LIMIT = 2_000
+const TOP_CLOSEST_CANDIDATES = 32
+const LONG_LINE_CAP = 256
+const MAX_POSTING_LIST = 512
+const MAX_EXACT_LINE_HITS = 64
+const MAX_LINE_TOKENS = 12
 const MAX_DIAGNOSTIC_FAILURES = 5
 const MAX_DIFF_PREVIEW_LINES = 3
 const MAX_OCCURRENCE_PREVIEWS = 4
@@ -11,13 +17,26 @@ const CLOSER_LINE_RE = /^[\]})]+/u
 const CONTINUATION_CLOSER_RE = /^\}\s*(?:else\b|catch\b|finally\b|while\b)/u
 const BARE_IDENT_RE = /^[\p{L}\p{N}_]+$/u
 const IDENT_CHAR_RE = /[\p{L}\p{N}_]/u
+const LINE_SEARCH_INDEX_CACHE = new WeakMap()
+
+let levPrevBuf = new Int32Array(512)
+let levCurrBuf = new Int32Array(512)
+
+function hasNonAscii(str) {
+  for (let i = 0; i < str.length; i++) {
+    if (str.charCodeAt(i) > 0x7f) return true
+  }
+  return false
+}
 
 export function normalizeLineEnding(text) {
   return String(text ?? '').replace(/\r\n/g, '\n')
 }
 
 export function normalizeUnicode(text) {
-  return String(text ?? '')
+  const str = String(text ?? '')
+  if (!hasNonAscii(str)) return str
+  return str
     .normalize('NFKC')
     .replace(/[\u2018\u2019\u201A\u201B]/gu, "'")
     .replace(/[\u201C\u201D\u201E\u201F]/gu, '"')
@@ -87,72 +106,188 @@ export function lineNumberAt(starts, offset) {
   return Math.max(1, hi + 1)
 }
 
+function trimEndAsciiSpace(line) {
+  let end = line.length
+  while (end > 0) {
+    const code = line.charCodeAt(end - 1)
+    if (code === 32 || code === 9) end--
+    else break
+  }
+  return end === line.length ? line : line.slice(0, end)
+}
+
+function isAsciiWsCode(code) {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11
+}
+
+function growInt32(buf, needed) {
+  let cap = buf.length || 64
+  while (cap < needed) cap *= 2
+  const next = new Int32Array(cap)
+  next.set(buf)
+  return next
+}
+
 function buildTier2Map(source) {
-  const chunks = []
-  const starts = []
-  const ends = []
+  const parts = []
+  let cap = source.length + 16
+  let starts = new Int32Array(cap)
+  let ends = new Int32Array(cap)
+  let pos = 0
   const lineEndExtents = new Map()
   let offset = 0
   const lines = source.split('\n')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const trimmedLine = line.replace(/[ \t]+$/u, '')
-    let local = 0
-    for (const ch of trimmedLine) {
-      const charStart = offset + local
-      const charEnd = charStart + ch.length
-      const norm = normalizeUnicode(ch)
-      for (let k = 0; k < norm.length; k++) {
-        chunks.push(norm[k])
-        starts.push(charStart)
-        ends.push(charEnd)
+    const trimmedLine = trimEndAsciiSpace(line)
+    const trimmedLen = trimmedLine.length
+    if (trimmedLen > 0) {
+      const asciiOnly = !hasNonAscii(trimmedLine)
+      const normLine = asciiOnly ? trimmedLine : normalizeUnicode(trimmedLine)
+      if (asciiOnly || normLine === trimmedLine) {
+        if (pos + trimmedLen + 1 > cap) {
+          starts = growInt32(starts, pos + trimmedLen + 1)
+          ends = growInt32(ends, pos + trimmedLen + 1)
+          cap = starts.length
+        }
+        parts.push(trimmedLine)
+        for (let k = 0; k < trimmedLen; k++) {
+          starts[pos] = offset + k
+          ends[pos] = offset + k + 1
+          pos++
+        }
+      } else {
+        let local = 0
+        for (const ch of trimmedLine) {
+          const charStart = offset + local
+          const charEnd = charStart + ch.length
+          const norm = ch.charCodeAt(0) <= 0x7f ? ch : normalizeUnicode(ch)
+          if (pos + norm.length + 1 > cap) {
+            starts = growInt32(starts, pos + norm.length + 1)
+            ends = growInt32(ends, pos + norm.length + 1)
+            cap = starts.length
+          }
+          parts.push(norm)
+          for (let k = 0; k < norm.length; k++) {
+            starts[pos] = charStart
+            ends[pos] = charEnd
+            pos++
+          }
+          local += ch.length
+        }
       }
-      local += ch.length
     }
     const lineEndNoNl = offset + line.length
-    if (trimmedLine.length < line.length) {
-      lineEndExtents.set(chunks.length, lineEndNoNl)
+    if (trimmedLen < line.length) {
+      lineEndExtents.set(pos, lineEndNoNl)
     }
     if (i < lines.length - 1) {
-      const nlPos = lineEndNoNl
-      chunks.push('\n')
-      starts.push(nlPos)
-      ends.push(nlPos + 1)
+      if (pos + 1 > cap) {
+        starts = growInt32(starts, pos + 1)
+        ends = growInt32(ends, pos + 1)
+        cap = starts.length
+      }
+      parts.push('\n')
+      starts[pos] = lineEndNoNl
+      ends[pos] = lineEndNoNl + 1
+      pos++
     }
     offset = lineEndNoNl + 1
   }
-  return { text: chunks.join(''), starts, ends, lineEndExtents }
+  return {
+    text: parts.join(''),
+    starts: starts.subarray(0, pos),
+    ends: ends.subarray(0, pos),
+    lineEndExtents,
+  }
 }
 
 function normalizeTier2String(text) {
   return normalizeUnicode(text)
     .split('\n')
-    .map(line => line.replace(/[ \t]+$/u, ''))
+    .map(line => trimEndAsciiSpace(line))
     .join('\n')
 }
 
 function buildWhitespaceStrippedMap(source) {
-  const chunks = []
-  const starts = []
-  const ends = []
-  let offset = 0
-  for (const ch of source) {
-    const nextOffset = offset + ch.length
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v') {
-      offset = nextOffset
-      continue
+  const parts = []
+  let cap = source.length + 16
+  let starts = new Int32Array(cap)
+  let ends = new Int32Array(cap)
+  let pos = 0
+
+  if (!hasNonAscii(source)) {
+    let runStart = -1
+    for (let i = 0; i < source.length; i++) {
+      if (isAsciiWsCode(source.charCodeAt(i))) {
+        if (runStart !== -1) {
+          parts.push(source.slice(runStart, i))
+          runStart = -1
+        }
+        continue
+      }
+      if (runStart === -1) runStart = i
+      starts[pos] = i
+      ends[pos] = i + 1
+      pos++
     }
-    const norm = normalizeUnicode(ch)
-    for (let k = 0; k < norm.length; k++) {
-      const out = norm[k]
-      if (out === ' ' || out === '\t' || out === '\n' || out === '\r' || out === '\f' || out === '\v') continue
-      chunks.push(out)
-      starts.push(offset)
-      ends.push(nextOffset)
-    }
-    offset = nextOffset
+    if (runStart !== -1) parts.push(source.slice(runStart))
+    return { text: parts.join(''), starts: starts.subarray(0, pos), ends: ends.subarray(0, pos) }
   }
-  return { text: chunks.join(''), starts, ends }
+
+  let offset = 0
+  const lines = source.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const asciiOnly = !hasNonAscii(line)
+    const normLine = asciiOnly ? line : normalizeUnicode(line)
+    if (asciiOnly || normLine === line) {
+      let runStart = -1
+      for (let k = 0; k < line.length; k++) {
+        if (isAsciiWsCode(line.charCodeAt(k))) {
+          if (runStart !== -1) {
+            parts.push(line.slice(runStart, k))
+            runStart = -1
+          }
+          continue
+        }
+        if (runStart === -1) runStart = k
+        if (pos + 1 > cap) {
+          starts = growInt32(starts, pos + 1)
+          ends = growInt32(ends, pos + 1)
+          cap = starts.length
+        }
+        starts[pos] = offset + k
+        ends[pos] = offset + k + 1
+        pos++
+      }
+      if (runStart !== -1) parts.push(line.slice(runStart))
+    } else {
+      let local = 0
+      for (const ch of line) {
+        const charStart = offset + local
+        const charEnd = charStart + ch.length
+        local += ch.length
+        if (ch.length === 1 && isAsciiWsCode(ch.charCodeAt(0))) continue
+        const norm = ch.charCodeAt(0) <= 0x7f ? ch : normalizeUnicode(ch)
+        for (let k = 0; k < norm.length; k++) {
+          const out = norm[k]
+          if (isAsciiWsCode(out.charCodeAt(0))) continue
+          if (pos + 1 > cap) {
+            starts = growInt32(starts, pos + 1)
+            ends = growInt32(ends, pos + 1)
+            cap = starts.length
+          }
+          parts.push(out)
+          starts[pos] = charStart
+          ends[pos] = charEnd
+          pos++
+        }
+      }
+    }
+    offset += line.length + 1
+  }
+  return { text: parts.join(''), starts: starts.subarray(0, pos), ends: ends.subarray(0, pos) }
 }
 
 function stripAsciiWhitespace(text) {
@@ -165,8 +300,15 @@ function levenshteinBounded(a, b, maxDist) {
   if (Math.abs(lenA - lenB) > maxDist) return maxDist + 1
   if (lenA === 0) return lenB
   if (lenB === 0) return lenA
-  let prev = new Int32Array(lenB + 1)
-  let curr = new Int32Array(lenB + 1)
+  const needed = lenB + 1
+  if (levPrevBuf.length < needed) {
+    let cap = levPrevBuf.length
+    while (cap < needed) cap *= 2
+    levPrevBuf = new Int32Array(cap)
+    levCurrBuf = new Int32Array(cap)
+  }
+  let prev = levPrevBuf
+  let curr = levCurrBuf
   for (let j = 0; j <= lenB; j++) prev[j] = j
   for (let i = 1; i <= lenA; i++) {
     const startJ = Math.max(1, i - maxDist)
@@ -193,10 +335,32 @@ function levenshteinBounded(a, b, maxDist) {
   return prev[lenB]
 }
 
+function longLineSimilarity(a, b) {
+  if (a === b) return 1
+  const maxLen = Math.max(a.length, b.length)
+  if (maxLen === 0) return 1
+  const minLen = Math.min(a.length, b.length)
+  let prefix = 0
+  while (prefix < minLen && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++
+  let suffix = 0
+  const rem = minLen - prefix
+  while (suffix < rem && a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)) suffix++
+  const affixRatio = (prefix + suffix) / maxLen
+  const tokA = new Set(a.slice(0, 1024).match(/[\p{L}\p{N}_]{2,}/gu) ?? [])
+  const tokB = new Set(b.slice(0, 1024).match(/[\p{L}\p{N}_]{2,}/gu) ?? [])
+  if (tokA.size === 0 && tokB.size === 0) return affixRatio
+  let inter = 0
+  for (const tok of tokA) if (tokB.has(tok)) inter++
+  const union = tokA.size + tokB.size - inter
+  const jaccard = union > 0 ? inter / union : 0
+  return Math.max(affixRatio, jaccard)
+}
+
 function lineSimilarity(a, b) {
   if (a === b) return 1
   const maxLen = Math.max(a.length, b.length)
   if (maxLen === 0) return 1
+  if (maxLen > LONG_LINE_CAP) return longLineSimilarity(a, b)
   const dist = levenshteinBounded(a, b, maxLen)
   return Math.max(0, 1 - dist / maxLen)
 }
@@ -215,7 +379,9 @@ function windowSimilarity(contentTrimmed, patternTrimmed, startIndex, minScore) 
     const maxLen = Math.max(line.length, pat.length)
     const upper = maxLen === 0 ? 1 : 1 - Math.abs(line.length - pat.length) / maxLen
     if ((total + upper + remaining) / count < minScore) return 0
-    if (upper > 0) {
+    if (maxLen > LONG_LINE_CAP) {
+      total += longLineSimilarity(line, pat)
+    } else if (upper > 0) {
       const maxAllowedDist = Math.floor(maxLen * (1 - Math.max(0, minScore * count - total - remaining)))
       if (maxAllowedDist < 0) return 0
       const dist = levenshteinBounded(line, pat, Math.min(maxLen, maxAllowedDist + 1))
@@ -360,19 +526,138 @@ function parseEllipsisPattern(oldText) {
   return { segments, blockGaps }
 }
 
-function closesBlockMatch(content, openSpan, closeSpan, gapMeta) {
-  if (!gapMeta || !gapMeta.isCloser) return true
-  const openLineStart = lineStartAt(content, openSpan.end > openSpan.start ? openSpan.end - 1 : openSpan.start)
-  const openLine = content.slice(openLineStart, lineEndAt(content, openLineStart))
-  const closeLineStart = lineStartAt(content, closeSpan.start)
-  const closeLine = content.slice(closeLineStart, lineEndAt(content, closeLineStart))
-  const actualOpenIndent = indentWidth(leadingIndent(openLine))
-  const actualCloseIndent = indentWidth(leadingIndent(closeLine))
-  if (gapMeta.sameIndent && actualCloseIndent !== actualOpenIndent) return false
-  if (!gapMeta.sameIndent && gapMeta.closeIndent <= gapMeta.openIndent && actualCloseIndent > actualOpenIndent) {
-    return false
+function braceDeltaOfLine(line) {
+  let delta = 0
+  let quote = 0
+  let inBlockComment = false
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i)
+    if (inBlockComment) {
+      if (code === 42 && line.charCodeAt(i + 1) === 47) {
+        inBlockComment = false
+        i++
+      }
+      continue
+    }
+    if (quote !== 0) {
+      if (code === 92) {
+        i++
+        continue
+      }
+      if (code === quote) quote = 0
+      continue
+    }
+    if (code === 92) {
+      i++
+      continue
+    }
+    if (code === 47) {
+      const next = line.charCodeAt(i + 1)
+      if (next === 47) break
+      if (next === 42) {
+        inBlockComment = true
+        i++
+        continue
+      }
+    }
+    if (code === 39 || code === 34 || code === 96) {
+      quote = code
+      continue
+    }
+    if (code === 123) delta++
+    else if (code === 125) delta--
   }
-  if (!gapMeta.authoredContinuation && CONTINUATION_CLOSER_RE.test(closeLine.trim())) return false
+  return delta
+}
+
+function braceDeltaOfLines(lines, startIdx, endIdx) {
+  let delta = 0
+  for (let i = startIdx; i <= endIdx; i++) {
+    delta += braceDeltaOfLine(lines[i] ?? '')
+  }
+  return delta
+}
+
+function isCommentOnlyTrimmed(trimmed) {
+  return trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('/*') || trimmed.startsWith('*')
+}
+
+function isLineAlignedSpan(content, span, seg) {
+  if (span.start !== lineStartAt(content, span.start)) return false
+  if (seg.endsWith('\n')) {
+    return span.end > span.start && content[span.end - 1] === '\n'
+  }
+  return span.end === lineEndAt(content, span.end)
+}
+
+function alignWhitespaceSpanToLine(content, span, seg) {
+  let { start, end } = span
+  const ls = lineStartAt(content, start)
+  if (/^[ \t]*$/u.test(content.slice(ls, start))) start = ls
+  if (!seg.endsWith('\n')) {
+    const le = lineEndAt(content, end)
+    if (/^[ \t]*$/u.test(content.slice(end, le))) end = le
+  }
+  return start === span.start && end === span.end ? span : { ...span, start, end }
+}
+
+function closesBlockMatch(content, lineIndex, openSpan, closeSpan, gapMeta) {
+  const openFirstIdx = lineNumberAt(lineIndex.starts, openSpan.start) - 1
+  const openLastPos = openSpan.end > openSpan.start ? openSpan.end - 1 : openSpan.start
+  const openLastIdx = lineNumberAt(lineIndex.starts, openLastPos) - 1
+  const closeIdx = lineNumberAt(lineIndex.starts, closeSpan.start) - 1
+  const openFirstLine = lineIndex.lines[openFirstIdx] ?? ''
+  const openLastLine = lineIndex.lines[openLastIdx] ?? ''
+  const closeLine = lineIndex.lines[closeIdx] ?? ''
+  const actualFirstIndent = indentWidth(leadingIndent(openFirstLine))
+  const actualOpenIndent = indentWidth(leadingIndent(openLastLine))
+  const actualCloseIndent = indentWidth(leadingIndent(closeLine))
+  const closeTrimmed = closeLine.trim()
+  const openLastTrimmed = openLastLine.trim()
+
+  if (gapMeta?.isCloser) {
+    const refIndent = gapMeta.sameIndent ? actualOpenIndent : Math.min(actualFirstIndent, actualOpenIndent)
+    if (gapMeta.sameIndent && actualCloseIndent !== actualOpenIndent && actualCloseIndent !== actualFirstIndent) return false
+    if (!gapMeta.sameIndent && gapMeta.closeIndent <= gapMeta.openIndent && actualCloseIndent > actualOpenIndent) {
+      return false
+    }
+    if (!gapMeta.authoredContinuation && CONTINUATION_CLOSER_RE.test(closeTrimmed)) return false
+    if (gapMeta.sameIndent && actualCloseIndent > refIndent) return false
+  }
+
+  const prevBraceDelta = braceDeltaOfLines(lineIndex.lines, openFirstIdx, openLastIdx)
+  const prevOpensColon = openLastTrimmed.endsWith(':') && prevBraceDelta === 0
+  const minBlockIndent = Math.min(actualFirstIndent, actualOpenIndent, actualCloseIndent)
+  let depth = prevBraceDelta
+
+  for (let l = openLastIdx + 1; l < closeIdx; l++) {
+    const raw = lineIndex.lines[l] ?? ''
+    const trimmed = raw.trim()
+    if (trimmed.length === 0 || isCommentOnlyTrimmed(trimmed)) continue
+    const ind = indentWidth(leadingIndent(raw))
+    depth += braceDeltaOfLine(raw)
+    if (prevBraceDelta > 0) {
+      if (depth <= 0) return false
+    } else if (prevOpensColon) {
+      if (ind <= actualFirstIndent) return false
+    } else {
+      if (gapMeta && gapMeta.closeIndent >= gapMeta.openIndent && depth < 0) return false
+      if (minBlockIndent > 0 && ind < minBlockIndent) return false
+      if (minBlockIndent === 0 && CLOSER_LINE_RE.test(trimmed) && !CONTINUATION_CLOSER_RE.test(trimmed) && depth < 0) {
+        return false
+      }
+    }
+  }
+
+  if (gapMeta && !gapMeta.isCloser) {
+    if (prevBraceDelta === 0 && gapMeta.closeIndent <= gapMeta.openIndent && depth > 0) {
+      return false
+    }
+    if (prevBraceDelta > 0 && depth <= 0) {
+      return false
+    }
+  }
+
   return true
 }
 
@@ -390,10 +675,11 @@ function collectSegmentOccurrences(content, lineIndex, caches, segment, mode) {
     const needle = normalizeTier2String(segment)
     if (!needle) return []
     const hits = exactPositions(map.text, needle, false)
+    const extendLineEnd = !needle.endsWith('\n')
     return dedupeSpans(hits.map(pos => {
       const endIdx = pos + needle.length
       let end = map.ends[endIdx - 1]
-      if (map.lineEndExtents.has(endIdx)) end = map.lineEndExtents.get(endIdx)
+      if (extendLineEnd && map.lineEndExtents.has(endIdx)) end = map.lineEndExtents.get(endIdx)
       return { start: map.starts[pos], end, tier: 'normalized', confidence: 0.99 }
     }))
   }
@@ -424,6 +710,7 @@ function collectSegmentOccurrences(content, lineIndex, caches, segment, mode) {
     if (needle.length < 4) return []
     const map = caches.ws ?? (caches.ws = buildWhitespaceStrippedMap(content))
     const hits = exactPositions(map.text, needle, false)
+    const expectedWordSig = wordSignature(segment)
     const startsWithIdent = IDENT_CHAR_RE.test(segment.trimStart()[0] ?? '')
     const endsWithIdent = IDENT_CHAR_RE.test(segment.trimEnd().at(-1) ?? '')
     const hasLeadingWs = /^[ \t]/u.test(segment)
@@ -434,6 +721,7 @@ function collectSegmentOccurrences(content, lineIndex, caches, segment, mode) {
       let end = map.ends[pos + needle.length - 1]
       if (startsWithIdent && start > 0 && IDENT_CHAR_RE.test(content[start - 1])) continue
       if (endsWithIdent && end < content.length && IDENT_CHAR_RE.test(content[end])) continue
+      if (wordSignature(content.slice(start, end)) !== expectedWordSig) continue
       if (hasLeadingWs || segment.includes('\n')) {
         const ls = lineStartAt(content, start)
         if (/^[ \t]*$/u.test(content.slice(ls, start))) start = ls
@@ -456,7 +744,13 @@ function locateEllipsisAnchor(content, lineIndex, caches, oldText, options) {
   let failedSegment = null
 
   for (const tier of tiers) {
-    const segHits = segments.map(seg => collectSegmentOccurrences(content, lineIndex, caches, seg, tier))
+    const segHits = segments.map(seg => {
+      const raw = collectSegmentOccurrences(content, lineIndex, caches, seg, tier)
+      const normalized = tier === 'whitespace'
+        ? raw.map(span => alignWhitespaceSpanToLine(content, span, seg))
+        : raw
+      return dedupeSpans(normalized.filter(span => isLineAlignedSpan(content, span, seg)))
+    })
     const missingIdx = segHits.findIndex(hits => hits.length === 0)
     if (missingIdx !== -1) {
       if (failedSegment === null) failedSegment = { index: missingIdx, text: segments[missingIdx] }
@@ -469,10 +763,7 @@ function locateEllipsisAnchor(content, lineIndex, caches, oldText, options) {
       let ok = true
       for (let g = 0; g < blockGaps.length; g++) {
         const nextCandidates = segHits[g + 1].filter(cand => cand.start >= prev.end)
-        let chosen = nextCandidates.find(cand => closesBlockMatch(content, prev, cand, blockGaps[g]))
-        if (!chosen && nextCandidates.length > 0 && !blockGaps[g].isCloser) {
-          chosen = nextCandidates[0]
-        }
+        const chosen = nextCandidates.find(cand => closesBlockMatch(content, lineIndex, prev, cand, blockGaps[g]))
         if (!chosen) {
           ok = false
           break
@@ -485,10 +776,27 @@ function locateEllipsisAnchor(content, lineIndex, caches, oldText, options) {
       for (let g = 0; g < chain.length - 1; g++) {
         const gapStart = chain[g].end
         const gapEnd = chain[g + 1].start
-        let captured = content.slice(gapStart, gapEnd)
-        if (captured.startsWith('\n')) captured = captured.slice(1)
-        if (captured.endsWith('\n')) captured = captured.slice(0, -1)
-        captures.push(captured)
+        const prevEndedWithNl = gapStart > 0 && content[gapStart - 1] === '\n'
+        const rawGap = content.slice(gapStart, gapEnd)
+        let hasMiddleLines = false
+        let captured = ''
+        if (prevEndedWithNl) {
+          if (rawGap.endsWith('\n')) {
+            hasMiddleLines = true
+            captured = rawGap.slice(0, -1)
+          } else if (rawGap.length > 0) {
+            hasMiddleLines = true
+            captured = rawGap
+          }
+        } else if (rawGap.length >= 2 && rawGap.startsWith('\n') && rawGap.endsWith('\n')) {
+          hasMiddleLines = true
+          captured = rawGap.slice(1, -1)
+        } else if (rawGap.length > 0 && rawGap !== '\n') {
+          hasMiddleLines = true
+          captured = rawGap.startsWith('\n') ? rawGap.slice(1) : rawGap
+          if (captured.endsWith('\n')) captured = captured.slice(0, -1)
+        }
+        captures.push({ text: captured, hasMiddleLines })
       }
       assembled.push({
         start: chain[0].start,
@@ -530,6 +838,138 @@ function locateEllipsisAnchor(content, lineIndex, caches, oldText, options) {
   }
 }
 
+function extractLineTokens(line) {
+  const capped = line.length > LONG_LINE_CAP ? line.slice(0, LONG_LINE_CAP) : line
+  const out = []
+  const seen = new Set()
+  if (!hasNonAscii(capped)) {
+    let start = -1
+    for (let i = 0; i <= capped.length; i++) {
+      const c = i < capped.length ? capped.charCodeAt(i) : 0
+      const isWord = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95
+      if (isWord) {
+        if (start === -1) start = i
+      } else if (start !== -1) {
+        if (i - start >= 3) {
+          const tok = capped.slice(start, i)
+          if (!seen.has(tok)) {
+            seen.add(tok)
+            out.push(tok)
+            if (out.length >= MAX_LINE_TOKENS) break
+          }
+        }
+        start = -1
+      }
+    }
+    return out
+  }
+  const matches = capped.match(/[\p{L}\p{N}_]{3,}/gu)
+  if (!matches) return out
+  for (const tok of matches) {
+    if (seen.has(tok)) continue
+    seen.add(tok)
+    out.push(tok)
+    if (out.length >= MAX_LINE_TOKENS) break
+  }
+  return out
+}
+
+function getLineSearchIndex(lineIndex) {
+  const cached = LINE_SEARCH_INDEX_CACHE.get(lineIndex)
+  if (cached) return cached
+  const postings = new Map()
+  const exactLines = new Map()
+  const trimmed = lineIndex.trimmed
+  for (let i = 0; i < trimmed.length; i++) {
+    const line = trimmed[i]
+    if (line.length < 3) continue
+    const exactKey = line.length > LONG_LINE_CAP ? line.slice(0, LONG_LINE_CAP) : line
+    let exactList = exactLines.get(exactKey)
+    if (exactList === undefined) {
+      exactList = [i]
+      exactLines.set(exactKey, exactList)
+    } else if (exactList !== null) {
+      if (exactList.length >= MAX_EXACT_LINE_HITS) exactLines.set(exactKey, null)
+      else exactList.push(i)
+    }
+    const tokens = extractLineTokens(line)
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t]
+      const list = postings.get(tok)
+      if (list === undefined) {
+        postings.set(tok, [i])
+      } else if (list !== null) {
+        if (list.length >= MAX_POSTING_LIST) postings.set(tok, null)
+        else list.push(i)
+      }
+    }
+  }
+  const built = { postings, exactLines }
+  LINE_SEARCH_INDEX_CACHE.set(lineIndex, built)
+  return built
+}
+
+function selectTopCandidateWindows(lineIndex, patSlice, limit) {
+  const idx = getLineSearchIndex(lineIndex)
+  const votes = new Map()
+  const queryLists = []
+
+  for (let offset = 0; offset < patSlice.length; offset++) {
+    const pat = patSlice[offset]
+    if (pat.length < 3) continue
+    const exactKey = pat.length > LONG_LINE_CAP ? pat.slice(0, LONG_LINE_CAP) : pat
+    const exactHits = idx.exactLines.get(exactKey)
+    if (exactHits && exactHits.length > 0) {
+      for (let h = 0; h < exactHits.length; h++) {
+        const winStart = exactHits[h] - offset
+        if (winStart < 0 || winStart > limit) continue
+        votes.set(winStart, (votes.get(winStart) ?? 0) + 12)
+      }
+    }
+    const tokens = extractLineTokens(pat)
+    for (let t = 0; t < tokens.length; t++) {
+      const list = idx.postings.get(tokens[t])
+      if (list && list.length > 0) {
+        queryLists.push({ list, offset })
+      }
+    }
+  }
+
+  queryLists.sort((a, b) => a.list.length - b.list.length)
+  const capLists = Math.min(queryLists.length, 24)
+  for (let q = 0; q < capLists; q++) {
+    const { list, offset } = queryLists[q]
+    const weight = Math.max(1, 10 - Math.floor(Math.log2(list.length + 1)))
+    for (let h = 0; h < list.length; h++) {
+      const winStart = list[h] - offset
+      if (winStart < 0 || winStart > limit) continue
+      votes.set(winStart, (votes.get(winStart) ?? 0) + weight)
+    }
+  }
+
+  if (votes.size === 0) return []
+  const top = []
+  for (const [winStart, score] of votes) {
+    if (top.length < TOP_CLOSEST_CANDIDATES) {
+      top.push({ winStart, score })
+      if (top.length === TOP_CLOSEST_CANDIDATES) {
+        top.sort((a, b) => b.score - a.score || a.winStart - b.winStart)
+      }
+    } else if (score > top[TOP_CLOSEST_CANDIDATES - 1].score) {
+      let pos = TOP_CLOSEST_CANDIDATES - 1
+      while (pos > 0 && score > top[pos - 1].score) {
+        top[pos] = top[pos - 1]
+        pos--
+      }
+      top[pos] = { winStart, score }
+    }
+  }
+  if (top.length < TOP_CLOSEST_CANDIDATES) {
+    top.sort((a, b) => b.score - a.score || a.winStart - b.winStart)
+  }
+  return top.map(entry => entry.winStart)
+}
+
 function locateFuzzyLines(content, lineIndex, oldText, threshold) {
   const hasTrailingNewline = oldText.endsWith('\n')
   const rawPatternLines = hasTrailingNewline ? oldText.slice(0, -1).split('\n') : oldText.split('\n')
@@ -541,22 +981,32 @@ function locateFuzzyLines(content, lineIndex, oldText, threshold) {
   if (lineIndex.lines.length > MAX_FUZZY_SCAN_LINES) return null
   const oldSig = wordSignature(oldText)
   const identFloor = Math.min(IDENT_SAFE_FUZZY_THRESHOLD, threshold)
-  const scanFloor = Math.min(identFloor, threshold)
-  const multiLine = rawPatternLines.length >= 2 && nonWsLen >= 24
   const limit = lineIndex.lines.length - patternTrimmed.length
   const candidates = []
+  const oldTokens = oldSig ? oldSig.split('\0') : []
+  let anchorToken = ''
+  for (let t = 0; t < oldTokens.length; t++) {
+    if (oldTokens[t].length > anchorToken.length) anchorToken = oldTokens[t]
+  }
+  const winCount = patternTrimmed.length
 
   for (let i = 0; i <= limit; i++) {
-    const score = windowSimilarity(lineIndex.trimmed, patternTrimmed, i, scanFloor)
-    if (score < scanFloor) continue
-    const span = computeSpanFromLines(content, lineIndex, i, patternTrimmed.length, hasTrailingNewline)
-    const slice = content.slice(span.start, span.end)
-    const sameSig = wordSignature(slice) === oldSig
-    if (sameSig && score >= identFloor) {
-      candidates.push({ ...span, tier: 'fuzzy-ident', confidence: score, line: i })
-    } else if (multiLine && score >= threshold) {
-      candidates.push({ ...span, tier: 'fuzzy', confidence: score, line: i })
+    if (anchorToken.length >= 2) {
+      let hasAnchor = false
+      for (let k = 0; k < winCount; k++) {
+        if (lineIndex.trimmed[i + k].includes(anchorToken)) {
+          hasAnchor = true
+          break
+        }
+      }
+      if (!hasAnchor) continue
     }
+    const score = windowSimilarity(lineIndex.trimmed, patternTrimmed, i, identFloor)
+    if (score < identFloor) continue
+    const span = computeSpanFromLines(content, lineIndex, i, winCount, hasTrailingNewline)
+    const slice = content.slice(span.start, span.end)
+    if (wordSignature(slice) !== oldSig) continue
+    candidates.push({ ...span, tier: 'fuzzy-ident', confidence: score, line: i })
   }
 
   if (candidates.length === 0) return null
@@ -593,11 +1043,23 @@ export function findClosestBlock(content, lineIndex, oldText) {
   const limit = lineIndex.lines.length - winSize
   let bestScore = 0.35
   let bestLine = -1
-  for (let i = 0; i <= limit; i++) {
-    const score = windowSimilarity(lineIndex.trimmed, patSlice, i, bestScore)
-    if (score > bestScore) {
-      bestScore = score
-      bestLine = i
+  if (lineIndex.lines.length <= FULL_CLOSEST_SCAN_LIMIT) {
+    for (let i = 0; i <= limit; i++) {
+      const score = windowSimilarity(lineIndex.trimmed, patSlice, i, bestScore)
+      if (score > bestScore) {
+        bestScore = score
+        bestLine = i
+      }
+    }
+  } else {
+    const candidateStarts = selectTopCandidateWindows(lineIndex, patSlice, limit)
+    for (let c = 0; c < candidateStarts.length; c++) {
+      const i = candidateStarts[c]
+      const score = windowSimilarity(lineIndex.trimmed, patSlice, i, bestScore)
+      if (score > bestScore) {
+        bestScore = score
+        bestLine = i
+      }
     }
   }
   if (bestLine < 0) return findHintClosest(content, lineIndex, rawPatternLines)
@@ -799,7 +1261,11 @@ function materializeReplacement(content, edit, match) {
           chunks.push(part)
         } else {
           const cap = match.captures[i - 1]
-          if (cap.length > 0) chunks.push(cap)
+          if (typeof cap === 'string') {
+            if (cap.length > 0) chunks.push(cap)
+          } else if (cap && cap.hasMiddleLines) {
+            chunks.push(cap.text)
+          }
           chunks.push(part)
         }
       }
@@ -955,7 +1421,7 @@ export function resolveEditBatch(bufferOrText, edits, options = {}) {
       if (edit.delete) {
         let start = match.start
         let end = match.end
-        if (start === lineStartAt(normalizedContent, start) && end === lineEndAt(normalizedContent, end)) {
+        if (!edit.oldText.endsWith('\n') && start === lineStartAt(normalizedContent, start) && end === lineEndAt(normalizedContent, end)) {
           if (end < normalizedContent.length && normalizedContent[end] === '\n') end += 1
           else if (start > 0 && normalizedContent[start - 1] === '\n') start -= 1
         }
@@ -984,23 +1450,28 @@ export function resolveEditBatch(bufferOrText, edits, options = {}) {
   }
 
   const sorted = pending.toSorted((a, b) => a.matchIndex - b.matchIndex || a.matchLength - b.matchLength || a.editIndex - b.editIndex)
+  let maxItem = sorted[0]
+  let maxEnd = maxItem ? maxItem.matchIndex + maxItem.matchLength : 0
   for (let i = 1; i < sorted.length; i++) {
-    const prev = sorted[i - 1]
     const curr = sorted[i]
-    const prevEnd = prev.matchIndex + prev.matchLength
-    const overlaps = prev.matchLength > 0 && curr.matchLength > 0
-      ? curr.matchIndex < prevEnd
-      : prev.matchLength > 0 && curr.matchLength === 0
-        ? curr.matchIndex > prev.matchIndex && curr.matchIndex < prevEnd
+    const currEnd = curr.matchIndex + curr.matchLength
+    const overlaps = maxItem.matchLength > 0 && curr.matchLength > 0
+      ? curr.matchIndex < maxEnd
+      : maxItem.matchLength > 0 && curr.matchLength === 0
+        ? curr.matchIndex > maxItem.matchIndex && curr.matchIndex < maxEnd
         : false
     if (overlaps) {
       const lineNo = lineNumberAt(lineIndex.starts, curr.matchIndex)
       failures.push({
         index: curr.editIndex,
         matches: 1,
-        overlaps: prev.editIndex,
+        overlaps: maxItem.editIndex,
         windows: [`line ${lineNo}: ${JSON.stringify(clipLine(lineIndex.lines[lineNo - 1] ?? ''))}`],
       })
+    }
+    if (currEnd > maxEnd || (currEnd === maxEnd && curr.matchLength > maxItem.matchLength)) {
+      maxEnd = currEnd
+      maxItem = curr
     }
   }
 

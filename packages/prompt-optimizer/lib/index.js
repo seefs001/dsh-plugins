@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
@@ -32,6 +32,7 @@ const MAX_CONTEXT_TOTAL_CHARS = 1800
 const SKILL_TIMEOUT_MS = 8_000
 const LLM_TIMEOUT_MS = 120_000
 const MAX_AGENT_STEPS = 8
+const PREVIEW_THROTTLE_MS = 60
 
 function getDshHomeDir() {
   const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
@@ -124,27 +125,30 @@ function collectTurnsFromMessages(messages) {
   return bounded.toReversed()
 }
 
-function collectTurnsFromEvents(events) {
+export function collectTurnsFromEvents(events) {
   if (!Array.isArray(events) || events.length === 0) return []
   const messages = []
   for (const event of events) {
     if (!event || typeof event !== 'object') continue
+    const payload = event.data && typeof event.data === 'object' ? event.data : event
     if (event.type === 'user/message' || event.type === 'user') {
-      const text = extractTextFromContent(event.content ?? event.message?.content ?? event.text)
+      const text = extractTextFromContent(payload.content ?? payload.message?.content ?? payload.text)
       if (text) messages.push({ role: 'user', content: text })
     } else if (event.type === 'assistant/message' || event.type === 'assistant') {
-      const text = extractTextFromContent(event.content ?? event.message?.content ?? event.text)
+      const text = extractTextFromContent(payload.content ?? payload.message?.content ?? payload.text)
       if (text) messages.push({ role: 'assistant', content: text })
     }
   }
   return collectTurnsFromMessages(messages)
 }
 
-function routeFromEvents(events) {
+export function routeFromEvents(events) {
   if (!Array.isArray(events)) return null
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const ev = events[i]
-    const cfg = ev?.config ?? ev?.modelConfig ?? ev?.request?.config ?? ev?.header?.config
+    if (!ev || typeof ev !== 'object') continue
+    const payload = ev.data && typeof ev.data === 'object' ? ev.data : ev
+    const cfg = payload?.config ?? payload?.modelConfig ?? payload?.request?.config ?? payload?.header?.config
     if (cfg && typeof cfg.provider === 'string' && cfg.provider && typeof cfg.model === 'string' && cfg.model) {
       return {
         provider: cfg.provider,
@@ -152,11 +156,11 @@ function routeFromEvents(events) {
         ...(typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
       }
     }
-    if (typeof ev?.provider === 'string' && ev.provider && typeof ev?.model === 'string' && ev.model) {
+    if (typeof payload?.provider === 'string' && payload.provider && typeof payload?.model === 'string' && payload.model) {
       return {
-        provider: ev.provider,
-        model: ev.model,
-        ...(typeof ev.reasoningEffort === 'string' && ev.reasoningEffort ? { reasoningEffort: ev.reasoningEffort } : {}),
+        provider: payload.provider,
+        model: payload.model,
+        ...(typeof payload.reasoningEffort === 'string' && payload.reasoningEffort ? { reasoningEffort: payload.reasoningEffort } : {}),
       }
     }
   }
@@ -174,18 +178,29 @@ async function runSingleLlmStep(llm, request, signal, onPreview) {
   const toolDrafts = new Map()
   let finish = null
   let replayState
-  let lastPreview = ''
+  let lastEmittedPreview = ''
+  let pendingPreview = ''
+  let lastEmitAt = 0
   let sawToolCall = false
 
-  const emitPreviewIfReady = () => {
-    if (sawToolCall) return
+  const computePreview = () => {
     const combined = [...textParts.entries()]
       .toSorted((a, b) => a[0] - b[0])
       .map(([, v]) => v)
       .join('\n\n')
-    const preview = extractStreamPreview(combined)
-    if (preview && preview !== lastPreview) {
-      lastPreview = preview
+    return extractStreamPreview(combined)
+  }
+
+  const flushPreview = force => {
+    if (sawToolCall) return
+    const preview = computePreview()
+    if (!preview || preview === lastEmittedPreview) return
+    pendingPreview = preview
+    const now = Date.now()
+    if (force || now - lastEmitAt >= PREVIEW_THROTTLE_MS) {
+      lastEmittedPreview = preview
+      pendingPreview = ''
+      lastEmitAt = now
       onPreview(preview)
     }
   }
@@ -197,7 +212,7 @@ async function runSingleLlmStep(llm, request, signal, onPreview) {
       if (piece) {
         const idx = typeof chunk.index === 'number' ? chunk.index : 0
         textParts.set(idx, (textParts.get(idx) ?? '') + piece)
-        emitPreviewIfReady()
+        flushPreview(false)
       }
     } else if (chunk.type === 'tool-call-delta') {
       sawToolCall = true
@@ -214,7 +229,7 @@ async function runSingleLlmStep(llm, request, signal, onPreview) {
         sawToolCall = true
       } else if (chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
         textParts.set(idx, chunk.block.text)
-        emitPreviewIfReady()
+        flushPreview(true)
       }
     } else if (chunk.type === 'finish') {
       finish = chunk.reason
@@ -225,6 +240,12 @@ async function runSingleLlmStep(llm, request, signal, onPreview) {
   }
 
   signal?.throwIfAborted()
+  if (!sawToolCall && pendingPreview && pendingPreview !== lastEmittedPreview) {
+    lastEmittedPreview = pendingPreview
+    onPreview(pendingPreview)
+  } else if (!sawToolCall) {
+    flushPreview(true)
+  }
 
   const allIndexes = new Set([...assembled.keys(), ...textParts.keys(), ...toolDrafts.keys()])
   const blocks = [...allIndexes]
@@ -315,10 +336,10 @@ export class PromptOptimizerService {
     return { live: null, cwd, headerConfig, readEvents: typeof query?.readSession === 'function' ? query.readSession.bind(query, sid) : null }
   }
 
-  async withSkillScope(sessionId, fn) {
+  async withSkillScope(sessionId, fn, cachedMeta = null) {
     const registry = this.ctx.get('skills')
     if (!registry) return null
-    const { live, cwd } = await this.readSessionMeta(sessionId)
+    const { live, cwd } = cachedMeta ?? await this.readSessionMeta(sessionId)
     const presets = this.ctx.get('agentPresets')
     let lease = null
     if (!live && typeof presets?.acquireScope === 'function') {
@@ -332,69 +353,84 @@ export class PromptOptimizerService {
     }
   }
 
-  async listAvailableSkills(sessionId, signal) {
+  async listAvailableSkillsInScope(registry, cwd, scope, signal) {
+    if (!registry || typeof registry.list !== 'function') return []
+    const listSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(SKILL_TIMEOUT_MS)])
+      : AbortSignal.timeout(SKILL_TIMEOUT_MS)
+    const items = await registry.list({
+      ...(cwd ? { cwd } : {}),
+      ...(scope !== undefined ? { scope } : {}),
+      signal: listSignal,
+    })
+    if (!Array.isArray(items)) return []
+    return items
+      .filter(item => item && typeof item.name === 'string' && item.name && item.invocation?.userInvocable !== false)
+      .map(item => ({
+        name: item.name,
+        description: typeof item.description === 'string' ? item.description.trim().slice(0, 140) : '',
+      }))
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async listAvailableSkills(sessionId, signal, cachedMeta = null) {
     const result = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
-      if (typeof registry.list !== 'function') return []
-      const listSignal = signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(SKILL_TIMEOUT_MS)])
-        : AbortSignal.timeout(SKILL_TIMEOUT_MS)
-      const items = await registry.list({
-        ...(cwd ? { cwd } : {}),
-        ...(scope !== undefined ? { scope } : {}),
-        signal: listSignal,
-      })
-      if (!Array.isArray(items)) return []
-      return items
-        .filter(item => item && typeof item.name === 'string' && item.name && item.invocation?.userInvocable !== false)
-        .map(item => ({
-          name: item.name,
-          description: typeof item.description === 'string' ? item.description.trim().slice(0, 140) : '',
-        }))
-        .toSorted((a, b) => a.name.localeCompare(b.name))
-    }).catch(() => [])
+      return this.listAvailableSkillsInScope(registry, cwd, scope, signal)
+    }, cachedMeta).catch(() => [])
     return Array.isArray(result) ? result : []
   }
 
-  async loadSkillBundle(skillName, extraRefRel, sessionId, signal) {
+  async loadSkillBundleInScope(registry, cwd, scope, skillName, extraRefRel, signal) {
+    if (!skillName || !registry || typeof registry.get !== 'function') {
+      return { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
+    }
+    const getSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(SKILL_TIMEOUT_MS)])
+      : AbortSignal.timeout(SKILL_TIMEOUT_MS)
+    const skill = await registry.get(skillName, {
+      ...(cwd ? { cwd } : {}),
+      ...(scope !== undefined ? { scope } : {}),
+      signal: getSignal,
+    })
+    if (!skill || typeof skill.content !== 'string' || !skill.content.trim()) {
+      return { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
+    }
+    let extraReference = ''
+    if (extraRefRel) {
+      const baseDir = skill.resourceBase?.kind === 'directory' && typeof skill.resourceBase.path === 'string'
+        ? skill.resourceBase.path
+        : (typeof skill.path === 'string' && skill.path ? dirname(skill.path) : '')
+      if (baseDir) {
+        try {
+          const [realBase, realRef] = await Promise.all([
+            realpath(resolve(baseDir)),
+            realpath(resolve(baseDir, extraRefRel)),
+          ])
+          if (isWithinDir(realBase, realRef)) {
+            const rawRef = await readFile(realRef, 'utf8')
+            extraReference = rawRef.slice(0, MAX_REF_BYTES).trim()
+          }
+        } catch {}
+      }
+    }
+    return {
+      skill,
+      invokedSkillBlock: formatSkillBlock(skill),
+      skillContent: skill.content.trim(),
+      extraReference,
+      loadedName: skill.name || skillName,
+    }
+  }
+
+  async loadSkillBundle(skillName, extraRefRel, sessionId, signal, cachedMeta = null) {
     if (!skillName) return { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
     const bundle = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
-      if (typeof registry.get !== 'function') return null
-      const getSignal = signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(SKILL_TIMEOUT_MS)])
-        : AbortSignal.timeout(SKILL_TIMEOUT_MS)
-      const skill = await registry.get(skillName, {
-        ...(cwd ? { cwd } : {}),
-        ...(scope !== undefined ? { scope } : {}),
-        signal: getSignal,
-      })
-      if (!skill || typeof skill.content !== 'string' || !skill.content.trim()) return null
-      let extraReference = ''
-      if (extraRefRel) {
-        const baseDir = skill.resourceBase?.kind === 'directory' && typeof skill.resourceBase.path === 'string'
-          ? skill.resourceBase.path
-          : (typeof skill.path === 'string' && skill.path ? dirname(skill.path) : '')
-        if (baseDir) {
-          const refPath = resolve(baseDir, extraRefRel)
-          if (isWithinDir(baseDir, refPath)) {
-            try {
-              const rawRef = await readFile(refPath, 'utf8')
-              extraReference = rawRef.slice(0, MAX_REF_BYTES).trim()
-            } catch {}
-          }
-        }
-      }
-      return {
-        skill,
-        invokedSkillBlock: formatSkillBlock(skill),
-        skillContent: skill.content.trim(),
-        extraReference,
-        loadedName: skill.name || skillName,
-      }
-    }).catch(() => null)
+      return this.loadSkillBundleInScope(registry, cwd, scope, skillName, extraRefRel, signal)
+    }, cachedMeta).catch(() => null)
     return bundle ?? { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
   }
 
-  async resolveRoute(sessionId, signal) {
+  async resolveRoute(sessionId, signal, cachedMeta = null, cachedSnap = null) {
     await this.ensureHydrated()
     const llm = this.ctx.llm
     const providers = new Set(
@@ -432,15 +468,15 @@ export class PromptOptimizerService {
       return explicit
     }
 
-    const sessionMeta = await this.readSessionMeta(sessionId)
+    const sessionMeta = cachedMeta ?? await this.readSessionMeta(sessionId)
     if (sessionMeta.headerConfig) {
       const fromLive = await tryResolve(sessionMeta.headerConfig)
       if (fromLive) return fromLive
     }
 
-    if (sessionMeta.readEvents) {
+    if (cachedSnap || sessionMeta.readEvents) {
       try {
-        const snap = await sessionMeta.readEvents()
+        const snap = cachedSnap ?? await sessionMeta.readEvents()
         const fromEvents = await tryResolve(routeFromEvents(snap?.events))
         if (fromEvents) return fromEvents
       } catch {}
@@ -471,8 +507,8 @@ export class PromptOptimizerService {
     throw new Error('No available model found. Configure a provider or choose a model in Prompt Optimizer settings.')
   }
 
-  async extractContext(sessionId, includeContext) {
-    const sessionMeta = await this.readSessionMeta(sessionId)
+  async extractContext(sessionId, includeContext, cachedMeta = null, cachedSnap = null) {
+    const sessionMeta = cachedMeta ?? await this.readSessionMeta(sessionId)
     const cwd = sessionMeta.cwd || ''
     const workspaceName = cwd ? basename(cwd) : ''
     if (!includeContext || !sessionId) return { turns: [], workspaceName, cwd }
@@ -481,9 +517,9 @@ export class PromptOptimizerService {
       try { messages = sessionMeta.live.deriveMessages?.() ?? [] } catch {}
       return { turns: collectTurnsFromMessages(messages), workspaceName, cwd }
     }
-    if (sessionMeta.readEvents) {
+    if (cachedSnap || sessionMeta.readEvents) {
       try {
-        const snap = await sessionMeta.readEvents()
+        const snap = cachedSnap ?? await sessionMeta.readEvents()
         return { turns: collectTurnsFromEvents(snap?.events), workspaceName, cwd }
       } catch {}
     }
@@ -586,12 +622,48 @@ export class PromptOptimizerService {
       ? AbortSignal.any([signal, AbortSignal.timeout(LLM_TIMEOUT_MS)])
       : AbortSignal.timeout(LLM_TIMEOUT_MS)
 
-    const [route, skillBundle, contextData, availableSkills] = await Promise.all([
-      this.resolveRoute(sessionId, llmSignal),
-      this.loadSkillBundle(mode.skillName, mode.extraRefRel, sessionId, llmSignal),
-      this.extractContext(sessionId, includeContext),
-      mode.routeSkills ? this.listAvailableSkills(sessionId, llmSignal) : Promise.resolve([]),
+    const sessionMeta = await this.readSessionMeta(sessionId)
+    let coldSnapPromise = null
+    const getColdSnap = () => {
+      if (!coldSnapPromise && !sessionMeta.live && sessionMeta.readEvents) {
+        coldSnapPromise = sessionMeta.readEvents().catch(() => null)
+      }
+      return coldSnapPromise ?? Promise.resolve(null)
+    }
+
+    const loadSkillsInOneScope = async () => {
+      if (!mode.skillName && !mode.routeSkills) {
+        return {
+          skillBundle: { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null },
+          availableSkills: [],
+        }
+      }
+      const res = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
+        const [skillBundle, availableSkills] = await Promise.all([
+          mode.skillName
+            ? this.loadSkillBundleInScope(registry, cwd, scope, mode.skillName, mode.extraRefRel, llmSignal)
+            : Promise.resolve({ skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }),
+          mode.routeSkills
+            ? this.listAvailableSkillsInScope(registry, cwd, scope, llmSignal)
+            : Promise.resolve([]),
+        ])
+        return { skillBundle, availableSkills }
+      }, sessionMeta).catch(() => null)
+      return res ?? {
+        skillBundle: { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null },
+        availableSkills: [],
+      }
+    }
+
+    const needColdSnap = !sessionMeta.live && sessionMeta.readEvents && (includeContext || (!this.settings.provider && !sessionMeta.headerConfig))
+    const coldSnap = needColdSnap ? await getColdSnap() : null
+
+    const [route, skillData, contextData] = await Promise.all([
+      this.resolveRoute(sessionId, llmSignal, sessionMeta, coldSnap),
+      loadSkillsInOneScope(),
+      this.extractContext(sessionId, includeContext, sessionMeta, coldSnap),
     ])
+    const { skillBundle, availableSkills } = skillData
 
     llmSignal.throwIfAborted()
 
@@ -599,7 +671,7 @@ export class PromptOptimizerService {
       ? createOptimizerToolbox({
         cwd: contextData.cwd,
         sessionId,
-        withSkillScope: this.withSkillScope.bind(this),
+        withSkillScope: (sid, fn) => this.withSkillScope(sid, fn, sid === sessionId ? sessionMeta : null),
       })
       : null
     if (toolbox && skillBundle.skill) {
@@ -691,11 +763,12 @@ export class PromptOptimizerService {
         },
       })
 
-      const callEntries = stepRes.toolCalls.map(call => {
+      const callEntries = stepRes.toolCalls.map((call, i) => {
         let parsedArgs = {}
         try { parsedArgs = JSON.parse(call.arguments || '{}') } catch {}
         const detail = toolbox.describeCall(call.name, parsedArgs)
-        const id = call.id || `call_${step}_${toolTrace.length}`
+        const id = call.id || `call_${step}_${toolTrace.length + i}`
+        if (!call.id) call.id = id
         emit({ type: 'tool-start', id, name: call.name, detail })
         return { call, id, detail }
       })
@@ -706,14 +779,14 @@ export class PromptOptimizerService {
           const traceItem = { id, name: call.name, detail, ok: !out.isError, summary: out.summary || '', ...(out.meta ? { meta: out.meta } : {}) }
           toolTrace.push(traceItem)
           emit({ type: 'tool-end', ...traceItem })
-          return { call, isError: Boolean(out.isError), text: out.text }
+          return { call, id, isError: Boolean(out.isError), text: out.text }
         } catch (error) {
           if (error?.name === 'AbortError') throw error
           const msg = error?.message || String(error)
           const traceItem = { id, name: call.name, detail, ok: false, summary: msg.slice(0, 64) }
           toolTrace.push(traceItem)
           emit({ type: 'tool-end', ...traceItem })
-          return { call, isError: true, text: `Error: ${msg}` }
+          return { call, id, isError: true, text: `Error: ${msg}` }
         }
       }))
 
@@ -721,10 +794,10 @@ export class PromptOptimizerService {
         messages.push({
           id: randomUUID(),
           role: 'tool',
-          toolCallId: item.call.id,
+          toolCallId: item.id,
           isError: item.isError,
           content: [{ type: 'text', text: item.text }],
-          source: { kind: 'tool', callId: item.call.id },
+          source: { kind: 'tool', callId: item.id },
         })
       }
 

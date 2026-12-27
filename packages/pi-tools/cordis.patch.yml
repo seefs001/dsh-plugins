@@ -222,7 +222,7 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
                   thresholdRatio: 0.85
-                  headroomTokens: 4096
+                  headroomTokens: 32768
                   maxTokens: 65536
                   minSummaryTokens: 8192
                   retainTail: false

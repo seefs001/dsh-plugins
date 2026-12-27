@@ -9,9 +9,7 @@ import { codemodeSession } from './state.js'
 import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
-
-const STALE_CURSOR_RETRYABLE_TOOLS = new Set(['session_search', 'session_event_search'])
-const MAX_STALE_CURSOR_RETRIES = 2
+import { PathRuleTracker } from './path-rules.js'
 
 function formatCodemodeSearchResults(callable, names) {
   const byName = new Map(callable.map(tool => [tool.name, tool]))
@@ -151,6 +149,7 @@ export class PiExecutor {
     this.describedCache = new WeakMap()
     this.nestedWrapped = new WeakMap()
     this.readTracker = new ReadTracker()
+    this.pathRules = new PathRuleTracker()
     this.disposed = false
     this.nestedPipeline = new ToolExecutionPipeline(ctx, {
       get: (name, scope, toolStep) => this.nestedDefinition(name, scope, toolStep),
@@ -233,21 +232,7 @@ export class PiExecutor {
     if (!wrapped) {
       wrapped = {
         ...tool,
-        execute: async (input, exec) => {
-          const prepared = prepareArguments(tool, input, exec)
-          if (!STALE_CURSOR_RETRYABLE_TOOLS.has(tool.name)) return tool.execute(prepared, exec)
-          let attempt = 0
-          while (true) {
-            try {
-              return await tool.execute(prepared, exec)
-            } catch (error) {
-              if (error?.code !== 'SESSION_QUERY_STALE_CURSOR' || exec?.signal?.aborted || attempt >= MAX_STALE_CURSOR_RETRIES) {
-                throw error
-              }
-              attempt++
-            }
-          }
-        },
+        execute: async (input, exec) => tool.execute(prepareArguments(tool, input, exec), exec),
       }
       this.nestedWrapped.set(tool, wrapped)
     }

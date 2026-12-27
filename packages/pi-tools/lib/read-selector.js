@@ -1,6 +1,7 @@
 import { DEFAULT_MAX_BYTES, truncateHead } from './pi.js'
 
 const MAX_DIR_ENTRIES = 200
+const MAX_JSON_SELECTOR_BYTES = 16 * 1024 * 1024
 const CONFLICT_CONTEXT = 3
 const TAIL_COLON_RE = /^(.*):(?:tail=|-)(0*[1-9]\d*)$/u
 const CONFLICTS_RE = /^(.*):conflicts$/iu
@@ -66,6 +67,52 @@ function splitLines(buffer) {
   return buffer.toString('utf8').replace(/\r\n/g, '\n').split('\n')
 }
 
+function evalJsonTokens(current, tokens, idx, walked) {
+  if (idx >= tokens.length) return { ok: true, value: current }
+  if (current === null || current === undefined) {
+    return { ok: false, error: `Path ${walked} is ${String(current)}` }
+  }
+  const token = tokens[idx]
+  if (token.kind === 'prop') {
+    if (token.key === 'length' && (Array.isArray(current) || typeof current === 'string')) {
+      return evalJsonTokens(current.length, tokens, idx + 1, `${walked}.length`)
+    }
+    if (typeof current !== 'object' || !Object.hasOwn(current, token.key)) {
+      const keys = typeof current === 'object' && !Array.isArray(current)
+        ? Object.keys(current).slice(0, 20).join(', ')
+        : ''
+      return {
+        ok: false,
+        error: `Key "${token.key}" not found at ${walked}${keys ? `. Available keys: ${keys}` : ''}`,
+      }
+    }
+    return evalJsonTokens(current[token.key], tokens, idx + 1, `${walked}.${token.key}`)
+  }
+  if (token.kind === 'index') {
+    if (!Array.isArray(current) || token.index < 0 || token.index >= current.length) {
+      return {
+        ok: false,
+        error: `Index [${token.index}] out of range at ${walked} (length ${Array.isArray(current) ? current.length : 0})`,
+      }
+    }
+    return evalJsonTokens(current[token.index], tokens, idx + 1, `${walked}[${token.index}]`)
+  }
+  if (token.kind === 'wildcard') {
+    if (!Array.isArray(current)) {
+      return { ok: false, error: `Wildcard [*] requires an array at ${walked}` }
+    }
+    if (idx === tokens.length - 1) return { ok: true, value: current }
+    const projected = []
+    for (let i = 0; i < current.length; i++) {
+      const res = evalJsonTokens(current[i], tokens, idx + 1, `${walked}[${i}]`)
+      if (!res.ok) return res
+      projected.push(res.value)
+    }
+    return { ok: true, value: projected }
+  }
+  return { ok: true, value: current }
+}
+
 function queryJsonPath(root, query) {
   const tokens = []
   const tokenRe = /\.([A-Za-z0-9_$-]+)|\[(\d+|\*)\]/gu
@@ -75,46 +122,13 @@ function queryJsonPath(root, query) {
     else if (match[2] === '*') tokens.push({ kind: 'wildcard' })
     else tokens.push({ kind: 'index', index: Number(match[2]) })
   }
-  let current = root
-  const walked = ['$']
-  for (const token of tokens) {
-    if (current === null || current === undefined) {
-      return { ok: false, error: `Path ${walked.join('')} is ${String(current)}` }
-    }
-    if (token.kind === 'prop') {
-      if (token.key === 'length' && (Array.isArray(current) || typeof current === 'string')) {
-        current = current.length
-        walked.push('.length')
-        continue
-      }
-      if (typeof current !== 'object' || !(token.key in current)) {
-        const keys = typeof current === 'object' && !Array.isArray(current)
-          ? Object.keys(current).slice(0, 20).join(', ')
-          : ''
-        return {
-          ok: false,
-          error: `Key "${token.key}" not found at ${walked.join('')}${keys ? `. Available keys: ${keys}` : ''}`,
-        }
-      }
-      current = current[token.key]
-      walked.push(`.${token.key}`)
-    } else if (token.kind === 'index') {
-      if (!Array.isArray(current) || token.index < 0 || token.index >= current.length) {
-        return {
-          ok: false,
-          error: `Index [${token.index}] out of range at ${walked.join('')} (length ${Array.isArray(current) ? current.length : 0})`,
-        }
-      }
-      current = current[token.index]
-      walked.push(`[${token.index}]`)
-    } else if (token.kind === 'wildcard') {
-      if (!Array.isArray(current)) {
-        return { ok: false, error: `Wildcard [*] requires an array at ${walked.join('')}` }
-      }
-      walked.push('[*]')
-    }
-  }
-  return { ok: true, value: current }
+  return evalJsonTokens(root, tokens, 0, '$')
+}
+
+function countLinesFast(buffer) {
+  let count = 1
+  for (let i = buffer.indexOf(10); i !== -1; i = buffer.indexOf(10, i + 1)) count++
+  return count
 }
 
 function formatConflictSlices(lines, displayPath) {
@@ -165,10 +179,17 @@ export function applyReadSelector(buffer, selector, displayPath) {
       content: [{ type: 'text', text: `Cannot apply selector to binary file: ${displayPath}` }],
     }
   }
-  const lines = splitLines(buffer)
-  const totalLines = lines.length
 
   if (selector.kind === 'json') {
+    if (buffer.length > MAX_JSON_SELECTOR_BYTES) {
+      return {
+        isError: true,
+        content: [{
+          type: 'text',
+          text: `JSON file too large for inline selector (${displayPath}: ${buffer.length} bytes exceeds ${MAX_JSON_SELECTOR_BYTES} bytes limit).`,
+        }],
+      }
+    }
     let parsed
     try {
       parsed = JSON.parse(buffer.toString('utf8'))
@@ -194,10 +215,13 @@ export function applyReadSelector(buffer, selector, displayPath) {
       isError: false,
       content: [{ type: 'text', text: `[${displayPath} ${selector.query}]\n${truncated.content}${suffix}` }],
       firstLine: 1,
-      totalLines,
+      totalLines: countLinesFast(buffer),
       truncation: truncated.truncated ? truncated : undefined,
     }
   }
+
+  const lines = splitLines(buffer)
+  const totalLines = lines.length
 
   if (selector.kind === 'conflicts') {
     const formatted = formatConflictSlices(lines, displayPath)
@@ -237,7 +261,7 @@ export function applyReadSelector(buffer, selector, displayPath) {
       const endLine = only.end === null ? totalLines : Math.min(only.end, totalLines)
       const selected = lines.slice(only.start - 1, endLine)
       const truncated = truncateHead(selected.join('\n'))
-      const suffix = endLine < totalLines && only.end === null && truncated.truncated
+      const suffix = only.end === null && truncated.truncated
         ? `\n\n[More lines remain in ${displayPath}; use offset=${only.start + truncated.outputLines} to continue.]`
         : ''
       return {

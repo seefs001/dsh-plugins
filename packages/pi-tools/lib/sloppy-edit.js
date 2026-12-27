@@ -1,4 +1,7 @@
+import { realpath } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { normalizeLineEnding, resolveEditBatch } from './edit-matcher.js'
+import { withFileMutationQueue, withFileMutationQueues } from './pi.js'
 
 const ESCAPED_CONTROL_RE = /^\\+(?:@@:|(?:\*\*\*\s+end\s+patch\s*$))/iu
 const END_PATCH_RE = /^\*\*\*\s+end\s+patch\s*$/iu
@@ -107,7 +110,10 @@ function parseUpdatePatchFallback(lines) {
   let hunkNew = null
 
   const flushHunk = () => {
-    if (!current || (!hunkOld && !hunkNew)) return
+    if (!current || (!hunkOld && !hunkNew)) return null
+    if (hunkOld.length === 0 && hunkNew.length > 0) {
+      return `Pure-addition patch hunk in ${current.path} has no context lines; include surrounding context lines or use @@:before/@@:after.`
+    }
     if (hunkOld.length > 0) {
       current.operations.push({
         oldText: hunkOld.join('\n'),
@@ -120,12 +126,14 @@ function parseUpdatePatchFallback(lines) {
     }
     hunkOld = null
     hunkNew = null
+    return null
   }
 
   for (const line of lines) {
     const updateMatch = UPDATE_FILE_RE.exec(line)
     if (updateMatch) {
-      flushHunk()
+      const flushErr = flushHunk()
+      if (flushErr) return { ok: false, error: flushErr }
       const filePath = decodeOpenPath(updateMatch[1])
       if (!filePath) return { ok: false, error: 'Invalid *** Update File header: missing path.' }
       current = { path: filePath, operations: [] }
@@ -134,7 +142,8 @@ function parseUpdatePatchFallback(lines) {
     }
     if (!current) continue
     if (line.startsWith('@@')) {
-      flushHunk()
+      const flushErr = flushHunk()
+      if (flushErr) return { ok: false, error: flushErr }
       hunkOld = []
       hunkNew = []
       continue
@@ -163,7 +172,8 @@ function parseUpdatePatchFallback(lines) {
       return { ok: false, error: `Unexpected patch line in ${current.path}: ${JSON.stringify(line.slice(0, 80))}` }
     }
   }
-  flushHunk()
+  const finalFlushErr = flushHunk()
+  if (finalFlushErr) return { ok: false, error: finalFlushErr }
   if (sections.length === 0) return null
   return mergeSections(sections)
 }
@@ -230,11 +240,11 @@ export function parseSloppyInput(input) {
         delete: false,
       })
     } else {
-      const trimmed = trimSpacingRows(decodedAnchor, decodedAdded)
-      const isDelete = trimmed.length === 0
+      const isDelete = actionLines.every(l => l === '')
+      const trimmed = isDelete ? [] : trimSpacingRows(decodedAnchor, decodedAdded)
       currentSection.operations.push({
         oldText,
-        newText: trimmed.join('\n'),
+        newText: isDelete ? '' : trimmed.join('\n'),
         replaceAll: action.all,
         wholeWordBareIdentifier: action.all,
         mode: 'replace',
@@ -309,11 +319,40 @@ export function parseSloppyInput(input) {
   return mergeSections(sections)
 }
 
+const CASE_INSENSITIVE_PLATFORM = process.platform === 'darwin' || process.platform === 'win32'
+
+async function canonicalLocalQueueKey(rawKey) {
+  if (typeof rawKey !== 'string' || !rawKey || rawKey.startsWith('remote:')) return rawKey
+  const resolved = resolve(rawKey)
+  let canonical = resolved
+  try {
+    canonical = await realpath(resolved)
+  } catch {}
+  return CASE_INSENSITIVE_PLATFORM ? canonical.toLowerCase() : canonical
+}
+
 export async function runWithOrderedQueues(keys, withQueue, fn) {
-  const unique = [...new Set(keys)].toSorted()
-  const run = index => (index >= unique.length
+  const uniqueRaw = [...new Set(keys.filter(key => typeof key === 'string' && key.length > 0))]
+  if (uniqueRaw.length === 0) return fn()
+  if (typeof withQueue?.withQueues === 'function') {
+    return withQueue.withQueues(uniqueRaw, fn)
+  }
+  if (withQueue === withFileMutationQueues || withQueue === withFileMutationQueue) {
+    if (uniqueRaw.every(key => !key.startsWith('remote:'))) {
+      return withFileMutationQueues(uniqueRaw, fn)
+    }
+  }
+  const deduped = new Map()
+  for (const rawKey of uniqueRaw) {
+    const canonical = await canonicalLocalQueueKey(rawKey)
+    if (!deduped.has(canonical)) deduped.set(canonical, rawKey)
+  }
+  const ordered = [...deduped.entries()]
+    .toSorted((a, b) => a[0].localeCompare(b[0]))
+    .map(([, rawKey]) => rawKey)
+  const run = index => (index >= ordered.length
     ? fn()
-    : withQueue(unique[index], () => run(index + 1)))
+    : withQueue(ordered[index], () => run(index + 1)))
   return run(0)
 }
 
@@ -353,10 +392,11 @@ export async function executeSloppyEdit({
         structuredContent: { ok: false, code: 'edit_access', path: section.path, error: target.error },
       }
     }
-    let entry = byQueueKey.get(target.queueKey)
+    const groupKey = await canonicalLocalQueueKey(target.queueKey)
+    let entry = byQueueKey.get(groupKey)
     if (!entry) {
       entry = { ...target, operations: [] }
-      byQueueKey.set(target.queueKey, entry)
+      byQueueKey.set(groupKey, entry)
       resolvedTargets.push(entry)
     }
     entry.operations.push(...section.operations)
