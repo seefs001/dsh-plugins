@@ -354,7 +354,7 @@ function createBus() {
       })
     })
 
-    on('workspace/session-archived', request => {
+    const purgeSessions = request => {
       const sessionIds = normalizeArchivedSessionIds(request)
       if (sessionIds.length === 0) return
       for (const sid of sessionIds) {
@@ -366,7 +366,9 @@ function createBus() {
         diagnostics.delete(sid)
       }
       emit('session/archived', { sessionIds, request })
-    })
+    }
+    on('workspace/session-archived', purgeSessions)
+    on('workspace/session-deleted', purgeSessions)
 
     on('session/event', (session, event) => {
       const sid = session?.id ?? session?.header?.id ?? ''

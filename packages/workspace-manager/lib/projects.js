@@ -30,6 +30,81 @@ export function workspaceMainPath(ctx, ws) {
   return ''
 }
 
+export function resolveSessionWorkspace(ctx, sessionId, liveSession = null) {
+  const wsReg = ctx?.get?.('workspaceRegistry') ?? ctx?.workspaceRegistry
+  if (!wsReg || typeof sessionId !== 'string' || !sessionId) return null
+  const findFor = sid => {
+    if (typeof wsReg.resolveBySession === 'function') {
+      try {
+        const hit = wsReg.resolveBySession(sid)
+        if (hit) return hit
+      } catch {}
+    }
+    const items = typeof wsReg.list === 'function' ? wsReg.list() : []
+    if (!Array.isArray(items)) return null
+    return items.find(ws => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(sid)) ?? null
+  }
+  const direct = findFor(sessionId)
+  if (direct) return direct
+  const sessionsSvc = ctx?.get?.('sessions')
+  const visited = new Set([sessionId])
+  let current = liveSession ?? sessionsSvc?.get?.(sessionId) ?? null
+  for (let depth = 0; depth < 8 && current; depth++) {
+    const parentId = current?.header?.parentSession
+    if (typeof parentId !== 'string' || !parentId || visited.has(parentId)) break
+    visited.add(parentId)
+    const parentWs = findFor(parentId)
+    if (parentWs) return parentWs
+    current = sessionsSvc?.get?.(parentId) ?? null
+  }
+  return null
+}
+
+export function resolveWorkspaceEnvironmentDirs(ctx, sessionId, options = {}) {
+  const ws = resolveSessionWorkspace(ctx, sessionId, options.liveSession ?? null)
+  const workspaceId = typeof ws?.id === 'string' ? ws.id : ''
+  const workspaceTitle = typeof ws?.title === 'string' ? ws.title : ''
+  const envId = typeof ws?.defaultEnvironmentId === 'string' ? ws.defaultEnvironmentId : ''
+  const wsReg = ctx?.get?.('workspaceRegistry') ?? ctx?.workspaceRegistry
+  if (!envId || typeof wsReg?.environments?.get !== 'function') {
+    return { workspaceId, workspaceTitle, envId: '', dirs: [] }
+  }
+  let env = null
+  try {
+    env = wsReg.environments.get(envId)
+  } catch {}
+  const resources = Array.isArray(env?.resources) ? env.resources : []
+  if (resources.length === 0) return { workspaceId, workspaceTitle, envId, dirs: [] }
+  const exclude = new Set()
+  const addExclude = value => {
+    if (typeof value === 'string' && value) exclude.add(value)
+  }
+  const live = options.liveSession ?? ctx?.get?.('sessions')?.get?.(sessionId) ?? null
+  if (live) {
+    addExclude(live?.header?.cwd)
+    try { addExclude(ctx?.get?.('workingDirectory')?.get?.(live)) } catch {}
+  }
+  if (Array.isArray(options.primaryPaths)) {
+    for (const value of options.primaryPaths) addExclude(value)
+  } else if (typeof options.primaryPath === 'string' && options.primaryPath) {
+    addExclude(options.primaryPath)
+  }
+  if (exclude.size === 0) {
+    const mainDir = resources[0]?.path
+    if (typeof mainDir === 'string' && mainDir) exclude.add(mainDir)
+  }
+  const dirs = []
+  const seen = new Set()
+  for (const resource of resources) {
+    if (resource?.kind && resource.kind !== 'dir') continue
+    const dirPath = resource?.path
+    if (!isValidStoredPath(dirPath) || exclude.has(dirPath) || seen.has(dirPath)) continue
+    seen.add(dirPath)
+    dirs.push(dirPath)
+  }
+  return { workspaceId, workspaceTitle, envId, dirs }
+}
+
 export function getDshHomeDir() {
   const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
   return custom ? resolvePath(custom) : join(homedir(), '.dsh')
@@ -229,8 +304,8 @@ function sessionsObjectFromMap(map) {
 }
 
 const TOOL_DESCRIPTION = [
-  'Inspect or manage additional project directories mounted alongside the current session primary workspace for multi-project cross-repository work.',
-  'Mounted directories are injected into session context and granted sandbox write access under workspace-write.',
+  'Inspect workspace environment folders and manage session-scoped additional project directories alongside the current session primary workspace for cross-repository work.',
+  'Session-mounted directories take effect immediately with sandbox write access under workspace-write, without modifying the shared workspace.',
   'Actions: list; add {path, label?} (absolute directory path); remove {path}; clear.',
 ].join(' ')
 
@@ -238,12 +313,48 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   let closed = false
   let tail = Promise.resolve()
   const cachedSessions = new Map()
+  const clearedAtBySession = new Map()
+  const probeCache = new Map()
+  const grantsBySession = new WeakMap()
+  const activeDisposers = new Set()
+  let currentSandboxPolicy = null
+
+  const primaryPathsFor = (sessionId, liveSession = null, primaryCanonical = '') => {
+    const paths = []
+    const live = liveSession ?? ctx.get?.('sessions')?.get?.(sessionId) ?? null
+    const rawPrimary = (live ? ctx.get?.('workingDirectory')?.get?.(live) : '') || live?.header?.cwd || ''
+    const headerCwd = live?.header?.cwd || ''
+    for (const candidate of [rawPrimary, headerCwd, primaryCanonical]) {
+      if (!candidate) continue
+      paths.push(candidate)
+      const hit = probeCache.get(candidate)
+      if (hit?.canonical) paths.push(hit.canonical)
+    }
+    return paths
+  }
+
+  const workspaceEnvFor = (sessionId, liveSession = null, primaryPaths = null) => resolveWorkspaceEnvironmentDirs(ctx, sessionId, {
+    liveSession,
+    primaryPaths: Array.isArray(primaryPaths) ? primaryPaths : primaryPathsFor(sessionId, liveSession),
+  })
+
   const WORKSPACE_PROJECTS_LOOKUP_KEY = Symbol.for('dsh-plugins.workspace-projects.v1')
   const lookupSessionDirs = sessionId => {
     if (typeof sessionId !== 'string' || !sessionId) return []
+    const dirs = []
+    const seen = new Set()
+    const add = value => {
+      if (typeof value !== 'string' || !isAbsolute(value) || seen.has(value)) return
+      seen.add(value)
+      dirs.push(value)
+    }
+    const wsInfo = workspaceEnvFor(sessionId)
+    for (const dir of wsInfo.dirs) add(dir)
     const record = cachedSessions.get(sessionId)
-    if (!Array.isArray(record?.dirs) || record.dirs.length === 0) return []
-    return record.dirs.map(item => item.path).filter(p => typeof p === 'string' && isAbsolute(p))
+    if (Array.isArray(record?.dirs)) {
+      for (const item of record.dirs) add(item?.path)
+    }
+    return dirs
   }
   ctx.effect(() => {
     globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY] = lookupSessionDirs
@@ -253,11 +364,6 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
       }
     }
   }, 'workspace-manager: projects lookup bridge')
-  const clearedAtBySession = new Map()
-  const probeCache = new Map()
-  const grantsBySession = new WeakMap()
-  const activeDisposers = new Set()
-  let currentSandboxPolicy = null
 
   const setClearedAt = (sessionId, timestamp) => {
     clearedAtBySession.delete(sessionId)
@@ -269,18 +375,29 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     }
   }
 
-  const exportMountsView = (sessionId, record = null) => {
+  const exportMountsView = (sessionId, record = null, wsDirs = null) => {
     if (closed || !isValidSessionId(sessionId)) return
-    const dirs = Array.isArray(record?.dirs)
-      ? record.dirs.map(item => ({ path: item.path, label: item.label, addedAt: item.addedAt }))
+    const workspaceList = Array.isArray(wsDirs) ? wsDirs : workspaceEnvFor(sessionId).dirs
+    const workspaceDirs = workspaceList.map(dirPath => ({
+      path: dirPath,
+      label: sanitizeLabel('', dirPath),
+      source: 'workspace',
+    }))
+    const workspaceSet = new Set(workspaceList)
+    const sessionDirs = Array.isArray(record?.dirs)
+      ? record.dirs.map(item => ({ path: item.path, label: item.label, addedAt: item.addedAt, source: 'session' }))
       : []
+    const dirs = [
+      ...workspaceDirs,
+      ...sessionDirs.filter(item => !workspaceSet.has(item.path)),
+    ]
     const updatedAt = record && Number.isFinite(record.updatedAt)
       ? record.updatedAt
       : (clearedAtBySession.get(sessionId) ?? 0)
     const runRoot = join(getDshHomeDir(), 'run')
     const targetPath = join(runRoot, safeSegment(sessionId), 'view', 'workspaces', 'mounts.json')
     if (!isWithinDir(runRoot, targetPath)) return
-    const payload = `${JSON.stringify({ version: 1, sessionId, updatedAt, dirs }, null, 2)}\n`
+    const payload = `${JSON.stringify({ version: 1, sessionId, updatedAt, dirs, workspaceDirs, sessionDirs }, null, 2)}\n`
     void enqueueRoWrite(targetPath, () => writeRoAtomic(targetPath, payload))
   }
 
@@ -408,22 +525,23 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     activeDisposers.clear()
   }
 
-  const reconcileSessionGrants = (session, verifiedDirs = null, primaryCanonical = '') => {
+  const reconcileSessionGrants = (session, verifiedDirs = null, primaryCanonical = '', wsDirs = null) => {
     if (!session || closed) return
     const record = cachedSessions.get(session.id)
-    exportMountsView(session.id, record ?? null)
+    const primaryPaths = primaryPathsFor(session.id, session, primaryCanonical)
+    const workspaceList = Array.isArray(wsDirs) ? wsDirs : workspaceEnvFor(session.id, session, primaryPaths).dirs
+    exportMountsView(session.id, record ?? null, workspaceList)
     const policy = currentSandboxPolicy
     if (!policy || typeof policy.registerWritableRoot !== 'function') return
     if (!record || record.dirs.length === 0) {
       revokeSessionGrants(session)
       return
     }
-    const rawPrimary = ctx.get?.('workingDirectory')?.get?.(session) ?? session.header?.cwd ?? ''
-    const primaryHit = rawPrimary ? probeCache.get(rawPrimary) : null
-    const primarySet = new Set([rawPrimary, primaryCanonical, primaryHit?.canonical].filter(Boolean))
+    const primarySet = new Set(primaryPaths)
+    const workspaceSet = new Set(workspaceList)
     const desired = new Set()
     for (const item of record.dirs) {
-      if (primarySet.has(item.path)) continue
+      if (primarySet.has(item.path) || workspaceSet.has(item.path)) continue
       if (verifiedDirs !== null) {
         if (verifiedDirs.has(item.path)) desired.add(item.path)
       } else {
@@ -478,27 +596,46 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     if (!session || closed) return
     await ready.catch(() => null)
     if (closed) return
-    const record = cachedSessions.get(session.id)
-    if (!record || record.dirs.length === 0) {
-      revokeSessionGrants(session)
-      exportMountsView(session.id, null)
-      return
-    }
     const rawPrimary = ctx.get?.('workingDirectory')?.get?.(session) ?? session.header?.cwd ?? ''
     const primaryProbe = rawPrimary ? await probeDirectory(rawPrimary, false) : null
+    const primaryCanonical = primaryProbe?.canonical || rawPrimary
+    const wsInfo = workspaceEnvFor(session.id, session, primaryPathsFor(session.id, session, primaryCanonical))
+    const record = cachedSessions.get(session.id)
+    if ((!record || record.dirs.length === 0) && wsInfo.dirs.length === 0) {
+      revokeSessionGrants(session)
+      exportMountsView(session.id, null, [])
+      return
+    }
+    const probeTargets = [...new Set([
+      ...wsInfo.dirs,
+      ...(record ? record.dirs.map(item => item.path) : []),
+    ])]
     const verified = new Set()
-    await mapPool(record.dirs, PROBE_CONCURRENCY, async item => {
-      const probed = await probeDirectory(item.path, forceProbe)
-      if (probed.status === 'directory' && probed.canonical === item.path) {
-        verified.add(item.path)
+    await mapPool(probeTargets, PROBE_CONCURRENCY, async dirPath => {
+      const probed = await probeDirectory(dirPath, forceProbe)
+      if (probed.status === 'directory' && probed.canonical === dirPath) {
+        verified.add(dirPath)
       }
     })
-    if (!closed) reconcileSessionGrants(session, verified, primaryProbe?.canonical || rawPrimary)
+    if (!closed) reconcileSessionGrants(session, verified, primaryCanonical, wsInfo.dirs)
   }
 
   const buildSessionView = async (sessionId, liveSession = null, forceProbe = false) => {
     await ready
     const primary = await resolvePrimaryInfo(sessionId, liveSession)
+    const primaryPaths = [primary.raw, primary.canonical, ...primaryPathsFor(sessionId, liveSession, primary.canonical)].filter(Boolean)
+    const wsInfo = workspaceEnvFor(sessionId, liveSession, primaryPaths)
+    const probedWorkspace = await mapPool(wsInfo.dirs, PROBE_CONCURRENCY, async dirPath => {
+      const info = await probeDirectory(dirPath, forceProbe)
+      const label = await defaultLabelFor(dirPath)
+      return {
+        path: dirPath,
+        label,
+        source: 'workspace',
+        status: info.status,
+        instructionFiles: info.instructionFiles,
+      }
+    })
     const record = cachedSessions.get(sessionId)
     const dirs = record ? record.dirs : []
     const probed = await mapPool(dirs, PROBE_CONCURRENCY, async item => {
@@ -507,6 +644,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
         path: item.path,
         label: item.label,
         addedAt: item.addedAt,
+        source: 'session',
         status: info.status,
         instructionFiles: info.instructionFiles,
       }
@@ -515,7 +653,10 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
       ok: true,
       sessionId,
       primaryCwd: primary.canonical || primary.raw,
+      workspaceId: wsInfo.workspaceId,
+      workspaceTitle: wsInfo.workspaceTitle,
       maxProjects: MAX_PROJECTS_PER_SESSION,
+      workspaceProjects: probedWorkspace,
       projects: probed,
     }
   }
@@ -559,9 +700,22 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
       return await buildSessionView(sessionId, liveSession, true)
     }
     if (action === 'add') {
+      if (!isValidSessionId(sessionId)) throw new ProjectsOpError('Missing or invalid sessionId')
       const canonical = await validateDirectoryInput(op.path)
       const explicitLabel = typeof op.label === 'string' && op.label.trim() ? op.label : ''
       const fallbackLabel = explicitLabel ? sanitizeLabel(explicitLabel, canonical) : await defaultLabelFor(canonical)
+      const primaryInfo = await resolvePrimaryInfo(sessionId, liveSession)
+      const wsInfo = workspaceEnvFor(sessionId, liveSession, [primaryInfo.raw, primaryInfo.canonical].filter(Boolean))
+      if (wsInfo.dirs.includes(canonical)) {
+        await probeDirectory(canonical, true)
+        const view = await buildSessionView(sessionId, liveSession, false)
+        return {
+          ...view,
+          added: { path: canonical, label: fallbackLabel, source: 'workspace' },
+          alreadyAttached: true,
+          alreadyInWorkspace: true,
+        }
+      }
       return await mutateSession(sessionId, async (dirs, primary) => {
         if (primary.canonical && canonical === primary.canonical) {
           throw new ProjectsOpError('Directory is already the session primary workspace')
@@ -626,11 +780,12 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
         validated.push({ path: canonical, label })
       }
       return await mutateSession(sessionId, async (prevDirs, primary) => {
+        const wsSet = new Set(workspaceEnvFor(sessionId, liveSession, [primary.raw, primary.canonical].filter(Boolean)).dirs)
         const prevMap = new Map(prevDirs.map(item => [item.path, item]))
         const now = Date.now()
         const next = []
         for (const item of validated) {
-          if ((primary.canonical && item.path === primary.canonical) || (primary.raw && item.path === primary.raw)) {
+          if ((primary.canonical && item.path === primary.canonical) || (primary.raw && item.path === primary.raw) || wsSet.has(item.path)) {
             continue
           }
           const prev = prevMap.get(item.path)
@@ -650,31 +805,48 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   const renderAttachedProjectsContext = context => {
     const session = context?.agent?.session ?? context?.session
     if (!session?.id) return ''
-    const record = cachedSessions.get(session.id)
-    if (!record || record.dirs.length === 0) return ''
     const rawPrimary = ctx.get?.('workingDirectory')?.get?.(session) ?? session.header?.cwd ?? ''
     const primaryProbe = rawPrimary ? probeCache.get(rawPrimary) : null
     const primaryCanonical = primaryProbe?.canonical || rawPrimary
-    const attached = record.dirs.filter(item => item.path !== rawPrimary && item.path !== primaryCanonical)
-    if (attached.length === 0) return ''
-    const lines = [
-      'Multi-project conversation (additional mounted project directories):',
-    ]
-    if (primaryCanonical) {
-      lines.push(`- Primary project: ${primaryCanonical}`)
-    }
-    lines.push('- Attached projects (mounted alongside the primary project; writable under workspace-write; use absolute paths for cross-repository read, search, edit, and shell commands):')
-    attached.forEach((item, index) => {
-      const probe = probeCache.get(item.path)
-      const notes = []
-      if (probe && probe.status !== 'directory') {
-        notes.push('currently unavailable on disk')
-      } else if (probe?.instructionFiles?.length > 0) {
-        notes.push(`project instructions: ${probe.instructionFiles.join(', ')}`)
+    const primaryPaths = primaryPathsFor(session.id, session, primaryCanonical)
+    const primarySet = new Set(primaryPaths)
+    const wsInfo = workspaceEnvFor(session.id, session, primaryPaths)
+    const wsSet = new Set(wsInfo.dirs)
+    const record = cachedSessions.get(session.id)
+    const attached = Array.isArray(record?.dirs)
+      ? record.dirs.filter(item => !primarySet.has(item.path) && !wsSet.has(item.path))
+      : []
+    const wsInstructionLines = []
+    for (const dirPath of wsInfo.dirs) {
+      const probe = probeCache.get(dirPath)
+      if (probe && probe.status === 'directory' && probe.instructionFiles?.length > 0) {
+        wsInstructionLines.push(`  - ${sanitizeLabel('', dirPath)}: ${probe.instructionFiles.join(', ')}`)
       }
-      const suffix = notes.length > 0 ? ` (${notes.join('; ')})` : ''
-      lines.push(`  ${index + 1}. ${item.label}: ${item.path}${suffix}`)
-    })
+    }
+    if (attached.length === 0 && wsInstructionLines.length === 0) return ''
+    const lines = []
+    if (attached.length > 0) {
+      lines.push('Multi-project conversation (session-mounted additional project directories):')
+      if (primaryCanonical) {
+        lines.push(`- Primary project: ${primaryCanonical}`)
+      }
+      lines.push('- Session-mounted projects (attached for this session only; writable under workspace-write; use absolute paths for cross-repository read, search, edit, and shell commands):')
+      attached.forEach((item, index) => {
+        const probe = probeCache.get(item.path)
+        const notes = []
+        if (probe && probe.status !== 'directory') {
+          notes.push('currently unavailable on disk')
+        } else if (probe?.instructionFiles?.length > 0) {
+          notes.push(`project instructions: ${probe.instructionFiles.join(', ')}`)
+        }
+        const suffix = notes.length > 0 ? ` (${notes.join('; ')})` : ''
+        lines.push(`  ${index + 1}. ${item.label}: ${item.path}${suffix}`)
+      })
+    }
+    if (wsInstructionLines.length > 0) {
+      lines.push('Workspace folder project instruction files (read on demand when working in those directories):')
+      lines.push(...wsInstructionLines)
+    }
     return lines.join('\n')
   }
 
@@ -705,6 +877,13 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   ctx.on('session/disposed', session => {
     if (session?.id) clearedAtBySession.delete(session.id)
     revokeSessionGrants(session)
+  })
+  ctx.on('workspace/session-deleted', request => {
+    const ids = (Array.isArray(request?.sessionIds) ? request.sessionIds : []).filter(id => typeof id === 'string' && id)
+    for (const sid of ids) {
+      clearedAtBySession.delete(sid)
+      void executeOp({ action: 'clear' }, sid).catch(() => {})
+    }
   })
   ctx.on('agent/created', async ({ agent }) => {
     if (agent?.session) await prepareSession(agent.session)

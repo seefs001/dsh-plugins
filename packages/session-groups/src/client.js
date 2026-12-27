@@ -194,9 +194,10 @@ window.__ModuleLoader__.load({
     }
 
     const COLLAPSED_KEY = 'dsh-session-groups.collapsed'
+    const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null)
     function readCollapsed() {
       try {
-        const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
+        const raw = JSON.parse(prefStore()?.getItem(COLLAPSED_KEY) ?? '[]')
         return new Set(Array.isArray(raw) ? raw.filter(x => typeof x === 'string') : [])
       } catch { return new Set() }
     }
@@ -213,7 +214,7 @@ window.__ModuleLoader__.load({
         view: () => view,
         setView(patch) {
           view = { ...view, ...patch }
-          if (patch.collapsed) { try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...patch.collapsed])) } catch {} }
+          if (patch.collapsed) { try { prefStore()?.setItem(COLLAPSED_KEY, JSON.stringify([...patch.collapsed])) } catch {} }
           state = { ...state }
           emit()
         },
@@ -332,7 +333,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'contextMenus', 'layout', 'uiSession', 'uiSession.sessionStatus'],
+      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'contextMenus', 'layout', 'uiSession', 'uiSession:sessionStatus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'session-groups: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'session-groups: zh')
@@ -643,9 +644,50 @@ window.__ModuleLoader__.load({
             task.stageName ? h('span', { className: 'sg-task-stage' }, task.stageName) : null))
         }
 
+        const EMPTY_SEARCH_HITS = new Map()
+        function useSessionContentSearch(rawQuery, { archived = 'exclude', delayMs = 200 } = {}) {
+          const [hits, setHits] = React.useState(EMPTY_SEARCH_HITS)
+          const q = typeof rawQuery === 'string' ? rawQuery.trim() : ''
+          React.useEffect(() => {
+            if (!q || typeof ctx.sessions?.searchStream !== 'function') {
+              setHits(EMPTY_SEARCH_HITS)
+              return undefined
+            }
+            const controller = new AbortController()
+            const timer = setTimeout(() => {
+              void (async () => {
+                const collected = new Map()
+                try {
+                  for await (const frame of ctx.sessions.searchStream({ query: q, archived }, controller.signal)) {
+                    if (controller.signal.aborted) return
+                    if (frame?.type === 'matches' && Array.isArray(frame.items)) {
+                      let changed = false
+                      for (const item of frame.items) {
+                        if (typeof item?.sessionId !== 'string' || !item.sessionId) continue
+                        if (!collected.has(item.sessionId)) {
+                          collected.set(item.sessionId, typeof item.snippet === 'string' ? item.snippet : '')
+                          changed = true
+                        }
+                      }
+                      if (changed) setHits(new Map(collected))
+                    }
+                  }
+                  if (!controller.signal.aborted && collected.size === 0) setHits(EMPTY_SEARCH_HITS)
+                } catch {}
+              })()
+            }, delayMs)
+            return () => {
+              clearTimeout(timer)
+              controller.abort()
+            }
+          }, [q, archived, delayMs])
+          return q ? hits : EMPTY_SEARCH_HITS
+        }
+
         function useMemberFilters(ids, list, statuses, taskBySession, pinned) {
           const [filter, setFilter] = React.useState('all')
           const [query, setQuery] = React.useState('')
+          const contentHits = useSessionContentSearch(query, { archived: 'exclude' })
           const waiting = id => Boolean(pendingKindOf(statuses.get(id)))
           const running = id => Boolean(statuses.get(id)?.running ?? list.byId[id]?.running)
           const failed = id => isFailedSession(statuses.get(id), taskBySession?.get(id))
@@ -663,6 +705,7 @@ window.__ModuleLoader__.load({
           const filtered = ids.filter(id => {
             if (test && !test(id)) return false
             if (!q) return true
+            if (contentHits.has(id)) return true
             const s = list.byId[id]
             return `${s?.displayTitle ?? ''} ${s?.title ?? ''} ${dirName(s?.cwd)} ${id}`.toLowerCase().includes(q)
           })
@@ -672,7 +715,7 @@ window.__ModuleLoader__.load({
               onClick: () => setFilter(filter === key ? 'all' : key),
             }, label, h('span', { className: 'sg-chip-n' }, n)))) : null
           const reset = () => { setQuery(''); setFilter('all') }
-          return { query, setQuery, reset, controls, filtered, waitingCount, runningCount, hasFilters: Boolean(q) || filter !== 'all' }
+          return { query, setQuery, reset, controls, filtered, contentHits, waitingCount, runningCount, hasFilters: Boolean(q) || filter !== 'all' }
         }
         const EMPTY_STATUS_MAP = new Map()
         const subscribeLocale = fn => ctx.locale.subscribe(fn)
@@ -1011,7 +1054,7 @@ window.__ModuleLoader__.load({
             ctx, store, t, tf, op, addMany, connect, fetchSmart, postSmartOp, applyGroups,
             isSmartGroup, orderedMembers, dirName, relativeTime, countLabel, pendingKindOf,
             isFailedSession, statusDot, statusTag, TaskLink, sessionTitle, useMemberFilters, removeWithUndo, groupMenuItems, hasType,
-            useLocale, useGroups, useSmart, useSmartMod, useSessions, useSessionStatuses,
+            useLocale, useGroups, useSmart, useSmartMod, useSessions, useSessionStatuses, useSessionContentSearch,
             useTaskBySession, useDocumentDragging, useSessionDrop, useRangeSelect,
             GroupName, IconGroups, IconUngroup, GROUP_MIME, UNGROUPED_KEY,
           })
@@ -1100,26 +1143,13 @@ window.__ModuleLoader__.load({
         }
 
         function GroupMatches({ query, groups, byId }) {
-          const [contentIds, setContentIds] = React.useState(null)
-          React.useEffect(() => {
-            if (typeof ctx.sessions.search !== 'function') return undefined
-            const controller = new AbortController()
-            const timer = setTimeout(async () => {
-              try {
-                const result = await ctx.sessions.search(query, controller.signal)
-                if (!controller.signal.aborted && result.ok && Array.isArray(result.value?.items)) {
-                  setContentIds(new Set(result.value.items.map(item => item.sessionId)))
-                }
-              } catch {}
-            }, 300)
-            return () => { clearTimeout(timer); controller.abort() }
-          }, [query])
+          const contentHits = useSessionContentSearch(query, { archived: 'include', delayMs: 200 })
           const q = query.toLowerCase()
           const matches = groups.flatMap(group => group.sessionIds.flatMap(id => {
             const s = byId[id]
             if (!s || s.origin === 'subagent') return []
             const title = sessionTitle(s, id)
-            if (!contentIds?.has(id) && !title.toLowerCase().includes(q)) return []
+            if (!contentHits.has(id) && !title.toLowerCase().includes(q)) return []
             return [{ id, title, name: group.name, updatedAt: s.updatedAt ?? 0 }]
           })).toSorted((a, b) => b.updatedAt - a.updatedAt)
           if (!matches.length) return null

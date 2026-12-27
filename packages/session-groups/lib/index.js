@@ -512,6 +512,12 @@ export function apply(ctx, config) {
   })
   ready.catch(error => ctx.logger?.warn?.(`session-groups: cannot open storage: ${error?.message ?? error}`))
 
+  ctx.on('workspace/session-deleted', request => {
+    const ids = (Array.isArray(request?.sessionIds) ? request.sessionIds : []).filter(id => typeof id === 'string' && id.trim())
+    if (ids.length === 0 || closed) return
+    void run({ action: 'remove_many', sessionIds: ids }).catch(() => {})
+  })
+
   const buildSmartSnapshot = async (force = false) => {
     await tail
     const domain = await ready

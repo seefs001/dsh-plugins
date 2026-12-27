@@ -526,6 +526,24 @@ export function createFacetCollector(ctx, dshFsBus) {
     }))
 
     const lookupExtraDirs = globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY]
+    const wsReg = ctx.get?.('workspaceRegistry')
+    const wsDirsBySession = new Map()
+    if (typeof wsReg?.environments?.get === 'function' && typeof wsReg.list === 'function') {
+      try {
+        for (const ws of wsReg.list() ?? []) {
+          const env = ws?.defaultEnvironmentId ? wsReg.environments.get(ws.defaultEnvironmentId) : null
+          const resources = Array.isArray(env?.resources) ? env.resources : []
+          if (resources.length <= 1 || !Array.isArray(ws?.sessionIds)) continue
+          const allDirs = resources
+            .filter(r => (!r?.kind || r.kind === 'dir') && typeof r?.path === 'string' && r.path)
+            .map(r => r.path)
+          if (allDirs.length <= 1) continue
+          for (const sid of ws.sessionIds) {
+            if (typeof sid === 'string' && sid) wsDirsBySession.set(sid, allDirs)
+          }
+        }
+      } catch {}
+    }
     const repoNames = new Set()
     const presetNames = new Set()
     const facetsBySession = {}
@@ -548,17 +566,23 @@ export function createFacetCollector(ctx, dshFsBus) {
       if (repo) repoNames.add(repo)
 
       const extraRepos = []
+      const pushExtraDir = d => {
+        if (typeof d !== 'string' || !d || d === cwd) return
+        const name = basename(d)
+        if (name && name !== repo && !extraRepos.includes(name)) {
+          extraRepos.push(name)
+          repoNames.add(name)
+        }
+      }
+      const wsDirs = wsDirsBySession.get(sid)
+      if (Array.isArray(wsDirs)) {
+        for (const d of wsDirs) pushExtraDir(d)
+      }
       if (typeof lookupExtraDirs === 'function') {
         try {
           const dirs = lookupExtraDirs(sid)
           if (Array.isArray(dirs)) {
-            for (const d of dirs) {
-              const name = basename(d)
-              if (name && name !== repo && !extraRepos.includes(name)) {
-                extraRepos.push(name)
-                repoNames.add(name)
-              }
-            }
+            for (const d of dirs) pushExtraDir(d)
           }
         } catch {}
       }

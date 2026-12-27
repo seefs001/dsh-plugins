@@ -57,12 +57,13 @@ description: 检查并一步清理失效工作区、遗留后台任务与干净�
 
 ## 多项目挂载、`session_projects` 与 DSH-FS 只读视图
 
-- **多项目会话（Multi-Project）**：在新会话顶部或对话输入框左侧点击多项目图标，为当前会话挂载附加项目目录（最多 16 个）。可勾选已保存的工作区或手填绝对路径。宿主提供目录选择器时，还可点击 **选择目录**，在系统窗口或网页中选取目录。挂载后自动注入多仓上下文（含各目录 `AGENTS.md` / `CLAUDE.md` 路径提示）。只有宿主提供 `sandboxPolicy.registerWritableRoot` 时，挂载才能扩展 `workspace-write` 的可写范围。
-- **保留提权工具 `session_projects`**：在 DSH-FS v2 中保留默认可用，供 Agent 查询或请求挂载/移除附加项目目录。为防止绕过沙箱边界，新增跨仓可写根只能通过 `session_projects`（受宿主权限策略审批）或界面操作完成，绝不允许通过修改磁盘文件隐式提权。
+- **与宿主「编辑工作区」多目录协同**：DSH 0.4+ 原生支持在「编辑工作区」中配置工作区级常驻多目录（对工作区全部会话生效，下一轮生效）。弹窗会自动只读展示这些工作区目录并提供一键跳转 **编辑工作区**，避免重复挂载或重复注入路径上下文，同时将其聚合暴露给 ACP 工作台、GitHub 面板、自动审查规则引擎与会话分组，并对含 `AGENTS.md` / `CLAUDE.md` 的目录附注文件路径提示（按需读取，不自动塞入全文）。
+- **会话级临时挂载（Multi-Project）**：在新会话顶部或对话输入框左侧点击多项目图标，为**当前会话**临时挂载附加项目目录（最多 16 个，不影响同工作区其他会话且当前轮立即生效）。可勾选已保存的工作区（已由工作区提供的目录自动去重）或手填绝对路径；宿主提供目录选择器时，还可点击 **选择目录**。只有宿主提供 `sandboxPolicy.registerWritableRoot` 时，会话级挂载才能扩展 `workspace-write` 的可写范围。
+- **保留提权工具 `session_projects`**：在 DSH-FS v2 中保留默认可用，供 Agent 查询工作区与会话附加目录，或请求挂载/移除会话级附加项目目录。为防止绕过沙箱边界，新增跨仓可写根只能通过 `session_projects`（受宿主权限策略审批）或界面操作完成，绝不允许通过修改磁盘文件隐式提权。
 - **DSH-FS 只读投影（绝不注册可写根，Host 只写不读）**：
-  - `~/.dsh/run/<sessionId>/view/workspaces/mounts.json`：当前会话已挂载的附加项目目录只读快照。
+  - `~/.dsh/run/<sessionId>/view/workspaces/mounts.json`：当前会话生效的附加项目目录只读快照（汇总工作区目录 `source: "workspace"` 与会话级挂载 `source: "session"`）。
   - `~/.dsh/run/<sessionId>/view/workspaces/inventory.json` 与 `~/.dsh/ro/workspaces/inventory.json`：最近一次清理巡检（`cleanup-scan`）生成的只读快照。
-- 多项目挂载记录持久化保存在 Host `workspace_manager_projects` storage domain。
+- 会话级多项目挂载记录持久化保存在 Host `workspace_manager_projects` storage domain。
 
 <Callout type="warn" title="确认外接磁盘或网络卷已挂载">
 未挂载的外接磁盘或网络目录在检查时会显示为「目录不存在」，批量清理前请在确认弹窗中核对路径。
