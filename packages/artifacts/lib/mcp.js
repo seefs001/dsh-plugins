@@ -79,11 +79,12 @@ export function connect(ctx, origin, { onSubmitted } = {}) {
   })
 
   const toolName = name => 'mcp__' + server + '__' + name
+  const hasTool = name => Boolean(ctx.tools.get(toolName(name)))
   const managedEntry = () => ctx.get('mcpManager')?.list?.()?.find(row => row.name === server) ?? null
   const connected = () => {
     const entry = managedEntry()
     if (entry?.status?.state === 'connected') return true
-    return Boolean(ctx.tools.get(toolName('entity_query')))
+    return hasTool('entity_query') || hasTool('template_catalog')
   }
   const status = () => {
     const entry = managedEntry()
@@ -105,8 +106,42 @@ export function connect(ctx, origin, { onSubmitted } = {}) {
     }
   }
 
+  const templateListeners = new Set()
+  const notifyTemplatesChanged = () => {
+    for (const listener of templateListeners) {
+      try { listener() } catch {}
+    }
+  }
+  const connectionKey = entryStatus => {
+    if (entryStatus?.state !== 'connected') return 'disconnected'
+    return `connected:${entryStatus.connectedAt ?? ''}:${entryStatus.toolCount ?? ''}`
+  }
+  let lastConnectionKey = connectionKey(managedEntry()?.status)
+  let lastHasTemplateCatalog = hasTool('template_catalog')
+
+  ctx.on('mcp-manager/status', (name, nextStatus) => {
+    if (name !== server) return
+    const nextKey = connectionKey(nextStatus)
+    if (nextKey === lastConnectionKey) return
+    lastConnectionKey = nextKey
+    lastHasTemplateCatalog = hasTool('template_catalog')
+    notifyTemplatesChanged()
+  })
+
+  ctx.on('tools/change', () => {
+    const nextHasCatalog = hasTool('template_catalog')
+    if (nextHasCatalog === lastHasTemplateCatalog) return
+    lastHasTemplateCatalog = nextHasCatalog
+    notifyTemplatesChanged()
+  })
+
   ctx.on('tools/result', (exec, result) => {
-    if (result.isError || exec.name !== toolName('review_dispatch') || exec.arguments?.action !== 'submit') return
+    if (result.isError) return
+    if (exec.name === toolName('template_manage')) {
+      notifyTemplatesChanged()
+      return
+    }
+    if (exec.name !== toolName('review_dispatch') || exec.arguments?.action !== 'submit') return
     let review
     try { review = unpack(result) } catch { return }
     const { spaceId, txId, rev, submission } = review
@@ -118,6 +153,12 @@ export function connect(ctx, origin, { onSubmitted } = {}) {
     if (typeof onSubmitted === 'function') void Promise.resolve(onSubmitted(event)).catch(() => {})
     ctx.emit('artifacts/submitted', event)
   }, { global: true })
+
+  const onTemplatesChanged = listener => {
+    if (typeof listener !== 'function') return () => {}
+    templateListeners.add(listener)
+    return () => { templateListeners.delete(listener) }
+  }
 
   async function call(name, args, signal, parent) {
     const agent = parent?.agent
@@ -135,9 +176,9 @@ export function connect(ctx, origin, { onSubmitted } = {}) {
       return batch.results[0].result
     }
     const result = agent ? await ctx.agents.withInitiator(agent, run) : await run()
-    if (result.isError) throw new Error(name + ': ' + (result.content.find(b => b.type === 'text')?.text || 'MCP call failed'))
+    if (result.isError) throw new Error(name + ': ' + (result.content?.find(b => b.type === 'text')?.text || 'MCP call failed'))
     return unpack(result)
   }
 
-  return { connected, status, call }
+  return { connected, status, hasTool, call, onTemplatesChanged }
 }

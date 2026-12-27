@@ -34,7 +34,7 @@ export SEEFS_ARTIFACTS_URL=http://127.0.0.1:3180
 
 试试“把当前项目的任务做成可筛选的仪表盘，交付到这里，先不要发布”。继续说“把刚才那张图按状态分组”，助手可从交付记录找回 ID，修改原作品。
 
-- Agent 本地仅随包提供 DSH 宿主入口 [artifacts-dsh](skills/artifacts-dsh/SKILL.md)；五份 Foldwork 官方创作 Skill（`artifacts-canvas`、`artifacts-feedback`、`artifacts-live`、`artifacts-memorial`、`artifacts-notebook`）直接从所连 Foldwork 服务端的 `/skills/index.json`（及 MCP `skill_guide` / `foldwork://skills/...`）按需渐进加载，不再在插件包内维护冗余副本。MCP 服务端提供实际工具清单。CLI 使用原生命令和工作副本。
+- Agent 本地仅随包提供 DSH 宿主入口 [artifacts-dsh](skills/artifacts-dsh/SKILL.md)；Foldwork 官方静态创作 Skill（`artifacts-canvas`、`artifacts-feedback`、`artifacts-live`、`artifacts-memorial`、`artifacts-notebook` 及模版元技能 `artifacts-templates`）经 `foldwork-remote` 直接从所连 Foldwork 服务端的 `/skills/index.json`（及 MCP `skill_guide` / `foldwork://skills/...`）按需渐进加载，不再在插件包内维护冗余副本。当 `seefs_artifacts` MCP 已鉴权连接且服务端支持 `template_catalog` 时，插件还会经 `foldwork-templates` 通过鉴权 MCP 通道将勾选暴露为 Skill 的模版动态懒加载为 `/tpl-<slug>`，并在连接就绪或调用 `template_manage` 后自动热刷新；未连接、未鉴权或连接旧版服务端时静默降级为空列表，不影响既有技能。若宿主不支持 `skills.registerProvider`，仍保留本地 `artifacts-dsh`，可通过 MCP `skill_guide` / `template_catalog` 按需读取。MCP 服务端提供实际工具清单。CLI 使用原生命令和工作副本。
 - 保存并核实后调用 `artifact_present({id,title,rev,mode:"compact",sources:["project.tasks"]})`。还可指定 `entityId` 定位卡片或 `taskId` 关联同项目的任务板任务。交付只记录引用，不创建、批准或发布作品，不从命令输出自动猜测作品 ID。带正整数 `rev` 的交付卡默认打开只读交付版，可对比改动。先切换到实时最新版再修改或连接数据，返回交付版会断开授权。未指定版本时打开实时作品。`/artifact` 支持本站 `/a/作品ID?revision=2` 链接。需要支持固定版本的 Foldwork 服务。
 - `artifact_context({scope:"session"})` 返回当前目录下本会话最近交付的不同作品，最多 40 件。`scope:"project"` 扩大到同一目录的会话。DSH 存储域最多保留 2000 条按站点、目录、会话、轮次和作品区分的记录。记录包括标题、版本、ID、时间、展示方式、数据请求键，不含正文、令牌、文件内容或授权。
 - 支持轮次插槽时，在回答下以卡片网格查看本轮交付（超过 4 件自动折叠）；支持右栏时可并排查看并自动更新标签标题，否则在主面板打开，并在查看器中一键在右栏与主面板之间切换。历史加载不抢焦点。
@@ -45,4 +45,4 @@ export SEEFS_ARTIFACTS_URL=http://127.0.0.1:3180
 
 - 数据键、文件名和类型见[宿主数据](skills/artifacts-dsh/references/host-data.md)。本机文件只读你选中的文件，每个最多 512 KiB，每个请求最多 12 份。通配符不会扫描目录。持续同步只在查看器可见时刷新；不支持文件句柄的浏览器只能分享文件快照。Git 和日程依赖对应 DSH 服务，GitHub 读取当前仓库面板摘要，参谋统计是全局数据。
 - 面板跳转使用 `getPanelNavBus().navigate('artifacts', {artifactId, sessionId})`。作品 ID 为裸 ID，不接受外站跳转。参谋和事件路由通过宿主桥接调用官方 MCP，送审成功后产生 `artifacts/submitted`。CLI 在宿主外的送审不会自动通知 DSH。
-- 查看器中的 Embed SDK 与会话动作取自 Foldwork 的 `apps/web/public/embed/sdk.js` 和 `integrations/dsh/client.js`；官方创作 Skills 直接从 Foldwork 服务端 `/skills/` 与 MCP `skill_guide` 实时按需拉取，插件包内不再重复存储。升级时仅需同步 SDK 与会话动作，保留 DSH 模块格式、可取消的权限确认与来源校验。不要将远端脚本加载到 DSH 主页面。
+- 查看器中的 Embed SDK 与会话动作取自 Foldwork 的 `apps/web/public/embed/sdk.js` 和 `integrations/dsh/client.js`；官方静态创作 Skills 直接从 Foldwork 服务端 `/skills/` 与 MCP `skill_guide` 实时按需拉取，用户/工作区模版 Skills 严格经鉴权 MCP `template_catalog` 按需懒加载（绝不走无鉴权 `/skills/*`），插件包内不再重复存储。升级时仅需同步 SDK 与会话动作，保留 DSH 模块格式、可取消的权限确认与来源校验。不要将远端脚本加载到 DSH 主页面。

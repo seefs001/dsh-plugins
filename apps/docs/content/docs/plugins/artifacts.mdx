@@ -42,6 +42,6 @@ description: 用 Foldwork 的 MCP、Skills 或 CLI 创建作品，在会话中�
 
 ## 让助手使用官方工具
 
-插件注册五个官方创作 Skill 和 `artifacts-dsh` 交付指引。Agent 对在线作品使用官方 MCP。编辑本地项目时也可以用官方 CLI 的 `pull`、`check`、`diff` 和 `push`。保存后通过 DSH 的 `artifact_present` 交付，使用 `artifact_context` 找回关联。只有提交交付才记入 DSH，不会监视终端输出。
+插件本地随包注册 `artifacts-dsh` 交付指引，并通过远端 Skill Provider 按需从所连 Foldwork 服务端加载官方静态创作 Skill（含 `artifacts-templates` 模版元技能）。当 `seefs_artifacts` MCP 已鉴权连接且服务端支持 `template_catalog` 时，勾选暴露为 Skill 的常用模版还会经鉴权 MCP 通道动态懒加载为 `/tpl-<slug>`（支持连接就绪与 `template_manage` 更新后的热刷新，不经无鉴权 `/skills/*` 暴露私有模版）；未连接、连接旧版服务端或宿主不支持 `skills.registerProvider` 时自动静默降级，仍可通过 MCP `skill_guide` / `template_catalog` 与 `artifact_mutate(fromTemplate)` 按需调用。Agent 对在线作品使用官方 MCP。编辑本地项目时也可以用官方 CLI 的 `pull`、`check`、`diff` 和 `push`。保存后通过 DSH 的 `artifact_present` 交付，使用 `artifact_context` 找回关联。只有提交交付才记入 DSH，不会监视终端输出。
 
 作品正文、素材和审阅记录由 Foldwork 保存。DSH 只保留交付引用、标题、版本、数据请求键和关联信息，不会迁移旧奏折或画布数据。

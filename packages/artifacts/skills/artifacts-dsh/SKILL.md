@@ -19,11 +19,14 @@ description: 在 DSH 创建或交付可独立阅读、编辑、批注或运行�
 
 | 用户意图 | 加载的单一 Skill |
 | --- | --- |
+| 按固定格式/模版套写、查模版或沉淀新模版 | 优先命中对应的 `/tpl-<slug>`（已暴露为 Skill 的高频模版）；否则加载 `artifacts-templates`，经 `template_catalog`（`list`/`inspect`）读取契约并用 `artifact_mutate({fromTemplate})` 克隆填槽与校验，沉淀或更新模版用 `template_manage` |
 | 处理派发、图片锚点、批注或建议 | `artifacts-feedback`（模式决定能否改稿） |
 | 查工作区原文、带出处整理 | `artifacts-notebook` |
 | 组织计划、架构图、子画布、方案、数据概览或界面草图 | `artifacts-canvas`（文档内架构/版图优先 `subcanvasInsert` 原生子画布） |
 | 写报告、提案、送审或查批复 | `artifacts-memorial` |
 | 原生元素不足，需要计算、联动、实时订阅或明确要应用 | `artifacts-live` |
+
+已勾选 `exposeAsSkill` 的用户/工作区/公开模版会在 `seefs_artifacts` MCP 鉴权连接后动态映射为 `/tpl-<slug>`，按需懒加载轻量契约并附 `baseSkill` 指针（需补充基础创作规范时再加载对应 `baseSkill`）；调用 `template_manage` 更新模版后目录自动刷新。未连接或连接旧版服务端时直接回退至上方常规创作 Skill。
 
 有本地源文件或需连续改稿，优先读[官方 CLI](references/cli.md)。实体编排、查资料、批注、派发和评审用官方 MCP，遵循 `skill_guide({skill:"artifacts-canvas",reference:"authoring.md"})` 的共用读写协议。一次逻辑写入只走一个入口。需连接项目或文件时，编写应用前读[宿主数据](references/host-data.md)。
 
