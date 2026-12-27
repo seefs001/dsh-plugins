@@ -7,6 +7,7 @@ import { getDshFsBus, getDshHomeDir } from './dsh-fs.js'
 
 export const name = 'acp-workbench'
 export const inject = ['storageDomain', 'subprocess', 'webServer', 'connection', 'llm', 'agents', 'sessions', 'subagents', 'attachments']
+export const ACP_WORKBENCH_BRIDGE_KEY = Symbol.for('dsh-plugins.acp-workbench.v1')
 const BASE = '/acp-workbench'
 const SSE_COALESCE_MS = 250
 const USER_ONLY = new Set(['provider-save', 'provider-remove', 'diagnose', 'models', 'discover', 'usage', 'auth-login', 'auth-logout', 'respond', 'configure', 'native-stop', 'native-detach', 'native-task-stop', 'native-task-dismiss', 'native-steer', 'native-reset', 'native-connect', 'native-discover', 'native-adopt', 'native-fork', 'native-command', 'native-set-option', 'native-set-context-policy'])
@@ -134,14 +135,25 @@ export async function apply(ctx, config = {}) {
     spawnEnvFor: () => bridge.native?.spawnEnv?.(),
     hostBridgePromptFor: (session, adapter) => bridge.native?.hostBridgePromptFor(session, adapter) ?? '',
     onInteractionOpen: payload => {
-      ctx.emit('acp-workbench/interaction-open', payload)
-      bridge.native?.scheduleAgentViewForSessionId(payload?.dshSessionId)
-      changed(payload?.session?.id, payload?.dshSessionId, { workbench: true, immediate: true })
+      const dshSessionId = payload?.dshSessionId ?? payload?.session?.native?.sessionId ?? null
+      const enriched = dshSessionId && !payload?.dshSessionId ? { ...payload, dshSessionId } : payload
+      ctx.emit('acp-workbench/interaction-open', enriched)
+      bridge.native?.scheduleAgentViewForSessionId(dshSessionId)
+      changed(payload?.session?.id, dshSessionId, { workbench: true, immediate: true })
     },
     onInteractionClose: payload => {
-      ctx.emit('acp-workbench/interaction-close', payload)
-      bridge.native?.scheduleAgentViewForSessionId(payload?.dshSessionId)
-      changed(payload?.session?.id, payload?.dshSessionId, { workbench: true, immediate: true })
+      const dshSessionId = payload?.dshSessionId ?? payload?.session?.native?.sessionId ?? null
+      const enriched = dshSessionId && !payload?.dshSessionId ? { ...payload, dshSessionId } : payload
+      ctx.emit('acp-workbench/interaction-close', enriched)
+      bridge.native?.scheduleAgentViewForSessionId(dshSessionId)
+      changed(payload?.session?.id, dshSessionId, { workbench: true, immediate: true })
+    },
+    onBackgroundTaskSettled: payload => {
+      const dshSessionId = payload?.dshSessionId ?? payload?.session?.native?.sessionId ?? null
+      const enriched = dshSessionId && !payload?.dshSessionId ? { ...payload, dshSessionId } : payload
+      ctx.emit('acp-workbench/background-task-settled', enriched)
+      bridge.native?.scheduleAgentViewForSessionId(dshSessionId)
+      changed(payload?.session?.id, dshSessionId, { workbench: true })
     },
     chunkRetentionDays: config.chunkRetentionDays,
     archivedChunkRetentionDays: config.archivedChunkRetentionDays,
@@ -159,6 +171,24 @@ export async function apply(ctx, config = {}) {
   })
   ctx.effect(() => () => { unregisterDshFsMount() }, 'acp-workbench: dsh-fs mount')
   try { await manager.initialize(); await native.initialize() } catch (error) { unregisterDshFsMount(); await native.close(); await manager.close(); throw error }
+
+  const acpWorkbenchBridge = Object.freeze({
+    version: 1,
+    listProviders: opts => native.bridgeListProviders(opts),
+    resolveEngine: opts => native.bridgeResolveEngine(opts),
+    prepareSession: opts => native.bridgePrepareSession(opts),
+    clearPreparedSession: opts => native.bridgeClearPreparedSession(opts),
+    getSessionDiagnostics: sessionId => native.bridgeGetSessionDiagnostics(sessionId),
+    steerSession: opts => native.bridgeSteerSession(opts),
+    stopSession: opts => native.bridgeStopSession(opts),
+    listPendingInteractions: opts => native.bridgeListPendingInteractions(opts),
+  })
+  globalThis[ACP_WORKBENCH_BRIDGE_KEY] = acpWorkbenchBridge
+  ctx.effect(() => () => {
+    if (globalThis[ACP_WORKBENCH_BRIDGE_KEY] === acpWorkbenchBridge) {
+      delete globalThis[ACP_WORKBENCH_BRIDGE_KEY]
+    }
+  }, 'acp-workbench: bridge service')
 
   const admit = (res, peer) => {
     if (peer === undefined) { res.statusCode = 401; res.end(); return null }
@@ -252,6 +282,9 @@ export async function apply(ctx, config = {}) {
   })
 
   ctx.effect(() => async () => {
+    if (globalThis[ACP_WORKBENCH_BRIDGE_KEY] === acpWorkbenchBridge) {
+      delete globalThis[ACP_WORKBENCH_BRIDGE_KEY]
+    }
     if (closed) return
     closed = true
     clearTimeout(changeTimer)

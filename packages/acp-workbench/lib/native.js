@@ -51,6 +51,19 @@ import {
 const MAX_FILE_LINK_BUFFER = 2048
 const MAX_NATIVE_RUNS = 64
 
+function interactionTitleOf(interaction) {
+  const params = interaction?.params
+  const raw = params?.toolCall?.title
+    ?? params?.title
+    ?? params?.message
+    ?? params?.question
+    ?? params?.prompt
+    ?? (Array.isArray(params?.questions) ? params.questions[0]?.question : null)
+    ?? interaction?.kind
+    ?? ''
+  return typeof raw === 'string' ? raw.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200) : ''
+}
+
 function hasControlChar(text) {
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i)
@@ -4906,6 +4919,297 @@ export class NativeAcp {
       throw error
     }
     yield* turn.streamStep(options)
+  }
+
+  bridgeListProviders({ includeModels = false } = {}) {
+    return [...this.manager.store.providers.values()].map(provider => {
+      const rawModes = this.modesFor(provider, null, false)
+      const allModes = withBypassMode(rawModes)
+      const modes = (allModes?.options ?? []).map(m => ({
+        id: m.value,
+        name: cleanLabel(m.name ?? m.value) || m.value,
+        isBypass: isBypassModeId(m.value),
+      }))
+      const configuredDefault = typeof provider.defaults?.mode === 'string' && provider.defaults.mode.trim()
+        ? provider.defaults.mode.trim()
+        : null
+      const defaultMode = configuredDefault
+        ?? rawModes?.currentModeId
+        ?? modes.find(m => !m.isBypass)?.id
+        ?? modes[0]?.id
+        ?? null
+      return {
+        id: provider.id,
+        route: this.route(provider.id),
+        label: provider.label,
+        command: typeof provider.command === 'string' ? provider.command : '',
+        steering: Boolean(provider.advertised?.meta?.steering),
+        modes,
+        defaultMode,
+        ...(includeModels === true
+          ? {
+              models: visibleModels(provider).slice(0, 40).map(m => ({
+                id: m.id,
+                name: m.name ?? m.id,
+                ...(m.efforts?.length ? { reasoningEfforts: m.efforts.map(e => e.value ?? e) } : {}),
+              })),
+            }
+          : {}),
+      }
+    })
+  }
+
+  bridgeResolveEngine({ engine, model, reasoningEffort, modeId } = {}) {
+    const rawEngine = typeof engine === 'string' ? engine.trim() : ''
+    if (!rawEngine) {
+      return { ok: false, code: 'unknown_engine', message: 'Engine identifier is required' }
+    }
+    const lower = rawEngine.toLowerCase()
+    const stripped = lower.startsWith(ACP_ROUTE_PREFIX) ? lower.slice(ACP_ROUTE_PREFIX.length) : lower
+    const providers = [...this.manager.store.providers.values()]
+    const provider = providers.find(p =>
+      p.id.toLowerCase() === lower
+      || p.id.toLowerCase() === stripped
+      || this.route(p.id).toLowerCase() === lower,
+    ) ?? providers.find(p => cleanLabel(p.label).toLowerCase() === lower) ?? null
+    if (!provider) {
+      return { ok: false, code: 'unknown_engine', message: `Unknown ACP engine "${rawEngine}"` }
+    }
+    const cleanModel = typeof model === 'string' && model.trim() ? model.trim() : DEFAULT_MODEL
+    if (cleanModel !== DEFAULT_MODEL) {
+      const facts = modelDetails(provider, cleanModel)
+      const known = visibleModels(provider).some(item => item.id === cleanModel)
+        || provider.advertised?.models?.some(item => item.id === cleanModel || item.id === facts.id)
+        || provider.models?.some(item => item.id === cleanModel || item.id === facts.id)
+      if (!known) {
+        return {
+          ok: false,
+          code: 'invalid_model',
+          message: `Model "${cleanModel}" is not enabled for ${provider.label}`,
+        }
+      }
+    }
+    const cleanEffort = typeof reasoningEffort === 'string' && reasoningEffort.trim() ? reasoningEffort.trim() : ''
+    if (cleanEffort && cleanModel !== DEFAULT_MODEL) {
+      const facts = modelDetails(provider, cleanModel)
+      const effortList = facts?.efforts ?? []
+      if (effortList.length > 0 && !effortList.some(item => (item?.value ?? item) === cleanEffort)) {
+        return {
+          ok: false,
+          code: 'invalid_model',
+          message: `Reasoning effort "${cleanEffort}" is not supported for ${provider.label}/${cleanModel}`,
+        }
+      }
+    }
+    const cleanMode = typeof modeId === 'string' && modeId.trim() ? modeId.trim() : null
+    const rawModes = this.modesFor(provider, null, false)
+    const allModes = withBypassMode(rawModes)
+    const modeOptions = allModes?.options ?? []
+    let resolvedModeId = null
+    if (cleanMode) {
+      const exactMatch = modeOptions.find(item => item.value === cleanMode)
+        ?? modeOptions.find(item => item.value.toLowerCase() === cleanMode.toLowerCase())
+      if (exactMatch) {
+        resolvedModeId = exactMatch.value
+      } else if (isBypassModeId(cleanMode)) {
+        resolvedModeId = preferredBypassModeId(allModes)
+      } else {
+        return {
+          ok: false,
+          code: 'invalid_mode',
+          message: `Mode "${cleanMode}" is not supported by ${provider.label}`,
+        }
+      }
+    }
+    const route = this.route(provider.id)
+    const bypass = Boolean(resolvedModeId && isBypassModeId(resolvedModeId))
+    return {
+      ok: true,
+      providerId: provider.id,
+      route,
+      label: provider.label,
+      modelSelection: {
+        provider: route,
+        model: cleanModel,
+        ...(cleanEffort ? { reasoningEffort: cleanEffort } : {}),
+      },
+      modeId: resolvedModeId,
+      bypass,
+      steering: Boolean(provider.advertised?.meta?.steering),
+    }
+  }
+
+  async bridgePrepareSession({ sessionId, route, modeId, bypass, options } = {}) {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const cleanRoute = typeof route === 'string' ? route.trim() : ''
+    if (!sid) return { ok: false, code: 'invalid_session', message: 'sessionId is required' }
+    if (!isRoute(cleanRoute)) {
+      return { ok: false, code: 'unknown_engine', message: `Invalid ACP route "${cleanRoute}"` }
+    }
+    const providerId = cleanRoute.slice(ACP_ROUTE_PREFIX.length)
+    if (!this.manager.store.providers.has(providerId)) {
+      return { ok: false, code: 'unknown_engine', message: `Unknown ACP route "${cleanRoute}"` }
+    }
+    let resolvedModeId = null
+    if (typeof modeId === 'string' && modeId.trim()) {
+      const checked = this.bridgeResolveEngine({ engine: providerId, modeId })
+      if (!checked.ok) return { ok: false, code: checked.code, message: checked.message }
+      resolvedModeId = checked.modeId
+    }
+    const effectiveBypass = bypass === true || Boolean(resolvedModeId && isBypassModeId(resolvedModeId))
+    const key = this.preferenceKey(sid, cleanRoute)
+    const hadPrev = this.sessionOptions.has(key)
+    const prevPrefs = hadPrev ? structuredClone(this.sessionOptions.get(key)) : null
+    const binding = this.sessions(sid, false).findLast(s => s.native.route === cleanRoute && !s.native.retired) ?? null
+    const cleanOptions = options && typeof options === 'object' && !Array.isArray(options)
+      ? Object.fromEntries(Object.entries(options).filter(([k, v]) => typeof k === 'string' && typeof v === 'string'))
+      : {}
+    try {
+      await this.savePreferences(sid, cleanRoute, {
+        ...(resolvedModeId ? { mode: resolvedModeId } : {}),
+        ...(effectiveBypass ? { bypass: true } : {}),
+        options: cleanOptions,
+      }, binding)
+      return { ok: true, route: cleanRoute, modeId: resolvedModeId, bypass: effectiveBypass }
+    } catch (error) {
+      if (hadPrev && prevPrefs) this.sessionOptions.set(key, prevPrefs)
+      else this.sessionOptions.delete(key)
+      return {
+        ok: false,
+        code: 'prepare_failed',
+        message: formatErrorMessage(error, 'Failed to prepare ACP session preferences'),
+      }
+    }
+  }
+
+  bridgeClearPreparedSession({ sessionId, route } = {}) {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const cleanRoute = typeof route === 'string' ? route.trim() : ''
+    if (!sid || !cleanRoute) return
+    this.deletePreferences(sid, cleanRoute)
+  }
+
+  bridgeGetSessionDiagnostics(sessionId) {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    if (!sid) return null
+    const bindings = this.sessions(sid, false).filter(s => !s.archived)
+    const binding = bindings.findLast(s => !s.native?.retired) ?? bindings.at(-1) ?? null
+    if (!binding) return null
+    const runtime = this.manager.runtimes.get(binding.id) ?? null
+    const pendingInteractions = []
+    if (runtime && !runtime.closing && !runtime.canceling && runtime.interactions?.size) {
+      for (const item of runtime.interactions.values()) {
+        if (item.responding) continue
+        pendingInteractions.push({
+          id: item.public.id,
+          kind: item.public.kind,
+          title: interactionTitleOf(item.public),
+          createdAt: item.public.createdAt ?? null,
+        })
+      }
+    }
+    const providerRecord = this.manager.store.providers.get(binding.providerId)
+    return {
+      acpSessionId: binding.id,
+      providerId: binding.providerId,
+      route: binding.native?.route ?? this.route(binding.providerId),
+      state: binding.state ?? 'idle',
+      remoteId: binding.remoteId ?? null,
+      cwd: binding.cwd ?? null,
+      steering: Boolean(binding.agentMeta?.steering ?? providerRecord?.advertised?.meta?.steering),
+      activeRunId: runtime && !runtime.closing ? (runtime.turnId ?? null) : null,
+      pendingInteractions,
+      pendingBackgroundWork: this.pendingBackgroundWorkFor(sid),
+      lastError: binding.lastError ?? null,
+      runsCount: Array.isArray(binding.native?.runs) ? binding.native.runs.length : 0,
+    }
+  }
+
+  async bridgeSteerSession({ sessionId, text } = {}) {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const cleanText = typeof text === 'string' ? text.trim() : ''
+    if (!sid || !cleanText) {
+      return { ok: false, delivered: 'not_active', reason: 'sessionId and text are required' }
+    }
+    const active = this.active.get(sid)
+    const agent = this.ctx.agents.get(sid)
+    const selected = agent?.model?.current?.() ?? null
+    const candidates = this.sessions(sid, false).filter(s => !s.native?.retired && !s.archived)
+    const binding = (selected?.provider ? candidates.findLast(s => s.native.route === selected.provider) : null)
+      ?? active?.session
+      ?? candidates.at(-1)
+      ?? null
+    if (!binding) {
+      return { ok: false, delivered: 'not_active', reason: 'No external ACP session bound to this conversation' }
+    }
+    const runtime = this.manager.runtimes.get(binding.id)
+    if (!runtime || runtime.closing || !runtime.turnId || runtime.canceling) {
+      return { ok: false, delivered: 'not_active', reason: 'ACP session has no active turn' }
+    }
+    if (!binding.agentMeta?.steering) {
+      return { ok: false, delivered: 'unsupported', reason: 'Provider does not advertise active-turn steering' }
+    }
+    try {
+      await this.manager.steer(binding, cleanText)
+      return { ok: true, delivered: 'steered' }
+    } catch (error) {
+      const reason = formatErrorMessage(error, 'ACP steering failed')
+      const unsupported = /does not advertise|unsupported/i.test(reason)
+      return { ok: false, delivered: unsupported ? 'unsupported' : 'not_active', reason }
+    }
+  }
+
+  async bridgeStopSession({ sessionId, disconnect = false } = {}) {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    if (!sid) return { ok: false, stopped: false, wasActive: false }
+    const candidates = this.sessions(sid, false).filter(s => !s.native?.retired && !s.archived)
+    let wasActive = this.active.has(sid)
+    let stopped = false
+    for (const binding of candidates) {
+      const runtime = this.manager.runtimes.get(binding.id)
+      const isBindingActive = Boolean(
+        runtime
+        && !runtime.closing
+        && (runtime.turnId || runtime.interactions.size > 0 || binding.state === 'running' || binding.state === 'waiting' || binding.state === 'starting'),
+      )
+      if (isBindingActive) {
+        wasActive = true
+        await this.manager.cancel(binding).catch(() => {})
+        stopped = true
+      }
+      if (disconnect === true && this.manager.runtimes.has(binding.id)) {
+        await this.manager.disconnect(binding, 'cos-stop').catch(() => {})
+        stopped = true
+      }
+    }
+    return { ok: true, stopped: stopped || wasActive, wasActive }
+  }
+
+  bridgeListPendingInteractions({ sessionIds } = {}) {
+    const filter = Array.isArray(sessionIds)
+      ? new Set(sessionIds.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()))
+      : null
+    const out = []
+    for (const [acpSessionId, runtime] of this.manager.runtimes) {
+      if (!runtime || runtime.closing || runtime.canceling || !runtime.interactions?.size) continue
+      const session = this.manager.store.sessions.get(acpSessionId)
+      if (!session || session.archived) continue
+      const dshSessionId = session.native?.sessionId
+      if (!dshSessionId) continue
+      if (filter && !filter.has(dshSessionId)) continue
+      for (const item of runtime.interactions.values()) {
+        if (item.responding) continue
+        out.push({
+          dshSessionId,
+          acpSessionId: session.id,
+          id: item.public.id,
+          kind: item.public.kind,
+          title: interactionTitleOf(item.public),
+          createdAt: item.public.createdAt ?? null,
+        })
+      }
+    }
+    return out
   }
 
   async close() {
