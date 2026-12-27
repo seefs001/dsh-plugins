@@ -51,7 +51,6 @@ const entries: Entry[] = [
   { slug: 'message-edit', category: 'conversation', surface: 'Host + Web', summary: '悬停自己的消息即可就地改写或分叉重发。' },
   { slug: 'ai-mascot', category: 'conversation', surface: 'Web', summary: '右下角可拖拽的 GPT / Claude 小伙伴，跟随当前对话状态活动。', requires: ['可访问外部素材站点'] },
   { slug: 'acp-workbench', category: 'conversation', surface: 'Host + Web', summary: '在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Code 等本机 ACP CLI，或委派可续聊子代理。', requires: ['已安装并登录的本机 ACP CLI'] },
-  { slug: 'mobile-boost', category: 'conversation', surface: 'Web', summary: '在窄屏与触屏设备上用离屏跳过、模糊降级与抽屉过渡止损，缓解切页和点击输入框卡顿。' },
   { slug: 'prompt-optimizer', category: 'tools', surface: 'Host + Web', summary: '在输入框右侧一键优化草稿或选中片段，支持动态读取 /poteto-help、/sharpen 等本机 Skill，发送前流式审阅与 Diff 对比。', requires: ['已配置的模型 provider'] },
   { slug: 'prompt-shortcut', category: 'tools', surface: 'Host + Web', summary: '在 DSH Host 跨浏览器收藏常用话术，支持导入导出与 /snippets，搜索后插入输入框光标处。' },
   { slug: 'cheat-sheet', category: 'tools', surface: 'Host + Web', summary: '输入框常驻技能芯片条、双语增强 / 菜单、工作流配方与草稿建议、本会话技能实时观测及 SKILL.md 资产管理。', requires: ['@deepseek-ai/dsh-storage-domain'] },
