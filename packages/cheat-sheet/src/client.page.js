@@ -292,7 +292,30 @@ window.__ModuleLoader__.load({
         const [error, setError] = React.useState(null)
         const [saving, setSaving] = React.useState(false)
         const pending = React.useRef(false)
+        const fallbackRef = React.useRef(null)
         const close = () => { if (!pending.current) onClose() }
+        const closeRef = React.useRef(close)
+        closeRef.current = close
+
+        React.useEffect(() => {
+          if (prim.Modal || typeof document === 'undefined') return undefined
+          const prevFocus = document.activeElement
+          const modalEl = fallbackRef.current
+          const target = modalEl?.querySelector?.('[data-modal-autofocus]') || modalEl
+          target?.focus?.({ preventScroll: true })
+          const onKey = e => {
+            if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              closeRef.current()
+            }
+          }
+          document.addEventListener('keydown', onKey)
+          return () => {
+            document.removeEventListener('keydown', onKey)
+            if (prevFocus instanceof HTMLElement) prevFocus.focus({ preventScroll: true })
+          }
+        }, [])
 
         const filteredSkills = React.useMemo(() => {
           const q = filter.trim().toLowerCase()
@@ -445,8 +468,13 @@ window.__ModuleLoader__.load({
             onClose: close,
           }, content)
         }
-        return h('div', { className: 'dcs-rm-backdrop', role: 'dialog', 'aria-modal': true },
-          h('div', { className: 'dcs-rm-modal' }, content))
+        return h('div', {
+          className: 'dcs-rm-backdrop',
+          role: 'dialog',
+          'aria-modal': true,
+          onClick: e => { if (e.target === e.currentTarget) close() },
+        },
+        h('div', { className: 'dcs-rm-modal', ref: fallbackRef, tabIndex: -1 }, content))
       }
 
       function Page() {
@@ -805,54 +833,61 @@ window.__ModuleLoader__.load({
         }
 
         const renderLibraryTab = () => h('div', { className: 'dcs-lib-wrap' },
-          h('div', { className: 'dcs-lib-controls' },
-            prim.Input
-              ? h(prim.Input, {
-                className: 'dcs-search',
-                icon: h(Glyph, { Comp: prim.IconSearchOutlineRegular, fallback: '⌕' }),
-                type: 'search',
-                value: query,
-                placeholder: t('searchPlaceholder'),
-                'aria-label': t('searchPlaceholder'),
-                onChange: e => setQuery(e.target.value),
-                onKeyDown: onSearchKey,
-              })
-              : h('input', {
-                type: 'search',
-                className: 'dcs-raw-input dcs-search',
-                value: query,
-                placeholder: t('searchPlaceholder'),
-                onChange: e => setQuery(e.target.value),
-                onKeyDown: onSearchKey,
-              }),
-            h('div', { className: 'dcs-lib-toolbar-row' },
-              h('div', { className: 'dcs-filter-bar' },
-                filterPills.map(([key, labelKey, count]) => h('button', {
-                  key,
-                  type: 'button',
-                  className: `dcs-pill-btn${filter === key ? ' is-active' : ''}`,
-                  'aria-pressed': filter === key,
-                  onClick: () => setFilter(key),
-                }, `${t(labelKey)} `, h('span', { className: 'dcs-pill-num' }, count)))),
-              prim.SegmentedControl
-                ? h(prim.SegmentedControl, {
-                  value: sort,
-                  label: 'sort',
-                  options: sortOptions,
-                  onChange: setSort,
+          !(catalog.error || (skills.length === 0 && !query))
+            ? h('div', { className: 'dcs-lib-controls' },
+              prim.Input
+                ? h(prim.Input, {
+                  className: 'dcs-search',
+                  icon: h(Glyph, { Comp: prim.IconSearchOutlineRegular, fallback: '⌕' }),
+                  type: 'search',
+                  value: query,
+                  placeholder: t('searchPlaceholder'),
+                  'aria-label': t('searchPlaceholder'),
+                  onChange: e => setQuery(e.target.value),
+                  onKeyDown: onSearchKey,
                 })
-                : h('div', { className: 'dcs-sort-row' }, sortOptions.map(o => h('button', {
-                  key: o.value,
-                  type: 'button',
-                  className: `dcs-pill-btn${sort === o.value ? ' is-active' : ''}`,
-                  onClick: () => setSort(o.value),
-                }, o.label))))),
+                : h('input', {
+                  type: 'search',
+                  className: 'dcs-raw-input dcs-search',
+                  value: query,
+                  placeholder: t('searchPlaceholder'),
+                  onChange: e => setQuery(e.target.value),
+                  onKeyDown: onSearchKey,
+                }),
+              h('div', { className: 'dcs-lib-toolbar-row' },
+                h('div', { className: 'dcs-filter-bar' },
+                  filterPills.map(([key, labelKey, count]) => h('button', {
+                    key,
+                    type: 'button',
+                    className: `dcs-pill-btn${filter === key ? ' is-active' : ''}`,
+                    'aria-pressed': filter === key,
+                    onClick: () => setFilter(key),
+                  }, `${t(labelKey)} `, h('span', { className: 'dcs-pill-num' }, count)))),
+                prim.SegmentedControl
+                  ? h(prim.SegmentedControl, {
+                    value: sort,
+                    label: 'sort',
+                    options: sortOptions,
+                    onChange: setSort,
+                  })
+                  : h('div', { className: 'dcs-sort-row' }, sortOptions.map(o => h('button', {
+                    key: o.value,
+                    type: 'button',
+                    className: `dcs-pill-btn${sort === o.value ? ' is-active' : ''}`,
+                    onClick: () => setSort(o.value),
+                  }, o.label)))))
+            : null,
           h('div', { className: 'dcs-pane-scroll dcs-lib-scroll' },
-            filteredLibrary.length === 0
-              ? h('div', { className: 'dcs-empty-box' },
-                h('p', null, t('emptyMatches')),
-                actionBtn({ variant: 'outline', onClick: () => { setFilter('all'); setQuery('') } }, t('resetFilters')))
-              : h('ul', { className: 'dcs-lib-list' },
+            catalog.error
+              ? h('div', { className: 'dcs-empty-box', role: 'alert' },
+                h('p', null, t('catalogUnavailable')))
+              : filteredLibrary.length === 0
+                ? h('div', { className: 'dcs-empty-box' },
+                  h('p', null, t('emptyMatches')),
+                  filter !== 'all' || query
+                    ? actionBtn({ variant: 'outline', onClick: () => { setFilter('all'); setQuery('') } }, t('resetFilters'))
+                    : null)
+                : h('ul', { className: 'dcs-lib-list' },
                 filteredLibrary.map(sk => {
                   const countStr = formatRowCounts(sk)
                   return h('li', {
@@ -1058,15 +1093,13 @@ window.__ModuleLoader__.load({
                 onClick: () => { void runMutate(`dpin:${currentSkill.name}`, { action: 'pin', name: currentSkill.name, pinned: !currentSkill.pinned }) },
               }, t(currentSkill.pinned ? 'actionPinOn' : 'actionPinOff')),
               actionBtn({
-                variant: 'ghost',
-                className: `dcs-icon-btn${currentSkill.muted ? ' is-warn' : ''}`,
-                icon: h(Glyph, { Comp: currentSkill.muted ? prim.IconEyeOutlineRegular : prim.IconEyeOffOutlineRegular, fallback: '⊘', size: 14 }),
+                variant: 'outline',
+                className: `dcs-toggle-btn${currentSkill.muted ? ' is-warn' : ''}`,
+                icon: h(Glyph, { Comp: currentSkill.muted ? prim.IconEyeOutlineRegular : prim.IconEyeOffOutlineRegular, fallback: '⊘', size: 13 }),
                 'aria-pressed': currentSkill.muted,
-                'aria-label': t(currentSkill.muted ? 'actionMuteOn' : 'actionMuteOff'),
-                tip: t(currentSkill.muted ? 'actionMuteOn' : 'actionMuteOff'),
                 disabled: busyKey !== null,
                 onClick: () => { void runMutate(`dmute:${currentSkill.name}`, { action: 'mute', name: currentSkill.name, muted: !currentSkill.muted }) },
-              })),
+              }, t(currentSkill.muted ? 'actionMuteOn' : 'actionMuteOff'))),
             filePath ? h('div', { className: 'dcs-path-bar' },
               h('span', { className: 'dcs-path-txt', title: filePath }, filePath),
               h('div', { className: 'dcs-path-acts' },
@@ -1176,7 +1209,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.page.css': { text: () => `
-.dcs-hub{box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13.5px;line-height:1.5;overflow:hidden}
+.dcs-hub{container-type:inline-size;box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13.5px;line-height:1.5;overflow:hidden}
 .dcs-hub-head{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;padding:14px 24px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 [data-platform=darwin] .dcs-hub-head{padding-top:calc(14px + var(--dsh-frame-top-clearance,0px))}
 .dcs-hub-tabs{display:flex;align-items:center;min-width:0;max-width:100%}
@@ -1196,7 +1229,7 @@ window.__ModuleLoader__.load({
 .dcs-recipe-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
 .dcs-recipe-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13px}
 .dcs-recipe-skills{display:flex;flex-wrap:wrap;gap:4px}
-.dcs-mini-chip{padding:1px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px;cursor:pointer}
+.dcs-mini-chip{display:inline-flex;align-items:center;min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px;line-height:18px;cursor:pointer;box-sizing:border-box}
 .dcs-recipe-prompt{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .dcs-recipe-acts{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:2px}
 .dcs-recipe-manage{display:flex;align-items:center;gap:2px}
@@ -1247,6 +1280,7 @@ window.__ModuleLoader__.load({
 .dcs-detail-stats{margin:6px 0 0;font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .dcs-detail-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px}
 .dcs-toggle-btn.is-active{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 34%,transparent);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary)}
+.dcs-toggle-btn.is-warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 34%,transparent);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dcs-path-bar{display:flex;align-items:center;gap:8px;margin-top:12px;padding:5px 8px 5px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1)}
 .dcs-path-txt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;color:var(--dsw-alias-label-secondary)}
 .dcs-path-acts{flex:none;display:flex;align-items:center;gap:2px}
@@ -1262,7 +1296,7 @@ window.__ModuleLoader__.load({
 .dcs-empty-box{display:flex;flex-direction:column;align-items:center;gap:10px;padding:36px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}
 .dcs-mobile-back.dcs-mobile-back{display:none;margin-bottom:10px}
 .dcs-rm-modal{box-sizing:border-box;width:min(560px,100%);max-width:100%;max-height:100%;padding:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);overflow:hidden}
-.dcs-rm-backdrop{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1)}
+.dcs-rm-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--dsw-alias-bg-mask-1)}
 .dcs-rm-body{display:flex;flex-direction:column;max-height:85dvh}
 .dcs-rm-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 10px}
 .dcs-rm-title{margin:0;font-size:16px;font-weight:600}
@@ -1277,9 +1311,11 @@ window.__ModuleLoader__.load({
 .dcs-rm-err{flex:1;min-width:0;overflow-wrap:anywhere;margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .dcs-rm-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .dcs-hub :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media(hover:hover){.dcs-recipe-card:hover,.dcs-stage-card:hover{border-color:var(--dsw-alias-border-l3)}.dcs-stage-card:hover .dcs-stage-attach{opacity:1}.dcs-lib-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-lib-row:hover .dcs-icon-btn.is-subtle,.dcs-lib-row:focus-within .dcs-icon-btn.is-subtle,.dcs-lib-row.is-selected .dcs-icon-btn.is-subtle{opacity:1}.dcs-pill-btn:hover,.dcs-mini-chip:hover,.dcs-stage-attach:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.dcs-lib-row:focus-within .dcs-icon-btn.is-subtle,.dcs-lib-row.is-selected .dcs-icon-btn.is-subtle{opacity:1}
+@media(hover:hover){.dcs-recipe-card:hover,.dcs-stage-card:hover{border-color:var(--dsw-alias-border-l3)}.dcs-stage-card:hover .dcs-stage-attach{opacity:1}.dcs-lib-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-lib-row:hover .dcs-icon-btn.is-subtle{opacity:1}.dcs-pill-btn:hover,.dcs-mini-chip:hover,.dcs-stage-attach:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 @media(pointer:coarse){.dcs-icon-btn.is-subtle,.dcs-stage-attach{opacity:1}.dcs-pill-btn,.dcs-icon-btn.dcs-icon-btn,.dcs-stage-attach{min-height:36px;min-width:36px}.dcs-raw-input,.dcs-rm-textarea,.dcs-hub input{font-size:16px}}
-@media(max-width:768px){.dcs-rm-modal-root{padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px))}.dcs-hub-head{padding:12px 14px;gap:10px 12px}.dcs-hub-title{order:1}.dcs-hub-head-acts{order:2;margin-left:auto}.dcs-hub-tabs{order:3;flex:1 0 100%;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}.dcs-hub-tabs::-webkit-scrollbar{display:none}.dcs-pane-scroll{padding:12px 14px 24px}.dcs-lib-controls{padding:10px 14px}.dcs-hub-main{grid-template-columns:minmax(0,1fr)}.dcs-left-pane{border-right:0}.dcs-hub-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-hub-main[data-mobile-view=detail] .dcs-left-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-detail{padding:14px 14px 24px}}
+@container (max-width:768px){.dcs-hub-head{padding:12px 14px;gap:10px 12px}.dcs-hub-title{order:1}.dcs-hub-head-acts{order:2;margin-left:auto}.dcs-hub-tabs{order:3;flex:1 0 100%;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}.dcs-hub-tabs::-webkit-scrollbar{display:none}.dcs-pane-scroll{padding:12px 14px 24px}.dcs-lib-controls{padding:10px 14px}.dcs-hub-main{grid-template-columns:minmax(0,1fr)}.dcs-left-pane{border-right:0}.dcs-hub-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-hub-main[data-mobile-view=detail] .dcs-left-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-detail{padding:14px 14px 24px}}
+@media(max-width:768px){.dcs-rm-modal-root{padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px))}}
 @media(prefers-reduced-motion:reduce){.dcs-recipe-card,.dcs-stage-card,.dcs-stage-attach,.dcs-pill-btn,.dcs-lib-row,.dcs-icon-btn.dcs-icon-btn{transition:none}}
 ` },
     },

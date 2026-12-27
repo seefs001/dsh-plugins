@@ -622,14 +622,18 @@ window.__ModuleLoader__.load({
     }
 
     function ContextStrip({ artifactTitle, artifactId, sessionTitle, sessionId, t }) {
+      const artLabel = artifactTitle || artifactId
+      const artSub = t('ctxArtifact') + ' · ' + artifactId
+      const sesLabel = sessionTitle || t('current')
+      const sesSub = t('ctxSession') + (sessionId ? ' · ' + sessionId.slice(0, 12) : '')
       return h('div', { className: 'sfa-ctx-strip' },
         h('div', { className: 'sfa-ctx-item' },
-          h('strong', null, artifactTitle || artifactId),
-          h('span', null, t('ctxArtifact') + ' · ' + artifactId)),
+          h('strong', { title: artLabel }, artLabel),
+          h('span', { title: artSub }, artSub)),
         h('span', { className: 'sfa-ctx-arrow', 'aria-hidden': true }, '⇄'),
         h('div', { className: 'sfa-ctx-item' },
-          h('strong', null, sessionTitle || t('current')),
-          h('span', null, t('ctxSession') + (sessionId ? ' · ' + sessionId.slice(0, 12) : ''))))
+          h('strong', { title: sesLabel }, sesLabel),
+          h('span', { title: sesSub }, sesSub)))
     }
 
     function Approval({ artifactTitle, artifactId, sessionTitle, sessionId, question, t }) {
@@ -964,7 +968,7 @@ window.__ModuleLoader__.load({
             h('p', { className: 'sfa-modal-note' }, t('previewNote')),
             h('div', { className: 'sfa-summary-grid' },
               summaryCards.map(card => h('div', { key: card.key, className: 'sfa-summary-card' },
-                h('strong', null, card.title),
+                h('strong', { title: card.title }, card.title),
                 card.detail && h('span', null, card.detail)))),
             canFollow && h(Checkbox, { checked: live, onChange: follow, label: t('followLabel') }),
             h(Button, {
@@ -1440,8 +1444,8 @@ window.__ModuleLoader__.load({
 .sfa-modal-body{display:flex;flex-direction:column;gap:12px;overflow:auto;max-height:66dvh;padding-right:2px;overflow-wrap:anywhere}
 .sfa-ctx-strip{display:flex;align-items:center;gap:8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);font-size:12px;min-width:0}
 .sfa-ctx-item{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
-.sfa-ctx-item strong{font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sfa-ctx-item span{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sfa-ctx-item strong{min-width:0;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sfa-ctx-item span{min-width:0;font-size:11px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sfa-ctx-arrow{flex:none;color:var(--dsw-alias-label-tertiary)}
 .sfa-group-label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary);margin-top:2px}
 .sfa-src-list{display:flex;flex-direction:column;gap:6px}
@@ -1452,9 +1456,9 @@ window.__ModuleLoader__.load({
 .sfa-src-desc{margin:0 0 0 24px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .sfa-src-sub{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:24px}
 .sfa-file-input{font-size:12px;color:var(--dsw-alias-label-secondary);max-width:100%}
-.sfa-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.sfa-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:8px}
 .sfa-summary-card{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);min-width:0}
-.sfa-summary-card strong{font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sfa-summary-card strong{min-width:0;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sfa-summary-card span{font-size:11px;color:var(--dsw-alias-label-secondary)}
 .sfa-pre{white-space:pre-wrap;max-height:34dvh;overflow:auto;margin:0;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-card-fill));font-family:var(--ds-font-family-code);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
 .sfa-code-box{min-width:0}

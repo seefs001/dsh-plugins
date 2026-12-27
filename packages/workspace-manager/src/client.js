@@ -1005,6 +1005,7 @@ window.__ModuleLoader__.load({
         function MultiProjectsPopover({ sessionId, anchor, placement, onClose, Portal, state, renderFactorySlot }) {
           const panelRef = React.useRef(null)
           const customInputRef = React.useRef(null)
+          const focusedRef = React.useRef(false)
           const [pos, setPos] = React.useState(null)
           const [query, setQuery] = React.useState('')
           const [customPath, setCustomPath] = React.useState('')
@@ -1035,8 +1036,25 @@ window.__ModuleLoader__.load({
             }
             place()
             window.addEventListener('resize', place)
-            return () => window.removeEventListener('resize', place)
+            window.addEventListener('scroll', place, true)
+            return () => {
+              window.removeEventListener('resize', place)
+              window.removeEventListener('scroll', place, true)
+            }
           }, [anchor, placement])
+
+          React.useEffect(() => {
+            if (!pos || picking || focusedRef.current) return
+            focusedRef.current = true
+            const target = panelRef.current?.querySelector?.('.wm-mp-search-input') || panelRef.current
+            target?.focus?.({ preventScroll: true })
+          }, [pos, picking])
+
+          React.useEffect(() => () => {
+            if (typeof document !== 'undefined' && panelRef.current?.contains(document.activeElement)) {
+              anchor.current?.focus?.({ preventScroll: true })
+            }
+          }, [anchor])
 
           React.useEffect(() => {
             void loadSessionProjects(sessionId, true)
@@ -1147,6 +1165,7 @@ window.__ModuleLoader__.load({
             ref: panelRef,
             className: 'wm-mp-pop',
             role: 'dialog',
+            tabIndex: -1,
             'aria-label': t('mpTitle'),
             style: { left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: pos.maxHeight },
           },
@@ -1659,7 +1678,7 @@ window.__ModuleLoader__.load({
 .wm-mp-warn-dot{width:6px;height:6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-state-warn-primary);flex:none}
 @media (max-width:600px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}.wm-mp-trigger.wm-mp-hero{width:28px;min-width:28px;padding:0}.wm-mp-trigger.wm-mp-hero.is-active{width:auto;padding:0 6px}}
 @container (max-width:460px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}}
-.wm-mp-pop{position:fixed;z-index:50;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden;margin-bottom:env(safe-area-inset-bottom,0px)}
+.wm-mp-pop{position:fixed;z-index:88;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden;margin-bottom:env(safe-area-inset-bottom,0px)}
 body[data-ds-dark-theme] .wm-mp-pop{--dsw-elevation-stroke-color:var(--dsw-alias-border-l3)}
 @media (max-width:768px),(pointer:coarse){.wm-mp-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .wm-mp-pop :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}

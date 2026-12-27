@@ -197,6 +197,8 @@ window.__ModuleLoader__.load({
               setPos({ top: Math.round(top), left: Math.round(left) })
             }
             updatePos()
+            const firstFocus = popRef.current?.querySelector?.('.rlp-emoji-grid button, button, input') || popRef.current
+            firstFocus?.focus?.({ preventScroll: true })
             const down = e => {
               if (ref.current?.contains(e.target) || popRef.current?.contains(e.target)) return
               setOpen(false)
@@ -236,6 +238,7 @@ window.__ModuleLoader__.load({
             className: canPortal ? 'rlp-pop rlp-pop-portal rlp-emoji' : 'rlp-pop left rlp-emoji',
             style: canPortal && pop.pos ? { top: `${pop.pos.top}px`, left: `${pop.pos.left}px` } : undefined,
             role: 'dialog',
+            tabIndex: -1,
             'aria-label': t('pickIcon'),
           },
           h('div', { className: 'rlp-emoji-grid' }, EMOJIS.map(emoji => h('button', {
@@ -611,12 +614,15 @@ window.__ModuleLoader__.load({
               onConfirm: () => update({ skills: form.skills.filter(s => s.key !== skill.key) }),
             })
           }
+          const editorRef = React.useRef(null)
           const saveRef = React.useRef(save)
           saveRef.current = save
           React.useEffect(() => {
             const key = e => {
               if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
               if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+                const page = editorRef.current?.closest?.('.rlp-page') ?? document.querySelector('.rlp-page')
+                if (!page || page.closest('[hidden], [inert], [aria-hidden="true"]') || !page.getClientRects().length) return
                 const target = e.target
                 if (target instanceof HTMLElement && target.closest('.xterm')) return
                 if (document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup]')) return
@@ -688,13 +694,15 @@ window.__ModuleLoader__.load({
           ]
           const showName = errors.name && (showErrors || !errors.name.required)
 
-          return h('fieldset', { className: 'rlp-stack', disabled: busy },
+          return h('fieldset', { ref: editorRef, className: 'rlp-stack', disabled: busy },
             h('section', { className: 'rlp-hero' },
               h('div', { className: 'rlp-hero-top' },
                 h(EmojiPicker, { value: form.icon, onChange: icon => update({ icon }) }),
                 h('div', { className: 'rlp-titles' },
                   h('div', { className: 'rlp-field' },
-                    h('label', { htmlFor: 'rlp-role-name' }, t('fieldName')),
+                    h('div', { className: 'rlp-field-head' },
+                      h('label', { htmlFor: 'rlp-role-name' }, t('fieldName')),
+                      h(MoreMenu, { items: menu })),
                     h(Input, {
                       id: 'rlp-role-name',
                       value: form.name, onChange: set('name'),
@@ -715,8 +723,7 @@ window.__ModuleLoader__.load({
                     modified ? h(Tag, { tone: 'outline' }, t('modified')) : null,
                     isNew
                       ? h(Tag, { tone: 'warning' }, t(recovering ? 'roleDeleted' : 'unsavedNew'))
-                      : h(Tag, { tone: used ? 'success' : 'quiet' }, used ? t('usedBy', { n: used }) : t('unused')))),
-                h(MoreMenu, { items: menu }))),
+                      : h(Tag, { tone: used ? 'success' : 'quiet' }, used ? t('usedBy', { n: used }) : t('unused')))))),
 
             conflict ? h('div', { className: 'rlp-conflict-box', role: 'status' },
               h('div', { className: 'rlp-conflict-head' },
@@ -737,6 +744,7 @@ window.__ModuleLoader__.load({
 
             h(SegmentedTabs, {
               size: 'sm',
+              className: 'rlp-tabs',
               label: t('roleSections'),
               value: activeTab,
               onChange: next => ui.set({ tab: next }),
@@ -990,7 +998,7 @@ window.__ModuleLoader__.load({
 .rlp-chip-n{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .rlp-list{display:flex;flex-direction:column;gap:4px;list-style:none;margin:0;padding:0;max-height:calc(100dvh - 260px);overflow-y:auto;overscroll-behavior:contain}
 @container (max-width:760px){.rlp-list{max-height:220px;padding:4px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill)}}
-.rlp-item{display:flex;align-items:flex-start;gap:10px;width:100%;padding:9px 10px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,12px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
+.rlp-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,12px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
 @media (hover:hover){.rlp-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .rlp-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l2)}
 .rlp-item-icon{flex:0 0 30px;height:30px;display:grid;place-items:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-tile-fill);font-size:16px;line-height:1}
@@ -1005,6 +1013,9 @@ window.__ModuleLoader__.load({
 .rlp-icon-btn{flex:none;width:52px;height:52px;display:grid;place-items:center;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-base);font-size:26px;line-height:1;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
 @media (hover:hover){.rlp-icon-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .rlp-titles{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:8px}
+.rlp-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.rlp-field-head>label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.rlp-tabs{align-self:flex-start;width:fit-content;max-width:100%}
 .rlp-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .rlp-dirty{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-warn-tertiary);border:.5px solid var(--dsw-alias-state-warn-secondary);font-size:12px}
 .rlp-dirty[data-tone=err]{background:var(--dsw-alias-interactive-bg-hover-danger);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 28%,transparent);color:var(--dsw-alias-state-error-primary)}
@@ -1050,9 +1061,9 @@ window.__ModuleLoader__.load({
 .rlp-meter b{font-weight:400;font-variant-numeric:tabular-nums}
 .rlp-meter b.over{color:var(--dsw-alias-state-error-primary)}
 .rlp-ref-pills{display:flex;flex-wrap:wrap;gap:6px}
-.rlp-ref-pill{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px 0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-card-tile-fill);font:12px/18px var(--rlp-mono);color:var(--dsw-alias-label-primary)}
+.rlp-ref-pill{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:0 3px 0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-card-tile-fill);font:12px/18px var(--rlp-mono);color:var(--dsw-alias-label-primary)}
 .rlp-ref-pill[data-missing=true]{border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary)}
-.rlp-ref-x{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border:0;border-radius:999px;corner-shape:round;background:transparent;color:inherit;cursor:pointer;opacity:.7}
+.rlp-ref-x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;corner-shape:round;background:transparent;color:inherit;cursor:pointer;opacity:.7}
 @media (hover:hover){.rlp-ref-x:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover)}}
 .rlp-local-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
 .rlp-local-tools .rlp-field{flex:1 1 200px;min-width:0}
@@ -1082,7 +1093,7 @@ window.__ModuleLoader__.load({
 .rlp-pop-anchor{position:relative}
 .rlp-pop{position:absolute;z-index:20;top:calc(100% + 6px);min-width:180px;max-width:calc(100vw - 24px);padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
 body[data-ds-dark-theme] .rlp-pop{--dsw-elevation-stroke-color:var(--dsw-alias-border-l3)}
-.rlp-pop.rlp-pop-portal{position:fixed;z-index:60;box-sizing:border-box}
+.rlp-pop.rlp-pop-portal{position:fixed;z-index:88;box-sizing:border-box}
 .rlp-pop.rlp-pop-portal *,.rlp-pop.rlp-pop-portal *::before,.rlp-pop.rlp-pop-portal *::after{box-sizing:border-box}
 @media (max-width:768px),(pointer:coarse){.rlp-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .rlp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}

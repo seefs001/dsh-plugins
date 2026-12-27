@@ -1036,10 +1036,10 @@ window.__ModuleLoader__.load({
                 id: `sticky:${name}`,
                 disabled: busy,
                 icon: isOn
-                  ? h('span', { className: 'dcs-mi-check' }, h(IconCheckOutlineRegular, { size: 14 }))
-                  : h('span', { className: 'dcs-mi-spacer', 'aria-hidden': true }),
-                label: h('span', { className: 'dcs-mi-row' },
-                  h('span', { className: 'dcs-mi-mono' }, `/${name}`),
+                  ? h('span', { className: 'dcs-mi-check is-on', 'aria-hidden': true }, h(IconCheckOutlineRegular, { size: 10 }))
+                  : h('span', { className: 'dcs-mi-check', 'aria-hidden': true }),
+                label: h('span', { className: `dcs-mi-row${isOn ? ' is-on' : ''}` },
+                  h('span', { className: 'dcs-mi-mono', title: `/${name}` }, `/${name}`),
                   statusTxt ? h('span', { className: `dcs-mi-meta${isOn ? ' is-on' : ''}`, title: statusTxt }, statusTxt) : null),
               })
             }
@@ -1325,7 +1325,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dcs-sp-icon', 'data-row-part': 'icon', 'aria-hidden': true },
                 h('span', { className: `dcs-sp-dot ${dotCls}` })),
               h('span', { className: 'dcs-sp-lines', 'data-row-part': 'lines' },
-                h('span', { className: 'dcs-sp-title' }, `/${row.name}`),
+                h('span', { className: 'dcs-sp-title', title: `/${row.name}` }, `/${row.name}`),
                 row.detail ? h('span', { className: 'dcs-sp-detail' }, row.detail) : null))
               const hoverContent = descriptions[row.name] || skillMap.get(row.name)?.description
                 ? h('div', { className: 'dcs-sp-tip' },
@@ -1617,14 +1617,16 @@ window.__ModuleLoader__.load({
 .dcs-trigger.dcs-trigger{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
 .dcs-trigger.has-active{color:var(--dsw-alias-state-business-primary)}
 .dcs-trigger-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:16px;height:16px;padding:0 5px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-size:11px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums}
-.dcs-mi-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:160px;max-width:260px;width:100%}
-.dcs-mi-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dcs-mi-mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
-.dcs-mi-meta{flex:0 1 auto;min-width:0;max-width:130px;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dcs-mi-row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-width:210px;max-width:300px;width:100%}
+.dcs-mi-row.is-on .dcs-mi-mono{color:var(--dsw-alias-label-primary);font-weight:500}
+.dcs-mi-txt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcs-mi-mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcs-mi-meta{flex:0 1 auto;min-width:0;max-width:155px;margin-left:auto;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .dcs-mi-meta.is-skip{white-space:normal;overflow-wrap:anywhere;color:var(--dsw-alias-state-warn-primary)}
-.dcs-mi-meta.is-on{color:var(--dsw-alias-state-business-primary);font-weight:500}
-.dcs-mi-check{display:inline-flex;color:var(--dsw-alias-state-business-primary)}
-.dcs-mi-spacer{display:inline-block;width:14px;height:14px}
+.dcs-mi-meta.is-on{padding:1px 6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-weight:500}
+.dcs-mi-check{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;box-sizing:border-box;border-radius:var(--dsw-radius-xs,4px);border:1px solid var(--dsw-alias-border-l4);background:transparent;color:var(--dsw-alias-label-on-color)}
+.dcs-mi-check.is-on{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-primary)}
+.dcs-mi-check svg{width:10px;height:10px}
 .dcs-dock{container-type:inline-size;box-sizing:border-box;flex:none;display:flex;align-items:center;gap:6px;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px));padding:5px 8px 5px 10px;border:0;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1));--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-panel);font-size:12px;line-height:18px}
 .dcs-dock-lead{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
 .dcs-dock-scroll{display:flex;align-items:center;gap:5px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}

@@ -377,56 +377,51 @@ window.__ModuleLoader__.load({
       const sourceCount = item.sources?.length || 0
       const taskChip = h(TaskChip, { item, dict, onOpenTask })
       const multiRev = Array.isArray(revisions) && revisions.length > 1
+      const titleText = item.title || item.id
+      const hasSub = Boolean(rel || (showProject && item.projectName) || sourceCount > 0)
+      const hasFoot = Boolean((showSession && item.sessionId) || taskChip || multiRev)
       return h('div', { className: 'sfa-card' },
         h('button', {
           type: 'button',
           className: 'sfa-card-hit',
-          'aria-label': (item.title || item.id) + ' · ' + dict.open,
+          'aria-label': titleText + ' · ' + dict.open,
           onClick: () => onOpen(target),
-        }),
+        },
         h('span', { className: 'sfa-card-tile', 'aria-hidden': true }, h(Mark, { size: 18 })),
-        h('div', { className: 'sfa-card-body' },
-          h('div', { className: 'sfa-card-head' },
-            h('span', { className: 'sfa-card-title' }, item.title || item.id),
+        h('span', { className: 'sfa-card-body' },
+          h('span', { className: 'sfa-card-head' },
+            h('span', { className: 'sfa-card-title', title: titleText }, titleText),
             h('span', { className: 'sfa-card-badges' },
               item.reviewStatus === 'in-review' && h(Tag, { tone: 'warning' }, dict.inReview),
               target.rev
                 ? h(Tag, { tone: 'outline' }, dict.versionShort + target.rev)
                 : h(Tag, { tone: 'info' }, dict.live))),
-          h('div', { className: 'sfa-card-meta' },
+          hasSub && h('span', { className: 'sfa-card-meta' },
             rel && h('span', null, rel),
             showProject && item.projectName && h('span', null, item.projectName),
-            showSession && item.sessionId && h('button', {
-              type: 'button',
-              className: 'sfa-meta-chip',
-              onClick: e => {
-                e.stopPropagation()
-                onOpenSession(item.sessionId)
-              },
-            }, h('span', null, item.sessionTitle || dict.jumpSession)),
-            taskChip,
             sourceCount > 0 && h('span', { className: 'sfa-meta-data' },
               h(IconDatabaseOutlineRegular, { size: 11 }),
-              dict.dataReqPrefix + sourceCount + dict.dataReqSuffix)),
+              dict.dataReqPrefix + sourceCount + dict.dataReqSuffix))),
+        h('span', { className: 'sfa-card-open', 'aria-hidden': true }, dict.open)),
+        hasFoot && h('div', { className: 'sfa-card-foot' },
+          showSession && item.sessionId && h('button', {
+            type: 'button',
+            className: 'sfa-meta-chip',
+            onClick: () => onOpenSession(item.sessionId),
+          }, h('span', null, item.sessionTitle || dict.jumpSession)),
+          taskChip,
           multiRev && h('div', { className: 'sfa-rev-strip' },
             revisions.slice(0, 5).map(entry => h('button', {
               key: entry.rev + ':' + entry.updatedAt,
               type: 'button',
               className: 'sfa-rev-pill',
-              onClick: e => {
-                e.stopPropagation()
-                onOpen(deliveryTarget(entry))
-              },
+              onClick: () => onOpen(deliveryTarget(entry)),
             }, dict.versionShort + entry.rev)),
             onOpenLive && h('button', {
               type: 'button',
               className: 'sfa-rev-pill sfa-rev-live',
-              onClick: e => {
-                e.stopPropagation()
-                onOpenLive(item)
-              },
-            }, dict.live))),
-        h('span', { className: 'sfa-card-open', 'aria-hidden': true }, dict.open))
+              onClick: () => onOpenLive(item),
+            }, dict.live))))
     }
 
     function McpNotice({ mcp, dict }) {
@@ -998,7 +993,7 @@ window.__ModuleLoader__.load({
 .sfa-icon-link{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);text-decoration:none;transition:background-color 120ms ease,color 120ms ease}
 .sfa-icon-link:focus-visible,.sfa-card-hit:focus-visible,.sfa-meta-chip:focus-visible,.sfa-rev-pill:focus-visible,.sfa-direct-open:focus-visible,.sfa-turn-toggle:focus-visible,.sfa-empty-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 .sfa-card-hit:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-@media(hover:hover){.sfa-icon-link:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-card:hover{background:var(--dsw-alias-card-fill-hover)}.sfa-card:hover .sfa-card-open{color:var(--dsw-alias-label-primary)}.sfa-meta-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-rev-pill:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-direct-open:hover{background:var(--dsw-alias-card-fill-hover);border-color:var(--dsw-alias-border-l3)}.sfa-turn-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-empty-link:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media(hover:hover){.sfa-icon-link:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-card-hit:hover{background:var(--dsw-alias-card-fill-hover)}.sfa-card-hit:hover .sfa-card-open{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}.sfa-meta-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-rev-pill:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-direct-open:hover{background:var(--dsw-alias-card-fill-hover);border-color:var(--dsw-alias-border-l3)}.sfa-turn-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.sfa-empty-link:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .sfa-hub-scroll{flex:1;min-height:0;overflow:auto;padding:16px}
 .sfa-compact .sfa-hub-scroll{padding:12px}
 .sfa-hub-inner{display:flex;flex-direction:column;gap:12px;width:min(760px,100%);margin:0 auto}
@@ -1022,21 +1017,22 @@ window.__ModuleLoader__.load({
 .sfa-turn-grid[data-single='true']{grid-template-columns:minmax(0,1fr)}
 @container(max-width:620px){.sfa-turn-grid{grid-template-columns:minmax(0,1fr)}}
 .sfa-turn-toggle{align-self:center;display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
-.sfa-card{position:relative;display:flex;align-items:center;gap:10px;box-sizing:border-box;min-height:60px;min-width:0;padding:8px 12px 8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);transition:background-color 120ms ease}
-.sfa-card-hit{position:absolute;z-index:1;inset:0;width:100%;padding:0;border:0;border-radius:inherit;background:transparent;cursor:pointer}
-.sfa-card-tile{position:relative;z-index:2;flex:none;display:grid;place-items:center;box-sizing:border-box;width:40px;height:40px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-tile-fill);color:var(--dsw-alias-label-secondary);pointer-events:none}
-.sfa-card-body{position:relative;z-index:2;display:flex;flex-direction:column;gap:3px;flex:1;min-width:0;pointer-events:none}
+.sfa-card{display:flex;flex-direction:column;box-sizing:border-box;min-width:0;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);overflow:hidden}
+.sfa-card-hit{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:100%;min-height:58px;padding:9px 12px 9px 10px;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer;transition:background-color 120ms ease}
+.sfa-card-tile{flex:none;display:grid;place-items:center;box-sizing:border-box;width:40px;height:40px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-tile-fill);color:var(--dsw-alias-label-secondary)}
+.sfa-card-body{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
 .sfa-card-head{display:flex;align-items:center;gap:6px;min-width:0}
 .sfa-card-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}
 .sfa-card-badges{display:inline-flex;align-items:center;gap:4px;flex:none}
 .sfa-card-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.sfa-card-foot{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 12px 8px 60px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .sfa-meta-data{display:inline-flex;align-items:center;gap:3px;color:var(--dsw-alias-label-secondary)}
-.sfa-meta-chip{position:relative;z-index:3;pointer-events:auto;display:inline-flex;align-items:center;gap:3px;max-width:180px;padding:1px 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
+.sfa-meta-chip{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;min-height:24px;max-width:200px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
 .sfa-meta-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sfa-rev-strip{position:relative;z-index:3;pointer-events:auto;display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:2px}
-.sfa-rev-pill{padding:1px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
+.sfa-rev-strip{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.sfa-rev-pill{display:inline-flex;align-items:center;box-sizing:border-box;min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
 .sfa-rev-live{color:var(--dsw-alias-state-business-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 28%,transparent)}
-.sfa-card-open{position:relative;z-index:2;flex:none;pointer-events:none;font-size:12px;font-weight:500;color:var(--dsw-alias-label-tertiary);white-space:nowrap;transition:color 120ms ease}
+.sfa-card-open{flex:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:26px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary);white-space:nowrap;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}
 .sfa-direct-open{display:flex;align-items:center;gap:10px;width:100%;padding:8px 12px 8px 10px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 30%,transparent);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:inherit;text-align:start;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
 .sfa-direct-copy{display:grid;gap:2px;flex:1;min-width:0}
 .sfa-direct-copy strong{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1046,7 +1042,7 @@ window.__ModuleLoader__.load({
 .sfa-empty-box p{margin:0;max-width:420px}
 .sfa-empty-mark{display:grid;place-items:center;width:48px;height:48px;border-radius:var(--dsw-radius-lg);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-tertiary)}
 .sfa-empty-link{display:inline-flex;align-items:center;gap:4px;padding:5px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);font-size:12px;text-decoration:none;transition:background-color 120ms ease,color 120ms ease}
-@media(max-width:600px){.sfa-header{padding:0 10px}.sfa-hub-scroll{padding:12px}.sfa-card{padding:10px 12px;gap:10px}.sfa-card-open{display:none}}
+@media(max-width:600px){.sfa-header{padding:0 10px}.sfa-hub-scroll{padding:12px}.sfa-card-hit{padding:10px 12px;gap:10px}.sfa-card-foot{padding:6px 12px 8px}.sfa-card-open{display:none}}
 @media(pointer:coarse){.sfa-search-input{min-height:40px;padding:0 12px}.sfa-search-input input{font-size:16px}.sfa-card-hit{min-height:44px}.sfa-rev-pill,.sfa-meta-chip{padding:4px 9px}}
 @media(prefers-reduced-motion:reduce){.sfa-card,.sfa-card-open,.sfa-icon-link,.sfa-meta-chip,.sfa-rev-pill,.sfa-direct-open,.sfa-turn-toggle,.sfa-empty-link{transition:none}}
 ` },

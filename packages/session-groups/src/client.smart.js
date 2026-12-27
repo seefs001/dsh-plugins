@@ -808,9 +808,11 @@ window.__ModuleLoader__.load({
         const [selected, setSelected] = React.useState(() => new Set())
         const [renamedNew, setRenamedNew] = React.useState({})
         const [allowNewGroups, setAllowNewGroups] = React.useState(true)
+        const allowNewRef = React.useRef(true)
         const [loading, setLoading] = React.useState(false)
         const [applying, setApplying] = React.useState(false)
         const [error, setError] = React.useState('')
+        const hasInitial = Array.isArray(initialSuggestions) && initialSuggestions.length > 0
 
         const hydrate = React.useCallback(listItems => {
           const arr = Array.isArray(listItems) ? listItems : []
@@ -835,13 +837,13 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => {
           if (!open) return
-          if (Array.isArray(initialSuggestions) && initialSuggestions.length > 0) {
+          if (hasInitial) {
             hydrate(initialSuggestions)
             setError('')
           } else {
-            void runAnalyze(allowNewGroups)
+            void runAnalyze(allowNewRef.current)
           }
-        }, [open, initialSuggestions, hydrate, runAnalyze, allowNewGroups])
+        }, [open, hasInitial, initialSuggestions, hydrate, runAnalyze])
 
         const groupById = React.useMemo(() => new Map(groups.map(g => [g.id, g])), [groups])
 
@@ -934,7 +936,9 @@ window.__ModuleLoader__.load({
               disabled: loading || applying,
               onChange: next => {
                 const flag = Boolean(next)
+                allowNewRef.current = flag
                 setAllowNewGroups(flag)
+                if (!hasInitial) void runAnalyze(flag)
               },
             })),
           error ? h('p', { className: 'sgs-error', role: 'alert' }, error) : null,
@@ -1158,20 +1162,20 @@ window.__ModuleLoader__.load({
                   size: 'sm', variant: 'ghost',
                   icon: h(IconChevronUpOutlineRegular, { size: 13 }),
                   disabled: index === 0,
-                  'aria-label': 'Move up',
+                  title: t('moveUp'), 'aria-label': t('moveUp'),
                   onClick: () => void op({ action: 'move_group', groupId: group.id, beforeGroupId: groups[index - 1]?.id }).catch(() => {}),
                 }),
                 h(Button, {
                   size: 'sm', variant: 'ghost',
                   icon: h(IconChevronDownOutlineRegular, { size: 13 }),
                   disabled: index === groups.length - 1,
-                  'aria-label': 'Move down',
+                  title: t('moveDown'), 'aria-label': t('moveDown'),
                   onClick: () => void op({ action: 'move_group', groupId: group.id, beforeGroupId: groups[index + 2]?.id }).catch(() => {}),
                 }),
                 h(Button, {
                   size: 'sm', variant: 'ghost', className: 'sg-danger-text',
                   icon: h(IconTrashOutlineRegular, { size: 13 }),
-                  'aria-label': 'Delete',
+                  title: t('delete'), 'aria-label': t('delete'),
                   onClick: () => store.setView({ pendingDelete: group }),
                 }))),
             h('div', { className: 'sgs-rule-chips' },

@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button, Checkbox, Input, Menu, Modal, PathLabel, StateDot, Tag, Toast, isBehindModal, writeClipboard,
-      IconChevronDownOutlineRegular, IconCopyOutlineRegular, IconRefreshOutlineRegular,
+      IconChevronDownOutlineRegular, IconClockOutlineRegular, IconCopyOutlineRegular, IconRefreshOutlineRegular,
       IconSearchOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -371,7 +371,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'wm-head-actions' },
                 h(Button, {
                   size: 'sm', variant: 'outline',
-                  icon: h(IconTrashOutlineRegular, { size: 14 }),
+                  icon: IconClockOutlineRegular ? h(IconClockOutlineRegular, { size: 14 }) : h(IconTrashOutlineRegular, { size: 14 }),
                   disabled: view.busy,
                   onClick: () => void openCleanupDialog(),
                 }, t('cleanupBtn')),
@@ -384,13 +384,13 @@ window.__ModuleLoader__.load({
                 counts.invalid > 0
                   ? h(Button, {
                     size: 'sm', variant: 'primary', className: 'wm-danger-fill',
-                    icon: h(IconTrashOutlineRegular, { size: 14 }),
+                    icon: h(IconWarningTriangleOutlineRegular, { size: 14 }),
                     disabled,
                     onClick: () => void run('cleanup'),
                   }, tf('cleanup', { n: counts.invalid }))
                   : h(Button, {
                     size: 'sm', variant: 'outline',
-                    icon: h(IconTrashOutlineRegular, { size: 14 }),
+                    icon: h(IconWarningTriangleOutlineRegular, { size: 14 }),
                     disabled: disabled || list.items.length === 0,
                     onClick: () => void run('cleanup'),
                   }, t('cleanupIdle')))),
@@ -427,39 +427,41 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'wm-banner-text' }, view.message))
               : null,
 
-            h('div', { className: 'wm-toolbar' },
-              h(Input, {
-                type: 'search',
-                className: 'wm-search',
-                icon: h(IconSearchOutlineRegular, { size: 14 }),
-                value: query,
-                placeholder: t('search'),
-                'aria-label': t('search'),
-                onChange: event => { setQuery(event.target.value); setFocusIdx(-1) },
-                onKeyDown: event => {
-                  if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
-                  if (event.key === 'Escape' && query) { event.preventDefault(); setQuery('') }
-                },
-              }),
-              h('div', { className: 'wm-toolbar-controls' },
-                Menu ? h(Menu, {
-                  open: sortOpen,
-                  portal: true,
-                  minWidthFromAnchor: true,
-                  autoFocus: true,
-                  align: 'end',
-                  selectedId: sortBy,
-                  items: sortOptions,
-                  onSelect: id => { setSortBy(id); setSortOpen(false) },
-                  onClose: () => setSortOpen(false),
-                  anchor: sortTrigger,
-                }) : sortTrigger,
-                rows.length > 0
-                  ? h(Button, {
-                    size: 'sm', variant: 'ghost', disabled,
-                    onClick: () => setSelected(new Set(rows.map(r => r.workspaceId))),
-                  }, t('selectAll'))
-                  : null)),
+            list.items.length > 0 || query
+              ? h('div', { className: 'wm-toolbar' },
+                h(Input, {
+                  type: 'search',
+                  className: 'wm-search',
+                  icon: h(IconSearchOutlineRegular, { size: 14 }),
+                  value: query,
+                  placeholder: t('search'),
+                  'aria-label': t('search'),
+                  onChange: event => { setQuery(event.target.value); setFocusIdx(-1) },
+                  onKeyDown: event => {
+                    if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
+                    if (event.key === 'Escape' && query) { event.preventDefault(); setQuery('') }
+                  },
+                }),
+                h('div', { className: 'wm-toolbar-controls' },
+                  Menu ? h(Menu, {
+                    open: sortOpen,
+                    portal: true,
+                    minWidthFromAnchor: true,
+                    autoFocus: true,
+                    align: 'end',
+                    selectedId: sortBy,
+                    items: sortOptions,
+                    onSelect: id => { setSortBy(id); setSortOpen(false) },
+                    onClose: () => setSortOpen(false),
+                    anchor: sortTrigger,
+                  }) : sortTrigger,
+                  rows.length > 0
+                    ? h(Button, {
+                      size: 'sm', variant: 'ghost', disabled,
+                      onClick: () => setSelected(new Set(rows.map(r => r.workspaceId))),
+                    }, t('selectAll'))
+                    : null))
+              : null,
 
             selectedIds.length > 0
               ? h('div', { className: 'wm-batch', role: 'region', 'aria-live': 'polite' },
@@ -513,6 +515,7 @@ window.__ModuleLoader__.load({
                     },
                   },
                     h('span', {
+                      className: 'wm-check-hit',
                       onClick: e => {
                         if (!disabled && e.shiftKey) {
                           e.preventDefault()
@@ -549,7 +552,7 @@ window.__ModuleLoader__.load({
                         onClick: () => void copyPath(row.path),
                       }),
                       h(Button, {
-                        size: 'sm', variant: 'ghost', className: 'wm-danger-text',
+                        size: 'sm', variant: 'outline', className: 'wm-danger-text',
                         disabled,
                         'aria-label': `${t('remove')} ${row.title}`,
                         onClick: () => void run('remove', row),
@@ -627,14 +630,16 @@ window.__ModuleLoader__.load({
 .wm-toolbar-controls{display:flex;align-items:center;gap:8px;flex:none}
 .wm-sort-btn.wm-sort-btn{gap:6px}
 .wm-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-warn-tertiary);font-size:12px}
-.wm-batch-count{flex:1 1 auto;font-weight:500;font-variant-numeric:tabular-nums}
+.wm-batch-count{flex:1 1 auto;min-width:0;font-weight:500;font-variant-numeric:tabular-nums}
 .wm-list{display:flex;flex-direction:column;list-style:none;margin:0;padding:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);overflow:hidden}
 .wm-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:.5px solid var(--dsw-alias-border-l1);transition:background-color 120ms ease}
 .wm-row:first-child{border-top:0}
 @media (hover:hover){.wm-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .wm-row[data-selected=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,var(--dsw-alias-card-fill))}
 .wm-row[data-focus=true]{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}
-.wm-check{flex:none}
+.wm-check-hit{display:inline-flex;align-items:center;justify-content:center;flex:none}
+.wm-check.wm-check{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin:-4px;padding:4px;border-radius:var(--dsw-radius-xs,6px);box-sizing:border-box}
+.wm-check.wm-check input:not(:checked):not(:indeterminate){border:1px solid color-mix(in srgb,var(--dsw-alias-label-tertiary) 62%,var(--dsw-alias-border-l4));background:var(--dsw-alias-bg-base)}
 .wm-details{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px}
 .wm-row-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-variant-numeric:tabular-nums}
 .wm-sessions-tag{font-variant-numeric:tabular-nums}
@@ -642,8 +647,9 @@ window.__ModuleLoader__.load({
 .wm-tag-inner{display:inline-flex;align-items:center;gap:5px}
 .wm-path-row{display:flex;align-items:center;gap:6px;min-width:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .wm-path{flex:0 1 auto;min-width:0;max-width:100%}
-.wm-row-actions{display:flex;align-items:center;gap:4px;flex:none}
-.wm-danger-text.wm-danger-text{color:var(--dsw-alias-state-error-primary)}
+.wm-row-actions{display:flex;align-items:center;gap:6px;flex:none}
+.wm-danger-text.wm-danger-text{color:var(--dsw-alias-state-error-primary);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,var(--dsw-alias-bg-layer-1));--dsh-button-outline-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 42%,var(--dsw-alias-border-l4))}
+@media (hover:hover){.wm-danger-text.wm-danger-text:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 16%,var(--dsw-alias-bg-layer-1));--dsh-button-outline-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 60%,var(--dsw-alias-border-l4))}}
 .wm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 .wm-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:48px 20px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:14px}
 .wm-empty p{margin:0}

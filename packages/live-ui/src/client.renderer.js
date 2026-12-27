@@ -1696,17 +1696,34 @@
         const Button = primitives?.Button
         const Chevron = primitives?.IconChevronDownOutlineRegular
 
+        const focusTrigger = () => {
+          wrapRef.current?.querySelector?.('.dsh-lui-select-btn')?.focus?.()
+        }
+
         React.useEffect(() => {
-          if (!open || Menu) return undefined
+          if (!open || Menu || typeof document === 'undefined') return undefined
           const onDown = e => {
             if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
           }
+          const onKey = e => {
+            if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+              e.preventDefault()
+              e.stopPropagation()
+              setOpen(false)
+              focusTrigger()
+            }
+          }
           document.addEventListener('pointerdown', onDown)
-          return () => document.removeEventListener('pointerdown', onDown)
+          document.addEventListener('keydown', onKey)
+          return () => {
+            document.removeEventListener('pointerdown', onDown)
+            document.removeEventListener('keydown', onKey)
+          }
         }, [open, Menu])
 
         const choose = next => {
           setOpen(false)
+          if (!Menu) focusTrigger()
           if (!controlled) setLocalVal(next)
           if (isHandler(p.onChange)) ctx.onEvent?.(p.onChange.__h, next)
         }

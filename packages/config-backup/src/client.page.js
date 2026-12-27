@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       optSecretsHint: 'When off, backups omit plugin secrets. Restoring keeps the destination’s existing secrets.',
       optCredentials: 'Include .credentials.yaml & .env',
       optCredentialsHint: 'Sensitive files are excluded unless explicitly enabled.',
-      optNormalizeHome: 'Normalize home paths ({{$HOME}})',
+      optNormalizeHome: 'Make home directory paths portable',
       optNormalizeHomeHint: 'Replaces your home directory prefix so paths adapt across machines.',
       optPassphrase: 'Encryption passphrase (optional)',
       optPassphrasePlaceholder: 'Passphrase (optional, 4+ chars)',
@@ -57,7 +57,7 @@ window.__ModuleLoader__.load({
       exportFailed: 'Export failed',
       keysCount: '{n} keys',
       secretBadge: '{n} secret',
-      globalScope: '全局',
+      globalScope: 'Global',
       recordsCount: '{n} records',
       excludedTables: 'excludes: {list}',
       oversized: '> 2 MB limit',
@@ -173,7 +173,7 @@ window.__ModuleLoader__.load({
       optSecretsHint: '关闭时不备份插件密钥，恢复时保留目标设备已有的密钥。',
       optCredentials: '包含 .credentials.yaml 与 .env',
       optCredentialsHint: '高敏感凭据默认不导出，需手动开启。',
-      optNormalizeHome: '主目录路径归一化（{{$HOME}}）',
+      optNormalizeHome: '自动适配跨设备主目录路径',
       optNormalizeHomeHint: '替换本机主目录前缀，跨机器导入时自动展开为目标机路径。',
       optPassphrase: '加密口令（可选）',
       optPassphrasePlaceholder: '可选口令（留空为明文，≥4 位）',
@@ -771,25 +771,28 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'cb-opt-copy' },
                     h('span', { className: 'cb-opt-label' }, t('optNormalizeHome')),
                     h('span', { className: 'cb-opt-hint' }, t('optNormalizeHomeHint'))),
-                  h(Switch, { checked: normalizeHome, label: t('optNormalizeHome'), onChange: setNormalizeHome })),
+                  h('label', { className: 'cb-switch-hit' },
+                    h(Switch, { checked: normalizeHome, label: t('optNormalizeHome'), onChange: setNormalizeHome }))),
                 h('div', { className: 'cb-opt' },
                   h('div', { className: 'cb-opt-copy' },
                     h('span', { className: 'cb-opt-label' }, t('optSecrets')),
                     h('span', { className: 'cb-opt-hint' }, t('optSecretsHint'))),
-                  h(Switch, { checked: includeSecrets, label: t('optSecrets'), onChange: setIncludeSecrets })),
+                  h('label', { className: 'cb-switch-hit' },
+                    h(Switch, { checked: includeSecrets, label: t('optSecrets'), onChange: setIncludeSecrets }))),
                 h('div', { className: 'cb-opt' },
                   h('div', { className: 'cb-opt-copy' },
                     h('span', { className: 'cb-opt-label' }, t('optCredentials')),
                     h('span', { className: 'cb-opt-hint' }, t('optCredentialsHint'))),
-                  h(Switch, {
-                    checked: includeCredentials,
-                    label: t('optCredentials'),
-                    onChange: next => {
-                      setIncludeCredentials(next)
-                      if (next) setSelCredentials(new Set(inventory.credentials.map(i => i.id)))
-                      else setSelCredentials(new Set())
-                    },
-                  }))),
+                  h('label', { className: 'cb-switch-hit' },
+                    h(Switch, {
+                      checked: includeCredentials,
+                      label: t('optCredentials'),
+                      onChange: next => {
+                        setIncludeCredentials(next)
+                        if (next) setSelCredentials(new Set(inventory.credentials.map(i => i.id)))
+                        else setSelCredentials(new Set())
+                      },
+                    })))),
               h('div', { className: 'cb-pass-row' },
                 h(Input, {
                   type: 'password',
@@ -922,6 +925,7 @@ window.__ModuleLoader__.load({
                   const selectable = group.items.filter(i => !i.oversized)
                   const selectedInGroup = selectable.filter(i => selDshFs.has(i.relPath)).length
                   const groupChecked = selectable.length > 0 && selectedInGroup === selectable.length
+                  const groupIndeterminate = selectedInGroup > 0 && selectedInGroup < selectable.length
                   const expKey = `area:${group.area}`
                   const isOpen = expanded.has(expKey)
                   const oversizedCount = group.items.length - selectable.length
@@ -929,6 +933,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'cb-row-main' },
                       h(Checkbox, {
                         checked: groupChecked,
+                        indeterminate: groupIndeterminate,
                         disabled: selectable.length === 0,
                         label: h('span', { className: 'cb-sr-only' }, `~/.dsh/fs/${group.area}/`),
                         onChange: next => {
@@ -1001,17 +1006,7 @@ window.__ModuleLoader__.load({
                     ? h('div', { className: 'cb-results' },
                       exportNotice.warnings.map((msg, idx) => h('div', { key: idx, className: 'cb-result-line' }, msg)))
                     : null))
-              : null,
-
-            h('div', { className: 'cb-footer-bar' },
-              h('span', { className: 'cb-note', role: 'status' },
-                tf(passphrase.length ? 'exportEncrypted' : 'exportPlain', { n: selectedExportCount })),
-              h(Button, {
-                variant: 'primary',
-                disabled: exporting || selectedExportCount === 0,
-                icon: IconDownloadOutlineRegular ? h(IconDownloadOutlineRegular, { size: 14 }) : null,
-                onClick: () => void runExport(),
-              }, exporting ? t('exporting') : t('exportBtn'))))
+              : null)
         }
 
         const renderRow = ({ key, name, label, item, delta, actionable, removed, kind }) => {
@@ -1233,19 +1228,32 @@ window.__ModuleLoader__.load({
 
                 !filtered.length ? h('div', { className: 'cb-empty' }, h('p', null, t('noDiffMatches'))) : null,
                 section('pendingDeletes', filtered.filter(row => row.removed)),
-                groups.map(([, , group]) => section('section' + group, filtered.filter(row => !row.removed && row.group === group))),
-
-                h('div', { className: 'cb-footer-bar' },
-                  h('span', { className: 'cb-note' }, t('dropHint')),
-                  h(Button, {
-                    variant: 'primary', disabled: applying || previewLoading || !selection.size,
-                    onClick: () => void prepare(),
-                  }, applying ? t('applying') : tf('applyBtn', { n: selection.size }))))
+                groups.map(([, , group]) => section('section' + group, filtered.filter(row => !row.removed && row.group === group))))
               : null)
         }
 
+        const footerBar = tab === 'export' && inventory
+          ? h('div', { className: 'cb-footer-bar' },
+            h('span', { className: 'cb-note', role: 'status' },
+              tf(passphrase.length ? 'exportEncrypted' : 'exportPlain', { n: selectedExportCount })),
+            h(Button, {
+              variant: 'primary',
+              disabled: exporting || selectedExportCount === 0,
+              icon: IconDownloadOutlineRegular ? h(IconDownloadOutlineRegular, { size: 14 }) : null,
+              onClick: () => void runExport(),
+            }, exporting ? t('exporting') : t('exportBtn')))
+          : tab === 'import' && preview
+            ? h('div', { className: 'cb-footer-bar' },
+              h('span', { className: 'cb-note' }, t('dropHint')),
+              h(Button, {
+                variant: 'primary', disabled: applying || previewLoading || !selection.size,
+                onClick: () => void prepare(),
+              }, applying ? t('applying') : tf('applyBtn', { n: selection.size })))
+            : null
+
         return h('div', { className: 'cb-page' },
-          h('div', { className: 'cb-inner' },
+          h('div', { className: 'cb-scroll' },
+            h('div', { className: 'cb-inner' },
             h('header', { className: 'cb-head' },
               h('div', { className: 'cb-head-copy' },
                 h('div', { className: 'cb-title-row' },
@@ -1312,7 +1320,8 @@ window.__ModuleLoader__.load({
               role: 'tabpanel',
               'aria-labelledby': tab === 'export' ? 'cb-tab-export' : 'cb-tab-import',
               className: 'cb-tabpanel',
-            }, tab === 'export' ? renderExportTab() : renderImportTab())),
+            }, tab === 'export' ? renderExportTab() : renderImportTab()))),
+          footerBar,
 
           confirmation && confirmation.preview === preview && confirmation.selection === selection
             ? (() => {
@@ -1374,14 +1383,16 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.page.css': { text: () => `
-.cb-page{container-type:inline-size;height:100%;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.cb-page{container-type:inline-size;display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .cb-page *,.cb-page *::before,.cb-page *::after{box-sizing:border-box}
 .cb-page :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
-.cb-inner{--cb-gutter:max(clamp(24px,4vw,48px),calc((100cqi - 960px)/2));display:flex;flex-direction:column;gap:18px;width:100%;padding:28px var(--cb-gutter) 0}
+.cb-scroll{flex:1 1 0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
+.cb-inner,.cb-footer-bar{--cb-gutter:max(clamp(24px,4vw,48px),calc((100cqi - 960px)/2))}
+.cb-inner{display:flex;flex-direction:column;gap:18px;width:100%;padding:28px var(--cb-gutter) 24px}
 [data-platform=darwin] .cb-inner{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
-@media (max-width:768px){.cb-inner,[data-platform=darwin] .cb-inner{--cb-gutter:16px;padding-top:8px}.cb-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.cb-head-copy{display:contents}.cb-title-row{grid-column:1;grid-row:1}.cb-head-actions{grid-column:2;grid-row:1}.cb-head-copy>.cb-note{grid-column:1/-1;grid-row:2}.cb-tabs,.cb-tabs [role=tablist]{width:100%}.cb-tabs [role=tab]{flex:1 1 auto;justify-content:center}}
-@container (max-width:768px){.cb-inner,[data-platform=darwin] .cb-inner{--cb-gutter:16px;padding-top:8px}}
-.cb-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+@media (max-width:768px){.cb-inner,[data-platform=darwin] .cb-inner{--cb-gutter:16px;padding-top:8px}.cb-footer-bar{--cb-gutter:16px}.cb-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.cb-head-copy{display:contents}.cb-title-row{grid-column:1;grid-row:1}.cb-head-actions{grid-column:2;grid-row:1}.cb-head-copy>.cb-note{grid-column:1/-1;grid-row:2}.cb-tabs,.cb-tabs [role=tablist]{width:100%}.cb-tabs [role=tab]{flex:1 1 auto;justify-content:center}}
+@container (max-width:768px){.cb-inner,.cb-footer-bar{--cb-gutter:16px}}
+.cb-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cb-head-copy{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
 .cb-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .cb-title{margin:0;font-size:20px;line-height:28px;font-weight:600}
@@ -1413,8 +1424,10 @@ window.__ModuleLoader__.load({
 .cb-opt-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
 .cb-opt-label{font-size:13px;font-weight:500}
 .cb-opt-hint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.cb-switch-hit{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:28px;margin:-4px;padding:4px;cursor:pointer;flex:none}
 .cb-opt [role=switch]{position:relative;flex:none}
-.cb-pass-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cb-opt [role=switch]::after{content:"";position:absolute;inset:-6px -4px}
+.cb-pass-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px}
 .cb-pass-row>*,.cb-pass-row input{min-width:0;width:100%}
 @container (max-width:640px){.cb-pass-row{grid-template-columns:minmax(0,1fr)}}
 .cb-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -1425,6 +1438,8 @@ window.__ModuleLoader__.load({
 .cb-row[data-disabled=true]{opacity:.68}
 .cb-row[data-drifted=true]{border-color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary) 45%,var(--dsw-alias-bg-base))}
 .cb-row-main{display:flex;align-items:flex-start;gap:10px}
+.cb-row-main>label{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin:-4px 0 -4px -4px;padding:4px;border-radius:var(--dsw-radius-xs,6px);flex:none}
+.cb-row-main>label input:not(:checked):not(:indeterminate){border:1px solid color-mix(in srgb,var(--dsw-alias-label-tertiary) 55%,var(--dsw-alias-border-l4));background:var(--dsw-alias-bg-base)}
 .cb-row-main>.cb-note{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 @media (max-width:600px){.cb-row-main{flex-wrap:wrap}.cb-row-copy{flex:1 1 180px;min-width:0}.cb-row-right,.cb-row-main>.cb-note{margin-left:auto}}
 .cb-row-copy{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
@@ -1433,10 +1448,9 @@ window.__ModuleLoader__.load({
 .cb-row-sub{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .cb-row-right{display:flex;align-items:center;gap:8px;flex:none}
 .cb-mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px}
-.cb-footer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-inline:calc(-1 * var(--cb-gutter));padding:12px var(--cb-gutter) calc(12px + env(safe-area-inset-bottom,0px));border-top:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);position:sticky;bottom:0;z-index:2}
+.cb-footer-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:12px var(--cb-gutter) calc(12px + env(safe-area-inset-bottom,0px));border-top:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base)}
 .cb-footer-bar>.cb-note{flex:1 1 180px;min-width:0}
 .cb-footer-bar>button{margin-inline-start:auto;flex-shrink:0;white-space:nowrap}
-.cb-tabpanel>:last-child:not(.cb-footer-bar){margin-bottom:24px}
 .cb-dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:34px 20px;border:1px dashed var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);text-align:center;cursor:pointer;transition:border-color .15s,background-color .15s}
 .cb-dropzone[data-over=true]{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary)}
 .cb-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -1453,7 +1467,7 @@ window.__ModuleLoader__.load({
 .cb-diff-line{display:flex;align-items:baseline;gap:8px;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px;line-height:16px;white-space:pre-wrap;word-break:break-all}
 .cb-diff-line[data-kind=add]{color:var(--dsw-alias-state-success-primary)}
 .cb-diff-line[data-kind=remove]{color:var(--dsw-alias-state-error-primary)}
-.cb-diff-line[data-kind=change]{color:var(--dsw-alias-state-warn-primary)}
+.cb-diff-line[data-kind=change]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .cb-diff-line[data-kind=context]{color:var(--dsw-alias-label-secondary)}
 .cb-diff-line[data-kind=gap]{color:var(--dsw-alias-label-tertiary);padding-block:2px;border-block:.5px dashed var(--dsw-alias-border-l1)}
 .cb-diff-num{flex:none;min-width:28px;text-align:right;color:var(--dsw-alias-label-tertiary);user-select:none;font-variant-numeric:tabular-nums}
