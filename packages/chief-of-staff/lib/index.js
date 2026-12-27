@@ -15,6 +15,8 @@ import {
   isConsultSensitivePath,
   stripReadInlineSelectors,
   DEFAULT_DESK_ID,
+  DEFAULT_INSPECT_EVENTS,
+  DEFAULT_INSPECT_MAX_CHARS,
   DEFAULT_PROJECT_ID,
   DESK_COLORS,
   DESK_ID_RE,
@@ -43,11 +45,16 @@ import {
   MAX_DISPATCH_DEPTH_CAP,
   MAX_DISPATCHES_PER_RUN_CAP,
   MAX_ENGINE_LEN,
+  MAX_INSPECT_EVENTS,
+  MAX_INSPECT_MAX_CHARS,
+  MAX_INSPECT_NEIGHBORS,
   MAX_LOOP_PLAYBOOK_CHARS,
+  MIN_INSPECT_MAX_CHARS,
   SCHEDULE_KEY_RE,
   TURN_MODE_TTL_MS,
   WORKER_TIERS,
   buildCoSSystemPrompt,
+  buildWorkerFinalReply,
   buildWorkerKickoff,
   buildDisplayIndexes,
   resolveActionDisplay,
@@ -62,13 +69,18 @@ import {
   relayTimings,
   computeEffectiveL2DispatchCap,
   evaluateAutoShiftTrigger,
+  eventSeqOf,
+  eventTsOf,
+  extractEventText,
   extractScheduleIdsFromMessage,
   findDeskByActiveSession,
   findDeskById,
+  findFinalWorkerReplyIndex,
   formatDeskMailFence,
   fenceQuotedText,
   formatExternalEventFence,
   formatLoopPlaybookContext,
+  formatWorkerInspectEvent,
   getTaskDependencyInfo,
   isAcpBypassModeId,
   isQuietBotResult,
@@ -94,6 +106,7 @@ import {
   prependSkillsToPrompt,
   projectClaimOwners,
   recommendWorkerTier,
+  redactWorkerInspectText,
   resolveBoardProjectByRef,
   resolveDeskForEvent,
   resolveWorkerModelSelection,
@@ -182,8 +195,6 @@ const PROMPT_TIMEOUT_MS = 30_000
 const DEDUPE_LIMIT = 400
 const MAX_SESSION_CACHE = 300
 const DISPATCH_STAGGER_MS = 300
-const DEFAULT_INSPECT_EVENTS = 20
-const MAX_INSPECT_EVENTS = 50
 const ACTIVE_DISPATCH_WINDOW_MS = 120_000
 const NEW_TASK_IDEMPOTENCY_TTL_MS = 60_000
 const NEW_TASK_IDEMPOTENCY_MAX = 200
@@ -1257,39 +1268,41 @@ function buildDecisionBrief({ title, summary, body, impact, unverified }, desk) 
 
 function summarizeSessionEvent(ev, fallbackSeq) {
   const type = typeof ev?.type === 'string' ? ev.type : 'unknown'
-  const seq = Number.isInteger(ev?.seq) ? ev.seq : fallbackSeq
-  const rawTs = ev?.ts
-  const ts = typeof rawTs === 'number'
-    ? (Number.isFinite(rawTs) ? rawTs : null)
-    : (typeof rawTs === 'string' && rawTs.trim() !== '' && Number.isFinite(Number(rawTs)) ? Number(rawTs) : null)
+  const seq = eventSeqOf(ev, fallbackSeq - 1)
+  const ts = eventTsOf(ev)
   const data = ev?.data && typeof ev.data === 'object' ? ev.data : {}
   let summary = ''
   if (type === 'tool/call') {
     summary = String(data.toolName ?? data.name ?? '')
   } else if (type === 'tool/result') {
-    const toolName = String(data.toolName ?? data.name ?? '')
-    summary = `${toolName}${data.isError ? ' [error]' : ''}`.trim()
+    const toolName = String(data.toolName ?? data.name ?? data.message?.source?.toolName ?? '')
+    const isErr = Boolean(data.isError ?? data.message?.isError)
+    summary = `${toolName}${isErr ? ' [error]' : ''}`.trim()
   } else if (type === 'turn/end') {
     const reason = data.reason && typeof data.reason === 'object' ? data.reason : {}
-    summary = [reason.kind, reason.message || reason.detail].filter(Boolean).join(': ')
+    summary = [reason.kind, reason.message || reason.detail || reason.error?.message].filter(Boolean).join(': ')
   } else if (type === 'assistant/message' || type === 'user/message') {
-    summary = extractLastAssistantText(ev)
+    summary = extractEventText(ev)
   } else if (type === 'agent/error' || type === 'error') {
     summary = String(data.message ?? data.error?.message ?? data.error ?? '')
   } else if (typeof data.summary === 'string') {
     summary = data.summary
   }
+  const safeSummary = summary ? cleanSingleLine(redactWorkerInspectText(summary).text, 160) : ''
+  const isErrBool = typeof data.isError === 'boolean'
+    ? data.isError
+    : (typeof data.message?.isError === 'boolean' ? data.message.isError : undefined)
   return {
     seq,
     type,
     ...(ts !== null ? { ts } : {}),
     ...(type === 'tool/result' ? {
       ...(Number.isInteger(data.exitCode) ? { exitCode: data.exitCode } : {}),
-      ...(typeof data.isError === 'boolean' ? { isError: data.isError } : {}),
+      ...(typeof isErrBool === 'boolean' ? { isError: isErrBool } : {}),
       ...(typeof data.expectedProbe === 'boolean' ? { expectedProbe: data.expectedProbe } : {}),
       ...(typeof data.retryOf === 'string' ? { retryOf: data.retryOf.slice(0, 128) } : {}),
     } : {}),
-    ...(summary ? { summary: cleanSingleLine(summary, 160) } : {}),
+    ...(safeSummary ? { summary: safeSummary } : {}),
   }
 }
 
@@ -6433,7 +6446,16 @@ export function apply(ctx) {
     }
   }
 
-  const inspectWorker = async ({ sessionId, taskId, limit } = {}, callerSessionId = null) => {
+  const inspectWorker = async ({
+    sessionId,
+    taskId,
+    limit,
+    includeFinalReply,
+    seq,
+    before,
+    after,
+    maxChars,
+  } = {}, callerSessionId = null) => {
     await ensureReady()
     const targetDesk = resolveTargetDesk({}, callerSessionId)
     const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : ''
@@ -6441,6 +6463,40 @@ export function apply(ctx) {
     if (!cleanSid && !cleanTask) {
       throw new CosHttpError('sessionId or taskId is required', 400, 'missing_target')
     }
+    let targetSeq = null
+    if (seq !== undefined && seq !== null) {
+      if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) {
+        throw new CosHttpError('seq must be a non-negative integer', 400, 'invalid_seq')
+      }
+      targetSeq = seq
+    }
+    let beforeCount = 0
+    let afterCount = 0
+    if ((before !== undefined && before !== null) || (after !== undefined && after !== null)) {
+      if (targetSeq === null) {
+        throw new CosHttpError('before and after require seq', 400, 'invalid_inspect_window')
+      }
+      if (before !== undefined && before !== null) {
+        if (typeof before !== 'number' || !Number.isInteger(before) || before < 0 || before > MAX_INSPECT_NEIGHBORS) {
+          throw new CosHttpError(`before must be an integer between 0 and ${MAX_INSPECT_NEIGHBORS}`, 400, 'invalid_inspect_window')
+        }
+        beforeCount = before
+      }
+      if (after !== undefined && after !== null) {
+        if (typeof after !== 'number' || !Number.isInteger(after) || after < 0 || after > MAX_INSPECT_NEIGHBORS) {
+          throw new CosHttpError(`after must be an integer between 0 and ${MAX_INSPECT_NEIGHBORS}`, 400, 'invalid_inspect_window')
+        }
+        afterCount = after
+      }
+    }
+    let effectiveMaxChars = DEFAULT_INSPECT_MAX_CHARS
+    if (maxChars !== undefined && maxChars !== null) {
+      if (typeof maxChars !== 'number' || !Number.isInteger(maxChars) || maxChars < 1) {
+        throw new CosHttpError('maxChars must be a positive integer', 400, 'invalid_max_chars')
+      }
+      effectiveMaxChars = Math.max(MIN_INSPECT_MAX_CHARS, Math.min(MAX_INSPECT_MAX_CHARS, maxChars))
+    }
+    const wantFinalReply = includeFinalReply === true
     const tb = getTaskBoard()
     const [dispatches, board] = await Promise.all([
       store.getDispatches(targetDesk.id),
@@ -6471,7 +6527,8 @@ export function apply(ctx) {
     }
 
     const targetSid = match.sessionId
-    const maxEvents = Math.max(1, Math.min(MAX_INSPECT_EVENTS, Number(limit) || DEFAULT_INSPECT_EVENTS))
+    const rawLimit = typeof limit === 'number' && Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_INSPECT_EVENTS
+    const maxEvents = Math.max(1, Math.min(MAX_INSPECT_EVENTS, rawLimit || DEFAULT_INSPECT_EVENTS))
     let events = null
     const liveAgent = ctx.get?.('agents')?.get?.(targetSid)
     if (typeof liveAgent?.session?.snapshotEvents === 'function') {
@@ -6509,8 +6566,9 @@ export function apply(ctx) {
       } else if (ev.type === 'turn/start') turnsCount += 1
       else if (ev.type === 'turn/end') {
         const rk = ev.data?.reason?.kind ?? null
-        const rm = ev.data?.reason?.message ?? ev.data?.reason?.detail ?? null
-        lastTurnEndReason = rk ? { kind: rk, ...(rm ? { message: cleanSingleLine(rm, 160) } : {}) } : null
+        const rm = ev.data?.reason?.message ?? ev.data?.reason?.detail ?? ev.data?.reason?.error?.message ?? null
+        const safeRm = rm ? cleanSingleLine(redactWorkerInspectText(rm).text, 160) : ''
+        lastTurnEndReason = rk ? { kind: rk, ...(safeRm ? { message: safeRm } : {}) } : null
       }
     }
     const liveDiag = lifecycle.bus.getDiagnostics(targetSid)
@@ -6519,6 +6577,48 @@ export function apply(ctx) {
     const phase = effectiveToolCalls > 0 || effectiveAssistantMsgs > 0 ? 'running' : 'startup'
     const tailOffset = Math.max(0, allEvents.length - maxEvents)
     const recentEvents = allEvents.slice(tailOffset).map((ev, i) => summarizeSessionEvent(ev, tailOffset + i + 1))
+
+    const finalReplyIdx = findFinalWorkerReplyIndex(allEvents)
+    const finalReplySeq = finalReplyIdx >= 0 ? eventSeqOf(allEvents[finalReplyIdx], finalReplyIdx) : null
+    const finalReply = wantFinalReply
+      ? buildWorkerFinalReply(allEvents, { maxChars: effectiveMaxChars, index: finalReplyIdx })
+      : undefined
+
+    let inspectedEvent
+    let neighbors
+    if (targetSeq !== null) {
+      let targetIdx = -1
+      if (
+        targetSeq < allEvents.length
+        && allEvents[targetSeq]
+        && typeof allEvents[targetSeq] === 'object'
+        && eventSeqOf(allEvents[targetSeq], targetSeq) === targetSeq
+      ) {
+        targetIdx = targetSeq
+      } else {
+        targetIdx = allEvents.findIndex((ev, idx) => ev && typeof ev === 'object' && eventSeqOf(ev, idx) === targetSeq)
+      }
+      if (targetIdx < 0) {
+        const rangeHint = allEvents.length > 0
+          ? `seq range: ${eventSeqOf(allEvents[0], 0)}..${eventSeqOf(allEvents[allEvents.length - 1], allEvents.length - 1)}`
+          : 'eventsCount: 0'
+        throw new CosHttpError(
+          `Event seq ${targetSeq} not found in worker session (${rangeHint})`,
+          404,
+          'event_not_found',
+        )
+      }
+      inspectedEvent = formatWorkerInspectEvent(allEvents, targetIdx, { maxChars: effectiveMaxChars })
+      if (beforeCount > 0 || afterCount > 0) {
+        const beforeStart = Math.max(0, targetIdx - beforeCount)
+        const beforeEvents = allEvents.slice(beforeStart, targetIdx)
+          .map((ev, i) => summarizeSessionEvent(ev, beforeStart + i + 1))
+        const afterStart = targetIdx + 1
+        const afterEvents = allEvents.slice(afterStart, afterStart + afterCount)
+          .map((ev, i) => summarizeSessionEvent(ev, afterStart + i + 1))
+        neighbors = { before: beforeEvents, after: afterEvents }
+      }
+    }
 
     const current = resolveBoardTask(board, match.taskId)
     const identifier = current?.identifier ?? match.identifier
@@ -6551,7 +6651,11 @@ export function apply(ctx) {
       runtime,
       acp,
       eventsCount: allEvents.length,
+      finalReplySeq,
       recentEvents,
+      ...(wantFinalReply ? { finalReply } : {}),
+      ...(inspectedEvent ? { event: inspectedEvent } : {}),
+      ...(neighbors ? { neighbors } : {}),
     }
   }
 
@@ -8267,14 +8371,19 @@ export function apply(ctx) {
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'cos_worker_inspect',
       host: 'independent',
-      description: 'Read-only inspection of a dispatched worker session in the current Chief of Staff desk (whitelisted by dispatches.json): returns recent DSH event summaries, phase/tool call counts, runtime state, and ACP lastError/lifecycle reason.',
+      description: 'Read-only inspection of a dispatched worker session in the current Chief of Staff desk (whitelisted by dispatches.json, including cross-repo workers): returns recent DSH event summaries, phase/tool call counts, runtime state, ACP diagnostics, and optionally the redacted final assistant reply (includeFinalReply: true) or a specific event by seq (with optional before/after neighbors), all secret-redacted and length-capped.',
       isConcurrencySafe: () => true,
       parameters: {
         type: 'object',
         properties: {
           sessionId: { type: 'string', description: 'Dispatched worker sessionId.' },
           taskId: { type: 'string', description: 'Task id or identifier (e.g. DP-96) dispatched by this desk.' },
-          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Number of recent events to summarize (default 20, max 50).' },
+          limit: { type: 'integer', minimum: 1, maximum: MAX_INSPECT_EVENTS, description: `Number of recent events to summarize (default ${DEFAULT_INSPECT_EVENTS}, max ${MAX_INSPECT_EVENTS}).` },
+          includeFinalReply: { type: 'boolean', description: 'When true, include the worker redacted final assistant reply text bounded by maxChars.' },
+          seq: { type: 'integer', minimum: 0, description: 'Optional specific event sequence number (matching recentEvents[].seq or finalReplySeq) to read in redacted detail.' },
+          before: { type: 'integer', minimum: 0, maximum: MAX_INSPECT_NEIGHBORS, description: `Optional count of neighboring event summaries before seq (requires seq, default 0, max ${MAX_INSPECT_NEIGHBORS}).` },
+          after: { type: 'integer', minimum: 0, maximum: MAX_INSPECT_NEIGHBORS, description: `Optional count of neighboring event summaries after seq (requires seq, default 0, max ${MAX_INSPECT_NEIGHBORS}).` },
+          maxChars: { type: 'integer', minimum: MIN_INSPECT_MAX_CHARS, maximum: MAX_INSPECT_MAX_CHARS, description: `Maximum characters for finalReply text and seq event detail (default ${DEFAULT_INSPECT_MAX_CHARS}, max ${MAX_INSPECT_MAX_CHARS}).` },
         },
         additionalProperties: false,
       },
@@ -10271,7 +10380,7 @@ export function apply(ctx) {
           const targetSid = body.sessionId || ''
           const promptText = [
             `请对「${targetDesk.name}」席位下的任务 ${ident}${targetSid ? `（会话 ${targetSid}）` : ''} 做只读复盘（Retro）：`,
-            '1. 仅调用 cos_worker_inspect 读取该 worker 最近事件摘要。若拒绝或记录不可用，立即停止，返回卡片摘要或请人工核实；不要换目录、追日志或重试。检查失败不代表工人失败。',
+            '1. 仅调用 cos_worker_inspect 读取该 worker 最近事件摘要，需要核对最终结论或事件细节时传 includeFinalReply: true 或指定 seq（勿回退 session_event_read）。若拒绝或记录不可用，立即停止，返回卡片摘要或请人工核实；不要换目录、追日志或重试。检查失败不代表工人失败。',
             `2. 将可复用的教训以带日期与 commit 引用的形式调用 cos_wiki (action: "ingest") 写入本席位 wiki/retros/${targetSid ? `（传入 dismissRetroSessionId: "${targetSid}" 自动关闭待复盘条目）` : ''} 并更新 wiki/index.md；`,
             '3. 若发现值得优化的环境、规则或工具缺口，整理成具体提案发给我确认。',
           ].join('\n')

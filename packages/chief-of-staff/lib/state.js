@@ -49,6 +49,12 @@ export const STALL_TOOL_QUIET_MS = 15 * 60_000
 export const STALL_FOLLOWUP_MS = 120 * 60_000
 export const STALL_SCAN_INTERVAL_MS = 60_000
 export const RETRO_SAMPLE_INTERVAL = 5
+export const DEFAULT_INSPECT_EVENTS = 20
+export const MAX_INSPECT_EVENTS = 50
+export const DEFAULT_INSPECT_MAX_CHARS = 12_000
+export const MAX_INSPECT_MAX_CHARS = 32_000
+export const MIN_INSPECT_MAX_CHARS = 256
+export const MAX_INSPECT_NEIGHBORS = 10
 export const MAX_INBOX_ENTRIES = 200
 export const MAX_DISPATCH_RECORDS = 200
 export const MAX_HISTORY_SESSIONS = 40
@@ -2810,10 +2816,10 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     '   - Board-tracked work via `cos_dispatch` (DEFAULT TRACK): ALWAYS use `cos_dispatch` to launch a real task-bound DSH session on the Kanban board (routed to the project or desk working directory with concise context pointers) for ALL deliverable changes, verifications, fault/bug root-cause analyses & reproductions, repository source research/codebase deep-dives, UI/interaction/architecture solution designs, and cross-tool/multi-config/host resource inventories. When an external CLI engine is needed, pass `engine` (and optional `acpModeId`) directly to `cos_dispatch` using `availableEngines` from `cos_overview` rather than substituting `dsh_agents`.',
     '   - For cos_dispatch and dispatch Action Cards, omit watch to inherit the desk default. Set watch: "notify" for a single read-only completion relay, or watch: "inbox" for passive tracking. Desk wake policy and the quiet protocol still apply.',
     `   - Worker model tiers (${workerTierSummary}): explicit \`modelSelection\` overrides \`workerTier\`; an unconfigured \`fast\` falls back to \`default\`. Honor owner overrides. Otherwise omit the tier for risk-based routing: primary for uncertain, high-risk or cross-cutting work (including read-only audits); only narrow, reversible single-file copy or toggle changes with existing checks qualify for the fast pilot. Report the actual tier and fallback from the receipt.`,
-    '   - Narrow staff/meta exceptions: use `cos_worker_inspect` directly for fast diagnostics on this desk\'s dispatched workers. Read-only `dsh_agents` (`spawn_agent`) is STRICTLY LIMITED to (a) single-step external web/public-doc lookup, or (b) reading a worker\'s full transcript via `session_event_read` during Built-in Retro. NEVER use `spawn_agent` for repository/codebase research, UI/interaction/architecture solution design, fault/bug investigations, or cross-tool/multi-config/host resource inventory; those MUST go through `cos_dispatch` so work stays tracked on the Kanban board and subagent callbacks do not pile up in the main desk chat.',
+    '   - Narrow staff/meta exceptions: use `cos_worker_inspect` directly for fast diagnostics, full final replies (`includeFinalReply: true`), or specific event inspection (`seq`, with optional `before`/`after` and `maxChars`) on this desk\'s dispatched workers (including cross-repo workers; never fall back to `session_event_read` for whitelisted workers). Read-only `dsh_agents` (`spawn_agent`) is STRICTLY LIMITED to single-step external web/public-doc lookup. NEVER use `spawn_agent` for repository/codebase research, UI/interaction/architecture solution design, fault/bug investigations, or cross-tool/multi-config/host resource inventory; those MUST go through `cos_dispatch` so work stays tracked on the Kanban board and subagent callbacks do not pile up in the main desk chat.',
     '   - Cross-desk coordination: inspect `peers[]` in `cos_overview` and use `cos_desk_send` for handoffs/consults/replies/escalations/fyis (hard hop <= 2; only hop=1 `handoff`/`consult` may use `delivery: "wake_once"` for a single read-only relay turn, while `reply` and other kinds always land silently in `inbox`).',
     '5. Authority boundaries:',
-    '   - Autonomous (L1): `cos_overview`, `cos_worker_inspect`, `cos_desk_send`, read this desk Wiki/sessions, strictly-scoped read-only `dsh_agents` (`spawn_agent`) subagents ONLY for single-step external web/public-doc lookup or Built-in Retro full-transcript reads (`session_event_read`), draft task notes/specs, ingest dated+commit-cited Wiki records.',
+    '   - Autonomous (L1): `cos_overview`, `cos_worker_inspect` (summary, `includeFinalReply: true`, or `seq` read), `cos_desk_send`, read this desk Wiki/sessions, strictly-scoped read-only `dsh_agents` (`spawn_agent`) subagents ONLY for single-step external web/public-doc lookup, draft task notes/specs, ingest dated+commit-cited Wiki records.',
     '   - User-directed (L2): batch `cos_dispatch` tasks (deliverable changes, verifications, fault/bug root-cause analyses, repo source research, UI/interaction/architecture designs, or cross-tool/multi-config/host resource inventories) or `cos_steer` whitelisted workers of this desk (`behavior`: `followup` default queue, `steer` mid-turn redirect, `interrupt` immediate abort + optional redirect; omit `message` with `interrupt` for pure emergency stop) only when aligned with the user request.',
     '   - Proposal-only (L3): environment/lint/skill/rule fixes after friction, creating/updating/toggling recurring schedules, Git commits/pushes/PRs, external posts, or heavy architectural choices (submit a decision brief for review via `cos_artifact`).',
     `6. Quiet background protocol: in background auto-relay, nightly tidy-up, or scheduled patrol turns, if nothing requires user action yet, record notes/wiki silently and reply with exact \`${BOT_QUIET_MARKER}\`.`,
@@ -2847,7 +2853,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     '- Event Subscriptions, Hybrid Execution, Consults & Desk Proposals: use `cos_subscribe` to propose event triggers (GitHub PR/CI/Issue, webhook, router event, Paseo trigger; owner approves in Needs You before activation); pass `executionTarget` (`local_worktree`, `local_direct`, `compute_cloud`, `herdr_ssh`) on `cos_dispatch` when remote/cloud capacity fits; use `cos_adopt_session` to adopt an existing conversation into this desk; `cos_desk_send` with `kind: "consult"` runs a non-interruptive read-only side chat on the peer desk; use `cos_propose_desk` to propose creating a new specialized desk for owner approval.',
     `- Cross-tool personal memory: when storing durable lessons into Nowledge Mem, include label \`cos:${d.id}\` to keep domain recall sharp.`,
     '- History rule: date every claim (`YYYY-MM-DD`); cite `repo@commit` for code facts; never write bare "currently/now"; supersede old entries without deleting history.',
-    '- Built-in Retro procedure: on failed/frictional or sampled (1-in-5) tasks, first inspect the worker with `cos_worker_inspect` (only for inspectable sessions; if denied or unavailable, stop immediately, use the task summary or request human review, never switch workspace or chase logs), ingest lessons into `wiki/retros/` via `cos_wiki` (pass `dismissRetroSessionId` to close the retro candidate), and propose concrete environment improvements.',
+    '- Built-in Retro procedure: on failed/frictional or sampled (1-in-5) tasks, inspect the worker directly with `cos_worker_inspect` (pass `includeFinalReply: true` or `seq` for full replies/events; only for inspectable sessions; if denied or unavailable, stop immediately, use the task summary or request human review, never switch workspace or chase logs), ingest lessons into `wiki/retros/` via `cos_wiki` (pass `dismissRetroSessionId` to close the retro candidate), and propose concrete environment improvements.',
     '- Built-in Spec Breakdown procedure: for large work, write structured spec + acceptance checklist on the parent card or a decision brief, split independent subtasks, then dispatch with context pointers.',
     `- Declarative desk loops (${loopSummaryHints.length > 0 ? loopSummaryHints.join(', ') : 'none configured'}${autoShiftHints.length > 0 ? `; desk autoShift: ${autoShiftHints.join(', ')}` : ''}): each loop binds 1 host \`ctx.schedule\` scheduleId to \`wiki/loops/<id>.md\`. Edit the playbook via \`cos_wiki\` to update loop strategy without recreating schedules; \`report_only\` blocks \`cos_dispatch\` and mutating tools, while \`autonomy_l2\` requires an explicit \`allowedProjects\` whitelist and enforces isolated worktrees + uncommitted-diff stop.`,
   )
@@ -2962,11 +2968,40 @@ export function renderNumberedWikiIndex(content) {
 
 const HOST_ATTR_RE = /\s*·\s*from:\s*[^\s[\]]+/gi
 const WIKI_LINK_RE = /\[[^\]]+\]\(([^)\s]+)\)/
-const PRIVATE_KEY_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g
+const PRIVATE_KEY_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g
 const BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi
-const KNOWN_SECRET_TOKEN_RE = /\b(?:sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b/g
+const BASIC_AUTH_RE = /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi
+const URL_CRED_RE = /(https?:\/\/)([^:@/\s]{1,128}):([^@/\s]{1,256})@/gi
+const KNOWN_SECRET_TOKEN_RE = /\b(?:sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}|(?:pk|rk)-(?:live-|test-)?[A-Za-z0-9_-]{16,}|whsec_[A-Za-z0-9._-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g
 const KV_SECRET_RE = /\b(api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|password)\s*([:=])\s*['"]?([^\s'",;]{8,})['"]?/gi
+const INSPECT_KV_SECRET_RE = /(['"]?)(\b(?:[A-Z0-9_]*_)?(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|secret[_-]?key|signing[_-]?secret|private[_-]?key|webhook[_-]?secret|session[_-]?token|github[_-]?token|password|passwd|cookie|set-cookie|x-api-key)\b)\1(\s*[:=]\s*)(?:(['"])([^'"\r\n]{6,})\4|([^\s'",;}{)\]]{6,}))/gi
+const INSPECT_AUTH_HEADER_RE = /(['"]?)(\bauthorization\b)\1(\s*[:=]\s*)(['"]?)((?:token|key|hmac|aws4-hmac-sha256)\s+[^\s'",;}{)\]]{6,}|(?!Bearer\s+\[REDACTED\]|Basic\s+\[REDACTED\])[A-Za-z0-9._~+/=-]{12,})\4/gi
+const INSPECT_KV_SAFE_VALUES = new Set([
+  'undefined', 'null', 'true', 'false', 'string', 'number', 'boolean', 'object',
+  'required', 'optional', 'redacted', '[redacted]', '[redacted_secret]',
+])
+const INSPECT_SENSITIVE_KEY_RE = /^(?:(?:[a-z0-9_-]+[_-])?(?:secret|token|password|passwd|credential|cookie|authorization)|(?:[a-z0-9_-]+[_-])?(?:api|access|auth|refresh|session|device|signing|webhook|client|private|github|bearer|csrf|xsrf|oauth|jwt|bot)[_-]?(?:key|token|secret)|idtoken|set-cookie|x-api-key|apikey|privatekey|accesskey|signingsecret)$/iu
+const DATA_URL_BASE64_RE = /data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,[A-Za-z0-9+/=\s]{256,}/gi
+const MAX_INSPECT_RAW_INPUT_CHARS = 256_000
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/
+
+function redactWithHostScanner(text) {
+  if (!hostCredentialScanner || typeof hostCredentialScanner.find !== 'function' || !text) return text
+  let out = ''
+  let pos = 0
+  let guard = 0
+  while (guard < 64 && pos < text.length) {
+    guard += 1
+    const found = hostCredentialScanner.find(text, pos)
+    if (!found) break
+    const start = typeof found === 'object' ? found.start : hostCredentialScanner.start
+    const end = typeof found === 'object' ? found.end : hostCredentialScanner.end
+    if (typeof start !== 'number' || typeof end !== 'number' || start < pos || end <= start || end > text.length) break
+    out += `${text.slice(pos, start)}[REDACTED_SECRET]`
+    pos = end
+  }
+  return pos === 0 ? text : `${out}${text.slice(pos)}`
+}
 
 export function stripHostAttribution(text) {
   return String(text ?? '')
@@ -2995,23 +3030,485 @@ export function formatHostAttribution(line, origin) {
 }
 
 export function redactWikiAuditText(text) {
-  let out = String(text ?? '')
+  let out = redactWithHostScanner(String(text ?? ''))
+  out = out
     .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
     .replace(BEARER_TOKEN_RE, 'Bearer [REDACTED]')
+    .replace(BASIC_AUTH_RE, 'Basic [REDACTED]')
+    .replace(URL_CRED_RE, '$1[REDACTED]:[REDACTED]@')
     .replace(KNOWN_SECRET_TOKEN_RE, '[REDACTED_SECRET]')
     .replace(KV_SECRET_RE, '$1$2[REDACTED]')
-  if (hostCredentialScanner && typeof hostCredentialScanner.find === 'function') {
-    let cursor = 0
-    let guard = 0
-    while (guard < 32) {
-      guard += 1
-      const hit = hostCredentialScanner.find(out, cursor)
-      if (!hit || typeof hit.start !== 'number' || typeof hit.end !== 'number' || hit.end <= hit.start) break
-      out = `${out.slice(0, hit.start)}[REDACTED_SECRET]${out.slice(hit.end)}`
-      cursor = hit.start + 17
+  return out
+}
+
+function sliceSafeChars(text, maxChars) {
+  if (text.length <= maxChars) return text
+  let end = maxChars
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1)
+    if (code >= 0xD800 && code <= 0xDBFF) end -= 1
+  }
+  return text.slice(0, end)
+}
+
+function isSafeInspectKvValue(val) {
+  const trimmed = val.trim()
+  if (!trimmed) return true
+  const low = trimmed.toLowerCase()
+  if (INSPECT_KV_SAFE_VALUES.has(low)) return true
+  if (low.startsWith('[redacted')) return true
+  if (trimmed.startsWith('process.env.') || trimmed.startsWith('${') || trimmed.startsWith('$')) return true
+  return false
+}
+
+export function redactWorkerInspectText(rawText) {
+  const original = String(rawText ?? '')
+  if (!original) return { text: '', redacted: false }
+  let out = redactWithHostScanner(original)
+  out = out
+    .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
+    .replace(BEARER_TOKEN_RE, 'Bearer [REDACTED]')
+    .replace(BASIC_AUTH_RE, 'Basic [REDACTED]')
+    .replace(URL_CRED_RE, '$1[REDACTED]:[REDACTED]@')
+    .replace(KNOWN_SECRET_TOKEN_RE, '[REDACTED_SECRET]')
+    .replace(DATA_URL_BASE64_RE, '[OMITTED_DATA_URL:$1]')
+    .replace(INSPECT_KV_SECRET_RE, (full, qKey, key, sep, qVal, quoted, bare) => {
+      const value = quoted ?? bare ?? ''
+      if (isSafeInspectKvValue(value)) return full
+      const wrap = qVal || ''
+      return `${qKey}${key}${qKey}${sep}${wrap}[REDACTED]${wrap}`
+    })
+    .replace(INSPECT_AUTH_HEADER_RE, (full, qKey, key, sep, qVal, value) => {
+      if (isSafeInspectKvValue(value)) return full
+      return `${qKey}${key}${qKey}${sep}${qVal}[REDACTED]${qVal}`
+    })
+  return { text: out, redacted: out !== original }
+}
+
+export function redactWorkerInspectValue(value, opts = {}, depth = 0) {
+  const maxStringChars = typeof opts.maxStringChars === 'number' && Number.isInteger(opts.maxStringChars) && opts.maxStringChars > 0
+    ? opts.maxStringChars
+    : 4000
+  const maxDepth = typeof opts.maxDepth === 'number' && Number.isInteger(opts.maxDepth) && opts.maxDepth > 0
+    ? opts.maxDepth
+    : 6
+  const maxArrayLen = typeof opts.maxArrayLen === 'number' && Number.isInteger(opts.maxArrayLen) && opts.maxArrayLen > 0
+    ? opts.maxArrayLen
+    : 40
+  const maxObjectKeys = typeof opts.maxObjectKeys === 'number' && Number.isInteger(opts.maxObjectKeys) && opts.maxObjectKeys > 0
+    ? opts.maxObjectKeys
+    : 50
+  if (value === null || value === undefined) return { value: value ?? null, redacted: false, clipped: false }
+  if (typeof value === 'boolean') return { value, redacted: false, clipped: false }
+  if (typeof value === 'number') return { value: Number.isFinite(value) ? value : null, redacted: false, clipped: false }
+  if (typeof value === 'string') {
+    const pre = value.length > MAX_INSPECT_RAW_INPUT_CHARS ? sliceSafeChars(value, MAX_INSPECT_RAW_INPUT_CHARS) : value
+    const { text, redacted } = redactWorkerInspectText(pre)
+    const clipped = value.length > MAX_INSPECT_RAW_INPUT_CHARS || text.length > maxStringChars
+    return {
+      value: text.length > maxStringChars ? sliceSafeChars(text, maxStringChars) : text,
+      redacted,
+      clipped,
     }
   }
+  if (depth >= maxDepth) return { value: '[truncated]', redacted: false, clipped: true }
+  if (Array.isArray(value)) {
+    let redacted = false
+    let clipped = value.length > maxArrayLen
+    const slice = value.slice(0, maxArrayLen)
+    const out = []
+    for (const item of slice) {
+      const res = redactWorkerInspectValue(item, opts, depth + 1)
+      if (res.redacted) redacted = true
+      if (res.clipped) clipped = true
+      out.push(res.value)
+    }
+    if (value.length > maxArrayLen) out.push(`[truncated ${value.length - maxArrayLen} more items]`)
+    return { value: out, redacted, clipped }
+  }
+  if (typeof value === 'object') {
+    if (
+      (value.type === 'image' || value.type === 'file' || value.type === 'audio')
+      && typeof value.data === 'string'
+      && value.data.length > 128
+    ) {
+      return {
+        value: {
+          type: value.type,
+          ...(typeof value.mimeType === 'string' ? { mimeType: value.mimeType.slice(0, 128) } : {}),
+          ...(typeof value.mediaType === 'string' ? { mediaType: value.mediaType.slice(0, 128) } : {}),
+          data: '[OMITTED_BINARY]',
+          omittedBytes: value.data.length,
+        },
+        redacted: false,
+        clipped: true,
+      }
+    }
+    const entries = Object.entries(value)
+    let redacted = false
+    let clipped = entries.length > maxObjectKeys
+    const out = {}
+    for (const [key, val] of entries.slice(0, maxObjectKeys)) {
+      if (val === undefined) continue
+      if (depth <= 1 && key === 'stream' && Array.isArray(val)) {
+        out.streamChunksOmitted = val.length
+        continue
+      }
+      if (INSPECT_SENSITIVE_KEY_RE.test(key)) {
+        if (val === null || val === '') {
+          out[key] = val
+        } else {
+          out[key] = '[REDACTED]'
+          redacted = true
+        }
+        continue
+      }
+      const res = redactWorkerInspectValue(val, opts, depth + 1)
+      if (res.redacted) redacted = true
+      if (res.clipped) clipped = true
+      out[key] = res.value
+    }
+    if (entries.length > maxObjectKeys) out._truncatedKeys = entries.length - maxObjectKeys
+    return { value: out, redacted, clipped }
+  }
+  const fallback = redactWorkerInspectText(String(value))
+  return {
+    value: sliceSafeChars(fallback.text, maxStringChars),
+    redacted: fallback.redacted,
+    clipped: fallback.text.length > maxStringChars,
+  }
+}
+
+export function eventSeqOf(ev, idx) {
+  return Number.isInteger(ev?.seq) ? ev.seq : idx + 1
+}
+
+export function eventTsOf(ev) {
+  const raw = ev?.ts ?? ev?.time
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number(raw)
+    return Number.isFinite(n) ? n : null
+  }
+  return null
+}
+
+export function extractEventText(ev) {
+  const data = ev?.data && typeof ev.data === 'object' ? ev.data : null
+  if (!data) return ''
+  const raw = data.message?.content ?? data.content ?? data.output ?? data.text ?? null
+  if (typeof raw === 'string') return raw
+  if (Array.isArray(raw)) {
+    return raw
+      .filter(b => b && typeof b === 'object' && b.type === 'text' && typeof b.text === 'string')
+      .map(b => b.text)
+      .join('\n')
+  }
+  if (raw && typeof raw === 'object') {
+    try {
+      return JSON.stringify(raw, null, 2)
+    } catch {
+      return ''
+    }
+  }
+  return ''
+}
+
+function summarizeNonTextBlocks(blocks) {
+  if (!Array.isArray(blocks)) return []
+  const out = []
+  for (const b of blocks) {
+    if (!b || typeof b !== 'object') continue
+    if (b.type === 'text' || b.type === 'reasoning' || b.type === 'tool-call') continue
+    const item = { type: typeof b.type === 'string' ? b.type.slice(0, 64) : 'unknown' }
+    if (typeof b.mimeType === 'string') item.mimeType = b.mimeType.slice(0, 128)
+    else if (typeof b.mediaType === 'string') item.mediaType = b.mediaType.slice(0, 128)
+    if (typeof b.name === 'string') item.name = redactWorkerInspectText(b.name).text.slice(0, 160)
+    if (typeof b.data === 'string') item.bytes = b.data.length
+    out.push(item)
+    if (out.length >= 16) break
+  }
   return out
+}
+
+function boundInspectText(rawText, maxChars) {
+  const raw = String(rawText ?? '')
+  const oversized = raw.length > MAX_INSPECT_RAW_INPUT_CHARS
+  let scanSource = raw
+  if (oversized) {
+    let cut = MAX_INSPECT_RAW_INPUT_CHARS
+    const backLimit = Math.max(0, cut - 256)
+    while (cut > backLimit && !/\s/.test(raw[cut - 1])) cut -= 1
+    if (cut <= backLimit) cut = MAX_INSPECT_RAW_INPUT_CHARS
+    scanSource = sliceSafeChars(raw, cut)
+  }
+  const { text, redacted } = redactWorkerInspectText(scanSource)
+  const totalChars = oversized ? raw.length : text.length
+  const clipped = sliceSafeChars(text, maxChars)
+  return {
+    text: clipped,
+    totalChars,
+    returnedChars: clipped.length,
+    truncated: oversized || clipped.length < text.length,
+    redacted,
+  }
+}
+
+function boundInspectArguments(rawArgs, maxChars) {
+  if (typeof rawArgs === 'string') {
+    const trimmed = rawArgs.trim()
+    if (
+      trimmed.length > 0
+      && trimmed.length <= MAX_INSPECT_RAW_INPUT_CHARS
+      && (trimmed.startsWith('{') || trimmed.startsWith('['))
+    ) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (parsed && typeof parsed === 'object') {
+          const sanitized = redactWorkerInspectValue(parsed, { maxStringChars: maxChars })
+          const serialized = sanitized.redacted || sanitized.clipped
+            ? JSON.stringify(sanitized.value)
+            : rawArgs
+          const clipped = sliceSafeChars(serialized, maxChars)
+          const totalChars = Math.max(serialized.length, sanitized.clipped ? rawArgs.length : serialized.length)
+          return {
+            text: clipped,
+            totalChars,
+            returnedChars: clipped.length,
+            truncated: sanitized.clipped || clipped.length < serialized.length,
+            redacted: sanitized.redacted,
+          }
+        }
+      } catch {}
+    }
+    return boundInspectText(rawArgs, maxChars)
+  }
+  if (rawArgs && typeof rawArgs === 'object') {
+    const sanitized = redactWorkerInspectValue(rawArgs, { maxStringChars: maxChars })
+    const serialized = JSON.stringify(sanitized.value) ?? '{}'
+    const clipped = sliceSafeChars(serialized, maxChars)
+    return {
+      text: clipped,
+      totalChars: serialized.length,
+      returnedChars: clipped.length,
+      truncated: sanitized.clipped || clipped.length < serialized.length,
+      redacted: sanitized.redacted,
+    }
+  }
+  return boundInspectText(rawArgs ?? '', maxChars)
+}
+
+export function findFinalWorkerReplyIndex(allEvents) {
+  if (!Array.isArray(allEvents)) return -1
+  for (let i = allEvents.length - 1; i >= 0; i -= 1) {
+    const ev = allEvents[i]
+    if (ev?.type !== 'assistant/message') continue
+    if (extractEventText(ev).trim()) return i
+  }
+  return -1
+}
+
+export function buildWorkerFinalReply(allEvents, { maxChars = DEFAULT_INSPECT_MAX_CHARS, index = null } = {}) {
+  const idx = typeof index === 'number' && Number.isInteger(index) ? index : findFinalWorkerReplyIndex(allEvents)
+  if (idx < 0 || !Array.isArray(allEvents) || idx >= allEvents.length) return null
+  const ev = allEvents[idx]
+  if (!ev || typeof ev !== 'object') return null
+  const rawText = extractEventText(ev).trim()
+  if (!rawText) return null
+  const data = ev.data && typeof ev.data === 'object' ? ev.data : {}
+  const blocks = Array.isArray(data.message?.content)
+    ? data.message.content
+    : (Array.isArray(data.content) ? data.content : [])
+  const hasToolCalls = blocks.some(b => b && typeof b === 'object' && b.type === 'tool-call')
+  const ts = eventTsOf(ev)
+  const bounded = boundInspectText(rawText, maxChars)
+  return {
+    seq: eventSeqOf(ev, idx),
+    ...(ts !== null ? { ts } : {}),
+    ...(Number.isInteger(data.turn) ? { turn: data.turn } : {}),
+    ...(Number.isInteger(data.step) ? { step: data.step } : {}),
+    ...(data.interrupted === true ? { interrupted: true } : {}),
+    hasToolCalls,
+    text: bounded.text,
+    totalChars: bounded.totalChars,
+    returnedChars: bounded.returnedChars,
+    truncated: bounded.truncated,
+    redacted: bounded.redacted,
+  }
+}
+
+export function formatWorkerInspectEvent(allEvents, targetIdx, { maxChars = DEFAULT_INSPECT_MAX_CHARS } = {}) {
+  const ev = allEvents[targetIdx]
+  const type = typeof ev?.type === 'string' ? ev.type : 'unknown'
+  const seq = eventSeqOf(ev, targetIdx)
+  const ts = eventTsOf(ev)
+  const data = ev?.data && typeof ev.data === 'object' && !Array.isArray(ev.data) ? ev.data : {}
+  const base = {
+    seq,
+    type,
+    ...(ts !== null ? { ts } : {}),
+    ...(ev?.surfaceOp !== undefined ? { surfaceOp: redactWorkerInspectValue(ev.surfaceOp, { maxStringChars: 200 }).value } : {}),
+    ...(Array.isArray(ev?.sourceEventSeqs) ? { sourceEventSeqs: ev.sourceEventSeqs.filter(Number.isInteger).slice(0, 64) } : {}),
+  }
+
+  if (type === 'assistant/message') {
+    const blocks = Array.isArray(data.message?.content)
+      ? data.message.content
+      : (Array.isArray(data.content) ? data.content : [])
+    const textPart = boundInspectText(extractEventText(ev), maxChars)
+    let rem = Math.max(0, maxChars - textPart.returnedChars)
+    let totalChars = textPart.totalChars
+    let returnedChars = textPart.returnedChars
+    let truncated = textPart.truncated
+    let redacted = textPart.redacted
+    const toolCalls = []
+    let reasoningChars = 0
+    for (const block of blocks) {
+      if (!block || typeof block !== 'object') continue
+      if (block.type === 'reasoning') {
+        const rtxt = typeof block.text === 'string' ? block.text : (typeof block.thinking === 'string' ? block.thinking : '')
+        reasoningChars += rtxt.length
+      } else if (block.type === 'tool-call') {
+        const argBudget = Math.max(0, rem)
+        const argPart = argBudget > 0
+          ? boundInspectArguments(block.arguments ?? '', argBudget)
+          : { text: '', totalChars: String(block.arguments ?? '').length, returnedChars: 0, truncated: String(block.arguments ?? '').length > 0, redacted: false }
+        totalChars += argPart.totalChars
+        returnedChars += argPart.returnedChars
+        rem = Math.max(0, rem - argPart.returnedChars)
+        if (argPart.truncated) truncated = true
+        if (argPart.redacted) redacted = true
+        toolCalls.push({
+          ...(typeof block.id === 'string' ? { id: block.id.slice(0, 128) } : {}),
+          name: typeof block.name === 'string' ? block.name.slice(0, 128) : '',
+          arguments: argPart.text,
+          ...(argPart.truncated ? { truncated: true } : {}),
+        })
+      }
+    }
+    const attachments = summarizeNonTextBlocks(blocks)
+    const streamChunksOmitted = Array.isArray(data.stream) ? data.stream.length : 0
+    return {
+      ...base,
+      ...(Number.isInteger(data.turn) ? { turn: data.turn } : {}),
+      ...(Number.isInteger(data.step) ? { step: data.step } : {}),
+      ...(data.interrupted === true ? { interrupted: true } : {}),
+      ...(data.usage && typeof data.usage === 'object' ? { usage: redactWorkerInspectValue(data.usage, { maxStringChars: 200 }).value } : {}),
+      text: textPart.text,
+      ...(toolCalls.length > 0 ? { toolCalls } : {}),
+      ...(reasoningChars > 0 ? { hasReasoning: true, reasoningChars } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(streamChunksOmitted > 0 ? { streamChunksOmitted } : {}),
+      totalChars,
+      returnedChars,
+      truncated,
+      redacted,
+    }
+  }
+
+  if (type === 'user/message' || type === 'system/message' || type === 'developer/message') {
+    const blocks = data.message?.content ?? data.content
+    const rawSource = data.source ?? data.message?.source
+    const sourceRes = rawSource && typeof rawSource === 'object'
+      ? redactWorkerInspectValue(rawSource, { maxStringChars: 200, maxDepth: 3 })
+      : null
+    const textPart = boundInspectText(extractEventText(ev), maxChars)
+    const attachments = summarizeNonTextBlocks(blocks)
+    return {
+      ...base,
+      ...(Number.isInteger(data.turn) ? { turn: data.turn } : {}),
+      ...(Number.isInteger(data.step) ? { step: data.step } : {}),
+      ...(sourceRes ? { source: sourceRes.value } : {}),
+      text: textPart.text,
+      ...(attachments.length > 0 ? { attachments } : {}),
+      totalChars: textPart.totalChars,
+      returnedChars: textPart.returnedChars,
+      truncated: textPart.truncated,
+      redacted: textPart.redacted || Boolean(sourceRes?.redacted),
+    }
+  }
+
+  if (type === 'tool/call') {
+    const toolName = String(data.name ?? data.toolName ?? '').slice(0, 128)
+    const callId = typeof data.callId === 'string' ? data.callId.slice(0, 128) : ''
+    const argsPart = boundInspectArguments(data.arguments ?? '', maxChars)
+    return {
+      ...base,
+      ...(Number.isInteger(data.turn) ? { turn: data.turn } : {}),
+      ...(Number.isInteger(data.step) ? { step: data.step } : {}),
+      ...(callId ? { callId } : {}),
+      ...(toolName ? { toolName } : {}),
+      arguments: argsPart.text,
+      totalChars: argsPart.totalChars,
+      returnedChars: argsPart.returnedChars,
+      truncated: argsPart.truncated,
+      redacted: argsPart.redacted,
+    }
+  }
+
+  if (type === 'tool/result') {
+    const callId = typeof data.callId === 'string'
+      ? data.callId.slice(0, 128)
+      : (typeof data.message?.toolCallId === 'string' ? data.message.toolCallId.slice(0, 128) : '')
+    let toolName = String(data.toolName ?? data.name ?? data.message?.source?.toolName ?? '').slice(0, 128)
+    if (!toolName && callId) {
+      for (let i = targetIdx - 1; i >= 0; i -= 1) {
+        const prev = allEvents[i]
+        if (prev?.type === 'tool/call' && prev.data?.callId === callId) {
+          toolName = String(prev.data?.name ?? prev.data?.toolName ?? '').slice(0, 128)
+          break
+        }
+      }
+    }
+    const isErr = typeof data.isError === 'boolean'
+      ? data.isError
+      : (typeof data.message?.isError === 'boolean' ? data.message.isError : undefined)
+    const errorRes = data.error && typeof data.error === 'object'
+      ? redactWorkerInspectValue(data.error, { maxStringChars: Math.min(1000, maxChars), maxDepth: 4 })
+      : null
+    const textPart = boundInspectText(extractEventText(ev), maxChars)
+    const attachments = summarizeNonTextBlocks(data.message?.content ?? data.content)
+    return {
+      ...base,
+      ...(Number.isInteger(data.turn) ? { turn: data.turn } : {}),
+      ...(Number.isInteger(data.step) ? { step: data.step } : {}),
+      ...(callId ? { callId } : {}),
+      ...(toolName ? { toolName } : {}),
+      ...(typeof isErr === 'boolean' ? { isError: isErr } : {}),
+      ...(Number.isInteger(data.exitCode) ? { exitCode: data.exitCode } : {}),
+      ...(typeof data.expectedProbe === 'boolean' ? { expectedProbe: data.expectedProbe } : {}),
+      ...(typeof data.retryOf === 'string' ? { retryOf: data.retryOf.slice(0, 128) } : {}),
+      ...(errorRes ? { error: errorRes.value } : {}),
+      text: textPart.text,
+      ...(attachments.length > 0 ? { attachments } : {}),
+      totalChars: textPart.totalChars,
+      returnedChars: textPart.returnedChars,
+      truncated: textPart.truncated || Boolean(errorRes?.clipped),
+      redacted: textPart.redacted || Boolean(errorRes?.redacted),
+    }
+  }
+
+  const sanitized = redactWorkerInspectValue(data, { maxStringChars: Math.min(maxChars, 4000) })
+  const serialized = JSON.stringify(sanitized.value) ?? '{}'
+  if (serialized.length <= maxChars) {
+    return {
+      ...base,
+      data: sanitized.value,
+      totalChars: serialized.length,
+      returnedChars: serialized.length,
+      truncated: sanitized.clipped,
+      redacted: sanitized.redacted,
+    }
+  }
+  const clipped = sliceSafeChars(serialized, maxChars)
+  return {
+    ...base,
+    dataPreview: clipped,
+    totalChars: serialized.length,
+    returnedChars: clipped.length,
+    truncated: true,
+    redacted: sanitized.redacted,
+  }
 }
 
 function extractFactTokens(normalized) {
