@@ -150,7 +150,7 @@ export function useSlashFocus(ref) {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
       if (document.querySelector('[role="dialog"][aria-modal="true"],[data-menu-popup],[role="menu"]')) return
       const el = document.activeElement
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.closest?.('button, a, [role="tab"], [role="button"], [role="menuitem"]'))) return
       if (!ref.current?.isConnected) return
       e.preventDefault()
       ref.current.focus()

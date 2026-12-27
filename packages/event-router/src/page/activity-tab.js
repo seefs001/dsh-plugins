@@ -337,6 +337,7 @@ export function ActivityTab({ data, initial, app, tabKeyHandlerRef }) {
   React.useEffect(() => {
     if (!tabKeyHandlerRef) return undefined
     tabKeyHandlerRef.current = e => {
+      if (e.target instanceof HTMLElement && e.target.closest('button, a, [role="tab"], [role="button"], [role="menuitem"]')) return
       const k = e.key.toLowerCase()
       if (k === 'escape') {
         if (query) { e.preventDefault(); setQuery(''); return }
@@ -355,7 +356,7 @@ export function ActivityTab({ data, initial, app, tabKeyHandlerRef }) {
         return
       }
       if (k === 'enter' && focusIdx >= 0 && focusIdx < visibleItems.length) {
-        if (e.target instanceof HTMLElement && e.target.closest('button, a, [role="tab"]')) return
+        if (e.target instanceof HTMLElement && e.target.closest('button, a, [role="tab"], [role="button"], [role="menuitem"]')) return
         e.preventDefault()
         toggleDetail(visibleItems[focusIdx].eventId)
       }
@@ -364,7 +365,7 @@ export function ActivityTab({ data, initial, app, tabKeyHandlerRef }) {
   }, [tabKeyHandlerRef, visibleItems, focusIdx, query, toggleDetail])
 
   return h('div', { className: 'erp-stack' },
-    h('div', { className: 'erp-filter-bar' },
+    !(items.length === 0 && !filtered && !loading) ? h('div', { className: 'erp-filter-bar' },
       h(SegmentedTabs, {
         size: 'sm',
         label: t('filterLevel'),
@@ -404,7 +405,7 @@ export function ActivityTab({ data, initial, app, tabKeyHandlerRef }) {
           icon: h(IconRefreshOutlineRegular, { size: 13 }),
           disabled: loading,
           onClick: () => setLocalNonce(n => n + 1),
-        }, t('refresh')))),
+        }, t('refresh')))) : null,
     err ? h('div', { className: 'erp-err-box', role: 'alert' }, t('errPrefix') + err) : null,
     loading && !result
       ? h('div', { className: 'erp-empty' }, h('p', { className: 'erp-empty-hint' }, t('loading')))

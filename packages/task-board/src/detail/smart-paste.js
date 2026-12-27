@@ -28,6 +28,19 @@ export function extractGithubUrlFromText(raw) {
   }
 }
 
+function computePasteSafeRight() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 18
+  const vw = window.innerWidth
+  let inset = 0
+  for (const el of document.querySelectorAll('[data-rightbar-col], [data-sidebar-right-open], [data-session-panel]:not([data-session-panel-motion="exit"])')) {
+    const rect = el.getBoundingClientRect?.()
+    if (!rect || rect.width <= 0 || rect.height <= 0 || rect.left <= 0 || rect.left >= vw) continue
+    const occupied = vw - rect.left
+    if (occupied > 0 && occupied < vw - 160) inset = Math.max(inset, occupied)
+  }
+  return inset > 0 ? Math.round(inset) + 18 : 18
+}
+
 export function SmartPasteBanner({
   item,
   busy = false,
@@ -39,9 +52,27 @@ export function SmartPasteBanner({
   IconLinkOutlineRegular,
   IconCloseOutlineRegular,
 }) {
+  const [safeRight, setSafeRight] = React.useState(18)
+  React.useEffect(() => {
+    if (!item || typeof window === 'undefined') return undefined
+    const update = () => setSafeRight(computePasteSafeRight())
+    update()
+    window.addEventListener('resize', update)
+    const mo = typeof MutationObserver !== 'undefined' && document.body
+      ? new MutationObserver(update)
+      : null
+    mo?.observe(document.body, { attributes: true, subtree: true, childList: true, attributeFilter: ['data-sidebar-right-open', 'style', 'class'] })
+    return () => {
+      window.removeEventListener('resize', update)
+      mo?.disconnect()
+    }
+  }, [item])
   if (!item) return null
   const kindLabel = item.subtype === 'pr' ? 'PR' : 'Issue'
-  return h('div', { className: 'tbd-paste-banner', role: 'status' },
+  const bannerStyle = safeRight > 18
+    ? { right: `${safeRight}px`, maxWidth: `min(420px, calc(100vw - ${safeRight + 24}px))` }
+    : undefined
+  return h('div', { className: 'tbd-paste-banner', role: 'status', style: bannerStyle },
     h('span', { className: 'tbd-paste-ico', 'aria-hidden': true },
       IconLinkOutlineRegular ? h(IconLinkOutlineRegular, { size: 13 }) : null),
     h('span', { className: 'tbd-paste-copy' },

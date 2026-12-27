@@ -55,8 +55,9 @@ export function ActivityTab({ initial }) {
   const data = res.data
   const setSize = n => { writeStorage('local', 'paseo-hub:pageSize', String(n)); setPageSize(n) }
   const filtered = search || level !== 'all' || group !== 'all' || sessionId
+  const showFilters = !(data && data.total === 0 && !filtered)
   return h('div', { className: 'ph-stack' },
-    h('div', { className: 'ph-filters' },
+    showFilters ? h('div', { className: 'ph-filters' },
       h(SearchBox, { value: q, onChange: setQ, placeholder: t('searchActivity'), inputRef }),
       h(SelectMenu, {
         label: t('group'),
@@ -80,8 +81,8 @@ export function ActivityTab({ initial }) {
           title: t('clearActivityTitle'), text: t('clearActivityText'), confirmLabel: t('clear'), destructive: true,
           onConfirm: () => op({ action: 'clear-activity' }),
         }),
-      }, t('clearActivity'))),
-    sessionId ? h('div', { className: 'ph-chips' },
+      }, t('clearActivity'))) : null,
+    showFilters && sessionId ? h('div', { className: 'ph-chips' },
       h('button', { type: 'button', className: 'ph-chip ph-run-filter', 'aria-pressed': true, onClick: () => setSessionId(''), title: t('clearFilters') },
         initial?.label ?? runLabel(null, sessionId, t, fmt),
         h(IconCloseOutlineRegular, { size: 10 }))) : null,

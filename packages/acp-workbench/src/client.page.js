@@ -325,7 +325,7 @@ window.__ModuleLoader__.load({
                 }, authBusy === 'login' ? tt('authSigningIn') : tt('authSignIn'))) : null,
               canLogout && onLogout ? h(Button, {
                 size: 'sm',
-                variant: 'ghost',
+                variant: 'outline',
                 className: 'aw-logout',
                 disabled: busy || authBusy,
                 onClick: onLogout,
@@ -448,7 +448,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'aw-engine-rail' }, h(StateDot, { state: readiness.dotState, size: readiness.dotState === 'ongoing' ? undefined : 7 })),
             detail ? null : h('span', { className: 'aw-engine-badge', 'data-engine': family, title: provider.id }, h(EngineGlyph, { family, size: 13 })),
             h('span', { className: 'aw-engine-main' },
-              detail ? null : h('span', { className: 'aw-strong aw-ellipsis' }, provider.label),
+              detail ? null : h('span', { className: 'aw-strong aw-ellipsis', title: provider.label }, provider.label),
               detail ? null : h('span', { className: 'aw-engine-sep', 'aria-hidden': true }, '·'),
               h('span', { className: 'aw-engine-state', 'data-tone': readiness.tone, title: probe?.error || undefined }, readiness.label)),
             latencyText ? h('span', { className: 'aw-engine-latency', title: tt('probeLatency') }, latencyText) : null)
@@ -680,7 +680,15 @@ window.__ModuleLoader__.load({
                 extraOpts.map(opt => h(Tag, { key: opt.id, tone: 'quiet', title: opt.description || undefined }, opt.name ?? opt.id)),
                 hasImage ? h(Tag, { tone: 'quiet' }, tt('modalityImage')) : null,
                 outputLabel ? h(Tag, { tone: 'quiet' }, `${tt('ctxOutput')}: ${outputLabel}`) : null) : null),
-            h(Switch, { checked: !hidden, disabled: busy, label: model.name ?? model.id, onChange: checked => onToggle(model.id, checked) }))
+            h('div', {
+              className: 'aw-model-toggle',
+              onClick: e => {
+                if (busy) return
+                if (e.target instanceof HTMLElement && e.target.closest('[role="switch"]')) return
+                onToggle(model.id, hidden)
+              },
+            },
+            h(Switch, { checked: !hidden, disabled: busy, label: model.name ?? model.id, onChange: checked => onToggle(model.id, checked) })))
         }
 
         function ProviderWorkbench({ providers, providerTemplates, activeByProvider, authByProvider, probeByProvider, localUsageByProvider, defaultCwd, run, busy, creating, setCreating }) {
@@ -953,7 +961,7 @@ window.__ModuleLoader__.load({
                   h('span', null, total ? tt('modelsBadgeCount', { shown, total }) : tt('modelsNotFetched')),
                   railPlan ? h('span', null, `· ${railPlan}`) : null,
                   peakPct >= 0 ? h('span', null, `· ${peakPct}%`) : null),
-                h('span', { className: 'aw-prov-sub aw-mono aw-ellipsis', title: [provider.command, ...provider.args].join(' ') }, [provider.command.split(/[\\/]/u).at(-1), ...provider.args].join(' ')))
+                h('span', { className: 'aw-prov-sub aw-prov-cmd aw-mono aw-ellipsis', title: [provider.command, ...provider.args].join(' ') }, [provider.command.split(/[\\/]/u).at(-1), ...provider.args].join(' ')))
               })),
             h('div', { className: 'aw-stack' },
               creating || !saved
@@ -968,8 +976,9 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'aw-hero-top' },
                       h('div', { className: 'aw-hero-title' },
                         h('h2', null, saved.label),
-                        h('span', { className: 'aw-note' }, pt('catalogSummary', { count: visibleCount, pending: configChanges + visibilityDelta.total })),
-                        h(EngineStatusRow, { provider: saved, active: activeByProvider?.[saved.id], probe: probeByProvider?.[saved.id], detail: true })),
+                        h('div', { className: 'aw-hero-meta' },
+                          h('span', { className: 'aw-note' }, pt('catalogSummary', { count: visibleCount, pending: configChanges + visibilityDelta.total })),
+                          h(EngineStatusRow, { provider: saved, active: activeByProvider?.[saved.id], probe: probeByProvider?.[saved.id], detail: true }))),
                       h('div', { className: 'aw-hero-actions' },
                         h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: refreshModels }, tt('refreshModels')),
                         h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: checkCapabilities }, tt('diagnose')),
@@ -1012,8 +1021,8 @@ window.__ModuleLoader__.load({
                         h('strong', { className: 'aw-grow' }, pt('catalog')),
                         allModels.length ? h('div', { className: 'aw-row', style: { gap: 6 } },
                           h('span', { className: 'aw-note', style: { whiteSpace: 'nowrap' } }, tt('modelCountShown', { shown: visibleCount, total: allModels.length })),
-                          h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !hiddenCount, onClick: () => setHiddenModels([]) }, tt('showAllModels')),
-                          h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !visibleCount, onClick: () => setHiddenModels(allModels.map(m => m.id)) }, tt('hideAllModels'))) : null),
+                          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy || !hiddenCount, onClick: () => setHiddenModels([]) }, tt('showAllModels')),
+                          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy || !visibleCount, onClick: () => setHiddenModels(allModels.map(m => m.id)) }, tt('hideAllModels'))) : null),
                       allModels.length ? h('div', { className: 'aw-catalog-bar' },
                         allModels.length > 4 || modelQuery ? h(Input, { type: 'search', className: 'aw-input', value: modelQuery, placeholder: tt('modelSearch'), 'aria-label': tt('modelSearch'), onChange: event => setModelQuery(event.target.value) }) : null,
                         h('div', { className: 'aw-chips', role: 'group', 'aria-label': tt('visibleModels') },
@@ -1109,7 +1118,7 @@ window.__ModuleLoader__.load({
 .aw-banner-text{display:flex;flex-direction:column;gap:4px;min-width:0}
 .aw-hub{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr);gap:20px;align-items:start}
 @container (max-width:768px){.aw-hub{grid-template-columns:minmax(0,1fr);gap:14px}}
-.aw-rail{display:flex;flex-direction:column;gap:4px;min-width:0;position:sticky;top:16px}
+.aw-rail{display:flex;flex-direction:column;gap:4px;min-width:0;position:sticky;top:16px;background:var(--dsw-alias-bg-base);border-radius:var(--dsw-radius-lg,12px)}
 @container (max-width:768px){
 .aw-rail{position:static;flex-direction:row;gap:6px;overflow-x:auto;padding:2px 20px 2px 2px;overscroll-behavior-x:contain;scrollbar-width:none;mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent)}
 .aw-rail::-webkit-scrollbar{display:none}
@@ -1133,17 +1142,19 @@ window.__ModuleLoader__.load({
 .aw-engine-badge[data-engine=hermes]{color:var(--dsw-alias-state-business-primary)}
 .aw-engine-main{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
 .aw-engine-sep{color:var(--dsw-alias-label-tertiary);flex:none;opacity:.6}
-.aw-engine-state{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;flex:none}
+.aw-engine-state{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);white-space:nowrap;flex:none}
 .aw-engine-state[data-tone=ok]{color:var(--dsw-alias-state-success-primary)}
 .aw-engine-state[data-tone=active]{color:var(--dsw-alias-state-business-primary)}
 .aw-engine-state[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
 .aw-engine-state[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
 .aw-engine-latency{margin-left:auto;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
 .aw-prov-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-left:20px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-engine-meta{display:inline-flex;align-items:center;gap:6px;align-self:flex-start}
+.aw-prov-cmd{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-hero-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0}
+.aw-engine-meta{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:2px 8px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l1)}
 .aw-auth-bar{gap:10px}
-.aw-logout.aw-logout{margin-inline-start:auto;color:var(--dsw-alias-label-secondary)}
-@media (hover:hover){.aw-logout.aw-logout:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}}
+.aw-logout.aw-logout{margin-inline-start:auto;color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 35%,var(--dsw-alias-border-l2))}
+@media (hover:hover){.aw-logout.aw-logout:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}}
 .aw-engine-error{min-width:0;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
 .aw-engine-error-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:18px}
 .aw-advanced{min-width:0}
@@ -1170,6 +1181,8 @@ window.__ModuleLoader__.load({
 .aw-box .aw-catalog{border:0;border-top:.5px solid var(--dsw-alias-border-l1);border-radius:0 0 var(--dsw-radius-xl,16px) var(--dsw-radius-xl,16px);margin:0 -16px -16px;background:transparent}
 .aw-box .aw-empty-card{border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-base)}
 .aw-model-row{display:flex;align-items:center;gap:12px;padding:12px 16px;min-width:0;border-top:.5px solid var(--dsw-alias-border-l1);transition:background-color 120ms ease,opacity 120ms ease}
+.aw-model-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:24px;min-width:36px;flex:none;cursor:pointer}
+.aw-model-toggle:has([role=switch]:disabled){cursor:default}
 .aw-model-row:first-child{border-top:0}
 @media (hover:hover){.aw-model-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .aw-model-row[data-hidden=true] .aw-model-name{color:var(--dsw-alias-label-secondary)}

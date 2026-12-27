@@ -2564,7 +2564,7 @@ export function createSpecEditorViews(ctx) {
       dragOver ? h('div', { className: 'tbe-drop-overlay', 'aria-live': 'polite' }, t('dropImageHint')) : null),
 
     bubbleState && mode === 'rich' && editor ? h('div', {
-      className: 'tbe-bubble',
+      className: `tbe-bubble${shellRef.current?.closest?.('[role="dialog"], .tbp-modal') ? ' is-in-modal' : ''}`,
       role: 'toolbar',
       style: { left: `${bubbleState.left}px`, top: `${bubbleState.top}px` },
       onMouseDown: e => { if (e.target?.tagName !== 'INPUT') e.preventDefault() },
@@ -2694,7 +2694,7 @@ export function createSpecEditorViews(ctx) {
           }, h(IconGlyph, { kind: 'checklist', size: 13 }), splittingSubtask ? t('splitSubtaskBusy') : t('splitSubtask'))) : null)) : null,
 
     slashState && mode === 'rich' ? h('div', {
-      className: 'tbe-slash',
+      className: `tbe-slash${shellRef.current?.closest?.('[role="dialog"], .tbp-modal') ? ' is-in-modal' : ''}`,
       role: 'listbox',
       style: { left: `${slashState.left}px`, top: `${slashState.top}px` },
       onMouseDown: e => e.preventDefault(),
@@ -2724,7 +2724,7 @@ export function createSpecEditorViews(ctx) {
           item.hint ? h('span', { className: 'tbe-slash-kbd', 'aria-hidden': true }, item.hint) : null)))))) : null,
 
     blockMenu && mode === 'rich' ? h('div', {
-      className: 'tbe-block-menu',
+      className: `tbe-block-menu${shellRef.current?.closest?.('[role="dialog"], .tbp-modal') ? ' is-in-modal' : ''}`,
       role: 'menu',
       style: { left: `${blockMenu.left}px`, top: `${blockMenu.top}px` },
       onMouseDown: e => e.preventDefault(),

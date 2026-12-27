@@ -71,23 +71,52 @@ export function DueDatePopover({
     const left = Math.max(8, Math.min(desiredLeft, maxLeft))
     const spaceBelow = window.innerHeight - rect.bottom
     const top = spaceBelow >= 230 ? rect.bottom + 6 : Math.max(8, rect.top - 226)
-    setPos({ left, top })
+    const inModal = Boolean(el.closest?.('[role="dialog"], .tbp-modal'))
+    setPos({ left, top, inModal })
   }, [align])
+
+  const closePopover = React.useCallback((restoreFocus = false) => {
+    setOpen(false)
+    if (restoreFocus) triggerRef.current?.focus?.({ preventScroll: true })
+  }, [])
 
   React.useEffect(() => {
     if (!open) return undefined
     updatePos()
+    const raf = typeof window !== 'undefined' && window.requestAnimationFrame
+      ? window.requestAnimationFrame(() => {
+        const first = popRef.current?.querySelector('.tbd-due-preset, button:not(:disabled), input:not(:disabled)')
+        if (first && typeof first.focus === 'function') first.focus({ preventScroll: true })
+        else popRef.current?.focus?.({ preventScroll: true })
+      })
+      : 0
     const onDown = e => {
       if (popRef.current?.contains(e.target) || triggerRef.current?.contains(e.target)) return
-      setOpen(false)
+      closePopover(false)
     }
     const onKey = e => {
       if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        setOpen(false)
-        triggerRef.current?.focus?.()
+        closePopover(true)
+        return
+      }
+      if (e.key === 'Tab' && popRef.current) {
+        const nodes = [...popRef.current.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+        if (nodes.length === 0) return
+        const first = nodes[0]
+        const last = nodes[nodes.length - 1]
+        const active = typeof document !== 'undefined' ? document.activeElement : null
+        if (e.shiftKey) {
+          if (active === first || !popRef.current.contains(active)) {
+            e.preventDefault()
+            last.focus({ preventScroll: true })
+          }
+        } else if (active === last || !popRef.current.contains(active)) {
+          e.preventDefault()
+          first.focus({ preventScroll: true })
+        }
       }
     }
     const onResize = () => updatePos()
@@ -95,14 +124,15 @@ export function DueDatePopover({
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('resize', onResize)
     return () => {
+      if (raf && typeof window !== 'undefined') window.cancelAnimationFrame(raf)
       document.removeEventListener('pointerdown', onDown, true)
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('resize', onResize)
     }
-  }, [open, updatePos])
+  }, [open, updatePos, closePopover])
 
   const pickDate = next => {
-    setOpen(false)
+    closePopover(true)
     onSelectDate?.(next || null)
   }
 
@@ -159,8 +189,9 @@ export function DueDatePopover({
 
   const popNode = open ? h('div', {
     ref: popRef,
-    className: 'tbd-due-pop',
+    className: `tbd-due-pop${pos?.inModal ? ' is-in-modal' : ''}`,
     role: 'dialog',
+    tabIndex: -1,
     'aria-label': t('propDue'),
     style: pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : undefined,
   },
@@ -177,7 +208,7 @@ export function DueDatePopover({
       type: 'button',
       className: 'tbd-due-preset is-clear',
       onClick: () => {
-        setOpen(false)
+        closePopover(true)
         onClear?.()
       },
     },

@@ -27,7 +27,10 @@ export const PAGE_CSS = `
 .erp-card-sub{margin:0;color:var(--c2);font-size:12px;line-height:18px}
 .erp-snooze-card{border-color:color-mix(in srgb,var(--wn) 30%,var(--b1));background:color-mix(in srgb,var(--wn) 5%,var(--dsw-alias-card-fill,var(--bg1)))}
 .erp-list{display:flex;flex-direction:column;gap:0;min-width:0}
-.erp-rule-row{display:flex;flex-direction:column;gap:8px;padding:11px 10px;border-radius:var(--rs);border-bottom:.5px solid var(--b1);background:transparent;min-width:0;overflow-x:clip;transition:background-color 120ms ease}
+.erp-rule-row{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;align-items:start;padding:11px 10px;border-radius:var(--rs);border-bottom:.5px solid var(--b1);background:transparent;min-width:0;overflow-x:clip;transition:background-color 120ms ease}
+.erp-rule-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:24px;min-width:36px;cursor:pointer}
+.erp-rule-toggle:has([role=switch]:disabled){cursor:default}
+.erp-rule-main{display:flex;flex-direction:column;gap:6px;min-width:0}
 .erp-rule-row:last-child{border-bottom:0}
 .erp-rule-row.is-focus,.erp-ev-row.is-focus{background:var(--hv);box-shadow:inset 2px 0 0 var(--pr)}
 .erp-rule-row.is-off{opacity:.68}
@@ -103,13 +106,13 @@ export const PAGE_CSS = `
 .erp-modal.erp-modal{width:min(500px,100%);max-height:100%}
 .erp-modal.erp-confirm-modal{width:min(380px,100%)}
 .erp-modal-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
-.erp-modal [role="tab"]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.erp-modal [role="tab"]{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .erp-modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 @media (hover:hover){.erp-rule-row:hover,.erp-ev-row:hover,.erp-log-row:hover,.erp-snooze-row:hover{background:var(--hv)}}
 @container (max-width:680px){.erp-filter-right{flex-wrap:wrap;justify-content:flex-start}}
 @container (max-width:520px){.erp-field-row,.erp-two-col{grid-template-columns:minmax(0,1fr);gap:6px}.erp-ev-detail{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.erp-inner{padding:14px 16px 36px;gap:12px}.erp-tabs-row{max-width:100%;overflow-x:auto;scrollbar-width:none}.erp-tabs-row::-webkit-scrollbar{display:none}.erp-tabs-row [role="tablist"]{width:max-content;min-width:100%}.erp-tabs-row [role="tab"]{padding:0 8px;font-size:12px;white-space:nowrap}.erp-modal [role="tab"]{padding:0 8px;font-size:12px}.erp-field-row,.erp-two-col{grid-template-columns:minmax(0,1fr);gap:6px}.erp-filter-right{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-start}.erp-filter-right .erp-select-menu{flex:1 1 140px;max-width:none;width:100%}.erp-src-select,.erp-search-in{max-width:none;width:100%}.erp-card-head .erp-filter-right{flex:1 1 100%;flex-wrap:nowrap}.erp-card-head .erp-search-in{flex:1 1 0;min-width:0}}
-@media (pointer:coarse){.erp-page button:not([role=switch]),.erp-switch-row{min-height:44px}.erp-page [data-disclosure-row],.erp-modal [data-disclosure-row]{min-height:44px;height:auto}.erp-page input,.erp-page textarea,.erp-modal input,.erp-modal textarea,.erp-select-btn.erp-select-btn{font-size:16px}}
+@media (pointer:coarse){.erp-page button:not([role=switch]),.erp-switch-row,.erp-rule-toggle{min-height:44px}.erp-page [data-disclosure-row],.erp-modal [data-disclosure-row]{min-height:44px;height:auto}.erp-page input,.erp-page textarea,.erp-modal input,.erp-modal textarea,.erp-select-btn.erp-select-btn{font-size:16px}}
 @media (prefers-reduced-motion:reduce){.erp-page *{animation:none;transition:none}}
 .er-set{display:flex;flex-direction:column;gap:12px;min-width:0;padding:4px 0 28px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .er-min{min-width:0}

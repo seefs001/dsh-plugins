@@ -1861,7 +1861,7 @@ window.__ModuleLoader__.load({
                 ],
                 onChange: v => void onChangeTurnEnd(v),
               }))),
-          h('div', { className: 'tbc-set-card tbp-set-row' },
+          h('div', { className: 'tbc-set-card' },
             h('div', { className: 'tbc-set-copy' },
               h('strong', null, t('snapshotPatchOnReviewLabel')),
               h('span', null, t('snapshotPatchOnReviewHint'))),

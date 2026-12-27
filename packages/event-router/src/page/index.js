@@ -185,7 +185,7 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
         if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
         if (e.metaKey || e.ctrlKey || e.altKey) return
         const target = e.target
-        if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], .ProseMirror, .xterm'))) {
+        if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], .ProseMirror, .xterm, button, a, [role="tab"], [role="button"], [role="menuitem"]'))) {
           return
         }
         const root = pageRef.current
@@ -238,7 +238,11 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
         id: 'erp-tab-rules',
         panelId: 'erp-tabpanel',
         value: 'rules',
-        label: snoozeCount > 0 ? `${t('tab_rules')} (${ruleCount} · ${snoozeCount})` : `${t('tab_rules')} (${ruleCount})`,
+        label: snoozeCount > 0
+          ? `${t('tab_rules')} (${ruleCount} · ${snoozeCount})`
+          : ruleCount > 0
+            ? `${t('tab_rules')} (${ruleCount})`
+            : t('tab_rules'),
       },
       {
         id: 'erp-tab-activity',

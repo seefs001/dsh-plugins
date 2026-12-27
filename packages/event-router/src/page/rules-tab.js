@@ -701,7 +701,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
         return
       }
       if (k === 'enter' && focusIdx >= 0 && focusIdx < visibleRules.length) {
-        if (e.target instanceof HTMLElement && e.target.closest('button, a, [role="switch"], [role="tab"]')) return
+        if (e.target instanceof HTMLElement && e.target.closest('button, a, [role="switch"], [role="tab"], [role="button"], [role="menuitem"]')) return
         e.preventDefault()
         setEditorState({ mode: 'edit', rule: visibleRules[focusIdx] })
       }
@@ -848,7 +848,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
       h('div', { className: 'erp-card-head' },
         h('div', { className: 'erp-titlerow' },
           h('h2', { className: 'erp-card-title' }, t('tab_rules')),
-          h(Tag, { tone: 'neutral' }, String(rules.length))),
+          rules.length > 0 ? h(Tag, { tone: 'neutral' }, String(rules.length)) : null),
         h('div', { className: 'erp-filter-right' },
           rules.length > 0 ? h(Input, {
             type: 'search',
@@ -888,20 +888,30 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
               className: `erp-rule-row${rule.enabled ? '' : ' is-off'}${focusIdx === idx ? ' is-focus' : ''}`,
               onClick: () => setFocusIdx(idx),
             },
-              h('div', { className: 'erp-rule-top' },
-                h('span', { className: 'erp-rule-title', title }, title),
-                h(Tag, { tone: LEVEL_TONE[rule.attention] ?? 'neutral' }, t(`lvl_${rule.attention}`))),
-              h('div', { className: 'erp-rule-bot' },
-                h('div', { className: 'erp-rule-meta' },
-                  h(Switch, {
-                    checked: rule.enabled !== false,
-                    disabled: isBusy,
-                    label: tf('ruleEnabledToggle', { title }),
-                    onChange: () => void onToggleRule(rule),
-                  }),
-                  h('span', { className: 'erp-hits' }, tf('ruleHits', { n: rule.hitCount ?? 0 })),
-                  scopes.map(tag => h(Tag, { key: tag.text, tone: tag.tone, className: 'erp-scope-tag' }, tag.text))),
-                h('div', { className: 'erp-rule-ops' },
+              h('div', {
+                className: 'erp-rule-toggle',
+                onClick: e => {
+                  if (isBusy) return
+                  if (e.target instanceof HTMLElement && e.target.closest('[role="switch"]')) return
+                  e.stopPropagation()
+                  void onToggleRule(rule)
+                },
+              },
+              h(Switch, {
+                checked: rule.enabled !== false,
+                disabled: isBusy,
+                label: tf('ruleEnabledToggle', { title }),
+                onChange: () => void onToggleRule(rule),
+              })),
+              h('div', { className: 'erp-rule-main' },
+                h('div', { className: 'erp-rule-top' },
+                  h('span', { className: 'erp-rule-title', title }, title),
+                  h(Tag, { tone: LEVEL_TONE[rule.attention] ?? 'neutral' }, t(`lvl_${rule.attention}`))),
+                h('div', { className: 'erp-rule-bot' },
+                  h('div', { className: 'erp-rule-meta' },
+                    h('span', { className: 'erp-hits' }, tf('ruleHits', { n: rule.hitCount ?? 0 })),
+                    scopes.map(tag => h(Tag, { key: tag.text, tone: tag.tone, className: 'erp-scope-tag' }, tag.text))),
+                  h('div', { className: 'erp-rule-ops' },
                   h(Button, {
                     variant: 'ghost',
                     size: 'sm',
@@ -917,7 +927,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
                     disabled: isBusy,
                     'aria-label': t('deleteRule'),
                     onClick: () => setDeleteTarget(rule),
-                  }))))
+                  })))))
           }))),
 
     h('section', { className: 'erp-card' },

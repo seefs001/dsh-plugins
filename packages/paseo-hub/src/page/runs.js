@@ -137,14 +137,15 @@ export function RunsTab({ initial }) {
   React.useEffect(() => setPollMs(activePoll), [activePoll])
   const setSize = n => { writeStorage('local', 'paseo-hub:pageSize', String(n)); setPageSize(n) }
   const filtered = search || status !== 'all'
+  const showFilters = !(data && data.total === 0 && !filtered)
   return h('div', { className: 'ph-stack' },
-    h('div', { className: 'ph-filters' },
-      h(SearchBox, { value: q, onChange: setQ, placeholder: t('searchRuns'), inputRef })),
-    h('div', { className: 'ph-chips', role: 'group', 'aria-label': t('status') },
+    showFilters ? h('div', { className: 'ph-filters' },
+      h(SearchBox, { value: q, onChange: setQ, placeholder: t('searchRuns'), inputRef })) : null,
+    showFilters ? h('div', { className: 'ph-chips', role: 'group', 'aria-label': t('status') },
       RUN_FILTERS.filter(key => key === 'all' || key === status || Number(filterCount(stats, key)) > 0).map(key =>
         h('button', { key, type: 'button', className: 'ph-chip', 'aria-pressed': status === key, onClick: () => setStatus(key) },
           key === 'all' ? t('filter_all') : t(`status_${key}`),
-          h('b', null, filterCount(stats, key))))),
+          h('b', null, filterCount(stats, key))))) : null,
     res.error ? h('div', { className: 'ph-banner', 'data-tone': 'error', role: 'alert' },
       h(IconWarningTriangleOutlineRegular, { size: 14 }),
       h('p', { className: 'ph-banner-body' }, res.error),
