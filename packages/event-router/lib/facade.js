@@ -274,6 +274,8 @@ export function createFacade(ctx, router) {
         op: 'run_routine',
         label: `Run routine ${cleanStr(target || params.routineId) || 'routine'}`,
         routineId: cleanStr(target || params.routineId),
+        ...(params.autoStart === true ? { autoStart: true } : {}),
+        ...(params.watch === 'notify' || params.watch === 'inbox' ? { watch: params.watch } : {}),
       }
     }
     return null
@@ -1343,6 +1345,7 @@ export function createFacade(ctx, router) {
       if (!routineId) {
         return { ok: false, error: 'invalid_params', message: 'run_routine requires routineId', correlationId }
       }
+      if (params.autoStart === true) return escalate('Starting a routine worker requires desk dispatch approval')
       if (typeof taskBoard?.runOp !== 'function') {
         return { ok: false, error: 'task_board_unavailable', message: 'task-board bridge is not available', correlationId }
       }
@@ -1526,7 +1529,7 @@ export function createFacade(ctx, router) {
             description: 'Action name: create_task, append_note, dispatch_task, steer_worker, run_routine, ack_alert, set_router_mode, snooze_rule, enqueue_desk_event, or emit_notice. Any restricted or irreversible operation is intercepted at L3.',
           },
           target: { type: 'string', description: 'Optional target task ID/identifier, session ID, rule ID, alert ID, or mode.' },
-          params: { type: 'object', description: 'Operation-specific parameters (for steer_worker: sessionId/taskId, optional behavior followup|steer|interrupt, and message — omit message with interrupt for pure abort).' },
+          params: { type: 'object', description: 'dispatch_task accepts watch (notify or inbox; defaults to the desk setting). run_routine creates a task only; autoStart: true proposes a desk worker with optional watch for approval. steer_worker takes sessionId/taskId, optional behavior followup|steer|interrupt, and message; omit message with interrupt for pure abort.' },
           idempotencyKey: { type: 'string', description: 'Optional retry key. create_task and append_note replay a successful result for the same caller, desk, operation and arguments; changed arguments conflict. Also forwarded for dispatch and desk event deduplication.' },
           correlationId: { type: 'string', description: 'Optional correlation ID to chain causation and prevent echo loops.' },
           hop: { type: 'integer', minimum: 0, maximum: 10, description: 'Current cross-system hop count.' },
