@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { HubApi, registerApiTools, remoteMutationApproval } from './api.js'
 import { Connector } from './connector.js'
 import { attachDshFsHostRuntime, safePathSegment } from './dsh-fs.js'
@@ -146,6 +148,37 @@ function pickCleanField(candidates, maxLen = 120) {
   return null
 }
 
+const loadHostCredentialScanner = async () => {
+  try {
+    const mod = await import('@deepseek-ai/dsh-util-text-secrets')
+    if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+  } catch {}
+  const anchor = process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, 'package.json') : process.argv[1]
+  if (!anchor) return null
+  try {
+    const req = createRequire(anchor)
+    try {
+      const mod = await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+      if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+    } catch {}
+    const hostReq = createRequire(req.resolve('@deepseek-ai/dsh-client-ui-secret-mask/package.json'))
+    const mod = await import(pathToFileURL(hostReq.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+    return typeof mod?.CredentialScanner === 'function' ? new mod.CredentialScanner() : null
+  } catch { return null }
+}
+const hostCredentialScanner = await loadHostCredentialScanner()
+
+function redactWithScanner(text) {
+  if (!hostCredentialScanner || !text) return text
+  let out = ''
+  let pos = 0
+  while (hostCredentialScanner.find(text, pos)) {
+    out += text.slice(pos, hostCredentialScanner.start) + '[redacted]'
+    pos = hostCredentialScanner.end
+  }
+  return pos === 0 ? text : out + text.slice(pos)
+}
+
 function sanitizeSummaryText(raw, extraSecrets = [], maxLen = SUMMARY_MAX_CHARS) {
   if (typeof raw !== 'string') return ''
   let out = raw.replace(/\s+/gu, ' ').trim()
@@ -155,6 +188,7 @@ function sanitizeSummaryText(raw, extraSecrets = [], maxLen = SUMMARY_MAX_CHARS)
       out = out.replaceAll(secret, '[redacted]')
     }
   }
+  out = redactWithScanner(out)
   for (const pattern of SUMMARY_SECRET_PATTERNS) {
     if (pattern.source.includes('https?:')) {
       out = out.replace(pattern, '$1[redacted]:[redacted]@')

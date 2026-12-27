@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
       Tooltip,
       IconCheckOutlineRegular,
       IconCopyOutlineRegular,
+      extractMarkdownPlainText,
       writeClipboard,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -40,6 +41,7 @@ window.__ModuleLoader__.load({
       const offsetOf = []
       let flat = ''
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        if (!(node.compareDocumentPosition(exclude) & Node.DOCUMENT_POSITION_FOLLOWING)) break
         const data = node.data
         const n = nodes.push(node) - 1
         for (let i = 0; i < data.length; i++) {
@@ -62,24 +64,30 @@ window.__ModuleLoader__.load({
       return chosen
     }
 
-    function findRange(el, quote) {
-      const target = compact(quote)
+    function matchTarget(index, target, exclude) {
       if (target === '') return null
-      const root = el.closest('[data-conversation-scroll]')
-      if (!root) return null
-      const exclude = el.closest('[data-chat-flow-kind="user"], [data-message-bubble]') ?? el
-      const index = indexText(root, exclude)
       let needle = target
       let start = pickMatch(index, needle, exclude)
       if (start < 0 && target.length > PREFIX) {
         needle = target.slice(0, PREFIX)
         start = pickMatch(index, needle, exclude)
       }
-      if (start < 0) return null
-      const end = start + needle.length - 1
+      return start < 0 ? null : { start, end: start + needle.length - 1 }
+    }
+
+    function findRange(el, quote) {
+      const plain = typeof extractMarkdownPlainText === 'function' ? compact(extractMarkdownPlainText(quote)) : ''
+      const raw = compact(quote)
+      if (plain === '' && raw === '') return null
+      const root = el.closest('[data-conversation-scroll]')
+      if (!root) return null
+      const exclude = el.closest('[data-chat-flow-kind="user"], [data-message-bubble]') ?? el
+      const index = indexText(root, exclude)
+      const hit = matchTarget(index, plain, exclude) ?? (raw !== plain ? matchTarget(index, raw, exclude) : null)
+      if (hit === null) return null
       const range = el.ownerDocument.createRange()
-      range.setStart(index.nodes[index.nodeOf[start]], index.offsetOf[start])
-      range.setEnd(index.nodes[index.nodeOf[end]], index.offsetOf[end] + 1)
+      range.setStart(index.nodes[index.nodeOf[hit.start]], index.offsetOf[hit.start])
+      range.setEnd(index.nodes[index.nodeOf[hit.end]], index.offsetOf[hit.end] + 1)
       return { range, root }
     }
 

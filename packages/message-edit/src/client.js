@@ -1221,8 +1221,11 @@ window.__ModuleLoader__.load({
                 const sel = window.getSelection?.()
                 if (sel && (!sel.isCollapsed || sel.anchorOffset !== 0)) return
               }
+              const msgEls = lastUserMessageId
+                ? null
+                : ownSeat.closest('[data-conversation-content]')?.querySelectorAll('[data-dme-message-id]')
               const targetId = lastUserMessageId
-                ?? [...(ownSeat.closest('[data-conversation-content]')?.querySelectorAll('[data-dme-message-id]') ?? [])].at(-1)?.getAttribute('data-dme-message-id')
+                ?? (msgEls && msgEls.length > 0 ? msgEls[msgEls.length - 1]?.getAttribute('data-dme-message-id') : null)
               if (!targetId) return
               e.preventDefault()
               e.stopPropagation()

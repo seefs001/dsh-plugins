@@ -809,6 +809,7 @@ window.__ModuleLoader__.load({
             open: true,
             headless: true,
             title: `${title} · ${t('enlarge')}`,
+            rootClassName: 'dsh-diagram-lightbox-root',
             className: 'dsh-diagram-lightbox',
             onClose: dismiss,
           }, content),
@@ -2431,7 +2432,7 @@ window.__ModuleLoader__.load({
   .dsh-diagram-meta { display: none; }
 }
 @media (max-width: 600px) {
-  [role="presentation"]:has(> .dsh-diagram-lightbox) {
+  .dsh-diagram-lightbox-root {
     padding: 0;
   }
   .dsh-diagram-lightbox {

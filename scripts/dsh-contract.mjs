@@ -57,6 +57,8 @@ export const CORDIS_CTX_BUILTINS = new Set([
   'waterfall',
 ])
 export const KNOWN_NESTED_SERVICES = {
+  std: new Set(['timer']),
+  forge: new Set(['status', 'actions', 'code', 'review', 'discussion', 'viewer']),
   uiSession: new Set(['sessionStatus']),
   remote: new Set(['session', 'skills', 'forgePanel', 'sessionStatus', 'userQuestions', 'toolResults']),
 }
@@ -740,6 +742,9 @@ function createSmokeContext() {
       subagentAddress: () => undefined,
       activeSessionId: snapshotOf(null),
       fork: async () => 'smoke-fork',
+      async *searchStream() {
+        yield { type: 'done', hasMore: false, available: true, complete: true }
+      },
     },
     uiWorkspace: {
       sidebarSearching: snapshotOf(false),
@@ -784,14 +789,25 @@ function createSmokeContext() {
     settings: {
       register: () => () => {},
     },
+    settingsNavigation: {
+      open: () => {},
+    },
     shortcuts: {
       register: () => () => {},
     },
-    timer: {
+    'std:timer': {
       timeout: () => () => {},
       interval: () => () => {},
       debounce: fn => Object.assign(fn, { dispose() {} }),
       throttle: fn => Object.assign(fn, { dispose() {} }),
+    },
+    std: {
+      timer: {
+        timeout: () => () => {},
+        interval: () => () => {},
+        debounce: fn => Object.assign(fn, { dispose() {} }),
+        throttle: fn => Object.assign(fn, { dispose() {} }),
+      },
     },
     connection: {
       status: snapshotOf('connected'),

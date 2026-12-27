@@ -440,6 +440,7 @@ window.__ModuleLoader__.load({
             open: true,
             headless: true,
             title: t(initial ? 'modalEditTitle' : 'modalCreateTitle'),
+            rootClassName: 'dcs-rm-modal-root',
             className: 'dcs-rm-modal',
             onClose: close,
           }, content)
@@ -1124,8 +1125,8 @@ window.__ModuleLoader__.load({
 
         return h('div', { className: 'dcs-hub' },
           h('header', { className: 'dcs-hub-head' },
-            h('div', { className: 'dcs-hub-head-left' },
-              h('h1', { className: 'dcs-hub-title' }, t('title')),
+            h('h1', { className: 'dcs-hub-title' }, t('title')),
+            h('div', { className: 'dcs-hub-tabs' },
               prim.SegmentedControl
                 ? h(prim.SegmentedControl, {
                   value: tab,
@@ -1176,11 +1177,11 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.page.css': { text: () => `
 .dcs-hub{box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13.5px;line-height:1.5;overflow:hidden}
-.dcs-hub-head{flex:none;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;padding:14px 24px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.dcs-hub-head{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;padding:14px 24px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 [data-platform=darwin] .dcs-hub-head{padding-top:calc(14px + var(--dsh-frame-top-clearance,0px))}
-.dcs-hub-head-left{display:flex;align-items:center;flex-wrap:wrap;gap:14px;min-width:0}
+.dcs-hub-tabs{display:flex;align-items:center;min-width:0;max-width:100%}
 .dcs-hub-title{margin:0;font-size:17px;line-height:24px;font-weight:600;white-space:nowrap}
-.dcs-hub-head-acts{flex:none;display:flex;align-items:center;gap:10px}
+.dcs-hub-head-acts{flex:none;display:flex;align-items:center;gap:10px;margin-left:auto}
 .dcs-hub-fb{font-size:12px;color:var(--dsw-alias-state-business-primary)}
 .dcs-hub-main{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .dcs-left-pane{display:flex;flex-direction:column;min-height:0;min-width:0;border-right:.5px solid var(--dsw-alias-border-l1)}
@@ -1278,7 +1279,7 @@ window.__ModuleLoader__.load({
 .dcs-hub :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dcs-recipe-card:hover,.dcs-stage-card:hover{border-color:var(--dsw-alias-border-l3)}.dcs-stage-card:hover .dcs-stage-attach{opacity:1}.dcs-lib-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-lib-row:hover .dcs-icon-btn.is-subtle,.dcs-lib-row:focus-within .dcs-icon-btn.is-subtle,.dcs-lib-row.is-selected .dcs-icon-btn.is-subtle{opacity:1}.dcs-pill-btn:hover,.dcs-mini-chip:hover,.dcs-stage-attach:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 @media(pointer:coarse){.dcs-icon-btn.is-subtle,.dcs-stage-attach{opacity:1}.dcs-pill-btn,.dcs-icon-btn.dcs-icon-btn,.dcs-stage-attach{min-height:36px;min-width:36px}.dcs-raw-input,.dcs-rm-textarea,.dcs-hub input{font-size:16px}}
-@media(max-width:768px){[role="presentation"]:has(> .dcs-rm-modal){padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px))}.dcs-hub-head{padding:12px 14px}.dcs-pane-scroll{padding:12px 14px 24px}.dcs-lib-controls{padding:10px 14px}.dcs-hub-main{grid-template-columns:minmax(0,1fr)}.dcs-left-pane{border-right:0}.dcs-hub-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-hub-main[data-mobile-view=detail] .dcs-left-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-detail{padding:14px 14px 24px}}
+@media(max-width:768px){.dcs-rm-modal-root{padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px))}.dcs-hub-head{padding:12px 14px;gap:10px 12px}.dcs-hub-title{order:1}.dcs-hub-head-acts{order:2;margin-left:auto}.dcs-hub-tabs{order:3;flex:1 0 100%;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}.dcs-hub-tabs::-webkit-scrollbar{display:none}.dcs-pane-scroll{padding:12px 14px 24px}.dcs-lib-controls{padding:10px 14px}.dcs-hub-main{grid-template-columns:minmax(0,1fr)}.dcs-left-pane{border-right:0}.dcs-hub-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-hub-main[data-mobile-view=detail] .dcs-left-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-detail{padding:14px 14px 24px}}
 @media(prefers-reduced-motion:reduce){.dcs-recipe-card,.dcs-stage-card,.dcs-stage-attach,.dcs-pill-btn,.dcs-lib-row,.dcs-icon-btn.dcs-icon-btn{transition:none}}
 ` },
     },

@@ -93,9 +93,6 @@ window.__ModuleLoader__.load({
           if (node?.kind === 'tool-call') visit(node.data.root)
           if (node?.kind === 'assistant-step' && node.data.status === 'running') partial ??= node.data
         }
-      } else {
-        chat?.legacy?.runningCalls?.forEach(visit)
-        partial = chat?.legacy?.partial
       }
       if (latest) return latest.phase === 'preparing' ? 'thinking' : classifyTool(latest.name)
       const last = partial?.blocks.at(-1)
@@ -103,7 +100,7 @@ window.__ModuleLoader__.load({
     }
 
     function endedWithReply(chat) {
-      const last = chat?.order ? chat.nodes.get(chat.order.at(-1)) : chat?.legacy?.nodes.at(-1)
+      const last = chat?.order ? chat.nodes.get(chat.order.at(-1)) : undefined
       if (last?.kind === 'turn-tail') return !last.data.branchUnavailable && last.data.closing?.status === 'settled'
       if (last?.kind === 'assistant-step' && last.data.status === 'settled') return last.data.blocks.some(hasText)
       return last?.kind === 'assistant' && !last.interrupted && last.blocks.some(hasText)
@@ -226,9 +223,10 @@ window.__ModuleLoader__.load({
     }
 
     const PREF_KEY = 'dsh-ai-mascot:preferences'
+    const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null)
     function readPreferences() {
       try {
-        const saved = JSON.parse(localStorage.getItem(PREF_KEY))
+        const saved = JSON.parse(prefStore()?.getItem(PREF_KEY) ?? 'null')
         const position = saved?.position
         return {
           compact: saved?.compact !== false, motion: saved?.motion !== false, size: saved?.size === 'small' ? 'small' : 'normal',
@@ -238,7 +236,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'modelDirectories', 'uiSession.sessionStatus'],
+      inject: ['slots', 'locale', 'modelDirectories', 'uiSession:sessionStatus'],
       apply(ctx) {
         const bridge = createBridge()
         ctx.effect(() => () => bridge.dispose(), 'ai-mascot: activity')
@@ -279,6 +277,7 @@ window.__ModuleLoader__.load({
           const [position, setPosition] = React.useState(preferences.position)
           const [dragging, setDragging] = React.useState(false)
           const [rightInset, setRightInset] = React.useState(0)
+          const [occluded, setOccluded] = React.useState(false)
           const [narrow, setNarrow] = React.useState(() => window.matchMedia?.('(max-width:600px)').matches === true)
           React.useEffect(() => {
             const query = window.matchMedia?.('(max-width:600px)')
@@ -294,13 +293,31 @@ window.__ModuleLoader__.load({
           const suppressClick = React.useRef(false)
           const change = patch => setPreferences(previous => {
             const next = { ...previous, ...patch }
-            try { localStorage.setItem(PREF_KEY, JSON.stringify(next)) } catch {}
+            try { prefStore()?.setItem(PREF_KEY, JSON.stringify(next)) } catch {}
             return next
           })
           const hasPosition = position !== null
           const activeCharacter = facts?.character ?? null
           const activeSessionId = facts?.sessionId ?? null
           const hasLiveActivity = Boolean(facts?.activity && facts.activity !== 'idle')
+          React.useEffect(() => {
+            if (!narrow || !activeCharacter || panel !== null || typeof document === 'undefined') {
+              setOccluded(false)
+              return undefined
+            }
+            const frame = element.current?.closest?.('[data-shell-overlay]')?.parentElement ?? null
+            const panelHost = frame?.querySelector('[data-session-panel-probe]')?.parentElement ?? null
+            const syncOccluded = () => {
+              const next = (panelHost ?? document).querySelector('[data-session-panel="overlay"]:not([data-session-panel-motion="exit"])') !== null
+              setOccluded(previous => previous === next ? previous : next)
+            }
+            syncOccluded()
+            const overlayMo = panelHost && typeof MutationObserver === 'function'
+              ? new MutationObserver(syncOccluded)
+              : null
+            overlayMo?.observe(panelHost, { childList: true, attributes: true, attributeFilter: ['data-session-panel', 'data-session-panel-motion'] })
+            return () => { overlayMo?.disconnect() }
+          }, [narrow, activeCharacter, panel])
           React.useLayoutEffect(() => {
             if (narrow || !activeCharacter || panel !== null || !element.current) {
               setRightInset(0)
@@ -490,7 +507,7 @@ window.__ModuleLoader__.load({
           const root = {
             ref: element, className: 'dsh-mascot', 'data-character': character, 'data-activity': activity,
             'data-size': preferences.size, 'data-motion': preferences.motion ? 'on' : 'off',
-            'data-compact': compactMode, 'data-dragging': dragging,
+            'data-compact': compactMode, 'data-dragging': dragging, 'data-occluded': occluded || undefined,
             style: rootStyle,
             onPointerDownCapture: () => { suppressClick.current = false },
             onClickCapture: event => {
@@ -581,7 +598,7 @@ window.__ModuleLoader__.load({
 .dsh-mascot[data-compact=true][data-size]{width:40px;opacity:.92}
 .dsh-mascot:focus-within,.dsh-mascot[data-dragging=true],.dsh-mascot:not([data-activity=idle]){opacity:1}
 @media(hover:hover){.dsh-mascot:hover{opacity:1}}
-body:has([role="dialog"][aria-modal="true"]) .dsh-mascot.dsh-mascot{opacity:0;visibility:hidden;pointer-events:none}
+.dsh-mascot[data-occluded=true]{opacity:0!important;visibility:hidden;pointer-events:none}
 .dsh-mascot[data-dragging=true] .dsh-mascot-stage,.dsh-mascot[data-dragging=true] .dsh-mascot-mini{cursor:grabbing}
 .dsh-mascot-stage,.dsh-mascot .dsh-mascot-mini{touch-action:none;user-select:none;cursor:grab}
 .dsh-mascot-stage:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:3px;border-radius:var(--dsw-radius-sm,8px)}
@@ -662,7 +679,7 @@ body:has([role="dialog"][aria-modal="true"]) .dsh-mascot.dsh-mascot{opacity:0;vi
 @media(prefers-reduced-motion:reduce){.dsh-mascot,.dsh-mascot *,.dsh-mascot *::before,.dsh-mascot *::after{animation:none!important;transition:none!important}}
 @media(max-width:768px),(pointer:coarse){.dsh-mascot-bubble,.dsh-mascot-control,.dsh-mascot-mini{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.dsh-mascot[data-activity=idle] .dsh-mascot-portrait{animation:none}}
 @media(pointer:coarse){.dsh-mascot-control{width:36px;height:36px}.dsh-mascot-sizes button{min-height:36px}}
-@media(max-width:600px){.dsh-mascot{--mascot-right:max(12px,env(safe-area-inset-right));--mascot-top:calc(84px + env(safe-area-inset-top));top:var(--mascot-top);bottom:auto;--mascot-scale:.7;width:116px}.dsh-mascot[data-size=small]{--mascot-scale:.6;width:106px}.dsh-mascot .dsh-mascot-mini{touch-action:manipulation;cursor:pointer}.dsh-mascot[data-compact=true] .dsh-mascot-panel,.dsh-mascot-panel{top:calc(100% + 8px);bottom:auto;right:0;max-height:calc(100dvh - var(--mascot-top) - 56px - env(safe-area-inset-bottom))}.dsh-mascot-bubble{font-size:11px;max-width:120px;padding:6px 9px}body:has([data-session-panel="overlay"]:not([data-session-panel-motion="exit"])) .dsh-mascot.dsh-mascot{opacity:0;visibility:hidden;pointer-events:none}}
+@media(max-width:600px){.dsh-mascot{--mascot-right:max(12px,env(safe-area-inset-right));--mascot-top:calc(84px + env(safe-area-inset-top));top:var(--mascot-top);bottom:auto;--mascot-scale:.7;width:116px}.dsh-mascot[data-size=small]{--mascot-scale:.6;width:106px}.dsh-mascot .dsh-mascot-mini{touch-action:manipulation;cursor:pointer}.dsh-mascot[data-compact=true] .dsh-mascot-panel,.dsh-mascot-panel{top:calc(100% + 8px);bottom:auto;right:0;max-height:calc(100dvh - var(--mascot-top) - 56px - env(safe-area-inset-bottom))}.dsh-mascot-bubble{font-size:11px;max-width:120px;padding:6px 9px}}
 ` },
     },
   }),

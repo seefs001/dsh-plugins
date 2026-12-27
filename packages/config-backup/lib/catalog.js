@@ -63,6 +63,14 @@ export const DOMAIN_RULES = {
     restartRecommended: true,
     noteKey: 'scheduleJobs',
   },
+  client_preferences: {
+    category: 'host',
+    defaultSelected: true,
+    includeGlobal: false,
+    includeTables: ['entries'],
+    restartRecommended: false,
+    noteKey: 'clientPreferences',
+  },
   session_groups: {
     category: 'optional',
     defaultSelected: false,

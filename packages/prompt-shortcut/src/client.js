@@ -1164,7 +1164,6 @@ window.__ModuleLoader__.load({
       'client.css': { text: () => `
       .ps-trigger.ps-trigger{height:28px;padding:0 8px;border-radius:var(--dsw-radius-sm,8px);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
       .ps-trigger.ps-trigger[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
-      [role="presentation"]:has(>.ps-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
       .ps-modal.ps-modal{width:min(560px,100%);max-height:100%}
       .ps-modal.ps-modal-diff{width:min(680px,100%);max-height:100%}
       .ps-modal-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}

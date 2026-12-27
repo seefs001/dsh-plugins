@@ -18,6 +18,7 @@ const sharedBundleOpts = {
   external: [...ALLOWED_EXTERNALS],
   define: { 'process.env.NODE_ENV': '"production"' },
   minify: true,
+  charset: 'utf8',
   metafile: true,
   write: false,
 }
@@ -28,6 +29,7 @@ async function minifyClientSource(relSrc) {
     loader: 'js',
     minify: true,
     target: 'es2022',
+    charset: 'utf8',
     legalComments: 'none',
   })
   return `${res.code.trimEnd()}\n`

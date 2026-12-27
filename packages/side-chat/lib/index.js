@@ -22,6 +22,12 @@ export function apply(ctx) {
   ctx.on('workspace/session-archived', ({ sessionId }) => {
     runtime.disposeSession(sessionId)
   })
+  ctx.on('workspace/session-stop', request => {
+    for (const sessionId of request?.sessionIds ?? []) runtime.disposeSession(sessionId)
+  })
+  ctx.on('workspace/session-deleted', request => {
+    for (const sessionId of request?.sessionIds ?? []) runtime.disposeSession(sessionId)
+  })
 
   ctx.effect(() => async () => {
     lifetime.abort()

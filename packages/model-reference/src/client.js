@@ -240,8 +240,13 @@ window.__ModuleLoader__.load({
           codec: { clipboardText: ref => serialize(ref), serialize: ref => Promise.resolve(serialize(ref)) },
         }), 'model-reference: codec source')
 
-        const { ReferenceChip, MenuSurface, useAnchoredMaxHeight } = require('@deepseek-ai/dsh-client-ui-primitives')
-        const useMenuMaxHeight = typeof useAnchoredMaxHeight === 'function' ? useAnchoredMaxHeight : () => undefined
+        const { ReferenceChip, MenuSurface, useAnchoredMaxHeight, IconSparkleRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
+        const useMenuMaxHeight = useAnchoredMaxHeight
+        ctx.slots.inject('conversation.input.reference.icon', () => ctx.slots.register({
+          name: 'conversation.input.reference.icon', key: SOURCE,
+        }, function DraftModelReferenceIcon({ size, className }) {
+          return IconSparkleRegular ? h(IconSparkleRegular, { size, className, 'aria-hidden': true }) : null
+        }))
         ctx.effect(() => ctx.uiConversation.userText.register(sentRule), 'model-reference: userText rule')
         function SentModelReference({ node, raw, directory }) {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())

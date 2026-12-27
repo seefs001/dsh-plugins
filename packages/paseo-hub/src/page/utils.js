@@ -12,7 +12,7 @@ export function runLabel(run, sessionId, t, fmt) {
 export function readStorage(kind, key, fallback = null) {
   try {
     const store = kind === 'local'
-      ? (typeof localStorage !== 'undefined' ? localStorage : null)
+      ? (globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null))
       : (typeof sessionStorage !== 'undefined' ? sessionStorage : null)
     const value = store?.getItem?.(key)
     return value == null ? fallback : value
@@ -24,7 +24,7 @@ export function readStorage(kind, key, fallback = null) {
 export function writeStorage(kind, key, value) {
   try {
     const store = kind === 'local'
-      ? (typeof localStorage !== 'undefined' ? localStorage : null)
+      ? (globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null))
       : (typeof sessionStorage !== 'undefined' ? sessionStorage : null)
     if (value == null) store?.removeItem?.(key)
     else store?.setItem?.(key, String(value))

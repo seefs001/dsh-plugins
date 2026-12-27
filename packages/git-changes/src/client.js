@@ -443,7 +443,7 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
     }
 
     return {
-      inject: ['slots', 'locale', 'sidebarRight', 'remote', 'remote.forgePanel'],
+      inject: ['slots', 'locale', 'sidebarRight', 'remote', 'remote:forgePanel'],
       apply(ctx) {
         for (const [lang, dict] of Object.entries(DICTS)) {
           ctx.effect(() => ctx.locale.register(NS, lang, dict), `git-changes: ${lang}`)

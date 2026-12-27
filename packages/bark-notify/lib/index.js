@@ -1,8 +1,30 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve as resolvePath } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { attachSessionLifecycleBus } from './session-lifecycle.js'
+
+const loadHostCredentialScanner = async () => {
+  try {
+    const mod = await import('@deepseek-ai/dsh-util-text-secrets')
+    if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+  } catch {}
+  const anchor = process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, 'package.json') : process.argv[1]
+  if (!anchor) return null
+  try {
+    const req = createRequire(anchor)
+    try {
+      const mod = await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+      if (typeof mod?.CredentialScanner === 'function') return new mod.CredentialScanner()
+    } catch {}
+    const hostReq = createRequire(req.resolve('@deepseek-ai/dsh-client-ui-secret-mask/package.json'))
+    const mod = await import(pathToFileURL(hostReq.resolve('@deepseek-ai/dsh-util-text-secrets')).href)
+    return typeof mod?.CredentialScanner === 'function' ? new mod.CredentialScanner() : null
+  } catch { return null }
+}
+const hostCredentialScanner = await loadHostCredentialScanner()
 
 export const name = 'bark-notify'
 export const inject = []
@@ -260,6 +282,7 @@ export function buildBarkRequest({ serverUrl, deviceKey, method, title, content,
 function previewText(value) {
   const text = str(value)
   if (!text || /[\p{Cc}\p{Cf}\\/`$|;&<>]|\[redacted\]|\S+@\S+/iu.test(text)) return ''
+  if (hostCredentialScanner?.find(text, 0)) return ''
   if (/密钥|口令|密码|私钥|令牌|验证码|secret|password|passwd|bearer|cookie|authorization|token|api[_ -]?key|device[_ -]?key|\bkey\s*[:=：]/iu.test(text)) return ''
   if (/私聊|私信|private (?:key|chat|message)|\bDM\b|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)|[\w-]{28,}/iu.test(text)) return ''
   if (/(?:命令|执行|command|cmd|shell)\s*[:：]|\s--?\w|\w+=\S/iu.test(text)) return ''

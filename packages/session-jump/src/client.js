@@ -79,14 +79,16 @@ window.__ModuleLoader__.load({
     const timeOf = v => typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) || 0 : 0
     const isCoarsePointer = () => Boolean(G.window?.matchMedia?.('(pointer: coarse)')?.matches)
 
-    function readDefault(s = G.localStorage) {
+    const defaultPrefStore = () => G.__DSH_CLIENT_PREFS_API__ ?? G.localStorage
+
+    function readDefault(s = defaultPrefStore()) {
       try {
         const v = s?.getItem?.(STORAGE_KEY)
         return v && Object.hasOwn(DEST_MAP, v) ? v : null
       } catch { return null }
     }
 
-    function writeDefault(dest, s = G.localStorage) {
+    function writeDefault(dest, s = defaultPrefStore()) {
       try {
         if (dest == null) { s?.removeItem?.(STORAGE_KEY); return null }
         if (!Object.hasOwn(DEST_MAP, dest)) return readDefault(s)
@@ -95,7 +97,7 @@ window.__ModuleLoader__.load({
       } catch { return null }
     }
 
-    const clearDefault = (s = G.localStorage) => writeDefault(null, s)
+    const clearDefault = (s = defaultPrefStore()) => writeDefault(null, s)
 
     function decodeSessionUri(raw) {
       if (typeof raw !== 'string' || !raw) return undefined
@@ -298,7 +300,7 @@ window.__ModuleLoader__.load({
       if (restore && cur.anchor?.isConnected) (cur.anchor.querySelector?.('button,[tabindex]') ?? cur.anchor).focus?.()
     }
 
-    function openMenu(sid, label, anchor, rect, ctx, t, storage = G.localStorage) {
+    function openMenu(sid, label, anchor, rect, ctx, t, storage = defaultPrefStore()) {
       if (!Menu) return null
       const saved = readDefault(storage)
       const anchorRef = anchor ? { current: anchor } : undefined
@@ -324,7 +326,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiConversation', 'inputTriggers', 'uiSession.sessionStatus'],
+      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiConversation', 'inputTriggers', 'uiSession:sessionStatus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, COPY), 'session-jump: dictionaries')
         const boundT = ctx.locale.bind(NS)

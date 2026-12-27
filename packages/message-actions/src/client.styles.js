@@ -1,6 +1,5 @@
 export const CSS = `
 .dma-entry.dma-entry{width:28px;height:28px;padding:0;color:var(--dsw-alias-label-secondary)}
-[role="presentation"]:has(>.dma-dialog){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .dma-dialog.dma-dialog{width:min(780px,100%);max-height:min(800px,100%);overflow:hidden;font-size:14px;line-height:1.6}
 .dma-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .dma-dialog *,.dma-settings,.dma-settings *{box-sizing:border-box}

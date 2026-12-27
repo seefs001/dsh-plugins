@@ -68,7 +68,7 @@ test('git-changes client loads, registers slots and locales, and exposes interna
   const { id, plugin } = loadClientWithDom({ react }, doc)
   assert.equal(id, 'dsh-git-changes')
   assert.equal(typeof plugin.apply, 'function')
-  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'sidebarRight', 'remote', 'remote.forgePanel'])
+  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'sidebarRight', 'remote', 'remote:forgePanel'])
 
   const locales = new Map()
   const registeredSlots = []

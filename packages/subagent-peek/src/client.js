@@ -189,7 +189,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const anchor = ref.current
         if (nativeCompact != null || !visible || !anchor) return
-        let signal = anchor.closest('[data-dsh-compact],[data-composer-dock],[data-composer-card]')
+        let signal = anchor.closest('[data-composer-dock],[data-composer-card]')
         const pane = anchor.closest('[data-session-id],main,[role="main"]')
         if (!signal && pane) {
           const docks = pane.querySelectorAll('[data-composer-dock]')
@@ -198,19 +198,17 @@ window.__ModuleLoader__.load({
         const container = signal?.hasAttribute('data-composer-dock') ? signal.parentElement
           : signal ?? anchor.closest('header') ?? pane ?? anchor.parentElement
         if (!container) return
-        const seat = signal?.closest?.('[data-composer-seat]')
+        const seat = signal?.closest?.('[data-composer-seat]') ?? anchor.closest?.('[data-composer-seat]')
         const update = () => {
           if (seat?.hasAttribute('data-composer-compact')) return setCompact(true)
           if (seat?.querySelector('[data-composer-tools]')) return setCompact(false)
-          const value = signal?.getAttribute('data-dsh-compact')
-          setCompact(value == null ? container.clientWidth <= COMPACT_WIDTH : value === 'true')
+          setCompact(container.clientWidth <= COMPACT_WIDTH)
         }
         update()
         const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null
         resize?.observe(container)
-        const attributes = signal && typeof MutationObserver === 'function' ? new MutationObserver(update) : null
-        attributes?.observe(signal, { attributes: true, attributeFilter: ['data-dsh-compact'] })
-        if (seat) attributes?.observe(seat, { attributes: true, attributeFilter: ['data-composer-compact'] })
+        const attributes = seat && typeof MutationObserver === 'function' ? new MutationObserver(update) : null
+        attributes?.observe(seat, { attributes: true, attributeFilter: ['data-composer-compact'] })
         return () => {
           resize?.disconnect()
           attributes?.disconnect()
@@ -416,7 +414,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus'],
+      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiSession', 'uiSession:sessionStatus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, COPY), `${NS}: dictionaries`)
 
@@ -771,6 +769,7 @@ window.__ModuleLoader__.load({
             title: t('menuHeader'),
             headless: true,
             backdropBlur: false,
+            rootClassName: 'sp-sheet-root',
             className: 'sp-sheet',
           },
           h('div', { className: 'sp-sheet-handle', 'aria-hidden': true }),
@@ -1228,7 +1227,7 @@ window.__ModuleLoader__.load({
 .sp-row-meta[data-tone=run]{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));font-weight:500}
 .sp-row-aside{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:opacity 100ms ease}
 @media (hover:hover){.sp-row-aside{opacity:0}.sp-row:hover .sp-row-aside,.sp-row:focus-within .sp-row-aside{opacity:1}.sp-row-aside:hover{background:var(--dsw-alias-interactive-bg-hover-solid,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary)}}
-[role="presentation"]:has(> .sp-sheet){z-index:68;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 0 0;align-items:flex-end;justify-content:center}
+.sp-sheet-root{z-index:68;padding:max(24px,var(--dsh-frame-overlay-top,24px)) 0 0;align-items:flex-end;justify-content:center}
 .sp-sheet.sp-sheet{width:100%;max-width:100%;max-height:100%;margin-top:auto;padding:0;gap:0;border-radius:var(--dsw-radius-xl,16px) var(--dsw-radius-xl,16px) 0 0;border-top:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-label-primary);animation:sp-sheet-in 180ms cubic-bezier(.2,.8,.2,1)}
 @keyframes sp-sheet-in{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
 .sp-sheet-handle{width:36px;height:4px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-border-l3);margin:8px auto 2px;flex:none}
@@ -1327,7 +1326,9 @@ window.__ModuleLoader__.load({
 .sp-wait-foot{padding:4px 12px 7px;border-top:.5px solid var(--dsw-alias-border-l1);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .sp-wait-single-main:focus-visible,.sp-wait-head:focus-visible,.sp-wait-chip:focus-visible,.sp-wait-row-main:focus-visible,.sp-wait-aside:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 @container (max-width:460px){.sp-wait-line1{flex-wrap:wrap;row-gap:2px}.sp-wait-sep,.sp-wait-model{display:none}.sp-wait-name{flex:1 0 100%}.sp-wait-head{padding:6px 10px;gap:6px}.sp-wait-chips{padding:0 10px 8px}}
-@container (max-width:380px){.sp-wait-head-stat:not([data-tone=error]){display:none}.sp-wait-hint{display:none}}
+@container (max-width:420px){.sp-wait-head-stat:not([data-tone=error]){display:none}.sp-wait-hint{display:none}[data-event-notice-kind="subagent-settled"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice-kind="subagent-settled"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span,[data-event-notice-kind="acp-delivery"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice-kind="acp-delivery"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span,[data-event-notice-kind="agent-message"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice-kind="agent-message"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span{display:none}}
+[data-event-notice][data-event-notice-kind="subagent-settled"],[data-event-notice][data-event-notice-kind="acp-delivery"],[data-event-notice][data-event-notice-kind="agent-message"]{container-type:inline-size}
+@media (max-width:600px){.sp-wait-head-stat:not([data-tone=error]){display:none}.sp-wait-hint{display:none}[data-event-notice][data-event-notice-kind="subagent-settled"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice][data-event-notice-kind="subagent-settled"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span,[data-event-notice][data-event-notice-kind="acp-delivery"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice][data-event-notice-kind="acp-delivery"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span,[data-event-notice][data-event-notice-kind="agent-message"] button[aria-controls]>span[aria-hidden]:not(:first-child),[data-event-notice][data-event-notice-kind="agent-message"] button[aria-controls]>span[aria-hidden]:not(:first-child)+span{display:none}}
 @media (max-width:768px),(pointer:coarse){.sp-wait-card::before{background:color-mix(in srgb,var(--dsw-alias-state-business-tertiary) 32%,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base)));backdrop-filter:none;-webkit-backdrop-filter:none}.sp-wait-card[data-tone=warn]::before{background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary) 45%,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base)))}}
 @media (max-width:768px){.sp-menu-list.sp-menu-list{width:min(336px,calc(100vw - 16px))}.sp-sheet-head{padding:6px 10px 8px 14px}.sp-search-wrap{margin:0 12px 8px}.sp-filters{padding:0 12px 8px}}
 @media (pointer:coarse){.sp-pill{height:28px;min-height:28px;padding:0 8px;gap:4px;font-size:12px}.sp-pill::after{content:'';position:absolute;inset:-4px 0}.sp-chip{min-height:36px}.sp-row-aside,.sp-search-clear{width:36px;height:36px}.sp-empty-reset{min-height:36px}.sp-search-input,.sp-search-wrap input{font-size:16px}.sp-wait-chip{height:30px;padding:0 10px}.sp-wait-aside{width:32px;height:32px}.sp-wait-row-main{min-height:38px}}

@@ -526,13 +526,35 @@ export function apply(ctx, config) {
     if (options?.purpose !== PURPOSE || rerouted.has(options)) return next()
     if (typeof options.system === 'string' && options.system !== '') observedDefaultPrompt = options.system
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : ''
-    let extraRoots = []
+    const extraRoots = []
     if (sessionId) {
+      const seenRoots = new Set()
+      const addRoot = value => {
+        if (typeof value !== 'string' || !isAbsolute(value) || seenRoots.has(value)) return
+        seenRoots.add(value)
+        extraRoots.push(value)
+      }
+      const wsReg = ctx.get?.('workspaceRegistry')
+      if (typeof wsReg?.environments?.get === 'function') {
+        try {
+          const ws = typeof wsReg.resolveBySession === 'function'
+            ? wsReg.resolveBySession(sessionId)
+            : (wsReg.list?.() ?? []).find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
+          const env = ws?.defaultEnvironmentId ? wsReg.environments.get(ws.defaultEnvironmentId) : null
+          const resources = Array.isArray(env?.resources) ? env.resources : []
+          for (const resource of resources) {
+            if (resource?.kind && resource.kind !== 'dir') continue
+            addRoot(resource?.path)
+          }
+        } catch {}
+      }
       const lookup = globalThis[Symbol.for('dsh-plugins.workspace-projects.v1')]
       if (typeof lookup === 'function') {
         try {
           const dirs = lookup(sessionId)
-          if (Array.isArray(dirs)) extraRoots = dirs
+          if (Array.isArray(dirs)) {
+            for (const dir of dirs) addRoot(dir)
+          }
         } catch {}
       }
     }

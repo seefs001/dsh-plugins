@@ -674,7 +674,7 @@ export function attachDshFsHostRuntime(ctx) {
 
   if (!bus.hostRuntime.archiveOwner && typeof ctx?.on === 'function') {
     bus.hostRuntime.archiveOwner = ownerToken
-    ctx.on('workspace/session-archived', async request => {
+    const cleanupRunDirs = async request => {
       const ids = Array.isArray(request?.sessionIds)
         ? request.sessionIds
         : (typeof request?.sessionId === 'string' ? [request.sessionId] : [])
@@ -686,7 +686,9 @@ export function attachDshFsHostRuntime(ctx) {
           await rm(target, { recursive: true, force: true }).catch(() => {})
         }
       }
-    })
+    }
+    ctx.on('workspace/session-archived', cleanupRunDirs)
+    ctx.on('workspace/session-deleted', cleanupRunDirs)
     ctx.effect(() => () => {
       if (bus.hostRuntime.archiveOwner === ownerToken) bus.hostRuntime.archiveOwner = null
     }, 'dsh-fs: archive cleanup')

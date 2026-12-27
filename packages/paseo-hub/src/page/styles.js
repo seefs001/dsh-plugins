@@ -208,7 +208,6 @@ export const PAGE_CSS = `
 .ph-tabs [role=tablist]{width:max-content}
 .ph-page [role=tab]{white-space:nowrap;flex:none}
 @media (max-width:768px){.ph-tabs,.ph-tabs [role=tablist]{width:100%}.ph-tabs [role=tab]{flex:1 1 auto;min-width:0;padding-inline:6px;font-size:12px;justify-content:center}}
-[role=presentation]:has(>.ph-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .ph-menu[data-anchor-side]{margin-bottom:env(safe-area-inset-bottom,0px)}
 @media (pointer:coarse){.ph-menu[data-anchor-side]{--dsh-menu-row-height:36px}.ph-page button:not(.ph-textlink):not(.ph-search-clear),.ph-page [role=tab],.ph-extbtn,.ph-modal button{min-height:36px;min-width:36px}.ph-page [data-primary=true],.ph-modal [data-primary=true]{min-height:40px}.ph-page input,.ph-page textarea,.ph-page select,.ph-page .ph-mono-input input,.ph-page .ph-select-btn{font-size:16px}}
 @media (prefers-reduced-motion:reduce){.ph-stat,.ph-chip,.ph-extbtn,.ph-trig-item{transition:none}}

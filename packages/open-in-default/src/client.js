@@ -69,9 +69,11 @@ window.__ModuleLoader__.load({
     }
 
 
+    const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null)
+
     function readChoice() {
       try {
-        const raw = localStorage.getItem(CHOICE_KEY)
+        const raw = prefStore()?.getItem(CHOICE_KEY)
         if (!raw) return ''
         try {
           const parsed = JSON.parse(raw)
@@ -86,7 +88,7 @@ window.__ModuleLoader__.load({
 
     function writeChoice(appId) {
       try {
-        localStorage.setItem(CHOICE_KEY, JSON.stringify(appId))
+        prefStore()?.setItem(CHOICE_KEY, JSON.stringify(appId))
       } catch {}
     }
 
@@ -218,8 +220,11 @@ window.__ModuleLoader__.load({
           }
         }
 
-        function OpenInDefaultButton({ sessionId }) {
+        const NOOP_PROJECTION = () => undefined
+
+        function OpenInDefaultButton({ sessionId, useProjection = NOOP_PROJECTION }) {
           const localeSnap = useSource(ctx.locale)
+          const execHost = useProjection('workingDirectoryHost')
           const path = React.useSyncExternalStore(
             subscribePathSources,
             () => resolveSessionPath(sessionId, ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot()),
@@ -229,13 +234,13 @@ window.__ModuleLoader__.load({
           const anchorRef = React.useRef(null)
 
           React.useEffect(() => {
-            if (!path) return
+            if (!path || execHost?.id) return
             void loadApps()
-          }, [Boolean(path)])
+          }, [Boolean(path && !execHost?.id)])
 
           const apps = view.apps
           const preferred = resolvePreferred(apps, view.choice)
-          if (!path || !preferred) return null
+          if (!path || !preferred || execHost?.id) return null
 
           const lang = localeSnap?.active ?? 'en'
           const preferredName = resolveAppName(preferred, lang)

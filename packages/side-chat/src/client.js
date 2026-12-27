@@ -548,17 +548,18 @@ window.__ModuleLoader__.load({
             const el = anchorRef.current
             if (!el || typeof ResizeObserver !== 'function') return undefined
             const dock = el.closest?.('[data-composer-dock]')
+            const seat = el.closest?.('[data-composer-seat]')
             const target = dock?.parentElement || el.closest?.('[data-composer-card]') || el.parentElement
             if (!target) return undefined
             const update = () => {
-              const signal = el.closest?.('[data-dsh-compact]')?.getAttribute('data-dsh-compact')
-              setDockNarrow(signal == null ? target.clientWidth > 0 && target.clientWidth <= 760 : signal === 'true')
+              if (seat?.hasAttribute('data-composer-compact')) { setDockNarrow(true); return }
+              setDockNarrow(target.clientWidth > 0 && target.clientWidth <= 760)
             }
             update()
             const ro = new ResizeObserver(update)
             ro.observe(target)
-            const observer = typeof MutationObserver === 'function' ? new MutationObserver(update) : null
-            observer?.observe(dock || target, { attributes: true, attributeFilter: ['data-dsh-compact'] })
+            const observer = seat && typeof MutationObserver === 'function' ? new MutationObserver(update) : null
+            observer?.observe(seat, { attributes: true, attributeFilter: ['data-composer-compact'] })
             return () => { ro.disconnect(); observer?.disconnect() }
           }, [eligible, compact])
           if (!eligible) return null

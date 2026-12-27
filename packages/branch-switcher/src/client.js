@@ -223,7 +223,7 @@ window.__ModuleLoader__.load({
               switched = true
               if (mounted.current) setListed(null)
               props.refresh?.()
-              const forgePanel = ctx.get?.('remote:forgePanel') ?? ctx.get?.('remote.forgePanel')
+              const forgePanel = ctx.get?.('remote:forgePanel')
               if (typeof forgePanel?.refresh === 'function') {
                 try {
                   const refreshed = await forgePanel.refresh(props.sessionId)

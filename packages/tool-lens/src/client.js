@@ -866,6 +866,10 @@ window.__ModuleLoader__.load({
       if (typeof address !== 'string' || !address.startsWith('dsh-resource://file/')) return null
       try {
         const end = address.search(/[?#]/)
+        const query = end !== -1 && address[end] === '?'
+          ? address.slice(end + 1, address.indexOf('#', end) === -1 ? undefined : address.indexOf('#', end))
+          : ''
+        const hostId = query ? new URLSearchParams(query).get('host') || undefined : undefined
         const [scope, ...rest] = address.slice('dsh-resource://file/'.length, end === -1 ? undefined : end).split('/')
         if (scope === 'session') {
           const [id, ...segments] = rest
@@ -873,7 +877,7 @@ window.__ModuleLoader__.load({
           const decoded = segments.map(decodeURIComponent)
           const joined = decoded.join('/')
           const path = /^[A-Za-z]:/.test(decoded[0]) || joined.startsWith('/') ? joined : `/${joined}`
-          return { sessionId: decodeURIComponent(id), path }
+          return hostId ? { sessionId: decodeURIComponent(id), path, hostId } : { sessionId: decodeURIComponent(id), path }
         }
         if (scope === 'absolute') {
           const unc = rest[0] === '' && rest.length > 1
@@ -882,7 +886,7 @@ window.__ModuleLoader__.load({
           const path = unc
             ? `//${segments.join('/')}`
             : (/^[A-Za-z]:$/.test(segments[0]) ? segments.join('/') : `/${segments.join('/')}`)
-          return { sessionId: undefined, path }
+          return hostId ? { sessionId: undefined, path, hostId } : { sessionId: undefined, path }
         }
       } catch {}
       return null
@@ -983,7 +987,7 @@ window.__ModuleLoader__.load({
       const probe = async (sessionId, cwd) => {
         const key = `${sessionId}\n${cwd ?? ''}`
         if (cache.has(key)) return cache.get(key)
-        const forgePanel = typeof ctx.get === 'function' ? (ctx.get('remote:forgePanel') ?? ctx.get('remote.forgePanel')) : ctx.remote?.['forgePanel']
+        const forgePanel = typeof ctx.get === 'function' ? ctx.get('remote:forgePanel') : ctx.remote?.['forgePanel']
         if (typeof forgePanel?.follow !== 'function' || ctx.get?.('sessions')?.subagentAddress?.(sessionId) !== undefined) {
           return cwd ? { ready: true, root: cwd } : { ready: false, root: null }
         }
@@ -1471,7 +1475,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'remote', 'remote.skills', 'sidebarRight'],
+      inject: ['slots', 'locale', 'sessions', 'remote', 'remote:skills', 'sidebarRight'],
       apply(ctx) {
         for (const [lang, dict] of Object.entries(DICTS)) {
           ctx.effect(() => ctx.locale.register(NS, lang, dict), `tool-lens: ${lang}`)
@@ -2080,9 +2084,10 @@ window.__ModuleLoader__.load({
     }
 
     function encodeSegment(segment) { return encodeURIComponent(segment).replace(/%3A/gi, ':') }
-    function sessionFileAddress(sessionId, path) {
+    function sessionFileAddress(sessionId, path, hostId) {
       const normalized = path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
-      return `dsh-resource://file/session/${encodeSegment(sessionId)}/${normalized.split('/').map(encodeSegment).join('/')}`
+      const base = `dsh-resource://file/session/${encodeSegment(sessionId)}/${normalized.split('/').map(encodeSegment).join('/')}`
+      return hostId ? `${base}?host=${encodeURIComponent(hostId)}` : base
     }
     function joinCwd(cwd, rel) {
       const rawBase = typeof cwd === 'string' ? cwd.replace(/\\/g, '/') : ''
@@ -2112,8 +2117,8 @@ window.__ModuleLoader__.load({
       const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized) || normalized.startsWith('//')
       return absolute ? normalized : joinCwd(cwd, normalized)
     }
-    function fileAddressFor(sessionId, cwd, path) {
-      return sessionFileAddress(sessionId, resolveFilePathFor(cwd, path))
+    function fileAddressFor(sessionId, cwd, path, hostId) {
+      return sessionFileAddress(sessionId, resolveFilePathFor(cwd, path), hostId)
     }
   },
   meta: () => ({

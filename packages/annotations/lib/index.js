@@ -163,6 +163,31 @@ export function apply(ctx) {
   const ready = openDomain(ctx)
   ready.catch(error => ctx.logger?.warn?.(`annotations: cannot open storage: ${error?.message ?? error}`))
 
+  ctx.on('workspace/session-deleted', request => {
+    const ids = (Array.isArray(request?.sessionIds) ? request.sessionIds : [])
+      .map(id => (typeof id === 'string' ? id.trim() : ''))
+      .filter(Boolean)
+    if (ids.length === 0 || closed) return
+    const task = tail.then(async () => {
+      if (closed) return
+      const domain = await ready
+      const current = domain.global.get()
+      let changed = false
+      const sessions = { ...current.sessions }
+      for (const sid of ids) {
+        if (sid in sessions) {
+          delete sessions[sid]
+          changed = true
+        }
+        for (const [token, undo] of undoBatches) {
+          if (undo.sessionId === sid) undoBatches.delete(token)
+        }
+      }
+      if (changed) await domain.global.set({ ...current, sessions })
+    })
+    tail = task.catch(() => {})
+  })
+
   ctx.effect(() => async () => {
     closed = true
     await tail

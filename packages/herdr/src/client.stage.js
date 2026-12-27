@@ -961,7 +961,7 @@ window.__ModuleLoader__.load({
             h(IconWifiOffOutlineRegular, { size: 15 }),
             h('span', { className: 'hrd-banner-text' }, offlineMessage),
             h('div', { className: 'hrd-banner-actions' },
-              !isConnecting
+              !isConnecting && activeAddr
                 ? h(Button, { size: 'sm', variant: 'primary', disabled: startingCore, onClick: startCore }, startingCore ? t('startingCore') : t('startCore'))
                 : null,
               h(Button, { size: 'sm', variant: 'outline', onClick: () => void store.rpc('core.reconnect', {}).catch(() => {}) }, t('retry'))))
@@ -993,7 +993,9 @@ window.__ModuleLoader__.load({
             h('span', { className: 'hrd-stage-title', title: terminalTitle(focusedTerm) }, terminalTitle(focusedTerm)),
             switcherItems.length > 0 ? h(IconChevronDownOutlineRegular, { size: 13 }) : null),
           })
-          : h('span', { className: 'hrd-stage-title' }, t('stageTitle'))
+          : h('div', { className: 'hrd-stage-brand' },
+            h(TerminalGlyph, { size: 16 }),
+            h('h1', { className: 'hrd-stage-title' }, t('stageTitle')))
 
         const newMenuItems = [
           { id: 'shell', label: t('quickShell'), icon: h(TerminalGlyph, { size: 15 }) },
@@ -2148,14 +2150,16 @@ window.__ModuleLoader__.load({
       'client.stage.css': {
         text: () => `.hrd-stage{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
 .hrd-stage-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:50px;padding:8px 16px 8px max(16px,var(--dsh-frame-leading-clearance,0px));box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}
-[data-sidebar-drawer] [data-global-panel] .hrd-stage{margin-top:calc(-1 * max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))));height:calc(100% + max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))))}
-[data-sidebar-drawer] .hrd-stage-header{min-height:48px;padding:6px 12px 6px max(12px,var(--dsh-frame-leading-clearance,48px))}
-@media (max-width: 768px){.hrd-stage-header{min-height:48px;padding-top:6px;padding-bottom:6px;padding-right:12px}}
+html[data-platform] [data-sidebar-drawer] [data-global-panel] .hrd-stage{margin-top:calc(-1 * max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))));height:calc(100% + max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))))}
+html[data-platform] [data-sidebar-drawer] .hrd-stage-header{min-height:48px;padding:6px 12px 6px max(12px,var(--dsh-frame-leading-clearance,48px))}
+@media (max-width: 768px){.hrd-stage-header{min-height:44px;padding:6px 12px 6px 14px}}
 .hrd-stage-id{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
+.hrd-stage-brand{display:inline-flex;align-items:center;gap:7px;min-width:0;color:var(--dsw-alias-label-primary)}
+.hrd-stage-brand>svg{flex-shrink:0;color:var(--dsw-alias-label-secondary)}
 .hrd-stage-switcher{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0;height:28px;padding:0 8px 0 6px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;transition:background-color 120ms ease;-webkit-app-region:no-drag}
 .hrd-stage-switcher>svg,.hrd-pane-picker>svg{flex-shrink:0}
 .hrd-stage-switcher:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-stage-title{min-width:0;font:var(--dsw-font-s-14);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-stage-title{margin:0;min-width:0;font:var(--dsw-font-s-14);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-stage-cwd{flex:0 1 auto;min-width:0;max-width:420px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease;-webkit-app-region:no-drag}
 .hrd-stage-cwd:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-stage-actions{display:flex;align-items:center;gap:4px;flex-shrink:0;-webkit-app-region:no-drag}

@@ -15,6 +15,7 @@ const sharedBuild = {
   external: ['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'],
   define: { 'process.env.NODE_ENV': '"production"' },
   minify: true,
+  charset: 'utf8',
   legalComments: 'eof',
   metafile: true,
   write: false,

@@ -183,7 +183,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.models'],
+      inject: ['slots', 'locale', 'remote', 'remote:models'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'web-access: dictionaries')
         const t = ctx.locale.bind(NS)

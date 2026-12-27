@@ -805,6 +805,13 @@ window.__ModuleLoader__.load({
           },
         }), 'roles: reference codec source')
 
+        const { IconUserOutlineRegular: RoleRefIcon } = require('@deepseek-ai/dsh-client-ui-primitives')
+        ctx.slots.inject('conversation.input.reference.icon', () => ctx.slots.register({
+          name: 'conversation.input.reference.icon', key: ROLE_REF_SOURCE,
+        }, function DraftRoleReferenceIcon({ size, className }) {
+          return RoleRefIcon ? h(RoleRefIcon, { size, className, 'aria-hidden': true }) : null
+        }))
+
         ctx.effect(() => ctx.uiConversation.userText.register(roleSentRule), 'roles: userText rule')
         function SentRoleReference({ node, interactive }) {
           useLocale()

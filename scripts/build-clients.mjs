@@ -40,6 +40,7 @@ for (const dir of dirs) {
       loader: 'js',
       minify: true,
       target: 'es2022',
+      charset: 'utf8',
       legalComments: 'none',
     })
     const outText = `${result.code.trimEnd()}\n`

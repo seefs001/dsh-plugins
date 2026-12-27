@@ -318,7 +318,7 @@ window.__ModuleLoader__.load({
     const notReadyKey = status => NOT_READY[status] ?? 'notReady'
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.models', 'uiConversation'],
+      inject: ['slots', 'locale', 'remote', 'remote:models', 'uiConversation'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'image-gen: dictionaries')
         const t = ctx.locale.bind(NS)

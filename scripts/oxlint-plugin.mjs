@@ -42,7 +42,6 @@ const ALLOWED_FULL_SESSION_LIST_FILES = new Set([
 ])
 const ALLOWED_IMPERATIVE_STYLE_FILES = new Set([
   'packages/git-changes/src/client.js',
-  'packages/mobile-boost/src/client.js',
   'packages/model-favorites/src/client.js',
   'packages/session-groups/src/client.js',
 ])
@@ -318,6 +317,12 @@ const noRemovedHostApis = {
             message: `DSH 0.4.0 removed ${node.value}.`,
           })
         }
+        if (packageMode && node.value === 'data-conversation-composer-overlay') {
+          context.report({
+            node,
+            message: 'DSH 0.4.0-alpha.2 removed data-conversation-composer-overlay; style the conversation view root with flex: 1 1 0 and negative bottom margin using --dsh-composer-height instead.',
+          })
+        }
         if (clientMode && node.value === 'sessionActivities') {
           context.report({
             node,
@@ -334,6 +339,33 @@ const noRemovedHostApis = {
           context.report({
             node,
             message: 'DSH 0.2.3 has no ctx.locale.t(). Register dictionaries with ctx.locale.register(ns, { en, zh }) and use const t = ctx.locale.bind(ns).',
+          })
+          return
+        }
+
+        if (packageMode && prop === 'timer' && obj?.type === 'Identifier' && (obj.name === 'ctx' || obj.name === 'childCtx')) {
+          context.report({
+            node,
+            message: 'DSH 0.4.0-alpha.2 moved timer to std:timer. Inject "std:timer" and use ctx.std.timer (or ctx.get("std:timer")).',
+          })
+          return
+        }
+
+        if (packageMode && prop === 'create' && obj?.type === 'MemberExpression' && !obj.computed && propName(obj.property) === 'agentLoop') {
+          context.report({
+            node,
+            message: 'DSH 0.4.0-alpha.2 removed ctx.agentLoop.create(). Inject "agents" and call ctx.agents.create({ sessionId, agentOptions, meta }).',
+          })
+          return
+        }
+
+        if (clientMode && prop === 'search' && obj?.type === 'MemberExpression' && !obj.computed && (
+          (propName(obj.property) === 'session' && obj.object?.type === 'MemberExpression' && !obj.object.computed && propName(obj.object.property) === 'remote')
+          || (propName(obj.property) === 'sessions' && obj.object?.type === 'Identifier' && (obj.object.name === 'ctx' || obj.object.name === 'childCtx'))
+        )) {
+          context.report({
+            node,
+            message: 'DSH 0.4.0-alpha.2 removed session.search() / sessions.search(). Iterate searchStream({ query }, signal) instead.',
           })
           return
         }
@@ -1652,12 +1684,13 @@ const requireDeclaredInject = {
           && callee?.type === 'Identifier'
           && callee.name === 'useSessionStatus'
           && clientPluginInject !== null
+          && !clientPluginInject.has('uiSession:sessionStatus')
           && !clientPluginInject.has('uiSession.sessionStatus')
           && !isGuardedSessionStatusCall(node, context.sourceCode)
         ) {
           context.report({
             node,
-            message: 'Calling useSessionStatus requires declaring "uiSession.sessionStatus" in plugin inject (or guarding with typeof useSessionStatus === "function").',
+            message: 'Calling useSessionStatus requires declaring "uiSession:sessionStatus" in plugin inject (or guarding with typeof useSessionStatus === "function").',
           })
         }
 
@@ -2580,8 +2613,15 @@ const safeModalCss = {
     function checkStylesheet(node) {
       const css = getStringContent(node)
       if (!css || !css.includes('{')) return
-      if (!css.includes('padding-bottom') && !css.includes('max-height') && !css.includes('100vw')) return
+      if (!css.includes('padding-bottom') && !css.includes('max-height') && !css.includes('100vw') && !css.includes(':has(')) return
       const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '')
+      if (/\[role=['"]?presentation['"]?\]:has\(/i.test(cleaned)) {
+        context.report({
+          node,
+          message: 'Avoid [role="presentation"]:has(...) selectors (page-wide Chromium invalidation). DSH 0.4.0-alpha.2 Modal includes native safe-area bottom padding; pass rootClassName for custom backdrop layout.',
+        })
+        return
+      }
       const stack = []
       let buf = ''
       let quote = ''
@@ -2616,7 +2656,7 @@ const safeModalCss = {
             if (BARE_SAFE_AREA_PAD_BOTTOM_RE.test(body)) {
               context.report({
                 node,
-                message: `Modal CSS rule "${top.header.slice(0, 60)}" overrides padding-bottom with env(safe-area-inset-bottom), zeroing DSH Modal's native 24px desktop bottom padding. Put safe-area clearance on [role="presentation"]:has(> .<modal-class>) instead.`,
+                message: `Modal CSS rule "${top.header.slice(0, 60)}" overrides padding-bottom with env(safe-area-inset-bottom), zeroing DSH Modal's native 24px desktop bottom padding. DSH 0.4.0-alpha.2 Modal includes native safe-area padding; use rootClassName only when custom backdrop layout is needed.`,
               })
               return
             }

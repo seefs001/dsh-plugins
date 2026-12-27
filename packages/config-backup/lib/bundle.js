@@ -50,10 +50,11 @@ const RETIRED_04_TITLE_PLUGINS = new Set([
   '@deepseek-ai/dsh-session-title-first-prompt-llm',
   '@deepseek-ai/dsh-session-title-all-prompts-llm',
 ])
-const RETIRED_04_TRANSLATOR_KEYS = ['deepseekTimeoutMs', 'deepseekMaxOutputBytes', 'deepseekMaxConcurrency', 'deepseekBaseURL']
+const RETIRED_04_TRANSLATOR_KEYS = ['deepseekTimeoutMs', 'deepseekMaxOutputTokens', 'deepseekMaxConcurrency', 'deepseekBaseURL']
+const RETIRED_04_PTC_KEYS = ['executionMode', 'scriptPersistence', 'replScoped']
 
-function detectRetiredHostConfig(ctx, pluginName, desired) {
-  if (!ctx.get?.('auxiliaryModel') || !isPlainObject(desired)) return null
+function detectRetiredHostConfig(_ctx, pluginName, desired) {
+  if (!isPlainObject(desired)) return null
   if (RETIRED_04_TITLE_PLUGINS.has(pluginName) && ('provider' in desired || 'model' in desired)) {
     return 'Config contains retired provider/model keys (DSH 0.4+ configures title models via auxiliary-model-session-title)'
   }
@@ -62,6 +63,18 @@ function detectRetiredHostConfig(ctx, pluginName, desired) {
   }
   if (pluginName === '@deepseek-ai/dsh-experimental-translator' && RETIRED_04_TRANSLATOR_KEYS.some(k => k in desired)) {
     return 'Config contains retired translator deepseek* keys removed in DSH 0.4+'
+  }
+  if (pluginName === '@deepseek-ai/dsh-ptc-runtime-node' && RETIRED_04_PTC_KEYS.some(k => k in desired)) {
+    return 'Config contains retired PTC mode keys (executionMode/scriptPersistence/replScoped) removed in DSH 0.4.0-alpha.2'
+  }
+  if (pluginName === '@deepseek-ai/dsh-cua' && isPlainObject(desired.standaloneRunCode?.runtime) && RETIRED_04_PTC_KEYS.some(k => k in desired.standaloneRunCode.runtime)) {
+    return 'Config contains retired CUA standaloneRunCode.runtime PTC mode keys removed in DSH 0.4.0-alpha.2'
+  }
+  if (pluginName === '@deepseek-ai/dsh-session-query-sqlite' && 'openAt' in desired) {
+    return 'Config contains retired session-query-sqlite openAt key (search moved to session-search-sqlite in DSH 0.4.0-alpha.2)'
+  }
+  if (pluginName === '@deepseek-ai/dsh-experimental-timeline' && 'reportReasoningEffort' in desired) {
+    return 'Config contains retired timeline reportReasoningEffort key removed in DSH 0.4+'
   }
   return null
 }

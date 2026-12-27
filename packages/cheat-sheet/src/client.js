@@ -907,7 +907,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.skills', 'inputTriggers'],
+      inject: ['slots', 'locale', 'remote', 'remote:skills', 'inputTriggers'],
       apply(ctx) {
         for (const [lang, dict] of Object.entries(DICTS)) {
           ctx.effect(() => ctx.locale.register(NS, lang, dict), `cheat-sheet: ${lang}`)
@@ -1641,8 +1641,8 @@ window.__ModuleLoader__.load({
 .dcs-dock-more{box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;height:22px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}
 .dcs-trigger:focus-visible,.dcs-chip:focus-visible,.dcs-dock-more:focus-visible,.dcs-sp-row:focus-visible,.dcs-sp-act:focus-visible,.dcs-sp-fold:focus-visible,.dcs-sp-head-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dcs-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-trigger.has-active:hover{color:var(--dsw-alias-state-business-primary)}.dcs-chip-sticky.is-paused:hover,.dcs-dock-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-chip-sticky:not(.is-paused):hover{background:var(--dsw-alias-interactive-bg-hover-accent,var(--dsw-alias-state-business-tertiary))}.dcs-chip-oneshot:hover{background:var(--dsw-alias-interactive-bg-hover-danger);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);color:var(--dsw-alias-state-error-primary)}.dcs-chip-suggest:hover{background:var(--dsw-alias-state-business-tertiary)}.dcs-sp-item:hover{background:var(--dsw-alias-interactive-bg-hover)}.dcs-sp-item:hover .dcs-sp-act,.dcs-sp-item:focus-within .dcs-sp-act{opacity:1}.dcs-sp-act:hover,.dcs-sp-head-btn:hover,.dcs-sp-fold:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-[data-dsh-compact="true"] .dcs-trigger.dcs-trigger{width:28px;padding:0}
-[data-dsh-compact="true"] .dcs-trigger-label,[data-dsh-compact="true"] .dcs-trigger-badge{display:none}
+[data-composer-compact] .dcs-trigger.dcs-trigger{width:28px;padding:0}
+[data-composer-compact] .dcs-trigger-label,[data-composer-compact] .dcs-trigger-badge{display:none}
 @media(max-width:768px){.dcs-trigger.dcs-trigger{width:28px;padding:0}.dcs-trigger-label,.dcs-trigger-badge{display:none}.dcs-dock{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}.dcs-dock-more-lbl{display:none}}
 @container (max-width:460px){.dcs-trigger.dcs-trigger{width:28px;padding:0}.dcs-trigger-label,.dcs-trigger-badge{display:none}.dcs-dock-more-lbl{display:none}}
 @media(pointer:coarse){.dcs-trigger.dcs-trigger{width:auto;height:auto;min-height:32px;min-width:32px}.dcs-dock{padding:4px 8px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}.dcs-chip{min-height:28px;padding:0 9px}.dcs-dock-more{min-height:32px;min-width:32px;justify-content:center}.dcs-sp-act{opacity:1;min-width:36px;min-height:36px}}

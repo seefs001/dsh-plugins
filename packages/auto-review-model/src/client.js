@@ -269,7 +269,7 @@ window.__ModuleLoader__.load({
 
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.models'],
+      inject: ['slots', 'locale', 'remote', 'remote:models'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'auto-review-model: dictionaries')
         const t = ctx.locale.bind(NS)
