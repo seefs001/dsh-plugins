@@ -5238,12 +5238,19 @@ window.__ModuleLoader__.load({
                           ? h(Button, { size: 'sm', variant: 'primary', disabled: subBusyId === s.id, onClick: () => void subAct('resume', s.id) }, ct('lisApprove'))
                           : h(Button, { size: 'sm', variant: 'ghost', disabled: subBusyId === s.id, onClick: () => void subAct(s.status === 'active' ? 'pause' : 'resume', s.id) }, ct(s.status === 'active' ? 'lisPause' : 'lisResume')),
                         h(Button, { size: 'sm', variant: 'ghost', disabled: subBusyId === s.id, onClick: () => void subAct('remove', s.id) }, ct('lisRemove'))))),
-                    scheds.map(sc => h('li', { key: `sc:${sc.id}`, className: 'cos-lis-it' },
-                      h('div', { className: 'cos-lis-m' },
-                        h(StateDot, { state: 'done', size: 8 }),
-                        h('span', { className: 'cos-lis-n', title: sc.name || sc.id }, sc.name || sc.id),
-                        h(Tag, { tone: 'outline', size: 'sm' }, ct('lisSched')),
-                        sc.timing ? h('span', { className: 'cos-lis-sc' }, sc.timing) : null))))) : null) : null,
+                    scheds.map(sc => {
+                      const title = sc.title || sc.id
+                      const next = nextActionTime({
+                        nextRunAt: typeof sc.nextRunAt === 'string' ? Date.parse(sc.nextRunAt) : sc.nextRunAt,
+                        timezone: sc.timing?.timeZone,
+                      })
+                      return h('li', { key: `sc:${sc.id}`, className: 'cos-lis-it' },
+                        h('div', { className: 'cos-lis-m' },
+                          h(StateDot, { state: 'done', size: 8 }),
+                          h('span', { className: 'cos-lis-n', title }, title),
+                          h(Tag, { tone: 'outline', size: 'sm' }, ct('lisSched')),
+                          next ? h('span', { className: 'cos-lis-sc' }, next) : null))
+                    }))) : null) : null,
           count > 0 ? h('section', {
             className: 'cos-dk', 'data-urgent': hasBlocked ? '' : undefined, 'aria-label': primary,
           },
