@@ -31,7 +31,7 @@ window.__ModuleLoader__.load({
 .dgc-pill,.dgc-commit{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
   background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .dgc-pill{min-width:28px}
-.dgc-commit{flex:none;gap:4px;padding:1px 7px;color:var(--dsw-alias-label-secondary)}
+.dgc-commit{flex:0 1 auto;min-width:0;gap:4px;padding:1px 7px;color:var(--dsw-alias-label-secondary)}
 .dgc-commit:disabled{opacity:.6;cursor:default}
 .dgc-pill svg,.dgc-commit svg{flex:none;width:14px;height:14px}
 .dgc-spin{display:block;transform-origin:center;will-change:transform;animation:dgc-spin 1s linear infinite}
@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
 .dgc-summary-omitted{color:var(--dsw-alias-label-secondary);font-size:12px}
 .dgc-diff-link{flex:none;margin:0;padding:0;border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;cursor:pointer}
 .dgc-diff-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:3px}
-.dgc-resume{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.dgc-resume{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dgc-omitted-only{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dgc-files-box{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .dgc-untracked-note{margin:0;padding:6px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-state-warn-secondary,color-mix(in srgb,var(--dsw-alias-state-warn-primary) 30%,transparent));border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-state-warn-tertiary,color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px}
@@ -622,7 +622,7 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
             const target = dock?.parentElement || dock || el.parentElement
             if (!target) return undefined
             const resizeDock = w => {
-              if (w > 0) setDockTier(w <= 390 ? 3 : w <= 580 ? 2 : w <= 920 ? 1 : 0)
+              if (w > 0) setDockTier(w <= 360 ? 3 : w <= 480 ? 2 : w <= 640 ? 1 : 0)
             }
             resizeDock(target.clientWidth)
             const ro = new ResizeObserver(entries => resizeDock(entries[0]?.contentRect?.width ?? target.clientWidth))
@@ -687,7 +687,7 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
               onClick: start,
             },
             busy ? h(IconSpinner) : h(IconCommitPush),
-            h('span', { className: receipt || paused ? 'dgc-resume' : 'dgc-commit-label' }, commitLabel)))
+            h('span', { className: receipt || paused ? 'dgc-resume' : 'dgc-commit-label', title: receipt || paused ? commitLabel : undefined }, commitLabel)))
             : null
 
           return h('span', {

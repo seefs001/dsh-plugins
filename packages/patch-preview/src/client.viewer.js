@@ -1095,7 +1095,7 @@ window.__ModuleLoader__.load({
                   { className: 'dsh-pp-more-actions' },
                   h(
                     Button,
-                    { variant: 'secondary', size: 'sm', onClick: handleShowMore },
+                    { variant: 'outline', size: 'sm', onClick: handleShowMore },
                     t('showMoreLines', { n: Math.min(SHOW_MORE_STEP, sliced.total - sliced.shown) }),
                   ),
                   h(
@@ -1136,6 +1136,8 @@ window.__ModuleLoader__.load({
       const parsed = React.useMemo(() => parseUnifiedDiff(patch), [patch])
 
       const [mode, setMode] = React.useState(defaultMode === 'split' ? 'split' : 'unified')
+      const [narrow, setNarrow] = React.useState(false)
+      const rootRef = React.useRef(null)
       const [internalWrap, setInternalWrap] = React.useState(Boolean(defaultWrap))
       const [filter, setFilter] = React.useState('')
       const [navOpen, setNavOpen] = React.useState(false)
@@ -1155,6 +1157,20 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => () => {
         if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+      }, [])
+
+      React.useEffect(() => {
+        const el = rootRef.current
+        if (!el || typeof ResizeObserver !== 'function') return undefined
+        const sync = width => {
+          if (width > 0) setNarrow(width <= 460)
+        }
+        sync(el.clientWidth)
+        const ro = new ResizeObserver(entries => {
+          sync(entries[0]?.contentRect?.width ?? el.clientWidth)
+        })
+        ro.observe(el)
+        return () => ro.disconnect()
       }, [])
 
       const wrapControlled = typeof wrapProp === 'boolean'
@@ -1267,13 +1283,17 @@ window.__ModuleLoader__.load({
         ? t('fileSingle')
         : t('filesCount', { n: parsed.fileCount })
 
+      const showToolbar = Boolean(hasPatchText || title || headerActions)
+      const effectiveMode = narrow ? 'unified' : mode
+
       return h(
         'div',
         {
+          ref: rootRef,
           className: `dsh-pp-root${embedded ? ' is-embedded' : ''}${className ? ` ${className}` : ''}`,
           'data-patch-viewer': '',
         },
-        h(
+        showToolbar ? h(
           'div',
           { className: 'dsh-pp-toolbar' },
           h(
@@ -1350,15 +1370,18 @@ window.__ModuleLoader__.load({
                   }),
                 )
                 : null,
-              hasPatchText ? h('span', { className: 'dsh-pp-subtitle' }, t(partial ? 'partialScope' : 'fullScope')) : null,
-              hasPatchText ? h(Button, {
-                variant: 'ghost',
-                size: 'sm',
-                'aria-label': copyLabel,
-                title: copyLabel,
-                icon: h(copiedPatch ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
-                onClick: handleCopyPatch,
-              }, partial ? copyLabel : null) : null,
+              hasPatchText && partial ? h('span', { className: 'dsh-pp-subtitle' }, t('partialScope')) : null,
+              hasPatchText ? h(
+                Tooltip,
+                { label: copyLabel, side: 'bottom', portal: true },
+                h(Button, {
+                  variant: 'ghost',
+                  size: 'sm',
+                  'aria-label': copyLabel,
+                  icon: h(copiedPatch ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
+                  onClick: handleCopyPatch,
+                }, partial ? copyLabel : null),
+              ) : null,
               headerActions,
             ),
           ),
@@ -1366,9 +1389,9 @@ window.__ModuleLoader__.load({
           partial ? h('div', { className: 'dsh-pp-bar-row dsh-pp-partial-note' },
             canPage ? t('partialLoadNote') : fullSourceHint || t('sourceNote'),
             canPage && typeof onLoadMore === 'function'
-              ? h(Button, { variant: 'secondary', size: 'sm', onClick: () => onLoadMore() }, t('continueLoad'))
+              ? h(Button, { variant: 'outline', size: 'sm', onClick: () => onLoadMore() }, t('continueLoad'))
               : !canPage && typeof onOpenFullSource === 'function'
-                ? h(Button, { variant: 'secondary', size: 'sm', onClick: onOpenFullSource }, t('openSource'))
+                ? h(Button, { variant: 'outline', size: 'sm', onClick: onOpenFullSource }, t('openSource'))
                 : null,
           ) : null,
           parsed.fileCount >= 3
@@ -1441,7 +1464,7 @@ window.__ModuleLoader__.load({
               }),
             )
             : null,
-        ),
+        ) : null,
         h(
           'div',
           { id: panelId, role: 'tabpanel', className: 'dsh-pp-scroll' },
@@ -1482,7 +1505,7 @@ window.__ModuleLoader__.load({
                   filteredFiles.map(file => h(PatchFileSection, {
                     key: file.key,
                     file,
-                    mode,
+                    mode: effectiveMode,
                     wrap,
                     collapsed: isFileCollapsed(file.key),
                     autoCollapsedLarge: defaultCollapsedSet.has(file.key),
@@ -1822,7 +1845,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-file-diff-deleted-bg);
 }
 .dsh-pp-badge[data-status="modified"] {
-  color: var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);
 }
 .dsh-pp-badge[data-status="renamed"],
@@ -2086,15 +2109,26 @@ window.__ModuleLoader__.load({
   .dsh-pp-scroll {
     padding: 8px 8px 16px;
   }
-  .dsh-pp-sim {
+  .dsh-pp-title {
+    max-width: 150px;
+  }
+  .dsh-pp-sim,
+  .dsh-pp-large-pill,
+  .dsh-pp-mode-tabs {
     display: none;
   }
   .dsh-pp-line {
     grid-template-columns: 2.8em 2.8em 1.1em minmax(0, 1fr);
   }
-  .dsh-pp-side-line,
+  .dsh-pp-side-line {
+    grid-template-columns: 2.8em max-content;
+  }
   .dsh-pp-cell {
     grid-template-columns: 2.8em minmax(0, 1fr);
+  }
+  .dsh-pp-split-cols,
+  .dsh-pp-split-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 600px) {

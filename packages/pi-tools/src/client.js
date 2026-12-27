@@ -301,7 +301,7 @@ window.__ModuleLoader__.load({
     }
 
     function resolveLang(snap) {
-      const raw = typeof snap === 'string' ? snap : snap?.locale ?? snap?.lang ?? ''
+      const raw = typeof snap === 'string' ? snap : snap?.active ?? snap?.locale ?? snap?.lang ?? ''
       return typeof raw === 'string' && raw.toLowerCase().startsWith('zh') ? 'zh' : 'en'
     }
 
@@ -924,11 +924,26 @@ window.__ModuleLoader__.load({
         })
         return () => { alive = false }
       }, [open, PickerComp])
+      const toolsIcon = h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.2,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      },
+      h('line', { x1: 2.5, y1: 4.5, x2: 13.5, y2: 4.5 }),
+      h('circle', { cx: 6, cy: 4.5, r: 1.5, fill: 'var(--dsw-alias-bg-base)' }),
+      h('line', { x1: 2.5, y1: 11.5, x2: 13.5, y2: 11.5 }),
+      h('circle', { cx: 10.5, cy: 11.5, r: 1.5, fill: 'var(--dsw-alias-bg-base)' }))
       const value = state.value
       if (!value) return state.status === 'failed'
-        ? h(Button, { variant: 'ghost', onClick: () => { setState({ status: 'loading' }); void load() } },
+        ? h(Button, { variant: 'ghost', size: 'sm', icon: toolsIcon, onClick: () => { setState({ status: 'loading' }); void load() } },
           t('unavailable'), ' ', t('retry'))
-        : h(Button, { variant: 'ghost', disabled: true, 'aria-busy': true }, t('loading'))
+        : h(Button, { variant: 'ghost', size: 'sm', icon: toolsIcon, disabled: true, 'aria-busy': true }, t('loading'))
       if (!value.applicable || !value.editable) return null
       const save = async tools => {
         try {
@@ -965,7 +980,7 @@ window.__ModuleLoader__.load({
         setOpen(true)
         void load()
       }
-      const triggerButton = h(Button, { variant: 'ghost', 'aria-label': triggerLabel, onClick: handleOpen },
+      const triggerButton = h(Button, { variant: 'ghost', size: 'sm', icon: toolsIcon, 'aria-label': triggerLabel, onClick: handleOpen },
         failed || missing ? t('checkTools') : t('tools'),
         customized ? h('span', { className: 'pi-tools-trigger-count', 'aria-hidden': true }, `${activeCount}/${tools.length}`) : null)
       const tipLabel = missing ? t(needsScript ? 'noGateway' : 'needSearch') : failed ? t('unavailable') : triggerLabel ?? t('tools')
@@ -1029,8 +1044,8 @@ window.__ModuleLoader__.load({
         }, PiToolOptions))
         const subLoc = typeof ctx.locale.subscribe === 'function' ? fn => ctx.locale.subscribe(fn) : () => () => {}
         const snapLoc = typeof ctx.locale.getSnapshot === 'function' ? () => ctx.locale.getSnapshot() : () => 'en'
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock', id: 'pi-tools-context', order: 99, locale: NS,
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'pi-tools-context', order: 99, locale: NS,
         }, function BoundContextHost() {
           return h(ContextHost, { lang: resolveLang(React.useSyncExternalStore(subLoc, snapLoc)) })
         }))

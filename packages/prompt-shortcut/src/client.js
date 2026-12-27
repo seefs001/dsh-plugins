@@ -877,7 +877,7 @@ window.__ModuleLoader__.load({
             onPointerMove: e => { if (!example && e.pointerType === 'mouse' && row.id !== highlight) setHighlight(row.id) },
             onFocus: () => { if (!example) setHighlight(row.id) },
           },
-          h(Tip, { label: `${insertLabel}: ${row.title}`, side: 'top' },
+          h(Tip, { label: `${insertLabel}: ${row.title}`, side: 'right' },
             h('button', {
               type: 'button',
               className: 'ps-row',
@@ -890,7 +890,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ps-row-text' }, h('strong', null, row.title), preview && h('small', null, preview)))),
           example
             ? renderBtn({ variant: 'ghost', size: 'sm', icon: h(CloseIcon, { size: 13 }), onClick: () => void hideSample() }, t('removeSample'))
-            : h(Tip, { label: t('more', { title: row.title }), side: 'top' },
+            : h(Tip, { label: t('more', { title: row.title }), side: 'right' },
               renderBtn({
                 variant: 'ghost', size: 'sm', className: 'ps-more',
                 'aria-label': t('more', { title: row.title }), 'aria-expanded': more === row.id,
@@ -1048,7 +1048,7 @@ window.__ModuleLoader__.load({
       }
 
       if (!Modal) {
-        return h('div', { className: 'ps-modal', role: 'dialog', 'aria-label': modalTitle }, editing ? editor : list, modalFooter)
+        return h('div', { className: 'ps-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': modalTitle }, editing ? editor : list, modalFooter)
       }
 
       const wideModal = Boolean(editing && (form.showDiff || externalChanged))
@@ -1195,9 +1195,9 @@ window.__ModuleLoader__.load({
       .ps-empty{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 4px;color:var(--dsw-alias-label-secondary);font-size:13px}
       .ps-empty p{margin:0}
       .ps-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere}
-      .ps-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;width:100%;min-width:0}
-      .ps-foot-note{margin-right:auto;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.4;overflow-wrap:anywhere}
-      .ps-foot-tools{display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
+      .ps-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;width:100%;min-width:0}
+      .ps-foot-note{margin-right:auto;min-width:0;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+      .ps-foot-tools{display:flex;align-items:center;gap:12px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
       .ps-foot-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
       .ps-foot-sep{flex:none;width:1px;height:14px;background:var(--dsw-alias-border-l2)}
       .ps-keys{margin-right:0}

@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({id:"dsh-pi-tools",chunk:"client.picker.js",factory
 .pi-tools-default-chip.is-del{color:var(--dsw-alias-state-error-primary)}
 .pi-tools-picker.pi-tools-picker{width:min(720px,100%);max-height:100%}
 .pi-tools-confirm.pi-tools-confirm{width:min(440px,100%)}
-.pi-tools-danger-fill.pi-tools-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
+.pi-tools-danger-fill.pi-tools-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 .pi-tools-picker-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .pi-tools-picker .pi-tools-error{margin:10px 0 0;font-size:13px}
 .pi-tools-picker .pi-tools-notice{margin:10px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary)}

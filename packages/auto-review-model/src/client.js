@@ -474,6 +474,7 @@ window.__ModuleLoader__.load({
 
         function ReviewPanel({ anchor, log, sessionId, onClose, Portal }) {
           const ref = React.useRef(null)
+          const focusedRef = React.useRef(false)
           const [pos, setPos] = React.useState(null)
           const [clearing, setClearing] = React.useState(false)
           const [confirmClear, setConfirmClear] = React.useState(false)
@@ -493,7 +494,34 @@ window.__ModuleLoader__.load({
             }
             place()
             window.addEventListener('resize', place)
-            return () => window.removeEventListener('resize', place)
+            let ro = null
+            const anchorEl = anchor.current
+            if (anchorEl && typeof ResizeObserver === 'function') {
+              ro = new ResizeObserver(place)
+              ro.observe(anchorEl)
+              const dockParent = anchorEl.closest?.('[data-composer-dock]')?.parentElement || anchorEl.parentElement
+              if (dockParent && dockParent !== anchorEl) ro.observe(dockParent)
+              const mainEl = anchorEl.closest?.('main')
+              if (mainEl && mainEl !== anchorEl && mainEl !== dockParent) ro.observe(mainEl)
+            }
+            return () => {
+              window.removeEventListener('resize', place)
+              ro?.disconnect()
+            }
+          }, [anchor])
+          React.useEffect(() => {
+            if (!pos || focusedRef.current) return
+            focusedRef.current = true
+            ref.current?.focus?.({ preventScroll: true })
+          }, [pos])
+          React.useEffect(() => {
+            const anchorEl = anchor.current
+            return () => {
+              const active = document.activeElement
+              if (!active || active === document.body || ref.current?.contains(active)) {
+                anchorEl?.focus?.({ preventScroll: true })
+              }
+            }
           }, [anchor])
           React.useEffect(() => {
             if (confirmClear) return undefined
@@ -534,6 +562,7 @@ window.__ModuleLoader__.load({
           if (pos === null) return null
           const popProps = {
             ref,
+            tabIndex: -1,
             className: MenuSurface ? 'arm-pop' : 'arm-pop is-fallback',
             role: 'dialog',
             'aria-label': t('logTitle'),
@@ -543,7 +572,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'arm-pop-head' },
               h('div', { className: 'arm-pop-heading' },
                 h('div', { className: 'arm-pop-title' }, t('logTitle')),
-                log.status === 'ready' ? h('div', { className: 'arm-pop-summary arm-log-dim' }, t('logSummary', { allow: counts.allow, deny: counts.deny, fail: counts.fail })) : null),
+                log.status === 'ready' && entries.length > 0 ? h('div', { className: 'arm-pop-summary arm-log-dim' }, t('logSummary', { allow: counts.allow, deny: counts.deny, fail: counts.fail })) : null),
               h('div', { className: 'arm-pop-actions' },
                 nav === undefined ? null : h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', onClick: () => { onClose(); nav.openBundle(PACKAGE) } }, t('logSettings')),
                 entries.length === 0 ? null : h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', disabled: clearing, onClick: () => setConfirmClear(true) }, t('logClear')))),
@@ -555,7 +584,7 @@ window.__ModuleLoader__.load({
                 visible.map(e => h(ReviewRow, { key: e.id, entry: e, onJump: id => { const ok = jumpToCall(id); if (ok) onClose(); return ok } })),
                 hidden === 0 ? null : h('li', { className: 'arm-log-more' },
                   h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', onClick: () => setShown(n => n + PAGE_SIZE) }, t('logMore', { n: hidden })))),
-            h('div', { className: 'arm-pop-foot' }, t('logLimit', { n: MAX_LOG })))
+            entries.length > 0 ? h('div', { className: 'arm-pop-foot' }, t('logLimit', { n: MAX_LOG })) : null)
           return h(React.Fragment, null, Portal ? h(Portal, null, panel) : panel,
           confirmClear ? h(Modal, {
             open: true,
@@ -950,7 +979,7 @@ window.__ModuleLoader__.load({
 .arm-diff-add{color:var(--dsw-alias-state-success-primary)}
 .arm-diff-del{color:var(--dsw-alias-state-error-primary)}
 .arm-tip-wrap{display:inline-flex;flex-shrink:0}
-.arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
+.arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 @media (pointer:coarse){.arm textarea,.arm-select-btn.arm-select-btn{font-size:16px}.arm button{min-height:44px}button.arm-chip{min-height:32px}.arm-pop .arm-pop-btn.arm-pop-btn{min-height:36px;height:auto}.arm-pop .arm-log-head{min-height:36px}.arm-pop .arm-log-jump.arm-log-jump{width:36px;height:36px}}
 @media (max-width:767px){.arm-header{flex-wrap:wrap}.arm-row{grid-template-columns:minmax(0,1fr);gap:6px}}
 
@@ -966,7 +995,8 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-chip.warn b{color:inherit}
 .arm-chip-count{min-width:16px;padding:0 5px;border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-interactive-bg-hover);font-size:11px;line-height:16px;text-align:center}
 .arm-chip-count.err{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
-.arm-pop{position:fixed;z-index:65;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-lg,16px);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden}
+.arm-pop{position:fixed;z-index:95;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-lg,16px);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden}
+.arm-pop:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .arm-pop.is-fallback{background:var(--dsw-alias-bg-layer-2)}
 @media (max-width:768px),(pointer:coarse){.arm-pop{--dsw-menu-surface-fill:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));--dsw-menu-backdrop-filter:none}.arm-pop.is-fallback{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}}
 .arm-pop-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:8px 10px 8px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}

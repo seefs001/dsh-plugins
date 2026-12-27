@@ -447,7 +447,8 @@ window.__ModuleLoader__.load({
               body))
           }
 
-          const triggerLabel = badge ? (badge.id.length > 14 ? `${badge.id.slice(0, 12)}…` : badge.id) : t('short')
+          const badgeClipped = Boolean(badge && badge.id.length > 14)
+          const triggerLabel = badge ? (badgeClipped ? `${badge.id.slice(0, 12)}…` : badge.id) : t('short')
           const triggerIcon = badge
             ? h('span', { className: 'dcompute-trigger-icon' },
               h(IconTerminalOutlineRegular, { size: 14 }),
@@ -464,7 +465,7 @@ window.__ModuleLoader__.load({
             onClick: openModal,
           }, compact ? null : triggerLabel)
 
-          const trigger = compact
+          const trigger = (compact || badgeClipped)
             ? h(Tooltip, { label: badge ? `${t('title')} · ${badge.id}` : t('title'), side: 'top', portal: true }, triggerBtn)
             : triggerBtn
 

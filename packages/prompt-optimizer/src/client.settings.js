@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
       Button,
       Input,
       Menu,
+      Switch,
       IconChevronDownOutlineRegular,
       IconPlusOutlineRegular,
       IconTrashOutlineRegular,
@@ -124,7 +125,7 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         renderButton({
           ref: anchorRef,
-          variant: 'secondary',
+          variant: 'outline',
           size: 'sm',
           disabled,
           className: `po-menu-trigger${className ? ` ${className}` : ''}`,
@@ -133,7 +134,7 @@ window.__ModuleLoader__.load({
           'aria-expanded': open,
           onClick: () => setOpen(v => !v),
         },
-        h('span', { className: 'po-menu-trigger-text' }, label),
+        h('span', { className: 'po-menu-trigger-text', title: typeof label === 'string' ? label : undefined }, label),
         renderIcon(IconChevronDownOutlineRegular, 12, { className: 'po-menu-trigger-chev' })),
         Menu
           ? h(Menu, {
@@ -143,9 +144,11 @@ window.__ModuleLoader__.load({
             side: 'bottom',
             align: 'start',
             autoFocus: true,
+            minWidthFromAnchor: true,
             selectedId,
             items,
             onSelect: id => {
+              anchorRef.current?.focus?.({ preventScroll: true })
               setOpen(false)
               onSelect(id)
             },
@@ -299,24 +302,24 @@ window.__ModuleLoader__.load({
                 items: allModes.map(m => ({ id: m.id, label: modeDisplayName(m, parentT) })),
                 onSelect: id => patch({ defaultMode: id }),
               })),
-            h('label', { className: 'po-check-row' },
-              h('input', {
-                type: 'checkbox',
-                checked: form.includeContext !== false,
-                onChange: e => patch({ includeContext: e.target.checked }),
-              }),
-              h('span', { className: 'po-check-copy' },
-                h('span', { className: 'po-check-title' }, t('defaultContextLabel')),
-                h('span', { className: 'po-set-muted' }, t('defaultContextHint')))),
-            h('label', { className: 'po-check-row' },
-              h('input', {
-                type: 'checkbox',
-                checked: form.useTools !== false,
-                onChange: e => patch({ useTools: e.target.checked }),
-              }),
-              h('span', { className: 'po-check-copy' },
-                h('span', { className: 'po-check-title' }, t('defaultToolsLabel')),
-                h('span', { className: 'po-set-muted' }, t('defaultToolsHint'))))),
+            h('div', { className: 'po-switch-row' },
+              Switch
+                ? h(Switch, {
+                  checked: form.includeContext !== false,
+                  label: t('defaultContextLabel'),
+                  onChange: next => patch({ includeContext: Boolean(next) }),
+                })
+                : h('span', { className: 'po-check-title' }, t('defaultContextLabel')),
+              h('p', { className: 'po-set-muted' }, t('defaultContextHint'))),
+            h('div', { className: 'po-switch-row' },
+              Switch
+                ? h(Switch, {
+                  checked: form.useTools !== false,
+                  label: t('defaultToolsLabel'),
+                  onChange: next => patch({ useTools: Boolean(next) }),
+                })
+                : h('span', { className: 'po-check-title' }, t('defaultToolsLabel')),
+              h('p', { className: 'po-set-muted' }, t('defaultToolsHint')))),
 
           h('section', { className: 'po-set-card' },
             h('h4', { className: 'po-set-heading' }, t('modelSection')),
@@ -371,11 +374,14 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'po-set-label' }, t('reasoningEffort')),
                     h(MenuSelect, {
                       ariaLabel: t('reasoningEffort'),
-                      label: efforts.find(ef => ef.id === form.reasoningEffort)?.label || form.reasoningEffort || t('modelDefault'),
+                      label: (() => {
+                        const cur = efforts.find(ef => ef.id === form.reasoningEffort)
+                        return cur ? (cur.name || cur.label || cur.id) : (form.reasoningEffort || t('modelDefault'))
+                      })(),
                       selectedId: form.reasoningEffort || '__default__',
                       items: [
                         { id: '__default__', label: t('modelDefault') },
-                        ...efforts.map(ef => ({ id: ef.id, label: ef.label || ef.id })),
+                        ...efforts.map(ef => ({ id: ef.id, label: ef.name || ef.label || ef.id })),
                       ],
                       onSelect: id => patch({ reasoningEffort: id === '__default__' ? '' : id }),
                     }))
@@ -388,7 +394,7 @@ window.__ModuleLoader__.load({
                 h('h4', { className: 'po-set-heading' }, t('customModes')),
                 h('p', { className: 'po-set-muted' }, t('customModesHint'))),
               renderButton({
-                variant: 'secondary',
+                variant: 'outline',
                 size: 'sm',
                 className: 'po-nowrap-btn',
                 icon: renderIcon(IconPlusOutlineRegular, 14),
@@ -453,12 +459,12 @@ window.__ModuleLoader__.load({
             (form.customModes || []).length === 0
               ? h('p', { className: 'po-set-muted' }, t('noCustomModes'))
               : h('div', { className: 'po-mode-list' },
-                (form.customModes || []).map(m =>
-                  h('div', { key: m.id, className: 'po-mode-item' },
+                (form.customModes || []).map(m => {
+                  const descText = [m.skillName ? `/${m.skillName}` : '', m.description || m.instruction].filter(Boolean).join(' · ')
+                  return h('div', { key: m.id, className: 'po-mode-item' },
                     h('div', { className: 'po-mode-item-body' },
                       h('div', { className: 'po-mode-item-name' }, m.name),
-                      h('div', { className: 'po-set-muted po-truncate' },
-                        [m.skillName ? `/${m.skillName}` : '', m.description || m.instruction].filter(Boolean).join(' · '))),
+                      h('div', { className: 'po-set-muted po-truncate', title: descText || undefined }, descText)),
                     h('div', { className: 'po-mode-item-ops' },
                       renderButton({
                         variant: 'ghost',
@@ -473,7 +479,8 @@ window.__ModuleLoader__.load({
                         'aria-label': t('deleteMode'),
                         icon: renderIcon(IconTrashOutlineRegular, 14),
                         onClick: () => removeCustomMode(m.id),
-                      })))))),
+                      })))
+                }))),
 
           error ? h('p', { className: 'po-error', role: 'alert' }, error) : null,
           notice ? h('p', { className: 'po-notice', role: 'status' }, notice) : null,
@@ -495,7 +502,7 @@ window.__ModuleLoader__.load({
         text: () => `
 .po-settings{display:flex;flex-direction:column;gap:14px;padding:2px 0}
 .po-set-desc{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-.po-set-card{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}
+.po-set-card{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
 .po-set-heading{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .po-set-head-bar{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
 .po-nowrap-btn.po-nowrap-btn{flex:none;white-space:nowrap}
@@ -507,19 +514,18 @@ window.__ModuleLoader__.load({
 .po-menu-trigger-wide.po-menu-trigger-wide{width:100%}
 .po-menu-trigger-text{min-width:0;flex:1 1 auto;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .po-menu-trigger-chev{flex:none;opacity:.72}
-.po-text-input,.po-set-textarea{box-sizing:border-box;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;outline:none}
+.po-text-input,.po-set-textarea{box-sizing:border-box;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;outline:none}
 .po-text-input{width:100%;height:32px;padding:0 10px}
 .po-set-textarea{width:100%;padding:8px 10px;line-height:1.5;resize:vertical}
-.po-text-input:focus,.po-set-textarea:focus{border-color:var(--dsw-alias-brand-primary,#3b82f6)}
-.po-check-row{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
-.po-check-row input{margin-top:3px;flex:none}
-.po-check-copy{display:flex;flex-direction:column;gap:2px}
+.po-text-input:focus,.po-set-textarea:focus{border-color:var(--dsw-alias-brand-primary)}
+.po-text-input:focus-visible,.po-set-textarea:focus-visible{border-color:var(--dsw-alias-brand-primary);outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:1px}
+.po-switch-row{display:flex;flex-direction:column;gap:4px}
 .po-check-title{font-size:13px;color:var(--dsw-alias-label-primary)}
-.po-mode-editor{display:flex;flex-direction:column;gap:8px;padding:10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,transparent)}
+.po-mode-editor{display:flex;flex-direction:column;gap:8px;padding:10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base)}
 .po-field{display:flex;flex-direction:column;gap:4px}
 .po-editor-actions,.po-set-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .po-mode-list{display:flex;flex-direction:column;gap:6px}
-.po-mode-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,transparent)}
+.po-mode-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base)}
 .po-mode-item-body{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:2px}
 .po-mode-item-name{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
 .po-mode-item-ops{display:flex;align-items:center;gap:2px;flex:none}

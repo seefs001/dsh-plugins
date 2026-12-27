@@ -331,7 +331,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dsh-pp-entry-msg' }, translate(lang, 'loadFailed')),
           h(
             Button,
-            { variant: 'secondary', size: 'sm', onClick: handleRetry },
+            { variant: 'outline', size: 'sm', onClick: handleRetry },
             translate(lang, 'retry'),
           ),
         )
@@ -377,7 +377,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dsh-pp-entry-msg' }, t ? t('loadFailed') : translate(langFromHost, 'loadFailed')),
           h(
             Button,
-            { variant: 'secondary', size: 'sm', onClick: handleRetry },
+            { variant: 'outline', size: 'sm', onClick: handleRetry },
             t ? t('retry') : translate(langFromHost, 'retry'),
           ),
         )

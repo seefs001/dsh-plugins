@@ -283,7 +283,7 @@ window.__ModuleLoader__.load({
             setStatus({ kind: 'idle' })
             getJson('bark-notify/state')
               .then(raw => { const s = normalize(raw); setSaved(s); setDraft(s); setDeviceKey('') })
-              .catch(e => setStatus({ kind: 'loadError', message: e.message }))
+              .catch(e => setStatus({ kind: 'loadError', scope: 'top', message: e.message }))
           }, [])
 
           React.useEffect(() => { load() }, [load])
@@ -296,17 +296,17 @@ window.__ModuleLoader__.load({
           const applyImport = () => {
             const parsed = parseBarkUrlTemplate(importText)
             if (!parsed) {
-              setStatus({ kind: 'err', message: t('importInvalid') })
+              setStatus({ kind: 'err', scope: 'import', message: t('importInvalid') })
               return
             }
             const { deviceKey: parsedKey, ...rest } = parsed
             setDraft(d => ({ ...(d ?? DEFAULTS), ...rest }))
             setDeviceKey(parsedKey)
-            setStatus({ kind: 'info', message: t('importFilled') })
+            setStatus({ kind: 'info', scope: 'import', message: t('importFilled') })
           }
 
           const save = async () => {
-            setStatus({ kind: 'saving' })
+            setStatus({ kind: 'saving', scope: 'top' })
             try {
               const payload = {
                 ...Object.fromEntries(FIELDS.map(f => [f, val[f]])),
@@ -316,38 +316,38 @@ window.__ModuleLoader__.load({
               setSaved(next)
               setDraft(next)
               setDeviceKey('')
-              setStatus({ kind: 'ok', message: t('saved') })
+              setStatus({ kind: 'ok', scope: 'top', message: t('saved') })
             } catch (e) {
-              setStatus({ kind: 'err', message: t('saveFailed') + e.message })
+              setStatus({ kind: 'err', scope: 'top', message: t('saveFailed') + e.message })
             }
           }
 
           const clearKey = async () => {
             setConfirmingClear(false)
-            setStatus({ kind: 'saving' })
+            setStatus({ kind: 'saving', scope: 'top' })
             try {
               const base = saved ?? DEFAULTS
               const payload = { ...Object.fromEntries(FIELDS.map(f => [f, base[f]])), clearKey: true }
               const next = normalize(await getJson('bark-notify/set', { method: 'POST', body: JSON.stringify(payload) }))
               setSaved(next)
               setDeviceKey('')
-              setStatus({ kind: 'ok', message: t('saved') })
+              setStatus({ kind: 'ok', scope: 'top', message: t('saved') })
             } catch (e) {
-              setStatus({ kind: 'err', message: t('saveFailed') + e.message })
+              setStatus({ kind: 'err', scope: 'top', message: t('saveFailed') + e.message })
             }
           }
 
           const testPush = async () => {
-            setStatus({ kind: 'testing' })
+            setStatus({ kind: 'testing', scope: 'test' })
             try {
               const payload = {
                 ...Object.fromEntries(FIELDS.map(f => [f, val[f]])),
                 ...(deviceKey.trim() !== '' ? { deviceKey: deviceKey.trim() } : {}),
               }
               await getJson('bark-notify/test', { method: 'POST', body: JSON.stringify(payload) })
-              setStatus({ kind: 'ok', message: t('testSent') })
+              setStatus({ kind: 'ok', scope: 'test', message: t('testSent') })
             } catch (e) {
-              setStatus({ kind: 'err', message: t('testFailed') + e.message })
+              setStatus({ kind: 'err', scope: 'test', message: t('testFailed') + e.message })
             }
           }
 
@@ -369,6 +369,23 @@ window.__ModuleLoader__.load({
             { value: 'post', label: t('methodPost') },
           ]
           const canTest = Boolean(saved?.hasKey || deviceKey.trim() !== '')
+          const hasEventRouter = Boolean(
+            globalThis[Symbol.for('dsh-plugins.panel-nav.v1')]?.navigate
+            && ctx.slots.entries?.(['sidebar', 'panellist'].join('.'))?.some(e => (e?.options?.id ?? e?.id) === 'event-router'),
+          )
+          const renderStatus = scope => {
+            if (status.scope !== scope) return null
+            if (status.kind === 'ok') return h('span', { className: 'bn-note ok', role: 'status' }, status.message)
+            if (status.kind === 'info') return h('span', { className: 'bn-note', role: 'status' }, status.message)
+            if (status.kind === 'loadError') {
+              return h('span', { className: 'bn-note err', role: 'alert' }, t('loadFailed') + status.message, ' ',
+                h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: load }, t('retry')))
+            }
+            if (status.kind === 'err') return h('span', { className: 'bn-note err', role: 'alert' }, status.message)
+            return null
+          }
+          const topFeedback = renderStatus('top')
+          const importFeedback = renderStatus('import')
 
           return h('div', { className: 'bn' },
             h('div', { className: 'bn-header' },
@@ -377,6 +394,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'bn-hint' }, t('hint'))),
               h(Button, { className: 'bn-save', variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
                 status.kind === 'saving' ? t('saving') : t('save'))),
+            topFeedback ? h('div', { className: 'bn-top-status' }, topFeedback) : null,
 
             h('div', { className: 'bn-group-label' }, t('importTitle')),
             h('div', { className: 'bn-section' },
@@ -397,7 +415,8 @@ window.__ModuleLoader__.load({
                     }
                   },
                 }),
-                h(Button, { variant: 'outline', size: 'sm', disabled: busy || importText.trim() === '', onClick: applyImport }, t('importApply')))),
+                h(Button, { variant: 'outline', size: 'sm', disabled: busy || importText.trim() === '', onClick: applyImport }, t('importApply'))),
+              importFeedback),
 
             h('div', { className: 'bn-group-label' }, t('connection')),
             h('div', { className: 'bn-section' },
@@ -438,11 +457,10 @@ window.__ModuleLoader__.load({
                 h('span', null, t('delegatedToEventRouter')),
                 h(Switch, { checked: val.delegatedToEventRouter, disabled: busy, label: t('delegatedToEventRouter'), onChange: delegatedToEventRouter => patch({ delegatedToEventRouter }) })),
               val.delegatedToEventRouter ? h('div', { className: 'bn-hint' }, t('delegatedHint'),
-                h(Button, {
+                hasEventRouter ? h(Button, {
                   size: 'sm', variant: 'outline',
-                  disabled: !globalThis[Symbol.for('dsh-plugins.panel-nav.v1')]?.navigate,
                   onClick: () => globalThis[Symbol.for('dsh-plugins.panel-nav.v1')]?.navigate('event-router', { tab: 'rules' }),
-                }, t('routerRules'))) : null,
+                }, t('routerRules')) : null) : null,
               h('label', { className: 'bn-switch-row' },
                 h('span', null, t('notifyQuestions')),
                 h(Switch, { checked: val.notifyQuestions, disabled: busy || val.delegatedToEventRouter, label: t('notifyQuestions'), onChange: notifyQuestions => patch({ notifyQuestions }) })),
@@ -545,11 +563,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'bn-tip-wrap' },
                   h(Button, { variant: 'outline', size: 'sm', disabled: busy || !canTest, onClick: testPush },
                     status.kind === 'testing' ? t('testing') : t('test')))),
-              status.kind === 'ok' ? h('span', { className: 'bn-note ok', role: 'status' }, status.message) : null,
-              status.kind === 'info' ? h('span', { className: 'bn-note', role: 'status' }, status.message) : null,
-              status.kind === 'loadError' ? h('span', { className: 'bn-note err', role: 'alert' }, t('loadFailed') + status.message, ' ',
-                h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: load }, t('retry'))) : null,
-              status.kind === 'err' ? h('span', { className: 'bn-note err', role: 'alert' }, status.message) : null),
+              renderStatus('test')),
             h(Modal, {
               open: confirmingClear,
               tone: 'warning',
@@ -596,7 +610,9 @@ window.__ModuleLoader__.load({
 .bn-save{flex-shrink:0;white-space:nowrap}
 .bn-title{margin:0;font-size:18px;line-height:24px;font-weight:600}
 .bn-group-label{font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary);margin:4px 0 6px}
+.bn-top-status{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .bn-hint,.bn-note{color:var(--dsw-alias-label-secondary);line-height:20px;overflow-wrap:anywhere}
+.bn-hint{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .bn-note.ok{color:var(--dsw-alias-state-success-primary)}
 .bn-note.warn{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 .bn-note.err{color:var(--dsw-alias-state-error-primary)}

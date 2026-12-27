@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-compute',
   chunk: 'client.panel.js',
   factory(require) {
-    const { createElement: h, useState, useRef, useEffect, useLayoutEffect } = require('react')
+    const { Fragment, createElement: h, useState, useRef, useEffect, useLayoutEffect, useSyncExternalStore } = require('react')
     const {
       Button, Input, Modal, Switch, Tag, StateDot, SegmentedTabs, DisclosureRow,
       IconFolderOpenOutlineRegular, IconRefreshOutlineRegular,
@@ -373,6 +373,19 @@ window.__ModuleLoader__.load({
 
     const COPY = { en: EN, zh: ZH }
 
+    const NOOP_SUBSCRIBE = () => () => {}
+    const DEFAULT_LOCALE_ACTIVE = 'en'
+
+    function useLocaleSubscription(ctx) {
+      const subscribe = typeof ctx?.locale?.subscribe === 'function'
+        ? fn => ctx.locale.subscribe(fn)
+        : NOOP_SUBSCRIBE
+      const getSnapshot = typeof ctx?.locale?.getSnapshot === 'function'
+        ? () => ctx.locale.getSnapshot()?.active ?? DEFAULT_LOCALE_ACTIVE
+        : () => DEFAULT_LOCALE_ACTIVE
+      return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+    }
+
     function makeTranslator(ctx, fallbackT) {
       const active = ctx?.locale?.getSnapshot?.()?.active
       const dict = typeof active === 'string' && active.toLowerCase().startsWith('zh') ? COPY.zh : COPY.en
@@ -473,6 +486,7 @@ window.__ModuleLoader__.load({
 
     function createPanel({ ctx, callOp, setBadge, VALID_ID_RE }) {
       function CloudWorkspaceModal({ addWorkspace, onClose, t: baseT }) {
+        useLocaleSubscription(ctx)
         const t = makeTranslator(ctx, baseT)
         const [status, setStatus] = useState(null)
         const [instances, setInstances] = useState([])
@@ -585,15 +599,17 @@ window.__ModuleLoader__.load({
           contentClassName: 'dcompute-content',
           title: confirmDestroyId ? t('confirmDestroy') : t('addCloudWorkspace'),
           tone: confirmDestroyId ? 'warning' : undefined,
+          footer: confirmDestroyId
+            ? h(Fragment, null,
+              h(Button, { size: 'sm', variant: 'outline', 'data-modal-autofocus': true, disabled: Boolean(working), onClick: () => setConfirmDestroyId('') }, t('cancel')),
+              h(Button, { size: 'sm', variant: 'primary', className: 'dcompute-danger-btn', disabled: Boolean(working), onClick: confirmDestroy }, t('confirmDestroy')))
+            : undefined,
         },
         h('div', { className: 'dcompute-root' },
           error && h('div', { className: 'dcompute-alert', role: 'alert' }, error),
           confirmDestroyId
             ? h('div', { className: 'dcompute-stack' },
-              h('div', { className: 'dcompute-alert', role: 'alert' }, fmt(t('destroyWarning'), { id: confirmDestroyId })),
-              h('div', { className: 'dcompute-footer-row' },
-                h(Button, { size: 'sm', variant: 'outline', disabled: Boolean(working), onClick: () => setConfirmDestroyId('') }, t('cancel')),
-                h(Button, { size: 'sm', variant: 'primary', className: 'dcompute-danger-btn', disabled: Boolean(working), onClick: confirmDestroy }, t('confirmDestroy'))))
+              h('div', { className: 'dcompute-alert', role: 'alert' }, fmt(t('destroyWarning'), { id: confirmDestroyId })))
             : !status
               ? h('div', { className: 'dcompute-loading' }, h(StateDot, { state: 'ongoing', size: 14 }), h('span', null, t('refresh')))
               : !status.configured
@@ -638,7 +654,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dcompute-item-main' },
                           h('div', { className: 'dcompute-item-title-row' },
                             h(StateDot, { state: item.status === 'running' ? 'done' : 'idle', size: 8 }),
-                            h('code', { className: 'dcompute-code-id' }, item.id),
+                            h('code', { className: 'dcompute-code-id', title: item.id }, item.id),
                             item.shared && h(Tag, { tone: 'success' }, t('sharedBadge'))),
                           h('div', { className: 'dcompute-hint' }, [item.provider, formatPrice(item, t)].filter(Boolean).join(' · '))),
                         h('div', { className: 'dcompute-row' },
@@ -653,6 +669,7 @@ window.__ModuleLoader__.load({
       }
 
       function ComputeModal({ sessionId, t: baseT, canCreate, onClose }) {
+        useLocaleSubscription(ctx)
         const t = makeTranslator(ctx, baseT)
         const [state, setState] = useState(freshState)
         const live = useRef(false)
@@ -965,7 +982,7 @@ window.__ModuleLoader__.load({
           } catch {}
         }
 
-        function renderConfirmDialog() {
+        function buildConfirmDialog() {
           const kind = state.confirm
           const creating = kind === 'create'
           const direct = state.status?.backend === 'agent37'
@@ -1001,7 +1018,7 @@ window.__ModuleLoader__.load({
             }
           }
 
-          return h('div', { className: 'dcompute-stack' },
+          const body = h('div', { className: 'dcompute-stack' },
             creating && h('div', { className: 'dcompute-card' },
               h('div', { className: 'dcompute-card-head' },
                 h('strong', null, t(state.preset === 'dev' ? 'presetDev' : state.preset === 'agent' ? 'presetAgent' : 'presetFiles')),
@@ -1035,17 +1052,19 @@ window.__ModuleLoader__.load({
               fmt(t('destroyWarning'), { id: state.confirmTarget })),
 
             kind === 'stop' && h('div', { className: 'dcompute-card' },
-              fmt(t('stopWarning'), { id: state.confirmTarget })),
+              fmt(t('stopWarning'), { id: state.confirmTarget })))
 
-            h('div', { className: 'dcompute-footer-row' },
-              h(Button, { size: 'sm', variant: 'outline', disabled: state.busy, onClick: () => patch({ confirm: null }) }, t('cancel')),
-              h(Button, {
-                size: 'sm',
-                variant: 'primary',
-                className: isDanger ? 'dcompute-danger-btn' : undefined,
-                disabled: state.busy || confirmDisabled,
-                onClick: onConfirm,
-              }, confirmBtnLabel)))
+          const footer = h(Fragment, null,
+            h(Button, { size: 'sm', variant: 'outline', 'data-modal-autofocus': true, disabled: state.busy, onClick: () => patch({ confirm: null }) }, t('cancel')),
+            h(Button, {
+              size: 'sm',
+              variant: 'primary',
+              className: isDanger ? 'dcompute-danger-btn' : undefined,
+              disabled: state.busy || confirmDisabled,
+              onClick: onConfirm,
+            }, confirmBtnLabel))
+
+          return { body, footer }
         }
 
         function renderUnboundOrSwitch() {
@@ -1094,7 +1113,7 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dcompute-item-main' },
                         h('div', { className: 'dcompute-item-title-row' },
                           h(StateDot, { state: item.status === 'running' ? 'done' : 'idle', size: 8 }),
-                          h('code', { className: 'dcompute-code-id' }, item.id),
+                          h('code', { className: 'dcompute-code-id', title: item.id }, item.id),
                           item.shared && h(Tag, { tone: 'success' }, t('sharedBadge')),
                           item.linkedSessions > 0 && h(Tag, { tone: 'neutral' }, fmt(t('linkedCount'), { n: item.linkedSessions }))),
                         h('div', { className: 'dcompute-hint' }, [item.provider, formatPrice(item, t)].filter(Boolean).join(' · '))),
@@ -1430,7 +1449,7 @@ window.__ModuleLoader__.load({
                   disabled: state.busy || !valid || (!isDir && type !== 'file'),
                   onClick: () => (isDir ? browse(target) : openFile(target)),
                 },
-                h('span', { className: 'dcompute-file-name' }, isDir ? `${name}/` : name),
+                h('span', { className: 'dcompute-file-name', title: isDir ? `${name}/` : name }, isDir ? `${name}/` : name),
                 !isDir && Number.isFinite(size) && h('span', { className: 'dcompute-file-meta' }, `${size} ${t('bytesUnit')}`))
               })),
 
@@ -1465,7 +1484,7 @@ window.__ModuleLoader__.load({
               : state.previewFile && h('div', { className: 'dcompute-card' },
                 h('div', { className: 'dcompute-card-head' },
                   h('div', { className: 'dcompute-item-title-row' },
-                    h('code', { className: 'dcompute-code-id' }, state.previewFile.path),
+                    h('code', { className: 'dcompute-code-id', title: state.previewFile.path }, state.previewFile.path),
                     state.previewFile.redacted && h(Tag, { tone: 'warning' }, t('fileRedactedTag'))),
                   h('div', { className: 'dcompute-row' },
                     !state.previewFile.binary && h(Button, {
@@ -1661,7 +1680,7 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dcompute-item-main' },
                         h('div', { className: 'dcompute-item-title-row' },
                           h(Tag, { tone }, jobStatusLabel(job)),
-                          h('span', { className: 'dcompute-job-prompt' }, job.prompt || job.jobId)),
+                          h('span', { className: 'dcompute-job-prompt', title: job.prompt || job.jobId }, job.prompt || job.jobId)),
                         job.createdAt && h('div', { className: 'dcompute-hint' }, new Date(job.createdAt).toLocaleString())),
                       h('div', { className: 'dcompute-row' },
                         h(Button, {
@@ -1681,7 +1700,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dcompute-card-head' },
                 h('div', { className: 'dcompute-item-title-row' },
                   h(Tag, { tone: state.activeJob.status === 'exited' && state.activeJob.exitCode !== 0 ? 'danger' : stateTone(state.activeJob.status) }, jobStatusLabel(state.activeJob)),
-                  h('code', { className: 'dcompute-code-id' }, state.activeJob.jobId)),
+                  h('code', { className: 'dcompute-code-id', title: state.activeJob.jobId }, state.activeJob.jobId)),
                 h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 14 }), 'aria-label': t('close'), onClick: () => patch({ activeJob: null }) })),
               state.activeJob.error && h('div', { className: 'dcompute-alert' }, state.activeJob.error),
               (state.activeJob.answer || state.activeJob.message) && h('pre', { className: 'dcompute-code-view' }, state.activeJob.answer || state.activeJob.message),
@@ -1716,7 +1735,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dcompute-instance-meta' },
                 h('div', { className: 'dcompute-item-title-row' },
                   h(StateDot, { state: anyPending ? 'ongoing' : 'done', size: 9 }),
-                  h('code', { className: 'dcompute-code-id' }, binding.id),
+                  h('code', { className: 'dcompute-code-id', title: binding.id }, binding.id),
                   h(Tag, { tone: 'neutral' }, binding.provider),
                   binding.host && h(Tag, { tone: 'success' }, t('sharedBadge'))),
                 priceText && h('div', { className: 'dcompute-hint' }, priceText)),
@@ -1744,8 +1763,10 @@ window.__ModuleLoader__.load({
               state.tab === 'agent' && renderAgentTab()))
         }
 
+        const confirmDialog = state.confirm ? buildConfirmDialog() : null
+
         function renderBody() {
-          if (state.confirm) return renderConfirmDialog()
+          if (confirmDialog) return confirmDialog.body
           if (!state.status) {
             return h('div', { className: 'dcompute-loading' },
               h(StateDot, { state: 'ongoing', size: 14 }),
@@ -1780,6 +1801,7 @@ window.__ModuleLoader__.load({
           contentClassName: 'dcompute-content',
           title: modalTitle,
           tone: state.confirm ? 'warning' : undefined,
+          footer: confirmDialog ? confirmDialog.footer : undefined,
         },
         h('div', { className: 'dcompute-root' },
           state.error && h('div', { className: 'dcompute-alert', role: 'alert' }, state.error),
@@ -1814,10 +1836,11 @@ window.__ModuleLoader__.load({
 .dcompute-instance-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill);border:1px solid var(--dsw-alias-border-l2)}
 .dcompute-instance-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
 .dcompute-item-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill);border:1px solid var(--dsw-alias-border-l2);min-width:0}
+.dcompute-item-card .dcompute-row{flex:none}
 .dcompute-item-card.is-active{border-color:var(--dsw-alias-state-business-primary)}
 .dcompute-item-main{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto}
 .dcompute-item-title-row,.dcompute-env-info{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.dcompute-code-id{font-family:var(--dsw-font-markdown-code-block-small,monospace);font-size:12.5px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.dcompute-code-id{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12.5px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .dcompute-job-prompt{font-size:13px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 160px}
 .dcompute-preset-card{display:flex;align-items:center;gap:12px;width:100%;text-align:start;padding:11px 13px;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);cursor:pointer;transition:background .15s ease,border-color .15s ease}
 @media(hover:hover){.dcompute-preset-card:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}}
@@ -1834,13 +1857,13 @@ window.__ModuleLoader__.load({
 .dcompute-file-row:disabled{opacity:.5;cursor:not-allowed}
 .dcompute-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
 .dcompute-file-meta{flex:none;font-size:12px;color:var(--dsw-alias-label-tertiary)}
-.dcompute-code-view,.dcompute-log,.dcompute-terminal-screen{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill);border:1px solid var(--dsw-alias-border-l1);font-family:var(--dsw-font-markdown-code-block-small,monospace);font-size:12.5px;line-height:1.45;white-space:pre-wrap;overflow:auto;max-height:220px;color:var(--dsw-alias-label-primary)}
+.dcompute-code-view,.dcompute-log,.dcompute-terminal-screen{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill);border:1px solid var(--dsw-alias-border-l1);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12.5px;line-height:1.45;white-space:pre-wrap;overflow:auto;max-height:220px;color:var(--dsw-alias-label-primary)}
 .dcompute-terminal-screen{min-height:130px;max-height:260px}
 .dcompute-textarea{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:13.5px;line-height:1.45;resize:vertical}
 .dcompute-alert{padding:9px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:13px}
 .dcompute-notice{padding:9px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 10%,transparent);color:var(--dsw-alias-state-success-primary);font-size:13px}
 .dcompute-banner-info{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-state-business-primary);font-size:13px}
-.dcompute-banner-warn{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-primary);font-size:13px}
+.dcompute-banner-warn{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:13px}
 .dcompute-err-inline{font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .dcompute-empty{padding:14px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:13px}
 .dcompute-loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:28px 0;color:var(--dsw-alias-label-secondary)}
@@ -1849,9 +1872,10 @@ window.__ModuleLoader__.load({
 .dcompute-adv-body{padding-top:8px}
 .dcompute-steps{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .dcompute-step{display:inline-flex;align-items:center;gap:5px}
-.dcompute-danger-btn{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color)}
+.dcompute-danger-btn.dcompute-danger-btn{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 .dcompute-danger-outline{color:var(--dsw-alias-state-error-primary)}
 @media(pointer:coarse){.dcompute-input input,.dcompute-textarea{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.dcompute-preset-card{transition:none}}
 `,
       },
     },
