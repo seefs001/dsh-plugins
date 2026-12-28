@@ -45,6 +45,11 @@ window.__ModuleLoader__.load({
         sectionJobs: 'Jobs and schedules', sectionWeb: 'Web, search and images', sectionFiles: 'Presentation and Office',
         sectionInteraction: 'Skills and questions', sectionPlugins: 'Plugins', sectionOther: 'Other DSH tools',
         sectionMcpResources: 'MCP resources', sectionMcpServer: 'Server {server}',
+        clfLabel: 'Codemode classifier',
+        clfAuto: 'Auto (local Qwen)',
+        clfAutoActive: 'Auto ({name})',
+        clfOff: 'Disabled',
+        clfSaved: 'Codemode classifier model saved.',
       },
       zh: {
         chooseTools: '选择本对话的工具',
@@ -79,6 +84,11 @@ window.__ModuleLoader__.load({
         sectionJobs: '作业与定时', sectionWeb: '网页、搜索与画图', sectionFiles: '展示与 Office',
         sectionInteraction: '技能与提问', sectionPlugins: '插件', sectionOther: '其他 DSH 工具',
         sectionMcpResources: 'MCP 资源', sectionMcpServer: '服务 {server}',
+        clfLabel: '脚本分类模型',
+        clfAuto: '自动（本地 Qwen）',
+        clfAutoActive: '自动（{name}）',
+        clfOff: '停用',
+        clfSaved: '脚本分类模型已保存。',
       },
     }
 
@@ -200,6 +210,9 @@ window.__ModuleLoader__.load({
         const [notice, setNotice] = React.useState(undefined)
         const [busy, setBusy] = React.useState(undefined)
         const [confirmAction, setConfirmAction] = React.useState(null)
+        const [clfState, setClfState] = React.useState(null)
+        const [clfOpen, setClfOpen] = React.useState(false)
+        const [clfBusy, setClfBusy] = React.useState(false)
         const uid = React.useId()
 
         React.useEffect(() => {
@@ -210,7 +223,15 @@ window.__ModuleLoader__.load({
             setError(undefined)
             setNotice(undefined)
             setConfirmAction(null)
+            setClfOpen(false)
+            let alive = true
+            fetch('pi-tools/codemode-models', { credentials: 'same-origin' })
+              .then(r => (r.ok ? r.json() : null))
+              .then(data => { if (alive && data?.ok) setClfState(data) })
+              .catch(() => {})
+            return () => { alive = false }
           }
+          return undefined
         }, [open])
 
         if (!open || !Modal) return null
@@ -267,6 +288,47 @@ window.__ModuleLoader__.load({
         }
         const saveDefaults = () => run('defaults', { action: 'save-defaults', tools: [...selected] }, () => t('defaultsSaved'))
         const resetDefaults = () => run('defaults', { action: 'save-defaults', tools: null }, () => t('defaultsReset'))
+        const saveClassifier = async body => {
+          setClfOpen(false)
+          if (clfBusy) return
+          setClfBusy(true)
+          setError(undefined)
+          try {
+            const res = await fetch('pi-tools/codemode-models', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            })
+            const data = await res.json().catch(() => null)
+            if (!res.ok || !data?.ok) throw new Error(data?.message || 'Save failed')
+            setClfState(data)
+            setNotice(t('clfSaved'))
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : String(cause))
+          } finally {
+            setClfBusy(false)
+          }
+        }
+        const clfSettings = clfState?.settings ?? null
+        const clfCatalog = Array.isArray(clfState?.catalogModels) ? clfState.catalogModels : []
+        const clfAvail = Array.isArray(clfState?.availableClassifiers) ? clfState.availableClassifiers : []
+        const clfBtnLabel = !clfSettings
+          ? ''
+          : clfSettings.mode === 'off'
+            ? t('clfOff')
+            : clfSettings.classifierModel
+              ? `${clfSettings.classifierModel.model} · ${clfSettings.classifierModel.provider}`
+              : (clfAvail[0] ? t('clfAutoActive', { name: clfAvail[0].id }) : t('clfAuto'))
+        const clfMenuItems = [
+          { id: '__auto__', label: t('clfAuto') },
+          { id: '__off__', label: t('clfOff') },
+          ...(clfCatalog.length > 0 ? [{ type: 'separator', id: '__sep__' }] : []),
+          ...clfCatalog.map(m => ({
+            id: JSON.stringify({ provider: m.provider, model: m.model }),
+            label: `${m.name || m.model} · ${m.provider}`,
+          })),
+        ]
         const refreshMcp = () => run('mcp', { action: 'refresh-mcp' }, result => mcpSummary(result?.servers ?? [], t))
         const canSave = ready && !failed && !missing && !locked
         const runConfirmed = async () => {
@@ -427,7 +489,35 @@ window.__ModuleLoader__.load({
               h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setMany([required], true) },
                 t(needsScript ? 'enableScript' : 'enableSearch'))) : null,
             h('div', { className: 'pi-tools-options-list' },
-              shown.length ? shown.map(simple ? renderSimpleRow : renderSection) : h('p', { className: 'pi-tools-options-empty' }, t('noMatches'))))
+              shown.length ? shown.map(simple ? renderSimpleRow : renderSection) : h('p', { className: 'pi-tools-options-empty' }, t('noMatches'))),
+            clfSettings && Menu ? h('div', { className: 'pi-tools-clf-row' },
+              h('span', { className: 'pi-tools-clf-label' }, t('clfLabel')),
+              h(Menu, {
+                open: clfOpen,
+                onClose: () => setClfOpen(false),
+                portal: true,
+                dense: true,
+                align: 'end',
+                anchor: h(Button, {
+                  variant: 'outline',
+                  size: 'sm',
+                  disabled: locked || clfBusy,
+                  'aria-haspopup': 'menu',
+                  'aria-expanded': clfOpen,
+                  onClick: () => setClfOpen(v => !v),
+                }, clfBtnLabel),
+                items: clfMenuItems,
+                onSelect: id => {
+                  if (id === '__auto__') void saveClassifier({ mode: 'auto', classifierModel: null })
+                  else if (id === '__off__') void saveClassifier({ mode: 'off', classifierModel: null })
+                  else {
+                    try {
+                      const picked = JSON.parse(id)
+                      void saveClassifier({ mode: 'pinned', classifierModel: picked })
+                    } catch {}
+                  }
+                },
+              })) : null)
             : h('p', { role: 'status' }, t('unavailable')),
           notice ? h('p', { role: 'status', className: 'pi-tools-notice' }, notice) : null,
           error ? h('p', { role: 'alert', className: 'pi-tools-error' }, error) : null),
@@ -519,6 +609,8 @@ window.__ModuleLoader__.load({
 .pi-tools-option-name{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--dsw-alias-label-primary);font:13px/20px var(--ds-font-family-code,monospace);overflow-wrap:anywhere}
 .pi-tools-option-tag{padding:0 5px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs,4px);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--dsw-font-family,inherit)}
 .pi-tools-option-description{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.pi-tools-clf-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2)}
+.pi-tools-clf-label{font-size:12.5px;font-weight:500;color:var(--dsw-alias-label-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(hover:hover){.pi-tools-simple-row:hover,.pi-tools-option-label:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 @media(prefers-reduced-motion:reduce){.pi-tools-section-chevron{transition:none}}
 @media(max-width:600px){.pi-tools-options-count{margin-left:0;flex-basis:100%}.pi-tools-option-label.pi-tools-option-label{padding-left:12px}.pi-tools-section-family{display:none}.pi-tools-options-list{max-height:min(46dvh,520px)}}

@@ -138,12 +138,13 @@ class NestedCalls {
 }
 
 export class PiExecutor {
-  constructor(ctx, config, loadout) {
+  constructor(ctx, config, loadout, modelRuntime = null) {
     this.ctx = ctx
     this.tools = ctx.tools
     this.logger = ctx.logger
     this.config = config
     this.loadout = loadout
+    this.modelRuntime = modelRuntime
     this.active = new Set()
     this.structuredErrors = new WeakMap()
     this.describedCache = new WeakMap()
@@ -210,7 +211,7 @@ export class PiExecutor {
     if (!this.config.codemode || visible.length === 0) return visible
     const callable = this.loadout.callable(visible, scope, toolStep)
     const scriptTools = new Map(callable.map(tool => [tool.name, tool]))
-    const prepared = createCodemodeToolDefinition({ models: false }).prepareLoadout({
+    const prepared = createCodemodeToolDefinition({ models: Boolean(this.modelRuntime?.enabled) }).prepareLoadout({
       callable,
       declared: visible.map(tool => scriptTools.get(tool.name) ?? tool),
       getExposure: name => this.loadout.exposure(name, scope, undefined, toolStep),
@@ -295,17 +296,22 @@ export class PiExecutor {
     const nested = new NestedCalls(this, current)
     this.readTracker.beginBatch(batchId)
     const sessionManager = codemodeSession(exec.agent?.session, this.loadout.stateOf(exec.agent).store)
+    if (this.modelRuntime?.enabled) {
+      await this.modelRuntime.warm().catch(() => {})
+    }
+    const useModels = Boolean(this.modelRuntime?.enabled)
     const definition = createCodemodeToolDefinition({
       runnerPool: (this.runnerPool ??= borrowRunnerPool()),
       getToolNamespace: name => this.loadout.namespace(name, exec.agent),
       getToolGuidelines: () => this.loadout.guidelines,
-      models: false,
+      models: useModels,
       appendEntry: sessionManager.appendEntry,
     })
     const context = {
       tools: this.scriptTools(exec),
       executeTool: (name, input, options) => nested.call(name, input, options),
       sessionManager,
+      ...(useModels ? { modelRegistry: this.modelRuntime } : {}),
     }
     try {
       const native = await invoke(definition, args, current, context)

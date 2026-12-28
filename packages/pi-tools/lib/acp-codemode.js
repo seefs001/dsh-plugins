@@ -376,7 +376,7 @@ function toScriptTool(tool, outputSchema = tool.outputSchema) {
   }
 }
 
-function buildRuntime(ctx, config, createDirectTools, state) {
+function buildRuntime(ctx, config, createDirectTools, state, modelRuntime = null) {
   const readTracker = new ReadTracker()
   const structuredErrors = new WeakMap()
   const active = new Set()
@@ -438,7 +438,7 @@ function buildRuntime(ctx, config, createDirectTools, state) {
 
   const describe = ({ externalTools = [] } = {}) => {
     const { callable, namespaces, uniqueNamespaces } = buildCallable(externalTools)
-    const base = createCodemodeToolDefinition({ models: false })
+    const base = createCodemodeToolDefinition({ models: Boolean(modelRuntime?.enabled) })
     const prepared = base.prepareLoadout({
       callable,
       declared: piScriptTools,
@@ -497,18 +497,23 @@ function buildRuntime(ctx, config, createDirectTools, state) {
     })
     const output = acpOutput(ctx, parentExec, piTools)
     const sessionManager = codemodeSession(session, session ? state.stateOf(session).store : {})
+    if (modelRuntime?.enabled) {
+      await modelRuntime.warm().catch(() => {})
+    }
+    const useModels = Boolean(modelRuntime?.enabled)
     const definition = createCodemodeToolDefinition({
       output,
       runnerPool: (runnerPool ??= borrowRunnerPool()),
       getToolNamespace: name => namespaces.get(name),
       getToolGuidelines: () => new Map(),
-      models: false,
+      models: useModels,
       appendEntry: sessionManager.appendEntry,
     })
     const context = {
       tools: callable,
       executeTool: (name, input, options) => nested.call(name, input, options),
       sessionManager,
+      ...(useModels ? { modelRegistry: modelRuntime } : {}),
     }
     let result
     let aborted
@@ -564,9 +569,9 @@ function buildRuntime(ctx, config, createDirectTools, state) {
   }
 }
 
-export function registerAcpCodemodeBridge(ctx, config, createDirectTools, state) {
+export function registerAcpCodemodeBridge(ctx, config, createDirectTools, state, modelRuntime = null) {
   if (config.codemode === false) return
-  const runtime = buildRuntime(ctx, config, createDirectTools, state)
+  const runtime = buildRuntime(ctx, config, createDirectTools, state, modelRuntime)
   const providers = globalThis[CODEMODE_BRIDGE_KEY]?.__providers ?? new Set()
   providers.add(runtime)
 

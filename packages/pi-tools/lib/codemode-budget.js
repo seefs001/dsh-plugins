@@ -198,15 +198,18 @@ export async function budgetCodemodeItems(items, explicitMaxTokens, fallbackTrun
 
 export function createCodemodeToolDefinition(options = {}) {
   const tool = createNativeTool(options)
+  const desc = options.models
+    ? `${HOST_DESCRIPTION}\n\`models\`: native Pi classifier runtime (\`await models.getAvailableOfType("classifier")\`, \`await models.classify(model, { state, questions })\`) backed by configurable DSH models (e.g. local Qwen).`
+    : HOST_DESCRIPTION
   return {
     ...tool,
-    description: HOST_DESCRIPTION,
+    description: desc,
     prepareLoadout(loadout) {
       const prepared = tool.prepareLoadout(loadout)
       if (!prepared.descriptions) return prepared
       const descriptions = { ...prepared.descriptions }
       if (Object.hasOwn(descriptions, 'codemode')) {
-        descriptions.codemode = HOST_DESCRIPTION
+        descriptions.codemode = desc
       }
       for (const candidate of loadout?.callable ?? []) {
         if (!candidate?.name || !candidate.outputSchema || !Object.hasOwn(descriptions, candidate.name)) continue

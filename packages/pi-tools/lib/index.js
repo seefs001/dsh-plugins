@@ -41,6 +41,7 @@ import { registerOptionsRoute, selectionDefinition } from './selection.js'
 import { addPiAiRequestTransform } from './pi-ai-hook.js'
 import { messagesPrefillTransform } from './messages-prefill.js'
 import { PiExecutor } from './executor.js'
+import { createCodemodeModelRuntime, registerCodemodeModelsRoute } from './codemode-models.js'
 import { registerAcpCodemodeBridge } from './acp-codemode.js'
 import { aliasToolCall } from './claude-aliases.js'
 import { runGrep } from './search.js'
@@ -891,11 +892,14 @@ export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig)
   const createDirectTools = (toolConfig, directHelper) => createTools(ctx, toolConfig, directHelper, { rawContent: true })
   const state = await ctx.sessionProjections.register(stateDefinition)
-  registerAcpCodemodeBridge(ctx, config, createDirectTools, state)
+  const modelRuntime = createCodemodeModelRuntime(ctx, config)
+  void modelRuntime.warm().catch(() => {})
+  registerAcpCodemodeBridge(ctx, config, createDirectTools, state, modelRuntime)
   scheduleStaleRunDirCleanup(ctx)
   if (config.presentationOnly) {
     attachDshFsHostRuntime(ctx)
     registerOptionsRoute(ctx)
+    registerCodemodeModelsRoute(ctx, modelRuntime)
     registerContextRoute(ctx)
     await installRequestTransforms(ctx)
     return
@@ -905,7 +909,7 @@ export async function apply(ctx, rawConfig = {}) {
   const selection = await ctx.sessionProjections.register(selectionDefinition)
   const definitions = piDefinitions(ctx.workingDirectory.defaultDirectory, config)
   const loadout = new PiLoadout(ctx, config, state, definitions, selection)
-  const executor = new PiExecutor(ctx, config, loadout)
+  const executor = new PiExecutor(ctx, config, loadout, modelRuntime)
   const ownTools = new Map()
   reconcileOwnTools(ownTools, createTools(ctx, config, executor), {
     register: tool => ctx.tools.register(tool),
