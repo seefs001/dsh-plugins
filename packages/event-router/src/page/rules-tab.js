@@ -633,6 +633,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
   const [quietEnd, setQuietEnd] = React.useState(policy.quietHours?.end || '08:00')
   const [paseoL2Enabled, setPaseoL2Enabled] = React.useState(policy.allowPaseoCosDispatchL2 === true)
   const [defaultPaseoDeskId, setDefaultPaseoDeskId] = React.useState(policy.defaultPaseoDeskId || 'default')
+  const encodeModelKey = m => (m?.provider && m?.model ? JSON.stringify({ provider: m.provider, model: m.model }) : '')
+  const [triageModelKey, setTriageModelKey] = React.useState(() => encodeModelKey(policy.triageModel))
 
   React.useEffect(() => {
     setDedupeSec(policy.dedupeWindowSec ?? 60)
@@ -645,6 +647,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     setQuietEnd(policy.quietHours?.end || '08:00')
     setPaseoL2Enabled(policy.allowPaseoCosDispatchL2 === true)
     setDefaultPaseoDeskId(policy.defaultPaseoDeskId || 'default')
+    setTriageModelKey(encodeModelKey(policy.triageModel))
   }, [
     policy.dedupeWindowSec,
     policy.maxHop,
@@ -656,6 +659,8 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     policy.quietHours?.end,
     policy.allowPaseoCosDispatchL2,
     policy.defaultPaseoDeskId,
+    policy.triageModel?.provider,
+    policy.triageModel?.model,
   ])
 
   const rules = Array.isArray(data?.rules) ? data.rules : []
@@ -719,6 +724,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     || quietEnd !== (policy.quietHours?.end || '08:00')
     || paseoL2Enabled !== (policy.allowPaseoCosDispatchL2 === true)
     || defaultPaseoDeskId !== (policy.defaultPaseoDeskId || 'default')
+    || triageModelKey !== encodeModelKey(policy.triageModel)
 
   const onToggleRule = async rule => {
     setBusyId(rule.id)
@@ -776,6 +782,7 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
           },
           allowPaseoCosDispatchL2: paseoL2Enabled,
           defaultPaseoDeskId,
+          triageModel: triageModelKey ? JSON.parse(triageModelKey) : null,
         },
       })
       toast('ok', t('advSaved'))
@@ -820,6 +827,17 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
     ...rawDesks.map(d => ({ value: d.id, label: d.name && d.name !== d.id ? `${d.name} (${d.id})` : d.id })),
     ...(defaultPaseoDeskId && !rawDesks.some(d => d.id === defaultPaseoDeskId)
       ? [{ value: defaultPaseoDeskId, label: defaultPaseoDeskId }]
+      : []),
+  ]
+  const rawCatalogModels = Array.isArray(data?.availableModels) ? data.availableModels : []
+  const triageModelOptions = [
+    { value: '', label: t('advTriageModelOff') },
+    ...rawCatalogModels.map(m => ({
+      value: JSON.stringify({ provider: m.provider, model: m.model }),
+      label: `${m.name || m.model} · ${m.provider}`,
+    })),
+    ...(triageModelKey && !rawCatalogModels.some(m => encodeModelKey(m) === triageModelKey)
+      ? [{ value: triageModelKey, label: (() => { try { const p = JSON.parse(triageModelKey); return `${p.model} · ${p.provider}` } catch { return triageModelKey } })() }]
       : []),
   ]
 
@@ -1035,6 +1053,17 @@ export function RulesTab({ data, app, newRuleNonce = 0, onConsumeNewRule, tabKey
             ariaLabel: t('advDefaultPaseoDesk'),
             onChange: setDefaultPaseoDeskId,
           })),
+        h('div', { className: 'erp-divider' }),
+        h('div', { className: 'erp-field-row' },
+          h('span', { className: 'erp-label' }, t('advTriageModel')),
+          h(NativeSelect, {
+            value: triageModelKey,
+            options: triageModelOptions,
+            disabled: advBusy,
+            ariaLabel: t('advTriageModel'),
+            onChange: setTriageModelKey,
+          })),
+        h('div', { className: 'erp-hint' }, t('advTriageModelHint')),
         h('div', { className: 'erp-actions-row' },
           h(Button, {
             variant: 'primary',

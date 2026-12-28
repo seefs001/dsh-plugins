@@ -31,6 +31,12 @@ import {
   normalizeNoticeBarkStrategy,
 } from './notices.js'
 import {
+  isTriageEligibleEnvelope,
+  listNonAcpCatalogModels,
+  normalizeTriageModel,
+  triageRouterEnvelope,
+} from './triage-model.js'
+import {
   buildRuleFromEvent,
   createRouterStore,
   DESK_ID_RE,
@@ -596,10 +602,40 @@ export async function apply(ctx, config = {}) {
     }
 
     const finalEnv = guarded.envelope
-    const { effectiveDelivery, downgradeReason, canMintL2 } = resolveDeskDelivery({
+    let { effectiveDelivery, downgradeReason, canMintL2 } = resolveDeskDelivery({
       policy, mode, ruleResult, requestedDelivery,
       hop: finalEnv.hop, maxHop, hopLimitReached: guarded.hopLimitReached,
     })
+
+    if (
+      policy?.triageModel
+      && isTriageEligibleEnvelope(finalEnv)
+      && (effectiveDelivery === 'wake_once' || canMintL2)
+    ) {
+      const triage = await triageRouterEnvelope(ctx, {
+        modelSelection: policy.triageModel,
+        envelope: finalEnv,
+        ruleResult,
+      }).catch(() => null)
+      if (triage?.ok) {
+        if (record) {
+          record.triage = {
+            classification: triage.classification,
+            confidence: triage.confidence,
+            ...(triage.summary ? { summary: triage.summary } : {}),
+            model: triage.model,
+            latencyMs: triage.latencyMs,
+          }
+        }
+        if ((triage.classification === 'noise' || triage.classification === 'routine_info') && triage.confidence === 'high') {
+          effectiveDelivery = 'inbox'
+          canMintL2 = false
+          downgradeReason = `triage_model_${triage.classification}`
+          if (record?.eventId) cancelPendingBarkByEventOrNotice(record.eventId)
+          if (record?.noticeId) cancelPendingBarkByEventOrNotice(record.noticeId)
+        }
+      }
+    }
 
     const { chiefOfStaff } = resolveBridges(ctx)
     if (typeof chiefOfStaff?.enqueueEvent !== 'function') {
@@ -1084,6 +1120,7 @@ export async function apply(ctx, config = {}) {
         allowGrokDispatchL2: rules.policy.allowGrokDispatchL2 === true,
         allowPaseoCosDispatchL2: rules.policy.allowPaseoCosDispatchL2 === true,
         defaultPaseoDeskId: rules.policy.defaultPaseoDeskId || 'default',
+        triageModel: rules.policy.triageModel ?? null,
         allowedDispatchProjects: rules.policy.allowedDispatchProjects,
         allowedCreateProjects: rules.policy.allowedCreateProjects,
         allowedDispatchProjectsCount: rules.policy.allowedDispatchProjects.length,
@@ -1099,6 +1136,12 @@ export async function apply(ctx, config = {}) {
         dshFirstBarkDelaySec: rules.policy.dshFirstBarkDelaySec,
       },
       desks,
+      availableModels: await (async () => {
+        const mc = ctx.get?.('modelController')
+        if (typeof mc?.catalog !== 'function') return []
+        const cat = await mc.catalog().catch(() => null)
+        return listNonAcpCatalogModels(cat)
+      })(),
       webhook: {
         ...webhookStatus,
         pausedReason: st.webhookPausedReason || '',
@@ -1569,6 +1612,17 @@ export async function apply(ctx, config = {}) {
               return sendJson(res, 400, { message: 'defaultPaseoDeskId must match ^[a-z0-9][a-z0-9_-]{0,47}$' })
             }
             patch.defaultPaseoDeskId = val
+          }
+          if (p.triageModel !== undefined) {
+            if (p.triageModel === null || p.triageModel === '') {
+              patch.triageModel = null
+            } else {
+              const normTriage = normalizeTriageModel(p.triageModel)
+              if (!normTriage) {
+                return sendJson(res, 400, { message: 'triageModel must be { provider, model, reasoningEffort? } (non-ACP) or null' })
+              }
+              patch.triageModel = normTriage
+            }
           }
           if (Array.isArray(p.allowedDispatchProjects)) {
             patch.allowedDispatchProjects = p.allowedDispatchProjects.map(v => cleanStr(v)).filter(Boolean)

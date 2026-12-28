@@ -8,6 +8,7 @@ import {
   getDshHomeDir,
   writeFileAtomic,
 } from './dsh-fs.js'
+import { normalizeTriageModel } from './triage-model.js'
 import {
   ATTENTION_LEVELS,
   cleanStr,
@@ -39,6 +40,7 @@ export const DEFAULT_POLICY = Object.freeze({
   allowGrokDispatchL2: false,
   allowPaseoCosDispatchL2: false,
   defaultPaseoDeskId: 'default',
+  triageModel: null,
   allowedDispatchProjects: [],
   allowedCreateProjects: [],
   maxSnoozeHours: MAX_SNOOZE_HOURS,
@@ -607,10 +609,12 @@ export function normalizeRulesDoc(raw) {
     && Math.trunc(rawDshFirstDelay) >= 5 && Math.trunc(rawDshFirstDelay) <= 300
     ? Math.trunc(rawDshFirstDelay)
     : 20
+  const triageModel = normalizeTriageModel(p.triageModel)
   const policy = {
     allowGrokDispatchL2: p.allowGrokDispatchL2 === true,
     allowPaseoCosDispatchL2: p.allowPaseoCosDispatchL2 === true,
     defaultPaseoDeskId,
+    triageModel,
     allowedDispatchProjects: normalizeStringArray(p.allowedDispatchProjects),
     allowedCreateProjects: normalizeStringArray(p.allowedCreateProjects),
     maxSnoozeHours,
@@ -919,6 +923,16 @@ export function validateRulesYamlContent(text) {
         code: 'invalid_schema',
         field: 'policy.defaultPaseoDeskId',
         hint: 'policy.defaultPaseoDeskId must match ^[a-z0-9][a-z0-9_-]{0,47}$',
+      }
+    }
+  }
+  if (parsed.policy?.triageModel !== undefined && parsed.policy?.triageModel !== null) {
+    if (!normalizeTriageModel(parsed.policy.triageModel)) {
+      return {
+        ok: false,
+        code: 'invalid_schema',
+        field: 'policy.triageModel',
+        hint: 'policy.triageModel must be { provider, model, reasoningEffort? } (non-ACP) or null',
       }
     }
   }
