@@ -2516,7 +2516,7 @@ export function apply(ctx) {
       `[Chief of Staff Background Relay: ${desk.name} (${desk.id})]`,
       'Recent worker updates arrived for this desk (structured receipts, host git facts, and auto-stage transitions are host-verified when shown):',
       fenceQuotedText(blockLines.join('\n'), 'worker-updates'),
-      `Consume the structured receipts and host facts directly without redundant cos_worker_inspect calls. Summarize only what changed and what the user must decide. If nothing needs the user right now, reply with exact \`${BOT_QUIET_MARKER}\`.`,
+      `Consume the structured receipts and host facts directly without redundant cos_worker_inspect calls. Reply in 1-2 sentences with only the outcome and any decision-relevant exception or owner choice (omit routine check/file lists and do not repeat action-card items in prose). If nothing needs the user right now, reply with exact \`${BOT_QUIET_MARKER}\`.`,
       'Read-only relay. Do not control workers or write files. Only if a receipt is missing/conflicted or an anomaly is flagged, you may run at most 1-2 bounded read-only checks (cos_worker_inspect with includeGitFact: true, board_read, cos_wiki index/read/notes, or scoped read/grep within this batch worker cwd). Stop on any denial: report the card summary or request human review, never chase logs or change workspace. A missing receipt or a failed relay is not a worker failure.',
     ].join('\n')
     const requestId = randomUUID()
@@ -4649,7 +4649,7 @@ export function apply(ctx) {
               ? `Tools that dispatch workers or mutate files are blocked in this single read-only relay turn. You may inspect your overview/wiki and optionally reply silently via cos_desk_send(toDeskId="${fromDeskId || ''}", kind="reply", replyToId="${savedEntry.id}"), or reply exact \`${BOT_QUIET_MARKER}\` if nothing needs the owner right now.`
               : (activeDispatchGrant
                   ? `[Authorization: L2 Scoped Dispatch] You may call \`cos_dispatch\` ONLY for allowed project(s) [${activeDispatchGrant.allowedProjects.join(', ')}] (up to ${l2TurnCap} dispatch(es) this turn; ${l2WorktreeText}; \`force: true\` is blocked). All other mutating tools and worker-control tools remain blocked in this single relay turn. Stop at uncommitted local edits; if nothing requires dispatch or owner attention, reply exact \`${BOT_QUIET_MARKER}\`.`
-                  : `[Authorization: L3 Read-only] Tools that dispatch workers or mutate files are blocked in this single read-only relay turn. Summarize only what requires owner attention, or reply exact \`${BOT_QUIET_MARKER}\`.`),
+                  : `[Authorization: L3 Read-only] Tools that dispatch workers or mutate files are blocked in this single read-only relay turn. Reply in 1-2 sentences with only what requires owner attention (do not repeat action-card items in prose), or reply exact \`${BOT_QUIET_MARKER}\`.`),
           ]
           const requestId = randomUUID()
           registerPendingTurnMode(requestId, targetSid, 'auto-relay', targetDesk.id, {
@@ -12072,7 +12072,7 @@ export function apply(ctx) {
       registerPendingTurnMode(requestId, targetSessionId, 'reply-only', targetDesk.id)
       const noticeText = [
         `[Owner Approval Proposal from ${origin}${correlationId ? ` (${correlationId})` : ''}]`,
-        'Present this pending owner approval card concisely in 1-2 sentences without calling any tools, and append the following `action-card` block verbatim at the end of your reply:',
+        'Present this pending owner approval card in 1-2 sentences without calling any tools or repeating the card\'s action items in prose, and append the following `action-card` block verbatim at the end of your reply:',
         '',
         cardBlock,
       ].join('\n')
