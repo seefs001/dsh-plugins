@@ -93,17 +93,54 @@ function resolveDshPath(instance, relPath) {
   return full
 }
 
-function runDshSync(args, dshHome) {
+function isolatedDshEnv(dshHome) {
+  return {
+    ...process.env,
+    DSH_HOME: dshHome,
+    DSH_AUTH_DIR: join(dshHome, 'auth'),
+  }
+}
+
+function execDshSync(args, dshHome, options = {}) {
   const res = spawnSync('dsh', args, {
     cwd: REPO_ROOT,
-    env: { ...process.env, DSH_HOME: dshHome },
+    env: isolatedDshEnv(dshHome),
     encoding: 'utf8',
+    ...options,
   })
-  if (res.error) die(`Failed to execute dsh: ${res.error.message}`)
+  if (res.error) throw new Error(`Failed to execute dsh: ${res.error.message}`)
   if (res.status !== 0) {
-    die(`dsh ${args.join(' ')} exited ${res.status}:\n${res.stderr || res.stdout}`)
+    throw new Error(`dsh ${args.join(' ')} exited ${res.status}:\n${res.stderr || res.stdout}`)
   }
   return res.stdout
+}
+
+function runDshSync(args, dshHome, options = {}) {
+  try {
+    return execDshSync(args, dshHome, options)
+  } catch (error) {
+    die(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function killProcessGroup(pid, signal = 'SIGTERM') {
+  try {
+    process.kill(-pid, signal)
+  } catch {
+    try {
+      process.kill(pid, signal)
+    } catch {}
+  }
+}
+
+const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, 'g')
+
+function findReadyUrl(logText) {
+  const clean = logText.replace(ANSI_ESCAPE_RE, '')
+  const entryMatch = clean.match(/(?:^|\r?\n)dsh web:\s+(https?:\/\/127\.0\.0\.1:\d+(?:\/[^\s]*)?)\s*\r?\n/)
+  if (entryMatch) return entryMatch[1]
+  const legacyMatch = clean.match(/(?:^|\s)(https?:\/\/127\.0\.0\.1:\d+\/\?token=\S+)\s*\r?\n/)
+  return legacyMatch ? legacyMatch[1] : ''
 }
 
 async function httpRequest(instance, method, reqPath, body = null) {
@@ -129,16 +166,50 @@ async function httpRequest(instance, method, reqPath, body = null) {
   return { status: resp.status, headers: Object.fromEntries(resp.headers.entries()), text, json }
 }
 
-async function exchangeAuthCookie(fullUrl) {
-  const resp = await fetch(fullUrl, { redirect: 'manual' })
+function extractCookieHeader(resp, contextLabel) {
   const rawSetCookie = typeof resp.headers.getSetCookie === 'function'
     ? resp.headers.getSetCookie()
     : [resp.headers.get('set-cookie')].filter(Boolean)
-  const cookies = rawSetCookie.map(line => line.split(';')[0].trim()).filter(Boolean)
+  const cookies = rawSetCookie
+    .filter(line => !/;\s*max-age\s*=\s*0\b/i.test(line))
+    .map(line => line.split(';')[0].trim())
+    .filter(pair => {
+      const eq = pair.indexOf('=')
+      return eq > 0 && pair.slice(eq + 1).length > 0
+    })
   if (!cookies.length) {
-    throw new Error(`Expected Set-Cookie from ${fullUrl}, got HTTP ${resp.status}`)
+    throw new Error(`Expected non-empty Set-Cookie from ${contextLabel}, got HTTP ${resp.status}`)
   }
   return cookies.join('; ')
+}
+
+async function exchangeTokenAuthCookie(fullUrl) {
+  const resp = await fetch(fullUrl, { redirect: 'manual' })
+  return extractCookieHeader(resp, fullUrl)
+}
+
+async function loginSessionAuthCookie(baseUrl, username, password) {
+  const loginUrl = `${baseUrl}/auth/login`
+  const resp = await fetch(loginUrl, {
+    method: 'POST',
+    headers: {
+      origin: baseUrl,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ username, password }),
+    redirect: 'manual',
+  })
+  const text = await resp.text()
+  let json = null
+  try {
+    json = JSON.parse(text)
+  } catch {}
+  if (resp.status !== 200 || json?.status !== 'authenticated') {
+    throw new Error(
+      `Session login to ${loginUrl} failed (HTTP ${resp.status}): ${text.slice(0, 500)}`,
+    )
+  }
+  return extractCookieHeader(resp, loginUrl)
 }
 
 function listTree(rootDir, baseDir = rootDir, depth = 4, out = []) {
@@ -183,7 +254,32 @@ async function cmdStart(flags) {
     encoding: 'utf8',
   }).stdout.trim()
 
-  runDshSync(['--profile', profile, '--from-default-profile', 'web', '--dump-config'], dshHome)
+  const dumpedConfig = runDshSync(
+    ['--profile', profile, '--from-default-profile', 'web', '--dump-config'],
+    dshHome,
+  )
+
+  const authDir = join(dshHome, 'auth')
+  const authUsername = 'verify'
+  let authPassword = null
+
+  function ensureSessionUser() {
+    if (authPassword !== null) return
+    authPassword = `DshVerify!${randomBytes(12).toString('base64url')}`
+    execDshSync(
+      ['auth', 'set-user', authUsername, '--password-stdin', '--data-dir', authDir],
+      dshHome,
+      { input: `${authPassword}\n` },
+    )
+  }
+
+  if (/authentication-session/.test(dumpedConfig)) {
+    try {
+      ensureSessionUser()
+    } catch (error) {
+      die(error instanceof Error ? error.message : String(error))
+    }
+  }
 
   const linkArgs = plugins.map(pkg => `link:${join(REPO_ROOT, 'packages', pkg)}`)
   runDshSync(['plugin', '--profile', profile, 'add', ...linkArgs], dshHome)
@@ -197,7 +293,7 @@ async function cmdStart(flags) {
     ['--profile', profile, '--host', '127.0.0.1', '--port', '0', '--no-open'],
     {
       cwd: REPO_ROOT,
-      env: { ...process.env, DSH_HOME: dshHome },
+      env: isolatedDshEnv(dshHome),
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     },
@@ -216,69 +312,84 @@ async function cmdStart(flags) {
   })
   child.unref()
 
-  let fullUrl = ''
-  const deadline = Date.now() + 25_000
-  while (Date.now() < deadline) {
-    if (!isPidAlive(child.pid)) {
-      die(`Isolated dsh web exited before becoming ready. Log:\n${logBuf}`)
-    }
-    const match = logBuf.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=\S+/)
-    if (match) {
-      fullUrl = match[0]
-      break
-    }
-    await sleep(150)
-  }
-  if (!fullUrl) {
-    try { process.kill(-child.pid, 'SIGTERM') } catch {}
-    die(`Timed out waiting for dsh web ready URL. Log:\n${logBuf}`)
-  }
-
-  const baseUrl = fullUrl.split('/?')[0]
-  const cookieHeader = await exchangeAuthCookie(fullUrl)
-  const instance = {
-    runId,
-    pid: child.pid,
-    repoRoot: REPO_ROOT,
-    gitHead,
-    profile,
-    plugins,
-    runDir,
-    dshHome,
-    proofDir,
-    logFile,
-    baseUrl,
-    cookieHeader,
-    startedAt: new Date().toISOString(),
-  }
-
-  for (const pkg of plugins) {
-    const route = STATE_ROUTE_BY_PLUGIN[pkg]
-    if (!route) continue
-    let ready = false
-    const routeDeadline = Date.now() + 10_000
-    while (Date.now() < routeDeadline) {
-      const r = await httpRequest(instance, 'GET', route)
-      if (r.status === 200) {
-        ready = true
-        break
+  let instance
+  try {
+    let readyUrl = ''
+    const deadline = Date.now() + 25_000
+    while (Date.now() < deadline) {
+      if (!isPidAlive(child.pid)) {
+        throw new Error(`Isolated dsh web exited before becoming ready. Log:\n${logBuf}`)
       }
+      readyUrl = findReadyUrl(logBuf)
+      if (readyUrl) break
       await sleep(150)
     }
-    if (!ready) {
-      try { process.kill(-child.pid, 'SIGTERM') } catch {}
-      die(`Plugin route ${route} did not return HTTP 200 within 10s`)
+    if (!readyUrl) {
+      throw new Error(`Timed out waiting for dsh web ready URL. Log:\n${logBuf}`)
     }
-  }
 
-  for (const pkg of plugins) {
-    const fsMarker = FS_AREA_BY_PLUGIN[pkg]
-    if (!fsMarker) continue
-    const markerPath = join(dshHome, fsMarker)
-    const fsDeadline = Date.now() + 5_000
-    while (Date.now() < fsDeadline && !existsSync(markerPath)) {
-      await sleep(100)
+    const parsedReadyUrl = new URL(readyUrl)
+    const baseUrl = parsedReadyUrl.origin
+    const hasLegacyToken = parsedReadyUrl.searchParams.has('token')
+    let authMode
+    let cookieHeader
+    if (hasLegacyToken) {
+      authMode = 'token'
+      cookieHeader = await exchangeTokenAuthCookie(readyUrl)
+    } else {
+      authMode = 'session'
+      ensureSessionUser()
+      cookieHeader = await loginSessionAuthCookie(baseUrl, authUsername, authPassword)
     }
+
+    instance = {
+      runId,
+      pid: child.pid,
+      repoRoot: REPO_ROOT,
+      gitHead,
+      profile,
+      plugins,
+      runDir,
+      dshHome,
+      proofDir,
+      logFile,
+      baseUrl,
+      authMode,
+      ...(authMode === 'session' ? { authUsername } : {}),
+      cookieHeader,
+      startedAt: new Date().toISOString(),
+    }
+
+    for (const pkg of plugins) {
+      const route = STATE_ROUTE_BY_PLUGIN[pkg]
+      if (!route) continue
+      let ready = false
+      const routeDeadline = Date.now() + 10_000
+      while (Date.now() < routeDeadline) {
+        const r = await httpRequest(instance, 'GET', route)
+        if (r.status === 200) {
+          ready = true
+          break
+        }
+        await sleep(150)
+      }
+      if (!ready) {
+        throw new Error(`Plugin route ${route} did not return HTTP 200 within 10s`)
+      }
+    }
+
+    for (const pkg of plugins) {
+      const fsMarker = FS_AREA_BY_PLUGIN[pkg]
+      if (!fsMarker) continue
+      const markerPath = join(dshHome, fsMarker)
+      const fsDeadline = Date.now() + 5_000
+      while (Date.now() < fsDeadline && !existsSync(markerPath)) {
+        await sleep(100)
+      }
+    }
+  } catch (error) {
+    killProcessGroup(child.pid, 'SIGTERM')
+    die(error instanceof Error ? error.message : String(error))
   }
 
   writeFileSync(join(runDir, 'instance.json'), `${JSON.stringify(instance, null, 2)}\n`)
@@ -289,7 +400,8 @@ async function cmdStart(flags) {
     runId,
     pid: child.pid,
     gitHead,
-    baseUrl,
+    baseUrl: instance.baseUrl,
+    authMode: instance.authMode,
     runDir,
     dshHome,
     proofDir,
@@ -458,13 +570,13 @@ async function cmdStop(flags) {
 
   let stopped = false
   if (Number.isInteger(pid) && pid > 0 && isPidAlive(pid)) {
-    try { process.kill(-pid, 'SIGTERM') } catch { try { process.kill(pid, 'SIGTERM') } catch {} }
+    killProcessGroup(pid, 'SIGTERM')
     const deadline = Date.now() + 5000
     while (Date.now() < deadline && isPidAlive(pid)) {
       await sleep(100)
     }
     if (isPidAlive(pid)) {
-      try { process.kill(-pid, 'SIGKILL') } catch { try { process.kill(pid, 'SIGKILL') } catch {} }
+      killProcessGroup(pid, 'SIGKILL')
     }
     stopped = !isPidAlive(pid)
   } else {

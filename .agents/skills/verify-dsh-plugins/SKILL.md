@@ -28,12 +28,13 @@ node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs start \
 Pass `--plugins task-board,roles,...` to mount a custom subset of packages under `packages/<name>` (default: `task-board,roles,artifacts,prompt-shortcut,acp-workbench`). If you edited `packages/<name>/src/client*.js`, rebuild client bundles first with `node scripts/verify-changed.mjs --pkg <name>` (or `pnpm run build:clients`).
 
 What `start` does from an empty `DSH_HOME`:
-1. Seeds a fresh `verify` profile from the shipped `web` template (`dsh --profile verify --from-default-profile web --dump-config`).
-2. Links the requested local packages (`dsh plugin --profile verify add link:...`).
-3. Boots `dsh --profile verify --host 127.0.0.1 --port 0 --no-open` in a detached process group and waits for the `dsh web: http://127.0.0.1:<port>/?token=<token>` ready line.
-4. Exchanges `/?token=...` for the `HttpOnly` owner auth cookie (`303 See Other` + `Set-Cookie`).
-5. Polls every mounted plugin's state route until HTTP `200` and waits for its DSH-FS schema/projection files to appear.
-6. Writes instance metadata to `$RUN_DIR/instance.json` (`0600`) and prints a JSON summary (`pid`, `gitHead`, `baseUrl`, `runDir`, `dshHome`, `proofDir`, `plugins`).
+1. Seeds a fresh `verify` profile from the shipped `web` template (`dsh --profile verify --from-default-profile web --dump-config`) with isolated `DSH_HOME` and `DSH_AUTH_DIR` (`$DSH_HOME/auth`).
+2. When session authentication (`@deepseek-ai/dsh-host-authentication-session`, DSH 0.4.0-rc.1+) is active, provisions a disposable local user (`verify`) with an ephemeral per-run password via `dsh auth set-user --password-stdin --data-dir "$DSH_HOME/auth"`.
+3. Links the requested local packages (`dsh plugin --profile verify add link:...`).
+4. Boots `dsh --profile verify --host 127.0.0.1 --port 0 --no-open` in a detached process group and waits for the `dsh web: http://127.0.0.1:<port>` (or legacy `/?token=<token>`) ready line.
+5. Authenticates to obtain the `HttpOnly` owner session cookie: `POST /auth/login` (`Origin: <baseUrl>`, JSON `{ username, password }`) on session-auth hosts, or `GET /?token=...` (`303 See Other` + `Set-Cookie`) on legacy token-auth hosts.
+6. Polls every mounted plugin's state route until HTTP `200` and waits for its DSH-FS schema/projection files to appear.
+7. Writes instance metadata to `$RUN_DIR/instance.json` (`0600`, without persisting the plaintext password) and prints a JSON summary (`pid`, `gitHead`, `baseUrl`, `authMode`, `runDir`, `dshHome`, `proofDir`, `plugins`).
 
 ## Doctor
 
