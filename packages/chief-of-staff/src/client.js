@@ -131,6 +131,7 @@ window.__ModuleLoader__.load({
         sbTgl: 'Toggle Chief of Staff desks',
         rfGen: 'Generating receipt…',
         rfLd: 'Worker receipt',
+        dcLd: 'Dispatch context',
       },
       zh: {
         panel: '总控 AI',
@@ -240,6 +241,7 @@ window.__ModuleLoader__.load({
         sbTgl: '展开或折叠总控席位',
         rfGen: '正在生成回执…',
         rfLd: '工作回执',
+        dcLd: '派发上下文',
       },
     }
 
@@ -1677,6 +1679,243 @@ window.__ModuleLoader__.load({
           h('span', null, tr(props.streaming ? 'rfGen' : 'rfLd')))
         }
 
+        const COS_DC_NODE_ID = 'cos-dispatch-context'
+        const COS_DC_SHARED_HDR = '[Desk shared context]'
+        const COS_DC_BINDING_HDR = '[Task binding]'
+        const COS_DC_BINDING_GUIDES = [
+          'Verify the live session binding',
+          'This assignment is read-only',
+          'Respect the declared paths',
+          'If authorized to post a card receipt',
+          'End your final reply with one compact fenced',
+        ]
+
+        const readLineAt = (text, pos) => {
+          const nl = text.indexOf('\n', pos)
+          const end = nl === -1 ? text.length : nl
+          const raw = text.slice(pos, end)
+          return {
+            start: pos,
+            end,
+            next: nl === -1 ? text.length : nl + 1,
+            line: raw.endsWith('\r') ? raw.slice(0, -1) : raw,
+          }
+        }
+
+        const isLineHead = (text, idx) => idx === 0 || text.charCodeAt(idx - 1) === 10
+
+        const skipBlankLines = (text, pos) => {
+          let cur = pos
+          while (cur < text.length) {
+            const row = readLineAt(text, cur)
+            if (row.line.trim() !== '') return cur
+            if (row.next <= cur) return cur
+            cur = row.next
+          }
+          return cur
+        }
+
+        const parseDeskHeader = raw => {
+          const s = raw.trim()
+          const m = s.match(/^(.+?)\s+\(([^()]+)\)$/)
+          return m ? { deskName: m[1].trim(), deskId: m[2].trim() } : { deskName: s, deskId: '' }
+        }
+
+        const parseSharedSpan = (text, hdrPos) => {
+          if (!isLineHead(text, hdrPos)) return null
+          const head = readLineAt(text, hdrPos)
+          if (head.line !== COS_DC_SHARED_HDR) return null
+          let pos = head.next
+          let lastEnd = head.end
+          let hasDesk = false
+          let hasWiki = false
+          let inNotes = false
+          let expectNoteHint = false
+          let deskName = ''
+          let deskId = ''
+          let wikiCount = 0
+          let noteCount = 0
+          while (pos < text.length) {
+            const row = readLineAt(text, pos)
+            const ln = row.line
+            if (!ln) break
+            if (ln.startsWith('Desk: ')) {
+              hasDesk = true
+              inNotes = false
+              expectNoteHint = false
+              const parsedDesk = parseDeskHeader(ln.slice(6))
+              deskName = parsedDesk.deskName
+              deskId = parsedDesk.deskId
+            } else if (ln.startsWith('Shared Wiki (read-only reference): ') || ln.startsWith('Shared Wiki: ')) {
+              hasWiki = true
+              inNotes = false
+              expectNoteHint = false
+            } else if (ln.startsWith('Wiki pages: ')) {
+              inNotes = false
+              expectNoteHint = false
+              wikiCount = ln.slice(12).split(',').map(v => v.trim()).filter(Boolean).length
+            } else if (ln.startsWith('Recent sibling worker notes')) {
+              inNotes = true
+              expectNoteHint = false
+            } else if (inNotes && ln.startsWith('- ')) {
+              noteCount += 1
+            } else if (ln.startsWith('Writable worker note path: ')) {
+              inNotes = false
+              expectNoteHint = true
+            } else if (expectNoteHint && ln.startsWith('If you uncover reusable ')) {
+              expectNoteHint = false
+            } else if (ln.startsWith('Worker notes directory: ') || ln.startsWith('Execution target note: ')) {
+              inNotes = false
+              expectNoteHint = false
+            } else {
+              break
+            }
+            lastEnd = row.end
+            pos = row.next
+          }
+          if (!hasDesk && !hasWiki) return null
+          return { start: hdrPos, end: lastEnd, deskName, deskId, hasWiki, wikiCount, noteCount }
+        }
+
+        const parseBindingSpan = (text, hdrPos) => {
+          if (!isLineHead(text, hdrPos)) return null
+          const head = readLineAt(text, hdrPos)
+          if (head.line !== COS_DC_BINDING_HDR || head.next >= text.length) return null
+          const jsonRow = readLineAt(text, head.next)
+          const rawJson = jsonRow.line.trim()
+          if (!rawJson.startsWith('{') || !rawJson.endsWith('}')) return null
+          let obj = null
+          try { obj = JSON.parse(rawJson) } catch { return null }
+          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
+          if (!obj.boundTask && !obj.dispatchId && !obj.writeScope && !obj.grantTier) return null
+          let lastEnd = jsonRow.end
+          let pos = jsonRow.next
+          let guideCount = 0
+          while (pos < text.length && guideCount < 5) {
+            const row = readLineAt(text, pos)
+            if (!row.line || !COS_DC_BINDING_GUIDES.some(p => row.line.startsWith(p))) break
+            lastEnd = row.end
+            pos = row.next
+            guideCount += 1
+          }
+          const taskId = typeof obj.boundTask?.id === 'string' ? obj.boundTask.id.trim() : ''
+          const grantTier = typeof obj.grantTier === 'string' ? obj.grantTier.trim() : ''
+          const writeCount = Array.isArray(obj.writePaths) ? obj.writePaths.length : -1
+          return { start: hdrPos, end: lastEnd, taskId, grantTier, writeCount }
+        }
+
+        const findNextSpan = (text, from, marker, parser) => {
+          let idx = text.indexOf(marker, from)
+          while (idx !== -1) {
+            const found = parser(text, idx)
+            if (found) return found
+            idx = text.indexOf(marker, idx + marker.length)
+          }
+          return null
+        }
+
+        const resolveBlockStart = (text, hdrPos, from) => {
+          let rawStart = hdrPos
+          while (rawStart > 0) {
+            const prev = text.charCodeAt(rawStart - 1)
+            if (prev === 10 || prev === 13) rawStart -= 1
+            else break
+          }
+          return rawStart >= from ? rawStart : hdrPos
+        }
+
+        const matchCosDispatchContext = (text, from) => {
+          if (typeof text !== 'string' || from >= text.length) return null
+          const hasSharedMarker = text.indexOf(COS_DC_SHARED_HDR, from) !== -1
+          const hasBindingMarker = text.indexOf(COS_DC_BINDING_HDR, from) !== -1
+          if (!hasSharedMarker && !hasBindingMarker) return null
+          const shared = hasSharedMarker ? findNextSpan(text, from, COS_DC_SHARED_HDR, parseSharedSpan) : null
+          const binding = hasBindingMarker ? findNextSpan(text, from, COS_DC_BINDING_HDR, parseBindingSpan) : null
+          if (!shared && !binding) return null
+          const first = shared && (!binding || shared.start <= binding.start) ? shared : binding
+          let mergedShared = first === shared ? shared : null
+          let mergedBinding = first === binding ? binding : null
+          let end = first.end
+          const nextPos = skipBlankLines(text, end)
+          if (mergedShared && !mergedBinding && nextPos < text.length) {
+            const follow = parseBindingSpan(text, nextPos)
+            if (follow) {
+              mergedBinding = follow
+              end = follow.end
+            }
+          } else if (mergedBinding && !mergedShared && nextPos < text.length) {
+            const follow = parseSharedSpan(text, nextPos)
+            if (follow) {
+              mergedShared = follow
+              end = follow.end
+            }
+          }
+          const start = resolveBlockStart(text, first.start, from)
+          if (start < from || end <= start || end > text.length) return null
+          return {
+            start,
+            end,
+            data: {
+              hasShared: Boolean(mergedShared),
+              hasBinding: Boolean(mergedBinding),
+              leading: start === 0,
+              deskName: mergedShared?.deskName ?? '',
+              deskId: mergedShared?.deskId ?? '',
+              taskId: mergedBinding?.taskId ?? '',
+              grantTier: mergedBinding?.grantTier ?? '',
+              writeCount: mergedBinding ? mergedBinding.writeCount : -1,
+              hasWiki: Boolean(mergedShared?.hasWiki),
+              wikiCount: mergedShared?.wikiCount ?? 0,
+              noteCount: mergedShared?.noteCount ?? 0,
+            },
+          }
+        }
+
+        const COS_DISPATCH_CONTEXT_RULE = {
+          id: COS_DC_NODE_ID,
+          order: 40,
+          match(text, from) {
+            const matched = matchCosDispatchContext(text, from)
+            if (!matched) return undefined
+            return {
+              id: COS_DC_NODE_ID,
+              start: matched.start,
+              end: matched.end,
+              data: matched.data,
+            }
+          },
+        }
+
+        function CosDispatchContextSlot(props) {
+          const raw = typeof props?.raw === 'string' ? props.raw : ''
+          const data = props?.node?.data ?? null
+          const hasPayload = Boolean(raw || data)
+          const interactive = props?.interactive !== false
+          const views = useChatViews(hasPayload && interactive)
+          if (!hasPayload) return null
+          if (views?.CosDispatchContextBar) return h(views.CosDispatchContextBar, props)
+          const tr = props.t ?? t
+          const labelParts = [tr('dcLd')]
+          if (data?.taskId) labelParts.push(data.taskId)
+          else if (data?.deskName || data?.deskId) labelParts.push(data.deskName || data.deskId)
+          if (!interactive) {
+            if (data?.taskId && (data?.deskName || data?.deskId)) labelParts.push(data.deskName || data.deskId)
+            return h('span', {
+              className: 'cos-dc-inl',
+              'data-cos-dispatch-context': 'inline',
+            }, labelParts.join(' · '))
+          }
+          return h('span', {
+            className: 'cos-dc-ld',
+            'data-cos-dispatch-context': 'loading',
+            'data-leading': data?.leading ? '' : undefined,
+            'data-text-interaction-exclude': '',
+            'aria-busy': true,
+          },
+          isComp(IconCompass) ? h(IconCompass, { size: 12 }) : null,
+          h('span', null, labelParts.join(' · ')))
+        }
+
         let pageComp = null
         let pagePromise = null
         let offPageLocale = null
@@ -1799,6 +2038,17 @@ window.__ModuleLoader__.load({
           order: -20,
           locale: NS,
         }, CosReceiptFenceSlot)
+        regSlot('conversation.user.text.node', {
+          key: COS_DC_NODE_ID,
+          priority: 100,
+          locale: NS,
+          inject: sessionId => ({ sessionId }),
+        }, CosDispatchContextSlot)
+        ctx.inject(['uiConversation'], scope => {
+          if (typeof scope.uiConversation?.userText?.register !== 'function') return
+          const off = scope.uiConversation.userText.register(COS_DISPATCH_CONTEXT_RULE)
+          scope.effect(() => () => { off?.() })
+        })
         if (typeof ctx.slots.entries === 'function'
           && typeof ctx.slots.entriesOfSlot === 'function'
           && typeof ctx.slots.subscribe === 'function') {
@@ -1903,7 +2153,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.cos-bd,.cos-dk,.cos-ha-lt,.cos-pg-ld,.cos-rf-ld{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd{display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-ha-lt{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht-lt{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn-lt{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:8px;height:8px}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:8px;padding:0}.cos-dk-l:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}.cos-sb-h,.cos-sb-r{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box}.cos-sb-h{height:26px;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-r{height:32px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}.cos-sb-r.is-ps{opacity:.72}.cos-sb-h:focus-visible,.cos-sb-r:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht,.cos-sb-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-sb-m{flex:none;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.cos-sb-c{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-secondary)}.cos-sb-c.is-al{color:var(--dsw-alias-state-warn-primary)}.cos-sb-p,.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.cos-sb-l{display:flex;flex-direction:column;gap:1px}@media (hover:hover){.cos-sb-h:hover,.cos-sb-r:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:32px}.cos-sb-r{min-height:36px}}.cos-qr-f{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}.cos-rf-ld{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 10px;margin:6px 0 2px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c3);font-size:12px;line-height:18px}`,
+        text: () => `.cos-bd,.cos-dk,.cos-ha-lt,.cos-pg-ld,.cos-rf-ld,.cos-dc-ld,.cos-dc-inl{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd{display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-ha-lt{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht-lt{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn-lt{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:8px;height:8px}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:8px;padding:0}.cos-dk-l:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px}.cos-sb-h,.cos-sb-r{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box}.cos-sb-h{height:26px;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-r{height:32px;color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}.cos-sb-r.is-ps{opacity:.72}.cos-sb-h:focus-visible,.cos-sb-r:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht,.cos-sb-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-ic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary))}.cos-sb-m{flex:none;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.cos-sb-c{display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-secondary)}.cos-sb-c.is-al{color:var(--dsw-alias-state-warn-primary)}.cos-sb-p,.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.cos-sb-l{display:flex;flex-direction:column;gap:1px}@media (hover:hover){.cos-sb-h:hover,.cos-sb-r:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:32px}.cos-sb-r{min-height:36px}}.cos-qr-f{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}.cos-rf-ld{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 10px;margin:6px 0 2px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c3);font-size:12px;line-height:18px}.cos-dc-ld{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;min-height:32px;padding:5px 10px;margin:8px 0 0;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c3);font-size:12px;line-height:18px;white-space:normal;word-break:normal}.cos-dc-ld[data-leading]{margin-top:0}.cos-dc-inl{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:0 6px;border-radius:var(--rx);border:.5px solid var(--b1);background:var(--bg1);color:var(--c2);font-size:11.5px;line-height:18px;vertical-align:baseline;white-space:nowrap}`,
       },
     },
   }),
