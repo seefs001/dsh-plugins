@@ -208,7 +208,7 @@ export function createCodemodeToolDefinition(options = {}) {
       const prepared = tool.prepareLoadout(loadout)
       if (!prepared.descriptions) return prepared
       const descriptions = { ...prepared.descriptions }
-      if (Object.hasOwn(descriptions, 'codemode')) {
+      if (Object.hasOwn(descriptions, 'codemode') || loadout?.declared?.some(candidate => candidate?.name === 'codemode')) {
         descriptions.codemode = desc
       }
       for (const candidate of loadout?.callable ?? []) {

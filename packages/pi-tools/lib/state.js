@@ -6,6 +6,10 @@ export const emptyState = () => ({ store: {}, loaded: [] })
 
 export function codemodeSession(session, store) {
   return {
+    getSessionId: () => (typeof session?.id === 'string'
+      ? session.id
+      : (typeof session?.sessionId === 'string' ? session.sessionId : '')),
+    getSessionFile: () => undefined,
     getBranch: () => [{ type: 'custom', customType: 'codemode-store', data: { set: store, delete: [] } }],
     appendEntry(_type, writes) {
       if (session) appendPluginRecord(session, STORE_RECORD, { version: 1, kind: 'store', writes })

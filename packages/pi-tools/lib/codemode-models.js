@@ -507,12 +507,25 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
     const answers = normalizeClassifierAnswers(context.questions, parsed.answers ?? parsed)
     const rawIn = rawUsage?.inputTokens ?? rawUsage?.input
     const rawOut = rawUsage?.outputTokens ?? rawUsage?.output
+    const rawCacheRead = rawUsage?.cacheReadTokens ?? rawUsage?.cacheRead
+    const rawCacheWrite = rawUsage?.cacheWriteTokens ?? rawUsage?.cacheWrite
     const rawTotal = rawUsage?.totalTokens
     const inputTok = typeof rawIn === 'number' && Number.isFinite(rawIn) ? rawIn : 0
     const outputTok = typeof rawOut === 'number' && Number.isFinite(rawOut) ? rawOut : 0
-    const totalTok = typeof rawTotal === 'number' && Number.isFinite(rawTotal) ? rawTotal : inputTok + outputTok
+    const cacheReadTok = typeof rawCacheRead === 'number' && Number.isFinite(rawCacheRead) ? rawCacheRead : 0
+    const cacheWriteTok = typeof rawCacheWrite === 'number' && Number.isFinite(rawCacheWrite) ? rawCacheWrite : 0
+    const totalTok = typeof rawTotal === 'number' && Number.isFinite(rawTotal)
+      ? rawTotal
+      : inputTok + outputTok + cacheReadTok + cacheWriteTok
     const usage = totalTok > 0
-      ? { input: inputTok, output: outputTok, totalTokens: totalTok, cost: { total: 0 } }
+      ? {
+          input: inputTok,
+          output: outputTok,
+          cacheRead: cacheReadTok,
+          cacheWrite: cacheWriteTok,
+          totalTokens: totalTok,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        }
       : undefined
 
     return {
