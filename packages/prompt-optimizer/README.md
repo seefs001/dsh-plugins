@@ -20,10 +20,10 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/pr
   - 若优化期间下方草稿发生了改动，插件会提示确认或改用「改为追加」，防止覆盖新输入内容。
 - **只读工具 + Skill 多轮代理循环**：
   - 开启「工具与技能」（`Poteto`、`深度锐化` 及绑定 Skill 的自定义模式默认开启，`清晰表达` 默认纯文本速改，审阅卡片顶栏可一键切换）后，优化器会在侧通道运行多轮只读代理循环，内置 `skill`、`list_skills`、`read_file`、`list_dir`、`search_files` 五个只读工具（严格限定工作区与已加载 Skill 目录，拒绝敏感路径，绝不写文件或执行命令）。
-  - **Poteto（默认）**：以真实 `<skill_content name="poteto-help">` 形式注入本机 `poteto-help`，让模型按其真实流程读取 `references/prompting.md`、`references/recipes.md`、`docs/harness/dsh.md`，检索项目里的 `verify-*` 等技能、加载拟推荐的目标 Skill，并检索工作区代码把真实文件路径与验收命令落进优化后的提示词；未安装时自动回退内置规则。
+  - **Poteto（默认）**：以真实 `<skill_content name="poteto-help">` 形式注入本机 `poteto-help`，同时预加载 `references/prompting.md`、`references/recipes.md` 与当前环境/项目验证技能状态（`~/.dsh/pstack-models.md`、`verify-*` 及形式化验证技能），让模型直接按 `/poteto-help` 的真实口径选出应使用的 `/skill`（如 `/poteto-mode`、`/verify-*`、`/how` + `/why`、`/interrogate`、`/architect` 等）写进可发送的优化正文，并在卡片中明确列出每个推荐 Skill 及其选用理由；未安装时自动回退内置规则。
   - **深度锐化**：以真实 `<skill_content name="sharpen">` 注入并可查阅工作区一手源码，让任务更深入而不是盲目做大。
   - **工具轨迹展示**：优化过程中实时显示每一步工具与 Skill 调用，完成后自动折叠为单行摘要，点击可展开核对。
-  - **结构化建议胶囊**：推荐搭配的 `/skill` 前缀（如 `/poteto-mode`）与可选缺失验收项以独立胶囊展示在正文下方，点击才拼入正文，不把解释话术混入提示词。
+  - **推荐 Skills 与缺失补充**：推荐使用的 `/skill` 列表及其理由直接展示在正文下方（已写入正文的标记为激活态，点击可一键切换或插入/替换），可选缺失验收项以胶囊展示，不把解释话术混入提示词正文。
 - **自定义模式与专用模型**：在 DSH 设置 ->「提示词优化」或输入框右侧模式菜单中，可设置默认模式、开关「默认参考最近几轮对话」、单独指定更快的优化模型，或新建绑定任意本机 Skill / 自定义指令的模式。
 
 ## 原版与扩展版兼容

@@ -93,6 +93,8 @@ window.__ModuleLoader__.load({
       undoAction: 'Undo to original',
       undoMenu: 'Undo last optimization',
       suggestedPrefix: 'Suggested skill',
+      recommendedSkillsLabel: 'Recommended skills',
+      skillRoleAlternative: 'Alternative',
       missingLabel: 'Optional additions',
       addedTag: 'Added',
       openSettings: 'Modes & model settings…',
@@ -171,6 +173,8 @@ window.__ModuleLoader__.load({
       undoAction: '撤销恢复原文',
       undoMenu: '撤销上次优化',
       suggestedPrefix: '建议搭配',
+      recommendedSkillsLabel: '推荐 Skills',
+      skillRoleAlternative: '可选替代',
       missingLabel: '可点选补充',
       addedTag: '已添加',
       openSettings: '配置模式与模型…',
@@ -239,12 +243,42 @@ window.__ModuleLoader__.load({
       return new RegExp(`^\\s*${escapeRegExp(skill)}(?=\\s|$)`).test(String(text ?? ''))
     }
 
+    function hasSkillMention(text, skill) {
+      if (!skill) return false
+      return new RegExp(`(?:^|[^a-zA-Z0-9_./-])${escapeRegExp(skill)}(?![a-zA-Z0-9:_-])`).test(String(text ?? ''))
+    }
+
     function toggleSkillPrefix(text, skill) {
       const current = String(text ?? '')
       if (!skill) return current
       const re = new RegExp(`^\\s*${escapeRegExp(skill)}(?:[ \\t]+|\\r?\\n)?`)
       if (re.test(current)) return current.replace(re, '')
       return `${skill} ${current.trimStart()}`
+    }
+
+    function toggleSkillInText(text, skill, role) {
+      const current = String(text ?? '')
+      if (!skill) return current
+      if (hasSkillPrefix(current, skill)) return toggleSkillPrefix(current, skill)
+      if (hasSkillMention(current, skill)) {
+        const inlineRe = new RegExp(`(^|[^a-zA-Z0-9_./-])${escapeRegExp(skill)}(?![a-zA-Z0-9:_-])`)
+        return current
+          .replace(inlineRe, (_, lead) => lead)
+          .replace(/[ \t]{2,}/g, ' ')
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim()
+      }
+      const trimmed = current.trimStart()
+      const leadingCmdRe = /^(\/[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63})(?=\s|$)/
+      if (role === 'alternative' && leadingCmdRe.test(trimmed)) {
+        return trimmed.replace(leadingCmdRe, skill)
+      }
+      if (role === 'primary' || !leadingCmdRe.test(trimmed)) {
+        return trimmed ? `${skill} ${trimmed}` : skill
+      }
+      const endTrimmed = current.trimEnd()
+      return endTrimmed.includes('\n') ? `${endTrimmed}\n${skill}` : `${endTrimmed} ${skill}`
     }
 
     async function copyText(text) {
@@ -1139,9 +1173,11 @@ window.__ModuleLoader__.load({
           const failed = snap.phase === 'error'
           const currentText = streaming ? snap.streamPreview : snap.editedText
           const hasText = Boolean(currentText && currentText.trim())
-          const suggestedSkill = snap.result?.suggestedSkill || ''
-          const suggestedReason = snap.result?.suggestedSkillReason || ''
-          const skillApplied = Boolean(suggestedSkill && hasSkillPrefix(snap.editedText, suggestedSkill))
+          const recommendedSkills = Array.isArray(snap.result?.recommendedSkills) && snap.result.recommendedSkills.length > 0
+            ? snap.result.recommendedSkills
+            : (snap.result?.suggestedSkill
+              ? [{ name: snap.result.suggestedSkill, reason: snap.result.suggestedSkillReason || '', role: 'primary' }]
+              : [])
           const missingChecks = Array.isArray(snap.result?.missingChecks) ? snap.result.missingChecks : []
           const summary = snap.result?.summary || ''
           const routeText = snap.meta?.route?.model ? snap.meta.route.model : ''
@@ -1417,25 +1453,37 @@ window.__ModuleLoader__.load({
                   }))
             : null,
 
-          !streaming && (suggestedSkill || missingChecks.length > 0 || summary)
+          !streaming && (recommendedSkills.length > 0 || missingChecks.length > 0 || summary)
             ? h('div', { className: 'po-meta-strip' },
-              suggestedSkill || missingChecks.length > 0
-                ? h('div', { className: 'po-chips' },
-                  suggestedSkill
-                    ? renderTip(suggestedReason || t('suggestedPrefix'),
-                      h('button', {
-                        type: 'button',
-                        className: skillApplied ? 'po-chip po-chip-active' : 'po-chip po-chip-skill',
-                        'aria-pressed': skillApplied,
-                        onClick: () => {
-                          store.patchSession(sessionId, {
-                            editedText: toggleSkillPrefix(snap.editedText, suggestedSkill),
-                          })
+              recommendedSkills.length > 0
+                ? h('div', { className: 'po-skill-guide', 'aria-label': t('recommendedSkillsLabel') },
+                  h('span', { className: 'po-skill-heading' }, t('recommendedSkillsLabel')),
+                  h('div', { className: 'po-skill-list' },
+                    recommendedSkills.map((item, idx) => {
+                      const active = hasSkillMention(snap.editedText, item.name)
+                      const role = item.role || (idx === 0 ? 'primary' : 'companion')
+                      const reasonText = item.reason
+                        ? (role === 'alternative' ? `${t('skillRoleAlternative')} · ${item.reason}` : item.reason)
+                        : (role === 'alternative' ? t('skillRoleAlternative') : '')
+                      return h('div', { key: item.name, className: 'po-skill-row' },
+                        h('button', {
+                          type: 'button',
+                          className: active ? 'po-chip po-chip-active po-skill-chip' : 'po-chip po-chip-skill po-skill-chip',
+                          'aria-pressed': active,
+                          onClick: () => {
+                            store.patchSession(sessionId, {
+                              editedText: toggleSkillInText(snap.editedText, item.name, role),
+                              showDiff: false,
+                            })
+                          },
                         },
-                      },
-                      renderIcon(skillApplied ? IconCheckOutlineRegular : IconPlusOutlineRegular, 12),
-                      h('span', { className: 'po-chip-text' }, suggestedSkill)))
-                    : null,
+                        renderIcon(active ? IconCheckOutlineRegular : IconPlusOutlineRegular, 12),
+                        h('span', { className: 'po-chip-text' }, item.name)),
+                        reasonText ? h('span', { className: 'po-skill-reason' }, reasonText) : null)
+                    })))
+                : null,
+              missingChecks.length > 0
+                ? h('div', { className: 'po-chips' },
                   missingChecks.map((item, idx) => {
                     const added = Boolean(snap.addedChecks[idx])
                     return renderTip(item.insertText,
@@ -1666,6 +1714,12 @@ window.__ModuleLoader__.load({
 .po-diff-wrap{max-height:240px;overflow-y:auto;overscroll-behavior:contain}
 .po-meta-strip{flex:none;display:flex;flex-direction:column;gap:6px;padding:7px 12px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,transparent) 55%,transparent)}
 .po-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.po-skill-guide{display:flex;flex-direction:column;gap:5px}
+.po-skill-heading{font-size:11px;line-height:14px;font-weight:500;color:var(--dsw-alias-label-tertiary)}
+.po-skill-list{display:flex;flex-direction:column;gap:5px}
+.po-skill-row{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;min-width:0}
+.po-skill-chip{flex:none}
+.po-skill-reason{min-width:0;flex:1 1 180px;padding-top:3px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .po-chip{display:inline-flex;align-items:center;gap:4px;height:24px;max-width:100%;padding:0 9px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;cursor:pointer;min-width:0;overflow:hidden}
 .po-chip svg{flex:none}
 .po-chip-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

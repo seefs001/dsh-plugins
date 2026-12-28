@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
@@ -165,6 +165,41 @@ export function routeFromEvents(events) {
     }
   }
   return null
+}
+
+function isProjectSkillSummary(item, cwd) {
+  if (!item || typeof item !== 'object') return false
+  if (item.source === 'project-dsh' || item.source === 'project-agents') return true
+  return Boolean(cwd && typeof item.path === 'string' && item.path && isWithinDir(cwd, item.path))
+}
+
+function deriveProjectSkillState(availableSkills) {
+  const projectVerifySkills = []
+  const projectFormalSkills = []
+  for (const item of availableSkills ?? []) {
+    if (!item?.isProject || typeof item.name !== 'string') continue
+    const lower = item.name.toLowerCase()
+    const descLower = String(item.description ?? '').toLowerCase()
+    const isFormal = lower.includes('formal') || lower.includes('tla') || lower.includes('lean') || descLower.includes('formal') || descLower.includes('tla+')
+    if (isFormal) {
+      projectFormalSkills.push(item.name)
+    } else if (lower.startsWith('verify-') || lower.includes('verification')) {
+      projectVerifySkills.push(item.name)
+    }
+  }
+  return { projectVerifySkills, projectFormalSkills }
+}
+
+async function detectPstackEnvState(availableSkills) {
+  let hasPstackModels = false
+  try {
+    await access(join(getDshHomeDir(), 'pstack-models.md'))
+    hasPstackModels = true
+  } catch {}
+  return {
+    hasPstackModels,
+    ...deriveProjectSkillState(availableSkills),
+  }
 }
 
 function hasPersistedFields(obj) {
@@ -369,6 +404,8 @@ export class PromptOptimizerService {
       .map(item => ({
         name: item.name,
         description: typeof item.description === 'string' ? item.description.trim().slice(0, 140) : '',
+        source: typeof item.source === 'string' ? item.source : '',
+        isProject: isProjectSkillSummary(item, cwd),
       }))
       .toSorted((a, b) => a.name.localeCompare(b.name))
   }
@@ -380,9 +417,10 @@ export class PromptOptimizerService {
     return Array.isArray(result) ? result : []
   }
 
-  async loadSkillBundleInScope(registry, cwd, scope, skillName, extraRefRel, signal) {
+  async loadSkillBundleInScope(registry, cwd, scope, skillName, extraRefRel, signal, extraRefRels = []) {
+    const emptyBundle = { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', extraReferences: [], loadedName: null }
     if (!skillName || !registry || typeof registry.get !== 'function') {
-      return { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
+      return emptyBundle
     }
     const getSignal = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(SKILL_TIMEOUT_MS)])
@@ -393,22 +431,35 @@ export class PromptOptimizerService {
       signal: getSignal,
     })
     if (!skill || typeof skill.content !== 'string' || !skill.content.trim()) {
-      return { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
+      return emptyBundle
     }
-    let extraReference = ''
-    if (extraRefRel) {
+    const relTargets = []
+    for (const rel of [extraRefRel, ...(Array.isArray(extraRefRels) ? extraRefRels : [])]) {
+      if (typeof rel === 'string' && rel.trim() && !relTargets.includes(rel.trim())) {
+        relTargets.push(rel.trim())
+      }
+    }
+    const extraReferences = []
+    if (relTargets.length > 0) {
       const baseDir = skill.resourceBase?.kind === 'directory' && typeof skill.resourceBase.path === 'string'
         ? skill.resourceBase.path
         : (typeof skill.path === 'string' && skill.path ? dirname(skill.path) : '')
       if (baseDir) {
         try {
-          const [realBase, realRef] = await Promise.all([
-            realpath(resolve(baseDir)),
-            realpath(resolve(baseDir, extraRefRel)),
-          ])
-          if (isWithinDir(realBase, realRef)) {
-            const rawRef = await readFile(realRef, 'utf8')
-            extraReference = rawRef.slice(0, MAX_REF_BYTES).trim()
+          const realBase = await realpath(resolve(baseDir))
+          const loadedRefs = await Promise.all(relTargets.map(async rel => {
+            try {
+              const realRef = await realpath(resolve(baseDir, rel))
+              if (!isWithinDir(realBase, realRef)) return null
+              const rawRef = await readFile(realRef, 'utf8')
+              const content = rawRef.slice(0, MAX_REF_BYTES).trim()
+              return content ? { rel, content } : null
+            } catch {
+              return null
+            }
+          }))
+          for (const item of loadedRefs) {
+            if (item) extraReferences.push(item)
           }
         } catch {}
       }
@@ -417,17 +468,19 @@ export class PromptOptimizerService {
       skill,
       invokedSkillBlock: formatSkillBlock(skill),
       skillContent: skill.content.trim(),
-      extraReference,
+      extraReference: extraReferences[0]?.content ?? '',
+      extraReferences,
       loadedName: skill.name || skillName,
     }
   }
 
-  async loadSkillBundle(skillName, extraRefRel, sessionId, signal, cachedMeta = null) {
-    if (!skillName) return { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
+  async loadSkillBundle(skillName, extraRefRel, sessionId, signal, cachedMeta = null, extraRefRels = []) {
+    const emptyBundle = { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', extraReferences: [], loadedName: null }
+    if (!skillName) return emptyBundle
     const bundle = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
-      return this.loadSkillBundleInScope(registry, cwd, scope, skillName, extraRefRel, signal)
+      return this.loadSkillBundleInScope(registry, cwd, scope, skillName, extraRefRel, signal, extraRefRels)
     }, cachedMeta).catch(() => null)
-    return bundle ?? { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }
+    return bundle ?? emptyBundle
   }
 
   async resolveRoute(sessionId, signal, cachedMeta = null, cachedSnap = null) {
@@ -632,17 +685,18 @@ export class PromptOptimizerService {
     }
 
     const loadSkillsInOneScope = async () => {
+      const emptySkillBundle = { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', extraReferences: [], loadedName: null }
       if (!mode.skillName && !mode.routeSkills) {
         return {
-          skillBundle: { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null },
+          skillBundle: emptySkillBundle,
           availableSkills: [],
         }
       }
       const res = await this.withSkillScope(sessionId, async (registry, { cwd, scope }) => {
         const [skillBundle, availableSkills] = await Promise.all([
           mode.skillName
-            ? this.loadSkillBundleInScope(registry, cwd, scope, mode.skillName, mode.extraRefRel, llmSignal)
-            : Promise.resolve({ skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null }),
+            ? this.loadSkillBundleInScope(registry, cwd, scope, mode.skillName, mode.extraRefRel, llmSignal, mode.extraRefRels)
+            : Promise.resolve(emptySkillBundle),
           mode.routeSkills
             ? this.listAvailableSkillsInScope(registry, cwd, scope, llmSignal)
             : Promise.resolve([]),
@@ -650,7 +704,7 @@ export class PromptOptimizerService {
         return { skillBundle, availableSkills }
       }, sessionMeta).catch(() => null)
       return res ?? {
-        skillBundle: { skill: null, invokedSkillBlock: '', skillContent: '', extraReference: '', loadedName: null },
+        skillBundle: emptySkillBundle,
         availableSkills: [],
       }
     }
@@ -664,6 +718,7 @@ export class PromptOptimizerService {
       this.extractContext(sessionId, includeContext, sessionMeta, coldSnap),
     ])
     const { skillBundle, availableSkills } = skillData
+    const envState = mode.routeSkills ? await detectPstackEnvState(availableSkills) : null
 
     llmSignal.throwIfAborted()
 
@@ -697,14 +752,16 @@ export class PromptOptimizerService {
     const toolTrace = []
     if (skillBundle.loadedName) {
       const preloadId = 'preload-skill'
-      const extraName = skillBundle.extraReference && mode.extraRefRel ? basename(mode.extraRefRel) : ''
+      const loadedRefs = Array.isArray(skillBundle.extraReferences) && skillBundle.extraReferences.length > 0
+        ? skillBundle.extraReferences.map(ref => basename(ref.rel)).join(', ')
+        : (skillBundle.extraReference && mode.extraRefRel ? basename(mode.extraRefRel) : '')
       const entry = {
         id: preloadId,
         name: 'skill',
         detail: `/${skillBundle.loadedName}`,
         ok: true,
-        summary: extraName ? `+ ${extraName}` : '',
-        meta: { kind: 'skill', extraRef: extraName },
+        summary: loadedRefs ? `+ ${loadedRefs}` : '',
+        meta: { kind: 'skill', extraRef: loadedRefs },
       }
       toolTrace.push(entry)
       emit({ type: 'tool-start', id: preloadId, name: 'skill', detail: entry.detail })
@@ -716,7 +773,9 @@ export class PromptOptimizerService {
       invokedSkillBlock: skillBundle.invokedSkillBlock,
       skillContent: skillBundle.skillContent,
       extraReference: skillBundle.extraReference,
+      extraReferences: skillBundle.extraReferences,
       availableSkills,
+      envState,
       draft,
       selectionOnly,
       contextTurns: contextData.turns,
@@ -739,7 +798,7 @@ export class PromptOptimizerService {
           system: built.system,
           messages,
           ...(allowToolsThisStep ? { tools: OPTIMIZER_TOOL_SCHEMAS } : {}),
-          maxTokens: 2048,
+          maxTokens: 4096,
           purpose: 'prompt-optimizer',
         },
         llmSignal,

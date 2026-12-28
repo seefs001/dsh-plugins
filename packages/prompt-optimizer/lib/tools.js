@@ -548,20 +548,42 @@ export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initial
         })
         return Array.isArray(list) ? list : []
       }).catch(() => [])
-      const filtered = items
-        .filter(item => item && typeof item.name === 'string' && item.name && item.invocation?.userInvocable !== false)
-        .filter(item => {
-          if (!q) return true
-          return `${item.name} ${item.description ?? ''}`.toLowerCase().includes(q)
-        })
-        .toSorted((a, b) => a.name.localeCompare(b.name))
-      const lines = filtered.slice(0, 80).map(item =>
-        `- /${item.name}${item.description ? `: ${String(item.description).trim().slice(0, 140)}` : ''}`,
+      const userInvocable = items.filter(
+        item => item && typeof item.name === 'string' && item.name && item.invocation?.userInvocable !== false,
       )
+      const isProj = item =>
+        item.source === 'project-dsh'
+        || item.source === 'project-agents'
+        || Boolean(cwd && typeof item.path === 'string' && item.path && isWithinDir(cwd, item.path))
+      let omittedPrinciples = 0
+      const filtered = userInvocable
+        .filter(item => {
+          if (q) return `${item.name} ${item.description ?? ''}`.toLowerCase().includes(q)
+          if (item.name.startsWith('principle-')) {
+            omittedPrinciples += 1
+            return false
+          }
+          return true
+        })
+        .toSorted((a, b) => {
+          const ap = isProj(a) ? 0 : 1
+          const bp = isProj(b) ? 0 : 1
+          if (ap !== bp) return ap - bp
+          return a.name.localeCompare(b.name)
+        })
+      const lines = filtered.slice(0, 200).map(item => {
+        const tag = isProj(item) ? ' [project]' : ''
+        const desc = item.description ? `: ${String(item.description).trim().slice(0, 120)}` : ''
+        return `- /${item.name}${tag}${desc}`
+      })
+      if (!q && omittedPrinciples > 0) {
+        lines.push(`- Plus ${omittedPrinciples} /principle-* skills (call list_skills(query="principle") to list them).`)
+      }
+      const totalCount = q ? filtered.length : (filtered.length + omittedPrinciples)
       const text = lines.length > 0
-        ? `Found ${filtered.length} skills${filtered.length > 80 ? ' (showing first 80)' : ''}:\n${lines.join('\n')}`
+        ? `Found ${filtered.length} skills${omittedPrinciples > 0 ? ` (+ ${omittedPrinciples} /principle-* skills)` : ''}${filtered.length > 200 ? ' (showing first 200)' : ''}:\n${lines.join('\n')}`
         : 'No matching skills found.'
-      return { isError: false, text, summary: `${filtered.length} skills`, meta: { kind: 'skills', count: filtered.length } }
+      return { isError: false, text, summary: `${totalCount} skills`, meta: { kind: 'skills', count: totalCount } }
     }
 
     if (name === 'read_file') {
