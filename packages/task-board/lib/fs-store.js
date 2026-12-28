@@ -188,6 +188,7 @@ function makeId(prefix, existing = null) {
 }
 
 function stripYamlComment(raw) {
+  if (raw.indexOf('#') === -1) return raw.trimEnd()
   let quote = ''
   let escaped = false
   for (let i = 0; i < raw.length; i += 1) {
@@ -423,15 +424,21 @@ function parseFlow(raw, lineNo) {
 
 function parseScalar(raw, lineNo) {
   const s = raw.trim()
-  if (!s || s === 'null' || s === 'Null' || s === 'NULL' || s === '~') return null
-  if (s === 'true' || s === 'True' || s === 'TRUE') return true
-  if (s === 'false' || s === 'False' || s === 'FALSE') return false
-  if (s.startsWith('"')) return parseDoubleQuoted(s, lineNo)
-  if (s.startsWith("'")) return parseSingleQuoted(s, lineNo)
-  if (s.startsWith('[') || s.startsWith('{')) return parseFlow(s, lineNo)
-  if (NUMBER_RE.test(s)) {
-    const n = Number(s)
-    if (Number.isFinite(n)) return n
+  if (!s) return null
+  const c0 = s.charCodeAt(0)
+  if (c0 === 34) return parseDoubleQuoted(s, lineNo)
+  if (c0 === 39) return parseSingleQuoted(s, lineNo)
+  if (c0 === 91 || c0 === 123) return parseFlow(s, lineNo)
+  if (s.length <= 5) {
+    if (s === 'null' || s === 'Null' || s === 'NULL' || s === '~') return null
+    if (s === 'true' || s === 'True' || s === 'TRUE') return true
+    if (s === 'false' || s === 'False' || s === 'FALSE') return false
+  }
+  if ((c0 >= 48 && c0 <= 57) || c0 === 45) {
+    if (NUMBER_RE.test(s)) {
+      const n = Number(s)
+      if (Number.isFinite(n)) return n
+    }
   }
   return s
 }
@@ -527,28 +534,110 @@ function parseBlockScalar(rawLines, startIdx, header, parentIndent) {
   return { value, nextIdx: idx }
 }
 
+function matchYamlKey(text) {
+  const len = text.length
+  if (len === 0) return null
+  const c0 = text.charCodeAt(0)
+  if (c0 === 34 || c0 === 39) {
+    const m = YAML_KEY_RE.exec(text)
+    return m ? { rawKey: m[1], rest: m[2] ?? '', quoted: true } : null
+  }
+  let i = 0
+  while (i < len) {
+    const c = text.charCodeAt(i)
+    if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 || c === 46 || c === 45) {
+      i += 1
+    } else {
+      break
+    }
+  }
+  if (i === 0) return null
+  const keyEnd = i
+  while (i < len && (text.charCodeAt(i) === 32 || text.charCodeAt(i) === 9)) i += 1
+  if (i >= len) return null
+  const cc = text.charCodeAt(i)
+  if (cc !== 58) {
+    if (cc < 32 || cc > 127) {
+      const m = YAML_KEY_RE.exec(text)
+      return m ? { rawKey: m[1], rest: m[2] ?? '', quoted: false } : null
+    }
+    return null
+  }
+  const nextIdx = i + 1
+  if (nextIdx === len) {
+    return { rawKey: text.slice(0, keyEnd), rest: '', quoted: false }
+  }
+  const nc = text.charCodeAt(nextIdx)
+  if (nc === 32 || nc === 9) {
+    let restStart = nextIdx + 1
+    while (restStart < len && (text.charCodeAt(restStart) === 32 || text.charCodeAt(restStart) === 9)) restStart += 1
+    if (restStart < len) {
+      const rc = text.charCodeAt(restStart)
+      if (rc < 32 || rc > 127) {
+        const m = YAML_KEY_RE.exec(text)
+        return m ? { rawKey: m[1], rest: m[2] ?? '', quoted: false } : null
+      }
+      return { rawKey: text.slice(0, keyEnd), rest: text.slice(restStart), quoted: false }
+    }
+    return { rawKey: text.slice(0, keyEnd), rest: '', quoted: false }
+  }
+  if (nc < 32 || nc > 127) {
+    const m = YAML_KEY_RE.exec(text)
+    return m ? { rawKey: m[1], rest: m[2] ?? '', quoted: false } : null
+  }
+  return null
+}
+
+const BLOCK_SCALAR_HEADER_RE = /^[|>][+-]?\d*$/
+
 export function parseYaml(source, fieldLines = null) {
-  const normalized = String(source ?? '').replace(/\r\n?/g, '\n')
+  const rawStr = String(source ?? '')
+  const normalized = rawStr.indexOf('\r') === -1 ? rawStr : rawStr.replace(/\r\n?/g, '\n')
   const rawLines = normalized.split('\n')
+  const lineCount = rawLines.length
+  const infoCache = []
+  infoCache.length = lineCount
 
   const isBlankOrComment = idx => {
     const raw = rawLines[idx]
-    if (/^\s*$/.test(raw)) return true
-    return raw.trimStart().startsWith('#')
+    const len = raw.length
+    let i = 0
+    while (i < len) {
+      const c = raw.charCodeAt(i)
+      if (c === 32 || c === 9) {
+        i += 1
+      } else if (c === 35) {
+        return true
+      } else if (c > 32 && c < 128) {
+        return false
+      } else {
+        const trimmed = raw.trimStart()
+        return trimmed.length === 0 || trimmed.charCodeAt(0) === 35
+      }
+    }
+    return true
   }
 
   const lineInfo = idx => {
+    const cached = infoCache[idx]
+    if (cached !== undefined) return cached
     const raw = rawLines[idx]
-    const ws = raw.match(/^[ \t]*/)[0]
-    if (ws.includes('\t')) {
-      throw new YamlParseError('Tabs are not allowed in YAML indentation', idx + 1)
+    const len = raw.length
+    let indent = 0
+    while (indent < len) {
+      const c = raw.charCodeAt(indent)
+      if (c === 32) indent += 1
+      else if (c === 9) throw new YamlParseError('Tabs are not allowed in YAML indentation', idx + 1)
+      else break
     }
-    const stripped = stripYamlComment(raw.slice(ws.length))
-    return { lineNo: idx + 1, indent: ws.length, text: stripped }
+    const body = indent === 0 ? raw : raw.slice(indent)
+    const info = { lineNo: idx + 1, indent, text: stripYamlComment(body) }
+    infoCache[idx] = info
+    return info
   }
 
   const skipEmpty = idx => {
-    while (idx < rawLines.length && isBlankOrComment(idx)) idx += 1
+    while (idx < lineCount && isBlankOrComment(idx)) idx += 1
     return idx
   }
 
@@ -579,10 +668,11 @@ export function parseYaml(source, fieldLines = null) {
       }
       return { value: null, nextIdx: childIdx }
     }
-    if (/^[|>][+-]?\d*$/.test(trimmed)) {
+    const c0 = trimmed.charCodeAt(0)
+    if ((c0 === 124 || c0 === 62) && BLOCK_SCALAR_HEADER_RE.test(trimmed)) {
       return parseBlockScalar(rawLines, nextIdx, trimmed, parentIndent)
     }
-    if ((trimmed.startsWith('[') || trimmed.startsWith('{')) && flowBalanceDelta(trimmed) > 0) {
+    if ((c0 === 91 || c0 === 123) && flowBalanceDelta(trimmed) > 0) {
       return collectFlowText(trimmed, nextIdx, lineNo)
     }
     return { value: parseScalar(trimmed, lineNo), nextIdx }
@@ -591,21 +681,20 @@ export function parseYaml(source, fieldLines = null) {
   const parseMappingEntries = (startIdx, mapIndent, initialObj = {}, recordTop = false) => {
     const obj = initialObj
     let idx = skipEmpty(startIdx)
-    while (idx < rawLines.length) {
+    while (idx < lineCount) {
       const info = lineInfo(idx)
       if (info.indent < mapIndent) break
       if (info.indent > mapIndent) {
         throw new YamlParseError('Unexpected indentation in YAML mapping', info.lineNo)
       }
       if (info.text === '-' || info.text.startsWith('- ')) break
-      const m = YAML_KEY_RE.exec(info.text)
+      const m = matchYamlKey(info.text)
       if (!m) throw new YamlParseError(`Invalid YAML mapping entry: ${info.text}`, info.lineNo)
-      const key = parseKeyToken(m[1], info.lineNo)
+      const key = m.quoted ? parseKeyToken(m.rawKey, info.lineNo) : m.rawKey
       if (recordTop && fieldLines && !Object.hasOwn(fieldLines, key)) {
         fieldLines[key] = info.lineNo
       }
-      const rest = m[2] ?? ''
-      const parsed = parseValueExpr(rest, idx + 1, mapIndent, info.lineNo)
+      const parsed = parseValueExpr(m.rest, idx + 1, mapIndent, info.lineNo)
       obj[key] = parsed.value
       idx = skipEmpty(parsed.nextIdx)
     }
@@ -615,7 +704,7 @@ export function parseYaml(source, fieldLines = null) {
   const parseSequence = (startIdx, seqIndent) => {
     const arr = []
     let idx = skipEmpty(startIdx)
-    while (idx < rawLines.length) {
+    while (idx < lineCount) {
       const info = lineInfo(idx)
       if (info.indent < seqIndent) break
       if (info.indent > seqIndent) {
@@ -623,12 +712,13 @@ export function parseYaml(source, fieldLines = null) {
       }
       if (info.text !== '-' && !info.text.startsWith('- ')) break
       const afterDash = info.text === '-' ? '' : info.text.slice(1)
-      const leadingSpaces = afterDash.match(/^ */)[0].length
+      let leadingSpaces = 0
+      while (leadingSpaces < afterDash.length && afterDash.charCodeAt(leadingSpaces) === 32) leadingSpaces += 1
       const content = afterDash.slice(leadingSpaces)
       const itemIndent = seqIndent + 1 + Math.max(1, leadingSpaces)
       if (!content) {
         const childIdx = skipEmpty(idx + 1)
-        if (childIdx >= rawLines.length) {
+        if (childIdx >= lineCount) {
           arr.push(null)
           idx = childIdx
           continue
@@ -644,11 +734,10 @@ export function parseYaml(source, fieldLines = null) {
         idx = skipEmpty(parsed.nextIdx)
         continue
       }
-      const keyMatch = YAML_KEY_RE.exec(content)
+      const keyMatch = matchYamlKey(content)
       if (keyMatch) {
-        const key = parseKeyToken(keyMatch[1], info.lineNo)
-        const rest = keyMatch[2] ?? ''
-        const firstVal = parseValueExpr(rest, idx + 1, itemIndent, info.lineNo)
+        const key = keyMatch.quoted ? parseKeyToken(keyMatch.rawKey, info.lineNo) : keyMatch.rawKey
+        const firstVal = parseValueExpr(keyMatch.rest, idx + 1, itemIndent, info.lineNo)
         const obj = { [key]: firstVal.value }
         const fullObj = parseMappingEntries(firstVal.nextIdx, itemIndent, obj, false)
         arr.push(fullObj.value)
@@ -664,12 +753,12 @@ export function parseYaml(source, fieldLines = null) {
 
   const parseNode = (startIdx, isRoot = false) => {
     const idx = skipEmpty(startIdx)
-    if (idx >= rawLines.length) return { value: null, nextIdx: idx }
+    if (idx >= lineCount) return { value: null, nextIdx: idx }
     const info = lineInfo(idx)
     if (info.text === '-' || info.text.startsWith('- ')) {
       return parseSequence(idx, info.indent)
     }
-    if (YAML_KEY_RE.test(info.text)) {
+    if (matchYamlKey(info.text)) {
       return parseMappingEntries(idx, info.indent, {}, isRoot)
     }
     if ((info.text.startsWith('[') || info.text.startsWith('{')) && flowBalanceDelta(info.text) > 0) {
@@ -689,26 +778,32 @@ export function parseYaml(source, fieldLines = null) {
   return result.value
 }
 
+const CONTROL_CHAR_RE = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]`)
+const CONTROL_CHAR_BLOCK_RE = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]`)
+const YAML_EDGE_WS_RE = /^\s|\s$/
+const YAML_BOOL_NULL_RE = /^(?:null|Null|NULL|~|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$/
+const YAML_LEADING_SPECIAL_RE = /^[-?:,[\]{}#&*!|>'"%@`]/
+const YAML_COLON_OR_HASH_RE = /[:]\s|:$|\s#/
+const YAML_FLOW_SPECIAL_RE = /[,[\]{}:#"'\\\s]/
+const YAML_SIMPLE_KEY_RE = /^[a-zA-Z0-9_.-]+$/
+
 function hasControlChar(str, allowBlockWhitespace = false) {
-  for (let i = 0; i < str.length; i += 1) {
-    const code = str.charCodeAt(i)
-    if (code === 127) return true
-    if (code < 32) {
-      if (allowBlockWhitespace && (code === 9 || code === 10)) continue
-      return true
-    }
-  }
-  return false
+  return allowBlockWhitespace ? CONTROL_CHAR_BLOCK_RE.test(str) : CONTROL_CHAR_RE.test(str)
 }
 
 function needsYamlQuotes(str) {
-  if (str === '') return true
-  if (/^\s|\s$/.test(str)) return true
-  if (/^(?:null|Null|NULL|~|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$/.test(str)) return true
-  if (NUMBER_RE.test(str)) return true
-  if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(str)) return true
-  if (/[:]\s|:$|\s#/.test(str)) return true
-  if (hasControlChar(str)) return true
+  const len = str.length
+  if (len === 0) return true
+  const c0 = str.charCodeAt(0)
+  const cLast = str.charCodeAt(len - 1)
+  if (c0 <= 32 || cLast <= 32 || (c0 >= 127 && YAML_EDGE_WS_RE.test(str)) || (cLast >= 127 && YAML_EDGE_WS_RE.test(str))) {
+    if (YAML_EDGE_WS_RE.test(str)) return true
+  }
+  if (len <= 5 && YAML_BOOL_NULL_RE.test(str)) return true
+  if (((c0 >= 48 && c0 <= 57) || c0 === 45) && NUMBER_RE.test(str)) return true
+  if (YAML_LEADING_SPECIAL_RE.test(str)) return true
+  if ((str.indexOf(':') !== -1 || str.indexOf('#') !== -1) && YAML_COLON_OR_HASH_RE.test(str)) return true
+  if (CONTROL_CHAR_RE.test(str)) return true
   return false
 }
 
@@ -728,12 +823,12 @@ function formatYamlScalar(value, indent = 0) {
 
 function formatFlowItem(value) {
   const str = String(value ?? '')
-  if (!str || /[,[\]{}:#"'\\\s]/.test(str) || needsYamlQuotes(str)) return JSON.stringify(str)
+  if (!str || YAML_FLOW_SPECIAL_RE.test(str) || needsYamlQuotes(str)) return JSON.stringify(str)
   return str
 }
 
 function formatYamlKey(key) {
-  return /^[a-zA-Z0-9_.-]+$/.test(key) ? key : JSON.stringify(key)
+  return YAML_SIMPLE_KEY_RE.test(key) ? key : JSON.stringify(key)
 }
 
 function formatYamlValue(value, indent = 0) {
@@ -791,10 +886,24 @@ export function stringifyYaml(value) {
   return `${formatYamlValue(value, 0)}\n`
 }
 
+function isDashDelimiterLine(str, start, end) {
+  if (end - start < 3) return false
+  if (str.charCodeAt(start) !== 45 || str.charCodeAt(start + 1) !== 45 || str.charCodeAt(start + 2) !== 45) return false
+  for (let i = start + 3; i < end; i += 1) {
+    const c = str.charCodeAt(i)
+    if (c !== 32 && c !== 9) return false
+  }
+  return true
+}
+
 export function parseFrontmatterDoc(rawText) {
-  const clean = String(rawText ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-  const lines = clean.split('\n')
-  if (!/^---[ \t]*$/.test(lines[0] ?? '')) {
+  const raw = String(rawText ?? '')
+  const noBom = raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw
+  const clean = noBom.indexOf('\r') === -1 ? noBom : noBom.replace(/\r\n?/g, '\n')
+  const totalLen = clean.length
+  const firstNl = clean.indexOf('\n')
+  const firstEnd = firstNl < 0 ? totalLen : firstNl
+  if (!isDashDelimiterLine(clean, 0, firstEnd)) {
     return {
       ok: false,
       error: {
@@ -804,14 +913,23 @@ export function parseFrontmatterDoc(rawText) {
       },
     }
   }
-  let endLineIdx = -1
-  for (let i = 1; i < lines.length; i += 1) {
-    if (/^---[ \t]*$/.test(lines[i])) {
-      endLineIdx = i
-      break
+  let closeLineStart = -1
+  let closeNl = -1
+  if (firstNl >= 0) {
+    let pos = firstNl + 1
+    while (pos <= totalLen) {
+      const nl = clean.indexOf('\n', pos)
+      const end = nl < 0 ? totalLen : nl
+      if (isDashDelimiterLine(clean, pos, end)) {
+        closeLineStart = pos
+        closeNl = nl
+        break
+      }
+      if (nl < 0) break
+      pos = nl + 1
     }
   }
-  if (endLineIdx < 0) {
+  if (closeLineStart < 0) {
     return {
       ok: false,
       error: {
@@ -821,7 +939,7 @@ export function parseFrontmatterDoc(rawText) {
       },
     }
   }
-  const yamlText = lines.slice(1, endLineIdx).join('\n')
+  const yamlText = closeLineStart === firstNl + 1 ? '' : clean.slice(firstNl + 1, closeLineStart - 1)
   const rawFieldLines = {}
   let data
   try {
@@ -851,9 +969,14 @@ export function parseFrontmatterDoc(rawText) {
   for (const [k, v] of Object.entries(rawFieldLines)) {
     fieldLines[k] = v + 1
   }
-  let bodyLines = lines.slice(endLineIdx + 1)
-  if (bodyLines.length > 0 && bodyLines[0] === '') bodyLines = bodyLines.slice(1)
-  const body = bodyLines.join('\n').replace(/\n+$/, '')
+  let body = ''
+  if (closeNl >= 0) {
+    let bodyStart = closeNl + 1
+    if (bodyStart < totalLen && clean.charCodeAt(bodyStart) === 10) bodyStart += 1
+    let bodyEnd = totalLen
+    while (bodyEnd > bodyStart && clean.charCodeAt(bodyEnd - 1) === 10) bodyEnd -= 1
+    if (bodyEnd > bodyStart) body = clean.slice(bodyStart, bodyEnd)
+  }
   return { ok: true, data, body, fieldLines }
 }
 

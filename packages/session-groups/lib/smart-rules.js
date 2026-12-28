@@ -265,65 +265,197 @@ function readFieldValues(field, session, facets, groupedIds, nowMs) {
   }
 }
 
-export function evaluateRule(rule, session, facets, groupedIds, nowMs = Date.now()) {
-  const parsed = typeof rule === 'string' ? parseRuleExpr(rule) : { ok: true, rule }
-  if (!parsed.ok) return false
-  const { field, op, value } = parsed.rule
+function compileRule(ruleObj) {
+  const { field, op, value } = ruleObj
   const def = RULE_FIELD_MAP.get(field)
-  if (!def) return false
-  const values = readFieldValues(field, session, facets, groupedIds, nowMs)
-
+  if (!def) return null
   if (def.type === 'boolean') {
-    const expected = value === 'true'
-    return Boolean(values[0]) === expected
+    return { field, op, type: 'boolean', expectedBool: value === 'true', expectedNum: NaN, lowerTarget: '', inSet: null }
   }
   if (def.type === 'number') {
-    const actual = Number(values[0])
-    const expected = Number(value)
-    if (!Number.isFinite(actual) || !Number.isFinite(expected)) return false
-    if (op === '<=') return actual <= expected
-    if (op === '>=') return actual >= expected
-    return false
+    return { field, op, type: 'number', expectedBool: false, expectedNum: Number(value), lowerTarget: '', inSet: null }
   }
-
-  const lowerValues = values.map(v => String(v).toLowerCase())
   const lowerTarget = value.toLowerCase()
+  let inSet = null
+  if (op === 'in') {
+    inSet = new Set()
+    const parts = lowerTarget.split(',')
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i].trim()
+      if (part) inSet.add(part)
+    }
+  }
+  return { field, op, type: def.type, expectedBool: false, expectedNum: NaN, lowerTarget, inSet }
+}
+
+function matchStringSingle(op, rawVal, lowerTarget, inSet) {
+  const v = String(rawVal).toLowerCase()
+  switch (op) {
+    case '=': return v === lowerTarget
+    case '!=': return v !== lowerTarget
+    case 'in': return inSet.has(v)
+    case 'contains': return v.includes(lowerTarget)
+    case 'not_contains': return !v.includes(lowerTarget)
+    default: return false
+  }
+}
+
+function matchStringList(op, values, lowerTarget, inSet) {
+  const len = values.length
   switch (op) {
     case '=':
-      return lowerValues.some(v => v === lowerTarget)
+      for (let i = 0; i < len; i += 1) {
+        if (String(values[i]).toLowerCase() === lowerTarget) return true
+      }
+      return false
     case '!=':
-      return lowerValues.length > 0 && lowerValues.every(v => v !== lowerTarget)
-    case 'in': {
-      const set = new Set(lowerTarget.split(',').map(s => s.trim()).filter(Boolean))
-      return lowerValues.some(v => set.has(v))
-    }
+      if (len === 0) return false
+      for (let i = 0; i < len; i += 1) {
+        if (String(values[i]).toLowerCase() === lowerTarget) return false
+      }
+      return true
+    case 'in':
+      for (let i = 0; i < len; i += 1) {
+        if (inSet.has(String(values[i]).toLowerCase())) return true
+      }
+      return false
     case 'contains':
-      return lowerValues.some(v => v.includes(lowerTarget))
+      for (let i = 0; i < len; i += 1) {
+        if (String(values[i]).toLowerCase().includes(lowerTarget)) return true
+      }
+      return false
     case 'not_contains':
-      return lowerValues.every(v => !v.includes(lowerTarget))
+      for (let i = 0; i < len; i += 1) {
+        if (String(values[i]).toLowerCase().includes(lowerTarget)) return false
+      }
+      return true
     default:
       return false
   }
+}
+
+function evaluateCompiledRule(compiled, session, facets, groupedIds, nowMs) {
+  const { field, op, type, expectedBool, expectedNum, lowerTarget, inSet } = compiled
+  if (type === 'boolean') {
+    let actual = false
+    switch (field) {
+      case 'status.running': actual = Boolean(session.running); break
+      case 'status.pending': actual = Boolean(session.pendingKind); break
+      case 'ungrouped': actual = !groupedIds.has(session.id); break
+      case 'board.linked': actual = Boolean(facets?.board?.linked); break
+      case 'board.stale': actual = Boolean(facets?.board?.stale); break
+      case 'board.fromRoutine': actual = Boolean(facets?.board?.fromRoutine); break
+      case 'board.hasGithubLink': actual = Boolean(facets?.board?.hasGithubLink); break
+      case 'github.linked': actual = Boolean(facets?.github?.linked); break
+      case 'github.hasOpenPr': actual = Boolean(facets?.github?.hasOpenPr); break
+      case 'github.hasOpenIssue': actual = Boolean(facets?.github?.hasOpenIssue); break
+      case 'annotations.hasPending': actual = Boolean(facets?.annotations?.pendingCount > 0); break
+      case 'paseo.isRun': actual = Boolean(facets?.paseo?.isRun); break
+      default: actual = Boolean(readFieldValues(field, session, facets, groupedIds, nowMs)[0]); break
+    }
+    return actual === expectedBool
+  }
+  if (type === 'number') {
+    if (!Number.isFinite(expectedNum)) return false
+    let actual
+    if (field === 'updatedWithinHours') {
+      const updated = Number(session.updatedAt ?? 0)
+      actual = !Number.isFinite(updated) || updated <= 0 ? Infinity : Math.max(0, (nowMs - updated) / 3_600_000)
+    } else {
+      actual = Number(readFieldValues(field, session, facets, groupedIds, nowMs)[0])
+    }
+    if (!Number.isFinite(actual)) return false
+    if (op === '<=') return actual <= expectedNum
+    if (op === '>=') return actual >= expectedNum
+    return false
+  }
+
+  switch (field) {
+    case 'title':
+      return matchStringSingle(op, session.displayTitle || session.title || '', lowerTarget, inSet)
+    case 'status.pendingKind':
+      return session.pendingKind ? matchStringSingle(op, session.pendingKind, lowerTarget, inSet) : op === 'not_contains'
+    case 'agentPreset': {
+      const v = facets?.host?.agentPreset
+      return v ? matchStringSingle(op, v, lowerTarget, inSet) : op === 'not_contains'
+    }
+    case 'board.stageCategory': {
+      const v = facets?.board?.stageCategory
+      return v ? matchStringSingle(op, v, lowerTarget, inSet) : op === 'not_contains'
+    }
+    case 'board.stage': {
+      const v = facets?.board?.stageName
+      return v ? matchStringSingle(op, v, lowerTarget, inSet) : op === 'not_contains'
+    }
+    case 'board.priority': {
+      const v = facets?.board?.priority
+      return v ? matchStringSingle(op, v, lowerTarget, inSet) : op === 'not_contains'
+    }
+    case 'github.ci':
+      return matchStringSingle(op, facets?.github?.ci || 'none', lowerTarget, inSet)
+    case 'paseo.trigger': {
+      const v = facets?.paseo?.trigger
+      return v ? matchStringSingle(op, v, lowerTarget, inSet) : op === 'not_contains'
+    }
+    case 'paseo.outcome': {
+      const v = facets?.paseo?.outcome
+      return v ? matchStringSingle(op, v, lowerTarget, inSet) : op === 'not_contains'
+    }
+    case 'board.label':
+      return matchStringList(op, Array.isArray(facets?.board?.labels) ? facets.board.labels : [], lowerTarget, inSet)
+    case 'github.repo':
+      return matchStringList(op, Array.isArray(facets?.github?.repos) ? facets.github.repos : [], lowerTarget, inSet)
+    default: {
+      const values = readFieldValues(field, session, facets, groupedIds, nowMs)
+      return matchStringList(op, values, lowerTarget, inSet)
+    }
+  }
+}
+
+export function evaluateRule(rule, session, facets, groupedIds, nowMs = Date.now()) {
+  const parsed = typeof rule === 'string' ? parseRuleExpr(rule) : { ok: true, rule }
+  if (!parsed.ok) return false
+  const compiled = compileRule(parsed.rule)
+  if (!compiled) return false
+  return evaluateCompiledRule(compiled, session, facets, groupedIds, nowMs)
 }
 
 export function evaluateSmartGroup(group, sessions, facetsBySession, groupedIds, nowMs = Date.now()) {
   if (!group || group.kind !== 'smart' || !Array.isArray(group.rules) || group.rules.length === 0) {
     return []
   }
-  const parsedRules = []
-  for (const expr of group.rules) {
-    const check = parseRuleExpr(expr)
-    if (check.ok) parsedRules.push(check.rule)
+  const compiledRules = []
+  for (let i = 0; i < group.rules.length; i += 1) {
+    const check = parseRuleExpr(group.rules[i])
+    if (check.ok) {
+      const compiled = compileRule(check.rule)
+      if (compiled) compiledRules.push(compiled)
+    }
   }
-  if (parsedRules.length === 0) return []
+  if (compiledRules.length === 0) return []
+  const ruleLen = compiledRules.length
   const matchAll = group.ruleMatch !== 'any'
   const matched = []
-  for (const session of sessions) {
+  for (let s = 0; s < sessions.length; s += 1) {
+    const session = sessions[s]
     if (!session || !session.id || session.blank || session.origin === 'subagent') continue
     const facets = facetsBySession[session.id] ?? null
-    const ok = matchAll
-      ? parsedRules.every(rule => evaluateRule(rule, session, facets, groupedIds, nowMs))
-      : parsedRules.some(rule => evaluateRule(rule, session, facets, groupedIds, nowMs))
+    let ok = matchAll
+    if (matchAll) {
+      for (let r = 0; r < ruleLen; r += 1) {
+        if (!evaluateCompiledRule(compiledRules[r], session, facets, groupedIds, nowMs)) {
+          ok = false
+          break
+        }
+      }
+    } else {
+      for (let r = 0; r < ruleLen; r += 1) {
+        if (evaluateCompiledRule(compiledRules[r], session, facets, groupedIds, nowMs)) {
+          ok = true
+          break
+        }
+      }
+    }
     if (ok) matched.push(session.id)
   }
   return matched

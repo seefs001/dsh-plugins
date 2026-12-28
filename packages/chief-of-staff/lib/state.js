@@ -1643,7 +1643,25 @@ export function shouldQueueRetro(frictionSignals, nextRetroCounter) {
   return { shouldQueue: false, reason: null }
 }
 
-export function taskBelongsToDesk(desk, registry, task, sessionDeskMap) {
+function buildDeskScopeMatcher(desk, registry) {
+  if (!desk) return { projectIds: null, claimed: null, standaloneClaimed: null }
+  if (desk.scope === 'projects') {
+    return { projectIds: new Set(desk.projectIds), claimed: null, standaloneClaimed: null }
+  }
+  if (desk.scope === 'standalone') {
+    return { projectIds: null, claimed: null, standaloneClaimed: null }
+  }
+  const claimed = projectClaimOwners(registry, desk.id)
+  const standaloneClaimed = new Set()
+  for (const d of registry?.desks ?? []) {
+    if (d.id !== desk.id && d.scope === 'standalone' && d.defaultProjectId && d.defaultProjectId !== DEFAULT_PROJECT_ID) {
+      standaloneClaimed.add(d.defaultProjectId)
+    }
+  }
+  return { projectIds: null, claimed, standaloneClaimed }
+}
+
+export function taskBelongsToDesk(desk, registry, task, sessionDeskMap, scopeCache = null) {
   if (!desk || !task) return false
   const linked = Array.isArray(task.sessionIds) ? task.sessionIds : []
   let dispatchedDeskId = null
@@ -1657,10 +1675,14 @@ export function taskBelongsToDesk(desk, registry, task, sessionDeskMap) {
   if (dispatchedDeskId && dispatchedDeskId !== desk.id) return false
 
   if (desk.scope === 'projects') {
-    return desk.projectIds.includes(task.projectId)
+    return scopeCache?.projectIds ? scopeCache.projectIds.has(task.projectId) : desk.projectIds.includes(task.projectId)
   }
   if (desk.scope === 'standalone') {
     return Boolean(desk.defaultProjectId && task.projectId === desk.defaultProjectId)
+  }
+  if (scopeCache) {
+    if (scopeCache.claimed.has(task.projectId)) return false
+    return !scopeCache.standaloneClaimed.has(task.projectId)
   }
   const claimed = projectClaimOwners(registry, desk.id)
   if (claimed.has(task.projectId)) return false
@@ -2282,7 +2304,27 @@ function parseEvidenceGithubPrUrl(rawUrl) {
   }
 }
 
-export function collectTaskEvidenceGallery(task, project = null, prWatches = []) {
+function buildPrWatchIndex(prWatches) {
+  const watchByKey = new Map()
+  const watchesByTaskId = new Map()
+  for (const w of Array.isArray(prWatches) ? prWatches : []) {
+    if (!w || !w.repo || !Number.isInteger(w.number)) continue
+    const host = (typeof w.host === 'string' && w.host.trim() ? w.host.trim() : 'github.com').toLowerCase()
+    const key = `${host}/${String(w.repo).toLowerCase()}#${w.number}`
+    watchByKey.set(key, w)
+    if (w.taskId) {
+      let list = watchesByTaskId.get(w.taskId)
+      if (!list) {
+        list = []
+        watchesByTaskId.set(w.taskId, list)
+      }
+      list.push(w)
+    }
+  }
+  return { watchByKey, watchesByTaskId }
+}
+
+export function collectTaskEvidenceGallery(task, project = null, prWatches = [], prWatchIndex = null) {
   const required = []
   const reqSeen = new Set()
   for (const raw of Array.isArray(project?.requiredEvidences) ? project.requiredEvidences : []) {
@@ -2295,14 +2337,21 @@ export function collectTaskEvidenceGallery(task, project = null, prWatches = [])
   }
 
   const projectCwd = cleanEvidenceCwd(project?.cwd)
-  const watchByKey = new Map()
-  const taskWatches = []
-  for (const w of Array.isArray(prWatches) ? prWatches : []) {
-    if (!w || !w.repo || !Number.isInteger(w.number)) continue
-    const host = (typeof w.host === 'string' && w.host.trim() ? w.host.trim() : 'github.com').toLowerCase()
-    const key = `${host}/${String(w.repo).toLowerCase()}#${w.number}`
-    watchByKey.set(key, w)
-    if (task?.id && w.taskId === task.id) taskWatches.push(w)
+  let watchByKey
+  let taskWatches
+  if (prWatchIndex) {
+    watchByKey = prWatchIndex.watchByKey
+    taskWatches = (task?.id && prWatchIndex.watchesByTaskId.get(task.id)) || []
+  } else {
+    watchByKey = new Map()
+    taskWatches = []
+    for (const w of Array.isArray(prWatches) ? prWatches : []) {
+      if (!w || !w.repo || !Number.isInteger(w.number)) continue
+      const host = (typeof w.host === 'string' && w.host.trim() ? w.host.trim() : 'github.com').toLowerCase()
+      const key = `${host}/${String(w.repo).toLowerCase()}#${w.number}`
+      watchByKey.set(key, w)
+      if (task?.id && w.taskId === task.id) taskWatches.push(w)
+    }
   }
 
   const images = []
@@ -2572,9 +2621,9 @@ export function collectTaskEvidenceGallery(task, project = null, prWatches = [])
   }
 }
 
-export function buildTaskEvidenceSummary(task, project = null, prWatches = []) {
+export function buildTaskEvidenceSummary(task, project = null, prWatches = [], prWatchIndex = null) {
   if (!task || typeof task !== 'object') return null
-  return collectTaskEvidenceGallery(task, project, prWatches).summary
+  return collectTaskEvidenceGallery(task, project, prWatches, prWatchIndex).summary
 }
 
 function buildStallMap(stallSnapshot) {
@@ -2640,8 +2689,13 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
   const idleTasks = []
   const settledDispatched = []
 
+  const scopeCache = buildDeskScopeMatcher(desk, registry)
+  const depIndexes = { taskById, stageById, projectById }
+  let prWatchIndex = null
+  const getPrWatchIndex = () => (prWatchIndex ??= buildPrWatchIndex(prWatches))
+
   for (const task of tasks) {
-    if (!taskBelongsToDesk(desk, registry, task, sessionDeskMap)) continue
+    if (!taskBelongsToDesk(desk, registry, task, sessionDeskMap, scopeCache)) continue
     const stage = stageById.get(task.statusId)
     const project = projectById.get(task.projectId)
     const key = project?.key || 'TASK'
@@ -2758,10 +2812,9 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
       updatedAt: Number(best?.rt?.updatedAt ?? current?.ts ?? dispatchRec?.settledAt ?? dispatchRec?.createdAt ?? task.updatedAt) || 0,
     }
 
-    const depInfo = getTaskDependencyInfo(boardState, task, { taskById, stageById, projectById })
     if (row.state === 'needs_attention') {
       row.startupInterrupted = diagnostics?.phase === 'startup' && ['error', 'interrupted', 'aborted'].includes(row.workerOutcome)
-      row.evidenceSummary = buildTaskEvidenceSummary(task, project, prWatches)
+      row.evidenceSummary = buildTaskEvidenceSummary(task, project, prWatches, getPrWatchIndex())
       needsAttention.push(row)
     } else if (row.state === 'running') {
       const stallEntry = row.sessionId ? stallBySession.get(row.sessionId) : null
@@ -2788,7 +2841,7 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
       }
       running.push(row)
     } else if (row.state === 'ready') {
-      const evidenceSummary = buildTaskEvidenceSummary(task, project, prWatches)
+      const evidenceSummary = buildTaskEvidenceSummary(task, project, prWatches, getPrWatchIndex())
       if (row.receipt === 'missing' || row.verificationBlocked || ['error', 'aborted', 'interrupted'].includes(row.workerOutcome)) {
         awaitingReview.push({ ...row, reviewStatus: 'verify', evidenceSummary })
       } else ready.push({ ...row, reviewStatus: 'ready', evidenceSummary })
@@ -2797,15 +2850,18 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
         awaitingReview.push({
           ...row,
           reviewStatus: 'verify',
-          evidenceSummary: buildTaskEvidenceSummary(task, project, prWatches),
+          evidenceSummary: buildTaskEvidenceSummary(task, project, prWatches, getPrWatchIndex()),
         })
       } else idleTasks.push(row)
-    } else if (stage?.category === 'unstarted' && depInfo.allDepsCompleted) {
-      unblockedTodo.push({
-        ...row,
-        dependsOn: depInfo.dependsOn,
-        unblockedAt: depInfo.latestCompletedAt || row.updatedAt,
-      })
+    } else if (stage?.category === 'unstarted') {
+      const depInfo = getTaskDependencyInfo(boardState, task, depIndexes)
+      if (depInfo.allDepsCompleted) {
+        unblockedTodo.push({
+          ...row,
+          dependsOn: depInfo.dependsOn,
+          unblockedAt: depInfo.latestCompletedAt || row.updatedAt,
+        })
+      }
     }
   }
 
@@ -2840,7 +2896,7 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
   idleTasks.sort(byUpdatedDesc)
   settledDispatched.sort(byUpdatedDesc)
 
-  const claimedOtherProjects = projectClaimOwners(registry, desk.id)
+  const claimedOtherProjects = scopeCache.claimed ?? projectClaimOwners(registry, desk.id)
   const dueRoutines = allDueRoutines.filter(r => {
     if (desk.scope === 'projects') return Boolean(r.projectId && desk.projectIds.includes(r.projectId))
     if (desk.scope === 'standalone') return Boolean(desk.defaultProjectId && r.projectId === desk.defaultProjectId)
@@ -3155,6 +3211,10 @@ export function renderNumberedWikiIndex(content) {
 
 const HOST_ATTR_RE = /\s*·\s*from:\s*[^\s[\]]+/gi
 const WIKI_LINK_RE = /\[[^\]]+\]\(([^)\s]+)\)/
+const BEARER_HINT_RE = /bearer/i
+const BASIC_HINT_RE = /basic/i
+const INSPECT_KV_HINT_RE = /key|token|secret|pass|cookie/i
+const AUTH_HEADER_HINT_RE = /authorization/i
 const PRIVATE_KEY_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g
 const BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi
 const BASIC_AUTH_RE = /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi
@@ -3252,23 +3312,41 @@ export function redactWorkerInspectText(rawText) {
   const original = String(rawText ?? '')
   if (!original) return { text: '', redacted: false }
   let out = redactWithHostScanner(original)
-  out = out
-    .replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
-    .replace(BEARER_TOKEN_RE, 'Bearer [REDACTED]')
-    .replace(BASIC_AUTH_RE, 'Basic [REDACTED]')
-    .replace(URL_CRED_RE, '$1[REDACTED]:[REDACTED]@')
-    .replace(KNOWN_SECRET_TOKEN_RE, '[REDACTED_SECRET]')
-    .replace(DATA_URL_BASE64_RE, '[OMITTED_DATA_URL:$1]')
-    .replace(INSPECT_KV_SECRET_RE, (full, qKey, key, sep, qVal, quoted, bare) => {
-      const value = quoted ?? bare ?? ''
-      if (isSafeInspectKvValue(value)) return full
-      const wrap = qVal || ''
-      return `${qKey}${key}${qKey}${sep}${wrap}[REDACTED]${wrap}`
-    })
-    .replace(INSPECT_AUTH_HEADER_RE, (full, qKey, key, sep, qVal, value) => {
-      if (isSafeInspectKvValue(value)) return full
-      return `${qKey}${key}${qKey}${sep}${qVal}[REDACTED]${qVal}`
-    })
+  const len = out.length
+  if (len >= 28 && out.includes('PRIVATE KEY-----')) {
+    out = out.replace(PRIVATE_KEY_BLOCK_RE, '[REDACTED_PRIVATE_KEY]')
+  }
+  if (out.length >= 14) {
+    if (out.length >= 15 && BEARER_HINT_RE.test(out)) {
+      out = out.replace(BEARER_TOKEN_RE, 'Bearer [REDACTED]')
+    }
+    if (BASIC_HINT_RE.test(out)) {
+      out = out.replace(BASIC_AUTH_RE, 'Basic [REDACTED]')
+    }
+    if (out.includes('://') && out.includes('@')) {
+      out = out.replace(URL_CRED_RE, '$1[REDACTED]:[REDACTED]@')
+    }
+    out = out.replace(KNOWN_SECRET_TOKEN_RE, '[REDACTED_SECRET]')
+    if (out.length >= 268 && out.includes(':') && out.includes(';') && out.includes(',')) {
+      out = out.replace(DATA_URL_BASE64_RE, '[OMITTED_DATA_URL:$1]')
+    }
+  }
+  if (out.length >= 13 && (out.includes(':') || out.includes('='))) {
+    if (INSPECT_KV_HINT_RE.test(out)) {
+      out = out.replace(INSPECT_KV_SECRET_RE, (full, qKey, key, sep, qVal, quoted, bare) => {
+        const value = quoted ?? bare ?? ''
+        if (isSafeInspectKvValue(value)) return full
+        const wrap = qVal || ''
+        return `${qKey}${key}${qKey}${sep}${wrap}[REDACTED]${wrap}`
+      })
+    }
+    if (out.length >= 21 && AUTH_HEADER_HINT_RE.test(out)) {
+      out = out.replace(INSPECT_AUTH_HEADER_RE, (full, qKey, key, sep, qVal, value) => {
+        if (isSafeInspectKvValue(value)) return full
+        return `${qKey}${key}${qKey}${sep}${qVal}[REDACTED]${qVal}`
+      })
+    }
+  }
   return { text: out, redacted: out !== original }
 }
 
@@ -3698,19 +3776,33 @@ export function formatWorkerInspectEvent(allEvents, targetIdx, { maxChars = DEFA
   }
 }
 
+const FACT_TOKEN_SPLIT_RE = /[\s/.,;:!?()[\]{}"'`~|\\<>+=]+/
+const RETIRED_ENTRY_TOKENS_CACHE = new WeakMap()
+
 function extractFactTokens(normalized) {
   if (!normalized) return []
-  const rawParts = normalized.split(/[\s/.,;:!?()[\]{}"'`~|\\<>+=]+/).filter(Boolean)
+  const rawParts = normalized.split(FACT_TOKEN_SPLIT_RE)
+  const hasCjk = CJK_CHAR_RE.test(normalized)
   const out = []
-  for (const part of rawParts) {
+  for (let p = 0; p < rawParts.length; p += 1) {
+    const part = rawParts[p]
+    if (!part) continue
     if (part.length >= 2) out.push(part)
-    if (CJK_CHAR_RE.test(part) && part.length >= 3) {
+    if (hasCjk && part.length >= 3 && CJK_CHAR_RE.test(part)) {
       for (let i = 0; i < part.length - 1; i += 1) {
         out.push(part.slice(i, i + 2))
       }
     }
   }
   return out
+}
+
+function getRetiredEntryTokenSet(entry) {
+  const cached = RETIRED_ENTRY_TOKENS_CACHE.get(entry)
+  if (cached && cached.normalized === entry.normalized) return cached.tokenSet
+  const tokenSet = new Set(extractFactTokens(entry.normalized))
+  RETIRED_ENTRY_TOKENS_CACHE.set(entry, { normalized: entry.normalized, tokenSet })
+  return tokenSet
 }
 
 export function normalizeFactKey(rawLine) {
@@ -3732,15 +3824,19 @@ export function normalizeFactKey(rawLine) {
 }
 
 export function tokenJaccard(a, b) {
-  const setA = new Set(Array.isArray(a) ? a : (a instanceof Set ? a : normalizeFactKey(a).tokens))
-  const setB = new Set(Array.isArray(b) ? b : (b instanceof Set ? b : normalizeFactKey(b).tokens))
-  if (setA.size === 0 && setB.size === 0) return 1
-  if (setA.size === 0 || setB.size === 0) return 0
+  const setA = a instanceof Set ? a : new Set(Array.isArray(a) ? a : normalizeFactKey(a).tokens)
+  const setB = b instanceof Set ? b : new Set(Array.isArray(b) ? b : normalizeFactKey(b).tokens)
+  const sizeA = setA.size
+  const sizeB = setB.size
+  if (sizeA === 0 && sizeB === 0) return 1
+  if (sizeA === 0 || sizeB === 0) return 0
+  const small = sizeA <= sizeB ? setA : setB
+  const large = sizeA <= sizeB ? setB : setA
   let inter = 0
-  for (const t of setA) {
-    if (setB.has(t)) inter += 1
+  for (const t of small) {
+    if (large.has(t)) inter += 1
   }
-  const union = setA.size + setB.size - inter
+  const union = sizeA + sizeB - inter
   return union > 0 ? inter / union : 0
 }
 
@@ -3749,15 +3845,46 @@ export function findRetiredFactMatch(rawLine, retiredIndex) {
   if (entries.length === 0) return null
   const { factKey, normalized, tokens } = normalizeFactKey(rawLine)
   if (!normalized) return null
-  for (const entry of entries) {
+  const tokenSet = new Set(tokens)
+  const sizeA = tokenSet.size
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]
     if (!entry || typeof entry !== 'object') continue
     if (entry.factKey && entry.factKey === factKey) {
       return { entry, score: 1, matchKind: 'exact' }
     }
     if (typeof entry.normalized === 'string' && entry.normalized) {
-      const score = tokenJaccard(tokens, extractFactTokens(entry.normalized))
-      if (score >= WIKI_READD_JACCARD_THRESHOLD) {
-        return { entry, score, matchKind: 'similar' }
+      const entrySet = getRetiredEntryTokenSet(entry)
+      const sizeB = entrySet.size
+      if (sizeA === 0 && sizeB === 0) {
+        return { entry, score: 1, matchKind: 'similar' }
+      }
+      if (sizeA === 0 || sizeB === 0) continue
+      const minS = sizeA < sizeB ? sizeA : sizeB
+      const maxS = sizeA < sizeB ? sizeB : sizeA
+      if (minS / maxS < WIKI_READD_JACCARD_THRESHOLD) continue
+      const small = sizeA <= sizeB ? tokenSet : entrySet
+      const large = sizeA <= sizeB ? entrySet : tokenSet
+      let inter = 0
+      let miss = 0
+      let aborted = false
+      for (const t of small) {
+        if (large.has(t)) {
+          inter += 1
+        } else {
+          miss += 1
+          if ((minS - miss) / (maxS + miss) < WIKI_READD_JACCARD_THRESHOLD) {
+            aborted = true
+            break
+          }
+        }
+      }
+      if (!aborted) {
+        const union = sizeA + sizeB - inter
+        const score = union > 0 ? inter / union : 0
+        if (score >= WIKI_READD_JACCARD_THRESHOLD) {
+          return { entry, score, matchKind: 'similar' }
+        }
       }
     }
   }
@@ -3921,7 +4048,7 @@ export function validateAndApplyTidyUpPlan(indexContent, ops = [], opts = {}) {
   }
 }
 
-const COS_RECEIPT_FENCE_RE = /```cos-receipt[ \t]*\r?\n([\s\S]*?)```/gi
+const COS_RECEIPT_HEADER_RE = /```cos-receipt[ \t]*\r?\n/yi
 const GIT_SHA_RE = /^[0-9a-f]{7,40}$/i
 const REL_FILE_BAD_RE = /^(?:[\\/]|[A-Za-z]:)|(?:^|[\\/])\.\.(?:[\\/]|$)|[\r\n\0]/
 const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@-]+$/
@@ -4049,10 +4176,28 @@ export function normalizeWorkerReceipt(raw) {
 
 export function parseWorkerReceipt(rawText) {
   if (typeof rawText !== 'string' || !rawText.includes('cos-receipt')) return null
-  COS_RECEIPT_FENCE_RE.lastIndex = 0
   let lastValid = null
-  for (const match of rawText.matchAll(COS_RECEIPT_FENCE_RE)) {
-    const body = typeof match[1] === 'string' ? match[1].trim() : ''
+  let pos = 0
+  const len = rawText.length
+  while (pos < len) {
+    const idx = rawText.indexOf('```', pos)
+    if (idx < 0) break
+    const c3 = rawText.charCodeAt(idx + 3)
+    if (c3 !== 99 && c3 !== 67) {
+      pos = c3 === 96 ? idx + 1 : idx + 3
+      continue
+    }
+    COS_RECEIPT_HEADER_RE.lastIndex = idx
+    const hdr = COS_RECEIPT_HEADER_RE.exec(rawText)
+    if (!hdr) {
+      pos = idx + 3
+      continue
+    }
+    const bodyStart = COS_RECEIPT_HEADER_RE.lastIndex
+    const closeIdx = rawText.indexOf('```', bodyStart)
+    if (closeIdx < 0) break
+    const body = rawText.slice(bodyStart, closeIdx).trim()
+    pos = closeIdx + 3
     if (!body || body.length > 2048) continue
     try {
       const parsed = JSON.parse(body)

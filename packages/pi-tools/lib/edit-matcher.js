@@ -22,11 +22,19 @@ const LINE_SEARCH_INDEX_CACHE = new WeakMap()
 let levPrevBuf = new Int32Array(512)
 let levCurrBuf = new Int32Array(512)
 
+const NON_ASCII_RE = /[\u0080-\uffff]/
+const EMPTY_LINE_END_EXTENTS = new Map()
+
+function hasTrailingAsciiWs(str) {
+  const len = str.length
+  if (len === 0) return false
+  const last = str.charCodeAt(len - 1)
+  if (last === 32 || last === 9) return true
+  return str.indexOf(' \n') !== -1 || str.indexOf('\t\n') !== -1
+}
+
 function hasNonAscii(str) {
-  for (let i = 0; i < str.length; i++) {
-    if (str.charCodeAt(i) > 0x7f) return true
-  }
-  return false
+  return NON_ASCII_RE.test(str)
 }
 
 export function normalizeLineEnding(text) {
@@ -81,18 +89,23 @@ export function lineEndAt(content, offset) {
 
 export function buildLineIndex(content) {
   const lines = content.split('\n')
-  const starts = Array.from({ length: lines.length })
-  const ends = Array.from({ length: lines.length })
-  const trimmed = Array.from({ length: lines.length })
+  const count = lines.length
+  const starts = []
+  const ends = []
+  const trimmed = []
+  starts.length = count
+  ends.length = count
+  trimmed.length = count
+  const asciiWhole = !NON_ASCII_RE.test(content)
   let offset = 0
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < count; i++) {
     const line = lines[i]
     starts[i] = offset
     ends[i] = offset + line.length
-    trimmed[i] = normalizeUnicode(line).trim()
+    trimmed[i] = asciiWhole ? line.trim() : normalizeUnicode(line).trim()
     offset = ends[i] + 1
   }
-  return { lines, starts, ends, trimmed }
+  return { lines, starts, ends, trimmed, asciiOnly: asciiWhole }
 }
 
 export function lineNumberAt(starts, offset) {
@@ -129,6 +142,16 @@ function growInt32(buf, needed) {
 }
 
 function buildTier2Map(source) {
+  const asciiWhole = !NON_ASCII_RE.test(source)
+  if (asciiWhole && !hasTrailingAsciiWs(source)) {
+    return {
+      text: source,
+      identity: true,
+      starts: null,
+      ends: null,
+      lineEndExtents: EMPTY_LINE_END_EXTENTS,
+    }
+  }
   const parts = []
   let cap = source.length + 16
   let starts = new Int32Array(cap)
@@ -142,7 +165,7 @@ function buildTier2Map(source) {
     const trimmedLine = trimEndAsciiSpace(line)
     const trimmedLen = trimmedLine.length
     if (trimmedLen > 0) {
-      const asciiOnly = !hasNonAscii(trimmedLine)
+      const asciiOnly = asciiWhole || !hasNonAscii(trimmedLine)
       const normLine = asciiOnly ? trimmedLine : normalizeUnicode(trimmedLine)
       if (asciiOnly || normLine === trimmedLine) {
         if (pos + trimmedLen + 1 > cap) {
@@ -213,10 +236,9 @@ function buildWhitespaceStrippedMap(source) {
   const parts = []
   let cap = source.length + 16
   let starts = new Int32Array(cap)
-  let ends = new Int32Array(cap)
   let pos = 0
 
-  if (!hasNonAscii(source)) {
+  if (!NON_ASCII_RE.test(source)) {
     let runStart = -1
     for (let i = 0; i < source.length; i++) {
       if (isAsciiWsCode(source.charCodeAt(i))) {
@@ -228,12 +250,13 @@ function buildWhitespaceStrippedMap(source) {
       }
       if (runStart === -1) runStart = i
       starts[pos] = i
-      ends[pos] = i + 1
       pos++
     }
     if (runStart !== -1) parts.push(source.slice(runStart))
-    return { text: parts.join(''), starts: starts.subarray(0, pos), ends: ends.subarray(0, pos) }
+    return { text: parts.join(''), starts: starts.subarray(0, pos), ends: null, unitEnds: true }
   }
+
+  let ends = new Int32Array(cap)
 
   let offset = 0
   const lines = source.split('\n')
@@ -675,6 +698,9 @@ function collectSegmentOccurrences(content, lineIndex, caches, segment, mode) {
     const needle = normalizeTier2String(segment)
     if (!needle) return []
     const hits = exactPositions(map.text, needle, false)
+    if (map.identity) {
+      return hits.map(pos => ({ start: pos, end: pos + needle.length, tier: 'normalized', confidence: 0.99 }))
+    }
     const extendLineEnd = !needle.endsWith('\n')
     return dedupeSpans(hits.map(pos => {
       const endIdx = pos + needle.length
@@ -718,7 +744,8 @@ function collectSegmentOccurrences(content, lineIndex, caches, segment, mode) {
     const spans = []
     for (const pos of hits) {
       let start = map.starts[pos]
-      let end = map.ends[pos + needle.length - 1]
+      const lastPos = pos + needle.length - 1
+      let end = map.unitEnds ? map.starts[lastPos] + 1 : map.ends[lastPos]
       if (startsWithIdent && start > 0 && IDENT_CHAR_RE.test(content[start - 1])) continue
       if (endsWithIdent && end < content.length && IDENT_CHAR_RE.test(content[end])) continue
       if (wordSignature(content.slice(start, end)) !== expectedWordSig) continue
@@ -838,11 +865,10 @@ function locateEllipsisAnchor(content, lineIndex, caches, oldText, options) {
   }
 }
 
-function extractLineTokens(line) {
+function extractLineTokens(line, knownAscii = false) {
   const capped = line.length > LONG_LINE_CAP ? line.slice(0, LONG_LINE_CAP) : line
   const out = []
-  const seen = new Set()
-  if (!hasNonAscii(capped)) {
+  if (knownAscii || !NON_ASCII_RE.test(capped)) {
     let start = -1
     for (let i = 0; i <= capped.length; i++) {
       const c = i < capped.length ? capped.charCodeAt(i) : 0
@@ -852,8 +878,7 @@ function extractLineTokens(line) {
       } else if (start !== -1) {
         if (i - start >= 3) {
           const tok = capped.slice(start, i)
-          if (!seen.has(tok)) {
-            seen.add(tok)
+          if (!out.includes(tok)) {
             out.push(tok)
             if (out.length >= MAX_LINE_TOKENS) break
           }
@@ -863,6 +888,7 @@ function extractLineTokens(line) {
     }
     return out
   }
+  const seen = new Set()
   const matches = capped.match(/[\p{L}\p{N}_]{3,}/gu)
   if (!matches) return out
   for (const tok of matches) {
@@ -880,6 +906,7 @@ function getLineSearchIndex(lineIndex) {
   const postings = new Map()
   const exactLines = new Map()
   const trimmed = lineIndex.trimmed
+  const asciiOnly = lineIndex.asciiOnly === true
   for (let i = 0; i < trimmed.length; i++) {
     const line = trimmed[i]
     if (line.length < 3) continue
@@ -892,7 +919,7 @@ function getLineSearchIndex(lineIndex) {
       if (exactList.length >= MAX_EXACT_LINE_HITS) exactLines.set(exactKey, null)
       else exactList.push(i)
     }
-    const tokens = extractLineTokens(line)
+    const tokens = extractLineTokens(line, asciiOnly)
     for (let t = 0; t < tokens.length; t++) {
       const tok = tokens[t]
       const list = postings.get(tok)
