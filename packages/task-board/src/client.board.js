@@ -158,6 +158,7 @@ window.__ModuleLoader__.load({
       mdCopyCode: 'Copy code', mdCopiedCode: 'Copied', mdCodeLabel: 'Code', mdWrap: 'Wrap lines', mdUnwrap: 'Unwrap lines', mdFootnotes: 'Footnotes',
       boardTitle: 'Task Board',
       allProjects: 'All',
+      allProjectsMenu: 'All Projects ({n})',
       newProject: 'New project',
       searchPlaceholder: 'Search tasks…',
       searchLabel: 'Search tasks',
@@ -1247,6 +1248,7 @@ window.__ModuleLoader__.load({
       mdCopyCode: '复制代码', mdCopiedCode: '已复制', mdCodeLabel: '代码', mdWrap: '自动换行', mdUnwrap: '取消换行', mdFootnotes: '脚注',
       boardTitle: '任务看板',
       allProjects: '全部',
+      allProjectsMenu: '全部项目 ({n})',
       newProject: '新建项目',
       searchPlaceholder: '搜索任务…',
       searchLabel: '搜索任务',
@@ -14758,6 +14760,7 @@ window.__ModuleLoader__.load({
         const [labelFilters, setLabelFilters] = React.useState([])
         const [filterBarOpen, setFilterBarOpen] = React.useState(false)
         const [mobileToolsOpen, setMobileToolsOpen] = React.useState(false)
+        const [desktopToolsOpen, setDesktopToolsOpen] = React.useState(false)
         const [collapsedCols, setCollapsedCols] = React.useState(() => new Set(Array.isArray(initialPrefs.collapsedCols) ? initialPrefs.collapsedCols : []))
         const [expandedDefaults, setExpandedDefaults] = React.useState(() => new Set())
         const [collapsedLanes, setCollapsedLanes] = React.useState(() => new Set())
@@ -17328,6 +17331,60 @@ window.__ModuleLoader__.load({
             onClick: () => setManageOpen(true),
           }, t('manage')))
         const showTools = !isMobileFocus || mobileToolsOpen
+        const activeProjectObj = projectFilter === 'all' ? null : (scopedProjects.find(p => p.id === projectFilter) || null)
+        const useProjectDropdown = isMobileFocus || scopedProjects.length > 2
+        const projectPickerMenu = state ? h(PortalMenu, {
+          align: 'start',
+          selectedId: projectFilter,
+          items: [
+            ...(isMobileFocus && (cosDesks.length > 1 || Boolean(activeDeskObj)) ? [
+              { type: 'label', key: 'lbl-desk', label: t('openCoS') },
+              { key: 'desk:all', label: t('allDesks'), onSelect: () => setDeskFilter('all') },
+              ...cosDesks.map(d => ({
+                key: `desk:${d.id}`,
+                label: d.name,
+                icon: h('span', { className: 'tbp-dot', style: { background: d.color || 'var(--tbp-ac)' } }),
+                onSelect: () => {
+                  setDeskFilter(d.id)
+                  if (projectFilter !== 'all' && !projectMatchesDesk(projectFilter, d)) setProjectFilter('all')
+                },
+              })),
+              { type: 'separator', key: 'sep-desk' },
+            ] : []),
+            ...(scopedProjects.length > 1 ? [{
+              key: 'all',
+              label: tf('allProjectsMenu', { n: scopedProjects.length }),
+              onSelect: () => setProjectFilter('all'),
+            }] : []),
+            ...scopedProjects.map(p => ({
+              key: p.id,
+              label: `${displayProjectName(p.name)} · ${p.key}`,
+              icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+              onSelect: () => setProjectFilter(p.id),
+            })),
+            { type: 'separator', key: 'sep-new-proj' },
+            {
+              key: '__new_project__',
+              label: t('newProject'),
+              icon: h(IconPlusOutlineRegular, { size: 13 }),
+              onSelect: () => setNewProjectOpen(true),
+            },
+          ],
+          trigger: ({ toggle }) => h('button', {
+            type: 'button',
+            className: 'tbp-proj-pill tbp-proj-menu-btn',
+            'aria-pressed': Boolean(activeProjectObj || (isMobileFocus && activeDeskObj)),
+            'aria-label': t('propProject'),
+            onClick: toggle,
+          },
+          activeProjectObj
+            ? h('span', { className: 'tbp-dot', style: { background: activeProjectObj.color } })
+            : (isMobileFocus && activeDeskObj ? h('span', { className: 'tbp-dot', style: { background: activeDeskObj.color || 'var(--tbp-ac)' } }) : null),
+          h('span', { className: 'tbp-proj-name' }, activeProjectObj
+            ? displayProjectName(activeProjectObj.name)
+            : (isMobileFocus && activeDeskObj ? activeDeskObj.name : tf('allProjectsMenu', { n: scopedProjects.length }))),
+          h(IconChevronDownOutlineRegular, { size: 11 })),
+        }) : null
         const backSessionId = snap?.returnSessionId || ctx.get?.('sessions')?.activeSessionId?.getSnapshot?.() || ''
         const backSessionTitle = backSessionId ? (sessionTitleOf(backSessionId) || '') : ''
         const backSessionTip = backSessionTitle ? tf('backToChatNamed', { title: backSessionTitle }) : t('backToChat')
@@ -17348,7 +17405,7 @@ window.__ModuleLoader__.load({
                 renderBack(null, backSessionId, backSessionTip, handleOpenSession, ''),
                 h(BoardIcon, { size: 18 }),
                 h('h1', { className: 'tbp-brand-title' }, t('boardTitle'))),
-              state ? h('div', { className: 'tbp-projects', role: 'group', 'aria-label': t('propProject') },
+              state && !isMobileFocus ? h('div', { className: 'tbp-projects', role: 'group', 'aria-label': t('propProject') },
                 (cosDesks.length > 1 || Boolean(activeDeskObj)) ? h(PortalMenu, {
                   align: 'start',
                   selectedId: deskFilter,
@@ -17382,29 +17439,32 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'tbp-proj-name' }, activeDeskObj ? activeDeskObj.name : t('allDesks')),
                   h(IconChevronDownOutlineRegular, { size: 11 })),
                 }) : null,
-                scopedProjects.length > 1 ? h('button', {
-                  type: 'button',
-                  className: 'tbp-proj-pill',
-                  'aria-pressed': projectFilter === 'all',
-                  onClick: () => setProjectFilter('all'),
-                }, t('allProjects')) : null,
-                scopedProjects.map(p => wrapTip(p.cwd ? `${displayProjectName(p.name)} · ${p.cwd}` : displayProjectName(p.name), h('button', {
-                  key: p.id,
-                  type: 'button',
-                  className: 'tbp-proj-pill',
-                  'aria-pressed': projectFilter === p.id || (scopedProjects.length === 1 && projectFilter === 'all'),
-                  onClick: () => setProjectFilter(p.id),
-                },
-                h('span', { className: 'tbp-dot', style: { background: p.color } }),
-                h('span', { className: 'tbp-proj-name', title: displayProjectName(p.name) }, displayProjectName(p.name)),
-                h('span', { className: 'tbp-proj-key' }, p.key)))),
-                wrapTip(t('newProject'), h('button', {
-                  type: 'button',
-                  className: 'tbp-btn',
-                  'data-ghost': 'true',
-                  'aria-label': t('newProject'),
-                  onClick: () => setNewProjectOpen(true),
-                }, h(IconPlusOutlineRegular, { size: 14 })))) : null,
+                useProjectDropdown
+                  ? projectPickerMenu
+                  : h(React.Fragment, null,
+                    scopedProjects.length > 1 ? h('button', {
+                      type: 'button',
+                      className: 'tbp-proj-pill',
+                      'aria-pressed': projectFilter === 'all',
+                      onClick: () => setProjectFilter('all'),
+                    }, t('allProjects')) : null,
+                    scopedProjects.map(p => wrapTip(p.cwd ? `${displayProjectName(p.name)} · ${p.cwd}` : displayProjectName(p.name), h('button', {
+                      key: p.id,
+                      type: 'button',
+                      className: 'tbp-proj-pill',
+                      'aria-pressed': projectFilter === p.id || (scopedProjects.length === 1 && projectFilter === 'all'),
+                      onClick: () => setProjectFilter(p.id),
+                    },
+                    h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                    h('span', { className: 'tbp-proj-name', title: displayProjectName(p.name) }, displayProjectName(p.name)),
+                    h('span', { className: 'tbp-proj-key' }, p.key)))),
+                    wrapTip(t('newProject'), h('button', {
+                      type: 'button',
+                      className: 'tbp-btn',
+                      'data-ghost': 'true',
+                      'aria-label': t('newProject'),
+                      onClick: () => setNewProjectOpen(true),
+                    }, h(IconPlusOutlineRegular, { size: 14 }))))) : null,
               h('div', { className: 'tbp-head-right' },
                 ((waitingCount > 0 || waitingOnlyActive) && waitingStageKeys.length > 0) ? h('button', {
                   type: 'button',
@@ -17421,7 +17481,7 @@ window.__ModuleLoader__.load({
                     }
                   },
                 }, h('span', { className: 'tbp-dot', style: { background: waitingStageColor } }), isMobileFocus ? tf('needsMeShort', { n: waitingCount }) : tf('needsMePill', { n: waitingCount })) : null,
-                (attentionCount > 0 || attentionOnly) ? h('button', {
+                (!isMobileFocus && (attentionCount > 0 || attentionOnly)) ? h('button', {
                   type: 'button',
                   className: 'tbp-attn-pill',
                   'aria-pressed': attentionOnly && layout !== 'routines',
@@ -17435,9 +17495,9 @@ window.__ModuleLoader__.load({
                       setAttentionOnly(v => !v)
                     }
                   },
-                }, h(StateDot, { state: 'warning', size: 8 }), isMobileFocus ? tf('needsAttentionShort', { n: attentionCount }) : tf('needsAttention', { n: attentionCount })) : null,
+                }, h(StateDot, { state: 'warning', size: 8 }), tf('needsAttention', { n: attentionCount })) : null,
                 isMobileFocus ? null : boardActions,
-                (typeof window !== 'undefined' && typeof window.__DSH_COS__?.openDesk === 'function')
+                (!isMobileFocus && typeof window !== 'undefined' && typeof window.__DSH_COS__?.openDesk === 'function')
                   ? h(Button, {
                     size: 'sm', variant: 'ghost',
                     icon: h(IconSparkleRegular, { size: 13 }),
@@ -17472,11 +17532,40 @@ window.__ModuleLoader__.load({
                     onClick: () => setSearch(''),
                   }, h(IconCloseOutlineRegular, { size: 12 }))
                   : h(KeyHint, { keys: ['/'] }))),
+              isMobileFocus ? projectPickerMenu : null,
               isMobileFocus ? h('button', {
-                type: 'button', className: 'tbp-btn', 'aria-expanded': mobileToolsOpen,
-                'aria-controls': 'tbp-controls', onClick: () => setMobileToolsOpen(v => !v),
-              }, h(IconSlidersTwoOutlineRegular, { size: 14 }), t('viewOptions')) : null,
+                type: 'button', className: 'tbp-btn tbp-mob-opts-btn', 'aria-expanded': mobileToolsOpen,
+                'aria-controls': 'tbp-controls', 'aria-label': t('viewOptions'), onClick: () => setMobileToolsOpen(v => !v),
+              },
+              h(IconSlidersTwoOutlineRegular, { size: 14 }),
+              (activeFilterCount + (attentionCount > 0 ? 1 : 0)) > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount || attentionCount) : null) : null,
               h('div', { id: 'tbp-controls', className: 'tbp-controls', hidden: !showTools },
+                isMobileFocus && (attentionCount > 0 || attentionOnly) ? h('button', {
+                  type: 'button',
+                  className: 'tbp-attn-pill',
+                  'aria-pressed': attentionOnly && layout !== 'routines',
+                  'aria-label': tf('needsAttention', { n: attentionCount }),
+                  onClick: () => {
+                    if (layout === 'routines') {
+                      setSelectedRoutineId(null)
+                      setLayout('board')
+                      setAttentionOnly(true)
+                    } else {
+                      setAttentionOnly(v => !v)
+                    }
+                  },
+                }, h(StateDot, { state: 'warning', size: 8 }), tf('needsAttentionShort', { n: attentionCount })) : null,
+                isMobileFocus && typeof window !== 'undefined' && typeof window.__DSH_COS__?.openDesk === 'function'
+                  ? h(Button, {
+                    size: 'sm', variant: 'ghost',
+                    icon: h(IconSparkleRegular, { size: 13 }),
+                    onClick: () => window.__DSH_COS__.openDesk(
+                      activeDeskObj
+                        ? { deskId: activeDeskObj.id }
+                        : { projectId: projectFilter !== 'all' ? projectFilter : undefined },
+                    ),
+                  }, activeDeskObj ? activeDeskObj.name : t('openCoS'))
+                  : null,
                 isMobileFocus ? boardActions : null,
                 state ? h('span', { className: 'tbp-count-pill' },
                   layout === 'routines'
@@ -17498,6 +17587,13 @@ window.__ModuleLoader__.load({
                     if (next !== 'routines') setSelectedRoutineId(null)
                   },
                 }) : null,
+                !isMobileFocus && layout !== 'routines' ? h('button', {
+                  type: 'button',
+                  className: 'tbp-btn',
+                  'aria-expanded': desktopToolsOpen,
+                  'aria-pressed': desktopToolsOpen || groupBy !== 'stage' || subGroupBy !== 'none' || sortBy !== 'manual' || compact,
+                  onClick: () => setDesktopToolsOpen(v => !v),
+                }, h(IconSlidersTwoOutlineRegular, { size: 13 }), t('viewOptions')) : null,
                 layout === 'routines'
                   ? h(PortalMenu, {
                     align: 'end',
@@ -17509,40 +17605,41 @@ window.__ModuleLoader__.load({
                       `${t('sortBy')}: ${t(`routineSort_${routineSort}_short`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
                   })
                   : h(React.Fragment, null,
-                    layout !== 'focus' ? h(PortalMenu, {
-                      align: 'end',
-                      selectedId: groupBy,
-                      items: ['stage', 'priority', 'project', 'label'].map(g => ({
-                        key: g, label: t(`group_${g}`), onSelect: () => setGroupBy(g),
-                      })),
-                      trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
-                        `${t('groupBy')}: ${t(`group_${groupBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
-                    }) : null,
-                    layout === 'board' ? h(PortalMenu, {
-                      align: 'end',
-                      selectedId: subGroupBy,
-                      items: swimOptions.map(s => ({
-                        key: s, label: t(`swim_${s}`), onSelect: () => setSubGroupBy(s),
-                      })),
-                      trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
-                        t(`swim_${subGroupBy}`), h(IconChevronDownOutlineRegular, { size: 12 })),
-                    }) : null,
-                    h(PortalMenu, {
-                      align: 'end',
-                      selectedId: sortBy,
-                      items: ['manual', 'priority', 'due', 'updated'].map(s => ({
-                        key: s, label: t(`sort_${s}`), onSelect: () => setSortBy(s),
-                      })),
-                      trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
-                        `${t('sortBy')}: ${t(`sort_${sortBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
-                    }),
-                    wrapTip(t(compact ? 'comfortableMode' : 'compactMode'), h('button', {
-                      type: 'button',
-                      className: 'tbp-btn tbp-density-btn',
-                      'aria-pressed': compact,
-                      'aria-label': t('compactMode'),
-                      onClick: () => setCompact(v => !v),
-                    }, h(IconCompact, { size: 14 }))),
+                    (isMobileFocus || desktopToolsOpen) ? h(React.Fragment, null,
+                      layout !== 'focus' ? h(PortalMenu, {
+                        align: 'end',
+                        selectedId: groupBy,
+                        items: ['stage', 'priority', 'project', 'label'].map(g => ({
+                          key: g, label: t(`group_${g}`), onSelect: () => setGroupBy(g),
+                        })),
+                        trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                          `${t('groupBy')}: ${t(`group_${groupBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
+                      }) : null,
+                      layout === 'board' ? h(PortalMenu, {
+                        align: 'end',
+                        selectedId: subGroupBy,
+                        items: swimOptions.map(s => ({
+                          key: s, label: t(`swim_${s}`), onSelect: () => setSubGroupBy(s),
+                        })),
+                        trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                          t(`swim_${subGroupBy}`), h(IconChevronDownOutlineRegular, { size: 12 })),
+                      }) : null,
+                      h(PortalMenu, {
+                        align: 'end',
+                        selectedId: sortBy,
+                        items: ['manual', 'priority', 'due', 'updated'].map(s => ({
+                          key: s, label: t(`sort_${s}`), onSelect: () => setSortBy(s),
+                        })),
+                        trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                          `${t('sortBy')}: ${t(`sort_${sortBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
+                      }),
+                      wrapTip(t(compact ? 'comfortableMode' : 'compactMode'), h('button', {
+                        type: 'button',
+                        className: 'tbp-btn tbp-density-btn',
+                        'aria-pressed': compact,
+                        'aria-label': t('compactMode'),
+                        onClick: () => setCompact(v => !v),
+                      }, h(IconCompact, { size: 14 })))) : null,
                     h('button', {
                       type: 'button',
                       className: 'tbp-btn',
@@ -18932,6 +19029,8 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 .tbp-projects::-webkit-scrollbar{display:none}
 .tbp-projects>*{flex:none}
 .tbp-proj-pill{display:inline-flex;align-items:center;gap:5px;height:28px;max-width:180px;min-width:0;padding:0 10px;border:.5px solid var(--tbp-b1);border-radius:999px;corner-shape:round;background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-proj-menu-btn{max-width:200px;background:var(--tbp-col-bg);border-color:var(--tbp-b2);color:var(--tbp-t1)}
+.tbp-mob-opts-btn{flex:none;padding:0 8px}
 .tbp-desk-pill{display:inline-flex;align-items:center;gap:5px;height:28px;max-width:170px;min-width:0;padding:0 9px;border:.5px solid var(--tbp-b2);border-radius:999px;corner-shape:round;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-desk-pill[aria-pressed=true]{background:color-mix(in srgb,var(--tbp-ac) 12%,var(--tbp-col-bg));border-color:color-mix(in srgb,var(--tbp-ac) 42%,var(--tbp-b2));color:var(--tbp-t1);font-weight:500}
 .tbp-proj-pill[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
@@ -19835,7 +19934,7 @@ html[data-platform="darwin"] .tbp-spec-top{padding-top:max(10px,env(safe-area-in
 .tbp-routine-grid,.tbp-starter-grid,.tbp-links-list.is-grid{grid-template-columns:minmax(0,1fr)}
 .tbp-routines{padding:12px 10px 28px}
 }
-@media (max-width:600px){.tbp-top,[data-platform=darwin] .tbp-top{padding:5px 10px 6px;gap:4px}.tbp-row-head{gap:4px 6px}.tbp-row-tools{gap:4px 6px}.tbp-brand-title{font-size:17px;line-height:24px}.tbp-projects{gap:4px;padding:0 24px 0 0;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent)}.tbp-filters{padding:6px 0 2px;gap:6px}.tbp-controls{padding:6px;gap:4px}.tbp-mobile-cols{padding:5px 28px 5px 10px;gap:4px;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}.tbp-form-grid.tbp-create-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
+@media (max-width:600px){.tbp-top,[data-platform=darwin] .tbp-top{padding:4px 10px 5px;gap:4px}.tbp-row-head{gap:4px 6px}.tbp-row-tools{gap:4px;flex-wrap:nowrap}.tbp-brand-title{font-size:16px;line-height:22px}.tbp-proj-menu-btn{max-width:132px;height:30px;padding:0 8px;flex:none}.tbp-projects{gap:4px;padding:0 24px 0 0;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent)}.tbp-filters{padding:6px 0 2px;gap:6px}.tbp-controls{padding:6px;gap:4px}.tbp-mobile-cols{padding:4px 24px 4px 10px;gap:4px;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent)}.tbp-mobile-cols .tbp-chip{min-height:28px;height:28px;padding:0 8px}.tbp-form-grid.tbp-create-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
 @media (max-width:460px){.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project,.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep,.tbp-drawer-full-lbl{display:none}}
 @media (pointer:coarse){
 .tbp-shortcuts,.tbp-kbd,.tbp-sk,.tbp-composer-hint{display:none}
