@@ -10,7 +10,10 @@ const ITEM_HEAD_RATIO = 0.65
 const SPILL_PRETTY_LINE_LIMIT = 32 * 1024
 const MAX_UNION_VARIANTS = 4
 const MAX_NESTED_UNION_CHARS = 140
+const MAX_LISTED_CLASSIFIERS = 6
 const ITEM_HEADER = /^(?:==> text \d+\/\d+ <==|<console_output>|Script error:)\n/
+const DOCS_REFERENCE_RE = /When a script does not work as described: [^\n]+\./u
+const CLASSIFIER_PROMPT_GUIDELINE = 'When a classifier model is available in codemode, use models.classify() with Promise.all to filter, triage, categorize, score, or denoise bulk items inside the script instead of returning raw bulk output.'
 
 const HOST_DESCRIPTION = [
   CODEMODE_DESCRIPTION
@@ -196,14 +199,103 @@ export async function budgetCodemodeItems(items, explicitMaxTokens, fallbackTrun
   }
 }
 
+let cachedNativeDocsReference
+
+function normalizeClassifiers(classifiers) {
+  if (!Array.isArray(classifiers)) return []
+  const seen = new Set()
+  const out = []
+  for (const entry of classifiers) {
+    if (!entry || typeof entry !== 'object') continue
+    const provider = typeof entry.provider === 'string' ? entry.provider.trim() : ''
+    const id = typeof entry.id === 'string' && entry.id.trim()
+      ? entry.id.trim()
+      : (typeof entry.model === 'string' ? entry.model.trim() : '')
+    if (!provider || !id) continue
+    const key = `${provider}/${id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const input = Array.isArray(entry.input) && entry.input.length > 0
+      ? [...new Set(entry.input.filter(item => item === 'text' || item === 'image'))]
+      : ['text']
+    if (input.length === 0) input.push('text')
+    out.push({ provider, id, input, supportsImage: input.includes('image') })
+  }
+  return out
+}
+
+function extractNativeDocsReference(nativeDescription) {
+  if (typeof nativeDescription !== 'string') return ''
+  const match = DOCS_REFERENCE_RE.exec(nativeDescription)
+  return match ? match[0] : ''
+}
+
+export function getNativeCodemodeDocsReference() {
+  if (cachedNativeDocsReference === undefined) {
+    cachedNativeDocsReference = extractNativeDocsReference(createNativeTool({ models: false }).description)
+  }
+  return cachedNativeDocsReference
+}
+
+function formatClassifierList(classifiers) {
+  const shown = classifiers.slice(0, MAX_LISTED_CLASSIFIERS)
+  const items = shown.map(model => `\`${model.provider}/${model.id}\` (${model.input.join(', ')})`)
+  const overflow = classifiers.length - shown.length
+  return overflow > 0 ? `${items.join(', ')}, +${overflow} more` : items.join(', ')
+}
+
+export function formatCodemodeModelsDescription(classifiers, { allowGeneric = false, docsReference = '' } = {}) {
+  const normalized = normalizeClassifiers(classifiers)
+  if (normalized.length === 0 && !allowGeneric) return ''
+  const hasVision = normalized.some(model => model.supportsImage)
+  const classifySig = hasVision
+    ? '`await models.classify(model, { state, images?, questions })`'
+    : '`await models.classify(model, { state, questions })`'
+  const availableNote = normalized.length > 0 ? ` — available: ${formatClassifierList(normalized)}` : ''
+  const imageHint = hasVision ? ' Pass `images: [await tools.read({ path })]` only to `image`-capable models.' : ''
+  const docsHint = docsReference ? ` ${docsReference}` : ''
+  return [
+    `\`models\`: classifier runtime (\`await models.getAvailableOfType("classifier")\`, ${classifySig})${availableNote}. Use with \`Promise.all\` (auto-queued, max 4 concurrent) for batch semantic filtering, triage, categorization, scoring, or denoising over many items before returning concise results.`,
+    `\`questions\`: \`{ <id>: { type: "choice", instructions, criteria: { <label>: <meaning> } } | { type: "score", instructions, criteria: [<low>, ..., <high>] } | { type: "bool", instructions, criteria: { true: <meaning>, false: <meaning> } } }\`; check \`result.stopReason === "stop"\` then read \`result.answers.<id>\` (\`.choice\`/\`.score\`/\`.probability\`).${imageHint}${docsHint}`,
+  ].join('\n')
+}
+
+export function formatCodemodeModelsContext(classifiers, { docsReference = '' } = {}) {
+  const normalized = normalizeClassifiers(classifiers)
+  if (normalized.length === 0) return ''
+  const shown = normalized.slice(0, MAX_LISTED_CLASSIFIERS)
+  const lines = shown.map(model => `- \`${model.provider}/${model.id}\` (input: ${model.input.join(', ')})`)
+  const overflow = normalized.length - shown.length
+  if (overflow > 0) lines.push(`- (+${overflow} more via \`models.getAvailableOfType("classifier")\`)`)
+  const first = normalized[0]
+  const hasVision = normalized.some(model => model.supportsImage)
+  const imageHint = hasVision ? ' Models with `image` input also accept `images: [await tools.read({ path })]`.' : ''
+  const docsHint = docsReference ? ` ${docsReference}` : ''
+  return [
+    'Codemode classifiers (available inside `codemode` via `models.classify(model, { state, questions })`):',
+    ...lines,
+    `Use with \`Promise.all\` (max 4 concurrent, auto-queued) for batch semantic filtering, triage, categorization, scoring, or denoising (files, logs, issues, PRs, messages) before returning concise output. Select via \`const [clf] = await models.getAvailableOfType("classifier")\` or \`{ provider: ${JSON.stringify(first.provider)}, id: ${JSON.stringify(first.id)} }\`.`,
+    `Questions: \`choice\` (\`criteria: { label: meaning }\` -> \`.choice\`, \`.confidence\`, \`.probabilities\`), \`score\` (\`criteria: [low, ..., high]\` -> \`.score\`, \`.confidence\`), \`bool\` (\`criteria: { true: meaning, false: meaning }\` -> \`.probability\`). Check \`result.stopReason === "stop"\`.${imageHint}${docsHint}`,
+  ].join('\n')
+}
+
 export function createCodemodeToolDefinition(options = {}) {
-  const tool = createNativeTool(options)
-  const desc = options.models
-    ? `${HOST_DESCRIPTION}\n\`models\`: native Pi classifier runtime (\`await models.getAvailableOfType("classifier")\`, \`await models.classify(model, { state, questions })\`) backed by configurable DSH models (e.g. local Qwen).`
-    : HOST_DESCRIPTION
+  const hasExplicitClassifiers = Array.isArray(options.classifiers)
+  const classifiers = hasExplicitClassifiers ? normalizeClassifiers(options.classifiers) : []
+  const hasModelsGuidance = hasExplicitClassifiers ? classifiers.length > 0 : Boolean(options.models)
+  const tool = createNativeTool({ ...options, models: Boolean(options.models) })
+  const docsReference = options.includeDocsRef ? extractNativeDocsReference(tool.description) : ''
+  const modelsDesc = hasModelsGuidance
+    ? formatCodemodeModelsDescription(classifiers, { allowGeneric: !hasExplicitClassifiers, docsReference })
+    : ''
+  const desc = modelsDesc ? `${HOST_DESCRIPTION}\n${modelsDesc}` : HOST_DESCRIPTION
+  const promptGuidelines = hasModelsGuidance
+    ? [...(tool.promptGuidelines ?? []), CLASSIFIER_PROMPT_GUIDELINE]
+    : [...(tool.promptGuidelines ?? [])]
   return {
     ...tool,
     description: desc,
+    promptGuidelines,
     prepareLoadout(loadout) {
       const prepared = tool.prepareLoadout(loadout)
       if (!prepared.descriptions) return prepared

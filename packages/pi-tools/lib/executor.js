@@ -4,12 +4,26 @@ import { normalizePiArgs } from './claude-aliases.js'
 import { borrowRunnerPool } from './moe-runner.js'
 import { isDirectOnly, toolAccessor, withToolNameGuidance } from './loadout.js'
 import { HOST_PROMPT } from './prompt-policy.js'
-import { createCodemodeToolDefinition } from './codemode-budget.js'
+import { createCodemodeToolDefinition, formatCodemodeModelsContext, getNativeCodemodeDocsReference } from './codemode-budget.js'
 import { codemodeSession } from './state.js'
 import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
 import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
 import { PathRuleTracker } from './path-rules.js'
+
+const CODEMODE_MODELS_CONTEXT_NAME = 'pi-tools:codemode-models'
+
+function isAcpExecutionContext(session, scope, loadout, toolStep) {
+  if (toolStep && typeof loadout?.isAcpExecution === 'function') {
+    if (loadout.isAcpExecution(scope, toolStep)) return true
+  } else if (typeof loadout?.isAcpExecution === 'function' && loadout.isAcpExecution(scope)) {
+    return true
+  }
+  const current = typeof scope?.model?.current === 'function' ? scope.model.current()?.provider : undefined
+  if (typeof current === 'string' && current) return current.startsWith('acp-')
+  const headerProvider = session?.requestHeader?.()?.config?.provider ?? session?.header?.config?.provider
+  return typeof headerProvider === 'string' && headerProvider.startsWith('acp-')
+}
 
 function formatCodemodeSearchResults(callable, names) {
   const byName = new Map(callable.map(tool => [tool.name, tool]))
@@ -169,13 +183,69 @@ export class PiExecutor {
         if (call.session === session && event.data.mode !== call.mode) call.controller.abort(new Error('sandbox mode changed'))
       }
     }, { global: true })
+    const disposePromptHooks = []
+    if (typeof ctx?.systemPrompt?.context === 'function') {
+      const disposeContext = ctx.systemPrompt.context({
+        name: CODEMODE_MODELS_CONTEXT_NAME,
+        order: 217,
+        interpolate: false,
+        text: ({ session, scope, toolStep }) => this.codemodeModelsContext(session, scope, toolStep),
+      })
+      if (typeof disposeContext === 'function') disposePromptHooks.push(disposeContext)
+    }
+    if (typeof ctx?.on === 'function') {
+      const disposeAssemble = ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+        if (this.config.codemode && this.modelRuntime?.enabled && typeof this.modelRuntime.warm === 'function') {
+          const shouldWarm = typeof this.modelRuntime.isWarmed === 'function'
+            ? !this.modelRuntime.isWarmed()
+            : false
+          if (shouldWarm) {
+            await this.modelRuntime.warm().catch(() => {})
+            this.syncCodemodeModelsContext(assembly, context?.session, context?.scope, context?.toolStep)
+          }
+        }
+        return next()
+      })
+      if (typeof disposeAssemble === 'function') disposePromptHooks.push(disposeAssemble)
+    }
     ctx.effect(() => async () => {
       this.disposed = true
+      for (const dispose of disposePromptHooks) {
+        try { dispose() } catch {}
+      }
       const calls = [...this.active]
       for (const call of calls) call.controller.abort(new Error('Pi executor disposed'))
       await Promise.allSettled(calls.map(call => call.done))
       await this.runnerPool?.close()
     })
+  }
+
+  availableClassifiers() {
+    if (!this.modelRuntime?.enabled) return []
+    if (typeof this.modelRuntime.peekAvailableClassifiers === 'function') {
+      return this.modelRuntime.peekAvailableClassifiers()
+    }
+    if (typeof this.modelRuntime.getModelsOfType === 'function') {
+      return this.modelRuntime.getModelsOfType('classifier')
+    }
+    return []
+  }
+
+  codemodeModelsContext(session, scope, toolStep) {
+    if (!this.config.codemode) return ''
+    if (typeof this.loadout?.enabled === 'function' && !this.loadout.enabled('codemode', scope, toolStep)) return ''
+    if (isAcpExecutionContext(session, scope, this.loadout, toolStep)) return ''
+    const classifiers = this.availableClassifiers()
+    if (classifiers.length === 0) return ''
+    return formatCodemodeModelsContext(classifiers, { docsReference: getNativeCodemodeDocsReference() })
+  }
+
+  syncCodemodeModelsContext(assembly, session, scope, toolStep) {
+    if (!Array.isArray(assembly?.contexts)) return
+    const entry = assembly.contexts.find(item => item?.name === CODEMODE_MODELS_CONTEXT_NAME)
+    if (!entry) return
+    const nextText = this.codemodeModelsContext(session, scope, toolStep)
+    if (entry.text !== nextText) entry.text = nextText
   }
 
   register(tool) {
@@ -211,7 +281,12 @@ export class PiExecutor {
     if (!this.config.codemode || visible.length === 0) return visible
     const callable = this.loadout.callable(visible, scope, toolStep)
     const scriptTools = new Map(callable.map(tool => [tool.name, tool]))
-    const prepared = createCodemodeToolDefinition({ models: Boolean(this.modelRuntime?.enabled) }).prepareLoadout({
+    const classifiers = this.availableClassifiers()
+    const prepared = createCodemodeToolDefinition({
+      models: classifiers.length > 0,
+      classifiers,
+      includeDocsRef: true,
+    }).prepareLoadout({
       callable,
       declared: visible.map(tool => scriptTools.get(tool.name) ?? tool),
       getExposure: name => this.loadout.exposure(name, scope, undefined, toolStep),

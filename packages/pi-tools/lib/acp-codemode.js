@@ -376,6 +376,20 @@ function toScriptTool(tool, outputSchema = tool.outputSchema) {
   }
 }
 
+function availableClassifiersOf(modelRuntime) {
+  if (!modelRuntime?.enabled) return []
+  if (typeof modelRuntime.isWarmed === 'function' && !modelRuntime.isWarmed() && typeof modelRuntime.warm === 'function') {
+    void modelRuntime.warm().catch(() => {})
+  }
+  if (typeof modelRuntime.peekAvailableClassifiers === 'function') {
+    return modelRuntime.peekAvailableClassifiers()
+  }
+  if (typeof modelRuntime.getModelsOfType === 'function') {
+    return modelRuntime.getModelsOfType('classifier')
+  }
+  return []
+}
+
 function buildRuntime(ctx, config, createDirectTools, state, modelRuntime = null) {
   const readTracker = new ReadTracker()
   const structuredErrors = new WeakMap()
@@ -438,7 +452,12 @@ function buildRuntime(ctx, config, createDirectTools, state, modelRuntime = null
 
   const describe = ({ externalTools = [] } = {}) => {
     const { callable, namespaces, uniqueNamespaces } = buildCallable(externalTools)
-    const base = createCodemodeToolDefinition({ models: Boolean(modelRuntime?.enabled) })
+    const classifiers = availableClassifiersOf(modelRuntime)
+    const base = createCodemodeToolDefinition({
+      models: classifiers.length > 0,
+      classifiers,
+      includeDocsRef: false,
+    })
     const prepared = base.prepareLoadout({
       callable,
       declared: piScriptTools,

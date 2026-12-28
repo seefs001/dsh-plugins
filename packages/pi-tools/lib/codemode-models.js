@@ -274,12 +274,19 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
   let loadedFromDisk = false
   let catalogCache = []
   let lastCatalogAt = 0
+  let catalogAttempted = false
+  let settingsEpoch = 0
+  let catalogEpoch = 0
+  let warmPromise = null
 
   const loadSettingsFromDisk = async () => {
+    const epoch = settingsEpoch
     try {
       const raw = await readFile(settingsPath, 'utf8')
       const parsed = JSON.parse(raw)
-      settings = normalizeCodemodeModelsSettings(parsed, fallbackRoute)
+      if (epoch === settingsEpoch) {
+        settings = normalizeCodemodeModelsSettings(parsed, fallbackRoute)
+      }
     } catch {}
     loadedFromDisk = true
     return settings
@@ -287,16 +294,48 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
 
   const refreshCatalog = async ({ force = false } = {}) => {
     const now = Date.now()
-    if (!force && catalogCache.length > 0 && now - lastCatalogAt < 10_000) return catalogCache
+    if (!force && catalogAttempted && now - lastCatalogAt < 10_000) return catalogCache
+    const epoch = catalogEpoch
     const mc = ctx?.get?.('modelController')
     if (typeof mc?.catalog === 'function') {
       const cat = await mc.catalog().catch(() => null)
-      if (cat) {
+      if (cat && epoch === catalogEpoch) {
         catalogCache = flattenCatalogEntries(cat)
-        lastCatalogAt = now
+      }
+      if (epoch === catalogEpoch) {
+        lastCatalogAt = Date.now()
+        catalogAttempted = true
+      }
+      return catalogCache
+    }
+    const llm = ctx?.get?.('llm')
+    if (typeof llm?.listProviders === 'function' && typeof llm?.listModels === 'function') {
+      const providers = llm.listProviders()
+      if (Array.isArray(providers)) {
+        const fetched = await Promise.all(
+          providers
+            .map(p => p?.id)
+            .filter(id => typeof id === 'string' && id && !isAcpProvider(id))
+            .map(async provider => {
+              const items = await llm.listModels(provider).catch(() => [])
+              return { provider, models: Array.isArray(items) ? items : [] }
+            }),
+        )
+        if (epoch === catalogEpoch) {
+          catalogCache = flattenCatalogEntries({ groups: fetched })
+        }
       }
     }
+    if (epoch === catalogEpoch) {
+      lastCatalogAt = Date.now()
+      catalogAttempted = true
+    }
     return catalogCache
+  }
+
+  const hasLlmRuntime = () => {
+    const llm = ctx?.get?.('llm')
+    return Boolean(llm && (typeof llm.prepareCall === 'function' || (typeof llm.stream === 'function' && typeof llm.resolveCallConfig === 'function')))
   }
 
   const activeProviderIds = () => {
@@ -344,15 +383,20 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
       .map(r => toClassifierModelInfo(r, catalogEntryOf(r.provider, r.model)))
   }
 
-  const getAvailableOfType = async (type, provider = undefined) => {
-    if (!loadedFromDisk) await loadSettingsFromDisk()
-    if (type !== 'classifier' || settings.mode === 'off') return []
-    await refreshCatalog()
+  const peekAvailableClassifiers = (provider = undefined) => {
+    if (settings.mode === 'off' || !hasLlmRuntime()) return []
     const liveProviders = activeProviderIds()
     const routes = resolveConfiguredRoutes()
     return routes
       .filter(r => (!provider || r.provider === provider) && (!liveProviders || liveProviders.has(r.provider)))
       .map(r => toClassifierModelInfo(r, catalogEntryOf(r.provider, r.model)))
+  }
+
+  const getAvailableOfType = async (type, provider = undefined) => {
+    if (!loadedFromDisk) await loadSettingsFromDisk()
+    if (type !== 'classifier' || settings.mode === 'off') return []
+    await refreshCatalog()
+    return peekAvailableClassifiers(provider)
   }
 
   const getModelOfType = (type, provider, id) => {
@@ -545,13 +589,22 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
     errorMessage: 'No image generation model configured in pi-tools codemode runtime.',
   })
 
-  const applySyncedSettings = nextSettings => {
+  const applySyncedSettings = (nextSettings, syncedCatalog) => {
+    settingsEpoch += 1
     settings = normalizeCodemodeModelsSettings(nextSettings, fallbackRoute)
     loadedFromDisk = true
+    if (Array.isArray(syncedCatalog)) {
+      catalogEpoch += 1
+      catalogCache = syncedCatalog.map(entry => ({ ...entry }))
+      lastCatalogAt = Date.now()
+      catalogAttempted = true
+    } else if (settings.mode !== 'off' && !catalogAttempted) {
+      void refreshCatalog({ force: true }).catch(() => {})
+    }
   }
   const syncListeners = getSyncListeners()
-  const onSync = ({ path, next }) => {
-    if (path === settingsPath) applySyncedSettings(next)
+  const onSync = ({ path, next, catalog }) => {
+    if (path === settingsPath) applySyncedSettings(next, catalog)
   }
   syncListeners.add(onSync)
   ctx?.effect?.(() => () => {
@@ -564,30 +617,48 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
       ...settings,
       ...(patch && typeof patch === 'object' ? patch : {}),
     }, fallbackRoute)
+    settingsEpoch += 1
     settings = merged
     await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 })
     await writeFileAtomic(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 })
-    for (const listener of syncListeners) {
-      try { listener({ path: settingsPath, next: settings }) } catch {}
+    let snapshotCatalog
+    if (settings.mode !== 'off') {
+      await refreshCatalog({ force: true })
+      snapshotCatalog = catalogCache.map(entry => ({ ...entry }))
     }
-    await refreshCatalog({ force: true })
+    for (const listener of syncListeners) {
+      try { listener({ path: settingsPath, next: settings, ...(snapshotCatalog ? { catalog: snapshotCatalog } : {}) }) } catch {}
+    }
     return settings
   }
 
   const warm = async () => {
-    await loadSettingsFromDisk()
-    if (settings.mode !== 'off') await refreshCatalog()
-    return settings
+    if (warmPromise) return warmPromise
+    warmPromise = (async () => {
+      if (!loadedFromDisk) await loadSettingsFromDisk()
+      if (settings.mode !== 'off') await refreshCatalog()
+      return settings
+    })().finally(() => {
+      warmPromise = null
+    })
+    return warmPromise
   }
+
+  const isWarmed = () => loadedFromDisk && (settings.mode === 'off' || catalogAttempted)
 
   return {
     get enabled() {
       return settings.mode !== 'off'
     },
+    get hasAvailableClassifiers() {
+      return peekAvailableClassifiers().length > 0
+    },
     getSettings: () => settings,
+    isWarmed,
     warm,
     saveSettings,
     refreshCatalog,
+    peekAvailableClassifiers,
     getModelsOfType,
     getAvailableOfType,
     getModelOfType,
