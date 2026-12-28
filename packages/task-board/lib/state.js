@@ -3543,17 +3543,21 @@ function syncPolicyStages(state, task) {
   }
 }
 
-function buildStageTransitionRule({ waitingStage, reviewStage }) {
+function buildStageTransitionRule({ waitingStage, reviewStage, completedStage }) {
   const waitingRef = formatStageRef(waitingStage)
   const reviewRef = formatStageRef(reviewStage)
+  const completedRef = formatStageRef(completedStage)
+  const doneClause = completedRef
+    ? ` Set ${completedRef} only when authorized to edit the card and all work is read-only/complete or authorized commits are cleanly pushed with passing checks (if host auto-close handles read-only/pushed tasks, leaving the current stage is also safe).`
+    : ''
   if (waitingRef && reviewRef) {
-    return `Stage rule: set stage to ${waitingRef} only when work is incomplete or blocked waiting for the user's answer, design choice, or approval to proceed. Set ${reviewRef} once the requested deliverable and checks are complete for user review, even if the reply asks routine post-delivery confirmations (diff review, git commit/push, service restart, optional browser check, or optional follow-ups).`
+    return `Stage rule: set stage to ${waitingRef} only when work is incomplete or blocked waiting for the user's answer, design choice, or approval to proceed. Set ${reviewRef} once the requested deliverable and checks are complete for user review (including uncommitted local edits or unpushed commits, even if the reply asks routine post-delivery confirmations such as diff review, git commit/push, service restart, optional browser check, or optional follow-ups).${doneClause}`
   }
   if (waitingRef) {
-    return `Stage rule: set stage to ${waitingRef} only when work is incomplete or blocked waiting for the user's answer, design choice, or approval to proceed.`
+    return `Stage rule: set stage to ${waitingRef} only when work is incomplete or blocked waiting for the user's answer, design choice, or approval to proceed.${doneClause}`
   }
   if (reviewRef) {
-    return `Stage rule: set ${reviewRef} once the requested deliverable and checks are complete for user review.`
+    return `Stage rule: set ${reviewRef} once the requested deliverable and checks are complete for user review.${doneClause}`
   }
   return ''
 }

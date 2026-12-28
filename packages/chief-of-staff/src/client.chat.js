@@ -573,6 +573,11 @@ window.__ModuleLoader__.load({
         acItems: '{n} actions',
         acProg: '{done}/{total}',
         acOp_dispatch: 'Dispatch',
+        acGrantLabel: 'Grant',
+        acGrant_read_only: 'Read-only',
+        acGrant_edit_verify: 'Edit + Verify',
+        acGrant_edit_commit: 'Edit + Commit',
+        acGrant_edit_commit_push: 'Edit + Commit + Push',
         acOp_mark_done: 'Mark Done',
         acOp_set_stage: 'Set Stage',
         acOp_steer: 'Steer',
@@ -1114,6 +1119,11 @@ window.__ModuleLoader__.load({
         acItems: '{n} 项操作',
         acProg: '{done}/{total}',
         acOp_dispatch: '派发',
+        acGrantLabel: '授权档位',
+        acGrant_read_only: '只读调研',
+        acGrant_edit_verify: '改动 + 验证',
+        acGrant_edit_commit: '改动 + 本地提交',
+        acGrant_edit_commit_push: '改动 + 提交 + 推送',
         acOp_mark_done: '标完成',
         acOp_set_stage: '改阶段',
         acOp_steer: '跟进',
@@ -3469,6 +3479,10 @@ window.__ModuleLoader__.load({
               } else if (r.executionDegraded) {
                 subParts.push(ct('tvExecDegraded'))
               }
+              if (r.grantTier && r.grantTier !== 'edit_verify') {
+                const gLabel = ct(`acGrant_${r.grantTier}`) || r.grantTier
+                subParts.push(r.allowedBranch ? `${gLabel} (${r.allowedBranch})` : gLabel)
+              }
               if (typeof r.useWorktree === 'boolean') subParts.push(ct(r.useWorktree ? 'acExpWtIso' : 'acExpWtMain'))
               if (r.useWorktree && r.branchName) subParts.push(r.branchName)
               if (r.roleId) subParts.push(`${ct('acRole')}: ${r.roleId}`)
@@ -3667,6 +3681,12 @@ window.__ModuleLoader__.load({
           if (!pendingDispatch) add(ct('acRequested'), parts(p?.requestedRoleId, formatModelFull(p?.requestedModelSelection)))
           add(ct('acSuggested'), suggestedTier(launch))
           if (p?.requestedBaseRef && p.requestedBaseRef !== p.baseRef) add(ct('acBase'), p.requestedBaseRef)
+          const grantTierVal = p?.grantTier || a.grantTier || (Array.isArray(p?.writePaths || a.writePaths) && (p?.writePaths || a.writePaths).length === 0 ? 'read_only' : '')
+          if (grantTierVal) {
+            const grantText = ct(`acGrant_${grantTierVal}`) || grantTierVal
+            const branchVal = p?.grantMeta?.allowedBranch || p?.allowedBranch || a.allowedBranch || ''
+            add(ct('acGrantLabel'), branchVal ? `${grantText} (${branchVal})` : grantText)
+          }
           add(ct('acReadPaths'), pathList(p?.readPaths || a.readPaths), { multiline: true, mono: true })
           add(ct('acWritePaths'), pathList(p?.writePaths || a.writePaths), { multiline: true, mono: true })
           add(ct('tvPhase'), launchWarning(p))

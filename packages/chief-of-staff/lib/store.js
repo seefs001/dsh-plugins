@@ -1170,6 +1170,28 @@ export function createCosStore({ dshHome } = {}) {
       })
     },
 
+    updateDispatchRecord(deskId, sessionId, patch) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        const cur = await recoverDispatches(id)
+        let updated = null
+        const next = cur.map(item => {
+          if (item.sessionId !== sessionId) return item
+          const merged = normalizeDispatchRecord({
+            ...item,
+            ...(typeof patch === 'function' ? patch(item) : patch),
+            sessionId: item.sessionId,
+            deskId: id,
+          })
+          if (!merged) return item
+          updated = merged
+          return merged
+        })
+        if (updated) await writeDispatchesRaw(id, next)
+        return updated
+      })
+    },
+
     async readWikiIndex(deskId, deskName = '') {
       const id = safeDeskId(deskId)
       const wikiDir = deskWikiDirOf(id)
@@ -1332,6 +1354,10 @@ export function createCosStore({ dshHome } = {}) {
           content: nextContent ?? '',
         }
       })
+    },
+
+    getWikiRetired(deskId) {
+      return readWikiRetiredRaw(safeDeskId(deskId))
     },
 
     ingestWikiEntry(deskId, { page, title, claim, date, commitRef, keep = false, summaryForIndex = '', actor = 'cos:unknown', forceReadd = false }) {

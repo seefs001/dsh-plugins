@@ -237,6 +237,7 @@ export function buildDeskInputFromTemplate(template, overrides = {}) {
     ...(ov.modelSelection ? { modelSelection: ov.modelSelection } : {}),
     ...(ov.defaultWorkerModelSelection ? { defaultWorkerModelSelection: ov.defaultWorkerModelSelection } : {}),
     ...(ov.fastWorkerModelSelection ? { fastWorkerModelSelection: ov.fastWorkerModelSelection } : {}),
+    ...(ov.decisionModelSelection ? { decisionModelSelection: ov.decisionModelSelection } : {}),
     templateId: template.id,
   }
 }

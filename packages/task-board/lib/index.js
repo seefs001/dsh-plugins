@@ -1316,6 +1316,8 @@ export function apply(ctx) {
 
   const recordDispatchedMeta = (sid, meta) => {
     if (!sid || !meta) return
+    const rawGrantTier = typeof meta.grantTier === 'string' && meta.grantTier.trim() ? meta.grantTier.trim() : null
+    const rawAutoDonePolicy = typeof meta.autoDonePolicy === 'string' && meta.autoDonePolicy.trim() ? meta.autoDonePolicy.trim() : null
     dispatchedMeta.delete(sid)
     dispatchedMeta.set(sid, {
       dispatchedBy: typeof meta.dispatchedBy === 'string' ? meta.dispatchedBy : null,
@@ -1323,6 +1325,8 @@ export function apply(ctx) {
       dispatchDepth: Number.isInteger(meta.dispatchDepth) && meta.dispatchDepth >= 0 ? meta.dispatchDepth : 0,
       watch: meta.watch === 'notify' ? 'notify' : 'inbox',
       taskId: typeof meta.taskId === 'string' ? meta.taskId : null,
+      ...(rawGrantTier ? { grantTier: rawGrantTier } : {}),
+      ...(rawAutoDonePolicy ? { autoDonePolicy: rawAutoDonePolicy } : {}),
       createdAt: meta.createdAt != null && meta.createdAt !== '' && typeof meta.createdAt !== 'boolean' && Number.isFinite(Number(meta.createdAt)) && Number(meta.createdAt) > 0 ? Number(meta.createdAt) : Date.now(),
     })
     while (dispatchedMeta.size > MAX_INJECTED_ENTRIES) {
@@ -1932,6 +1936,10 @@ export function apply(ctx) {
   }
 
   const handleTurnReady = async sessionId => {
+    const dispatchMeta = dispatchedMeta.get(sessionId)
+    if (dispatchMeta?.dispatchedBy === 'chief-of-staff' && dispatchMeta.autoDonePolicy === 'auto') {
+      return
+    }
     try {
       let movedToReviewIds = []
       let shouldAutoSnapshot = false
@@ -2046,7 +2054,12 @@ export function apply(ctx) {
         identifier,
         title: task?.title ?? null,
         projectId: task?.projectId ?? null,
+        stageId: task?.statusId ?? null,
         stageCategory,
+        taskRev: typeof task?.version === 'number' && Number.isInteger(task.version) ? task.version : null,
+        noteCount: Array.isArray(task?.notes) ? task.notes.length : 0,
+        evidenceCount: Array.isArray(task?.evidences) ? task.evidences.length : 0,
+        taskUpdatedAt: typeof task?.updatedAt === 'number' && Number.isFinite(task.updatedAt) ? task.updatedAt : null,
         isDispatched,
         sessionId: sid,
         prev: prev ? { state: prev.state, reason: prev.reason ?? null } : null,
@@ -2069,7 +2082,12 @@ export function apply(ctx) {
           identifier: payload.identifier,
           title: payload.title,
           projectId: payload.projectId,
+          stageId: payload.stageId,
           stageCategory: payload.stageCategory,
+          taskRev: payload.taskRev,
+          noteCount: payload.noteCount,
+          evidenceCount: payload.evidenceCount,
+          taskUpdatedAt: payload.taskUpdatedAt,
           isDispatched: payload.isDispatched,
           sessionId: sid,
           outcome: next.state === 'ready' ? 'ready' : (next.reason ?? 'attention'),
@@ -3278,6 +3296,8 @@ export function apply(ctx) {
     const deskId = typeof body.deskId === 'string' && body.deskId.trim() ? body.deskId.trim() : null
     const dispatchDepth = Number.isInteger(body.dispatchDepth) && body.dispatchDepth >= 0 ? body.dispatchDepth : (dispatchedBy ? 1 : 0)
     const watch = body.watch === 'notify' ? 'notify' : 'inbox'
+    const grantTier = typeof body.grantTier === 'string' && body.grantTier.trim() ? body.grantTier.trim() : null
+    const autoDonePolicy = typeof body.autoDonePolicy === 'string' && body.autoDonePolicy.trim() ? body.autoDonePolicy.trim() : null
     const title = `[${identifier}] ${task.title}`.slice(0, 200)
     let worktree = null
     let selectedModel = null
@@ -3355,7 +3375,15 @@ export function apply(ctx) {
       nextState = bound.state
       result = bound.result
       if (dispatchedBy) {
-        recordDispatchedMeta(sessionId, { dispatchedBy, deskId, dispatchDepth, watch, taskId: task.id })
+        recordDispatchedMeta(sessionId, {
+          dispatchedBy,
+          deskId,
+          dispatchDepth,
+          watch,
+          taskId: task.id,
+          ...(grantTier ? { grantTier } : {}),
+          ...(autoDonePolicy ? { autoDonePolicy } : {}),
+        })
       }
 
       if (mode !== 'blank') {

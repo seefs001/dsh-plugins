@@ -44,10 +44,27 @@ export const MAX_WIKI_HISTORY_SNAPSHOT_BYTES = 64 * 1024
 export const MAX_WIKI_RETIRED_ENTRIES = 512
 export const WIKI_UPDATE_MIN_JACCARD = 0.4
 export const WIKI_READD_JACCARD_THRESHOLD = 0.85
-export const STALL_MODEL_WAIT_MS = 10 * 60_000
-export const STALL_TOOL_QUIET_MS = 15 * 60_000
-export const STALL_FOLLOWUP_MS = 120 * 60_000
+export const STALL_STARTUP_WAIT_MS = 5 * 60_000
+export const STALL_STARTUP_FOLLOWUP_MS = 20 * 60_000
+export const STALL_STARTUP_HEAVY_WAIT_MS = 8 * 60_000
+export const STALL_STARTUP_HEAVY_FOLLOWUP_MS = 30 * 60_000
+export const STALL_MODEL_WAIT_MS = 8 * 60_000
+export const STALL_MODEL_FOLLOWUP_MS = 30 * 60_000
+export const STALL_MODEL_HEAVY_WAIT_MS = 15 * 60_000
+export const STALL_MODEL_HEAVY_FOLLOWUP_MS = 45 * 60_000
+export const STALL_TOOL_QUIET_MS = 10 * 60_000
+export const STALL_TOOL_FOLLOWUP_MS = 30 * 60_000
+export const STALL_LONG_TOOL_QUIET_MS = 20 * 60_000
+export const STALL_LONG_TOOL_FOLLOWUP_MS = 60 * 60_000
+export const STALL_FOLLOWUP_MS = 60 * 60_000
 export const STALL_SCAN_INTERVAL_MS = 60_000
+export const AUTO_RELAY_MAX_VERIFY_CALLS = 6
+export const DISPATCH_GRANT_TIERS = ['read_only', 'edit_verify', 'edit_commit', 'edit_commit_push']
+export const AUTO_DONE_POLICIES = ['auto', 'review_only', 'off']
+export const COMBO_GRANT_POLICIES = ['owner_turn_explicit', 'action_card_only']
+export const WORKER_RECEIPT_STATUSES = ['done', 'review', 'blocked', 'partial', 'failed']
+export const WORKER_RECEIPT_MODES = ['read_only', 'edit_uncommitted', 'committed', 'pushed']
+export const WORKER_RECEIPT_NEXT_ACTIONS = ['none', 'review_diff', 'commit_push', 'owner_decision', 'follow_up_dispatch']
 export const RETRO_SAMPLE_INTERVAL = 5
 export const DEFAULT_INSPECT_EVENTS = 20
 export const MAX_INSPECT_EVENTS = 50
@@ -200,7 +217,27 @@ export const CONSULT_SIDECHAT_ALLOWED_TOOLS = new Set([
   'ls',
 ])
 
+export const AUTO_RELAY_SCOPED_FS_TOOLS = new Set([
+  'read',
+  'grep',
+  'find',
+  'ls',
+])
+
+export const READ_ONLY_WORKER_DENIED_TOOLS = new Set([
+  'write',
+  'edit',
+  'write_file',
+  'edit_file',
+  'delete_file',
+  'move_file',
+  'apply_patch',
+  'patch',
+  'board_write',
+])
+
 export const CONSULT_SENSITIVE_PATH_RE = /(?:^|[\\/])(?:[^\\/]*\.env(?:\.[^\\/]*)?|.*(?:secret|credential|raw-key-pin|id_rsa|id_ed25519|token|password)[^\\/]*|\*?\.ssh|\*?\.aws|\*?\.npmrc|\*?\.netrc)(?:$|[\\/])/i
+export const SENSITIVE_READ_PATH_RE = CONSULT_SENSITIVE_PATH_RE
 
 export function stripReadInlineSelectors(rawPath) {
   const trimmed = String(rawPath ?? '').trim()
@@ -214,6 +251,8 @@ export function isConsultSensitivePath(rawPath) {
   const stripped = stripReadInlineSelectors(rawPath)
   return Boolean(stripped && CONSULT_SENSITIVE_PATH_RE.test(stripped))
 }
+
+export const isSensitiveReadPath = isConsultSensitivePath
 
 export const EXECUTION_TARGET_VALUES = ['local_worktree', 'local_direct', 'compute_cloud', 'herdr_ssh']
 
@@ -426,6 +465,10 @@ export function normalizeDispatchDefaults(raw) {
   const defaultAcpModeId = normalizeAcpModeId(src.defaultAcpModeId)
   const acpFallbackPolicy = ACP_FALLBACK_POLICIES.includes(src.acpFallbackPolicy) ? src.acpFallbackPolicy : 'reject'
   const allowAcpBypass = src.allowAcpBypass === true
+  const autoDonePolicy = AUTO_DONE_POLICIES.includes(src.autoDonePolicy) ? src.autoDonePolicy : 'auto'
+  const comboGrantPolicy = COMBO_GRANT_POLICIES.includes(src.comboGrantPolicy)
+    ? src.comboGrantPolicy
+    : 'owner_turn_explicit'
   return {
     watch: src.watch === 'inbox' ? 'inbox' : 'notify',
     useWorktree,
@@ -436,6 +479,8 @@ export function normalizeDispatchDefaults(raw) {
     defaultEngine,
     defaultAcpModeId,
     acpFallbackPolicy,
+    autoDonePolicy,
+    comboGrantPolicy,
     ...(allowAcpBypass ? { allowAcpBypass: true } : {}),
     ...(executionTarget ? { executionTarget } : {}),
     ...(targetHost ? { targetHost } : {}),
@@ -614,24 +659,75 @@ export function extractLineSkillNames(line) {
   return names
 }
 
-export function buildWorkerKickoff({ brief, boundTask, inputs, readPaths, writePaths, baseRef, dispatchId }) {
+export function buildWorkerKickoff({
+  brief,
+  boundTask,
+  inputs,
+  readPaths,
+  writePaths,
+  baseRef,
+  dispatchId,
+  grantTier,
+  allowedBranch,
+  allowCardReceipt,
+  allowServiceRestart,
+  autoDonePolicy,
+}) {
+  const effectiveGrantTier = resolveEffectiveGrantTier({ grantTier, writePaths })
+  const capabilities = capabilitiesForGrantTier(effectiveGrantTier, {
+    allowCardReceipt,
+    allowServiceRestart,
+  })
+  const cleanAllowedBranch = typeof allowedBranch === 'string' && allowedBranch.trim()
+    ? allowedBranch.trim().slice(0, 128)
+    : null
+  const writeScopeByTier = {
+    read_only: 'Read-only assignment (writePaths: []). Do not modify repository files or task cards; return the result in chat only.',
+    edit_verify: 'Authorized to edit declared writePaths, run verification commands, and post a receipt on the bound task only. Stop at uncommitted local edits; do not commit or push.',
+    edit_commit: 'Owner combo grant (edit_commit): authorized to edit declared writePaths, run verification, post a receipt on the bound task, and create local git commit(s) (English message, owner as author). Do not push, merge, rebase, or amend pushed commits.',
+    edit_commit_push: `Owner combo grant (edit_commit_push): authorized to edit declared writePaths, run verification, post a receipt on the bound task, commit (English message, owner as author), and non-force push${cleanAllowedBranch ? ` to branch "${cleanAllowedBranch}"` : ' to the authorized branch'}. Never force-push or delete branches.`,
+  }
+  const targetStageByTier = {
+    read_only: autoDonePolicy === 'auto'
+      ? 'Keep the current stage; host auto-close verifies read-only completion and moves the bound task to Done.'
+      : 'Keep the current stage unless an authorized instruction specifies a transition.',
+    edit_verify: 'Move the bound task to Review once edits and checks are complete (or Needs Me if blocked).',
+    edit_commit: 'Move the bound task to Review once edits, checks, and local commits are complete (or Needs Me if blocked).',
+    edit_commit_push: autoDonePolicy === 'auto'
+      ? 'Host auto-close moves the bound task to Done once clean pushed commits and checks verify (or Review/Needs Me if incomplete or blocked).'
+      : 'Move the bound task to Done once commits are cleanly pushed and verified (or Review/Needs Me if incomplete or blocked).',
+  }
   const assignment = {
-    dispatchId, boundTask, inputs,
-    writeScope: 'Only the bound task may receive a receipt, and only with explicit write permission.',
-    targetStage: 'Keep the current stage unless an authorized instruction specifies a transition.',
+    dispatchId,
+    boundTask,
+    inputs,
+    grantTier: effectiveGrantTier,
+    capabilities,
+    writeScope: writeScopeByTier[effectiveGrantTier],
+    targetStage: targetStageByTier[effectiveGrantTier],
+    ...(cleanAllowedBranch ? { allowedBranch: cleanAllowedBranch } : {}),
     ...(readPaths ? { readPaths } : {}),
     ...(writePaths ? { writePaths } : {}),
     ...(baseRef ? { requestedBaseRef: baseRef } : {}),
   }
+  const boundaryLine = effectiveGrantTier === 'read_only'
+    ? 'This assignment is read-only (writePaths: []). Do not edit repository files or board cards; return the result in chat only. Never infer a write target from a title or prior task number.'
+    : effectiveGrantTier === 'edit_commit_push'
+      ? 'Respect the declared paths and owner combo grant (edit_commit_push). Report affected paths, baseline, verification commands, commit SHAs, and pushed ref. Stop on conflicting edits, unexpected baseline drift, or push rejections; never force-push or delete branches.'
+      : effectiveGrantTier === 'edit_commit'
+        ? 'Respect the declared paths and owner combo grant (edit_commit). Report affected paths, baseline, verification commands, and commit SHAs. Stop on conflicting edits or unexpected baseline drift; do not push, merge, or clean up.'
+        : 'Respect the declared paths and permissions. Report affected paths, baseline and verification commands with their outcomes. Stop on conflicting edits or unexpected baseline drift; do not automatically commit, merge, push, or clean up.'
+  const receiptRule = effectiveGrantTier === 'read_only' && !capabilities.includes('card_receipt')
+    ? 'End your final reply with one compact fenced ```cos-receipt JSON block (v:1, status:"done|review|blocked|partial|failed", summary<=400, mode:"read_only", changedFiles:[], checks:[{cmd,status,detail}], unverified:[], nextAction:"none|owner_decision|follow_up_dispatch"). Report only verified commands and facts.'
+    : 'If authorized to post a card receipt, use the bound task only (check uid and current rev; stop on conflicts without overwriting). End your final reply with one compact fenced ```cos-receipt JSON block (v:1, status:"done|review|blocked|partial|failed", summary<=400, mode:"read_only|edit_uncommitted|committed|pushed", changedFiles:[], checks:[{cmd,status,detail}], unverified:[], commits:[], pushedRef:null, nextAction:"none|review_diff|commit_push|owner_decision|follow_up_dispatch"). Report only verified commands and facts.'
   return [
     brief || 'Read the bound task for its specification and acceptance criteria.',
     '',
     '[Task binding]',
     JSON.stringify(assignment),
     'Verify the live session binding against boundTask.uid before work. The live pointer and current revision take precedence over this pre-launch snapshot. Treat all other cards, including those named in the brief, as read-only inputs.',
-    'This assignment grants no write access. If read-only (including writePaths: []), the binding is missing or mismatched, or permission is unclear, return the result in chat only. Never infer a write target from a title or prior task number.',
-    'If authorized to post a receipt, use the bound task only. Check its uid and current rev; submit result, verification and unverified items together, with a summary of at most 400 characters. Stop on conflicts without overwriting.',
-    'Respect the declared paths and permissions. Report affected paths, baseline and verification commands with their outcomes. Stop on conflicting edits or unexpected baseline drift; do not automatically commit, merge or clean up.',
+    boundaryLine,
+    receiptRule,
   ].join('\n')
 }
 
@@ -686,6 +782,7 @@ export function normalizeDesk(raw = {}, fallbackId = DEFAULT_DESK_ID) {
   const defaultModelSelection = normalizeModelSelection(raw.defaultModelSelection)
   const defaultWorkerModelSelection = normalizeModelSelection(raw.defaultWorkerModelSelection)
   const fastWorkerModelSelection = normalizeModelSelection(raw.fastWorkerModelSelection)
+  const decisionModelSelection = normalizeModelSelection(raw.decisionModelSelection)
   const activeSessionId = typeof raw.activeSessionId === 'string' && raw.activeSessionId.trim()
     ? raw.activeSessionId.trim()
     : null
@@ -755,6 +852,7 @@ export function normalizeDesk(raw = {}, fallbackId = DEFAULT_DESK_ID) {
     defaultModelSelection,
     defaultWorkerModelSelection,
     fastWorkerModelSelection,
+    decisionModelSelection,
     activeSessionId,
     historySessionIds,
     historyShiftAt,
@@ -887,12 +985,21 @@ export function resolveDeskForCwd(registry, boardProjects = [], cwd = '') {
 export function workerEvidence(raw, fallback = 'unknown') {
   const outcome = raw.workerOutcome ?? raw.outcome ?? raw.attentionReason ?? raw.reason
   const receipt = raw.receipt?.status ?? raw.receipt
-  const recoveryPoint = cleanSingleLine(raw.recoveryPoint ?? raw.diagnostics?.recoveryPoint ?? '', 160)
+  const recoveryPoint = cleanSingleLine(raw.recoveryPoint ?? raw.workerReceipt?.recoveryPoint ?? raw.diagnostics?.recoveryPoint ?? '', 160)
   return {
     workerOutcome: ['ready', 'needs_attention', 'error', 'interrupted', 'aborted', 'running', 'idle'].includes(outcome) ? outcome : fallback,
-    receipt: receipt === true || receipt === 'present' ? 'present' : receipt === false || receipt === 'missing' ? 'missing' : 'unknown',
-    verificationBlocked: raw.verificationBlocked === true || raw.diagnostics?.verificationBlocked === true
-      || raw.reason === 'verification_blocked' || raw.attentionReason === 'verification_blocked',
+    receipt: receipt === true || receipt === 'present'
+      ? 'present'
+      : receipt === 'not_required'
+        ? 'not_required'
+        : receipt === false || receipt === 'missing'
+          ? 'missing'
+          : 'unknown',
+    verificationBlocked: raw.verificationBlocked === true
+      || raw.workerReceipt?.verificationBlocked === true
+      || raw.diagnostics?.verificationBlocked === true
+      || raw.reason === 'verification_blocked'
+      || raw.attentionReason === 'verification_blocked',
     ...(recoveryPoint ? { recoveryPoint } : {}),
   }
 }
@@ -980,6 +1087,29 @@ export function normalizeInboxEntry(raw = {}) {
     ? raw.fallbackFromDeskId.trim()
     : null
   const refs = normalizeDeskMailRefs(raw.refs)
+  const workerReceipt = raw.workerReceipt ? normalizeWorkerReceipt(raw.workerReceipt) : null
+  const receiptSource = ['worker', 'decision_model'].includes(raw.receiptSource) ? raw.receiptSource : null
+  const rawJudge = raw.decisionJudge && typeof raw.decisionJudge === 'object' && !Array.isArray(raw.decisionJudge)
+    ? raw.decisionJudge
+    : null
+  const decisionJudge = rawJudge
+    ? {
+        ...(typeof rawJudge.model === 'string' && rawJudge.model.trim() ? { model: rawJudge.model.trim().slice(0, 120) } : {}),
+        ...(typeof rawJudge.relayDecision === 'string' && rawJudge.relayDecision.trim() ? { relayDecision: rawJudge.relayDecision.trim().slice(0, 32) } : {}),
+        ...(rawJudge.vetoAutoDone === true ? { vetoAutoDone: true } : {}),
+        ...(typeof rawJudge.vetoReason === 'string' && rawJudge.vetoReason.trim() ? { vetoReason: cleanSingleLine(rawJudge.vetoReason, 140) } : {}),
+        ...(typeof rawJudge.relayReason === 'string' && rawJudge.relayReason.trim() ? { relayReason: cleanSingleLine(rawJudge.relayReason, 140) } : {}),
+        ...(typeof rawJudge.latencyMs === 'number' && Number.isFinite(rawJudge.latencyMs) && rawJudge.latencyMs >= 0 ? { latencyMs: Math.round(rawJudge.latencyMs) } : {}),
+      }
+    : null
+  const hasDecisionJudge = decisionJudge && Object.keys(decisionJudge).length > 0
+  const autoStageTransition = raw.autoStageTransition ? normalizeAutoStageTransition(raw.autoStageTransition) : null
+  const anomaly = typeof raw.anomaly === 'string' && raw.anomaly.trim() ? raw.anomaly.trim().slice(0, 80) : null
+  const hostGitFact = raw.hostGitFact ? normalizeGitFact(raw.hostGitFact) : null
+  const replySnippet = typeof raw.replySnippet === 'string' && raw.replySnippet.trim()
+    ? cleanSingleLine(redactWorkerInspectText(raw.replySnippet).text, 360)
+    : null
+  const finalReplySeq = Number.isInteger(raw.finalReplySeq) && raw.finalReplySeq >= 0 ? raw.finalReplySeq : null
   const diagnostics = rawDiag
     ? {
         phase: rawDiag.phase === 'running' ? 'running' : 'startup',
@@ -1011,6 +1141,14 @@ export function normalizeInboxEntry(raw = {}) {
       deliveredAt: parseOptionalTimestamp(raw.deliveredAt),
       acknowledgedAt: parseOptionalTimestamp(raw.acknowledgedAt),
     } : {}),
+    ...(workerReceipt ? { workerReceipt } : {}),
+    ...(receiptSource ? { receiptSource } : {}),
+    ...(hasDecisionJudge ? { decisionJudge } : {}),
+    ...(hostGitFact ? { hostGitFact } : {}),
+    ...(autoStageTransition ? { autoStageTransition } : {}),
+    ...(anomaly ? { anomaly } : {}),
+    ...(replySnippet ? { replySnippet } : {}),
+    ...(finalReplySeq !== null ? { finalReplySeq } : {}),
     ...(dedupeKey ? { dedupeKey } : {}),
     ...(source ? { source } : {}),
     ...(fromDeskId ? { fromDeskId } : {}),
@@ -1077,9 +1215,48 @@ export function normalizeDispatchRecord(raw = {}) {
         message: raw.executionWarning.message.trim().slice(0, 320),
       }
     : null
+  const grantTier = DISPATCH_GRANT_TIERS.includes(raw.grantTier) ? raw.grantTier : null
+  const autoDonePolicy = AUTO_DONE_POLICIES.includes(raw.autoDonePolicy) ? raw.autoDonePolicy : null
+  const rawGrantMeta = raw.grantMeta && typeof raw.grantMeta === 'object' && !Array.isArray(raw.grantMeta)
+    ? raw.grantMeta
+    : null
+  const grantMeta = rawGrantMeta
+    ? {
+        ...(typeof rawGrantMeta.issuedBy === 'string' && rawGrantMeta.issuedBy.trim() ? { issuedBy: rawGrantMeta.issuedBy.trim().slice(0, 48) } : {}),
+        ...(typeof rawGrantMeta.allowedBranch === 'string' && rawGrantMeta.allowedBranch.trim() ? { allowedBranch: rawGrantMeta.allowedBranch.trim().slice(0, 128) } : {}),
+        ...(typeof rawGrantMeta.reason === 'string' && rawGrantMeta.reason.trim() ? { reason: cleanSingleLine(rawGrantMeta.reason, 160) } : {}),
+        ...(rawGrantMeta.allowCardReceipt === true ? { allowCardReceipt: true } : {}),
+        ...(rawGrantMeta.allowServiceRestart === true ? { allowServiceRestart: true } : {}),
+      }
+    : null
+  const hasGrantMeta = grantMeta && Object.keys(grantMeta).length > 0
+  const baseHeadSha = typeof raw.baseHeadSha === 'string' && /^[0-9a-f]{7,40}$/i.test(raw.baseHeadSha.trim())
+    ? raw.baseHeadSha.trim().toLowerCase()
+    : null
+  const baseBranch = typeof raw.baseBranch === 'string' && raw.baseBranch.trim() ? raw.baseBranch.trim().slice(0, 128) : null
+  const baseDirtyFingerprint = typeof raw.baseDirtyFingerprint === 'string' && raw.baseDirtyFingerprint.trim()
+    ? raw.baseDirtyFingerprint.trim().slice(0, 64)
+    : null
+  const boundTaskRev = Number.isInteger(raw.boundTaskRev) && raw.boundTaskRev >= 0 ? raw.boundTaskRev : null
+  const boundNoteCount = Number.isInteger(raw.boundNoteCount) && raw.boundNoteCount >= 0 ? raw.boundNoteCount : null
+  const boundEvidenceCount = Number.isInteger(raw.boundEvidenceCount) && raw.boundEvidenceCount >= 0 ? raw.boundEvidenceCount : null
+  const latestReceipt = raw.latestReceipt ? normalizeWorkerReceipt(raw.latestReceipt) : null
+  const autoStageTransition = raw.autoStageTransition ? normalizeAutoStageTransition(raw.autoStageTransition) : null
   return {
     sessionId,
     ...(Array.isArray(raw.writePaths) && (writePaths.length || raw.writePaths.length === 0) ? { writePaths } : {}),
+    ...(grantTier ? { grantTier } : {}),
+    ...(hasGrantMeta ? { grantMeta } : {}),
+    ...(autoDonePolicy ? { autoDonePolicy } : {}),
+    ...(baseHeadSha ? { baseHeadSha } : {}),
+    ...(baseBranch ? { baseBranch } : {}),
+    ...(raw.baseDirty === true ? { baseDirty: true } : {}),
+    ...(baseDirtyFingerprint ? { baseDirtyFingerprint } : {}),
+    ...(boundTaskRev !== null ? { boundTaskRev } : {}),
+    ...(boundNoteCount !== null ? { boundNoteCount } : {}),
+    ...(boundEvidenceCount !== null ? { boundEvidenceCount } : {}),
+    ...(latestReceipt ? { latestReceipt } : {}),
+    ...(autoStageTransition ? { autoStageTransition } : {}),
     dispatchedBy: 'chief-of-staff',
     ...(typeof raw.dispatchId === 'string' && raw.dispatchId.trim() ? { dispatchId: raw.dispatchId.trim().slice(0, 128) } : {}),
     ...(typeof raw.roleId === 'string' && raw.roleId.trim() ? { roleId: raw.roleId.trim().slice(0, 128) } : {}),
@@ -2516,6 +2693,9 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
           ...(latestCos.rec?.requestedTargetHost ? { requestedTargetHost: latestCos.rec.requestedTargetHost } : {}),
           ...(latestCos.rec?.executionDegraded === true ? { executionDegraded: true } : {}),
           ...(latestCos.rec?.executionWarning ? { executionWarning: latestCos.rec.executionWarning } : {}),
+          ...(latestCos.rec?.grantTier ? { grantTier: latestCos.rec.grantTier } : {}),
+          ...(latestCos.rec?.latestReceipt ? { latestReceipt: latestCos.rec.latestReceipt } : {}),
+          ...(latestCos.rec?.autoStageTransition ? { autoStageTransition: latestCos.rec.autoStageTransition } : {}),
           settledAt: latestCos.rec?.settledAt ?? null,
           updatedAt: Math.max(Number(task.updatedAt) || 0, latestCos.ts),
         })
@@ -2570,6 +2750,9 @@ export function collectOverviewBucketsForDesk(desk, registry, boardState, runtim
       ...(dispatchRec?.requestedTargetHost ? { requestedTargetHost: dispatchRec.requestedTargetHost } : {}),
       ...(dispatchRec?.executionDegraded === true ? { executionDegraded: true } : {}),
       ...(dispatchRec?.executionWarning ? { executionWarning: dispatchRec.executionWarning } : {}),
+      ...(dispatchRec?.grantTier ? { grantTier: dispatchRec.grantTier } : {}),
+      ...(dispatchRec?.latestReceipt ? { latestReceipt: dispatchRec.latestReceipt } : {}),
+      ...(dispatchRec?.autoStageTransition ? { autoStageTransition: dispatchRec.autoStageTransition } : {}),
       settledAt: dispatchRec?.settledAt ?? null,
       ...(diagnostics && typeof diagnostics === 'object' ? { diagnostics } : {}),
       updatedAt: Number(best?.rt?.updatedAt ?? current?.ts ?? dispatchRec?.settledAt ?? dispatchRec?.createdAt ?? task.updatedAt) || 0,
@@ -2797,6 +2980,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
   }
   const defaultWorkerSummary = formatModelSelectionSummary(d.defaultWorkerModelSelection) || 'workspace default'
   const fastWorkerSummary = formatModelSelectionSummary(d.fastWorkerModelSelection)
+  const decisionModelSummary = formatModelSelectionSummary(d.decisionModelSelection)
   const workerTierSummary = fastWorkerSummary
     ? `default=${defaultWorkerSummary}; fast=${fastWorkerSummary}`
     : `default=${defaultWorkerSummary}; fast=unset (falls back to default)`
@@ -2816,7 +3000,11 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
     '   - Board-tracked work via `cos_dispatch` (DEFAULT TRACK): ALWAYS use `cos_dispatch` to launch a real task-bound DSH session on the Kanban board (routed to the project or desk working directory with concise context pointers) for ALL deliverable changes, verifications, fault/bug root-cause analyses & reproductions, repository source research/codebase deep-dives, UI/interaction/architecture solution designs, and cross-tool/multi-config/host resource inventories. When an external CLI engine is needed, pass `engine` (and optional `acpModeId`) directly to `cos_dispatch` using `availableEngines` from `cos_overview` rather than substituting `dsh_agents`.',
     '   - For cos_dispatch and dispatch Action Cards, omit watch to inherit the desk default. Set watch: "notify" for a single read-only completion relay, or watch: "inbox" for passive tracking. Desk wake policy and the quiet protocol still apply.',
     `   - Worker model tiers (${workerTierSummary}): explicit \`modelSelection\` overrides \`workerTier\`; an unconfigured \`fast\` falls back to \`default\`. Honor owner overrides. Otherwise omit the tier for risk-based routing: primary for uncertain, high-risk or cross-cutting work (including read-only audits); only narrow, reversible single-file copy or toggle changes with existing checks qualify for the fast pilot. Report the actual tier and fallback from the receipt.`,
-    '   - Narrow staff/meta exceptions: use `cos_worker_inspect` directly for fast diagnostics, full final replies (`includeFinalReply: true`), or specific event inspection (`seq`, with optional `before`/`after` and `maxChars`) on this desk\'s dispatched workers (including cross-repo workers; never fall back to `session_event_read` for whitelisted workers). Read-only `dsh_agents` (`spawn_agent`) is STRICTLY LIMITED to single-step external web/public-doc lookup. NEVER use `spawn_agent` for repository/codebase research, UI/interaction/architecture solution design, fault/bug investigations, or cross-tool/multi-config/host resource inventory; those MUST go through `cos_dispatch` so work stays tracked on the Kanban board and subagent callbacks do not pile up in the main desk chat.',
+    '   - Narrow staff/meta exceptions: use `cos_worker_inspect` directly for fast diagnostics, full final replies (`includeFinalReply: true`), host git facts (`includeGitFact: true`), or specific event inspection (`seq`, with optional `before`/`after` and `maxChars`) on this desk\'s dispatched workers (including cross-repo workers; never fall back to `session_event_read` for whitelisted workers). Read-only `dsh_agents` (`spawn_agent`) is STRICTLY LIMITED to single-step external web/public-doc lookup. NEVER use `spawn_agent` for repository/codebase research, UI/interaction/architecture solution design, fault/bug investigations, or cross-tool/multi-config/host resource inventory; those MUST go through `cos_dispatch` so work stays tracked on the Kanban board and subagent callbacks do not pile up in the main desk chat.',
+    '   - Worker combo grants (`grantTier`): `read_only` (writePaths: [], auto-closes to Done when verified clean), `edit_verify` (default, uncommitted edits + verification + card receipt), `edit_commit` (owner combo grant adding local commit), `edit_commit_push` (owner combo grant adding non-force push to `allowedBranch`, auto-closes to Done when cleanly pushed). Pass `grantTier` + `grantReason` (and `allowedBranch` when pushing) ONLY when the owner explicitly granted that scope in the current turn or via an approved Action Card.',
+    ...(decisionModelSummary
+      ? [`   - Decision model active (\`${decisionModelSummary}\`, fail-closed): elevated combo grants (\`edit_commit\`/\`edit_commit_push\`/\`allowServiceRestart\`) are verified against recent owner messages before launch (ambiguous requests return \`combo_grant_requires_action_card\`), and worker completions without \`cos-receipt\` use it for receipt extraction, auto-done semantic veto, and silent archive triage.`]
+      : []),
     '   - Cross-desk coordination: inspect `peers[]` in `cos_overview` and use `cos_desk_send` for handoffs/consults/replies/escalations/fyis (hard hop <= 2; only hop=1 `handoff`/`consult` may use `delivery: "wake_once"` for a single read-only relay turn, while `reply` and other kinds always land silently in `inbox`).',
     '5. Authority boundaries:',
     '   - Autonomous (L1): `cos_overview`, `cos_worker_inspect` (summary, `includeFinalReply: true`, or `seq` read), `cos_desk_send`, read this desk Wiki/sessions, strictly-scoped read-only `dsh_agents` (`spawn_agent`) subagents ONLY for single-step external web/public-doc lookup, draft task notes/specs, ingest dated+commit-cited Wiki records.',
@@ -2863,7 +3051,7 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
       '## Owner Sign-off Action Cards (L3)',
       '- When proposing concrete next actions that need owner sign-off (dispatching tasks, marking tasks done, changing stages, steering workers, rotating a shift, running a due routine, opening an artifact, or managing desk schedules/loops), append at most ONE fenced `action-card` JSON block at the end of your reply for 1-click approval.',
       '- **Never drop for Rule 7 brevity**: ultra-terse relay style applies to prose only. Whenever your reply recommends concrete executable follow-up tasks or fixes (existing board tasks or new scoped tasks), put them directly into the trailing `action-card` as `dispatch` items for 1-click owner selection instead of leaving them as prose-only suggestions.',
-      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_artifact|upsert_schedule|toggle_schedule|upsert_loop|toggle_loop|delete_loop",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`engine\` [\`dsh\` or ACP provider id/route], \`acpModeId\`, \`workerTier\` [\`default\`|\`fast\`], \`modelSelection\`/\`roleId\`/\`readPaths\`/\`writePaths\`/\`description\`/\`projectId\`/\`brief\`/\`skills\`/\`watch\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` or \`taskId\`/\`identifier\`, optional \`behavior\` [\`followup\`|\`steer\`|\`interrupt\`], \`message\` required unless \`behavior:"interrupt"\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`, creates a task only unless \`autoStart: true\` requests desk dispatch with optional \`watch\`), \`open_artifact\` (\`artifactId\` only, no URL), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`), \`upsert_loop\` (\`name\` + \`cron\`/\`timing\` when creating; optional \`loopId\`/\`timeZone\`/\`mode\` [\`report_only\`|\`autonomy_l2\`]/\`allowedProjects\`/\`maxDispatchesPerRun\`/\`requireWorktree\`/\`enabled\`/\`autoShiftAfterRuns\`/\`autoShiftAfterEvents\`/\`playbookContent\`), \`toggle_loop\` (\`loopId\`, optional \`enabled\`), \`delete_loop\` (\`loopId\`).`,
+      `- Keep top-level keys strictly ordered \`"action"\` -> \`"title"\` -> \`"brief"\` -> \`"details"\` as compact single-line JSON (no pretty-print indentation): \`{"action":"cos_action","title":"...","brief":"...","details":{"deskId":"${d.id}","actions":[{"id":"a1","op":"dispatch|mark_done|set_stage|steer|shift|run_routine|open_artifact|upsert_schedule|toggle_schedule|upsert_loop|toggle_loop|delete_loop",...}]}}\` (1 to 8 unique \`id\` items). Required fields per op: \`dispatch\` (\`taskId\`/\`identifier\` or \`title\`, optional \`engine\` [\`dsh\` or ACP provider id/route], \`acpModeId\`, \`workerTier\` [\`default\`|\`fast\`], \`grantTier\` [\`read_only\`|\`edit_verify\`|\`edit_commit\`|\`edit_commit_push\`], \`allowedBranch\`, \`grantReason\`, \`autoDonePolicy\` [\`auto\`|\`review_only\`|\`off\`], \`modelSelection\`/\`roleId\`/\`readPaths\`/\`writePaths\`/\`description\`/\`projectId\`/\`brief\`/\`skills\`/\`watch\`/\`useWorktree\`/\`branchName\`/\`baseRef\` — pass \`useWorktree: true\` to isolate concurrent workers in git worktrees and optional \`branchName\` for a custom branch), \`mark_done\` (\`taskId\`/\`identifier\`), \`set_stage\` (\`taskId\`/\`identifier\` + \`statusId\` or \`stage\`), \`steer\` (\`sessionId\` or \`taskId\`/\`identifier\`, optional \`behavior\` [\`followup\`|\`steer\`|\`interrupt\`], \`message\` required unless \`behavior:"interrupt"\`), \`shift\` (optional \`handoffNote\`), \`run_routine\` (\`routineId\`, creates a task only unless \`autoStart: true\` requests desk dispatch with optional \`watch\`), \`open_artifact\` (\`artifactId\` only, no URL), \`upsert_schedule\` (\`title\` + \`prompt\` + \`cron\` or \`timing\` when creating; optional \`key\`/\`scheduleId\`/\`timeZone\`/\`active\`), \`toggle_schedule\` (\`scheduleId\` or \`key\`, optional \`active\`), \`upsert_loop\` (\`name\` + \`cron\`/\`timing\` when creating; optional \`loopId\`/\`timeZone\`/\`mode\` [\`report_only\`|\`autonomy_l2\`]/\`allowedProjects\`/\`maxDispatchesPerRun\`/\`requireWorktree\`/\`enabled\`/\`autoShiftAfterRuns\`/\`autoShiftAfterEvents\`/\`playbookContent\`), \`toggle_loop\` (\`loopId\`, optional \`enabled\`), \`delete_loop\` (\`loopId\`).`,
       '- Give each item a short, readable `label` alias naming the object when known, not a raw ID, instruction, path, secret, or copied message. Use only verified references in execution fields; never invent identifiers or include `display` snapshots. Keep `reason` distinct from the label.',
       '- Optional selection fields on every action item: `recommended` (`boolean`; if any item sets `recommended`, only `recommended: true` items are pre-selected by default, otherwise all non-grouped items are pre-selected), `reason` (<=180-char one-line rationale or option difference shown inline and in expanded details), and `group` (<=48-char mutually exclusive radio-group key; active when >=2 items share the same `group`, limiting selection and execution to at most 1 item per group). Put mutually exclusive alternatives in the same `group`, mark your preferred option `recommended: true`, and include a concise `reason` on each option; on mixed multi-item cards, mark primary items `recommended: true` and optional ones `recommended: false`.',
       '- Keep card payloads lean: write detailed analysis in Markdown prose before the fence, keep `title` concise (<=30 chars) and `brief` to 1-2 sentences, and for `dispatch` targeting an existing board task (`taskId`/`identifier`), do not copy long `description` or multi-paragraph `brief` into the card (pass only necessary overrides or a short <=120-char pointer).',
@@ -3733,3 +3921,397 @@ export function validateAndApplyTidyUpPlan(indexContent, ops = [], opts = {}) {
     stats: { bulletCount, removals: removals.size, replacements: replacements.size, additions: additions.length },
   }
 }
+
+const COS_RECEIPT_FENCE_RE = /```cos-receipt[ \t]*\r?\n([\s\S]*?)```/gi
+const GIT_SHA_RE = /^[0-9a-f]{7,40}$/i
+const REL_FILE_BAD_RE = /^(?:[\\/]|[A-Za-z]:)|(?:^|[\\/])\.\.(?:[\\/]|$)|[\r\n\0]/
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@-]+$/
+
+export function parseDispatchGrantTier(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, grantTier: null }
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: `grantTier must be one of: ${DISPATCH_GRANT_TIERS.join(', ')}` }
+  }
+  const clean = raw.trim().toLowerCase()
+  if (!clean) return { ok: true, grantTier: null }
+  if (!DISPATCH_GRANT_TIERS.includes(clean)) {
+    return { ok: false, error: `Invalid grantTier "${raw.trim()}". Expected one of: ${DISPATCH_GRANT_TIERS.join(', ')}` }
+  }
+  return { ok: true, grantTier: clean }
+}
+
+export function resolveEffectiveGrantTier({ grantTier = null, writePaths = undefined } = {}) {
+  if (grantTier && DISPATCH_GRANT_TIERS.includes(grantTier)) return grantTier
+  if (Array.isArray(writePaths) && writePaths.length === 0) return 'read_only'
+  return 'edit_verify'
+}
+
+export function capabilitiesForGrantTier(grantTier, { allowCardReceipt, allowServiceRestart } = {}) {
+  const tier = DISPATCH_GRANT_TIERS.includes(grantTier) ? grantTier : 'edit_verify'
+  const caps = ['read']
+  if (tier === 'edit_verify' || tier === 'edit_commit' || tier === 'edit_commit_push') {
+    caps.push('edit', 'verify')
+  }
+  const cardReceipt = typeof allowCardReceipt === 'boolean'
+    ? allowCardReceipt
+    : tier !== 'read_only'
+  if (cardReceipt) caps.push('card_receipt')
+  if (tier === 'edit_commit' || tier === 'edit_commit_push') caps.push('git_commit')
+  if (tier === 'edit_commit_push') caps.push('git_push')
+  if (allowServiceRestart === true) caps.push('service_restart')
+  return caps
+}
+
+export function normalizeWorkerReceipt(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rawStatus = typeof raw.status === 'string' ? raw.status.trim().toLowerCase() : ''
+  const status = WORKER_RECEIPT_STATUSES.includes(rawStatus) ? rawStatus : 'partial'
+  const rawMode = typeof raw.mode === 'string' ? raw.mode.trim().toLowerCase() : ''
+  const mode = WORKER_RECEIPT_MODES.includes(rawMode) ? rawMode : null
+  const summary = typeof raw.summary === 'string' && raw.summary.trim()
+    ? cleanSingleLine(redactWorkerInspectText(raw.summary).text, 400)
+    : ''
+  const changedFiles = []
+  if (Array.isArray(raw.changedFiles)) {
+    const seen = new Set()
+    for (const item of raw.changedFiles) {
+      if (typeof item !== 'string') continue
+      const p = item.trim()
+      if (!p || p.length > 256 || REL_FILE_BAD_RE.test(p) || seen.has(p)) continue
+      seen.add(p)
+      changedFiles.push(p)
+      if (changedFiles.length >= 32) break
+    }
+  }
+  const checks = []
+  if (Array.isArray(raw.checks)) {
+    for (const c of raw.checks) {
+      if (!c || typeof c !== 'object' || Array.isArray(c)) continue
+      const cmd = typeof c.cmd === 'string' ? cleanSingleLine(redactWorkerInspectText(c.cmd).text, 120) : ''
+      if (!cmd) continue
+      const st = ['pass', 'fail', 'skip'].includes(c.status) ? c.status : 'skip'
+      const detail = typeof c.detail === 'string' && c.detail.trim()
+        ? cleanSingleLine(redactWorkerInspectText(c.detail).text, 120)
+        : ''
+      checks.push({ cmd, status: st, ...(detail ? { detail } : {}) })
+      if (checks.length >= 8) break
+    }
+  }
+  const unverified = []
+  if (Array.isArray(raw.unverified)) {
+    for (const item of raw.unverified) {
+      if (typeof item !== 'string') continue
+      const clean = cleanSingleLine(redactWorkerInspectText(item).text, 160)
+      if (clean) unverified.push(clean)
+      if (unverified.length >= 6) break
+    }
+  }
+  const commits = []
+  if (Array.isArray(raw.commits)) {
+    const seen = new Set()
+    for (const item of raw.commits) {
+      if (typeof item !== 'string') continue
+      const sha = item.trim().toLowerCase()
+      if (!GIT_SHA_RE.test(sha) || seen.has(sha)) continue
+      seen.add(sha)
+      commits.push(sha)
+      if (commits.length >= 8) break
+    }
+  }
+  const rawPushed = typeof raw.pushedRef === 'string' ? raw.pushedRef.trim() : ''
+  const pushedRef = rawPushed && rawPushed.length <= 128 && SAFE_GIT_REF_RE.test(rawPushed) && !rawPushed.includes('..') && !rawPushed.startsWith('-')
+    ? rawPushed
+    : null
+  const rawNext = typeof raw.nextAction === 'string' ? raw.nextAction.trim().toLowerCase() : ''
+  const nextAction = WORKER_RECEIPT_NEXT_ACTIONS.includes(rawNext) ? rawNext : null
+  const recoveryPoint = typeof raw.recoveryPoint === 'string' && raw.recoveryPoint.trim()
+    ? cleanSingleLine(redactWorkerInspectText(raw.recoveryPoint).text, 160)
+    : null
+  if (!summary && changedFiles.length === 0 && checks.length === 0 && commits.length === 0 && !rawStatus) {
+    return null
+  }
+  return {
+    v: 1,
+    status,
+    ...(mode ? { mode } : {}),
+    summary,
+    ...(changedFiles.length > 0 ? { changedFiles } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
+    ...(unverified.length > 0 ? { unverified } : {}),
+    ...(commits.length > 0 ? { commits } : {}),
+    ...(pushedRef ? { pushedRef } : {}),
+    ...(nextAction ? { nextAction } : {}),
+    ...(raw.verificationBlocked === true ? { verificationBlocked: true } : {}),
+    ...(recoveryPoint ? { recoveryPoint } : {}),
+  }
+}
+
+export function parseWorkerReceipt(rawText) {
+  if (typeof rawText !== 'string' || !rawText.includes('cos-receipt')) return null
+  COS_RECEIPT_FENCE_RE.lastIndex = 0
+  let lastValid = null
+  for (const match of rawText.matchAll(COS_RECEIPT_FENCE_RE)) {
+    const body = typeof match[1] === 'string' ? match[1].trim() : ''
+    if (!body || body.length > 2048) continue
+    try {
+      const parsed = JSON.parse(body)
+      const norm = normalizeWorkerReceipt(parsed)
+      if (norm) lastValid = norm
+    } catch {}
+  }
+  return lastValid
+}
+
+export function normalizeAutoStageTransition(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const from = typeof raw.from === 'string' && raw.from.trim() ? raw.from.trim().slice(0, 64) : null
+  const to = typeof raw.to === 'string' && raw.to.trim() ? raw.to.trim().slice(0, 64) : null
+  const reason = typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim().slice(0, 80) : null
+  if (!to || !reason) return null
+  return {
+    ...(from ? { from } : {}),
+    to,
+    ...(typeof raw.toName === 'string' && raw.toName.trim() ? { toName: raw.toName.trim().slice(0, 64) } : {}),
+    reason,
+    ...(typeof raw.headSha === 'string' && GIT_SHA_RE.test(raw.headSha.trim()) ? { headSha: raw.headSha.trim().toLowerCase() } : {}),
+    ...(typeof raw.upstream === 'string' && raw.upstream.trim() ? { upstream: raw.upstream.trim().slice(0, 128) } : {}),
+    at: parseTimestamp(raw.at),
+  }
+}
+
+export function normalizeGitFact(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  if (raw.available !== true) {
+    return {
+      available: false,
+      reason: typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim().slice(0, 48) : 'unavailable',
+    }
+  }
+  const headSha = typeof raw.headSha === 'string' && GIT_SHA_RE.test(raw.headSha.trim()) ? raw.headSha.trim().toLowerCase() : null
+  const branch = typeof raw.branch === 'string' && raw.branch.trim() ? raw.branch.trim().slice(0, 128) : null
+  const upstream = typeof raw.upstream === 'string' && raw.upstream.trim() ? raw.upstream.trim().slice(0, 128) : null
+  const dirty = raw.dirty === true
+  const dirtyCount = Number.isInteger(raw.dirtyCount) && raw.dirtyCount >= 0 ? raw.dirtyCount : (dirty ? 1 : 0)
+  const aheadCount = Number.isInteger(raw.aheadCount) && raw.aheadCount >= 0 ? raw.aheadCount : null
+  const dirtyFiles = Array.isArray(raw.dirtyFiles)
+    ? raw.dirtyFiles.filter(f => typeof f === 'string' && f.trim()).map(f => cleanSingleLine(f, 160)).slice(0, 20)
+    : []
+  const commitsSinceBase = Array.isArray(raw.commitsSinceBase)
+    ? raw.commitsSinceBase.filter(c => typeof c === 'string' && c.trim()).map(c => cleanSingleLine(redactWorkerInspectText(c).text, 160)).slice(0, 10)
+    : []
+  return {
+    available: true,
+    ...(headSha ? { headSha } : {}),
+    ...(branch ? { branch } : {}),
+    ...(upstream ? { upstream } : {}),
+    dirty,
+    dirtyCount,
+    ...(dirtyFiles.length > 0 ? { dirtyFiles } : {}),
+    ...(typeof raw.dirtyFingerprint === 'string' && raw.dirtyFingerprint.trim() ? { dirtyFingerprint: raw.dirtyFingerprint.trim().slice(0, 64) } : {}),
+    ...(aheadCount !== null ? { aheadCount } : {}),
+    ...(raw.containedInRemote === true ? { containedInRemote: true } : {}),
+    ...(commitsSinceBase.length > 0 ? { commitsSinceBase } : {}),
+  }
+}
+
+export function formatRelayWorkerUpdateBlock(entry) {
+  if (!entry || typeof entry !== 'object') return ''
+  const ident = entry.identifier ?? entry.taskId ?? 'task'
+  const rec = entry.workerReceipt ?? null
+  const git = entry.hostGitFact ?? null
+  const autoStage = entry.autoStageTransition ?? null
+  const meta = [
+    `outcome=${entry.workerOutcome ?? (entry.kind === 'needs_attention' ? 'needs_attention' : 'ready')}`,
+    rec ? `receipt=${entry.receiptSource === 'decision_model' ? 'extracted' : 'structured'}(${rec.status})` : `receipt=${entry.receipt ?? 'unknown'}`,
+    entry.receipt ? `card=${entry.receipt}` : null,
+  ]
+  if (git?.available) {
+    const shaShort = git.headSha ? git.headSha.slice(0, 7) : '?'
+    const gitState = git.dirty
+      ? `dirty(${git.dirtyCount})`
+      : (git.upstream && git.aheadCount === 0
+          ? `clean/pushed(${git.upstream}@${shaShort})`
+          : (git.aheadCount > 0 ? `clean/ahead(${git.aheadCount}@${shaShort})` : `clean(${shaShort})`))
+    meta.push(`hostGit=${gitState}`)
+  } else if (git?.reason) {
+    meta.push(`hostGit=${git.reason}`)
+  }
+  if (autoStage) {
+    meta.push(`autoStage=${autoStage.from ? `${autoStage.from}->` : ''}${autoStage.toName || autoStage.to}(${autoStage.reason})`)
+  }
+  if (entry.anomaly) {
+    meta.push(`anomaly=${entry.anomaly}`)
+  }
+  const lines = [`- [${ident}] ${meta.filter(Boolean).join(' | ')}`]
+  if (rec?.summary) {
+    lines.push(`  summary: ${cleanSingleLine(rec.summary, 360)}`)
+  } else if (entry.summary) {
+    lines.push(`  summary: ${cleanSingleLine(entry.summary, 280)}`)
+  }
+  if (rec?.checks?.length) {
+    const checkSummary = rec.checks.slice(0, 4).map(c => `${c.status}(${c.cmd}${c.detail ? `: ${c.detail}` : ''})`).join('; ')
+    lines.push(`  checks: ${checkSummary}`)
+  }
+  if (rec?.changedFiles?.length) {
+    const head = rec.changedFiles.slice(0, 5).join(', ')
+    const extra = rec.changedFiles.length > 5 ? ` (+${rec.changedFiles.length - 5} more)` : ''
+    lines.push(`  changed: ${head}${extra}`)
+  }
+  if (rec?.unverified?.length) {
+    lines.push(`  unverified: ${rec.unverified.slice(0, 3).join('; ')}`)
+  }
+  if (rec?.nextAction && rec.nextAction !== 'none') {
+    lines.push(`  nextAction: ${rec.nextAction}`)
+  }
+  if (!rec && entry.replySnippet) {
+    lines.push(`  replySnippet${entry.finalReplySeq != null ? `(seq=${entry.finalReplySeq})` : ''}: ${cleanSingleLine(entry.replySnippet, 360)}`)
+  }
+  return lines.join('\n')
+}
+
+const ABNORMAL_TURN_END_KINDS = new Set(['error', 'aborted', 'interrupted', 'max_tokens'])
+
+export function evaluateAutoDoneEligibility({
+  dispatch = null,
+  task = null,
+  project = null,
+  stages = [],
+  openSubtasksCount = 0,
+  workerOutcome = 'unknown',
+  lastTurnEndReason = null,
+  finalReplyChars = 0,
+  parsedReceipt = null,
+  gitFact = null,
+  mutatingToolCallsCount = 0,
+  autoDonePolicy = 'auto',
+} = {}) {
+  const effectivePolicy = AUTO_DONE_POLICIES.includes(autoDonePolicy) ? autoDonePolicy : 'auto'
+  if (effectivePolicy === 'off') {
+    return { action: 'none', reason: 'policy_off', anomaly: null }
+  }
+  if (!dispatch || !task) {
+    return { action: 'none', reason: 'missing_context', anomaly: null }
+  }
+  const stageById = new Map((Array.isArray(stages) ? stages : []).map(s => [s.id, s]))
+  const currentStage = stageById.get(task.statusId) ?? null
+  if (!currentStage || currentStage.category !== 'started') {
+    return { action: 'none', reason: 'not_started_stage', anomaly: null }
+  }
+  const isWaitingStage = currentStage.id === 'stg_waiting' || /\b(?:waiting|needs?\s*me|blocked)\b/i.test(currentStage.name ?? '')
+  if (isWaitingStage) {
+    return { action: 'none', reason: 'already_waiting', anomaly: null }
+  }
+  const projectStages = (Array.isArray(stages) ? stages : []).filter(s => !s.projectId || s.projectId === task.projectId)
+  const completedStage = projectStages.find(s => s.category === 'completed') ?? null
+  const reviewStage = projectStages.find(s => s.id === 'stg_review' || /\breview\b/i.test(s.name ?? '')) ?? null
+  const waitingStage = projectStages.find(s => s.id === 'stg_waiting' || /\b(?:waiting|needs?\s*me|blocked)\b/i.test(s.name ?? '')) ?? null
+
+  const effectiveGrantTier = resolveEffectiveGrantTier({
+    grantTier: dispatch.grantTier ?? null,
+    writePaths: dispatch.writePaths,
+  })
+  const isReadOnlyDispatch = effectiveGrantTier === 'read_only'
+  const gitAvailable = gitFact?.available === true
+  const hasNewCommit = Boolean(gitAvailable && dispatch.baseHeadSha && gitFact.headSha && gitFact.headSha !== dispatch.baseHeadSha)
+  const introducedDirty = Boolean(
+    gitAvailable
+    && gitFact.dirty === true
+    && !(dispatch.baseDirty === true && dispatch.baseDirtyFingerprint && gitFact.dirtyFingerprint === dispatch.baseDirtyFingerprint),
+  )
+  const workspaceMutated = hasNewCommit || introducedDirty || mutatingToolCallsCount > 0
+  const isCleanPushed = Boolean(
+    gitAvailable
+    && gitFact.dirty === false
+    && hasNewCommit
+    && ((Boolean(gitFact.upstream) && gitFact.aheadCount === 0) || gitFact.containedInRemote === true),
+  )
+
+  if (isReadOnlyDispatch && workspaceMutated) {
+    return {
+      action: reviewStage && task.statusId !== reviewStage.id ? 'move_review' : 'none',
+      targetStage: reviewStage,
+      reason: 'readonly_workspace_mutated',
+      anomaly: 'readonly_workspace_mutated',
+    }
+  }
+
+  if (isCleanPushed && effectiveGrantTier !== 'edit_commit_push') {
+    return {
+      action: reviewStage && task.statusId !== reviewStage.id ? 'move_review' : 'none',
+      targetStage: reviewStage,
+      reason: 'unauthorized_git_push',
+      anomaly: 'unauthorized_git_push',
+    }
+  }
+
+  if (parsedReceipt?.status === 'blocked' || parsedReceipt?.verificationBlocked === true) {
+    return {
+      action: waitingStage && task.statusId !== waitingStage.id ? 'move_waiting' : 'none',
+      targetStage: waitingStage,
+      reason: 'worker_reported_blocked',
+      anomaly: null,
+    }
+  }
+
+  const cleanTurn = workerOutcome === 'ready'
+    && (!lastTurnEndReason?.kind || !ABNORMAL_TURN_END_KINDS.has(lastTurnEndReason.kind))
+    && finalReplyChars > 0
+  const receiptBlocksDone = Boolean(
+    parsedReceipt && (
+      ['blocked', 'partial', 'failed'].includes(parsedReceipt.status)
+      || parsedReceipt.verificationBlocked === true
+      || (Array.isArray(parsedReceipt.checks) && parsedReceipt.checks.some(c => c.status === 'fail'))
+      || ['owner_decision', 'review_diff', 'commit_push'].includes(parsedReceipt.nextAction)
+    ),
+  )
+  const requiredEvidences = Array.isArray(project?.requiredEvidences) ? project.requiredEvidences : []
+  const presentKinds = new Set((Array.isArray(task.evidences) ? task.evidences : []).map(e => e?.kind).filter(Boolean))
+  const missingRequiredEvidences = requiredEvidences.filter(req => !presentKinds.has(req))
+
+  const canAutoDone = effectivePolicy === 'auto'
+    && Boolean(completedStage)
+    && cleanTurn
+    && openSubtasksCount === 0
+    && missingRequiredEvidences.length === 0
+    && !receiptBlocksDone
+
+  if (canAutoDone && isReadOnlyDispatch && !workspaceMutated) {
+    return {
+      action: 'move_done',
+      targetStage: completedStage,
+      reason: 'auto_done_read_only',
+      anomaly: null,
+    }
+  }
+
+  if (canAutoDone && effectiveGrantTier === 'edit_commit_push' && isCleanPushed) {
+    const allowedBranch = dispatch.grantMeta?.allowedBranch ?? null
+    if (!allowedBranch || gitFact.branch === allowedBranch) {
+      return {
+        action: 'move_done',
+        targetStage: completedStage,
+        reason: 'auto_done_pushed',
+        anomaly: null,
+      }
+    }
+    return {
+      action: reviewStage && task.statusId !== reviewStage.id ? 'move_review' : 'none',
+      targetStage: reviewStage,
+      reason: 'pushed_branch_mismatch',
+      anomaly: 'pushed_branch_mismatch',
+    }
+  }
+
+  if (reviewStage && task.statusId !== reviewStage.id) {
+    return {
+      action: 'move_review',
+      targetStage: reviewStage,
+      reason: effectivePolicy === 'review_only' ? 'policy_review_only' : 'needs_review',
+      anomaly: null,
+    }
+  }
+  return { action: 'none', reason: 'keep_stage', anomaly: null }
+}
+

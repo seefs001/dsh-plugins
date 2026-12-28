@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
       en: {
         empT: 'All quiet in this desk',
         relayAck: 'Mark as read', relayFailed: 'Relay failed, check the session', relayDenied: 'Relay stopped: access denied',
-        receiptMissing: 'No task receipt', receiptUnknown: 'Task receipt unconfirmed', receiptPresent: 'Task receipt posted',
+        receiptMissing: 'No task receipt', receiptUnknown: 'Task receipt unconfirmed', receiptPresent: 'Task receipt posted', receiptNotRequired: 'Read-only (no card receipt needed)',
         workerError: 'Worker error', verifyBlocked: 'Verification blocked, check before retrying',
         relayMetrics: 'Time from worker turn end (P90)', relayConsumed: 'Cleared from unread', relayDelivered: 'Shown in inbox', relayConfirmed: 'Marked as read',
         empH: 'No blocked tasks, active runs, or unread updates.',
@@ -84,6 +84,9 @@ window.__ModuleLoader__.load({
         fastModH: 'Lightweight model for quick checks, simple edits, and routine tasks (fast tier). Leave blank to fall back to primary.',
         fastModDef: 'Fallback to primary worker',
         fastModDefNamed: 'Fallback to primary ({name})',
+        decMod: 'Decision Judge Model',
+        decModH: 'Fast local/small LLM (e.g. local Qwen, reasoning off) to verify owner combo grants, extract missing worker receipts, and silence clean auto-done relays. Fail-closed.',
+        decModDef: 'Disabled (rules only)',
         modT: 'Models',
         deskMod: 'Desk / Shift Model',
         deskModH: 'Model for new and shifted desk chats. Leave auto to inherit the current shift.',
@@ -97,6 +100,7 @@ window.__ModuleLoader__.load({
         chipDesk: 'Desk',
         chipWrk: 'Primary',
         chipFast: 'Fast',
+        chipDec: 'Judge',
         envSk: 'Preferred Skills',
         fpL: 'Focus Prompt',
         fpP: 'Domain persona, rules, and review bar...',
@@ -402,7 +406,7 @@ window.__ModuleLoader__.load({
       zh: {
         empT: '当前席位一切正常',
         relayAck: '标为已读', relayFailed: '转发失败，请查看会话', relayDenied: '转发因权限不足停止',
-        receiptMissing: '缺少卡片回执', receiptUnknown: '卡片回执待核实', receiptPresent: '卡片已回执',
+        receiptMissing: '缺少卡片回执', receiptUnknown: '卡片回执待核实', receiptPresent: '卡片已回执', receiptNotRequired: '只读免回执',
         workerError: '工人执行出错', verifyBlocked: '验证受阻，请核实后再试',
         relayMetrics: '工人回合结束后耗时（P90）', relayConsumed: '移出未读', relayDelivered: '收件箱展示', relayConfirmed: '标为已读',
         empH: '没有阻塞任务、运行中会话或待读动态。',
@@ -469,6 +473,9 @@ window.__ModuleLoader__.load({
         fastModH: '用于快速核查、简单修改与常规执行的轻量档模型；留空自动回退主力档。',
         fastModDef: '回退主力档',
         fastModDefNamed: '回退主力档（{name}）',
+        decMod: '决策裁判模型',
+        decModH: '轻量本地模型（如本地 Qwen，自动关思考），用于核验组合授权、补抽缺失回执与静默分流已自动 Done 的完工通知；异常严格 fail-closed。',
+        decModDef: '停用（仅确定性规则）',
         modT: '模型配置',
         deskMod: '总控值班模型',
         deskModH: '新开或交接总控对话时使用的模型；留空则自动沿用当前班次或全局默认。',
@@ -482,6 +489,7 @@ window.__ModuleLoader__.load({
         chipDesk: '总控',
         chipWrk: '主力',
         chipFast: '轻量',
+        chipDec: '裁判',
         envSk: '偏好技能',
         fpL: '专属领域提示词',
         fpP: '填写该席位的领域规范、风格或验收标准…',
@@ -1325,6 +1333,7 @@ window.__ModuleLoader__.load({
         const [defaultModelSelection, setDefaultModelSelection] = React.useState(isEdit ? (desk.defaultModelSelection ?? null) : null)
         const [defaultWorkerModelSelection, setDefaultWorkerModelSelection] = React.useState(isEdit ? (desk.defaultWorkerModelSelection ?? null) : null)
         const [fastWorkerModelSelection, setFastWorkerModelSelection] = React.useState(isEdit ? (desk.fastWorkerModelSelection ?? null) : null)
+        const [decisionModelSelection, setDecisionModelSelection] = React.useState(isEdit ? (desk.decisionModelSelection ?? null) : null)
         const [focusPrompt, setFocusPrompt] = React.useState(isEdit ? (desk.focusPrompt ?? '') : '')
         const [skillsRaw, setSkillsRaw] = React.useState(isEdit ? (desk.skillsHint ?? []).join(', ') : '')
         const [confirmDel, setConfirmDel] = React.useState(false)
@@ -1371,6 +1380,7 @@ window.__ModuleLoader__.load({
               defaultModelSelection,
               defaultWorkerModelSelection,
               fastWorkerModelSelection,
+              decisionModelSelection,
               focusPrompt: focusPrompt.trim(), skillsHint,
             }
             const res = await fetchJson(useTpl ? '/chief-of-staff/templates' : '/chief-of-staff/desks', { method: 'POST', body })
@@ -1497,6 +1507,18 @@ window.__ModuleLoader__.load({
               ariaLabel: t('fastMod'),
             }),
             h('span', { className: 'cos-ht2' }, t('fastModH'))),
+          h('div', { className: 'cos-fd' },
+            h('span', { className: 'cos-lb' }, t('decMod')),
+            h(ModelPicker, {
+              selection: decisionModelSelection,
+              onChange: setDecisionModelSelection,
+              catalog,
+              defaultEmptyLabel: t('decModDef'),
+              defaultNamedKey: 'decModDef',
+              disabled: busy,
+              ariaLabel: t('decMod'),
+            }),
+            h('span', { className: 'cos-ht2' }, t('decModH'))),
           h('div', { className: 'cos-fd' },
             h('label', { className: 'cos-lb', htmlFor: 'cos-ed-focus' }, t('fpL')),
             h('textarea', { id: 'cos-ed-focus', className: 'cos-ta', rows: 4, value: focusPrompt, placeholder: t('fpP'), onChange: e => setFocusPrompt(e.target.value) })),
@@ -2160,6 +2182,7 @@ window.__ModuleLoader__.load({
         const deskModelLabel = formatModelSel(desk.defaultModelSelection, modelCatalog)
         const workerModelLabel = formatModelSel(desk.defaultWorkerModelSelection, modelCatalog)
         const fastWorkerModelLabel = formatModelSel(desk.fastWorkerModelSelection, modelCatalog)
+        const decisionModelLabel = formatModelSel(desk.decisionModelSelection, modelCatalog)
         const wikiPagesRaw = Array.isArray(wiki?.pages) && wiki.pages.length > 0 ? wiki.pages : ['index.md']
         const normQuery = filterQuery.trim().toLowerCase()
         const matchesQuery = parts => (!normQuery || parts.some(p => p && String(p).toLowerCase().includes(normQuery)))
@@ -2573,7 +2596,7 @@ window.__ModuleLoader__.load({
                     onClick: openEventRouter,
                   }, h(Tag, { tone: routerMode === 'freeze' ? 'error' : 'warning' }, t(routerMode === 'freeze' ? 'rtFreeze' : 'rtQuiet'))) : null),
                 h('p', { className: 'cos-ps', title: desk.focusPrompt || t('sub') }, desk.focusPrompt || t('sub')),
-                (boundProjects.length > 0 || deskModelLabel || workerModelLabel || fastWorkerModelLabel) ? h('div', { className: 'cos-meta' },
+                (boundProjects.length > 0 || deskModelLabel || workerModelLabel || fastWorkerModelLabel || decisionModelLabel) ? h('div', { className: 'cos-meta' },
                   boundProjects.map(p => h('button', { key: p.id, type: 'button', className: 'cos-mchip is-lk', onClick: () => openBoard({ projectId: p.id }) },
                     colorDot(p.color || desk.color, 'cos-mdt'), h('span', null, `${p.key} · ${p.name}`))),
                   deskModelLabel ? h('span', { className: 'cos-mchip', title: `${desk.defaultModelSelection.provider}/${desk.defaultModelSelection.model}${desk.defaultModelSelection.reasoningEffort ? ` (${desk.defaultModelSelection.reasoningEffort})` : ''}` },
@@ -2584,7 +2607,10 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'cos-mval', title: workerModelLabel }, workerModelLabel)) : null,
                   fastWorkerModelLabel ? h('span', { className: 'cos-mchip', title: `${desk.fastWorkerModelSelection.provider}/${desk.fastWorkerModelSelection.model}${desk.fastWorkerModelSelection.reasoningEffort ? ` (${desk.fastWorkerModelSelection.reasoningEffort})` : ''}` },
                     h('span', { className: 'cos-mlbl' }, t('chipFast')),
-                    h('span', { className: 'cos-mval', title: fastWorkerModelLabel }, fastWorkerModelLabel)) : null) : null),
+                    h('span', { className: 'cos-mval', title: fastWorkerModelLabel }, fastWorkerModelLabel)) : null,
+                  decisionModelLabel ? h('span', { className: 'cos-mchip', title: `${desk.decisionModelSelection.provider}/${desk.decisionModelSelection.model}${desk.decisionModelSelection.reasoningEffort ? ` (${desk.decisionModelSelection.reasoningEffort})` : ''}` },
+                    h('span', { className: 'cos-mlbl' }, t('chipDec')),
+                    h('span', { className: 'cos-mval', title: decisionModelLabel }, decisionModelLabel)) : null) : null),
               h('div', { className: 'cos-pa' },
                 desk.paused
                   ? btn({ variant: 'primary', disabled: state.busy, onClick: () => void togglePauseDesk(desk) },
@@ -2707,7 +2733,15 @@ window.__ModuleLoader__.load({
                   const status = workerUpdate ? [
                     it.workerOutcome === 'error' && t('workerError'),
                     it.verificationBlocked && t('verifyBlocked'),
-                    it.kind === 'turn_ready' && t(it.receipt === 'missing' ? 'receiptMissing' : it.receipt === 'present' ? 'receiptPresent' : 'receiptUnknown'),
+                    it.kind === 'turn_ready' && t(
+                      it.receipt === 'missing'
+                        ? 'receiptMissing'
+                        : it.receipt === 'present'
+                          ? 'receiptPresent'
+                          : it.receipt === 'not_required'
+                            ? 'receiptNotRequired'
+                            : 'receiptUnknown',
+                    ),
                     it.relayOutcome === 'failed' && t('relayFailed'),
                     it.relayOutcome === 'denied' && t('relayDenied'),
                     it.recoveryPoint,
@@ -2855,11 +2889,13 @@ window.__ModuleLoader__.load({
                         : '')
                   const stall = r.stall && r.stall.tier ? r.stall : null
                   const stallMins = stall ? Math.max(1, Math.floor((stall.silentMs || 0) / 60_000)) : 0
-                  const stallText = stall
+                  const stallThreshMins = stall?.thresholdMs ? Math.max(1, Math.round(stall.thresholdMs / 60_000)) : 0
+                  const stallTextBase = stall
                     ? (stall.phase === 'tool_wait' && stall.toolName
                         ? tf(t, 'stTool', { tool: stall.toolName, m: stallMins })
                         : tf(t, stall.tier === 'waiting_followup' ? 'stFollow' : 'stModel', { m: stallMins }))
                     : ''
+                  const stallText = stallTextBase && stallThreshMins ? `${stallTextBase} / ${stallThreshMins}m` : stallTextBase
                   return h('div', { key: `r:${r.taskId}:${r.sessionId}` }, pageRow({
                     navKey: `rn:${r.taskId}:${r.sessionId}`,
                     warn: Boolean(stall),
@@ -3147,6 +3183,19 @@ window.__ModuleLoader__.load({
                     align: 'end',
                     compact: true,
                     ariaLabel: t('fastMod'),
+                  })),
+                h('div', { className: 'cos-sr' },
+                  h('div', { className: 'cos-src' }, h('span', { className: 'cos-srlb' }, t('decMod')), h('span', { className: 'cos-srh' }, t('decModH'))),
+                  h(ModelPicker, {
+                    selection: desk.decisionModelSelection ?? null,
+                    onChange: next => void updateSettings({ decisionModelSelection: next }),
+                    catalog: modelCatalog,
+                    defaultEmptyLabel: t('decModDef'),
+                    defaultNamedKey: 'decModDef',
+                    disabled: saving,
+                    align: 'end',
+                    compact: true,
+                    ariaLabel: t('decMod'),
                   })))),
               card(t('dutT'), h('div', { className: 'cos-srl' },
                 h('div', { className: 'cos-sr' },

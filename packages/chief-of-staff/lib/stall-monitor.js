@@ -1,29 +1,81 @@
 import {
   STALL_FOLLOWUP_MS,
+  STALL_LONG_TOOL_FOLLOWUP_MS,
+  STALL_LONG_TOOL_QUIET_MS,
+  STALL_MODEL_FOLLOWUP_MS,
+  STALL_MODEL_HEAVY_FOLLOWUP_MS,
+  STALL_MODEL_HEAVY_WAIT_MS,
   STALL_MODEL_WAIT_MS,
   STALL_SCAN_INTERVAL_MS,
+  STALL_STARTUP_FOLLOWUP_MS,
+  STALL_STARTUP_HEAVY_FOLLOWUP_MS,
+  STALL_STARTUP_HEAVY_WAIT_MS,
+  STALL_STARTUP_WAIT_MS,
+  STALL_TOOL_FOLLOWUP_MS,
   STALL_TOOL_QUIET_MS,
 } from './state.js'
 
 export const EXEMPT_WAIT_TOOLS = new Set([
   'ask_user_question',
+  'ask_question',
   'wait_agent',
   'subagent',
   'spawn_agent',
   'exit_plan_mode',
 ])
 
+export const LONG_RUNNING_TOOLS = new Set([
+  'bash',
+  'run_command',
+  'shell',
+  'codemode',
+  'computer_use',
+  'e2e',
+  'exec',
+  'terminal',
+])
+
 export const MAX_TRACKED_STALL_SESSIONS = 300
 export const STREAM_THROTTLE_MS = 2000
+
+const HEAVY_REASONING_EFFORTS = new Set(['high', 'xhigh', 'max', 'extra'])
 
 const positiveMs = (value, fallback) => (
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 )
 
+function baseToolName(rawName) {
+  if (typeof rawName !== 'string') return ''
+  const clean = rawName.trim().toLowerCase()
+  if (!clean) return ''
+  const idx = clean.lastIndexOf('__')
+  return idx >= 0 ? clean.slice(idx + 2) : clean
+}
+
+export function isExemptWaitTool(rawName) {
+  const base = baseToolName(rawName)
+  return Boolean(base && EXEMPT_WAIT_TOOLS.has(base))
+}
+
+export function isLongRunningTool(rawName, meta = null) {
+  const base = baseToolName(rawName)
+  if (base && LONG_RUNNING_TOOLS.has(base)) return true
+  if (meta?.acpProviderId) return true
+  return false
+}
+
+function isHeavyWorkerProfile(meta) {
+  if (!meta || typeof meta !== 'object') return false
+  if (meta.acpProviderId) return true
+  if (typeof meta.engine === 'string' && meta.engine.trim() && meta.engine.trim().toLowerCase() !== 'dsh') return true
+  const effort = typeof meta.reasoningEffort === 'string' ? meta.reasoningEffort.trim().toLowerCase() : ''
+  return HEAVY_REASONING_EFFORTS.has(effort)
+}
+
 function earliestTool(inFlightTools, excludeExempt = false) {
   let picked = null
   for (const tool of inFlightTools.values()) {
-    if (excludeExempt && EXEMPT_WAIT_TOOLS.has(tool.name)) continue
+    if (excludeExempt && isExemptWaitTool(tool.name)) continue
     if (!picked || tool.startedAt < picked.startedAt) picked = tool
   }
   return picked
@@ -33,13 +85,28 @@ export function createWorkerStallMonitor({
   lifecycle = null,
   getTrackedWorkers = () => new Map(),
   isSessionRunning = () => false,
+  hasExternalAttention = () => false,
+  getExternalActivityAt = () => null,
   onTransition = null,
   thresholds = {},
   now = () => Date.now(),
 } = {}) {
+  const hasExplicitModelWait = typeof thresholds.modelWaitMs === 'number' && Number.isFinite(thresholds.modelWaitMs) && thresholds.modelWaitMs > 0
+  const hasExplicitToolQuiet = typeof thresholds.toolQuietMs === 'number' && Number.isFinite(thresholds.toolQuietMs) && thresholds.toolQuietMs > 0
+  const hasExplicitFollowup = typeof thresholds.followupMs === 'number' && Number.isFinite(thresholds.followupMs) && thresholds.followupMs > 0
+  const startupWaitMs = positiveMs(thresholds.startupWaitMs, hasExplicitModelWait ? thresholds.modelWaitMs : STALL_STARTUP_WAIT_MS)
+  const startupFollowupMs = positiveMs(thresholds.startupFollowupMs, hasExplicitFollowup ? thresholds.followupMs : STALL_STARTUP_FOLLOWUP_MS)
+  const startupHeavyWaitMs = positiveMs(thresholds.startupHeavyWaitMs, hasExplicitModelWait ? thresholds.modelWaitMs : STALL_STARTUP_HEAVY_WAIT_MS)
+  const startupHeavyFollowupMs = positiveMs(thresholds.startupHeavyFollowupMs, hasExplicitFollowup ? thresholds.followupMs : STALL_STARTUP_HEAVY_FOLLOWUP_MS)
   const modelWaitMs = positiveMs(thresholds.modelWaitMs, STALL_MODEL_WAIT_MS)
+  const modelFollowupMs = positiveMs(thresholds.modelFollowupMs, hasExplicitFollowup ? thresholds.followupMs : STALL_MODEL_FOLLOWUP_MS)
+  const modelHeavyWaitMs = positiveMs(thresholds.modelHeavyWaitMs, hasExplicitModelWait ? thresholds.modelWaitMs : STALL_MODEL_HEAVY_WAIT_MS)
+  const modelHeavyFollowupMs = positiveMs(thresholds.modelHeavyFollowupMs, hasExplicitFollowup ? thresholds.followupMs : STALL_MODEL_HEAVY_FOLLOWUP_MS)
   const toolQuietMs = positiveMs(thresholds.toolQuietMs, STALL_TOOL_QUIET_MS)
-  const followupMs = positiveMs(thresholds.followupMs, STALL_FOLLOWUP_MS)
+  const toolFollowupMs = positiveMs(thresholds.toolFollowupMs, hasExplicitFollowup ? thresholds.followupMs : STALL_TOOL_FOLLOWUP_MS)
+  const longToolQuietMs = positiveMs(thresholds.longToolQuietMs, hasExplicitToolQuiet ? thresholds.toolQuietMs : STALL_LONG_TOOL_QUIET_MS)
+  const longToolFollowupMs = positiveMs(thresholds.longToolFollowupMs, hasExplicitFollowup ? thresholds.followupMs : STALL_LONG_TOOL_FOLLOWUP_MS)
+  const fallbackFollowupMs = positiveMs(thresholds.followupMs, STALL_FOLLOWUP_MS)
   const scanIntervalMs = positiveMs(thresholds.scanIntervalMs, STALL_SCAN_INTERVAL_MS)
 
   const sessions = new Map()
@@ -79,6 +146,8 @@ export function createWorkerStallMonitor({
     clearStall(st, sid)
     st.phase = 'idle'
     st.phaseStartedAt = 0
+    st.hasProgress = false
+    st.hadStallInTurn = false
     st.inFlightTools.clear()
     st.pausedIds.clear()
     st.wasExempt = false
@@ -107,6 +176,8 @@ export function createWorkerStallMonitor({
       phase: 'idle',
       phaseStartedAt: 0,
       turnEpoch: 0,
+      hasProgress: false,
+      hadStallInTurn: false,
       inFlightTools: new Map(),
       pausedIds: new Set(),
       lastStreamAt: 0,
@@ -137,6 +208,8 @@ export function createWorkerStallMonitor({
     st.phase = 'model_wait'
     st.turnEpoch += 1
     st.phaseStartedAt = ts
+    st.hasProgress = false
+    st.hadStallInTurn = false
     st.inFlightTools.clear()
     st.wasExempt = false
     st.exemptReason = null
@@ -148,6 +221,7 @@ export function createWorkerStallMonitor({
     if (!st || st.phase === 'idle') return
     if (st.stallTier === 'none' && ts - st.lastStreamAt < STREAM_THROTTLE_MS) return
     st.lastStreamAt = ts
+    st.hasProgress = true
     if (st.phase === 'model_wait') {
       st.phaseStartedAt = ts
       if (st.exemptReason === 'exempt_tool') {
@@ -162,6 +236,7 @@ export function createWorkerStallMonitor({
     if (closed || !sid) return
     const st = sessions.get(sid)
     if (!st || st.phase === 'idle') return
+    st.hasProgress = true
     if (st.inFlightTools.size === 0) {
       st.phase = 'model_wait'
       st.phaseStartedAt = ts
@@ -181,23 +256,59 @@ export function createWorkerStallMonitor({
     } else if (st.phase === 'model_wait') {
       clearStall(st, sid)
     }
+    st.hasProgress = true
     const id = typeof callId === 'string' && callId.trim()
       ? callId.trim()
       : `tool_${ts}_${st.inFlightTools.size}`
     const toolName = typeof name === 'string' && name.trim() ? name.trim() : 'tool'
     st.inFlightTools.set(id, { name: toolName, startedAt: ts })
     st.phase = 'tool_wait'
-    if (st.exemptReason === 'exempt_tool' && !EXEMPT_WAIT_TOOLS.has(toolName)) {
+    if (st.exemptReason === 'exempt_tool' && !isExemptWaitTool(toolName)) {
       st.wasExempt = false
       st.exemptReason = null
     }
     syncPhaseStartedFromTools(st, ts)
   }
 
+  const onToolProgress = (sid, { callId } = {}, ts = now()) => {
+    if (closed || !sid) return
+    const st = sessions.get(sid)
+    if (!st || st.phase === 'idle') return
+    st.hasProgress = true
+    const id = typeof callId === 'string' && callId.trim() ? callId.trim() : ''
+    if (st.phase === 'tool_wait') {
+      if (id && st.inFlightTools.has(id)) {
+        st.inFlightTools.get(id).startedAt = ts
+      } else {
+        for (const tool of st.inFlightTools.values()) tool.startedAt = ts
+      }
+      syncPhaseStartedFromTools(st, ts)
+      clearStall(st, sid)
+    } else if (st.phase === 'model_wait') {
+      st.phaseStartedAt = ts
+      clearStall(st, sid)
+    }
+  }
+
+  const onActivity = (sid, ts = now()) => {
+    if (closed || !sid) return
+    const st = sessions.get(sid)
+    if (!st || st.phase === 'idle') return
+    st.hasProgress = true
+    st.phaseStartedAt = Math.max(st.phaseStartedAt, ts)
+    if (st.phase === 'tool_wait') {
+      for (const tool of st.inFlightTools.values()) {
+        tool.startedAt = Math.max(tool.startedAt, ts)
+      }
+    }
+    clearStall(st, sid)
+  }
+
   const onToolResult = (sid, { callId } = {}, ts = now()) => {
     if (closed || !sid) return
     const st = sessions.get(sid)
     if (!st || st.phase === 'idle') return
+    st.hasProgress = true
     const id = typeof callId === 'string' && callId.trim() ? callId.trim() : ''
     if (id) st.inFlightTools.delete(id)
     else if (st.inFlightTools.size === 1) st.inFlightTools.clear()
@@ -211,7 +322,7 @@ export function createWorkerStallMonitor({
       clearStall(st, sid)
     } else {
       st.phase = 'tool_wait'
-      if (st.exemptReason === 'exempt_tool' && ![...st.inFlightTools.values()].every(t => EXEMPT_WAIT_TOOLS.has(t.name))) {
+      if (st.exemptReason === 'exempt_tool' && ![...st.inFlightTools.values()].every(t => isExemptWaitTool(t.name))) {
         st.wasExempt = false
         st.exemptReason = null
       }
@@ -246,8 +357,11 @@ export function createWorkerStallMonitor({
   }
 
   const onTurnEnd = sid => {
-    if (!sid) return
+    if (!sid) return { hadStall: false }
+    const st = sessions.get(sid)
+    const hadStall = Boolean(st?.hadStallInTurn)
     resetToIdle(sid)
+    return { hadStall }
   }
 
   const onSessionGone = sid => {
@@ -309,11 +423,11 @@ export function createWorkerStallMonitor({
         st.phaseStartedAt = curNow
       }
 
-      const hasAtt = Boolean(lifecycle?.bus?.hasAttention?.(sid))
+      const hasAtt = Boolean(lifecycle?.bus?.hasAttention?.(sid)) || Boolean(hasExternalAttention?.(sid))
       const waitingSub = Boolean(lifecycle?.bus?.isWaitingSubagents?.(sid))
       const allToolsExempt = st.phase === 'tool_wait'
         && st.inFlightTools.size > 0
-        && [...st.inFlightTools.values()].every(t => EXEMPT_WAIT_TOOLS.has(t.name))
+        && [...st.inFlightTools.values()].every(t => isExemptWaitTool(t.name))
       const isPaused = st.pausedIds.size > 0
 
       const exemptReason = hasAtt
@@ -345,15 +459,45 @@ export function createWorkerStallMonitor({
         syncPhaseStartedFromTools(st, st.phaseStartedAt || curNow)
       }
 
+      const extActAt = typeof getExternalActivityAt === 'function' ? getExternalActivityAt(sid) : null
+      if (typeof extActAt === 'number' && Number.isFinite(extActAt) && extActAt > st.phaseStartedAt && extActAt <= curNow) {
+        st.hasProgress = true
+        st.phaseStartedAt = extActAt
+        if (st.phase === 'tool_wait') {
+          for (const tool of st.inFlightTools.values()) {
+            if (tool.startedAt < extActAt) tool.startedAt = extActAt
+          }
+        }
+      }
+
       const silentMs = Math.max(0, curNow - st.phaseStartedAt)
       const longestTool = st.phase === 'tool_wait'
         ? (earliestTool(st.inFlightTools, true) ?? earliestTool(st.inFlightTools, false))
         : null
+      const heavyProfile = isHeavyWorkerProfile(meta)
+      const longTool = Boolean(longestTool && isLongRunningTool(longestTool.name, meta))
+      let profile = heavyProfile ? 'heavy' : 'standard'
+      let toolClass = null
+      let warnThresholdMs
+      let effectiveFollowupMs
+      if (st.phase === 'tool_wait') {
+        toolClass = longTool ? 'long_running' : 'standard'
+        warnThresholdMs = longTool ? longToolQuietMs : toolQuietMs
+        effectiveFollowupMs = longTool ? longToolFollowupMs : toolFollowupMs
+      } else if (!st.hasProgress) {
+        profile = heavyProfile ? 'startup_heavy' : 'startup'
+        warnThresholdMs = heavyProfile ? startupHeavyWaitMs : startupWaitMs
+        effectiveFollowupMs = heavyProfile ? startupHeavyFollowupMs : startupFollowupMs
+      } else {
+        warnThresholdMs = heavyProfile ? modelHeavyWaitMs : modelWaitMs
+        effectiveFollowupMs = heavyProfile ? modelHeavyFollowupMs : modelFollowupMs
+      }
+      effectiveFollowupMs = Math.max(warnThresholdMs, effectiveFollowupMs || fallbackFollowupMs)
 
       let nextTier = 'none'
-      if (silentMs >= followupMs) nextTier = 'waiting_followup'
-      else if (st.phase === 'tool_wait' && silentMs >= toolQuietMs) nextTier = 'tool_quiet'
-      else if (st.phase === 'model_wait' && silentMs >= modelWaitMs) nextTier = 'waiting'
+      if (silentMs >= effectiveFollowupMs) nextTier = 'waiting_followup'
+      else if (st.phase === 'tool_wait' && silentMs >= warnThresholdMs) nextTier = 'tool_quiet'
+      else if (st.phase === 'model_wait' && silentMs >= warnThresholdMs) nextTier = 'waiting'
 
       if (nextTier === 'none') {
         clearStall(st, sid)
@@ -369,6 +513,10 @@ export function createWorkerStallMonitor({
         identifier: meta.identifier ?? null,
         tier: nextTier,
         phase: st.phase,
+        profile,
+        ...(toolClass ? { toolClass } : {}),
+        thresholdMs: nextTier === 'waiting_followup' ? effectiveFollowupMs : warnThresholdMs,
+        followupThresholdMs: effectiveFollowupMs,
         silentMs,
         toolName: longestTool ? longestTool.name : null,
         inFlightToolCount: st.inFlightTools.size,
@@ -378,6 +526,7 @@ export function createWorkerStallMonitor({
       if (nextTier !== prevTier) {
         st.stallTier = nextTier
         st.detectedAt = detectedAt
+        st.hadStallInTurn = true
         emitTransition(sid, prevTier, nextTier, snapEntry, meta)
       } else {
         activeSnapshot.set(sid, snapEntry)
@@ -426,7 +575,9 @@ export function createWorkerStallMonitor({
     onAssistantStream,
     onAssistantMessage,
     onToolCall,
+    onToolProgress,
     onToolResult,
+    onActivity,
     onAgentPaused,
     onAgentResumed,
     onTurnEnd,
