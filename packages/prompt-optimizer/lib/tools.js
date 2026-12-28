@@ -145,17 +145,26 @@ function isSensitivePath(absPath) {
   return SENSITIVE_NAME_RE.test(absPath) || SENSITIVE_DIR_RE.test(absPath)
 }
 
-function shortPathLabel(absPath, cwd) {
-  if (!absPath) return ''
-  if (cwd && isWithinDir(cwd, absPath)) {
-    const rel = relative(cwd, absPath)
+function shortPathLabel(rawPath, cwd) {
+  if (!rawPath) return ''
+  if (!isAbsolute(rawPath)) {
+    if (!cwd) return rawPath
+    const absFromCwd = resolve(cwd, rawPath)
+    if (isWithinDir(cwd, absFromCwd)) {
+      const rel = relative(cwd, absFromCwd)
+      return rel || basename(cwd)
+    }
+    rawPath = absFromCwd
+  }
+  if (cwd && isWithinDir(cwd, rawPath)) {
+    const rel = relative(cwd, rawPath)
     return rel || basename(cwd)
   }
   const home = homedir()
-  if (isWithinDir(home, absPath)) {
-    return `~/${relative(home, absPath)}`
+  if (isWithinDir(home, rawPath)) {
+    return `~/${relative(home, rawPath)}`
   }
-  return basename(absPath)
+  return basename(rawPath)
 }
 
 function parseJsonArgs(raw) {
@@ -468,9 +477,12 @@ export function createOptimizerToolbox({ cwd, sessionId, withSkillScope, initial
     await ensureAllowedResolved()
     const expanded = expandTilde(rawPath)
     if (!expanded) throw new Error('Path is required.')
+    if (!isAbsolute(expanded) && !cwd) {
+      throw new Error('No workspace directory is attached to this session.')
+    }
     const candidate = isAbsolute(expanded)
       ? resolve(expanded)
-      : (cwd ? resolve(cwd, expanded) : resolve(expanded))
+      : resolve(cwd, expanded)
     if (isSensitivePath(candidate)) {
       throw new Error('Access denied for sensitive path.')
     }

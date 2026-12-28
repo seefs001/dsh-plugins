@@ -6,6 +6,11 @@ export const MAX_CUSTOM_INSTRUCTION_CHARS = 8_000
 const MAX_CATALOG_SKILLS = 160
 const MAX_RECOMMENDED_SKILLS = 4
 const VALID_SKILL_ROLES = new Set(['primary', 'companion', 'alternative'])
+const POTETO_KEEP_HEADINGS = new Set([
+  'pick a skill',
+  'playbooks and principles',
+  'make pstack my own',
+])
 
 const POTETO_FALLBACK_RULES = [
   'Act as /poteto-help: first pick the right installed slash skill(s) for the task (defaulting to /poteto-mode for non-trivial work, or naming a specific skill such as /how, /why, /interrogate, /blast-radius, /sharpen, /reframe, /in-your-own-words, /recall, /ketchup, /swarm, /arena, /no-prose when it fits better, plus project /verify-* or formal-verification skills when relevant).',
@@ -181,15 +186,44 @@ export function extractLeadingSlashCommand(text) {
   return match ? match[1] : ''
 }
 
+function compactPotetoSkillText(rawText) {
+  const src = String(rawText ?? '')
+  if (!src || !/^## Pick a skill\b/m.test(src)) return src
+  const hasWrapper = src.includes('<skill_instructions>') && src.includes('</skill_instructions>')
+  const body = hasWrapper
+    ? src.slice(src.indexOf('<skill_instructions>') + '<skill_instructions>'.length, src.lastIndexOf('</skill_instructions>')).trim()
+    : src
+  const chunks = body.split(/(?=^## )/m)
+  const kept = []
+  for (const chunk of chunks) {
+    const match = /^## ([^\r\n]+)/.exec(chunk)
+    if (!match) continue
+    if (POTETO_KEEP_HEADINGS.has(match[1].trim().toLowerCase())) {
+      kept.push(chunk.trim())
+    }
+  }
+  if (kept.length === 0) return src
+  const compactBody = kept.join('\n\n')
+  if (!hasWrapper) return compactBody
+  const prefix = src.slice(0, src.indexOf('<skill_instructions>') + '<skill_instructions>'.length)
+  const suffix = src.slice(src.lastIndexOf('</skill_instructions>'))
+  return `${prefix}\n${compactBody}\n${suffix}`
+}
+
 function isProjectSkill(skill) {
   if (!skill || typeof skill !== 'object') return false
   if (skill.isProject === true) return true
   return skill.source === 'project-dsh' || skill.source === 'project-agents'
 }
 
-function formatSkillCatalog(availableSkills) {
+function formatSkillCatalog(availableSkills, alreadyDescribedText = '') {
   if (!Array.isArray(availableSkills) || availableSkills.length === 0) return ''
-  const regular = []
+  const describedNames = new Set(
+    (String(alreadyDescribedText ?? '').match(/\/[a-zA-Z0-9][a-zA-Z0-9:_-]*/g) ?? []).map(s => s.slice(1)),
+  )
+  const projectSkills = []
+  const alreadyCovered = []
+  const otherSkills = []
   let principleCount = 0
   for (const item of availableSkills) {
     if (!item || typeof item.name !== 'string' || !item.name) continue
@@ -197,26 +231,36 @@ function formatSkillCatalog(availableSkills) {
       principleCount += 1
       continue
     }
-    regular.push(item)
+    if (isProjectSkill(item)) {
+      projectSkills.push(item)
+    } else if (describedNames.has(item.name)) {
+      alreadyCovered.push(item)
+    } else {
+      otherSkills.push(item)
+    }
   }
-  const ordered = regular.toSorted((a, b) => {
-    const aProj = isProjectSkill(a) ? 0 : 1
-    const bProj = isProjectSkill(b) ? 0 : 1
-    if (aProj !== bProj) return aProj - bProj
-    return a.name.localeCompare(b.name)
-  })
-  const lines = ordered
-    .slice(0, MAX_CATALOG_SKILLS)
-    .map(s => {
-      const tag = isProjectSkill(s) ? ' [project]' : ''
-      const desc = s.description ? `: ${s.description.slice(0, 96)}` : ''
-      return `- /${s.name}${tag}${desc}`
-    })
-  if (ordered.length > MAX_CATALOG_SKILLS) {
-    lines.push(`- ... (${ordered.length - MAX_CATALOG_SKILLS} more skills; call list_skills with a query to inspect)`)
+  projectSkills.sort((a, b) => a.name.localeCompare(b.name))
+  alreadyCovered.sort((a, b) => a.name.localeCompare(b.name))
+  otherSkills.sort((a, b) => a.name.localeCompare(b.name))
+
+  const lines = []
+  for (const s of projectSkills) {
+    const desc = s.description ? `: ${s.description.slice(0, 80)}` : ''
+    lines.push(`- /${s.name} [project]${desc}`)
+  }
+  if (alreadyCovered.length > 0) {
+    lines.push(`- Verified pstack skills installed: ${alreadyCovered.map(s => `/${s.name}`).join(', ')}`)
+  }
+  const otherCap = Math.max(0, MAX_CATALOG_SKILLS - projectSkills.length - alreadyCovered.length)
+  for (const s of otherSkills.slice(0, otherCap)) {
+    const desc = s.description ? `: ${s.description.slice(0, 44)}` : ''
+    lines.push(`- /${s.name}${desc}`)
+  }
+  if (otherSkills.length > otherCap) {
+    lines.push(`- ... (${otherSkills.length - otherCap} more; call list_skills(query) if needed)`)
   }
   if (principleCount > 0) {
-    lines.push(`- Plus ${principleCount} /principle-* one-rule skills (invoked on demand or steered by principle name; use list_skills(query="principle") if needed).`)
+    lines.push(`- Plus ${principleCount} /principle-* skills (call list_skills(query="principle") if needed).`)
   }
   return lines.join('\n')
 }
@@ -227,25 +271,25 @@ function formatEnvironmentState(envState) {
   if (typeof envState.hasPstackModels === 'boolean') {
     lines.push(
       envState.hasPstackModels
-        ? '- ~/.dsh/pstack-models.md: present (/setup-pstack has already been configured).'
-        : '- ~/.dsh/pstack-models.md: missing (/setup-pstack has not run yet; roles use defaults until the user runs /setup-pstack).',
+        ? '- ~/.dsh/pstack-models.md: present.'
+        : '- ~/.dsh/pstack-models.md: missing (mention /setup-pstack if setup or model budget matters).',
     )
   }
   if (Array.isArray(envState.projectVerifySkills)) {
     lines.push(
       envState.projectVerifySkills.length > 0
-        ? `- Project app-verification skills installed: ${envState.projectVerifySkills.map(s => `/${s}`).join(', ')}.`
-        : '- Project app-verification skills (verify-*): none found in this workspace (mention /create-verification-skill when the task needs scripted end-to-end proof).',
+        ? `- Project verify skills: ${envState.projectVerifySkills.map(s => `/${s}`).join(', ')}.`
+        : '- Project verify skills: none (mention /create-verification-skill when scripted e2e proof is needed).',
     )
   }
   if (Array.isArray(envState.projectFormalSkills)) {
     lines.push(
       envState.projectFormalSkills.length > 0
-        ? `- Project formal-verification skills installed: ${envState.projectFormalSkills.map(s => `/${s}`).join(', ')} (mention /maintain-formal-verification-skill if covered code changes).`
-        : '- Project formal-verification skills: none found in this workspace (mention /create-formal-verification-skill when the task targets races, concurrency, or invariants).',
+        ? `- Project formal-verification skills: ${envState.projectFormalSkills.map(s => `/${s}`).join(', ')} (mention /maintain-formal-verification-skill if covered code changed).`
+        : '- Project formal-verification skills: none (mention /create-formal-verification-skill for races/invariants).',
     )
   }
-  return lines.length > 0 ? `Detected pstack & workspace skill state:\n${lines.join('\n')}` : ''
+  return lines.length > 0 ? `Workspace & pstack state:\n${lines.join('\n')}` : ''
 }
 
 export function buildOptimizationMessages({
@@ -270,19 +314,33 @@ export function buildOptimizationMessages({
   const guideParts = []
 
   if (useTools) {
-    guideParts.push([
-      'You have read-only tools (skill, list_skills, read_file, list_dir, search_files). USE THEM actively when helpful instead of guessing:',
-      '- When a skill is invoked below (such as poteto-help, sharpen, reframe, or a custom skill), follow its real workflow for crafting/rewriting prompts: read any referenced files not already inlined below (such as docs/harness/dsh.md or references/*) via read_file, inspect installed skills via list_skills when needed, and load any specific skill you plan to recommend (other than poteto-help itself) via skill({ name }) before recommending it.',
-      '- When the draft mentions a bug, feature, package, component, or file in the workspace, use search_files / list_dir / read_file to ground the rewritten prompt in REAL file paths, symbols, and verification commands.',
-      '- Batch independent read-only tool calls in parallel in the same turn and stay concise (aim for 1 to 4 tool turns).',
-      '- NEVER execute, implement, or answer the user task itself. Your sole deliverable is the final rewritten prompt inside <prompt>...</prompt> and <meta>...</meta>.',
-    ].join('\n'))
+    guideParts.push(
+      routeSkills
+        ? [
+          'Read-only tools (search_files, list_dir, read_file, skill, list_skills) are available, but prioritize speed:',
+          '- Everything needed for /poteto-help routing (skill table, prompting.md, recipes.md, installed skills, and workspace state) is ALREADY inlined below. Do NOT call read_file on docs/harness/dsh.md, references/*, or poteto-help/SKILL.md, and do NOT call list_skills or skill() just to verify skills already listed below.',
+          '- Default to 0 tool calls and output <prompt> immediately when the draft and context already give enough detail. Only run at most 1 parallel batch of search_files / list_dir when grounding a specific ambiguous file path or package genuinely improves the prompt.',
+          '- NEVER execute or answer the user task itself.',
+        ].join('\n')
+        : [
+          'Read-only tools (search_files, list_dir, read_file, skill, list_skills) are available, but prioritize speed:',
+          '- Default to 0 tool calls when the draft and context suffice. Only make at most 1 parallel tool turn to verify specific workspace paths, symbols, or an unfamiliar skill when genuinely helpful.',
+          '- NEVER execute or answer the user task itself.',
+        ].join('\n'),
+    )
   }
 
+  let skillGuideText = ''
   if (invokedSkillBlock) {
-    guideParts.push(invokedSkillBlock)
+    skillGuideText = routeSkills && mode?.skillName === 'poteto-help'
+      ? compactPotetoSkillText(invokedSkillBlock)
+      : invokedSkillBlock
+    guideParts.push(skillGuideText)
   } else if (skillContent) {
-    guideParts.push(`Installed skill reference (${mode.skillName}):\n${skillContent.slice(0, 8000)}`)
+    skillGuideText = routeSkills && mode?.skillName === 'poteto-help'
+      ? compactPotetoSkillText(skillContent).slice(0, 8000)
+      : skillContent.slice(0, 8000)
+    guideParts.push(`Installed skill reference (${mode.skillName}):\n${skillGuideText}`)
   }
   const refList = []
   if (Array.isArray(extraReferences) && extraReferences.length > 0) {
@@ -308,49 +366,46 @@ export function buildOptimizationMessages({
     guideParts.push(envBlock)
   }
 
-  const skillCatalogLines = routeSkills ? formatSkillCatalog(availableSkills) : ''
+  const skillCatalogLines = routeSkills ? formatSkillCatalog(availableSkills, skillGuideText) : ''
 
-  const rule5 = selectionOnly
-    ? '5. The user selected only a fragment of their draft. Rewrite ONLY that fragment so it drops cleanly back into place.'
+  const rule4 = selectionOnly
+    ? '4. Rewrite ONLY the selected fragment so it drops cleanly back into place.'
     : routeSkills
       ? existingSlash
-        ? `5. Follow poteto-help's skill-routing and recipe style faithfully: the draft starts with "${existingSlash}". Keep it if it fits, or adjust/supplement it with better-fitting installed skills (such as a project /verify-* skill, /architect, /pstack-tdd, /how + /why, /interrogate, /blast-radius, /sharpen, /reframe). Always report every recommended skill and why it applies in metadata \`recommendedSkills\`.`
-        : '5. Follow poteto-help\'s skill-routing and recipe style faithfully: include the appropriate slash skill invocation(s) directly inside <prompt> so the prompt is immediately ready to send (adapted from references/recipes.md, e.g. leading /poteto-mode for non-trivial tasks, a targeted standalone skill like /how + /why, /interrogate, /blast-radius, /sharpen, /reframe, /in-your-own-words, /recall, /ketchup, /swarm, /arena, /no-prose when it fits better, or /poteto-mode paired with a relevant project /verify-* skill, /architect, or /pstack-tdd). Do NOT invent redundant skill chains that /poteto-mode already runs automatically. Always explain WHICH skills to use and WHY in metadata `recommendedSkills`.'
+        ? `4. Follow poteto-help routing and recipes: keep "${existingSlash}" if it fits, or adjust/supplement with better-fitting installed skills (e.g. project /verify-*, /architect, /pstack-tdd, /how + /why, /interrogate). Report every recommended skill and why in \`recommendedSkills\`.`
+        : '4. Follow poteto-help routing and recipes: put the right installed slash skill(s) directly inside <prompt> (e.g. leading /poteto-mode for non-trivial work, standalone /how + /why, /interrogate, /blast-radius, /sharpen, /reframe, /in-your-own-words, /recall, /ketchup, /swarm, /arena, /no-prose when it fits better, or /poteto-mode paired with project /verify-*, /architect, /pstack-tdd). Avoid redundant chains /poteto-mode already handles. List every recommended skill and why in `recommendedSkills`.'
       : existingSlash
-        ? `5. The draft already starts with "${existingSlash}". Keep that leading command unless it clearly conflicts with the user intent.`
-        : '5. Do NOT prepend a slash skill command inside <prompt> unless the prompt text specifically needs an inline skill reference; put any genuinely helpful slash skill in metadata `recommendedSkills` / `suggestedSkill`.'
+        ? `4. Keep the leading command "${existingSlash}" unless it clearly conflicts with user intent.`
+        : '4. Do NOT prepend a slash skill command inside <prompt>; put any helpful skill in `recommendedSkills` / `suggestedSkill`.'
 
   const system = [
-    'You are an inline prompt optimizer agent inside DeepSeek Harness (DSH).',
-    'Your sole job is to rewrite the user draft prompt before they send it to their coding agent. Never execute the task or answer the question itself.',
+    'You are a fast inline prompt optimizer inside DeepSeek Harness (DSH). Rewrite the user draft before sending; never execute or answer the task.',
     '',
     'Hard rules:',
-    '1. Match the language of the user draft unless the refinement instruction explicitly asks to translate.',
-    '2. Preserve exact file paths, symbol names, commands, URLs, @file mentions, and concrete facts from the draft, and ground any new paths/commands/skills in verified tool observations.',
-    '3. Never fabricate file paths, stack traces, test commands, or business decisions that were neither in the draft/context nor verified via your read-only tools.',
-    '4. If a critical detail (such as a pass/fail verification criterion or product preference) cannot be verified from the workspace and is missing, keep the prompt clean and put at most 2 optional additions in metadata `missingChecks`.',
-    rule5,
-    '6. Once you have finished your read-only checks, output ONLY the final <prompt>...</prompt> and <meta>...</meta> blocks with zero extra commentary.',
+    '1. Match the draft language unless asked to translate.',
+    '2. Preserve exact file paths, symbols, commands, URLs, and @file mentions; never fabricate unverified paths, stack traces, or commands.',
+    '3. Keep the rewritten prompt concise and direct. Put at most 2 genuinely missing items in `missingChecks`.',
+    rule4,
+    '5. Output ONLY `<prompt>...</prompt>` and `<meta>...</meta>` with zero extra commentary.',
     '',
     ...guideParts,
-    ...(skillCatalogLines ? ['', 'Installed user-invocable skills in this environment:', skillCatalogLines] : []),
+    ...(skillCatalogLines ? ['', 'Installed user-invocable skills:', skillCatalogLines] : []),
     '',
-    'Final response format (strictly follow these exact tags on your final answer, nothing before <prompt> or after </meta>):',
+    'Output format (strict tags, nothing before <prompt> or after </meta>):',
     '<prompt>',
-    'Write only the rewritten prompt here.',
+    'Rewritten prompt only.',
     '</prompt>',
     '<meta>',
     '{"recommendedSkills":[{"name":"","reason":"","role":"primary"}],"suggestedSkill":"","suggestedSkillReason":"","missingChecks":[{"label":"","insertText":""}],"summary":""}',
     '</meta>',
     '',
-    'Metadata constraints:',
+    'Metadata rules:',
     routeSkills
-      ? '- recommendedSkills: 1 to 4 verified installed slash skills that fit this task (ordered primary first), mirroring what /poteto-help tells the user in chat. Each entry has `name` (e.g. "/poteto-mode", "/verify-dsh-plugins", "/how", "/why", "/interrogate"), `reason` (concise explanation <= 100 chars in the draft language saying WHY to use this skill here), and `role` ("primary" for the main entry command, "companion" for a skill paired in the same prompt or follow-up such as /verify-* or /why or /architect, "alternative" for an optional lighter/different skill the user might pick instead).'
-      : '- recommendedSkills: [] or 1 to 3 verified installed slash skills only when clearly relevant, each with `name`, `reason` (<= 100 chars in the draft language), and `role` ("primary" | "companion" | "alternative").',
-    '- suggestedSkill: match the first primary skill in `recommendedSkills` (e.g. "/poteto-mode"), or "" if none.',
-    '- suggestedSkillReason: match the reason for `suggestedSkill` (<= 80 chars, in the draft language), or "".',
-    '- missingChecks: 0 to 2 genuinely helpful missing items; each has a short chip label (<= 24 chars) and a concrete single-line insertText template the user can append and fill in.',
-    '- summary: 1 short sentence (<= 100 chars, in the draft language) summarizing the skill choice, key improvement, and any workspace/pstack state note.',
+      ? '- recommendedSkills: 1-4 verified installed slash skills (primary first), each `{name, reason (<=100 chars, draft language), role: "primary"|"companion"|"alternative"}`.'
+      : '- recommendedSkills: [] or 1-3 relevant installed slash skills `{name, reason (<=100 chars), role}`.',
+    '- suggestedSkill / suggestedSkillReason: match the first primary skill (or "").',
+    '- missingChecks: 0-2 items `{label (<=24 chars), insertText}`.',
+    '- summary: 1 short sentence (<=100 chars, draft language).',
   ].join('\n')
 
   const userParts = []

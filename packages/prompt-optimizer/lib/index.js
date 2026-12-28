@@ -31,7 +31,7 @@ const MAX_TURN_CHARS = 480
 const MAX_CONTEXT_TOTAL_CHARS = 1800
 const SKILL_TIMEOUT_MS = 8_000
 const LLM_TIMEOUT_MS = 120_000
-const MAX_AGENT_STEPS = 8
+const MAX_AGENT_STEPS = 4
 const PREVIEW_THROTTLE_MS = 60
 
 function getDshHomeDir() {
@@ -202,6 +202,72 @@ async function detectPstackEnvState(availableSkills) {
   }
 }
 
+function extractModelConfig(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const cfg = raw.next ?? raw.lastUsed ?? raw
+  if (!cfg || typeof cfg !== 'object') return null
+  if (typeof cfg.provider !== 'string' || !cfg.provider || typeof cfg.model !== 'string' || !cfg.model) return null
+  return {
+    provider: cfg.provider,
+    model: cfg.model,
+    ...(typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
+  }
+}
+
+function readWorkspaceMainDir(wsReg, ws) {
+  if (!ws || typeof ws !== 'object') return ''
+  if (ws.defaultEnvironmentId && typeof wsReg?.environments?.mainDirectory === 'function') {
+    try {
+      const dir = wsReg.environments.mainDirectory(ws.defaultEnvironmentId)
+      if (typeof dir === 'string' && dir) return dir
+    } catch {}
+  }
+  return typeof ws.path === 'string' && ws.path ? ws.path : ''
+}
+
+function resolveWorkspaceCwd(ctx, sessionId, liveSession = null, parentHint = '') {
+  const wsReg = ctx.get('workspaceRegistry')
+  if (!wsReg || !sessionId) return ''
+  const findFor = sid => {
+    if (typeof wsReg.resolveBySession === 'function') {
+      try {
+        const hit = wsReg.resolveBySession(sid)
+        if (hit) return hit
+      } catch {}
+    }
+    const items = typeof wsReg.list === 'function' ? wsReg.list() : []
+    if (!Array.isArray(items)) return null
+    return items.find(ws => Array.isArray(ws?.sessionIds) && ws.sessionIds.includes(sid)) ?? null
+  }
+  const direct = findFor(sessionId)
+  if (direct) return readWorkspaceMainDir(wsReg, direct)
+  const sessionsSvc = ctx.get('sessions')
+  const visited = new Set([sessionId])
+  let nextParent = typeof liveSession?.header?.parentSession === 'string' && liveSession.header.parentSession
+    ? liveSession.header.parentSession
+    : parentHint
+  for (let depth = 0; depth < 8 && nextParent; depth += 1) {
+    if (visited.has(nextParent)) break
+    visited.add(nextParent)
+    const parentWs = findFor(nextParent)
+    if (parentWs) return readWorkspaceMainDir(wsReg, parentWs)
+    const parentSess = typeof sessionsSvc?.get === 'function' ? sessionsSvc.get(nextParent) : null
+    nextParent = typeof parentSess?.header?.parentSession === 'string' ? parentSess.header.parentSession : ''
+  }
+  return ''
+}
+
+function selectFastReasoning(controls, model) {
+  const efforts = model?.reasoning?.efforts
+  if (!Array.isArray(efforts) || efforts.length === 0) {
+    const { reasoningEffort: _drop, ...rest } = controls
+    return rest
+  }
+  const preferred = efforts.find(e => e?.id === 'low' || e?.id === 'minimal') ?? efforts[0]
+  if (!preferred?.id) return controls
+  return { ...controls, reasoningEffort: preferred.id }
+}
+
 function hasPersistedFields(obj) {
   if (!obj || typeof obj !== 'object') return false
   return Object.keys(obj).some(key => key in DEFAULT_SETTINGS)
@@ -334,55 +400,116 @@ export class PromptOptimizerService {
 
   async readSessionMeta(sessionId) {
     const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
-    if (!sid) return { live: null, cwd: '', headerConfig: null, readEvents: null }
+    if (!sid) return { live: null, agent: null, cwd: '', agentPreset: '', headerConfig: null, readEvents: null }
+    const agents = this.ctx.get('agents')
+    const agent = typeof agents?.get === 'function' ? agents.get(sid) ?? null : null
     const sessions = this.ctx.get('sessions')
-    const live = typeof sessions?.get === 'function' ? sessions.get(sid) ?? null : null
+    const live = agent?.session ?? (typeof sessions?.get === 'function' ? sessions.get(sid) ?? null : null)
     if (live) {
-      let header = null
-      try { header = live.requestHeader?.() ?? null } catch {}
-      const cwd = typeof header?.cwd === 'string' ? header.cwd : (typeof live.cwd === 'string' ? live.cwd : '')
-      const cfg = header?.config ?? null
-      const headerConfig = cfg && cfg.provider && cfg.model
-        ? {
-          provider: cfg.provider,
-          model: cfg.model,
-          ...(typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
+      let reqHeader = null
+      try { reqHeader = live.requestHeader?.() ?? null } catch {}
+      let projValues = null
+      const projections = this.ctx.get('sessionProjections')
+      if (typeof projections?.getProjections === 'function') {
+        try {
+          const data = typeof live.readonlyView === 'function' ? live.readonlyView() : live
+          projValues = projections.getProjections(data, new Set(['workingDirectory', 'agentPreset', 'modelSelection']))?.values ?? null
+        } catch {}
+      }
+      let cwd = ''
+      if (typeof projValues?.workingDirectory === 'string' && projValues.workingDirectory) {
+        cwd = projValues.workingDirectory
+      } else if (typeof live.header?.cwd === 'string' && live.header.cwd) {
+        cwd = live.header.cwd
+      } else if (typeof reqHeader?.cwd === 'string' && reqHeader.cwd) {
+        cwd = reqHeader.cwd
+      } else if (typeof live.cwd === 'string' && live.cwd) {
+        cwd = live.cwd
+      }
+      if (!cwd) {
+        cwd = resolveWorkspaceCwd(this.ctx, sid, live, live.header?.parentSession)
+      }
+      if (!cwd) {
+        const wd = this.ctx.get('workingDirectory')
+        if (typeof wd?.get === 'function') {
+          try {
+            const fallbackDir = wd.get(live)
+            if (typeof fallbackDir === 'string' && fallbackDir) cwd = fallbackDir
+          } catch {}
         }
-        : null
-      return { live, cwd, headerConfig, readEvents: null }
+      }
+      const agentPreset = (typeof projValues?.agentPreset === 'string' && projValues.agentPreset)
+        || (typeof live.header?.agentPreset === 'string' && live.header.agentPreset)
+        || ''
+      const headerConfig = extractModelConfig(reqHeader?.config)
+        ?? extractModelConfig(projValues?.modelSelection)
+        ?? extractModelConfig(live.header?.config)
+      return { live, agent, cwd, agentPreset, headerConfig, readEvents: null }
     }
     const query = this.ctx.get('sessionQuery')
     let cwd = ''
+    let agentPreset = ''
     let headerConfig = null
+    let parentSession = ''
     if (typeof query?.observeSession === 'function') {
+      let obs = null
       try {
-        const obs = await query.observeSession(sid)
-        if (typeof obs?.header?.cwd === 'string') cwd = obs.header.cwd
-        const cfg = obs?.header?.config ?? obs?.header?.modelSelection ?? null
-        if (cfg && typeof cfg.provider === 'string' && cfg.provider && typeof cfg.model === 'string' && cfg.model) {
-          headerConfig = {
-            provider: cfg.provider,
-            model: cfg.model,
-            ...(typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
-          }
+        obs = await query.observeSession(sid)
+        const projValues = obs?.projections?.values ?? null
+        if (typeof projValues?.workingDirectory === 'string' && projValues.workingDirectory) {
+          cwd = projValues.workingDirectory
+        } else if (typeof obs?.header?.cwd === 'string' && obs.header.cwd) {
+          cwd = obs.header.cwd
         }
-      } catch {}
+        if (typeof projValues?.agentPreset === 'string' && projValues.agentPreset) {
+          agentPreset = projValues.agentPreset
+        } else if (typeof obs?.header?.agentPreset === 'string' && obs.header.agentPreset) {
+          agentPreset = obs.header.agentPreset
+        }
+        headerConfig = extractModelConfig(projValues?.modelSelection)
+          ?? extractModelConfig(obs?.header?.config)
+          ?? extractModelConfig(obs?.header?.modelSelection)
+        if (typeof obs?.header?.parentSession === 'string') parentSession = obs.header.parentSession
+      } catch {} finally {
+        try { obs?.[Symbol.dispose]?.() } catch {}
+      }
     }
-    return { live: null, cwd, headerConfig, readEvents: typeof query?.readSession === 'function' ? query.readSession.bind(query, sid) : null }
+    if (!cwd) {
+      cwd = resolveWorkspaceCwd(this.ctx, sid, null, parentSession)
+    }
+    return {
+      live: null,
+      agent: null,
+      cwd,
+      agentPreset,
+      headerConfig,
+      readEvents: typeof query?.readSession === 'function' ? query.readSession.bind(query, sid) : null,
+    }
   }
 
   async withSkillScope(sessionId, fn, cachedMeta = null) {
-    const registry = this.ctx.get('skills')
-    if (!registry) return null
-    const { live, cwd } = cachedMeta ?? await this.readSessionMeta(sessionId)
+    const meta = cachedMeta ?? await this.readSessionMeta(sessionId)
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const liveAgent = meta.agent ?? (sid && typeof this.ctx.get('agents')?.get === 'function' ? this.ctx.get('agents').get(sid) ?? null : null)
     const presets = this.ctx.get('agentPresets')
+    const scopedRegistry = liveAgent && typeof presets?.serviceFor === 'function'
+      ? presets.serviceFor(liveAgent, 'skills')
+      : undefined
+    const registry = scopedRegistry ?? this.ctx.get('skills')
+    if (!registry) return null
     let lease = null
-    if (!live && typeof presets?.acquireScope === 'function') {
-      try { lease = await presets.acquireScope() } catch { lease = null }
+    if (!liveAgent && typeof presets?.acquireScope === 'function') {
+      try {
+        lease = await presets.acquireScope(meta.agentPreset || undefined)
+      } catch {
+        if (meta.agentPreset) {
+          try { lease = await presets.acquireScope() } catch { lease = null }
+        }
+      }
     }
     try {
-      const scope = live ?? lease?.key
-      return await fn(registry, { cwd, scope })
+      const scope = liveAgent ?? lease?.key
+      return await fn(registry, { cwd: meta.cwd, scope })
     } finally {
       await lease?.[Symbol.asyncDispose]?.()
     }
@@ -490,14 +617,33 @@ export class PromptOptimizerService {
       (typeof llm.listProviders === 'function' ? llm.listProviders() : []).map(p => p.id),
     )
 
-    const tryResolve = async candidate => {
+    const tryResolve = async (candidate, { fastReasoning = false } = {}) => {
       if (!candidate || !candidate.provider || !candidate.model) return null
       if (providers.size > 0 && !providers.has(candidate.provider)) return null
-      if (typeof llm.resolveCallConfig !== 'function') return candidate
+      if (fastReasoning && typeof llm.prepareCall === 'function') {
+        try {
+          const prepared = await llm.prepareCall(
+            { provider: candidate.provider, model: candidate.model },
+            signal,
+            selectFastReasoning,
+          )
+          if (prepared?.config) return prepared.config
+        } catch {}
+      }
+      if (typeof llm.resolveCallConfig !== 'function') {
+        if (fastReasoning) {
+          const { reasoningEffort: _drop, ...rest } = candidate
+          return rest
+        }
+        return candidate
+      }
+      const nextCandidate = fastReasoning
+        ? { provider: candidate.provider, model: candidate.model }
+        : candidate
       try {
-        return await llm.resolveCallConfig(candidate, signal)
+        return await llm.resolveCallConfig(nextCandidate, signal)
       } catch {
-        if (candidate.reasoningEffort) {
+        if (nextCandidate.reasoningEffort) {
           try {
             return await llm.resolveCallConfig({ provider: candidate.provider, model: candidate.model }, signal)
           } catch {}
@@ -510,11 +656,14 @@ export class PromptOptimizerService {
       if (providers.size > 0 && !providers.has(this.settings.provider)) {
         throw new Error('The configured optimizer model provider is unavailable. Choose another model in settings.')
       }
-      const explicit = await tryResolve({
-        provider: this.settings.provider,
-        model: this.settings.model,
-        ...(this.settings.reasoningEffort ? { reasoningEffort: this.settings.reasoningEffort } : {}),
-      })
+      const explicit = await tryResolve(
+        {
+          provider: this.settings.provider,
+          model: this.settings.model,
+          ...(this.settings.reasoningEffort ? { reasoningEffort: this.settings.reasoningEffort } : {}),
+        },
+        { fastReasoning: !this.settings.reasoningEffort },
+      )
       if (!explicit) {
         throw new Error('The configured optimizer model could not be resolved. Check your model settings.')
       }
@@ -523,14 +672,14 @@ export class PromptOptimizerService {
 
     const sessionMeta = cachedMeta ?? await this.readSessionMeta(sessionId)
     if (sessionMeta.headerConfig) {
-      const fromLive = await tryResolve(sessionMeta.headerConfig)
+      const fromLive = await tryResolve(sessionMeta.headerConfig, { fastReasoning: true })
       if (fromLive) return fromLive
     }
 
     if (cachedSnap || sessionMeta.readEvents) {
       try {
         const snap = cachedSnap ?? await sessionMeta.readEvents()
-        const fromEvents = await tryResolve(routeFromEvents(snap?.events))
+        const fromEvents = await tryResolve(routeFromEvents(snap?.events), { fastReasoning: true })
         if (fromEvents) return fromEvents
       } catch {}
     }
@@ -539,7 +688,7 @@ export class PromptOptimizerService {
     if (typeof defaultModel?.currentSelection === 'function') {
       try {
         const sel = await defaultModel.currentSelection()
-        const fromDefault = await tryResolve(sel)
+        const fromDefault = await tryResolve(sel, { fastReasoning: true })
         if (fromDefault) return fromDefault
       } catch {}
     }
@@ -550,7 +699,7 @@ export class PromptOptimizerService {
         const { groups } = await modelController.catalog()
         for (const group of groups ?? []) {
           for (const item of group?.models ?? []) {
-            const picked = await tryResolve({ provider: group.id, model: item.id })
+            const picked = await tryResolve({ provider: group.id, model: item.id }, { fastReasoning: true })
             if (picked) return picked
           }
         }
