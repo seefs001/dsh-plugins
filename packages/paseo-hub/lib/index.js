@@ -5,6 +5,15 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { HubApi, registerApiTools, remoteMutationApproval } from './api.js'
 import { Connector } from './connector.js'
+import {
+  bindCoreDaemonRegistry,
+  bindCoreSeams,
+  bindCoreSessionLifecycle,
+  installCoreShellEnv,
+  registerCorePaseoDshFs,
+  registerCoreToolMiddleware,
+  validatePaseoDshFsWrite,
+} from './core-seams.js'
 import { attachDshFsHostRuntime, safePathSegment } from './dsh-fs.js'
 import { createPaseoFsStore } from './fs-store.js'
 import {
@@ -35,9 +44,16 @@ export {
   OP_PATH,
   RUNS_PATH,
   STATE_PATH,
+  bindCoreDaemonRegistry,
+  bindCoreSeams,
+  bindCoreSessionLifecycle,
+  installCoreShellEnv,
   paginate,
+  registerCorePaseoDshFs,
+  registerCoreToolMiddleware,
   resolveHubRunSessionId,
   runStatus,
+  validatePaseoDshFsWrite,
 }
 
 export const name = 'paseo-hub'
@@ -66,27 +82,6 @@ export function unattendedAnswer(questions) {
     answers: (Array.isArray(questions) ? questions : []).map(question => question?.intent?.kind === 'approval'
       ? { id: question.id, selected: [question.intent.reject] }
       : { id: question.id, selected: [], custom: UNATTENDED_DENY_MESSAGE }),
-  }
-}
-
-function installShellEnv(ctx, store, secrets) {
-  const shell = ctx.get('shell')
-  const target = shell?.[Symbol.for('cordis.original')] ?? shell
-  if (!target || typeof target.resolve !== 'function') return () => {}
-  const original = target.resolve
-  const hadOwn = Object.hasOwn(target, 'resolve')
-  const wrapped = function resolveWithHubEnv(request) {
-    const sessionId = request?.dshEnv?.DSH_SESSION_ID
-    const rootSessionId = sessionId === undefined ? undefined : resolveHubRunSessionId(ctx, store, sessionId)
-    const env = rootSessionId === undefined ? undefined : secrets.getEnvSync(rootSessionId)
-    if (env === undefined || Object.keys(env).length === 0) return original.call(this, request)
-    return original.call(this, { ...request, env: { ...env, ...request.env } })
-  }
-  target.resolve = wrapped
-  return () => {
-    if (target.resolve !== wrapped) return
-    if (hadOwn) target.resolve = original
-    else delete target.resolve
   }
 }
 
@@ -504,7 +499,6 @@ export function apply(ctx, config) {
   const settledOnFinishTool = new Set()
   const turnStates = new Map()
   const facetsBus = getSessionFacetsBus()
-  const lifecycle = attachSessionLifecycleBus(ctx)
   let closing = false
 
   const getOrCreateTurnState = sessionId => {
@@ -540,10 +534,74 @@ export function apply(ctx, config) {
     void next.then(() => { if (outcomeWrites.get(sessionId) === next) outcomeWrites.delete(sessionId) })
   }
 
+  const coreSeams = bindCoreSeams(ctx, {
+    getStore: () => store,
+    getSecrets: () => secrets,
+    bus,
+    lifecycleHandlers: {
+      onSessionDisposed: sessionId => {
+        if (!sessionId) return
+        turnStates.delete(sessionId)
+        connector?.clearLiveSessionState(sessionId)
+        emitFacetsChange()
+      },
+      onTurnStart: (sessionId, event) => {
+        if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+        emitFacetsChange()
+        if (event) {
+          connector?.bridge?.onSessionEvent(sessionId, event)
+          enqueueOutcome(sessionId, event)
+        }
+      },
+      onTurnReady: (sessionId, event) => {
+        if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+        const synthetic = event ?? { type: 'turn/end', data: { reason: { kind: 'completed' } } }
+        connector?.bridge?.onSessionEvent(sessionId, synthetic)
+        enqueueOutcome(sessionId, synthetic)
+      },
+      onStatusChange: sessionId => {
+        if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+        connector?.bridge?.onStatus(sessionId)
+        emitFacetsChange()
+      },
+    },
+    toolHandlers: {
+      onFinishCall: (sessionId, args) => {
+        if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+        const parsedArgs = tryParseJsonObject(args)
+        if (parsedArgs) getOrCreateTurnState(sessionId).finishArgs = parsedArgs
+      },
+      onFinishResult: (sessionId, returned) => {
+        if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+        const state = getOrCreateTurnState(sessionId)
+        const text = typeof returned === 'string'
+          ? returned.trim()
+          : extractTextBlocks(returned?.content).trim()
+        if (text) {
+          state.finishResultText = text
+          state.finishResult = tryParseJsonObject(text)
+        } else if (returned && typeof returned === 'object' && !Array.isArray(returned)) {
+          state.finishResult = returned
+        }
+      },
+    },
+    daemonHandlers: {
+      onMachineChange: () => {
+        emitFacetsChange()
+      },
+    },
+  })
+
+  const lifecycle = coreSeams.sessionLifecycle.active ? null : attachSessionLifecycleBus(ctx)
+
   const liveOf = run => {
     const live = ctx.agents.get(run.sessionId)
+    const coreRunning = coreSeams.sessionLifecycle.isRunning(run.sessionId)
+    const running = coreRunning !== undefined
+      ? coreRunning
+      : (lifecycle ? lifecycle.bus.isRunning(run.sessionId, live, ctx) : live?.status === 'running')
     return {
-      running: lifecycle.bus.isRunning(run.sessionId, live, ctx),
+      running,
       archived: ctx.workspaceRegistry?.archivedSessionIds?.includes(run.sessionId) === true,
     }
   }
@@ -646,7 +704,8 @@ export function apply(ctx, config) {
     closing = true
     settledOnFinishTool.clear()
     turnStates.clear()
-    lifecycle.dispose()
+    coreSeams.dispose()
+    lifecycle?.dispose()
     unregisterPaseoFacets?.()
     unregisterPaseoFacets = null
     unregisterMount?.()
@@ -668,50 +727,62 @@ export function apply(ctx, config) {
     if (store?.bySession(agent.id) !== undefined) connector?.bridge?.onStatus(agent.id)
   })
 
-  lifecycle.on('lifecycle/session-disposed', ({ sessionId }) => {
-    if (!sessionId) return
-    turnStates.delete(sessionId)
-    connector?.clearLiveSessionState(sessionId)
-    emitFacetsChange()
-  })
+  if (lifecycle) {
+    lifecycle.on('lifecycle/session-disposed', ({ sessionId }) => {
+      if (!sessionId) return
+      turnStates.delete(sessionId)
+      connector?.clearLiveSessionState(sessionId)
+      emitFacetsChange()
+    })
 
-  lifecycle.on('session/archived', ({ sessionIds }) => {
-    for (const sessionId of sessionIds) {
-      connector?.clearSessionState(sessionId)
-    }
-    emitFacetsChange()
-  })
+    lifecycle.on('session/archived', ({ sessionIds }) => {
+      for (const sessionId of sessionIds) {
+        connector?.clearSessionState(sessionId)
+      }
+      emitFacetsChange()
+    })
 
-  lifecycle.on('turn/start', ({ sessionId, event }) => {
-    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
-    emitFacetsChange()
-    if (event) {
-      connector?.bridge?.onSessionEvent(sessionId, event)
-      enqueueOutcome(sessionId, event)
-    }
-  })
+    lifecycle.on('turn/start', ({ sessionId, event }) => {
+      if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+      emitFacetsChange()
+      if (event) {
+        connector?.bridge?.onSessionEvent(sessionId, event)
+        enqueueOutcome(sessionId, event)
+      }
+    })
 
-  lifecycle.on('turn/end', ({ sessionId, event, outcome }) => {
-    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
-    if (outcome === 'completed' || outcome === 'pending_inbox' || outcome === 'waiting_subagents') return
-    if (event) {
-      connector?.bridge?.onSessionEvent(sessionId, event)
-      enqueueOutcome(sessionId, event)
-    }
-  })
+    lifecycle.on('turn/end', ({ sessionId, event, outcome }) => {
+      if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+      if (outcome === 'completed' || outcome === 'pending_inbox' || outcome === 'waiting_subagents') return
+      if (event) {
+        connector?.bridge?.onSessionEvent(sessionId, event)
+        enqueueOutcome(sessionId, event)
+      }
+    })
 
-  lifecycle.on('turn/ready', ({ sessionId, event, deferredFromSubagents }) => {
-    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
-    const synthetic = event ?? { type: 'turn/end', data: { reason: { kind: 'completed' } } }
-    connector?.bridge?.onSessionEvent(sessionId, synthetic)
-    enqueueOutcome(sessionId, synthetic)
-    if (deferredFromSubagents) connector?.bridge?.onStatus(sessionId)
-  })
+    lifecycle.on('turn/ready', ({ sessionId, event, deferredFromSubagents }) => {
+      if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+      const synthetic = event ?? { type: 'turn/end', data: { reason: { kind: 'completed' } } }
+      connector?.bridge?.onSessionEvent(sessionId, synthetic)
+      enqueueOutcome(sessionId, synthetic)
+      if (deferredFromSubagents) connector?.bridge?.onStatus(sessionId)
+    })
 
-  lifecycle.on('subagents/detached', ({ sessionId }) => {
-    if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
-    connector?.bridge?.onStatus(sessionId)
-  })
+    lifecycle.on('subagents/detached', ({ sessionId }) => {
+      if (closing || !sessionId || store?.bySession(sessionId) === undefined) return
+      connector?.bridge?.onStatus(sessionId)
+    })
+  } else {
+    ctx.on('workspace/session-archived', request => {
+      const ids = Array.isArray(request?.sessionIds)
+        ? request.sessionIds
+        : (typeof request?.sessionId === 'string' ? [request.sessionId] : [])
+      for (const sessionId of ids) {
+        if (sessionId) connector?.clearSessionState(sessionId)
+      }
+      emitFacetsChange()
+    })
+  }
 
   ctx.on('session/event', (session, event) => {
     const sessionId = session?.header?.id
@@ -864,6 +935,7 @@ export function apply(ctx, config) {
     const reason = pickNonEmptyString(request?.reason) ?? pickNonEmptyString(request?.description)
     const detail = pickNonEmptyString(request?.detail) ?? reason
     connector?.openAttention(sid, { kind, requestId, toolName, title, reason, detail })
+    coreSeams.sessionLifecycle.publishTransition(sid, 'needs_attention', { reason: `paseo_${kind}` })
     const waiting = kind === 'question' ? 'Waiting for an answer' : 'Waiting for approval'
     journal?.add({ kind: 'run.attention', level: 'warn', message: title ? `${waiting}: ${title}` : waiting, sessionId: sid })
     let closed = false
@@ -941,17 +1013,4 @@ export function apply(ctx, config) {
 
   ctx.on('approval/request', (request, next) => handleAttention('approval', request, next, () => Promise.resolve('rejected')), { prepend: true })
   ctx.on('user-questions/request', (request, next) => handleAttention('question', request, next, () => Promise.resolve(unattendedAnswer(request?.questions))), { prepend: true })
-
-  ctx.effect(() => {
-    let disposed = false
-    let restore = () => {}
-    void ready.then(() => {
-      if (disposed || closing) return
-      restore = installShellEnv(ctx, store, secrets)
-    }).catch(() => {})
-    return () => {
-      disposed = true
-      restore()
-    }
-  }, 'paseo-hub: shell env')
 }

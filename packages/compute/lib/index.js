@@ -1,15 +1,18 @@
 import { createManager, parseCommand } from './manager.js'
 import { createConversation, localModel, prepareWorkspacePath } from './local-model.js'
+import { createSandboxBridge } from './sandbox-bridge.js'
 
+export { createSandboxBridge }
 export const name = 'compute'
 export const inject = ['commands', 'tools']
 export const OP_PATH = '/compute/op'
 
 const toolActions = ['status', 'ls', 'read', 'write', 'mkdir', 'exec', 'agent', 'start', 'resume', 'jobs', 'job']
-const globalHttpActions = new Set(['status', 'list', 'plan', 'provision', 'destroy'])
+const globalHttpActions = new Set(['status', 'list', 'plan', 'provision', 'destroy', 'archive', 'sleep', 'wake'])
 const httpActions = new Set([
   'status', 'list', 'plan', 'inspect', 'attach', 'create', 'mode',
   'setup', 'share', 'unshare', 'workspace', 'provision', 'reconnect', 'detach', 'destroy',
+  'archive', 'sleep', 'wake',
   'cd', 'ls', 'read', 'write', 'mkdir', 'exec',
   'terminal', 'agent', 'start', 'resume', 'jobs', 'job', 'stop',
 ])
@@ -41,6 +44,7 @@ function readJsonBody(req) {
 }
 
 export function apply(ctx) {
+  const sandboxBridge = createSandboxBridge(ctx)
   const manager = createManager(async keyName => {
     const credential = await ctx.get('credentials')?.resolve(keyName)
     if (credential?.source === 'project-env') return undefined
@@ -54,9 +58,12 @@ export function apply(ctx) {
     },
     preparePath: (host, cwd, signal, check) => prepareWorkspacePath(ctx, host, cwd, signal, check),
     open: (session, host, cwd, signal, check) => createConversation(ctx, session, host, cwd, signal, check),
-  })
+  }, { sandboxBridge })
 
-  ctx.effect(() => () => manager.dispose(), 'compute: release local bindings')
+  ctx.effect(() => () => {
+    sandboxBridge.dispose()
+    manager.dispose()
+  }, 'compute: release local bindings')
   ctx.on('session/disposed', session => manager.disposeSession(session))
   const sessionIdsOf = request => {
     const ids = []
@@ -80,14 +87,17 @@ export function apply(ctx) {
 
   ctx.inject(['execHosts', 'execHostPolicy', 'execHostOption'], scope => {
     scope.effect(() => {
+      if (sandboxBridge.isAvailable()) return () => {}
       void manager.syncHosts()
-      const retry = setTimeout(() => { void manager.syncHosts() }, 1500)
+      const retry = setTimeout(() => {
+        if (!sandboxBridge.isAvailable()) void manager.syncHosts()
+      }, 1500)
       retry.unref?.()
       return () => clearTimeout(retry)
     }, 'compute: discover running cloud execution hosts')
     scope.inject(['credentials'], credScope => {
       credScope.effect(() => {
-        void manager.syncHosts()
+        if (!sandboxBridge.isAvailable()) void manager.syncHosts()
         return () => {}
       }, 'compute: sync cloud execution hosts once credentials ready')
     })

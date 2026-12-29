@@ -69,11 +69,6 @@ export const SOURCE_LINE_BUDGETS = {
   'packages/workspace-manager/src/client.js': 1776,
 }
 export const CROSS_PLUGIN_BUSES = {
-  'cordis.original': {
-    producers: [],
-    consumers: ['paseo-hub'],
-    fallback: 'use the shell proxy object directly when Cordis original-target symbol is absent',
-  },
   'dsh-acp-workbench:execute-hook': {
     producers: ['acp-workbench'],
     consumers: ['acp-workbench'],

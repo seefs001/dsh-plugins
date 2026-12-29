@@ -104,7 +104,8 @@ function closeTerminal(instance) {
   delete instance.terminal
 }
 
-export function createManager(resolveKey, getHosts = () => undefined, conversations) {
+export function createManager(resolveKey, getHosts = () => undefined, conversations, unified = null) {
+  const sandboxBridge = unified?.sandboxBridge ?? null
   const backend = process.env.DSH_COMPUTE_BACKEND ?? 'router'
   const direct = backend === 'agent37'
   const keyName = direct ? 'AGENT37_API_KEY' : 'COMPUTE_API_KEY'
@@ -518,6 +519,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     check()
 
     if (action === 'status') {
+      const unifiedStatus = sandboxBridge?.getStatus?.() ?? { available: false }
       const apiKey = await credential()
       if (clientKey && apiKey && clientKey !== apiKey && busyInstances.size === 0) {
         epoch++
@@ -529,11 +531,44 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         backend,
         createProvider: provider,
         credential: keyName,
-        configured: Boolean(apiKey),
-        canShare: Boolean(getHosts()),
+        configured: Boolean(apiKey) || Boolean(unifiedStatus.available),
+        canShare: Boolean(getHosts()) || Boolean(unifiedStatus.available),
+        unifiedSandbox: unifiedStatus,
         sharedHosts: sharedHostsSummary(),
         binding: null,
         busy: false,
+      }
+    }
+
+    if (sandboxBridge?.isAvailable?.()) {
+      if (action === 'provision' || action === 'create') {
+        if (!id || sandboxBridge.has(id) || !instances.has(id)) {
+          return await sandboxBridge.provision(args, signal)
+        }
+      }
+      if (action === 'archive') {
+        requireInput(typeof id === 'string' && id.trim(), '实例 ID 无效。')
+        return await sandboxBridge.exportPatchArchive(id, args, signal)
+      }
+      if (action === 'sleep') {
+        requireInput(typeof id === 'string' && id.trim(), '实例 ID 无效。')
+        return await sandboxBridge.idleSleep(id)
+      }
+      if (action === 'wake') {
+        requireInput(typeof id === 'string' && id.trim(), '实例 ID 无效。')
+        return await sandboxBridge.resume(id)
+      }
+      if (action === 'list') {
+        return {
+          backend: 'unified-dshd',
+          instances: sandboxBridge.list(),
+        }
+      }
+      if (action === 'inspect' && id && sandboxBridge.has(id)) {
+        return await sandboxBridge.inspect(id)
+      }
+      if (action === 'destroy' && id && (sandboxBridge.has(id) || (!instances.has(id) && !hostRegs.has(id)))) {
+        return await sandboxBridge.destroy(id, args, signal)
       }
     }
 
@@ -648,6 +683,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     const isTool = Boolean(approve)
 
     if (action === 'status') {
+      const unifiedStatus = sandboxBridge?.getStatus?.() ?? { available: false }
       const apiKey = await credential()
       if (clientKey && apiKey && clientKey !== apiKey && busyInstances.size === 0) {
         epoch++
@@ -678,8 +714,9 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         backend,
         createProvider: provider,
         credential: keyName,
-        configured: Boolean(apiKey),
-        canShare: Boolean(getHosts()),
+        configured: Boolean(apiKey) || Boolean(unifiedStatus.available),
+        canShare: Boolean(getHosts()) || Boolean(unifiedStatus.available),
+        unifiedSandbox: unifiedStatus,
         localModel: !isTool ? conversations?.model(session) : undefined,
         currentHost: !isTool ? currentHost : (disconnectedHostId ? currentHost : undefined),
         reconnectHint,
@@ -715,7 +752,16 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       throw error
     }
 
-    if (action === 'provision') {
+    if (action === 'provision'
+      || (sandboxBridge?.isAvailable?.() && (
+        action === 'archive'
+        || action === 'sleep'
+        || action === 'wake'
+        || action === 'create'
+        || action === 'list'
+        || (action === 'inspect' && id && sandboxBridge.has(id))
+        || (action === 'destroy' && id && (sandboxBridge.has(id) || (!instances.has(id) && !hostRegs.has(id))))
+      ))) {
       busySessions.add(session)
       try {
         return await runGlobal(args, opSignal)
@@ -1020,6 +1066,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     dispose() {
       closed = true
       epoch++
+      sandboxBridge?.dispose?.()
       for (const controllers of activeOps.values()) {
         for (const ctrl of controllers) ctrl.abort()
       }
