@@ -400,9 +400,13 @@ window.__ModuleLoader__.load({
         React.useEffect(() => { refresh() }, [refresh])
 
         const copyAll = () => {
-          void writeClipboard(lines).then(() => {
-            setCopied(true)
-            window.setTimeout(() => setCopied(false), 1400)
+          void writeClipboard(lines).then(ok => {
+            if (ok === true) {
+              setCopied(true)
+              window.setTimeout(() => setCopied(false), 1400)
+            } else {
+              store.toast(t('copyFailed'), 'error')
+            }
           }, () => store.toast(t('copyFailed'), 'error'))
         }
 
@@ -869,12 +873,18 @@ window.__ModuleLoader__.load({
         const copyAttach = () => {
           if (!focusedAddr) return
           const cmd = `hc attach ${focusedAddr}`
-          void writeClipboard(cmd).then(() => store.toast(t('copiedAttach', { cmd })), () => store.toast(t('copyFailed'), 'error'))
+          void writeClipboard(cmd).then(
+            ok => store.toast(ok === true ? t('copiedAttach', { cmd }) : t('copyFailed'), ok === true ? undefined : 'error'),
+            () => store.toast(t('copyFailed'), 'error'),
+          )
         }
 
         const copyCwd = () => {
           if (!focusedCwd) return
-          void writeClipboard(focusedCwd).then(() => store.toast(t('copiedPath')), () => store.toast(t('copyFailed'), 'error'))
+          void writeClipboard(focusedCwd).then(
+            ok => store.toast(ok === true ? t('copiedPath') : t('copyFailed'), ok === true ? undefined : 'error'),
+            () => store.toast(t('copyFailed'), 'error'),
+          )
         }
 
         const toggleKeep = () => {
@@ -1302,7 +1312,10 @@ window.__ModuleLoader__.load({
         const copyAttach = () => {
           if (!targetAddr) return
           const cmd = `hc attach ${targetAddr}`
-          void writeClipboard(cmd).then(() => store.toast(t('copiedAttach', { cmd })), () => store.toast(t('copyFailed'), 'error'))
+          void writeClipboard(cmd).then(
+            ok => store.toast(ok === true ? t('copiedAttach', { cmd }) : t('copyFailed'), ok === true ? undefined : 'error'),
+            () => store.toast(t('copyFailed'), 'error'),
+          )
         }
 
         const rightPickerItems = buildTerminalMenuItems(snap, t, { includeFinished: true, finishedLimit: 4, includeNew: true })
@@ -1568,7 +1581,7 @@ window.__ModuleLoader__.load({
           onClose: () => { if (!inFlight.current) onClose() },
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { variant: 'danger', disabled: busy || !valid(snap), onClick: confirm }, t('endTerminal'))),
+            h(Button, { variant: 'primary', className: 'hrd-danger-fill', disabled: busy || !valid(snap), onClick: confirm }, t('endTerminal'))),
         },
         h('div', { className: 'hrd-form hrd-review' },
           h('strong', null, targetLabel(term, t)),
@@ -1622,7 +1635,7 @@ window.__ModuleLoader__.load({
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: onClose }, t(results ? 'close' : 'cancel')),
             pending.length ? h(Button, {
-              variant: 'danger', disabled: busy || !snap.isReady, onClick: run,
+              variant: 'primary', className: 'hrd-danger-fill', disabled: busy || !snap.isReady, onClick: run,
             }, t(results ? 'retryFailed' : 'confirmRemoval', { n: pending.length })) : null),
         }, h('div', { className: 'hrd-form hrd-review' },
           h('div', { role: 'status' }, busy ? t('cleanupBusy') : results
@@ -2166,10 +2179,11 @@ html[data-platform] [data-sidebar-drawer] .hrd-stage-header{min-height:48px;padd
 .hrd-tb-icon{width:28px;padding:0}
 .hrd-tb-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}
 .hrd-banner{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);font-variant-numeric:tabular-nums;flex-shrink:0}
-.hrd-banner-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}
+.hrd-banner-warn{background:var(--dsw-alias-state-warn-tertiary);color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 55%,var(--dsw-alias-label-primary))}
+body[data-ds-dark-theme] .hrd-banner-warn,body[data-ds-dark-theme] .hrd-status-note{color:var(--dsw-alias-state-warn-label)}
 .hrd-banner-text{flex:1 1 auto;min-width:0}
 .hrd-banner-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
-.hrd-status-note{display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;flex-shrink:0}
+.hrd-status-note{display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 55%,var(--dsw-alias-label-primary));font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;flex-shrink:0}
 .hrd-status-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-canvas{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;overflow:hidden;background:var(--dsw-alias-bg-base)}
 .hrd-canvas-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px;background:var(--dsw-alias-border-l1)}
@@ -2218,6 +2232,7 @@ html[data-platform] [data-sidebar-drawer] .hrd-stage-header{min-height:48px;padd
 .hrd-key-pill:disabled{opacity:0.4;cursor:default}
 .hrd-key-pill:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-key-danger{color:var(--dsw-alias-state-error-primary)}
+.hrd-danger-fill.hrd-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 @media (pointer: coarse){.hrd-key-pill{height:36px;padding:0 12px}}
 .hrd-input{height:36px;padding:0 10px;box-sizing:border-box}
 .hrd-send-row{display:flex;align-items:center;gap:8px}

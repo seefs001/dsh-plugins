@@ -123,7 +123,8 @@ window.__ModuleLoader__.load({
       }
 
       function handshake(event) {
-        if (event.source !== frame.contentWindow || event.origin !== origin || port) return
+        const originOk = sameOriginEmbed ? (event.origin === 'null' || event.origin === origin) : event.origin === origin
+        if (event.source !== frame.contentWindow || !originOk || port) return
         const msg = event.data
         if (msg?.protocol !== protocol || msg.type !== 'hello' || msg.id !== id || msg.mode !== mode || (readOnly && msg.revision !== String(revision ?? 'latest'))) return
         window.removeEventListener('message', handshake)
@@ -132,7 +133,8 @@ window.__ModuleLoader__.load({
         port.addEventListener('message', receive)
         port.addEventListener('messageerror', () => disconnect('无法读取作品消息'))
         port.start()
-        frame.contentWindow.postMessage({ protocol, type: 'connect', id, mode, theme, capabilities }, origin, [channel.port2])
+        const targetOrigin = sameOriginEmbed && event.origin === 'null' ? '*' : origin
+        frame.contentWindow.postMessage({ protocol, type: 'connect', id, mode, theme, capabilities }, targetOrigin, [channel.port2])
       }
 
       function send(message) {
@@ -1259,7 +1261,7 @@ window.__ModuleLoader__.load({
                 onClose: () => setModeMenuOpen(false),
                 align: 'end',
                 portal: true,
-                compact: true,
+                dense: true,
                 selectedId: mode,
                 items: modeOptions.map(o => ({ id: o.value, label: o.label })),
                 onSelect: next => {
@@ -1277,7 +1279,7 @@ window.__ModuleLoader__.load({
                 onClose: () => setDataMenuOpen(false),
                 align: 'end',
                 portal: true,
-                compact: true,
+                dense: true,
                 items: dataMenuItems,
                 onSelect: action => {
                   setDataMenuOpen(false)
@@ -1317,7 +1319,7 @@ window.__ModuleLoader__.load({
               onClose: () => setMoreMenuOpen(false),
               align: 'end',
               portal: true,
-              compact: true,
+              dense: true,
               items: overflowItems,
               onSelect: action => {
                 setMoreMenuOpen(false)

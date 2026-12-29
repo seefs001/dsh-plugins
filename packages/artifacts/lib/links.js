@@ -82,12 +82,56 @@ export async function enrichContext(ctx, scope, lists) {
       .toSorted((a, b) => b.cwd.length - a.cwd.length)[0] ?? null
     : null
   const sessions = ctx.get('sessions')
-  const sessionTitleOf = sid => {
+  const sessionTitleSvc = ctx.get('sessionTitle')
+  const sessionProjections = ctx.get('sessionProjections')
+  const sessionQuery = ctx.get('sessionQuery')
+  const titleCache = new Map()
+  const liveTitleOf = sid => {
     if (!sid || !sessions) return null
     const live = sessions.get?.(sid)
-    const title = live?.projections?.values?.title || live?.header?.title || null
+    if (!live) return null
+    let title = null
+    try { title = sessionTitleSvc?.get?.(live)?.title ?? null } catch {}
+    if (!title) {
+      try {
+        const proj = sessionProjections?.getProjections?.(live, ['title'])
+        title = proj?.values?.title ?? proj?.title ?? null
+      } catch {}
+    }
+    if (!title) {
+      title = live.projections?.values?.title || live.displayTitle || live.header?.title || live.title || null
+    }
     return typeof title === 'string' && title.trim() ? title.trim() : null
   }
+  const allRows = [...(lists.session || []), ...(lists.project || []), ...(lists.recent || [])]
+  const unresolved = []
+  for (const row of allRows) {
+    const sid = row?.item?.sessionId
+    if (!sid || titleCache.has(sid)) continue
+    const liveTitle = liveTitleOf(sid)
+    if (liveTitle) titleCache.set(sid, liveTitle)
+    else {
+      titleCache.set(sid, null)
+      unresolved.push(sid)
+    }
+  }
+  if (unresolved.length > 0 && typeof sessionQuery?.readTitleSnapshots === 'function') {
+    try {
+      const snaps = await sessionQuery.readTitleSnapshots(unresolved)
+      if (snaps instanceof Map) {
+        for (const [sid, val] of snaps.entries()) {
+          const title = typeof val === 'string' ? val : val?.title
+          if (typeof title === 'string' && title.trim()) titleCache.set(sid, title.trim())
+        }
+      } else if (snaps && typeof snaps === 'object') {
+        for (const [sid, val] of Object.entries(snaps)) {
+          const title = typeof val === 'string' ? val : val?.title
+          if (typeof title === 'string' && title.trim()) titleCache.set(sid, title.trim())
+        }
+      }
+    } catch {}
+  }
+  const sessionTitleOf = sid => (sid ? (titleCache.get(sid) ?? liveTitleOf(sid)) : null)
   const decorate = rows => rows.map(({ item, cwd }) => {
     const task = item.taskId ? tasksById.get(item.taskId) ?? null : null
     const sessionTitle = sessionTitleOf(item.sessionId)

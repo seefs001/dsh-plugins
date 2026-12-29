@@ -416,7 +416,12 @@ export function XtermSurface({
     const fitAddon = new FitAddon()
     const linksAddon = new WebLinksAddon((event, uri) => {
       if (event && (event.metaKey || event.ctrlKey || coarse)) {
-        window.open(uri, '_blank', 'noopener,noreferrer')
+        try {
+          const u = new URL(uri)
+          if (u.protocol === 'http:' || u.protocol === 'https:') {
+            window.open(u.href, '_blank', 'noopener,noreferrer')
+          }
+        } catch {}
       }
     })
     xterm.loadAddon(fitAddon)

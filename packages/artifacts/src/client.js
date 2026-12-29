@@ -339,17 +339,18 @@ window.__ModuleLoader__.load({
       return [...byId.values()]
     }
 
-    function filterGroups(groups, query) {
+    function filterGroups(groups, query, ctx) {
       const q = query.trim().toLowerCase()
       if (!q) return groups
       return groups.filter(({ latest }) => {
+        const sessionTitle = ctx ? resolveSessionTitle(ctx, latest.sessionId, latest.sessionTitle) : latest.sessionTitle
         const hay = [
           latest.title,
           latest.id,
           latest.task?.identifier,
           latest.task?.title,
           latest.taskId,
-          latest.sessionTitle,
+          sessionTitle,
           latest.projectName,
         ].filter(Boolean).join(' ').toLowerCase()
         return hay.includes(q)
@@ -693,7 +694,7 @@ window.__ModuleLoader__.load({
           const scope = scopeChoice || defaultScope
           const activeGroups = scope === 'session' ? sessionGroups
             : (scope === 'project' ? projectGroups : recentGroups)
-          const filtered = filterGroups(activeGroups, query)
+          const filtered = filterGroups(activeGroups, query, ctx)
           const parsedDirect = parseArtifactInput(info.origin, query)
           const tabItems = [
             { value: 'session', label: dict.scopeSession + (sessionGroups.length ? ' ' + sessionGroups.length : ''), id: 'sfa-tab-session', panelId: 'sfa-panel-list' },

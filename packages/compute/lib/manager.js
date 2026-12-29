@@ -113,6 +113,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
   const instances = new Map()
   const connectingInstances = new Map()
   const destroyingInstances = new Set()
+  const MAX_DESTROY_VERSIONS = 256
   const destroyVersions = new Map()
   const hostRegs = new Map()
   const unsharedManual = new Set()
@@ -142,7 +143,14 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
   }
 
   function bumpDestroyVersion(instanceId) {
-    destroyVersions.set(instanceId, (destroyVersions.get(instanceId) ?? 0) + 1)
+    const next = (destroyVersions.get(instanceId) ?? 0) + 1
+    destroyVersions.delete(instanceId)
+    destroyVersions.set(instanceId, next)
+    while (destroyVersions.size > MAX_DESTROY_VERSIONS) {
+      const oldest = destroyVersions.keys().next().value
+      if (oldest === undefined) break
+      destroyVersions.delete(oldest)
+    }
   }
 
   function trackOp(sessionId, controller) {
@@ -223,7 +231,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       requireInput(!closed && !signal?.aborted && !destroyingInstances.has(instanceId), '操作已取消。')
       return connected
     }
-    const runEpoch = epoch
+    let runEpoch = epoch
     const startDestroyVer = destroyVersions.get(instanceId) ?? 0
     const pending = (async () => {
       const apiKey = await credential()
@@ -234,7 +242,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
         '操作已取消。',
       )
       guard()
-      const sdk = await ensureClient(apiKey, guard)
+      const sdk = await ensureClient(apiKey, guard, next => { runEpoch = next })
       const remote = await sdk.connect(instanceId)
       guard()
       requireInput(remote.id && remote.id === instanceId, '实例 ID 不匹配。')
@@ -300,10 +308,10 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       try {
         const apiKey = await credential()
         if (!apiKey || closed) return
-        const runEpoch = epoch
+        let runEpoch = epoch
         const sdk = await ensureClient(apiKey, () => {
           if (closed || epoch !== runEpoch) throw new Error('closed')
-        })
+        }, next => { runEpoch = next })
         const listed = await sdk.list()
         if (!closed && epoch === runEpoch) reconcileHosts(listed)
       } catch {}
@@ -420,7 +428,8 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     }
   }
 
-  async function ensureClient(apiKey, check) {
+  async function ensureClient(apiKey, check, onRotate) {
+    check()
     if (clientKey && clientKey !== apiKey) {
       if (busyInstances.size > 0) {
         throw new InputError('有实例操作正在执行，暂无法切换凭据，请稍后再试。', { code: 'instance_busy', status: 409 })
@@ -429,10 +438,24 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       client = undefined
       clientKey = undefined
       for (const id of new Set([...instances.keys(), ...hostRegs.keys()])) removeInstance(id)
+      onRotate?.(epoch)
     }
-    clientKey = apiKey
-    client ??= openBackend({ backend, apiKey, provider: provider === 'auto' ? '' : provider })
-    const sdk = await client
+    if (!client) {
+      const nextClient = openBackend({ backend, apiKey, provider: provider === 'auto' ? '' : provider })
+      client = nextClient
+      clientKey = apiKey
+    }
+    const pending = client
+    let sdk
+    try {
+      sdk = await pending
+    } catch (error) {
+      if (client === pending) {
+        client = undefined
+        clientKey = undefined
+      }
+      throw error
+    }
     check()
     return sdk
   }
@@ -490,7 +513,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
 
   async function runGlobal(args, signal) {
     const { action, id } = args
-    const runEpoch = epoch
+    let runEpoch = epoch
     const check = () => requireInput(!closed && !signal?.aborted && epoch === runEpoch, '操作已取消。')
     check()
 
@@ -525,7 +548,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
     try {
       const apiKey = await credential()
       requireInput(apiKey, 'Host 未配置 ' + keyName + '。请勿将密钥写进命令或会话。')
-      const sdk = await ensureClient(apiKey, check)
+      const sdk = await ensureClient(apiKey, check, next => { runEpoch = next })
 
       if (action === 'plan') return await sdk.plan()
 
@@ -683,7 +706,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       signal?.removeEventListener?.('abort', onParentAbort)
     }
 
-    const runEpoch = epoch
+    let runEpoch = epoch
     const check = () => requireInput(!closed && !opSignal.aborted && !disposed.has(session) && epoch === runEpoch, '操作已取消。')
     try {
       check()
@@ -830,7 +853,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
           return { instanceId: instance.id, ...result }
         }
 
-        const sdk = await ensureClient(apiKey, check)
+        const sdk = await ensureClient(apiKey, check, next => { runEpoch = next })
 
         if (action === 'plan') return await sdk.plan()
         if (action === 'list') {
@@ -1006,6 +1029,7 @@ export function createManager(resolveKey, getHosts = () => undefined, conversati
       instances.clear()
       connectingInstances.clear()
       destroyingInstances.clear()
+      destroyVersions.clear()
       sessionLinks.clear()
       unsharedManual.clear()
       busyInstances.clear()

@@ -779,7 +779,25 @@ window.__ModuleLoader__.load({
           }
           return sortedCache.sorted
         }
-        const useSortedWorkspaces = selector => selector(React.useSyncExternalStore(subscribeSortedWorkspaces, getSortedWorkspaces))
+        const useSortedWorkspaces = selector => {
+          const cacheRef = React.useRef({ raw: null, selector: null, selected: undefined, hasValue: false })
+          const getSelected = () => {
+            const raw = getSortedWorkspaces()
+            const cache = cacheRef.current
+            if (cache.hasValue && Object.is(cache.raw, raw) && Object.is(cache.selector, selector)) {
+              return cache.selected
+            }
+            const next = typeof selector === 'function' ? selector(raw) : raw
+            cache.raw = raw
+            cache.selector = selector
+            if (!cache.hasValue || !Object.is(cache.selected, next)) {
+              cache.selected = next
+            }
+            cache.hasValue = true
+            return cache.selected
+          }
+          return React.useSyncExternalStore(subscribeSortedWorkspaces, getSelected)
+        }
 
         const EMPTY_ENVS = Object.freeze([])
         const EMPTY_UNAVAILABLE = new Set()
@@ -1494,8 +1512,25 @@ window.__ModuleLoader__.load({
             let hook = hookCache.get(source)
             if (!hook) {
               const subscribe = fn => source.subscribe(fn)
-              const getSnapshot = () => source.getSnapshot()
-              hook = function useObservable(selector) { return selector(React.useSyncExternalStore(subscribe, getSnapshot)) }
+              hook = function useObservable(selector) {
+                const cacheRef = React.useRef({ raw: undefined, selector: undefined, selected: undefined, hasValue: false })
+                const getSelected = () => {
+                  const raw = source.getSnapshot()
+                  const cache = cacheRef.current
+                  if (cache.hasValue && Object.is(cache.raw, raw) && Object.is(cache.selector, selector)) {
+                    return cache.selected
+                  }
+                  const next = typeof selector === 'function' ? selector(raw) : raw
+                  cache.raw = raw
+                  cache.selector = selector
+                  if (!cache.hasValue || !Object.is(cache.selected, next)) {
+                    cache.selected = next
+                  }
+                  cache.hasValue = true
+                  return cache.selected
+                }
+                return React.useSyncExternalStore(subscribe, getSelected)
+              }
               hookCache.set(source, hook)
             }
             return hook

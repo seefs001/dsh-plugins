@@ -458,6 +458,7 @@ window.__ModuleLoader__.load({
           const triggerBtn = h(Button, {
             size: 'sm',
             variant: 'ghost',
+            className: compact ? 'dcompute-trigger dcompute-trigger-compact' : 'dcompute-trigger',
             icon: triggerIcon,
             'aria-label': t('title'),
             'aria-haspopup': 'dialog',
@@ -507,7 +508,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => '.dcompute-trigger-icon{display:inline-flex;align-items:center;gap:4px}',
+        text: () => '.dcompute-trigger-icon{display:inline-flex;align-items:center;gap:4px}.dcompute-trigger.dcompute-trigger{height:auto;min-height:22px;padding:1px 8px;gap:5px;border-radius:var(--dsw-radius-sm,8px);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.dcompute-trigger-compact.dcompute-trigger-compact{padding:1px 5px}@media (pointer:coarse){.dcompute-trigger.dcompute-trigger{min-height:28px}}',
       },
     },
   }),

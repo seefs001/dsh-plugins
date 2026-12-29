@@ -520,13 +520,24 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     grantsBySession.delete(session)
   }
 
+  const disposedSessions = new WeakSet()
+
+  const isSessionLive = session => {
+    if (!session || closed || disposedSessions.has(session)) return false
+    const sessions = ctx.get?.('sessions')
+    if (sessions && typeof sessions.get === 'function' && session.id) {
+      return sessions.get(session.id) === session
+    }
+    return true
+  }
+
   const revokeAllGrants = () => {
     for (const dispose of activeDisposers) dispose()
     activeDisposers.clear()
   }
 
   const reconcileSessionGrants = (session, verifiedDirs = null, primaryCanonical = '', wsDirs = null) => {
-    if (!session || closed) return
+    if (!isSessionLive(session)) return
     const record = cachedSessions.get(session.id)
     const primaryPaths = primaryPathsFor(session.id, session, primaryCanonical)
     const workspaceList = Array.isArray(wsDirs) ? wsDirs : workspaceEnvFor(session.id, session, primaryPaths).dirs
@@ -593,11 +604,12 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   ready.catch(error => ctx.logger?.warn?.(`workspace-manager: cannot open projects storage: ${error?.message ?? error}`))
 
   const prepareSession = async (session, forceProbe = false) => {
-    if (!session || closed) return
+    if (!isSessionLive(session)) return
     await ready.catch(() => null)
-    if (closed) return
+    if (!isSessionLive(session)) return
     const rawPrimary = ctx.get?.('workingDirectory')?.get?.(session) ?? session.header?.cwd ?? ''
     const primaryProbe = rawPrimary ? await probeDirectory(rawPrimary, false) : null
+    if (!isSessionLive(session)) return
     const primaryCanonical = primaryProbe?.canonical || rawPrimary
     const wsInfo = workspaceEnvFor(session.id, session, primaryPathsFor(session.id, session, primaryCanonical))
     const record = cachedSessions.get(session.id)
@@ -617,7 +629,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
         verified.add(dirPath)
       }
     })
-    if (!closed) reconcileSessionGrants(session, verified, primaryCanonical, wsInfo.dirs)
+    if (isSessionLive(session)) reconcileSessionGrants(session, verified, primaryCanonical, wsInfo.dirs)
   }
 
   const buildSessionView = async (sessionId, liveSession = null, forceProbe = false) => {
@@ -875,6 +887,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     void prepareSession(session)
   })
   ctx.on('session/disposed', session => {
+    if (session) disposedSessions.add(session)
     if (session?.id) clearedAtBySession.delete(session.id)
     revokeSessionGrants(session)
   })

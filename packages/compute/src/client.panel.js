@@ -976,7 +976,8 @@ window.__ModuleLoader__.load({
         async function handleCopy(text) {
           if (!text) return
           try {
-            await writeClipboard(text)
+            const ok = await writeClipboard(text)
+            if (ok !== true) return
             patch({ copied: true })
             setTimeout(() => { if (live.current) patch({ copied: false }) }, 1500)
           } catch {}

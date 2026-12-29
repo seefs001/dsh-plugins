@@ -1,10 +1,13 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const BUNDLED_RANK = 600
 const INDEX_TTL_MS = 5 * 60 * 1000
+const STALE_RETRY_MS = 30 * 1000
 const TEMPLATE_TTL_MS = 60 * 1000
 const FETCH_TIMEOUT_MS = 3500
 const TEMPLATE_TIMEOUT_MS = 5000
@@ -162,15 +165,63 @@ async function fetchSameOrigin(rawUrl, options, expectedOrigin) {
   return null
 }
 
+function remoteIndexCachePath(expectedOrigin) {
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+  const key = createHash('sha256').update(expectedOrigin).digest('hex').slice(0, 16)
+  return join(home, 'cache', `artifacts-skills-${key}.json`)
+}
+
 function createRemoteProvider(origin, control) {
   const parsedOrigin = new URL(origin)
   const expectedOrigin = parsedOrigin.origin
   const cleanOrigin = origin.replace(/\/+$/, '')
   const indexUrl = `${cleanOrigin}/skills/index.json`
+  const cachePath = remoteIndexCachePath(expectedOrigin)
   let cached = null
+  let diskHydrated = false
+  let diskHydratePromise = null
   const bodyCache = new Map()
   const indexInFlight = new Map()
   const bodyInFlight = new Map()
+
+  async function hydrateDiskCache() {
+    if (diskHydrated) return cached
+    if (diskHydratePromise) return diskHydratePromise
+    diskHydratePromise = (async () => {
+      try {
+        const raw = await readFile(cachePath, 'utf8')
+        const data = JSON.parse(raw)
+        if (data?.origin === expectedOrigin && Array.isArray(data.candidates) && data.candidates.length > 0 && !cached) {
+          cached = {
+            at: 0,
+            retryAt: 0,
+            stale: true,
+            etag: typeof data.etag === 'string' ? data.etag : '',
+            candidates: data.candidates,
+          }
+        }
+      } catch {}
+      diskHydrated = true
+      diskHydratePromise = null
+      return cached
+    })()
+    return diskHydratePromise
+  }
+
+  async function persistDiskCache(entry) {
+    const tmp = `${cachePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+    try {
+      await mkdir(dirname(cachePath), { recursive: true })
+      await writeFile(tmp, JSON.stringify({
+        origin: expectedOrigin,
+        etag: entry.etag || '',
+        candidates: entry.candidates,
+      }), 'utf8')
+      await rename(tmp, cachePath)
+    } catch {
+      await unlink(tmp).catch(() => {})
+    }
+  }
 
   function readBodyCache(cacheKey) {
     const entry = bodyCache.get(cacheKey)
@@ -195,9 +246,16 @@ function createRemoteProvider(origin, control) {
   }
 
   async function fetchIndex(signal) {
+    if (!diskHydrated && !cached) await hydrateDiskCache()
     const now = Date.now()
-    if (cached && now - cached.at < INDEX_TTL_MS) return cached
+    if (cached && !cached.stale && now - cached.at < INDEX_TTL_MS) return cached
+    if (cached && cached.stale && now < (cached.retryAt ?? 0)) return cached
     const externalSignal = signal && signal !== control.signal ? signal : null
+    const staleFallback = () => {
+      if (!cached) return null
+      cached = { ...cached, stale: true, retryAt: Date.now() + STALE_RETRY_MS }
+      return cached
+    }
     const joined = await joinInFlight(indexInFlight, indexUrl, externalSignal, control.signal, async fetchSignal => {
       const headers = {}
       if (cached?.etag) headers['if-none-match'] = cached.etag
@@ -206,23 +264,23 @@ function createRemoteProvider(origin, control) {
           headers,
           signal: fetchSignal,
         }, expectedOrigin)
-        if (!res) return null
+        if (!res) return staleFallback()
         if (res.status === 304) {
           await res.body?.cancel?.().catch(() => {})
           if (!cached) return null
-          cached = { ...cached, at: Date.now() }
+          cached = { ...cached, at: Date.now(), stale: false, retryAt: 0 }
           return cached
         }
         if (!res.ok) {
           await res.body?.cancel?.().catch(() => {})
-          return null
+          return staleFallback()
         }
         const buf = await readBoundedBytes(res, MAX_BODY_BYTES)
-        if (!buf) return null
+        if (!buf) return staleFallback()
         let text = buf.toString('utf8')
         if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
         const data = JSON.parse(text)
-        if (!data || !Array.isArray(data.skills)) return null
+        if (!data || !Array.isArray(data.skills)) return staleFallback()
         const candidates = []
         for (const item of data.skills) {
           if (!item || typeof item.name !== 'string' || !SKILL_NAME.test(item.name)) continue
@@ -245,13 +303,14 @@ function createRemoteProvider(origin, control) {
             locator: { url: skillUrl, sha256, references: refs },
           })
         }
-        cached = { at: Date.now(), etag: res.headers.get('etag') || '', candidates }
+        cached = { at: Date.now(), retryAt: 0, stale: false, etag: res.headers.get('etag') || '', candidates }
+        void persistDiskCache(cached)
         return cached
       } catch {
-        return cached
+        return staleFallback()
       }
     })
-    return joined.aborted ? cached : joined.value
+    return joined.aborted ? staleFallback() : (joined.value ?? staleFallback())
   }
 
   return {
@@ -382,6 +441,7 @@ function createTemplatesProvider(mcp, control) {
   let generation = 0
   let genCtrl = new AbortController()
   let cached = null
+  let lastGood = null
   const bodyCache = new Map()
   const indexInFlight = new Map()
   const bodyInFlight = new Map()
@@ -405,6 +465,7 @@ function createTemplatesProvider(mcp, control) {
   const invalidate = () => {
     generation += 1
     cached = null
+    if (!canCallCatalog()) lastGood = null
     bodyCache.clear()
     const prevCtrl = genCtrl
     genCtrl = new AbortController()
@@ -420,6 +481,7 @@ function createTemplatesProvider(mcp, control) {
     unsubscribe?.()
     generation += 1
     cached = null
+    lastGood = null
     bodyCache.clear()
     genCtrl.abort(control.signal.reason)
   }, { once: true })
@@ -448,15 +510,31 @@ function createTemplatesProvider(mcp, control) {
 
   async function fetchIndex(signal) {
     if (control.signal.aborted || !canCallCatalog()) {
+      lastGood = null
       return { candidates: [], complete: true }
     }
     const gen = generation
     const currentGenSignal = genCtrl.signal
-    if (cached && cached.gen === gen && Date.now() - cached.at < TEMPLATE_TTL_MS) {
+    const now = Date.now()
+    if (cached && cached.gen === gen && !cached.stale && now - cached.at < TEMPLATE_TTL_MS) {
       return { candidates: cached.candidates, complete: true }
+    }
+    if (lastGood && lastGood.stale && now < (lastGood.retryAt ?? 0)) {
+      return { candidates: lastGood.candidates, complete: true }
     }
     const externalSignal = signal && signal !== control.signal ? signal : null
     const groupSignal = mergeSignals([control.signal, currentGenSignal])
+    const staleResult = () => {
+      if (!canCallCatalog()) {
+        lastGood = null
+        return { candidates: [], complete: true }
+      }
+      if (lastGood) {
+        lastGood = { ...lastGood, stale: true, retryAt: Date.now() + STALE_RETRY_MS }
+        return { candidates: lastGood.candidates, complete: true }
+      }
+      return { candidates: [], complete: false }
+    }
     const joined = await joinInFlight(
       indexInFlight,
       `${gen}:list`,
@@ -468,7 +546,9 @@ function createTemplatesProvider(mcp, control) {
           const candidates = buildTemplateCandidates(data)
           if (!candidates) return null
           if (gen === generation && !control.signal.aborted && canCallCatalog()) {
-            cached = { gen, at: Date.now(), candidates }
+            const at = Date.now()
+            cached = { gen, at, stale: false, candidates }
+            lastGood = { at, stale: false, retryAt: 0, candidates }
           }
           return candidates
         } catch {
@@ -477,13 +557,11 @@ function createTemplatesProvider(mcp, control) {
       },
       TEMPLATE_TIMEOUT_MS,
     )
-    if (joined.aborted || gen !== generation || control.signal.aborted) {
+    if (control.signal.aborted) {
       return { candidates: [], complete: false }
     }
-    if (joined.value === null) {
-      if (!canCallCatalog()) return { candidates: [], complete: true }
-      if (cached && cached.gen === gen) return { candidates: cached.candidates, complete: false }
-      return { candidates: [], complete: false }
+    if (joined.aborted || gen !== generation || joined.value === null) {
+      return staleResult()
     }
     return { candidates: joined.value, complete: true }
   }

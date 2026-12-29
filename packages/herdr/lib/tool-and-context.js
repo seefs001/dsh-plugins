@@ -98,7 +98,22 @@ function clampInt(value, fallback, min, max) {
 
 function clipTail(text, maxChars) {
   if (!text || text.length <= maxChars) return { text: text || '', truncated: false }
-  return { text: `…\n${text.slice(text.length - maxChars)}`, truncated: true }
+  let start = text.length - maxChars
+  const code = text.charCodeAt(start)
+  if (code >= 0xdc00 && code <= 0xdfff) start += 1
+  return { text: `…\n${text.slice(start)}`, truncated: true }
+}
+
+function cleanHeaderField(value) {
+  return String(value ?? '').replace(/[\p{Cc}\r\n]+/gu, ' ').trim()
+}
+
+function fenceFor(body) {
+  let maxRun = 2
+  for (const match of body.matchAll(/`+/g)) {
+    if (match[0].length > maxRun) maxRun = match[0].length
+  }
+  return '`'.repeat(maxRun + 1)
 }
 
 function findTerminalInSnapshot(coreClient, addr) {
@@ -178,19 +193,20 @@ function ensureReady(coreClient) {
 function buildMentionSnapshotMessage(entries) {
   const blocks = entries.map(entry => {
     const header = [
-      `Terminal ${entry.terminal}`,
-      entry.meta?.name ? `name=${entry.meta.name}` : '',
-      entry.meta?.machine ? `machine=${entry.meta.machine}` : '',
-      entry.meta?.state ? `state=${entry.meta.state}` : '',
-      entry.meta?.status ? `status=${entry.meta.status}` : '',
-      entry.meta?.cwd ? `cwd=${entry.meta.cwd}` : '',
-      entry.meta?.foreground ? `foreground=${entry.meta.foreground}` : '',
-      entry.meta?.exit_code != null ? `exit_code=${entry.meta.exit_code}` : '',
-      entry.screenPath ? `file=${entry.screenPath}` : '',
+      `Terminal ${cleanHeaderField(entry.terminal)}`,
+      entry.meta?.name ? `name=${cleanHeaderField(entry.meta.name)}` : '',
+      entry.meta?.machine ? `machine=${cleanHeaderField(entry.meta.machine)}` : '',
+      entry.meta?.state ? `state=${cleanHeaderField(entry.meta.state)}` : '',
+      entry.meta?.status ? `status=${cleanHeaderField(entry.meta.status)}` : '',
+      entry.meta?.cwd ? `cwd=${cleanHeaderField(entry.meta.cwd)}` : '',
+      entry.meta?.foreground ? `foreground=${cleanHeaderField(entry.meta.foreground)}` : '',
+      entry.meta?.exit_code != null ? `exit_code=${cleanHeaderField(entry.meta.exit_code)}` : '',
+      entry.screenPath ? `file=${cleanHeaderField(entry.screenPath)}` : '',
     ].filter(Boolean).join(' | ')
-    if (entry.error) return `[${header}]\n(Unable to read screen: ${entry.error})`
+    if (entry.error) return `[${header}]\n(Unable to read screen: ${cleanHeaderField(entry.error)})`
     const body = entry.screen ? entry.screen : '(empty screen)'
-    return `[${header}]\n\`\`\`text\n${body}\n\`\`\``
+    const fence = fenceFor(body)
+    return `[${header}]\n${fence}text\n${body}\n${fence}`
   })
   const text = `Referenced Herdr terminal snapshot (ANSI-stripped, on demand):\n\n${blocks.join('\n\n')}`
   return deepFreeze({

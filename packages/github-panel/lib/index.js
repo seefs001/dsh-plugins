@@ -507,8 +507,20 @@ export function apply(ctx, config = {}) {
   let storageClosed = false
   let writeTail = Promise.resolve()
   const initialRevision = Date.now()
+  const MAX_LINK_REVISIONS = 500
   const linkRevisions = new Map()
   const linkRevision = id => linkRevisions.get(id.trim()) ?? initialRevision
+  const setLinkRevision = (id, rev) => {
+    const key = id.trim()
+    if (!key) return
+    linkRevisions.delete(key)
+    linkRevisions.set(key, rev)
+    while (linkRevisions.size > MAX_LINK_REVISIONS) {
+      const oldest = linkRevisions.keys().next().value
+      if (oldest === undefined) break
+      linkRevisions.delete(oldest)
+    }
+  }
   const linkProjections = new Map()
 
   async function projectLinks({ sessionId, items, revision }, resolved) {
@@ -557,6 +569,7 @@ export function apply(ctx, config = {}) {
     extractCache.clear()
     sessionMentionsView.clear()
     sessionViewsHydrated.clear()
+    linkRevisions.clear()
     materializer.clear()
   }, 'github-panel: cache and lifetime')
 
@@ -584,7 +597,7 @@ export function apply(ctx, config = {}) {
           if (!(id in state.sessions)) changed.add(id)
         }
         for (const id of changed) {
-          linkRevisions.set(id, Math.max(Date.now(), linkRevision(id) + 1))
+          setLinkRevision(id, Math.max(Date.now(), linkRevision(id) + 1))
           if (id !== result.sessionId) {
             void projectLinks({ sessionId: id, items: [], revision: linkRevision(id) })
           }
@@ -958,33 +971,35 @@ export function apply(ctx, config = {}) {
     await Promise.allSettled(tasks)
   }
 
-  ctx.get?.('systemPrompt')?.context?.({
-    name: 'github-panel:repo',
-    order: 230,
-    interpolate: false,
-    text: ({ agent, scope }) => {
-      const session = (agent ?? scope)?.session
-      if (!session) return ''
-      const cwd = ctx.workingDirectory.get(session) ?? session.header?.cwd ?? ''
-      if (!cwd) return ''
-      const target = detectCache.peek(cwd)
-      if (!target?.fullName) return ''
-      const hostNote = target.host && target.host !== 'github.com' ? `, host: ${target.host}` : ''
-      return `GitHub repository: ${target.fullName}${hostNote} (${target.url}).`
-    },
+  ctx.inject(['systemPrompt'], scope => {
+    scope.effect(() => scope.systemPrompt.context({
+      name: 'github-panel:repo',
+      order: 230,
+      interpolate: false,
+      text: ({ agent, scope: promptScope }) => {
+        const session = (agent ?? promptScope)?.session
+        if (!session) return ''
+        const cwd = ctx.workingDirectory.get(session) ?? session.header?.cwd ?? ''
+        if (!cwd) return ''
+        const target = detectCache.peek(cwd)
+        if (!target?.fullName) return ''
+        const hostNote = target.host && target.host !== 'github.com' ? `, host: ${target.host}` : ''
+        return `GitHub repository: ${target.fullName}${hostNote} (${target.url}).`
+      },
+    }), 'github-panel: repo context')
   })
 
-  ctx.on?.('agent/pre-step', async ({ agent, step, signal }, next) => {
+  ctx.on?.('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal?.aborted) return decision
-    if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
-    if (decision.messages.some(message => message?.source?.kind === GITHUB_REF_SOURCE_KIND)) return decision
+    const messages = Array.isArray(decision.messages) ? decision.messages : []
+    const alreadyInjected = messages.some(message => message?.source?.kind === GITHUB_REF_SOURCE_KIND)
     const session = agent?.session
     const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
     const freshTarget = cwd ? detectCache.get(cwd) : null
     const knownTarget = freshTarget !== undefined ? freshTarget : (cwd ? detectCache.peek(cwd) : null)
     let target = knownTarget ?? null
-    const userMessages = decision.messages.filter(message => message?.source?.kind === 'user')
+    const userMessages = alreadyInjected ? [] : messages.filter(message => message?.source?.kind === 'user')
     const hasLinkOrRef = userMessages.some(message =>
       (message.content ?? []).some(block =>
         block?.type === 'text' && typeof block.text === 'string'
@@ -992,7 +1007,7 @@ export function apply(ctx, config = {}) {
           || /[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}#[1-9]\d{0,6}\b/.test(block.text)
           || /\b(?:PR|pull\s+request|issue)s?\s+#?[1-9]\d{0,6}\b/i.test(block.text))))
 
-    const needsDetect = cwd && ((step === 1 && knownTarget === undefined) || (hasLinkOrRef && freshTarget === undefined))
+    const needsDetect = cwd && (knownTarget === undefined || (hasLinkOrRef && freshTarget === undefined))
     if (needsDetect) {
       const detectSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(PRE_STEP_TIMEOUT_MS)])
       try { target = await resolveRepoForCwd(cwd, false, detectSignal) } catch { target = knownTarget ?? null }
@@ -1001,7 +1016,7 @@ export function apply(ctx, config = {}) {
     if (target && validSessionId(sessionId)) {
       void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
     }
-    if (!hasLinkOrRef || signal?.aborted) return decision
+    if (alreadyInjected || messages.length === 0 || !hasLinkOrRef || signal?.aborted) return decision
 
     const resolveSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(PRE_STEP_TIMEOUT_MS)])
     const nextMessages = []

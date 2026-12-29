@@ -471,6 +471,7 @@ export function createGhAuthMonitor({
         return [sid, '']
       }
     }))
+    if (closed) return map
     for (const [sid, title] of resolved) {
       if (titleCache.has(sid)) titleCache.delete(sid)
       titleCache.set(sid, { title, expiresAt: now + (title ? TITLE_CACHE_HIT_MS : TITLE_CACHE_MISS_MS) })
@@ -592,11 +593,13 @@ export function createGhAuthMonitor({
   }
 
   async function loadAggregate() {
+    if (closed) return null
     const now = Date.now()
     const [cooldownDoc, recentRaw] = await Promise.all([
       readJsonFile(cooldownPath),
       readRecentCalls(callsJsonlPath, recentCache),
     ])
+    if (closed) return null
     const recent = recentRaw.map(item => ({ ...item }))
 
     let runtimeFiles = []
@@ -604,10 +607,12 @@ export function createGhAuthMonitor({
       const entries = await readdir(runtimeDir)
       runtimeFiles = entries.filter(name => name.endsWith('.json') && !name.startsWith('.'))
     } catch {}
+    if (closed) return null
 
     const runtimeDocs = await Promise.all(
       runtimeFiles.map(name => readJsonFile(join(runtimeDir, name))),
     )
+    if (closed) return null
 
     const liveActives = []
     const queue = []
@@ -679,6 +684,7 @@ export function createGhAuthMonitor({
       if (item.sessionId) sessionIds.add(item.sessionId)
     }
     const resolvedTitles = await resolveTitleMap(sessionIds, now)
+    if (closed) return null
     const applyTitle = item => {
       if (!item || !item.sessionId) return
       const resolved = resolvedTitles.get(item.sessionId)
@@ -720,7 +726,7 @@ export function createGhAuthMonitor({
       }
       return { ...item, promoted }
     })
-    if (Number.isFinite(nextPromotionMs)) {
+    if (!closed && Number.isFinite(nextPromotionMs)) {
       promoteTimer = setTimeout(() => {
         promoteTimer = null
         void refresh().catch(() => {})
@@ -791,7 +797,7 @@ export function createGhAuthMonitor({
           if (closed) return snapshot
           refreshQueued = false
           const next = await loadAggregate()
-          if (closed) return snapshot
+          if (closed || !next) return snapshot
           lastRefreshedAt = Date.now()
           const sig = snapshotSignature(next)
           if (sig !== lastSig) {

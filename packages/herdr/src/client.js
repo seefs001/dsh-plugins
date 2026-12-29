@@ -1219,7 +1219,7 @@ window.__ModuleLoader__.load({
             toast(ctx.locale.bind(NS)('citedInChat'))
           } else {
             void writeClipboard(item.text).then(
-              () => toast(ctx.locale.bind(NS)('citedCopied')),
+              ok => toast(ctx.locale.bind(NS)(ok === true ? 'citedCopied' : 'copyFailed'), ok === true ? undefined : 'error'),
               () => toast(ctx.locale.bind(NS)('copyFailed'), 'error'),
             )
           }
@@ -1257,7 +1257,7 @@ window.__ModuleLoader__.load({
               return
             }
             void writeClipboard(stale.text).then(
-              () => toast(ctx.locale.bind(NS)('citedCopied')),
+              ok => toast(ctx.locale.bind(NS)(ok === true ? 'citedCopied' : 'copyFailed'), ok === true ? undefined : 'error'),
               () => toast(ctx.locale.bind(NS)('copyFailed'), 'error'),
             )
           }, 650)
@@ -1270,7 +1270,7 @@ window.__ModuleLoader__.load({
           return
         }
         void writeClipboard(payload).then(
-          () => toast(ctx.locale.bind(NS)('citedCopied')),
+          ok => toast(ctx.locale.bind(NS)(ok === true ? 'citedCopied' : 'copyFailed'), ok === true ? undefined : 'error'),
           () => toast(ctx.locale.bind(NS)('copyFailed'), 'error'),
         )
       }
@@ -1675,7 +1675,10 @@ window.__ModuleLoader__.load({
 
           const copyAttach = () => {
             const cmd = `hc attach ${term.addr}`
-            void writeClipboard(cmd).then(() => store.toast(t('copiedAttach', { cmd })), () => store.toast(t('copyFailed'), 'error'))
+            void writeClipboard(cmd).then(
+              ok => store.toast(ok === true ? t('copiedAttach', { cmd }) : t('copyFailed'), ok === true ? undefined : 'error'),
+              () => store.toast(t('copyFailed'), 'error'),
+            )
           }
 
           const toggleKeep = () => {

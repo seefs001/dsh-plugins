@@ -41,7 +41,8 @@ window.__ModuleLoader__.load({
 .dgc-branch{min-width:0;max-width:160px;overflow:hidden;text-overflow:ellipsis}
 .dgc-sep,.dgc-summary-sep{color:var(--dsw-alias-label-caption)}
 .dgc-add,.dgc-del{flex:none}
-.dgc-add{color:var(--dsw-alias-state-success-primary)}
+.dgc-add{color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 52%,var(--dsw-alias-label-primary))}
+body[data-ds-dark-theme] .dgc-add,body[data-ds-dark-theme] .dgc-file-st[data-st="A"]{color:var(--dsw-alias-state-success-primary)}
 .dgc-del{color:var(--dsw-alias-state-error-primary)}
 .dgc-summary{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-module-platform));font-size:13px;line-height:20px}
 .dgc-summary-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}
@@ -62,21 +63,23 @@ window.__ModuleLoader__.load({
 .dgc-file-row+.dgc-file-row{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .dgc-file-st{flex:none;width:16px;text-align:center;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .dgc-file-st[data-st="?"]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
-.dgc-file-st[data-st="A"]{color:var(--dsw-alias-state-success-primary)}
+.dgc-file-st[data-st="A"]{color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 52%,var(--dsw-alias-label-primary))}
 .dgc-file-st[data-st="D"],.dgc-file-st[data-st="U"]{color:var(--dsw-alias-state-error-primary)}
 .dgc-file-path{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;color:var(--dsw-alias-label-primary)}
 .dgc-file-stat{flex:none;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .dgc-file-more{padding:5px 10px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
+.dgc-commit-short{display:none}
 .dgc-anchor[data-dock-narrow] .dgc-pill{gap:4px;padding:1px 6px}
-.dgc-anchor[data-dock-narrow] .dgc-commit{padding:1px 5px}
+.dgc-anchor[data-dock-narrow] .dgc-commit{padding:1px 6px}
 .dgc-anchor[data-dock-narrow] :is(.dgc-commit-label,.dgc-files,.dgc-sep,.dgc-omitted){display:none}
+.dgc-anchor[data-dock-narrow] .dgc-commit-short{display:inline}
 .dgc-anchor[data-dock-tight]{flex:none}
 .dgc-anchor[data-dock-tight] .dgc-pill{flex:none;min-width:28px;justify-content:center;gap:3px;padding:1px 5px;font-size:11px}
-.dgc-anchor[data-dock-tight] .dgc-commit{padding:2px 5px}
+.dgc-anchor[data-dock-tight] .dgc-commit{padding:2px 6px;font-size:11px}
 .dgc-anchor[data-dock-tight] .dgc-branch{display:none}
 .dgc-anchor[data-dock-ultra] .dgc-pill>span{display:none}
 @media (hover:hover){.dgc-diff-link:hover{text-decoration:underline}}
-@media (max-width:600px){.dgc-anchor{flex:none;max-width:100%}.dgc-pill{flex:none;min-width:28px;justify-content:center;gap:3px;padding:1px 5px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
+@media (max-width:600px){.dgc-anchor{flex:none;max-width:100%}.dgc-pill{flex:none;min-width:28px;justify-content:center;gap:3px;padding:1px 5px;font-size:11px}.dgc-commit{padding:2px 6px;font-size:11px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}.dgc-commit-short{display:inline}}
 @media (max-width:420px){.dgc-pill>span{display:none}}
 @media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:28px}.dgc-commit{min-width:28px;justify-content:center}.dgc-diff-link{min-height:28px;margin:-4px 0;display:inline-flex;align-items:center}}
 @media (prefers-reduced-motion:reduce){.dgc-spin{animation:none}}
@@ -120,6 +123,7 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
         scope: 'Uncommitted, including untracked files',
         openFailed: 'Could not open changes:',
         commitPush: 'Commit & Push',
+        commitShort: 'Commit',
         commitPushHint: 'Stage all changes, generate a commit message, commit and push',
         committing: 'Committing…',
         commitSuccess: 'Committed & pushed {commit}: {message}',
@@ -179,6 +183,7 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
         scope: '未提交，含未跟踪文件',
         openFailed: '无法打开变更：',
         commitPush: '提交并推送',
+        commitShort: '提交',
         commitPushHint: '暂存全部改动、自动生成提交信息并提交推送',
         committing: '正在提交…',
         commitSuccess: '已提交并推送 {commit}：{message}',
@@ -681,13 +686,18 @@ html[data-dgc-hidden] .dgc-spin{animation-play-state:paused}
               type: 'button',
               className: 'dgc-commit',
               disabled: busy,
+              title: commitHint,
               'aria-busy': busy,
               'aria-haspopup': 'dialog',
               'aria-label': commitHint,
               onClick: start,
             },
             busy ? h(IconSpinner) : h(IconCommitPush),
-            h('span', { className: receipt || paused ? 'dgc-resume' : 'dgc-commit-label', title: receipt || paused ? commitLabel : undefined }, commitLabel)))
+            receipt || paused
+              ? h('span', { className: 'dgc-resume', title: commitLabel }, commitLabel)
+              : h(React.Fragment, null,
+                h('span', { className: 'dgc-commit-label' }, commitLabel),
+                h('span', { className: 'dgc-commit-short', 'aria-hidden': true }, busy ? commitLabel : t('commitShort')))))
             : null
 
           return h('span', {
