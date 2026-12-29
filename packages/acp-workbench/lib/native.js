@@ -13,26 +13,13 @@ import { HOST_PROMPT, isPluginModeSection } from './prompt-policy.js'
 import { streamUtilityRequest } from './utility-stream.js'
 import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, estimateStepUsage, isPerTurnUsage, promptResultUsage, reconcileFinalStepUsage, toDshTokenUsage } from './usage.js'
 import {
-  BYPASS_MODE_ID,
-  advertisedModes,
-  cleanLabel,
-  contextOptionFromMeta,
-  extractLegacyOverrides,
-  isBypassModeId,
-  liveContextValueFromMeta,
-  modelConfigOptions,
-  modelContextWindow,
-  modelDetails,
-  preferredBypassModeId,
-  reasoningInfo,
-  reasoningSelection,
-  resolveLiveThinkingUpdates,
-  underlyingModeForBypass,
-  visibleModels,
-  wireModelId,
-  withBypassMode,
+  BYPASS_MODE_ID, advertisedModes, cleanLabel, contextOptionFromMeta, extractLegacyOverrides,
+  isBypassModeId, liveContextValueFromMeta, modelConfigOptions, modelContextWindow, modelDetails,
+  preferredBypassModeId, reasoningInfo, reasoningSelection, resolveLiveThinkingUpdates,
+  underlyingModeForBypass, visibleModels, wireModelId, withBypassMode,
 } from './models.js'
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult, mcpIdentity } from './native-tools.js'
+import { guardRemoteWorktree, isRemoteMachineId, normalizeMachineId, resolveDaemonRegistry, resolveRemoteTarget } from './daemon-acp.js'
 import { toAskQuestionArgs } from './forms.js'
 import { acpToolNameOf, booleanSelectValues, compactContextPolicy, createInlineTurnError, isGrokBuildProtocol, isInteractivePermission, normalizeContextPolicy, parseInlineTurnError, resolveAdapter } from './adapters.js'
 import {
@@ -2663,7 +2650,7 @@ export class NativeAcp {
     if (exclude.size === 0 && typeof resources[0]?.path === 'string') exclude.add(resources[0].path)
     const dirs = []
     for (const resource of resources) {
-      if (resource?.kind && resource.kind !== 'dir') continue
+      if (resource?.kind && resource.kind !== 'dir' && resource.kind !== 'daemon_dir' && resource.kind !== 'ephemeral_sandbox') continue
       const dirPath = resource?.path
       if (typeof dirPath === 'string' && isAbsolute(dirPath) && !exclude.has(dirPath)) dirs.push(dirPath)
     }
@@ -2701,6 +2688,9 @@ export class NativeAcp {
 
   async dshFsAdditionalDirectoriesFor(session) {
     const sessionId = session?.native?.sessionId
+    if (isRemoteMachineId(session?.machineId ?? session?.native?.machineId)) {
+      return this.workspaceEnvironmentDirectoriesFor(sessionId)
+    }
     const rootSessionId = session?.native?.rootSessionId
     const parentSessionId = session?.native?.parentSessionId
     const cwd = session?.cwd
@@ -2973,13 +2963,8 @@ export class NativeAcp {
     }
   }
 
-  mcpServersFor(session, adapter) {
-    return this.delegation.mcpServersFor(session, adapter)
-  }
-
-  spawnEnv() {
-    return this.delegation.spawnEnv()
-  }
+  mcpServersFor(session, adapter, opts) { return this.delegation.mcpServersFor(session, adapter, opts) }
+  spawnEnv(provider, opts) { return this.delegation.spawnEnv(provider, opts) }
 
   hostBridgePromptFor(session, adapter) {
     return this.delegation.buildHostBridgePrompt(session, adapter)
@@ -3312,10 +3297,12 @@ export class NativeAcp {
 
   route(providerId) { return ACP_ROUTE_PREFIX + providerId }
   cwd(agent) { return this.ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd }
+  machineIdFor(agent, session = null) { return normalizeMachineId(session?.machineId ?? session?.native?.machineId ?? resolveRemoteTarget({ ctx: this.ctx, agent, session })?.machineId) }
 
   async guardDirectory(agent, cwd, signal) {
     const projections = this.ctx.get('sessionProjections'), fs = this.ctx.get('fs')
-    if (!cwd || !this.ctx.get('worktrees') || !projections || !fs) return
+    const machineId = this.machineIdFor(agent)
+    if (!cwd || !projections || (!machineId && (!this.ctx.get('worktrees') || !fs))) return
     const within = (root, target) => {
       const rest = relative(root, target)
       return rest === '' || !(rest === '..' || rest.startsWith('..' + sep) || isAbsolute(rest))
@@ -3323,6 +3310,7 @@ export class NativeAcp {
     const entries = projections.snapshot(agent.session, ['worktree']).values.worktree ?? []
     const used = entries.findLast(({ worktree }) => within(worktree.path, cwd))
     if (!used) return
+    if (machineId) { await guardRemoteWorktree(resolveDaemonRegistry(this.ctx), machineId, used.worktree.path, cwd, { signal }); return }
     const rootType = (await fs.lstat(used.worktree.path, undefined, signal))?.type ?? 'missing'
     const gitType = rootType === 'directory' ? (await fs.lstat(join(used.worktree.path, '.git'), undefined, signal))?.type : 'missing'
     if (rootType !== 'directory' || gitType !== 'file' ||
@@ -3333,7 +3321,7 @@ export class NativeAcp {
 
   async checkDirectory(agent, session) {
     await this.guardDirectory(agent, this.cwd(agent))
-    if (await this.manager.directory(this.cwd(agent)) !== session.cwd) throw new Error('Working directory changed. Start a new external context before using this CLI in the new directory.')
+    if (await this.manager.directory(this.cwd(agent), { machineId: this.machineIdFor(agent, session) }) !== session.cwd) throw new Error('Working directory changed. Start a new external context before using this CLI in the new directory.')
   }
 
   provider(route) {
@@ -3883,11 +3871,12 @@ export class NativeAcp {
     if (agent.model.current()?.provider !== route) throw new Error('The selected provider changed. Reopen CLI history.')
     const provider = this.provider(route)
     const effective = this.cwd(agent)
+    const machineId = this.machineIdFor(agent)
     await this.guardDirectory(agent, effective)
-    const cwd = await this.manager.directory(effective)
-    const page = await this.manager.probe(provider.id, cwd, 'discover', cursor)
+    const cwd = await this.manager.directory(effective, { machineId })
+    const page = await this.manager.probe(provider.id, cwd, 'discover', cursor, { machineId })
     const records = [...this.manager.store.sessions.values()].filter(s => s.providerId === provider.id && s.native && !s.native.retired)
-    return { cwd, canFork: page.canFork, nextCursor: page.nextCursor, sessions: (page.sessions ?? []).filter(s => (s.cwd === cwd || s.cwd === effective) && typeof s.sessionId === 'string').map(s => {
+    return { cwd, ...(machineId ? { machineId } : {}), canFork: page.canFork, nextCursor: page.nextCursor, sessions: (page.sessions ?? []).filter(s => (s.cwd === cwd || s.cwd === effective) && typeof s.sessionId === 'string').map(s => {
       const bound = records.find(r => r.remoteId === s.sessionId)
       return { sessionId: s.sessionId, title: s.title, updatedAt: s.updatedAt, native: bound ? this.manager.overview(bound).native : null }
     }) }
@@ -3896,8 +3885,9 @@ export class NativeAcp {
   async adopt(agent, route, choice, signal) {
     const id = choice.remoteId
     if (typeof id !== 'string' || !id.trim() || id.length > 1000) throw new Error('Choose a CLI session from this directory')
+    const machineId = this.machineIdFor(agent)
     await this.guardDirectory(agent, this.cwd(agent), signal)
-    const cwd = await this.manager.directory(this.cwd(agent))
+    const cwd = await this.manager.directory(this.cwd(agent), { machineId })
     signal.throwIfAborted()
     if (agent.model.current()?.provider !== choice.route || cwd !== choice.cwd) throw new Error('The provider or directory changed. Refresh CLI history.')
     if (this.sessions(agent.id, false).some(s => s.native.route === route && !s.native.retired)) throw new Error('This conversation already has an external context')
@@ -3912,7 +3902,7 @@ export class NativeAcp {
   }
 
   async forkInto(agent, route, choice, signal) {
-    const source = choice.remoteId, cwd = choice.cwd, provider = this.provider(route)
+    const source = choice.remoteId, cwd = choice.cwd, provider = this.provider(route), machineId = this.machineIdFor(agent)
     if (choice.route !== route || typeof source !== 'string' || !source.trim() || source.length > 1000 || typeof cwd !== 'string' || (choice.cursor != null && typeof choice.cursor !== 'string')) throw new Error('Choose a source from CLI history')
     const checkTarget = async () => {
       signal.throwIfAborted()
@@ -3920,18 +3910,18 @@ export class NativeAcp {
       if (agent.model.current()?.provider !== route || this.sessions(agent.id, false).some(s => s.native.route === route && !s.native.retired)) throw new Error('Select an unbound conversation with the same provider')
       const effective = this.cwd(agent)
       await this.guardDirectory(agent, effective, signal)
-      if (await this.manager.directory(effective) !== cwd) throw new Error('The working directory changed. Refresh CLI history.')
+      if (await this.manager.directory(effective, { machineId }) !== cwd) throw new Error('The working directory changed. Refresh CLI history.')
       signal.throwIfAborted()
       return effective
     }
     this.manager.store.assertWritable()
     await checkTarget()
-    const fork = await this.manager.forkHistory(provider.id, cwd, choice, checkTarget)
+    const fork = await this.manager.forkHistory(provider.id, cwd, choice, checkTarget, { machineId })
     try {
       await checkTarget()
       if ([...this.manager.store.sessions.values()].some(s => s.providerId === provider.id && s.remoteId === fork.id)) throw new Error('The returned ID already belongs to a record')
       const identity = { ...this.bindingIdentity(agent, route), imported: true, forkedFrom: { remoteId: source, title: typeof fork.title === 'string' ? fork.title.slice(0, 160) : null } }
-      await this.manager.create({ providerId: provider.id, cwd, remoteId: fork.id, connect: false }, identity)
+      await this.manager.create({ providerId: provider.id, cwd, ...(machineId ? { machineId } : {}), remoteId: fork.id, connect: false }, identity)
       this.manager.changed()
     } catch (error) { throw new Error('CLI returned fork ' + fork.id + '. Check CLI history before retrying: ' + error.message, { cause: error }) }
   }
@@ -4193,6 +4183,7 @@ export class NativeAcp {
           options: { ...effective.options },
         }
       : null
+    const machineId = this.machineIdFor(agent)
     return {
       sessionId: agent.id,
       parentSessionId: agent.session.header.origin === 'subagent' ? agent.session.header.parentSession : undefined,
@@ -4201,6 +4192,7 @@ export class NativeAcp {
       route,
       lastMessageId: null,
       runs: [],
+      ...(machineId ? { machineId } : {}),
       ...(prefs ? { preferences: structuredClone(prefs) } : {}),
     }
   }
@@ -4218,7 +4210,7 @@ export class NativeAcp {
     const identity = this.bindingIdentity(agent, route)
     if (imported) identity.imported = true
     const title = imported?.title?.trim().slice(0, 160) || `${provider.label} · ${identity.name}`
-    const session = await this.manager.create({ providerId: provider.id, cwd, connect: false, title, remoteId: imported?.remoteId }, identity)
+    const session = await this.manager.create({ providerId: provider.id, cwd, ...(identity.machineId ? { machineId: identity.machineId } : {}), connect: false, title, remoteId: imported?.remoteId }, identity)
     this.manager.changed(session.id)
     return this.manager.store.sessions.get(session.id)
   }
@@ -5311,6 +5303,7 @@ export class NativeAcp {
       state: binding.state ?? 'idle',
       remoteId: binding.remoteId ?? null,
       cwd: binding.cwd ?? null,
+      ...(binding.machineId ? { machineId: binding.machineId } : {}),
       steering: Boolean(binding.agentMeta?.steering ?? providerRecord?.advertised?.meta?.steering),
       activeRunId: runtime && !runtime.closing ? (runtime.turnId ?? null) : null,
       pendingInteractions,

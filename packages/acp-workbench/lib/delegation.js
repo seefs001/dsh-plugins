@@ -11,22 +11,16 @@ import { resolveAdapter } from './adapters.js'
 import { formatErrorMessage } from './activity.js'
 import { getDshHomeDir, isDshFsDiskEnabled, safePathSegment } from './dsh-fs.js'
 import {
-  CODEMODE_SERVER_NAME,
-  HOST_TOOLS_SERVER_NAME,
-  MCP_META_KEYS,
-  MCP_MODERN_PROTOCOL_VERSION,
-  MCP_PROXY_SERVER_NAME,
-  buildMcpDiscoverResult,
-  buildMcpInitializeResult,
-  discoverDshMcpServers,
-  handleMcpBridgeRequest,
-  hasCodemodeBridge,
-  isModernMcpProtocolVersion,
-  listForwardedMcpTools,
-  negotiateMcpProtocolVersion,
-  parseMcpRequestContext,
-  summarizeToolDescription,
+  CODEMODE_SERVER_NAME, HOST_TOOLS_SERVER_NAME, MCP_META_KEYS, MCP_MODERN_PROTOCOL_VERSION,
+  MCP_PROXY_SERVER_NAME, buildMcpDiscoverResult, buildMcpInitializeResult, discoverDshMcpServers,
+  handleMcpBridgeRequest, hasCodemodeBridge, isModernMcpProtocolVersion, listForwardedMcpTools,
+  negotiateMcpProtocolVersion, parseMcpRequestContext, summarizeToolDescription,
 } from './mcp-bridge.js'
+import { isRemoteMachineId, normalizeMachineId, resolveRemoteTarget } from './daemon-acp.js'
+import {
+  ReverseMcpTokenStore, buildRemoteSessionMcpServers, dispatchChildWorktreeCleanup,
+  dispatchChildWorktreeCreate, dispatchReverseMcpTunnel,
+} from './reverse-mcp.js'
 
 const execFileAsync = promisify(execFile)
 const STDIO_BRIDGE_PATH = fileURLToPath(new URL('./mcp-stdio.js', import.meta.url))
@@ -296,38 +290,28 @@ async function resolveWorktreeRepoRoot(sourceCwd, signal) {
   return ''
 }
 
-export async function createChildWorktree(sourceCwd, { name, branch, baseRef } = {}, signal) {
-  if (!sourceCwd) throw new Error('Worktree isolation requires a parent session with a working directory')
-  const repoRoot = await resolveWorktreeRepoRoot(sourceCwd, signal)
-  if (!repoRoot) throw new Error('Current directory is not inside a Git repository')
-  const suffix = randomBytes(3).toString('hex')
-  const safeBase = baseRef ? sanitizeRef(baseRef) : 'HEAD'
-  if (baseRef && !safeBase) throw new Error('Invalid baseRef for git worktree')
-  const chosenBranch = branch ? sanitizeBranch(branch) : `dsh-${sanitizeAgentName(name) ?? 'agent'}-${suffix}`
-  if (branch && !chosenBranch) throw new Error('Invalid branch name for git worktree')
-  const dirSlug = chosenBranch.replace(/[^a-zA-Z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 64) || `agent-${suffix}`
-  const poolDir = join(repoRoot, '.agents', 'worktrees')
-  await mkdir(poolDir, { recursive: true })
-  try {
-    await writeFile(join(poolDir, '.gitignore'), '*\n', { flag: 'wx' })
-  } catch (error) {
-    if (error?.code !== 'EEXIST') throw error
-  }
-  const targetPath = resolve(poolDir, `${dirSlug}-${suffix}`)
-  let branchExists = false
-  try {
-    await runGit(sourceCwd, ['show-ref', '--verify', '--quiet', `refs/heads/${chosenBranch}`], signal)
-    branchExists = true
-  } catch {}
-  if (branchExists && baseRef) {
-    throw new Error(`Branch "${chosenBranch}" already exists and cannot be combined with baseRef "${safeBase}"`)
-  }
-  const createdBranch = !branchExists
-  const args = createdBranch
-    ? ['worktree', 'add', '-b', chosenBranch, targetPath, safeBase]
-    : ['worktree', 'add', targetPath, chosenBranch]
-  await runGit(sourceCwd, args, signal)
-  return { path: targetPath, branch: chosenBranch, repoRoot, createdBranch }
+export async function createChildWorktree(sourceCwd, { name, branch, baseRef, machineId, daemonRegistry, ctx, targetDir } = {}, signal) {
+  return dispatchChildWorktreeCreate(sourceCwd, { name, branch, baseRef, machineId, daemonRegistry, ctx, targetDir }, signal, async () => {
+    if (!sourceCwd) throw new Error('Worktree isolation requires a parent session with a working directory')
+    const repoRoot = await resolveWorktreeRepoRoot(sourceCwd, signal)
+    if (!repoRoot) throw new Error('Current directory is not inside a Git repository')
+    const suffix = randomBytes(3).toString('hex')
+    const safeBase = baseRef ? sanitizeRef(baseRef) : 'HEAD'
+    if (baseRef && !safeBase) throw new Error('Invalid baseRef for git worktree')
+    const chosenBranch = branch ? sanitizeBranch(branch) : `dsh-${sanitizeAgentName(name) ?? 'agent'}-${suffix}`
+    if (branch && !chosenBranch) throw new Error('Invalid branch name for git worktree')
+    const dirSlug = chosenBranch.replace(/[^a-zA-Z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 64) || `agent-${suffix}`
+    const poolDir = join(repoRoot, '.agents', 'worktrees')
+    await mkdir(poolDir, { recursive: true })
+    try { await writeFile(join(poolDir, '.gitignore'), '*\n', { flag: 'wx' }) } catch (error) { if (error?.code !== 'EEXIST') throw error }
+    const targetPath = resolve(poolDir, `${dirSlug}-${suffix}`)
+    let branchExists = false
+    try { await runGit(sourceCwd, ['show-ref', '--verify', '--quiet', `refs/heads/${chosenBranch}`], signal); branchExists = true } catch {}
+    if (branchExists && baseRef) throw new Error(`Branch "${chosenBranch}" already exists and cannot be combined with baseRef "${safeBase}"`)
+    const createdBranch = !branchExists
+    await runGit(sourceCwd, createdBranch ? ['worktree', 'add', '-b', chosenBranch, targetPath, safeBase] : ['worktree', 'add', targetPath, chosenBranch], signal)
+    return { path: targetPath, branch: chosenBranch, repoRoot, createdBranch }
+  })
 }
 
 const TOOL_SPECS = {
@@ -359,6 +343,7 @@ const TOOL_SPECS = {
         isolation: { type: 'string', enum: ['inherit', 'worktree'], description: '"inherit" shares the current directory (best for read/review); "worktree" creates an isolated Git worktree branch for concurrent edits.' },
         branch: { type: 'string', description: 'Optional Git branch name when isolation="worktree".' },
         baseRef: { type: 'string', description: 'Optional local Git ref/commit to branch from when isolation="worktree" (defaults to HEAD).' },
+        machineId: { type: 'string', description: 'Optional paired remote dshd machineId for remote ACP execution.' },
         notifyOnFinish: { type: 'boolean', description: 'When true (default), DSH automatically delivers the child result to your inbox upon completion.' },
       },
       required: ['prompt'],
@@ -451,6 +436,7 @@ export class DelegationHub {
     this.isRoute = isRoute
     this.tokens = new Map()
     this.sessionTokens = new Map()
+    this.reverseTokens = new ReverseMcpTokenStore()
     this.dshModelsCache = new Map()
     this.dshModelsInflight = new Map()
     this.externalToken = randomBytes(32).toString('hex')
@@ -624,7 +610,12 @@ export class DelegationHub {
     }
   }
 
-  spawnEnv() {
+  issueReverseMcpToken(opts) { return this.reverseTokens.issue(opts) }
+  revokeReverseMcpToken(token) { return this.reverseTokens.revoke(token) }
+  handleReverseMcpTunnel(message, opts = {}) { return dispatchReverseMcpTunnel(this, message, { ...opts, toolSpecs: TOOL_SPECS, toolList: MCP_TOOL_LIST }) }
+
+  spawnEnv(_provider, opts) {
+    if (isRemoteMachineId(opts?.machineId)) return undefined
     const url = this.endpointUrl(MCP_SERVER_NAME)
     if (!url) return undefined
     let host = ''
@@ -840,7 +831,11 @@ export class DelegationHub {
     return pending
   }
 
-  mcpServersFor(session, adapter) {
+  mcpServersFor(session, adapter, opts = {}) {
+    if (isRemoteMachineId(session?.machineId)) {
+      const resolvedAdapter = adapter ?? resolveAdapter({ providerId: session?.providerId, capabilities: session?.capabilities })
+      return buildRemoteSessionMcpServers(this, session, resolvedAdapter, opts?.reverseMcp)
+    }
     const dshSessionId = session?.native?.sessionId
     if (!dshSessionId) return []
     const delegationUrl = this.endpointUrl(MCP_SERVER_NAME)
@@ -1087,13 +1082,12 @@ export class DelegationHub {
       ? args.label.trim().slice(0, 120)
       : (requestedName || prompt.split('\n')[0].trim().slice(0, 80) || target.route)
 
+    const targetMachineId = normalizeMachineId(args.machineId) ?? resolveRemoteTarget({ ctx: this.ctx, agent: caller })?.machineId ?? null
     let childCwd = parentCwd
     let worktree = null
     if (args.isolation === 'worktree') {
       worktree = await createChildWorktree(parentCwd, {
-        name: requestedName ?? label,
-        branch: args.branch,
-        baseRef: args.baseRef,
+        name: requestedName ?? label, branch: args.branch, baseRef: args.baseRef, machineId: targetMachineId, ctx: this.ctx,
       }, signal)
       childCwd = worktree.path
     }
@@ -1134,12 +1128,10 @@ export class DelegationHub {
           this.native.sessionOptions.delete(this.native.preferenceKey(childId, target.route))
         }
       }
-      if (worktree) {
-        await runGit(worktree.repoRoot, ['worktree', 'remove', '--force', worktree.path]).catch(() => {})
-        if (worktree.createdBranch) {
-          await runGit(worktree.repoRoot, ['branch', '-D', worktree.branch]).catch(() => {})
-        }
-      }
+      await dispatchChildWorktreeCleanup(worktree, { machineId: targetMachineId, ctx: this.ctx }, async wt => {
+        await runGit(wt.repoRoot, ['worktree', 'remove', '--force', wt.path]).catch(() => {})
+        if (wt.createdBranch) await runGit(wt.repoRoot, ['branch', '-D', wt.branch]).catch(() => {})
+      })
       throw error
     }
 
@@ -1152,6 +1144,7 @@ export class DelegationHub {
       provider: target.route,
       model: target.model,
       cwd: childCwd ?? null,
+      ...(targetMachineId ? { machineId: targetMachineId } : {}),
       ...(worktree ? { branch: worktree.branch, worktree: worktree.path } : {}),
       notifyOnFinish: args.notifyOnFinish !== false,
     }

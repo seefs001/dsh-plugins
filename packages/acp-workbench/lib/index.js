@@ -4,13 +4,20 @@ import { Workbench } from './manager.js'
 import { NativeAcp } from './native.js'
 import { formatErrorMessage } from './activity.js'
 import { getDshFsBus, getDshHomeDir } from './dsh-fs.js'
+import {
+  listRunnerMachines,
+  probeRemoteEngines,
+  registerCoreDshFsAcpRo,
+  resolveDaemonRegistry,
+  resolveSessionLease,
+} from './daemon-acp.js'
 
 export const name = 'acp-workbench'
 export const inject = ['storageDomain', 'subprocess', 'webServer', 'connection', 'llm', 'agents', 'sessions', 'subagents', 'attachments']
 export const ACP_WORKBENCH_BRIDGE_KEY = Symbol.for('dsh-plugins.acp-workbench.v1')
 const BASE = '/acp-workbench'
 const SSE_COALESCE_MS = 250
-const USER_ONLY = new Set(['provider-save', 'provider-remove', 'diagnose', 'models', 'discover', 'usage', 'auth-login', 'auth-logout', 'respond', 'configure', 'native-stop', 'native-detach', 'native-task-stop', 'native-task-dismiss', 'native-steer', 'native-reset', 'native-connect', 'native-discover', 'native-adopt', 'native-fork', 'native-command', 'native-set-option', 'native-set-context-policy'])
+const USER_ONLY = new Set(['provider-save', 'provider-remove', 'diagnose', 'models', 'discover', 'usage', 'health', 'remote-engines', 'probe-engines', 'auth-login', 'auth-logout', 'respond', 'configure', 'native-stop', 'native-detach', 'native-task-stop', 'native-task-dismiss', 'native-steer', 'native-reset', 'native-connect', 'native-discover', 'native-adopt', 'native-fork', 'native-command', 'native-set-option', 'native-set-context-policy'])
 
 function send(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -133,11 +140,15 @@ export async function apply(ctx, config = {}) {
   const { domain, chunkIndex } = await openDomain(ctx)
   const bridge = { native: null }
   const manager = new Workbench({ domain, chunkIndex, subprocess: ctx.subprocess, changed,
+    serviceHost: ctx,
+    daemonRegistry: resolveDaemonRegistry(ctx),
+    sessionLease: resolveSessionLease(ctx),
+    reverseMcpHub: () => bridge.native?.delegation ?? null,
     modelsChanged: providerId => bridge.native && ctx.emit('llm/models-updated', bridge.native.route(providerId)),
     log: message => ctx.logger.warn(message),
     autoApprove: (session, params) => bridge.native?.autoApprove(session, params) ?? null,
-    mcpServersFor: (session, adapter) => bridge.native?.mcpServersFor(session, adapter) ?? [],
-    spawnEnvFor: () => bridge.native?.spawnEnv?.(),
+    mcpServersFor: (session, adapter, opts) => bridge.native?.mcpServersFor(session, adapter, opts) ?? [],
+    spawnEnvFor: (provider, opts) => bridge.native?.spawnEnv?.(provider, opts),
     hostBridgePromptFor: (session, adapter) => bridge.native?.hostBridgePromptFor(session, adapter) ?? '',
     onInteractionOpen: payload => {
       const dshSessionId = payload?.dshSessionId ?? payload?.session?.native?.sessionId ?? null
@@ -174,8 +185,9 @@ export async function apply(ctx, config = {}) {
     mode: 'ro',
     summary: 'Read-only ACP providers (providers/*.yaml), templates.json, and manual usage.json; per-session agent trees live under <run>/view/agents/',
   })
-  ctx.effect(() => () => { unregisterDshFsMount() }, 'acp-workbench: dsh-fs mount')
-  try { await manager.initialize(); await native.initialize() } catch (error) { unregisterDshFsMount(); await native.close(); await manager.close(); throw error }
+  const unregisterCoreDshFsRo = registerCoreDshFsAcpRo(ctx)
+  ctx.effect(() => () => { unregisterCoreDshFsRo(); unregisterDshFsMount() }, 'acp-workbench: dsh-fs mount')
+  try { await manager.initialize(); await native.initialize() } catch (error) { unregisterCoreDshFsRo(); unregisterDshFsMount(); await native.close(); await manager.close(); throw error }
 
   const acpWorkbenchBridge = Object.freeze({
     version: 1,
@@ -187,6 +199,11 @@ export async function apply(ctx, config = {}) {
     steerSession: opts => native.bridgeSteerSession(opts),
     stopSession: opts => native.bridgeStopSession(opts),
     listPendingInteractions: opts => native.bridgeListPendingInteractions(opts),
+    listRunnerMachines: () => listRunnerMachines(ctx),
+    probeRemoteEngines: (machineId, opts) => probeRemoteEngines(ctx, machineId, opts),
+    queryRemoteUsage: (providerId, opts) => manager.refreshUsage(providerId, opts?.cwd, { machineId: opts?.machineId }),
+    checkRemoteHealth: (providerId, opts) => manager.checkHealth(providerId, opts?.cwd, { machineId: opts?.machineId }),
+    handleReverseMcpTunnel: (message, opts) => native.delegation.handleReverseMcpTunnel(message, opts),
   })
   globalThis[ACP_WORKBENCH_BRIDGE_KEY] = acpWorkbenchBridge
   ctx.effect(() => () => {
@@ -231,6 +248,11 @@ export async function apply(ctx, config = {}) {
     if (!admit(res, peer)) return
     if (req.method !== 'GET') return send(res, 405, { message: 'GET only' })
     send(res, 200, manager.pendingInteractionsSnapshot())
+  })
+  register('/machines', async (req, res, peer) => {
+    if (!admit(res, peer)) return
+    if (req.method !== 'GET') return send(res, 405, { message: 'GET only' })
+    send(res, 200, { machines: listRunnerMachines(ctx) })
   })
   register('/op', async (req, res, peer) => {
     if (!admit(res, peer)) return

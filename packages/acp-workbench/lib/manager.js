@@ -12,29 +12,23 @@ import { acpToolNameOf, compactContextPolicy, createInlineTurnError, extractAgen
 import { contextWindow, promptResultUsage, rateLimitInfo } from './usage.js'
 import { decodeByteText } from './native-tools.js'
 import {
-  accountFromAuthStatus,
-  buildClaudeSubscription,
-  computeLocalUsageByProvider,
-  mergeRateLimitIntoSubscription,
-  normalizeAntigravityUsage,
-  normalizeCodexRateLimits,
-  normalizeGrokCliUsage,
-  normalizePiUsage,
-  probeCodexAppServer,
-  runJsonCli,
+  accountFromAuthStatus, buildClaudeSubscription, computeLocalUsageByProvider,
+  mergeRateLimitIntoSubscription, normalizeAntigravityUsage, normalizeCodexRateLimits,
+  normalizeGrokCliUsage, normalizePiUsage, probeCodexAppServer, runJsonCli,
 } from './subscription.js'
 import { rememberNotice } from './notices.js'
 import { formFields, formResponse, sanitizeFormResult, urlElicitation, urlResponse } from './forms.js'
-import { activityOf, formatErrorMessage } from './activity.js'
+import { activityOf, formatErrorMessage, parseAgyRetryLine, parseStderrRetryText } from './activity.js'
 import { agySubagentIdOf, anchorCompaction, cliParentOf, recordAgySubagentLaunch, resolveAgyParent } from './trace.js'
 import { defaultProviders, resolveProviderTemplates } from './templates.js'
+import { isDshFsDiskEnabled, removeProviderProjection, writeProviderProjection, writeTemplatesProjection, writeUsageProjection } from './dsh-fs.js'
 import {
-  isDshFsDiskEnabled,
-  removeProviderProjection,
-  writeProviderProjection,
-  writeTemplatesProjection,
-  writeUsageProjection,
-} from './dsh-fs.js'
+  checkRemoteHealth, normalizeMachineId, probeRemoteEngine, probeRemoteEngines,
+  queryRemoteUsage, readRemoteFileTail, resolveDaemonRegistry, resolveRemoteAdditionalDirectories,
+  resolveRemoteDirectory, resolveSessionLease,
+} from './daemon-acp.js'
+import { createRemoteAcpConnection } from './remote-acp.js'
+import { readLocalFileTail } from './reverse-mcp.js'
 
 export { advertisedModels }
 
@@ -333,6 +327,7 @@ function serializeBackgroundTask(entry, runtime = null) {
 export function summary(session, runtime) {
   const { id, providerId, title, cwd, state, remoteId, createdAt, updatedAt, archived, eventSeq, lastError, stopReason } = session
   return { id, providerId, title, cwd, state, remoteId, createdAt, updatedAt, archived, eventSeq, lastError, stopReason,
+    ...(session.machineId ? { machineId: session.machineId } : {}),
     activity: activityOf(session, runtime),
     reviewRevision: session.native ? [session.native.runs.at(-1)?.id, session.native.runs.at(-1)?.state, session.native.runs.at(-1)?.messageId, session.native.reviewVersion].join(':') : null,
     native: session.native ? { sessionId: session.native.sessionId, rootSessionId: session.native.rootSessionId, parentSessionId: session.native.parentSessionId, route: session.native.route, retired: !!session.native.retired } : null }
@@ -345,9 +340,6 @@ const LOCAL_USAGE_CACHE_TTL_MS = 60_000
 const STREAM_NOTIFY_MS = 400
 const RETRY_POLL_MS = 1000
 const RETRY_READ_CHUNK_BYTES = 65_536
-const MAX_RETRY_DELAY_MS = 600_000
-const AGY_RETRY_LINE_RE = /Run:\s+attempt\s+(\d+)\s+failed\s+\((.+)\),\s+retrying\s+in\s+([0-9.a-z]+)\s*$/u
-const STDERR_RETRY_RE = /(?:429|resource[_ ]exhausted|rate[_ -]?limit|too many requests).{0,160}(?:retry(?:ing)?(?:\s+in\s+([0-9.a-z]+))?|backoff)/iu
 
 function hasCliFlag(args, flags) {
   if (!Array.isArray(args)) return false
@@ -358,81 +350,6 @@ function hasCliFlag(args, flags) {
     }
   }
   return false
-}
-
-function parseGoDurationMs(raw) {
-  if (typeof raw !== 'string' || !raw) return 0
-  let total = 0
-  let matched = false
-  for (const match of raw.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/gu)) {
-    const value = Number.parseFloat(match[1])
-    if (!Number.isFinite(value) || value < 0) continue
-    matched = true
-    const unit = match[2]
-    if (unit === 'ms') total += value
-    else if (unit === 's') total += value * 1000
-    else if (unit === 'm') total += value * 60_000
-    else if (unit === 'h') total += value * 3_600_000
-  }
-  if (!matched) return 0
-  return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Math.round(total)))
-}
-
-function summarizeRetryDetail(detail, status) {
-  if (typeof detail !== 'string') return status ? `HTTP ${status}` : ''
-  const clean = detail.replace(/\s+/gu, ' ').trim()
-  if (!clean) return status ? `HTTP ${status}` : ''
-  const colonIdx = clean.indexOf('): ')
-  const body = colonIdx >= 0 ? clean.slice(colonIdx + 3).trim() : clean
-  const concise = body.length > 140 ? `${body.slice(0, 139)}…` : body
-  return concise || (status ? `HTTP ${status}` : '')
-}
-
-function parseAgyRetryLine(line) {
-  if (typeof line !== 'string' || !line.includes('retrying in ')) return null
-  const match = AGY_RETRY_LINE_RE.exec(line)
-  if (!match) return null
-  const attempt = Number.parseInt(match[1], 10)
-  if (!Number.isFinite(attempt) || attempt < 1) return null
-  const rawDetail = match[2]
-  const codeMatch = /(?:HTTP|\bcode)\s+(\d{3})\b/u.exec(rawDetail)
-  const status = codeMatch ? Number.parseInt(codeMatch[1], 10) : null
-  const isRateLimit = status === 429 || /ResourceExhausted|RESOURCE_EXHAUSTED|rate[_ -]?limit|quota/iu.test(rawDetail)
-  return {
-    attempt,
-    status: Number.isFinite(status) ? status : null,
-    kind: isRateLimit ? 'rate-limit' : 'transport',
-    detail: summarizeRetryDetail(rawDetail, status),
-    delayMs: parseGoDurationMs(match[3]),
-  }
-}
-
-function parseStderrRetryText(text, prevAttempt = 0) {
-  if (typeof text !== 'string' || !text.trim()) return null
-  let found = null
-  for (const rawLine of text.split(/\r?\n/u)) {
-    const line = rawLine.trim()
-    if (!line) continue
-    const agyParsed = parseAgyRetryLine(line)
-    if (agyParsed) {
-      found = agyParsed
-      continue
-    }
-    const match = STDERR_RETRY_RE.exec(line)
-    if (!match) continue
-    const attemptMatch = /attempt\s+(\d+)/iu.exec(line)
-    const attempt = attemptMatch ? Number.parseInt(attemptMatch[1], 10) : (prevAttempt + 1)
-    const codeMatch = /\b(429|500|502|503|504)\b/u.exec(line)
-    const status = codeMatch ? Number.parseInt(codeMatch[1], 10) : null
-    found = {
-      attempt: Number.isFinite(attempt) && attempt >= 1 ? attempt : 1,
-      status: Number.isFinite(status) ? status : 429,
-      kind: 'rate-limit',
-      detail: line.length > 140 ? `${line.slice(0, 139)}…` : line,
-      delayMs: match[1] ? parseGoDurationMs(match[1]) : 0,
-    }
-  }
-  return found
 }
 const TRACE_DIRECT_TYPES = new Set(['turn-result', 'stderr', 'interaction', 'interaction-result', 'interaction-expired', 'turn-error', 'configuration-error'])
 const TERMINAL_UPDATE_STATUS = new Set(['completed', 'failed', 'cancelled', 'canceled'])
@@ -481,30 +398,16 @@ function notificationNotifyMode(method, params, replaying) {
 
 export class Workbench {
   constructor({
-    domain,
-    chunkIndex,
-    subprocess,
-    changed,
-    modelsChanged,
-    log,
-    autoApprove,
-    mcpServersFor,
-    spawnEnvFor,
-    hostBridgePromptFor,
-    onInteractionOpen,
-    onInteractionClose,
-    onBackgroundTaskSettled,
-    onDetachedWakeup,
-    asyncWakeup,
-    backgroundTaskPromoteMs,
-    idleDisconnectMs,
-    maxIdleRuntimes,
-    chunkRetentionDays,
-    archivedChunkRetentionDays,
-    maxChunkBytes,
-    projectDshFs,
+    domain, chunkIndex, subprocess, changed, modelsChanged, log, autoApprove, mcpServersFor, spawnEnvFor,
+    hostBridgePromptFor, onInteractionOpen, onInteractionClose, onBackgroundTaskSettled, onDetachedWakeup,
+    asyncWakeup, backgroundTaskPromoteMs, idleDisconnectMs, maxIdleRuntimes, chunkRetentionDays,
+    archivedChunkRetentionDays, maxChunkBytes, projectDshFs, serviceHost, daemonRegistry, sessionLease, reverseMcpHub,
   }) {
     this.subprocess = subprocess
+    this.serviceHost = serviceHost ?? null
+    this._daemonRegistry = daemonRegistry ?? null
+    this._sessionLease = sessionLease ?? null
+    this.reverseMcpHub = reverseMcpHub ?? null
     this.changed = changed
     this.modelsChanged = modelsChanged
     this.log = log
@@ -920,7 +823,12 @@ export class Workbench {
     }
   }
 
-  async directory(value) {
+  getDaemonRegistry() { return this._daemonRegistry ?? resolveDaemonRegistry(this.serviceHost) }
+  getSessionLease() { return this._sessionLease ?? resolveSessionLease(this.serviceHost) }
+
+  async directory(value, opts = {}) {
+    const machineId = normalizeMachineId(opts?.machineId)
+    if (machineId) return resolveRemoteDirectory(this.getDaemonRegistry(), machineId, value)
     if (!isAbsolute(str(value, 'cwd', 4096))) throw new Error('cwd must be absolute')
     const cwd = await realpath(value)
     if (!(await stat(cwd)).isDirectory()) throw new Error('cwd is not a directory')
@@ -948,12 +856,15 @@ export class Workbench {
         this.changed()
         return { removed: provider.id }
       }
-      case 'diagnose': return this.probe(op.providerId, op.cwd, 'diagnose')
-      case 'models': return this.probe(op.providerId, op.cwd, 'models')
-      case 'discover': return this.probe(op.providerId, op.cwd, 'discover', op.cursor)
-      case 'usage': return this.refreshUsage(op.providerId, op.cwd)
-      case 'auth-login': return this.authenticate(op.providerId, op.methodId, op.cwd)
-      case 'auth-logout': return this.logout(op.providerId, op.cwd)
+      case 'remote-engines':
+      case 'probe-engines': return probeRemoteEngines(this.getDaemonRegistry(), op.machineId, { providerId: op.providerId, cwd: op.cwd })
+      case 'health': return this.checkHealth(op.providerId, op.cwd, { machineId: op.machineId })
+      case 'diagnose': return this.probe(op.providerId, op.cwd, 'diagnose', undefined, { machineId: op.machineId })
+      case 'models': return this.probe(op.providerId, op.cwd, 'models', undefined, { machineId: op.machineId })
+      case 'discover': return this.probe(op.providerId, op.cwd, 'discover', op.cursor, { machineId: op.machineId })
+      case 'usage': return this.refreshUsage(op.providerId, op.cwd, { machineId: op.machineId })
+      case 'auth-login': return this.authenticate(op.providerId, op.methodId, op.cwd, { machineId: op.machineId })
+      case 'auth-logout': return this.logout(op.providerId, op.cwd, { machineId: op.machineId })
       default: break
     }
     const session = this.session(op.sessionId)
@@ -1290,10 +1201,11 @@ export class Workbench {
   async create(op, native) {
     this.store.assertWritable()
     const provider = this.provider(op.providerId)
-    const cwd = await this.directory(op.cwd)
+    const machineId = normalizeMachineId(op.machineId ?? native?.machineId)
+    const cwd = await this.directory(op.cwd, { machineId })
     if (this.closed) throw new Error('ACP Workbench is unloading')
     const session = { id: randomUUID(), providerId: provider.id, title: op.title ? str(op.title, 'title', 160) : `${provider.label} · ${cwd.split('/').at(-1) || cwd}`,
-      cwd, state: 'disconnected', remoteId: op.remoteId ?? null,
+      cwd, ...(machineId ? { machineId } : {}), state: 'disconnected', remoteId: op.remoteId ?? null,
       createdAt: now(), updatedAt: now(), archived: false, eventSeq: 0, lastError: null, stopReason: null, native }
     await this.store.saveSession(session)
     this.invalidateLocalUsageCache()
@@ -1304,9 +1216,15 @@ export class Workbench {
   }
 
   async spawn(provider, cwd, handlers, options = {}) {
+    const machineId = normalizeMachineId(options.machineId ?? options.session?.machineId)
+    if (machineId) {
+      if (this.closed) throw new Error('ACP Workbench is unloading')
+      const hub = typeof this.reverseMcpHub === 'function' ? this.reverseMcpHub() : this.reverseMcpHub
+      return createRemoteAcpConnection({ daemonRegistry: this.getDaemonRegistry(), sessionLease: this.getSessionLease(), machineId, provider, cwd, handlers, options, reverseMcpHub: hub })
+    }
     const command = await this.subprocess.resolveExecutable(provider.command, undefined, AbortSignal.timeout(10_000))
     if (this.closed) throw new Error('ACP Workbench is unloading')
-    const extraEnv = typeof this.spawnEnvFor === 'function' ? this.spawnEnvFor(provider) : undefined
+    const extraEnv = typeof this.spawnEnvFor === 'function' ? this.spawnEnvFor(provider, options) : undefined
     const env = extraEnv || options.env ? { ...extraEnv, ...options.env } : undefined
     const adapter = resolveAdapter({ providerId: provider.id, command })
     const isPiRpc = adapter.protocol === 'pi-rpc' || hasModeRpcArgs(provider.args)
@@ -1429,19 +1347,22 @@ export class Workbench {
 
   async withProbe(providerId, rawCwd, use, options = {}) {
     const provider = this.provider(providerId)
-    const cwd = await this.directory(typeof rawCwd === 'string' && rawCwd.trim() ? rawCwd : homedir())
+    const machineId = normalizeMachineId(options.machineId)
+    const cwd = machineId
+      ? (typeof rawCwd === 'string' && rawCwd.trim() ? await this.directory(rawCwd, { machineId }) : '/')
+      : await this.directory(typeof rawCwd === 'string' && rawCwd.trim() ? rawCwd : homedir())
     const startedAt = performance.now()
     const probeTimeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_PROBE_TIMEOUT_MS
     let connection
     try {
-      await this.assertAntigravityVersion(provider, cwd)
+      if (!machineId) await this.assertAntigravityVersion(provider, cwd)
       connection = await this.spawn(provider, cwd, {
         onNotification: (method, params) => {
           if (method === 'auth/status_update' || method === '_auth/status_update') this.recordAuthStatus(provider.id, params)
           options.onNotification?.(method, params)
         },
         onRequest: () => { throw new RpcError('Client operations are unavailable during CLI setup', -32601) },
-      }, { ephemeral: options.ephemeral === true })
+      }, { ephemeral: options.ephemeral === true, ...(machineId ? { machineId } : {}) })
     } catch (error) {
       this.recordProbeStatus(provider.id, { status: 'error', latencyMs: performance.now() - startedAt, error: formatErrorMessage(error, 'ACP probe failed') })
       throw error
@@ -1499,7 +1420,8 @@ export class Workbench {
     return { ...page, canFork: canForkMethod && !!(caps.loadSession || sessions.resume) }
   }
 
-  async forkHistory(providerId, cwd, choice, checkTarget) {
+  async forkHistory(providerId, cwd, choice, checkTarget, opts = {}) {
+    const machineId = normalizeMachineId(opts?.machineId)
     return this.withProbe(providerId, cwd, async ({ connection, info }) => {
       const page = await this.historyPage(connection, info, cwd, choice.cursor)
       if (!page.canFork) throw new Error('This CLI does not advertise a fork that can be reopened')
@@ -1518,10 +1440,25 @@ export class Workbench {
       const id = useXaiFork ? (result?.newSessionId ?? result?.sessionId) : result?.sessionId
       if (typeof id !== 'string' || !id.trim() || id.length > 1000 || page.sessions.some(s => s.sessionId === id)) throw new Error('The CLI did not return a distinct fork ID. No context was bound. Refresh CLI history.')
       return { id, title: row.title }
-    })
+    }, machineId ? { machineId } : {})
   }
 
-  async probe(providerId, rawCwd, mode, cursor) {
+  async probe(providerId, rawCwd, mode, cursor, opts = {}) {
+    const machineId = normalizeMachineId(opts?.machineId)
+    if (machineId) {
+      const provider = this.provider(providerId)
+      const remote = await probeRemoteEngine(this.getDaemonRegistry(), machineId, provider, { cwd: rawCwd, mode, cursor })
+      this.recordProbeStatus(provider.id, { status: remote.available ? 'ready' : 'error', latencyMs: remote.latencyMs, agentLabel: remote.agentInfo?.name })
+      if (remote.authStatus && typeof remote.authStatus === 'object') this.recordAuthStatus(provider.id, remote.authStatus)
+      if (mode === 'diagnose') return remote
+      if (mode === 'models' && Array.isArray(remote.models)) {
+        await this.noteAdvertised(provider.id, remote.models, remote.agentCapabilities, { modes: remote.modes, meta: remote.agentMeta, authoritative: true })
+        return { models: remote.models, capabilities: remote.agentCapabilities, machineId, remote: true }
+      }
+      if (mode === 'discover' && Array.isArray(remote.sessions)) {
+        return { sessions: remote.sessions, nextCursor: remote.nextCursor, canFork: remote.canFork, machineId, remote: true }
+      }
+    }
     return this.withProbe(providerId, rawCwd, async ({ connection, info, provider, cwd, latencyMs }) => {
       const adapter = resolveAdapter({ providerId: provider.id, command: provider.command, agentInfo: info.agentInfo, capabilities: info.agentCapabilities })
       if (mode === 'diagnose') {
@@ -1549,17 +1486,33 @@ export class Workbench {
         }
       }
       return this.historyPage(connection, info, cwd, cursor)
-    }, { ephemeral: mode === 'diagnose' || mode === 'models' })
+    }, { ephemeral: mode === 'diagnose' || mode === 'models', ...(machineId ? { machineId } : {}) })
   }
 
-  async refreshUsage(providerId, rawCwd) {
-    const subscription = await this.queryUsage(providerId, rawCwd)
+  async refreshUsage(providerId, rawCwd, opts = {}) {
+    const subscription = await this.queryUsage(providerId, rawCwd, opts)
     await this.projectUsageMirror(subscription?.fetchedAt ?? now())
     return subscription
   }
 
-  async queryUsage(providerId, rawCwd) {
+  async checkHealth(providerId, rawCwd, opts = {}) {
+    const machineId = normalizeMachineId(opts?.machineId)
+    const provider = providerId ? this.provider(providerId) : null
+    if (machineId) return checkRemoteHealth(this.getDaemonRegistry(), machineId, provider, { cwd: rawCwd })
+    if (!provider) return { ok: true, remote: false, machineId: 'local' }
+    const diag = await this.probe(provider.id, rawCwd, 'diagnose')
+    return { ok: true, healthy: true, remote: false, machineId: 'local', providerId: provider.id, authStatus: diag?.authStatus ?? null, details: diag }
+  }
+
+  async queryUsage(providerId, rawCwd, opts = {}) {
     const provider = this.provider(providerId)
+    const machineId = normalizeMachineId(opts?.machineId)
+    if (machineId) {
+      const subscription = await queryRemoteUsage(this.getDaemonRegistry(), machineId, provider, { cwd: rawCwd })
+      if (subscription?.account?.state) this.recordAuthStatus(provider.id, { state: subscription.account.state, ...(subscription.account.email ? { email: subscription.account.email } : {}) })
+      await this.saveProviderSubscription(provider.id, subscription)
+      return subscription
+    }
     const cwd = await this.directory(typeof rawCwd === 'string' && rawCwd.trim() ? rawCwd : homedir())
     const adapter = resolveAdapter({ providerId: provider.id, command: provider.command })
     const fetchedAt = now()
@@ -1699,9 +1652,10 @@ export class Workbench {
     })
   }
 
-  async authenticate(providerId, methodId, rawCwd) {
+  async authenticate(providerId, methodId, rawCwd, opts = {}) {
     const cleanMethodId = str(methodId, 'methodId', 120)
     const provider = this.provider(providerId)
+    const machineId = normalizeMachineId(opts?.machineId)
     return this.withProbe(provider.id, rawCwd, async ({ connection, info }) => {
       const methods = Array.isArray(info.authMethods) ? info.authMethods : []
       if (methods.length && !methods.some(item => item?.id === cleanMethodId)) {
@@ -1728,11 +1682,12 @@ export class Workbench {
         authMethods: methods,
         authStatus: this.authByProvider.get(provider.id) ?? null,
       }
-    })
+    }, machineId ? { machineId } : {})
   }
 
-  async logout(providerId, rawCwd) {
+  async logout(providerId, rawCwd, opts = {}) {
     const provider = this.provider(providerId)
+    const machineId = normalizeMachineId(opts?.machineId)
     if ([...this.store.sessions.values()].some(s => s.providerId === provider.id && this.runtimes.has(s.id))) {
       throw new Error('Disconnect this provider’s active sessions before signing out')
     }
@@ -1755,10 +1710,12 @@ export class Workbench {
       const meta = extractAgentMeta(info, null)
       if (meta) await this.noteAdvertised(provider.id, [], info.agentCapabilities, { meta })
       return { loggedOut: true, result: result ?? {} }
-    })
+    }, machineId ? { machineId } : {})
   }
 
-  async resolveAdditionalDirectories(rawDirs, primaryCwd) {
+  async resolveAdditionalDirectories(rawDirs, primaryCwd, opts = {}) {
+    const machineId = normalizeMachineId(opts?.machineId)
+    if (machineId) return resolveRemoteAdditionalDirectories(this.getDaemonRegistry(), machineId, rawDirs, primaryCwd, { log: this.log })
     if (!Array.isArray(rawDirs) || !rawDirs.length) return []
     const resolved = []
     const seen = new Set(primaryCwd ? [primaryCwd] : [])
@@ -1804,8 +1761,9 @@ export class Workbench {
     try {
       await this.transition(session, 'starting')
       if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled before startup')
+      const machineId = normalizeMachineId(session.machineId ?? session.native?.machineId)
       let agyLogFile = null
-      if (preAdapter.id === 'antigravity' && provider.args?.[0] === 'acp' && !hasCliFlag(provider.args, ['--log-file', '--cli_log_file'])) {
+      if (!machineId && preAdapter.id === 'antigravity' && provider.args?.[0] === 'acp' && !hasCliFlag(provider.args, ['--log-file', '--cli_log_file'])) {
         const candidate = join(homedir(), '.gemini', 'antigravity-cli', 'log', `acp-server-dsh-${runtime.generation.slice(0, 8)}.log`)
         try {
           await mkdir(dirname(candidate), { recursive: true })
@@ -1817,8 +1775,8 @@ export class Workbench {
       const sessionEnv = session.native?.sessionId
         ? { GH_CALLER_SESSION: session.native.sessionId }
         : (session.title ? { GH_CALLER_TITLE: session.title } : undefined)
-      const spawnOpts = agyLogFile || sessionEnv
-        ? { ...(agyLogFile ? { logFile: agyLogFile } : {}), ...(sessionEnv ? { env: sessionEnv } : {}) }
+      const spawnOpts = agyLogFile || sessionEnv || machineId
+        ? { ...(agyLogFile ? { logFile: agyLogFile } : {}), ...(sessionEnv ? { env: sessionEnv } : {}), ...(machineId ? { machineId, session } : {}) }
         : undefined
       const connection = await this.spawn(provider, session.cwd, {
         onNotification: (method, params) => this.notification(session, runtime, method, params),
@@ -1883,7 +1841,7 @@ export class Workbench {
         ...(Array.isArray(additionalDirectories) ? additionalDirectories : []),
       ]
       const validExtraDirs = session.capabilities.sessionCapabilities?.additionalDirectories
-        ? await this.resolveAdditionalDirectories(rawExtraDirs, session.cwd)
+        ? await this.resolveAdditionalDirectories(rawExtraDirs, session.cwd, { machineId })
         : []
       const isResuming = Boolean(session.remoteId)
       const rawHostBridge = isResuming && typeof session.frozenHostBridgePrompt === 'string'
@@ -1925,7 +1883,7 @@ export class Workbench {
           }
         : null
       const hasGrokMeta = Boolean(grokMeta && Object.keys(grokMeta).length > 0)
-      const injectedMcp = typeof this.mcpServersFor === 'function' ? (this.mcpServersFor(session, runtime.adapter) ?? []) : []
+      const injectedMcp = typeof this.mcpServersFor === 'function' ? (this.mcpServersFor(session, runtime.adapter, { reverseMcp: connection.reverseMcp }) ?? []) : []
       const baseParams = { cwd: session.cwd, mcpServers: injectedMcp, ...(session.remoteId ? { sessionId: session.remoteId } : {}) }
       const plainBaseParams = injectedMcp.length ? { ...baseParams, mcpServers: [] } : baseParams
       const withExtensions = base => ({
@@ -2940,31 +2898,18 @@ export class Workbench {
     if (typeof filePath !== 'string' || !isAbsolute(filePath)) {
       return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: false }
     }
-    let handle = null
-    try {
-      handle = await openFile(filePath, 'r')
-      const info = await handle.stat()
-      const size = Number.isFinite(info?.size) && info.size > 0 ? info.size : 0
-      if (size === 0) {
-        return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: true }
-      }
-      const start = Math.max(0, size - MAX_TASK_OUTPUT_CHARS)
-      const length = size - start
-      const buf = Buffer.allocUnsafe(length)
-      const { bytesRead } = await handle.read(buf, 0, length, start)
-      const text = buf.toString('utf8', 0, bytesRead)
-      const truncated = start > 0
-      if (this.isCurrent(session, runtime) && runtime.backgroundTasks?.get(itemId) === entry) {
-        entry.output = text
-        entry.outputTruncated = truncated
-        entry.lastActivityAt = Date.now()
-      }
-      return { output: text, outputTruncated: truncated, liveFile: true }
-    } catch {
-      return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: false }
-    } finally {
-      if (handle) try { await handle.close() } catch {}
+    const machineId = normalizeMachineId(session.machineId ?? session.native?.machineId)
+    const readRes = machineId
+      ? await readRemoteFileTail(this.getDaemonRegistry(), machineId, filePath, { maxChars: MAX_TASK_OUTPUT_CHARS })
+      : await readLocalFileTail(filePath, MAX_TASK_OUTPUT_CHARS)
+    if (!readRes || !readRes.liveFile) return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: false }
+    if (!readRes.output) return { output: entry.output || '', outputTruncated: Boolean(entry.outputTruncated), liveFile: true }
+    if (this.isCurrent(session, runtime) && runtime.backgroundTasks?.get(itemId) === entry) {
+      entry.output = readRes.output
+      entry.outputTruncated = readRes.outputTruncated
+      entry.lastActivityAt = Date.now()
     }
+    return readRes
   }
 
   trackAsyncWakeup(session, runtime, update) {
@@ -3576,7 +3521,7 @@ export class Workbench {
         if (runtime.connection && !runtime.connection.closed && session.remoteId) {
           await this.closeRemoteSession(runtime.connection, session.capabilities, session.remoteId)
         }
-        await runtime.connection?.stop()
+        await runtime.connection?.stop(reason)
         await this.transition(session, 'disconnected', { reason })
       } catch (error) {
         session.lastError = `Disconnect cleanup failed: ${formatErrorMessage(error, 'unknown error')}`

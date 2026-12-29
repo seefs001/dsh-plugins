@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isRemoteMachineId, probeRemoteEngines } from './daemon-acp.js'
 
 export const PROVIDER_TEMPLATES = [
   { id: 'grok-build', label: 'Grok Build', bin: 'grok', args: ['agent', 'stdio'], defaultProvider: true },
@@ -54,4 +55,48 @@ export function defaultProviders(options) {
   return resolveProviderTemplates(options)
     .filter(template => template.defaultProvider)
     .map(({ id, label, command, args }) => ({ id, label, command, args, models: [] }))
+}
+
+export async function resolveRemoteProviderTemplates(source, machineId, options = {}) {
+  if (!isRemoteMachineId(machineId)) {
+    return {
+      machineId: 'local',
+      remote: false,
+      machine: null,
+      templates: resolveProviderTemplates(options),
+    }
+  }
+  const probe = await probeRemoteEngines(source, machineId, options)
+  const byId = new Map(probe.engines.map(engine => [engine.id, engine]))
+  const templates = PROVIDER_TEMPLATES.map(template => {
+    const remote = byId.get(template.id)
+    return {
+      id: template.id,
+      label: remote?.label ?? template.label,
+      bin: remote?.bin ?? template.bin,
+      command: remote?.command ?? template.bin,
+      args: remote?.args?.length ? [...remote.args] : [...template.args],
+      defaultProvider: template.defaultProvider,
+      available: remote ? Boolean(remote.available) : false,
+      version: remote?.version ?? null,
+      machineId: probe.machineId,
+      remote: true,
+    }
+  })
+  for (const engine of probe.engines) {
+    if (templates.some(t => t.id === engine.id)) continue
+    templates.push({
+      id: engine.id,
+      label: engine.label,
+      bin: engine.bin,
+      command: engine.command,
+      args: [...engine.args],
+      defaultProvider: false,
+      available: Boolean(engine.available),
+      version: engine.version ?? null,
+      machineId: probe.machineId,
+      remote: true,
+    })
+  }
+  return { ...probe, templates }
 }
