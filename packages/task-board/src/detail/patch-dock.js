@@ -269,7 +269,7 @@ export function PatchDockPane({
   }, [targetKey, targetKind, liveMode, reloadSeq, sessionId, projectCwd, identifier])
 
   const wrapTip = (label, node) => (Tooltip
-    ? h(Tooltip, { content: label, side: 'bottom' }, node)
+    ? h(Tooltip, { label, side: 'bottom', portal: true }, node)
     : node)
 
   const handleRefresh = () => {

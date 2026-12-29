@@ -3541,14 +3541,15 @@ window.__ModuleLoader__.load({
         return () => { for (const off of offs) off() }
       }
       function EmbeddedConversation({ sessionId, view, useSession, useConversation, renderFactorySlot }) {
-        const session = useSession(v => v)
-        const conversation = useConversation(v => v)
-        const active = (conversation?.activeTargets?.size ?? 0) > 0
-          || (!session?.blank && !session?.awaitingFirstTurn)
-          || Boolean(session?.running)
-        const settling = !active && !session?.promptAttempted && session?.openState === 'loading'
-        const hero = !active && !session?.promptAttempted && session?.openState === 'open'
-        const phase = settling ? 'settling' : hero ? 'hero' : 'active'
+        const hasActiveTargets = useConversation(v => (v?.activeTargets?.size ?? 0) > 0)
+        const phase = useSession(v => {
+          const active = hasActiveTargets || (!v?.blank && !v?.awaitingFirstTurn) || Boolean(v?.running)
+          if (active) return 'active'
+          if (!v?.promptAttempted && v?.openState === 'loading') return 'settling'
+          if (!v?.promptAttempted && v?.openState === 'open') return 'hero'
+          return 'active'
+        })
+        const hero = phase === 'hero'
         React.useEffect(() => {
           if (sessionId && view) ctx.get('uiConversation')?.binding?.(sessionId)?.activate?.(view)
         }, [sessionId, view])
@@ -10382,7 +10383,9 @@ window.__ModuleLoader__.load({
                 window.open(item.ref, '_blank', 'noopener,noreferrer')
               }
             } else {
-              void copyToClipboard(item.ref).then(() => showToast(t('linkCopiedPath')))
+              void copyToClipboard(item.ref).then(ok => {
+                if (ok) showToast(t('linkCopiedPath'))
+              })
             }
             return
           }
@@ -14797,6 +14800,10 @@ window.__ModuleLoader__.load({
         const [deleteTaskTarget, setDeleteTaskTarget] = React.useState(null)
         const [pendingDrop, setPendingDrop] = React.useState(null)
         const [dropBusy, setDropBusy] = React.useState(false)
+        const [dropAck, setDropAck] = React.useState(false)
+        React.useEffect(() => {
+          setDropAck(false)
+        }, [pendingDrop])
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
         const [forceCompleteBusy, setForceCompleteBusy] = React.useState(false)
         const [pendingUnmetDepsStart, setPendingUnmetDepsStart] = React.useState(null)
@@ -18516,10 +18523,13 @@ window.__ModuleLoader__.load({
               title: pendingDrop.title,
               description: pendingDrop.description,
               acknowledgeLabel: t('ackConfirmDrop'),
+              acknowledged: dropAck,
+              onAcknowledgedChange: setDropAck,
               confirmLabel: pendingDrop.confirmLabel,
               cancelLabel: t('cancel'),
-              busy: dropBusy,
-              onCancel: () => { if (!dropBusy) setPendingDrop(null) },
+              closeLabel: t('cancel'),
+              disabled: dropBusy,
+              onCancel: () => { if (!dropBusy) { setDropAck(false); setPendingDrop(null) } },
               onConfirm: async () => {
                 const target = pendingDrop
                 if (!target || dropBusy) return
@@ -18528,6 +18538,7 @@ window.__ModuleLoader__.load({
                   await runMutate(target.op)
                 } finally {
                   setDropBusy(false)
+                  setDropAck(false)
                   setPendingDrop(null)
                 }
               },
@@ -19072,7 +19083,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-chip[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
 .tbp-switch-row{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--tbp-t2);user-select:none}
 .tbp-filter-end{display:inline-flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap}
-.tbp-mobile-cols{display:none;gap:5px;overflow-x:auto;scrollbar-width:none;padding:8px 28px 6px 12px;border-bottom:.5px solid var(--tbp-b1);flex:none;-webkit-mask-image:linear-gradient(to right,black calc(100% - 28px),transparent);mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
+.tbp-mobile-cols{display:none;flex-wrap:wrap;gap:5px;padding:8px 12px 6px;border-bottom:.5px solid var(--tbp-b1);flex:none}
 .tbp-mobile-cols::-webkit-scrollbar{display:none}
 .tbp-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
 .tbp-body::before,.tbp-body::after{content:'';position:absolute;top:0;bottom:0;width:28px;pointer-events:none;z-index:4;opacity:0;transition:opacity .16s ease}

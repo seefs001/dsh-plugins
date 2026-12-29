@@ -53,18 +53,57 @@ export function SmartPasteBanner({
   IconCloseOutlineRegular,
 }) {
   const [safeRight, setSafeRight] = React.useState(18)
+  const bannerRef = React.useRef(null)
   React.useEffect(() => {
-    if (!item || typeof window === 'undefined') return undefined
-    const update = () => setSafeRight(computePasteSafeRight())
-    update()
-    window.addEventListener('resize', update)
-    const mo = typeof MutationObserver !== 'undefined' && document.body
-      ? new MutationObserver(update)
+    if (!item || typeof window === 'undefined' || typeof document === 'undefined') return undefined
+    let raf = 0
+    const sync = () => {
+      raf = 0
+      const next = computePasteSafeRight()
+      setSafeRight(prev => (prev === next ? prev : next))
+    }
+    const schedule = () => {
+      if (!raf) raf = window.requestAnimationFrame(sync)
+    }
+    const frame = bannerRef.current?.closest?.('[data-shell-overlay]')?.parentElement
+      ?? document.querySelector('[data-rightbar-col]')?.parentElement
+      ?? document.querySelector('[data-shell-overlay]')?.parentElement
+      ?? null
+    const panels = Array.from(document.querySelectorAll('[data-rightbar-col], [data-sidebar-right-open], [data-session-panel]'))
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+    if (ro) {
+      if (frame) ro.observe(frame)
+      for (const panel of panels) ro.observe(panel)
+    }
+    const frameMo = typeof MutationObserver === 'function' && frame
+      ? new MutationObserver(schedule)
       : null
-    mo?.observe(document.body, { attributes: true, subtree: true, childList: true, attributeFilter: ['data-sidebar-right-open', 'style', 'class'] })
+    frameMo?.observe(frame, {
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-rightbar-collapsed', 'data-rightbar-fullscreen', 'data-sidebar-right-open', 'style'],
+    })
+    const panelMo = typeof MutationObserver === 'function' && panels.length > 0
+      ? new MutationObserver(schedule)
+      : null
+    if (panelMo) {
+      for (const panel of panels) {
+        panelMo.observe(panel, {
+          attributes: true,
+          attributeFilter: ['data-sidebar-right-open', 'data-session-panel', 'data-session-panel-motion', 'style'],
+        })
+      }
+    }
+    if (frame) frame.addEventListener('transitionend', schedule)
+    window.addEventListener('resize', schedule)
+    sync()
     return () => {
-      window.removeEventListener('resize', update)
-      mo?.disconnect()
+      if (raf) window.cancelAnimationFrame(raf)
+      ro?.disconnect()
+      frameMo?.disconnect()
+      panelMo?.disconnect()
+      if (frame) frame.removeEventListener('transitionend', schedule)
+      window.removeEventListener('resize', schedule)
     }
   }, [item])
   if (!item) return null
@@ -72,7 +111,7 @@ export function SmartPasteBanner({
   const bannerStyle = safeRight > 18
     ? { right: `${safeRight}px`, maxWidth: `min(420px, calc(100vw - ${safeRight + 24}px))` }
     : undefined
-  return h('div', { className: 'tbd-paste-banner', role: 'status', style: bannerStyle },
+  return h('div', { ref: bannerRef, className: 'tbd-paste-banner', role: 'status', style: bannerStyle },
     h('span', { className: 'tbd-paste-ico', 'aria-hidden': true },
       IconLinkOutlineRegular ? h(IconLinkOutlineRegular, { size: 13 }) : null),
     h('span', { className: 'tbd-paste-copy' },

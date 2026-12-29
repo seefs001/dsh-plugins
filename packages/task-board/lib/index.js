@@ -4,6 +4,7 @@ import { mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'n
 import { homedir, tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { gzipSync } from 'node:zlib'
 import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir, writeFileAtomic } from './dsh-fs.js'
 import { createBoardFsStore } from './fs-store.js'
 import { generateTaskTitle, generateTasksFromSession } from './generator.js'
@@ -215,13 +216,25 @@ function deepFreeze(value) {
   return value
 }
 
-function sendJson(res, status, payload, headers = {}) {
+function sendJson(res, status, payload, headers = {}, req = null) {
   if (res.writableEnded || res.destroyed) return
+  const body = JSON.stringify(payload)
+  const reqHeaders = req?.headers ?? res?.req?.headers
+  const acceptEncoding = typeof reqHeaders?.['accept-encoding'] === 'string' ? reqHeaders['accept-encoding'] : ''
   res.statusCode = status
   res.setHeader('content-type', 'application/json; charset=utf-8')
   res.setHeader('cache-control', 'no-store')
   for (const [k, v] of Object.entries(headers)) res.setHeader(k, v)
-  res.end(JSON.stringify(payload))
+  if (body.length >= 4096 && /\bgzip\b/i.test(acceptEncoding)) {
+    try {
+      const compressed = gzipSync(Buffer.from(body, 'utf8'), { level: 1 })
+      res.setHeader('content-encoding', 'gzip')
+      res.setHeader('vary', 'Accept-Encoding')
+      res.end(compressed)
+      return
+    } catch {}
+  }
+  res.end(body)
 }
 
 function requireOwner(res, peer) {
@@ -1294,6 +1307,7 @@ export function apply(ctx) {
   let tail = Promise.resolve()
   let latestState = null
   const injectedBySession = new Map()
+  const pendingPreStepCommits = new Map()
   const pendingMidTurnSync = new Map()
   const mentionCache = new Map()
   const dispatchedMeta = new Map()
@@ -1650,6 +1664,7 @@ export function apply(ctx) {
     unregisterMount?.()
     unregisterMount = null
     injectedBySession.clear()
+    pendingPreStepCommits.clear()
     pendingMidTurnSync.clear()
     mentionCache.clear()
     emittedUnblockKeys.clear()
@@ -1855,8 +1870,11 @@ export function apply(ctx) {
         onSkipOrFail?.()
         return
       }
-      if (endSeq !== undefined && currentLive.session?.seq !== endSeq) return
       if (currentLive.status === 'running' || hasPendingInbox(currentLive)) return
+      if (endSeq !== undefined && currentLive.session?.seq !== endSeq) {
+        onSkipOrFail?.()
+        return
+      }
       const curState = latestState
       if (!curState) {
         onSkipOrFail?.()
@@ -2111,6 +2129,7 @@ export function apply(ctx) {
     for (const sid of sessionIds) {
       pendingMidTurnSync.delete(sid)
       injectedBySession.delete(sid)
+      pendingPreStepCommits.delete(sid)
       dispatchedMeta.delete(sid)
     }
   })
@@ -2235,14 +2254,28 @@ export function apply(ctx) {
     return ''
   }
 
-  function rememberInjected(sessionId, state, task) {
+  function rememberInjectedFingerprint(sessionId, taskId, fingerprint, meta = {}) {
+    const prev = injectedBySession.get(sessionId)
+    const usedPointers = meta.usedPointers !== undefined ? Boolean(meta.usedPointers) : Boolean(prev?.usedPointers)
+    const replaceGeneration = Number.isFinite(meta.replaceGeneration)
+      ? meta.replaceGeneration
+      : (Number.isFinite(prev?.replaceGeneration) ? prev.replaceGeneration : undefined)
     injectedBySession.delete(sessionId)
-    injectedBySession.set(sessionId, { taskId: task.id, fingerprint: taskContextFingerprint(state, task) })
+    injectedBySession.set(sessionId, {
+      taskId,
+      fingerprint,
+      usedPointers,
+      ...(replaceGeneration !== undefined ? { replaceGeneration } : {}),
+    })
     while (injectedBySession.size > MAX_INJECTED_ENTRIES) {
       const oldest = injectedBySession.keys().next().value
       if (oldest === undefined) break
       injectedBySession.delete(oldest)
     }
+  }
+
+  function rememberInjected(sessionId, state, task) {
+    rememberInjectedFingerprint(sessionId, task.id, taskContextFingerprint(state, task))
   }
 
   ctx.effect(() => ctx.webServer.register({
@@ -2310,7 +2343,7 @@ export function apply(ctx) {
         runtime: runtimeSnap,
         capabilities,
         sessionContext,
-      })
+      }, {}, req)
     },
   }), `task-board: GET ${STATE_PATH}`)
 
@@ -3222,7 +3255,7 @@ export function apply(ctx) {
           runtime: runtimeSnap,
           ...(Object.keys(snapshots).length ? { snapshots, snapshot: Object.values(snapshots)[0] } : {}),
           ...(sessionContext !== undefined ? { sessionContext } : {}),
-        })
+        }, {}, req)
       } catch (error) {
         sendOpError(res, error)
       }
@@ -3270,7 +3303,7 @@ export function apply(ctx) {
       throw new OpError('Cannot start in isolation: worktrees unavailable', 'worktree_error', 409)
     }
 
-    let cwd = projectCwd || (typeof body.cwd === 'string' ? normalizeCwd(body.cwd) || '' : '')
+    let cwd = (typeof body.cwd === 'string' ? normalizeCwd(body.cwd) || '' : '') || projectCwd || ''
     if (!cwd) {
       const fallbackSid = body.sourceSessionId ?? body.sessionId ?? task.primarySessionId ?? task.sessionIds[0]
       if (fallbackSid) {
@@ -3617,7 +3650,7 @@ export function apply(ctx) {
           sentImages: started.sentImages,
           imagesFallback: started.imagesFallback,
           ...(started.baseRef ? { baseRef: started.baseRef } : {}),
-        })
+        }, {}, req)
       } catch (error) {
         sendOpError(res, error, 'start_session_failed')
       }
@@ -3981,6 +4014,7 @@ export function apply(ctx) {
     const activeTask = activeTaskId ? (state.tasks.find(t => t.id === activeTaskId) ?? null) : null
     if (sid && !activeTask) {
       injectedBySession.delete(sid)
+      pendingPreStepCommits.delete(sid)
       pendingMidTurnSync.delete(sid)
     }
 
@@ -3990,7 +4024,28 @@ export function apply(ctx) {
 
     const prevInjected = sid ? injectedBySession.get(sid) : undefined
     const curFingerprint = activeTask ? taskContextFingerprint(state, activeTask) : ''
-    const sameAsLast = Boolean(activeTask && prevInjected && prevInjected.taskId === activeTask.id && prevInjected.fingerprint === curFingerprint)
+    const surface = agent?.session?.surface
+    const curReplaceGen = Number.isFinite(surface?.replaceGeneration) ? surface.replaceGeneration : undefined
+    let stillVisibleOnSurface = true
+    if (prevInjected && surface) {
+      if (curReplaceGen !== undefined && prevInjected.replaceGeneration !== undefined && prevInjected.replaceGeneration !== curReplaceGen) {
+        stillVisibleOnSurface = false
+      } else if (typeof agent?.session?.deriveMessages === 'function') {
+        try {
+          const visible = agent.session.deriveMessages()
+          if (Array.isArray(visible)) {
+            stillVisibleOnSurface = visible.some(m => m?.source?.kind === SOURCE_KIND)
+          }
+        } catch {}
+      }
+    }
+    const sameAsLast = Boolean(
+      activeTask
+      && prevInjected
+      && stillVisibleOnSurface
+      && prevInjected.taskId === activeTask.id
+      && prevInjected.fingerprint === curFingerprint,
+    )
     const shouldInjectActive = Boolean(activeTask && (!sameAsLast || mustWarnStale))
 
     const projectKeys = state.projects.map(p => p.key)
@@ -4018,6 +4073,7 @@ export function apply(ctx) {
       activeTask: shouldInjectActive ? activeTask : null,
       mentionedTasks,
       tasksDir: fsStore.tasksDir,
+      compact: Boolean(prevInjected?.usedPointers),
     })
 
     let text = baseText
@@ -4025,16 +4081,8 @@ export function apply(ctx) {
       const taskFilePath = join(fsStore.tasksDir, `${staleInfo.identifier}.md`)
       const warningLine = `! [${staleInfo.identifier}] Spec updated (specRev @${staleInfo.boundSpecRev} -> @${staleInfo.publishedSpecRev}). Read ${taskFilePath} to sync latest requirements before editing code.`
       text = baseText ? `${warningLine}\n\n${baseText}` : warningLine
-      if (mustWarnStale) {
-        await runOp({ action: 'mark_stale_warned', sessionId: sid }, {}, { flushRuntime: true }).catch(() => {})
-      }
     }
     if (!text) return decision
-
-    if (shouldInjectActive && sid && activeTask) {
-      rememberInjected(sid, state, activeTask)
-      pendingMidTurnSync.delete(sid)
-    }
 
     const injectedMessage = deepFreeze({
       id: randomUUID(),
@@ -4046,9 +4094,67 @@ export function apply(ctx) {
         sections: [{ name: 'task-board', text }],
       },
     })
+
+    const usedPointers = Boolean(baseText && baseText.startsWith('<dsh-task-pointers'))
+    const deferUntilCommit = decision.kind === 'enter' || Boolean(agent?.session?.surface)
+    if (sid && ((isStaleActive && mustWarnStale) || (shouldInjectActive && activeTask))) {
+      if (deferUntilCommit) {
+        pendingPreStepCommits.delete(sid)
+        pendingPreStepCommits.set(sid, {
+          messageId: injectedMessage.id,
+          markStaleWarned: Boolean(isStaleActive && mustWarnStale),
+          remember: shouldInjectActive && activeTask
+            ? { taskId: activeTask.id, fingerprint: curFingerprint, usedPointers, replaceGeneration: curReplaceGen }
+            : null,
+        })
+        while (pendingPreStepCommits.size > MAX_INJECTED_ENTRIES) {
+          const oldest = pendingPreStepCommits.keys().next().value
+          if (oldest === undefined) break
+          pendingPreStepCommits.delete(oldest)
+        }
+      } else {
+        if (isStaleActive && mustWarnStale) {
+          await runOp({ action: 'mark_stale_warned', sessionId: sid }, {}, { flushRuntime: true }).catch(() => {})
+        }
+        if (shouldInjectActive && activeTask) {
+          rememberInjectedFingerprint(sid, activeTask.id, curFingerprint, { usedPointers, replaceGeneration: curReplaceGen })
+          pendingMidTurnSync.delete(sid)
+        }
+      }
+    }
+
     return {
       ...decision,
       messages: [...decision.messages, injectedMessage],
+    }
+  })
+
+  ctx.on?.('session/event', (session, event) => {
+    const sid = session?.id ?? ''
+    if (!sid) return
+    const type = event?.type
+    if (type === 'compaction/summary') {
+      injectedBySession.delete(sid)
+      pendingPreStepCommits.delete(sid)
+      return
+    }
+    if (type === 'user/message' && event?.data?.source?.kind === SOURCE_KIND) {
+      const pending = pendingPreStepCommits.get(sid)
+      if (!pending) return
+      if (pending.messageId && event.data?.id && pending.messageId !== event.data.id) return
+      pendingPreStepCommits.delete(sid)
+      if (pending.remember) {
+        rememberInjectedFingerprint(sid, pending.remember.taskId, pending.remember.fingerprint, {
+          usedPointers: pending.remember.usedPointers,
+          replaceGeneration: Number.isFinite(session?.surface?.replaceGeneration)
+            ? session.surface.replaceGeneration
+            : pending.remember.replaceGeneration,
+        })
+        pendingMidTurnSync.delete(sid)
+      }
+      if (pending.markStaleWarned) {
+        void runOp({ action: 'mark_stale_warned', sessionId: sid }, {}, { flushRuntime: true }).catch(() => {})
+      }
     }
   })
 

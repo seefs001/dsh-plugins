@@ -324,10 +324,10 @@ export function createRuntimeTracker(ctx, options = {}) {
       for (const sid of allIds) {
         if (!sid) continue
         const cached = entries.get(sid)
-        const updatedAt = Number.isFinite(cached?.updatedAt) ? cached.updatedAt : now
+        const cachedUpdatedAt = Number.isFinite(cached?.updatedAt) ? cached.updatedAt : undefined
         const att = bus.getAttention(sid)
         if (att) {
-          const attUpdatedAt = Number.isFinite(att.updatedAt) ? att.updatedAt : updatedAt
+          const attUpdatedAt = Number.isFinite(att.updatedAt) ? att.updatedAt : (cachedUpdatedAt ?? now)
           const diag = bus.getDiagnostics(sid)
           out[sid] = {
             state: 'needs_attention',
@@ -340,8 +340,8 @@ export function createRuntimeTracker(ctx, options = {}) {
         }
         const live = agents?.get?.(sid)
         if (isRunning(sid, live)) {
-          const startedAt = resolveRunningSince(sid, cached?.startedAt ?? cached?.updatedAt ?? now)
-          out[sid] = { state: 'running', startedAt, updatedAt }
+          const startedAt = resolveRunningSince(sid, cached?.startedAt ?? cachedUpdatedAt ?? now)
+          out[sid] = { state: 'running', startedAt, updatedAt: cachedUpdatedAt ?? now }
           continue
         }
         runningSince.delete(sid)
@@ -353,10 +353,10 @@ export function createRuntimeTracker(ctx, options = {}) {
             ...(cached.reason ? { reason: cached.reason } : {}),
             ...(cached.detail ? { detail: cached.detail } : {}),
             ...(diag ? { diagnostics: { phase: diag.phase, toolCallsCount: diag.toolCallsCount } } : {}),
-            updatedAt,
+            ...(cachedUpdatedAt !== undefined ? { updatedAt: cachedUpdatedAt } : {}),
           }
         } else {
-          out[sid] = { state: 'idle', updatedAt }
+          out[sid] = { state: 'idle' }
         }
       }
       return out

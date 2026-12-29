@@ -1219,6 +1219,8 @@ function taskCoreEqual(a, b) {
     && a.primarySessionId === b.primarySessionId
     && a.specRev === b.specRev
     && a.publishedSpecRev === b.publishedSpecRev
+    && (a.publishedTitle ?? null) === (b.publishedTitle ?? null)
+    && (a.publishedDescription ?? null) === (b.publishedDescription ?? null)
     && a.version === b.version
     && a.createdAt === b.createdAt
     && a.updatedAt === b.updatedAt
@@ -1226,6 +1228,7 @@ function taskCoreEqual(a, b) {
     && JSON.stringify(a.labelIds) === JSON.stringify(b.labelIds)
     && JSON.stringify(a.dependsOn ?? []) === JSON.stringify(b.dependsOn ?? [])
     && JSON.stringify(a.sessionIds) === JSON.stringify(b.sessionIds)
+    && JSON.stringify(a.sessionTitles ?? null) === JSON.stringify(b.sessionTitles ?? null)
     && JSON.stringify(a.links) === JSON.stringify(b.links)
     && JSON.stringify(a.evidences ?? []) === JSON.stringify(b.evidences ?? [])
 }
@@ -3726,16 +3729,20 @@ export function createBoardFsStore({
     const paths = opts.notesPath ? [...pending, opts.notesPath] : pending
     const plan = diskPlan(current, next, paths, opts.skipDiskSync)
     if (!plan.size) return domain.global.set(next)
-    const pendingDiskSync = { rev: next.rev, paths: [...plan.keys()] }
-    await domain.global.set({ ...next, pendingDiskSync })
     try {
       await applyDiskPlan(plan)
-      await domain.global.set(next)
     } catch (error) {
+      const pendingDiskSync = { rev: next.rev, paths: [...plan.keys()] }
+      try {
+        await domain.global.set({ ...next, pendingDiskSync })
+      } catch (saveErr) {
+        logger?.warn?.(`task-board: failed to record pending disk sync at rev ${next.rev}: ${saveErr?.message ?? saveErr}`)
+      }
       logger?.warn?.(`task-board: disk sync pending at rev ${next.rev}: ${error?.message ?? error}`)
       throw new OpError(`Board revision ${next.rev} saved, file sync pending. Reload before retrying.`,
         'disk_sync_pending', 503, { rev: next.rev })
     }
+    await domain.global.set(next)
   }
 
   const restoreTarget = async (state, validation, live) => {
@@ -4000,8 +4007,10 @@ export function createBoardFsStore({
       if (conflictErr) return conflictErr
       recordAcceptedEcho()
       await clearErrorSidecar(targetPath)
+      await unlink(conflictSidecarPathOf(targetPath)).catch(() => {})
       if (input?.path && input.path !== targetPath) {
         await clearErrorSidecar(input.path)
+        await unlink(conflictSidecarPathOf(input.path)).catch(() => {})
       }
       return { ok: true, receipt }
     }
@@ -4573,7 +4582,7 @@ export function createBoardFsStore({
             createdAt: Number.isFinite(obj.ts) ? obj.ts : (Number.isFinite(obj.createdAt) ? obj.createdAt : Date.now()),
           })
         }
-        notesByIdent.set(ident, parsedNotes.slice(0, MAX_NOTES_PER_TASK))
+        notesByIdent.set(ident, parsedNotes.slice(-MAX_NOTES_PER_TASK))
       } catch (error) {
         await diagnose(join(tDir, entry.name), error)
         notesByIdent.set(ident, previousByIdent.get(ident)?.notes ?? [])
@@ -4602,11 +4611,12 @@ export function createBoardFsStore({
           .filter(Boolean)
         const previous = previousById.get(d.uid)
         const publishedSpecRev = Number.isInteger(d.publishedSpecRev) && d.publishedSpecRev >= 1 ? d.publishedSpecRev : 1
-        const baseline = previous?.publishedSpecRev === publishedSpecRev && typeof previous.publishedDescription === 'string'
-          ? previous : d
+        const baseline = typeof d.publishedDescription === 'string'
+          ? d
+          : (previous?.publishedSpecRev === publishedSpecRev && typeof previous.publishedDescription === 'string' ? previous : d)
         const hasDraft = d.specRev > publishedSpecRev
         tasks.push({
-          sessionTitles: previous?.sessionTitles ?? d.sessionTitles,
+          sessionTitles: d.sessionTitles ?? previous?.sessionTitles,
           ...(hasDraft ? { publishedTitle: baseline.publishedTitle, publishedDescription: baseline.publishedDescription }
             : { publishedTitle: d.title, publishedDescription: doc.body }),
           id: typeof d.uid === 'string' && d.uid.trim() ? d.uid.trim() : makeId('tsk'),

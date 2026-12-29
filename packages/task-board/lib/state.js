@@ -1144,18 +1144,18 @@ export function normalizeState(raw) {
     const primarySessionId = isId(item.primarySessionId) && sessionIds.includes(item.primarySessionId)
       ? item.primarySessionId
       : (sessionIds[0] ?? null)
-    const notes = []
+    const rawNotes = []
     for (const note of Array.isArray(item.notes) ? item.notes : []) {
       if (!isRecord(note) || !isId(note.id) || typeof note.body !== 'string' || !note.body.trim()) continue
-      notes.push({
+      rawNotes.push({
         id: note.id,
         author: note.author === 'agent' ? 'agent' : 'user',
         sessionId: isId(note.sessionId) ? note.sessionId : null,
         body: clampBytes(note.body.trim(), MAX_NOTE_BYTES),
         createdAt: Number.isFinite(note.createdAt) ? note.createdAt : Date.now(),
       })
-      if (notes.length >= MAX_NOTES_PER_TASK) break
     }
+    const notes = rawNotes.length > MAX_NOTES_PER_TASK ? rawNotes.slice(-MAX_NOTES_PER_TASK) : rawNotes
     const createdAt = Number.isFinite(item.createdAt) ? item.createdAt : Date.now()
     const updatedAt = Number.isFinite(item.updatedAt) ? item.updatedAt : createdAt
     const completedAt = Number.isFinite(item.completedAt) ? item.completedAt : null
@@ -3695,7 +3695,7 @@ export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir
     rows.push(formatLine('mentioned-task', task))
   }
   if (rows.length === 0) return null
-  return `<dsh-task-pointers rev="${escapeXmlAttr(state.rev)}">\n${rows.join('\n')}\n</dsh-task-pointers>`
+  return `<dsh-task-pointers>\n${rows.join('\n')}\n</dsh-task-pointers>`
 }
 
 export function formatMidTurnBindSyncNotice(state, task, { tasksDir = null, mode = 'bound' } = {}) {
