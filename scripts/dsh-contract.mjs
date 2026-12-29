@@ -13,9 +13,7 @@ export const DOCKKIT_MODULE = '@deepseek-ai/dsh-client-ui-dockkit'
 export const VIRTUAL_MODULE = '@tanstack/react-virtual'
 export const PRIMITIVE_META_PROPS = new Set(['__esModule', 'default', 'then', 'prototype', 'toJSON'])
 export const DEFAULT_CLIENT_MAX_BYTES = 64 * 1024
-export const CLIENT_SIZE_BUDGETS = {
-  'acp-workbench': 360 * 1024,
-}
+export const CLIENT_SIZE_BUDGETS = {}
 export const DEFAULT_CLIENT_TOTAL_MAX_BYTES = 128 * 1024
 export const CLIENT_TOTAL_SIZE_BUDGETS = {
   'acp-workbench': 460 * 1024,
@@ -34,7 +32,7 @@ export const SOURCE_LINE_BUDGETS = {
   'packages/acp-workbench/lib/native-tools.js': 1774,
   'packages/acp-workbench/lib/native.js': 5434,
   'packages/acp-workbench/lib/pi-rpc.js': 2142,
-  'packages/acp-workbench/src/client.js': 6003,
+  'packages/acp-workbench/src/client.js': 1970,
   'packages/annotations/src/client.js': 1860,
   'packages/cheat-sheet/src/client.js': 1690,
   'packages/chief-of-staff/lib/extensions.js': 2074,

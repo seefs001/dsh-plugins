@@ -4,532 +4,47 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, CodeBlock, DiffBlock, DisclosureRow, Input, InspectButton, JsonBlock, MarkdownText, Menu, Modal, PathLabel, ReadBlock, RiskConfirmation, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText,
-      IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconPlanOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
-      IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconInfoOutlineRegular,
-      IconWarningTriangleOutlineRegular,
-      PermissionIconAutoReviewMedium, PermissionIconAutoReviewRegular, PermissionIconFullAccessMedium, PermissionIconFullAccessRegular, PermissionIconReadOnlyMedium, PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteMedium, PermissionIconWorkspaceWriteRegular,
+      Button, DisclosureRow, JsonBlock, Menu, Modal, RiskConfirmation, Tooltip,
+      IconChevronDownOutlineRegular, IconClockOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
-    const ArchiveGlyph = IconArchiveOutlineRegular ?? function ArchiveFallback({ size = 14 }) {
-      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, 'aria-hidden': true },
-        h('rect', { x: 2, y: 3, width: 12, height: 3, rx: 1 }),
-        h('path', { d: 'M3 6v6.5A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6M6.5 9h3' }))
-    }
-    const UnarchiveGlyph = IconUnarchiveOutlineRegular ?? function UnarchiveFallback({ size = 14 }) {
-      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, 'aria-hidden': true },
-        h('rect', { x: 2, y: 3, width: 12, height: 3, rx: 1 }),
-        h('path', { d: 'M3 6v6.5A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6M8 12V8.2M6.2 10 8 8.2 9.8 10' }))
-    }
     const NS = 'acp-workbench'
 
     const en = {
-      startWithPort: 'Run with loopback port', confirmPort: 'Assign a free loopback port to PASEO_PORT with HOST=127.0.0.1 and start this command?', watchPort: 'Watch port', unwatchPort: 'Stop watching', portPending: 'Waiting for port', portCheckAgain: 'Retrying port check', portAccepts: 'TCP connection accepted', portRefused: 'TCP connection refused', portTimeout: 'No TCP response', portFailed: 'Port check unavailable', portHint: 'Checks TCP connectivity on the assigned loopback port.',
-      refreshComparison: 'Refresh comparison', commitScope: 'Branch commits', commitStart: 'Commit to review', commitEnd: 'Through commit', chooseCommit: 'Choose a commit', commitOnly: 'Just this commit', rangeSize: '{n} commits', commitHint: 'Shows Git history from the first commit’s parent through the selected commit.', noBranchCommits: 'No commits after this base. Choose an earlier base branch to look further back.', commitTruncated: 'Showing the newest {n} commits.', commitMissing: 'The selected commits no longer form one first-parent range. Choose a commit again.', commitHeadMoved: 'The branch head changed while reading commits. Refresh the comparison.', commitVersion: 'Committed file · {sha}',
-      recordedFile: 'File on disk now', recordedLocation: 'Opens the current file on disk at the recorded line.', reportedHits: 'Go to search results ({n})', moreTargets: 'Show more locations', lineGone: 'Line {n} no longer exists in this file.', fileStart: 'Read from the first line', fileChanged: 'The file changed while reading. Reopen its location to reload.',
-      beforeFile: 'View old side', beforeAt: 'View old {path} at line {n}', beforePatch: 'Old lines in this patch', beforeWhole: 'Deleted text from this patch', beforeHint: 'Captured patch lines with line numbers from the old file.', beforeFull: 'Read full old version', beforeNone: 'This patch has no old text lines.', beforeIndex: 'Old side · Git index', beforeCommit: 'Old side · commit {sha}', beforeSnapshot: 'Read-only Git snapshot.', beforeIndexHint: 'Read-only Git index snapshot.', beforeGap: 'Old lines {from}–{to} are not in the patch.', beforeLimited: 'Exact old commit unavailable; showing captured patch lines only.',
-      reviewFile: 'View file', reviewIndex: 'Staged version (Git index)', reviewDisk: 'Current checkout file', reviewAt: 'View {path} at line {n}', reviewFull: 'Open in Files sidebar', reviewDeleted: 'Deleted in this comparison.', reviewStale: 'This file no longer matches the patch. Refresh the comparison.', reviewPath: 'Cannot locate this file in the reviewed checkout.', reviewEmpty: 'Empty file', reviewPatch: 'Copyable patch', reviewNext: 'Next lines', reviewPrev: 'Previous lines', reviewBack: 'Close file preview', reviewBinary: 'No text lines to navigate.',
-      cliTasks: 'CLI tasks in this trace', cliTaskCount: '{n} launch calls', cliLaunchStatus: 'Launch call: {status}', cliTask: 'CLI task', cliOnly: 'View task', cliAll: 'Full trace', cliCalls: '{n} direct calls', cliProgress: 'Task update', cliInput: 'Task input', cliMedia: '{type} · see raw events', cliPreview: 'Preview {type}', cliNoMedia: 'The recorded content is unavailable.', cliLimit: 'Excerpt only · see raw events', cliScope: 'Direct CLI task activity (read-only).', cliOrigin: 'From {task}', cliMissing: 'Launch not in this trace: {task}', cliConflict: 'Conflicting task IDs',
-      permitRequested: 'Permission requested', permitLive: 'Needs approval', permitAllowed: 'Allowed', permitAutomatic: 'Allowed by preset', permitAutoBypass: 'Bypassed automatically', permitDenied: 'Denied', permitExpired: 'Request expired', permitAnswered: 'Decision recorded',
-      callView: 'Tool call display', compactCalls: 'Overview', detailedCalls: 'Individual calls', exploration: 'Exploration', readCount: 'Reads: {n}', searchCount: 'Searches: {n}', webCount: 'Web: {n}', distinctPaths: 'Distinct read paths: {n}', groupCalls: '{n} calls', 'call.cancelled': 'Cancelled',
-      panel: 'ACP Workbench', panelHint: 'Configure local ACP CLI providers, inspect capabilities, and manage models shown in the DSH picker.',
-      schedules: 'Scheduled agents', schDescription: 'Delivers instructions to a DSH conversation on schedule. Delivery does not wait for completion.', schNew: 'Create schedule', schName: 'Task name', schPrompt: 'Instructions at delivery', schTarget: 'Destination', schExisting: 'An existing conversation (heartbeat)', schOnce: 'Create a conversation on the first delivery', schFresh: 'A fresh conversation at every delivery', schChoose: 'Choose a conversation', schPreset: 'DSH agent preset', schDefault: 'Host default', schRouteHint: 'Existing conversations keep their engine and directory. New ones use the project directory and DSH preset.', schTiming: 'Repeat', schAfter: 'Once, after a delay', schEvery: 'At a fixed interval', schDaily: 'Daily at a local time', schCron: 'Cron in a time zone', schMinutes: 'Minutes', schZone: 'IANA time zone', schTime: 'Local time', schExpr: 'Cron (5 fields)', schConfirm: 'Arm this schedule? Each delivery triggers an agent turn.', schUnknown: 'No confirmation received. Refresh the list before trying again.', schEmpty: 'No tasks target this project.', schRefresh: 'Refresh schedules', schActive: 'Active', schPaused: 'Paused', schEnded: 'Ended', schNext: 'Next delivery', schDelivered: 'Last delivery', schQueued: 'Queued or running', schManage: 'Manage task', schPause: 'Pause', schResume: 'Resume', schRun: 'Deliver now', schRunConfirm: 'Deliver these instructions now?', schIncomplete: 'Enter a title, instructions, a valid time and an available destination.', schMissing: 'This task was removed or changed. Refresh before retrying.', schFloor: 'Can deliver again after', schBusy: 'Delivery is already queued, or the minimum delivery interval has not elapsed.', schCadence: 'Cadence', schHistory: 'Delivery history', schNoHistory: 'No saved deliveries yet.', schMore: 'Earlier deliveries', schPruned: 'Some older deliveries are unavailable.', schDelete: 'Delete task', schDeleteConfirm: 'Delete this task and its delivery history? Messages already delivered remain in their conversations.',
-      termList: 'Session terminals', termRetry: 'Retry terminal list', termScope: 'Terminals retained by DSH for this conversation.', termEmpty: 'No terminal is retained for this conversation.', termAgent: 'Started by agent', termUser: 'Started by user', termAgentControl: 'Agent control', termLost: 'Terminal roster disconnected.', termMissing: 'This terminal cannot be opened in its conversation.',
-      scripts: 'Project scripts', scriptsHint: 'Commands in paseo.json run in the session sandbox. Services using $PASEO_PORT can launch with an assigned loopback port and TCP check.', scriptNone: 'No named scripts in this checkout’s paseo.json.', scriptStart: 'Run', scriptStop: 'Stop process', scriptLog: 'Read output', scriptTerminal: 'Open terminal', scriptConfirm: 'Run this command in a new DSH terminal?', stopScriptConfirm: 'Stop this script and close its terminal?', scriptService: 'Service', scriptTask: 'Script', runHere: 'Owner conversation', scriptUnavailable: 'Terminal no longer retained', scriptExited: 'Exited', scriptStopped: 'Stopped', scriptRunning: 'Running', scriptStarting: 'Starting', scriptFailed: 'Failed', scriptOwner: 'Under manual control', noOutput: 'No output retained', scriptRefresh: 'Refresh scripts', scriptLoading: 'Reading scripts…', scriptExit: 'Exit code',
-      projects: 'Projects', addProject: 'Add directory', chooseProject: 'Workspace', agents: 'Conversations', newAgent: 'New agent', local: 'Project directory', worktree: 'Isolated worktree', checkout: 'Isolation', branchName: 'New branch (optional)', baseRef: 'Start from (default: HEAD)', agentName: 'Conversation title (optional)', createAgent: 'Create and open chat', launchHint: 'Creates a new conversation without sending a message.', noProject: 'Add a project directory to start an agent.', noAgents: 'No conversations here yet.', projectFailed: 'Setup stopped. The conversation was kept.', nativeChat: 'DSH conversation', cliDefault: 'CLI default', projectArchive: 'Archived', profiles: 'Launch profile', customLaunch: 'Custom settings', profileName: 'Profile name', saveProfile: 'Save launch settings', removeProfile: 'Delete profile', removeProfileConfirm: 'Delete this launch profile? Existing conversations are unchanged.', unavailableProfile: 'This profile is unavailable. Check its provider, model and worktree support.', effortChoice: 'Reasoning effort', projectTools: 'Workspace tools', filesTab: 'Files', terminalTab: 'New terminal', changesTab: 'Git changes', archiveChat: 'Archive conversation', archiveChatConfirm: 'Archive this DSH conversation? DSH may reclaim an unused, clean managed worktree.', restoreChat: 'Restore conversation',
-      shareCheckout: 'Start another agent here', shareHeading: 'Agents in this worktree', sharedCheckout: 'Shared worktree', shareOwner: 'Creator', shareCurrent: 'Selected conversation', shareOpen: 'Create and open conversation', shareDismiss: 'Close form', switchShared: 'Switch agent in this worktree', noSharedPeers: 'No other active participants in this checkout.', shareHint: 'Shared worktree: each agent edits the same files with its own conversation, CLI context, and approvals.', shareArchive: 'Archive this conversation? Its shared worktree belongs to another conversation and will remain intact.', sharePartial: 'This conversation did not finish joining the checkout. Start a new conversation from an active participant.',
-      treeInspect: 'Working directory', treeActual: 'Effective directory', treeSource: 'Source checkout', treeRecorded: 'Recorded branch', treeBase: 'Base commit', treeOwned: 'Created here', treeInherited: 'Inherited reference', treeOther: 'Not the current directory', treeDirectory: 'Directory exists', treeMissing: 'Directory missing', treeIncomplete: 'Directory present without a linked-checkout marker', treeOccupied: 'Occupied by a non-directory or symlink', treeEmpty: 'No managed worktree creation in this session’s history.', treeScheduled: 'Checking whether the checkout can be reclaimed…', treeRetained: 'DSH kept the checkout.', treeRemoved: 'DSH removed the checkout directory (branch kept).', treeFailed: 'Cleanup failed. A partial directory may remain; inspect it before continuing.', treeNoReceipt: 'No cleanup receipt from this Host session.', treeRestoreFirst: 'Restore the conversation first before rebuilding its worktree.', treeRestore: 'Rebuild missing worktree', treeRestoreAsk: 'Rebuild the missing directory from its recorded branch? If the branch is gone, DSH recreates it at the base commit. Uncommitted changes cannot be recovered.', treeRebuilt: 'Restored the checkout from its existing branch.', treeRecreated: 'Original branch was gone; recreated at the base commit.', treeBusy: 'Rebuilding the worktree…', treePolicy: 'The conversation must be idle and writable to rebuild its checkout.', treeArchiveRisk: 'Modified or untracked files and active peer sessions prevent reclamation. Git-ignored files are not protected; back them up or enable retain-on-archive first.',
-      projectResults: 'Project review', unseen: 'Awaiting review', reviewed: 'Reviewed', markSeen: 'Mark reviewed', resultHistory: 'All results', resultTurn: 'Turn {n}', previousPage: 'Previous page', nextPage: 'Next page', noResults: 'No results to review.', noAllResults: 'No finished ACP runs in this project yet.', reviewHint: 'Each finished run is listed separately. Opening a card does not mark it reviewed or answer requests.', runTrace: 'Run trace', checkoutDiff: 'Checkout changes', gitScope: 'Compare', uncommitted: 'Working tree vs HEAD', staged: 'Staged', unstaged: 'Unstaged', branchDiff: 'Branch vs base', baseBranch: 'Base branch', autoBase: 'Forge default', findBase: 'Find a branch', checkoutHint: 'Live Git status of this checkout (may include changes from other agents).', diffClean: 'No changes in this comparison.', diffOmitted: '{n} untracked files omitted by Forge.', binaryDiff: 'Binary file', largeDiff: 'File exceeds the diff limit', noHunks: 'No text hunks', moreLines: 'Show more lines', moreFiles: 'Show more files', projectRequests: 'Waiting for your response', checkoutUnavailable: 'Git changes are unavailable.',
-      attention: 'Needs you', working: 'In progress', review: 'Review', recent: 'Recent', history: 'History', all: 'Current',
-      attentionHint: 'Actions here reply directly to the waiting CLI.',
-      recoveryHint: 'Check the last turn before continuing; reconnecting does not resend input.',
-      firstTurn: 'Send your first message in the composer to start. The CLI uses its own tools and file access.', archivedHint: 'This binding is archived. Restore it to continue using its context.',
-      openConversation: 'Open conversation', openRoot: 'Open parent tree', retry: 'Refresh', retryPage: 'Retry loading this page', connectingFeed: 'Connecting…',
-      cliOptions: 'CLI settings', hideOptions: 'Close CLI settings', connectOnly: 'Connect without sending a message',
-      forkHere: 'Continue in a copy', forkHint: 'Copies the CLI’s latest saved history into a new context without modifying the original.', forkSource: 'Copied from CLI history', resumeExisting: 'Continue a CLI session', resumeHere: 'Continue here', closeHistory: 'Hide sessions',
-      previousMessages: 'Previous CLI messages', hidePrevious: 'Hide previous messages', noReplay: 'No earlier messages returned in this page of CLI history.',
-      resumePick: 'Connects to a CLI session in this directory; your next message continues that thread.',
-      firstUse: 'Choose an ACP model in the DSH model picker and send a message. Its activity will appear here.',
-      setup: 'Manage providers', answeredByPreset: 'Full access · automatic', answeredByBypass: 'Bypass permissions · automatic', answeredByUser: 'Human response', bypassModeName: 'Bypass permissions', bypassModeDesc: 'Auto-approve all tool permission requests without asking.',
-      bypassModeConfirmTitle: 'Enable “{mode}”?',
-      bypassModeConfirmDesc: 'External CLI commands and file edits will run without interactive tool-permission prompts.',
-      bypassModeConfirmBody: 'Switching to “{mode}” disables interactive tool-permission approvals for this external CLI. This choice is saved as the provider’s default mode for new sessions and also propagates to spawned subagents.',
-      bypassModeConfirmAction: 'Enable mode',
-      bypassModeConfirmAck: 'I understand external CLI tool calls will run without approval prompts',
-      quietChildren: 'Other subagents ({n})', requestCount: '{n} waiting',
-      scopeOnce: 'Full access auto-approves one-time requests; persistent choices still ask.',
-      tabProviders: 'Providers', tabRecords: 'Activity', live: 'Live', offline: 'Reconnecting…',
-      engine: 'ACP engine',
-      engineHint: 'Pick an ACP model in the normal model picker to use the standard composer, attachments, and Stop button.',
-      delegateHint: 'Delegate across native DSH and ACP CLIs (Grok Build, Antigravity, Claude Code, Pi) in any direction via spawn_agent, list_providers, send_message, list_agents, and read_agent_result.',
-      warning: 'External CLIs run outside the DSH sandbox with their own login, tools, and file access.',
-      connect: 'Connect', reconnect: 'Reconnect', disconnect: 'Disconnect',
-      newContext: 'New external context', newContextConfirm: 'Start a new external context from the next message? DSH history and earlier records are kept.',
-      configuration: 'Configuration', commands: 'CLI commands', directory: 'Directory',
-      noConfig: 'Connect to load the models, modes and options this CLI advertises.',
-      cliCommandGroup: 'CLI · {name}', cliCommandStale: 'Select this CLI command again from the / menu.',
-      model: 'Model', mode: 'Mode', commandPick: 'Command…', commandArgs: 'Arguments', commandRun: 'Run',
-      commandHint: 'Sent to the external CLI as a normal message. Slash commands typed in the composer stay in DSH.',
-      'notice.feed': 'CLI session notices', 'notice.recent': 'Latest 8 off-turn notices on this connection.', 'notice.info': 'Info', 'notice.warning': 'Warning', 'notice.error': 'Error', 'notice.level': 'CLI · {level}', 'notice.turn': 'Received during this prompt', 'notice.connect': 'Received while connecting', 'notice.session': 'Received between prompts', 'notice.fromTask': 'CLI task: {id}', 'notice.unavailable': 'Could not find this notice in the local record.',
-      'compact.late': 'Updated by the CLI after this turn.', 'compact.title': 'CLI context compaction', 'compact.replay': 'Replayed CLI compaction', 'compact.summary': 'Reported summary', 'compact.noSummary': 'No summary in these reports.', 'compact.in_progress': 'Compacting', 'compact.unsettled': 'Last reported in progress', 'compact.completed': 'Compacted', 'compact.failed': 'Compaction failed', 'compact.cancelled': 'Compaction cancelled', 'compact.automatic': 'Automatic', 'compact.manual': 'Manual', 'compact.idle': 'While idle', 'compact.preTokens': 'Before: {n} tokens', 'compact.postTokens': 'After: {n} tokens', 'compact.durationMs': 'Duration: {n} ms', 'compact.attachment': 'Preview attachment · {type}', 'compact.noMedia': 'The recorded attachment is unavailable.',
-      contextRecent: 'CLI context · last report', contextRecorded: 'Reported CLI context', contextReplay: 'Context in replayed history', ctxAt: 'Reported at {time}', ctxScope: 'Context window usage (not billing or quota).', ctxCost: 'Cumulative session cost: {amount} {unit}', ctxTotals: 'CLI token usage', ctxTotalsScope: 'Token usage reported by the CLI at the end of this turn.', ctxTotal: 'Total', ctxInput: 'Input', ctxOutput: 'Output', ctxCacheRead: 'Cache read', ctxCacheWrite: 'Cache write', ctxThought: 'Reasoning', ctxModel: 'Reported model: {model}',
-      ctxEstimate: 'Estimated context', ctxEstimatedUsage: 'Estimated context: {used} / {size} ({percent}%)', ctxReportedUsage: 'Last CLI report: {used} / {size} ({percent}%)',
-      usageContext: 'Context {used} / {size} ({percent}%)', usageCost: 'Cost {amount} {currency}',
-      unknownUsage: 'Not reported by this agent.',
-      children: 'ACP subagents', childrenWaiting: '{n} waiting', childrenRunning: '{n} in progress', childrenReview: '{n} to review', childrenDone: '{n} completed', childrenIdle: '{n} idle', stop: 'Stop', pending: 'Needs you', expand: 'Show trace', collapse: 'Hide trace',
-      'state.starting': 'Connecting', 'state.idle': 'Ready', 'state.running': 'Running', 'state.waiting': 'Needs your response',
-      'state.canceling': 'Stopping', 'state.disconnected': 'Disconnected', 'state.error': 'Error', 'state.preparing': 'Preparing',
-      'state.completed': 'Completed', 'state.interrupted': 'Interrupted', 'state.failed': 'Failed',
-      interruptedByUser: 'Interrupted by user', interruptedByParent: 'Interrupted by parent agent', interruptedByHook: 'Interrupted: {reason}',
-      interruptedDisposed: 'Interrupted · Session closed', interruptedArchived: 'Interrupted · Session archived', interruptedUnloaded: 'Interrupted · Plugin unloaded',
-      trace: '{name} execution', traceTools: '{n} tool calls', traceTool: '1 tool call', traceFiles: '{n} files in diffs', traceFile: '1 file in diffs',
-      replyCollapsed: '{name} reply collapsed', replyLines: '{n} lines', replyImages: '{n} images', collapseReply: 'Collapse result', expandReply: 'Expand result', collapseExcerpt: 'Collapse reply', expandExcerpt: 'Show full excerpt', collapseTrace: 'Collapse trace',
-      handoff: 'DSH context handed off', sameContext: 'Same external context',
-      viewTimeline: 'Timeline', viewRaw: 'Raw events', older: 'Load earlier', loading: 'Loading…',
-      noEvents: 'No execution events yet.', noActivity: 'No tool activity in this turn.',
-      stderr: 'CLI log output', stopReason: 'Turn ended: {reason}', turnError: 'Agent error: {message}', configError: 'Setting refused: {message}',
-      planItems: 'Task checklist', planDocument: 'Plan document', planRemoved: 'Plan removed by CLI', planRecorded: 'Plan reported by the CLI.', planOpenFile: 'View current file', planDone: 'Done', planDoing: 'In progress', planPending: 'Pending', planEmpty: 'No listed steps.', morePlanItems: 'Show more steps',
-      plan: 'Plan', highPriority: 'High', planProgress: '{done} of {total}',
-      'call.read': 'Read file', 'call.search': 'Search', 'call.edit': 'Edit file', 'call.write': 'Write file', writeView: 'Write details', writeInput: 'Requested file content', writePatch: 'Reported patch', writeEmpty: 'The requested content is empty.', 'call.delete': 'Delete', 'call.move': 'Move',
-      'call.execute': 'Terminal', 'call.fetch': 'Web', 'call.think': 'Reasoning', 'call.switch_mode': 'Switch mode',
-      'call.pending': 'Queued', 'call.in_progress': 'Running', 'call.unfinished': 'No final status', 'call.completed': 'Completed', 'call.failed': 'Failed',
-      'patch.launch': 'Launch preview', 'patch.update': 'Patch from a CLI update', 'patch.completed': 'Patch in completion report', 'patch.failed': 'Patch in failure report', 'patch.permission': 'Patch in this permission request', 'patch.recorded': 'Reported patch', patchCurrent: 'Open current file at a reported location', patchFiles: 'Patch files ({n})', patchAll: 'All reported fragments', patchParts: '{n} fragments', patchNoParts: 'No structured text diff for this file.', 'patch.add': 'Add file', 'patch.delete': 'Delete file', 'patch.move': 'Move file', 'patch.updateFile': 'Edit file',
-      webSearch: 'Web search', webPage: 'Fetch page', webFind: 'Find in page', webQuery: 'Reported queries', webAddress: 'Page address', webPattern: 'Find on page', webPrompt: 'Requested extraction', webOffset: 'Starting character offset', webAllow: 'Allowed domains', webDeny: 'Blocked domains', webPreview: 'Request preview', webResponse: 'Tool report', webRaw: 'Raw tool output', webUpdate: 'Update from the tool', webFailure: 'Reported failure', webNoReport: 'No result text accompanied this call.', webMore: 'Show more sources ({n} remaining)', webSourceCount: '{n} reported sources',
-      fileByName: 'Find by name', fileByDirectory: 'Browse folders', dirRoot: 'Checkout root', dirBack: 'Back to folder', dirHint: 'Lists one folder at a time. Dotfiles are hidden; Git-ignored entries are shown.', dirRefresh: 'Refresh folder', dirRestart: 'Reopen current checkout root', dirCount: '{n} visible entries', dirEmpty: 'No visible entries returned.', dirPartial: 'DSH returned only part of this directory.', dirFolder: 'Folder', dirFile: 'File', dirOther: 'Other', dirBytes: '{n} B', dirMore: 'Show more entries', fileRefresh: 'Repeat search',
-      findFile: 'Find a file', fileQuery: 'File name or path', findFileHint: 'Searches this conversation’s current directory, excluding dotfiles and Git-ignored files.', foundFiles: '{n} files returned', fileHitsLimit: 'Result limit reached; narrow the search', fileScanCut: 'Only part of the directory was searched', moreFileHits: 'Show more files', fileHitsBack: 'Back to file results',
-      'batch.archive': 'Archive several conversations', 'batch.restore': 'Restore several conversations', 'batch.confirm': 'Review selected conversations', 'batch.choose': 'Check at least one eligible conversation first.', 'batch.archiveNote': 'Archives selected conversations and removes pins. Active sessions and worktree sessions are skipped.', 'batch.restoreNote': 'Restores selected conversations without opening them or rebuilding worktrees.', 'batch.active': 'Active or awaiting input', 'batch.denied': 'No permission', 'batch.changed': 'Membership or archive state changed; refresh and check again.', 'batch.tree': 'Use the individual archive action to review this worktree.', 'batch.result': 'Results by conversation', 'batch.archived': 'Archived', 'batch.restored': 'Restored', 'batch.skipped': 'Not changed',
-      findAgent: 'Find conversations', findAgentHint: 'Name, project, engine, directory or DSH session ID', hereProjects: 'This project', everyProject: 'All projects', finderScope: 'Search scope', onlyPinned: 'Pinned only', isPinned: 'Pinned', finderCount: '{n} conversations', finderNoMatch: 'No conversations match these filters.', finderReset: 'Clear filters', projectRename: 'Rename project', projectTitle: 'Project name', sameProjectTitle: 'Another project already has this name.', cancelEdit: 'Cancel', agentMenu: 'Actions for conversation {name}', archivedOpen: 'Restore this conversation before opening it.',
-      'call.mcp': 'MCP tool', mcpArgs: 'Arguments', mcpOutput: 'Reported output', mcpContent: 'Display content', mcpStructured: 'Structured result', mcpRequest: 'Request details', mcpDisplayArgs: 'Arguments as displayed by the request', mcpAbsent: 'Raw arguments not provided', mcpTable: 'Records with the same fields', mcpEmpty: 'The tool returned no content blocks.', mcpEmptyDisplay: 'The CLI supplied no display blocks here.', mcpFields: '{n} fields', mcpItems: '{n} items', mcpMore: 'Show more', mcpLess: 'Collapse', mcpSource: 'MCP server',
-      streamReport: 'Reported terminal output', finalReport: 'Output reported by the tool', outputView: 'Command output', outputTail: 'Earlier output omitted; showing the last 32 Ki characters.', outputPartial: 'Unknown packet format: showing the latest report and subsequent explicit deltas.', awaitingExit: 'No terminal exit reported',
-      exitCode: 'Exit {n}', inspectData: 'Technical details', proposed: 'Requested change', imageResult: 'Tool result image',
-      lineNumber: 'Line {n}', linesReturned: '{n} lines returned', pathsReturned: '{n} paths', hitsReturned: '{n} matches · {files} files', noHits: 'No results',
-      'decision.accepted': 'Accepted', 'decision.rejected': 'Rejected', 'decision.cancelled': 'Cancelled', 'decision.skipped': 'Skipped', 'decision.answered': 'Answered',
-      resource: 'Resource', noExit: 'Exit code not reported', noShellOutput: 'No output reported', terminalSignal: 'Signal {signal}', pathMore: '+{n} more',
-      clearField: 'Clear selection', form: 'Question from the CLI', formOptional: 'Optional', formRequired: 'Required', formSubmit: 'Submit answers', formDecline: 'Decline to answer', formPreview: 'Preview option', formHelp: 'Submitted fields are sent to the CLI. Do not enter passwords or tokens.', formMin: 'Minimum: {n}', formMax: 'Maximum: {n}', 'form.accept': 'Answers submitted', 'form.decline': 'Declined to answer', 'form.cancel': 'Dismissed', formWithdrawn: 'Withdrawn by the CLI',
-      permission: 'Permission request', question: 'Question from the agent', 'kind.plan': 'Plan for approval',
-      permitLaunch: 'Inspect original tool call', permitEarlier: 'Snapshot from when the tool call started.', permitEmpty: 'The CLI did not include arguments, file locations or a preview in this request.', permitPast: 'Inspect permission request', permitReadOnly: 'Recorded request · read only', permitUnavailable: 'The matching permission record is unavailable.', permitCallId: 'Call ID', permitCwd: 'CLI directory', permitOptions: 'Choices offered by the CLI', permitScopeOnce: 'This request only', permitScopeRemember: 'May apply to later requests', permitGrant: 'Allow', permitRefuse: 'Deny', permitSelection: 'Recorded decision: {choice}', permitAutoSelection: 'Preset decision: {choice}', permitBypassSelection: 'Bypass decision: {choice}',
-      permanent: 'An “always” choice may be remembered by the CLI for later requests.',
-      approve: 'Approve plan', reject: 'Reject', rejectReason: 'Reason (optional)', answer: 'Submit answers', skip: 'Skip', dismiss: 'Cancel request',
-      'event.interaction': 'Asked: {title}', 'event.expired': 'Request expired',
-      input: 'Input', output: 'Output', terminal: 'Terminal {id}', tool: 'Tool call',
-      user: 'You', assistant: 'Agent', thinking: 'Reasoning', replay: 'History replay',
-      truncated: '… {n} characters in total', copy: 'Copy', copied: 'Copied', wrap: 'Wrap lines', unwrap: 'Do not wrap', code: 'Code',
-      expandLines: 'Show {n} more lines', collapseLines: 'Show less', expandLinesAria: 'Show {n} hidden lines', collapseLinesAria: 'Hide expanded lines',
-      providerList: 'Providers', addProvider: 'New provider', editProvider: 'Edit provider', newProviderTitle: 'New provider',
-      providerTemplates: 'Preset templates', providerTemplatesHint: 'Click a template to prefill command and arguments, then customize as needed.',
-      providerTemplatesEditHint: 'Click a template to apply its default command and arguments while keeping this provider’s ID and name.',
-      templateAdded: 'Added', templateBlank: 'Blank',
-      fieldId: 'ID', fieldLabel: 'Display name', fieldCommand: 'Executable', fieldCommandHint: 'Absolute path or a name on PATH.',
-      fieldArgs: 'Arguments', fieldArgsHint: 'One argument per line, for example acp. Pasting a JSON array also works. Do not put secrets here.',
-      save: 'Save', saved: 'Saved', remove: 'Remove', removeConfirm: 'Remove the configuration for “{label}”? Its records are kept.',
-      argsInvalid: 'Enter one argument per line, or paste a JSON array of strings.',
-      providerHint: 'Sign in with the CLI in a terminal first. Changes take effect on the next connection.',
-      check: 'Check this provider', checkHint: 'Checks this provider in this directory to inspect its capabilities.',
-      cwd: 'Working directory', cwdPlaceholder: '/absolute/path/to/project',
-      diagnose: 'Check capabilities', discover: 'Find CLI sessions', capabilities: 'Capabilities', agent: 'Agent', protocol: 'Protocol',
-      refreshModels: 'Refresh models', modelsHint: 'Reads candidate models via an empty ACP session without changing your current selection.',
-      modelsLoaded: '{n} candidate models found.', modelPickerHint: 'Choose this conversation’s model in the normal DSH model picker.',
-      visibleModels: 'Models in the picker', modelSelectionHint: 'All discovered models appear in the DSH model picker by default. Uncheck models you want to hide, then save.',
-      saveModels: 'Save model visibility', modelsSaved: 'Model picker updated.', noModels: 'Refresh models to load the choices.',
-      modelInfoHint: 'Models appear in the DSH model picker with CLI-reported metadata, reasoning levels, context sizes, and fast mode.',
-      modelSearch: 'Search models by name, ID, or description…', showAllModels: 'Show all', hideAllModels: 'Hide all',
-      modelCountShown: '{shown} / {total} visible', modelFast: 'Fast', modelUltracode: 'Ultracode', modelContextOptions: '{values}',
-      fast: 'Fast', context: 'Context', draftOptionHint: 'Selected options apply automatically on the next message.',
-      providerConfig: 'CLI config', hideConfig: 'Hide config', closeDiag: 'Close',
-      modesLabel: 'Modes', filterAll: 'All', filterVisible: 'Visible', filterHidden: 'Hidden',
-      filterThinking: 'Thinking', filterFast: 'Fast', filterUltracode: 'Ultracode', filterMultiCtx: 'Multi-context',
-      unsavedChanges: '{n} unsaved changes', revertChanges: 'Revert', saveChanges: 'Save changes',
-      activeConnected: '{n} active', activeWorking: '{n} running', activeWaiting: '{n} waiting',
-      noModelsYet: 'No models loaded for this provider yet.', fetchModelsNow: 'Fetch models from CLI',
-      noMatchingModels: 'No models match the current search or filter.', resetFilters: 'Reset filters',
-      probeDirLabel: 'Test in folder (optional)', probeDirHint: 'Folder used when refreshing models or checking this CLI. Defaults to your active workspace or home folder.',
-      modelsBadgeCount: '{shown}/{total} models', modelsNotFetched: 'Not fetched', cancelNew: 'Cancel',
-      modelContext: 'Context: {n} tokens', modelOutput: 'Output limit: {n} tokens', modelInput: 'Input: {types}',
-      modelEfforts: 'Reasoning: {levels}', modelInfoUnknown: 'No model details advertised', modalityText: 'text', modalityImage: 'image',
-      supported: 'Advertised', unsupported: 'Not supported', unreported: 'Not reported', authMethods: 'Sign-in methods', rawResult: 'Raw result', none: 'None advertised',
-      tierLabel: 'Plan tier', authLabel: 'Account', authSignedIn: 'Signed in', authSignedOut: 'Signed out', authUnknown: 'Not checked',
-      authMethodLabel: 'Auth method', authSignIn: 'Authenticate', authSigningIn: 'Authenticating…', authSignOut: 'Sign out', authSigningOut: 'Signing out…',
-      authSignOutConfirm: 'Sign out of {label}? Active sessions must be disconnected first.',
-      authSignedInDone: 'Authenticated via {method}.', authSignedOutDone: 'Signed out of {label}.',
-      fieldExtraDirs: 'Additional workspace directories (optional)',
-      fieldExtraDirsHint: 'One absolute path per line. Sent when the CLI supports additional workspace directories (e.g. Antigravity).',
-      fieldExtraDirsPlaceholder: '/path/to/another-repo',
-      extraDirsInvalid: 'Each additional directory must be an absolute path.',
-      fieldExcludedMcp: 'Excluded DSH MCP servers (optional)',
-      fieldExcludedMcpHint: 'Checked servers are not forwarded to this CLI (e.g. nowledge_mem if the CLI already mounts it natively).',
-      fieldExcludedMcpPlaceholder: 'Other server name', excludedMcpAdd: 'Add', advancedOptions: 'Advanced',
-      excludedMcpInvalid: 'Excluded MCP server names may only contain letters, digits, hyphens, and underscores.',
-      fieldSystemAppend: 'Appended system instructions (optional)',
-      fieldSystemAppendHint: 'Sent via the CLI’s system-instruction extension when supported (applies to new and resumed sessions).',
-      fieldSystemAppendPlaceholder: 'Extra project conventions or guardrails…',
-      subHeading: 'Subscription & usage', refreshUsage: 'Refresh usage', refreshingUsage: 'Refreshing…', usageUpdated: 'Subscription and usage updated.', usageUpdatedAt: 'Updated {time}', usageOpenDashboard: 'Usage dashboard ↗',
-      quotaLimit5h: '5-hour window', quotaLimit7d: '7-day window', quotaLimitMonthly: 'Monthly window', quotaLimitModel7d: 'Weekly · {model}', quotaLimitDuration: '{hours}h window', quotaLimitExtra: 'Extra usage',
-      quotaStatusWarn: 'Near limit', quotaStatusRejected: 'Limit reached', quotaResetsAt: 'Resets {time}',
-      quotaResetCredits: '{n} reset credits available', quotaCreditsBalance: 'Credits: {balance}', quotaCreditsUnlimited: 'Unlimited credits',
-      quotaExtraEnabled: 'Extra usage enabled', quotaExtraActive: 'Using extra usage',
-      quotaHintUnfetched: 'Click “Refresh usage” to read the signed-in account and subscription quota from this CLI.',
-      quotaNoteCliNotExposed: 'This CLI reports account tier only; real-time personal quota is not exposed via CLI or ACP.',
-      quotaNoteAcpNotExposed: 'This provider does not expose subscription quota over ACP or non-interactive CLI yet.',
-      quotaNoteCustomOrApi: 'No subscription rate limits returned (may be using an API key, custom endpoint, or disabled non-essential traffic).',
-      quotaNoteSignedOut: 'CLI is not signed in. Sign in from a terminal, then refresh.',
-      localUsageLabel: 'Local DSH activity', localUsage24h: '24h: {sessions} sessions · {turns} turns', localUsage7d: '7d: {sessions} sessions · {turns} turns', localUsageTotal: 'Total: {sessions} sessions · {turns} turns',
-      cliActivityLabel: 'This machine (CLI)', cliActivityPeriod: '{period}: {requests} reqs · {sessions} sessions',
-      urlElicitation: 'External link confirmation', urlOpen: 'Open link', urlAccept: 'Confirm', urlDecline: 'Decline', urlHelp: 'Inspect the link before opening or confirming.',
-      'cap.loadSession': 'Load session', 'cap.resume': 'Resume', 'cap.fork': 'Fork', 'cap.close': 'Close', 'cap.options': 'Session options',
-      'cap.steering': 'Steering', 'cap.additionalDirs': 'Extra dirs', 'cap.image': 'Image input', 'cap.audio': 'Audio input', 'cap.embeddedContext': 'Embedded context',
-      'cap.list': 'Session list', 'cap.mcpHttp': 'MCP over HTTP', 'cap.mcpSse': 'MCP over SSE',
-      'cap.authLogout': 'Auth logout', 'cap.systemPromptAppend': 'System prompt append',
-      discovered: 'CLI sessions in this directory', more: 'More', noDiscovered: 'No sessions found.',
-      loginHint: 'If sign-in fails, run the CLI login command in a terminal, then reconnect.',
-      search: 'Search name, provider, directory or session ID', noRecords: 'No execution records yet.', noMatch: 'No records match.',
-      nativeTag: 'DSH conversation', childTag: 'Subagent', retiredTag: 'Retired', archivedTag: 'Archived',
-      remoteId: 'Remote session', dshSession: 'DSH session', updated: 'Updated', provider: 'Provider',
-      rename: 'Rename', archive: 'Archive', unarchive: 'Restore', stopTurn: 'Stop turn', back: 'All records',
-      archiveHint: 'Disconnect before archiving. Workspace files and CLI history are kept.',
-      nativeReadOnly: 'This record belongs to a DSH conversation. Send messages from that conversation.',
-      storageError: 'History could not be saved: {message}',
-      confirmTitle: 'Confirm action', confirmAction: 'Confirm', cancelAction: 'Cancel',
-      turnTrace: 'ACP trace', turnTraceHide: 'Hide ACP trace', turnTraceHint: 'Inspect ACP execution trace, MCP payloads, compactions, and CLI logs',
-      turnShowTrace: 'Show trace', turnHideTrace: 'Hide trace', turnFailed: 'This turn failed.', turnInterrupted: 'This turn was interrupted.',
-      stopMaxTokens: 'Reached the output length limit', stopMaxTurnRequests: 'Reached the step limit for one turn', stopRefusal: 'The agent declined to continue', stopCancelled: 'Stopped before finishing', stopEndTurn: 'Finished',
-      'tool.grepPaths': 'Search', 'tool.enterPlanMode': 'Enter plan mode', 'tool.exitPlanMode': 'Exit plan mode', 'tool.memoryRecall': 'Memory recall',
-      'tool.semanticSearch': 'Semantic search', 'tool.searchTool': 'Search tools', 'tool.toolSearch': 'Search tools', 'tool.codemode': 'Code mode', 'tool.workflow': 'Workflow', 'tool.task': 'Manage task', 'tool.TaskGet': 'View task', 'tool.TaskCreate': 'Create task', 'tool.TaskUpdate': 'Update task', 'tool.TaskList': 'List tasks', 'tool.TaskStop': 'Stop task',
-      'task.pending': 'Pending', 'task.in_progress': 'In progress', 'task.completed': 'Completed', 'task.deleted': 'Deleted', 'task.cancelled': 'Cancelled', 'task.failed': 'Failed', 'tool.schedule': 'Schedule',
-      'tool.swarm': 'Swarm', 'tool.subagents': 'Subagents', 'tool.defineSubagent': 'Define subagent', 'tool.monitor': 'Monitor',
-      'tool.spawnAgent': 'Delegate agent', 'tool.listProviders': 'List engines', 'tool.readAgentResult': 'Read agent result',
-      'tool.openPlanFile': 'Open plan file', 'tool.inspect': 'Inspect', 'tool.stopped': 'Stopped',
-      openInSidebar: 'Open in sidebar', attentionIndicator: '{n} ACP subagents waiting for your response',
-      panelMore: 'Show {n} more', panelLess: 'Show less', panelFoldAria: '{label} (subagents)', panelOpenAsideAria: 'Open {name} in sidebar', panelTokens: '{value} tok', panelContextUsage: '{used} / {size} ({pct}%)', panelReasoning: 'Reasoning {value}',
-      panelExpandBranch: 'Expand {name}', panelCollapseBranch: 'Collapse {name}', panelLoadError: 'Could not load subagents',
-      headerSubagents: 'Subagents', headerModeContinuable: 'Continuable', headerModeOneShot: 'One-shot', headerModeExternal: 'External', headerStatusRunning: 'Running', headerStatusDone: 'Completed', headerStatusIdle: 'Idle',
-      childrenExternal: '{n} external', subagentsRunningIndicator: '{n} subagents running',
-      archiveSubagent: 'Archive subagent', archiveSubagentAria: 'Archive {name}', restoreSubagent: 'Restore subagent', restoreSubagentAria: 'Restore {name}',
-      archivedSubagents: 'Archived {n}', childrenArchived: '{n} archived',
-      archiveSubagentActiveTitle: 'Stop and archive subagent',
-      archiveSubagentActiveConfirm: '“{name}” is still running. Stop its active work and archive this subagent session?',
-      archiveSubagentStopAction: 'Stop and archive',
-      archiveSubagentFailed: 'Could not archive subagent: {message}',
-      restoreSubagentFailed: 'Could not restore subagent: {message}',
-      qRecommended: 'Recommended', qCustomPlaceholder: 'Type your answer', qNext: 'Next', qPrev: 'Previous question', qNextAria: 'Next question', qSubmit: 'Submit',
-      qMinimize: 'Collapse the question card', qMaximize: 'Expand the question card', qCancel: 'Dismiss all questions',
-      qIncomplete: 'Please complete this question first.', qUnanswered: 'Please select an option or enter a custom answer.', qRangeInvalid: 'Enter a value within the allowed range.',
-      qYes: 'Yes', qNo: 'No', approvalWaiting: 'Waiting for approval', approvalDetailAria: 'Approval details', planReviewHeader: 'Plan review', planApprove: 'Approve', planReject: 'Reject',
-      permitAllowOnce: 'Allow once', permitAllowAlways: 'Always allow', permitReject: 'Reject', permitRejectAlways: 'Always reject',
-      prevRequest: 'Previous request', nextRequest: 'Next request', collapseApproval: 'Collapse approval card', expandApproval: 'Expand approval card',
-      onLabel: 'On', offLabel: 'Off',
-      waitNext: 'Waiting for {name} next step', waitNextElapsed: 'Waiting for {name} next step · {duration}',
-      waitNextGeneric: 'Waiting for external agent', waitNextGenericElapsed: 'Waiting for external agent · {duration}',
-      waitBgSingle: 'Waiting for background task: {label}', waitBgSingleElapsed: 'Waiting for background task: {label} · {duration}',
-      waitBgMany: 'Waiting for {n} background tasks · {label}', waitBgManyElapsed: 'Waiting for {n} background tasks · {label} · {duration}',
-      waitChildApproval: 'Waiting for approval in {n} subagent(s)',
-      waitSilent: 'no output for {duration}',
-      waitDetach: 'Run in background', waitStop: 'Stop', waitRestartCli: 'Restart CLI',
-      waitSec: '{s}s', waitMinSec: '{m}m {s}s', waitHourMin: '{h}h {m}m',
-      retryRateLimit: '{name} hit rate limit / quota (HTTP {status}) · retry #{attempt} in {duration}',
-      retryRateLimitNow: '{name} hit rate limit / quota (HTTP {status}) · retrying (#{attempt})',
-      retryRateLimitNoCode: '{name} hit rate limit / quota · retry #{attempt} in {duration}',
-      retryRateLimitNoCodeNow: '{name} hit rate limit / quota · retrying (#{attempt})',
-      retryTransport: '{name} upstream error ({detail}) · retry #{attempt} in {duration}',
-      retryTransportNow: '{name} upstream error ({detail}) · retrying (#{attempt})',
-      retryGeneric: 'External agent',
-      bgTasks: 'ACP background tasks', bgTasksRunning: '{n} running', bgTasksIndicator: '{n} ACP background tasks running',
-      bgTasksSettled: 'Finished {n}', bgTasksClear: 'Clear',
-      bgTasksMoreRunning: 'Show {n} more running', bgTasksMoreSettled: 'Show {n} more finished',
-      bgTasksFoldRunningAria: '{label} (running ACP background tasks)', bgTasksFoldSettledAria: '{label} (finished ACP background tasks)',
-      bgTasksExpandAria: 'Expand {label}', bgTasksCollapseAria: 'Collapse {label}',
-      bgTaskKindCommand: 'Command', bgTaskKindDaemon: 'Daemon', bgTaskKindSubagent: 'Subagent',
-      bgTaskKindSchedule: 'Schedule', bgTaskKindWorkflow: 'Workflow', bgTaskKindMcp: 'MCP tool', bgTaskKindTask: 'Task',
-      bgTaskStopping: 'Stopping', bgTaskDetached: 'Detached',
-      bgTaskSubStep: 'Step: {step}', bgTaskSubCalls: '{n} steps', bgTaskLastActive: 'Active {duration} ago',
-      bgTaskRunningHint: 'Running in external CLI. Output will appear here when it completes.',
-      bgTaskRunningOpaque: 'Running inside external CLI. Live output is not exposed over ACP; use the actions below to continue chatting or stop it.',
-      bgTaskUncertainStop: 'This turn was canceled, but external CLI background processes may still be running. Restart the CLI connection to terminate them.',
-      bgTaskWakeupTitle: 'Background completion update',
-      bgTaskActionDetach: 'Stop waiting', bgTaskActionAgentStop: 'Ask CLI to stop', bgTaskActionRestart: 'Restart CLI', bgTaskActionDismiss: 'Dismiss',
-      bgTaskRestartTitle: 'Restart external CLI connection',
-      bgTaskRestartBody: 'Stop the external CLI process to terminate all active background commands and daemons in this conversation. Conversation history is preserved and reconnects automatically on your next message.',
-      bgTaskRestartAction: 'Stop & restart',
-      bgTaskTruncated: 'Earlier output was truncated (showing last 16 KiB).',
-      engineConnected: '{n} connected', engineReady: 'Ready', engineConfigured: 'Standby', engineUnchecked: 'Unchecked', engineError: 'Unavailable', probeLatency: 'Probe latency', probeRetry: 'Retry',
-      ctxReceiptTitle: 'Context receipt', ctxSummarySent: '{n} sent', ctxSummaryCompacted: '{n} compacted', ctxSummarySkipped: '{n} skipped', ctxSummaryMcp: 'MCP {n}',
-      ctxActionSent: 'Forwarded', ctxActionCompacted: 'Compacted', ctxActionDropped: 'Skipped', ctxActionIgnored: 'CLI-owned',
-      ctxReasonHostOnly: 'DSH host only', ctxReasonCliOwned: 'Owned by external CLI', ctxReasonPolicyOff: 'Disabled in settings', ctxReasonEmpty: 'Empty snapshot',
-      ctxReasonMarkdownOnly: 'Folded JSON to Markdown', ctxReasonHandoff: 'Initial handoff', ctxReasonDelta: 'Incremental sync', ctxReasonSystemPromptAppend: 'Appended via CLI extension', ctxReasonDedupWorkspace: 'Deduplicated CLI-owned root file', ctxReasonBudgetTrim: 'Trimmed to fit ACP handoff budget',
-      ctxKindSystemPrompt: 'DSH system prompt', ctxKindHostBridge: 'DSH ACP bridge instructions', ctxKindRuntimeContext: 'Runtime context', ctxKindSkillCatalog: 'DSH skill catalog',
-      ctxKindAgentInstructions: 'Workspace instructions', ctxKindTimeContext: 'Time & time zone', ctxKindNowledge: 'DSH Nowledge bundle',
-      ctxKindDshHistory: 'DSH conversation history', ctxKindSkillInvocation: 'Invoked DSH skill', ctxKindSessionReference: 'Referenced session', ctxKindDeveloper: 'DSH developer notice',
-      ctxChars: '{n} chars', ctxCharsReduced: '{before} → {after}', ctxHistoryCount: '{n} msgs',
-      ctxMcpMounted: 'MCP bridge', ctxMcpProxied: 'Proxies DSH MCP: {names}', ctxMcpNone: 'No MCP bridge', ctxExcludedMcpLabel: 'Excluded MCP',
-      ctxScopeTitle: 'DSH context forwarding',
-      ctxScopeOwned: 'Owned by CLI: system prompt, built-in tools, skills, permissions (DSH runtime-context and skill catalog are skipped).',
-      ctxScopeHint: 'Applies to this provider from the next turn. Turn off items the CLI already loads to avoid duplicates.',
-      ctxPolicyAgentInstructions: 'Forward workspace instructions (AGENTS.md)',
-      ctxPolicyTimeContext: 'Forward time & time zone snapshots',
-      ctxPolicyNowledge: 'Forward DSH Nowledge Mem bundle',
-      ctxPolicySystemPromptAppend: 'Append DSH system prompt via CLI extension (Antigravity / Grok Build / Pi)',
-      ctxExtraDirsLabel: 'Extra dirs',
-      tabApproval: 'Approval',
-      tabPlanReview: 'Plan review',
-      tabQuestion: 'Answer',
-      tabMixed: 'Action needed',
+      "call.cancelled": "Cancelled", panel: "ACP Workbench", retryPage: "Retry loading this page", connectingFeed: "Connecting…", live: "Live",
+      offline: "Reconnecting…", cliCommandGroup: "CLI · {name}", cliCommandStale: "Select this CLI command again from the / menu.",
+      "state.starting": "Connecting", "state.idle": "Ready", "state.running": "Running", "state.waiting": "Needs your response", "state.canceling": "Stopping",
+      "state.disconnected": "Disconnected", "state.error": "Error", "state.preparing": "Preparing", "state.completed": "Completed",
+      "state.interrupted": "Interrupted", "state.failed": "Failed", loading: "Loading…", "call.in_progress": "Running", "call.completed": "Completed",
+      "call.failed": "Failed", exitCode: "Exit {n}", lineNumber: "Line {n}", linesReturned: "{n} lines returned", pathsReturned: "{n} paths",
+      hitsReturned: "{n} matches · {files} files", noHits: "No results", noExit: "Exit code not reported", noShellOutput: "No output reported",
+      terminalSignal: "Signal {signal}", truncated: "… {n} characters in total", copy: "Copy", copied: "Copied", wrap: "Wrap lines", unwrap: "Do not wrap",
+      code: "Code", expandLines: "Show {n} more lines", collapseLines: "Show less", expandLinesAria: "Show {n} hidden lines",
+      collapseLinesAria: "Hide expanded lines", stopMaxTokens: "Reached the output length limit", stopMaxTurnRequests: "Reached the step limit for one turn",
+      stopRefusal: "The agent declined to continue", stopCancelled: "Stopped before finishing", waitSec: "{s}s", waitMinSec: "{m}m {s}s",
+      waitHourMin: "{h}h {m}m", bgTasks: "ACP background tasks", bgTaskKindCommand: "Command", bgTaskKindDaemon: "Daemon", bgTaskKindSubagent: "Subagent",
+      bgTaskKindSchedule: "Schedule", bgTaskKindWorkflow: "Workflow", bgTaskKindMcp: "MCP tool", bgTaskKindTask: "Task", bgTaskStopping: "Stopping",
+      bgTaskDetached: "Detached", bgTaskSubStep: "Step: {step}", tabApproval: "Approval", tabPlanReview: "Plan review", tabQuestion: "Answer",
+      tabMixed: "Action needed",
     }
     const zh = {
-      panel: 'ACP 工作台', panelHint: '管理本机 ACP CLI 提供方、检测协议能力，并配置出现在 DSH 模型选择器中的模型。',
-      confirmTitle: '确认操作', confirmAction: '确认', cancelAction: '取消',
-      schedules: '定时任务', schDescription: '到点后把指令发进对话（只负责投递，不等待任务完成）。', schNew: '创建定时任务', schName: '任务名称', schPrompt: '到期发送的指令', schTarget: '投递目标', schExisting: '已有会话（定时唤回）', schOnce: '首次到期建一个会话，后续复用', schFresh: '每次到期都新建会话', schChoose: '选择会话', schPreset: 'DSH Agent 预设', schDefault: 'Host 默认预设', schRouteHint: '已有会话沿用原来的引擎和目录；新建会话使用项目目录和 DSH 预设。', schTiming: '触发方式', schAfter: '延时一次', schEvery: '固定间隔', schDaily: '每天定时', schCron: 'Cron 表达式', schMinutes: '分钟', schZone: 'IANA 时区', schTime: '当地时间', schExpr: '五字段 Cron', schConfirm: '启用这个定时任务？每次到点都会触发 Agent 执行。', schUnknown: '未收到操作回执，请刷新列表确认。', schEmpty: '这个项目还没有定时任务。', schRefresh: '刷新任务', schActive: '已启用', schPaused: '已暂停', schEnded: '已结束', schNext: '下次投递', schDelivered: '最近投递', schQueued: '已入队或还在执行', schManage: '管理任务', schPause: '暂停', schResume: '恢复', schRun: '立即投递', schRunConfirm: '立即把这条指令发给 Agent？', schIncomplete: '请填好任务名称、指令、有效时间和投递目标。', schMissing: '任务已被删除或改动，请刷新后再试。', schFloor: '最早再次投递', schBusy: '上次投递还没结束，或还没到最小间隔时间。', schCadence: '触发规则', schHistory: '投递历史', schNoHistory: '暂无投递记录。', schMore: '更早的投递', schPruned: '部分早期记录已不可用。', schDelete: '删除任务', schDeleteConfirm: '删掉这个任务和投递历史？已发进对话的消息保留。',
-      termList: '会话终端', termRetry: '重新连接列表', termScope: 'DSH 为本会话保留的终端。', termEmpty: '本会话没有保留的终端。', termAgent: 'Agent 启动', termUser: '用户启动', termAgentControl: 'Agent 控制', termLost: '终端列表已断开。', termMissing: '无法在所属会话中打开这个终端。',
-      scripts: '项目脚本', scriptsHint: '运行当前目录 paseo.json 里的脚本（在会话沙箱内执行）。使用 $PASEO_PORT 的服务支持自动分配回环端口并监测 TCP 连通。', scriptNone: '当前目录的 paseo.json 没有定义脚本。', scriptStart: '运行', scriptStop: '停止进程', scriptLog: '查看输出', scriptTerminal: '打开终端', scriptConfirm: '在新的 DSH 终端中运行这条命令？', stopScriptConfirm: '停止此脚本并关闭它的终端？', scriptService: '服务', scriptTask: '脚本', runHere: '打开所属会话', scriptUnavailable: '终端已不再保留', scriptExited: '已退出', scriptStopped: '已停止', scriptRunning: '运行中', scriptStarting: '启动中', scriptFailed: '失败', scriptOwner: '由用户接管', noOutput: '暂无保留的输出', scriptRefresh: '刷新脚本', scriptLoading: '正在读取脚本…', scriptExit: '退出码',
-      projects: '项目', addProject: '添加目录', chooseProject: '工作区', agents: '项目会话', newAgent: '新建 Agent', local: '使用项目目录', worktree: '独立工作树', checkout: '隔离方式', branchName: '新分支名（可选）', baseRef: '起点（默认 HEAD）', agentName: '会话名称（可选）', createAgent: '创建并打开聊天', launchHint: '创建新会话，不自动发送消息。', noProject: '先添加项目目录，再启动 Agent。', noAgents: '这里还没有会话。', projectFailed: '准备未完成，DSH 会话已保留。', nativeChat: 'DSH 会话', cliDefault: 'CLI 默认', projectArchive: '已归档', profiles: '启动配置', customLaunch: '自定义设置', profileName: '配置名称', saveProfile: '保存启动配置', removeProfile: '删除配置', removeProfileConfirm: '删除这套启动配置？已有会话不受影响。', unavailableProfile: '这套启动配置目前不可用，请核对提供方、模型和工作树能力。', effortChoice: '思考强度', projectTools: '工作区工具', filesTab: '文件', terminalTab: '新建终端', changesTab: 'Git 改动', archiveChat: '归档会话', archiveChatConfirm: '归档这个 DSH 会话？空闲且干净的托管工作树可能被 DSH 回收。', restoreChat: '恢复会话',
-      shareCheckout: '在这里新建 Agent', shareHeading: '此工作树的 Agent', sharedCheckout: '共享工作树', shareOwner: '创建者', shareCurrent: '所选会话', shareOpen: '创建并打开会话', shareDismiss: '收起', switchShared: '切换同工作树 Agent', noSharedPeers: '当前工作树没有其他活跃会话。', shareHint: '共享工作树：多个 Agent 直接编辑同一份代码，各自保留独立会话、CLI 上下文和审批。', shareArchive: '归档这个会话？它共享的工作树归另一个会话所有，不会被回收。', sharePartial: '此会话未成功加入工作树，请从有效的参与会话重新创建。',
-      startWithPort: '带回环端口启动', confirmPort: '分配空闲回环端口写入 PASEO_PORT（HOST=127.0.0.1）并启动？', watchPort: '监测端口', unwatchPort: '结束监测', portPending: '等待端口就绪', portCheckAgain: '复查端口中', portAccepts: 'TCP 已接通', portRefused: 'TCP 连接被拒绝', portTimeout: 'TCP 无响应', portFailed: '无法检查端口', portHint: '检测所分配回环端口的 TCP 连通性。',
-      refreshComparison: '刷新比较', commitScope: '分支上的提交', commitStart: '选择提交', commitEnd: '比较到', chooseCommit: '请选择提交', commitOnly: '仅此提交', rangeSize: '{n} 次提交', commitHint: '显示从起始提交第一父提交到所选提交的 Git 历史。', noBranchCommits: '此基线到 HEAD 没有提交，可切换更早的基线分支。', commitTruncated: '仅列出最近 {n} 个提交。', commitMissing: '所选提交不再构成连续的第一父提交范围，请重新选择。', commitHeadMoved: '读取提交时分支 HEAD 已变更，请刷新比较。', commitVersion: '提交中的文件 · {sha}',
-      recordedFile: '当前磁盘文件', recordedLocation: '在当前磁盘文件中打开记录的行号。', reportedHits: '定位搜索结果（{n}）', moreTargets: '显示更多位置', lineGone: '当前文件里已没有第 {n} 行。', fileStart: '从第一行读', fileChanged: '阅读期间文件已变化，请重新打开定位。',
-      beforeFile: '查看旧版本', beforeAt: '查看旧版 {path} 第 {n} 行', beforePatch: '补丁中的旧行', beforeWhole: '补丁中的完整删除文本', beforeHint: '仅显示补丁捕获的旧行，行号对应旧文件。', beforeFull: '读取完整旧版本', beforeNone: '补丁没有记录旧文本行。', beforeIndex: '旧版本 · Git 索引', beforeCommit: '旧版本 · 提交 {sha}', beforeSnapshot: '只读 Git 快照。', beforeIndexHint: '只读 Git 索引快照。', beforeGap: '补丁未包含旧版第 {from} 至 {to} 行。', beforeLimited: '无法定位精确旧提交，仅显示补丁中的旧行。',
-      reviewFile: '查看文件', reviewIndex: '已暂存版本（Git 索引）', reviewDisk: '当前工作树文件', reviewAt: '查看 {path} 第 {n} 行', reviewFull: '在文件侧栏打开', reviewDeleted: '文件在本次比较中被删除。', reviewStale: '文件与补丁不再一致，请刷新比较。', reviewPath: '无法在当前工作树中定位此文件。', reviewEmpty: '空文件', reviewPatch: '可复制的补丁', reviewNext: '后续行', reviewPrev: '前面的行', reviewBack: '关闭文件预览', reviewBinary: '没有可定位的文本行。',
-      cliTasks: '本轮 CLI 子任务', cliTaskCount: '{n} 个启动调用', cliLaunchStatus: '启动调用：{status}', cliTask: 'CLI 子任务', cliOnly: '查看子任务', cliAll: '完整轨迹', cliCalls: '{n} 次直接调用', cliProgress: '任务进展', cliInput: '任务输入', cliMedia: '{type} · 见原始事件', cliPreview: '预览 {type}', cliNoMedia: '该条记录的内容不可用。', cliLimit: '仅显示摘录，全文见原始事件', cliScope: 'CLI 子任务的直接活动（只读）。', cliOrigin: '来自 {task}', cliMissing: '本段未见启动调用：{task}', cliConflict: '子任务归属冲突',
-      permitRequested: '已请求权限', permitLive: '等你审批', permitAllowed: '已允许', permitAutomatic: '预设自动允许', permitAutoBypass: '全跳过自动允许', permitDenied: '已拒绝', permitExpired: '请求已失效', permitAnswered: '已记录决定',
-      callView: '工具调用视图', compactCalls: '概览', detailedCalls: '逐条', exploration: '查阅记录', readCount: '读取 {n} 次', searchCount: '搜索 {n} 次', webCount: '网页查询 {n} 次', distinctPaths: '读取路径 {n} 个', groupCalls: '{n} 次调用', 'call.cancelled': '已取消',
-      treeInspect: '工作目录', treeActual: '生效目录', treeSource: '来源仓库', treeRecorded: '记录的分支', treeBase: '起点提交', treeOwned: '本会话创建', treeInherited: '继承的工作树', treeOther: '不是当前目录', treeDirectory: '目录存在', treeMissing: '目录缺失', treeIncomplete: '目录存在，但缺少链接工作树标记', treeOccupied: '路径被其他文件或符号链接占用', treeEmpty: '该会话没有托管工作树的创建记录。', treeScheduled: '正在检查是否可以回收工作树…', treeRetained: 'DSH 保留了工作树。', treeRemoved: 'DSH 已回收工作树目录（分支保留）。', treeFailed: '回收失败，可能留有不完整目录，请检查后再继续。', treeNoReceipt: '本次 Host 运行期间没有回收回执。', treeRestoreFirst: '请先恢复会话，再重建工作树。', treeRestore: '重建缺失的工作树', treeRestoreAsk: '按记录的分支重建缺失目录？若原分支已删除，则从起点提交重建；未提交改动无法找回。', treeRebuilt: '已从现有分支恢复工作树目录。', treeRecreated: '原分支已不存在，已从起点提交重建。', treeBusy: '工作树重建中…', treePolicy: '需要会话空闲且允许写入才能重建工作树。', treeArchiveRisk: '未提交修改、未跟踪文件或其他活跃会话会阻止回收。Git 忽略文件不受保护，请先备份或开启归档保留。',
-      projectResults: '项目审阅', unseen: '待审阅', reviewed: '已审阅', markSeen: '标为已审阅', resultHistory: '全部结果', resultTurn: '第 {n} 轮', previousPage: '上一页', nextPage: '下一页', noResults: '没有待审阅的结果。', noAllResults: '这个项目还没有结束的 ACP 运行。', reviewHint: '每轮结果单独列出；点开查看不会自动标为已审阅或放行审批。', runTrace: '本轮轨迹', checkoutDiff: '工作树改动', gitScope: '对比范围', uncommitted: '工作树与 HEAD', staged: '已暂存', unstaged: '未暂存', branchDiff: '当前分支与基线', baseBranch: '基线分支', autoBase: 'Forge 默认', findBase: '搜索基线分支', checkoutHint: '当前工作目录的实时 Git 状态（可能包含其他 Agent 的改动）。', diffClean: '当前对比范围没有改动。', diffOmitted: 'Forge 省略了 {n} 个未跟踪文件。', binaryDiff: '二进制文件', largeDiff: '文件超出差异大小限制', noHunks: '没有文本差异块', moreLines: '显示更多行', moreFiles: '显示更多文件', projectRequests: '等待你回应', checkoutUnavailable: '无法读取 Git 改动。',
-      attention: '等你回应', working: '进行中', review: '需查看', recent: '最近活动', history: '历史', all: '当前记录',
-      attentionHint: '在这里操作会直接把决定发给等待中的 CLI。',
-      recoveryHint: '请先核对最后一轮再继续，重新连接不会重发输入。',
-      firstTurn: '在输入框发送第一条消息即可开始。CLI 使用自己的工具和文件权限。', archivedHint: '此绑定已归档，恢复后可继续使用原外部上下文。',
-      openConversation: '打开会话', openRoot: '打开所属会话树', retry: '刷新', retryPage: '重试加载此页', connectingFeed: '正在连接…',
-      cliOptions: 'CLI 设置', hideOptions: '收起 CLI 设置', connectOnly: '仅连接，不发送消息',
-      forkHere: '从副本继续', forkHint: '复制 CLI 已保存的最新历史到新上下文，不影响原会话。', forkSource: '复制自 CLI 历史', resumeExisting: '接续 CLI 会话', resumeHere: '在这里接续', closeHistory: '收起会话列表',
-      previousMessages: '查看 CLI 前文', hidePrevious: '收起前文', noReplay: '这页 CLI 历史中没有更早的消息。',
-      resumePick: '连接到此目录的 CLI 会话，下一条消息直接接在该上下文后继续。',
-      firstUse: '在 DSH 模型选择器选一个 ACP 模型并发送消息，执行活动就会出现在这里。',
-      setup: '管理提供方', answeredByPreset: '完全访问 · 自动回应', answeredByBypass: '跳过全部权限 · 自动允许', answeredByUser: '人工回应', bypassModeName: '跳过全部权限', bypassModeDesc: '自动放行所有工具权限请求，不再逐条询问。',
-      bypassModeConfirmTitle: '启用「{mode}」模式？',
-      bypassModeConfirmDesc: '外部 CLI 执行命令与修改文件时将不再逐条弹窗请求权限审批。',
-      bypassModeConfirmBody: '切换到「{mode}」将关闭此外部 CLI 的交互式工具权限审批。该选择会保存为当前提供方新建会话的默认模式，并自动传递给派生的子智能体。',
-      bypassModeConfirmAction: '确认启用',
-      bypassModeConfirmAck: '我了解外部 CLI 工具调用将在无审批提示的情况下直接执行',
-      quietChildren: '其他子任务（{n}）', requestCount: '{n} 项待回应',
-      scopeOnce: '完全访问预设会自动放行单次权限请求，持久授权仍需手动确认。',
-      tabProviders: '提供方', tabRecords: '活动', live: '实时', offline: '正在重连…',
-      engine: 'ACP 引擎',
-      engineHint: '在模型选择器中选择 ACP 模型，照常使用输入框、附件和停止按钮。',
-      delegateHint: '原生 DSH 与 ACP CLI（Grok Build、Antigravity、Claude Code、Pi）之间均可通过 spawn_agent、list_providers、send_message、list_agents、read_agent_result 双向互调。',
-      warning: '外部 CLI 不受 DSH 沙箱限制，使用自身的登录态、工具和文件权限。',
-      connect: '连接', reconnect: '重新连接', disconnect: '断开',
-      newContext: '新建外部上下文', newContextConfirm: '从下一条消息开始新建外部上下文？DSH 历史和旧记录保留。',
-      configuration: '配置', commands: 'CLI 命令', directory: '目录',
-      noConfig: '连接后会载入此 CLI 公布的模型、模式和选项。',
-      cliCommandGroup: 'CLI · {name}', cliCommandStale: '请从 / 菜单重新选择该 CLI 命令。',
-      model: '模型', mode: '模式', commandPick: '选择命令…', commandArgs: '参数', commandRun: '运行',
-      commandHint: '作为普通消息发给外部 CLI；输入框里的斜杠命令仍由 DSH 处理。',
-      'notice.feed': 'CLI 会话提醒', 'notice.recent': '本次连接轮次外收到的最近 8 条提醒。', 'notice.info': '提示', 'notice.warning': '警告', 'notice.error': '错误', 'notice.level': 'CLI · {level}', 'notice.turn': '本轮收到', 'notice.connect': '连接时收到', 'notice.session': '轮次间收到', 'notice.fromTask': 'CLI 任务：{id}', 'notice.unavailable': '本地记录中找不到这条提醒。',
-      'compact.late': 'CLI 在该轮结束后补充了回报。', 'compact.title': 'CLI 上下文压缩', 'compact.replay': '回放中的 CLI 压缩', 'compact.summary': 'CLI 报告的摘要', 'compact.noSummary': '这些回报没有提供摘要。', 'compact.in_progress': '压缩中', 'compact.unsettled': '最后报告为进行中', 'compact.completed': '压缩完成', 'compact.failed': '压缩失败', 'compact.cancelled': '压缩已取消', 'compact.automatic': '自动压缩', 'compact.manual': '手动压缩', 'compact.idle': '空闲时压缩', 'compact.preTokens': '压缩前：{n} token', 'compact.postTokens': '压缩后：{n} token', 'compact.durationMs': '耗时：{n} 毫秒', 'compact.attachment': '预览附件 · {type}', 'compact.noMedia': '找不到对应的历史附件。',
-      contextRecent: 'CLI 上下文 · 最近报告', contextRecorded: 'CLI 报告的上下文', contextReplay: '回放中的上下文报告', ctxAt: '报告时间：{time}', ctxScope: '当前上下文窗口占用（非计费或额度）。', ctxCost: '会话累计费用：{amount} {unit}', ctxTotals: 'CLI token 用量', ctxTotalsScope: '本轮结束时 CLI 返回的 token 用量。', ctxTotal: '总计', ctxInput: '输入', ctxOutput: '输出', ctxCacheRead: '缓存读取', ctxCacheWrite: '缓存写入', ctxThought: '推理', ctxModel: '报告模型：{model}',
-      ctxEstimate: '上下文估算', ctxEstimatedUsage: '上下文估算：{used} / {size}（{percent}%）', ctxReportedUsage: 'CLI 最近上报的上下文：{used} / {size}（{percent}%）',
-      usageContext: '上下文 {used} / {size}（{percent}%）', usageCost: '费用 {amount} {currency}',
-      unknownUsage: '此 Agent 尚未上报。',
-      children: 'ACP 子任务', childrenWaiting: '{n} 待回应', childrenRunning: '{n} 进行中', childrenReview: '{n} 需查看', childrenDone: '{n} 已完成', childrenIdle: '{n} 未运行', stop: '停止', pending: '待处理', expand: '展开轨迹', collapse: '收起轨迹',
-      'state.starting': '连接中', 'state.idle': '就绪', 'state.running': '执行中', 'state.waiting': '等待你回应',
-      'state.canceling': '停止中', 'state.disconnected': '已断开', 'state.error': '错误', 'state.preparing': '准备中',
-      'state.completed': '已完成', 'state.interrupted': '已中断', 'state.failed': '失败',
-      interruptedByUser: '已手动中断', interruptedByParent: '已被父智能体中断', interruptedByHook: '已中断：{reason}',
-      interruptedDisposed: '已中断 · 会话已结束', interruptedArchived: '已中断 · 会话已归档', interruptedUnloaded: '已中断 · 插件已卸载',
-      trace: '{name} 执行轨迹', traceTools: '{n} 次工具调用', traceTool: '1 次工具调用', traceFiles: '{n} 个文件有差异', traceFile: '1 个文件有差异',
-      replyCollapsed: '{name} 回复已折叠', replyLines: '{n} 行', replyImages: '{n} 张图片', collapseReply: '收起结果', expandReply: '展开结果', collapseExcerpt: '收起回复', expandExcerpt: '展开全文', collapseTrace: '收起轨迹',
-      handoff: '已交接 DSH 上下文', sameContext: '延续外部上下文',
-      viewTimeline: '时间线', viewRaw: '原始事件', older: '加载更早记录', loading: '加载中…',
-      noEvents: '尚无执行事件。', noActivity: '本轮没有工具活动。',
-      stderr: 'CLI 日志输出', stopReason: '本轮结束：{reason}', turnError: 'Agent 报错：{message}', configError: '设置被拒绝：{message}',
-      planItems: '任务清单', planDocument: '方案正文', planRemoved: 'CLI 已移除计划', planRecorded: 'CLI 回报的计划原文。', planOpenFile: '查看当前文件', planDone: '已完成', planDoing: '进行中', planPending: '待开始', planEmpty: '没有列出步骤。', morePlanItems: '显示更多步骤',
-      plan: '计划', highPriority: '高', planProgress: '{done}/{total} 项完成',
-      'call.read': '读取文件', 'call.search': '搜索', 'call.edit': '编辑文件', 'call.write': '写入文件', writeView: '写入详情', writeInput: '请求写入的正文', writePatch: '报告的补丁', writeEmpty: '请求写入的正文为空。', 'call.delete': '删除', 'call.move': '移动',
-      'call.execute': '运行命令', 'call.fetch': '访问网页', 'call.think': '思考', 'call.switch_mode': '切换模式',
-      'call.pending': '等待执行', 'call.in_progress': '执行中', 'call.unfinished': '未报告最终状态', 'call.completed': '已完成', 'call.failed': '失败',
-      'patch.launch': '启动时的预览', 'patch.update': 'CLI 更新中的补丁', 'patch.completed': '完成回报中的补丁', 'patch.failed': '失败回报中的补丁', 'patch.permission': '本次审批中的补丁', 'patch.recorded': '报告的补丁', patchCurrent: '在当前文件中查看报告的位置', patchFiles: '补丁文件（{n}）', patchAll: '全部报告片段', patchParts: '{n} 个片段', patchNoParts: '该文件没有结构化文本差异。', 'patch.add': '新增文件', 'patch.delete': '删除文件', 'patch.move': '移动文件', 'patch.updateFile': '修改文件',
-      webSearch: '网页搜索', webPage: '抓取网页', webFind: '页内查找', webQuery: '报告的查询', webAddress: '网页地址', webPattern: '页内查找内容', webPrompt: '要求提取的内容', webOffset: '起始字符偏移', webAllow: '允许的域名', webDeny: '排除的域名', webPreview: '请求预览', webResponse: '工具回报', webRaw: '原始工具输出', webUpdate: '工具进度更新', webFailure: '失败回报', webNoReport: '此调用未附带结果文本。', webMore: '显示更多来源（剩余 {n} 项）', webSourceCount: '报告了 {n} 条来源',
-      fileByName: '按名称查找', fileByDirectory: '浏览目录', dirRoot: '工作目录', dirBack: '返回目录', dirHint: '逐层列出当前目录，隐藏点文件，显示 Git 忽略项。', dirRefresh: '刷新目录', dirRestart: '重新打开当前工作目录', dirCount: '{n} 个可见条目', dirEmpty: '未返回可见条目。', dirPartial: 'DSH 仅返回了部分目录内容。', dirFolder: '目录', dirFile: '文件', dirOther: '其他', dirBytes: '{n} 字节', dirMore: '显示更多条目', fileRefresh: '重新搜索',
-      findFile: '查找文件', fileQuery: '文件名或路径', findFileHint: '按名称搜索当前工作目录，排除隐藏文件和 Git 忽略项。', foundFiles: '返回 {n} 个文件', fileHitsLimit: '结果已截断，请缩小范围', fileScanCut: '只检索了部分目录', moreFileHits: '显示更多文件', fileHitsBack: '返回文件结果',
-      'batch.archive': '批量归档会话', 'batch.restore': '批量恢复会话', 'batch.confirm': '核对所选会话', 'batch.choose': '请先勾选至少一个可操作的会话。', 'batch.archiveNote': '归档所选会话并取消置顶；运行中、待回应或带工作树的会话将跳过。', 'batch.restoreNote': '恢复所选会话，不自动打开或重建工作树。', 'batch.active': '正在工作或等待回应', 'batch.denied': '无操作权限', 'batch.changed': '项目归属或归档状态已变化，请重新核对。', 'batch.tree': '请在单个会话的归档入口核对工作树。', 'batch.result': '各会话处理结果', 'batch.archived': '已归档', 'batch.restored': '已恢复', 'batch.skipped': '未更改',
-      findAgent: '查找会话', findAgentHint: '名称、项目、引擎、目录或 DSH 会话 ID', hereProjects: '当前项目', everyProject: '全部项目', finderScope: '查找范围', onlyPinned: '只看置顶', isPinned: '置顶', finderCount: '{n} 个会话', finderNoMatch: '没有符合这些条件的会话。', finderReset: '清除筛选', projectRename: '重命名项目', projectTitle: '项目名称', sameProjectTitle: '已有同名项目。', cancelEdit: '取消', agentMenu: '会话「{name}」的操作', archivedOpen: '先恢复此会话，再打开聊天。',
-      'call.mcp': 'MCP 工具', mcpArgs: '调用参数', mcpOutput: '报告的输出', mcpContent: 'CLI 展示内容', mcpStructured: '结构化结果', mcpRequest: '请求附带的说明', mcpDisplayArgs: '请求中展示的参数', mcpAbsent: '未附原始参数', mcpTable: '相同字段的记录', mcpEmpty: '工具返回了空内容列表。', mcpEmptyDisplay: 'CLI 在这里没有附展示内容。', mcpFields: '{n} 个字段', mcpItems: '{n} 项', mcpMore: '显示更多', mcpLess: '收起', mcpSource: 'MCP 服务',
-      streamReport: '终端回报', finalReport: '工具另报的输出', outputView: '命令输出', outputTail: '较早输出已省略，仅显示末尾 32 Ki 字符。', outputPartial: '未知的分包方式：只显示最近一次回报和之后的明确增量。', awaitingExit: '尚无终端退出回报',
-      exitCode: '退出码 {n}', inspectData: '技术详情', proposed: '请求的改动', imageResult: '工具返回的图片',
-      lineNumber: '第 {n} 行', linesReturned: '返回 {n} 行', pathsReturned: '{n} 个路径', hitsReturned: '{files} 个文件 · {n} 处匹配', noHits: '没有结果',
-      'decision.accepted': '已接受', 'decision.rejected': '已拒绝', 'decision.cancelled': '已取消', 'decision.skipped': '已跳过', 'decision.answered': '已回答',
-      resource: '资源', noExit: '未报告退出码', noShellOutput: '没有输出', terminalSignal: '信号 {signal}', pathMore: '另 {n} 处',
-      clearField: '清除选择', form: 'CLI 提问', formOptional: '选填', formRequired: '必填', formSubmit: '提交回答', formDecline: '不回答', formPreview: '查看选项示例', formHelp: '仅把填写的字段发给 CLI，请勿填写密码或令牌。', formMin: '最少 {n}', formMax: '最多 {n}', 'form.accept': '已提交回答', 'form.decline': '已拒绝回答', 'form.cancel': '已取消', formWithdrawn: 'CLI 已撤回',
-      permission: '权限请求', question: 'Agent 提问', 'kind.plan': '计划审批',
-      permitLaunch: '查看最初的工具调用', permitEarlier: '工具启动时的调用快照。', permitEmpty: 'CLI 未随本次请求附带参数、文件位置或预览。', permitPast: '查看审批请求', permitReadOnly: '请求记录 · 只读', permitUnavailable: '无法读取对应的审批记录。', permitCallId: '调用 ID', permitCwd: 'CLI 目录', permitOptions: 'CLI 提供的选项', permitScopeOnce: '仅本次请求', permitScopeRemember: '后续请求可能沿用', permitGrant: '允许', permitRefuse: '拒绝', permitSelection: '当时的决定：{choice}', permitAutoSelection: '预设自动决定：{choice}', permitBypassSelection: '全跳过自动决定：{choice}',
-      permanent: '选择“总是”类选项后，CLI 可能在后续请求中沿用。',
-      approve: '批准计划', reject: '拒绝', rejectReason: '理由（可选）', answer: '提交答案', skip: '跳过', dismiss: '取消请求',
-      'event.interaction': '请求：{title}', 'event.expired': '请求已过期',
-      input: '输入', output: '输出', terminal: '终端 {id}', tool: '工具调用',
-      user: '你', assistant: 'Agent', thinking: '思考', replay: '历史回放',
-      truncated: '… 共 {n} 个字符', copy: '复制', copied: '已复制', wrap: '自动换行', unwrap: '取消换行', code: '代码',
-      expandLines: '再显示 {n} 行', collapseLines: '收起', expandLinesAria: '显示隐藏的 {n} 行', collapseLinesAria: '收起展开的行',
-      providerList: '提供方', addProvider: '新增提供方', editProvider: '编辑提供方', newProviderTitle: '新增提供方',
-      providerTemplates: '预设模板', providerTemplatesHint: '点击模板一键填入默认命令与参数，可继续按需修改。',
-      providerTemplatesEditHint: '点击模板可套用默认命令与参数（保留当前 ID 与显示名称）。',
-      templateAdded: '已添加', templateBlank: '空白配置',
-      fieldId: 'ID', fieldLabel: '显示名称', fieldCommand: '可执行文件', fieldCommandHint: '绝对路径或 PATH 中的名称。',
-      fieldArgs: '参数', fieldArgsHint: '每行一个参数，例如 acp。也可直接粘贴 JSON 数组。请勿填写密钥。',
-      save: '保存', saved: '已保存', remove: '删除', removeConfirm: '删除提供方「{label}」的配置？其执行记录仍然保留。',
-      argsInvalid: '请每行填写一个参数，或粘贴 JSON 字符串数组。',
-      providerHint: '先在终端完成 CLI 登录。修改在下次连接时生效。',
-      check: '检查提供方', checkHint: '在该目录检测提供方连接并读取其能力列表。',
-      cwd: '工作目录', cwdPlaceholder: '/项目/的/绝对路径',
-      diagnose: '检查能力', discover: '查找 CLI 会话', capabilities: '能力', agent: 'Agent', protocol: '协议',
-      refreshModels: '刷新模型', modelsHint: '新建空 ACP 会话读取候选模型，不改变当前选择。',
-      modelsLoaded: '发现 {n} 个候选模型。', modelPickerHint: '请在原 DSH 模型选择器中选择此会话使用的模型。',
-      visibleModels: '显示在模型选择器中的模型', modelSelectionHint: '刷新或连接后默认在 DSH 模型选择器显示全部可用模型。取消勾选不想显示的模型并保存即可。',
-      saveModels: '保存模型显示设置', modelsSaved: '模型列表已更新。', noModels: '请先刷新模型以载入候选项。',
-      modelInfoHint: '模型会带着 CLI 公布的元信息、思考强度、上下文窗口和 Fast 属性出现在模型选择器中。',
-      modelSearch: '搜索模型名称、ID 或说明…', showAllModels: '全部显示', hideAllModels: '全部隐藏',
-      modelCountShown: '已显示 {shown} / {total}', modelFast: 'Fast', modelUltracode: 'Ultracode', modelContextOptions: '{values}',
-      fast: '快速', context: '上下文', draftOptionHint: '所选属性会在发送下一条消息时自动应用。',
-      providerConfig: 'CLI 配置', hideConfig: '收起配置', closeDiag: '关闭',
-      modesLabel: '模式', filterAll: '全部', filterVisible: '已显示', filterHidden: '已隐藏',
-      filterThinking: '思考', filterFast: 'Fast', filterUltracode: 'Ultracode', filterMultiCtx: '多上下文',
-      unsavedChanges: '{n} 项修改未保存', revertChanges: '撤销', saveChanges: '保存更改',
-      activeConnected: '{n} 个已连接', activeWorking: '{n} 个运行中', activeWaiting: '{n} 个待审批',
-      noModelsYet: '还没有为这个提供方拉取模型目录。', fetchModelsNow: '从 CLI 拉取模型列表',
-      noMatchingModels: '没有符合当前搜索或筛选条件的模型。', resetFilters: '重置筛选',
-      probeDirLabel: '测试目录（可选）', probeDirHint: '刷新模型或检测此 CLI 时使用的目录。留空时自动使用当前工作区或用户主目录。',
-      modelsBadgeCount: '{shown}/{total} 模型', modelsNotFetched: '未拉取', cancelNew: '取消',
-      modelContext: '上下文：{n} tokens', modelOutput: '输出上限：{n} tokens', modelInput: '输入：{types}',
-      modelEfforts: '思考强度：{levels}', modelInfoUnknown: 'CLI 未公布模型信息', modalityText: '文本', modalityImage: '图片',
-      supported: '已公布', unsupported: '不支持', unreported: '未公布', authMethods: '登录方式', rawResult: '原始结果', none: '未公布',
-      tierLabel: '订阅档位', authLabel: '登录状态', authSignedIn: '已登录', authSignedOut: '未登录', authUnknown: '未检测',
-      authMethodLabel: '认证方式', authSignIn: '发起认证', authSigningIn: '认证中…', authSignOut: '退出登录', authSigningOut: '退出中…',
-      authSignOutConfirm: '确定退出 {label} 的登录态？需先断开该提供方的活跃会话。',
-      authSignedInDone: '已通过 {method} 完成认证。', authSignedOutDone: '已退出 {label} 登录态。',
-      fieldExtraDirs: '附加工作区目录（可选）',
-      fieldExtraDirsHint: '每行填写一个绝对路径；当 CLI 支持附加工作区目录（如 Antigravity）时自动传入。',
-      fieldExtraDirsPlaceholder: '/path/to/another-repo',
-      extraDirsInvalid: '每条附加目录都必须是绝对路径。',
-      fieldExcludedMcp: '排除转发的 DSH MCP 服务器（可选）',
-      fieldExcludedMcpHint: '勾选的服务器不会转发给此 CLI（如 CLI 已原生挂载 nowledge_mem 时勾选以防重复暴露）。',
-      fieldExcludedMcpPlaceholder: '其他服务器名称', excludedMcpAdd: '添加', advancedOptions: '高级选项',
-      excludedMcpInvalid: '排除的 MCP 名称只能包含字母、数字、连字符和下划线。',
-      fieldSystemAppend: '追加系统指令（可选）',
-      fieldSystemAppendHint: '当 CLI 支持附加系统指令扩展（如 Antigravity / Grok Build / Pi）时随会话创建或恢复传入。',
-      fieldSystemAppendPlaceholder: '补充项目约定或约束说明…',
-      subHeading: '订阅与用量', refreshUsage: '刷新用量', refreshingUsage: '刷新中…', usageUpdated: '订阅与用量已刷新。', usageUpdatedAt: '更新于 {time}', usageOpenDashboard: '查看网页用量 ↗',
-      quotaLimit5h: '5 小时窗口', quotaLimit7d: '7 天总量', quotaLimitMonthly: '月度窗口', quotaLimitModel7d: '7 天 · {model}', quotaLimitDuration: '{hours} 小时窗口', quotaLimitExtra: '超额用量',
-      quotaStatusWarn: '接近上限', quotaStatusRejected: '已达上限', quotaResetsAt: '重置于 {time}',
-      quotaResetCredits: '可用免费重置次数：{n}', quotaCreditsBalance: '额度余额：{balance}', quotaCreditsUnlimited: '无限额度',
-      quotaExtraEnabled: '已开启超额用量', quotaExtraActive: '正在使用超额用量',
-      quotaHintUnfetched: '点击“刷新用量”读取当前 CLI 的登录账号与订阅配额。',
-      quotaNoteCliNotExposed: '该 CLI 仅提供订阅档位与账号信息，未暴露个人订阅的实时配额接口。',
-      quotaNoteAcpNotExposed: '该提供方目前未通过 ACP 或非交互 CLI 暴露订阅配额。',
-      quotaNoteCustomOrApi: '未返回 claude.ai 订阅配额（当前可能使用 API Key、自定义网关，或关闭了非必要流量）。',
-      quotaNoteSignedOut: '当前 CLI 未登录，请先在终端完成登录后再刷新。',
-      localUsageLabel: 'DSH 本地记录', localUsage24h: '近 24h：{sessions} 会话 · {turns} 轮', localUsage7d: '近 7d：{sessions} 会话 · {turns} 轮', localUsageTotal: '累计：{sessions} 会话 · {turns} 轮',
-      cliActivityLabel: '本机 CLI 统计', cliActivityPeriod: '{period}：{requests} 请求 · {sessions} 会话',
-      urlElicitation: '外部链接确认', urlOpen: '打开链接', urlAccept: '确认', urlDecline: '拒绝', urlHelp: '请核对链接后再打开或确认。',
-      'cap.loadSession': '加载会话', 'cap.resume': '恢复会话', 'cap.fork': '分支会话', 'cap.close': '关闭会话', 'cap.options': '会话选项',
-      'cap.steering': '运行中引导', 'cap.additionalDirs': '附加目录', 'cap.image': '图片输入', 'cap.audio': '音频输入', 'cap.embeddedContext': '嵌入上下文',
-      'cap.list': '会话列表', 'cap.mcpHttp': 'HTTP MCP', 'cap.mcpSse': 'SSE MCP',
-      'cap.authLogout': '协议登出', 'cap.systemPromptAppend': '追加系统提示',
-      discovered: '此目录下的 CLI 会话', more: '更多', noDiscovered: '没有找到会话。',
-      loginHint: '若登录失败，请在终端执行 CLI 的登录命令后重新连接。',
-      search: '搜索名称、提供方、目录或会话 ID', noRecords: '还没有执行记录。', noMatch: '没有匹配的记录。',
-      nativeTag: 'DSH 会话', childTag: '子任务', retiredTag: '已退役', archivedTag: '已归档',
-      remoteId: '远端会话', dshSession: 'DSH 会话', updated: '更新于', provider: '提供方',
-      rename: '改名', archive: '归档', unarchive: '恢复归档', stopTurn: '停止本轮', back: '全部记录',
-      archiveHint: '归档前请先断开，工作区文件和 CLI 历史保留。',
-      nativeReadOnly: '这条记录属于 DSH 会话，请在该会话中发送消息。',
-      storageError: '历史记录无法保存：{message}',
-      turnTrace: 'ACP 轨迹', turnTraceHide: '收起 ACP 轨迹', turnTraceHint: '查看完整 ACP 执行轨迹、MCP 结构化输出、压缩记录与 CLI 日志',
-      turnShowTrace: '查看轨迹', turnHideTrace: '收起轨迹', turnFailed: '本轮执行失败。', turnInterrupted: '本轮执行已中断。',
-      stopMaxTokens: '已达到输出长度上限', stopMaxTurnRequests: '已达到单轮步骤上限', stopRefusal: 'Agent 拒绝继续执行', stopCancelled: '未完成即已停止', stopEndTurn: '已完成',
-      'tool.grepPaths': '搜索', 'tool.enterPlanMode': '进入计划模式', 'tool.exitPlanMode': '退出计划模式', 'tool.memoryRecall': '召回记忆',
-      'tool.semanticSearch': '语义搜索', 'tool.searchTool': '搜索工具', 'tool.toolSearch': '搜索工具', 'tool.codemode': '代码执行', 'tool.workflow': '工作流', 'tool.task': '管理任务', 'tool.TaskGet': '查看任务', 'tool.TaskCreate': '创建任务', 'tool.TaskUpdate': '更新任务', 'tool.TaskList': '列出任务', 'tool.TaskStop': '停止任务',
-      'task.pending': '待处理', 'task.in_progress': '进行中', 'task.completed': '已完成', 'task.deleted': '已删除', 'task.cancelled': '已取消', 'task.failed': '失败', 'tool.schedule': '定时任务',
-      'tool.swarm': '多代理协作', 'tool.subagents': '子代理管理', 'tool.defineSubagent': '定义子代理', 'tool.monitor': '监控',
-      'tool.spawnAgent': '委派子智能体', 'tool.listProviders': '查询可用引擎', 'tool.readAgentResult': '读取子任务结果',
-      'tool.openPlanFile': '打开计划文件', 'tool.inspect': '查看', 'tool.stopped': '已中止',
-      openInSidebar: '右侧分屏打开', attentionIndicator: '{n} 个 ACP 子任务等待回应',
-      panelMore: '显示其余 {n} 个', panelLess: '收起', panelFoldAria: '{label}（子智能体）', panelOpenAsideAria: '在右侧分屏打开 {name}', panelTokens: '{value} tok', panelContextUsage: '{used} / {size} ({pct}%)', panelReasoning: '思考 {value}',
-      panelExpandBranch: '展开 {name}', panelCollapseBranch: '收起 {name}', panelLoadError: '无法读取子智能体列表',
-      headerSubagents: '子智能体', headerModeContinuable: '可继续', headerModeOneShot: '一次性', headerModeExternal: '外部', headerStatusRunning: '运行中', headerStatusDone: '已完成', headerStatusIdle: '未运行',
-      childrenExternal: '{n} 外部', subagentsRunningIndicator: '{n} 个子智能体运行中',
-      archiveSubagent: '归档子会话', archiveSubagentAria: '归档 {name}', restoreSubagent: '恢复子会话', restoreSubagentAria: '恢复 {name}',
-      archivedSubagents: '已归档 {n}', childrenArchived: '{n} 已归档',
-      archiveSubagentActiveTitle: '停止并归档子会话',
-      archiveSubagentActiveConfirm: '「{name}」仍在运行。停止其当前任务并归档此子会话？',
-      archiveSubagentStopAction: '停止并归档',
-      archiveSubagentFailed: '归档子会话失败：{message}',
-      restoreSubagentFailed: '恢复子会话失败：{message}',
-      qRecommended: '推荐', qCustomPlaceholder: '输入你的答案', qNext: '下一题', qPrev: '上一题', qNextAria: '下一题', qSubmit: '提交',
-      qMinimize: '收起问题卡片', qMaximize: '展开问题卡片', qCancel: '放弃整组问题',
-      qIncomplete: '请先完成这道问题。', qUnanswered: '请选择一个选项或填写自定义答案。', qRangeInvalid: '请输入符合范围要求的数值。',
-      qYes: '是', qNo: '否', approvalWaiting: '等待审批', approvalDetailAria: '审批详情', planReviewHeader: '计划待审', planApprove: '同意执行', planReject: '拒绝',
-      permitAllowOnce: '允许一次', permitAllowAlways: '始终允许', permitReject: '拒绝', permitRejectAlways: '始终拒绝',
-      prevRequest: '上一条请求', nextRequest: '下一条请求', collapseApproval: '收起审批卡片', expandApproval: '展开审批卡片',
-      onLabel: '开启', offLabel: '关闭',
-      waitNext: '正在等待 {name} 下一步', waitNextElapsed: '正在等待 {name} 下一步 · {duration}',
-      waitNextGeneric: '正在等待外部代理下一步', waitNextGenericElapsed: '正在等待外部代理下一步 · {duration}',
-      waitBgSingle: '正在等待后台任务：{label}', waitBgSingleElapsed: '正在等待后台任务：{label} · {duration}',
-      waitBgMany: '正在等待 {n} 个后台任务 · {label}', waitBgManyElapsed: '正在等待 {n} 个后台任务 · {label} · {duration}',
-      waitChildApproval: '正在等待 {n} 个子任务审批或回复',
-      waitSilent: '已静默 {duration}',
-      waitDetach: '转入后台', waitStop: '终止', waitRestartCli: '强停并重连',
-      waitSec: '{s}秒', waitMinSec: '{m}分{s}秒', waitHourMin: '{h}小时{m}分',
-      retryRateLimit: '{name} 触发限流或配额限制（HTTP {status}），第 {attempt} 次重试（{duration}后）',
-      retryRateLimitNow: '{name} 触发限流或配额限制（HTTP {status}），正在第 {attempt} 次重试',
-      retryRateLimitNoCode: '{name} 触发限流或配额限制，第 {attempt} 次重试（{duration}后）',
-      retryRateLimitNoCodeNow: '{name} 触发限流或配额限制，正在第 {attempt} 次重试',
-      retryTransport: '{name} 上游请求异常（{detail}），第 {attempt} 次重试（{duration}后）',
-      retryTransportNow: '{name} 上游请求异常（{detail}），正在第 {attempt} 次重试',
-      retryGeneric: '外部代理',
-      bgTasks: 'ACP 后台任务', bgTasksRunning: '{n} 运行中', bgTasksIndicator: '{n} 个 ACP 后台任务运行中',
-      bgTasksSettled: '已结束 {n}', bgTasksClear: '清空',
-      bgTasksMoreRunning: '显示其余 {n} 个运行中', bgTasksMoreSettled: '显示其余 {n} 个已结束',
-      bgTasksFoldRunningAria: '{label}（运行中的 ACP 后台任务）', bgTasksFoldSettledAria: '{label}（已结束的 ACP 后台任务）',
-      bgTasksExpandAria: '展开 {label} 的详情', bgTasksCollapseAria: '收起 {label} 的详情',
-      bgTaskKindCommand: '命令', bgTaskKindDaemon: '守护进程', bgTaskKindSubagent: '子智能体',
-      bgTaskKindSchedule: '定时任务', bgTaskKindWorkflow: '工作流', bgTaskKindMcp: 'MCP 工具', bgTaskKindTask: '后台任务',
-      bgTaskStopping: '正在停止', bgTaskDetached: '已转后台',
-      bgTaskSubStep: '当前步骤：{step}', bgTaskSubCalls: '{n} 步', bgTaskLastActive: '{duration}前有活动',
-      bgTaskRunningHint: '正在外部 CLI 后台运行，完成后将在此展示输出。',
-      bgTaskRunningOpaque: '正在外部 CLI 内运行，ACP 未暴露实时输出。可使用下方操作转后台继续对话或终止任务。',
-      bgTaskUncertainStop: '本轮已取消，但外部 CLI 后台进程可能仍在运行。如需彻底清理，请强停并重连 CLI。',
-      bgTaskWakeupTitle: '后台完成回报',
-      bgTaskActionDetach: '不再等待', bgTaskActionAgentStop: '让代理终止', bgTaskActionRestart: '强停并重连', bgTaskActionDismiss: '清除',
-      bgTaskRestartTitle: '强停并重连外部 CLI',
-      bgTaskRestartBody: '将终止当前会话的外部 CLI 进程树，以彻底清理全部运行中的后台命令与守护进程。会话上下文会保留，下一次发送消息时自动重连恢复。',
-      bgTaskRestartAction: '强停并重连',
-      bgTaskTruncated: '较早输出已截断（仅保留末尾 16 KiB）。',
-      engineConnected: '已连接 {n}', engineReady: '就绪', engineConfigured: '待命', engineUnchecked: '未检测', engineError: '不可用', probeLatency: '探测延迟', probeRetry: '重新检测',
-      ctxReceiptTitle: '上下文回执', ctxSummarySent: '已转发 {n}', ctxSummaryCompacted: '已裁剪 {n}', ctxSummarySkipped: '未转发 {n}', ctxSummaryMcp: 'MCP {n}',
-      ctxActionSent: '已转发', ctxActionCompacted: '已裁剪', ctxActionDropped: '未转发', ctxActionIgnored: 'CLI 接管',
-      ctxReasonHostOnly: '仅 DSH 宿主有效', ctxReasonCliOwned: '由外部 CLI 接管', ctxReasonPolicyOff: '已在设置中关闭', ctxReasonEmpty: '空快照',
-      ctxReasonMarkdownOnly: '已折叠 JSON 为 Markdown', ctxReasonHandoff: '首次交接', ctxReasonDelta: '增量同步', ctxReasonSystemPromptAppend: '通过 CLI 扩展追加', ctxReasonDedupWorkspace: '已去重 CLI 原生加载的根目录规则', ctxReasonBudgetTrim: '已裁剪以适配 ACP 交接上限',
-      ctxKindSystemPrompt: 'DSH 系统提示词', ctxKindHostBridge: 'DSH ACP 桥接指令', ctxKindRuntimeContext: '运行时上下文', ctxKindSkillCatalog: 'DSH 技能目录',
-      ctxKindAgentInstructions: '工作区指令', ctxKindTimeContext: '时间与时区', ctxKindNowledge: 'DSH Nowledge 上下文',
-      ctxKindDshHistory: '跨引擎历史交接', ctxKindSkillInvocation: '手动调用的技能', ctxKindSessionReference: '引用的会话', ctxKindDeveloper: 'DSH 开发者消息',
-      ctxChars: '{n} 字符', ctxCharsReduced: '{before} → {after}', ctxHistoryCount: '{n} 条消息',
-      ctxMcpMounted: '已挂载 MCP', ctxMcpProxied: '代理 DSH MCP：{names}', ctxMcpNone: '未挂载 MCP', ctxExcludedMcpLabel: '已排除 MCP',
-      ctxScopeTitle: 'DSH 上下文转发',
-      ctxScopeOwned: '由外部 CLI 接管：系统提示词、内置工具、技能与权限（DSH 的运行时上下文与技能目录不会转发）。',
-      ctxScopeHint: '对该提供方从下一轮起生效；关闭 CLI 自身已加载的项可避免重复注入。',
-      ctxPolicyAgentInstructions: '转发工作区指令（AGENTS.md）',
-      ctxPolicyTimeContext: '转发时间与时区快照',
-      ctxPolicyNowledge: '转发 DSH 侧 Nowledge 上下文',
-      ctxPolicySystemPromptAppend: '通过 CLI 扩展追加 DSH 系统提示词（Antigravity / Grok Build / Pi）',
-      ctxExtraDirsLabel: '附加目录',
-      tabApproval: '待审批',
-      tabPlanReview: '计划待审',
-      tabQuestion: '待回答',
-      tabMixed: '待处理',
+      "call.cancelled": "已取消", panel: "ACP 工作台", retryPage: "重试加载此页", connectingFeed: "正在连接…", live: "实时", offline: "正在重连…", cliCommandGroup: "CLI · {name}",
+      cliCommandStale: "请从 / 菜单重新选择该 CLI 命令。", "state.starting": "连接中", "state.idle": "就绪", "state.running": "执行中", "state.waiting": "等待你回应",
+      "state.canceling": "停止中", "state.disconnected": "已断开", "state.error": "错误", "state.preparing": "准备中", "state.completed": "已完成",
+      "state.interrupted": "已中断", "state.failed": "失败", loading: "加载中…", "call.in_progress": "执行中", "call.completed": "已完成", "call.failed": "失败",
+      exitCode: "退出码 {n}", lineNumber: "第 {n} 行", linesReturned: "返回 {n} 行", pathsReturned: "{n} 个路径", hitsReturned: "{files} 个文件 · {n} 处匹配", noHits: "没有结果",
+      noExit: "未报告退出码", noShellOutput: "没有输出", terminalSignal: "信号 {signal}", truncated: "… 共 {n} 个字符", copy: "复制", copied: "已复制", wrap: "自动换行", unwrap: "取消换行",
+      code: "代码", expandLines: "再显示 {n} 行", collapseLines: "收起", expandLinesAria: "显示隐藏的 {n} 行", collapseLinesAria: "收起展开的行", stopMaxTokens: "已达到输出长度上限",
+      stopMaxTurnRequests: "已达到单轮步骤上限", stopRefusal: "Agent 拒绝继续执行", stopCancelled: "未完成即已停止", waitSec: "{s}秒", waitMinSec: "{m}分{s}秒",
+      waitHourMin: "{h}小时{m}分", bgTasks: "ACP 后台任务", bgTaskKindCommand: "命令", bgTaskKindDaemon: "守护进程", bgTaskKindSubagent: "子智能体", bgTaskKindSchedule: "定时任务",
+      bgTaskKindWorkflow: "工作流", bgTaskKindMcp: "MCP 工具", bgTaskKindTask: "后台任务", bgTaskStopping: "正在停止", bgTaskDetached: "已转后台", bgTaskSubStep: "当前步骤：{step}",
+      tabApproval: "待审批", tabPlanReview: "计划待审", tabQuestion: "待回答", tabMixed: "待处理",
     }
-
 
     const ACTIVE_RUN = new Set(['preparing', 'running', 'waiting', 'canceling'])
     const CONNECTED = new Set(['starting', 'idle', 'running', 'waiting', 'canceling'])
     const DOT = { preparing: 'ongoing', starting: 'ongoing', running: 'ongoing', canceling: 'ongoing', waiting: 'warning', idle: 'done', completed: 'done', error: 'error', failed: 'error' }
     const TOOL_DOT = { in_progress: 'ongoing', completed: 'done', failed: 'error' }
     const PLAN_DOT = { in_progress: 'ongoing', completed: 'done' }
-    const MESSAGE_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'user_message_chunk'])
     const EMPTY = []
 
     async function api(op, signal) {
@@ -539,691 +54,12 @@ window.__ModuleLoader__.load({
       if (value === null && op.action !== 'native-trace') throw new Error('Invalid response from ACP Workbench')
       return value
     }
-    const uniqueEvents = events => [...new Map(events.map(event => [event.seq, event])).values()].toSorted((a, b) => a.seq - b.seq)
-    const updateOf = event => event?.data?.method === 'session/update' ? event.data.params?.update ?? null : null
-    const defined = value => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && item !== null))
     const isPlainObj = value => typeof value === 'object' && value !== null && !Array.isArray(value)
-    const TERMINAL_TOOL_STATUS = new Set(['completed', 'failed', 'cancelled', 'canceled'])
-    const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell', 'Shell', 'run_command', 'exec_command'])
-    const SHELL_FENCE_LANGS = new Set(['sh', 'bash', 'zsh', 'shell', 'powershell', 'ps1', 'cmd', 'console'])
-    function mergeInputFields(prevInput, nextInput) {
-      const hasPrev = isPlainObj(prevInput) && Object.keys(prevInput).length > 0
-      const hasNext = isPlainObj(nextInput) && Object.keys(nextInput).length > 0
-      if (hasPrev && !hasNext) return prevInput
-      if (!hasPrev) return nextInput
-      const result = { ...prevInput }
-      for (const [key, value] of Object.entries(nextInput)) {
-        if (value === undefined || value === null) continue
-        if (typeof value === 'string' && !value.trim() && typeof prevInput[key] === 'string' && prevInput[key].trim()) continue
-        result[key] = value
-      }
-      return result
-    }
-    function extractToolStartInput(tool) {
-      if (!isPlainObj(tool)) return null
-      const rawInput = isPlainObj(tool.rawInput) ? tool.rawInput : {}
-      const kind = tool.kind
-      const name = typeof tool.name === 'string' && tool.name.trim() ? tool.name.trim() : typeof tool._meta?.claudeCode?.toolName === 'string' ? tool._meta.claudeCode.toolName.trim() : ''
-      const isMcp = name === 'call_mcp_tool' || name === 'list_resources' || name === 'read_resource' || name.startsWith('mcp__') || name.startsWith('mcp_')
-      const isExecute = !isMcp && (kind === 'execute' || SHELL_TOOL_NAMES.has(name))
-      const hasCommand = Boolean((typeof rawInput.command === 'string' && rawInput.command.trim()) || (Array.isArray(rawInput.command) && rawInput.command.length > 0) || (typeof rawInput.CommandLine === 'string' && rawInput.CommandLine.trim()) || (typeof rawInput.cmd === 'string' && rawInput.cmd.trim()))
-      const extracted = {}
-      const blocks = Array.isArray(tool.content) ? tool.content : []
-      for (const rawBlock of blocks) {
-        if (!rawBlock || typeof rawBlock !== 'object') continue
-        if (!extracted.file_path && rawBlock.type === 'diff' && typeof rawBlock.path === 'string' && rawBlock.path.trim()) {
-          extracted.file_path = rawBlock.path.trim()
-          continue
-        }
-        const block = rawBlock.type === 'content' ? rawBlock.content : rawBlock
-        if (block?.type !== 'text' || typeof block.text !== 'string') continue
-        const trimmed = block.text.trim()
-        if (!trimmed) continue
-        const fence = /^(`{3,})([^\n`]*)\r?\n([\s\S]*)\r?\n\1\s*$/u.exec(trimmed)
-        const lang = fence ? fence[2].trim().toLowerCase() : ''
-        const inner = (fence ? fence[3] : trimmed).trim()
-        if (!inner) continue
-        if (!hasCommand && !extracted.command) {
-          const cwdAndCmd = /^(?:cwd|workdir):\s*([^\r\n]+)\r?\n\$\s+([\s\S]+)$/iu.exec(inner)
-          if (cwdAndCmd) {
-            if (cwdAndCmd[1].trim()) extracted.workdir = cwdAndCmd[1].trim()
-            if (cwdAndCmd[2].trim()) extracted.command = cwdAndCmd[2].trim()
-          } else if (inner.startsWith('$ ') || inner.startsWith('$\t')) {
-            const cmd = inner.slice(1).trim()
-            if (cmd) extracted.command = cmd
-          } else if (isExecute && lang && SHELL_FENCE_LANGS.has(lang)) {
-            extracted.command = inner
-          }
-        }
-      }
-      if (isExecute && !hasCommand && !extracted.command && typeof tool.title === 'string') {
-        const title = tool.title.trim()
-        if (title.startsWith('$ ') && title.slice(2).trim()) extracted.command = title.slice(2).trim()
-        else {
-          const tick = /^`([^`]+)`$/u.exec(title)
-          if (tick && tick[1].trim()) extracted.command = tick[1].trim()
-        }
-      }
-      return Object.keys(extracted).length > 0 ? extracted : null
-    }
-    const validDiff = b => b?.type === 'diff' && typeof b.path === 'string' && !!b.path.trim() && typeof b.newText === 'string' && (b.oldText == null || typeof b.oldText === 'string')
-    function mergeToolUpdate(previous, update) {
-      const prev = previous ?? {}, next = defined(update ?? {}), merged = { ...prev, ...next }
-      if (typeof prev.title === 'string' && prev.title.trim() && typeof next.title === 'string' && !next.title.trim()) merged.title = prev.title
-      if (isPlainObj(prev.rawInput) || isPlainObj(next.rawInput)) {
-        const mergedRaw = mergeInputFields(prev.rawInput, next.rawInput)
-        if (mergedRaw !== undefined) merged.rawInput = mergedRaw
-      }
-      if (Array.isArray(prev.locations) && prev.locations.length > 0 && Array.isArray(next.locations) && next.locations.length === 0) merged.locations = prev.locations
-      if (Array.isArray(prev.content) && Array.isArray(next.content)) {
-        const prevDiffs = prev.content.filter(validDiff)
-        if (prevDiffs.length > 0 && !next.content.some(validDiff)) merged.content = [...prevDiffs, ...next.content]
-      }
-      if (isPlainObj(prev._meta) && isPlainObj(next._meta)) merged._meta = { ...prev._meta, ...defined(next._meta) }
-      const prevCarried = isPlainObj(prev.carriedInput) && Object.keys(prev.carriedInput).length > 0 ? prev.carriedInput : (!TERMINAL_TOOL_STATUS.has(prev.status) ? extractToolStartInput(prev) : null)
-      const nextIsStart = next.sessionUpdate === 'tool_call' || !TERMINAL_TOOL_STATUS.has(next.status)
-      const nextCarried = nextIsStart ? extractToolStartInput(merged) : null
-      const carried = mergeInputFields(prevCarried, nextCarried)
-      if (isPlainObj(carried) && Object.keys(carried).length > 0) merged.carriedInput = carried
-      return merged
-    }
-    function mergePermissionToolCall(previous, call) {
-      if (!isPlainObj(call)) return previous ?? {}
-      const patch = { kind: call.kind, name: call.name, rawInput: call.rawInput, locations: call.locations, _meta: call._meta }
-      const hasPrevInput = isPlainObj(previous?.rawInput) && Object.keys(previous.rawInput).length > 0
-      const hasCallInput = isPlainObj(call.rawInput) && Object.keys(call.rawInput).length > 0
-      if (typeof call.title === 'string' && call.title.trim() && (hasCallInput || !hasPrevInput)) patch.title = call.title
-      return mergeToolUpdate(previous, patch)
-    }
-    const clock = at => { try { return new Date(at).toLocaleTimeString() } catch { return '' } }
-    const stamp = at => { try { return new Date(at).toLocaleString() } catch { return String(at ?? '') } }
     const number = value => { try { return new Intl.NumberFormat().format(value) } catch { return String(value) } }
     const settle = (state, live) => state === 'ongoing' && !live ? 'idle' : state
-    const eventLabel = event => [event.type, event.data?.method, updateOf(event)?.sessionUpdate].filter(Boolean).join(' · ')
-
-    const AGY_SUBAGENT_CALL_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):.+$/iu
-    function cliParentOf(update) {
-      const id = update?._meta?.claudeCode?.parentToolUseId
-      return typeof id === 'string' && id.trim() ? id : undefined
-    }
-    function agySubagentIdOf(update) {
-      const id = update?.toolCallId
-      if (typeof id !== 'string') return undefined
-      const match = AGY_SUBAGENT_CALL_RE.exec(id)
-      return match ? match[1] : undefined
-    }
-    function resolveAgyParent(launches, parents, subagentId) {
-      if (!subagentId) return undefined
-      const existing = parents.get(subagentId)
-      if (existing) return existing
-      const unbound = launches.find(entry => !entry.boundConvId)
-      if (unbound) {
-        unbound.boundConvId = subagentId
-        parents.set(subagentId, unbound.toolCallId)
-        return unbound.toolCallId
-      }
-      const last = launches.at(-1)
-      if (last) {
-        parents.set(subagentId, last.toolCallId)
-        return last.toolCallId
-      }
-      return undefined
-    }
-    function updatePatchFrame(row, update) {
-      if (Array.isArray(update.content) && (row.patchFrame || ['edit','move','delete'].includes(update.kind ?? row.tool.kind) || update.content.some(b => b?.type === 'diff'))) {
-        const stage = update.sessionUpdate === 'tool_call' ? 'launch' : update.status === 'completed' ? 'completed' : update.status === 'failed' ? 'failed' : 'update'
-        const rawKey = ['rawOutput','rawInput'].find(k => update[k]?.call_id === update.toolCallId && update[k]?.changes)
-        row.patchFrame = { stage, rawKey }
-      } else if (row.patchFrame?.rawKey && update[row.patchFrame.rawKey] != null) row.patchFrame = { stage: row.patchFrame.stage }
-    }
-    // external: Claude Code uses terminal_output for snapshots and terminal_output_delta for increments.
-    function foldTerminal(row, u) {
-      const id = u.toolCallId, m = u._meta, info = m?.terminal_info
-      if (u.sessionUpdate === 'tool_call' && row.tool.toolCallId) row.terminal = null
-      if (typeof id !== 'string' || !id || !m || row.terminal === null) return
-      if (!row.terminal && info?.terminal_id === id && Array.isArray(u.content) && u.content.some(b => b?.type === 'terminal' && b.terminalId === id)) {
-        const input = u.rawInput, mode = ['Bash','PowerShell'].includes(m.claudeCode?.toolName) ? 'replace'
-          : input?.call_id === id && Array.isArray(input.command) && Array.isArray(input.parsed_cmd) ? 'append' : 'unknown'
-        row.terminal = { id, mode, ...(typeof info.cwd === 'string' && { cwd: info.cwd }) }
-      }
-      const term = row.terminal
-      if (!term || term.exited || (info && info.terminal_id !== id)) return
-      const delta = m.terminal_output_delta, packet = delta ?? m.terminal_output
-      if (packet?.terminal_id === id && typeof packet.data === 'string') {
-        const append = !!delta || term.mode === 'append', old = append ? term.text ?? '' : '', limit = 32768
-        term.clipped = (append && !!term.clipped) || old.length + packet.data.length > limit
-        term.text = (old + packet.data.slice(-limit)).slice(-limit)
-        if (!delta && term.mode === 'unknown') term.partial = true
-      }
-      const exit = m.terminal_exit
-      if (exit?.terminal_id === id) {
-        term.exited = true
-        if (Number.isInteger(exit.exit_code)) term.exitCode = exit.exit_code
-        if (typeof exit.signal === 'string' && exit.signal.trim()) term.signal = exit.signal
-      }
-      if (packet?.terminal_id === id) {
-        const meta = { ...m }; delete meta.terminal_output; delete meta.terminal_output_delta
-        return { ...u, _meta: meta }
-      }
-    }
-    function namedPlan(update) {
-      const p = update?.sessionUpdate === 'plan_update' ? update.plan : null
-      const id = update?.sessionUpdate === 'plan_removed' ? update.planId : p?.planId
-      if (typeof id !== 'string' || !id.trim()) return null
-      if (!p) return { id, type: 'removed' }
-      if (p.type === 'markdown' && typeof p.content === 'string') return { id, type: 'markdown', content: p.content, ...(typeof p.path === 'string' && p.path && { path: p.path }) }
-      if (p.type === 'items' && Array.isArray(p.entries) && p.entries.every(e => typeof e?.content === 'string' && typeof e.status === 'string')) return { id, type: 'items', entries: p.entries }
-      return null
-    }
-
-    const tokenCount = n => Number.isSafeInteger(n) && n >= 0
-
-    function contextWindow(update) {
-      if (update?.sessionUpdate !== 'usage_update' || !tokenCount(update.used) || !tokenCount(update.size) || !update.size) return null
-      const cost = update.cost, model = update._meta?.['_claude/model']
-      return { used: update.used, size: update.size, ...(typeof model === 'string' && model.trim() && { model }), ...(Number.isFinite(cost?.amount) && cost.amount >= 0 && typeof cost.currency === 'string' && cost.currency.trim() && { cost: { amount: cost.amount, currency: cost.currency } }) }
-    }
-
-    function sessionTotals(usage) {
-      if (!tokenCount(usage?.totalTokens) || !tokenCount(usage.inputTokens) || !tokenCount(usage.outputTokens)) return null
-      return Object.fromEntries(['totalTokens', 'inputTokens', 'outputTokens', 'cachedReadTokens', 'cachedWriteTokens', 'thoughtTokens'].filter(k => tokenCount(usage[k])).map(k => [k, usage[k]]))
-    }
-
-    function recordWindow(rows, windows, key, event, window) {
-      let row = windows.get(key)
-      if (!row) {
-        row = { kind: 'usage-window', seq: event.seq, turnId: event.data.turnId ?? null, replay: !!event.data.replay }
-        windows.set(key, row); rows.push(row)
-      }
-      row.window = window; row.at = event.at
-    }
-
-    function compactionFacts(value) {
-      if (!value || typeof value !== 'object') return null
-      const facts = {}
-      if (['automatic', 'idle', 'manual'].includes(value.trigger)) facts.trigger = value.trigger
-      for (const name of ['preTokens', 'postTokens', 'durationMs']) if (Number.isSafeInteger(value[name]) && value[name] >= 0) facts[name] = value[name]
-      return Object.keys(facts).length ? facts : null
-    }
-
-    function summaryPart(b, seq, index) {
-      if (!b || typeof b.type !== 'string') return null
-      if (b.type === 'text') return typeof b.text === 'string' ? { type: 'text', text: b.text } : null
-      const r = b.type === 'resource' ? b.resource : b
-      if (!r || typeof r !== 'object') return null
-      const part = { type: b.type, seq, index }
-      for (const key of ['mimeType', 'uri', 'name', 'description']) if (typeof r[key] === 'string') part[key] = r[key]
-      if (b.type === 'resource' && typeof r.text === 'string') part.text = r.text
-      return part
-    }
-
-    function foldCompaction(rows, entities, scope, event, update) {
-      const id = update.compactionId, chunk = update.sessionUpdate === 'compaction_summary_chunk', sid = event.data.params?.sessionId
-      if (typeof id !== 'string' || !id.trim() || typeof sid !== 'string' || !sid || (!chunk && (typeof update.status !== 'string' || !update.status.trim()))) return
-      const part = chunk ? summaryPart(update.content, event.seq, -1) : null
-      if (chunk && !part) return
-      const key = JSON.stringify([scope, sid, id]); let row = entities.get(key)
-      if (!row) {
-        row = { kind: 'compaction', seq: event.seq, id, sid, status: 'in_progress', parts: [], replay: !!event.data.replay, turnId: event.data.turnId ?? null }
-        rows.push(row); entities.set(key, row)
-      }
-      if (event.data.compactionOwner && event.data.compactionOwner !== event.data.turnId) row.late = true
-      if (chunk) {
-        const last = row.parts.at(-1)
-        if (part.type === 'text' && last?.type === 'text') last.text += part.text
-        else row.parts.push(part)
-        return
-      }
-      row.status = update.status
-      if (update.summary === null) row.parts = []
-      else if (Array.isArray(update.summary)) row.parts = update.summary.map((entry, index) => summaryPart(entry, event.seq, index)).filter(Boolean)
-      if (update.error === null || typeof update.error === 'string') row.error = update.error
-      if (Object.hasOwn(update, '_meta')) {
-        const meta = update._meta?.jetbrains?.air?.contextCompaction
-        row.facts = meta?.version === 1 ? compactionFacts(meta) : null
-        const parent = cliParentOf(update)
-        row.cliParent = row.cliParent === undefined || row.cliParent === parent ? parent : null
-      }
-    }
-
-    function noticeReceipt(event, remoteId) {
-      const data = event?.data, params = data?.params, u = params?.update
-      if (event?.type !== 'notification' || data?.method !== 'session/update' || typeof remoteId !== 'string' || !remoteId.trim() || params?.sessionId !== remoteId || u?.sessionUpdate !== 'notice' ||
-        typeof u.title !== 'string' || !u.title.trim() || typeof u.severity !== 'string' || !u.severity.trim()) return null
-      const parent = u._meta?.claudeCode?.parentToolUseId
-      return { kind: 'notice', seq: event.seq, at: event.at, phase: data.turnId ? 'turn' : data.noticePhase === 'connect' || data.replay ? 'connect' : 'session',
-        severity: u.severity, title: u.title, ...(typeof u.description === 'string' && u.description.trim() && { description: u.description }),
-        ...(typeof parent === 'string' && parent.trim() && { cliParent: parent }) }
-    }
-
-    function timeline(events, remoteId) {
-      const rows = []
-      const tools = new Map()
-      const plans = new Map(), compactions = new Map(), windows = new Map()
-      const agyByTurn = new Map()
-      const agyStateFor = turnId => {
-        const key = turnId ?? null
-        let state = agyByTurn.get(key)
-        if (!state) { state = { launches: [], parents: new Map() }; agyByTurn.set(key, state) }
-        return state
-      }
-      let section = 0, progressSeq = 0, connectionSeq = 0
-      const supersededSeqs = new Set()
-      for (const event of events) {
-        if (event.type === 'turn-error' && Number.isInteger(event.data?.supersededSeq)) {
-          supersededSeqs.add(event.data.supersededSeq)
-        }
-      }
-      for (const event of events) {
-        if (supersededSeqs.has(event.seq)) continue
-        const data = event.data ?? {}
-        const update = updateOf(event)
-        const agyState = agyStateFor(data.turnId)
-        const kind = update?.sessionUpdate, plan = namedPlan(update)
-        const parent = cliParentOf(update) ?? resolveAgyParent(agyState.launches, agyState.parents, agySubagentIdOf(update))
-        if (event.type === 'initialize') connectionSeq = event.seq
-        const totals = event.type === 'turn-result' ? sessionTotals(data.usage) : null
-        const role = event.type === 'user-message' ? 'user' : kind === 'agent_message_chunk' ? 'assistant' : kind === 'agent_thought_chunk' ? 'thinking' : kind === 'user_message_chunk' ? 'user' : null
-        const text = update?.content?.type === 'text' ? update.content.text : null
-        const previous = rows.at(-1)
-        if (role || plan || kind === 'plan') section = event.seq
-        if (role && parent) {
-          if (role === 'thinking') continue
-          const content = update.content, value = text ?? content?.resource?.text, input = role === 'user'
-          if (typeof value === 'string' && previous?.kind === 'task-progress' && !previous.media && previous.input === input && previous.cliParent === parent && previous.turnId === data.turnId && previous.replay === !!data.replay && progressSeq === event.seq - 1) {
-            const remaining = 16384 - previous.text.length
-            previous.text += value.slice(0, remaining); if (value.length > remaining) previous.clipped = true
-          } else if (value || typeof value !== 'string') rows.push({ kind: 'task-progress', seq: event.seq, cliParent: parent, turnId: data.turnId, replay: !!data.replay, input,
-            ...(typeof value === 'string' ? { text: value.slice(0, 16384), clipped: value.length > 16384 } : { media: content?.mimeType || content?.type || 'content', content }) })
-          progressSeq = event.seq
-        } else if (role && (text !== null || event.type === 'user-message')) {
-          const value = text ?? data.text ?? ''
-          if (previous?.kind === 'message' && previous.role === role && previous.turnId === data.turnId && previous.replay === !!data.replay) previous.text += value
-          else rows.push({ kind: 'message', seq: event.seq, at: event.at, role, text: value, replay: !!data.replay, turnId: data.turnId })
-        } else if (role && update?.content) {
-          rows.push({ kind: 'content', seq: event.seq, role, content: update.content, replay: !!data.replay })
-        } else if (kind === 'tool_call' || kind === 'tool_call_update') {
-          const key = JSON.stringify([!!data.replay, data.turnId, update.toolCallId])
-          let row = tools.get(key)
-          if (!row) { row = { kind: 'tool', seq: event.seq, section, turnId: data.turnId, tool: {}, replay: !!data.replay }; tools.set(key, row); rows.push(row) }
-          updatePatchFrame(row, update)
-          if ((update.kind ?? row.tool.kind) === 'fetch' && Array.isArray(update.content)) {
-            row.webFrame = update.sessionUpdate === 'tool_call' ? 'launch' : update.status === 'failed' ? 'failure' : update.status === 'completed' || update.rawOutput != null ? 'result' : 'update'
-          }
-          row.tool = mergeToolUpdate(row.tool, foldTerminal(row, update) ?? update)
-          if (parent) row.cliParent = row.cliParent === undefined || row.cliParent === parent ? parent : null
-          const launchName = row.tool.name ?? row.tool._meta?.claudeCode?.toolName
-          if (['Agent', 'Task', 'invoke_subagent'].includes(launchName)) {
-            row.cliTask = true
-            if (launchName === 'invoke_subagent' && row.tool.toolCallId && !agyState.launches.some(item => item.toolCallId === row.tool.toolCallId)) {
-              agyState.launches.push({ toolCallId: row.tool.toolCallId, boundConvId: null })
-            }
-          }
-        } else if (kind === 'compaction_update' || kind === 'compaction_summary_chunk') {
-          foldCompaction(rows, compactions, data.replay ? ['replay', connectionSeq] : 'live', event, update)
-          section = event.seq
-        } else if (plan) {
-          const key = JSON.stringify(['named', connectionSeq, !!data.replay, data.turnId, plan.id])
-          let row = plans.get(key)
-          if (!row) {
-            row = { kind: 'plan', seq: event.seq, cliParent: parent, turnId: data.turnId, replay: !!data.replay }
-            plans.set(key, row); rows.push(row)
-          } else if (plan.type !== 'removed') {
-            if (row.plan.type === 'removed') row.cliParent = parent
-            else if (row.cliParent !== parent) row.cliParent = null
-          }
-          row.plan = plan
-        } else if (kind === 'plan') {
-          const key = JSON.stringify([!!data.replay, data.turnId, data.method, data.params?.toolCallId, parent])
-          let row = plans.get(key)
-          if (!row) { row = { kind: 'plan', seq: event.seq, entries: [], cliParent: parent, turnId: data.turnId, replay: !!data.replay }; plans.set(key, row); rows.push(row) }
-          row.entries = update?.entries ?? []
-        } else if (kind === 'notice') {
-          const row = noticeReceipt(event, remoteId)
-          if (row) { rows.push({ ...row, turnId: data.turnId ?? null }); section = event.seq }
-        } else if (kind === 'usage_update') {
-          const window = !parent && typeof data.params?.sessionId === 'string' && data.params.sessionId && contextWindow(update)
-          if (window) recordWindow(rows, windows, JSON.stringify([connectionSeq, !!data.replay, data.turnId ?? ['event', event.seq]]), event, window)
-        } else if (totals) {
-          rows.push({ kind: 'usage-totals', seq: event.seq, totals, stopReason: data.stopReason })
-        } else if (event.type === 'stderr') {
-          if (previous?.kind === 'stderr') previous.text += data.text ?? ''
-          else rows.push({ kind: 'stderr', seq: event.seq, text: data.text ?? '' })
-        } else if (!MESSAGE_UPDATES.has(kind)) {
-          if (event.type === 'interaction' && data.kind === 'permission' && data.params?.toolCall?.toolCallId) {
-            const toolRow = tools.get(JSON.stringify([!!data.replay, data.turnId, data.params.toolCall.toolCallId]))
-            if (toolRow) toolRow.tool = mergePermissionToolCall(toolRow.tool, data.params.toolCall)
-          }
-          rows.push({ kind: 'event', ...event })
-        }
-      }
-      return rows
-    }
-
-    const kindIcons = new Map(Object.entries({ read: IconBrowseOutlineRegular, search: IconSearchOutlineRegular,
-      edit: IconEditOutlineRegular, delete: IconEditOutlineRegular, move: IconBranchOutlineRegular,
-      execute: IconPlayOutlineRegular, fetch: IconGlobeOutlineRegular, think: IconSparkleRegular, switch_mode: IconBranchOutlineRegular }))
     const firstText = (...values) => values.find(value => typeof value === 'string' && value.trim() !== '')
-    const unwrap = block => block?.type === 'content' ? block.content : block
-    const plainText = block => unwrap(block)?.type === 'text' && typeof unwrap(block).text === 'string'
-    const unfence = text => /^(`{3,})[^\n`]*\r?\n([\s\S]*)\r?\n\1\s*$/u.exec(text)?.[2] ?? text
-    function mcpIdentity(call, approval) {
-      const wireName = firstText(call.name), metaName = firstText(call._meta?.claudeCode?.toolName)
-      const raw = isPlainObj(call.rawInput) && Object.keys(call.rawInput).length > 0 ? call.rawInput : isPlainObj(call.args) ? call.args : call.rawInput
-      if (wireName && metaName && wireName !== metaName) return null
-      const name = wireName || metaName
-      const parseArgs = value => {
-        if (typeof value === 'string') {
-          try {
-            const parsed = JSON.parse(value)
-            if (isPlainObj(parsed)) return parsed
-          } catch {}
-        }
-        return value
-      }
-      const unwrapProxy = (source, server, toolName, args) => {
-        if (server === 'dsh_mcp' && toolName === 'call_tool' && firstText(args?.server) && firstText(args?.tool)) {
-          return { source, server: args.server.trim(), name: args.tool.trim(), args: parseArgs(args.arguments) ?? {} }
-        }
-        return { source, server, name: toolName, args }
-      }
-      if (name === 'call_mcp_tool') {
-        const server = firstText(raw?.ServerName, raw?.serverName, raw?.server_name, raw?.server)
-        const toolName = firstText(raw?.ToolName, raw?.toolName, raw?.tool_name, raw?.tool)
-        const args = parseArgs(raw?.Arguments ?? raw?.arguments ?? raw?.input ?? raw?.args)
-        if (server && toolName) return unwrapProxy('antigravity', server.trim(), toolName.trim(), args)
-        const titleTool = typeof call.title === 'string' ? /^MCP Tool\s+(.+)$/iu.exec(call.title.trim())?.[1]?.trim() : undefined
-        const fallbackTool = toolName || titleTool
-        return fallbackTool
-          ? unwrapProxy('antigravity', server?.trim() || 'MCP', fallbackTool, args)
-          : { source: 'antigravity', server: server?.trim() || 'MCP', name: 'call_mcp_tool', args: raw }
-      }
-      if ((name === 'list_resources' || name === 'read_resource') && firstText(raw?.ServerName, raw?.serverName, raw?.server_name)) {
-        const server = firstText(raw?.ServerName, raw?.serverName, raw?.server_name).trim()
-        const rest = isPlainObj(raw) ? { ...raw } : {}
-        delete rest.ServerName; delete rest.serverName; delete rest.server_name
-        return { source: 'antigravity', server, name, args: rest }
-      }
-      if (name) {
-        if (!name.startsWith('mcp__')) return null
-        const i = name.indexOf('__', 5)
-        return i > 5 && firstText(name.slice(5, i)) && firstText(name.slice(i + 2)) ? unwrapProxy('claude', name.slice(5, i), name.slice(i + 2), raw) : null
-      }
-      if (firstText(raw?.server) && firstText(raw.tool) && Object.hasOwn(raw, 'arguments') && call.title === `Tool: ${raw.server}/${raw.tool}`)
-        return { source: 'codex', server: raw.server, name: raw.tool, args: raw.arguments }
-      if (raw?.variant === 'MCPTool' && firstText(raw.tool_name)) {
-        const rawTool = raw.tool_name.trim()
-        const sep = rawTool.indexOf('__')
-        if (sep > 0 && firstText(rawTool.slice(0, sep)) && firstText(rawTool.slice(sep + 2))) {
-          return { source: 'grok-build', server: rawTool.slice(0, sep), name: rawTool.slice(sep + 2), args: raw.tool_input }
-        }
-        return { source: 'grok-build', server: 'MCP', name: rawTool, args: raw.tool_input }
-      }
-      const request = raw?.request, meta = request?._meta, prefix = 'mcp_tool_call_approval_'
-      if (approval && firstText(call.toolCallId) && request?.mode === 'form' && meta?.codex_approval_kind === 'mcp_tool_call' && firstText(raw.server_name) && (typeof raw.id === 'string' || Number.isSafeInteger(raw.id)) &&
-        call.toolCallId === (typeof raw.id === 'string' && raw.id.startsWith(prefix) ? raw.id.slice(prefix.length) : `mcp-elicitation:${raw.id}`)) {
-        return { source: 'elicitation', server: raw.server_name, name: firstText(meta.tool_title), args: meta.tool_params, displayArgs: meta.tool_params_display, connector: firstText(meta.connector_name), message: firstText(request.message) }
-      }
-      return null
-    }
-    function writeIntent(tool, input) {
-      const wire = tool.name, meta = tool._meta?.claudeCode?.toolName
-      const isW = v => v === 'Write' || v === 'write' || v === 'write_file' || v === 'write_to_file'
-      if (tool.kind !== 'edit' || !isW(wire ?? meta) || (meta != null && !isW(meta))) return null
-      const path = firstText(input.file_path, input.path, input.Path, input.target_file, input.TargetFile)
-      if (!path) return null
-      const content = input.content ?? input.Content ?? input.CodeContent ?? input.contents ?? input.file_text ?? input.file_content
-      return { path, content: typeof content === 'string' ? content : undefined }
-    }
-    function toolFace(tool, terminal, approval = false) {
-      const rawInput = isPlainObj(tool.rawInput) ? tool.rawInput : {}
-      const carried = isPlainObj(tool.carriedInput) && Object.keys(tool.carriedInput).length > 0 ? tool.carriedInput : (!TERMINAL_TOOL_STATUS.has(tool.status) ? extractToolStartInput(tool) : null)
-      const input = carried ? mergeInputFields(carried, rawInput) : rawInput
-      const out = tool.rawOutput ?? {}
-      const blocks = Array.isArray(tool.content) ? tool.content.filter(Boolean) : []
-      const mcp = mcpIdentity(tool, approval)
-      const path = !mcp && tool.kind !== 'fetch' && firstText(input.file_path, input.path, input.Path, input.filePath, input.target_file, input.notebook_path, input.AbsolutePath, input.TargetFile)
-      const argv = Array.isArray(input.command) && input.command.length && input.command.every(s => typeof s === 'string') ? input.command : null
-      const command = !mcp ? firstText(input.command, input.CommandLine) ?? (argv && (terminal || tool.kind === 'execute') ? JSON.stringify(argv) : undefined) : undefined
-      const kind = mcp ? 'mcp' : kindIcons.has(tool.kind) ? tool.kind : blocks.some(validDiff) ? 'edit' : command ? 'execute' : 'other'
-      const locations = (Array.isArray(tool.locations) ? tool.locations : []).filter(l => typeof l?.path === 'string' && l.path)
-      const seen = new Set(), targets = [...locations, ...blocks.filter(validDiff).map(b => ({ path: b.path })), ...(path ? [{ path }] : [])].filter(l => {
-        const key = `${l.path}:${l.line ?? ''}`
-        if (seen.has(key) || (!l.line && seen.has(l.path))) return false
-        seen.add(key); seen.add(l.path); return true
-      })
-      const query = firstText(input.pattern, input.query, input.Query, input.SearchTerm, input.glob)
-      const web = kind === 'fetch' ? webAction(tool, input) : null
-      const focus = mcp ? [mcp.server, mcp.name].filter(Boolean).join(' / ') : kind === 'execute' ? command : web ? firstText(web.pattern, web.url, web.queries?.join(', '), web.query, query) : kind === 'search' ? query : kind === 'think' ? firstText(input.description) : undefined
-      const lastExit = tool.toolCallId && tool._meta?.terminal_exit?.terminal_id === tool.toolCallId ? tool._meta.terminal_exit : null
-      let exitCode = terminal?.exitCode ?? (out.call_id == null || out.call_id === tool.toolCallId ? [out.exitCode, out.exit_code, out.return_code].find(Number.isInteger) : undefined) ?? (Number.isInteger(lastExit?.exit_code) ? lastExit.exit_code : undefined)
-      if (exitCode === undefined && !mcp && kind === 'execute' && tool.status === 'failed') {
-        const headText = blocks.filter(plainText).map(b => unwrap(b).text).join('\n') || (typeof out === 'string' ? out : '')
-        const m = /^Exit code (-?\d+)\b/u.exec(headText.trimStart())
-        if (m) exitCode = Number(m[1])
-      }
-      const signal = terminal?.signal ?? firstText(lastExit?.signal)
-      return { kind, mcp, web, write: !mcp && writeIntent(tool, input), input, blocks, targets, command, focus, exitCode: mcp ? undefined : exitCode, signal: mcp ? undefined : signal, hasTerminal: !!terminal }
-    }
-
-    const explorationKinds = new Set(['read', 'search', 'fetch'])
-    function callState(tool, face, live) {
-      const out = tool.rawOutput
-      if (tool.status === 'cancelled' || tool.status === 'canceled') return 'cancelled'
-      if (tool.status === 'failed' || (face.exitCode !== undefined && face.exitCode !== 0) || out?.isError === true || out?.is_error === true || face.signal) return 'failed'
-      if (tool.status === 'completed') return 'completed'
-      return live ? (tool.status === 'in_progress' ? 'in_progress' : 'pending') : 'unfinished'
-    }
-
-    const callKey = (id, turn) => JSON.stringify([turn ?? null, id])
-    function cliActivities(rows) {
-      const tools = new Map(), tasks = new Map(), origin = new Map(), requests = new Map(), receiptFor = new Map()
-      const keyFor = (r, id) => callKey(id, r.turnId ?? r.data?.turnId)
-      const unbound = r => r.replay || r.data?.replay || (Object.hasOwn(r, 'turnId') && !r.turnId)
-      for (const row of rows) if (!unbound(row) && row.tool?.toolCallId) tools.set(keyFor(row, row.tool.toolCallId), row)
-      const taskFor = row => {
-        let task = tasks.get(row.seq)
-        if (!task) { task = { row, title: firstText(row.tool.rawInput?.description, row.tool.rawInput?.Role, row.tool.title) ?? row.tool.toolCallId, calls: 0, permissions: [] }; tasks.set(row.seq, task) }
-        return task
-      }
-      for (const row of rows) {
-        if (unbound(row)) continue
-        if (row.cliTask) taskFor(row)
-        const request = row.kind === 'interaction' || row.type === 'interaction'
-        let id = row.cliParent
-        if (request) {
-          const requestCall = row.data?.params?.toolCall, call = tools.get(keyFor(row, row.toolCallId ?? requestCall?.toolCallId))
-          if (call) receiptFor.set(row.seq, call.seq)
-          const reported = id ?? cliParentOf(requestCall)
-          id = call?.cliParent === null || (reported && call?.cliParent && reported !== call.cliParent) ? null : reported ?? call?.cliParent
-        }
-        if (id) {
-          const parent = tools.get(keyFor(row, id))
-          if (parent && parent !== row) { const task = taskFor(parent); origin.set(row.seq, task); if (row.tool) task.calls++ }
-        }
-        if (request) requests.set(row.id ?? row.data?.id, row.seq)
-        else if (row.kind === 'answered' || row.kind === 'expired' || row.type === 'interaction-result' || row.type === 'interaction-expired') {
-          const seq = requests.get(row.id ?? row.data?.id)
-          if (origin.has(seq)) origin.set(row.seq, origin.get(seq))
-          if (receiptFor.has(seq)) receiptFor.set(row.seq, receiptFor.get(seq))
-        }
-      }
-      for (const [id, seq] of requests) {
-        const direct = origin.get(seq), launch = tasks.get(receiptFor.get(seq))
-        if (direct) direct.permissions.push(id)
-        if (launch && launch !== direct) launch.permissions.push(id)
-      }
-      return { tasks, origin, receiptFor }
-    }
-
-    function callPermissions(rows) {
-      const byCall = new Map(), byRequest = new Map()
-      for (const row of rows) {
-        const raw = row.data, req = row.kind === 'interaction' && row.interaction === 'permission' ? row :
-          row.type === 'interaction' && raw?.kind === 'permission' ? { id: raw.id, toolCallId: raw.params?.toolCall?.toolCallId, turnId: raw.turnId } : null
-        if (req?.id && req.toolCallId) {
-          const key = callKey(req.toolCallId, req.turnId), list = byCall.get(key) ?? [], item = { id: req.id, label: 'permitRequested' }
-          list.push(item); byCall.set(key, list); byRequest.set(req.id, item)
-        } else if (row.kind === 'answered' || row.type === 'interaction-result' || row.kind === 'expired' || row.type === 'interaction-expired') {
-          const data = raw ?? row, item = byRequest.get(data.id)
-          if (!item) continue
-          const kind = data.optionKind
-          item.label = row.kind === 'expired' || row.type === 'interaction-expired' ? 'permitExpired' :
-            data.automatic === 'bypass-mode' ? 'permitAutoBypass' : data.automatic === 'full-access' ? 'permitAutomatic' : ['allow_once', 'allow_always'].includes(kind) ? 'permitAllowed' : ['reject_once', 'reject_always'].includes(kind) ? 'permitDenied' : 'permitAnswered'
-          item.choice = data.optionName ?? data.optionId ?? data.result?.outcome?.optionId
-        }
-      }
-      return byCall
-    }
-
-    function projectCallRuns(rows, cwd, approvals = callPermissions(rows), tasks = new Map()) {
-      const items = []
-      let run, groups = 0
-      for (const row of rows) {
-        const tool = row.tool
-        if (row.kind !== 'tool' || row.replay || row.terminal || tasks.has(row.seq) || row.cliTask || row.cliParent !== undefined || !tool?.toolCallId || !explorationKinds.has(tool.kind) || tool.status !== 'completed' || approvals.has(callKey(tool.toolCallId, row.turnId))) { items.push(row); run = null; continue }
-        const face = toolFace(tool), raw = tool.rawOutput
-        const rawBlocks = Array.isArray(raw) ? raw : Array.isArray(raw?.content) ? raw.content : EMPTY
-        if (face.mcp || callState(tool, face, false) !== 'completed' || raw?.error || face.command || face.input.old_string !== undefined || face.input.new_string !== undefined ||
-          face.blocks.some(b => !plainText(b)) || rawBlocks.some(b => !plainText(b))) { items.push(row); run = null; continue }
-        if (!run || run.section !== row.section || run.turnId !== row.turnId) {
-          run = { kind: 'call-run', seq: row.seq, section: row.section, turnId: row.turnId, rows: [], reads: 0, searches: 0, web: 0, paths: new Set(), last: null }
-        }
-        run.rows.push(row)
-        if (tool.kind === 'read') { run.reads++; for (const file of face.targets) run.paths.add(file.path) }
-        else if (tool.kind === 'search') run.searches++
-        else run.web++
-        const path = face.targets[0]?.path
-        run.last = face.focus || (path && (cwd && path.startsWith(cwd + '/') ? path.slice(cwd.length + 1) : path)) || null
-        if (run.rows.length === 1) items.push(row)
-        else if (run.rows.length === 2) { items[items.length - 1] = run; groups++ }
-      }
-      return { items, groups, approvals }
-    }
-
-    function resultBody(tool, face) {
-      const { blocks } = face, raw = tool.rawOutput
-      const display = blocks.filter(plainText).map(b => unfence(unwrap(b).text)).join('\n')
-      const rawBlocks = Array.isArray(raw) ? raw : Array.isArray(raw?.content) ? raw.content : []
-      const io = [raw?.stdout, raw?.stderr].filter(x => typeof x === 'string' && x).join('\n')
-      const terminalOutput = (face.kind === 'execute' || face.hasTerminal) && (raw?.call_id == null || raw.call_id === tool.toolCallId) ? firstText(raw?.aggregated_output) ?? (io || firstText(raw?.output)) : undefined
-      const patchOutput = face.kind === 'edit' && raw?.call_id === tool.toolCallId && typeof raw?.success === 'boolean' && raw.changes && typeof raw.changes === 'object' ? io : undefined
-      const text = terminalOutput || display || patchOutput || firstText(raw, raw?.output, raw?.content, raw?.text, raw?.error?.message, raw?.error, raw?.message) || rawBlocks.filter(plainText).map(b => unfence(unwrap(b).text)).join('\n')
-      return { text, terminalOutput, display, note: terminalOutput && display && display !== text ? display : patchOutput && display && patchOutput !== text ? patchOutput : null, extras: (blocks.length ? blocks : rawBlocks).filter(b => b && !plainText(b) && !(Array.isArray(tool.content) && !blocks.length && validDiff(b))) }
-    }
-
-    function webAddress(value) {
-      if (typeof value !== 'string' || !/^https?:\/\//iu.test(value) || /[\s\\\p{Cc}]/u.test(value)) return null
-      try { const u = new URL(value); return u.hostname && !u.username && !u.password ? value : null } catch { return null }
-    }
-    const textList = value => Array.isArray(value) && value.every(v => typeof v === 'string') ? value.filter(v => v.trim()) : []
-    function webAction(tool, input) {
-      const name = firstText(tool.name, tool._meta?.claudeCode?.toolName), same = !tool.name || !tool._meta?.claudeCode?.toolName || tool.name === tool._meta.claudeCode.toolName
-      const url = firstText(input.url, input.Url), query = firstText(input.query, input.Query, input.SearchTerm)
-      const mode = same && (name === 'WebSearch' || name === 'search_web') ? 'search' : same && (name === 'WebFetch' || name === 'read_url_content') ? 'page' : 'unknown'
-      const a = input.action
-      if (!name && typeof input.query === 'string' && a && ['search', 'open_page', 'find_in_page'].includes(a.type)) {
-        const queries = textList(a.queries)
-        return { mode: a.type === 'open_page' ? 'page' : a.type === 'find_in_page' ? 'find' : 'search', url: firstText(a.url), query, queries: [...new Set([...queries, firstText(a.query)].filter(Boolean))], pattern: firstText(a.pattern) }
-      }
-      return { mode, url, query, prompt: same && name === 'WebFetch' ? firstText(input.prompt) : undefined,
-        offset: same && name === 'WebFetch' && Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : undefined,
-        allowed: mode === 'search' ? textList(input.allowed_domains) : [], blocked: mode === 'search' ? textList(input.blocked_domains) : [] }
-    }
-    // external: Claude Code WebSearch formats hits as "Title (url)".
-    function webSections(text, mixed) {
-      if (!text) return []
-      const sections = [], lines = text.split(/\r?\n/u), seenUrls = new Set()
-      for (const line of lines) {
-        const trimmed = line.trim()
-        if (/^Sources:?$/iu.test(trimmed) && mixed) continue
-        const paren = /^(.+) \((https?:\/\/[^\s)]+)\)$/iu.exec(trimmed)
-        const md = !paren ? /^(?:[-*+]\s+|\[\d+\]\s+|\d+\.\s+)?\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)(?:\s*[—:-]\s*(.*))?$/iu.exec(trimmed) : null
-        const url = paren ? webAddress(paren[2]) : md ? webAddress(md[2]) : null
-        if (!url && !mixed) return [{ text }]
-        const last = sections.at(-1)
-        if (url) {
-          if (seenUrls.has(url)) continue
-          seenUrls.add(url)
-          const title = (paren ? paren[1] : md[1]).trim()
-          const source = { title, url }
-          if (last?.sources) last.sources.push(source); else sections.push({ sources: [source] })
-        }
-        else if (last && !last.sources) last.text += '\n' + line
-        else sections.push({ text: line })
-      }
-      return sections
-    }
-    function numberedRead(text) {
-      if (!text) return null
-      const rawLines = text.replace(/\r?\n$/u, '').split(/\r?\n/u)
-      while (rawLines.length > 0 && (/^(?:Showing lines \d+-\d+ of \d+|Partial read \(|Created At:|Completed At:)/u.test(rawLines[0].trim()) || rawLines[0].trim() === '')) {
-        if (rawLines[0].trim() === '' && rawLines.length > 1 && /^\s*\d+(?:\t|→|: )/u.test(rawLines[1])) { rawLines.shift(); continue }
-        if (/^(?:Showing lines \d+-\d+ of \d+|Partial read \(|Created At:|Completed At:)/u.test(rawLines[0].trim())) { rawLines.shift(); continue }
-        break
-      }
-      while (rawLines.length > 0 && /^\[File truncated:[^\]]*\]$/u.test(rawLines[rawLines.length - 1].trim())) rawLines.pop()
-      if (!rawLines.length) return null
-      const rows = rawLines.map(line => /^\s*(\d+)(?:\t|→|: )(.*)$/u.exec(line))
-      if (rows.some((row, i) => !row || !Number.isSafeInteger(+row[1]) || +row[1] < 1 || (i && +row[1] <= +rows[i - 1][1]))) return null
-      return rows.map(row => ({ number: +row[1], text: row[2] }))
-    }
-    function searchResult(raw, text, input = {}) {
-      const mode = raw?.mode ?? input.output_mode ?? ([true, 'true'].includes(input['-c']) ? 'count' : [true, 'true'].includes(input['-l']) ? 'files_with_matches' : undefined)
-      if (mode === 'count') return null
-      const paths = raw?.filenames ?? raw?.paths, listed = Array.isArray(paths) && paths.every(p => typeof p === 'string' && p.trim())
-      if (mode !== 'content' && listed && (paths.length || !text)) return { kind: 'paths', paths, total: paths.length, truncated: raw.truncated === true }
-      const output = mode === 'content' ? firstText(raw?.content, text) : text
-      if (!output) return null
-      const rawRows = output.replace(/\r?\n$/u, '').split(/\r?\n/u)
-      let truncated = raw?.truncated === true
-      const rows = []
-      for (const line of rawRows) {
-        const trimmed = line.trim()
-        if (!trimmed || trimmed === '--') continue
-        if (/^(?:\.\.\.|…|\[(?:truncated|more|\d+ more|results truncated)|Showing first \d+|Results truncated)/iu.test(trimmed)) { truncated = true; continue }
-        rows.push(line)
-      }
-      if (!rows.length) return null
-      if (mode === 'files_with_matches') {
-        const cleanPaths = rows.map(line => line.trim()).filter(p => p && !/\s/u.test(p) && (p.includes('/') || p.includes('\\') || /\.[A-Za-z0-9]{1,10}$/u.test(p)))
-        if (cleanPaths.length === rows.length) return { kind: 'paths', paths: cleanPaths, total: cleanPaths.length, truncated }
-        return null
-      }
-      const files = new Map()
-      const single = mode === 'content' && listed && paths.length === 1 && (raw.numFiles == null || raw.numFiles === 1) ? paths[0] : null
-      let matchCount = 0
-      for (const line of rows) {
-        if (!single && mode === 'content' && /^\d+:/u.test(line)) return null
-        const bare = single && /^(\d+):(.*)$/u.exec(line)
-        const m = bare ? [null, single, bare[1], bare[2]] : /^(.+?):(\d+):(.*)$/u.exec(line)
-        if (!m || !Number.isSafeInteger(+m[2]) || +m[2] < 1) {
-          const allPaths = rows.map(r => r.trim())
-          if (allPaths.every(p => p && !/\s/u.test(p) && (p.includes('/') || p.includes('\\') || /\.[A-Za-z0-9]{1,10}$/u.test(p)))) {
-            return { kind: 'paths', paths: allPaths, total: allPaths.length, truncated }
-          }
-          return null
-        }
-        if (!files.has(m[1])) files.set(m[1], { path: m[1], matches: [] })
-        files.get(m[1]).matches.push({ lineNumber: +m[2], line: m[3] })
-        matchCount++
-      }
-      return { kind: 'matches', files: [...files.values()], total: matchCount, truncated }
-    }
-
     const selectAcpDeliveryNotice = owner => (owner?.node?.source?.kind === 'acp-delivery' ? owner.node.source : null)
     const memoComp = fn => (typeof React.memo === 'function' ? React.memo(fn) : fn)
-
-    function booleanSelectPair(choices) {
-      if (!Array.isArray(choices) || choices.length !== 2) return null
-      const values = choices.map(item => typeof item === 'string' ? item : item?.value ?? item?.id)
-      if (values.some(item => typeof item !== 'string' || !item)) return null
-      const lower = values.map(item => item.toLowerCase())
-      const trueIdx = lower.findIndex(item => item === 'true' || item === 'on')
-      const falseIdx = lower.findIndex(item => item === 'false' || item === 'off')
-      if (trueIdx < 0 || falseIdx < 0 || trueIdx === falseIdx) return null
-      return { on: values[trueIdx], off: values[falseIdx] }
-    }
 
     function providerVisibleModels(provider) {
       const hidden = new Set(provider?.hiddenModels ?? [])
@@ -1239,9 +75,6 @@ window.__ModuleLoader__.load({
       return [...advertised, ...extras].filter(model => model.id !== 'default' && !hidden.has(model.id))
     }
 
-    const localizeModeOption = (item, t) => item?.value === 'bypass-permissions'
-      ? { ...item, name: t('bypassModeName'), description: t('bypassModeDesc') }
-      : item
     const isBypassOrFullAccessMode = modeId => {
       if (typeof modeId !== 'string') return false
       const key = modeId.trim().toLowerCase().replace(/[\s_]+/gu, '-')
@@ -1312,49 +145,48 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function configEntries(session, t) {
-      const entries = []
-      for (const option of session.configOptions ?? []) {
-        if (!option?.id) continue
-        const label = option.name ?? option.id
-        const description = typeof option.description === 'string' ? option.description.trim() : ''
-        if (option.type === 'boolean') entries.push({ id: option.id, label, description, category: option.category, kind: 'boolean', value: !!option.currentValue, op: value => ({ configId: option.id, value }) })
-        else entries.push({ id: option.id, label, description, category: option.category, kind: 'select', value: option.currentValue ?? '',
-          options: (option.options ?? []).flatMap(group => group.options ?? [group]).map(item => ({ value: item.value, label: item.name ?? String(item.value), description: typeof item.description === 'string' ? item.description.trim() : '' })),
-          op: value => ({ configId: option.id, value }) })
-      }
-      if (!entries.some(entry => entry.category === 'mode') && session.modes?.availableModes?.length) {
-        entries.push({ id: '__mode', label: t('mode'), category: 'mode', kind: 'select', value: session.modes.currentModeId ?? '',
-          options: session.modes.availableModes.map(mode => ({ value: mode.id, label: mode.name ?? mode.id, description: typeof mode.description === 'string' ? mode.description.trim() : '' })), op: value => ({ modeId: value }) })
-      }
-      if (!entries.some(entry => entry.category === 'model') && session.models?.availableModels?.length) {
-        entries.push({ id: '__model', label: t('model'), category: 'model', kind: 'select', value: session.models.currentModelId ?? '',
-          options: session.models.availableModels.map(model => ({ value: model.modelId, label: model.name ?? model.modelId })), op: value => ({ modelId: value }) })
-      }
-      if (!entries.some(entry => entry.id === 'context')) {
-        const modelId = session.configOptions?.find(o => o?.category === 'model' && o.type !== 'boolean')?.currentValue ?? session.models?.currentModelId
-        const meta = modelId ? session.models?.availableModels?.find(m => m?.modelId === modelId)?._meta : null
-        const fmt = n => !Number.isSafeInteger(n) || n <= 0 ? '' : n >= 1e6 && n % 1e6 === 0 ? `${n / 1e6}m` : n >= 1e6 && n % 1e5 === 0 ? `${Math.floor(n / 1e6)}.${(n % 1e6) / 1e5}m` : n % 1e3 === 0 ? `${n / 1e3}k` : ''
-        const sizes = Array.isArray(meta?.contextWindows) ? [...new Set(meta.contextWindows.filter(n => fmt(n)))].toSorted((a, b) => a - b) : []
-        if (sizes.length > 1) {
-          const options = sizes.map(n => { const v = fmt(n); return { value: v, label: v.toUpperCase(), description: '' } })
-          const live = fmt(meta.contextWindow) || fmt(meta.totalContextTokens)
-          const value = options.some(o => o.value === live) ? live : options[0].value
-          entries.push({ id: 'context', label: t('context'), description: '', category: 'model_config', kind: 'select', value, options, op: val => ({ configId: 'context', value: val }) })
-        }
-      }
-      return entries
+
+    const ACP_TOOLVIEW_PRIORITIES = {
+      ExitPlanMode: -5, EnterPlanMode: -5, memory_recall: -5, SemanticSearch: -5, codebase_search: -5,
+      search_tool: -5, tool_search: 5, codemode: 5, run_workflow: -5, manage_task: -5,
+      TaskCreate: -5, TaskUpdate: -5, TaskList: -5, TaskGet: -5, TaskStop: -5,
+      schedule: -5, Monitor: -5, swarm: -5, manage_subagents: -5, define_subagent: -5,
+      ListAgents: -5, spawn_agent: -5, list_providers: -5, read_agent_result: -5,
     }
 
     return {
       name: 'acp-workbench', inject: ['slots', 'locale', 'uiWorkspace', 'uiConversation', 'workspaces', 'sessions', 'inputTriggers', 'uiSession', 'uiSession.sessionStatus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'acp-workbench: locale')
-        const t = ctx.locale.bind(NS)
+        const tBase = ctx.locale.bind(NS)
+        const extraLocales = []
+        const registeredLocaleNs = new Set()
+        const localeDisposers = []
+        const registerChunkLocale = (ns, dicts) => {
+          if (registeredLocaleNs.has(ns) || !dicts?.en || !dicts?.zh) return
+          registeredLocaleNs.add(ns)
+          const off = ctx.locale.register(ns, dicts)
+          if (typeof off === 'function') localeDisposers.push(off)
+          extraLocales.push({ keys: dicts.en, translate: ctx.locale.bind(ns) })
+        }
+        ctx.effect(() => () => {
+          for (const off of localeDisposers) { try { off() } catch {} }
+          localeDisposers.length = 0
+          extraLocales.length = 0
+          registeredLocaleNs.clear()
+        }, 'acp-workbench: chunk locales')
+        const t = (key, params) => {
+          if (Object.hasOwn(en, key)) return tBase(key, params)
+          for (let i = 0; i < extraLocales.length; i += 1) {
+            if (Object.hasOwn(extraLocales[i].keys, key)) return extraLocales[i].translate(key, params)
+          }
+          return tBase(key, params)
+        }
         const subscribeLocale = listener => ctx.locale.subscribe(listener)
         const localeSnapshot = () => ctx.locale.getSnapshot()
         function useT() { React.useSyncExternalStore(subscribeLocale, localeSnapshot); return t }
         const stateText = state => t(`state.${state}`)
+        const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? window.localStorage
 
         const confirmStore = { current: null, resolve: null, listeners: new Set() }
         const notifyConfirm = () => { for (const fn of confirmStore.listeners) fn() }
@@ -1380,59 +212,7 @@ window.__ModuleLoader__.load({
           notifyConfirm()
           resolve?.(ok)
         }
-        const confirmBypassMode = async (nextMode, currentMode, modeName, tt) => {
-          if (!isBypassOrFullAccessMode(nextMode) || nextMode === currentMode) return true
-          const label = modeName || nextMode
-          return askConfirm(tt('bypassModeConfirmBody', { mode: label }), {
-            title: tt('bypassModeConfirmTitle', { mode: label }),
-            description: tt('bypassModeConfirmDesc'),
-            confirmLabel: tt('bypassModeConfirmAction'),
-            acknowledgeLabel: tt('bypassModeConfirmAck'),
-            danger: true,
-            requireAck: true,
-          })
-        }
         ctx.effect(() => () => finishConfirm(false), 'acp-workbench: confirm cleanup')
-        function ConfirmModal() {
-          const tt = useT()
-          const item = React.useSyncExternalStore(
-            fn => { confirmStore.listeners.add(fn); return () => confirmStore.listeners.delete(fn) },
-            () => confirmStore.current,
-          )
-          const [acknowledged, setAcknowledged] = React.useState(false)
-          React.useEffect(() => { setAcknowledged(false) }, [item])
-          React.useEffect(() => () => finishConfirm(false), [])
-          if (!item) return null
-          if (item.requireAck && typeof RiskConfirmation === 'function') {
-            const riskDescription = [item.description, item.body].filter(Boolean).join('\n\n')
-            return h(RiskConfirmation, {
-              open: true,
-              title: item.title || tt('confirmTitle'),
-              description: riskDescription || undefined,
-              acknowledgeLabel: item.acknowledgeLabel || tt('bypassModeConfirmAck'),
-              cancelLabel: tt('cancelAction'),
-              closeLabel: tt('cancelAction'),
-              confirmLabel: item.confirmLabel || tt('confirmAction'),
-              acknowledged,
-              onAcknowledgedChange: setAcknowledged,
-              onCancel: () => finishConfirm(false),
-              onConfirm: () => finishConfirm(true),
-            })
-          }
-          if (!Modal) return null
-          return h(Modal, {
-            open: true,
-            tone: item.danger ? 'warning' : undefined,
-            onClose: () => finishConfirm(false),
-            title: item.title || tt('confirmTitle'),
-            description: item.description || undefined,
-            closeLabel: tt('cancelAction'),
-            footer: h(React.Fragment, null,
-              h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: () => finishConfirm(false) }, tt('cancelAction')),
-              h(Button, { variant: 'primary', className: item.danger ? 'aw-danger-fill' : undefined, onClick: () => finishConfirm(true) }, item.confirmLabel || tt('confirmAction'))),
-          }, item.body ? h('p', { className: 'aw-confirm-body' }, item.body) : null)
-        }
-
         const EMPTY_SET = new Set()
         let lastArchivedList = null
         let lastArchivedSet = EMPTY_SET
@@ -1448,60 +228,6 @@ window.__ModuleLoader__.load({
         }
         function useArchivedSessionIds() {
           return React.useSyncExternalStore(subscribeWorkspaces, getArchivedSet, () => EMPTY_SET)
-        }
-        function isActiveSessionRefusal(error) {
-          if (!error || typeof error !== 'object') return false
-          if (error.rpcError?.code === 'workspace/session-active' || error.code === 'workspace/session-active') return true
-          return typeof error.message === 'string' && error.message.includes('workspace/session-active')
-        }
-        function canToggleSubagentArchive(targetId, archived) {
-          if (!targetId) return false
-          const fn = archived ? ctx.uiWorkspace?.unarchiveSession : ctx.uiWorkspace?.archiveSession
-          if (typeof fn !== 'function') return false
-          const action = archived ? 'workspace/unarchiveSession' : 'workspace/archiveSession'
-          const source = ctx.get?.('remoteAccess')?.source?.('session', targetId, action)
-          if (source && typeof source.getSnapshot === 'function') return source.getSnapshot() !== false
-          return true
-        }
-        async function archiveSubagentSession(targetId, { label, returnToParentId } = {}) {
-          if (!targetId || typeof ctx.uiWorkspace?.archiveSession !== 'function') return { ok: false, error: '' }
-          const navigateBack = () => {
-            if (!returnToParentId || typeof ctx.uiWorkspace?.openSession !== 'function') return
-            if (getArchivedSet().has(returnToParentId)) return
-            const parentTarget = ctx.sessions?.subagentAddress?.(returnToParentId) ?? returnToParentId
-            try { ctx.uiWorkspace.openSession(parentTarget) } catch {}
-          }
-          try {
-            await ctx.uiWorkspace.archiveSession(targetId)
-            navigateBack()
-            return { ok: true, error: '' }
-          } catch (error) {
-            if (!isActiveSessionRefusal(error)) {
-              return { ok: false, error: t('archiveSubagentFailed', { message: extractIssueText(error) || t('state.error') }) }
-            }
-            const confirmed = await askConfirm(t('archiveSubagentActiveConfirm', { name: label || targetId }), {
-              title: t('archiveSubagentActiveTitle'),
-              confirmLabel: t('archiveSubagentStopAction'),
-              danger: true,
-            })
-            if (!confirmed) return { ok: false, error: '' }
-            try {
-              await ctx.uiWorkspace.archiveSession(targetId, { stopActivity: true })
-              navigateBack()
-              return { ok: true, error: '' }
-            } catch (stopError) {
-              return { ok: false, error: t('archiveSubagentFailed', { message: extractIssueText(stopError) || t('state.error') }) }
-            }
-          }
-        }
-        async function unarchiveSubagentSession(targetId) {
-          if (!targetId || typeof ctx.uiWorkspace?.unarchiveSession !== 'function') return { ok: false, error: '' }
-          try {
-            await ctx.uiWorkspace.unarchiveSession(targetId)
-            return { ok: true, error: '' }
-          } catch (error) {
-            return { ok: false, error: t('restoreSubagentFailed', { message: extractIssueText(error) || t('state.error') }) }
-          }
         }
 
         function shallowEqual(a, b) {
@@ -2120,18 +846,6 @@ window.__ModuleLoader__.load({
             align, side, portal: true, autoFocus: true, minWidthFromAnchor: true, maxVisibleRows: 10,
           })
         }
-        function PreviewDisclosure({ title, text, className }) {
-          const [open, setOpen] = React.useState(false)
-          return h(DisclosureRow, {
-            className, icon: h(IconChevronDownOutlineRegular, { size: 12 }), title, open,
-            expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => setOpen(v => !v),
-          }, h('pre', { className: 'aw-log aw-tech-b' }, text))
-        }
-        function Status({ state, live = true }) {
-          const dotState = settle(DOT[state] ?? 'idle', live)
-          return h('span', { className: 'aw-row', style: { gap: 6, flexWrap: 'nowrap' } }, h(StateDot, { state: dotState, size: dotState === 'ongoing' ? undefined : 8 }), h('span', { className: 'aw-ellipsis', title: stateText(state) }, stateText(state)))
-        }
-
         function useToolLabels() {
           const common = useDiffLabels()
           return React.useMemo(() => ({ ...common,
@@ -2142,1056 +856,6 @@ window.__ModuleLoader__.load({
           }), [common])
         }
 
-        function patchInventory(tool, blocks, frame) {
-          const files = new Map(), diffs = []
-          const get = path => { if (!files.has(path)) files.set(path, { path, fragments: [] }); return files.get(path) }
-          for (const b of blocks) if (validDiff(b)) {
-            const diff = { path: b.path, oldText: b.oldText ?? null, newText: b.newText }
-            get(b.path).fragments.push(diff); diffs.push(diff)
-          }
-          const raw = frame?.rawKey && tool[frame.rawKey], changes = raw?.changes
-          if (tool.kind === 'edit' && tool.toolCallId && raw?.call_id === tool.toolCallId && changes && typeof changes === 'object' && !Array.isArray(changes)) {
-            const paths = new Set([...files.keys(), ...(Array.isArray(tool.locations) ? tool.locations : EMPTY).map(l => l?.path)])
-            for (const [from, op] of Object.entries(changes)) {
-              const type = op?.type
-              if (!from || !(type === 'update' ? typeof op.unified_diff === 'string' && (op.move_path == null || (typeof op.move_path === 'string' && op.move_path)) : ['add','delete'].includes(type) && typeof op.content === 'string')) continue
-              const path = type === 'update' && op.move_path || from
-              if (paths.size && !paths.has(path)) continue
-              const file = get(path)
-              if (file.op !== undefined) { file.op = null; continue }
-              file.op = { kind: path !== from ? 'move' : type === 'update' ? 'updateFile' : type, from, ...(type === 'update' ? { diff: op.unified_diff } : { content: op.content }) }
-            }
-          }
-          return { files, diffs }
-        }
-
-        function PatchPreview({ inventory, frame, targets, cwd, openFile }) {
-          const labels = useDiffLabels(), [selection, select] = React.useState(null)
-          const { files, diffs } = inventory
-          if (!files.size) return null
-          const all = selection === '' && files.size > 1, file = files.get(selection) ?? files.values().next().value
-          const items = all ? diffs : file.fragments, stage = frame?.stage ?? 'recorded'
-          const locations = files.size > 1 ? targets.filter(l => (all ? files.has(l.path) : l.path === file.path) && (l.line > 0 || (openFile && reportedPath(l.path, cwd)))) : EMPTY
-          return h('section', { className: 'aw-section aw-patch', 'aria-label': t('patch.' + stage) },
-            h('div', { className: 'aw-row' }, h(Tag, { tone: 'quiet' }, t('patch.' + stage)), files.size > 1 ? h('div', { className: 'aw-patch-select' }, h('span', null, t('patchFiles', { n: files.size })),
-              h(NativeSelect, {
-                value: all ? '' : file.path,
-                ariaLabel: t('patchFiles', { n: files.size }),
-                options: [
-                  { value: '', label: t('patchAll') },
-                  ...[...files.values()].map(f => ({ value: f.path, label: (f.op ? t('patch.' + f.op.kind) + ' · ' : '') + f.path })),
-                ],
-                onChange: select,
-              })) : null,
-              items.length > 1 ? h('span', { className: 'aw-note' }, t('patchParts', { n: items.length })) : null),
-            !all && file.op ? h('div', { className: 'aw-row' }, h(Tag, { tone: 'quiet' }, t('patch.' + file.op.kind)), file.op.kind === 'move' ? h(React.Fragment, null, h(PathLabel, { path: file.op.from }), ' → ', h(PathLabel, { path: file.path })) : h(PathLabel, { path: file.path })) : null,
-            items.length ? h(DiffBlock, { key: all ? 'all:' : 'file:' + file.path, labels, maxLines: 10, diffs: items })
-              : !all && file.op?.diff ? h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: file.op.diff, lang: 'diff', diff: true, copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels }))
-              : !all && file.op?.content != null ? h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: file.op.content, lang: file.path.match(/\.([a-z0-9]+)$/iu)?.[1].toLowerCase() ?? 'text', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels }))
-              : all && [...files.values()].some(f => f.op?.diff) ? h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: [...files.values()].map(f => f.op?.diff).filter(Boolean).join('\n'), lang: 'diff', diff: true, copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels }))
-              : h('p', { className: 'aw-note' }, t('patchNoParts')),
-            locations.length ? h('div', { className: 'aw-section' }, openFile ? h('span', { className: 'aw-note' }, t('patchCurrent')) : null, h(ToolTargets, { key: all ? 'all:' : 'file:' + file.path, targets: locations, cwd, openFile })) : null)
-        }
-
-        function WritePreview({ write, inventory, frame, targets, cwd, openFile, labels }) {
-          const [selection, select] = React.useState(null)
-          const hasPatch = inventory.files.size > 0
-          const view = hasPatch ? selection ?? (frame?.stage === 'launch' ? 'input' : 'patch') : 'input'
-          return h('section', { className: 'aw-section aw-write', 'aria-label': t('writeView') },
-            h('div', { className: 'aw-row' }, hasPatch ? h('span', { className: 'aw-sel-f' }, h('span', { className: 'aw-note' }, t('writeView')), h(NativeSelect, {
-              value: view,
-              ariaLabel: t('writeView'),
-              options: [{ value: 'input', label: t('writeInput') }, { value: 'patch', label: t('writePatch') }],
-              onChange: select,
-            })) : h(Tag, { tone: 'quiet' }, t('writeInput')),
-              view === 'input' && h(PathLabel, { path: write.path })),
-            view === 'patch' ? h(PatchPreview, { inventory, frame, targets, cwd, openFile }) : write.content === '' ? h('p', { className: 'aw-note' }, t('writeEmpty')) :
-              h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: write.content, lang: write.path.match(/\.([a-z0-9]+)$/iu)?.[1].toLowerCase() ?? 'text', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })))
-        }
-
-        function Block({ block }) {
-          const content = block.type === 'content' ? block.content : block
-          if (block.type === 'terminal') return h('p', { className: 'aw-note' }, t('terminal', { id: block.terminalId ?? '' }))
-          if (content?.type === 'text') return h('div', { className: 'aw-text' }, content.text)
-          if (content?.type === 'image' && content.data && /^image\/(png|jpeg|webp|gif)$/.test(content.mimeType ?? '')) {
-            return h('img', { className: 'aw-img', src: `data:${content.mimeType};base64,${content.data}`, alt: t('imageResult'), loading: 'lazy' })
-          }
-          if (content?.type === 'resource_link') return h('div', { className: 'aw-field' },
-            /^https?:\/\//iu.test(content.uri) ? h('a', { href: content.uri, target: '_blank', rel: 'noopener noreferrer' }, content.name || content.uri) : h('span', { className: 'aw-mono' }, content.name || content.uri),
-            content.description ? h('p', { className: 'aw-note' }, content.description) : null)
-          if (content?.type === 'resource' && typeof content.resource?.text === 'string') {
-            return h('div', { className: 'aw-field' }, h('span', { className: 'aw-mono' }, content.resource.uri ?? ''), h('pre', { className: 'aw-log' }, content.resource.text))
-          }
-          if (content?.type === 'audio' && typeof content.data === 'string' && /^audio\/(wav|mpeg|ogg|mp4|webm)$/u.test(content.mimeType)) return h('audio', { controls: true, preload: 'none', 'aria-label': content.mimeType, src: `data:${content.mimeType};base64,${content.data}` })
-          if (content?.resource?.blob || content?.data) return h('p', { className: 'aw-note' }, [t('resource'), content.resource?.uri, content.resource?.mimeType || content.mimeType].filter(Boolean).join(' · '))
-          return h(Json, { label: content?.type ?? block.type ?? 'content', payload: block })
-        }
-
-        function reportedPath(path, cwd) {
-          if (typeof path !== 'string' || !path.trim() || /\p{Cc}/u.test(path) || /^~(?:[\\/]|$)/u.test(path)) return null
-          const windows = p => /^(?:[A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*[\\/][^\\/]+)/u.test(p)
-          if (windows(path)) return cwd?.startsWith('/') && !cwd.startsWith('//') ? null : path.replace(/\\/gu, '/')
-          if (/^(?:[a-z][\w.+-]*:|\\)/iu.test(path)) return null
-          if (path.startsWith('/')) return path.includes('\\') || (windows(cwd) && !path.startsWith('//')) ? null : path
-          if (!cwd || (!windows(cwd) && (!cwd.startsWith('/') || path.includes('\\')))) return null
-          return cwd.replace(/\\/gu, '/').replace(/\/+$/u, '') + '/' + (windows(cwd) ? path.replace(/\\/gu, '/') : path)
-        }
-        function ToolTargets({ targets, openFile, cwd }) {
-          const [limit, setLimit] = React.useState(8)
-          return h('div', { className: 'aw-locs' }, targets.slice(0, limit).map(({ path, line }) => {
-            const absolute = reportedPath(path, cwd), hasLine = Number.isSafeInteger(line) && line > 0
-            const label = path + (hasLine ? ':' + line : '')
-            return openFile && absolute ? h('button', { type: 'button', className: 'aw-file-link', key: JSON.stringify([path, line]), title: label, onClick: () => openFile(absolute, hasLine ? { line } : undefined) }, h(PathLabel, { path: label })) : h(PathLabel, { key: JSON.stringify([path, line]), path: label })
-          }), targets.length > limit ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => setLimit(n => n + 16) }, t('moreTargets')) : null)
-        }
-        function SearchLocations({ card, openFile, cwd }) {
-          const [open, setOpen] = React.useState(false)
-          const locations = React.useMemo(() => {
-            const seen = new Set(), result = []
-            const add = (path, line) => {
-              const key = JSON.stringify([path, line]); if (seen.has(key) || !reportedPath(path, cwd)) return
-              result.push({ path, line }); seen.add(key)
-            }
-            if (card.kind === 'paths') for (const path of card.paths) add(path)
-            else for (const file of card.files) for (const match of file.matches) add(file.path, match.lineNumber)
-            return result
-          }, [card, cwd])
-          return locations.length ? h('div', { className: 'aw-section' }, h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': open, onClick: () => setOpen(!open) }, t('reportedHits', { n: locations.length })), open ? h(ToolTargets, { targets: locations, cwd, openFile }) : null) : null
-        }
-
-        function FieldList({ value, omit = [], label }) {
-          if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-          const fields = Object.entries(value).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v) && !omit.includes(v)).slice(0, 8)
-          return fields.length ? h('div', { className: 'aw-field' }, h('span', null, label), h('dl', { className: 'aw-params' }, fields.map(([key, v]) =>
-            h('div', { key }, h('dt', null, key), h('dd', null, String(v).slice(0, 1000), String(v).length > 1000 ? '…' : ''))))) : null
-        }
-
-        function CommandReport({ term, face, final, cwd, labels, live, state }) {
-          const [selected, select] = React.useState('stream'), gotStream = typeof term.text === 'string'
-          const distinct = gotStream && final != null && final !== term.text, useFinal = !gotStream || (distinct && selected === 'final')
-          const text = useFinal ? final : term.text, clipped = useFinal ? text?.length > 32768 : term.clipped
-          const running = live && state === 'in_progress' && !term.exited, { exitCode, signal } = face
-          return h('section', { className: 'aw-section aw-command-report', 'aria-label': t('outputView') },
-            h('div', { className: 'aw-row' }, distinct ? h('span', { className: 'aw-sel-f' }, h('span', { className: 'aw-note' }, t('outputView')), h(NativeSelect, {
-              value: useFinal ? 'final' : 'stream',
-              ariaLabel: t('outputView'),
-              options: [{ value: 'stream', label: t('streamReport') }, { value: 'final', label: t('finalReport') }],
-              onChange: select,
-            })) : h(Tag, { tone: 'quiet' }, t(useFinal && final != null ? 'finalReport' : 'streamReport')),
-              exitCode === 0 && h(Tag, { tone: 'quiet' }, t('exitCode', { n: 0 })), !term.exited && exitCode === undefined && !running && h('span', { className: 'aw-note' }, t('awaitingExit'))),
-            !useFinal && term.partial && h('span', { className: 'aw-note' }, t('outputPartial')), clipped && h('span', { className: 'aw-note' }, t('outputTail')),
-            face.command ? h(TerminalBlock, { command: face.command, output: text?.slice(-32768), cwd, labels, maxLines: 10, running,
-              signal, exitCode: exitCode ?? (term.exited && !signal ? null : undefined), runStateDot: running || (!!signal || exitCode !== undefined) && !(state === 'failed' && exitCode === 0) }) :
-              h(React.Fragment, null, h('span', { className: 'aw-note' }, signal ? t('terminalSignal', { signal }) : exitCode !== undefined ? t('exitCode', { n: exitCode }) : term.exited ? t('noExit') : null),
-                text ? h('pre', { className: 'aw-log' }, text.slice(-32768)) : null))
-        }
-        function McpValue({ value, root = false, hideRootLabel = false }) {
-          const [open, setOpen] = React.useState(false), [limit, more] = React.useState(8)
-          if (value === undefined) return h('span', { className: 'aw-note' }, t('mcpAbsent'))
-          const array = Array.isArray(value), object = value !== null && typeof value === 'object'
-          if (!object) {
-            const str = value === '' ? '""' : String(value), cut = str.length > 480
-            return h('span', { className: 'aw-mcp-value' }, cut && !open ? str.slice(0, 480) + '…' : str, cut && h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': open, onClick: () => setOpen(!open) }, t(open ? 'mcpLess' : 'mcpMore')))
-          }
-          const keys = array ? null : Object.keys(value), count = array ? value.length : keys.length, shown = Math.min(limit, count), label = t(array ? 'mcpItems' : 'mcpFields', { n: count })
-          const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v)
-          const columns = array && (root || open) && count >= 2 && count <= 128 && plain(value[0]) ? Object.keys(value[0]) : EMPTY
-          const table = columns.length > 0 && columns.length <= 5 && value.every(row => plain(row) && Object.keys(row).length === columns.length && columns.every(k => Object.hasOwn(row, k) && (row[k] == null || typeof row[k] !== 'object')))
-          return h('div', { className: 'aw-mcp-data' }, hideRootLabel && root && count > 0 ? null : root || !count ? h('span', { className: 'aw-note' }, label) : h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': open, onClick: () => setOpen(!open) }, label),
-            table ? h('div', { className: 'aw-mcp-grid' }, h('table', { 'aria-label': t('mcpTable') }, h('thead', null, h('tr', null, h('th', { scope: 'col' }, '#'), columns.map(k => h('th', { key: k, scope: 'col' }, k)))),
-              h('tbody', null, value.slice(0, shown).map((row, i) => h('tr', { key: i }, h('th', { scope: 'row' }, i + 1), columns.map(k => h('td', { key: k }, h(McpValue, { value: row[k] })))))))) :
-            (root || open) && count > 0 && h('dl', null, Array.from({ length: shown }, (_, i) => { const key = array ? i : keys[i]; return h('div', { key }, h('dt', null, array ? '#' + (i + 1) : key), h('dd', null, h(McpValue, { value: value[key] }))) })),
-            (root || open) && count > shown && h(Button, { size: 'sm', variant: 'ghost', onClick: () => more(n => n + 12) }, t('mcpMore')))
-        }
-        function McpDisplayArgs({ entries }) {
-          const [limit, more] = React.useState(8)
-          return h('div', { className: 'aw-mcp-data' }, h('dl', null, entries.slice(0, limit).map((entry, i) => {
-            const key = firstText(entry?.display_name, entry?.name), known = key && Object.hasOwn(entry, 'value')
-            return h('div', { key: i }, h('dt', null, key || '#' + (i + 1), key && firstText(entry.name) && entry.name !== key && h('small', { className: 'aw-note' }, ' · ' + entry.name)),
-              h('dd', null, h(McpValue, { value: known ? entry.value : entry })))
-          })), entries.length > limit && h(Button, { size: 'sm', variant: 'ghost', onClick: () => more(n => n + 12) }, t('mcpMore')))
-        }
-        function McpReport({ tool, face, approval }) {
-          const id = React.useId(), [chosen, choose] = React.useState(null), m = face.mcp, raw = tool.rawOutput
-          // external: Codex ACP sends CallToolResult in rawOutput alongside projected ACP content blocks
-          const envelope = !approval && m.source === 'codex' && Array.isArray(raw?.content)
-          const hasStructure = envelope && Object.hasOwn(raw, 'structuredContent'), rawItems = envelope ? raw.content : null
-          const display = face.blocks.filter(b => !validDiff(b)), hasDisplay = Array.isArray(tool.content)
-          const content = rawItems ?? display, result = !approval && (content.length > 0 || raw != null)
-          const tabs = [['args', 'mcpArgs']]
-          if (result) tabs.push(['result', envelope || !display.length ? 'mcpOutput' : 'mcpContent'])
-          if (envelope && hasDisplay && (display.length || rawItems.length)) tabs.push(['display', 'mcpContent'])
-          const tab = tabs.some(([v]) => v === chosen) ? chosen : result ? 'result' : 'args'
-          const section = (key, node) => h('div', { className: 'aw-mcp-content' }, h('span', { className: 'aw-note' }, t(key)), node)
-          const part = (b, i) => {
-            const c = unwrap(b)
-            if (!c || typeof c !== 'object' || typeof c.type !== 'string' || (c.type === 'text' && typeof c.text !== 'string') ||
-              (c.type === 'resource_link' && (typeof c.uri !== 'string' || typeof c.name !== 'string' || (c.description != null && typeof c.description !== 'string'))))
-              return h(McpValue, { value: b, root: true, key: i })
-            return h(Block, { block: b, key: i })
-          }
-          const serverPart = (b, i) => b && ['text','image','audio','resource','resource_link'].includes(b.type) ? part(b, i) : h(Json, { key: i, label: firstText(b?.type) || t('mcpOutput'), payload: b })
-          return h('section', { className: 'aw-mcp', 'aria-label': t('call.mcp') },
-            !approval ? h('div', { className: 'aw-mcp-head' }, h(Tag, { tone: 'quiet', title: t('mcpSource') }, m.server), m.name && h('strong', null, m.name), m.connector && h('span', { className: 'aw-note' }, m.connector)) : null,
-            result ? h(SegmentedTabs, { size: 'sm', label: t('call.mcp'), value: tab, onChange: choose, items: tabs.map(([v,k]) => ({ id: id + v, panelId: id, value: v, label: t(k) })) }) : null,
-            h('div', { id, className: 'aw-mcp-content', ...(result && { role: 'tabpanel', 'aria-labelledby': id + tab }) }, tab === 'display' ? (display.length ? display.map(part) : h('span', { className: 'aw-note' }, t('mcpEmptyDisplay'))) : tab === 'args' ? h(React.Fragment, null,
-              approval
-                ? (m.args !== undefined ? h(McpValue, { value: m.args, root: true, hideRootLabel: true }) : null)
-                : section('mcpArgs', h(McpValue, { value: m.args, root: true })),
-              Array.isArray(m.displayArgs) && section('mcpDisplayArgs', h(McpDisplayArgs, { entries: m.displayArgs })), approval && (content.length || m.message) ? section('mcpRequest', content.length ? content.map(part) : h('div', { className: 'aw-text' }, m.message)) : null) : h(React.Fragment, null,
-              hasStructure && section('mcpStructured', h(McpValue, { value: raw.structuredContent, root: true })), content.length ? h('div', { className: 'aw-mcp-content' }, content.map(envelope ? serverPart : part)) : !envelope ? h(McpValue, { value: raw, root: true }) : !hasStructure && h('span', { className: 'aw-note' }, t('mcpEmpty')))))
-        }
-        function WebReport({ tool, face, frame, state, approval, display, labels }) {
-          const w = face.web, [limit, more] = React.useState(8)
-          const field = (label, value) => value != null && value !== '' ? h('div', { className: 'aw-field' }, h('span', { className: 'aw-note' }, t(label)), h('div', { className: 'aw-text' }, value)) : null
-          const address = w.url && (webAddress(w.url) ? h('a', { href: w.url, target: '_blank', rel: 'noopener noreferrer' }, w.url) : w.url)
-          const raw = tool.rawOutput, rb = Array.isArray(raw) ? raw : Array.isArray(raw?.content) ? raw.content : []
-          const rawText = firstText(raw, raw?.error?.message, raw?.error, raw?.message, raw?.output, raw?.text, typeof raw?.content === 'string' && raw.content) || rb.filter(plainText).map(b => unfence(unwrap(b).text)).join('\n')
-          const projected = frame !== 'launch' && (display !== w.prompt || frame === 'result' || frame === 'failure') ? display : null
-          const preview = frame === 'launch' || approval, report = !approval && (projected || rawText)
-          const failed = state === 'failed' || frame === 'failure'
-          const sections = report && !failed && (w.mode === 'search' || (w.mode === 'unknown' && !w.url && w.query && !firstText(tool.name, tool._meta?.claudeCode?.toolName))) && projected && frame !== 'update' ? webSections(projected, w.mode === 'search') : []
-          const sources = sections.reduce((n, s) => n + (s.sources?.length ?? 0), 0)
-          let left = limit, hiddenSources = false
-          const terms = [...new Set([...(w.queries ?? []), w.query].filter(Boolean))]
-          const label = frame === 'failure' || failed && frame !== 'update' && frame !== 'result' ? 'webFailure' : !projected ? 'webRaw' : frame === 'update' ? 'webUpdate' : 'webResponse'
-          return h('div', { className: 'aw-section aw-web-report' }, field('webQuery', terms.join('\n')), field('webAddress', address), field('webPattern', w.pattern), field('webPrompt', w.prompt),
-            field('webOffset', w.offset), field('webAllow', w.allowed?.join(', ')), field('webDeny', w.blocked?.join(', ')),
-            preview && display && display !== w.prompt ? field('webPreview', display) : null,
-            report ? h('div', { className: 'aw-section' }, h('div', { className: 'aw-row' }, h('strong', { className: 'aw-strong' }, t(label)), sources > 0 && h(Tag, { tone: 'quiet' }, t('webSourceCount', { n: sources }))), sources ? sections.map((section, i) => {
-              if (hiddenSources) return null
-              if (!section.sources) return section.text && h('div', { key: i, className: 'aw-output aw-text' }, section.text)
-              const visible = section.sources.slice(0, left); left -= visible.length; hiddenSources = visible.length < section.sources.length
-              return visible.length ? h(WebBlock, { key: i, kind: 'search', sources: visible, truncated: false, labels }) : null
-            }) : h('div', { className: 'aw-output aw-text' }, report), sources > limit && h(Button, { size: 'sm', variant: 'ghost', onClick: () => more(limit + 12) }, t('webMore', { n: sources - limit }))) :
-              !approval && (state === 'completed' || state === 'failed') ? h('p', { className: 'aw-note' }, t('webNoReport')) : null)
-        }
-
-        function ToolDetails({ tool, face, live, approval, cwd, openFile, patchFrame, terminal, webFrame }) {
-          const labels = useToolLabels()
-          const { text, note, extras, terminalOutput, display } = React.useMemo(() => face.mcp ? { extras: face.blocks.filter(validDiff) } : resultBody(tool, face), [tool, face])
-          const evidence = face.blocks.length || !extras.length ? patchFrame : undefined
-          const patch = React.useMemo(() => patchInventory(tool, extras, evidence), [tool, extras, evidence])
-          const { input, targets, kind, command, exitCode, signal } = face
-          const description = terminal && firstText(input.description, input.command_description, input.toolSummary)
-          const reportNote = terminal ? [description, display || (!terminalOutput && text)].filter((s, i, all) => s && s !== command && s !== terminal.text && s !== terminalOutput && all.indexOf(s) === i).join('\n') : note
-          const base = !face.mcp && firstText(input.cwd, input.workdir, input.working_directory, input.Cwd, input.target_directory), directory = base ? reportedPath(base, cwd) : cwd
-          const [inspect, setInspect] = React.useState(false)
-          const state = callState(tool, face, live), pending = state === 'in_progress'
-          const fileLang = kind === 'read' ? targets[0]?.path.match(/\.([a-z0-9]+)$/iu)?.[1]?.toLowerCase() : undefined
-          let body, locations = targets
-          if (face.mcp) {
-            body = h(McpReport, { tool, face, approval })
-          } else if (terminal && !approval) {
-            body = h(CommandReport, { term: terminal, face, final: terminalOutput, labels, live, state, cwd: terminal.cwd ?? firstText(input.cwd, input.workdir, input.working_directory, input.Cwd, cwd) })
-          } else if (kind === 'execute' && command) {
-            const settled = ['completed', 'failed'].includes(tool.status) || exitCode !== undefined || !!signal
-            body = !approval && (pending || settled) ? h(TerminalBlock, { labels, command, output: text || undefined,
-              cwd: firstText(input.cwd, input.workdir, input.working_directory, input.Cwd, cwd), running: !!pending, exitCode, signal, maxLines: 8,
-              runStateDot: pending || !!signal || (exitCode !== undefined && !(state === 'failed' && exitCode === 0)) }) :
-              h(React.Fragment, null, h('pre', { className: approval ? 'aw-approval-command' : 'aw-log aw-command' }, command), text ? h('pre', { className: 'aw-log' }, text) : null)
-          } else if (kind === 'read' && text && state !== 'failed') {
-            const lines = numberedRead(text)
-            if (lines && targets.length === 1 && targets[0].line == null) locations = [{ ...targets[0], line: lines[0].number }]
-            body = lines ? h(ReadBlock, { labels, label: targets[0]?.path ?? tool.title, lines, lang: fileLang, maxLines: 8 }) : null
-          } else if (kind === 'search' && !approval && state !== 'failed') {
-            const card = searchResult(tool.rawOutput, text, input)
-            const explicit = new Set(Array.isArray(tool.locations) ? tool.locations : [])
-            locations = targets.filter(l => explicit.has(l) && (l.line > 0 || (l.path !== input.path && l.path !== input.file_path)))
-            if (card) body = h(React.Fragment, null, h(SearchBlock, { ...card, labels, maxLines: 8 }), openFile && h(SearchLocations, { card, openFile, cwd: directory }))
-          } else if (face.web) {
-            body = h(WebReport, { tool, face, frame: webFrame, state, approval, display, labels })
-          }
-          if (!body && text) body = !approval && ['read', 'search', 'execute'].includes(kind) ? h('div', { className: 'aw-code-window' },
-            h(CodeBlock, { code: text, lang: fileLang || 'text', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })) : h('div', { className: 'aw-output aw-text' }, text)
-          if (patch.files.size > 1) locations = locations.filter(l => !patch.files.has(l.path))
-          const pickStr = (o, ks) => { for (const k of ks) if (typeof o?.[k] === 'string') return o[k] }
-          const oldKs = ['old_string', 'oldText', 'old_str', 'TargetContent', 'Target']
-          const newKs = ['new_string', 'newText', 'new_str', 'ReplacementContent', 'Replacement', 'new_source']
-          const propOld = pickStr(input, oldKs), propNew = pickStr(input, newKs)
-          const rawEdits = Array.isArray(input.edits) ? input.edits : Array.isArray(input.Edits) ? input.Edits : Array.isArray(input.ReplacementChunks) ? input.ReplacementChunks : null
-          const propDiffs = kind === 'edit' && !patch.files.size && targets.length === 1
-            ? (propOld !== undefined && propNew !== undefined
-              ? [{ path: targets[0].path, oldText: propOld, newText: propNew }]
-              : rawEdits ? rawEdits.map(e => { const o = pickStr(e, oldKs), n = pickStr(e, newKs); return o !== undefined && n !== undefined ? { path: targets[0].path, oldText: o, newText: n } : null }).filter(Boolean) : [])
-            : EMPTY
-          const proposed = propDiffs.length > 0
-          return h('div', { className: 'aw-detail aw-call-detail' },
-            !approval && isClaudeCompactTool(tool) ? h(CompactionFacts, { facts: compactionFacts(tool.rawOutput) }) : null,
-            locations.length ? h(ToolTargets, { targets: locations, cwd: directory, openFile }) : null,
-            !face.mcp && (kind === 'other' || approval) ? h(FieldList, { value: input, label: t('input'), omit: [command, ...(face.web ? [face.web.url, face.web.query, face.web.prompt, face.web.offset] : []), ...targets.map(l => l.path), face.write?.content, ...(proposed || extras.some(validDiff) ? [propOld, propNew] : [])] }) : null,
-            !text && !extras.length && kind === 'other' ? h(FieldList, { value: tool.rawOutput, label: t('output') }) : null,
-            proposed ? h('div', { className: 'aw-section' }, h('span', { className: 'aw-note' }, state === 'failed' || state === 'completed' ? `${t('proposed')} · ${t('call.' + state)}` : t('proposed')),
-              h(DiffBlock, { labels, maxLines: 8, diffs: propDiffs })) : null,
-            !face.mcp && reportNote ? h('p', { className: 'aw-note aw-output' }, reportNote) : null, body,
-            face.write?.content !== undefined ? h(WritePreview, { write: face.write, inventory: patch, frame: evidence, targets, cwd: directory, openFile, labels }) :
-              h(PatchPreview, { inventory: patch, frame: evidence, targets, cwd: directory, openFile }),
-            !face.mcp && extras.filter(b => !validDiff(b) && !(terminal && b.type === 'terminal' && b.terminalId === terminal.id)).map((block, i) => h(Block, { key: i, block })),
-            tool.rawInput !== undefined || tool.rawOutput !== undefined ? h(DisclosureRow, {
-              className: 'aw-tech',
-              icon: h(IconChevronDownOutlineRegular, { size: 12 }),
-              title: t('inspectData'),
-              open: inspect,
-              expandable: true,
-              expandOnRowClick: true,
-              keepContentWhenOpen: true,
-              onToggle: () => setInspect(v => !v),
-            },
-            h('div', { className: 'aw-tech-b' },
-              tool.rawInput !== undefined ? h(Json, { label: t('input'), payload: tool.rawInput, open: true }) : null,
-              tool.rawOutput !== undefined ? h(Json, { label: t('output'), payload: tool.rawOutput, open: true }) : null)) : null)
-        }
-
-        function ToolRow({ tool, live, openFile, cwd, expanded, onExpand, permit, task, onTask, patchFrame, terminal, webFrame }) {
-          const [ownOpen, setOpen] = React.useState(false)
-          const open = expanded ?? ownOpen
-          const toggle = () => onExpand ? onExpand() : setOpen(!ownOpen)
-          const face = React.useMemo(() => toolFace(tool, terminal), [tool, terminal])
-          const { kind, focus, targets, exitCode } = face, target = targets[0]
-          const state = callState(tool, face, live)
-          const webTitle = { search: 'webSearch', page: 'webPage', find: 'webFind' }[face.web?.mode]
-          const title = task ? t('cliTask') : isClaudeCompactTool(tool) ? t('compact.title') : webTitle ? t(webTitle) : face.write ? t('call.write') : kind === 'other' ? tool.title || t('tool') : t('call.' + kind)
-          const path = target && (cwd && target.path.startsWith(cwd + '/') ? target.path.slice(cwd.length + 1) : target.path)
-          const summary = focus || (path && path + (target.line > 0 ? ':' + target.line : '')) || (tool.title !== title ? tool.title : null)
-          const totals = React.useMemo(() => {
-            const diffs = face.blocks.filter(validDiff)
-            return diffs.length && !(face.write && patchFrame?.stage === 'launch' && diffs.every(b => b.oldText == null)) ? diffTotals(diffs.map(b => ({ ...b, oldText: b.oldText ?? null }))) : null
-          }, [face, patchFrame])
-          const expandable = !!(face.mcp || terminal || face.blocks.length || targets.length || focus || tool.rawInput !== undefined || tool.rawOutput !== undefined)
-          const failed = state === 'failed'
-          const exitLabel = face.signal ? t('terminalSignal', { signal: face.signal }) : exitCode !== undefined && exitCode !== 0 ? t('exitCode', { n: exitCode }) : null
-          const countParts = [
-            task ? t('cliCalls', { n: task.calls }) : '',
-            targets.length > 1 ? t('pathMore', { n: targets.length - 1 }) : '',
-          ].filter(Boolean).join(' · ')
-          return h('div', { className: 'aw-call', 'data-state': state }, h(DisclosureRow, {
-            rowClassName: 'aw-tv-row',
-            icon: h(task ? IconBranchOutlineRegular : kindIcons.get(kind) ?? IconInfoOutlineRegular, { size: 14 }), title, open, expandable, onToggle: toggle,
-            headerAccessory: task && onTask ? h(Button, { variant: 'ghost', size: 'sm', onClick: onTask, 'data-cli-open': task.row.seq, 'aria-label': `${t('cliOnly')}: ${task.title}` }, t('cliOnly')) : null,
-            expandOnRowClick: expandable, keepContentWhenOpen: true, running: live && state === 'in_progress',
-            collapsedContent: h(React.Fragment, null,
-              summary ? h(React.Fragment, null,
-                h('span', { className: 'aw-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: `aw-tv-summary${failed && !exitLabel ? ' aw-tv-error' : ''}`, title: summary }, h(TextShimmer, null, summary))) : null,
-              exitLabel ? h(Tag, { tone: 'neutral', className: 'aw-tv-exit' }, h('span', { className: 'aw-tv-exit-dot', 'aria-hidden': true }), exitLabel) : null,
-              !failed && countParts ? h(TextShimmer, { className: 'aw-tv-suffix' }, `· ${countParts}`) : null,
-              permit ? h(Tag, { className: 'aw-tv-tag', tone: ['permitDenied', 'permitLive'].includes(permit.label) ? 'warning' : 'quiet' }, t(permit.label)) : null,
-              patchFrame?.stage === 'launch' && (totals || (face.write && face.blocks.some(validDiff))) ? h(Tag, { className: 'aw-tv-tag', tone: 'quiet' }, t('patch.launch')) : null,
-              !failed && totals ? h(TextShimmer, { className: 'aw-tv-suffix aw-tv-diff-stat' },
-                h('span', { className: 'aw-tv-diff-added' }, `+${totals.added}`), ' ',
-                h('span', { className: 'aw-tv-diff-removed' }, `-${totals.removed}`)) : null,
-              failed && !exitLabel && !summary ? h(TextShimmer, { className: 'aw-tv-suffix aw-tv-error' }, t('call.' + state)) : null),
-          }, open ? h(ToolDetails, { tool, face, live, cwd, openFile, patchFrame, terminal, webFrame }) : null))
-        }
-
-        // external: older claude-agent-acp versions report compaction as a think tool named "compact"
-        const isClaudeCompactTool = tool => tool.kind === 'think' && tool._meta?.claudeCode?.toolName === 'compact'
-        function CompactionFacts({ facts }) {
-          if (!facts) return null
-          return h('div', { className: 'aw-row aw-usage-meta' }, facts.trigger && h(Tag, { tone: 'quiet' }, t('compact.' + facts.trigger)),
-            ['preTokens', 'postTokens', 'durationMs'].filter(key => facts[key] != null).map(key => h('span', { key }, t('compact.' + key, { n: number(facts[key]) }))))
-        }
-
-        function SummaryMedia({ row, part, events, recordId }) {
-          const [open, toggle] = React.useState(false), [block, setBlock] = React.useState(null), [error, fail] = React.useState('')
-          React.useEffect(() => {
-            if (!open) return
-            const abort = new AbortController(), known = events.find(e => e.seq === part.seq)
-            const read = async () => {
-              const event = known ?? (await api({ action: 'events', sessionId: recordId, after: part.seq - 1, limit: 1 }, abort.signal)).events?.[0], update = updateOf(event)
-              const value = part.index === -1 ? update?.sessionUpdate === 'compaction_summary_chunk' && update.content : update?.sessionUpdate === 'compaction_update' && update.summary?.[part.index]
-              if (event?.seq !== part.seq || event.data.params?.sessionId !== row.sid || update?.compactionId !== row.id || !!event.data.replay !== row.replay || value?.type !== part.type || value.mimeType !== part.mimeType || typeof value.data !== 'string' || !value.data) throw new Error(t('compact.noMedia'))
-              if (!abort.signal.aborted) setBlock(value)
-            }
-            read().catch(e => { if (!abort.signal.aborted) fail(e.message) })
-            return () => abort.abort()
-          }, [open, part.seq, part.index, part.type, part.mimeType, row.id, row.sid, row.replay, recordId, events])
-          return h('div', { className: 'aw-section' }, h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': open, onClick: () => { toggle(!open); setBlock(null); fail('') } }, t('compact.attachment', { type: part.mimeType })),
-            open ? block ? h(Block, { block }) : h('span', { className: error ? 'aw-error' : 'aw-note' }, error || t('loading')) : null)
-        }
-
-        function CompactionRow({ row, liveTurn, recordId, events }) {
-          const [open, toggle] = React.useState(false)
-          const known = ['in_progress', 'completed', 'failed', 'cancelled'].includes(row.status)
-          const state = known ? t('compact.' + (row.status === 'in_progress' && !liveTurn ? 'unsettled' : row.status)) : row.status
-          const dotState = row.status === 'in_progress' && liveTurn ? 'ongoing' : row.status === 'completed' ? 'done' : row.status === 'failed' ? 'error' : 'idle'
-          return h(DisclosureRow, { icon: h(IconInfoOutlineRegular, { size: 14 }), title: t(row.replay ? 'compact.replay' : 'compact.title'), open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => toggle(!open),
-            collapsedContent: h('span', { className: 'aw-call-meta' }, h(StateDot, { size: dotState === 'ongoing' ? undefined : 8, state: dotState }), state) },
-            open ? h('div', { className: 'aw-detail aw-section' }, h('span', { className: 'aw-note aw-mono' }, row.id), row.late && h('small', { className: 'aw-note' }, t('compact.late')), h(CompactionFacts, { facts: row.facts }),
-              row.error && h('p', { className: 'aw-error' }, row.error), row.parts.length ? h('div', { className: 'aw-compact-summary', 'aria-label': t('compact.summary') }, row.parts.map((b, i) => {
-                if (b.type === 'text') return h('div', { key: i, className: 'aw-text' }, b.text)
-                const key = b.seq + ':' + b.index, preview = b.type === 'image' ? /^image\/(png|jpeg|gif|webp)$/u.test(b.mimeType) : b.type === 'audio' && /^audio\/(wav|mpeg|ogg|mp4|webm)$/u.test(b.mimeType)
-                return preview && (recordId || events.length) ? h(SummaryMedia, { key, row, part: b, events, recordId }) : h('div', { key, className: 'aw-field' }, h('span', { className: 'aw-mono' }, b.name || b.mimeType || b.type), b.uri && h('span', { className: 'aw-note' }, b.uri), b.description && h('span', null, b.description), b.text != null && h('pre', { className: 'aw-log' }, b.text))
-              })) : h('small', { className: 'aw-note' }, t('compact.noSummary'))) : null)
-        }
-
-        function PlanDocument({ plan, openFile, cwd }) {
-          const [open, toggle] = React.useReducer(v => !v, false), labels = useToolLabels()
-          const firstLine = plan.content.trimStart().split('\n', 1)[0].replace(/^#{1,6}\s+/u, '').trim()
-          const title = firstLine.length > 100 ? firstLine.slice(0, 100) + '…' : firstLine || t('planDocument')
-          const absolute = plan.path && reportedPath(plan.path) && reportedPath(plan.path, cwd)
-          return h(DisclosureRow, { icon: h(IconChecklistOutlineRegular, { size: 14 }), title, open, expandable: true, onToggle: toggle, expandOnRowClick: true, keepContentWhenOpen: true,
-            collapsedContent: h('span', { className: 'aw-plan-id', title: plan.id }, t('planDocument'), ' · ', plan.id) },
-            open ? h('div', { className: 'aw-detail aw-section' }, h('span', { className: 'aw-note' }, t('planRecorded')),
-              plan.content ? h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: plan.content, lang: 'markdown', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })) : null,
-              plan.path && h('div', { className: 'aw-row' }, h(PathLabel, { path: plan.path }), absolute && openFile && h(Button, { size: 'sm', variant: 'ghost', onClick: () => openFile(absolute) }, t('planOpenFile')))) : null)
-        }
-
-        function PlanRow({ row, live, openFile, cwd }) {
-          const plan = row.plan, [limit, show] = React.useState(12)
-          if (plan?.type === 'markdown') return h(PlanDocument, { plan, openFile, cwd })
-          if (plan?.type === 'removed') return h('div', { className: 'aw-row aw-note' }, h(IconChecklistOutlineRegular, { size: 14 }), t('planRemoved'), h('code', { className: 'aw-plan-id', title: plan.id }, plan.id))
-          const entries = plan?.entries ?? row.entries ?? EMPTY, done = entries.filter(e => e.status === 'completed').length, name = t(plan ? 'planItems' : 'plan')
-          return h('section', { className: 'aw-plan', 'aria-label': name },
-            h('h3', { className: 'aw-row' }, h(IconChecklistOutlineRegular, { size: 14 }), name, plan && h('code', { className: 'aw-plan-id', title: plan.id }, plan.id), entries.length > 0 && h('span', { className: 'aw-count' }, t('planProgress', { done, total: entries.length }))),
-            entries.length ? h('ol', null, entries.slice(0, limit).map((entry, index) => {
-              const stepDot = settle(PLAN_DOT[entry.status] ?? 'idle', live)
-              return h('li', { key: entry.id ?? index, 'data-status': entry.status },
-                h(StateDot, { state: stepDot, appearance: 'step', size: stepDot === 'ongoing' ? undefined : 12 }),
-                h('span', { className: 'aw-plan-text aw-grow' }, entry.content ?? entry.title ?? ''),
-                entry.priority === 'high' ? h(Tag, { tone: 'warning' }, t('highPriority')) : null,
-                h('small', { className: 'aw-note' }, entry.status === 'completed' ? t('planDone') : entry.status === 'in_progress' ? t('planDoing') : entry.status === 'pending' ? t('planPending') : typeof entry.status === 'string' ? entry.status : ''))
-            })) : h('p', { className: 'aw-note' }, t('planEmpty')),
-            entries.length > limit && h(Button, { size: 'sm', variant: 'ghost', onClick: () => show(n => n + 12) }, t('morePlanItems')))
-        }
-
-        function StderrRow({ text }) {
-          const [open, setOpen] = React.useState(false)
-          const toggle = React.useCallback(() => setOpen(value => !value), [])
-          const lines = text.split('\n').filter(Boolean).length
-          return h(DisclosureRow, {
-            icon: h(IconInfoOutlineRegular, { size: 14 }), title: t('stderr'), open, expandable: true, onToggle: toggle, expandOnRowClick: true,
-            collapsedContent: h('span', { className: 'aw-summary' }, String(lines)),
-          }, open ? h('div', { className: 'aw-detail' }, h('pre', { className: 'aw-log' }, text)) : null)
-        }
-
-        function MessageRow({ row }) {
-          const head = h('div', { className: 'aw-msg-head' }, h('span', null, t(row.role)), row.replay ? h(Tag, { tone: 'quiet' }, t('replay')) : null,
-            row.at ? h('span', null, clock(row.at)) : null)
-          return h('div', { className: 'aw-msg', 'data-role': row.role }, head, h('div', { className: row.role === 'thinking' ? 'aw-text aw-muted' : 'aw-text' }, row.text))
-        }
-
-        const CONVERSATION_EVENTS = new Set(['turn-error', 'configuration-error', 'interaction', 'interaction-result', 'interaction-expired'])
-        const shownBesideReply = row => CONVERSATION_EVENTS.has(row.type) || (row.type === 'lifecycle' && !!row.data?.message)
-        function EventRow({ row, live }) {
-          const data = row.data ?? {}
-          switch (row.type) {
-            case 'lifecycle': {
-              const evDot = settle(DOT[data.state] ?? 'idle', live)
-              return h('div', { className: 'aw-event', 'data-tone': data.state === 'error' ? 'error' : undefined },
-                h(StateDot, { state: evDot, size: evDot === 'ongoing' ? undefined : 8 }), h('span', null, stateText(data.state)),
-                data.message || data.reason ? h('span', { className: 'aw-ellipsis', title: data.message ?? data.reason }, `· ${data.message ?? data.reason}`) : null)
-            }
-            case 'turn-result': return h('div', { className: 'aw-event' }, t('stopReason', { reason: data.stopReason ?? '—' }))
-            case 'turn-error': return h('div', { className: 'aw-event', 'data-tone': 'error' },
-              h('span', null, t('turnError', { message: data.message ?? '' })),
-              typeof data.code === 'string' && data.code ? h(Tag, { tone: 'quiet' }, data.code) : null)
-            case 'configuration-error': return h('div', { className: 'aw-event', 'data-tone': 'error' }, t('configError', { message: data.message ?? '' }))
-            case 'interaction': return h('div', { className: 'aw-event' }, h(IconInfoOutlineRegular, { size: 14 }),
-              h('span', { className: 'aw-ellipsis' }, t('event.interaction', { title: data.params?.toolCall?.title ?? data.params?.name ?? data.params?.title ?? data.params?.message ?? t(data.kind === 'plan' ? 'kind.plan' : data.kind ?? 'permission') })))
-            case 'interaction-result': {
-              const result = data.result?.outcome ?? {}
-              const action = data.result?.action
-              const decision = ['accept', 'decline', 'cancel'].includes(action) ? t('form.' + action) : data.optionName ?? result.optionId ?? (['answered', 'accepted', 'rejected', 'cancelled', 'skipped'].includes(result.outcome) ? t('decision.' + result.outcome) : result.outcome)
-              return h('div', { className: 'aw-section' }, h('div', { className: 'aw-event' }, t(data.automatic === 'bypass-mode' ? 'answeredByBypass' : data.automatic === 'full-access' ? 'answeredByPreset' : 'answeredByUser'),
-                decision ? h(Tag, { tone: 'quiet' }, decision) : null, result.reason ? h('span', null, result.reason) : null),
-                data.answers?.map((answer, index) => h('div', { key: index, className: 'aw-note' }, answer.prompt, ': ', answer.choices.join(', '))))
-            }
-            case 'interaction-expired': return h('div', { className: 'aw-event' }, t('event.expired'), data.reason ? h('span', { className: 'aw-mono' }, data.reason === 'withdrawn' ? t('formWithdrawn') : data.reason) : null)
-            default: return h(Json, { label: eventLabel(row), payload: row.data })
-          }
-        }
-
-        const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? window.localStorage
-        const displayKey = 'dsh-acp-workbench:tool-detail', levelListeners = new Set()
-        const normalizeLevel = level => level === 'detailed' ? 'detailed' : 'overview'
-        let callLevel = 'overview'
-        try { callLevel = normalizeLevel(prefStore()?.getItem(displayKey)) } catch {}
-        const levelSnapshot = () => callLevel
-        const setCallLevel = level => {
-          callLevel = normalizeLevel(level)
-          try { prefStore()?.setItem(displayKey, callLevel) } catch {}
-          for (const listener of levelListeners) listener()
-        }
-        function watchLevel(listener) { levelListeners.add(listener); return () => levelListeners.delete(listener) }
-
-        function CallRun({ run, open, toggle, renderTool }) {
-          const tt = useT()
-          const parts = [[run.reads, 'readCount'], [run.searches, 'searchCount'], [run.web, 'webCount']].filter(([n]) => n).map(([n, label]) => tt(label, { n }))
-          return h('div', { className: 'aw-call-run' }, h(DisclosureRow, { title: tt('exploration'), icon: h(IconBrowseOutlineRegular, { size: 14 }), open, expandable: true, onToggle: toggle, expandOnRowClick: true, keepContentWhenOpen: true,
-            collapsedContent: h('span', { className: 'aw-run-summary' }, h('span', null, parts.join(' · ')), run.last ? h('span', { className: 'aw-ellipsis', title: run.last }, run.last) : null) },
-            open ? h('div', { className: 'aw-call-run-body' }, h('span', { className: 'aw-note' }, [tt('groupCalls', { n: run.rows.length }), run.paths.size ? tt('distinctPaths', { n: run.paths.size }) : null].filter(Boolean).join(' · ')), run.rows.map(renderTool)) : null))
-        }
-
-        function CliTaskIndex({ tasks, origin, live, interactions, onSelect }) {
-          const [open, setOpen] = React.useState(false)
-          const pending = new Set(live ? interactions.map(item => item.id) : EMPTY)
-          const waiting = task => task.permissions.some(id => pending.has(id))
-          const ordered = [...tasks.values()].toSorted((a, b) => a.row.seq - b.row.seq)
-          return h(DisclosureRow, { icon: h(IconBranchOutlineRegular, { size: 14 }), title: t('cliTasks'), open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => setOpen(!open),
-            collapsedContent: h('span', { className: 'aw-call-meta' }, t('cliTaskCount', { n: tasks.size }), ordered.some(waiting) ? h(Tag, { tone: 'warning' }, t('permitLive')) : null) },
-            open ? h('div', { className: 'aw-call-run-body' }, ordered.map(task => {
-              const launcher = task.row.tool, state = callState(launcher, toolFace(launcher), live), parent = origin.get(task.row.seq), taskDot = TOOL_DOT[state] ?? 'idle'
-              return h('div', { key: task.row.seq, className: 'aw-task-nav' }, h(StateDot, { size: taskDot === 'ongoing' ? undefined : 8, state: taskDot }),
-                h(Button, { size: 'sm', variant: 'ghost', onClick: () => onSelect(task.row.seq) }, task.title),
-                h('span', { className: 'aw-note' }, [t('cliLaunchStatus', { status: t('call.' + state) }), t('cliCalls', { n: task.calls }), parent && t('cliOrigin', { task: parent.title })].filter(Boolean).join(' · ')), waiting(task) ? h(Tag, { tone: 'warning' }, t('permitLive')) : null)
-            })) : null)
-        }
-
-        function TaskMedia({ row, recordId }) {
-          const [block, setBlock] = React.useState(row.content), [failure, setFailure] = React.useState('')
-          React.useEffect(() => {
-            if (row.content || !recordId) return
-            const abort = new AbortController()
-            void api({ action: 'events', sessionId: recordId, after: row.seq - 1, limit: 1 }, abort.signal).then(page => {
-              if (abort.signal.aborted) return
-              const event = page.events?.[0], update = updateOf(event)
-              if (event?.seq !== row.seq || cliParentOf(update) !== row.cliParent || update?.sessionUpdate !== (row.input ? 'user_message_chunk' : 'agent_message_chunk') || !update.content) setFailure(t('cliNoMedia'))
-              else setBlock(update.content)
-            }).catch(error => { if (!abort.signal.aborted) setFailure(error.message) })
-            return () => abort.abort()
-          }, [recordId, row.seq, row.cliParent, row.input, row.content])
-          return block ? h(Block, { block }) : h('span', { className: failure ? 'aw-error' : 'aw-note' }, failure || t('loading'))
-        }
-
-        function TaskProgress({ row, recordId }) {
-          const [open, setOpen] = React.useState(false)
-          return h('div', { className: 'aw-task-progress' }, h('span', { className: 'aw-note' }, t(row.input ? 'cliInput' : 'cliProgress')),
-            row.media ? (recordId || row.content ? h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': open, onClick: () => setOpen(!open) }, t('cliPreview', { type: row.media })) : h('span', { className: 'aw-note' }, t('cliMedia', { type: row.media }))) : h('div', { className: 'aw-text' }, row.text),
-            open ? h(TaskMedia, { row, recordId }) : null, row.clipped ? h('span', { className: 'aw-note' }, t('cliLimit')) : null)
-        }
-
-        function TraceList({ events = EMPTY, folded, raw, live, conversation, openFile, cwd, interactions = EMPTY, recordId, activeTurnId, remoteId }) {
-          const rows = React.useMemo(() => raw ? EMPTY : folded ?? timeline(events, remoteId), [events, folded, raw, remoteId])
-          const { tasks, origin, receiptFor } = React.useMemo(() => cliActivities(rows), [rows])
-          const [taskSeq, viewTask] = React.useState(null), scope = tasks.get(taskSeq)
-          const traceNode = React.useRef(null), previousTask = React.useRef(null)
-          React.useEffect(() => {
-            if (previousTask.current === taskSeq) return
-            const selector = taskSeq === null ? `[data-cli-open="${previousTask.current}"]` : '.aw-task-scope'
-            traceNode.current?.querySelector(selector)?.focus({ preventScroll: true })
-            previousTask.current = taskSeq
-          }, [taskSeq])
-          const visible = React.useMemo(() => scope ? rows.filter(row => row.seq === scope.row.seq || origin.get(row.seq) === scope || receiptFor.get(row.seq) === scope.row.seq) : rows, [rows, scope, origin, receiptFor])
-          const approvals = React.useMemo(() => callPermissions(rows), [rows])
-          const receipts = React.useMemo(() => new Map(rows.filter(r => r.kind === 'answered' || r.kind === 'expired' || r.type === 'interaction-result' || r.type === 'interaction-expired').map(r => [r.id ?? r.data?.id, r])), [rows])
-          const qaRequestIds = React.useMemo(() => new Set(visible.filter(r => (r.kind === 'interaction' && (r.interaction === 'question' || r.interaction === 'form' || r.interaction === 'url')) || (r.type === 'interaction' && (r.data?.kind === 'question' || r.data?.kind === 'form' || r.data?.kind === 'url'))).map(r => r.id ?? r.data?.id).filter(Boolean)), [visible])
-          const { items: compact, groups } = React.useMemo(() => projectCallRuns(visible, cwd, approvals, tasks), [visible, cwd, approvals, tasks])
-          const level = React.useSyncExternalStore(watchLevel, levelSnapshot, levelSnapshot), tab = React.useId()
-          const [opened, setOpened] = React.useState(() => new Set())
-          const flip = key => setOpened(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
-          const renderTool = row => {
-            const linked = row.replay ? null : approvals.get(callKey(row.tool.toolCallId, row.turnId))
-            const pending = live && linked?.findLast(p => p.label === 'permitRequested' && interactions.some(item => item.id === p.id))
-            const permit = pending ? { label: 'permitLive' } : linked?.at(-1)
-            return h(ToolRow, { key: `tool:${row.seq}`, tool: row.tool, patchFrame: row.patchFrame, terminal: row.terminal, webFrame: row.webFrame, live: live && !row.replay, cwd, openFile, permit, task: tasks.get(row.seq), onTask: scope?.row.seq === row.seq ? null : () => viewTask(row.seq), expanded: opened.has(row.seq), onExpand: () => flip(row.seq) })
-          }
-          if (raw) {
-            if (!events.length) return h('p', { className: 'aw-note' }, t('noEvents'))
-            return h('div', { className: 'aw-list' }, events.map(event => h(Json, { key: event.seq, label: `#${event.seq} · ${eventLabel(event)} · ${clock(event.at)}`, payload: event })))
-          }
-          const renderRow = row => {
-            const key = `${row.kind}:${row.seq}`
-            if (row.kind === 'tool') return renderTool(row)
-            if (row.kind === 'task-progress') return h(TaskProgress, { key, row, recordId })
-            if (row.kind === 'call-run') {
-              const open = opened.has(key) || row.rows.some(r => opened.has(r.seq))
-              const toggle = () => open ? setOpened(prev => { const next = new Set(prev); next.delete(key); for (const r of row.rows) next.delete(r.seq); return next }) : flip(key)
-              return h(CallRun, { key, run: row, open, toggle, renderTool })
-            }
-            if (row.kind === 'notice') return h(NoticeRow, { key, row })
-            if (row.kind === 'compaction') return h(CompactionRow, { key, row, liveTurn: live && !row.replay && (conversation || (activeTurnId && row.turnId === activeTurnId)), recordId, events })
-            if (row.kind === 'usage-window') return h(ContextReport, { key, report: row, title: t(row.replay ? 'contextReplay' : 'contextRecorded') })
-            if (row.kind === 'usage-totals') return h(SessionTokens, { key, row })
-            if (row.kind === 'plan') return h(PlanRow, { key, row, openFile, cwd, live: live && !row.replay })
-            if (row.kind === 'stderr' || row.kind === 'log') return h(StderrRow, { key, text: row.text })
-            if (row.kind === 'error') return h('div', { key, className: 'aw-event', 'data-tone': 'error' }, row.message)
-            if ((row.kind === 'interaction' && row.interaction === 'permission') || (row.type === 'interaction' && row.data?.kind === 'permission')) return h(PermissionHistory, { key, row, sessionId: recordId, cwd, receipt: receipts.get(row.id ?? row.data?.id) })
-            if ((row.kind === 'interaction' && (row.interaction === 'question' || row.interaction === 'form' || row.interaction === 'url')) || (row.type === 'interaction' && (row.data?.kind === 'question' || row.data?.kind === 'form' || row.data?.kind === 'url'))) {
-              return h(QuestionHistory, { key, row, receipt: receipts.get(row.id ?? row.data?.id), live })
-            }
-            if ((row.kind === 'answered' || row.kind === 'expired' || row.type === 'interaction-result' || row.type === 'interaction-expired') && qaRequestIds.has(row.id ?? row.data?.id)) return null
-            if (row.kind === 'interaction') return h(EventRow, { key, live, row: { type: 'interaction', data: { kind: row.interaction, params: { title: row.title } } } })
-            if (row.kind === 'answered') return h(EventRow, { key, live, row: { type: 'interaction-result', data: { automatic: row.automatic, optionName: row.optionName, answers: row.answers, result: { action: row.formAction, outcome: { outcome: row.outcome, optionId: row.optionId, reason: row.reason } } } } })
-            if (row.kind === 'expired') return h(EventRow, { key, live, row: { type: 'interaction-expired', data: { reason: row.reason } } })
-            if (row.kind === 'message') return conversation ? null : h(MessageRow, { key, row })
-            if (row.kind === 'content') return conversation ? null : h('div', { key, className: 'aw-msg' }, h(Block, { block: row.content }))
-            return conversation && !shownBesideReply(row) ? null : h(EventRow, { key, row, live })
-          }
-          const items = (level === 'detailed' ? visible : compact).map(row => {
-            const node = renderRow(row), source = origin.get(row.seq)
-            if (!node || (!source && row.cliParent === undefined) || (scope && source === scope)) return node
-            const label = source ? t('cliOrigin', { task: source.title }) : row.cliParent ? t('cliMissing', { task: row.cliParent }) : t('cliConflict')
-            return h('div', { key: `origin:${row.seq}`, className: 'aw-task-lane' }, h('span', { className: 'aw-task-origin' }, label), node)
-          }).filter(Boolean)
-          if (!items.length) return conversation && !live ? null : h('p', { className: 'aw-note' }, t(conversation ? 'noActivity' : 'noEvents'))
-          const id = value => `${tab}-${value}`, panel = `${tab}-calls`
-          return h('div', { className: 'aw-list', ref: traceNode }, scope ? h('section', { className: 'aw-task-scope', tabIndex: -1, 'aria-label': t('cliTask') }, h('div', { className: 'aw-task-nav' }, h(Button, { size: 'sm', variant: 'ghost', onClick: () => viewTask(null) }, t('cliAll')),
-            origin.get(scope.row.seq) ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => viewTask(origin.get(scope.row.seq).row.seq) }, t('cliOrigin', { task: origin.get(scope.row.seq).title })) : null,
-            h(IconBranchOutlineRegular, { size: 14 }), h('strong', { className: 'aw-strong' }, scope.title)), h('span', { className: 'aw-note' }, t('cliScope'))) : tasks.size > 1 ? h(CliTaskIndex, { tasks, origin, live, interactions, onSelect: viewTask }) : null,
-            groups ? h('div', { className: 'aw-call-view' }, h(SegmentedTabs, { size: 'sm', label: t('callView'), value: level, onChange: setCallLevel, items: [
-            { id: id('overview'), panelId: panel, value: 'overview', label: t('compactCalls') }, { id: id('detailed'), panelId: panel, value: 'detailed', label: t('detailedCalls') }] })) : null,
-            h('div', { className: 'aw-list', id: panel, ...(groups ? { role: 'tabpanel', 'aria-labelledby': id(level) } : {}) }, items))
-        }
-
-        function PinnedPermissionEvent({ sessionId, seq, render }) {
-          const [data, setData] = React.useState(null)
-          React.useEffect(() => {
-            const abort = new AbortController()
-            void api({ action: 'events', sessionId, after: seq - 1, limit: 1 }, abort.signal).then(page => {
-              if (!abort.signal.aborted) setData({ event: page.events?.find(event => event.seq === seq) })
-            }).catch(error => { if (!abort.signal.aborted) setData({ error: error.message }) })
-            return () => abort.abort()
-          }, [sessionId, seq])
-          return !data ? h('p', { className: 'aw-note' }, t('loading')) : (data.event && render(data.event)) || h('p', { className: 'aw-error', role: 'alert' }, data.error || t('permitUnavailable'))
-        }
-        function permissionScope(option) {
-          if (!['allow_once','reject_once','allow_always','reject_always'].includes(option.kind)) return null
-          return t(option.kind.startsWith('allow') ? 'permitGrant' : 'permitRefuse') + ' · ' + t(option.kind.endsWith('once') ? 'permitScopeOnce' : 'permitScopeRemember')
-        }
-        function PermissionBody({ item, sessionId, cwd, showCallId = false }) {
-          const [previous, setPrevious] = React.useState(false), call = item.params?.toolCall ?? {}, face = toolFace(call, null, true)
-          const seq = item.callStartSeq, earlier = sessionId && item.turnId && call.toolCallId && Number.isSafeInteger(seq) && seq > 0 && seq < item.requestSeq
-          const input = call.rawInput, hasInput = input != null && (typeof input !== 'object' || Object.keys(input).length > 0)
-          const backtickTitle = call.kind === 'execute' && typeof call.title === 'string' ? /^`([\s\S]+)`$/u.exec(call.title.trim())?.[1] : null
-          const mcpHeading = face.mcp ? [face.mcp.server, face.mcp.name].filter(Boolean).join(' · ') : ''
-          const heading = backtickTitle ? t('call.execute') : (mcpHeading || call.title || t('tool'))
-          const inlineCommand = backtickTitle && !face.command ? backtickTitle : null
-          const details = face.mcp || hasInput || call.rawOutput != null || face.targets.length || face.blocks.length
-          const showCwd = Boolean(cwd && (showCallId || (!face.mcp && !face.web && ['execute', 'edit', 'read', 'search', 'delete', 'move'].includes(call.kind))))
-          return h(React.Fragment, null,
-            h('div', { className: 'aw-approval-headline' }, heading),
-            showCwd || (showCallId && call.toolCallId) ? h('div', { className: 'aw-row aw-note' },
-              showCwd ? h(PathLabel, { path: cwd }) : null,
-              showCallId && call.toolCallId ? h('span', { className: 'aw-mono' }, `${t('permitCallId')}: ${call.toolCallId}`) : null) : null,
-            inlineCommand ? h('pre', { className: 'aw-approval-command' }, inlineCommand) : null,
-            details ? h(ToolDetails, { tool: call, face, cwd, approval: true, patchFrame: { stage: 'permission', rawKey: 'rawInput' } }) : !inlineCommand ? h('p', { className: 'aw-note' }, t('permitEmpty')) : null,
-            earlier ? h('div', { className: 'aw-section' }, h('div', { className: 'aw-row' }, h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': previous, onClick: () => setPrevious(!previous) }, t('permitLaunch'))),
-              previous ? h('div', { className: 'aw-section aw-permit-context' }, h('p', { className: 'aw-note' }, t('permitEarlier')), h(PinnedPermissionEvent, { key: `${sessionId}:${seq}`, sessionId, seq, render: event => {
-                const update = updateOf(event)
-                if (event.type !== 'notification' || event.data.replay || event.data.turnId !== item.turnId || update?.sessionUpdate !== 'tool_call' || update.toolCallId !== call.toolCallId || cliParentOf(update) !== cliParentOf(call)) return null
-                return h(React.Fragment, null, update.title && h('span', { className: 'aw-strong aw-text' }, update.title), h(ToolDetails, { tool: update, face: toolFace(update), cwd, approval: true, patchFrame: { stage: 'launch', rawKey: 'rawInput' } }))
-              } })) : null) : null)
-        }
-        function PermissionHistory({ row, receipt, sessionId, cwd }) {
-          const [open, setOpen] = React.useState(false), id = row.id ?? row.data?.id, title = row.title ?? row.data?.params?.toolCall?.title
-          const label = t('event.interaction', { title: title || t('permission') })
-          const render = event => {
-            const item = event.data, call = item?.params?.toolCall
-            if (event.type !== 'interaction' || item?.kind !== 'permission' || !id || item.id !== id || (row.toolCallId != null && row.toolCallId !== call?.toolCallId)) return null
-            const data = receipt?.data ?? receipt, outcome = data?.result?.outcome ?? data
-            const options = Array.isArray(item.params?.options) ? item.params.options : EMPTY
-            const chosen = options.find(option => option.optionId === outcome?.optionId)
-            const choice = data?.optionName ?? chosen?.name ?? outcome?.optionId ?? (outcome?.outcome === 'cancelled' ? t('decision.cancelled') : null)
-            return h('div', { className: 'aw-section aw-permit-context' },
-              h('div', { className: 'aw-permit-context-head' }, h(Tag, { tone: 'quiet' }, t('permitReadOnly'))),
-              h(PermissionBody, { item: { ...item, requestSeq: event.seq }, sessionId, cwd, showCallId: true }),
-              h('div', { className: 'aw-row', role: 'group', 'aria-label': t('permitOptions') }, options.map(o => h(Tag, { key: o.optionId, tone: 'quiet' }, [o.name ?? o.optionId, permissionScope(o)].filter(Boolean).join(' · ')))),
-              choice ? h('span', { className: 'aw-note' }, t(data.automatic === 'bypass-mode' ? 'permitBypassSelection' : data.automatic === 'full-access' ? 'permitAutoSelection' : 'permitSelection', { choice })) : receipt?.kind === 'expired' || receipt?.type === 'interaction-expired' ? h('span', { className: 'aw-note' }, t('event.expired')) : null)
-          }
-          return h('div', { className: 'aw-permit-history' },
-            h('div', { className: 'aw-permit-row' },
-              h('span', { className: 'aw-permit-icon', 'aria-hidden': true }, h(IconInfoOutlineRegular, { size: 14 })),
-              h('span', { className: 'aw-permit-title', title: label }, label),
-              id && (sessionId || row.data) ? h('button', { type: 'button', className: 'aw-permit-toggle', 'aria-expanded': open, onClick: () => setOpen(!open) },
-                h('span', null, t('permitPast')),
-                h(IconChevronDownOutlineRegular, { size: 12, className: 'aw-permit-chevron' })) : null),
-            open ? row.data ? render(row) : h(PinnedPermissionEvent, { key: `${sessionId}:${row.seq}`, sessionId, seq: row.seq, render }) : null)
-        }
-
-        function QuestionHistory(props) {
-          const views = useQaViews()
-          if (views?.QuestionHistory) return h(views.QuestionHistory, props)
-          const row = props.row
-          return h(EventRow, { live: props.live, row: row.data ? row : { type: 'interaction', data: { kind: row.interaction, params: { title: row.title } } } })
-        }
-
-        function isImeComposing(event) {
-          return Boolean(event.nativeEvent?.isComposing || event.keyCode === 229)
-        }
-
-        function QuestionCard(props) {
-          const views = useQaViews()
-          return views?.QuestionCard ? h(views.QuestionCard, props) : null
-        }
-
-        function ApprovalStrip({ className, label, disabled, headerMeta, onDismiss, tt }) {
-          const hasEnd = Boolean(headerMeta?.total > 1 || headerMeta?.onOpenChild || headerMeta?.onToggleCollapse || onDismiss)
-          return h('div', { className },
-            h(StateDot, { state: disabled ? 'ongoing' : 'warning' }),
-            h('span', { className: 'aw-approval-strip-title' }, label),
-            headerMeta?.childName ? h('span', { className: 'aw-approval-strip-sub', title: headerMeta.childName }, `· ${headerMeta.childName}`) : null,
-            hasEnd ? h('div', { className: 'aw-approval-strip-end' },
-              headerMeta?.total > 1 ? h('div', { className: 'aw-approval-pager' },
-                h('button', {
-                  type: 'button', className: 'aw-icon-btn',
-                  'aria-label': tt('prevRequest'), title: tt('prevRequest'),
-                  disabled: headerMeta.index <= 0,
-                  onClick: headerMeta.onPrev,
-                }, h(IconChevronLeftOutlineRegular, { size: 14 })),
-                h('span', { className: 'aw-approval-count' }, `${headerMeta.index + 1} / ${headerMeta.total}`),
-                h('button', {
-                  type: 'button', className: 'aw-icon-btn',
-                  'aria-label': tt('nextRequest'), title: tt('nextRequest'),
-                  disabled: headerMeta.index >= headerMeta.total - 1,
-                  onClick: headerMeta.onNext,
-                }, h(IconChevronRightOutlineRegular, { size: 14 }))) : null,
-              headerMeta?.onOpenChild ? h(Tooltip, { label: headerMeta.openLabel || tt('openConversation'), side: 'top', align: 'end', delayMs: 400, portal: true },
-                h('button', {
-                  type: 'button', className: 'aw-icon-btn',
-                  'aria-label': headerMeta.openLabel || tt('openConversation'),
-                  onClick: headerMeta.onOpenChild,
-                }, h(IconRightUpOutlineRegular, { size: 14 }))) : null,
-              headerMeta?.onToggleCollapse ? h(Tooltip, { label: tt(headerMeta.collapsed ? 'expandApproval' : 'collapseApproval'), side: 'top', align: 'end', delayMs: 400, portal: true },
-                h('button', {
-                  type: 'button', className: 'aw-icon-btn',
-                  'aria-label': tt(headerMeta.collapsed ? 'expandApproval' : 'collapseApproval'),
-                  'aria-expanded': !headerMeta.collapsed,
-                  onClick: headerMeta.onToggleCollapse,
-                }, h(headerMeta.collapsed ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 15 }))) : null,
-              onDismiss ? h('button', {
-                type: 'button', className: 'aw-icon-btn',
-                'aria-label': tt('dismiss'), title: tt('dismiss'),
-                disabled, onClick: onDismiss,
-              }, h(IconCloseOutlineRegular, { size: 15 })) : null) : null)
-        }
-
-        const SHORT_KIND_LABEL = {
-          reject_always: 'permitRejectAlways',
-          reject_once: 'permitReject',
-          allow_once: 'permitAllowOnce',
-          allow_always: 'permitAllowAlways',
-        }
-
-        function PermissionCard({ item, sessionId, cwd, send, disabled, inline, headerMeta }) {
-          const tt = useT()
-          const params = item.params ?? {}
-          const options = params.options ?? EMPTY
-          const allowOnceOptions = options.filter(o => o.kind === 'allow_once')
-          const allowAlwaysOptions = options.filter(o => o.kind === 'allow_always')
-          const singleAllow = allowOnceOptions.length === 1 ? allowOnceOptions[0] : null
-          const singleAlways = allowAlwaysOptions.length === 1 ? allowAlwaysOptions[0] : null
-          const rejectOnce = options.find(o => o.kind === 'reject_once') ?? options.find(o => o.kind?.startsWith('reject')) ?? null
-          const kindCounts = new Map()
-          for (const opt of options) {
-            if (opt?.kind) kindCounts.set(opt.kind, (kindCounts.get(opt.kind) ?? 0) + 1)
-          }
-          const ordered = [...options].toSorted((a, b) => {
-            const rank = kind => kind === 'reject_always' ? 0 : kind === 'reject_once' ? 1 : kind === 'allow_once' ? 3 : kind === 'allow_always' ? 4 : 2
-            return rank(a.kind) - rank(b.kind)
-          })
-          const onKeyDown = event => {
-            if (disabled || event.defaultPrevented || event.repeat || isImeComposing(event)) return
-            const el = event.target
-            if (el?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return
-            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-            if (event.key === 'Enter' && singleAllow && !el?.closest?.('button, a[href], [role="button"], summary')) {
-              event.preventDefault()
-              event.stopPropagation()
-              send({ optionId: singleAllow.optionId })
-            } else if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
-              if (rejectOnce) send({ optionId: rejectOnce.optionId })
-              else send({ cancel: true })
-            }
-          }
-          const collapsed = Boolean(headerMeta?.collapsed)
-          return h('section', {
-            className: 'aw-approval-card',
-            'data-inline': inline || undefined,
-            'data-collapsed': collapsed || undefined,
-            'aria-label': tt('approvalWaiting'),
-            'aria-busy': disabled || undefined,
-            onKeyDown,
-          },
-          h(ApprovalStrip, {
-            className: 'aw-approval-strip',
-            label: tt('approvalWaiting'),
-            disabled,
-            headerMeta,
-            onDismiss: rejectOnce ? undefined : () => send({ cancel: true }),
-            tt,
-          }),
-          !collapsed ? h(React.Fragment, null,
-            h('div', { className: 'aw-approval-body', tabIndex: 0, role: 'group', 'aria-label': tt('approvalDetailAria') },
-              h(PermissionBody, { item, sessionId, cwd })),
-            h('div', { className: 'aw-approval-actions' },
-              ordered.map(option => {
-                const isReject = option.kind?.startsWith('reject')
-                const isPrimary = singleAlways
-                  ? option.optionId === singleAlways.optionId
-                  : singleAllow
-                    ? option.optionId === singleAllow.optionId
-                    : false
-                const uniqueShortKey = kindCounts.get(option.kind) === 1 ? SHORT_KIND_LABEL[option.kind] : null
-                const label = uniqueShortKey ? tt(uniqueShortKey) : (option.name ?? option.optionId)
-                const rawName = typeof option.name === 'string' ? option.name.trim() : ''
-                const showRawTip = Boolean(rawName && rawName.toLowerCase() !== label.toLowerCase() && !/^(?:yes,?\s*)?(?:allow once|always allow|reject once|always reject)$/iu.test(rawName))
-                const tipParts = [
-                  showRawTip ? rawName : null,
-                  option.kind?.endsWith('always') ? tt('permanent') : null,
-                ].filter(Boolean)
-                const tip = tipParts.join(' · ')
-                const button = h(Button, {
-                  key: option.optionId,
-                  variant: isPrimary ? 'primary' : 'outline',
-                  className: isReject ? 'aw-btn-reject aw-approval-opt-btn' : 'aw-approval-opt-btn',
-                  disabled,
-                  onClick: () => send({ optionId: option.optionId }),
-                }, label)
-                return tip
-                  ? h(Tooltip, { key: option.optionId, label: tip, side: 'top', delayMs: 400, portal: true }, button)
-                  : button
-              }))) : null)
-        }
-
-        function PlanCard({ item, send, disabled, inline, headerMeta }) {
-          const tt = useT()
-          const labels = useDiffLabels()
-          const [reason, setReason] = React.useState('')
-          const params = item.params ?? {}
-          const mdLabels = React.useMemo(() => ({
-            code: { copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels },
-            footnotes: '',
-          }), [labels])
-          const heading = params.name || (params.plan && extractMarkdownPlainText ? extractMarkdownPlainText(params.plan, { mode: 'first-line' }) : '') || tt('planReviewHeader')
-          const collapsed = Boolean(headerMeta?.collapsed)
-          return h('section', {
-            className: 'aw-plan-card',
-            'data-inline': inline || undefined,
-            'data-collapsed': collapsed || undefined,
-            'aria-label': tt('planReviewHeader'),
-          },
-          h(ApprovalStrip, {
-            className: 'aw-plan-strip',
-            label: tt('planReviewHeader'),
-            disabled,
-            headerMeta,
-            tt,
-          }),
-          !collapsed ? h(React.Fragment, null,
-            h('div', { className: 'aw-plan-body' },
-              h('h3', { className: 'aw-plan-title' }, heading),
-              params.overview ? h('p', { className: 'aw-plan-overview' }, params.overview) : null,
-              params.plan ? h('div', { className: 'aw-tv-panel' },
-                h('div', { className: 'aw-tv-prose' }, h(MarkdownText, { text: params.plan, labels: mdLabels }))) : null),
-            h('div', { className: 'aw-plan-footer' },
-              h(Input, { className: 'aw-reason', value: reason, disabled, placeholder: tt('rejectReason'), 'aria-label': tt('rejectReason'), onChange: event => setReason(event.target.value) }),
-              h(Button, { variant: 'outline', className: 'aw-btn-reject', disabled, onClick: () => send({ accept: false, ...(reason.trim() ? { reason: reason.trim() } : {}) }) }, tt('planReject')),
-              h(Button, { variant: 'primary', disabled, onClick: () => send({ accept: true }) }, tt('planApprove')))) : null)
-        }
-
-        function UrlCard({ item, send, disabled, inline, headerMeta }) {
-          const tt = useT()
-          const params = item.params ?? {}
-          const href = item.urlInfo?.url ?? params.url
-          const collapsed = Boolean(headerMeta?.collapsed)
-          return h('section', {
-            className: 'aw-approval-card',
-            'data-inline': inline || undefined,
-            'data-collapsed': collapsed || undefined,
-            'aria-label': tt('urlElicitation'),
-          },
-          h(ApprovalStrip, {
-            className: 'aw-approval-strip',
-            label: tt('urlElicitation'),
-            disabled,
-            headerMeta,
-            tt,
-          }),
-          !collapsed ? h(React.Fragment, null,
-            h('div', { className: 'aw-approval-body' },
-              h('div', { className: 'aw-approval-headline' }, item.urlInfo?.message ?? params.message),
-              href ? h('div', { className: 'aw-log' },
-                h('a', { className: 'aw-url-link aw-mono', href, target: '_blank', rel: 'noopener noreferrer' }, href)) : null),
-            h('div', { className: 'aw-approval-actions' },
-              h('span', { className: 'aw-approval-hint' }, tt('urlHelp')),
-              h(Button, { variant: 'outline', className: 'aw-btn-reject', disabled, onClick: () => send({ formAction: 'decline' }) }, tt('urlDecline')),
-              href ? h('a', { className: 'aw-url-link', href, target: '_blank', rel: 'noopener noreferrer' }, tt('urlOpen')) : null,
-              h(Button, { variant: 'primary', disabled, onClick: () => send({ formAction: 'accept' }) }, tt('urlAccept')))) : null)
-        }
-
-        function InteractionCard({ item, sessionId, cwd, run, disabled, inline, headerMeta, allowAutoFocus = false }) {
-          const send = response => run({ action: 'respond', sessionId, interactionId: item.id, ...response })
-          if (item.kind === 'permission') return h(PermissionCard, { item, sessionId, cwd, send, disabled, inline, headerMeta })
-          if (item.kind === 'plan') return h(PlanCard, { item, send, disabled, inline, headerMeta })
-          if (item.kind === 'url') return h(UrlCard, { item, send, disabled, inline, headerMeta })
-          return h(QuestionCard, { item, send, disabled, inline, headerMeta, allowAutoFocus })
-        }
-
-        function ConfigControl({ entry, disabled, onChange, compact }) {
-          const tooltip = entry.description ? `${entry.label} — ${entry.description}` : entry.label
-          if (entry.kind === 'boolean') {
-            return h('span', { className: 'aw-switch', title: tooltip }, h(Switch, { checked: entry.value, disabled, label: entry.label, onChange: value => onChange(entry.op(value)) }), h('span', null, entry.label))
-          }
-          const known = entry.options.some(option => option.value === entry.value)
-          const select = h(NativeSelect, {
-            value: entry.value,
-            options: known ? entry.options : [{ value: entry.value, label: entry.value || '—' }, ...entry.options],
-            disabled, ariaLabel: entry.label, title: tooltip,
-            onChange: value => onChange(entry.op(value)),
-          })
-          return compact ? select : h('div', { className: 'aw-field', title: tooltip }, h('span', null, entry.label), select)
-        }
-
-        const costNumber = n => new Intl.NumberFormat(undefined, { maximumSignificantDigits: 21 }).format(n)
-        const noticeLevel = severity => ['info', 'warning', 'error'].includes(severity) ? t('notice.' + severity) : severity
-        const noticeIcon = severity => h(severity === 'warning' || severity === 'error' ? IconWarningTriangleOutlineRegular : IconInfoOutlineRegular, { size: 14 })
-
-        function NoticeRow({ row, recordId, remoteId }) {
-          const [open, toggle] = React.useState(false), [detail, setDetail] = React.useState(null), [failure, fail] = React.useState('')
-          React.useEffect(() => {
-            if (!open || !row.hasDetail || detail) return
-            const controller = new AbortController()
-            api({ action: 'events', sessionId: recordId, after: row.seq - 1, limit: 1 }, controller.signal).then(page => {
-              if (controller.signal.aborted) return
-              const receipt = noticeReceipt(page.events?.[0], remoteId)
-              if (!receipt || receipt.seq !== row.seq || receipt.phase !== row.phase || receipt.severity !== row.severity) throw new Error(t('notice.unavailable'))
-              setDetail(receipt); fail('')
-            }).catch(e => { if (!controller.signal.aborted) fail(e.message) })
-            return () => controller.abort()
-          }, [open, detail, row.hasDetail, row.seq, row.phase, row.severity, recordId, remoteId])
-          const notice = detail ?? row, tone = ['warning', 'error'].includes(row.severity) ? row.severity : 'info'
-          return h('div', { className: 'aw-notice', 'data-level': tone }, h(DisclosureRow, { title: row.title, icon: noticeIcon(row.severity), open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => { fail(''); toggle(!open) },
-            collapsedContent: h('span', { className: 'aw-call-meta' }, t('notice.level', { level: noticeLevel(row.severity) })) },
-            open ? h('div', { className: 'aw-detail aw-section' }, h('small', { className: 'aw-note' }, t('notice.' + row.phase), row.at && h('time', { dateTime: row.at }, ' · ', stamp(row.at))),
-              row.cliParent && h('span', { className: 'aw-note' }, t('notice.fromTask', { id: row.cliParent })),
-              notice.title !== row.title && h('strong', { className: 'aw-text' }, notice.title), notice.description && h('div', { className: 'aw-text' }, notice.description),
-              row.hasDetail && !detail && h('small', { className: failure ? 'aw-error' : 'aw-note' }, failure || t('loading'))) : null))
-        }
-
-        function ConnectionNotices({ report }) {
-          const [open, toggle] = React.useState(false), latest = report.items[0]
-          return h('section', { className: 'aw-connection-notices', 'aria-label': t('notice.feed') }, h(DisclosureRow, { title: t('notice.feed'), icon: noticeIcon(latest.severity), open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => toggle(!open),
-            collapsedContent: h('span', { className: 'aw-call-meta aw-ellipsis' }, noticeLevel(latest.severity), ' · ', latest.title) },
-            open ? h('div', { className: 'aw-section' }, h('small', { className: 'aw-note' }, t('notice.recent')), report.items.map(item => h(NoticeRow, { key: item.seq, row: item, recordId: report.externalId, remoteId: report.remoteId }))) : null))
-        }
-
-        function ContextReport({ report, title }) {
-          const tt = useT(), [open, setOpen] = React.useState(false), w = report.window, percent = Math.round(w.used / w.size * 100)
-          return h(DisclosureRow, { title, open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => setOpen(!open),
-            collapsedContent: h('span', { className: 'aw-call-meta aw-usage-meta' }, h('span', { className: 'aw-usage-meter', 'aria-hidden': true }, h('i', { style: { width: Math.min(100, percent) + '%' } })), number(percent) + '%') },
-            open ? h('div', { className: 'aw-usage-detail' }, h('strong', null, tt('usageContext', { used: number(w.used), size: number(w.size), percent: number(percent) })),
-              w.model && h('span', null, tt('ctxModel', { model: w.model })), w.cost && h('span', null, tt('ctxCost', { amount: costNumber(w.cost.amount), unit: w.cost.currency })),
-              report.at && h('span', { className: 'aw-note' }, tt('ctxAt', { time: stamp(report.at) })), h('small', { className: 'aw-note' }, tt('ctxScope'))) : null)
-        }
-
-        function SessionTokens({ row }) {
-          const tt = useT(), [open, setOpen] = React.useState(false), v = row.totals
-          const labels = { totalTokens: 'ctxTotal', inputTokens: 'ctxInput', outputTokens: 'ctxOutput', cachedReadTokens: 'ctxCacheRead', cachedWriteTokens: 'ctxCacheWrite', thoughtTokens: 'ctxThought' }
-          return h(DisclosureRow, { title: tt('ctxTotals'), open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => setOpen(!open),
-            collapsedContent: h('span', { className: 'aw-call-meta aw-usage-meta' }, number(v.totalTokens)) }, open ? h('div', { className: 'aw-usage-detail' },
-              h('dl', null, Object.entries(labels).filter(([key]) => v[key] != null).map(([key, label]) => h(React.Fragment, { key }, h('dt', null, tt(label)), h('dd', null, number(v[key]))))),
-              h('small', { className: 'aw-note' }, tt('ctxTotalsScope')), row.stopReason && h('small', { className: 'aw-note' }, tt('stopReason', { reason: row.stopReason }))) : null)
-        }
-
-        function usageText(usage) {
-          if (!usage) return t('unknownUsage')
-          const parts = []
-          if (Number.isFinite(usage.used) && Number.isFinite(usage.size) && usage.size > 0) {
-            parts.push(t('usageContext', { used: number(usage.used), size: number(usage.size), percent: Math.round(usage.used / usage.size * 100) }))
-          }
-          if (Number.isFinite(usage.cost?.amount)) parts.push(t('usageCost', { amount: costNumber(usage.cost.amount), currency: usage.cost.currency ?? '' }))
-          return parts.length ? parts.join(' · ') : null
-        }
-
-        function CommandForm({ session, onRun, disabled }) {
-          const tt = useT()
-          const [command, setCommand] = React.useState('')
-          const [args, setArgs] = React.useState('')
-          React.useEffect(() => { setCommand(''); setArgs('') }, [session.id, session.commandStamp])
-          const chosen = session.commands.find(item => item.name === command)
-          const submit = async event => {
-            event.preventDefault()
-            if (disabled || !chosen) return
-            if (await onRun(command, args)) setArgs('')
-          }
-          return h('form', { className: 'aw-section', onSubmit: submit },
-            h('div', { className: 'aw-row', style: { flexWrap: 'nowrap' } },
-              h(NativeSelect, {
-                value: command,
-                placeholder: tt('commandPick'),
-                disabled,
-                ariaLabel: tt('commands'),
-                options: [
-                  { value: '', label: tt('commandPick') },
-                  ...session.commands.map(item => ({ value: item.name, label: `/${item.name}` })),
-                ],
-                onChange: next => { setCommand(next); setArgs('') },
-              }),
-              h(Input, { className: 'aw-grow', value: args, disabled: disabled || !command, placeholder: chosen?.input?.hint || tt('commandArgs'), 'aria-label': tt('commandArgs'), onChange: event => setArgs(event.target.value) }),
-              h(Button, { type: 'submit', size: 'sm', variant: 'outline', disabled: disabled || !chosen || session.state !== 'idle' }, tt('commandRun'))),
-            h('p', { className: 'aw-note' }, chosen?.description || tt('commandHint')))
-        }
-
-        function encodeSegment(segment) { return encodeURIComponent(segment).replace(/%3A/gi, ':') }
-        function joinCwd(cwd, rel) {
-          const rawBase = typeof cwd === 'string' ? cwd.replace(/\\/gu, '/') : ''
-          const base = rawBase.replace(/\/+$/u, '') || (rawBase.startsWith('/') ? '/' : '')
-          if (!base) return rel.replace(/^(?:\.\/)+/u, '')
-          const joined = base.endsWith('/') ? `${base}${rel}` : `${base}/${rel}`
-          const prefixMatch = /^(?:[A-Za-z]:\/|\/\/[^/]+\/[^/]+\/|\/)/u.exec(joined)
-          const prefix = prefixMatch ? prefixMatch[0] : ''
-          const parts = []
-          for (const segment of joined.slice(prefix.length).split('/')) {
-            if (!segment || segment === '.') continue
-            if (segment === '..') {
-              if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop()
-              else if (!prefix) parts.push('..')
-            } else {
-              parts.push(segment)
-            }
-          }
-          return `${prefix}${parts.join('/')}`
-        }
-        function fileAddressFor(targetSessionId, cwd, path, hostId) {
-          const normalized = path.replace(/\\/gu, '/')
-          const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//u.test(normalized) || normalized.startsWith('//')
-          const target = absolute ? normalized : joinCwd(cwd, normalized)
-          const base = `dsh-resource://file/session/${encodeSegment(targetSessionId)}/${target.split('/').map(encodeSegment).join('/')}`
-          return hostId ? `${base}?host=${encodeURIComponent(hostId)}` : base
-        }
-        function hasControlChar(text) {
-          for (let i = 0; i < text.length; i++) {
-            const code = text.charCodeAt(i)
-            if (code <= 0x1f || code === 0x7f) return true
-          }
-          return false
-        }
-        function parseLocalFileUrl(rawHref) {
-          if (typeof rawHref !== 'string' || !/^file:/iu.test(rawHref)) return null
-          let url
-          try { url = new URL(rawHref) } catch { return null }
-          if (url.protocol !== 'file:') return null
-          const host = url.hostname.toLowerCase()
-          if (host !== '' && host !== 'localhost') return null
-          if (url.search) return null
-          let path
-          try { path = decodeURIComponent(url.pathname) } catch { return null }
-          if (!path || hasControlChar(path)) return null
-          if (/^\/[A-Za-z]:\//u.test(path)) path = path.slice(1)
-          else if (!path.startsWith('/')) return null
-          let line
-          const hashMatch = /^#L?(\d+)(?:-L?(\d+))?$/iu.exec(url.hash)
-          if (hashMatch) {
-            const start = Number(hashMatch[1])
-            const end = hashMatch[2] === undefined ? start : Number(hashMatch[2])
-            if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) line = start
-          } else if (!url.hash) {
-            const suffixMatch = /:(\d+)(?::\d+|-(\d+))?$/u.exec(path)
-            if (suffixMatch) {
-              const stripped = path.slice(0, -suffixMatch[0].length)
-              if (stripped) {
-                path = stripped
-                const start = Number(suffixMatch[1])
-                const end = suffixMatch[2] === undefined ? start : Number(suffixMatch[2])
-                if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) line = start
-              }
-            }
-          }
-          return line === undefined ? { path } : { path, line }
-        }
         function resolveSessionHostId(targetSessionId) {
           if (!targetSessionId) return undefined
           const cached = nativeCache.get(targetSessionId)?.data
@@ -3201,649 +865,7 @@ window.__ModuleLoader__.load({
           const fromSession = sessionInfo?.hostId ?? sessionInfo?.execHostId ?? sessionInfo?.host?.id
           return typeof fromSession === 'string' && fromSession ? fromSession : undefined
         }
-        function makeOpenFile(targetSessionId, cwd, hostId) {
-          const sidebar = ctx.get('sidebarRight')
-          if (!sidebar || !targetSessionId) return undefined
-          return (path, opts) => {
-            if (typeof path !== 'string' || !path.trim()) return
-            const resolvedHost = opts?.hostId ?? hostId ?? resolveSessionHostId(targetSessionId)
-            const uri = fileAddressFor(targetSessionId, cwd, path, resolvedHost)
-            try { sidebar.openResource(uri, Number.isInteger(opts?.line) && opts.line > 0 ? { params: { line: opts.line } } : undefined) } catch {}
-          }
-        }
-
-        function NativeTrace({ sessionId, turn, step, messageId, reference, openFile, collapsible = false, defaultOpen = false }) {
-          const tt = useT()
-          const view = useNative(sessionId)
-          const [open, setOpen] = React.useState(defaultOpen)
-          const [fallback, setFallback] = React.useState(null)
-          const [events, setEvents] = React.useState(EMPTY)
-          const [ready, setReady] = React.useState(false)
-          const [raw, setRaw] = React.useState(false)
-          const [error, setError] = React.useState('')
-          const [loadingOlder, setLoadingOlder] = React.useState(false)
-          const after = React.useRef(0)
-          const started = React.useRef(false)
-          const generation = React.useRef(0)
-          const traceRef = React.useRef(null)
-          const matches = run => reference ? run.id === reference.turnId : messageId && run.messageId ? run.messageId === messageId : run.turn === turn && run.step === step
-          const current = view.data?.sessions.find(s => (reference ? s.id === reference.sessionId : s.native.sessionId === sessionId) && s.native.runs.some(matches))
-          const session = current ?? fallback
-          const run = session?.native.runs.findLast(matches)
-          const active = !!run && ACTIVE_RUN.has(run.state)
-          const target = run?.to ?? session?.eventSeq ?? 0
-          const traceTrigger = run?.traceVersion !== undefined ? `v:${run.traceVersion}:${run.state}` : `seq:${target}:${run?.state ?? ''}`
-          const lateRevision = current ? run?.compactionRevision : view.data?.sessions.find(s => s.id === fallback?.id)?.native.compactionRevision
-          const from = run?.from ?? 1
-          const traceReady = !!fallback?.native.runs.some(matches)
-          const readTrace = React.useRef(null)
-          React.useEffect(() => {
-            const controller = new AbortController()
-            setFallback(previous => reference && previous?.id === reference.sessionId && previous.native.runs.some(r => r.id === reference.turnId) ? previous : null)
-            let loading = false, again = false, throttleTimer = null, lastFetchedAt = 0
-            const execute = async () => {
-              if (loading) { again = true; return }
-              loading = true
-              try {
-                do {
-                  again = false
-                  lastFetchedAt = Date.now()
-                  const value = await api({ action: 'native-trace', dshSessionId: sessionId, turn, step, messageId,
-                    ...(reference ? { externalId: reference.sessionId, runId: reference.turnId } : {}) }, controller.signal)
-                  if (controller.signal.aborted) return
-                  setFallback(value); setError('')
-                } while (again)
-              } catch (failure) { if (!controller.signal.aborted) setError(failure.message) } finally { loading = false }
-            }
-            readTrace.current = immediate => {
-              if (controller.signal.aborted) return
-              const wait = immediate ? 0 : Math.max(0, 300 - (Date.now() - lastFetchedAt))
-              if (wait === 0) {
-                clearTimeout(throttleTimer)
-                throttleTimer = null
-                void execute()
-                return
-              }
-              if (throttleTimer) return
-              throttleTimer = setTimeout(() => {
-                throttleTimer = null
-                void execute()
-              }, wait)
-            }
-            return () => { clearTimeout(throttleTimer); controller.abort(); readTrace.current = null }
-          }, [sessionId, turn, step, messageId, reference?.sessionId, reference?.turnId])
-          React.useEffect(() => {
-            if (collapsible && !open) return
-            void readTrace.current?.(!active)
-          }, [sessionId, turn, step, messageId, reference?.sessionId, reference?.turnId, traceTrigger, lateRevision, collapsible, open, active])
-          React.useEffect(() => {
-            started.current = false
-            generation.current++
-            setLoadingOlder(false)
-            setEvents(EMPTY)
-            setReady(false)
-          }, [session?.id, run?.id, raw])
-          React.useEffect(() => {
-            if (!raw || !session || !run) return
-            if (!started.current) { after.current = Math.max(0, from - 1, target - 200); started.current = true }
-            if (after.current >= target) { setReady(true); return }
-            const controller = new AbortController()
-            const own = generation.current
-            void (async () => {
-              try {
-                while (after.current < target && !controller.signal.aborted) {
-                  const page = await api({ action: 'events', sessionId: session.id, after: after.current, limit: 200 }, controller.signal)
-                  if (controller.signal.aborted || own !== generation.current) return
-                  if (page.next <= after.current) break
-                  after.current = Math.min(page.next, target)
-                  setEvents(old => uniqueEvents([...old, ...page.events.filter(event => event.seq <= target && event.seq >= from)]))
-                }
-                setReady(true)
-                setError('')
-              } catch (failure) { if (!controller.signal.aborted) setError(failure.message) }
-            })()
-            return () => controller.abort()
-          }, [session?.id, run?.id, target, raw])
-          if (!session || !run) return error ? h('p', { className: 'aw-error', role: 'alert' }, error) : null
-          const older = async () => {
-            const own = generation.current
-            const first = events[0]?.seq ?? target + 1
-            setLoadingOlder(true)
-            try {
-              const page = await api({ action: 'events', sessionId: session.id, after: Math.max(from - 1, first - 201), limit: Math.min(200, first - from) })
-              if (own === generation.current) setEvents(old => uniqueEvents([...page.events.filter(event => event.seq >= from && event.seq < first), ...old]))
-            } catch (failure) { if (own === generation.current) setError(failure.message) } finally { if (own === generation.current) setLoadingOlder(false) }
-          }
-          const name = view.data?.providers.find(provider => provider.id === session.providerId)?.label ?? session.providerId
-          const state = active ? (run.state === 'preparing' ? 'preparing' : session.state) : run.state
-          const files = run.files?.length ?? 0
-          const summary = [
-            state === 'completed' ? null : stateText(state),
-            run.tools ? (run.tools === 1 ? tt('traceTool') : tt('traceTools', { n: run.tools })) : null,
-            files ? (files === 1 ? tt('traceFile') : tt('traceFiles', { n: files })) : null,
-          ].filter(Boolean).join(' · ')
-          const expanded = !collapsible || open
-          const runErrorText = extractIssueText(run.error)
-          const runCancelText = !runErrorText && run.state === 'interrupted' ? cancelCauseText(run.cancelCause, run.cancelReason, tt) : ''
-          const headMeta = h(React.Fragment, null,
-            h(StateDot, { state: settle(DOT[state] ?? 'idle', active) }),
-            h('span', null, tt('trace', { name })),
-            summary ? h('span', { className: 'aw-ellipsis', title: summary }, summary) : null)
-          return h('section', { ref: traceRef, className: 'acpw aw-trace', 'aria-label': tt('trace', { name }) },
-            h('div', { className: 'aw-trace-head' },
-              collapsible
-                ? h('button', { type: 'button', className: 'aw-trace-toggle', 'aria-expanded': open, 'aria-label': tt(open ? 'collapse' : 'expand') + ' · ' + tt('trace', { name }), onClick: () => setOpen(v => !v) },
-                  headMeta,
-                  h(open ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 14, className: 'aw-trace-chevron' }))
-                : h(React.Fragment, null, headMeta, h('span', { className: 'aw-grow' })),
-              expanded ? h(Button, { size: 'sm', variant: 'ghost', 'aria-pressed': raw, onClick: () => setRaw(!raw) }, tt(raw ? 'viewTimeline' : 'viewRaw')) : null),
-            expanded ? h('div', { className: 'aw-trace-body' },
-              run.context ? h(ContextReceipt, { context: run.context, handoff: run.handoff }) : null,
-              raw ? h('div', { className: 'aw-trace-meta' }, h(PathLabel, { path: session.cwd, className: 'aw-path' }),
-                !run.context && run.handoff !== undefined ? h('span', null, tt(run.handoff ? 'handoff' : 'sameContext')) : null,
-                events[0]?.seq > from ? h(Button, { size: 'sm', variant: 'ghost', disabled: loadingOlder, onClick: older }, tt('older')) : null) : null,
-              run.stopReason && run.stopReason !== 'end_turn' ? h('p', { className: 'aw-note' }, tt('stopReason', { reason: run.stopReason })) : null,
-              runCancelText ? h('p', { className: 'aw-note' }, runCancelText) : null,
-              (raw ? ready || events.length : traceReady) ? h(TraceList, { key: `${session.id}:${run.id}`, recordId: session.id, remoteId: session.remoteId, events, folded: raw ? undefined : fallback.rows, raw, interactions: current?.interactions ?? EMPTY, live: active, conversation: true, openFile, cwd: session.cwd }) : h('p', { className: 'aw-note' }, tt('loading')),
-              runErrorText ? h('p', { className: 'aw-error', role: 'alert' }, runErrorText) : null,
-              error || view.error ? h('p', { className: 'aw-error', role: 'alert' }, error || view.error) : null,
-              collapsible ? h('div', { className: 'aw-trace-foot' }, h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setOpen(false); requestAnimationFrame(() => traceRef.current?.scrollIntoView({ block: 'nearest' })) } }, tt('collapseTrace'))) : null) : (
-              (runErrorText || error || view.error) ? h('div', { className: 'aw-trace-body' },
-                runErrorText ? h('p', { className: 'aw-error', role: 'alert' }, runErrorText) : null,
-                error || view.error ? h('p', { className: 'aw-error', role: 'alert' }, error || view.error) : null) : null))
-        }
-
-        function formatChars(value) {
-          if (!Number.isFinite(value) || value < 0) return '0'
-          if (value >= 1000) return `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)}k`
-          return String(Math.round(value))
-        }
-
-        function contextKindLabel(kind, tt) {
-          switch (kind) {
-            case 'system-prompt': return tt('ctxKindSystemPrompt')
-            case 'host-bridge': return tt('ctxKindHostBridge')
-            case 'runtime-context': return tt('ctxKindRuntimeContext')
-            case 'skill-catalog': return tt('ctxKindSkillCatalog')
-            case 'agent-instructions': return tt('ctxKindAgentInstructions')
-            case 'time-context': return tt('ctxKindTimeContext')
-            case 'nowledge-context': return tt('ctxKindNowledge')
-            case 'dsh-history': return tt('ctxKindDshHistory')
-            case 'skill-invocation': return tt('ctxKindSkillInvocation')
-            case 'session-reference': return tt('ctxKindSessionReference')
-            case 'developer':
-            case 'tool-registry': return tt('ctxKindDeveloper')
-            default: return kind || 'context'
-          }
-        }
-
-        function contextActionMeta(action, tt) {
-          if (action === 'sent') return { label: tt('ctxActionSent'), tone: 'success' }
-          if (action === 'compacted') return { label: tt('ctxActionCompacted'), tone: 'warn' }
-          if (action === 'ignored') return { label: tt('ctxActionIgnored'), tone: 'quiet' }
-          return { label: tt('ctxActionDropped'), tone: 'quiet' }
-        }
-
-        function contextReasonLabel(reason, tt) {
-          switch (reason) {
-            case 'host-only': return tt('ctxReasonHostOnly')
-            case 'cli-owned': return tt('ctxReasonCliOwned')
-            case 'policy-off': return tt('ctxReasonPolicyOff')
-            case 'empty': return tt('ctxReasonEmpty')
-            case 'markdown-only': return tt('ctxReasonMarkdownOnly')
-            case 'handoff': return tt('ctxReasonHandoff')
-            case 'delta': return tt('ctxReasonDelta')
-            case 'system-prompt-append': return tt('ctxReasonSystemPromptAppend')
-            case 'dedup-workspace': return tt('ctxReasonDedupWorkspace')
-            case 'budget-trim': return tt('ctxReasonBudgetTrim')
-            default: return reason || ''
-          }
-        }
-
-        function ContextReceipt({ context, handoff }) {
-          const tt = useT()
-          const [open, setOpen] = React.useState(false)
-          if (!context) return null
-          const items = Array.isArray(context.items) ? context.items : EMPTY
-          const mcpServers = Array.isArray(context.mcp?.servers) ? context.mcp.servers : EMPTY
-          const forwardedMcp = Array.isArray(context.mcp?.forwardedServers) ? context.mcp.forwardedServers : EMPTY
-          if (!items.length && !mcpServers.length) return null
-          const parts = [
-            context.sentCount ? tt('ctxSummarySent', { n: context.sentCount }) : null,
-            context.compactedCount ? tt('ctxSummaryCompacted', { n: context.compactedCount }) : null,
-            context.droppedCount ? tt('ctxSummarySkipped', { n: context.droppedCount }) : null,
-            mcpServers.length ? tt('ctxSummaryMcp', { n: mcpServers.length }) : null,
-          ].filter(Boolean)
-          return h('div', { className: 'aw-ctx-receipt' },
-            h('button', {
-              type: 'button',
-              className: 'aw-ctx-toggle',
-              'aria-expanded': open,
-              onClick: () => setOpen(v => !v),
-            },
-            h('span', { className: 'aw-ctx-name' }, tt('ctxReceiptTitle')),
-            parts.length ? h('span', { className: 'aw-ctx-meta' }, parts.join(' · ')) : null,
-            handoff !== undefined ? h('span', { className: 'aw-ctx-meta' }, `· ${tt(handoff ? 'handoff' : 'sameContext')}`) : null,
-            h(open ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 13, className: 'aw-trace-chevron' })),
-            open ? h('div', { className: 'aw-ctx-list' },
-              items.map((item, idx) => {
-                const action = contextActionMeta(item.action, tt)
-                const reason = contextReasonLabel(item.reason, tt)
-                const sizeText = item.beforeChars && item.beforeChars !== item.chars
-                  ? tt('ctxCharsReduced', { before: formatChars(item.beforeChars), after: formatChars(item.chars ?? 0) })
-                  : item.chars ? tt('ctxChars', { n: formatChars(item.chars) }) : ''
-                return h('div', { key: `${item.kind}:${idx}`, className: 'aw-ctx-row' },
-                  h(Tag, { tone: action.tone }, action.label),
-                  h('span', { className: 'aw-ctx-name' }, contextKindLabel(item.kind, tt)),
-                  item.label ? h('span', { className: 'aw-ctx-label aw-mono aw-ellipsis', title: item.label }, item.label) : null,
-                  item.count ? h('span', { className: 'aw-ctx-meta' }, tt('ctxHistoryCount', { n: item.count })) : null,
-                  reason ? h('span', { className: 'aw-ctx-meta' }, reason) : null,
-                  sizeText ? h('span', { className: 'aw-ctx-meta' }, sizeText) : null)
-              }),
-              h('div', { className: 'aw-ctx-row' },
-                h(Tag, { tone: mcpServers.length ? 'success' : 'quiet' }, tt(mcpServers.length ? 'ctxMcpMounted' : 'ctxMcpNone')),
-                mcpServers.length ? h('span', { className: 'aw-ctx-label aw-mono' }, mcpServers.join(', ')) : null,
-                forwardedMcp.length ? h('span', { className: 'aw-ctx-meta' }, tt('ctxMcpProxied', { names: forwardedMcp.join(', ') })) : null)) : null)
-        }
-
-        function ContextScopeSection({ context, disabled, onToggle }) {
-          const tt = useT()
-          if (!context) return null
-          const policy = {
-            agentInstructions: context.policy?.agentInstructions !== false,
-            timeContext: context.policy?.timeContext !== false,
-            nowledgeContext: context.policy?.nowledgeContext !== false,
-            systemPromptAppend: context.policy?.systemPromptAppend === true,
-          }
-          const mcpServers = Array.isArray(context.mcpServers) ? context.mcpServers : EMPTY
-          const forwardedMcp = Array.isArray(context.forwardedMcpServers) ? context.forwardedMcpServers : EMPTY
-          const excludedMcp = Array.isArray(context.excludedMcpServers) ? context.excludedMcpServers : EMPTY
-          const extraDirs = Array.isArray(context.additionalDirectories) ? context.additionalDirectories : EMPTY
-          const plannedMcp = mcpServers.length
-            ? mcpServers.map(item => item.name)
-            : ['dsh_agents', ...(forwardedMcp.length ? (context.compactMcpBridge ? ['dsh_mcp'] : forwardedMcp) : [])]
-          return h('div', { className: 'aw-ctx-scope' },
-            h('strong', null, tt('ctxScopeTitle')),
-            h('p', { className: 'aw-note' }, tt('ctxScopeOwned')),
-            h('div', { className: 'aw-ctx-row' },
-              h(Tag, { tone: 'quiet' }, tt('ctxMcpMounted')),
-              h('span', { className: 'aw-ctx-label aw-mono' }, plannedMcp.join(', ')),
-              forwardedMcp.length ? h('span', { className: 'aw-ctx-meta' }, tt('ctxMcpProxied', { names: forwardedMcp.join(', ') })) : null),
-            excludedMcp.length ? h('div', { className: 'aw-ctx-row' },
-              h(Tag, { tone: 'quiet' }, tt('ctxExcludedMcpLabel')),
-              h('span', { className: 'aw-ctx-label aw-mono' }, excludedMcp.join(', '))) : null,
-            extraDirs.length ? h('div', { className: 'aw-ctx-row' },
-              h(Tag, { tone: 'quiet' }, tt('ctxExtraDirsLabel')),
-              h('span', { className: 'aw-ctx-label aw-mono aw-ellipsis', title: extraDirs.join('\n') }, extraDirs.join(', '))) : null,
-            h('div', { className: 'aw-ctx-switches' },
-              h('div', { className: 'aw-ctx-switch-row' },
-                h('span', null, tt('ctxPolicyAgentInstructions')),
-                h(Switch, { checked: policy.agentInstructions, disabled, label: tt('ctxPolicyAgentInstructions'), onChange: checked => onToggle('agentInstructions', checked) })),
-              h('div', { className: 'aw-ctx-switch-row' },
-                h('span', null, tt('ctxPolicyTimeContext')),
-                h(Switch, { checked: policy.timeContext, disabled, label: tt('ctxPolicyTimeContext'), onChange: checked => onToggle('timeContext', checked) })),
-              h('div', { className: 'aw-ctx-switch-row' },
-                h('span', null, tt('ctxPolicyNowledge')),
-                h(Switch, { checked: policy.nowledgeContext, disabled, label: tt('ctxPolicyNowledge'), onChange: checked => onToggle('nowledgeContext', checked) })),
-              (context.systemPromptAppendSupported || policy.systemPromptAppend) ? h('div', { className: 'aw-ctx-switch-row' },
-                h('span', null, tt('ctxPolicySystemPromptAppend')),
-                h(Switch, { checked: policy.systemPromptAppend, disabled, label: tt('ctxPolicySystemPromptAppend'), onChange: checked => onToggle('systemPromptAppend', checked) })) : null),
-            h('p', { className: 'aw-note' }, tt('ctxScopeHint')))
-        }
-
-        function conversationTarget(s) {
-          return s.rootSessionId && s.sessionId !== s.rootSessionId
-            ? s.parentSessionId ? { parentSessionId: s.parentSessionId, childSessionId: s.sessionId, mode: 'unknown' } : s.rootSessionId
-            : s.sessionId
-        }
-
-        function OpenConversation({ session }) {
-          const tt = useT()
-          const [error, setError] = React.useState('')
-          const s = session.native
-          if (!s) return null
-          const child = s.rootSessionId && s.sessionId !== s.rootSessionId
-          const target = conversationTarget(s)
-          return h(React.Fragment, null, h(Button, { size: 'sm', variant: 'ghost', onClick: () => {
-            setError(''); try { ctx.uiWorkspace.openSession(target) } catch (failure) { setError(failure.message) }
-          } }, tt(child && !s.parentSessionId ? 'openRoot' : 'openConversation')), error ? h('span', { role: 'alert', className: 'aw-error' }, error) : null)
-        }
-        function ChildAttentionDeck({ attentionChildren, view, canWrite }) {
-          const tt = useT()
-          const queue = React.useMemo(
-            () => attentionChildren.flatMap(child => child.interactions.map(item => ({ child, item }))),
-            [attentionChildren],
-          )
-          const [activeId, setActiveId] = React.useState(() => queue[0]?.item?.id ?? null)
-          const [collapsed, setCollapsed] = React.useState(false)
-          const prevCount = React.useRef(queue.length)
-          React.useEffect(() => {
-            if (queue.length > prevCount.current) setCollapsed(false)
-            prevCount.current = queue.length
-          }, [queue.length])
-          if (!queue.length) return null
-          const idx = Math.max(0, queue.findIndex(entry => entry.item.id === activeId))
-          const current = queue[idx] ?? queue[0]
-          const child = current.child
-          const childName = child.native?.name ?? child.title
-          const s = child.native
-          const isNested = s?.rootSessionId && s.sessionId !== s.rootSessionId
-          const openLabel = tt(isNested && !s.parentSessionId ? 'openRoot' : 'openConversation')
-          const headerMeta = {
-            childName,
-            index: idx,
-            total: queue.length,
-            collapsed,
-            onToggleCollapse: () => setCollapsed(v => !v),
-            onPrev: () => { if (idx > 0) setActiveId(queue[idx - 1].item.id) },
-            onNext: () => { if (idx < queue.length - 1) setActiveId(queue[idx + 1].item.id) },
-            openLabel,
-            onOpenChild: s ? () => { try { ctx.uiWorkspace.openSession(conversationTarget(s)) } catch {} } : undefined,
-          }
-          return h(InteractionCard, {
-            key: current.item.id,
-            item: current.item,
-            sessionId: child.id,
-            cwd: child.cwd,
-            run: view.run,
-            disabled: view.busy || !canWrite,
-            headerMeta,
-            allowAutoFocus: false,
-          })
-        }
-
-        function AcpComposerInteraction(props) {
-          const tt = useT()
-          const canWrite = props.useAccess('session/prompt')
-          const view = useNative(props.sessionId)
-          const sessions = view.data?.sessions ?? EMPTY
-          const queue = React.useMemo(
-            () => sessions
-              .filter(s => s.native.sessionId === props.sessionId && s.interactions.length)
-              .flatMap(s => s.interactions.map(item => ({ session: s, item }))),
-            [sessions, props.sessionId],
-          )
-          const [activeId, setActiveId] = React.useState(() => props.matched?.interactionId ?? null)
-          if (!queue.length) {
-            return h('div', { className: 'acpw aw-composer-takeover' },
-              h('section', { className: 'aw-approval-card', 'aria-busy': true, 'aria-label': tt('approvalWaiting') },
-                h('div', { className: 'aw-approval-strip' },
-                  h(StateDot, { state: 'ongoing' }),
-                  h('span', { className: 'aw-approval-strip-title' }, tt('approvalWaiting')))))
-          }
-          let idx = queue.findIndex(entry => entry.item.id === activeId)
-          if (idx < 0 && props.matched?.interactionId) idx = queue.findIndex(entry => entry.item.id === props.matched.interactionId)
-          if (idx < 0) idx = 0
-          const current = queue[idx]
-          const headerMeta = queue.length > 1
-            ? {
-                index: idx,
-                total: queue.length,
-                onPrev: () => { if (idx > 0) setActiveId(queue[idx - 1].item.id) },
-                onNext: () => { if (idx < queue.length - 1) setActiveId(queue[idx + 1].item.id) },
-              }
-            : undefined
-          return h('div', { className: 'acpw aw-composer-takeover' },
-            h(InteractionCard, {
-              key: current.item.id,
-              item: current.item,
-              sessionId: current.session.id,
-              cwd: current.session.cwd,
-              run: view.run,
-              disabled: view.busy || !canWrite,
-              headerMeta,
-              allowAutoFocus: true,
-            }),
-            view.error ? h('p', { className: 'aw-error', role: 'alert' }, view.error) : null)
-        }
-
-        function PreviousMessages({ binding }) {
-          const tt = useT()
-          const [page, setPage] = React.useState(null)
-          const [pending, setPending] = React.useState(false)
-          const [error, setError] = React.useState('')
-          const range = binding.native.replayRange
-          if (!range || range.to < range.from) return null
-          const earlier = async () => {
-            const end = page ? page.from - 1 : range.to
-            const from = Math.max(range.from, end - 39)
-            setPending(true); setError('')
-            try {
-              const data = await api({ action: 'events', sessionId: binding.id, after: from - 1, limit: end - from + 1 })
-              const messages = data.events.filter(e => e.data?.replay && ['user_message_chunk', 'agent_message_chunk', 'compaction_update', 'compaction_summary_chunk'].includes(updateOf(e)?.sessionUpdate))
-              setPage(old => ({ from, events: [...messages, ...(old?.events ?? [])] }))
-            } catch (failure) { setError(failure.message) } finally { setPending(false) }
-          }
-          return h('div', { className: 'aw-section' }, h('div', { className: 'aw-row' },
-            h(Button, { size: 'sm', variant: 'ghost', disabled: pending, 'aria-expanded': !!page, onClick: () => page ? setPage(null) : earlier() }, tt(page ? 'hidePrevious' : pending ? 'loading' : 'previousMessages')),
-            page && page.from > range.from ? h(Button, { size: 'sm', variant: 'ghost', disabled: pending, onClick: earlier }, tt('older')) : null),
-            page ? h('div', { className: 'aw-previous', role: 'region', 'aria-label': tt('previousMessages'), tabIndex: 0 }, page.events.length ? h(TraceList, { key: binding.id, recordId: binding.id, remoteId: binding.remoteId, openFile: makeOpenFile(binding.native?.sessionId, binding.cwd, binding.hostId ?? binding.host?.id), events: page.events, cwd: binding.cwd, live: false, conversation: false }) : h('p', { className: 'aw-note' }, tt('noReplay'))) : null,
-            error ? h('p', { className: 'aw-error', role: 'alert' }, error) : null)
-        }
-
-        function ForkOrigin({ binding }) {
-          const tt = useT(), from = binding?.native.forkedFrom
-          return from ? h('div', { className: 'aw-section' }, h('strong', { className: 'aw-note' }, tt('forkSource')), from.title && h('span', { className: 'aw-strong' }, from.title), h('code', { className: 'aw-note aw-wrap' }, from.remoteId)) : null
-        }
-
-        function CliHistory({ provider, view, sessionId, disabled }) {
-          const tt = useT()
-          const [page, setPage] = React.useState(null)
-          const load = async cursor => {
-            const next = await view.run({ action: 'native-discover', route: provider.route, dshSessionId: sessionId, cursor })
-            if (next) setPage(old => ({ ...next, sessions: [...new Map([...(cursor && old?.cwd === next.cwd ? old.sessions : []), ...next.sessions.map(s => ({ ...s, cursor }))].map(s => [s.sessionId, s])).values()] }))
-          }
-          return h('div', { className: 'aw-section' },
-            h('div', { className: 'aw-row' }, h(Button, { size: 'sm', variant: 'ghost', disabled, 'aria-expanded': !!page, onClick: () => page ? setPage(null) : load() }, tt(view.busy ? 'loading' : page ? 'closeHistory' : 'resumeExisting'))),
-            page ? h(React.Fragment, null,
-              h('p', { className: 'aw-note' }, tt('resumePick'), ' ', h(PathLabel, { path: page.cwd })), page.canFork && page.sessions.length > 0 && h('p', { className: 'aw-note' }, tt('forkHint')),
-              page.sessions.length ? h('ul', { className: 'aw-found' }, page.sessions.map(s => h('li', { key: s.sessionId },
-                h('div', { className: 'aw-grow aw-ellipsis' }, h('strong', { className: 'aw-strong', title: s.title || s.sessionId }, s.title || s.sessionId),
-                  s.updatedAt ? h('div', { className: 'aw-item-sub' }, stamp(s.updatedAt)) : null),
-                s.native ? h(OpenConversation, { session: s }) : h(Button, { size: 'sm', variant: 'outline', disabled, title: tt('resumeHere') + ' · ' + (s.title || s.sessionId), onClick: () => view.run({ action: 'native-adopt', dshSessionId: sessionId, route: provider.route, cwd: page.cwd, remoteId: s.sessionId, title: s.title }) }, tt('resumeHere')),
-                page.canFork && h(Button, { size: 'sm', variant: 'outline', disabled, title: tt('forkHere') + ' · ' + (s.title || s.sessionId), onClick: () => view.run({ action: 'native-fork', dshSessionId: sessionId, route: provider.route, cwd: page.cwd, remoteId: s.sessionId, cursor: s.cursor }) }, tt('forkHere'))))) : h('p', { className: 'aw-note', role: 'status' }, tt('noDiscovered')),
-              page.nextCursor ? h(Button, { size: 'sm', variant: 'ghost', disabled, onClick: () => load(page.nextCursor) }, tt('more')) : null) : null)
-        }
-
-        function CliMenuOption({ sessionId, dismiss }) {
-          const tt = useT()
-          const provider = useNativeSelector(
-            sessionId,
-            snap => {
-              const found = snap.data?.providers.find(p => p.route === snap.data.selected?.provider)
-              return found ? { route: found.route, label: found.label } : null
-            },
-            shallowEqual,
-          )
-          if (!provider) return null
-          return h('button', { type: 'button', role: 'menuitem', className: 'aw-menu-option', 'aria-haspopup': 'dialog', onClick: () => { dismiss(); nativeSource(sessionId).setOptions(provider.route) } },
-            h('span', null, tt('cliOptions')), h('span', { className: 'aw-menu-value', title: provider.label }, provider.label),
-            h(IconChevronRightOutlineRegular, { size: 12, 'aria-hidden': true }))
-        }
-
-        function WorkspaceTools({ sessionId }) {
-          const tt = useT()
-          const sidebar = ctx.get('sidebarRight'), tabs = ctx.get('sidebarRightTabs')
-          if (!sidebar || !tabs) return null
-          const entries = [['files', 'filesTab'], ['forge-changes', 'changesTab'], ['terminal', 'terminalTab']].filter(([kind]) => tabs.get(kind))
-          if (!entries.length) return null
-          return h('div', { className: 'aw-row', role: 'group', 'aria-label': tt('projectTools') }, entries.map(([kind, label]) => h(Button, { key: kind, size: 'sm', variant: 'outline', onClick: e => {
-            const target = sidebar.commandTarget(e.currentTarget)
-            if (target?.sessionId !== sessionId) return
-            if (kind === 'forge-changes') sidebar.openResource('dsh-resource://forge-changes/' + encodeURIComponent(sessionId) + '/local')
-            else sidebar.openTabFromTarget(kind, target)
-          } }, tt(label))))
-        }
-
-        function CliSettingsOverlay({ sessionId, useAccess }) {
-          const view = useNative(sessionId)
-          const canWrite = useAccess('session/prompt')
-          const data = view.data
-          const provider = data?.providers.find(p => p.route === data.selected?.provider && p.route === view.optionsRoute)
-          if (!provider) return null
-          const binding = data.sessions.findLast(s => s.native.sessionId === sessionId && s.native.route === provider.route && !s.native.retired)
-          return h(CliOptions, { key: `${sessionId}:${provider.route}`, sessionId, provider, binding, view, canWrite })
-        }
-
-        function CliOptions({ sessionId, provider, binding, view, canWrite }) {
-          const tt = useT()
-          const popup = React.useRef(null)
-          const returnFocusTo = React.useRef(null)
-          const fallbackTrigger = React.useRef(null)
-          const anchorName = '--aw-cli-' + React.useId().replace(/[^\w-]/g, '')
-          const [detail, setDetail] = React.useState(null)
-          const [error, setError] = React.useState('')
-          const info = detail?.id === binding?.id ? detail?.data : null
-          const close = () => popup.current?.hidePopover()
-          React.useLayoutEffect(() => {
-            const panel = popup.current
-            const prev = typeof document !== 'undefined' ? document.activeElement : null
-            returnFocusTo.current = prev && prev !== document.body && prev !== panel && !panel?.contains?.(prev) && typeof prev.focus === 'function' ? prev : null
-            fallbackTrigger.current = typeof document !== 'undefined'
-              ? (panel?.closest?.('[data-composer-dock]')?.querySelector?.('[data-slot="conversation.input.model"] button')
-                ?? document.querySelector('[data-slot="conversation.input.model"] button'))
-              : null
-            panel.showPopover()
-            panel.focus({ preventScroll: true })
-            return () => {
-              try { panel.hidePopover() } catch {}
-              const active = typeof document !== 'undefined' ? document.activeElement : null
-              const shouldRestore = !active || active === document.body || active === panel || Boolean(panel?.contains?.(active))
-              const saved = returnFocusTo.current
-              const fallback = fallbackTrigger.current
-              returnFocusTo.current = null
-              fallbackTrigger.current = null
-              const target = saved && saved.isConnected && !panel?.contains?.(saved) ? saved : fallback
-              if (shouldRestore && target && target.isConnected && typeof target.focus === 'function') {
-                try { target.focus({ preventScroll: true }) } catch {}
-              }
-            }
-          }, [])
-          const revision = binding?.state === 'idle' ? binding.eventSeq : null
-          React.useEffect(() => {
-            if (!binding) return
-            const controller = new AbortController()
-            api({ action: 'get', sessionId: binding.id }, controller.signal).then(data => { if (!controller.signal.aborted) { setDetail({ id: binding.id, data }); setError('') } }, failure => { if (!controller.signal.aborted) setError(failure.message) })
-            return () => controller.abort()
-          }, [binding?.id, revision])
-          const blocked = !canWrite || view.busy || view.data.status !== 'idle'
-          const enabled = !blocked && binding?.state === 'idle' && !binding.archived
-          const controls = view.data?.controls
-          const modeOptions = (controls?.modes?.options ?? EMPTY).map(item => localizeModeOption(item, tt))
-          const composerMode = modeOptions.length > 1 || (controls?.options ?? EMPTY).some(option => option.category === 'mode' && option.type === 'select' && option.choices?.length > 1)
-          const draftEntries = !enabled && controls ? (controls.options ?? []).filter(option => !composerMode || option.category !== 'mode').map(option => option.type === 'boolean'
-              ? { id: `__draft_${option.id}`, label: option.name ?? option.id, description: option.description ?? '', category: option.category, kind: 'boolean', value: Boolean(controls.values?.[option.id]),
-                  op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: option.id, value }) }
-              : { id: `__draft_${option.id}`, label: option.name ?? option.id, description: option.description ?? '', category: option.category, kind: 'select', value: controls.values?.[option.id] ?? option.defaultValue ?? '',
-                  options: (option.choices ?? []).map(item => ({ value: item.value, label: item.name ?? item.value, description: item.description ?? '' })),
-                  op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: option.id, value }) }) : []
-          const entries = info ? configEntries(info, tt).filter(e => e.category !== 'model' && (!composerMode || e.category !== 'mode') && (e.category !== 'thought_level' || view.data.selected?.model === 'default')) : []
-          const runConfigChange = async (entry, values) => {
-            if (entry.category === 'mode') {
-              const nextMode = values.modeId ?? values.value
-              if (isBypassOrFullAccessMode(nextMode) && nextMode !== entry.value) {
-                close()
-                const picked = entry.options?.find(item => item.value === nextMode)
-                if (!await confirmBypassMode(nextMode, entry.value, picked?.label, tt)) return
-              }
-            }
-            view.run(values)
-          }
-          const title = `${provider.label} · ${tt('cliOptions')}`
-          return h(React.Fragment, null, h('div', { style: { anchorName }, 'aria-hidden': true }),
-            h('section', { ref: popup, className: 'acpw aw-options aw-section', style: { positionAnchor: anchorName },
-              popover: 'auto', role: 'dialog', 'aria-label': title, tabIndex: -1,
-              onToggle: e => { if (e.target === e.currentTarget && e.newState === 'closed') view.setOptions(null) } },
-            h('div', { className: 'aw-row' }, h('strong', { className: 'aw-grow' }, title), binding ? h(Status, { state: binding.state }) : null,
-              h('button', { type: 'button', className: 'aw-icon-btn', 'aria-label': tt('hideOptions'), title: tt('hideOptions'), onClick: close },
-                h(IconCloseOutlineRegular, { size: 15 }))),
-            binding ? h('p', { className: 'aw-note aw-ellipsis', title: binding.cwd }, binding.title, ' · ', binding.cwd) : null,
-            h(WorkspaceTools, { sessionId }),
-            h(ForkOrigin, { binding }), binding?.native.imported ? h(PreviousMessages, { binding }) : null,
-            !binding || !CONNECTED.has(binding.state) ? h(React.Fragment, null,
-              h('p', { className: 'aw-note' }, tt(!binding ? 'firstTurn' : binding.archived ? 'archivedHint' : 'noConfig')),
-              draftEntries.length ? h(React.Fragment, null,
-                h('div', { className: 'aw-config' }, draftEntries.map(entry => h(ConfigControl, { key: entry.id, entry, disabled: blocked, onChange: values => { void runConfigChange(entry, values) } }))),
-                h('p', { className: 'aw-note' }, tt('draftOptionHint'))) : null,
-              h('div', { className: 'aw-row' }, h(Button, { size: 'sm', variant: 'outline', disabled: blocked || binding?.archived, onClick: () => view.run({ action: 'native-connect', dshSessionId: sessionId, externalId: binding?.id, route: provider.route }) }, tt('connectOnly'))),
-              !binding ? h(CliHistory, { key: sessionId + ':' + provider.route, sessionId, provider, view, disabled: blocked }) : null) : null,
-            binding && !info && !error ? h('p', { className: 'aw-note', role: 'status' }, tt('loading')) : null,
-            entries.length ? h('div', { className: 'aw-config' }, entries.map(entry => h(ConfigControl, { key: entry.id, entry, disabled: !enabled, onChange: values => { void runConfigChange(entry, values.action ? values : { action: 'configure', sessionId: binding.id, ...values }) } }))) : null,
-            info?.commands?.length ? h(CommandForm, { session: info, disabled: !enabled, onRun: async (command, args) => {
-              const result = await view.run({ action: 'native-command', dshSessionId: sessionId, externalId: binding.id, commandStamp: info.commandStamp, command, arguments: args })
-              if (result) close()
-              return !!result
-            } }) : null,
-            info?.usage && view.data?.contextReport?.externalId !== binding?.id ? h('p', { className: 'aw-note' }, usageText(info.usage)) : null,
-            controls?.context ? h(ContextScopeSection, {
-              context: {
-                ...controls.context,
-                mcpServers: info?.injectedMcp?.length ? info.injectedMcp : controls.context.mcpServers,
-              },
-              disabled: !canWrite || view.busy,
-              onToggle: (key, checked) => view.run({ action: 'native-set-context-policy', dshSessionId: sessionId, route: provider.route, patch: { [key]: checked } }),
-            }) : null,
-            error || view.error ? h('p', { role: 'alert', className: 'aw-error' }, error || view.error) : null))
-        }
-
         const projectedModelOf = projection => projection?.next ?? projection?.lastUsed ?? (typeof projection?.provider === 'string' ? projection : null)
-
-        function NativeDock(props) {
-          const canWrite = props.useAccess('session/prompt')
-          const archivedIds = useArchivedSessionIds()
-          const modelSelection = projectedModelOf(typeof props.useProjection === 'function' ? props.useProjection('modelSelection') : undefined)
-          const modelKey = modelSelection ? `${modelSelection.provider ?? ''}/${modelSelection.model ?? ''}` : undefined
-          const view = useNative(props.sessionId, modelKey)
-          const data = view.data
-          const sessions = data?.sessions ?? EMPTY
-          const own = sessions
-            .filter(s => s.native.sessionId === props.sessionId && s.interactions.length)
-            .flatMap(s => s.interactions
-              .filter(item => !(registerAcpPending && publishedAcpPending.has(`acp:${props.sessionId}:${item.id}`)))
-              .map(item => ({ session: s, item })))
-          const provider = data?.providers.find(p => p.route === data.selected?.provider)
-          const binding = provider ? sessions.findLast(s => s.native.sessionId === props.sessionId && s.native.route === provider.route && !s.native.retired) : null
-          useCommandScope(props.sessionId, canWrite && data?.status === 'idle' && !view.error && binding?.state === 'idle' && !binding.archived ? binding.id : null, data?.commandStamp, provider?.label)
-          const attentionChildren = sessions.filter(s => s.native.sessionId !== props.sessionId && !s.native.retired && !s.archived && !archivedIds.has(s.native.sessionId) && s.interactions.length > 0)
-          const notices = binding && !binding.archived && data.noticeFeed?.externalId === binding.id && data.noticeFeed.remoteId === binding.remoteId && data.noticeFeed.items.length ? data.noticeFeed : null
-          const retry = binding && !binding.archived && binding.state === 'running' && binding.retryStatus ? binding.retryStatus : null
-          if (!notices && !retry && !own.length && !attentionChildren.length && !view.error) return null
-          return h('div', { className: 'acpw aw-dock' },
-            own.length ? h(InteractionCard, { key: own[0].item.id, item: own[0].item, sessionId: own[0].session.id, cwd: own[0].session.cwd, run: view.run, disabled: view.busy || !canWrite }) : null,
-            retry ? h(RetryBanner, { key: 'retry:' + binding.id, retry, providerLabel: provider?.label || '' }) : null,
-            notices ? h(ConnectionNotices, { key: 'notice:' + binding.id + ':' + notices.connection, report: notices }) : null,
-            attentionChildren.length ? h(ChildAttentionDeck, { key: props.sessionId, attentionChildren, view, canWrite }) : null,
-            view.error ? h('p', { className: 'aw-error', role: 'alert' }, view.error) : null)
-        }
-
-        function RetryBanner({ retry, providerLabel }) {
-          const tt = useT()
-          const [nowMs, setNowMs] = React.useState(Date.now)
-          const retryAt = typeof retry?.retryAt === 'number' ? retry.retryAt : 0
-          React.useEffect(() => {
-            setNowMs(Date.now())
-            if (retryAt <= Date.now()) return undefined
-            const timer = setInterval(() => {
-              const current = Date.now()
-              setNowMs(current)
-              if (current >= retryAt) clearInterval(timer)
-            }, 1000)
-            return () => clearInterval(timer)
-          }, [retryAt, retry?.attempt])
-          const remainMs = Math.max(0, retryAt - nowMs)
-          const duration = remainMs >= 1000 ? formatCompactDuration(remainMs, tt) : ''
-          const name = providerLabel || tt('retryGeneric')
-          const attempt = retry?.attempt ?? 1
-          const detail = retry?.detail || (retry?.status ? `HTTP ${retry.status}` : 'retry')
-          const text = retry?.kind === 'rate-limit'
-            ? (retry.status
-              ? (duration ? tt('retryRateLimit', { name, status: retry.status, attempt, duration }) : tt('retryRateLimitNow', { name, status: retry.status, attempt }))
-              : (duration ? tt('retryRateLimitNoCode', { name, attempt, duration }) : tt('retryRateLimitNoCodeNow', { name, attempt })))
-            : (duration ? tt('retryTransport', { name, detail, attempt, duration }) : tt('retryTransportNow', { name, detail, attempt }))
-          return h('div', { className: 'aw-retry', role: 'status', 'aria-live': 'polite', title: retry?.detail || undefined },
-            h('span', { className: 'aw-retry-icon', 'aria-hidden': true }, h(IconWarningTriangleOutlineRegular, { size: 14 })),
-            h('span', { className: 'aw-retry-text' }, text))
-        }
 
         function formatCompactDuration(ms, tt) {
           const total = Math.max(0, Math.floor(ms / 1000))
@@ -3913,221 +935,6 @@ window.__ModuleLoader__.load({
           return tt('call.completed')
         }
 
-        async function runRestartCliStop(sessionId, externalId, itemId, tt) {
-          const ok = await askConfirm(tt('bgTaskRestartBody'), {
-            title: tt('bgTaskRestartTitle'),
-            confirmLabel: tt('bgTaskRestartAction'),
-            danger: true,
-          })
-          if (!ok) return false
-          await api({ action: 'native-task-stop', dshSessionId: sessionId, externalId, itemId, mode: 'reconnect' })
-          void nativeSource(sessionId).refresh()
-          return true
-        }
-
-        function AcpBackgroundTaskContent({ sessionId, itemId }) {
-          const tt = useT()
-          const termLabels = useToolLabels()
-          const selected = useNativeSelector(
-            sessionId,
-            snap => {
-              const binding = sessionBackgroundBinding(snap.data, sessionId)
-              const task = binding?.backgroundTasks?.find(item => item.id === itemId) ?? null
-              return {
-                task,
-                externalId: binding?.id ?? null,
-                deferredEnd: Boolean(binding?.deferredEnd),
-              }
-            },
-            shallowEqual,
-          )
-          const { task, externalId, deferredEnd } = selected
-          const live = isLiveBgTask(task)
-          const [polled, setPolled] = React.useState(null)
-          const [busy, setBusy] = React.useState('')
-          const [opError, setOpError] = React.useState('')
-          const [tick, setTick] = React.useState(Date.now)
-          const filePath = task?.outputFilePath || ''
-          React.useEffect(() => { setPolled(null); setOpError('') }, [sessionId, itemId])
-          React.useEffect(() => {
-            if (!live) return undefined
-            const timer = setInterval(() => {
-              if (!document.hidden) setTick(Date.now())
-            }, 5_000)
-            return () => clearInterval(timer)
-          }, [live])
-          React.useEffect(() => {
-            if (!live || !filePath || !externalId) return undefined
-            let alive = true
-            const load = async () => {
-              if (document.hidden) return
-              try {
-                const res = await api({ action: 'native-task-output', dshSessionId: sessionId, externalId, itemId })
-                if (alive && res && typeof res.output === 'string') setPolled(res)
-              } catch {}
-            }
-            void load()
-            const timer = setInterval(() => {
-              if (!document.hidden) void load()
-            }, 2_000)
-            return () => { alive = false; clearInterval(timer) }
-          }, [live, filePath, externalId, sessionId, itemId])
-          if (!task) return null
-          const command = task.command || task.label
-          const output = polled?.output || task.output || ''
-          const isTruncated = Boolean(polled?.outputTruncated ?? task.outputTruncated)
-          const ageMs = Number.isFinite(task.lastActivityAt) ? Math.max(0, tick - task.lastActivityAt) : 0
-          const ageLabel = live && ageMs >= 10_000 ? tt('bgTaskLastActive', { duration: formatCompactDuration(ageMs, tt) }) : ''
-          const runAction = async (kind, fn) => {
-            if (busy) return
-            setBusy(kind)
-            setOpError('')
-            try {
-              await fn()
-              void nativeSource(sessionId).refresh()
-            } catch (error) {
-              setOpError(error?.message || String(error))
-            } finally {
-              setBusy('')
-            }
-          }
-          const showMeta = Boolean(task.subActivity || task.subCallCount > 0 || task.taskId || ageLabel || task.detached)
-          return h('div', { className: 'aw-bg-panel' },
-            showMeta ? h('div', { className: 'aw-bg-meta' },
-              task.subActivity ? h('span', null, tt('bgTaskSubStep', { step: task.subActivity })) : null,
-              task.subCallCount > 0 ? h('span', null, tt('bgTaskSubCalls', { n: task.subCallCount })) : null,
-              task.taskId ? h('span', null, task.taskId) : null,
-              task.detached ? h('span', null, tt('bgTaskDetached')) : null,
-              ageLabel ? h('span', null, ageLabel) : null) : null,
-            live && !output ? h('div', { className: 'aw-bg-note' }, tt(task.canStop || filePath ? 'bgTaskRunningHint' : 'bgTaskRunningOpaque')) : null,
-            task.uncertainStop ? h('div', { className: 'aw-bg-note' }, tt('bgTaskUncertainStop')) : null,
-            isTruncated ? h('div', { className: 'aw-bg-note' }, tt('bgTaskTruncated')) : null,
-            opError ? h('div', { className: 'aw-bg-note', 'data-error': true }, opError) : null,
-            h('div', { className: 'aw-bg-actions' },
-              live && deferredEnd ? h('button', {
-                type: 'button',
-                className: 'aw-bg-btn',
-                disabled: Boolean(busy),
-                onClick: () => { void runAction('detach', () => api({ action: 'native-detach', dshSessionId: sessionId, externalId })) },
-              }, tt('bgTaskActionDetach')) : null,
-              live && task.canStop ? h('button', {
-                type: 'button',
-                className: 'aw-bg-btn',
-                'data-tone': 'danger',
-                disabled: Boolean(busy),
-                onClick: () => { void runAction('rpc', () => api({ action: 'native-task-stop', dshSessionId: sessionId, externalId, itemId, mode: 'rpc' })) },
-              }, tt('waitStop')) : null,
-              live && !task.canStop && task.taskId ? h('button', {
-                type: 'button',
-                className: 'aw-bg-btn',
-                disabled: Boolean(busy),
-                onClick: () => { void runAction('agent', () => api({ action: 'native-task-stop', dshSessionId: sessionId, externalId, itemId, mode: 'agent' })) },
-              }, tt('bgTaskActionAgentStop')) : null,
-              (live || task.uncertainStop) && !task.canStop ? h('button', {
-                type: 'button',
-                className: 'aw-bg-btn',
-                'data-tone': 'danger',
-                disabled: Boolean(busy),
-                onClick: () => { void runAction('reconnect', () => runRestartCliStop(sessionId, externalId, itemId, tt)) },
-              }, tt('bgTaskActionRestart')) : null,
-              (!live || task.isDaemon || task.detached) ? h('button', {
-                type: 'button',
-                className: 'aw-bg-btn',
-                disabled: Boolean(busy),
-                onClick: () => { void runAction('dismiss', () => api({ action: 'native-task-dismiss', dshSessionId: sessionId, externalId, itemId })) },
-              }, tt('bgTaskActionDismiss')) : null),
-            task.wakeupSummary ? h('div', { className: 'aw-bg-wakeup' },
-              h('strong', null, `${tt('bgTaskWakeupTitle')}: `),
-              task.wakeupSummary) : null,
-            h(TerminalBlock, {
-              command,
-              output: output || undefined,
-              running: live,
-              copyText: command,
-              runStateDot: false,
-              exitCode: Number.isInteger(task.exitCode) ? task.exitCode : undefined,
-              maxLines: Number.POSITIVE_INFINITY,
-              labels: termLabels,
-            }))
-        }
-
-        function ChildSubagentHeaderAction({ sessionId, useSessions, useSession, useAccess }) {
-          const tt = useT()
-          const archivedIds = useArchivedSessionIds()
-          const useReadSession = typeof useSession === 'function' ? useSession : () => undefined
-          const address = useReadSession(snapshot => snapshot?.subagent?.address)
-          const useReadSessions = typeof useSessions === 'function'
-            ? useSessions
-            : () => ({ parentId: address?.childSessionId === sessionId ? address.parentSessionId : undefined, displayName: sessionId, isSubagentOrigin: false })
-          const resolved = useReadSessions(state => {
-              const summary = state?.byId?.[sessionId]
-              let resolvedParent = address?.childSessionId === sessionId ? address.parentSessionId : undefined
-              if (!resolvedParent && summary?.origin === 'subagent') resolvedParent = summary.parentId
-              const isSubagentCandidate = Boolean(address || resolvedParent || summary?.origin === 'subagent' || summary?.parentId)
-              let catalogEntry = null
-              const projections = isSubagentCandidate ? state?.projectionsBySession : null
-              if (projections) {
-                if (resolvedParent) {
-                  catalogEntry = projections[resolvedParent]?.values?.subagentCatalog?.find(entry => entry.id === sessionId) ?? null
-                }
-                if (!resolvedParent || !catalogEntry) {
-                  for (const [pid, snapshot] of Object.entries(projections)) {
-                    const found = snapshot?.values?.subagentCatalog?.find(entry => entry.id === sessionId)
-                    if (found) {
-                      if (!resolvedParent) resolvedParent = pid
-                      if (!catalogEntry) catalogEntry = found
-                      break
-                    }
-                  }
-                }
-              }
-              return {
-                parentId: resolvedParent,
-                displayName: catalogEntry?.label || summary?.title || catalogEntry?.name || sessionId,
-                isSubagentOrigin: summary?.origin === 'subagent',
-              }
-          }, shallowEqual)
-          const [busy, setBusy] = React.useState(false)
-          const [error, setError] = React.useState('')
-
-          const { parentId, displayName, isSubagentOrigin } = resolved
-          const isChild = Boolean(address || isSubagentOrigin || parentId)
-          const isArchived = archivedIds.has(sessionId)
-          const useReadAccess = typeof useAccess === 'function' ? useAccess : () => true
-          const accessAllowed = useReadAccess(isArchived ? 'workspace/unarchiveSession' : 'workspace/archiveSession') !== false
-          if (!isChild || !accessAllowed || !canToggleSubagentArchive(sessionId, isArchived)) return null
-
-          const onClick = async () => {
-            if (busy) return
-            setBusy(true)
-            setError('')
-            try {
-              const res = isArchived
-                ? await unarchiveSubagentSession(sessionId)
-                : await archiveSubagentSession(sessionId, { label: displayName, returnToParentId: parentId })
-              if (res.error) setError(res.error)
-            } finally {
-              setBusy(false)
-            }
-          }
-
-          const label = tt(isArchived ? 'restoreSubagent' : 'archiveSubagent')
-          const ariaLabel = tt(isArchived ? 'restoreSubagentAria' : 'archiveSubagentAria', { name: displayName })
-          const btn = h('button', {
-            type: 'button',
-            className: 'aw-hdr-action-btn',
-            'data-child-archive': isArchived ? 'restore' : 'archive',
-            disabled: busy,
-            'aria-label': ariaLabel,
-            onClick: () => { void onClick() },
-          },
-          h(isArchived ? UnarchiveGlyph : ArchiveGlyph, { size: 14 }),
-          h('span', null, label))
-
-          return h('div', { className: 'acpw aw-hdr-sub' },
-            Tooltip ? h(Tooltip, { label: error || label, side: 'bottom', align: 'end', delayMs: 400, portal: true }, btn) : btn)
-        }
-
         const traceMatch = event => ({ id: `${event.data.turn}:${event.data.step}`, role: 'start' })
         const traceState = (event, previous) => {
           const source = event.data.message?.source
@@ -4168,76 +975,7 @@ window.__ModuleLoader__.load({
             }
           },
         })
-        function NativeNode(props) {
-          return h(NativeTrace, { sessionId: props.sessionId, openFile: props.openFile, ...props.node.data,
-            collapsible: true, defaultOpen: !props.node.data.messageId })
-        }
-
-        let NoticeComp = null
-        let noticePromise = null
-        const noticeListeners = new Set()
-        const initNotice = mod => {
-          if (!NoticeComp && mod?.createAcpEventNotice) {
-            NoticeComp = mod.createAcpEventNotice({
-              ctx, useT, useDiffLabels, shallowEqual,
-            }).AcpEventNotice
-          }
-          return NoticeComp
-        }
-        const loadNotice = () => {
-          if (NoticeComp) return Promise.resolve(NoticeComp)
-          if (typeof require.syncChunk === 'function') {
-            try {
-              const comp = initNotice(require.syncChunk('./client.notice.js'))
-              if (comp) return Promise.resolve(comp)
-            } catch {}
-          }
-          if (!noticePromise) {
-            noticePromise = require.async('./client.notice.js').then(mod => {
-              const comp = initNotice(mod)
-              noticeListeners.forEach(fn => fn())
-              return comp
-            }).catch(err => {
-              noticePromise = null
-              throw err
-            })
-          }
-          return noticePromise
-        }
-
-        function AcpEventNoticeSlot(props) {
-          const [Comp, setComp] = React.useState(() => {
-            if (!NoticeComp && typeof require.syncChunk === 'function') {
-              try { initNotice(require.syncChunk('./client.notice.js')) } catch {}
-            }
-            return NoticeComp
-          })
-          React.useEffect(() => {
-            if (Comp) return undefined
-            if (NoticeComp) { setComp(() => NoticeComp); return undefined }
-            let alive = true
-            const onReady = () => { if (alive && NoticeComp) setComp(() => NoticeComp) }
-            noticeListeners.add(onReady)
-            loadNotice().then(c => { if (alive && c) setComp(() => c) }, () => {})
-            return () => { alive = false; noticeListeners.delete(onReady) }
-          }, [Comp])
-
-          if (Comp) return h(Comp, props)
-          if (typeof props.renderFactorySlot === 'function' && props.defaultModel && props.node) {
-            return props.renderFactorySlot('conversation.chat.event-notice.shell', {
-              role: props.role,
-              node: props.node,
-              model: props.defaultModel,
-              disclosure: props.disclosure,
-              inBatch: props.inBatch,
-            })
-          }
-          return null
-        }
-
-        const WAIT_DELAY_MS = 2000
         const WAIT_CHUNK_THROTTLE_MS = 500
-        const WAIT_CLOCK_MIN_S = 5
         const waitMatch = event => {
           const turn = event?.data?.turn
           if (typeof turn !== 'number') return null
@@ -4350,379 +1088,6 @@ window.__ModuleLoader__.load({
           },
         })
 
-        function formatWaitDuration(seconds, tt) {
-          const total = Math.max(1, Math.floor(seconds))
-          if (total < 60) return tt('waitSec', { s: total })
-          return tt('waitMinSec', { m: Math.floor(total / 60), s: total % 60 })
-        }
-
-        function AcpWaitNode(props) {
-          const tt = useT()
-          const running = typeof props.useSession === 'function' ? props.useSession(s => s.running) : true
-          const view = useNative(props.sessionId)
-          const data = props.node.data
-          const activityKey = `${data.turn}:${data.lastSeq}:${data.lastActivityAt}`
-          const sinceRef = React.useRef({
-            key: activityKey,
-            at: typeof data.lastActivityAt === 'number' && data.lastActivityAt <= Date.now() && Date.now() - data.lastActivityAt < 3_600_000
-              ? data.lastActivityAt
-              : Date.now(),
-          })
-          if (sinceRef.current.key !== activityKey) {
-            sinceRef.current = { key: activityKey, at: Date.now() }
-          }
-          const since = sinceRef.current.at
-          const [now, setNow] = React.useState(Date.now)
-          const [busy, setBusy] = React.useState('')
-          const route = view.data?.selected?.provider
-          const isAcp = typeof route === 'string' && route.startsWith('acp-')
-          const binding = isAcp ? sessionBackgroundBinding(view.data, props.sessionId) : null
-          const activeRun = binding?.native?.runs?.at(-1)
-          const waitingForInput = Boolean(binding?.interactions?.length)
-          const pendingChildCount = React.useMemo(
-            () => (view.data?.sessions ?? EMPTY).filter(s => s.native?.sessionId !== props.sessionId && (s.interactions?.length ?? 0) > 0).length,
-            [view.data, props.sessionId],
-          )
-          const liveBgTasks = React.useMemo(
-            () => orderBackgroundTasks(sessionBackgroundTasks(view.data, props.sessionId).filter(isLiveBgTask)),
-            [view.data, props.sessionId],
-          )
-          const hasBgTasks = liveBgTasks.length > 0
-          const active = Boolean(running && isAcp && !waitingForInput && (!activeRun || ACTIVE_RUN.has(activeRun.state)) && (hasBgTasks || pendingChildCount > 0 || data.phase === 'text'))
-          React.useEffect(() => {
-            if (!active) return undefined
-            const elapsed = Date.now() - since
-            let interval = null
-            const startTick = () => {
-              setNow(Date.now())
-              interval = setInterval(() => {
-                if (!document.hidden) setNow(Date.now())
-              }, 1000)
-            }
-            if (hasBgTasks || pendingChildCount > 0 || elapsed >= WAIT_DELAY_MS) {
-              startTick()
-              return () => { if (interval) clearInterval(interval) }
-            }
-            const timer = setTimeout(startTick, WAIT_DELAY_MS - elapsed)
-            return () => {
-              clearTimeout(timer)
-              if (interval) clearInterval(interval)
-            }
-          }, [active, since, hasBgTasks, pendingChildCount])
-          if (!active) return null
-          const elapsedMs = Math.max(0, now - since)
-          if (!hasBgTasks && pendingChildCount === 0 && elapsedMs < WAIT_DELAY_MS) return null
-          const lead = hasBgTasks ? liveBgTasks[0] : null
-          let label = ''
-          if (pendingChildCount > 0) {
-            label = tt('waitChildApproval', { n: pendingChildCount })
-          } else if (lead) {
-            const rawLead = lead.subActivity ? `${lead.label} (${lead.subActivity})` : lead.label
-            const leadLabel = rawLead.length > 56 ? `${rawLead.slice(0, 55)}…` : rawLead
-            const bgStart = Math.min(...liveBgTasks.map(item => Number.isFinite(item.startedAt) ? item.startedAt : since))
-            const bgElapsedSec = Math.floor(Math.max(0, now - bgStart) / 1000)
-            const bgDuration = bgElapsedSec >= 1 ? formatCompactDuration(bgElapsedSec * 1000, tt) : ''
-            label = liveBgTasks.length === 1
-              ? (bgDuration ? tt('waitBgSingleElapsed', { label: leadLabel, duration: bgDuration }) : tt('waitBgSingle', { label: leadLabel }))
-              : (bgDuration ? tt('waitBgManyElapsed', { n: liveBgTasks.length, label: leadLabel, duration: bgDuration }) : tt('waitBgMany', { n: liveBgTasks.length, label: leadLabel }))
-            const latestBeat = Math.max(...liveBgTasks.map(item => Number.isFinite(item.lastActivityAt) ? item.lastActivityAt : bgStart))
-            const silentMs = Math.max(0, now - latestBeat)
-            if (silentMs >= 45_000) {
-              label = `${label} · ${tt('waitSilent', { duration: formatCompactDuration(silentMs, tt) })}`
-            }
-          } else {
-            const elapsedSec = Math.floor(elapsedMs / 1000)
-            const providerLabel = view.data?.providers.find(p => p.route === route)?.label ?? ''
-            const duration = elapsedSec >= WAIT_CLOCK_MIN_S ? formatWaitDuration(elapsedSec, tt) : ''
-            label = providerLabel
-              ? (duration ? tt('waitNextElapsed', { name: providerLabel, duration }) : tt('waitNext', { name: providerLabel }))
-              : (duration ? tt('waitNextGenericElapsed', { duration }) : tt('waitNextGeneric'))
-          }
-          const canDetach = Boolean(binding?.id && binding.deferredEnd)
-          const canStopLead = Boolean(binding?.id && lead)
-          const onDetach = async () => {
-            if (!binding?.id || busy) return
-            setBusy('detach')
-            try {
-              await api({ action: 'native-detach', dshSessionId: props.sessionId, externalId: binding.id })
-              void nativeSource(props.sessionId).refresh()
-            } catch {} finally {
-              setBusy('')
-            }
-          }
-          const onStopLead = async () => {
-            if (!binding?.id || !lead || busy) return
-            setBusy('stop')
-            try {
-              if (lead.stopStrategy === 'reconnect') {
-                await runRestartCliStop(props.sessionId, binding.id, lead.id, tt)
-              } else {
-                await api({ action: 'native-task-stop', dshSessionId: props.sessionId, externalId: binding.id, itemId: lead.id, mode: 'auto' })
-                void nativeSource(props.sessionId).refresh()
-              }
-            } catch {} finally {
-              setBusy('')
-            }
-          }
-          return h('div', { className: 'acpw aw-wait', role: 'status', 'aria-live': 'polite' },
-            h('span', { className: 'aw-wait-icon', 'aria-hidden': true }, h(IconSparkleRegular, { size: 14 })),
-            h(TextShimmer, { active: true, className: 'aw-wait-text', title: label }, label),
-            (canDetach || canStopLead) ? h('span', { className: 'aw-wait-actions' },
-              canDetach ? h('button', {
-                type: 'button',
-                className: 'aw-wait-btn',
-                disabled: Boolean(busy),
-                onClick: () => { void onDetach() },
-              }, tt('waitDetach')) : null,
-              canStopLead ? h('button', {
-                type: 'button',
-                className: 'aw-wait-btn',
-                disabled: Boolean(busy),
-                onClick: () => { void onStopLead() },
-              }, tt(lead.stopStrategy === 'reconnect' ? 'waitRestartCli' : 'waitStop')) : null) : null)
-        }
-
-        const collapsedRepliesKey = 'dsh-acp-workbench:collapsed-replies:v1'
-        const MAX_COLLAPSED_REPLIES = 300
-        let collapsedReplies = new Set()
-        const collapsedReplyListeners = new Set()
-        try {
-          const stored = JSON.parse(prefStore()?.getItem(collapsedRepliesKey) ?? '[]')
-          if (Array.isArray(stored)) collapsedReplies = new Set(stored.filter(item => typeof item === 'string').slice(-MAX_COLLAPSED_REPLIES))
-        } catch {}
-        const subscribeCollapsedReplies = listener => { collapsedReplyListeners.add(listener); return () => collapsedReplyListeners.delete(listener) }
-        const isReplyCollapsed = key => collapsedReplies.has(key)
-        const setReplyCollapsed = (key, value) => {
-          if (collapsedReplies.has(key) === value) return
-          const next = new Set(collapsedReplies)
-          if (value) {
-            next.add(key)
-            while (next.size > MAX_COLLAPSED_REPLIES) next.delete(next.values().next().value)
-          } else next.delete(key)
-          collapsedReplies = next
-          try { prefStore()?.setItem(collapsedRepliesKey, JSON.stringify([...next])) } catch {}
-          for (const listener of collapsedReplyListeners) listener()
-        }
-        function replyPreviewLine(text) {
-          for (const line of text.split(/\r?\n/u)) {
-            const clean = line.trim().replace(/^#{1,6}\s+|^>\s*|^[-*+]\s+|`+/gu, '').trim()
-            if (clean) return clean.length > 72 ? `${clean.slice(0, 71)}…` : clean
-          }
-          return ''
-        }
-        function AcpTurnReplyToggle({ sessionId, turn, seq, openFile }) {
-          const tt = useT()
-          const btnRef = React.useRef(null)
-          const [traceOpen, setTraceOpen] = React.useState(false)
-          const steps = (turn?.steps ?? EMPTY).map(step => step.data.get('assistant-step')).filter(Boolean)
-          const acpStep = steps.findLast(step => step.finalNode?.source?.provider?.startsWith('acp-'))
-          const acpProvider = acpStep?.finalNode?.source?.provider ?? null
-          const turnNo = turn?.turn
-          const turnMeta = useNativeSelector(
-            sessionId,
-            snap => {
-              const data = snap.data
-              if (!data) return null
-              const matchedSession = acpProvider
-                ? data.sessions.find(s => s.native?.route === acpProvider)
-                : data.sessions.find(s => s.native?.sessionId === sessionId && s.native.runs.some(r => r.turn === turnNo))
-              const matchedRun = matchedSession?.native?.runs.findLast(r => r.turn === turnNo) ?? null
-              const route = acpProvider ?? matchedSession?.native?.route ?? null
-              if (!route?.startsWith('acp-') || !matchedRun) return null
-              const providerLabel = data.providers.find(p => p.route === route)?.label ?? route.slice(4)
-              return {
-                route,
-                providerLabel,
-                sessionId: matchedSession.id,
-                cwd: matchedSession.cwd ?? null,
-                runId: matchedRun.id,
-                runState: matchedRun.state,
-                runNativeVersion: matchedRun.nativeVersion ?? 1,
-                runTools: matchedRun.tools ?? 0,
-                runError: matchedRun.error ?? null,
-                runCancelCause: matchedRun.cancelCause ?? null,
-                runCancelReason: matchedRun.cancelReason ?? null,
-                runStopReason: matchedRun.stopReason ?? null,
-              }
-            },
-            shallowEqual,
-          )
-          const visibleBlocks = steps.flatMap(step => (step.blocks ?? EMPTY).filter(block =>
-            block.kind !== 'reasoning' && block.kind !== 'tool-call' && (block.kind !== 'text' || block.text.trim() !== '')))
-          const isV2AcpTurn = !!turnMeta && turnMeta.runNativeVersion >= 2
-          const isAcpReply = !!turnMeta && !(turnMeta.runNativeVersion >= 2) && visibleBlocks.length > 0
-          const messageId = acpStep?.finalNode?.messageId ?? steps.at(-1)?.finalNode?.messageId
-          const replyKey = `${sessionId}:${turnNo ?? 0}:${messageId ?? seq}`
-          const collapsed = React.useSyncExternalStore(
-            subscribeCollapsedReplies,
-            () => isAcpReply && isReplyCollapsed(replyKey),
-            () => false,
-          )
-          React.useLayoutEffect(() => {
-            const container = btnRef.current?.closest('[data-chat-flow-kind="turn-tail"]')?.parentElement
-            if (!isAcpReply || turnNo == null || !container) return undefined
-            const selector = `[data-chat-flow-kind="assistant-step"][data-chat-turn="${CSS.escape(String(turnNo))}"]:not([data-chat-group-part="reasoning"])`
-            const targets = [...container.querySelectorAll(selector)]
-            const reveal = () => setReplyCollapsed(replyKey, false)
-            for (const element of targets) {
-              if (collapsed) {
-                element.setAttribute('hidden', 'until-found')
-                element.setAttribute('data-acp-reply-hidden', 'true')
-                element.addEventListener('beforematch', reveal)
-              } else if (element.hasAttribute('data-acp-reply-hidden')) {
-                element.removeAttribute('hidden')
-                element.removeAttribute('data-acp-reply-hidden')
-              }
-            }
-            return () => {
-              for (const element of targets) {
-                element.removeEventListener('beforematch', reveal)
-                if (element.hasAttribute('data-acp-reply-hidden')) {
-                  element.removeAttribute('hidden')
-                  element.removeAttribute('data-acp-reply-hidden')
-                }
-              }
-            }
-          }, [isAcpReply, collapsed, replyKey, turnNo, steps.length])
-          if (isV2AcpTurn) {
-            const active = ACTIVE_RUN.has(turnMeta.runState)
-            const errorFull = extractIssueText(turnMeta.runError)
-            const errorLine = firstNonEmptyLine(errorFull)
-            const hasAlert = Boolean(errorFull || turnMeta.runState === 'failed' || turnMeta.runState === 'interrupted')
-            const dotState = active ? 'ongoing' : turnMeta.runState === 'failed' || (turnMeta.runState !== 'interrupted' && Boolean(errorFull)) ? 'error' : turnMeta.runState === 'interrupted' ? 'warning' : null
-            const toolCount = turnMeta.runTools > 0 ? (turnMeta.runTools === 1 ? tt('traceTool') : tt('traceTools', { n: turnMeta.runTools })) : null
-            const resolvedOpenFile = openFile ?? makeOpenFile(sessionId, turnMeta.cwd, turnMeta.hostId ?? turnMeta.host?.id)
-            const cancelText = turnMeta.runState === 'interrupted' ? cancelCauseText(turnMeta.runCancelCause, turnMeta.runCancelReason, tt) : ''
-            const stopText = turnMeta.runStopReason && turnMeta.runStopReason !== 'end_turn' ? stopReasonText(turnMeta.runStopReason, tt) : ''
-            const alertText = hasAlert && !active ? errorLine || cancelText || stopText || tt(turnMeta.runState === 'interrupted' ? 'turnInterrupted' : 'turnFailed') : ''
-            return h('div', { className: 'acpw aw-v2-trace' },
-              h('button', {
-                type: 'button',
-                className: 'aw-v2-trace-btn',
-                'aria-expanded': traceOpen,
-                title: tt('turnTraceHint'),
-                onClick: () => setTraceOpen(v => !v),
-              },
-              dotState ? (() => { const traceDot = settle(dotState, active); return h(StateDot, { state: traceDot, size: traceDot === 'ongoing' ? undefined : 7 }) })() : null,
-              h('span', null, tt(traceOpen ? 'turnTraceHide' : 'turnTrace')),
-              toolCount ? h('span', { className: 'aw-muted' }, `· ${toolCount}`) : null,
-              hasAlert && !traceOpen && stopText && errorLine ? h('span', { className: 'aw-muted' }, `· ${stopText}`) : null,
-              h(traceOpen ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 12 })),
-              alertText ? h('div', { className: 'aw-v2-alert', 'data-tone': turnMeta.runState === 'interrupted' && !errorLine ? 'warn' : undefined, role: 'status' },
-                h('span', { className: 'aw-v2-alert-text', title: errorFull || undefined }, alertText),
-                h('button', { type: 'button', className: 'aw-link-btn', 'aria-expanded': traceOpen, onClick: () => setTraceOpen(v => !v) }, tt(traceOpen ? 'turnHideTrace' : 'turnShowTrace'))) : null,
-              traceOpen ? h(NativeTrace, {
-                sessionId,
-                openFile: resolvedOpenFile,
-                reference: { sessionId: turnMeta.sessionId, turnId: turnMeta.runId },
-                collapsible: false,
-                defaultOpen: true,
-              }) : null)
-          }
-          if (!isAcpReply) return null
-          const providerLabel = turnMeta.providerLabel
-          const fullText = visibleBlocks.filter(b => b.kind === 'text').map(b => b.text).join('\n\n')
-          const lineCount = fullText.trim() ? fullText.trim().split(/\r?\n/u).length : 0
-          const imageCount = visibleBlocks.filter(b => b.kind === 'image').length
-          const preview = replyPreviewLine(fullText)
-          const meta = [
-            lineCount ? tt('replyLines', { n: lineCount }) : null,
-            imageCount ? tt('replyImages', { n: imageCount }) : null,
-            preview || null,
-          ].filter(Boolean).join(' · ')
-          const toggle = () => {
-            const next = !collapsed
-            setReplyCollapsed(replyKey, next)
-            if (next) requestAnimationFrame(() => btnRef.current?.scrollIntoView({ block: 'nearest' }))
-          }
-          if (!collapsed) {
-            return h('button', {
-              ref: btnRef, type: 'button', className: 'acpw aw-reply-toggle', 'data-open': 'true',
-              'aria-expanded': true, 'aria-label': `${tt('collapseReply')} · ${providerLabel}`, onClick: toggle,
-            }, h('span', null, tt('collapseReply')), h(IconChevronUpOutlineRegular, { size: 14 }))
-          }
-          const interrupted = steps.some(step => step.finalNode?.interrupted)
-          return h('button', {
-            ref: btnRef, type: 'button', className: 'acpw aw-reply-toggle',
-            'aria-expanded': false, 'aria-label': `${tt('expandReply')} · ${providerLabel}`, onClick: toggle,
-          },
-            h(StateDot, { state: interrupted ? 'warning' : 'done', size: 8 }),
-            h('span', null, tt('replyCollapsed', { name: providerLabel })),
-            meta ? h('span', { className: 'aw-ellipsis', title: preview || meta }, meta) : null,
-            h(IconChevronDownOutlineRegular, { size: 14, className: 'aw-trace-chevron' }))
-        }
-        function FastBolt({ on }) {
-          return h('svg', { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true },
-            h('path', {
-              d: 'M9.2 1.5 3.5 9h4l-.8 5.5L12.5 7h-4z',
-              fill: on ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
-            }))
-        }
-
-        function modeGlyphOf(modeId, surface) {
-          const key = typeof modeId === 'string' ? modeId.toLowerCase().replace(/[\s_]+/gu, '-') : ''
-          const menu = surface === 'menu'
-          if (key === 'plan') {
-            const PlanIcon = IconPlanOutlineRegular ?? IconChecklistOutlineRegular
-            return PlanIcon ? h(PlanIcon, { size: menu ? 16 : 14 }) : null
-          }
-          let Glyph = menu ? PermissionIconWorkspaceWriteRegular : PermissionIconWorkspaceWriteMedium
-          if (key === 'bypass-permissions' || key === 'bypasspermissions' || key === 'bypass' || key === 'yolo' || key === 'full-access' || key === 'dontask' || key === 'agent') {
-            Glyph = menu ? PermissionIconFullAccessRegular : PermissionIconFullAccessMedium
-          } else if (key === 'ask' || key === 'read-only' || key === 'readonly') {
-            Glyph = menu ? PermissionIconReadOnlyRegular : PermissionIconReadOnlyMedium
-          } else if (key === 'auto' || key === 'auto-review') {
-            Glyph = menu ? PermissionIconAutoReviewRegular : PermissionIconAutoReviewMedium
-          }
-          return Glyph ? h(Glyph) : null
-        }
-
-        function ToolbarSelect({ label, description, value, options, disabled, tone, kind, icon, optionIcon, onSelect }) {
-          const [open, setOpen] = React.useState(false)
-          const current = options.find(item => item.value === value) ?? options[0]
-          const display = current?.name ?? value ?? ''
-          const tooltip = description ? `${label}: ${display} — ${description}` : current?.description ? `${label}: ${display} — ${current.description}` : `${label}: ${display}`
-          const items = options.map(option => {
-            const itemIcon = typeof optionIcon === 'function' ? optionIcon(option.value) : null
-            return {
-              id: option.value,
-              ...(itemIcon ? { icon: itemIcon } : {}),
-              label: option.description
-                ? h('span', { className: 'aw-menu-item-copy' },
-                  h('span', { className: 'aw-menu-item-label' }, option.name ?? option.value),
-                  h('span', { className: 'aw-menu-item-desc', title: option.description }, option.description))
-                : (option.name ?? option.value),
-            }
-          })
-          return h(Menu, {
-            open: open && !disabled,
-            items,
-            selectedId: value,
-            onSelect: id => { setOpen(false); if (id !== value) onSelect(id) },
-            onClose: () => setOpen(false),
-            side: 'top',
-            portal: true,
-            anchor: h('button', {
-              type: 'button',
-              className: 'aw-tb-btn',
-              'data-kind': kind || undefined,
-              'data-composer-auxiliary': kind === 'mode' ? undefined : '',
-              'data-tone': tone || undefined,
-              'data-has-icon': icon ? 'true' : undefined,
-              disabled,
-              'aria-label': `${label}: ${display}`,
-              'aria-haspopup': 'menu',
-              'aria-expanded': open && !disabled,
-              title: tooltip,
-              onClick: () => setOpen(v => !v),
-            },
-            icon ? h('span', { className: 'aw-tb-glyph', 'aria-hidden': true }, icon) : null,
-            h('span', { className: 'aw-tb-label aw-ellipsis' }, display),
-            h('span', { className: 'aw-tb-chev', 'data-open': open && !disabled, 'aria-hidden': true },
-              h(IconChevronDownOutlineRegular, { size: 12 }))),
-          })
-        }
-
         function usePermissionHideMarker(active) {
           const ref = React.useRef(null)
           React.useLayoutEffect(() => {
@@ -4784,333 +1149,169 @@ window.__ModuleLoader__.load({
           if (!sessionId) return null
           return h(NativePermissionFallback, { sessionId })
         }
-
-        const SESSION_ONLY_OPTIONS = new Set(['auto_compaction', 'auto_retry', 'steering_mode', 'follow_up_mode'])
-
-        function useCompactComposer(nativeCompact) {
-          const [node, ref] = React.useState(null)
-          const [compact, setCompact] = React.useState(false)
-          React.useLayoutEffect(() => {
-            if (nativeCompact != null) return
-            const host = node?.closest('[data-composer-card],[data-composer-dock]')
-            if (!host) return
-            const container = host.matches('[data-composer-dock]') ? host.parentElement : host
-            const measure = () => setCompact(container?.clientWidth > 0 && container.clientWidth <= 760)
-            const resize = new ResizeObserver(measure)
-            const update = () => {
-              const signal = node.closest('[data-dsh-compact]')?.dataset.dshCompact
-              if (signal == null && container) {
-                measure()
-                resize.observe(container)
-              } else {
-                resize.disconnect()
-                setCompact(signal === 'true')
-              }
-            }
-            update()
-            const attrs = new MutationObserver(update)
-            attrs.observe(host, { attributes: true, attributeFilter: ['data-dsh-compact'] })
-            return () => { attrs.disconnect(); resize.disconnect() }
-          }, [node, nativeCompact])
-          return [nativeCompact ?? compact, ref]
-        }
-
-        function MoreModelOptions({ options, controls, disabled, onChange }) {
-          const tt = useT()
-          const [open, setOpen] = React.useState(false)
-          const items = options.flatMap(opt => {
-            const current = controls.values?.[opt.id] ?? opt.defaultValue ?? opt.choices?.[0]?.value
-            const label = opt.name || (opt.id === 'context' ? tt('context') : opt.id)
-            const choices = opt.type === 'boolean' || !opt.choices?.length
-              ? [{ value: !current, name: tt(current ? 'offLabel' : 'onLabel') }]
-              : opt.choices
-            return choices.map(choice => ({
-              id: JSON.stringify([opt.id, choice.value]),
-              label: label + ': ' + (choice.name ?? choice.value),
-              icon: current === choice.value ? h(IconCheckOutlineRegular, { size: 14 }) : undefined,
-            }))
-          })
-          return h(Menu, {
-            items, open: open && !disabled, side: 'top', portal: true,
-            onClose: () => setOpen(false),
-            onSelect: id => { setOpen(false); onChange(...JSON.parse(id)) },
-            anchor: h('button', {
-              type: 'button', className: 'aw-tb-btn', disabled,
-              'aria-haspopup': 'menu', 'aria-expanded': open && !disabled,
-              onClick: () => setOpen(v => !v),
-            }, tt('more') + ' ' + options.length),
-          })
-        }
-
-        function NativeModelControls({ sessionId, useAccess, useProjection, compact: nativeCompact }) {
-          const tt = useT()
-          const useReadProjection = typeof useProjection === 'function' ? useProjection : () => undefined
-          const modelSelection = projectedModelOf(useReadProjection('modelSelection'))
-          const modelKey = modelSelection ? `${modelSelection.provider ?? ''}/${modelSelection.model ?? ''}` : undefined
-          const view = useNative(sessionId, modelKey)
-          const canWrite = useAccess('session/prompt')
-          const controls = view.data?.controls
-          const [compact, toolbarRef] = useCompactComposer(nativeCompact)
-          if (!controls) return null
-          const disabled = !canWrite || view.busy || view.data.status !== 'idle'
-          const modes = controls.modes?.options?.length > 1
-            ? { ...controls.modes, options: controls.modes.options.map(item => localizeModeOption(item, tt)) }
-            : null
-          const options = controls.options ?? EMPTY
-          const contextOpt = options.find(item => item.id === 'context' && item.type === 'select' && item.choices?.length > 1)
-          const fastOpt = options.find(item => item.id === 'fast')
-          const modeOpt = modes ? null : options.find(item => item.category === 'mode' && item.type === 'select' && item.choices?.length > 1)
-          const extraOptions = options.filter(item => item !== modeOpt && item.id !== 'context' && item.id !== 'fast' && item.category !== 'session_config' && !SESSION_ONLY_OPTIONS.has(item.id) && (item.type === 'boolean' || item.choices?.length > 1))
-          if (!modes && !modeOpt && !contextOpt && !fastOpt && !extraOptions.length) return null
-
-          const currentMode = modes ? (controls.mode ?? modes.options[0].value) : modeOpt ? (controls.values?.[modeOpt.id] ?? modeOpt.defaultValue ?? modeOpt.choices[0].value) : null
-          const isPlanMode = typeof currentMode === 'string' && currentMode.toLowerCase() === 'plan'
-
-          const renderToggle = (opt, iconOnly) => {
-            const pair = opt.type === 'select' ? booleanSelectPair(opt.choices) : null
-            const rawValue = controls.values?.[opt.id] ?? opt.defaultValue
-            const active = opt.type === 'boolean' ? Boolean(rawValue) : pair ? rawValue === pair.on : rawValue === 'true' || rawValue === 'on'
-            const nextValue = opt.type === 'boolean' ? !active : pair ? (active ? pair.off : pair.on) : (active ? 'false' : 'true')
-            const name = opt.name || opt.id
-            const statusText = `${name}: ${tt(active ? 'onLabel' : 'offLabel')}`
-            const tooltip = opt.description ? `${statusText} · ${opt.description}` : statusText
-            const btn = h('button', {
-              type: 'button',
-              className: iconOnly ? 'aw-tb-btn aw-tb-icon' : 'aw-tb-btn',
-              'data-composer-auxiliary': '',
-              disabled,
-              'data-active': active,
-              'data-tone': opt.id === 'fast' ? 'fast' : undefined,
-              'aria-pressed': active,
-              'aria-label': statusText,
-              onClick: () => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: opt.id, value: nextValue }),
-            }, iconOnly ? h(FastBolt, { on: active }) : h('span', null, name))
-            return Tooltip ? h(Tooltip, { key: opt.id, label: tooltip, side: 'top', portal: true }, btn) : React.cloneElement(btn, { key: opt.id, title: tooltip })
+        function parseJsonSafe(text) {
+          if (typeof text !== 'string' || !text.trim().startsWith('{')) return null
+          try {
+            const parsed = JSON.parse(text)
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+          } catch {
+            return null
           }
+        }
 
-          const selectMode = async (nextMode, op) => {
-            if (nextMode === currentMode) return
-            const optList = modes ? modes.options : (modeOpt?.choices ?? EMPTY)
-            const picked = optList.find(item => item.value === nextMode)
-            if (!await confirmBypassMode(nextMode, currentMode, picked?.name, tt)) return
-            view.run(op)
+        function openSubagentAside(parentSessionId, childSessionId, mode = 'continuable') {
+          const sidebar = ctx.get('sidebarRight')
+          if (sidebar && typeof sidebar.openResource === 'function' && parentSessionId) {
+            const query = new URLSearchParams({ parent: parentSessionId, mode })
+            sidebar.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childSessionId)}?${query}`, {
+              kind: 'subagentchat',
+              preferNewPane: true,
+            })
+            return
           }
-
-          const secondary = [contextOpt, fastOpt, ...extraOptions].filter(Boolean)
-          return h('div', { ref: toolbarRef, className: 'acpw aw-tb' },
-            modes ? h(ToolbarSelect, {
-              label: tt('mode'),
-              value: currentMode,
-              options: modes.options,
-              disabled,
-              kind: 'mode',
-              tone: isPlanMode ? 'plan' : undefined,
-              icon: modeGlyphOf(currentMode, 'trigger'),
-              optionIcon: id => modeGlyphOf(id, 'menu'),
-              onSelect: modeId => { void selectMode(modeId, { action: 'native-set-option', dshSessionId: sessionId, route: controls.route, modeId }) },
-            }) : modeOpt ? h(ToolbarSelect, {
-              label: tt('mode'),
-              description: modeOpt.description,
-              value: currentMode,
-              options: modeOpt.choices,
-              disabled,
-              kind: 'mode',
-              tone: isPlanMode ? 'plan' : undefined,
-              icon: modeGlyphOf(currentMode, 'trigger'),
-              optionIcon: id => modeGlyphOf(id, 'menu'),
-              onSelect: value => { void selectMode(value, { action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: modeOpt.id, value }) },
-            }) : null,
-            nativeCompact == null && compact && secondary.length > 1 ? h(MoreModelOptions, {
-              options: secondary, controls, disabled,
-              onChange: (configId, value) => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId, value }),
-            }) : secondary.map(opt => {
-              const pair = opt.type === 'select' ? booleanSelectPair(opt.choices) : null
-              if (opt === fastOpt || opt.type === 'boolean' || pair) return renderToggle(opt, opt === fastOpt)
-              return h(ToolbarSelect, {
-                key: opt.id,
-                label: opt.name || (opt === contextOpt ? tt('context') : opt.id),
-                description: opt.description,
-                value: controls.values?.[opt.id] ?? opt.defaultValue ?? opt.choices[0].value,
-                options: opt.choices,
-                disabled,
-                onSelect: value => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: opt.id, value }),
-              })
-            }))
+          ctx.uiWorkspace.openSession(parentSessionId
+            ? { parentSessionId, childSessionId, mode }
+            : childSessionId)
         }
 
-        const CTX_RING_R = 5.5
-        const CTX_RING_C = 2 * Math.PI * CTX_RING_R
-
-        function NativeContextRing({ sessionId, useProjection, compact }) {
-          const selection = projectedModelOf(useProjection('modelSelection'))
-          if (selection?.provider && !selection.provider.startsWith('acp-')) return null
-          return h(AcpDockContext, { sessionId, selection, useProjection, compact })
-        }
-
-        function AcpDockContext({ sessionId, selection, useProjection, compact }) {
-          const modelKey = selection ? `${selection.provider}/${selection.model}` : undefined
-          const report = useNativeSelector(sessionId, ({ data }) => {
-            if (!data?.selected?.provider?.startsWith('acp-')) return null
-            const rep = data.contextReport
-            const w = rep?.window
-            return {
-              route: data.selected.provider, selectedModel: data.selected.model,
-              externalId: rep?.externalId, at: rep?.at,
-              used: w?.used, size: w?.size, model: w?.model,
-              costAmount: w?.cost?.amount, costCurrency: w?.cost?.currency,
-            }
-          }, shallowEqual, modelKey)
-          if (!selection && !report) return null
-          if (!(report?.size > 0) || (selection && (report.route !== selection.provider || report.selectedModel !== selection.model))) {
-            return h(EstimatedDockContext, { useProjection, compact })
-          }
-          return h(DockContextRing, { key: report.externalId, report, compact })
-        }
-
-        function EstimatedDockContext({ useProjection, compact }) {
-          const pressure = useProjection('contextPressure')
-          const used = pressure?.projectedTokens ?? pressure?.pressureTokens
-          const size = pressure?.contextWindow
-          if (!Number.isFinite(used) || !(size > 0)) return null
-          return h(DockContextRing, { report: { used, size }, estimated: true, compact })
-        }
-
-        function DockContextRing({ report, estimated = false, compact: nativeCompact }) {
-          const [compact, ringRef] = useCompactComposer(nativeCompact)
-          const tt = useT()
-          const [open, setOpen] = React.useState(false)
-          const id = React.useId()
-          const popRef = React.useRef(null)
-          const returnFocusTo = React.useRef(null)
-          const restoreFocus = React.useCallback(panel => {
-            const active = typeof document !== 'undefined' ? document.activeElement : null
-            const shouldRestore = !active || active === document.body || active === panel || Boolean(panel?.contains?.(active))
-            const saved = returnFocusTo.current
-            returnFocusTo.current = null
-            const fallback = ringRef.current?.querySelector?.('.aw-ctx-btn') ?? null
-            const target = saved && saved.isConnected && !panel?.contains?.(saved) ? saved : fallback
-            if (shouldRestore && target && target.isConnected && typeof target.focus === 'function') {
-              try { target.focus({ preventScroll: true }) } catch {}
-            }
-          }, [])
-          React.useEffect(() => () => restoreFocus(popRef.current), [restoreFocus])
-
-          const ratio = Math.min(1, Math.max(0, report.used / report.size))
-          const percent = Math.round(ratio * 100)
-          const dash = CTX_RING_C * ratio
-          const tone = percent >= 95 ? 'danger' : percent >= 80 ? 'warn' : undefined
-          const reading = `${estimated ? '≈' : ''}${number(percent)}%`
-          const title = tt(estimated ? 'ctxEstimate' : 'contextRecent')
-          const label = tt(estimated ? 'ctxEstimatedUsage' : 'ctxReportedUsage', { used: number(report.used), size: number(report.size), percent: number(percent) })
-
-          const trigger = h('button', {
-            popoverTarget: id,
-            type: 'button',
-            className: 'aw-ctx-btn',
-            'data-tone': tone,
-            'aria-label': label,
-            'aria-haspopup': 'dialog',
-            'aria-expanded': open,
-            'aria-controls': id,
-          },
-          h('svg', { viewBox: '0 0 14 14', width: 14, height: 14, 'aria-hidden': true },
-            h('circle', { className: 'aw-ctx-track', cx: 7, cy: 7, r: CTX_RING_R }),
-            dash > 0 ? h('circle', {
-              className: 'aw-ctx-fill', cx: 7, cy: 7, r: CTX_RING_R,
-              strokeDasharray: `${dash} ${CTX_RING_C}`,
-              transform: 'rotate(-90 7 7)',
-            }) : null), compact ? null : h('span', null, reading))
-
-          return h('span', { ref: ringRef, className: 'acpw aw-ctx-root' },
-            Tooltip
-              ? h(Tooltip, { label, side: 'top', delayMs: 200, disabled: open, portal: true }, trigger)
-              : React.cloneElement(trigger, { title: label }),
-            h('div', {
-              ref: popRef,
-              id,
-              className: 'acpw aw-options aw-ctx-pop',
-              'data-tone': tone,
-              'data-composer-overlay': '',
-              popover: 'auto',
-              role: 'dialog',
-              tabIndex: -1,
-              'aria-label': title,
-              onToggle: e => {
-                if (e.target !== e.currentTarget) return
-                const isOpen = e.newState === 'open'
-                setOpen(isOpen)
-                const panel = e.currentTarget
-                if (isOpen) {
-                  const prev = typeof document !== 'undefined' ? document.activeElement : null
-                  returnFocusTo.current = prev && prev !== document.body && prev !== panel && !panel.contains(prev) && typeof prev.focus === 'function' ? prev : null
-                  panel.focus({ preventScroll: true })
-                } else {
-                  restoreFocus(panel)
-                }
-              },
-            },
-            h('div', { className: 'aw-ctx-head' },
-              h('span', { className: 'aw-ctx-title' }, title),
-              h('span', { className: 'aw-ctx-pct' }, reading)),
-            h('div', { className: 'aw-ctx-nums' }, `${number(report.used)} / ${number(report.size)}`),
-            h('div', { className: 'aw-ctx-bar', 'aria-hidden': true },
-              h('i', { style: { width: `${Math.min(100, ratio * 100)}%` } })),
-            h('div', { className: 'aw-ctx-meta' },
-              report.model ? h('span', null, tt('ctxModel', { model: report.model })) : null,
-              report.costAmount != null && report.costCurrency ? h('span', null, tt('ctxCost', { amount: costNumber(report.costAmount), unit: report.costCurrency })) : null,
-              report.at ? h('span', { className: 'aw-note' }, tt('ctxAt', { time: stamp(report.at) })) : null,
-              h('small', { className: 'aw-note' }, tt('ctxScope')))))
-        }
 
         const GREP_PATHS_PRIORITY = -5
         const ASK_QA_PRIORITY = -5
 
-        let qaViews = null
-        let qaPromise = null
-        const qaListeners = new Set()
-        const initQa = mod => {
-          if (!qaViews && mod?.createQaViews) {
-            qaViews = mod.createQaViews({ ctx, useT, PreviewDisclosure, findBaseToolView, askPriority: ASK_QA_PRIORITY })
-          }
-          return qaViews
+        function PreviewDisclosure({ title, text, className }) {
+          const [open, setOpen] = React.useState(false)
+          return h(DisclosureRow, {
+            className, icon: h(IconChevronDownOutlineRegular, { size: 12 }), title, open,
+            expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => setOpen(v => !v),
+          }, h('pre', { className: 'aw-log aw-tech-b' }, text))
         }
-        const loadQa = () => {
-          if (qaViews) return Promise.resolve(qaViews)
-          if (typeof require.syncChunk === 'function') {
-            try {
-              const views = initQa(require.syncChunk('./client.qa.js'))
-              if (views) return Promise.resolve(views)
-            } catch {}
+        function findBaseToolView(key, self, minPriority) {
+          let best
+          for (const entry of ctx.slots.entries('tool.call.toolview')) {
+            if (entry.options?.key !== key || entry.component === self) continue
+            const priority = entry.options.priority ?? 0
+            if (priority <= minPriority) continue
+            if (best === undefined || priority < (best.options.priority ?? 0)) best = entry
           }
-          if (!qaPromise) {
-            qaPromise = require.async('./client.qa.js').then(mod => {
-              const views = initQa(mod)
-              qaListeners.forEach(fn => fn())
-              return views
-            }).catch(err => {
-              qaPromise = null
-              throw err
+          return best
+        }
+
+        function createAsyncBundle(loadSyncFn, loadAsyncFn) {
+          let ready = null
+          let promise = null
+          const listeners = new Set()
+          const setReady = val => {
+            if (!ready && val) ready = val
+            return ready
+          }
+          return {
+            get: () => ready,
+            sync() {
+              if (ready) return ready
+              if (typeof require.syncChunk === 'function') return setReady(loadSyncFn())
+              return null
+            },
+            load() {
+              if (ready) return Promise.resolve(ready)
+              if (!promise) {
+                promise = loadAsyncFn().then(val => {
+                  const built = setReady(val)
+                  for (const fn of listeners) fn()
+                  return built
+                }).catch(err => {
+                  promise = null
+                  throw err
+                })
+              }
+              return promise
+            },
+            subscribe(fn) {
+              listeners.add(fn)
+              return () => { listeners.delete(fn) }
+            },
+          }
+        }
+
+        function useLazyBundle(bundle, needed) {
+          const [views, setViews] = React.useState(() => (needed ? (bundle.get() || bundle.sync()) : bundle.get()))
+          React.useEffect(() => {
+            if (!needed) return undefined
+            const current = bundle.get()
+            if (current) {
+              setViews(prev => (prev === current ? prev : current))
+              return undefined
+            }
+            let alive = true
+            const onReady = () => {
+              const next = bundle.get()
+              if (alive && next) setViews(prev => (prev === next ? prev : next))
+            }
+            const off = bundle.subscribe(onReady)
+            bundle.load().then(next => {
+              if (alive && next) setViews(prev => (prev === next ? prev : next))
+            }, () => {})
+            return () => { alive = false; off() }
+          }, [bundle, needed])
+          return bundle.get() || views
+        }
+
+        const initShared = mod => {
+          if (mod?.en && mod?.zh) registerChunkLocale(`${NS}:ext`, { en: mod.en, zh: mod.zh })
+          return mod || {}
+        }
+        const sharedBundle = createAsyncBundle(
+          () => initShared(require.syncChunk('./client.shared.js')),
+          () => require.async('./client.shared.js').then(initShared),
+        )
+        const foldBundle = createAsyncBundle(
+          () => require.syncChunk('./client.fold.js'),
+          () => require.async('./client.fold.js'),
+        )
+
+        function makeOpenFile(targetSessionId, cwd, hostId) {
+          const sidebar = ctx.get('sidebarRight')
+          if (!sidebar || !targetSessionId) return undefined
+          return (path, opts) => {
+            if (typeof path !== 'string' || !path.trim()) return
+            const resolvedHost = opts?.hostId ?? hostId ?? resolveSessionHostId(targetSessionId)
+            const openWith = foldMod => {
+              if (!foldMod?.fileAddressFor) return
+              const uri = foldMod.fileAddressFor(targetSessionId, cwd, path, resolvedHost)
+              try { sidebar.openResource(uri, Number.isInteger(opts?.line) && opts.line > 0 ? { params: { line: opts.line } } : undefined) } catch {}
+            }
+            const ready = foldBundle.get() || foldBundle.sync()
+            if (ready) openWith(ready)
+            else void foldBundle.load().then(openWith, () => {})
+          }
+        }
+
+        const noticeBundle = createAsyncBundle(
+          () => require.syncChunk('./client.notice.js')?.createAcpEventNotice?.({ ctx, useT, useDiffLabels, shallowEqual })?.AcpEventNotice ?? null,
+          () => require.async('./client.notice.js').then(mod => mod?.createAcpEventNotice?.({ ctx, useT, useDiffLabels, shallowEqual })?.AcpEventNotice ?? null),
+        )
+        function AcpEventNoticeSlot(props) {
+          const Comp = useLazyBundle(noticeBundle, true)
+          if (Comp) return h(Comp, props)
+          if (typeof props.renderFactorySlot === 'function' && props.defaultModel && props.node) {
+            return props.renderFactorySlot('conversation.chat.event-notice.shell', {
+              role: props.role, node: props.node, model: props.defaultModel,
+              disclosure: props.disclosure, inBatch: props.inBatch,
             })
           }
-          return qaPromise
+          return null
         }
-        function useQaViews() {
-          const [views, setViews] = React.useState(() => {
-            if (!qaViews && typeof require.syncChunk === 'function') {
-              try { initQa(require.syncChunk('./client.qa.js')) } catch {}
-            }
-            return qaViews
+
+        const initQa = mod => (mod?.createQaViews
+          ? mod.createQaViews({
+            ctx, useT, PreviewDisclosure, findBaseToolView, askPriority: ASK_QA_PRIORITY,
           })
-          React.useEffect(() => {
-            if (views) return undefined
-            if (qaViews) { setViews(qaViews); return undefined }
-            let alive = true
-            const onReady = () => { if (alive && qaViews) setViews(qaViews) }
-            qaListeners.add(onReady)
-            loadQa().then(v => { if (alive && v) setViews(v) }, () => {})
-            return () => { alive = false; qaListeners.delete(onReady) }
-          }, [views])
-          return views
+          : null)
+        const qaBundle = createAsyncBundle(
+          () => { sharedBundle.sync(); return initQa(require.syncChunk('./client.qa.js')) },
+          () => Promise.all([sharedBundle.load(), require.async('./client.qa.js')]).then(([, mod]) => initQa(mod)),
+        )
+        function useQaViews() {
+          return useLazyBundle(qaBundle, true)
         }
 
         const AcpQuestionReplyView = memoComp(function AcpQuestionReplyView(props) {
@@ -5154,439 +1355,202 @@ window.__ModuleLoader__.load({
           if (views?.AskQuestionRow) return h(views.AskQuestionRow, { ...props, selfComp: AcpAskQuestionRow })
           return fallback ? h(fallback.comp, { ...props, ...fallback.extra }) : null
         }
-        function tvParseArgs(block) {
-          const raw = ('kind' in block ? block.call?.argsRaw : block.argsRaw) ?? ''
-          try {
-            const parsed = JSON.parse(raw)
-            if (isPlainObj(parsed)) return { raw, args: parsed }
-          } catch {}
-          return { raw, args: null }
+
+        const initTrace = (foldMod, traceMod) => traceMod.createTraceViews({
+          EMPTY, ACTIVE_RUN, DOT, TOOL_DOT, PLAN_DOT,
+          t, useT, useDiffLabels, useToolLabels, stateText, api, prefStore,
+          useNative,
+          Json, NativeSelect, PreviewDisclosure, useQaViews,
+          firstText, extractIssueText, cancelCauseText,
+          foldMod,
+        })
+        const traceBundle = createAsyncBundle(
+          () => { sharedBundle.sync(); return initTrace(foldBundle.sync(), require.syncChunk('./client.trace.js')) },
+          () => Promise.all([sharedBundle.load(), foldBundle.load(), require.async('./client.trace.js')]).then(([, foldMod, traceMod]) => initTrace(foldMod, traceMod)),
+        )
+
+        function LazyNativeTrace(props) {
+          const views = useLazyBundle(traceBundle, true)
+          return views?.NativeTrace ? h(views.NativeTrace, props) : null
         }
-        function tvResultText(block) {
-          if (!('kind' in block)) return null
-          const parts = []
-          for (const item of block.content ?? EMPTY) {
-            if (item?.type === 'text' && typeof item.text === 'string') parts.push(item.text)
-            else if (item) parts.push(JSON.stringify(item, null, 2))
-          }
-          if (!parts.length && block.error !== undefined) parts.push(`${block.error.name ?? 'Error'}: ${block.error.code ?? ''}`)
-          return parts.join('\n') || null
-        }
-        function tvState(phase, block) {
-          if (phase === 'preparing') return 'preparing'
-          if (!('kind' in block)) return 'running'
-          if (block.error?.code === 'interrupted') return 'stopped'
-          return block.isError ? 'error' : 'ok'
-        }
-        function tvFirstLine(text) {
-          if (typeof text !== 'string') return ''
-          const lines = text.split(/\r?\n/u)
-          let i = 0
-          while (i < lines.length && !lines[i].trim()) i++
-          if (i < lines.length && lines[i].trim() === '---') {
-            let end = i + 1
-            while (end < lines.length && lines[end].trim() !== '---') end++
-            if (end < lines.length) i = end + 1
-          }
-          for (; i < lines.length; i++) {
-            const raw = lines[i].trim()
-            if (!raw || /^[-*_]{3,}$/u.test(raw) || /^(?:\/\/|#)\s*@options\b/iu.test(raw)) continue
-            const clean = raw.replace(/^#{1,6}\s+/u, '').trim()
-            if (clean) return clean.length > 100 ? `${clean.slice(0, 99)}…` : clean
-          }
-          return ''
+        function NativeNode(props) {
+          return h(LazyNativeTrace, {
+            sessionId: props.sessionId, openFile: props.openFile, ...props.node.data,
+            collapsible: true, defaultOpen: !props.node.data.messageId,
+          })
         }
 
-        function tvFirstCodeLine(text) {
-          if (typeof text !== 'string') return ''
-          for (const line of text.split(/\r?\n/u)) {
-            const raw = line.trim()
-            if (!raw || /^(?:\/\/|#)\s*@options\b/iu.test(raw) || raw.startsWith('#!') || /^['"]use strict['"];?$/u.test(raw) || raw.startsWith('//') || /^#(?!\s*include)/u.test(raw)) continue
-            return raw.length > 100 ? `${raw.slice(0, 99)}…` : raw
-          }
-          return tvFirstLine(text)
-        }
+        const initWorkbench = (traceViews, wbMod) => wbMod.createWorkbenchViews({
+          ctx, EMPTY, CONNECTED,
+          t, useT, useDiffLabels, api,
+          confirmStore, finishConfirm, askConfirm,
+          getArchivedSet, useArchivedSessionIds,
+          shallowEqual, registerAcpPending, publishedAcpPending, useCommandScope,
+          nativeSource, useNative, useNativeSelector,
+          NativeSelect, makeOpenFile, projectedModelOf,
+          extractIssueText, isBypassOrFullAccessMode, formatCompactDuration,
+          traceViews,
+        })
+        const workbenchBundle = createAsyncBundle(
+          () => {
+            sharedBundle.sync()
+            return initWorkbench(traceBundle.sync(), require.syncChunk('./client.workbench.js'))
+          },
+          () => Promise.all([
+            sharedBundle.load(), traceBundle.load(),
+            require.async('./client.workbench.js'),
+          ]).then(([, tv, wbMod]) => initWorkbench(tv, wbMod)),
+        )
 
-        function tvCodemodeSummary(args, block) {
-          const counts = new Map()
-          const pushName = raw => {
-            if (typeof raw !== 'string' || !raw) return
-            const mcp = /^mcp__[^_]+(?:_[^_]+)*__(.+)$/u.exec(raw)
-            const label = mcp ? mcp[1] : raw
-            counts.set(label, (counts.get(label) ?? 0) + 1)
+        const useAlwaysNeeded = () => true
+        function makeLazySlot(bundle, key, useNeeded = useAlwaysNeeded) {
+          return function LazySlot(props) {
+            const needed = useNeeded(props)
+            const views = useLazyBundle(bundle, needed)
+            return needed && views?.[key] ? h(views[key], props) : null
           }
-          if (Array.isArray(block?.subCalls) && block.subCalls.length > 0) {
-            for (const sub of block.subCalls) pushName(sub?.call?.name ?? sub?.name)
+        }
+        function makeSyncableSlot(bundle, key) {
+          function AsyncSlot(props) {
+            const views = useLazyBundle(bundle, true)
+            return views?.[key] ? h(views[key], props) : null
           }
-          if (counts.size > 0) {
-            return [...counts].slice(0, 5).map(([k, n]) => (n > 1 ? `${k} × ${n}` : k)).join(', ')
-          }
-          const desc = firstText(args?.description)
-          if (desc && !/^\/\/\s*@options\b/iu.test(desc)) return tvFirstLine(desc)
-          const code = typeof args?.code === 'string' ? args.code : ''
-          if (code) {
-            const callRe = /\btools(?:\.([a-zA-Z_$][\w$]*)|\[['"]([a-zA-Z0-9_$-]+)['"]\])\s*\(/gu
-            let m
-            while ((m = callRe.exec(code)) !== null) pushName(m[1] ?? m[2])
-            if (counts.size > 0) {
-              return [...counts].slice(0, 5).map(([k, n]) => (n > 1 ? `${k} × ${n}` : k)).join(', ')
+          return function SyncableSlot(props) {
+            if (typeof require.syncChunk === 'function') {
+              const views = bundle.sync()
+              return views?.[key] ? views[key](props) : null
             }
-            return tvFirstCodeLine(code)
-          }
-          return ''
-        }
-
-        function findBaseToolView(key, self, minPriority) {
-          let best
-          for (const entry of ctx.slots.entries('tool.call.toolview')) {
-            if (entry.options?.key !== key || entry.component === self) continue
-            const priority = entry.options.priority ?? 0
-            if (priority <= minPriority) continue
-            if (best === undefined || priority < (best.options.priority ?? 0)) best = entry
-          }
-          return best
-        }
-
-        function GrepPathsRow(props) {
-          const tt = useT()
-          const localeSnap = localeSnapshot()
-          const localeRev = localeSnap?.revision ?? localeSnap
-          const labels = useToolLabels()
-          const { expanded, toggle } = props.useDisclosure()
-          const { phase, block, inspect, sessionId } = props
-          const meta = isPlainObj(block?.meta) ? block.meta : null
-          const isPathsResult = phase === 'result' && 'kind' in block && !block.isError && meta?.shape === 'paths' && Array.isArray(meta.paths)
-          const base = isPathsResult ? undefined : findBaseToolView('grep', GrepPathsRow, GREP_PATHS_PRIORITY)
-          const baseInjected = React.useMemo(() => {
-            if (!base) return undefined
-            const injectFn = base.inject ?? base.options?.inject
-            const injected = typeof injectFn === 'function' ? injectFn(sessionId) : undefined
-            return injected && typeof injected === 'object' ? injected : undefined
-          }, [base, sessionId])
-          const baseProps = React.useMemo(() => {
-            if (!base) return null
-            const baseLocale = base.locale ?? base.options?.locale
-            const boundT = baseLocale && baseLocale !== 'conversation' ? ctx.locale.bind(baseLocale) : undefined
-            const baseT = boundT ? (key, params) => boundT(key, params) : undefined
-            if (!baseInjected && !baseT) return null
-            return {
-              ...baseInjected,
-              ...(baseT ? { t: baseT } : undefined),
-            }
-          }, [base, baseInjected, localeRev])
-          if (!isPathsResult) {
-            return base ? h(base.component, baseProps ? { ...props, ...baseProps } : props) : null
-          }
-          const { args } = tvParseArgs(block)
-          const pattern = firstText(args?.pattern)
-          const dir = firstText(args?.path)
-          const summary = [pattern, dir].filter(Boolean).join(' · ')
-          const paths = meta.paths.filter(p => typeof p === 'string')
-          const total = Number.isInteger(meta.total) && meta.total >= 0 ? meta.total : paths.length
-          return h('div', { className: 'acpw aw-tv-card', 'data-inspect-scope': '', 'data-tool': 'grep', 'data-state': 'ok' },
-            h(DisclosureRow, {
-              rowClassName: 'aw-tv-row',
-              icon: h(IconSearchOutlineRegular, { size: 14 }),
-              title: tt('tool.grepPaths'),
-              running: false,
-              open: expanded,
-              expandable: true,
-              expandOnRowClick: true,
-              keepContentWhenOpen: true,
-              onToggle: toggle,
-              collapsedContent: summary ? h(React.Fragment, null,
-                h('span', { className: 'aw-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', { className: 'aw-tv-summary', title: summary }, h(TextShimmer, null, summary))) : null,
-            },
-            expanded ? h('div', { className: 'aw-tv-body' },
-              h(SearchBlock, { kind: 'paths', paths, total, truncated: meta.truncated === true, labels, maxLines: 8, className: 'aw-tv-block' }),
-              inspect ? h(InspectButton, { label: tt('tool.inspect'), onClick: inspect }) : null) : null))
-        }
-
-        const ACP_TOOLVIEW_SPECS = {
-          ExitPlanMode: { icon: IconChecklistOutlineRegular, titleKey: 'tool.exitPlanMode', mode: 'plan' },
-          EnterPlanMode: { icon: IconChecklistOutlineRegular, titleKey: 'tool.enterPlanMode', mode: 'plan' },
-          memory_recall: { icon: IconBrowseOutlineRegular, titleKey: 'tool.memoryRecall', mode: 'memory' },
-          SemanticSearch: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
-          codebase_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
-          search_tool: { icon: IconSearchOutlineRegular, titleKey: 'tool.searchTool', mode: 'search' },
-          tool_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.toolSearch', mode: 'search', priority: 5 },
-          codemode: { icon: IconCodeOutlineRegular, titleKey: 'tool.codemode', mode: 'codemode', priority: 5 },
-          run_workflow: { icon: IconCodeOutlineRegular, titleKey: 'tool.workflow', mode: 'workflow' },
-          manage_task: { icon: IconChecklistOutlineRegular, titleKey: 'tool.task', mode: 'task' },
-          TaskCreate: { icon: IconChecklistOutlineRegular, titleKey: 'tool.TaskCreate', mode: 'task' },
-          TaskUpdate: { icon: IconChecklistOutlineRegular, titleKey: 'tool.TaskUpdate', mode: 'task' },
-          TaskList: { icon: IconChecklistOutlineRegular, titleKey: 'tool.TaskList', mode: 'task' },
-          TaskGet: { icon: IconChecklistOutlineRegular, titleKey: 'tool.TaskGet', mode: 'task' },
-          TaskStop: { icon: IconChecklistOutlineRegular, titleKey: 'tool.TaskStop', mode: 'task' },
-          schedule: { icon: IconClockOutlineRegular, titleKey: 'tool.schedule', mode: 'schedule' },
-          Monitor: { icon: IconClockOutlineRegular, titleKey: 'tool.monitor', mode: 'generic' },
-          swarm: { icon: IconUsersOutlineRegular, titleKey: 'tool.swarm', mode: 'swarm' },
-          manage_subagents: { icon: IconUsersOutlineRegular, titleKey: 'tool.subagents', mode: 'generic' },
-          define_subagent: { icon: IconUsersOutlineRegular, titleKey: 'tool.defineSubagent', mode: 'subagent_def' },
-          ListAgents: { icon: IconUsersOutlineRegular, titleKey: 'tool.subagents', mode: 'generic' },
-          spawn_agent: { icon: IconUsersOutlineRegular, titleKey: 'tool.spawnAgent', mode: 'spawn_agent' },
-          list_providers: { icon: IconSparkleRegular, titleKey: 'tool.listProviders', mode: 'generic' },
-          read_agent_result: { icon: IconBrowseOutlineRegular, titleKey: 'tool.readAgentResult', mode: 'read_agent' },
-        }
-
-        function parseJsonSafe(text) {
-          if (typeof text !== 'string' || !text.trim().startsWith('{')) return null
-          try {
-            const parsed = JSON.parse(text)
-            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
-          } catch {
-            return null
+            return h(AsyncSlot, props)
           }
         }
 
-        function openSubagentAside(parentSessionId, childSessionId, mode = 'continuable') {
-          const sidebar = ctx.get('sidebarRight')
-          if (sidebar && typeof sidebar.openResource === 'function' && parentSessionId) {
-            const query = new URLSearchParams({ parent: parentSessionId, mode })
-            sidebar.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childSessionId)}?${query}`, {
-              kind: 'subagentchat',
-              preferNewPane: true,
-            })
-            return
-          }
-          ctx.uiWorkspace.openSession(parentSessionId
-            ? { parentSessionId, childSessionId, mode }
-            : childSessionId)
+        const useConfirmNeeded = () => Boolean(React.useSyncExternalStore(
+          fn => { confirmStore.listeners.add(fn); return () => confirmStore.listeners.delete(fn) },
+          () => confirmStore.current,
+        ))
+        const useCliMenuNeeded = props => useNativeSelector(
+          props.sessionId,
+          snap => Boolean(snap.data?.providers.find(p => p.route === snap.data.selected?.provider)),
+        )
+        const useCliOverlayNeeded = props => useNativeSelector(
+          props.sessionId,
+          snap => Boolean(snap.optionsRoute && snap.data?.providers.find(p => p.route === snap.data.selected?.provider && p.route === snap.optionsRoute)),
+        )
+        const useAcpModelNeeded = props => {
+          const useReadProjection = typeof props.useProjection === 'function' ? props.useProjection : () => undefined
+          const selection = projectedModelOf(useReadProjection('modelSelection'))
+          return !selection?.provider || selection.provider.startsWith('acp-')
         }
-
-        function acpToolSummary(mode, args, block) {
-          if (mode === 'codemode') return tvCodemodeSummary(args, block)
-          if (!args) return ''
-          if (mode === 'spawn_agent') {
-            return [
-              firstText(args.name, args.label),
-              firstText(args.provider) || 'dsh',
-              firstText(args.model),
-              args.isolation === 'worktree' ? (firstText(args.branch) || 'worktree') : '',
-            ].filter(Boolean).join(' · ')
-          }
-          if (mode === 'read_agent') return firstText(args.agent) || ''
-          if (mode === 'plan') return tvFirstLine(args.plan) || firstText(args.planFilePath, args.reason) || ''
-          if (mode === 'memory') {
-            const paths = Array.isArray(args.paths) ? args.paths.filter(p => typeof p === 'string') : EMPTY
-            return firstText(args.query) || paths.slice(0, 3).join(', ')
-          }
-          if (mode === 'search') return firstText(args.query, args.Query, args.pattern) || ''
-          if (mode === 'workflow') return firstText(args.Description, args.ScriptPath) || tvFirstCodeLine(args.Script ?? args.code) || ''
-          if (mode === 'schedule') {
-            const timing = firstText(args.CronExpression)
-              ?? (Number.isFinite(args.DurationSeconds) ? `${args.DurationSeconds}s` : undefined)
-            const flags = [args.IsDaemon ? 'daemon' : '', Number.isInteger(args.MaxIterations) ? `×${args.MaxIterations}` : ''].filter(Boolean).join(' ')
-            return [timing, flags, tvFirstLine(firstText(args.title, args.description, args.subject))].filter(Boolean).join(' · ')
-          }
-          if (mode === 'swarm') {
-            const action = firstText(args.action)
-            const count = Array.isArray(args.tasks) && args.tasks.length > 0 ? args.tasks.length
-              : Number.isInteger(args.n) && args.n > 1 ? args.n : 0
-            const name = firstText(args.name)
-            const target = name && count > 0 ? `${name} × ${count}` : name
-            const detail = firstText(args.title, args.model) || tvFirstLine(args.brief)
-            return [action, target, detail].filter(Boolean).join(' · ')
-          }
-          if (mode === 'subagent_def') {
-            return [firstText(args.Name, args.name), tvFirstLine(args.Description)].filter(Boolean).join(' · ')
-          }
-          const action = firstText(args.action, args.Action)
-          const detail = firstText(args.subject, args.title, args.description, args.name, args.Name, args.CronExpression, args.command, args.status)
-            ?? (Number.isFinite(args.DurationSeconds) ? `${args.DurationSeconds}s` : undefined)
-          const inputPreview = tvFirstLine(args.Input)
-          return [action, detail, inputPreview].filter(Boolean).join(' · ')
+        const useChildHeaderNeeded = props => {
+          const useReadSession = typeof props.useSession === 'function' ? props.useSession : () => undefined
+          const address = useReadSession(snapshot => snapshot?.subagent?.address)
+          const useReadSessions = typeof props.useSessions === 'function' ? props.useSessions : () => undefined
+          const meta = useReadSessions(s => (s?.id === props.sessionId ? { parentId: s.parentId, isSubagent: s.isSubagent } : null))
+          return Boolean(address?.parentSessionId || meta?.parentId || meta?.isSubagent)
         }
-
-        function omitKeys(obj, keys) {
-          if (!obj || typeof obj !== 'object') return null
-          const out = {}
-          for (const [k, v] of Object.entries(obj)) {
-            if (!keys.has(k) && v !== undefined && v !== '') out[k] = v
-          }
-          return Object.keys(out).length > 0 ? out : null
+        const useNativeDockNeeded = props => {
+          const canWrite = props.useAccess('session/prompt')
+          const archivedIds = useArchivedSessionIds()
+          const modelSelection = projectedModelOf(typeof props.useProjection === 'function' ? props.useProjection('modelSelection') : undefined)
+          const modelKey = modelSelection ? `${modelSelection.provider ?? ''}/${modelSelection.model ?? ''}` : undefined
+          const view = useNative(props.sessionId, modelKey)
+          const data = view.data
+          const sessions = data?.sessions ?? EMPTY
+          const hasOwn = sessions.some(s => s.native.sessionId === props.sessionId && s.interactions.some(item => !(registerAcpPending && publishedAcpPending.has(`acp:${props.sessionId}:${item.id}`))))
+          const provider = data?.providers.find(p => p.route === data.selected?.provider)
+          const binding = provider ? sessions.findLast(s => s.native.sessionId === props.sessionId && s.native.route === provider.route && !s.native.retired) : null
+          useCommandScope(props.sessionId, canWrite && data?.status === 'idle' && !view.error && binding?.state === 'idle' && !binding.archived ? binding.id : null, data?.commandStamp, provider?.label)
+          const hasChildren = sessions.some(s => s.native.sessionId !== props.sessionId && !s.native.retired && !s.archived && !archivedIds.has(s.native.sessionId) && s.interactions.length > 0)
+          const hasNotices = Boolean(binding && !binding.archived && data.noticeFeed?.externalId === binding.id && data.noticeFeed.remoteId === binding.remoteId && data.noticeFeed.items.length)
+          const hasRetry = Boolean(binding && !binding.archived && binding.state === 'running' && binding.retryStatus)
+          return hasOwn || hasChildren || hasNotices || hasRetry || Boolean(view.error)
         }
-
-        const taskNames = new Map()
-        const taskListeners = new Map()
-
-        function useCliTask(sessionId, toolName, args, output, state, tt) {
-          const result = state === 'ok' ? parseJsonSafe(output) : null
-          const task = result?.task ?? result
-          const created = state === 'ok' ? /^Task #(\S+?)(?::| created successfully:)[ \t]*(.*)$/imu.exec(output ?? '') : null
-          const rawId = args?.taskId ?? args?.TaskId ?? args?.task_id ?? task?.id ?? task?.taskId ?? created?.[1]
-          const id = typeof rawId === 'string' || Number.isInteger(rawId) ? String(rawId) : null
-          const key = sessionId && id != null ? JSON.stringify([sessionId, id]) : null
-          const name = firstText(args?.subject, args?.title, args?.description, task?.subject, task?.title, task?.description, created?.[2])?.trim()
-          const cached = React.useSyncExternalStore(React.useCallback(listener => {
-            if (!key || name) return () => {}
-            const listeners = taskListeners.get(key) ?? new Set()
-            taskListeners.set(key, listeners)
-            listeners.add(listener)
-            return () => {
-              listeners.delete(listener)
-              if (!listeners.size) taskListeners.delete(key)
-            }
-          }, [key, name]), () => key ? taskNames.get(key) : undefined)
-          React.useEffect(() => {
-            if (!key || !name || state !== 'ok' || taskNames.get(key) === name) return
-            taskNames.set(key, name)
-            if (taskNames.size > 256) taskNames.delete(taskNames.keys().next().value)
-            taskListeners.get(key)?.forEach(listener => listener())
-          }, [key, name, state])
-          const status = firstText(args?.status, task?.status, /^Status:[ \t]*(\w+)/imu.exec(output ?? '')?.[1])
-          const change = ['pending', 'in_progress', 'completed', 'deleted', 'cancelled', 'failed'].includes(status)
-            ? tt('task.' + status) : ''
-          const label = name || cached
-          const summary = [tvFirstLine(label) || id, change].filter(Boolean).join(toolName === 'TaskUpdate' ? ' → ' : ' · ')
-          return { summary, hint: label && id != null ? label + ' · ' + id : label !== summary ? label : undefined }
-        }
-
-        function AcpCustomToolRow({ sessionId, toolName, phase, block, openFile, inspect, useDisclosure }) {
-          const tt = useT()
-          const labels = useDiffLabels()
-          const { expanded, toggle } = useDisclosure()
-          const spec = ACP_TOOLVIEW_SPECS[toolName]
-          const IconComp = spec?.icon ?? IconSparkleRegular
-          const state = tvState(phase, block)
-          const running = state === 'preparing' || state === 'running'
-          const { raw, args } = tvParseArgs(block)
-          const output = tvResultText(block)
-          const mode = spec?.mode ?? 'generic'
-          const action = toolName === 'manage_task' ? firstText(args?.Action, args?.action)?.toLowerCase() : null
-          const title = tt(action === 'kill' ? 'tool.TaskStop' : action === 'status' ? 'tool.TaskGet' : action === 'list' ? 'tool.TaskList' : spec?.titleKey ?? 'tool')
-          const task = useCliTask(mode === 'task' ? sessionId : null, toolName, mode === 'task' ? args : null, mode === 'task' ? output : null, state, tt)
-          const argSummary = mode === 'task' ? task.summary : acpToolSummary(mode, args, block)
-          const errorLine = state === 'error' && output ? tvFirstLine(output) : ''
-          const summaryBase = state === 'stopped' ? tt('tool.stopped')
-            : argSummary || errorLine
-          const showErrorBadge = state === 'error' && Boolean(argSummary && errorLine)
-          const summaryIsError = state === 'error' && !argSummary && Boolean(errorLine)
-          const planPath = mode === 'plan' ? firstText(args?.planFilePath) : undefined
-          const planText = mode === 'plan' ? firstText(args?.plan) : undefined
-          const memoryPaths = mode === 'memory' && Array.isArray(args?.paths) ? args.paths.filter(p => typeof p === 'string' && p.trim()) : EMPTY
-          const workflowScript = mode === 'workflow' || mode === 'codemode' ? firstText(args?.Script, args?.code) : undefined
-          const workflowPath = mode === 'workflow' ? firstText(args?.ScriptPath) : undefined
-          const spawned = mode === 'spawn_agent' ? parseJsonSafe(output) : null
-          const spawnedId = typeof spawned?.sessionId === 'string' && spawned.sessionId ? spawned.sessionId : null
-          const spawnedParent = typeof spawned?.parentSessionId === 'string' && spawned.parentSessionId ? spawned.parentSessionId : null
-          const spawnedLabel = firstText(spawned?.agent, args?.name, args?.label)
-          const proseText = planText
-            ?? (mode === 'swarm' ? firstText(args?.brief) : undefined)
-            ?? (mode === 'subagent_def' ? firstText(args?.SystemPrompt) : undefined)
-            ?? (mode === 'spawn_agent' ? firstText(args?.prompt) : undefined)
-          const omitted = new Set(
-            mode === 'plan' ? ['plan', 'planFilePath']
-              : mode === 'codemode' ? ['code', 'description']
-                : mode === 'workflow' ? ['Script', 'ScriptPath', 'code']
-                  : mode === 'swarm' ? ['brief']
-                    : mode === 'subagent_def' ? ['SystemPrompt']
-                      : mode === 'spawn_agent' ? ['prompt']
-                        : [],
+        const useTurnReplyNeeded = props => {
+          const steps = (props.turn?.steps ?? EMPTY).map(step => step.data.get('assistant-step')).filter(Boolean)
+          const hasAcpStep = steps.some(step => step.finalNode?.source?.provider?.startsWith('acp-'))
+          const turnNo = props.turn?.turn
+          const hasNativeTurn = useNativeSelector(
+            props.sessionId,
+            snap => Boolean(snap.data?.sessions.some(s => s.native?.sessionId === props.sessionId && s.native.runs.some(r => r.turn === turnNo))),
           )
-          const remainingArgs = args ? omitKeys(args, omitted) : null
-          const inputText = remainingArgs ? JSON.stringify(remainingArgs, null, 2)
-            : (!proseText && !workflowScript && !workflowPath && raw && raw !== '{}' ? raw : '')
-          const hasBody = Boolean(spawnedId || planPath || workflowPath || proseText || memoryPaths.length || workflowScript || output || inputText)
-          const expandable = state !== 'preparing' && hasBody
-          const open = expanded && expandable
-          const mdLabels = React.useMemo(() => ({
-            code: { copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels },
-            footnotes: '',
-          }), [labels])
-
-          return h('div', { className: 'acpw aw-tv-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': state },
-            h(DisclosureRow, {
-              rowClassName: 'aw-tv-row',
-              icon: h(IconComp, { size: 14 }),
-              title,
-              running,
-              open,
-              expandable,
-              expandOnRowClick: true,
-              keepContentWhenOpen: true,
-              onToggle: toggle,
-              collapsedContent: state === 'preparing' || !summaryBase ? null : h(React.Fragment, null,
-                h('span', { className: 'aw-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                h('span', {
-                  className: `aw-tv-summary${summaryIsError ? ' aw-tv-error' : state === 'stopped' ? ' aw-tv-stopped' : ''}`,
-                  title: mode === 'task' ? task.hint : summaryBase,
-                }, h(TextShimmer, null, summaryBase)),
-                showErrorBadge ? h(Tag, { tone: 'neutral', className: 'aw-tv-err-badge', title: errorLine },
-                  h('span', { className: 'aw-tv-exit-dot', 'aria-hidden': true }),
-                  h('span', { className: 'aw-tv-err-text', title: errorLine }, errorLine)) : null),
-            },
-            open ? h('div', { className: 'aw-tv-body' },
-              spawnedId ? h('div', { className: 'aw-tv-files' },
-                h('button', { type: 'button', className: 'aw-tv-file', title: spawnedLabel || spawnedId, onClick: () => openSubagentAside(spawnedParent, spawnedId) },
-                  tt('openInSidebar'), spawnedLabel ? ` · ${spawnedLabel}` : ''),
-                h('button', { type: 'button', className: 'aw-tv-file', onClick: () => ctx.uiWorkspace.openSession(spawnedParent ? { parentSessionId: spawnedParent, childSessionId: spawnedId, mode: 'continuable' } : spawnedId) },
-                  tt('openConversation'))) : null,
-              planPath ? h('div', { className: 'aw-tv-files' },
-                openFile
-                  ? h('button', { type: 'button', className: 'aw-tv-file', title: planPath, onClick: () => openFile(planPath) }, tt('tool.openPlanFile'), ' · ', planPath)
-                  : h(PathLabel, { path: planPath })) : null,
-              workflowPath ? h('div', { className: 'aw-tv-files' },
-                openFile
-                  ? h('button', { type: 'button', className: 'aw-tv-file', title: workflowPath, onClick: () => openFile(workflowPath) }, workflowPath)
-                  : h(PathLabel, { path: workflowPath })) : null,
-              memoryPaths.length ? h('div', { className: 'aw-tv-files' },
-                memoryPaths.map(path => openFile
-                  ? h('button', { key: path, type: 'button', className: 'aw-tv-file', title: path, onClick: () => openFile(path) }, path)
-                  : h(PathLabel, { key: path, path }))) : null,
-              proseText ? h('div', { className: 'aw-tv-panel' },
-                h('div', { className: 'aw-tv-prose' }, h(MarkdownText, { text: proseText, labels: mdLabels }))) : null,
-              workflowScript ? h('div', { className: 'aw-code-window aw-tv-block' },
-                h(CodeBlock, { code: workflowScript, lang: mode === 'codemode' ? 'javascript' : 'python', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })) : null,
-              inputText || output ? h('div', { className: 'aw-tv-io' },
-                inputText ? h('div', { className: 'aw-tv-io-sec' },
-                  h('span', { className: 'aw-tv-io-label' }, tt('input')),
-                  h('span', { className: 'aw-tv-io-text' }, inputText)) : null,
-                inputText && output ? h('span', { className: 'aw-tv-io-div', 'aria-hidden': true }) : null,
-                output ? h('div', { className: 'aw-tv-io-sec' },
-                  h('span', { className: 'aw-tv-io-label' }, tt('output')),
-                  h('span', { className: 'aw-tv-io-text', 'data-error': state === 'error' || undefined }, output)) : null) : null,
-              inspect ? h(InspectButton, { label: tt('tool.inspect'), onClick: inspect }) : null) : null))
+          return hasAcpStep || hasNativeTurn
         }
+
+        let toolsBundle = null
+        const LazyGrepPathsRow = makeSyncableSlot({
+          get: () => toolsBundle.get(),
+          sync: () => toolsBundle.sync(),
+          load: () => toolsBundle.load(),
+          subscribe: fn => toolsBundle.subscribe(fn),
+        }, 'GrepPathsRow')
+
+        const initTools = toolsMod => toolsMod.createToolsViews({
+          ctx, EMPTY, ACTIVE_RUN,
+          useT, useDiffLabels, useToolLabels, localeSnapshot, api, askConfirm, prefStore, settle,
+          useNative, useNativeSelector, nativeSource, shallowEqual,
+          makeOpenFile, firstText, extractIssueText, firstNonEmptyLine, cancelCauseText, stopReasonText,
+          parseJsonSafe, openSubagentAside, isPlainObj, formatCompactDuration,
+          sessionBackgroundBinding, sessionBackgroundTasks, isLiveBgTask, orderBackgroundTasks,
+          LazyNativeTrace, findBaseToolView, GREP_PATHS_PRIORITY, grepSelfSlot: LazyGrepPathsRow,
+        })
+        toolsBundle = createAsyncBundle(
+          () => { sharedBundle.sync(); return initTools(require.syncChunk('./client.tools.js')) },
+          () => Promise.all([sharedBundle.load(), require.async('./client.tools.js')]).then(([, mod]) => initTools(mod)),
+        )
+
+        const LazyConfirmModal = makeLazySlot(workbenchBundle, 'ConfirmModal', useConfirmNeeded)
+        const LazyCliMenuOption = makeLazySlot(workbenchBundle, 'CliMenuOption', useCliMenuNeeded)
+        const LazyCliSettingsOverlay = makeLazySlot(workbenchBundle, 'CliSettingsOverlay', useCliOverlayNeeded)
+        const LazyNativeModelControls = makeLazySlot(workbenchBundle, 'NativeModelControls', useAcpModelNeeded)
+        const LazyNativeContextRing = makeLazySlot(workbenchBundle, 'NativeContextRing', useAcpModelNeeded)
+        const LazyAcpComposerInteraction = makeLazySlot(workbenchBundle, 'AcpComposerInteraction')
+        const LazyNativeDock = makeLazySlot(workbenchBundle, 'NativeDock', useNativeDockNeeded)
+        const LazyChildSubagentHeaderAction = makeLazySlot(workbenchBundle, 'ChildSubagentHeaderAction', useChildHeaderNeeded)
+        const LazyAcpBackgroundTaskContent = makeLazySlot(toolsBundle, 'AcpBackgroundTaskContent')
+        const LazyAcpWaitNode = makeLazySlot(toolsBundle, 'AcpWaitNode')
+        const LazyAcpTurnReplyToggle = makeLazySlot(toolsBundle, 'AcpTurnReplyToggle', useTurnReplyNeeded)
+        const LazyCustomToolRow = makeSyncableSlot(toolsBundle, 'AcpCustomToolRow')
 
         ctx.effect(() => {
-          if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+          if (typeof document === 'undefined') return () => {}
           const onLocalFileLinkClick = event => {
-            if (event.defaultPrevented || event.button !== 0) return
-            const target = event.target
-            if (!target || typeof target.closest !== 'function') return
-            const anchor = target.closest('a[href]')
-            if (!anchor) return
-            const rawHref = anchor.getAttribute('href')
-            if (!rawHref || !/^file:/iu.test(rawHref)) return
-            const parsed = parseLocalFileUrl(rawHref)
-            if (!parsed) return
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+            if (!link) return
+            const rawHref = link.getAttribute('href')
+            if (typeof rawHref !== 'string' || !/^file:/iu.test(rawHref)) return
+            const host = link.closest('[data-chat-session-id]')
+            const sessionId = host?.getAttribute('data-chat-session-id')
+            if (!sessionId) return
+            const openFile = makeOpenFile(sessionId, '')
+            if (!openFile) return
             event.preventDefault()
-            const sidebar = ctx.get('sidebarRight')
-            const sessionId = sidebar?.mounted?.getSnapshot?.()
-            if (!sidebar || typeof sidebar.openResource !== 'function' || !sessionId) return
-            const uri = fileAddressFor(sessionId, undefined, parsed.path, resolveSessionHostId(sessionId))
-            try { sidebar.openResource(uri, parsed.line ? { params: { line: parsed.line } } : undefined) } catch {}
+            const openParsed = foldMod => {
+              const parsed = foldMod?.parseLocalFileUrl?.(rawHref)
+              if (parsed) openFile(parsed.path, parsed.line === undefined ? undefined : { line: parsed.line })
+            }
+            const ready = foldBundle.get() || foldBundle.sync()
+            if (ready) openParsed(ready)
+            else void foldBundle.load().then(openParsed, () => {})
           }
           document.addEventListener('click', onLocalFileLinkClick)
           return () => document.removeEventListener('click', onLocalFileLinkClick)
         }, 'acp-workbench: local file links')
 
-        ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({ name: 'conversation.input.model.options', id: 'acp-settings', order: 40 }, CliMenuOption))
-        ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({ name: 'conversation.input.overlay', id: 'acp-settings', order: 40 }, CliSettingsOverlay))
+        ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({ name: 'conversation.input.model.options', id: 'acp-settings', order: 40 }, LazyCliMenuOption))
+        ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({ name: 'conversation.input.overlay', id: 'acp-settings', order: 40 }, LazyCliSettingsOverlay))
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({ name: 'conversation.input.left', id: 'acp-permission-guard', order: -100 }, NativePermissionGuard))
-        ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'acp-model-controls', order: 900 }, NativeModelControls))
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({ name: 'conversation.composer.dock', id: 'acp-context-ring', order: 2500 }, NativeContextRing))
+        ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'acp-model-controls', order: 900 }, LazyNativeModelControls))
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({ name: 'conversation.composer.dock', id: 'acp-context-ring', order: 2500 }, LazyNativeContextRing))
         ctx.slots.inject('conversation.composer', () => ctx.slots.register({
           name: 'conversation.composer',
           priority: 0,
           select: ({ pendingInteraction }) => (pendingInteraction?.acpInteraction === true ? pendingInteraction : null),
           locale: NS,
-        }, AcpComposerInteraction))
-        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'acp-native', order: 40 }, NativeDock))
-        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({ name: 'conversation.session.header.actions', id: 'acp-child-archive', order: 6, locale: NS }, ChildSubagentHeaderAction))
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'acp-workbench.confirm', locale: NS }, ConfirmModal))
+        }, LazyAcpComposerInteraction))
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'acp-native', order: 40 }, LazyNativeDock))
+        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({ name: 'conversation.session.header.actions', id: 'acp-child-archive', order: 6, locale: NS }, LazyChildSubagentHeaderAction))
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'acp-workbench.confirm', locale: NS }, LazyConfirmModal))
         const FORGE_ENV_SLOT = 'conversation.session.panel.environment.row'
         const FORGE_CONN_ID = 'forge.connection'
         const isSubagentSessionId = sessionId => {
@@ -5706,9 +1670,9 @@ window.__ModuleLoader__.load({
         }, () => h(IconClockOutlineRegular, { size: 16, 'aria-hidden': true })))
         ctx.slots.inject('conversation.session.panel.activity.item.content', () => ctx.slots.register({
           name: 'conversation.session.panel.activity.item.content', key: 'acp-background-tasks', locale: NS,
-        }, AcpBackgroundTaskContent))
+        }, LazyAcpBackgroundTaskContent))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-run' }, NativeNode))
-        ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-wait' }, AcpWaitNode))
+        ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-wait' }, LazyAcpWaitNode))
         ctx.slots.inject('conversation.chat.event-notice', () => ctx.slots.register({
           name: 'conversation.chat.event-notice',
           priority: -10,
@@ -5722,51 +1686,39 @@ window.__ModuleLoader__.load({
           locale: NS,
           inject: sessionId => ({ sessionId }),
         }, AcpQuestionReplyView))
-        ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'acp-reply-collapse', order: 10, locale: NS, inject: sessionId => ({ sessionId }) }, AcpTurnReplyToggle))
-        ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'grep', priority: GREP_PATHS_PRIORITY, locale: 'conversation' }, GrepPathsRow))
+        ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'acp-reply-collapse', order: 10, locale: NS, inject: sessionId => ({ sessionId }) }, LazyAcpTurnReplyToggle))
+        ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'grep', priority: GREP_PATHS_PRIORITY, locale: 'conversation' }, LazyGrepPathsRow))
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'ask_user_question', priority: ASK_QA_PRIORITY, locale: NS }, AcpAskQuestionRow))
-        for (const [key, spec] of Object.entries(ACP_TOOLVIEW_SPECS)) {
-          ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, priority: spec.priority ?? -5, locale: NS }, AcpCustomToolRow))
+        for (const [key, priority] of Object.entries(ACP_TOOLVIEW_PRIORITIES)) {
+          ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, priority, locale: NS }, LazyCustomToolRow))
         }
 
-
-        let PageComp = null
-        let pagePromise = null
-        const pageListeners = new Set()
-        const initPage = mod => {
-          if (!PageComp) {
-            PageComp = mod.createPage({
+        const pageBundle = createAsyncBundle(
+          () => {
+            sharedBundle.sync()
+            return require.syncChunk('./client.page.js').createPage({
               ctx, EMPTY, useT, useDiffLabels, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers: () => [...seenMcpServers],
             }).Page
-          }
-          return PageComp
-        }
-        const loadPage = () => {
-          if (PageComp) return Promise.resolve(PageComp)
-          if (!pagePromise) {
-            pagePromise = Promise.resolve().then(() => require.async('./client.page.js')).then(mod => {
-              const comp = initPage(mod)
-              pageListeners.forEach(fn => fn())
-              return comp
-            }).catch(err => {
-              pagePromise = null
-              throw err
-            })
-          }
-          return pagePromise
-        }
+          },
+          () => Promise.all([
+            sharedBundle.load(),
+            require.async('./client.page.js'),
+          ]).then(([, mod]) => mod.createPage({
+            ctx, EMPTY, useT, useDiffLabels, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers: () => [...seenMcpServers],
+          }).Page),
+        )
         function PageLoader(props) {
           const tt = useT()
-          const [Comp, setComp] = React.useState(() => PageComp)
+          const [Comp, setComp] = React.useState(() => pageBundle.get())
           const [failed, setFailed] = React.useState(false)
           React.useEffect(() => {
             if (failed) return undefined
-            if (PageComp) { setComp(() => PageComp); return undefined }
+            const ready = pageBundle.get()
+            if (ready) { setComp(() => ready); return undefined }
             let alive = true
-            const onReady = () => { if (alive && PageComp) setComp(() => PageComp) }
-            pageListeners.add(onReady)
-            loadPage().then(c => { if (alive) setComp(() => c) }, () => { if (alive) setFailed(true) })
-            return () => { alive = false; pageListeners.delete(onReady) }
+            const off = pageBundle.subscribe(() => { const c = pageBundle.get(); if (alive && c) setComp(() => c) })
+            pageBundle.load().then(c => { if (alive) setComp(() => c) }, () => { if (alive) setFailed(true) })
+            return () => { alive = false; off() }
           }, [failed])
           if (Comp) return h(Comp, props)
           return h('div', { className: 'acpw aw-page' }, h('div', { className: 'aw-page-inner' },
@@ -5774,10 +1726,12 @@ window.__ModuleLoader__.load({
               : h('p', { className: 'aw-empty', role: 'status' }, tt('loading'))))
         }
         function LazyPage(props) {
-          if (!PageComp && typeof require.syncChunk === 'function') {
-            PageComp = initPage(require.syncChunk('./client.page.js'))
+          if (typeof require.syncChunk === 'function') {
+            const Comp = pageBundle.sync()
+            return Comp ? Comp(props) : null
           }
-          if (PageComp) return typeof require.syncChunk === 'function' ? PageComp(props) : h(PageComp, props)
+          const Comp = pageBundle.get()
+          if (Comp) return h(Comp, props)
           return h(PageLoader, props)
         }
 
@@ -5997,7 +1951,18 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.acpw{box-sizing:border-box;min-width:0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}:where(.acpw) *,:where(.acpw) *::before,:where(.acpw) *::after{box-sizing:border-box}:where(.acpw) :is(p,h1,h2,h3,ul,ol,dl,dd,fieldset,legend){margin:0;padding:0}:where(.acpw) :is(ul,ol){list-style:none}:where(.acpw) fieldset{border:0;min-width:0}.acpw :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.aw-muted{color:var(--dsw-alias-label-tertiary)}.aw-ellipsis{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.aw-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}.aw-grow{flex:1 1 auto;min-width:0}.aw-file-hit{display:grid;text-align:start;gap:2px;width:100%;padding:6px 8px;background:none;color:inherit;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);font:inherit;cursor:pointer;overflow-wrap:anywhere}.aw-directory-list{display:grid;gap:2px}.aw-dir-entry{grid-template-columns:4em minmax(0,1fr) auto;align-items:center;gap:8px}.aw-dir-entry:disabled{cursor:default}.aw-file-hit[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}@media (hover:hover){.aw-file-hit:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}}.aw-strong{font-weight:500}.aw-error{color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px;overflow-wrap:anywhere}.aw-note{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}.aw-warn{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.aw-warn>svg{flex:none;margin-top:1px;color:var(--dsw-alias-state-warn-primary)}.aw-mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;overflow-wrap:anywhere}.aw-sel{display:inline-flex;min-width:0;max-width:220px}.aw-sel-b.aw-sel-b{max-width:100%;min-width:0;justify-content:space-between;gap:6px;font-weight:400}.aw-sel-l{flex:1 1 auto;min-width:0;text-align:left}.aw-sel-c{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary);transition:transform 120ms ease}.aw-sel-c[data-open=true]{transform:rotate(180deg)}.aw-sel-f{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px}.aw-menu-item-copy{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:260px;white-space:normal}.aw-menu-item-label{font-size:13px;line-height:18px;font-weight:400;color:inherit}.aw-menu-item-desc{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.aw-field{display:flex;flex-direction:column;gap:4px;min-width:0}.aw-field>span:first-child{font-size:12px;color:var(--dsw-alias-label-secondary)}.aw-field .aw-input{width:100%}.aw-textarea{width:100%;min-height:60px;resize:vertical;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-border-l4);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;transition:border-color 120ms ease}.aw-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}.aw-danger-text.aw-danger-text{color:var(--dsw-alias-state-error-primary)}.aw-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}.aw-confirm-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);max-height:50dvh;overflow:auto;overscroll-behavior:contain}.aw-dock{container-type:inline-size;display:flex;flex-direction:column;gap:var(--dsh-composer-stack-gap,6px);flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.aw-card{position:relative;isolation:isolate;border-radius:var(--dsw-radius-lg,12px);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-panel);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.aw-card::before{content:'';position:absolute;z-index:-1;inset:0;border-radius:inherit;pointer-events:none;background:var(--dsw-specific-menu,var(--dsw-alias-bg-base));backdrop-filter:var(--dsw-menu-backdrop-filter)}@media (max-width:768px),(pointer:coarse){.aw-card::before{background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}.aw-card[data-tone=warn]{--dsw-elevation-stroke-color:var(--dsw-alias-state-warn-secondary)}.aw-bar{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 6px 4px 12px;min-width:0}.aw-bar-title{font-weight:500;white-space:nowrap}.aw-quiet .aw-bar{min-height:32px;padding-left:4px}.aw-quiet .aw-label{font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}.aw-info{display:flex;flex-direction:column;gap:6px;padding:0 4px 6px}.aw-panel{display:flex;flex-direction:column;gap:14px;padding:12px;border-top:.5px solid var(--dsw-alias-border-l1);max-height:min(46dvh,440px);overflow-y:auto;overscroll-behavior:contain}.aw-section{display:flex;flex-direction:column;gap:8px;min-width:0}.aw-section>h3{font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary)}.aw-config{display:flex;flex-wrap:wrap;gap:10px 16px}.aw-config .aw-field{flex:1 1 160px;min-width:0;max-width:280px}.aw-config .aw-sel,.aw-config .aw-sel-b{max-width:none;width:100%}.aw-model-list{display:flex;flex-direction:column;max-height:280px;overflow-y:auto;overscroll-behavior:contain}.aw-notice{min-width:0;border-inline-start:2px solid var(--dsw-alias-border-l4);padding-inline-start:6px;overflow-wrap:anywhere}.aw-notice[data-level=warning]{border-color:var(--dsw-alias-state-warn-primary)}.aw-notice[data-level=error]{border-color:var(--dsw-alias-state-error-primary)}.aw-retry{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-state-warn-primary);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;min-width:0}.aw-retry-icon{display:inline-flex;flex:none;color:var(--dsw-alias-state-warn-primary)}.aw-retry-text{min-width:0;overflow-wrap:anywhere}.aw-batch-choice{display:flex;align-items:center;gap:8px;padding-block:4px;min-width:0;overflow-wrap:anywhere}.aw-batch-choice input{flex:none}.aw-connection-notices{min-width:0}.aw-connection-notices>.aw-section{margin-inline-start:8px}.aw-compact-summary{display:grid;gap:4px;max-height:18rem;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}.aw-usage-meter{width:50px;height:5px;border-radius:4px;background:var(--dsw-alias-border-l1);overflow:hidden}.aw-usage-meter>i{display:block;height:100%;background:var(--dsw-alias-label-secondary)}.aw-usage-meta,.aw-usage-detail{font-variant-numeric:tabular-nums}.aw-usage-detail{display:grid;gap:5px;padding:6px 12px 8px 30px}.aw-usage-detail dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 14px;margin:0}.aw-usage-detail dd{margin:0}.aw-switch{display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:20px}.aw-bar-error{padding:0 12px 8px}@container (max-width:560px){.aw-bar .aw-hide-narrow{display:none}}.aw-icon-btn{display:grid;place-items:center;flex:none;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background-color 120ms ease,color 120ms ease}@media (hover:hover){.aw-icon-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}.aw-icon-btn:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}.aw-q-card{display:flex;flex:none;flex-direction:column;width:100%;max-height:min(68dvh,520px);padding:0 0 10px;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);overflow:hidden;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.aw-q-card[data-inline=true]{border:.5px solid var(--dsw-alias-border-l2);box-shadow:none}.aw-q-card[data-minimized=true]{max-height:none;padding-bottom:0}.aw-q-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-shrink:0;padding:18px 20px 0 24px}.aw-q-card[data-minimized=true] .aw-q-head{padding-bottom:14px}.aw-q-heading{flex:1;min-width:0}.aw-q-eyebrow{margin-bottom:4px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}.aw-q-head-actions{display:flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto}.aw-q-title{margin:0;font-size:16px;line-height:22px;font-weight:500;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;white-space:pre-wrap}.aw-q-card[data-minimized=true] .aw-q-title{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}.aw-q-body{display:flex;flex:1 1 auto;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain}.aw-q-title-wrap{flex-shrink:0;margin:4px 24px 0}.aw-q-desc{flex-shrink:0;margin:6px 24px 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;overflow-wrap:anywhere;white-space:pre-wrap}.aw-q-options{display:flex;flex-direction:column;gap:2px;margin:8px 0 0;padding:4px 12px}.aw-q-option-wrap{display:flex;flex-direction:column;gap:4px}.aw-q-option-row{position:relative;width:100%;min-height:40px;flex-shrink:0;border:.5px solid transparent;border-radius:var(--dsw-radius-md,10px);background:transparent;transition:background-color 120ms ease,border-color 120ms ease}@media (hover:hover){.aw-q-option-row[data-interactive=true]:hover{background:var(--dsw-alias-interactive-bg-hover)}}.aw-q-option-row[data-selected=true]{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.aw-q-option{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;min-height:40px;padding:8px 12px 8px 8px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.aw-q-option:disabled{cursor:default}.aw-q-num{display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;margin-top:2px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:18px}.aw-q-check{display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;margin-top:2px}.aw-q-check::before{content:'';grid-area:1/1;width:14px;height:14px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs,4px);transition:background-color 120ms ease,border-color 120ms ease}.aw-q-check>svg{grid-area:1/1}.aw-q-check[data-checked=true]{color:var(--dsw-alias-label-primary-foreground)}.aw-q-check[data-checked=true]::before{border-color:var(--dsw-alias-label-primary);background:var(--dsw-alias-label-primary)}.aw-q-copy{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0}.aw-q-line{display:flex;max-width:100%;align-items:baseline;flex-wrap:wrap;gap:2px 6px}.aw-q-label{font-size:14px;line-height:24px;font-weight:500;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}.aw-q-badge{padding:0 4px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-specific-sidebar-nav-item-active-accent);color:var(--dsw-alias-button-info-fill);font-size:11px;line-height:18px;font-weight:500;white-space:nowrap}.aw-q-opt-desc{display:block;color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px;font-weight:400;overflow-wrap:anywhere;white-space:pre-wrap}.aw-q-preview{margin:0 12px 4px 36px}.aw-q-custom-row{display:flex;align-items:flex-start;gap:8px;width:100%;min-height:40px;flex-shrink:0;padding:8px 12px 8px 8px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,10px);transition:background-color 120ms ease,border-color 120ms ease}@media (hover:hover){.aw-q-custom-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}.aw-q-custom-row:focus-within:not([data-yielded=true]),.aw-q-custom-row[data-active=true]{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}.aw-q-field{display:grid;min-width:0;--dsh-answer-field-padding:0;border-radius:var(--dsw-radius-xs,6px)}.aw-q-field:focus-within{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.aw-q-field>*{grid-area:1/1;min-width:0;padding:var(--dsh-answer-field-padding);font:inherit;font-size:14px;line-height:24px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}.aw-q-field-mirror{box-sizing:content-box;max-height:144px;overflow:hidden;visibility:hidden}.aw-q-field-input{resize:none;overflow-y:auto;border:0;outline:none;background:transparent;color:var(--dsw-alias-label-primary);caret-color:var(--dsw-alias-state-business-primary)}.aw-q-field-input::placeholder{color:var(--dsw-alias-label-caption)}.aw-q-inline{flex:1;min-width:0}.aw-q-block{min-height:64px;flex-shrink:0;margin:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1);--dsh-answer-field-padding:8px 12px;transition:border-color 120ms ease}.aw-q-block:focus-within{border-color:var(--dsw-alias-state-business-primary)}.aw-q-num-wrap{margin:0 12px}.aw-q-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;margin-top:12px;padding:0 24px 0 19px}.aw-q-pager{display:flex;align-items:center;gap:6px;flex-shrink:0}.aw-q-progress{padding:0 4px;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:24px;font-weight:500;white-space:nowrap;word-spacing:-2px;font-variant-numeric:tabular-nums}.aw-q-feedback{flex:1;min-width:0;min-height:16px;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;text-align:right;overflow-wrap:anywhere}.aw-q-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}.aw-composer-takeover{display:flex;flex-direction:column;align-items:center;width:100%;padding:8px calc(var(--dsh-composer-side-clearance,16px) + 16px) 12px}.aw-composer-takeover>.aw-approval-card,.aw-composer-takeover>.aw-plan-card,.aw-composer-takeover>.aw-q-card{max-width:var(--dsh-chat-content-width,760px)}.aw-approval-card{display:flex;flex:none;flex-direction:column;overflow:hidden;width:100%;max-height:min(68dvh,520px);border:1px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-shadow-lv2);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.aw-approval-card[data-inline=true]{box-shadow:none}.aw-approval-card[data-collapsed=true]{max-height:none}.aw-dock .aw-approval-card,.aw-dock .aw-plan-card,.aw-dock .aw-q-card{max-height:min(48dvh,380px)}.aw-approval-strip{display:flex;flex:none;align-items:center;gap:8px;min-width:0;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px}.aw-approval-strip-title{flex:none;white-space:nowrap}.aw-approval-strip-sub{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;opacity:.88}.aw-approval-strip-end{display:inline-flex;flex:none;align-items:center;gap:2px;margin-left:auto}.aw-approval-strip .aw-icon-btn{color:var(--dsw-alias-state-warn-primary)}.aw-approval-pager{display:inline-flex;flex:none;align-items:center;gap:2px}.aw-approval-count{padding:0 4px;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}.aw-approval-body{display:flex;flex:1 1 auto;flex-direction:column;gap:6px;box-sizing:border-box;min-width:0;min-height:0;max-height:min(var(--dsh-composer-text-max-height,336px),44dvh);overflow-y:auto;overscroll-behavior:contain;padding:12px 16px 4px}.aw-approval-body .aw-call-detail{padding:0}.aw-approval-headline{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:24px;overflow-wrap:anywhere}.aw-approval-command{margin:0;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:13px;line-height:20px;white-space:pre-wrap;word-break:break-all}.aw-approval-actions{display:flex;flex:none;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;max-height:160px;overflow-y:auto;overscroll-behavior:contain;padding:14px 16px}.aw-approval-opt-btn{max-width:100%}.aw-approval-hint{margin-right:auto;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}@media (hover:hover){.aw-btn-reject.aw-btn-reject:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);--dsh-button-outline-color:transparent}}.aw-permit-history{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}.aw-permit-row{display:flex;align-items:center;gap:6px;min-height:24px;min-width:0;max-width:100%;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}.aw-permit-icon{display:grid;flex:none;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}.aw-permit-title{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.aw-permit-toggle{display:inline-flex;flex:none;align-items:center;gap:3px;height:22px;margin-left:2px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}@media (hover:hover){.aw-permit-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}}.aw-permit-toggle[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}.aw-permit-chevron{flex:none;transition:transform 120ms ease;transform:rotate(-90deg)}.aw-permit-toggle[aria-expanded=true] .aw-permit-chevron{transform:none}.aw-permit-context{margin:2px 0 4px 8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-inline-start:2px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill)}.aw-permit-context-head{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}.aw-plan-card{display:flex;flex:none;flex-direction:column;overflow:hidden;width:100%;max-height:min(68dvh,520px);border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}.aw-plan-card[data-inline=true]{border:.5px solid var(--dsw-alias-border-l2);box-shadow:none}.aw-plan-card[data-collapsed=true]{max-height:none}.aw-plan-strip{display:flex;flex:none;align-items:center;gap:8px;min-width:0;padding:12px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:14px;line-height:20px}.aw-plan-strip .aw-icon-btn{color:var(--dsw-alias-state-warn-primary)}.aw-plan-body{display:flex;flex:1 1 auto;flex-direction:column;gap:8px;min-width:0;min-height:0;max-height:min(45dvh,380px);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px 8px}.aw-plan-title{font-size:15px;font-weight:500;line-height:22px;color:var(--dsw-alias-label-primary)}.aw-plan-overview{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}.aw-plan-footer{display:flex;flex:none;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 16px 12px}.aw-plan-footer .aw-reason{flex:1 1 180px;min-width:0;max-width:320px;margin-right:auto}.aw-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.aw-bg-head{display:flex;align-items:center;justify-content:space-between;min-height:24px;margin-top:4px;padding:0 6px;border-top:.5px solid var(--dsw-alias-border-l1)}.aw-bg-head:first-child{margin-top:0;border-top:0}.aw-bg-toggle,.aw-bg-clear{display:inline-flex;align-items:center;gap:2px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;cursor:pointer}.aw-bg-toggle:focus-visible,.aw-bg-clear:focus-visible{color:var(--dsw-alias-label-secondary)}.aw-bg-toggle-chev{transform:rotate(-90deg);transition:transform 120ms ease}.aw-bg-toggle-chev[data-open=true]{transform:none}.aw-bg-item{display:flex;flex-direction:column}[data-acp-bg-row]{position:relative}[data-acp-bg-row]>[data-row-part=body]::after{position:absolute;inset:0;border-radius:inherit;content:''}[data-acp-bg-row]>[data-row-part=trailing]{pointer-events:none}.aw-bg-label{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.aw-bg-chev{display:grid;pointer-events:none;flex:none;align-self:center;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary);transition:transform 120ms ease}.aw-bg-chev[data-open=true]{transform:rotate(180deg)}.aw-bg-panel{margin:2px 6px 6px;--dsl-terminal-command-whitespace:pre-wrap;--dsl-terminal-line-whitespace:pre-wrap;--dsl-terminal-output-max-height:288px}.aw-bg-panel [data-terminal]{--dsl-terminal-gutter:12px;--dsl-terminal-font:var(--dsw-font-markdown-code-block-small,12px/18px ui-monospace,SFMono-Regular,Menlo,monospace);--dsl-terminal-line-height:18px;margin:0;border:.5px solid var(--dsw-alias-border-l1)}.aw-bg-note{margin:0 2px 6px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}.aw-bg-note[data-error]{color:var(--dsw-alias-state-error-primary)}.aw-bg-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 2px 6px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}.aw-bg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 2px 6px}.aw-bg-btn{display:inline-flex;align-items:center;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer}.aw-bg-btn:disabled{opacity:.5;cursor:default}.aw-bg-btn[data-tone=danger]{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}.aw-bg-wakeup{margin:0 2px 6px;padding:6px 8px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word}@media (hover:hover){.aw-bg-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}.aw-sp-progress{min-width:0;overflow:hidden;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}.aw-sp-progress-warn{color:var(--dsw-alias-state-warn-primary)}.aw-sp-list{display:flex;flex-direction:column;min-width:0;margin:0;padding:0;list-style:none}.aw-sp-meta{display:flex;align-items:center;gap:4px;min-width:0;margin-top:1px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}.aw-sp-model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}[data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta){align-items:flex-start;height:auto;padding:4px 0}[data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta)>[data-row-part=icon]{height:20px}.aw-sp-detail-warn{color:var(--dsw-alias-state-warn-primary)!important}.aw-sp-detail-error{color:var(--dsw-alias-state-error-primary)!important}.aw-sp-duration{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}.aw-sp-badge-warn{flex:none;color:var(--dsw-alias-state-warn-primary);font-size:11px;font-weight:500;line-height:18px;white-space:nowrap}.aw-sp-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px -4px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,background-color 120ms ease,opacity 120ms ease}.aw-sp-btn:disabled{opacity:.4;cursor:default}.aw-sp-row-archived{opacity:.68}.aw-sp-row-archived [data-row-part=body]{cursor:default}.aw-sp-tree-toggle{position:relative;z-index:1;display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px -6px -2px -4px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,transform 120ms ease}.aw-sp-tree-toggle[data-open=true]>svg{transform:rotate(90deg)}.aw-sp-nested{display:flex;flex-direction:column;margin:0;padding:0 0 0 14px;list-style:none}.aw-sp-error{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 6px;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}.aw-hdr-sub{position:relative;display:inline-flex;align-items:center;min-width:0}.aw-hdr-action-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm);background:0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.aw-hdr-action-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.aw-hdr-action-btn:disabled{opacity:.45;cursor:default}.aw-hdr-err{margin:4px 6px 2px;font-size:11px;line-height:16px}.aw-review-patch{overflow:auto;max-width:100%;font:12px/1.55 ui-monospace,monospace}.aw-patch-line{display:grid;grid-template-columns:4em 4em minmax(max-content,1fr);min-width:max-content}.aw-patch-line>span,.aw-patch-line>button{text-align:end;padding:0 6px;color:var(--dsw-alias-label-tertiary)}.aw-patch-line>button{font:inherit;background:none;border:0;cursor:pointer;text-decoration:underline}.aw-patch-line>code{font:inherit;white-space:pre;padding-inline-start:7px}.aw-patch-line[data-side=add]{background:var(--dsw-alias-code-diff-added)}.aw-patch-line[data-side=del]{background:var(--dsw-alias-code-diff-deleted)}.aw-patch-hunk{color:var(--dsw-alias-label-secondary);white-space:pre;padding:3px 0}.aw-review-preview{border-inline-start:2px solid var(--dsw-alias-border-l1);padding-inline-start:10px;min-width:0}.aw-task-lane{min-width:0;border-inline-start:2px solid var(--dsw-alias-border-l1);padding-inline-start:8px;margin-inline-start:5px}.aw-task-origin{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}.aw-task-nav{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0}.aw-task-nav>.aw-strong{overflow-wrap:anywhere}.aw-task-scope{display:grid;gap:4px;padding:7px 0;border-bottom:.5px solid var(--dsw-alias-border-l1)}.aw-task-progress{min-width:0;font-size:13px}.aw-task-progress .aw-text{max-height:12em;overflow:auto}.aw-trace{margin:2px 0;min-width:0}.aw-trace-head{display:flex;align-items:center;gap:8px;min-height:28px;font-size:12px;color:var(--dsw-alias-label-tertiary)}.aw-trace-toggle{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;min-height:28px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm);background:0 0;color:inherit;font:inherit;text-align:left;cursor:pointer}.aw-trace-chevron{flex:none;margin-left:auto;color:var(--dsw-alias-label-tertiary)}.aw-trace-body{display:flex;flex-direction:column;gap:8px;padding:4px 0 6px;min-width:0}.aw-trace-foot{display:flex;justify-content:flex-end;padding-top:2px}.aw-reply-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm);background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;text-align:left;cursor:pointer}.aw-reply-toggle[data-open=true]{width:fit-content;padding:0 8px}.aw-reply-clamped{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.aw-trace-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);min-width:0}.aw-trace-meta .aw-path{max-width:min(100%,360px)}.aw-ctx-receipt{display:flex;flex-direction:column;gap:4px;min-width:0}.aw-ctx-toggle{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;min-height:24px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-sm);background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}@media (hover:hover){.aw-bg-toggle:hover,.aw-bg-clear:hover{color:var(--dsw-alias-label-secondary)}.aw-sp-btn:hover:not(:disabled),.aw-sp-tree-toggle:hover{color:var(--dsw-alias-label-primary)}.aw-sp-stop:hover:not(:disabled){color:var(--dsw-alias-state-error-primary)}.aw-hdr-action-btn:hover:not(:disabled),.aw-trace-toggle:hover,.aw-reply-toggle:hover,.aw-ctx-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}.aw-ctx-list{display:flex;flex-direction:column;gap:4px;margin-inline-start:6px;padding:4px 0 4px 10px;border-inline-start:1.5px solid var(--dsw-alias-border-l1);min-width:0}.aw-ctx-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12px;line-height:18px;min-width:0}.aw-ctx-name{color:var(--dsw-alias-label-primary);font-weight:500}.aw-ctx-label{color:var(--dsw-alias-label-secondary);max-width:min(100%,320px)}.aw-ctx-meta{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}.aw-ctx-scope{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:.5px solid var(--dsw-alias-border-l1);min-width:0}.aw-ctx-switches{display:flex;flex-direction:column;gap:6px;min-width:0}.aw-ctx-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.aw-summary{color:var(--dsw-alias-label-tertiary);font-size:12px;margin-left:8px;font-weight:400}.aw-list{display:flex;flex-direction:column;gap:2px;min-width:0}.aw-detail{display:flex;flex-direction:column;gap:8px;padding:2px 0 8px 26px;min-width:0}.aw-patch-select{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;font-size:12px}.aw-patch-select .aw-sel{max-width:100%}.aw-locs{display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-size:12px;min-width:0}.aw-file-link{padding:2px 0;max-width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}@media (hover:hover){.aw-file-link:hover{text-decoration:underline}}.aw-call,.aw-call-detail{min-width:0;max-width:100%}.aw-call-meta{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:100%;margin-inline-start:7px;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:400}.aw-call-view{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.aw-call-run{max-width:100%;min-width:0}.aw-call-run-body{margin-inline-start:8px;padding-inline-start:12px;border-inline-start:.5px solid var(--dsw-alias-border-l1);display:grid;gap:3px}.aw-run-summary{display:inline-flex;align-items:baseline;gap:7px;min-width:0;max-width:100%;flex-wrap:wrap;color:var(--dsw-alias-label-secondary);font-size:12px}.aw-run-summary .aw-ellipsis{max-width:22em;min-width:0;color:var(--dsw-alias-label-tertiary)}[data-animating][style*="grid-template-columns"],[data-animating][style*="grid-template-columns"]>[data-side]{transition:none!important}.aw-call-focus{font-family:var(--ds-font-family-code,ui-monospace,monospace)}.aw-call-status,.aw-exit,.aw-count,.aw-diff-totals{flex:none;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}.aw-call-status{display:inline-flex;align-items:center;gap:4px}.aw-call-status[data-quiet=true]{color:var(--dsw-alias-label-tertiary)}.aw-call[data-state=failed] :is(.aw-exit,.aw-call-status),.aw-diff-totals span:last-child{color:var(--dsw-alias-state-error-primary)}.aw-diff-totals span:first-child{color:var(--dsw-alias-state-success-primary)}.aw-code-window,.aw-output{max-height:18rem;overflow:auto;overscroll-behavior:contain}.aw-tech{font-size:12px;color:var(--dsw-alias-label-secondary)}.aw-tech-b{display:grid;gap:6px;margin-top:6px;min-width:0}.aw-params:not(:empty){display:grid;gap:3px}.aw-params>div{display:grid;grid-template-columns:minmax(4em,max-content) minmax(0,1fr);gap:8px;font-size:12px}.aw-params dt{color:var(--dsw-alias-label-secondary)}.aw-params dd{white-space:pre-wrap;overflow-wrap:anywhere;max-height:8rem;overflow:auto}.aw-call-detail audio{max-width:100%}.aw-mcp{min-width:0;display:grid;gap:8px}.aw-mcp-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}.aw-mcp-data{display:grid;gap:4px;min-width:0}.aw-mcp-data dl{margin:0;display:grid;gap:2px}.aw-mcp-data dl>div{display:grid;grid-template-columns:minmax(4em,27%) minmax(0,1fr);gap:8px;border-block-end:1px solid var(--dsw-alias-border-l1);padding-block:3px}.aw-mcp-data dt,.aw-mcp-data dd{min-width:0;overflow-wrap:anywhere;margin:0}.aw-mcp-data dt{color:var(--dsw-alias-label-secondary)}.aw-mcp-value{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}.aw-mcp-content{display:grid;gap:6px;min-width:0}.aw-mcp-grid{overflow-x:auto;max-width:100%}.aw-mcp-grid table{border-collapse:collapse;font-size:12px;width:100%}.aw-mcp-grid th,.aw-mcp-grid td{text-align:start;vertical-align:top;overflow-wrap:anywhere;min-width:3em;max-width:30em;padding:4px 6px;border-block-end:1px solid var(--dsw-alias-border-l1)}.aw-mcp-grid th{color:var(--dsw-alias-label-secondary);font-weight:500}.aw-mcp-grid th[scope=row]{width:2.5em;min-width:2em}.aw-plan>ol{display:grid;gap:4px}.aw-text{white-space:pre-wrap;overflow-wrap:anywhere}.aw-plan{display:flex;flex-direction:column;gap:4px;padding:4px 0 4px 4px}.aw-plan-id{min-width:0;max-width:24ch;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary);font-size:11px}.aw-plan>h3{font-size:12px;font-weight:500;color:var(--dsw-alias-label-tertiary)}.aw-plan li{display:flex;align-items:flex-start;gap:8px;min-width:0}.aw-plan li>span:first-child{margin-top:4px;flex:none}.aw-plan li[data-status=completed] .aw-plan-text{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}.aw-event{display:flex;align-items:center;gap:8px;min-height:24px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);min-width:0;overflow-wrap:anywhere}.aw-event[data-tone=error]{color:var(--dsw-alias-state-error-primary)}.aw-event>svg,.aw-event>button{flex:none;white-space:nowrap}.aw-log{margin:0;max-height:240px;overflow:auto;overscroll-behavior:contain;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-markdown-code-block);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-code-block-small,12px/18px var(--ds-font-family-code,ui-monospace,Menlo,monospace));color:var(--dsw-alias-label-secondary)}.aw-msg{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);min-width:0}.aw-msg[data-role=user]{background:var(--dsw-specific-bubble);border-color:transparent;margin-left:32px}.aw-msg-head{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-tertiary)}.aw-img{max-width:100%;max-height:360px;border-radius:var(--dsw-radius-md,10px)}.aw-page{container-type:inline-size;display:flex;flex-direction:column;height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--dsw-alias-bg-base)}.aw-page-inner{display:flex;flex-direction:column;gap:20px;width:100%;max-width:calc(960px + 2 * clamp(24px,4vw,48px));margin:0 auto;padding:28px clamp(24px,4vw,48px) 48px}[data-platform=darwin] .aw-page-inner{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}@media (max-width:768px){.aw-page-inner,[data-platform=darwin] .aw-page-inner{padding:8px 16px calc(36px + env(safe-area-inset-bottom,0px));gap:14px}}.aw-item-sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}.aw-url-link{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));text-decoration:underline;overflow-wrap:anywhere;font-size:12px}.aw-found{display:flex;flex-direction:column;gap:2px}.aw-previous{max-height:12rem;overflow:auto;overscroll-behavior:contain}:is(.aw-dock,.aw-options) .aw-found{max-height:12rem;overflow:auto;overscroll-behavior:contain}.aw-menu-option{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;height:34px;padding:0 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:400;line-height:20px;text-align:start;white-space:nowrap;cursor:pointer;outline:none}.aw-menu-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:end;color:var(--dsw-alias-label-tertiary)}.aw-menu-option>svg{flex:none;color:var(--dsw-alias-label-tertiary)}.aw-menu-option:focus-visible{background:var(--dsw-alias-interactive-bg-hover)}@media (hover:hover){.aw-menu-option:hover{background:var(--dsw-alias-interactive-bg-hover)}}.aw-options{position:fixed;position-area:top span-left;align-self:end;justify-self:end;inset:auto;margin:0 0 8px;width:min(420px,calc(100vw - 24px));width:min(420px,anchor-size(width));max-height:min(24rem,calc(100% - 8px - max(12px,var(--dsh-frame-overlay-top,12px))));padding:14px;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);overflow:auto;overscroll-behavior:contain;pointer-events:auto}.aw-options:not(:popover-open){display:none}@supports not (position-area:top){.aw-options{left:50%;right:auto;top:auto;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(420px,calc(100vw - 24px));max-height:min(24rem,calc(100dvh - 32px));margin:0}}@media (pointer:coarse){.acpw :is(input,textarea,select),.aw-patch-select,.aw-patch-select .aw-sel-b,.aw-textarea,.aw-q-field>*{font-size:16px}.aw-page button,.aw-sel-b.aw-sel-b{min-height:36px}.aw-page .aw-primary{min-height:40px}.aw-icon-btn,.aw-sp-btn,.aw-child-action{width:32px;height:32px}.aw-permit-toggle,.aw-v2-trace-btn{min-height:34px;height:auto;padding:0 10px}.aw-sp-tree-toggle{width:34px;height:34px}.aw-hdr-action-btn{min-height:36px;height:auto;padding:0 10px}}.aw-found li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);min-width:0}@media (hover:hover){.aw-found li:hover{background:var(--dsw-alias-interactive-bg-hover)}}.aw-empty{padding:24px 12px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12px}.aw-tb{display:inline-flex;align-items:center;gap:4px;flex:none}.aw-tb-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:0;max-width:220px;overflow:hidden;height:28px;padding:0 4px 0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);outline:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:400;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.aw-tb-btn[data-kind=mode]{padding:0 4px 0 10px;font-weight:500}@media (hover:hover){.aw-tb-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}.aw-tb-btn:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}.aw-tb-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}.aw-tb-btn[data-active=true]{background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-weight:500}.aw-tb-btn[data-active=true][data-tone=fast]{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary)}.aw-tb-btn[data-tone=plan]{padding:0 8px;background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-weight:500}@media (hover:hover){.aw-tb-btn[data-tone=plan]:hover:not(:disabled),.aw-tb-btn[data-active=true]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-business-tertiary),var(--dsw-alias-state-business-primary) 6%)}.aw-tb-btn[data-active=true][data-tone=fast]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary),var(--dsw-alias-state-warn-primary) 8%)}}.aw-tb-icon{width:28px;padding:0}.aw-tb-glyph{display:inline-flex;flex:none;align-items:center;justify-content:center}.aw-tb-glyph>svg{width:16px;height:16px}.aw-tb-btn[data-tone=plan] .aw-tb-glyph>svg{width:14px;height:14px}.aw-tb-chev{display:inline-flex;flex:none;color:var(--dsw-alias-label-caption);transition:transform 120ms ease}.aw-tb-btn[data-tone=plan] .aw-tb-chev{color:currentColor}.aw-tb-chev[data-open=true]{transform:rotate(180deg)}@container (max-width:460px){.aw-tb{gap:2px}.aw-tb-btn{max-width:120px;padding:0 5px;gap:3px}.aw-tb-btn[data-has-icon=true] .aw-tb-label{display:none}}/* The host meter is a dock sibling, not a slot entry. Leave an open native details panel anchored until it closes. */[data-composer-dock]:has(.aw-ctx-root)>span[style*="--dsh-context-"]:not(:has(button[aria-expanded=true])),[data-composer-dock]:has(>span[style*="--dsh-context-"] button[aria-expanded=true]) .aw-ctx-root{display:none}.aw-ctx-root{display:inline-flex;align-items:center;flex:none}.aw-ctx-btn{--aw-ctx-tint:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;gap:6px;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--aw-ctx-tint);font:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);font-weight:400;font-variant-numeric:tabular-nums;line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap;cursor:pointer}.aw-ctx-btn[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);--aw-ctx-tint:var(--dsw-alias-label-secondary)}@media (hover:hover){.aw-ctx-btn:hover{background:var(--dsw-alias-interactive-bg-hover);--aw-ctx-tint:var(--dsw-alias-label-secondary)}}.aw-ctx-btn[data-tone=warn],.aw-ctx-btn[data-tone=warn][aria-expanded=true]{--aw-ctx-tint:var(--dsw-alias-state-warn-primary)}@media (hover: hover){.aw-ctx-btn[data-tone=warn]:hover{--aw-ctx-tint:var(--dsw-alias-state-warn-primary)}}.aw-ctx-btn[data-tone=danger],.aw-ctx-btn[data-tone=danger][aria-expanded=true]{--aw-ctx-tint:var(--dsw-alias-state-error-primary)}@media (hover: hover){.aw-ctx-btn[data-tone=danger]:hover{--aw-ctx-tint:var(--dsw-alias-state-error-primary)}}.aw-ctx-track{fill:none;stroke:var(--dsw-alias-border-l3);stroke-width:2}.aw-ctx-fill{fill:none;stroke:var(--aw-ctx-tint);stroke-width:2;stroke-linecap:round;transition:stroke 120ms ease,stroke-dasharray 180ms ease}.aw-ctx-pop{box-sizing:border-box;width:min(280px,calc(100vw - 24px));position-try-fallbacks:flip-inline,flip-block;padding:12px;border-radius:var(--dsw-radius-lg);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;--aw-ctx-tint:var(--dsw-alias-label-secondary)}.aw-ctx-pop[data-tone=warn]{--aw-ctx-tint:var(--dsw-alias-state-warn-primary)}.aw-ctx-pop[data-tone=danger]{--aw-ctx-tint:var(--dsw-alias-state-error-primary)}.aw-ctx-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.aw-ctx-title{color:var(--dsw-alias-label-tertiary);font-size:12px}.aw-ctx-pct{font-weight:500;color:var(--dsw-alias-label-primary)}.aw-ctx-pop[data-tone] .aw-ctx-pct{color:var(--aw-ctx-tint)}.aw-ctx-nums{margin-top:4px;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}.aw-ctx-bar{height:4px;margin:8px 0 10px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover);overflow:hidden}.aw-ctx-bar>i{display:block;height:100%;border-radius:999px;corner-shape:round;background:var(--aw-ctx-tint)}.aw-ctx-meta{display:flex;flex-direction:column;gap:3px}.aw-v2-trace{display:flex;flex-direction:column;gap:6px;margin-top:4px;min-width:0}.aw-v2-trace-btn{display:inline-flex;align-items:center;align-self:flex-start;gap:6px;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l1);border-radius:999px;corner-shape:round;background:var(--dsw-alias-turn-trigger-bg);color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease,border-color 120ms ease}@media (hover:hover){.aw-v2-trace-btn:hover{background:var(--dsw-alias-turn-trigger-bg-hover);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}}.aw-v2-trace-btn[aria-expanded=true]{background:var(--dsw-alias-turn-trigger-bg-hover);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}.aw-v2-alert{display:flex;align-items:baseline;gap:8px;min-width:0;padding-left:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}.aw-v2-alert[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}.aw-v2-alert-text{min-width:0;overflow-wrap:anywhere}.aw-link-btn{flex:none;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;text-decoration:underline;text-underline-offset:2px;cursor:pointer}@media (hover:hover){.aw-link-btn:hover{color:var(--dsw-alias-label-primary)}}.aw-tv-card{display:flex;flex-direction:column;min-width:0}.aw-tv-row{min-width:0}.aw-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.aw-tv-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.aw-tv-suffix{flex:none;margin-left:4px;white-space:nowrap;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums}.aw-tv-diff-stat{margin-left:10px;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);transform:translateY(.5px)}.aw-tv-row[aria-expanded=true] .aw-tv-diff-added{color:var(--dsw-alias-state-success-primary)}.aw-tv-row[aria-expanded=true] .aw-tv-diff-removed{color:var(--dsw-alias-state-error-primary)}@media (hover:hover){.aw-tv-row:hover .aw-tv-diff-added{color:var(--dsw-alias-state-success-primary)}.aw-tv-row:hover .aw-tv-diff-removed{color:var(--dsw-alias-state-error-primary)}}.aw-tv-error{color:var(--dsw-alias-state-error-primary)}.aw-tv-stopped{color:var(--dsw-alias-state-warn-label)}.aw-tv-exit{flex:none;margin-left:8px;gap:5px}.aw-tv-err-badge{flex:0 1 auto;min-width:0;max-width:min(45%,300px);margin-left:8px;gap:5px}.aw-tv-err-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.aw-tv-exit-dot{flex:none;width:4px;height:4px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.aw-tv-tag{flex:none;margin-left:6px}.aw-tv-body{display:flex;flex-direction:column;min-width:0}.aw-tv-block{margin:4px 0 4px 4px}.aw-tv-panel{display:flex;flex-direction:column;gap:8px;max-height:320px;margin:4px 0 4px 4px;padding:10px 12px;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.aw-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.aw-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.aw-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}.aw-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.aw-tv-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}.aw-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.aw-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}.aw-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}.aw-tv-prose{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);min-width:0}.aw-tv-files{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 4px 4px}.aw-tv-file{display:inline-flex;min-width:0;align-items:center;gap:4px;max-width:100%;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media (hover:hover){.aw-tv-file:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}.aw-wait{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%;color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.aw-wait-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:calc(16px + var(--dsh-content-font-delta,0px));height:calc(16px + var(--dsh-content-font-delta,0px));color:inherit}.aw-wait-icon>svg{width:calc(14px + var(--dsh-content-font-delta,0px));height:calc(14px + var(--dsh-content-font-delta,0px))}.aw-wait-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}.aw-wait-actions{display:inline-flex;flex:none;align-items:center;gap:6px;margin-left:2px}.aw-wait-btn{display:inline-flex;align-items:center;padding:1px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}.aw-wait-btn:disabled{opacity:.5;cursor:default}@media (hover:hover){.aw-wait-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}.aw-acp-permission-guard{display:none!important}[data-acp-permission-hidden-row] [data-slot="conversation.input.permission"]{display:none!important}[data-acp-permission-hidden-row] [data-acp-perm-wrap-empty]{display:none}@media (max-width:720px){.aw-q-head{padding:12px 12px 0 18px}.aw-q-title-wrap,.aw-q-desc{margin-inline:18px}.aw-q-options{padding:4px 8px}.aw-q-title{font-size:15px;line-height:21px}.aw-q-option,.aw-q-custom-row{padding:8px 6px}.aw-q-footer{padding:0 12px}}@media (prefers-reduced-motion:reduce){.aw-sel-c,.aw-textarea,.aw-icon-btn,.aw-q-option-row,.aw-q-check::before,.aw-q-custom-row,.aw-q-block,.aw-permit-toggle,.aw-permit-chevron,.aw-bg-toggle-chev,.aw-bg-chev,.aw-sp-btn,.aw-sp-tree-toggle,.aw-hdr-action-btn,.aw-prov,.aw-chip,.aw-model-row,.aw-quota-fill,.aw-template,.aw-tb-btn,.aw-tb-chev,.aw-ctx-fill,.aw-v2-trace-btn{transition:none}}` },
+      'client.css': { text: () => `.acpw{box-sizing:border-box;min-width:0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+[data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta){align-items:flex-start;height:auto;padding:4px 0}
+[data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta)>[data-row-part=icon]{height:20px}
+.aw-page{container-type:inline-size;display:flex;flex-direction:column;height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--dsw-alias-bg-base)}
+.aw-page-inner{display:flex;flex-direction:column;gap:20px;width:100%;max-width:calc(960px + 2 * clamp(24px,4vw,48px));margin:0 auto;padding:28px clamp(24px,4vw,48px) 48px}
+[data-platform=darwin] .aw-page-inner{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
+@media (max-width:768px){.aw-page-inner,[data-platform=darwin] .aw-page-inner{padding:8px 16px calc(36px + env(safe-area-inset-bottom,0px));gap:14px}}
+.aw-empty{padding:24px 12px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12px}
+/* The host meter is a dock sibling, not a slot entry. Leave an open native details panel anchored until it closes. */[data-composer-dock]:has(.aw-ctx-root)>span[style*="--dsh-context-"]:not(:has(button[aria-expanded=true])),[data-composer-dock]:has(>span[style*="--dsh-context-"] button[aria-expanded=true]) .aw-ctx-root{display:none}
+.aw-acp-permission-guard{display:none!important}
+[data-acp-permission-hidden-row] [data-slot="conversation.input.permission"]{display:none!important}
+[data-acp-permission-hidden-row] [data-acp-perm-wrap-empty]{display:none}` },
     },
   }),
 })
