@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const {
       HoverCard, Menu, Toast, Tooltip, writeClipboard,
       IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
-      IconCloseOutlineRegular, IconCompareSplitOutlineRegular,
+      IconCompareSplitOutlineRegular,
       IconCopyOutlineRegular, IconEyeOutlineRegular,
       IconPanelLeftOutlineRegular, IconPinFillRegular, IconPinOutlineRegular,
       IconPlusOutlineRegular, IconRemoteConnectionOutlineRegular, IconStopFillRegular,
@@ -15,11 +15,8 @@ window.__ModuleLoader__.load({
       IconTreeCornerRegular, IconWarningTriangleOutlineRegular,
     } = primitives
     const MoreIcon = primitives.IconEllipsisOutlineRegular || null
-    const DisclosureRow = primitives.DisclosureRow || null
     const ReferenceChip = primitives.ReferenceChip || null
-    const TextShimmer = primitives.TextShimmer || null
     const LinkIcon = primitives.IconLinkOutlineRegular || null
-    const SendIcon = primitives.IconSendOutlineRegular || null
     const HERDR_REF_SOURCE = 'herdr-terminal'
     const HERDR_MENTION_RE = /@\[([^\]]*)\]\(herdr-terminal:([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?)\)/g
 
@@ -48,8 +45,6 @@ window.__ModuleLoader__.load({
       split: 'Split view',
       openInSplit: 'Open in split view',
       liveTerminals: 'Active terminals',
-      finishedTerminals: 'Finished terminals',
-      copied: 'Copied',
       keep: 'Keep',
       enableKeep: 'Keep across restarts',
       disableKeep: 'Stop keeping',
@@ -60,20 +55,12 @@ window.__ModuleLoader__.load({
       copyFailed: 'Could not copy to clipboard',
       dockRight: 'Open in right sidebar',
       peek: 'Peek',
-      openFullStage: 'Open full stage',
       endTerminal: 'End terminal',
-      terminalEnded: 'Terminal ended',
       more: 'More',
       close: 'Close',
-      launch: 'Start',
-      add: 'Add',
-      connect: 'Connect',
-      remove: 'Remove',
       retry: 'Retry',
-      loading: 'Loading…',
       loadingTerminal: 'Loading terminal…',
       chunkLoadFailed: 'Failed to load terminal view',
-      noTerminalSelected: 'Select a terminal from the sidebar.',
       bridgeReconnecting: 'Reconnecting to Herdr bridge…',
       startCore: 'Start herdr-core',
       coreStarted: 'herdr-core started',
@@ -85,11 +72,7 @@ window.__ModuleLoader__.load({
       badgeAttention: '{n} need attention',
       moreChildren: '+{n} more subagents',
       lessChildren: 'Collapse subagents',
-      interrupt: 'Stop',
-      send: 'Send',
       actionFailed: 'Herdr action failed',
-      attentionPrompt: '{name} needs attention',
-      donePrompt: '{name} finished',
       status_working: 'Working',
       status_blocked: 'Blocked',
       status_done: 'Done',
@@ -100,32 +83,10 @@ window.__ModuleLoader__.load({
       citeInChat: 'Cite in chat',
       citedInChat: 'Inserted terminal reference in chat',
       citedCopied: 'Copied terminal reference to clipboard',
-      mentionGroup: 'Herdr terminals',
       bindSession: 'Bind to current chat',
       unbindSession: 'Unbind from chat',
       sessionBound: 'Bound terminal to current chat',
       sessionUnbound: 'Unbound terminal from chat',
-      sessionPanelEmpty: 'No terminals linked to this session.',
-      newBoundShell: 'New terminal for chat',
-      sessionPanelOfflineOpen: 'Herdr offline · Open to reconnect',
-      sectionBound: 'Linked',
-      sectionNearby: 'Workspace',
-      tvTitle: 'Herdr',
-      tv_run: 'Start terminal',
-      tv_read: 'Read screen',
-      tv_list: 'List terminals',
-      tv_send: 'Send text',
-      tv_keys: 'Send keys',
-      tv_interrupt: 'Interrupt',
-      tv_wait: 'Wait for output',
-      tv_label: 'Update labels',
-      tv_keep: 'Update retention',
-      tv_kill: 'End terminal',
-      tvLocal: 'Local',
-      tvCount: 'Terminals: {n}',
-      tvOk: 'Succeeded',
-      tvError: 'Error',
-      tvStopped: 'Stopped',
     }
 
     const ZH = {
@@ -143,8 +104,6 @@ window.__ModuleLoader__.load({
       split: '分屏视图',
       openInSplit: '在分屏中打开',
       liveTerminals: '运行中终端',
-      finishedTerminals: '已结束终端',
-      copied: '已复制',
       keep: '持久化',
       enableKeep: '开启重启保留',
       disableKeep: '关闭重启保留',
@@ -155,20 +114,12 @@ window.__ModuleLoader__.load({
       copyFailed: '复制失败',
       dockRight: '在右侧栏打开',
       peek: '浮窗偷看',
-      openFullStage: '在主区打开',
       endTerminal: '结束终端',
-      terminalEnded: '已结束终端',
       more: '更多',
       close: '关闭',
-      launch: '启动',
-      add: '添加',
-      connect: '连接',
-      remove: '移除',
       retry: '重试',
-      loading: '加载中…',
       loadingTerminal: '正在加载终端…',
       chunkLoadFailed: '终端视图加载失败',
-      noTerminalSelected: '请从左侧栏选择一个终端。',
       bridgeReconnecting: '正在重连 Herdr 桥接服务…',
       startCore: '启动 herdr-core',
       coreStarted: '已启动 herdr-core',
@@ -180,11 +131,7 @@ window.__ModuleLoader__.load({
       badgeAttention: '{n} 个终端待处理',
       moreChildren: '展开其余 {n} 个子代理',
       lessChildren: '收起子代理',
-      interrupt: '中断',
-      send: '发送',
       actionFailed: '操作失败',
-      attentionPrompt: '{name} 等待处理',
-      donePrompt: '{name} 已完成',
       status_working: '运行中',
       status_blocked: '待处理',
       status_done: '已完成',
@@ -195,32 +142,10 @@ window.__ModuleLoader__.load({
       citeInChat: '引用到对话',
       citedInChat: '已将终端引用插入对话输入框',
       citedCopied: '已复制终端引用到剪贴板',
-      mentionGroup: 'Herdr 终端',
       bindSession: '关联到当前会话',
       unbindSession: '取消会话关联',
       sessionBound: '已关联到当前会话',
       sessionUnbound: '已取消会话关联',
-      sessionPanelEmpty: '当前会话暂无关联终端。',
-      newBoundShell: '为当前会话新建终端',
-      sessionPanelOfflineOpen: 'Herdr 已断开 · 点击打开',
-      sectionBound: '已关联',
-      sectionNearby: '同目录',
-      tvTitle: 'Herdr',
-      tv_run: '启动终端',
-      tv_read: '读取屏幕',
-      tv_list: '列出终端',
-      tv_send: '发送文本',
-      tv_keys: '发送按键',
-      tv_interrupt: '中断命令',
-      tv_wait: '等待输出',
-      tv_label: '更新标签',
-      tv_keep: '更新保留设置',
-      tv_kill: '结束终端',
-      tvLocal: '本机',
-      tvCount: '{n} 个终端',
-      tvOk: '成功',
-      tvError: '出错',
-      tvStopped: '已停止',
     }
 
     function fmt(str, vars) {
@@ -1643,7 +1568,7 @@ window.__ModuleLoader__.load({
                   useIsDark,
                   useTerminalTheme,
                   useWorkspacesList,
-                  helpers: { shortPath, normalizePath, addrFromRun, terminalTitle, statusWord, statusDetail, statusDotClass, resolveDefaultCwd, resolveRightTabAddr, HerdrGlyph },
+                  helpers: { shortPath, normalizePath, addrFromRun, terminalTitle, statusWord, statusDetail, statusDotClass, resolveDefaultCwd, resolveRightTabAddr, terminalCandidatePaths, pathBelongsToRoot, HerdrGlyph },
                 })
               }
               if (alive) setViews(stageViewsCache)
@@ -2103,15 +2028,16 @@ window.__ModuleLoader__.load({
             }))
         }
 
-        function StageContent({ view, ...props }) {
+        function StageContent({ view, silent = false, ...props }) {
           const t = useT()
           const { views, error, retry } = useStageViews()
           if (error) {
+            if (silent) return null
             return h('div', { className: 'hrd-loading hrd-loading-err', role: 'alert' },
               h('span', null, `${t('chunkLoadFailed')}: ${error}`),
               h('button', { type: 'button', className: 'hrd-retry-btn', onClick: retry }, t('retry')))
           }
-          if (!views) return h('div', { className: 'hrd-loading' }, t('loadingTerminal'))
+          if (!views) return silent ? null : h('div', { className: 'hrd-loading' }, t('loadingTerminal'))
           return h(views[view], props)
         }
 
@@ -2149,9 +2075,6 @@ window.__ModuleLoader__.load({
             unseenAttention: s.unseenAttention,
           }))
           const isActivePanel = usePanelActive()
-          const needsStageViews = Boolean(snap.peekAddr || snap.modal)
-          React.useEffect(() => (needsStageViews ? store.retainConnection() : undefined), [needsStageViews])
-          const { views, error, retry } = useStageViews(needsStageViews)
           const rawAlertItem = !isActivePanel && !snap.peekAddr ? snap.unseenAttention[0] ?? null : null
           const handledByNoticeDock = typeof window !== 'undefined'
             && window[Symbol.for('dsh-plugins.notice-dock.v1')]?.handlesHerdr === true
@@ -2159,50 +2082,15 @@ window.__ModuleLoader__.load({
             ? null
             : rawAlertItem
           const extraAlertCount = Math.max(0, snap.unseenAttention.length - 1)
-          const hasAlert = Boolean(alertItem)
-          const [alertRight, setAlertRight] = React.useState(16)
-          React.useEffect(() => {
-            if (!hasAlert || typeof window === 'undefined') return undefined
-            const sync = () => {
-              const rc = window.innerWidth > 768 ? document.querySelector('[data-rightbar-col]') : null
-              const w = rc && !rc.parentElement?.hasAttribute('data-rightbar-fullscreen') ? Math.round(rc.getBoundingClientRect().width) : 0
-              setAlertRight(w > 0 && w < window.innerWidth - 180 ? w + 16 : 16)
-            }
-            sync()
-            const frame = document.querySelector('[data-rightbar-col]')?.parentElement
-            const mo = frame && typeof MutationObserver !== 'undefined' ? new MutationObserver(sync) : null
-            mo?.observe(frame, { attributes: true, attributeFilter: ['data-rightbar-collapsed', 'data-rightbar-fullscreen', 'style'] })
-            window.addEventListener('resize', sync)
-            return () => { mo?.disconnect(); window.removeEventListener('resize', sync) }
-          }, [hasAlert])
-
+          const needsStageViews = Boolean(snap.peekAddr || snap.modal)
+          React.useEffect(() => (needsStageViews ? store.retainConnection() : undefined), [needsStageViews])
+          const { views, error, retry } = useStageViews(needsStageViews || Boolean(alertItem))
           const closeOverlay = () => {
             if (snap.peekAddr) store.openPeek(null)
             if (snap.modal) store.openModal(null)
           }
-
-          const pillNode = alertItem
-            ? h('div', {
-              className: 'hrd-alert-wrap',
-              style: alertRight > 16 ? { right: `${alertRight}px`, maxWidth: `calc(100vw - ${alertRight + 16}px)` } : undefined,
-            },
-              h('button', {
-                type: 'button',
-                className: `hrd-alert-pill${alertItem.word === 'blocked' || alertItem.word === 'error' ? ' hrd-alert-warn' : ''}`,
-                onClick: () => store.openPeek(alertItem.addr),
-              },
-              h('span', { className: statusDotClass(alertItem.word) }),
-              h('span', { className: 'hrd-alert-text' }, alertItem.word === 'done'
-                ? t('donePrompt', { name: alertItem.name })
-                : t('attentionPrompt', { name: alertItem.name })),
-              extraAlertCount > 0 ? h('span', { className: 'hrd-alert-more' }, `+${extraAlertCount}`) : null,
-              h('span', { className: 'hrd-alert-cta' }, t('peek'))),
-              h('button', {
-                type: 'button',
-                className: 'hrd-alert-dismiss',
-                'aria-label': t('close'),
-                onClick: () => store.markSeen(alertItem.addr),
-              }, h(IconCloseOutlineRegular, { size: 13 })))
+          const pillNode = alertItem && views
+            ? h(views.AttentionBanner, { alertItem, extraAlertCount })
             : null
 
           const peekNode = snap.peekAddr && views
@@ -2252,71 +2140,8 @@ window.__ModuleLoader__.load({
           }, `@${label}`)
         }
 
-        function HerdrToolRow({ phase, block, useDisclosure }) {
-          const t = useT()
-          const useReadDisclosure = typeof useDisclosure === 'function' ? useDisclosure : () => ({ expanded: false, toggle: () => {} })
-          const disc = useReadDisclosure()
-          const settled = phase === 'result' && block && 'kind' in block
-          const call = settled ? block.call : block
-          let args = {}
-          try {
-            const p = JSON.parse(call?.argsRaw ?? '{}')
-            if (p && typeof p === 'object' && !Array.isArray(p)) args = p
-          } catch {}
-          const rawText = settled && Array.isArray(block.content)
-            ? block.content.filter(i => i.type === 'text').map(i => i.text).join('\n')
-            : ''
-          let payload = null
-          if (rawText) { try { payload = JSON.parse(rawText) } catch {} }
-          const action = typeof args.action === 'string' ? args.action : (payload?.action || '')
-          const st = phase === 'preparing' ? 'preparing'
-            : !settled ? 'running'
-              : block.error?.code === 'interrupted' ? 'stopped'
-                : (block.isError || payload?.ok === false) ? 'error' : 'ok'
-          const addr = typeof payload?.terminal === 'string' && payload.terminal
-            ? payload.terminal
-            : (typeof args.terminal === 'string' ? args.terminal : '')
-          const live = useSnap(s => s.terminalsByAddr.get(addr))
-          const rows = payload?.terminals
-          const first = Array.isArray(rows) ? rows[0] : null
-          const target = first || payload
-          const name = target?.name || target?.title || first?.foreground || payload?.result?.name || payload?.result?.title || args.name || terminalTitle(live) || first?.address || addr
-          const machine = target?.machine ?? args.machine ?? live?.machine
-          const cwd = target?.cwd || args.cwd || live?.foreground?.cwd || live?.cwd
-          const result = st === 'error' ? (payload?.error?.message || payload?.error || rawText.split('\n')[0] || t('tvError'))
-            : st === 'stopped' ? t('tvStopped')
-              : Array.isArray(rows) ? t('tvCount', { n: rows.length })
-                : payload?.state === 'finished' ? t('finished') : st === 'ok' ? t('tvOk') : ''
-          const summary = [action && t(`tv_${action}`), result, name, machine === '' ? t('tvLocal') : machine, shortPath(cwd)]
-            .filter(Boolean).join(' · ')
-          const expandable = st !== 'preparing' && Boolean(rawText || Object.keys(args).length)
-          const open = disc.expanded && expandable
-          const bodyNode = open
-            ? h(StageContent, { view: 'ToolDetails', summary, addr, args, payload, rawText })
-            : null
-
-          if (!DisclosureRow) {
-            return h('div', { className: 'hrd-tv', 'data-state': st },
-              h('span', null, `${t('tvTitle')}${summary ? ` · ${summary}` : ''}`),
-              bodyNode)
-          }
-          const sumEl = TextShimmer ? h(TextShimmer, null, summary) : summary
-          return h('div', { className: 'hrd-tv', 'data-state': st },
-            h(DisclosureRow, {
-              icon: h(HerdrGlyph, { size: 16 }),
-              title: t('tvTitle'),
-              running: st === 'preparing' || st === 'running',
-              open,
-              expandable,
-              expandOnRowClick: true,
-              keepContentWhenOpen: true,
-              onToggle: disc.toggle,
-              collapsedContent: st === 'preparing' || !summary
-                ? null
-                : h(React.Fragment, null,
-                  h('span', { className: 'hrd-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-                  h('span', { className: `hrd-tv-sum${st === 'error' ? ' is-err' : ''}` }, sumEl)),
-            }, bodyNode))
+        function HerdrToolRow(props) {
+          return h(StageContent, { view: 'HerdrToolRow', silent: true, ...props })
         }
 
         function SessionPanelActions({ sessionId }) {
@@ -2337,13 +2162,7 @@ window.__ModuleLoader__.load({
         }
 
         function SessionPanelSection({ sessionId, useProjection, inputActions }) {
-          const t = useT()
-          const snap = useSnap(s => ({
-            liveTerminals: s.liveTerminals,
-            isReady: s.isReady,
-            bridgeStatus: s.bridgeStatus,
-            coreStatus: s.coreStatus,
-          }))
+          const coreStatus = useSnap(s => s.coreStatus)
           const useReadProjection = typeof useProjection === 'function' ? useProjection : () => ''
           const cwd = useReadProjection('workingDirectory')
           React.useEffect(() => {
@@ -2353,103 +2172,8 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             store.probeIfIdle()
           }, [sessionId])
-
-          if (snap.coreStatus !== 'ready') return null
-
-          const bound = []
-          const nearby = []
-          const normCwd = normalizePath(cwd || '')
-          for (const term of snap.liveTerminals) {
-            if (sessionId && term.labels?.['dsh.session'] === sessionId) {
-              bound.push(term)
-            } else if (normCwd && !term.machine && terminalCandidatePaths(term).some(c => pathBelongsToRoot(c, normCwd))) {
-              nearby.push(term)
-            }
-          }
-
-          const canLaunch = snap.isReady || snap.bridgeStatus === 'idle' || snap.bridgeStatus === 'connecting'
-
-          const startBound = () => {
-            if (!canLaunch) { store.openInStage(null); return }
-            const params = {
-              ...(normCwd ? { cwd: normCwd } : {}),
-              ...(sessionId ? { labels: { 'dsh.session': sessionId } } : {}),
-            }
-            store.rpc('terminal.run', params).then(res => {
-              const addr = addrFromRun(res)
-              if (addr) store.dockInRightSidebar(addr)
-            }, e => store.toast(e?.message || t('actionFailed'), 'error'))
-          }
-
-          const renderItem = (term, isBound) => {
-            const word = statusWord(term)
-            return h('div', { key: term.addr, 'data-session-panel-row': '', 'data-hrd-row': 'item' },
-              h('button', {
-                type: 'button',
-                'data-row-part': 'body',
-                onClick: () => store.dockInRightSidebar(term.addr),
-              },
-              h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
-                word ? h('span', { className: statusDotClass(word) }) : h(HerdrGlyph, { size: 14 })),
-              term.machine
-                ? h('span', { 'data-row-part': 'lines' },
-                  h('span', { 'data-row-part': 'content' }, terminalTitle(term)),
-                  h('span', { 'data-row-part': 'detail' }, term.machine))
-                : h('span', { 'data-row-part': 'content' }, terminalTitle(term))),
-              h('span', { 'data-row-part': 'trailing', className: 'hrd-sp-acts' },
-                h(Tooltip, { label: t('citeInChat'), portal: true },
-                  h('button', {
-                    type: 'button',
-                    className: 'hrd-sb-act',
-                    'aria-label': t('citeInChat'),
-                    onClick: e => { e.stopPropagation(); store.citeTerminal(term.addr) },
-                  }, LinkIcon ? h(LinkIcon, { size: 13 }) : (SendIcon ? h(SendIcon, { size: 13 }) : '@'))),
-                h(Tooltip, { label: t('peek'), portal: true },
-                  h('button', {
-                    type: 'button',
-                    className: 'hrd-sb-act',
-                    'aria-label': t('peek'),
-                    onClick: e => { e.stopPropagation(); store.openPeek(term.addr) },
-                  }, h(IconEyeOutlineRegular, { size: 13 }))),
-                sessionId
-                  ? h(Tooltip, { label: isBound ? t('unbindSession') : t('bindSession'), portal: true },
-                    h('button', {
-                      type: 'button',
-                      className: 'hrd-sb-act',
-                      'aria-label': isBound ? t('unbindSession') : t('bindSession'),
-                      onClick: e => { e.stopPropagation(); void store.toggleBindSession(term.addr, sessionId) },
-                    }, h(isBound ? IconPinFillRegular : IconPinOutlineRegular, { size: 13 })))
-                  : null))
-          }
-
-          return h('div', { className: 'hrd-sp' },
-            bound.length > 0
-              ? h('div', { className: 'hrd-sp-group' },
-                nearby.length > 0 ? h('div', { className: 'hrd-sp-sub' }, t('sectionBound')) : null,
-                ...bound.map(term => renderItem(term, true)))
-              : null,
-            nearby.length > 0
-              ? h('div', { className: 'hrd-sp-group' },
-                h('div', { className: 'hrd-sp-sub' }, t('sectionNearby')),
-                ...nearby.map(term => renderItem(term, false)))
-              : null,
-            bound.length === 0 && nearby.length === 0
-              ? h('div', { className: 'hrd-sp-empty' }, t('sessionPanelEmpty'))
-              : null,
-            h('div', {
-              'data-session-panel-row': '',
-              'data-hrd-row': 'action',
-              className: canLaunch ? 'hrd-sp-act-row' : 'hrd-sp-act-row hrd-sp-act-offline',
-            },
-            h('button', {
-              type: 'button',
-              'data-row-part': 'body',
-              onClick: startBound,
-            },
-            h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
-              canLaunch ? h(IconPlusOutlineRegular, { size: 14 }) : h(IconWarningTriangleOutlineRegular, { size: 14 })),
-            h('span', { 'data-row-part': 'content' },
-              canLaunch ? t('newBoundShell') : t('sessionPanelOfflineOpen')))))
+          if (coreStatus !== 'ready') return null
+          return h(StageContent, { view: 'SessionPanelSection', silent: true, sessionId, cwd })
         }
 
         const regSlot = (name, opts, comp) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, comp))
@@ -2683,7 +2407,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.hrd-dot{display:inline-block;width:7px;height:7px;border-radius:999px;corner-shape:round;flex:none}.hrd-dot-working{background:var(--dsw-alias-state-business-primary);animation:hrd-pulse 1.6s ease-in-out infinite}.hrd-dot-warn{background:var(--dsw-alias-state-warn-primary)}.hrd-dot-done{background:var(--dsw-alias-state-success-primary)}.hrd-dot-idle{background:var(--dsw-alias-state-idle-primary)}.hrd-dot-muted{background:var(--dsw-alias-label-dimmed)}.hrd-flip-x{transform:scaleX(-1)}@keyframes hrd-pulse{0%,100%{opacity:1}50%{opacity:.4}}.hrd-badge,.hrd-quick-btn,.hrd-sb-tree,.hrd-sb-icon,.hrd-sb-act,.hrd-alert-dismiss{display:inline-flex;align-items:center;justify-content:center}.hrd-badge{min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}.hrd-badge-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}.hrd-quick-menu,.hrd-sb-sec-count,.hrd-sb-tree,.hrd-sb-icon,.hrd-sb-resting,.hrd-sb-actions,.hrd-mi-sub,.hrd-alert-more,.hrd-alert-cta,.hrd-alert-dismiss,.hrd-sp-acts{flex:none}.hrd-quick-btn{width:38px;height:38px;padding:0;box-sizing:border-box;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);cursor:pointer;flex:none;transition:background-color var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn{background:var(--dsw-specific-sidebar-glass-fill)}[data-sidebar-scrollport]:has(.hrd-sb-section){grid-template-rows:8px max-content max-content max-content}.hrd-sb-section,.hrd-sb-sec-body,.hrd-ws-rows,.hrd-hover,.hrd-sp,.hrd-sp-group{display:flex;flex-direction:column}.hrd-sb-section,.hrd-tv,.hrd-sp,.hrd-sp-group{min-width:0}.hrd-sb-section{grid-column:2;grid-row:3;gap:2px;margin:0 0 8px}.hrd-sb-sec-hdr{display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 8px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));box-sizing:border-box;border:0;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;border-radius:var(--dsw-radius-md);background:0 0;background-clip:padding-box;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-weight:500;cursor:pointer;text-align:left;user-select:none}.hrd-quick-btn:focus-visible,.hrd-sb-sec-hdr:focus-visible,.hrd-sb-main:focus-visible,.hrd-sb-act:focus-visible,.hrd-sb-more:focus-visible,.hrd-retry-btn:focus-visible,.hrd-alert-pill:focus-visible,.hrd-alert-dismiss:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-quick-btn:focus-visible{outline-offset:-2px}.hrd-sb-sec-hdr:focus-visible,.hrd-sb-main:focus-visible,.hrd-sb-more:focus-visible{outline-offset:-1px}.hrd-sb-sec-title,.hrd-sb-subhdr-title,.hrd-sb-label,.hrd-sb-machine,.hrd-mi-main,.hrd-mi-sub,.hrd-rt-title-text,.hrd-alert-text,.hrd-sp-progress{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-sb-sec-title,.hrd-sb-subhdr-title,.hrd-sb-label,.hrd-mi-main,.hrd-rt-title-text,.hrd-sp-progress{min-width:0}.hrd-sb-sec-title,.hrd-sb-label{flex:1 1 auto}.hrd-sb-sec-count,.hrd-alert-more,.hrd-sp-progress{font-variant-numeric:tabular-nums}.hrd-sb-sec-count,.hrd-sb-subhdr,.hrd-mi-sub,.hrd-alert-more{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary)}.hrd-sb-subhdr{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px var(--dsh-sidebar-row-padding,12px) 2px;font-weight:500}.hrd-sb-sec-body,.hrd-ws-rows{gap:1px}.hrd-sb-row{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);height:32px;padding:0 8px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px) + var(--dsh-workspace-indent,0px) + calc(var(--hrd-depth,0) * 14px));border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;border-radius:var(--dsw-radius-md);background-clip:padding-box;color:var(--dsw-alias-label-primary);box-sizing:border-box;user-select:none}.hrd-sb-row-active{background-color:var(--dsw-specific-sidebar-nav-item-active)}.hrd-sb-main{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);flex:1 1 auto;min-width:0;height:32px;padding:0;border:0;background:0 0;color:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;cursor:pointer}.hrd-sb-tree{width:12px;color:var(--dsw-alias-label-dimmed)}.hrd-sb-icon{width:16px;height:20px;color:var(--dsw-alias-label-tertiary)}.hrd-sb-resting{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-tertiary)}.hrd-sb-machine{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-dimmed);max-width:64px}.hrd-sb-actions,.hrd-sp-acts{display:inline-flex;align-items:center;gap:2px;flex:none}.hrd-sb-act{width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);cursor:pointer}.hrd-sb-more{display:block;width:100%;padding:3px 12px 3px calc(var(--dsh-sidebar-row-padding,12px) + var(--dsh-workspace-indent,0px) + 22px);box-sizing:border-box;border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11);text-align:left;cursor:pointer}.hrd-mi-row{display:inline-flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0}.hrd-mi-sub{margin-left:auto;max-width:140px}.hrd-hover{gap:2px;max-width:260px}.hrd-hover-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-hovercard-label-primary)}.hrd-hover-meta{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-hovercard-label-secondary)}.hrd-hover-detail{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-hovercard-label-primary);word-break:break-word}.hrd-hover-path{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-hovercard-label-tertiary);word-break:break-all}.hrd-loading{display:flex;align-items:center;justify-content:center;gap:10px;height:100%;padding:16px;box-sizing:border-box;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}.hrd-loading-err{flex-direction:column;color:var(--dsw-alias-state-error-primary)}.hrd-retry-btn{padding:4px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer}.hrd-alert-wrap{position:fixed;right:16px;bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:75;display:inline-flex;align-items:center;gap:2px;padding:4px 6px 4px 10px;box-sizing:border-box;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);pointer-events:auto;max-width:calc(100vw - 32px)}@media (max-width:768px){.hrd-alert-wrap{top:calc(52px + var(--dsh-frame-top-clearance,0px) + env(safe-area-inset-top,0px));bottom:auto}}.hrd-alert-pill{display:inline-flex;align-items:center;gap:8px;border:0;background:0 0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;padding:2px 4px;min-width:0}.hrd-alert-warn .hrd-alert-cta{color:var(--dsw-alias-state-warn-label)}.hrd-alert-text{max-width:220px}.hrd-alert-cta{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-state-business-primary)}.hrd-alert-dismiss{width:24px;height:24px;padding:0;border:0;border-radius:999px;corner-shape:round;background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer}.hrd-ref-chip{display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer}.hrd-tv-sep{display:inline-block;width:1px;height:10px;margin:0 6px;background:var(--dsw-alias-border-l2);vertical-align:middle}.hrd-tv-sum,.hrd-sp-progress,.hrd-sp-sub,.hrd-sp-empty{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}.hrd-tv-sum.is-err{color:var(--dsw-alias-state-error-primary)}.hrd-sp-progress-warn{color:var(--dsw-alias-state-warn-primary)}.hrd-sp-group+.hrd-sp-group{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}.hrd-sp-sub{padding:2px 6px}.hrd-sp-empty{padding:6px}.hrd-sp-act-row{color:var(--dsw-alias-label-secondary)}.hrd-sp-act-row [data-row-part=icon]{color:var(--dsw-alias-label-tertiary)}.hrd-sp-act-offline [data-row-part=icon]{color:var(--dsw-alias-state-warn-primary)}.hrd-sp [data-session-panel-row] [data-row-part=body]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px;border-radius:var(--dsw-radius-sm)}@media (hover:hover){.hrd-sb-actions,.hrd-sp-acts{display:none}.hrd-sb-row:hover .hrd-sb-actions,.hrd-sb-row:focus-within .hrd-sb-actions,.hrd-sb-row-open .hrd-sb-actions,[data-hrd-row=item]:hover .hrd-sp-acts,[data-hrd-row=item]:focus-within .hrd-sp-acts{display:inline-flex}.hrd-sb-row:hover .hrd-sb-resting,.hrd-sb-row:focus-within .hrd-sb-resting,.hrd-sb-row-open .hrd-sb-resting{display:none}.hrd-quick-btn:hover{background:var(--dsw-alias-button-floating-hover)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn:hover{background:var(--dsw-specific-sidebar-glass-hover)}.hrd-sb-row:hover,.hrd-sb-sec-hdr:hover,.hrd-sb-act:hover,.hrd-alert-dismiss:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-sp-act-row:hover{color:var(--dsw-alias-label-primary)}.hrd-sp-act-row:hover [data-row-part=icon]{color:var(--dsw-alias-label-secondary)}.hrd-sp-act-offline:hover [data-row-part=icon]{color:var(--dsw-alias-state-warn-primary)}}@media (pointer:coarse){.hrd-sb-act{width:32px;height:32px}}@media (prefers-reduced-motion:reduce){.hrd-dot-working{animation:none}.hrd-quick-btn{transition:none}}html[data-hrd-hidden] .hrd-dot-working{animation-play-state:paused}`,
+        text: () => `.hrd-dot{display:inline-block;width:7px;height:7px;border-radius:999px;corner-shape:round;flex:none}.hrd-dot-working{background:var(--dsw-alias-state-business-primary);animation:hrd-pulse 1.6s ease-in-out infinite}.hrd-dot-warn{background:var(--dsw-alias-state-warn-primary)}.hrd-dot-done{background:var(--dsw-alias-state-success-primary)}.hrd-dot-idle{background:var(--dsw-alias-state-idle-primary)}.hrd-dot-muted{background:var(--dsw-alias-label-dimmed)}.hrd-flip-x{transform:scaleX(-1)}@keyframes hrd-pulse{0%,100%{opacity:1}50%{opacity:.4}}.hrd-badge,.hrd-quick-btn,.hrd-sb-tree,.hrd-sb-icon,.hrd-sb-act,.hrd-alert-dismiss{display:inline-flex;align-items:center;justify-content:center}.hrd-badge{min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}.hrd-badge-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}.hrd-quick-menu,.hrd-sb-sec-count,.hrd-sb-tree,.hrd-sb-icon,.hrd-sb-resting,.hrd-sb-actions,.hrd-mi-sub,.hrd-alert-more,.hrd-alert-cta,.hrd-alert-dismiss,.hrd-sp-acts{flex:none}.hrd-quick-btn{width:38px;height:38px;padding:0;box-sizing:border-box;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);cursor:pointer;flex:none;transition:background-color var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn{background:var(--dsw-specific-sidebar-glass-fill)}[data-sidebar-scrollport]:has(.hrd-sb-section){grid-template-rows:8px max-content max-content max-content}.hrd-sb-section,.hrd-sb-sec-body,.hrd-ws-rows,.hrd-hover,.hrd-sp,.hrd-sp-group{display:flex;flex-direction:column}.hrd-sb-section,.hrd-tv,.hrd-sp,.hrd-sp-group{min-width:0}.hrd-sb-section{grid-column:2;grid-row:3;gap:2px;margin:0 0 8px}.hrd-sb-sec-hdr{display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 8px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));box-sizing:border-box;border:0;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;border-radius:var(--dsw-radius-md);background:0 0;background-clip:padding-box;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-weight:500;cursor:pointer;text-align:left;user-select:none}.hrd-quick-btn:focus-visible,.hrd-sb-sec-hdr:focus-visible,.hrd-sb-main:focus-visible,.hrd-sb-act:focus-visible,.hrd-sb-more:focus-visible,.hrd-retry-btn:focus-visible,.hrd-alert-pill:focus-visible,.hrd-alert-dismiss:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-quick-btn:focus-visible{outline-offset:-2px}.hrd-sb-sec-hdr:focus-visible,.hrd-sb-main:focus-visible,.hrd-sb-more:focus-visible{outline-offset:-1px}.hrd-sb-sec-title,.hrd-sb-subhdr-title,.hrd-sb-label,.hrd-sb-machine,.hrd-mi-main,.hrd-mi-sub,.hrd-rt-title-text,.hrd-alert-text,.hrd-sp-progress{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-sb-sec-title,.hrd-sb-subhdr-title,.hrd-sb-label,.hrd-mi-main,.hrd-rt-title-text,.hrd-sp-progress{min-width:0}.hrd-sb-sec-title,.hrd-sb-label{flex:1 1 auto}.hrd-sb-sec-count,.hrd-alert-more,.hrd-sp-progress{font-variant-numeric:tabular-nums}.hrd-sb-sec-count,.hrd-sb-subhdr,.hrd-mi-sub,.hrd-alert-more{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary)}.hrd-sb-subhdr{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px var(--dsh-sidebar-row-padding,12px) 2px;font-weight:500}.hrd-sb-sec-body,.hrd-ws-rows{gap:1px}.hrd-sb-row{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);height:32px;padding:0 8px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px) + var(--dsh-workspace-indent,0px) + calc(var(--hrd-depth,0) * 14px));border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;border-radius:var(--dsw-radius-md);background-clip:padding-box;color:var(--dsw-alias-label-primary);box-sizing:border-box;user-select:none}.hrd-sb-row-active{background-color:var(--dsw-specific-sidebar-nav-item-active)}.hrd-sb-main{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);flex:1 1 auto;min-width:0;height:32px;padding:0;border:0;background:0 0;color:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;cursor:pointer}.hrd-sb-tree{width:12px;color:var(--dsw-alias-label-dimmed)}.hrd-sb-icon{width:16px;height:20px;color:var(--dsw-alias-label-tertiary)}.hrd-sb-resting{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-label-tertiary)}.hrd-sb-machine{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-dimmed);max-width:64px}.hrd-sb-actions,.hrd-sp-acts{display:inline-flex;align-items:center;gap:2px;flex:none}.hrd-sb-act{width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);cursor:pointer}.hrd-sb-more{display:block;width:100%;padding:3px 12px 3px calc(var(--dsh-sidebar-row-padding,12px) + var(--dsh-workspace-indent,0px) + 22px);box-sizing:border-box;border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxxs-11);text-align:left;cursor:pointer}.hrd-mi-row{display:inline-flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0}.hrd-mi-sub{margin-left:auto;max-width:140px}.hrd-hover{gap:2px;max-width:260px}.hrd-hover-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-hovercard-label-primary)}.hrd-hover-meta{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-hovercard-label-secondary)}.hrd-hover-detail{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-hovercard-label-primary);word-break:break-word}.hrd-hover-path{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-hovercard-label-tertiary);word-break:break-all}.hrd-loading{display:flex;align-items:center;justify-content:center;gap:10px;height:100%;padding:16px;box-sizing:border-box;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}.hrd-loading-err{flex-direction:column;color:var(--dsw-alias-state-error-primary)}.hrd-retry-btn{padding:4px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer}.hrd-ref-chip{display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer}.hrd-sp-progress{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}.hrd-sp-progress-warn{color:var(--dsw-alias-state-warn-primary)}@media (hover:hover){.hrd-sb-actions{display:none}.hrd-sb-row:hover .hrd-sb-actions,.hrd-sb-row:focus-within .hrd-sb-actions,.hrd-sb-row-open .hrd-sb-actions{display:inline-flex}.hrd-sb-row:hover .hrd-sb-resting,.hrd-sb-row:focus-within .hrd-sb-resting,.hrd-sb-row-open .hrd-sb-resting{display:none}.hrd-quick-btn:hover{background:var(--dsw-alias-button-floating-hover)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn:hover{background:var(--dsw-specific-sidebar-glass-hover)}.hrd-sb-row:hover,.hrd-sb-sec-hdr:hover,.hrd-sb-act:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.hrd-sb-act:hover{color:var(--dsw-alias-label-primary)}}@media (pointer:coarse){.hrd-sb-act{width:32px;height:32px}}@media (prefers-reduced-motion:reduce){.hrd-dot-working{animation:none}.hrd-quick-btn{transition:none}}html[data-hrd-hidden] .hrd-dot-working{animation-play-state:paused}`,
       },
     },
   }),

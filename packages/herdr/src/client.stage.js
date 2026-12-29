@@ -8,17 +8,18 @@ window.__ModuleLoader__.load({
     const {
       Button, Input, Menu, Modal, SegmentedTabs, Switch, Tag, Tooltip, writeClipboard,
       IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular,
-      IconCompareSplitOutlineRegular, IconCopyOutlineRegular,
+      IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconEyeOutlineRegular,
       IconPanelLeftOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular,
       IconRefreshOutlineRegular, IconRemoteConnectionOutlineRegular, IconSendOutlineRegular,
       IconStopFillRegular, IconTrashOutlineRegular,
-      IconWifiOffOutlineRegular, IconWrapLinesOutlineRegular,
+      IconWarningTriangleOutlineRegular, IconWifiOffOutlineRegular, IconWrapLinesOutlineRegular,
     } = primitives
     const MoreIcon = primitives.IconEllipsisOutlineRegular || null
     const FolderIcon = primitives.IconFolderOpenOutlineRegular || null
     const LinkIcon = primitives.IconLinkOutlineRegular || null
+    const DisclosureRow = primitives.DisclosureRow || null
+    const TextShimmer = primitives.TextShimmer || null
     const isBehindModal = primitives.isBehindModal || null
-
     function readSelectedPlainText() {
       try {
         const sel = window.getSelection?.()
@@ -31,7 +32,6 @@ window.__ModuleLoader__.load({
         return ''
       }
     }
-
     let xtermPromise = null
     let xtermMod = null
     function loadXterm() {
@@ -47,7 +47,6 @@ window.__ModuleLoader__.load({
       }
       return xtermPromise
     }
-
     function useXtermModule(enabled) {
       const [mod, setMod] = React.useState(() => xtermMod)
       const [err, setErr] = React.useState(null)
@@ -66,7 +65,6 @@ window.__ModuleLoader__.load({
       }, [enabled, attempt])
       return { mod, err, retry: () => setAttempt(n => n + 1) }
     }
-
     function useMediaQuery(query) {
       const [matches, setMatches] = React.useState(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false))
       React.useEffect(() => {
@@ -82,18 +80,15 @@ window.__ModuleLoader__.load({
       }, [query])
       return matches
     }
-
     function statusTagTone(word) {
       if (word === 'blocked') return 'warning'
       if (word === 'error' || word === 'lost') return 'danger'
       if (word === 'working') return 'info'
       return 'outline'
     }
-
     function isTransientClose(reason) {
       return reason === 'bridge_disconnected' || reason === 'disconnected' || reason === 'reconnecting'
     }
-
     function formatFinishedSummary(term, t) {
       if (!term) return t('terminalFinishedBanner')
       const parts = [t('terminalFinishedBanner')]
@@ -102,7 +97,6 @@ window.__ModuleLoader__.load({
       else if (term.reason) parts.push(term.reason)
       return parts.join(' · ')
     }
-
     const MOBILE_KEYS = [
       { id: 'esc', label: 'Esc', keys: ['esc'] },
       { id: 'tab', label: 'Tab', keys: ['tab'] },
@@ -111,14 +105,12 @@ window.__ModuleLoader__.load({
       { id: 'down', label: '↓', keys: ['down'] },
       { id: 'enter', label: '↵', keys: ['enter'] },
     ]
-
     const PEEK_KEYS = [
       { id: 'esc', label: 'Esc', keys: ['esc'] },
       { id: 'tab', label: 'Tab', keys: ['tab'] },
       { id: 'ctrl+c', label: 'Ctrl+C', keys: ['ctrl+c'] },
       { id: 'enter', label: '↵', keys: ['enter'] },
     ]
-
     const STAGE_EN = {
       newShort: 'New',
       manageTitle: 'Herdr Terminals',
@@ -208,8 +200,16 @@ window.__ModuleLoader__.load({
       machineRemoved: 'Machine removed',
       noMachines: 'No remote SSH machines added.',
       noFinished: 'No finished terminals retained.',
+      finishedTerminals: 'Finished terminals', copied: 'Copied', openFullStage: 'Open full stage', terminalEnded: 'Terminal ended',
+      launch: 'Start', add: 'Add', connect: 'Connect', remove: 'Remove',
+      loading: 'Loading…', noTerminalSelected: 'Select a terminal from the sidebar.', interrupt: 'Stop', send: 'Send',
+      attentionPrompt: '{name} needs attention', donePrompt: '{name} finished', mentionGroup: 'Herdr terminals', sessionPanelEmpty: 'No terminals linked to this session.',
+      newBoundShell: 'New terminal for chat', sessionPanelOfflineOpen: 'Herdr offline · Open to reconnect', sectionBound: 'Linked', sectionNearby: 'Workspace',
+      tvTitle: 'Herdr', tv_run: 'Start terminal', tv_read: 'Read screen', tv_list: 'List terminals',
+      tv_send: 'Send text', tv_keys: 'Send keys', tv_interrupt: 'Interrupt', tv_wait: 'Wait for output',
+      tv_label: 'Update labels', tv_keep: 'Update retention', tv_kill: 'End terminal', tvLocal: 'Local',
+      tvCount: 'Terminals: {n}', tvOk: 'Succeeded', tvError: 'Error', tvStopped: 'Stopped',
     }
-
     const STAGE_ZH = {
       newShort: '新建',
       manageTitle: 'Herdr 终端',
@@ -299,8 +299,16 @@ window.__ModuleLoader__.load({
       machineRemoved: '已移除机器',
       noMachines: '暂未添加远程 SSH 机器。',
       noFinished: '暂无已结束终端记录。',
+      finishedTerminals: '已结束终端', copied: '已复制', openFullStage: '在主区打开', terminalEnded: '已结束终端',
+      launch: '启动', add: '添加', connect: '连接', remove: '移除',
+      loading: '加载中…', noTerminalSelected: '请从左侧栏选择一个终端。', interrupt: '中断', send: '发送',
+      attentionPrompt: '{name} 等待处理', donePrompt: '{name} 已完成', mentionGroup: 'Herdr 终端', sessionPanelEmpty: '当前会话暂无关联终端。',
+      newBoundShell: '为当前会话新建终端', sessionPanelOfflineOpen: 'Herdr 已断开 · 点击打开', sectionBound: '已关联', sectionNearby: '同目录',
+      tvTitle: 'Herdr', tv_run: '启动终端', tv_read: '读取屏幕', tv_list: '列出终端',
+      tv_send: '发送文本', tv_keys: '发送按键', tv_interrupt: '中断命令', tv_wait: '等待输出',
+      tv_label: '更新标签', tv_keep: '更新保留设置', tv_kill: '结束终端', tvLocal: '本机',
+      tvCount: '{n} 个终端', tvOk: '成功', tvError: '出错', tvStopped: '已停止',
     }
-
     function createStageViews({ store, useT: useBaseT, getLang, useIsDark, useTerminalTheme, useWorkspacesList, helpers }) {
       const useT = () => {
         const baseT = useBaseT()
@@ -332,13 +340,11 @@ window.__ModuleLoader__.load({
       h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2.5 }),
       h('path', { d: 'M7.5 9.5l3 2.5-3 2.5' }),
       h('path', { d: 'M12.5 14.5h4' })))
-
       const menuRowLabel = (main, sub) => (sub
         ? h('span', { className: 'hrd-mi-row' },
           h('span', { className: 'hrd-mi-main', title: main }, main),
           h('span', { className: 'hrd-mi-sub', title: sub }, sub))
         : main)
-
       const buildTerminalMenuItems = (snap, t, opts = {}) => {
         const items = []
         if (snap.liveTerminals.length > 0) {
@@ -372,14 +378,12 @@ window.__ModuleLoader__.load({
         }
         return items
       }
-
       function PlainTextReader({ terminalAddr, t }) {
         const [lines, setLines] = React.useState('')
         const [loading, setLoading] = React.useState(true)
         const [err, setErr] = React.useState('')
         const [copied, setCopied] = React.useState(false)
         const reqSeqRef = React.useRef(0)
-
         const refresh = React.useCallback(() => {
           if (!terminalAddr) return
           const seq = ++reqSeqRef.current
@@ -396,9 +400,7 @@ window.__ModuleLoader__.load({
             setLoading(false)
           })
         }, [terminalAddr])
-
         React.useEffect(() => { refresh() }, [refresh])
-
         const copyAll = () => {
           void writeClipboard(lines).then(ok => {
             if (ok === true) {
@@ -409,7 +411,6 @@ window.__ModuleLoader__.load({
             }
           }, () => store.toast(t('copyFailed'), 'error'))
         }
-
         return h('div', { className: 'hrd-reader' },
           h('div', { className: 'hrd-reader-bar' },
             h('span', { className: 'hrd-reader-hint' }, t('textModeHint')),
@@ -428,8 +429,6 @@ window.__ModuleLoader__.load({
                 h(Button, { size: 'sm', variant: 'outline', onClick: refresh }, t('retry')))
               : h('pre', { className: 'hrd-reader-pre' }, lines || t('emptyScreen')))
       }
-
-
       const drafts = new Map()
       const draftListeners = new Set()
       store.subscribe(() => {
@@ -454,7 +453,6 @@ window.__ModuleLoader__.load({
         const title = terminalTitle(term)
         return [term?.machine || t('localMachine'), title, title !== term?.addr && term?.addr].filter(Boolean).join(' · ')
       }
-
       function useCommandDraft(term, t) {
         const addr = term?.addr
         const snap = useSnap()
@@ -495,19 +493,16 @@ window.__ModuleLoader__.load({
         }
         return { draft, setDraft, sending, send, ready }
       }
-
       function MobileCommandDock({ term, t, onToast }) {
         const terminalAddr = term.addr
         const { draft, setDraft, sending, send: sendText, ready } = useCommandDraft(term, t)
         const [interrupting, setInterrupting] = React.useState(false)
-
         const sendKeys = keys => {
           if (!terminalAddr) return
           store.rpc('terminal.keys', { terminal: terminalAddr, keys }).catch(e => {
             onToast?.(e?.message || t('actionFailed'), 'error')
           })
         }
-
         const sendInterrupt = () => {
           if (!terminalAddr || interrupting) return
           setInterrupting(true)
@@ -519,7 +514,6 @@ window.__ModuleLoader__.load({
             onToast?.(e?.message || t('actionFailed'), 'error')
           })
         }
-
         return h('div', { className: 'hrd-mobile-dock' },
           h('div', { className: 'hrd-field-label hrd-review', role: 'status' }, t('sendingTo', { target: targetLabel(term, t) })),
           h('div', { className: 'hrd-key-strip', role: 'toolbar', 'aria-label': t('quickKeys') },
@@ -559,7 +553,6 @@ window.__ModuleLoader__.load({
               'aria-label': t('send'),
             }, h(IconSendOutlineRegular, { size: 15 }))))
       }
-
       function TerminalPane({
         terminalAddr,
         active,
@@ -582,7 +575,6 @@ window.__ModuleLoader__.load({
         const word = statusWord(term)
         const isFinished = term?.state === 'finished'
         const restartSeq = terminalAddr ? (snap.restartSeqByAddr?.[terminalAddr] || 0) : 0
-
         const [hadLiveAttach, setHadLiveAttach] = React.useState(false)
         const [sizeState, setSizeState] = React.useState(null)
         const [streamErr, setStreamErr] = React.useState('')
@@ -590,7 +582,6 @@ window.__ModuleLoader__.load({
         const [retryKey, setRetryKey] = React.useState(0)
         const [pickerOpen, setPickerOpen] = React.useState(false)
         const [removing, setRemoving] = React.useState(false)
-
         React.useEffect(() => {
           setHadLiveAttach(false)
           setStreamErr('')
@@ -598,24 +589,20 @@ window.__ModuleLoader__.load({
           setSizeState(null)
           setRemoving(false)
         }, [terminalAddr])
-
         React.useEffect(() => {
           if (snap.isReady) {
             setStreamErr(prev => (prev && /not ready|not connected|disconnected|changed during attach/i.test(prev) ? '' : prev))
             setClosedReason(prev => (isTransientClose(prev) ? null : prev))
           }
         }, [snap.isReady, snap.readyEpoch])
-
         React.useEffect(() => {
           if (restartSeq > 0) {
             setStreamErr('')
             setClosedReason(null)
           }
         }, [restartSeq])
-
         const needsXterm = Boolean(term && !textMode && (!isFinished || hadLiveAttach) && (snap.isReady || hadLiveAttach))
         const { mod, err: modErr, retry: retryMod } = useXtermModule(needsXterm)
-
         const removeThis = () => {
           if (!terminalAddr || removing) return
           setRemoving(true)
@@ -626,7 +613,6 @@ window.__ModuleLoader__.load({
             store.toast(e?.message || t('actionFailed'), 'error')
           })
         }
-
         const renderHeader = () => {
           if (!showPaneHeader) return null
           const titleLabel = terminalTitle(term) || terminalAddr
@@ -651,7 +637,6 @@ window.__ModuleLoader__.load({
               h(IconChevronDownOutlineRegular, { size: 12 })),
             })
             : h('span', { className: 'hrd-pane-title', title: titleLabel }, titleLabel)
-
           return h('div', { className: 'hrd-pane-bar' },
             h('span', { className: statusDotClass(word) }),
             titleNode,
@@ -678,7 +663,6 @@ window.__ModuleLoader__.load({
                   }, h(IconCloseOutlineRegular, { size: 14 })))
                 : null))
         }
-
         const renderOverlayStrip = () => {
           if (isFinished) {
             return h('div', { className: 'hrd-pane-strip', role: 'status' },
@@ -713,7 +697,6 @@ window.__ModuleLoader__.load({
           }
           return null
         }
-
         let body
         if (!term) {
           body = h('div', { className: 'hrd-empty-inline' }, t('terminalNotFound'))
@@ -775,13 +758,11 @@ window.__ModuleLoader__.load({
               },
             }))
         }
-
         return h('div', {
           className: `hrd-pane${active ? ' hrd-pane-active' : ''}`,
           onPointerDown: () => onFocusPane?.(terminalAddr),
         }, renderHeader(), body)
       }
-
       function HerdrStagePage() {
         const t = useT()
         const snap = useSnap()
@@ -794,7 +775,6 @@ window.__ModuleLoader__.load({
         const [switchMenuOpen, setSwitchMenuOpen] = React.useState(false)
         const [startingCore, setStartingCore] = React.useState(false)
         const stageRef = React.useRef(null)
-
         const liveTerminals = snap.liveTerminals
         const activeAddr = snap.activeAddr && snap.terminalsByAddr.has(snap.activeAddr)
           ? snap.activeAddr
@@ -811,7 +791,6 @@ window.__ModuleLoader__.load({
         const focusedFinished = focusedTerm?.state === 'finished'
         const focusedTextMode = Boolean(focusedAddr && textModeByAddr[focusedAddr])
         const focusedCwd = focusedTerm?.foreground?.cwd || focusedTerm?.cwd || ''
-
         const setPaneTextMode = (addr, nextVal) => {
           if (!addr) return
           setTextModeByAddr(prev => {
@@ -823,11 +802,9 @@ window.__ModuleLoader__.load({
             return next
           })
         }
-
         React.useEffect(() => {
           if (focusedAddr) store.markSeen(focusedAddr)
         }, [focusedAddr, word])
-
         React.useEffect(() => {
           if (typeof window === 'undefined') return undefined
           const onStageKeyDown = e => {
@@ -869,7 +846,6 @@ window.__ModuleLoader__.load({
           window.addEventListener('keydown', onStageKeyDown)
           return () => window.removeEventListener('keydown', onStageKeyDown)
         }, [focusedTerm, liveTerminals, activeAddr])
-
         const copyAttach = () => {
           if (!focusedAddr) return
           const cmd = `hc attach ${focusedAddr}`
@@ -878,7 +854,6 @@ window.__ModuleLoader__.load({
             () => store.toast(t('copyFailed'), 'error'),
           )
         }
-
         const copyCwd = () => {
           if (!focusedCwd) return
           void writeClipboard(focusedCwd).then(
@@ -886,7 +861,6 @@ window.__ModuleLoader__.load({
             () => store.toast(t('copyFailed'), 'error'),
           )
         }
-
         const toggleKeep = () => {
           if (!focusedTerm || focusedFinished) return
           const nextKeep = !focusedTerm.keep
@@ -894,7 +868,6 @@ window.__ModuleLoader__.load({
             store.toast(nextKeep ? t('keepEnabled') : t('keepDisabled'))
           }, e => store.toast(e?.message || t('actionFailed'), 'error'))
         }
-
         const killOrRemoveFocused = () => {
           if (!focusedTerm) return
           const addr = focusedTerm.addr
@@ -904,7 +877,6 @@ window.__ModuleLoader__.load({
           }
           store.openModal({ kind: 'end', term: focusedTerm })
         }
-
         const startCore = () => {
           if (startingCore || snap.bridgeStatus !== 'open') return
           setStartingCore(true)
@@ -916,14 +888,12 @@ window.__ModuleLoader__.load({
             store.toast(e?.message || t('coreStartFailed'), 'error')
           })
         }
-
         const resolveCwdForLaunch = (term, machineName) => {
           if (machineName) return undefined
           const preferred = term?.foreground?.cwd || term?.cwd || ''
           const resolved = helpers.resolveDefaultCwd ? helpers.resolveDefaultCwd(preferred) : (preferred && preferred !== '/' ? preferred : '')
           return resolved || undefined
         }
-
         const launchTemplate = tpl => {
           setNewMenuOpen(false)
           if (!snap.isReady) {
@@ -941,7 +911,6 @@ window.__ModuleLoader__.load({
             }
           }, e => store.toast(e?.message || t('actionFailed'), 'error'))
         }
-
         const toggleSplit = () => {
           if (!canSplit) return
           if (secondaryAddr) {
@@ -956,7 +925,6 @@ window.__ModuleLoader__.load({
             store.openModal({ kind: 'new', splitAfter: true, defaultCwd: resolveCwdForLaunch(activeTerm, defaultMachine) || '', defaultMachine })
           }
         }
-
         const isConnecting = snap.coreStatus === 'connecting' || snap.coreStatus === 'handshaking' || snap.coreStatus === 'bootstrapping'
         const offlineMessage = isConnecting
           ? t('coreConnecting')
@@ -976,7 +944,6 @@ window.__ModuleLoader__.load({
                 : null,
               h(Button, { size: 'sm', variant: 'outline', onClick: () => void store.rpc('core.reconnect', {}).catch(() => {}) }, t('retry'))))
         }
-
         const switcherItems = buildTerminalMenuItems(snap, t, { groupLabels: true, includeFinished: true, finishedLimit: 6 })
         const titleBlock = focusedTerm
           ? h(Menu, {
@@ -1006,7 +973,6 @@ window.__ModuleLoader__.load({
           : h('div', { className: 'hrd-stage-brand' },
             h(TerminalGlyph, { size: 16 }),
             h('h1', { className: 'hrd-stage-title' }, t('stageTitle')))
-
         const newMenuItems = [
           { id: 'shell', label: t('quickShell'), icon: h(TerminalGlyph, { size: 15 }) },
           ...(snap.templates.length > 0
@@ -1021,7 +987,6 @@ window.__ModuleLoader__.load({
           { type: 'separator', id: 'sep-custom' },
           { id: 'custom', label: t('customTerminal'), icon: h(IconRemoteConnectionOutlineRegular, { size: 15 }) },
         ]
-
         const onNewMenuSelect = id => {
           setNewMenuOpen(false)
           if (id === 'shell') {
@@ -1034,7 +999,6 @@ window.__ModuleLoader__.load({
             store.openModal({ kind: 'new', defaultCwd: resolveCwdForLaunch(focusedTerm, defaultMachine) || '', defaultMachine })
           }
         }
-
         const moreMenuItems = []
         if (focusedTerm && !focusedFinished && isNarrow) {
           moreMenuItems.push({ id: 'dock', label: t('dockRight'), icon: h(IconPanelLeftOutlineRegular, { size: 15, className: 'hrd-flip-x' }) })
@@ -1057,7 +1021,6 @@ window.__ModuleLoader__.load({
             danger: true,
           })
         }
-
         const onMoreMenuSelect = id => {
           setMoreOpen(false)
           if (id === 'dock' && focusedAddr) store.dockInRightSidebar(focusedAddr)
@@ -1067,7 +1030,6 @@ window.__ModuleLoader__.load({
           else if (id === 'machines') store.openModal({ kind: 'machines' })
           else if (id === 'end') killOrRemoveFocused()
         }
-
         return h('div', { className: 'hrd-stage', ref: stageRef },
           h('header', { className: 'hrd-stage-header', 'data-window-drag': 'true' },
             h('div', { className: 'hrd-stage-id' },
@@ -1244,7 +1206,6 @@ window.__ModuleLoader__.load({
             ? h(MobileCommandDock, { term: focusedTerm, t, onToast: store.toast })
             : null)
       }
-
       function HerdrRightTabPanel({ tab }) {
         const t = useT()
         const snap = useSnap()
@@ -1254,14 +1215,12 @@ window.__ModuleLoader__.load({
         const [localOverrideAddr, setLocalOverrideAddr] = React.useState(null)
         const [pickerOpen, setPickerOpen] = React.useState(false)
         const [startingCore, setStartingCore] = React.useState(false)
-
         const tabId = tab?.id || ''
         const navAddr = tab?.navigation?.params?.terminal || tab?.params?.terminal || ''
         React.useEffect(() => {
           setLocalOverrideAddr(null)
           setTextMode(false)
         }, [navAddr])
-
         const resolvedAddr = helpers.resolveRightTabAddr
           ? helpers.resolveRightTabAddr(tab, snap)
           : (navAddr || snap.activeAddr || snap.liveTerminals[0]?.addr || null)
@@ -1274,11 +1233,9 @@ window.__ModuleLoader__.load({
         const isFinished = term?.state === 'finished'
         const isVisible = tab?.visible !== false
         const isConnecting = snap.coreStatus === 'connecting' || snap.coreStatus === 'handshaking' || snap.coreStatus === 'bootstrapping'
-
         React.useEffect(() => {
           if (isVisible && targetAddr) store.markSeen(targetAddr)
         }, [isVisible, targetAddr, word])
-
         const selectRightAddr = addr => {
           if (tabId && typeof store.setRightTabTerminal === 'function') {
             store.setRightTabTerminal(tabId, addr)
@@ -1287,7 +1244,6 @@ window.__ModuleLoader__.load({
           }
           setTextMode(false)
         }
-
         const quickNewInRight = () => {
           if (!snap.isReady) return
           const cwd = helpers.resolveDefaultCwd ? helpers.resolveDefaultCwd() : ''
@@ -1296,7 +1252,6 @@ window.__ModuleLoader__.load({
             if (addr) selectRightAddr(addr)
           }, e => store.toast(e?.message || t('actionFailed'), 'error'))
         }
-
         const startCoreFromRight = () => {
           if (startingCore || snap.bridgeStatus !== 'open') return
           setStartingCore(true)
@@ -1308,7 +1263,6 @@ window.__ModuleLoader__.load({
             store.toast(e?.message || t('coreStartFailed'), 'error')
           })
         }
-
         const copyAttach = () => {
           if (!targetAddr) return
           const cmd = `hc attach ${targetAddr}`
@@ -1317,9 +1271,7 @@ window.__ModuleLoader__.load({
             () => store.toast(t('copyFailed'), 'error'),
           )
         }
-
         const rightPickerItems = buildTerminalMenuItems(snap, t, { includeFinished: true, finishedLimit: 4, includeNew: true })
-
         return h('div', { className: 'hrd-right-panel' },
           h('div', { className: 'hrd-right-bar' },
             word ? h('span', { className: statusDotClass(word) }) : h(TerminalGlyph, { size: 14 }),
@@ -1410,7 +1362,6 @@ window.__ModuleLoader__.load({
             ? h(MobileCommandDock, { term, t, onToast: store.toast })
             : null)
       }
-
       function HerdrPeekModal({ terminalAddr, onClose }) {
         const t = useT()
         const snap = useSnap()
@@ -1422,26 +1373,21 @@ window.__ModuleLoader__.load({
         const detail = statusDetail(term)
         const isFinished = term?.state === 'finished'
         const cwd = term?.foreground?.cwd || term?.cwd || ''
-
         React.useEffect(() => {
           if (terminalAddr) store.markSeen(terminalAddr)
         }, [terminalAddr, word])
-
         React.useEffect(() => {
           setTextMode(false)
         }, [terminalAddr])
-
         const sendReply = async () => {
           if (await send()) store.toast(t('sentToTerminal'))
         }
-
         const sendQuickKey = keys => {
           if (isFinished) return
           store.rpc('terminal.keys', { terminal: terminalAddr, keys }).catch(e => {
             store.toast(e?.message || t('actionFailed'), 'error')
           })
         }
-
         const removeFinished = () => {
           if (removing) return
           setRemoving(true)
@@ -1453,7 +1399,6 @@ window.__ModuleLoader__.load({
             store.toast(e?.message || t('actionFailed'), 'error')
           })
         }
-
         return h(Modal, {
           open: true,
           title: terminalTitle(term) || terminalAddr,
@@ -1534,13 +1479,11 @@ window.__ModuleLoader__.load({
                   h('span', null, t('send')))))
             : null))
       }
-
       function HerdrManageModal({ modal, onClose }) {
         return modal.kind === 'end'
           ? h(EndTerminalModal, { key: modal.term.addr, modal, onClose })
           : h(ManageForm, { modal, onClose })
       }
-
       const cwdOf = term => term?.foreground?.cwd || term?.cwd || ''
       function EndTerminalModal({ modal, onClose }) {
         const t = useT()
@@ -1549,7 +1492,6 @@ window.__ModuleLoader__.load({
         const inFlight = React.useRef(false)
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState('')
-
         const valid = state => {
           const current = state.terminalsByAddr.get(term.addr)
           return state.isReady && state.readyEpoch === epoch && state.restartSeqByAddr[term.addr] === restart
@@ -1591,7 +1533,6 @@ window.__ModuleLoader__.load({
             ? h('p', { className: 'hrd-error-text', role: 'alert' }, !valid(snap) ? t('targetChanged') : error)
             : null))
       }
-
       function CleanupModal({ targets, onClose }) {
         const t = useT()
         const snap = useSnap()
@@ -1652,7 +1593,6 @@ window.__ModuleLoader__.load({
               row.title === row.addr ? row.addr : `${row.title} · ${row.addr}`,
               row.error ? h('div', { className: 'hrd-error-text' }, row.error) : null))))))
       }
-
       function ManageForm({ modal, onClose }) {
         const t = useT()
         const snap = useSnap()
@@ -1678,17 +1618,14 @@ window.__ModuleLoader__.load({
         const [focusIdx, setFocusIdx] = React.useState(-1)
         const manageBodyRef = React.useRef(null)
         const [cleanup, setCleanup] = React.useState(null)
-
         const activeListLen = tab === 'machines' ? snap.machines.length : (tab === 'finished' ? snap.finishedTerminals.length : 0)
         React.useEffect(() => {
           setFocusIdx(prev => (activeListLen === 0 ? -1 : prev >= activeListLen ? activeListLen - 1 : prev))
         }, [activeListLen, tab])
-
         React.useEffect(() => {
           if (focusIdx < 0) return
           manageBodyRef.current?.querySelector(`[data-hrd-idx="${focusIdx}"]`)?.scrollIntoView?.({ block: 'nearest' })
         }, [focusIdx])
-
         React.useEffect(() => {
           if (typeof window === 'undefined' || cleanup || tab === 'new') return undefined
           const onManageKeyDown = e => {
@@ -1737,7 +1674,6 @@ window.__ModuleLoader__.load({
           window.addEventListener('keydown', onManageKeyDown)
           return () => window.removeEventListener('keydown', onManageKeyDown)
         }, [cleanup, tab, activeListLen, focusIdx, snap.finishedTerminals, snap.machines, onClose])
-
         const selectMachine = nextMachine => {
           setMachine(nextMachine)
           setMachineMenuOpen(false)
@@ -1747,12 +1683,10 @@ window.__ModuleLoader__.load({
             setCwd(initialLocalCwd)
           }
         }
-
         const switchTab = nextTab => {
           setTab(nextTab)
           setErr('')
         }
-
         const submitNew = () => {
           if (busy || !snap.isReady) return
           setBusy(true)
@@ -2111,7 +2045,165 @@ window.__ModuleLoader__.load({
           rawText ? h(ToolDisclosure, { title: 'OUT', text: rawText }) : null)
       }
 
-      return { HerdrStagePage, HerdrRightTabPanel, HerdrPeekModal, HerdrManageModal, ToolDetails }
+      function AttentionBanner({ alertItem, extraAlertCount }) {
+        const t = useT()
+        const [alertRight, setAlertRight] = React.useState(16)
+        React.useEffect(() => {
+          if (typeof window === 'undefined') return undefined
+          const sync = () => {
+            const rc = window.innerWidth > 768 ? document.querySelector('[data-rightbar-col]') : null
+            const w = rc && !rc.parentElement?.hasAttribute('data-rightbar-fullscreen') ? Math.round(rc.getBoundingClientRect().width) : 0
+            setAlertRight(w > 0 && w < window.innerWidth - 180 ? w + 16 : 16)
+          }
+          sync()
+          const frame = document.querySelector('[data-rightbar-col]')?.parentElement
+          const mo = frame && typeof MutationObserver !== 'undefined' ? new MutationObserver(sync) : null
+          mo?.observe(frame, { attributes: true, attributeFilter: ['data-rightbar-collapsed', 'data-rightbar-fullscreen', 'style'] })
+          window.addEventListener('resize', sync)
+          return () => { mo?.disconnect(); window.removeEventListener('resize', sync) }
+        }, [])
+        return h('div', {
+          className: 'hrd-alert-wrap',
+          style: alertRight > 16 ? { right: `${alertRight}px`, maxWidth: `calc(100vw - ${alertRight + 16}px)` } : undefined,
+        },
+        h('button', {
+          type: 'button',
+          className: `hrd-alert-pill${alertItem.word === 'blocked' || alertItem.word === 'error' ? ' hrd-alert-warn' : ''}`,
+          onClick: () => store.openPeek(alertItem.addr),
+        },
+        h('span', { className: statusDotClass(alertItem.word) }),
+        h('span', { className: 'hrd-alert-text' }, alertItem.word === 'done'
+          ? t('donePrompt', { name: alertItem.name })
+          : t('attentionPrompt', { name: alertItem.name })),
+        extraAlertCount > 0 ? h('span', { className: 'hrd-alert-more' }, `+${extraAlertCount}`) : null,
+        h('span', { className: 'hrd-alert-cta' }, t('peek'))),
+        h('button', {
+          type: 'button',
+          className: 'hrd-alert-dismiss',
+          'aria-label': t('close'),
+          onClick: () => store.markSeen(alertItem.addr),
+        }, h(IconCloseOutlineRegular, { size: 13 })))
+      }
+
+      function HerdrToolRow({ phase, block, useDisclosure }) {
+        const t = useT()
+        const useReadDisclosure = typeof useDisclosure === 'function' ? useDisclosure : () => ({ expanded: false, toggle: () => {} })
+        const disc = useReadDisclosure()
+        const settled = phase === 'result' && block && 'kind' in block
+        const call = settled ? block.call : block
+        let args = {}
+        try {
+          const p = JSON.parse(call?.argsRaw ?? '{}')
+          if (p && typeof p === 'object' && !Array.isArray(p)) args = p
+        } catch {}
+        const rawText = settled && Array.isArray(block.content)
+          ? block.content.filter(i => i.type === 'text').map(i => i.text).join('\n')
+          : ''
+        let payload = null
+        if (rawText) { try { payload = JSON.parse(rawText) } catch {} }
+        const action = typeof args.action === 'string' ? args.action : (payload?.action || '')
+        const st = phase === 'preparing' ? 'preparing'
+          : !settled ? 'running'
+            : block.error?.code === 'interrupted' ? 'stopped'
+              : (block.isError || payload?.ok === false) ? 'error' : 'ok'
+        const addr = typeof payload?.terminal === 'string' && payload.terminal
+          ? payload.terminal
+          : (typeof args.terminal === 'string' ? args.terminal : '')
+        const snap = useSnap()
+        const live = snap.terminalsByAddr.get(addr)
+        const rows = payload?.terminals
+        const first = Array.isArray(rows) ? rows[0] : null
+        const target = first || payload
+        const name = target?.name || target?.title || first?.foreground || payload?.result?.name || payload?.result?.title || args.name || terminalTitle(live) || first?.address || addr
+        const machine = target?.machine ?? args.machine ?? live?.machine
+        const cwd = target?.cwd || args.cwd || live?.foreground?.cwd || live?.cwd
+        const result = st === 'error' ? (payload?.error?.message || payload?.error || rawText.split('\n')[0] || t('tvError'))
+          : st === 'stopped' ? t('tvStopped')
+            : Array.isArray(rows) ? t('tvCount', { n: rows.length })
+              : payload?.state === 'finished' ? t('finished') : st === 'ok' ? t('tvOk') : ''
+        const summary = [action && t(`tv_${action}`), result, name, machine === '' ? t('tvLocal') : machine, helpers.shortPath(cwd)].filter(Boolean).join(' · ')
+        const expandable = st !== 'preparing' && Boolean(rawText || Object.keys(args).length)
+        const open = disc.expanded && expandable
+        const bodyNode = open ? h(ToolDetails, { summary, addr, args, payload, rawText }) : null
+        if (!DisclosureRow) {
+          return h('div', { className: 'hrd-tv', 'data-state': st },
+            h('span', null, `${t('tvTitle')}${summary ? ` · ${summary}` : ''}`),
+            bodyNode)
+        }
+        const sumEl = TextShimmer ? h(TextShimmer, null, summary) : summary
+        return h('div', { className: 'hrd-tv', 'data-state': st },
+          h(DisclosureRow, {
+            icon: h(TerminalGlyph, { size: 16 }),
+            title: t('tvTitle'),
+            running: st === 'preparing' || st === 'running',
+            open,
+            expandable,
+            expandOnRowClick: true,
+            keepContentWhenOpen: true,
+            onToggle: disc.toggle,
+            collapsedContent: st === 'preparing' || !summary
+              ? null
+              : h(React.Fragment, null,
+                h('span', { className: 'hrd-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+                h('span', { className: `hrd-tv-sum${st === 'error' ? ' is-err' : ''}` }, sumEl)),
+          }, bodyNode))
+      }
+
+      function SessionPanelSection({ sessionId, cwd }) {
+        const t = useT()
+        const snap = useSnap()
+        if (snap.coreStatus !== 'ready') return null
+        const bound = []
+        const nearby = []
+        const normCwd = helpers.normalizePath(cwd || '')
+        for (const term of snap.liveTerminals) {
+          if (sessionId && term.labels?.['dsh.session'] === sessionId) bound.push(term)
+          else if (normCwd && !term.machine && helpers.terminalCandidatePaths(term).some(c => helpers.pathBelongsToRoot(c, normCwd))) nearby.push(term)
+        }
+        const canLaunch = snap.isReady || snap.bridgeStatus === 'idle' || snap.bridgeStatus === 'connecting'
+        const startBound = () => {
+          if (!canLaunch) { store.openInStage(null); return }
+          const params = {
+            ...(normCwd ? { cwd: normCwd } : {}),
+            ...(sessionId ? { labels: { 'dsh.session': sessionId } } : {}),
+          }
+          store.rpc('terminal.run', params).then(res => {
+            const addr = helpers.addrFromRun(res)
+            if (addr) store.dockInRightSidebar(addr)
+          }, e => store.toast(e?.message || t('actionFailed'), 'error'))
+        }
+        const renderItem = (term, isBound) => {
+          const word = statusWord(term)
+          return h('div', { key: term.addr, 'data-session-panel-row': '', 'data-hrd-row': 'item' },
+            h('button', { type: 'button', 'data-row-part': 'body', onClick: () => store.dockInRightSidebar(term.addr) },
+              h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, word ? h('span', { className: statusDotClass(word) }) : h(TerminalGlyph, { size: 14 })),
+              term.machine
+                ? h('span', { 'data-row-part': 'lines' }, h('span', { 'data-row-part': 'content' }, terminalTitle(term)), h('span', { 'data-row-part': 'detail' }, term.machine))
+                : h('span', { 'data-row-part': 'content' }, terminalTitle(term))),
+            h('span', { 'data-row-part': 'trailing', className: 'hrd-sp-acts' },
+              h(Tooltip, { label: t('citeInChat'), portal: true },
+                h('button', { type: 'button', className: 'hrd-sb-act', 'aria-label': t('citeInChat'), onClick: e => { e.stopPropagation(); store.citeTerminal(term.addr) } },
+                  LinkIcon ? h(LinkIcon, { size: 13 }) : (IconSendOutlineRegular ? h(IconSendOutlineRegular, { size: 13 }) : '@'))),
+              h(Tooltip, { label: t('peek'), portal: true },
+                h('button', { type: 'button', className: 'hrd-sb-act', 'aria-label': t('peek'), onClick: e => { e.stopPropagation(); store.openPeek(term.addr) } },
+                  h(IconEyeOutlineRegular, { size: 13 }))),
+              sessionId
+                ? h(Tooltip, { label: isBound ? t('unbindSession') : t('bindSession'), portal: true },
+                  h('button', { type: 'button', className: 'hrd-sb-act', 'aria-label': isBound ? t('unbindSession') : t('bindSession'), onClick: e => { e.stopPropagation(); void store.toggleBindSession(term.addr, sessionId) } },
+                    h(isBound ? IconPinFillRegular : IconPinOutlineRegular, { size: 13 })))
+                : null))
+        }
+        return h('div', { className: 'hrd-sp' },
+          bound.length > 0 ? h('div', { className: 'hrd-sp-group' }, nearby.length > 0 ? h('div', { className: 'hrd-sp-sub' }, t('sectionBound')) : null, ...bound.map(term => renderItem(term, true))) : null,
+          nearby.length > 0 ? h('div', { className: 'hrd-sp-group' }, h('div', { className: 'hrd-sp-sub' }, t('sectionNearby')), ...nearby.map(term => renderItem(term, false))) : null,
+          bound.length === 0 && nearby.length === 0 ? h('div', { className: 'hrd-sp-empty' }, t('sessionPanelEmpty')) : null,
+          h('div', { 'data-session-panel-row': '', 'data-hrd-row': 'action', className: canLaunch ? 'hrd-sp-act-row' : 'hrd-sp-act-row hrd-sp-act-offline' },
+            h('button', { type: 'button', 'data-row-part': 'body', onClick: startBound },
+              h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, canLaunch ? h(IconPlusOutlineRegular, { size: 14 }) : h(IconWarningTriangleOutlineRegular, { size: 14 })),
+              h('span', { 'data-row-part': 'content' }, canLaunch ? t('newBoundShell') : t('sessionPanelOfflineOpen')))))
+      }
+
+      return { HerdrStagePage, HerdrRightTabPanel, HerdrPeekModal, HerdrManageModal, ToolDetails, AttentionBanner, HerdrToolRow, SessionPanelSection }
     }
 
     function registerHighlights(reg, store) {
@@ -2161,126 +2253,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.stage.css': {
-        text: () => `.hrd-stage{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
-.hrd-stage-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:50px;padding:8px 16px 8px max(16px,var(--dsh-frame-leading-clearance,0px));box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}
-html[data-platform] [data-sidebar-drawer] [data-global-panel] .hrd-stage{margin-top:calc(-1 * max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))));height:calc(100% + max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))))}
-html[data-platform] [data-sidebar-drawer] .hrd-stage-header{min-height:48px;padding:6px 12px 6px max(12px,var(--dsh-frame-leading-clearance,48px))}
-@media (max-width: 768px){.hrd-stage-header{min-height:44px;padding:6px 12px 6px 14px}}
-.hrd-stage-id{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
-.hrd-stage-brand{display:inline-flex;align-items:center;gap:7px;min-width:0;color:var(--dsw-alias-label-primary)}
-.hrd-stage-brand>svg{flex-shrink:0;color:var(--dsw-alias-label-secondary)}
-.hrd-stage-switcher{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0;height:28px;padding:0 8px 0 6px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;transition:background-color 120ms ease;-webkit-app-region:no-drag}
-.hrd-stage-switcher>svg,.hrd-pane-picker>svg{flex-shrink:0}
-.hrd-stage-switcher:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-stage-title{margin:0;min-width:0;font:var(--dsw-font-s-14);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-stage-cwd{flex:0 1 auto;min-width:0;max-width:420px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease;-webkit-app-region:no-drag}
-.hrd-stage-cwd:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-stage-actions{display:flex;align-items:center;gap:4px;flex-shrink:0;-webkit-app-region:no-drag}
-.hrd-tb-icon{width:28px;padding:0}
-.hrd-tb-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}
-.hrd-banner{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);font-variant-numeric:tabular-nums;flex-shrink:0}
-.hrd-banner-warn{background:var(--dsw-alias-state-warn-tertiary);color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 55%,var(--dsw-alias-label-primary))}
-body[data-ds-dark-theme] .hrd-banner-warn,body[data-ds-dark-theme] .hrd-status-note{color:var(--dsw-alias-state-warn-label)}
-.hrd-banner-text{flex:1 1 auto;min-width:0}
-.hrd-banner-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
-.hrd-status-note{display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 55%,var(--dsw-alias-label-primary));font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;flex-shrink:0}
-.hrd-status-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-canvas{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;overflow:hidden;background:var(--dsw-alias-bg-base)}
-.hrd-canvas-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px;background:var(--dsw-alias-border-l1)}
-.hrd-pane{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);position:relative}
-.hrd-canvas-split .hrd-pane-active .hrd-pane-bar{box-shadow:inset 0 2px 0 0 var(--dsw-alias-state-business-primary)}
-.hrd-canvas-split .hrd-pane-active .hrd-pane-title{color:var(--dsw-alias-label-primary)}
-.hrd-pane-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 12px;box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}
-.hrd-pane-bar-actions{display:flex;align-items:center;gap:4px;margin-left:auto;flex-shrink:0}
-.hrd-picker-menu{flex:0 1 auto;min-width:0;max-width:100%}
-.hrd-pane-picker{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0;height:24px;padding:0 6px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;text-align:left;transition:background-color 120ms ease}
-.hrd-pane-picker:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-pane-title{flex:1 1 auto;min-width:0;font:var(--dsw-font-xxs-12);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-pane-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;flex-shrink:0}
-.hrd-pane-strip-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}
-.hrd-pane-strip-err{background:var(--dsw-alias-state-error-secondary);color:var(--dsw-alias-state-error-primary)}
-.hrd-pane-strip-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-pane-strip-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
-.hrd-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex-shrink:0;transition:background-color 120ms ease,color 120ms ease}
-.hrd-icon-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-empty-stage{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;color:var(--dsw-alias-label-secondary)}
-.hrd-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);margin-bottom:2px}
-.hrd-empty-icon-sm{width:36px;height:36px;border-radius:var(--dsw-radius-md)}
-.hrd-empty-title{margin:0;font:var(--dsw-font-s-14);font-weight:500;color:var(--dsw-alias-label-primary)}
-.hrd-empty-desc{margin:0;max-width:420px;text-wrap:balance;font:var(--dsw-font-xs-13);line-height:1.6;color:var(--dsw-alias-label-tertiary)}
-.hrd-empty-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}
-.hrd-empty-btns .hrd-empty-outline:disabled{opacity:0.72;color:var(--dsw-alias-label-secondary);--dsh-button-outline-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1)}
-.hrd-empty-inline{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
-.hrd-error-text{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-state-error-primary)}
-.hrd-muted-text{margin:0;padding:12px 0;text-align:center;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
-.hrd-child-strip{display:flex;align-items:center;gap:6px;padding:6px 14px;border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);overflow-x:auto;flex-shrink:0}
-.hrd-child-label{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);flex-shrink:0}
-.hrd-child-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;cursor:pointer;flex-shrink:0;transition:background-color 120ms ease}
-.hrd-child-chip:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-child-name{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-right-panel{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}
-.hrd-right-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 10px;box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}
-.hrd-right-bar .hrd-stage-actions{margin-left:auto}
-.hrd-reader{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}
-.hrd-reader-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-shrink:0}
-.hrd-reader-hint{font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
-.hrd-reader-actions{display:flex;align-items:center;gap:4px;flex:none}
-.hrd-reader-pre{flex:1 1 0;min-height:0;margin:0;padding:12px 14px;overflow:auto;font:var(--dsw-font-markdown-code-block-small);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text}
-.hrd-mobile-dock{display:flex;flex-direction:column;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
-.hrd-key-strip{display:flex;align-items:center;gap:6px;overflow-x:auto}
-.hrd-key-pill{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;font-variant-numeric:tabular-nums;cursor:pointer;flex-shrink:0;transition:background-color 120ms ease}
-.hrd-key-pill:disabled{opacity:0.4;cursor:default}
-.hrd-key-pill:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-key-danger{color:var(--dsw-alias-state-error-primary)}
-.hrd-danger-fill.hrd-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
-@media (pointer: coarse){.hrd-key-pill{height:36px;padding:0 12px}}
-.hrd-input{height:36px;padding:0 10px;box-sizing:border-box}
-.hrd-send-row{display:flex;align-items:center;gap:8px}
-.hrd-send-input-wrap{flex:1 1 0;min-width:0}
-.hrd-send-btn{width:36px;padding:0;flex:none}
-@media (pointer: coarse){.hrd-send-input-wrap{height:40px}.hrd-send-btn{width:40px;height:40px}}
-.hrd-peek-modal{width:min(920px,100%);max-height:100%}
-.hrd-peek-content{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;box-sizing:border-box}
-.hrd-peek-body{display:flex;flex-direction:column;height:min(64dvh,580px);min-height:260px;box-sizing:border-box;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);overflow:hidden;background:var(--dsw-alias-bg-base)}
-.hrd-peek-meta{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 12px;box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);font-variant-numeric:tabular-nums;flex-shrink:0}
-.hrd-peek-cwd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}
-.hrd-peek-detail{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
-.hrd-peek-mode-btn{margin-left:auto;flex-shrink:0}
-.hrd-peek-footer-controls{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
-.hrd-peek-keys{display:flex;align-items:center;gap:6px;overflow-x:auto}
-.hrd-peek-blocked-hint{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-state-warn-label)}
-.hrd-tv-body{display:flex;flex-direction:column;gap:6px;padding:4px 0 2px;min-width:0;overflow-wrap:anywhere;font:var(--dsw-font-xxs-12)}.hrd-tv-actions{display:flex;flex-wrap:wrap;gap:6px}.hrd-tv-pre{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
-.hrd-review{overflow-wrap:anywhere;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}
-.hrd-manage-modal{width:min(540px,100%);max-height:100%}
-.hrd-manage-content{min-height:0;overflow-y:auto;box-sizing:border-box}
-.hrd-manage-body{display:flex;flex-direction:column;gap:14px}
-.hrd-manage-body [role="tab"]{font-variant-numeric:tabular-nums}
-.hrd-form{display:flex;flex-direction:column;gap:12px}
-.hrd-field{display:flex;flex-direction:column;gap:5px}
-.hrd-field-label{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-label-secondary)}
-.hrd-picker-btn{width:100%;justify-content:space-between}
-.hrd-picker-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-cwd-row{display:flex;align-items:center;gap:8px;min-width:0}
-.hrd-cwd-input{flex:1 1 0;min-width:0}
-.hrd-cwd-pick-btn{flex:none;gap:5px;white-space:nowrap}
-.hrd-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill)}
-.hrd-switch-copy{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
-.hrd-switch-copy:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:2px;border-radius:var(--dsw-radius-xs)}
-.hrd-switch-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-label-primary)}
-.hrd-switch-caption{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}
-.hrd-inline-add{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:8px;align-items:center}
-@media (max-width: 480px){.hrd-inline-add{grid-template-columns:minmax(0,1fr)}}
-.hrd-list{display:flex;flex-direction:column;gap:0;max-height:280px;overflow:auto;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill)}
-.hrd-list-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:0.5px solid var(--dsw-alias-border-l1);background:transparent;transition:background-color 120ms ease}
-.hrd-list-row:first-child{border-top:0}
-.hrd-list-row[data-focus=true]{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}
-.hrd-list-main{display:flex;flex-direction:column;flex:1 1 auto;min-width:0}
-.hrd-list-main-btn{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
-.hrd-list-main-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-.hrd-list-title{min-width:0;font:var(--dsw-font-xs-13);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-list-sub{min-width:0;font:var(--dsw-font-xxxs-11);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (hover: hover){.hrd-stage-switcher:hover,.hrd-stage-cwd:hover,.hrd-pane-picker:hover,.hrd-icon-btn:hover,.hrd-child-chip:hover,.hrd-key-pill:hover,.hrd-list-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.hrd-stage-cwd:hover,.hrd-icon-btn:hover{color:var(--dsw-alias-label-primary)}}
-@media (prefers-reduced-motion: reduce){.hrd-stage *,.hrd-modal *,.hrd-right-panel *{transition:none!important;animation:none!important}}`,
+        text: () => `.hrd-stage{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}.hrd-stage-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:50px;padding:8px 16px 8px max(16px,var(--dsh-frame-leading-clearance,0px));box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}html[data-platform] [data-sidebar-drawer] [data-global-panel] .hrd-stage{margin-top:calc(-1 * max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))));height:calc(100% + max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))))}html[data-platform] [data-sidebar-drawer] .hrd-stage-header{min-height:48px;padding:6px 12px 6px max(12px,var(--dsh-frame-leading-clearance,48px))}@media (max-width: 768px){.hrd-stage-header{min-height:44px;padding:6px 12px 6px 14px}}.hrd-stage-id{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}.hrd-stage-brand{display:inline-flex;align-items:center;gap:7px;min-width:0;color:var(--dsw-alias-label-primary)}.hrd-stage-brand>svg{flex-shrink:0;color:var(--dsw-alias-label-secondary)}.hrd-stage-switcher{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0;height:28px;padding:0 8px 0 6px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;transition:background-color 120ms ease;-webkit-app-region:no-drag}.hrd-stage-switcher>svg,.hrd-pane-picker>svg{flex-shrink:0}.hrd-stage-switcher:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-stage-title{margin:0;min-width:0;font:var(--dsw-font-s-14);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-stage-cwd{flex:0 1 auto;min-width:0;max-width:420px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease;-webkit-app-region:no-drag}.hrd-stage-cwd:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-stage-actions{display:flex;align-items:center;gap:4px;flex-shrink:0;-webkit-app-region:no-drag}.hrd-tb-icon{width:28px;padding:0}.hrd-tb-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.hrd-banner{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);font-variant-numeric:tabular-nums;flex-shrink:0}.hrd-banner-warn{background:var(--dsw-alias-state-warn-tertiary);color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 55%,var(--dsw-alias-label-primary))}body[data-ds-dark-theme] .hrd-banner-warn,body[data-ds-dark-theme] .hrd-status-note{color:var(--dsw-alias-state-warn-label)}.hrd-banner-text{flex:1 1 auto;min-width:0}.hrd-banner-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}.hrd-status-note{display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 55%,var(--dsw-alias-label-primary));font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;flex-shrink:0}.hrd-status-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-canvas{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;overflow:hidden;background:var(--dsw-alias-bg-base)}.hrd-canvas-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px;background:var(--dsw-alias-border-l1)}.hrd-pane{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);position:relative}.hrd-canvas-split .hrd-pane-active .hrd-pane-bar{box-shadow:inset 0 2px 0 0 var(--dsw-alias-state-business-primary)}.hrd-canvas-split .hrd-pane-active .hrd-pane-title{color:var(--dsw-alias-label-primary)}.hrd-pane-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 12px;box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}.hrd-pane-bar-actions{display:flex;align-items:center;gap:4px;margin-left:auto;flex-shrink:0}.hrd-picker-menu{flex:0 1 auto;min-width:0;max-width:100%}.hrd-pane-picker{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0;height:24px;padding:0 6px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;text-align:left;transition:background-color 120ms ease}.hrd-pane-picker:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-pane-title{flex:1 1 auto;min-width:0;font:var(--dsw-font-xxs-12);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-pane-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;flex-shrink:0}.hrd-pane-strip-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}.hrd-pane-strip-err{background:var(--dsw-alias-state-error-secondary);color:var(--dsw-alias-state-error-primary)}.hrd-pane-strip-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-pane-strip-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}.hrd-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex-shrink:0;transition:background-color 120ms ease,color 120ms ease}.hrd-icon-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-empty-stage{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;color:var(--dsw-alias-label-secondary)}.hrd-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);margin-bottom:2px}.hrd-empty-icon-sm{width:36px;height:36px;border-radius:var(--dsw-radius-md)}.hrd-empty-title{margin:0;font:var(--dsw-font-s-14);font-weight:500;color:var(--dsw-alias-label-primary)}.hrd-empty-desc{margin:0;max-width:420px;text-wrap:balance;font:var(--dsw-font-xs-13);line-height:1.6;color:var(--dsw-alias-label-tertiary)}.hrd-empty-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}.hrd-empty-btns .hrd-empty-outline:disabled{opacity:0.72;color:var(--dsw-alias-label-secondary);--dsh-button-outline-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1)}.hrd-empty-inline{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}.hrd-error-text{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-state-error-primary)}.hrd-muted-text{margin:0;padding:12px 0;text-align:center;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}.hrd-child-strip{display:flex;align-items:center;gap:6px;padding:6px 14px;border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);overflow-x:auto;flex-shrink:0}.hrd-child-label{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);flex-shrink:0}.hrd-child-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;cursor:pointer;flex-shrink:0;transition:background-color 120ms ease}.hrd-child-chip:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-child-name{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-right-panel{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.hrd-right-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 10px;box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-variant-numeric:tabular-nums;flex-shrink:0}.hrd-right-bar .hrd-stage-actions{margin-left:auto}.hrd-reader{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.hrd-reader-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-shrink:0}.hrd-reader-hint{font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}.hrd-reader-actions{display:flex;align-items:center;gap:4px;flex:none}.hrd-reader-pre{flex:1 1 0;min-height:0;margin:0;padding:12px 14px;overflow:auto;font:var(--dsw-font-markdown-code-block-small);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text}.hrd-mobile-dock{display:flex;flex-direction:column;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}.hrd-key-strip{display:flex;align-items:center;gap:6px;overflow-x:auto}.hrd-key-pill{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;font-variant-numeric:tabular-nums;cursor:pointer;flex-shrink:0;transition:background-color 120ms ease}.hrd-key-pill:disabled{opacity:0.4;cursor:default}.hrd-key-pill:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-key-danger{color:var(--dsw-alias-state-error-primary)}.hrd-danger-fill.hrd-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}@media (pointer: coarse){.hrd-key-pill{height:36px;padding:0 12px}}.hrd-input{height:36px;padding:0 10px;box-sizing:border-box}.hrd-send-row{display:flex;align-items:center;gap:8px}.hrd-send-input-wrap{flex:1 1 0;min-width:0}.hrd-send-btn{width:36px;padding:0;flex:none}@media (pointer: coarse){.hrd-send-input-wrap{height:40px}.hrd-send-btn{width:40px;height:40px}}.hrd-peek-modal{width:min(920px,100%);max-height:100%}.hrd-peek-content{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;box-sizing:border-box}.hrd-peek-body{display:flex;flex-direction:column;height:min(64dvh,580px);min-height:260px;box-sizing:border-box;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);overflow:hidden;background:var(--dsw-alias-bg-base)}.hrd-peek-meta{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 12px;box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);font-variant-numeric:tabular-nums;flex-shrink:0}.hrd-peek-cwd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}.hrd-peek-detail{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}.hrd-peek-mode-btn{margin-left:auto;flex-shrink:0}.hrd-peek-footer-controls{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-top:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}.hrd-peek-keys{display:flex;align-items:center;gap:6px;overflow-x:auto}.hrd-peek-blocked-hint{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-state-warn-label)}.hrd-tv-body{display:flex;flex-direction:column;gap:6px;padding:4px 0 2px;min-width:0;overflow-wrap:anywhere;font:var(--dsw-font-xxs-12)}.hrd-tv-actions{display:flex;flex-wrap:wrap;gap:6px}.hrd-tv-pre{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}.hrd-review{overflow-wrap:anywhere;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}.hrd-manage-modal{width:min(540px,100%);max-height:100%}.hrd-manage-content{min-height:0;overflow-y:auto;box-sizing:border-box}.hrd-manage-body{display:flex;flex-direction:column;gap:14px}.hrd-manage-body [role="tab"]{font-variant-numeric:tabular-nums}.hrd-form{display:flex;flex-direction:column;gap:12px}.hrd-field{display:flex;flex-direction:column;gap:5px}.hrd-field-label{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-label-secondary)}.hrd-picker-btn{width:100%;justify-content:space-between}.hrd-picker-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-cwd-row{display:flex;align-items:center;gap:8px;min-width:0}.hrd-cwd-input{flex:1 1 0;min-width:0}.hrd-cwd-pick-btn{flex:none;gap:5px;white-space:nowrap}.hrd-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill)}.hrd-switch-copy{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}.hrd-switch-copy:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:2px;border-radius:var(--dsw-radius-xs)}.hrd-switch-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-label-primary)}.hrd-switch-caption{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}.hrd-inline-add{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:8px;align-items:center}@media (max-width: 480px){.hrd-inline-add{grid-template-columns:minmax(0,1fr)}}.hrd-list{display:flex;flex-direction:column;gap:0;max-height:280px;overflow:auto;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill)}.hrd-list-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:0.5px solid var(--dsw-alias-border-l1);background:transparent;transition:background-color 120ms ease}.hrd-list-row:first-child{border-top:0}.hrd-list-row[data-focus=true]{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}.hrd-list-main{display:flex;flex-direction:column;flex:1 1 auto;min-width:0}.hrd-list-main-btn{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}.hrd-list-main-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}.hrd-list-title{min-width:0;font:var(--dsw-font-xs-13);font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrd-list-sub{min-width:0;font:var(--dsw-font-xxxs-11);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media (hover: hover){.hrd-stage-switcher:hover,.hrd-stage-cwd:hover,.hrd-pane-picker:hover,.hrd-icon-btn:hover,.hrd-child-chip:hover,.hrd-key-pill:hover,.hrd-list-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.hrd-stage-cwd:hover,.hrd-icon-btn:hover{color:var(--dsw-alias-label-primary)}}@media (prefers-reduced-motion: reduce){.hrd-stage *,.hrd-modal *,.hrd-right-panel *{transition:none!important;animation:none!important}}.hrd-alert-wrap{position:fixed;right:16px;bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:75;display:inline-flex;align-items:center;gap:2px;padding:4px 6px 4px 10px;box-sizing:border-box;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);pointer-events:auto;max-width:calc(100vw - 32px)}@media (max-width:768px){.hrd-alert-wrap{top:calc(52px + var(--dsh-frame-top-clearance,0px) + env(safe-area-inset-top,0px));bottom:auto}}.hrd-alert-pill{display:inline-flex;align-items:center;gap:8px;border:0;background:0 0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;padding:2px 4px;min-width:0}.hrd-alert-warn .hrd-alert-cta{color:var(--dsw-alias-state-warn-label)}.hrd-alert-text{max-width:220px}.hrd-alert-cta{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-state-business-primary)}.hrd-alert-dismiss{width:24px;height:24px;padding:0;border:0;border-radius:999px;corner-shape:round;background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer}.hrd-tv-sep{display:inline-block;width:1px;height:10px;margin:0 6px;background:var(--dsw-alias-border-l2);vertical-align:middle}.hrd-tv-sum,.hrd-sp-sub,.hrd-sp-empty{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}.hrd-tv-sum.is-err{color:var(--dsw-alias-state-error-primary)}.hrd-sp-group+.hrd-sp-group{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}.hrd-sp-sub{padding:2px 6px}.hrd-sp-empty{padding:6px}.hrd-sp-act-row{color:var(--dsw-alias-label-secondary)}.hrd-sp-act-row [data-row-part=icon]{color:var(--dsw-alias-label-tertiary)}.hrd-sp-act-offline [data-row-part=icon]{color:var(--dsw-alias-state-warn-primary)}.hrd-sp [data-session-panel-row] [data-row-part=body]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px;border-radius:var(--dsw-radius-sm)}@media (hover:hover){.hrd-sp-acts{display:none}[data-hrd-row=item]:hover .hrd-sp-acts,[data-hrd-row=item]:focus-within .hrd-sp-acts{display:inline-flex}.hrd-alert-dismiss:hover{background-color:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.hrd-sp-act-row:hover{color:var(--dsw-alias-label-primary)}.hrd-sp-act-row:hover [data-row-part=icon]{color:var(--dsw-alias-label-secondary)}.hrd-sp-act-offline:hover [data-row-part=icon]{color:var(--dsw-alias-state-warn-primary)}}`,
       },
     },
   }),

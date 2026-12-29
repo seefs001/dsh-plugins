@@ -6,15 +6,12 @@ window.__ModuleLoader__.load({
       FileTypeIcon,
       IconBranchOutlineRegular,
       IconChecklistOutlineRegular,
-      IconChevronDownOutlineRegular,
-      IconChevronUpOutlineRegular,
       IconCordisPluginOutlineRegular,
       IconEditOutlineRegular,
       IconFolderOpenOutlineRegular,
       IconGlobeOutlineRegular,
       IconGoalOutlineRegular,
       IconHubOutlineRegular,
-      IconLayersOutlineRegular,
       IconUsersOutlineRegular,
       Tooltip,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -954,9 +951,6 @@ window.__ModuleLoader__.load({
       h('path', { key: 1, d: 'M3.5 2.5h6l3 3v8h-9z', stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round' }),
       h('path', { key: 2, d: 'M5.5 8h5M5.5 10.5h3.5', stroke: 'currentColor', strokeWidth: 1.1, strokeLinecap: 'round' }),
     ])
-    const IconChat = () => svg('0 0 16 16', [
-      h('path', { key: 1, d: 'M3 3.5h10v7H7l-3 2.5v-2.5H3z', stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round' }),
-    ])
     const IconFiles = () => svg('0 0 16 16', [
       h('path', { key: 1, d: 'M5 2.5h5l2.5 2.5v6.5H5z', stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round' }),
       h('path', { key: 2, d: 'M3.5 5v8.5h6.5', stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round' }),
@@ -1016,7 +1010,18 @@ window.__ModuleLoader__.load({
       return { probe, clear }
     }
 
-    function createAugmentLens(ctx, checkoutResolver, { FailedToolRow, DetailPanel, sessionDir }) {
+    function Action({ icon, label, title, pressed, contextProps, onClick }) {
+      return h('button', {
+        type: 'button',
+        className: 'dtl-chip',
+        title,
+        'aria-pressed': pressed,
+        ...contextProps,
+        onClick: event => { event.stopPropagation(); onClick(event) },
+      }, typeof icon === 'function' ? h(icon) : icon, h('span', { className: 'dtl-chip-lbl' }, label))
+    }
+
+    function createAugmentLens(ctx, checkoutResolver, { FailedToolRow, DetailPanel, SubagentAction, sessionDir }) {
       const tt = ctx.locale.bind(NS)
       const subscribeLocale = fn => ctx.locale.subscribe(fn)
       const localeSnapshot = () => ctx.locale.getSnapshot()
@@ -1035,55 +1040,6 @@ window.__ModuleLoader__.load({
         window.open(url, '_blank', 'noopener,noreferrer')
       }
 
-      const subscribeCatalog = notify => ctx.sessions.list.subscribe(notify)
-      function SubagentAction({ parent, reference }) {
-        const [status, setStatus] = React.useState('')
-        const [parentId, setParentId] = React.useState(parent)
-        const active = React.useRef(true)
-        React.useEffect(() => {
-          active.current = true
-          return () => { active.current = false }
-        }, [])
-        const external = React.useSyncExternalStore(subscribeCatalog, () =>
-          lookupSubagent(ctx.sessions, parent, reference)?.mode === 'external')
-        if (external) return h('span', { role: 'status', 'data-locate': status || undefined, className: 'dtl-chip' }, tt('lens.external'))
-
-        const open = async () => {
-          setStatus('locating')
-          try {
-            const address = await resolveSubagentAddress(ctx.sessions, parent, reference, status === 'failed')
-            if (!active.current) return
-            if (address) setParentId(address.parentSessionId)
-            if (!address?.childSessionId || address.mode === 'external') {
-              setStatus('failed')
-              return
-            }
-            const query = new URLSearchParams({ parent: address.parentSessionId, mode: address.mode || 'unknown' })
-            const opened = await ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(address.childSessionId)}?${query}`, {
-              kind: 'subagentchat',
-              preferNewPane: true,
-            })
-            setStatus(opened === false ? 'failed' : '')
-          } catch {
-            setStatus('failed')
-          }
-        }
-
-        if (!status) return h(Action, { icon: IconChat, label: tt('lens.subagent'), title: tt('lens.subagentTitle'), onClick: open })
-        const workspace = ctx.get?.('uiWorkspace')
-        const back = async () => {
-          try {
-            const opened = await workspace.openSession(ctx.sessions.subagentAddress?.(parentId) ?? parentId)
-            setStatus(opened === false ? 'parentFailed' : '')
-          } catch {
-            setStatus('parentFailed')
-          }
-        }
-        return h(React.Fragment, null,
-          h('span', { role: 'status', 'data-locate': status }, tt(`lens.${status}`)),
-          status !== 'locating' ? h(Action, { label: tt('lens.refresh'), onClick: open }) : null,
-          status !== 'locating' && workspace?.openSession ? h(Action, { label: tt('lens.parent'), onClick: back }) : null)
-      }
 
       const openGitChange = async (sessionId, cwd, rawPath) => {
         const forgeChanges = ctx.get?.('forgeChanges')
@@ -1122,16 +1078,6 @@ window.__ModuleLoader__.load({
         return best
       }
 
-      function Action({ icon, label, title, pressed, contextProps, onClick }) {
-        return h('button', {
-          type: 'button',
-          className: 'dtl-chip',
-          title,
-          'aria-pressed': pressed,
-          ...contextProps,
-          onClick: event => { event.stopPropagation(); onClick(event) },
-        }, typeof icon === 'function' ? h(icon) : icon, h('span', { className: 'dtl-chip-lbl' }, label))
-      }
 
       function AugmentedRow(props) {
         const localeSnap = React.useSyncExternalStore(subscribeLocale, localeSnapshot)
@@ -1520,6 +1466,10 @@ window.__ModuleLoader__.load({
               hostOf,
               fill,
               tt,
+              ctx,
+              Action,
+              lookupSubagent,
+              resolveSubagentAddress,
             })
           }
           return inspectViews
@@ -1571,6 +1521,9 @@ window.__ModuleLoader__.load({
         const LazyPaseoSyncRow = makeLazyView('PaseoSyncRow')
         const LazyFailedToolRow = makeLazyView('FailedToolRow')
         const LazyDetailPanel = makeLazyView('DetailPanel')
+        const LazySubagentAction = makeLazyView('SubagentAction')
+        const LazyBatchTopView = makeLazyView('BatchTopView')
+        const LazyBatchTailView = makeLazyView('BatchTailView')
 
         const resolver = createSkillResolver(ctx)
         const checkoutResolver = createCheckoutResolver(ctx)
@@ -1671,6 +1624,7 @@ window.__ModuleLoader__.load({
           sessionDir,
           FailedToolRow: LazyFailedToolRow,
           DetailPanel: LazyDetailPanel,
+          SubagentAction: LazySubagentAction,
         })
         for (const key of AUGMENTED) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
@@ -1860,107 +1814,17 @@ window.__ModuleLoader__.load({
           scope.effect(() => scope.uiConversation.events.register(makeBatchDef('tool-tail', 'end')), 'tool-lens: tool-tail')
         })
 
-        function BatchTopView({ node, inspectRequest, t }) {
-          const { turn, step, count, errors = 0 } = node.data
-          const headRef = React.useRef(null)
-          const [allExpanded, setAllExpanded] = React.useState(false)
-          const label = fill(t('batch.label'), count)
-          const canInspect = typeof inspectRequest === 'function'
-          const collectBatchNodes = () => {
-            const el = headRef.current
-            if (!el) return []
-            let host = el
-            while (host.parentElement && !host.nextElementSibling && !host.parentElement.hasAttribute('data-conversation-scroll')) {
-              host = host.parentElement
-            }
-            const nodes = []
-            for (let cur = host.nextElementSibling; cur; cur = cur.nextElementSibling) {
-              if (cur.querySelector('[data-tool-batch-tail]') || cur.hasAttribute('data-tool-batch-tail')) break
-              if (cur.querySelector('.dtl-batch-head') || cur.classList.contains('dtl-batch-head')) break
-              nodes.push(cur)
-            }
-            return nodes
-          }
-          const toggleBatch = () => {
-            const toggles = []
-            for (const row of collectBatchNodes()) {
-              const btn = row.querySelector('[data-disclosure-row] > button[aria-expanded]')
-                ?? row.querySelector('[data-disclosure-row][aria-expanded]')
-                ?? row.querySelector('button[aria-expanded]:not([aria-haspopup])')
-              if (btn) toggles.push(btn)
-            }
-            if (toggles.length === 0) return
-            const anyOpen = toggles.some(btn => btn.getAttribute('aria-expanded') === 'true')
-            const targetState = anyOpen ? 'true' : 'false'
-            for (const btn of toggles) {
-              if (btn.getAttribute('aria-expanded') === targetState) btn.click()
-            }
-            setAllExpanded(!anyOpen)
-          }
-          const jumpFirstError = () => {
-            for (const row of collectBatchNodes()) {
-              const failed = row.matches('[data-state="error"]') ? row : row.querySelector('[data-state="error"]')
-              if (!failed) continue
-              failed.scrollIntoView({ block: 'nearest' })
-              const btn = failed.querySelector('button[aria-expanded="false"]')
-              if (btn) btn.click()
-              break
-            }
-          }
-          const inner = h('span', { className: 'dtl-batch-label' }, h(IconLayersOutlineRegular, { size: 11 }), h('span', null, label))
-          const badge = canInspect
-            ? h('button', {
-              type: 'button',
-              className: 'dtl-btn dtl-batch-tag',
-              'aria-label': `${label} · ${t('batch.inspect')}`,
-              title: Tooltip ? undefined : t('batch.inspect'),
-              onClick: () => inspectRequest(turn, step),
-            }, inner)
-            : h('span', { className: 'dtl-batch-tag' }, inner)
-          const errLabel = errors > 0 ? fill(t('batch.errors'), errors) : ''
-          const errBtn = errors > 0
-            ? h('button', {
-              type: 'button',
-              className: 'dtl-btn dtl-batch-err',
-              'aria-label': `${errLabel} · ${t('batch.jumpError')}`,
-              title: Tooltip ? undefined : t('batch.jumpError'),
-              onClick: jumpFirstError,
-            }, h('span', { className: 'dtl-batch-err-dot', 'aria-hidden': true }), h('span', null, errLabel))
-            : null
-          const toggleLabel = t(allExpanded ? 'batch.collapseAll' : 'batch.expandAll')
-          const toggleBtn = h('button', {
-            type: 'button',
-            className: 'dtl-btn dtl-batch-toggle',
-            'aria-label': toggleLabel,
-            'aria-pressed': allExpanded,
-            title: Tooltip ? undefined : toggleLabel,
-            onClick: toggleBatch,
-          }, h(allExpanded ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 11 }), h('span', { className: 'dtl-batch-toggle-lbl' }, toggleLabel))
-          return h('div', { ref: headRef, className: 'dtl-batch-head', 'data-tool-batch-count': count, 'data-tool-batch-step': step },
-            h('span', { className: 'dtl-batch-corner dtl-batch-corner-top', 'aria-hidden': true }),
-            canInspect && Tooltip ? h(Tooltip, { label: t('batch.inspect'), side: 'top', delayMs: 400, portal: true }, badge) : badge,
-            errBtn ? (Tooltip ? h(Tooltip, { label: t('batch.jumpError'), side: 'top', delayMs: 400, portal: true }, errBtn) : errBtn) : null,
-            h('span', { className: 'dtl-batch-line', 'aria-hidden': true }),
-            Tooltip ? h(Tooltip, { label: toggleLabel, side: 'top', delayMs: 400, portal: true }, toggleBtn) : toggleBtn)
-        }
-
-        function BatchTailView({ node }) {
-          return h('div', { className: 'dtl-batch-tail', 'aria-hidden': true, 'data-tool-batch-tail': '', 'data-tool-batch-count': node.data.count },
-            h('span', { className: 'dtl-batch-corner dtl-batch-corner-bot' }),
-            h('span', { className: 'dtl-batch-line' }))
-        }
-
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
           name: 'conversation.chat.node',
           key: 'batch-top',
           locale: NS,
-        }, BatchTopView))
+        }, LazyBatchTopView))
 
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
           name: 'conversation.chat.node',
           key: 'tool-tail',
           locale: NS,
-        }, BatchTailView))
+        }, LazyBatchTailView))
 
         ctx.inject?.(['chatToolHighlights'], scope => {
           const reg = scope.chatToolHighlights
@@ -2130,7 +1994,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.dtl-card{display:flex;flex-direction:column}.dtl-row{min-width:0}.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible,.dtl-link,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary,.dtl-doc-label{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-summary{flex:0 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error,.dtl-hint{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-link{gap:4px;flex:0 1 auto;min-width:0}.dtl-link .dtl-summary{text-decoration:underline dotted currentColor 1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity 120ms ease}.dtl-link-icon svg,.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-wrap>.dtl-float:has([data-locate]){position:static;opacity:1;pointer-events:auto;flex-wrap:wrap;height:auto;background:none;font-size:12px}.dtl-float span.dtl-chip{cursor:default}.dtl-doc-btn:hover,.dtl-batch-tag:is(button):hover,.dtl-batch-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}.dtl-batch-err:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-hint{flex:none;margin-left:8px;font-size:12px;white-space:nowrap}.dtl-wrap{position:relative;container-type:inline-size}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,color-mix(in srgb,var(--dsw-alias-card-fill,var(--dsw-alias-bg-base)) 85%,transparent) 18px);opacity:0;pointer-events:none;transition:opacity 120ms ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-chip-lbl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dtl-chip svg,.dtl-doc-btn svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,12px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-err{flex:none;gap:4px;height:18px;padding:0 6px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color 120ms ease}.dtl-batch-err-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-batch-toggle{flex:none;gap:3px;height:18px;padding:0 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l1)}@container (max-width:460px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (max-width:600px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label,.dtl-batch-toggle-lbl{display:none}}@media (max-width:768px),(hover:none),(pointer:coarse){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (pointer:coarse){.dtl-chip,.dtl-doc-btn-lg{min-height:36px}.dtl-chip{padding:0 12px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-chip,.dtl-doc-btn,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{transition:none}}` },
+      'client.css': { text: () => `.dtl-btn{display:inline-flex;align-items:center;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}.dtl-btn:focus-visible,.dtl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-btn:focus-visible{border-radius:var(--dsw-radius-xs,4px)}.dtl-doc-label{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-hint{color:var(--dsw-alias-state-error-primary);flex:none;margin-left:8px;font-size:12px;white-space:nowrap}.dtl-chip svg{width:12px;height:12px}@media (hover:hover){.dtl-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-wrap:hover>.dtl-float{opacity:1;pointer-events:auto}.dtl-wrap>.dtl-float:has([data-locate]){position:static;opacity:1;pointer-events:auto;flex-wrap:wrap;height:auto;background:none;font-size:12px}.dtl-float span.dtl-chip{cursor:default}.dtl-doc-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}.dtl-wrap{position:relative;container-type:inline-size}.dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,color-mix(in srgb,var(--dsw-alias-card-fill,var(--dsw-alias-bg-base)) 85%,transparent) 18px);opacity:0;pointer-events:none;transition:opacity 120ms ease}.dtl-wrap:focus-within>.dtl-float,.dtl-wrap[data-open]>.dtl-float{opacity:1;pointer-events:auto}.dtl-chip{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-chip-lbl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dtl-chip svg,.dtl-doc-btn svg{flex:none}.dtl-chip[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover-solid)}.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,12px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}@container (max-width:460px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (max-width:600px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}@media (max-width:768px),(hover:none),(pointer:coarse){.dtl-float{position:static;opacity:1;pointer-events:auto;height:auto;padding-left:0;background:none;margin-top:4px;flex-wrap:wrap}}@media (pointer:coarse){.dtl-chip,.dtl-doc-btn-lg{min-height:36px}.dtl-chip{padding:0 12px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:auto;min-height:36px;min-width:36px}}@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-chip,.dtl-doc-btn{transition:none}}` },
     },
   }),
 })

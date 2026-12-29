@@ -11,6 +11,8 @@ window.__ModuleLoader__.load({
       IconBranchOutlineRegular,
       IconBrowseOutlineRegular,
       IconChecklistOutlineRegular,
+      IconChevronDownOutlineRegular,
+      IconChevronUpOutlineRegular,
       IconClockOutlineRegular,
       IconCodeOutlineRegular,
       IconCordisPluginOutlineRegular,
@@ -18,6 +20,7 @@ window.__ModuleLoader__.load({
       IconGlobeOutlineRegular,
       IconGoalOutlineRegular,
       IconHubOutlineRegular,
+      IconLayersOutlineRegular,
       InspectButton,
       IconSearchOutlineRegular,
       IconSkillOutlineRegular,
@@ -25,6 +28,7 @@ window.__ModuleLoader__.load({
       IconUsersOutlineRegular,
       Tag,
       TextShimmer,
+      Tooltip,
       diffTotals,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -122,7 +126,14 @@ window.__ModuleLoader__.load({
         hostOf,
         fill,
         tt,
+        ctx,
+        Action,
+        lookupSubagent,
+        resolveSubagentAddress,
       } = api
+
+      const IconChat = () => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: '0 0 16 16', fill: 'none', strokeWidth: 1, 'aria-hidden': true },
+        h('path', { d: 'M3 3.5h10v7H7l-3 2.5v-2.5H3z', stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round' }))
 
       function proposedEditDiffs(toolName, args, cwd, home) {
         if (toolName !== 'edit' || !args || Array.isArray(args)) return null
@@ -577,14 +588,154 @@ window.__ModuleLoader__.load({
         return null
       }
 
-      return { SkillRow, GithubFetchRow, PaseoSyncRow, FailedToolRow, DetailPanel }
+      const subscribeCatalog = notify => ctx.sessions.list.subscribe(notify)
+      function SubagentAction({ parent, reference }) {
+        const [status, setStatus] = React.useState('')
+        const [parentId, setParentId] = React.useState(parent)
+        const active = React.useRef(true)
+        React.useEffect(() => {
+          active.current = true
+          return () => { active.current = false }
+        }, [])
+        const external = React.useSyncExternalStore(subscribeCatalog, () =>
+          lookupSubagent(ctx.sessions, parent, reference)?.mode === 'external')
+        if (external) return h('span', { role: 'status', 'data-locate': status || undefined, className: 'dtl-chip' }, tt('lens.external'))
+
+        const open = async () => {
+          setStatus('locating')
+          try {
+            const address = await resolveSubagentAddress(ctx.sessions, parent, reference, status === 'failed')
+            if (!active.current) return
+            if (address) setParentId(address.parentSessionId)
+            if (!address?.childSessionId || address.mode === 'external') {
+              setStatus('failed')
+              return
+            }
+            const query = new URLSearchParams({ parent: address.parentSessionId, mode: address.mode || 'unknown' })
+            const opened = await ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(address.childSessionId)}?${query}`, {
+              kind: 'subagentchat',
+              preferNewPane: true,
+            })
+            setStatus(opened === false ? 'failed' : '')
+          } catch {
+            setStatus('failed')
+          }
+        }
+
+        if (!status) return h(Action, { icon: IconChat, label: tt('lens.subagent'), title: tt('lens.subagentTitle'), onClick: open })
+        const workspace = ctx.get?.('uiWorkspace')
+        const back = async () => {
+          try {
+            const opened = await workspace.openSession(ctx.sessions.subagentAddress?.(parentId) ?? parentId)
+            setStatus(opened === false ? 'parentFailed' : '')
+          } catch {
+            setStatus('parentFailed')
+          }
+        }
+        return h(React.Fragment, null,
+          h('span', { role: 'status', 'data-locate': status }, tt(`lens.${status}`)),
+          status !== 'locating' ? h(Action, { label: tt('lens.refresh'), onClick: open }) : null,
+          status !== 'locating' && workspace?.openSession ? h(Action, { label: tt('lens.parent'), onClick: back }) : null)
+      }
+
+      function BatchTopView({ node, inspectRequest, t }) {
+        const { turn, step, count, errors = 0 } = node.data
+        const headRef = React.useRef(null)
+        const [allExpanded, setAllExpanded] = React.useState(false)
+        const label = fill(t('batch.label'), count)
+        const canInspect = typeof inspectRequest === 'function'
+        const collectBatchNodes = () => {
+          const el = headRef.current
+          if (!el) return []
+          let host = el
+          while (host.parentElement && !host.nextElementSibling && !host.parentElement.hasAttribute('data-conversation-scroll')) {
+            host = host.parentElement
+          }
+          const nodes = []
+          for (let cur = host.nextElementSibling; cur; cur = cur.nextElementSibling) {
+            if (cur.querySelector('[data-tool-batch-tail]') || cur.hasAttribute('data-tool-batch-tail')) break
+            if (cur.querySelector('.dtl-batch-head') || cur.classList.contains('dtl-batch-head')) break
+            nodes.push(cur)
+          }
+          return nodes
+        }
+        const toggleBatch = () => {
+          const toggles = []
+          for (const row of collectBatchNodes()) {
+            const btn = row.querySelector('[data-disclosure-row] > button[aria-expanded]')
+              ?? row.querySelector('[data-disclosure-row][aria-expanded]')
+              ?? row.querySelector('button[aria-expanded]:not([aria-haspopup])')
+            if (btn) toggles.push(btn)
+          }
+          if (toggles.length === 0) return
+          const anyOpen = toggles.some(btn => btn.getAttribute('aria-expanded') === 'true')
+          const targetState = anyOpen ? 'true' : 'false'
+          for (const btn of toggles) {
+            if (btn.getAttribute('aria-expanded') === targetState) btn.click()
+          }
+          setAllExpanded(!anyOpen)
+        }
+        const jumpFirstError = () => {
+          for (const row of collectBatchNodes()) {
+            const failed = row.matches('[data-state="error"]') ? row : row.querySelector('[data-state="error"]')
+            if (!failed) continue
+            failed.scrollIntoView({ block: 'nearest' })
+            const btn = failed.querySelector('button[aria-expanded="false"]')
+            if (btn) btn.click()
+            break
+          }
+        }
+        const inner = h('span', { className: 'dtl-batch-label' }, h(IconLayersOutlineRegular, { size: 11 }), h('span', null, label))
+        const badge = canInspect
+          ? h('button', {
+            type: 'button',
+            className: 'dtl-btn dtl-batch-tag',
+            'aria-label': `${label} · ${t('batch.inspect')}`,
+            title: Tooltip ? undefined : t('batch.inspect'),
+            onClick: () => inspectRequest(turn, step),
+          }, inner)
+          : h('span', { className: 'dtl-batch-tag' }, inner)
+        const errLabel = errors > 0 ? fill(t('batch.errors'), errors) : ''
+        const errBtn = errors > 0
+          ? h('button', {
+            type: 'button',
+            className: 'dtl-btn dtl-batch-err',
+            'aria-label': `${errLabel} · ${t('batch.jumpError')}`,
+            title: Tooltip ? undefined : t('batch.jumpError'),
+            onClick: jumpFirstError,
+          }, h('span', { className: 'dtl-batch-err-dot', 'aria-hidden': true }), h('span', null, errLabel))
+          : null
+        const toggleLabel = t(allExpanded ? 'batch.collapseAll' : 'batch.expandAll')
+        const toggleBtn = h('button', {
+          type: 'button',
+          className: 'dtl-btn dtl-batch-toggle',
+          'aria-label': toggleLabel,
+          'aria-pressed': allExpanded,
+          title: Tooltip ? undefined : toggleLabel,
+          onClick: toggleBatch,
+        }, h(allExpanded ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 11 }), h('span', { className: 'dtl-batch-toggle-lbl' }, toggleLabel))
+        return h('div', { ref: headRef, className: 'dtl-batch-head', 'data-tool-batch-count': count, 'data-tool-batch-step': step },
+          h('span', { className: 'dtl-batch-corner dtl-batch-corner-top', 'aria-hidden': true }),
+          canInspect && Tooltip ? h(Tooltip, { label: t('batch.inspect'), side: 'top', delayMs: 400, portal: true }, badge) : badge,
+          errBtn ? (Tooltip ? h(Tooltip, { label: t('batch.jumpError'), side: 'top', delayMs: 400, portal: true }, errBtn) : errBtn) : null,
+          h('span', { className: 'dtl-batch-line', 'aria-hidden': true }),
+          Tooltip ? h(Tooltip, { label: toggleLabel, side: 'top', delayMs: 400, portal: true }, toggleBtn) : toggleBtn)
+      }
+
+      function BatchTailView({ node }) {
+        return h('div', { className: 'dtl-batch-tail', 'aria-hidden': true, 'data-tool-batch-tail': '', 'data-tool-batch-count': node.data.count },
+          h('span', { className: 'dtl-batch-corner dtl-batch-corner-bot' }),
+          h('span', { className: 'dtl-batch-line' }))
+      }
+
+      return { SkillRow, GithubFetchRow, PaseoSyncRow, FailedToolRow, DetailPanel, SubagentAction, BatchTopView, BatchTailView }
     }
 
     return { createInspectViews }
   },
   meta: () => ({
     stylesheets: {
-      'client.inspect.css': { text: () => `.dtl-body,.dtl-diff-wrap,.dtl-panel,.dtl-list{display:flex;flex-direction:column;min-width:0}.dtl-card-err{border-left:2px solid var(--dsw-alias-state-error-primary);padding-left:4px;border-radius:var(--dsw-radius-xs,4px)}.dtl-err-lead,.dtl-err-title{color:var(--dsw-alias-state-error-primary)}.dtl-err-badge{flex:0 1 auto;min-width:0;max-width:min(45%,300px);margin-left:8px;gap:5px;background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-variant-numeric:tabular-nums}.dtl-err-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-err-text,.dtl-item-primary{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-io,.dtl-panel,.dtl-list{margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.dtl-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;font:var(--dsw-font-markdown-code-block-small)}.dtl-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.dtl-io-sec::-webkit-scrollbar-thumb,.dtl-pre::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}.dtl-io-sec::-webkit-scrollbar-track,.dtl-pre::-webkit-scrollbar-track{margin:6px 0}.dtl-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l1)}.dtl-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.dtl-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}.dtl-io-text[data-error],.dtl-pre[data-error],.dtl-diff-del{color:var(--dsw-alias-state-error-primary)}.dtl-diff.dtl-diff{margin:4px 0 4px 4px}.dtl-diff-wrap{gap:2px}.dtl-diff-head{margin:2px 0 0 6px;font-size:11px;color:var(--dsw-alias-label-tertiary)}.dtl-diff-stat{flex:none;margin-left:8px;white-space:nowrap;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);font-variant-numeric:tabular-nums}.dtl-diff-add{color:var(--dsw-alias-state-success-primary)}.dtl-panel{max-height:260px;overflow:hidden}.dtl-panel-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}.dtl-panel-label{color:var(--dsw-alias-label-caption);font-size:11px;font-weight:500;line-height:16px;letter-spacing:.04em;text-transform:uppercase}.dtl-panel-action,.dtl-item-row{border-radius:var(--dsw-radius-sm,8px)}.dtl-panel-action{gap:4px;padding:2px 6px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;transition:background-color 120ms ease,color 120ms ease}.dtl-panel-action svg{width:12px;height:12px}.dtl-pre{min-height:0;margin:0;padding:10px 12px 12px;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-secondary)}.dtl-code-view{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}.dtl-code-view:has([data-code-viewer],[data-code-viewer-loading]){height:220px}.dtl-list{container-type:inline-size;max-height:240px;padding:4px;overflow:auto;overscroll-behavior:contain;list-style:none}.dtl-item-row{display:flex;align-items:center;gap:6px;width:100%;padding:2px 6px;transition:background-color 120ms ease}.dtl-item{display:flex;flex:1 1 auto;align-items:center;gap:6px;min-width:0;padding:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.dtl-item-primary{flex:1 1 auto}.dtl-item-secondary{flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-caption);font-size:11px;font-variant-numeric:tabular-nums}.dtl-lines{display:inline-flex;flex:none;align-items:center;gap:3px;flex-wrap:nowrap}.dtl-line-btn{padding:0 5px;height:18px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--ds-font-family-code,monospace);font-variant-numeric:tabular-nums;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}.dtl-line-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-item-more{padding:3px 8px;color:var(--dsw-alias-label-caption);font-size:11px;font-variant-numeric:tabular-nums}@media (hover:hover){.dtl-panel-action:hover,.dtl-item-row:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-item-row:hover .dtl-item{color:var(--dsw-alias-label-primary)}.dtl-line-btn:hover{border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}@container (max-width:460px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}}@media (max-width:600px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}}@media (max-width:768px){.dtl-err-badge{max-width:min(60%,220px)}.dtl-item-secondary{max-width:35%}}@media (pointer:coarse){.dtl-panel-action,.dtl-item,.dtl-line-btn{min-height:36px}.dtl-panel-action{padding:4px 10px}.dtl-item{padding:6px 4px}.dtl-line-btn{padding:0 10px;font-size:12px}}@media (prefers-reduced-motion:reduce){.dtl-panel-action,.dtl-item-row,.dtl-line-btn{transition:none}}` },
+      'client.inspect.css': { text: () => `.dtl-card{display:flex;flex-direction:column}.dtl-row{min-width:0}.dtl-link,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{border-radius:var(--dsw-radius-xs,4px)}.dtl-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.dtl-summary{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:0 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.dtl-error{color:var(--dsw-alias-state-error-primary)}.dtl-stopped{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.dtl-link{gap:4px;flex:0 1 auto;min-width:0}.dtl-link .dtl-summary{text-decoration:underline dotted currentColor 1px;text-underline-offset:3px}.dtl-link-icon{display:inline-flex;flex:none;opacity:0;transition:opacity 120ms ease}.dtl-link-icon svg{width:12px;height:12px}@media (hover:hover){.dtl-row:hover .dtl-link-icon{opacity:.7}.dtl-link:hover .dtl-summary{color:var(--dsw-alias-label-secondary)}.dtl-link:hover .dtl-link-icon{opacity:1;color:var(--dsw-alias-label-secondary)}.dtl-batch-tag:is(button):hover,.dtl-batch-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}.dtl-batch-err:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}}@media (hover:none),(pointer:coarse){.dtl-link-icon{opacity:.7}}.dtl-link:focus-visible .dtl-link-icon{opacity:1}.dtl-batch-head,.dtl-batch-tail{display:flex;align-items:center;gap:6px;margin-left:2px;user-select:none}.dtl-batch-head{height:20px;margin-top:2px}.dtl-batch-tail{height:6px;margin-bottom:2px}.dtl-batch-corner{flex:none;width:6px;border-left:1px solid var(--dsw-alias-border-l3)}.dtl-batch-corner-top{height:8px;align-self:flex-end;border-top:1px solid var(--dsw-alias-border-l3);border-top-left-radius:4px}.dtl-batch-corner-bot{height:6px;align-self:flex-start;border-bottom:1px solid var(--dsw-alias-border-l3);border-bottom-left-radius:4px}.dtl-batch-tag{flex:none;padding:1px 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.dtl-batch-err{flex:none;gap:4px;height:18px;padding:0 6px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color 120ms ease}.dtl-batch-err-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-batch-toggle{flex:none;gap:3px;height:18px;padding:0 5px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap;transition:background-color 120ms ease,color 120ms ease}.dtl-batch-line{flex:1 1 auto;min-width:12px;height:1px;background:var(--dsw-alias-border-l1)}@container (max-width:460px){.dtl-batch-toggle-lbl{display:none}}@media (max-width:600px){.dtl-batch-toggle-lbl{display:none}}@media (prefers-reduced-motion:reduce){.dtl-link-icon,.dtl-batch-tag,.dtl-batch-err,.dtl-batch-toggle{transition:none}}.dtl-body,.dtl-diff-wrap,.dtl-panel,.dtl-list{display:flex;flex-direction:column;min-width:0}.dtl-card-err{border-left:2px solid var(--dsw-alias-state-error-primary);padding-left:4px;border-radius:var(--dsw-radius-xs,4px)}.dtl-err-lead,.dtl-err-title{color:var(--dsw-alias-state-error-primary)}.dtl-err-badge{flex:0 1 auto;min-width:0;max-width:min(45%,300px);margin-left:8px;gap:5px;background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-variant-numeric:tabular-nums}.dtl-err-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-error-primary)}.dtl-err-text,.dtl-item-primary{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dtl-io,.dtl-panel,.dtl-list{margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block)}.dtl-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;font:var(--dsw-font-markdown-code-block-small)}.dtl-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.dtl-io-sec::-webkit-scrollbar-thumb,.dtl-pre::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}.dtl-io-sec::-webkit-scrollbar-track,.dtl-pre::-webkit-scrollbar-track{margin:6px 0}.dtl-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l1)}.dtl-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.dtl-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}.dtl-io-text[data-error],.dtl-pre[data-error],.dtl-diff-del{color:var(--dsw-alias-state-error-primary)}.dtl-diff.dtl-diff{margin:4px 0 4px 4px}.dtl-diff-wrap{gap:2px}.dtl-diff-head{margin:2px 0 0 6px;font-size:11px;color:var(--dsw-alias-label-tertiary)}.dtl-diff-stat{flex:none;margin-left:8px;white-space:nowrap;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);font-variant-numeric:tabular-nums}.dtl-diff-add{color:var(--dsw-alias-state-success-primary)}.dtl-panel{max-height:260px;overflow:hidden}.dtl-panel-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}.dtl-panel-label{color:var(--dsw-alias-label-caption);font-size:11px;font-weight:500;line-height:16px;letter-spacing:.04em;text-transform:uppercase}.dtl-panel-action,.dtl-item-row{border-radius:var(--dsw-radius-sm,8px)}.dtl-panel-action{gap:4px;padding:2px 6px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;transition:background-color 120ms ease,color 120ms ease}.dtl-panel-action svg{width:12px;height:12px}.dtl-pre{min-height:0;margin:0;padding:10px 12px 12px;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-secondary)}.dtl-code-view{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}.dtl-code-view:has([data-code-viewer],[data-code-viewer-loading]){height:220px}.dtl-list{container-type:inline-size;max-height:240px;padding:4px;overflow:auto;overscroll-behavior:contain;list-style:none}.dtl-item-row{display:flex;align-items:center;gap:6px;width:100%;padding:2px 6px;transition:background-color 120ms ease}.dtl-item{display:flex;flex:1 1 auto;align-items:center;gap:6px;min-width:0;padding:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.dtl-item-primary{flex:1 1 auto}.dtl-item-secondary{flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-caption);font-size:11px;font-variant-numeric:tabular-nums}.dtl-lines{display:inline-flex;flex:none;align-items:center;gap:3px;flex-wrap:nowrap}.dtl-line-btn{padding:0 5px;height:18px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--ds-font-family-code,monospace);font-variant-numeric:tabular-nums;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}.dtl-line-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.dtl-item-more{padding:3px 8px;color:var(--dsw-alias-label-caption);font-size:11px;font-variant-numeric:tabular-nums}@media (hover:hover){.dtl-panel-action:hover,.dtl-item-row:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}.dtl-item-row:hover .dtl-item{color:var(--dsw-alias-label-primary)}.dtl-line-btn:hover{border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}@container (max-width:460px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}}@media (max-width:600px){.dtl-item-row{flex-wrap:wrap;row-gap:4px}.dtl-item{flex:1 1 160px}.dtl-lines{flex-wrap:wrap;padding-left:20px}}@media (max-width:768px){.dtl-err-badge{max-width:min(60%,220px)}.dtl-item-secondary{max-width:35%}}@media (pointer:coarse){.dtl-panel-action,.dtl-item,.dtl-line-btn{min-height:36px}.dtl-panel-action{padding:4px 10px}.dtl-item{padding:6px 4px}.dtl-line-btn{padding:0 10px;font-size:12px}}@media (prefers-reduced-motion:reduce){.dtl-panel-action,.dtl-item-row,.dtl-line-btn{transition:none}}` },
     },
   }),
 })
