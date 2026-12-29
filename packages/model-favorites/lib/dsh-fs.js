@@ -528,20 +528,65 @@ function extractWritePaths(toolName, args) {
 
 export function attachDshFsHostRuntime(ctx) {
   const bus = getDshFsBus()
-  const ownerToken = Symbol('dsh-fs-owner')
+  const runtime = bus.hostRuntime
+  const registrations = (runtime.registrations ??= new Set())
+  const ownerFieldByRole = {
+    sandbox: 'sandboxOwner',
+    archive: 'archiveOwner',
+    skills: 'skillsOwner',
+    guard: 'guardOwner',
+    sse: 'sseOwner',
+  }
+  const roleNames = ['sandbox', 'archive', 'skills', 'guard', 'sse']
+  const reg = {
+    token: Symbol('dsh-fs-owner'),
+    ctx,
+    disposed: false,
+    failedRoles: new Set(),
+    roleCleanups: new Map(),
+  }
 
-  if (!bus.hostRuntime.sandboxOwner && typeof ctx?.inject === 'function') {
-    bus.hostRuntime.sandboxOwner = ownerToken
-    ctx.effect?.(() => () => {
-      if (bus.hostRuntime.sandboxOwner === ownerToken) bus.hostRuntime.sandboxOwner = null
-    }, 'dsh-fs: sandbox owner')
-    ctx.inject(['sandboxPolicy'], scope => {
-      if (bus.hostRuntime.sandboxOwner && bus.hostRuntime.sandboxOwner !== ownerToken) return
+  const normalizeIds = request => (
+    Array.isArray(request?.sessionIds)
+      ? request.sessionIds
+      : (typeof request?.sessionId === 'string' ? [request.sessionId] : [])
+  )
+
+  const isEligible = (role, candidate) => {
+    if (!candidate || candidate.disposed || candidate.failedRoles.has(role)) return false
+    if (role === 'archive') return typeof candidate.ctx?.on === 'function'
+    return typeof candidate.ctx?.inject === 'function'
+  }
+
+  const releaseRole = (role, targetReg, { markFailed = false, reelect = true, disposeCleanup = true } = {}) => {
+    const ownerField = ownerFieldByRole[role]
+    if (markFailed) targetReg.failedRoles.add(role)
+    const cleanup = targetReg.roleCleanups.get(role)
+    if (cleanup) {
+      targetReg.roleCleanups.delete(role)
+      if (disposeCleanup) {
+        try { cleanup() } catch {}
+      }
+    }
+    if (runtime[ownerField] === targetReg.token) {
+      runtime[ownerField] = null
+      if (reelect) electRole(role, targetReg)
+    }
+  }
+
+  const bindSandboxRole = targetReg => {
+    const ownerField = ownerFieldByRole.sandbox
+    const targetCtx = targetReg.ctx
+    const token = targetReg.token
+    runtime[ownerField] = token
+    const fork = targetCtx.inject(['sandboxPolicy'], scope => {
+      if (targetReg.disposed) return
+      if (runtime[ownerField] && runtime[ownerField] !== token) return
       if (!scope?.sandboxPolicy || typeof scope.sandboxPolicy.registerWritableRoot !== 'function') {
-        if (bus.hostRuntime.sandboxOwner === ownerToken) bus.hostRuntime.sandboxOwner = null
+        releaseRole('sandbox', targetReg, { markFailed: true, disposeCleanup: false })
         return
       }
-      bus.hostRuntime.sandboxOwner = ownerToken
+      runtime[ownerField] = token
       const grantsBySession = new WeakMap()
       const reconcileStateBySession = new WeakMap()
       const liveSessions = new Set()
@@ -667,17 +712,28 @@ export function attachDshFsHostRuntime(ctx) {
         }
         activeDisposers.clear()
         liveSessions.clear()
-        if (bus.hostRuntime.sandboxOwner === ownerToken) bus.hostRuntime.sandboxOwner = null
+        if (runtime[ownerField] === token) {
+          runtime[ownerField] = null
+          electRole('sandbox', targetReg)
+        }
       }, 'dsh-fs: sandbox writable roots')
     })
+    if (runtime[ownerField] === token) {
+      targetReg.roleCleanups.set('sandbox', () => {
+        try { fork?.dispose?.() } catch {}
+      })
+    } else {
+      try { fork?.dispose?.() } catch {}
+    }
   }
 
-  if (!bus.hostRuntime.archiveOwner && typeof ctx?.on === 'function') {
-    bus.hostRuntime.archiveOwner = ownerToken
+  const bindArchiveRole = targetReg => {
+    const ownerField = ownerFieldByRole.archive
+    const targetCtx = targetReg.ctx
+    const token = targetReg.token
+    runtime[ownerField] = token
     const cleanupRunDirs = async request => {
-      const ids = Array.isArray(request?.sessionIds)
-        ? request.sessionIds
-        : (typeof request?.sessionId === 'string' ? [request.sessionId] : [])
+      const ids = normalizeIds(request)
       const baseRun = join(getDshHomeDir(), 'run')
       for (const id of ids) {
         if (typeof id !== 'string' || !id) continue
@@ -687,103 +743,204 @@ export function attachDshFsHostRuntime(ctx) {
         }
       }
     }
-    ctx.on('workspace/session-archived', cleanupRunDirs)
-    ctx.on('workspace/session-deleted', cleanupRunDirs)
-    ctx.effect(() => () => {
-      if (bus.hostRuntime.archiveOwner === ownerToken) bus.hostRuntime.archiveOwner = null
-    }, 'dsh-fs: archive cleanup')
+    const offArchived = targetCtx.on('workspace/session-archived', cleanupRunDirs)
+    const offDeleted = targetCtx.on('workspace/session-deleted', cleanupRunDirs)
+    targetReg.roleCleanups.set('archive', () => {
+      if (typeof offArchived === 'function') {
+        try { offArchived() } catch {}
+      }
+      if (typeof offDeleted === 'function') {
+        try { offDeleted() } catch {}
+      }
+    })
   }
 
-  if (!bus.hostRuntime.skillsOwner && typeof ctx?.inject === 'function') {
-    bus.hostRuntime.skillsOwner = ownerToken
-    ctx.effect?.(() => () => {
-      if (bus.hostRuntime.skillsOwner === ownerToken) bus.hostRuntime.skillsOwner = null
-    }, 'dsh-fs: skills owner')
-    ctx.inject(['skills'], scope => {
-      if (bus.hostRuntime.skillsOwner && bus.hostRuntime.skillsOwner !== ownerToken) return
+  const bindSkillsRole = targetReg => {
+    const ownerField = ownerFieldByRole.skills
+    const targetCtx = targetReg.ctx
+    const token = targetReg.token
+    runtime[ownerField] = token
+    const fork = targetCtx.inject(['skills'], scope => {
+      if (targetReg.disposed) return
+      if (runtime[ownerField] && runtime[ownerField] !== token) return
       if (!scope?.skills || typeof scope.skills.list !== 'function') {
-        if (bus.hostRuntime.skillsOwner === ownerToken) bus.hostRuntime.skillsOwner = null
+        releaseRole('skills', targetReg, { markFailed: true, disposeCleanup: false })
         return
       }
-      bus.hostRuntime.skillsOwner = ownerToken
-      const lastDigest = new WeakMap()
-      const syncSessionSkills = async (agent, signal) => {
-        const session = agent?.session
-        if (!session?.id || typeof scope.skills?.list !== 'function') return
-        const wd = scope.get?.('workingDirectory')
-        const cwd = typeof wd?.get === 'function' ? wd.get(session) : (session.header?.cwd ?? wd?.defaultDirectory)
-        let items
-        try {
-          items = await scope.skills.list({ scope: agent, cwd, signal })
-        } catch {
-          return
+      runtime[ownerField] = token
+      let lastDigest = new WeakMap()
+      const syncStateBySession = new WeakMap()
+      const liveSessions = new Set()
+      let disposed = false
+
+      const releaseSession = session => {
+        if (!session) return
+        liveSessions.delete(session)
+        lastDigest.delete(session)
+        const state = syncStateBySession.get(session)
+        if (state) {
+          state.epoch += 1
+          state.dirty = false
+          state.agent = null
+          state.signal = undefined
+          state.running = null
         }
-        if (!Array.isArray(items)) return
-        const viewDir = join(getDshHomeDir(), 'run', safePathSegment(session.id), 'view', 'skills')
-        const runtimeDir = join(viewDir, 'runtime')
-        const manifest = items.map(item => ({
-          name: item.name,
-          description: item.description,
-          ...(item.whenToUse ? { whenToUse: item.whenToUse } : {}),
-          source: item.source,
-          provider: item.provider,
-          invocation: item.invocation,
-          path: item.path || join(runtimeDir, `${safePathSegment(item.name)}.md`),
-          ...(item.resourceBase ? { resourceBase: item.resourceBase } : {}),
-          isRuntime: !item.path,
-        }))
-        const payload = `${JSON.stringify({ version: 1, skills: manifest }, null, 2)}\n`
-        const digest = sha256(payload)
-        if (lastDigest.get(session) === digest) return
-        lastDigest.set(session, digest)
-        await writeFileAtomic(join(viewDir, 'index.json'), payload, { readOnly: true, skipIfUnchanged: true }).catch(() => {})
-        const runtimeItems = items.filter(item => !item.path)
-        await Promise.allSettled(runtimeItems.map(async item => {
-          const full = await scope.skills.get(item.name, { scope: agent, cwd, signal }).catch(() => undefined)
-          if (!full || typeof full.content !== 'string') return
-          const front = [
-            '---',
-            `name: ${JSON.stringify(full.name)}`,
-            `description: ${JSON.stringify(full.description ?? '')}`,
-            ...(full.whenToUse ? [`whenToUse: ${JSON.stringify(full.whenToUse)}`] : []),
-            `source: ${JSON.stringify(full.source ?? 'runtime')}`,
-            `provider: ${JSON.stringify(full.provider ?? '')}`,
-            '---',
-            '',
-            full.content,
-          ].join('\n')
-          await writeFileAtomic(join(runtimeDir, `${safePathSegment(full.name)}.md`), front, {
-            readOnly: true,
-            skipIfUnchanged: true,
-          })
-        }))
       }
+
+      const releaseSessionsByIds = request => {
+        const idSet = new Set(normalizeIds(request))
+        if (idSet.size === 0) return
+        for (const session of liveSessions) {
+          if (idSet.has(session?.id)) releaseSession(session)
+        }
+      }
+
+      const syncSessionSkills = (agent, signal) => {
+        const session = agent?.session
+        if (disposed || !session?.id || typeof scope.skills?.list !== 'function') return Promise.resolve()
+        liveSessions.add(session)
+        let state = syncStateBySession.get(session)
+        if (!state) {
+          state = { running: null, dirty: false, epoch: 0, agent: null, signal: undefined }
+          syncStateBySession.set(session, state)
+        }
+        state.agent = agent
+        state.signal = signal
+        state.epoch += 1
+        state.dirty = true
+        if (state.running) return state.running
+        let finished = false
+        const promise = (async () => {
+          try {
+            while (state.dirty) {
+              if (disposed || !liveSessions.has(session)) return
+              const runEpoch = state.epoch
+              const currentAgent = state.agent
+              const currentSignal = state.signal
+              state.dirty = false
+              if (!currentAgent || currentSignal?.aborted) continue
+              const wd = scope.get?.('workingDirectory')
+              const cwd = typeof wd?.get === 'function' ? wd.get(session) : (session.header?.cwd ?? wd?.defaultDirectory)
+              let items
+              try {
+                items = await scope.skills.list({ scope: currentAgent, cwd, signal: currentSignal })
+              } catch {
+                continue
+              }
+              if (disposed || !liveSessions.has(session)) return
+              if (state.epoch !== runEpoch) continue
+              if (!Array.isArray(items)) continue
+              const viewDir = join(getDshHomeDir(), 'run', safePathSegment(session.id), 'view', 'skills')
+              const runtimeDir = join(viewDir, 'runtime')
+              const manifest = items.map(item => ({
+                name: item.name,
+                description: item.description,
+                ...(item.whenToUse ? { whenToUse: item.whenToUse } : {}),
+                source: item.source,
+                provider: item.provider,
+                invocation: item.invocation,
+                path: item.path || join(runtimeDir, `${safePathSegment(item.name)}.md`),
+                ...(item.resourceBase ? { resourceBase: item.resourceBase } : {}),
+                isRuntime: !item.path,
+              }))
+              const payload = `${JSON.stringify({ version: 1, skills: manifest }, null, 2)}\n`
+              const digest = sha256(payload)
+              if (lastDigest.get(session) === digest) continue
+              const runtimeItems = items.filter(item => !item.path)
+              const fetchedRuntime = await Promise.all(runtimeItems.map(async item => {
+                const full = await scope.skills.get(item.name, { scope: currentAgent, cwd, signal: currentSignal }).catch(() => undefined)
+                if (!full || typeof full.content !== 'string') return null
+                const front = [
+                  '---',
+                  `name: ${JSON.stringify(full.name)}`,
+                  `description: ${JSON.stringify(full.description ?? '')}`,
+                  ...(full.whenToUse ? [`whenToUse: ${JSON.stringify(full.whenToUse)}`] : []),
+                  `source: ${JSON.stringify(full.source ?? 'runtime')}`,
+                  `provider: ${JSON.stringify(full.provider ?? '')}`,
+                  '---',
+                  '',
+                  full.content,
+                ].join('\n')
+                return { file: join(runtimeDir, `${safePathSegment(full.name)}.md`), content: front }
+              }))
+              if (disposed || !liveSessions.has(session)) return
+              if (state.epoch !== runEpoch) continue
+              let wroteOk = true
+              try {
+                await writeFileAtomic(join(viewDir, 'index.json'), payload, { readOnly: true, skipIfUnchanged: true })
+              } catch {
+                wroteOk = false
+              }
+              for (const entry of fetchedRuntime) {
+                if (!entry) continue
+                if (disposed || !liveSessions.has(session)) return
+                if (state.epoch !== runEpoch) break
+                try {
+                  await writeFileAtomic(entry.file, entry.content, {
+                    readOnly: true,
+                    skipIfUnchanged: true,
+                  })
+                } catch {
+                  wroteOk = false
+                }
+              }
+              if (disposed || !liveSessions.has(session)) return
+              if (state.epoch !== runEpoch) continue
+              if (wroteOk) lastDigest.set(session, digest)
+            }
+          } finally {
+            finished = true
+            if (state.running === promise) state.running = null
+          }
+        })()
+        if (!finished) state.running = promise
+        return promise
+      }
+
       scope.on('agent/created', ({ agent, signal }) => { void syncSessionSkills(agent, signal) })
       scope.on('agent/pre-step', async ({ agent, signal }, next) => {
         void syncSessionSkills(agent, signal)
         return next()
       })
+      scope.on('session/disposed', session => { releaseSession(session) })
+      scope.on('workspace/session-archived', releaseSessionsByIds)
+      scope.on('workspace/session-deleted', releaseSessionsByIds)
       scope.on('skills/change', () => {
+        lastDigest = new WeakMap()
         bus.emitChange({ mount: 'skills', rev: Date.now() })
       })
       scope.effect(() => () => {
-        if (bus.hostRuntime.skillsOwner === ownerToken) bus.hostRuntime.skillsOwner = null
+        disposed = true
+        for (const session of liveSessions) releaseSession(session)
+        liveSessions.clear()
+        if (runtime[ownerField] === token) {
+          runtime[ownerField] = null
+          electRole('skills', targetReg)
+        }
       }, 'dsh-fs: skills read-only view')
     })
+    if (runtime[ownerField] === token) {
+      targetReg.roleCleanups.set('skills', () => {
+        try { fork?.dispose?.() } catch {}
+      })
+    } else {
+      try { fork?.dispose?.() } catch {}
+    }
   }
 
-  if (!bus.hostRuntime.guardOwner && typeof ctx?.inject === 'function') {
-    bus.hostRuntime.guardOwner = ownerToken
-    ctx.effect?.(() => () => {
-      if (bus.hostRuntime.guardOwner === ownerToken) bus.hostRuntime.guardOwner = null
-    }, 'dsh-fs: guard owner')
-    ctx.inject(['tools'], scope => {
-      if (bus.hostRuntime.guardOwner && bus.hostRuntime.guardOwner !== ownerToken) return
+  const bindGuardRole = targetReg => {
+    const ownerField = ownerFieldByRole.guard
+    const targetCtx = targetReg.ctx
+    const token = targetReg.token
+    runtime[ownerField] = token
+    const fork = targetCtx.inject(['tools'], scope => {
+      if (targetReg.disposed) return
+      if (runtime[ownerField] && runtime[ownerField] !== token) return
       if (!scope?.tools) {
-        if (bus.hostRuntime.guardOwner === ownerToken) bus.hostRuntime.guardOwner = null
+        releaseRole('guard', targetReg, { markFailed: true, disposeCleanup: false })
         return
       }
-      bus.hostRuntime.guardOwner = ownerToken
+      runtime[ownerField] = token
       scope.on('tools/pre-execute', async (exec, next) => {
         if (!exec || exec.host || !WRITE_TOOL_NAMES.has(exec.name)) return next()
         const rawPaths = extractWritePaths(exec.name, exec.arguments)
@@ -827,41 +984,52 @@ export function attachDshFsHostRuntime(ctx) {
         return next()
       })
       scope.effect(() => () => {
-        if (bus.hostRuntime.guardOwner === ownerToken) bus.hostRuntime.guardOwner = null
+        if (runtime[ownerField] === token) {
+          runtime[ownerField] = null
+          electRole('guard', targetReg)
+        }
       }, 'dsh-fs: read-only write guard')
     })
+    if (runtime[ownerField] === token) {
+      targetReg.roleCleanups.set('guard', () => {
+        try { fork?.dispose?.() } catch {}
+      })
+    } else {
+      try { fork?.dispose?.() } catch {}
+    }
   }
 
-  if (!bus.hostRuntime.sseOwner && typeof ctx?.inject === 'function') {
-    bus.hostRuntime.sseOwner = ownerToken
-    ctx.effect?.(() => () => {
-      if (bus.hostRuntime.sseOwner === ownerToken) bus.hostRuntime.sseOwner = null
-    }, 'dsh-fs: sse owner')
-    ctx.inject(['webServer'], scope => {
-      if (bus.hostRuntime.sseOwner && bus.hostRuntime.sseOwner !== ownerToken) return
+  const bindSseRole = targetReg => {
+    const ownerField = ownerFieldByRole.sse
+    const targetCtx = targetReg.ctx
+    const token = targetReg.token
+    runtime[ownerField] = token
+    const fork = targetCtx.inject(['webServer'], scope => {
+      if (targetReg.disposed) return
+      if (runtime[ownerField] && runtime[ownerField] !== token) return
       if (!scope?.webServer || typeof scope.webServer.register !== 'function') {
-        if (bus.hostRuntime.sseOwner === ownerToken) bus.hostRuntime.sseOwner = null
+        releaseRole('sse', targetReg, { markFailed: true, disposeCleanup: false })
         return
       }
-      bus.hostRuntime.sseOwner = ownerToken
+      runtime[ownerField] = token
       const clients = new Set()
       const unsub = bus.subscribeChanges(event => {
         const frame = `data: ${JSON.stringify(event)}\n\n`
         for (const client of clients) {
           if (client.res.destroyed || client.res.writableEnded) {
-            clients.delete(client)
+            client.drop()
             continue
           }
           if (client.filter && !client.filter.has(event.mount)) continue
           try {
             if (client.res.writableLength > 512 * 1024) {
               client.res.end()
-              clients.delete(client)
+              client.drop()
             } else {
               client.res.write(frame)
             }
           } catch {
-            clients.delete(client)
+            client.drop()
           }
         }
       })
@@ -890,20 +1058,32 @@ export function attachDshFsHostRuntime(ctx) {
             connection: 'keep-alive',
             'x-accel-buffering': 'no',
           })
-          res.write('retry: 3000\n: connected\n\n')
-          const client = { res, filter }
-          clients.add(client)
+          try {
+            res.write('retry: 3000\n: connected\n\n')
+          } catch {
+            return
+          }
           let heartbeat = null
+          const client = { res, filter, drop: () => {} }
           const drop = () => {
-            if (heartbeat) clearInterval(heartbeat)
+            if (heartbeat) {
+              clearInterval(heartbeat)
+              heartbeat = null
+            }
             clients.delete(client)
           }
+          client.drop = drop
+          clients.add(client)
           heartbeat = setInterval(() => {
             if (res.destroyed || res.writableEnded) {
               drop()
               return
             }
-            res.write(': ping\n\n')
+            try {
+              res.write(': ping\n\n')
+            } catch {
+              drop()
+            }
           }, HEARTBEAT_MS)
           heartbeat.unref?.()
           res.once('close', drop)
@@ -913,12 +1093,56 @@ export function attachDshFsHostRuntime(ctx) {
         unsub()
         unregister?.()
         for (const client of clients) {
+          client.drop()
           try { client.res.end() } catch {}
         }
         clients.clear()
-        if (bus.hostRuntime.sseOwner === ownerToken) bus.hostRuntime.sseOwner = null
+        if (runtime[ownerField] === token) {
+          runtime[ownerField] = null
+          electRole('sse', targetReg)
+        }
       }, `dsh-fs: GET ${DSH_FS_EVENTS_PATH}`)
     })
+    if (runtime[ownerField] === token) {
+      targetReg.roleCleanups.set('sse', () => {
+        try { fork?.dispose?.() } catch {}
+      })
+    } else {
+      try { fork?.dispose?.() } catch {}
+    }
+  }
+
+  const bindByRole = {
+    sandbox: bindSandboxRole,
+    archive: bindArchiveRole,
+    skills: bindSkillsRole,
+    guard: bindGuardRole,
+    sse: bindSseRole,
+  }
+
+  function electRole(role, excludeReg = null) {
+    const ownerField = ownerFieldByRole[role]
+    if (runtime[ownerField]) return
+    for (const candidate of registrations) {
+      if (candidate === excludeReg || !isEligible(role, candidate)) continue
+      bindByRole[role](candidate)
+      if (runtime[ownerField]) return
+    }
+  }
+
+  const releaseAll = () => {
+    if (reg.disposed) return
+    reg.disposed = true
+    registrations.delete(reg)
+    for (const role of roleNames) {
+      releaseRole(role, reg, { reelect: true })
+    }
+  }
+
+  registrations.add(reg)
+  ctx?.effect?.(() => releaseAll, 'dsh-fs: host runtime owner')
+  for (const role of roleNames) {
+    electRole(role)
   }
 
   return bus
