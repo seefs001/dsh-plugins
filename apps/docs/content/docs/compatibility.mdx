@@ -40,8 +40,19 @@ description: 原版 DSH 的可用入口、扩展版的附加功能，以及各�
 
 - **[叠作](/docs/plugins/artifacts)**：通过官方 MCP 或 CLI 创作。支持对话轮次插槽时显示交付卡；支持右栏时可并排打开，缺少右栏时使用主面板；支持 `skills.registerProvider` 时按需拉取远端静态创作 Skill，并在鉴权连接支持 `template_catalog` 的 MCP 后动态映射 `/tpl-<slug>` 模版 Skill（不支持或未连接时静默降级，保留 `artifacts-dsh` 与 MCP 手动读取）。也可用 `/artifact ID` 打开。未配置 MCP 时仍可展示，送审联动和反馈领取需要官方 MCP。
 - **ACP 工作台**：外部 CLI（Grok Build、Antigravity、Claude Code 等）使用自身账号与权限运行，不受 DSH 工具沙箱约束。
-- **自动审查模型（`dsh-auto-review-model`）**：DSH 0.4.0-alpha.1 起宿主在 **插件 → 自动审查** 内置了模型与推理强度选择；插件仍独家提供审查提示词覆写、只读规则预审引擎与会话审查日志抽屉，建议仅在宿主或插件中任选一处配置审查模型。
+- **自动审查模型（`dsh-auto-review-model`）**：DSH 0.4 起宿主通过内置辅助模型槽位（**插件 → 自动审查** 或 **设置 → 模型 → 辅助模型**）提供审查模型与推理强度配置。本插件检测到宿主原生辅助模型槽位后，设置页默认展示「跟随宿主自动审查模型」只读态并将模型覆写表单折叠为高级选项，突出独家提供的只读规则预审引擎、审查提示词覆写与会话实时审查日志（原版 0.3 或未启用宿主槽位时仍直接展开模型选择表单）；如需手动覆写模型，仍建议仅在宿主或插件中任选一处配置。
+- **临时插问 /btw（`dsh-side-chat`）与内置侧边对话（`@deepseek-ai/dsh-client-ui-sidechat`）**：两者定位正交，可同时启用无冲突。DSH 0.3.0+ 内置实验包 `@deepseek-ai/dsh-client-ui-sidechat` 提供 `/side` 命令、右侧栏入口与快捷键，用于在最新事件处持久化分叉子会话（`origin: 'side'`），支持多轮探索与工具调用；`dsh-side-chat` 已移除持久 `/side`，专注零落盘临时插问 `/btw`（`/side-chat/btw`），原样复用主会话前缀缓存并硬禁用工具调用，线程仅驻留 Host 内存（不进入会话列表），同时单向导出只读归档 `~/.dsh/run/<sessionId>/view/side-chat/thread.md`。需要持久分支或调用工具时使用原生 `/side`，需要主聊运行中零污染快问并复用缓存时使用 `/btw`。
 - **工作区管理（`dsh-workspace-manager`）**：DSH 0.4.0-alpha.1 起工作区环境支持工作区级多文件夹；插件已融合读取 `workspaceRegistry.environments` 并透传给 ACP 工作台、GitHub 面板、自动审查与会话分组，弹窗内对工作区目录做只读展示与去重，继续提供会话级临时即时挂载、`session_projects` 工具、额外仓库 `AGENTS.md`/`CLAUDE.md` 路径提示与清理弹窗。
 - **GitHub 面板**：Host 端通过本机已登录的 `gh` CLI 访问 GitHub（支持私有仓库与 GitHub Enterprise），需先完成 `gh auth login`。
 - **Pi 工具**：搜索与文件查找调用运行环境中的 `rg` 与 `fd`（可通过 `rgCommand` / `fdCommand` 覆写）。
 - **AI 吉祥物**：首次渲染会向 `selinlee.github.io` 请求静态角色图片，素材适用独立的非商业条款。
+
+## DSH 0.3 / 0.4 过渡垫片清退清单
+
+下列兼容垫片仅用于同时承接原版 DSH 0.3 与 0.4 预发布版。待官方 DSH 0.4.0 正式版发布并停止支持 0.3.x 后统一清零，并将已移除的旧键纳入 `scripts/oxlint-plugin.mjs` 的 `dsh/no-legacy-compat` 硬门禁防止回流。
+
+| 过渡垫片 | 当前落点 | 0.4 替代方案 | 退场动作 |
+| --- | --- | --- | --- |
+| `--dsh-chat-content-width` 回退 | `packages/acp-workbench/src/client.qa.js:1092`（气泡宽度回退）、`packages/acp-workbench/src/client.js:6000`（输入接管问答卡片宽度） | 正文气泡统一读取 `--dsh-chat-bubble-max-width`（0.4 `ChatView` 在消息列表内重置 `--dsh-chat-content-width: initial`） | 移除气泡回退中的 `--dsh-chat-content-width`，核对输入接管卡片在 0.4 布局下的显式宽度 |
+| `uiSession.sessionStatus` 点号旧键 | `packages/acp-workbench/src/client.js:1350`（`inject` 声明）；`scripts/oxlint-plugin.mjs:1738-1739`、`packages/AGENTS.md:15`（点号旧键过渡放行）；`packages/subagent-peek/src/client.js:468`（运行时属性读取，声明已切为冒号键） | Cordis 0.4 关联服务 `inject` 统一使用冒号键 `uiSession:sessionStatus`（与 `remote:*`） | 将 `acp-workbench` `inject` 切换为 `uiSession:sessionStatus`，收紧 `oxlint-plugin.mjs` 仅放行冒号键并移除 `packages/AGENTS.md` 过渡说明 |
+| `Workspace.path`（`ws.path`）回退 | `packages/prompt-optimizer/lib/index.js:225`、`packages/workspace-manager/lib/projects.js:22`、`packages/herdr/src/client.stage.js:1890`、`packages/workspace-manager/src/client.js:1142-1318` | DSH 0.4 服务端移除 `Workspace.path`，统一经 `workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId)` 读取主目录 | 移除服务端 `ws.path` 回退分支，核对客户端工作区目录列表与 `environments` 投影字段完全对齐后删除旧字段读取 |

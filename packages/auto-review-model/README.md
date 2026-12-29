@@ -1,6 +1,6 @@
 # dsh-auto-review-model
 
-为实验性 Auto review（`purpose: "auto-review"`）单独指定审查模型、推理强度和审查提示词，扩展 DSH-FS 与技能目录只读放行白名单，并在会话内提供实时审查日志。依赖 `@deepseek-ai/dsh-experimental-auto-review` 和 `@deepseek-ai/dsh-storage-domain`。
+为实验性 Auto review（`purpose: "auto-review"`）提供只读规则预审、审查提示词覆写、会话实时审查日志，并支持在需要时覆写审查模型与推理强度。依赖 `@deepseek-ai/dsh-experimental-auto-review` 和 `@deepseek-ai/dsh-storage-domain`。
 
 ## 安装
 
@@ -20,7 +20,9 @@ dsh plugin --profile web add "link:$PWD/packages/auto-review-model"
 
 在 **设置 → 自动审查模型** 中配置：
 
-- **审查模型与推理强度**：选择专用模型，或保持 **跟随会话**。若所选 provider 不可用，自动回退到会话模型并记录警告。
+- **审查模型与推理强度**：
+  - **DSH 0.4+（检测到宿主内置辅助模型槽位）**：默认展示只读的 **跟随宿主自动审查模型** 状态（同步显示宿主在 **插件 → 自动审查** 或 **设置 → 模型 → 辅助模型** 中生效的目标），并将手动模型覆写表单折叠在 **高级：手动覆写审查模型** 下，避免与宿主配置重复平铺。如已设置覆写，可随时点击 **恢复跟随宿主** 清空；建议仅在宿主或插件中任选一处指定专用模型。
+  - **原版 DSH 0.3 / 未启用宿主辅助模型槽位**：直接展开模型与推理强度选择表单，可选专用模型或保持 **跟随会话**。若所选 provider 不可用，自动回退到会话模型并记录警告。
 - **审查提示词**：
   - `default`（内置）：保留 Auto review 原生策略。
   - `append`（追加规则）：接在内置策略末尾，保留原有风险分级与 JSON 输出要求。

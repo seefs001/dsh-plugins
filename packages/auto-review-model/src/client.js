@@ -43,9 +43,19 @@ window.__ModuleLoader__.load({
       title: 'Auto review model',
       modelGroup: 'Model selection',
       hint: 'Pick the model that judges Auto review tool calls. "Same as session" keeps the built-in behavior.',
+      hintNative: 'Model selection follows DSH\'s built-in Auto review setting by default. Customize rule pre-check, review prompt, and session logs below.',
       model: 'Model',
       effort: 'Reasoning effort',
       sameAsSession: 'Same as session',
+      followHostOption: 'Follow host Auto review (default)',
+      followingHost: 'Following host Auto review',
+      overrideActive: 'Custom model override',
+      hostTargetNote: 'Active host target: {target}. Configure in Plugins → Auto review or Settings → Models.',
+      nativeAuxModeAuxiliary: 'Shared auxiliary model',
+      nativeAuxModePrimary: 'Session model',
+      overrideToggle: 'Advanced: override review model',
+      overrideHint: 'Override the host Auto review model only when this plugin needs a separate route or reasoning effort.',
+      clearOverride: 'Follow host default',
       modelDefault: 'Model default',
       unavailable: '(unavailable)',
       loading: 'Loading models…',
@@ -61,7 +71,6 @@ window.__ModuleLoader__.load({
       saved: 'Saved.',
       saveFailed: 'Save failed: ',
       warning: 'The review model must support structured JSON output; invalid responses block tool calls.',
-      nativeAuxActive: 'Built-in Auto review model setting is active ({target}). Clear the override above to defer model selection to DSH.',
       nativeAuxConflict: 'Both Plugins → Auto review ({target}) and this override are set. If the built-in route fails pre-check, Auto review will error before this override runs.',
       promptTitle: 'Review prompt',
       promptMode: 'Mode',
@@ -102,8 +111,10 @@ window.__ModuleLoader__.load({
       chipRule: 'Read-only calls in the workspace skip the review model.',
       chipPrefix: 'Review',
       chipSession: 'Same as session',
+      chipHostAux: 'Host auxiliary',
       chipTitle: 'Auto review model: {model}',
       chipTitleSession: 'Auto review uses this session\'s model.',
+      chipTitleHost: 'Following host Auto review model: {target}',
       chipMissing: 'Provider "{provider}" is unavailable; falling back to the session model.',
       chipPrompt: 'Review prompt: {mode}',
       chipOpenLog: 'Click to inspect this session\'s reviews.',
@@ -147,9 +158,19 @@ window.__ModuleLoader__.load({
       title: '自动审查模型',
       modelGroup: '模型选择',
       hint: '选择负责自动审查工具调用的模型；「跟随会话」沿用默认行为。',
+      hintNative: '审查模型默认跟随宿主「插件 → 自动审查」设置；此处可配置规则预审、审查提示词并查看实时审查日志。',
       model: '模型',
       effort: '推理强度',
       sameAsSession: '跟随会话',
+      followHostOption: '跟随宿主自动审查模型（默认）',
+      followingHost: '跟随宿主自动审查模型',
+      overrideActive: '已启用模型覆写',
+      hostTargetNote: '当前宿主配置：{target}（可在「插件 → 自动审查」或「设置 → 模型」调整）。',
+      nativeAuxModeAuxiliary: '宿主默认辅助模型',
+      nativeAuxModePrimary: '当前会话主模型',
+      overrideToggle: '高级：手动覆写审查模型',
+      overrideHint: '仅在需要为本插件单独指定审查模型或推理强度时展开配置。',
+      clearOverride: '恢复跟随宿主',
       modelDefault: '模型默认',
       unavailable: '（不可用）',
       loading: '正在加载模型…',
@@ -165,7 +186,6 @@ window.__ModuleLoader__.load({
       saved: '已保存。',
       saveFailed: '保存失败：',
       warning: '审查模型需支持结构化 JSON 输出，回复格式异常时会拦截工具调用。',
-      nativeAuxActive: '当前由 DSH 原生「自动审查」辅助模型配置接管（{target}）。',
       nativeAuxConflict: '「插件 → 自动审查」已配置 {target}，同时此处也设置了覆写模型。若原生路由在预检阶段失败，会在本插件接管前报错，建议仅保留一处配置。',
       promptTitle: '审查提示词',
       promptMode: '模式',
@@ -206,8 +226,10 @@ window.__ModuleLoader__.load({
       chipRule: '工作区内的只读调用跳过审查模型。',
       chipPrefix: '审查',
       chipSession: '跟随会话',
+      chipHostAux: '宿主辅助模型',
       chipTitle: '自动审查模型：{model}',
       chipTitleSession: '自动审查使用当前会话的模型。',
+      chipTitleHost: '跟随宿主自动审查模型：{target}',
       chipMissing: '供应商「{provider}」不可用，已回退到会话模型。',
       chipPrompt: '审查提示词：{mode}',
       chipOpenLog: '点击查看本会话的审查记录。',
@@ -599,6 +621,31 @@ window.__ModuleLoader__.load({
           }) : null)
         }
 
+        function describeNativeAux(aux, groups, modelLabel) {
+          if (!aux) return null
+          let shortLabel = t('nativeAuxModePrimary')
+          let fullLabel = shortLabel
+          if (aux.mode === 'exact' && aux.provider && aux.model) {
+            const group = groups.find(g => g.id === aux.provider)
+            const found = group?.models.find(m => m.id === aux.model)
+            shortLabel = found ? modelLabel(group, found) : `${aux.provider}/${aux.model}`
+            fullLabel = found ? `${group?.name ?? aux.provider} / ${found.name}` : `${aux.provider}/${aux.model}`
+          } else if (aux.mode === 'auxiliary') {
+            shortLabel = t('nativeAuxModeAuxiliary')
+            fullLabel = shortLabel
+          }
+          const effort = typeof aux.reasoningEffort === 'string' ? aux.reasoningEffort : ''
+          return {
+            chip: aux.mode === 'exact'
+              ? shortLabel + (effort ? ` · ${effort}` : '')
+              : aux.mode === 'auxiliary'
+                ? t('chipHostAux') + (effort ? ` · ${effort}` : '')
+                : t('chipSession') + (effort ? ` · ${effort}` : ''),
+            short: shortLabel + (effort ? ` · ${effort}` : ''),
+            full: fullLabel + (effort ? ` (${effort})` : ''),
+          }
+        }
+
         function ReviewChip({ useProjection, sessionId, useSession, useDocumentPortal }) {
           const Portal = useDocumentPortal?.()
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
@@ -612,13 +659,18 @@ window.__ModuleLoader__.load({
           const anchor = React.useRef(null)
           const close = React.useCallback(() => setOpen(false), [])
           if (!auto || data.config === null) return null
-          const { provider, model, reasoningEffort, promptMode, ruleMode } = data.config
+          const { provider, model, reasoningEffort, promptMode, ruleMode, nativeAuxiliary } = data.config
           const group = data.groups.find(g => g.id === provider)
           const found = group?.models.find(m => m.id === model)
           const missing = provider !== '' && data.groups.length > 0 && group === undefined
           const modelName = found ? data.modelLabel(group, found) : `${provider}/${model}`
-          const name = provider === '' ? t('chipSession') : modelName + (reasoningEffort ? ` · ${reasoningEffort}` : '')
-          const lines = [provider === '' ? t('chipTitleSession') : t('chipTitle', { model: `${group?.name ?? provider} / ${found?.name ?? model}${reasoningEffort ? ` (${reasoningEffort})` : ''}` })]
+          const nativeAuxInfo = provider === '' ? describeNativeAux(nativeAuxiliary, data.groups, data.modelLabel) : null
+          const name = provider === ''
+            ? (nativeAuxInfo ? nativeAuxInfo.chip : t('chipSession'))
+            : modelName + (reasoningEffort ? ` · ${reasoningEffort}` : '')
+          const lines = [provider === ''
+            ? (nativeAuxInfo ? t('chipTitleHost', { target: nativeAuxInfo.full }) : t('chipTitleSession'))
+            : t('chipTitle', { model: `${group?.name ?? provider} / ${found?.name ?? model}${reasoningEffort ? ` (${reasoningEffort})` : ''}` })]
           if (data.configStatus === 'error') lines.push(t('stale'))
           if (missing) lines.push(t('chipMissing', { provider }))
           if (promptMode !== 'default') lines.push(t('chipPrompt', { mode: t(promptMode === 'append' ? 'modeAppend' : 'modeReplace') }))
@@ -699,6 +751,14 @@ window.__ModuleLoader__.load({
           const [showDiff, setShowDiff] = React.useState(false)
           const [diffBase, setDiffBase] = React.useState('saved')
           const [confirmLoadDefault, setConfirmLoadDefault] = React.useState(false)
+          const [overrideOpen, setOverrideOpen] = React.useState(false)
+          const overrideInitRef = React.useRef(false)
+          React.useEffect(() => {
+            if (saved !== null && !overrideInitRef.current) {
+              overrideInitRef.current = true
+              if (saved.provider !== '') setOverrideOpen(true)
+            }
+          }, [saved])
 
           const retry = action => h(Button, {
             variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: action,
@@ -716,14 +776,25 @@ window.__ModuleLoader__.load({
 
           const value = draft ?? saved
           const key = value.provider === '' ? '' : `${value.provider}${SEP}${value.model}`
-          const found = groups.find(g => g.id === value.provider)?.models.find(m => m.id === value.model)
+          const selectedGroup = groups.find(g => g.id === value.provider)
+          const found = selectedGroup?.models.find(m => m.id === value.model)
           const efforts = found?.reasoning?.efforts ?? []
           const dirty = ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt', 'ruleMode'].some(f => saved[f] !== value[f])
           const replaceEmpty = value.promptMode === 'replace' && value.prompt.trim() === ''
+          const hasNativeAux = Boolean(saved.nativeAuxiliary)
+          const nativeAuxInfo = hasNativeAux ? describeNativeAux(saved.nativeAuxiliary, groups, modelLabel) : null
+          const hasOverride = value.provider !== ''
+          const overrideSummary = hasOverride
+            ? (found ? modelLabel(selectedGroup, found) : `${value.provider}/${value.model}`) + (value.reasoningEffort ? ` · ${value.reasoningEffort}` : '')
+            : ''
 
           const onModel = next => {
             const [provider = '', model = ''] = next === '' ? [] : next.split(SEP)
             setDraft({ ...value, provider, model, reasoningEffort: '' })
+            setStatus({ kind: 'idle' })
+          }
+          const clearOverride = () => {
+            setDraft({ ...value, provider: '', model: '', reasoningEffort: '' })
             setStatus({ kind: 'idle' })
           }
           const onEffort = reasoningEffort => {
@@ -788,17 +859,18 @@ window.__ModuleLoader__.load({
                 prompt: value.prompt,
                 ruleMode: value.ruleMode,
               }
-              const s = normalize(await getJson('auto-review-model/set', { method: 'POST', body: JSON.stringify(body) }))
+              const res = normalize(await getJson('auto-review-model/set', { method: 'POST', body: JSON.stringify(body) }))
+              const nextConfig = saved?.nativeAuxiliary && !res.nativeAuxiliary ? { ...res, nativeAuxiliary: saved.nativeAuxiliary } : res
               setDraft(null)
               configRead++
-              publish({ config: s, configStatus: 'ready' })
+              publish({ config: nextConfig, configStatus: 'ready' })
               setStatus({ kind: 'ok' })
             } catch (e) {
               setStatus({ kind: 'err', message: e.message })
             }
           }
 
-          const modelOptions = [{ value: '', label: t('sameAsSession') }]
+          const modelOptions = [{ value: '', label: hasNativeAux ? t('followHostOption') : t('sameAsSession') }]
           for (const g of groups) {
             if (g.models.length === 0) continue
             modelOptions.push({ type: 'separator', id: `sep-${g.id}` })
@@ -826,11 +898,24 @@ window.__ModuleLoader__.load({
           ]
 
           const busy = status.kind === 'saving' || configStatus !== 'ready'
+          const auxConflict = hasNativeAux && hasOverride && saved.nativeAuxiliary.mode === 'exact'
+            && (saved.nativeAuxiliary.provider !== value.provider || saved.nativeAuxiliary.model !== value.model)
+          const overrideForm = h(React.Fragment, null,
+            hasNativeAux ? h('div', { className: 'arm-hint' }, t('overrideHint')) : null,
+            h('div', { className: 'arm-row' },
+              h('span', null, t('model')),
+              h(NativeSelect, { value: key, options: modelOptions, onChange: onModel, disabled: busy, ariaLabel: t('model') })),
+            hasOverride ? h('div', { className: 'arm-row' },
+              h('span', null, t('effort')),
+              h(NativeSelect, { value: value.reasoningEffort, options: effortOptions, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === ''), ariaLabel: t('effort') })) : null,
+            catalogStatus === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
+            catalogNotice,
+            hasOverride ? h('div', { className: 'arm-note warn' }, t('warning')) : null)
           return h('div', { className: 'arm' },
             h('header', { className: 'arm-header' },
               h('div', null,
                 h('h2', { className: 'arm-title' }, t('title')),
-                h('div', { className: 'arm-hint' }, t('hint'))),
+                h('div', { className: 'arm-hint' }, t(hasNativeAux ? 'hintNative' : 'hint'))),
               h(Tooltip, { label: t('replaceHint'), side: 'top', portal: true, disabled: !replaceEmpty },
                 h('span', { className: 'arm-tip-wrap' },
                   h(Button, { className: 'arm-save', variant: 'primary', size: 'sm', disabled: busy || !dirty || replaceEmpty, onClick: save },
@@ -841,22 +926,32 @@ window.__ModuleLoader__.load({
             h('section', { className: 'arm-group' },
               h('h3', { className: 'arm-group-title' }, t('modelGroup')),
               h('div', { className: 'arm-card' },
-                h('div', { className: 'arm-row' },
-                  h('span', null, t('model')),
-                  h(NativeSelect, { value: key, options: modelOptions, onChange: onModel, disabled: busy, ariaLabel: t('model') })),
-                value.provider === '' ? null : h('div', { className: 'arm-row' },
-                  h('span', null, t('effort')),
-                  h(NativeSelect, { value: value.reasoningEffort, options: effortOptions, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === ''), ariaLabel: t('effort') })),
-                catalogStatus === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
-                catalogNotice,
-                saved?.nativeAuxiliary && value.provider === '' && saved.nativeAuxiliary.mode === 'exact'
-                  ? h('div', { className: 'arm-hint' }, t('nativeAuxActive', { target: `${saved.nativeAuxiliary.provider}/${saved.nativeAuxiliary.model}` }))
-                  : null,
-                saved?.nativeAuxiliary && value.provider !== '' && saved.nativeAuxiliary.mode === 'exact'
-                  && (saved.nativeAuxiliary.provider !== value.provider || saved.nativeAuxiliary.model !== value.model)
-                  ? h('div', { className: 'arm-note warn' }, t('nativeAuxConflict', { target: `${saved.nativeAuxiliary.provider}/${saved.nativeAuxiliary.model}` }))
-                  : null,
-                value.provider === '' ? null : h('div', { className: 'arm-note warn' }, t('warning')))),
+                hasNativeAux
+                  ? h(React.Fragment, null,
+                    h('div', { className: 'arm-host-row' },
+                      h('div', { className: 'arm-host-info' },
+                        h('div', { className: 'arm-host-main' },
+                          h('span', { className: 'arm-host-title' }, t(hasOverride ? 'overrideActive' : 'followingHost')),
+                          h('span', { className: hasOverride ? 'arm-host-badge warn' : 'arm-host-badge' }, hasOverride ? overrideSummary : nativeAuxInfo.short)),
+                        h('div', { className: 'arm-hint' }, t('hostTargetNote', { target: nativeAuxInfo.short }))),
+                      hasOverride ? h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: clearOverride }, t('clearOverride')) : null),
+                    auxConflict
+                      ? h('div', { className: 'arm-note warn' }, t('nativeAuxConflict', { target: `${saved.nativeAuxiliary.provider}/${saved.nativeAuxiliary.model}` }))
+                      : null,
+                    h('button', {
+                      type: 'button',
+                      className: 'arm-collapse-btn',
+                      'aria-expanded': overrideOpen,
+                      onClick: () => setOverrideOpen(prev => !prev),
+                    },
+                    h('span', { className: 'arm-collapse-label' }, t('overrideToggle')),
+                    h(IconChevronDownOutlineRegular, {
+                      size: 14,
+                      className: overrideOpen ? 'arm-collapse-chev open' : 'arm-collapse-chev',
+                      'aria-hidden': true,
+                    })),
+                    overrideOpen ? h('div', { className: 'arm-collapse-body' }, overrideForm) : null)
+                  : overrideForm)),
             h('section', { className: 'arm-group' },
               h('h3', { className: 'arm-group-title' }, t('ruleTitle')),
               h('div', { className: 'arm-card' },
@@ -972,6 +1067,18 @@ window.__ModuleLoader__.load({
 .arm textarea{min-height:160px;padding:8px 10px;border:var(--arm-line);border-radius:var(--arm-r);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-label-primary);font:12px/1.6 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);resize:vertical}
 .arm textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .arm-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.arm-host-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0;flex-wrap:wrap}
+.arm-host-info{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 200px}
+.arm-host-main{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.arm-host-title{font-weight:500;color:var(--dsw-alias-label-primary)}
+.arm-host-badge{display:inline-flex;align-items:center;max-width:100%;padding:1px 8px;border-radius:var(--dsw-radius-xs,6px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arm-host-badge.warn{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
+.arm-collapse-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 0 2px;border:0;border-top:.5px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
+.arm-collapse-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:var(--dsw-radius-xs,6px)}
+.arm-collapse-label{min-width:0;overflow-wrap:anywhere}
+.arm-collapse-chev{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .15s ease}
+.arm-collapse-chev.open{transform:rotate(180deg)}
+.arm-collapse-body{display:flex;flex-direction:column;gap:12px;min-width:0}
 .arm-row+.arm-row{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:12px}
 .arm-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .arm-diff{min-width:0}
@@ -1017,7 +1124,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-log-jump svg{flex:none}
 .arm-log-reason.warn{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 [data-arm-flash]{border-radius:var(--dsw-radius-sm,8px);animation:arm-flash 1600ms ease-out forwards}
-@media (prefers-reduced-motion:reduce){[data-arm-flash]{animation:none;outline:2px solid var(--dsw-alias-state-business-primary)}button.arm-chip{transition:none}}
+@media (prefers-reduced-motion:reduce){[data-arm-flash]{animation:none;outline:2px solid var(--dsw-alias-state-business-primary)}button.arm-chip,.arm-collapse-chev{transition:none}}
 @keyframes arm-flash{0%,40%{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary)}100%{box-shadow:0 0 0 2px transparent}}
 .arm-log-head{display:grid;grid-template-columns:58px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:5px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .arm-log-time,.arm-log-dim{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
@@ -1032,7 +1139,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-log-meta{color:var(--dsw-alias-label-secondary)}
 .arm-log-args.arm-log-args,.arm-log-args.arm-log-args:not(:last-child){margin:0;max-height:160px;overflow:auto;overscroll-behavior:contain;font-size:11px}
 .arm-log-args pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-@media (hover:hover){button.arm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.arm-log-head:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (hover:hover){button.arm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.arm-log-head:hover{background:var(--dsw-alias-interactive-bg-hover)}.arm-collapse-btn:hover{color:var(--dsw-alias-label-primary)}}
 @media (max-width:600px){.arm-pop-head{flex-wrap:wrap}.arm-log-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}.arm-log-tool{flex:1 1 auto;min-width:0}.arm-log-verdict{flex:none}.arm-log-reason{padding:0 8px 4px;white-space:normal;overflow-wrap:anywhere}.arm-log-detail{padding:2px 8px 8px}}
 ` },
     },
