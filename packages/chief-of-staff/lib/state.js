@@ -1109,6 +1109,9 @@ export function normalizeInboxEntry(raw = {}) {
   const replySnippet = typeof raw.replySnippet === 'string' && raw.replySnippet.trim()
     ? cleanSingleLine(redactWorkerInspectText(raw.replySnippet).text, 360)
     : null
+  const terminalReceipt = typeof raw.terminalReceipt === 'string' && raw.terminalReceipt.trim()
+    ? cleanSingleLine(redactWorkerInspectText(raw.terminalReceipt).text, 280)
+    : null
   const finalReplySeq = Number.isInteger(raw.finalReplySeq) && raw.finalReplySeq >= 0 ? raw.finalReplySeq : null
   const diagnostics = rawDiag
     ? {
@@ -1147,6 +1150,7 @@ export function normalizeInboxEntry(raw = {}) {
     ...(hostGitFact ? { hostGitFact } : {}),
     ...(autoStageTransition ? { autoStageTransition } : {}),
     ...(anomaly ? { anomaly } : {}),
+    ...(terminalReceipt ? { terminalReceipt } : {}),
     ...(replySnippet ? { replySnippet } : {}),
     ...(finalReplySeq !== null ? { finalReplySeq } : {}),
     ...(dedupeKey ? { dedupeKey } : {}),
@@ -4357,6 +4361,9 @@ export function formatRelayWorkerUpdateBlock(entry) {
   if (rec?.nextAction && rec.nextAction !== 'none') {
     lines.push(`  nextAction: ${rec.nextAction}`)
   }
+  if (entry.terminalReceipt) {
+    lines.push(`  terminalReceipt: ${cleanSingleLine(entry.terminalReceipt, 280)}`)
+  }
   if (!rec && entry.replySnippet) {
     lines.push(`  replySnippet${entry.finalReplySeq != null ? `(seq=${entry.finalReplySeq})` : ''}: ${cleanSingleLine(entry.replySnippet, 360)}`)
   }
@@ -4406,13 +4413,28 @@ export function evaluateAutoDoneEligibility({
   })
   const isReadOnlyDispatch = effectiveGrantTier === 'read_only'
   const gitAvailable = gitFact?.available === true
-  const hasNewCommit = Boolean(gitAvailable && dispatch.baseHeadSha && gitFact.headSha && gitFact.headSha !== dispatch.baseHeadSha)
-  const introducedDirty = Boolean(
-    gitAvailable
-    && gitFact.dirty === true
-    && !(dispatch.baseDirty === true && dispatch.baseDirtyFingerprint && gitFact.dirtyFingerprint === dispatch.baseDirtyFingerprint),
+  const baseHeadSha = typeof dispatch.baseHeadSha === 'string' && dispatch.baseHeadSha.trim()
+    ? dispatch.baseHeadSha.trim().toLowerCase()
+    : null
+  const currentHeadSha = typeof gitFact?.headSha === 'string' && gitFact.headSha.trim()
+    ? gitFact.headSha.trim().toLowerCase()
+    : null
+  const hasNewCommit = Boolean(gitAvailable && baseHeadSha && currentHeadSha && currentHeadSha !== baseHeadSha)
+  const baseDirtyFingerprint = typeof dispatch.baseDirtyFingerprint === 'string' && dispatch.baseDirtyFingerprint.trim()
+    ? dispatch.baseDirtyFingerprint.trim()
+    : null
+  const currentDirtyFingerprint = typeof gitFact?.dirtyFingerprint === 'string' && gitFact.dirtyFingerprint.trim()
+    ? gitFact.dirtyFingerprint.trim()
+    : null
+  const dirtyChanged = Boolean(
+    gitAvailable && (
+      baseDirtyFingerprint !== null || currentDirtyFingerprint !== null
+        ? currentDirtyFingerprint !== baseDirtyFingerprint
+        : gitFact.dirty === true && dispatch.baseDirty !== true
+    ),
   )
-  const workspaceMutated = hasNewCommit || introducedDirty || mutatingToolCallsCount > 0
+  const gitWorkspaceMutated = hasNewCommit || dirtyChanged
+  const readonlyMutated = gitAvailable ? gitWorkspaceMutated : mutatingToolCallsCount > 0
   const isCleanPushed = Boolean(
     gitAvailable
     && gitFact.dirty === false
@@ -4420,7 +4442,7 @@ export function evaluateAutoDoneEligibility({
     && ((Boolean(gitFact.upstream) && gitFact.aheadCount === 0) || gitFact.containedInRemote === true),
   )
 
-  if (isReadOnlyDispatch && workspaceMutated) {
+  if (isReadOnlyDispatch && readonlyMutated) {
     return {
       action: reviewStage && task.statusId !== reviewStage.id ? 'move_review' : 'none',
       targetStage: reviewStage,
@@ -4469,7 +4491,7 @@ export function evaluateAutoDoneEligibility({
     && missingRequiredEvidences.length === 0
     && !receiptBlocksDone
 
-  if (canAutoDone && isReadOnlyDispatch && !workspaceMutated) {
+  if (canAutoDone && isReadOnlyDispatch && !readonlyMutated) {
     return {
       action: 'move_done',
       targetStage: completedStage,
