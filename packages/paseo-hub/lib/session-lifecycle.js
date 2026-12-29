@@ -89,10 +89,13 @@ export function classifyColdSessionEvents(events) {
 }
 
 export function hasPendingInbox(agent) {
+  if (agent?.status === 'idle') return false
   const inbox = agent?.inbox
   if (!inbox) return false
-  if (inbox.hasPending === true) return true
-  return (inbox.nextTurn?.length ?? 0) > 0 || (inbox.nextStep?.length ?? 0) > 0
+  if (Array.isArray(inbox.nextTurn) || Array.isArray(inbox.nextStep)) {
+    return (inbox.nextTurn?.length ?? 0) > 0
+  }
+  return inbox.hasPending === true
 }
 
 export function hasActiveSubagents(ctx, agent) {
@@ -154,7 +157,7 @@ function createBus() {
 
   const isRunning = (sid, live, ctxOverride = null) => {
     const activeCtx = ctxOverride ?? ownerCtx
-    if (live?.status === 'running' || hasPendingInbox(live) || waitingSubagents.has(sid)) return true
+    if (live?.status === 'running' || waitingSubagents.has(sid)) return true
     const subagents = activeCtx?.get?.('subagents')
     if (typeof subagents?.waitForTreeWork !== 'function' && hasActiveSubagents(activeCtx, live)) return true
     return false
@@ -164,7 +167,7 @@ function createBus() {
     const activeCtx = ctxOverride ?? ownerCtx
     const subagents = activeCtx?.get?.('subagents')
     if (typeof subagents?.waitForTreeWork !== 'function') {
-      setEntry(sid, { state: 'running' })
+      if (entries.get(sid)?.state === 'running') setEntry(sid, { state: 'idle' })
       return false
     }
     setBoundedMap(waitingSubagents, sid, epoch)
@@ -176,6 +179,9 @@ function createBus() {
       waitPromise = Promise.all(waits)
     } catch {
       if (waitingSubagents.get(sid) === epoch) waitingSubagents.delete(sid)
+      if (turnEpochs.get(sid) === epoch && entries.get(sid)?.state === 'running') {
+        setEntry(sid, { state: 'idle' })
+      }
       return false
     }
     void waitPromise.then(() => {
@@ -188,7 +194,7 @@ function createBus() {
         emit('subagents/detached', { sessionId: sid, epoch })
         return
       }
-      if (live.status === 'running' || hasPendingInbox(live)) {
+      if (live.status === 'running') {
         emit('subagents/resumed', { sessionId: sid, agent: live, epoch })
         return
       }
@@ -205,6 +211,9 @@ function createBus() {
       if (!owner) return
       if (waitingSubagents.get(sid) === epoch) {
         waitingSubagents.delete(sid)
+        if (turnEpochs.get(sid) === epoch && entries.get(sid)?.state === 'running') {
+          setEntry(sid, { state: 'idle' })
+        }
         emit('subagents/detached', { sessionId: sid, epoch })
       }
     })
@@ -291,14 +300,14 @@ function createBus() {
 
     on('approval/request', (request, next) => {
       const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-      const key = `approval:${request?.callId ?? ++attentionSeq}`
+      const key = `approval:${request?.callId ?? 'req'}:${++attentionSeq}`
       const detail = request?.toolName ? `Approval: ${request.toolName}` : 'Approval required'
       return trackAttentionRequest(sid, key, 'approval', detail, request, next)
     }, { prepend: true })
 
     on('user-questions/request', (request, next) => {
       const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-      const key = `question:${request?.wait?.callId ?? ++attentionSeq}`
+      const key = `question:${request?.wait?.callId ?? 'req'}:${++attentionSeq}`
       return trackAttentionRequest(sid, key, 'question', 'Waiting for answer', request, next)
     }, { prepend: true })
 
@@ -445,6 +454,19 @@ function createBus() {
       if (hasPendingInbox(live)) {
         setEntry(sid, { state: 'running' })
         emit('turn/end', { sessionId: sid, session, agent: live, event, epoch, outcome: 'pending_inbox', rawReason })
+        if (typeof live?.whenIdle === 'function') {
+          void Promise.resolve(live.whenIdle()).then(() => {
+            if (!owner || turnEpochs.get(sid) !== epoch) return
+            const currentLive = ownerCtx?.get?.('agents')?.get?.(sid)
+            if (currentLive?.status === 'running') return
+            if (hasActiveSubagents(ownerCtx, currentLive)) {
+              deferForSubagents(sid, currentLive, session, event, epoch, ownerCtx)
+              return
+            }
+            setEntry(sid, { state: 'idle' })
+            emit('turn/ready', { sessionId: sid, session, agent: currentLive ?? live, event, epoch, deferredFromSubagents: false })
+          }, () => {})
+        }
         return
       }
       if (hasActiveSubagents(ctx, live)) {
