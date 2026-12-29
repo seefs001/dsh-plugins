@@ -86,10 +86,14 @@ export function normalizeSettings(config) {
   return { mode, provider, model, reasoningEffort, autoThreshold }
 }
 
-async function openTriageDomain(ctx) {
+async function openTriageDomain(ctx, onRecordLoaded) {
+  const maxCachedRecords = Math.max(MAX_TRIAGE_RECORDS, MAX_SUGGESTIONS) + 64
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.storageDomain.open(TRIAGE_DOMAIN_SPEC, { maxCachedRecords: 128 })
+      return await ctx.storageDomain.open(TRIAGE_DOMAIN_SPEC, {
+        maxCachedRecords,
+        ...(typeof onRecordLoaded === 'function' ? { onRecordLoaded } : {}),
+      })
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(resolve => setTimeout(resolve, 250))
@@ -234,24 +238,73 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
   let persistTail = Promise.resolve()
   const activeTasks = new Set()
 
-  const ready = openTriageDomain(ctx)
+  const triageMeta = new Map()
+  const sugMeta = new Map()
+  let metaLoaded = false
+  const trackRecord = (tableName, key, value) => {
+    if (tableName === 'triage') {
+      triageMeta.set(key, {
+        classifiedAt: value?.classifiedAt ?? 0,
+        assignedGroupId: value?.assignedGroupId ?? '',
+      })
+    } else if (tableName === 'suggestions') {
+      sugMeta.set(key, {
+        createdAt: value?.createdAt ?? 0,
+        targetGroupId: value?.targetGroupId ?? '',
+      })
+    }
+  }
+  const ready = openTriageDomain(ctx, (tableName, key, value) => {
+    metaLoaded = true
+    trackRecord(tableName, key, value)
+  })
   ready.catch(error => ctx.logger?.warn?.(`session-groups triage storage: ${error?.message ?? error}`))
+
+  const ensureMetaHydrated = domain => {
+    if (metaLoaded) return
+    metaLoaded = true
+    for (const [key, rec] of domain.table('triage').entries()) trackRecord('triage', key, rec)
+    for (const [key, rec] of domain.table('suggestions').entries()) trackRecord('suggestions', key, rec)
+  }
+
+  const putTriage = async (table, key, value) => {
+    await table.put(key, value)
+    trackRecord('triage', key, value)
+  }
+
+  const putSug = async (table, key, value) => {
+    await table.put(key, value)
+    trackRecord('suggestions', key, value)
+  }
+
+  const deleteSug = async (table, key) => {
+    await table.delete(key)
+    sugMeta.delete(key)
+  }
+
+  const deleteManyTracked = async (table, metaMap, keys) => {
+    if (!Array.isArray(keys) || keys.length === 0) return
+    await table.deleteMany(keys)
+    for (const key of keys) metaMap.delete(key)
+  }
 
   const mutateDomain = fn => {
     const task = persistTail.then(async () => {
       if (closed) return null
       const domain = await ready
+      ensureMetaHydrated(domain)
       return await fn(domain)
     })
     persistTail = task.catch(() => {})
     return task
   }
 
-  const trimTable = async (table, maxSize, timeField) => {
-    if (table.size <= maxSize) return
-    const oldest = [...table.entries()].toSorted((a, b) => (a[1][timeField] ?? 0) - (b[1][timeField] ?? 0))
-    const toDrop = oldest.slice(0, table.size - maxSize).map(([k]) => k)
-    if (toDrop.length > 0) await table.deleteMany(toDrop)
+  const trimTable = async (table, metaMap, maxSize, timeField) => {
+    const currentSize = Math.max(table.size, metaMap.size)
+    if (currentSize <= maxSize) return
+    const oldest = [...metaMap.entries()].toSorted((a, b) => (a[1][timeField] ?? 0) - (b[1][timeField] ?? 0))
+    const toDrop = oldest.slice(0, Math.max(0, oldest.length - maxSize)).map(([k]) => k)
+    await deleteManyTracked(table, metaMap, toDrop)
   }
 
   const resolveRoute = async signal => {
@@ -433,7 +486,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
       for (const sid of added) {
         if (typeof sid !== 'string' || !sid) continue
         const prev = triageTable.get(sid)
-        await triageTable.put(sid, {
+        await putTriage(triageTable, sid, {
           sessionId: sid,
           contentFingerprint: prev?.contentFingerprint ?? '',
           groupsFingerprint: prev?.groupsFingerprint ?? '',
@@ -445,7 +498,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
           confidence: 0,
           rejectedGroupIds: prev?.rejectedGroupIds ?? [],
         })
-        if (sugTable.get(sid)) await sugTable.delete(sid)
+        if (sugMeta.has(sid) || sugTable.get(sid)) await deleteSug(sugTable, sid)
       }
 
       for (const item of removed) {
@@ -457,7 +510,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
         if (fromGroupId && (prev?.origin === 'ai' || prev?.assignedGroupId === fromGroupId)) {
           rejected.add(fromGroupId)
         }
-        await triageTable.put(sid, {
+        await putTriage(triageTable, sid, {
           sessionId: sid,
           contentFingerprint: prev?.contentFingerprint ?? '',
           groupsFingerprint: prev?.groupsFingerprint ?? '',
@@ -469,32 +522,33 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
           confidence: 0,
           rejectedGroupIds: [...rejected].slice(-20),
         })
-        if (sugTable.get(sid)) await sugTable.delete(sid)
+        if (sugMeta.has(sid) || sugTable.get(sid)) await deleteSug(sugTable, sid)
       }
 
       if (deletedGroupIds.length > 0) {
         const delSet = new Set(deletedGroupIds)
         const sugDrops = []
-        for (const [sid, sug] of sugTable.entries()) {
-          if (sug.targetGroupId && delSet.has(sug.targetGroupId)) sugDrops.push(sid)
+        for (const [sid, meta] of sugMeta.entries()) {
+          if (meta.targetGroupId && delSet.has(meta.targetGroupId)) sugDrops.push(sid)
         }
-        if (sugDrops.length > 0) await sugTable.deleteMany(sugDrops)
-        for (const [sid, rec] of triageTable.entries()) {
-          if (rec.assignedGroupId && delSet.has(rec.assignedGroupId)) {
-            await triageTable.put(sid, { ...rec, assignedGroupId: '' })
+        await deleteManyTracked(sugTable, sugMeta, sugDrops)
+        for (const [sid, meta] of triageMeta.entries()) {
+          if (meta.assignedGroupId && delSet.has(meta.assignedGroupId)) {
+            const rec = triageTable.get(sid)
+            if (rec) await putTriage(triageTable, sid, { ...rec, assignedGroupId: '' })
           }
         }
       }
 
-      await trimTable(triageTable, MAX_TRIAGE_RECORDS, 'classifiedAt')
+      await trimTable(triageTable, triageMeta, MAX_TRIAGE_RECORDS, 'classifiedAt')
     })
   }
 
   const cleanupArchivedSessions = async sessionIds => {
     if (!Array.isArray(sessionIds) || sessionIds.length === 0) return
     await mutateDomain(async domain => {
-      await domain.table('triage').deleteMany(sessionIds)
-      await domain.table('suggestions').deleteMany(sessionIds)
+      await deleteManyTracked(domain.table('triage'), triageMeta, sessionIds)
+      await deleteManyTracked(domain.table('suggestions'), sugMeta, sessionIds)
     })
     onStateChange?.()
   }
@@ -584,9 +638,9 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
       await mutateDomain(async dom => {
         const sugTable = dom.table('suggestions')
         for (const sug of finalSuggestions) {
-          await sugTable.put(sug.sessionId, sug)
+          await putSug(sugTable, sug.sessionId, sug)
         }
-        await trimTable(sugTable, MAX_SUGGESTIONS, 'createdAt')
+        await trimTable(sugTable, sugMeta, MAX_SUGGESTIONS, 'createdAt')
       })
       onStateChange?.()
       return { suggestions: finalSuggestions, analyzedCount: candidates.length }
@@ -603,7 +657,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
       const triageTable = domain.table('triage')
       const targets = Array.isArray(sessionIds) && sessionIds.length > 0
         ? sessionIds
-        : [...sugTable.entries()].map(([sid]) => sid)
+        : (typeof sugTable.keys === 'function' ? [...sugTable.keys()] : [...sugMeta.keys()])
       const now = Date.now()
       for (const sid of targets) {
         const sug = sugTable.get(sid)
@@ -611,7 +665,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
           const prev = triageTable.get(sid)
           const rejected = new Set(prev?.rejectedGroupIds ?? [])
           rejected.add(sug.targetGroupId)
-          await triageTable.put(sid, {
+          await putTriage(triageTable, sid, {
             sessionId: sid,
             contentFingerprint: prev?.contentFingerprint ?? sug.fingerprint ?? '',
             groupsFingerprint: prev?.groupsFingerprint ?? '',
@@ -624,7 +678,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
             rejectedGroupIds: [...rejected].slice(-20),
           })
         }
-        if (sug) await sugTable.delete(sid)
+        if (sug) await deleteSug(sugTable, sid)
       }
     })
     onStateChange?.()
@@ -637,7 +691,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
       const triageTable = domain.table('triage')
       const prev = triageTable.get(sessionId.trim())
       if (prev) {
-        await triageTable.put(sessionId.trim(), { ...prev, manualLocked: false, rejectedGroupIds: [] })
+        await putTriage(triageTable, sessionId.trim(), { ...prev, manualLocked: false, rejectedGroupIds: [] })
       }
     })
     onStateChange?.()
@@ -651,7 +705,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
       const now = Date.now()
       for (const entry of entries) {
         const prev = triageTable.get(entry.sessionId)
-        await triageTable.put(entry.sessionId, {
+        await putTriage(triageTable, entry.sessionId, {
           sessionId: entry.sessionId,
           contentFingerprint: entry.fingerprint || prev?.contentFingerprint || '',
           groupsFingerprint: entry.groupsFingerprint || prev?.groupsFingerprint || '',
@@ -663,9 +717,9 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
           confidence: entry.confidence ?? 0,
           rejectedGroupIds: prev?.rejectedGroupIds ?? [],
         })
-        if (sugTable.get(entry.sessionId)) await sugTable.delete(entry.sessionId)
+        if (sugMeta.has(entry.sessionId) || sugTable.get(entry.sessionId)) await deleteSug(sugTable, entry.sessionId)
       }
-      await trimTable(triageTable, MAX_TRIAGE_RECORDS, 'classifiedAt')
+      await trimTable(triageTable, triageMeta, MAX_TRIAGE_RECORDS, 'classifiedAt')
     })
   }
 
@@ -734,7 +788,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
 
     if (!targetGroup || confidence < SUGGEST_MIN_CONFIDENCE || latestPrev?.rejectedGroupIds?.includes(targetGroup.id)) {
       await mutateDomain(async dom => {
-        await dom.table('triage').put(sessionId, {
+        await putTriage(dom.table('triage'), sessionId, {
           sessionId,
           contentFingerprint: digest.fingerprint,
           groupsFingerprint,
@@ -769,7 +823,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
     }
 
     await mutateDomain(async dom => {
-      await dom.table('suggestions').put(sessionId, {
+      await putSug(dom.table('suggestions'), sessionId, {
         sessionId,
         targetGroupId: targetGroup.id,
         proposedGroupName: '',
@@ -779,7 +833,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
         fingerprint: digest.fingerprint,
         createdAt: Date.now(),
       })
-      await dom.table('triage').put(sessionId, {
+      await putTriage(dom.table('triage'), sessionId, {
         sessionId,
         contentFingerprint: digest.fingerprint,
         groupsFingerprint,
@@ -791,7 +845,7 @@ export function createTriageService(ctx, { initialConfig, getGroups, applyManual
         confidence,
         rejectedGroupIds: latestPrev?.rejectedGroupIds ?? [],
       })
-      await trimTable(dom.table('suggestions'), MAX_SUGGESTIONS, 'createdAt')
+      await trimTable(dom.table('suggestions'), sugMeta, MAX_SUGGESTIONS, 'createdAt')
     })
     onStateChange?.()
   }

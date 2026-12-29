@@ -412,7 +412,29 @@ export function apply(ctx, config) {
     if (openDomainRef) broadcast(openDomainRef.global.get())
   }
 
-  const facetCollector = createFacetCollector(ctx, bus)
+  const pendingAttentionBySession = new Map()
+  let lifecycleRef = null
+  const resolveAttentionKind = payload => {
+    const intentKind = payload?.request?.questions?.[0]?.intent?.kind
+    if (intentKind === 'plan' || intentKind === 'plan-review') return 'plan'
+    if (payload?.kind === 'approval' || payload?.kind === 'question' || payload?.kind === 'plan') return payload.kind
+    return null
+  }
+  const getPendingKind = sessionId => {
+    const items = pendingAttentionBySession.get(sessionId)
+    if (items && items.size > 0) {
+      let latest = null
+      for (const kind of items.values()) latest = kind
+      return latest
+    }
+    const fallback = lifecycleRef?.getAttention?.(sessionId)
+    if (!fallback) return null
+    return fallback.kind === 'approval' || fallback.kind === 'question' || fallback.kind === 'plan'
+      ? fallback.kind
+      : null
+  }
+
+  const facetCollector = createFacetCollector(ctx, bus, { getPendingKind })
 
   const run = op => enqueue(async () => {
     if (closed) throw new OpError('session groups are unloading')
@@ -616,6 +638,38 @@ export function apply(ctx, config) {
   }
 
   const lifecycle = attachSessionLifecycleBus(ctx)
+  lifecycleRef = lifecycle
+  lifecycle.on('attention/open', payload => {
+    const sid = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
+    const kind = resolveAttentionKind(payload)
+    if (!sid || !kind) return
+    const key = typeof payload?.key === 'string' && payload.key ? payload.key : kind
+    let map = pendingAttentionBySession.get(sid)
+    if (!map) {
+      map = new Map()
+      pendingAttentionBySession.set(sid, map)
+    }
+    map.set(key, kind)
+    facetCollector.invalidate()
+    notifySmartChanged()
+  })
+  lifecycle.on('attention/close', payload => {
+    const sid = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
+    if (!sid) return
+    const map = pendingAttentionBySession.get(sid)
+    if (!map) return
+    const key = typeof payload?.key === 'string' ? payload.key : ''
+    if (key) map.delete(key)
+    if (!key || map.size === 0 || payload?.remaining === 0) pendingAttentionBySession.delete(sid)
+    facetCollector.invalidate()
+    notifySmartChanged()
+  })
+  lifecycle.on('agent/disposed', ({ sessionId }) => {
+    if (typeof sessionId === 'string' && pendingAttentionBySession.delete(sessionId)) {
+      facetCollector.invalidate()
+      notifySmartChanged()
+    }
+  })
   lifecycle.on('turn/end', ({ sessionId }) => {
     if (typeof sessionId === 'string' && sessionId) {
       triage.scheduleSessionTriage(sessionId)
@@ -623,6 +677,7 @@ export function apply(ctx, config) {
   })
   lifecycle.on('session/archived', ({ sessionIds }) => {
     if (sessionIds.length > 0) {
+      for (const sid of sessionIds) pendingAttentionBySession.delete(sid)
       facetCollector.invalidate()
       void triage.cleanupArchivedSessions(sessionIds).catch(() => {})
     }
@@ -631,6 +686,7 @@ export function apply(ctx, config) {
   ctx.effect(() => async () => {
     closed = true
     lifecycle.dispose()
+    pendingAttentionBySession.clear()
     facetCollector.dispose()
     fsStore?.dispose()
     await triage.dispose()

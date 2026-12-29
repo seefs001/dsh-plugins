@@ -31,7 +31,7 @@ export const RULE_FIELD_DEFS = [
   { key: 'roles.id', namespace: 'roles', type: 'enum', ops: ['=', '!=', 'in'] },
   { key: 'paseo.isRun', namespace: 'paseo', type: 'boolean', ops: ['='] },
   { key: 'paseo.trigger', namespace: 'paseo', type: 'enum', ops: ['=', 'contains', 'in'] },
-  { key: 'paseo.outcome', namespace: 'paseo', type: 'enum', ops: ['=', '!=', 'in'], options: ['running', 'finished', 'failed'] },
+  { key: 'paseo.outcome', namespace: 'paseo', type: 'enum', ops: ['=', '!=', 'in'], options: ['running', 'finished', 'failed', 'canceled'] },
 ]
 
 export const RULE_FIELD_MAP = new Map(RULE_FIELD_DEFS.map(def => [def.key, def]))

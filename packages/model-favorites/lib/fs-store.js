@@ -1012,13 +1012,14 @@ export function createModelFavoritesFsStore({
           if (closed || !Array.isArray(files) || files.length === 0) return
           for (const file of files) {
             if (!file || typeof file.targetPath !== 'string' || typeof file.content !== 'string') continue
-            await writeFileAtomic(canonicalFilePath, file.content, { echoSuppressor })
             const check = validateFavoritesText(canonicalFilePath, file.content)
-            if (check.ok) {
-              await clearErrorSidecar()
-              mountRev += 1
-              await enqueue(() => applyExternalState({ version: 1, favorites: check.meta.favorites }, { rev: mountRev, path: canonicalFilePath }))
+            if (!check.ok) {
+              throw new Error(check.error?.hint || `Invalid ${FILE_NAME} content in restore`)
             }
+            await writeFileAtomic(canonicalFilePath, file.content, { echoSuppressor })
+            await clearErrorSidecar()
+            mountRev += 1
+            await enqueue(() => applyExternalState({ version: 1, favorites: check.meta.favorites }, { rev: mountRev, path: canonicalFilePath }))
           }
         },
       })

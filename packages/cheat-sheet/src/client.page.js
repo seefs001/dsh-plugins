@@ -56,6 +56,12 @@ window.__ModuleLoader__.load({
         badgeManualOnly: 'Manual only',
         badgeAuto: 'Agent-invocable',
         badgeMuted: 'Muted',
+        sourceUser: 'Personal',
+        sourceProject: 'Project',
+        sourceBuiltin: 'Built-in',
+        sourceCustom: 'Custom',
+        sourceRemote: 'Remote',
+        sourcePlugin: 'Plugin',
         manualShort: 'M {n}',
         autoShort: 'A {n}',
         detailTitle: 'Skill details',
@@ -171,6 +177,12 @@ window.__ModuleLoader__.load({
         badgeManualOnly: '仅手动',
         badgeAuto: '可自动',
         badgeMuted: '已静默',
+        sourceUser: '个人技能',
+        sourceProject: '项目',
+        sourceBuiltin: '内置',
+        sourceCustom: '自定义',
+        sourceRemote: '远端',
+        sourcePlugin: '插件',
         manualShort: '手 {n}',
         autoShort: '自 {n}',
         detailTitle: '技能详情',
@@ -1032,7 +1044,20 @@ window.__ModuleLoader__.load({
           const detail = detailState.name === currentSkill.name ? detailState.data : null
           const detailLoading = detailState.name === currentSkill.name && detailState.phase === 'loading'
           const filePath = detail?.path || currentSkill.path || null
-          const sourceLabel = detail?.source || currentSkill.source || null
+          const rawSource = detail?.source || currentSkill.source || null
+          const sourceKeyMap = {
+            'user-agents': 'sourceUser',
+            'user-dsh': 'sourceUser',
+            user: 'sourceUser',
+            project: 'sourceProject',
+            workspace: 'sourceProject',
+            builtin: 'sourceBuiltin',
+            bundled: 'sourceBuiltin',
+            custom: 'sourceCustom',
+            remote: 'sourceRemote',
+            plugin: 'sourcePlugin',
+          }
+          const sourceLabel = rawSource ? (sourceKeyMap[rawSource] ? t(sourceKeyMap[rawSource]) : rawSource) : null
           const contentText = detail?.found ? detail.content : ''
           const lastText = currentSkill.lastAt > 0
             ? t('lastUsed', { time: formatTimeAgo(currentSkill.lastAt) })
@@ -1041,7 +1066,8 @@ window.__ModuleLoader__.load({
           const copyPath = async () => {
             if (!filePath) return
             try {
-              if (typeof prim.writeClipboard === 'function') await prim.writeClipboard(filePath)
+              const ok = typeof prim.writeClipboard === 'function' ? await prim.writeClipboard(filePath) : false
+              if (ok !== true) return
               setCopiedPath(true)
               setTimeout(() => setCopiedPath(false), 1600)
             } catch {}

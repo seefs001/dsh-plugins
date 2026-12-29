@@ -871,6 +871,34 @@ window.__ModuleLoader__.load({
             ...(customCount ? [['custom', t('filterCustom'), customCount]] : []),
           ]
 
+          const listRef = React.useRef(null)
+          const [listFade, setListFade] = React.useState('none')
+          const syncListFade = React.useCallback(() => {
+            const el = listRef.current
+            if (!el) return
+            const maxScroll = el.scrollWidth - el.clientWidth
+            if (maxScroll <= 2) {
+              setListFade('none')
+              return
+            }
+            const left = el.scrollLeft > 4
+            const right = el.scrollLeft < maxScroll - 4
+            setListFade(left && right ? 'both' : (right ? 'right' : (left ? 'left' : 'none')))
+          }, [])
+
+          React.useEffect(() => {
+            syncListFade()
+            if (typeof window === 'undefined') return undefined
+            window.addEventListener('resize', syncListFade)
+            const el = listRef.current
+            const ro = el && typeof ResizeObserver === 'function' ? new ResizeObserver(syncListFade) : null
+            ro?.observe(el)
+            return () => {
+              window.removeEventListener('resize', syncListFade)
+              ro?.disconnect()
+            }
+          }, [syncListFade, rows.length, status])
+
           const stored = selected && !isNewKey(selected) ? roles.find(r => r.id === selected) ?? null : null
           const editable = selected && exists(selected)
 
@@ -926,26 +954,43 @@ window.__ModuleLoader__.load({
                           needle || filter !== 'all'
                             ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => ui.set({ query: '', filter: 'all' }) }, t('resetFilters'))
                             : null)
-                        : h('ul', { className: 'rlp-list', role: 'list' }, rows.map(({ key, role, form }) => {
-                          const dirty = !role || (drafts[key] !== undefined && !sameForm(drafts[key].form, formOf(role)))
-                          const skills = form.skills.length + (form.localSkills?.length ?? 0)
-                          const recovering = !role && !isNewKey(key)
-                          const meta = recovering ? t('roleDeleted') : [skills ? t('skillsCount', { n: skills }) : null, usage[key] ? t('usedBy', { n: usage[key] }) : null].filter(Boolean).join(' · ')
-                          return h('li', { key },
-                            h('button', {
-                              type: 'button', className: 'rlp-item',
-                              'aria-current': key === selected || undefined,
-                              onClick: () => ui.set({ selected: key }),
-                            },
-                            h('span', { className: 'rlp-item-icon', 'aria-hidden': true }, form.icon || '🎭'),
-                            h('span', { className: 'rlp-item-body' },
-                              h('span', { className: 'rlp-item-top' },
-                                h('span', { className: 'rlp-item-name', title: form.name || t('namePlaceholder') }, form.name || t('namePlaceholder')),
-                                usage[key] ? h(StateDot, { state: 'done', size: 6 }) : null,
-                                dirty ? h(StateDot, { state: 'warning', size: 6 }) : null),
-                              form.description ? h('span', { className: 'rlp-item-desc', title: form.description }, form.description) : null,
-                              meta ? h('span', { className: 'rlp-item-meta', 'data-recovery': recovering || undefined, title: meta }, meta) : null)))
-                        }))),
+                        : h('div', { className: 'rlp-list-wrap' },
+                          h('ul', {
+                            ref: listRef,
+                            className: 'rlp-list',
+                            role: 'list',
+                            'data-wrap': rows.length <= 6 ? 'true' : undefined,
+                            'data-fade': rows.length <= 6 ? 'none' : listFade,
+                            onScroll: syncListFade,
+                          }, rows.map(({ key, role, form }) => {
+                            const dirty = !role || (drafts[key] !== undefined && !sameForm(drafts[key].form, formOf(role)))
+                            const skills = form.skills.length + (form.localSkills?.length ?? 0)
+                            const recovering = !role && !isNewKey(key)
+                            const meta = recovering ? t('roleDeleted') : [skills ? t('skillsCount', { n: skills }) : null, usage[key] ? t('usedBy', { n: usage[key] }) : null].filter(Boolean).join(' · ')
+                            return h('li', { key },
+                              h('button', {
+                                type: 'button', className: 'rlp-item',
+                                'aria-current': key === selected || undefined,
+                                onClick: () => ui.set({ selected: key }),
+                              },
+                              h('span', { className: 'rlp-item-icon', 'aria-hidden': true }, form.icon || '🎭'),
+                              h('span', { className: 'rlp-item-body' },
+                                h('span', { className: 'rlp-item-top' },
+                                  h('span', { className: 'rlp-item-name', title: form.name || t('namePlaceholder') }, form.name || t('namePlaceholder')),
+                                  usage[key] ? h(StateDot, { state: 'done', size: 6 }) : null,
+                                  dirty ? h(StateDot, { state: 'warning', size: 6 }) : null),
+                                form.description ? h('span', { className: 'rlp-item-desc', title: form.description }, form.description) : null,
+                                meta ? h('span', { className: 'rlp-item-meta', 'data-recovery': recovering || undefined, title: meta }, meta) : null)))
+                          })),
+                          rows.length > 6 && (listFade === 'right' || listFade === 'both')
+                            ? h('button', {
+                              type: 'button',
+                              className: 'rlp-list-more',
+                              'aria-label': t('panel'),
+                              onClick: () => listRef.current?.scrollBy?.({ left: 180, behavior: 'smooth' }),
+                            }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                              h('path', { d: 'M6 3.5L10.5 8 6 12.5' })))
+                            : null)),
 
                     editable
                       ? h(RoleEditor, {
@@ -1109,7 +1154,8 @@ body[data-ds-dark-theme] .rlp-pop{--dsw-elevation-stroke-color:var(--dsw-alias-b
 .rlp-danger-text.rlp-danger-text{color:var(--dsw-alias-state-error-primary)}
 .rlp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 .rlp-mono-input input{font-family:var(--rlp-mono);font-size:12.5px}
-@media (max-width:768px){.rlp-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.rlp-head-copy{display:contents}.rlp-head-actions{grid-column:2;grid-row:1}.rlp-note{grid-column:1/-1;grid-row:2}.rlp-list{flex-direction:row;align-items:center;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 20px 2px 2px;border:0;background:transparent;gap:6px;mask-image:linear-gradient(to right,currentColor calc(100% - 24px),transparent);-webkit-mask-image:linear-gradient(to right,currentColor calc(100% - 24px),transparent)}.rlp-list::-webkit-scrollbar{display:none}.rlp-list>li{flex:none}.rlp-item{flex:none;width:auto;max-width:220px;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 8px;border-color:var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-card-fill)}.rlp-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}.rlp-item-icon{flex:0 0 20px;height:20px;background:transparent;font-size:15px}.rlp-item-desc,.rlp-item-meta:not([data-recovery]){display:none}.rlp-hero,.rlp-box{padding:14px}.rlp-hero-top{gap:10px}.rlp-icon-btn{width:44px;height:44px;font-size:22px}.rlp-page textarea{resize:none}.rlp-page textarea.rlp-prompt{min-height:220px}}
+.rlp-list-wrap{display:contents}.rlp-list-more{display:none}
+@media (max-width:768px){.rlp-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.rlp-head-copy{display:contents}.rlp-head-actions{grid-column:2;grid-row:1}.rlp-note{grid-column:1/-1;grid-row:2}.rlp-list-wrap{position:relative;display:flex;align-items:center;min-width:0}.rlp-list{flex:1;min-width:0;flex-direction:row;align-items:center;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 36px 2px 2px;border:0;background:transparent;gap:6px;mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 40px),transparent 100%);-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 40px),transparent 100%)}.rlp-list[data-wrap=true]{flex-wrap:wrap;overflow-x:visible;padding:2px;mask-image:none;-webkit-mask-image:none}.rlp-list[data-fade=none]{mask-image:none;-webkit-mask-image:none}.rlp-list[data-fade=left]{mask-image:linear-gradient(to right,transparent 0,#000 24px,#000 100%);-webkit-mask-image:linear-gradient(to right,transparent 0,#000 24px,#000 100%)}.rlp-list[data-fade=both]{mask-image:linear-gradient(to right,transparent 0,#000 24px,#000 calc(100% - 40px),transparent 100%);-webkit-mask-image:linear-gradient(to right,transparent 0,#000 24px,#000 calc(100% - 40px),transparent 100%)}.rlp-list::-webkit-scrollbar{display:none}.rlp-list-more{position:absolute;right:0;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill));color:var(--dsw-alias-label-secondary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-soft);cursor:pointer}.rlp-list-more:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.rlp-list>li{flex:none}.rlp-item{flex:none;width:auto;max-width:220px;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 8px;border-color:var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-card-fill)}.rlp-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}.rlp-item-icon{flex:0 0 20px;height:20px;background:transparent;font-size:15px}.rlp-item-desc,.rlp-item-meta:not([data-recovery]){display:none}.rlp-hero,.rlp-box{padding:14px}.rlp-hero-top{gap:10px}.rlp-icon-btn{width:44px;height:44px;font-size:22px}.rlp-page textarea{resize:none}.rlp-page textarea.rlp-prompt{min-height:220px}}
 @media (hover:none),(pointer:coarse){.rlp-kbd{display:none}}
 @media (pointer:coarse){.rlp-page input,.rlp-page textarea,.rlp-mono-input input,.rlp-emoji input{font-size:16px}.rlp-page textarea{resize:none}.rlp-chip{min-height:36px;padding:0 12px}.rlp-item{min-height:38px}.rlp-skill-fold{min-height:38px}.rlp-ref-pill{min-height:32px}.rlp-ref-x{width:28px;height:28px}.rlp-emoji{width:min(280px,calc(100vw - 32px))}.rlp-emoji-grid{grid-template-columns:repeat(6,1fr);gap:4px}.rlp-emoji-grid button{height:38px}}
 @media (prefers-reduced-motion:reduce){.rlp-chip,.rlp-item,.rlp-icon-btn,.rl-chev{transition:none}}

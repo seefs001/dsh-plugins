@@ -38,9 +38,25 @@ function deepFreeze(value) {
 
 function boundSummary(summary) {
   const clean = String(summary ?? '').replace(/\s+/gu, ' ').trim()
-  return clean.length <= CONTEXT_SUMMARY_MAX_CHARS
-    ? clean
-    : `${clean.slice(0, CONTEXT_SUMMARY_MAX_CHARS - 1)}…`
+  return clean.length <= CONTEXT_SUMMARY_MAX_CHARS ? clean : `${clean.slice(0, CONTEXT_SUMMARY_MAX_CHARS - 1)}…`
+}
+
+function truncateUtf8Bytes(text, maxBytes) {
+  if (maxBytes <= 0) return ''
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
+  let lo = 0
+  let hi = text.length
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (Buffer.byteLength(text.slice(0, mid), 'utf8') <= maxBytes) lo = mid
+    else hi = mid - 1
+  }
+  let end = lo
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1)
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1
+  }
+  return text.slice(0, end)
 }
 
 export function extractRoleReferenceIds(message) {
@@ -97,8 +113,9 @@ export function buildRoleReferenceMessage(roleIds, libraryRoles, rolesRoot = joi
     const bytes = Buffer.byteLength(`\n\n${block}`, 'utf8')
     if (usedBytes + bytes > MAX_REF_INJECT_BYTES && sections.length > 0) break
     if (usedBytes + bytes > MAX_REF_INJECT_BYTES) {
-      const room = Math.max(200, MAX_REF_INJECT_BYTES - usedBytes - 32)
-      sections.push(`${block.slice(0, room)}… [truncated]`)
+      const suffix = '… [truncated]'
+      const roomBytes = Math.max(0, MAX_REF_INJECT_BYTES - usedBytes - Buffer.byteLength(`\n\n${suffix}`, 'utf8'))
+      sections.push(`${truncateUtf8Bytes(block, roomBytes)}${suffix}`)
       includedIds.push(roleId)
       break
     }
@@ -702,12 +719,22 @@ export function apply(ctx) {
     // external: DSH deployment persona section uses order 0
     order: 5,
     interpolate: false,
-    replacement: 'The active session role changed. Follow the updated role instructions below.',
     retirement: 'No active session role is selected. Earlier role instructions no longer apply.',
     text: ({ agent, scope }) => {
       const sessionId = (agent ?? scope)?.session?.id
       return typeof sessionId === 'string' ? renderRolePrompt(roleOfSession(sessionId)) : ''
     },
+  })
+
+  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+    const assembly = await next()
+    const section = assembly?.sections?.find(entry => entry.name === 'roles:active-role')
+    if (section && !section.retire) {
+      section.replacement = section.text.trim()
+        ? 'The active session role changed. Follow the updated role instructions below.'
+        : 'No active session role is selected. Earlier role instructions no longer apply.'
+    }
+    return assembly
   })
 
   ctx.on('agent/pre-step', async ({ signal }, next) => {

@@ -1,10 +1,16 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { getDshHomeDir, resolveMainRepoRoot, safePathSegment } from './dsh-fs.js'
 
 export const SESSION_FACETS_BUS_KEY = Symbol.for('dsh-plugins.session-facets.v1')
 const WORKSPACE_PROJECTS_LOOKUP_KEY = Symbol.for('dsh-plugins.workspace-projects.v1')
-const CACHE_TTL_MS = 3000
+const CACHE_TTL_MS = 15_000
+const BOARD_CACHE_TTL_MS = 30_000
+const ROLES_CACHE_TTL_MS = 60_000
+const RUN_VIEWS_CACHE_TTL_MS = 30_000
+const REPO_ROOT_CACHE_TTL_MS = 5 * 60_000
+const MAX_REPO_ROOT_CACHE = 512
+const INVALIDATE_DEBOUNCE_MS = 1000
 const MAX_SCAN_FILES = 400
 const MAX_SESSION_RUN_SCAN = 120
 const SCAN_CONCURRENCY = 8
@@ -162,7 +168,23 @@ function parseMarkdownFrontmatter(raw) {
   return fields
 }
 
-async function scanBoardFacets(dshHome) {
+async function readCachedFile(fileCache, filePath, reader) {
+  let info
+  try {
+    info = await stat(filePath)
+  } catch {
+    fileCache?.delete(filePath)
+    return null
+  }
+  const stamp = `${info.mtimeMs}:${info.size}`
+  const hit = fileCache?.get(filePath)
+  if (hit && hit.stamp === stamp) return hit.value
+  const value = await reader(filePath)
+  fileCache?.set(filePath, { stamp, value })
+  return value
+}
+
+async function scanBoardFacets(dshHome, fileCache) {
   const boardDir = join(dshHome, 'fs', 'board')
   const [projectsRaw, stagesRaw, labelsRaw, runtimeJson] = await Promise.all([
     readTextSafe(join(boardDir, 'schema', 'projects.yaml')),
@@ -171,6 +193,7 @@ async function scanBoardFacets(dshHome) {
     readJsonSafe(join(dshHome, 'ro', 'board', 'runtime.json')),
   ])
   if (!projectsRaw && !stagesRaw && !runtimeJson) {
+    fileCache?.clear()
     return { available: false, bySession: {}, catalog: {} }
   }
   const projects = parseSimpleYamlListOfMaps(projectsRaw)
@@ -183,14 +206,16 @@ async function scanBoardFacets(dshHome) {
   const tasksDir = join(boardDir, 'tasks')
   let taskFiles = []
   try {
-    taskFiles = (await readdir(tasksDir)).filter(f => f.endsWith('.md') && !f.endsWith('.conflict.md')).slice(0, MAX_SCAN_FILES)
+    taskFiles = (await readdir(tasksDir)).filter(f => f.endsWith('.md') && !f.endsWith('.conflict.md'))
   } catch {}
 
+  const livePaths = new Set()
   const taskByUid = new Map()
   const bySession = {}
   await scanBatches(taskFiles, async file => {
-    const raw = await readTextSafe(join(tasksDir, file), 8192)
-    const fm = parseMarkdownFrontmatter(raw)
+    const filePath = join(tasksDir, file)
+    livePaths.add(filePath)
+    const fm = await readCachedFile(fileCache, filePath, async target => parseMarkdownFrontmatter(await readTextSafe(target, 8192)))
     if (!fm?.uid) return
     const proj = projectById.get(fm.project)
     const stg = stageById.get(fm.stage)
@@ -225,14 +250,21 @@ async function scanBoardFacets(dshHome) {
   const sessionsDir = join(boardDir, 'sessions')
   let sessionFiles = []
   try {
-    sessionFiles = (await readdir(sessionsDir)).filter(f => f.endsWith('.json')).slice(0, MAX_SCAN_FILES)
+    sessionFiles = (await readdir(sessionsDir)).filter(f => f.endsWith('.json'))
   } catch {}
   await scanBatches(sessionFiles, async file => {
     const sid = file.replace(/\.json$/, '')
-    const data = await readJsonSafe(join(sessionsDir, file))
+    const filePath = join(sessionsDir, file)
+    livePaths.add(filePath)
+    const data = await readCachedFile(fileCache, filePath, readJsonSafe)
     const info = data?.activeTaskId ? taskByUid.get(data.activeTaskId) : null
     if (info) bySession[sid] = { ...info }
   })
+  if (fileCache) {
+    for (const key of fileCache.keys()) {
+      if (!livePaths.has(key)) fileCache.delete(key)
+    }
+  }
 
   if (runtimeJson?.sessions && typeof runtimeJson.sessions === 'object') {
     for (const [sid, rt] of Object.entries(runtimeJson.sessions)) {
@@ -443,24 +475,86 @@ async function scanRunViews(dshHome, sessionIds) {
   }
 }
 
-export function createFacetCollector(ctx, dshFsBus) {
+export function createFacetCollector(ctx, dshFsBus, { getPendingKind } = {}) {
   const facetsBus = getSessionFacetsBus()
   let cached = null
   let cachedAt = 0
   let inflight = null
+  let boardCache = { value: null, at: 0 }
+  let rolesCache = { value: null, at: 0 }
+  let runViewsCache = { value: null, at: 0, key: '' }
+  const boardFileCache = new Map()
+  const repoRootCache = new Map()
+  const pendingInvalidations = new Set()
+  let invalidateTimer = null
 
-  const invalidate = () => {
+  const flushInvalidations = () => {
+    invalidateTimer = null
+    if (pendingInvalidations.size === 0) return
+    if (pendingInvalidations.has('all') || pendingInvalidations.has('board')) boardCache.at = 0
+    if (pendingInvalidations.has('all') || pendingInvalidations.has('roles')) rolesCache.at = 0
+    if (pendingInvalidations.has('all') || pendingInvalidations.has('runViews')) runViewsCache.at = 0
+    pendingInvalidations.clear()
     cachedAt = 0
   }
 
-  const unsubFacets = facetsBus.subscribe(() => invalidate())
+  const scheduleInvalidate = scope => {
+    pendingInvalidations.add(scope)
+    if (invalidateTimer) return
+    invalidateTimer = setTimeout(flushInvalidations, INVALIDATE_DEBOUNCE_MS)
+    invalidateTimer.unref?.()
+  }
+
+  const invalidate = scope => {
+    if (!scope || scope === 'sessions') {
+      cachedAt = 0
+      return
+    }
+    if (scope === 'all' || scope === 'board') boardCache.at = 0
+    if (scope === 'all' || scope === 'roles') rolesCache.at = 0
+    if (scope === 'all' || scope === 'runViews') runViewsCache.at = 0
+    cachedAt = 0
+  }
+
+  const unsubFacets = facetsBus.subscribe(namespace => {
+    if (namespace === 'board' || namespace === 'roles') scheduleInvalidate(namespace)
+    else if (namespace === 'github' || namespace === 'annotations') scheduleInvalidate('runViews')
+    else scheduleInvalidate('providers')
+  })
   const unsubDshFs = dshFsBus?.subscribeChanges?.(ev => {
-    if (!ev?.mount || ev.mount === 'board' || ev.mount === 'roles' || ev.mount === 'github' || ev.mount === 'paseo') {
-      invalidate()
+    if (!ev?.mount) {
+      scheduleInvalidate('all')
+    } else if (ev.mount === 'board' || ev.mount === 'roles') {
+      scheduleInvalidate(ev.mount)
+    } else if (ev.mount === 'github') {
+      scheduleInvalidate('runViews')
+    } else if (ev.mount === 'paseo') {
+      scheduleInvalidate('providers')
     }
   })
 
-  const collectFresh = async () => {
+  const resolveCachedRepoName = async cwd => {
+    const now = Date.now()
+    const hit = repoRootCache.get(cwd)
+    if (hit && now - hit.at < REPO_ROOT_CACHE_TTL_MS) {
+      repoRootCache.delete(cwd)
+      repoRootCache.set(cwd, hit)
+      return hit.name
+    }
+    const root = await resolveMainRepoRoot(cwd).catch(() => cwd)
+    const name = basename(root || cwd)
+    repoRootCache.delete(cwd)
+    repoRootCache.set(cwd, { name, at: now })
+    while (repoRootCache.size > MAX_REPO_ROOT_CACHE) {
+      const oldest = repoRootCache.keys().next().value
+      if (oldest === undefined) break
+      repoRootCache.delete(oldest)
+    }
+    return name
+  }
+
+  const collectFresh = async (force = false) => {
+    flushInvalidations()
     const dshHome = getDshHomeDir()
     const controller = ctx.get?.('sessionController')
     const scheduleSvc = ctx.get?.('schedule')
@@ -491,7 +585,7 @@ export function createFacetCollector(ctx, dshFsBus) {
         origin: s.origin || 'main',
         blank: Boolean(s.blank),
         running: Boolean(s.running),
-        pendingKind: s.pendingKind || null,
+        pendingKind: s.pendingKind || getPendingKind?.(id) || null,
       })
     }
 
@@ -509,10 +603,27 @@ export function createFacetCollector(ctx, dshFsBus) {
     } catch {}
 
     const sessionIds = rawSessions.filter(s => !s.blank && s.origin !== 'subagent').map(s => s.id)
+    const now = Date.now()
+    const runViewsKey = sessionIds.slice(0, MAX_SESSION_RUN_SCAN).join(',')
     const [boardRes, rolesRes, runViews] = await Promise.all([
-      scanBoardFacets(dshHome),
-      scanRolesFacets(dshHome),
-      scanRunViews(dshHome, sessionIds),
+      !force && boardCache.value && now - boardCache.at < BOARD_CACHE_TTL_MS
+        ? boardCache.value
+        : scanBoardFacets(dshHome, boardFileCache).then(value => {
+          boardCache = { value, at: Date.now() }
+          return value
+        }),
+      !force && rolesCache.value && now - rolesCache.at < ROLES_CACHE_TTL_MS
+        ? rolesCache.value
+        : scanRolesFacets(dshHome).then(value => {
+          rolesCache = { value, at: Date.now() }
+          return value
+        }),
+      !force && runViewsCache.value && runViewsCache.key === runViewsKey && now - runViewsCache.at < RUN_VIEWS_CACHE_TTL_MS
+        ? runViewsCache.value
+        : scanRunViews(dshHome, sessionIds).then(value => {
+          runViewsCache = { value, at: Date.now(), key: runViewsKey }
+          return value
+        }),
     ])
 
     const extraProviders = facetsBus.listProviders()
@@ -556,8 +667,7 @@ export function createFacetCollector(ctx, dshFsBus) {
 
     const repoByCwd = new Map()
     await scanBatches([...new Set(rawSessions.map(s => s.cwd).filter(Boolean))], async cwd => {
-      const root = await resolveMainRepoRoot(cwd).catch(() => cwd)
-      repoByCwd.set(cwd, basename(root || cwd))
+      repoByCwd.set(cwd, await resolveCachedRepoName(cwd))
     })
 
     for (const { agentPreset, ...s } of rawSessions) {
@@ -640,7 +750,7 @@ export function createFacetCollector(ctx, dshFsBus) {
   const collect = async (force = false) => {
     if (!force && cached && Date.now() - cachedAt < CACHE_TTL_MS) return cached
     if (inflight) return inflight
-    inflight = collectFresh()
+    inflight = collectFresh(force)
       .then(result => {
         cached = result
         cachedAt = Date.now()
@@ -653,8 +763,18 @@ export function createFacetCollector(ctx, dshFsBus) {
   }
 
   const dispose = () => {
+    if (invalidateTimer) {
+      clearTimeout(invalidateTimer)
+      invalidateTimer = null
+    }
+    pendingInvalidations.clear()
     unsubFacets?.()
     unsubDshFs?.()
+    boardFileCache.clear()
+    repoRootCache.clear()
+    boardCache = { value: null, at: 0 }
+    rolesCache = { value: null, at: 0 }
+    runViewsCache = { value: null, at: 0, key: '' }
     cached = null
   }
 

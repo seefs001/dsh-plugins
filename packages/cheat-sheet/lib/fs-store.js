@@ -1033,33 +1033,44 @@ export function createCheatSheetFsStore({
 
     let resolvedPrefs = domainPrefs
 
-    if (!hasMigratedMarker && domainPrefs.pinned.length > 0) {
-      const mergedPinned = []
-      const seen = new Set()
+    const hasDomainPrefs = domainPrefs.pinned.length > 0
+      || domainPrefs.sticky.length > 0
+      || domainPrefs.muted.length > 0
+      || domainPrefs.recipes.length > 0
+
+    if (!hasMigratedMarker && hasDomainPrefs) {
       let diskPrefs = { pinned: [], sticky: [], muted: [], recipes: [] }
       if (diskText !== null) {
         const diskCheck = validateCheatSheetText(canonicalFilePath, diskText)
-        if (diskCheck.ok) {
-          diskPrefs = diskCheck.meta
-          for (const skill of diskCheck.meta.pinned) {
-            if (!seen.has(skill) && mergedPinned.length < MAX_TRACKED_SKILLS) {
-              seen.add(skill)
-              mergedPinned.push(skill)
-            }
+        if (diskCheck.ok) diskPrefs = diskCheck.meta
+      }
+      const mergeSkillList = (diskList, domList) => {
+        const out = []
+        const seen = new Set()
+        for (const skill of [...diskList, ...domList]) {
+          if (!seen.has(skill) && out.length < MAX_TRACKED_SKILLS) {
+            seen.add(skill)
+            out.push(skill)
           }
         }
+        return out
       }
-      for (const skill of domainPrefs.pinned) {
-        if (!seen.has(skill) && mergedPinned.length < MAX_TRACKED_SKILLS) {
-          seen.add(skill)
-          mergedPinned.push(skill)
+      const mergeRecipeList = (diskList, domList) => {
+        const out = []
+        const seen = new Set()
+        for (const recipe of [...diskList, ...domList]) {
+          if (recipe?.id && !seen.has(recipe.id) && out.length < MAX_RECIPES) {
+            seen.add(recipe.id)
+            out.push(recipe)
+          }
         }
+        return out
       }
       const mergedPrefs = {
-        pinned: mergedPinned,
-        sticky: diskPrefs.sticky.length > 0 ? diskPrefs.sticky : domainPrefs.sticky,
-        muted: diskPrefs.muted.length > 0 ? diskPrefs.muted : domainPrefs.muted,
-        recipes: diskPrefs.recipes.length > 0 ? diskPrefs.recipes : domainPrefs.recipes,
+        pinned: mergeSkillList(diskPrefs.pinned, domainPrefs.pinned),
+        sticky: mergeSkillList(diskPrefs.sticky, domainPrefs.sticky),
+        muted: mergeSkillList(diskPrefs.muted, domainPrefs.muted),
+        recipes: mergeRecipeList(diskPrefs.recipes, domainPrefs.recipes),
       }
       await writeFileAtomic(canonicalFilePath, serializeCheatSheetYaml(mergedPrefs), { echoSuppressor })
       const verifyText = await readFile(canonicalFilePath, 'utf8')
@@ -1071,7 +1082,7 @@ export function createCheatSheetFsStore({
         version: 1,
         migratedAt: new Date().toISOString(),
         sourceDomain: 'cheat_sheet',
-        itemCount: verify.meta.pinned.length,
+        itemCount: verify.meta.pinned.length + verify.meta.sticky.length + verify.meta.muted.length + verify.meta.recipes.length,
       }, null, 2)}\n`
       await writeFileAtomic(migratedPath, marker, { readOnly: true, echoSuppressor })
       await clearErrorSidecar()

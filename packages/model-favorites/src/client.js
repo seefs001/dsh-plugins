@@ -131,9 +131,10 @@ window.__ModuleLoader__.load({
 .mf-manage-cta{flex:0 0 auto;margin-left:auto;display:inline-flex;align-items:center;height:20px;padding:0 7px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 28%,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xs,6px);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);color:var(--dsw-alias-state-business-primary);font-size:11px;font-weight:500;line-height:16px;transition:background-color 120ms ease,border-color 120ms ease}
 @media (hover:hover){.mf-section .mf-cell:hover:not(:disabled) .mf-manage-cta{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,var(--dsw-alias-border-l2))}}
 .mf-quick-star{flex:none;display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
-.mf-quick-wrap{position:relative;flex:0 1000 auto;min-height:0;display:flex;flex-direction:column}
-.mf-quick-wrap[data-more="true"]::after{content:'';position:absolute;left:0;right:6px;bottom:0;height:24px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))))}
-.mf-quick-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l3)) transparent}
+.mf-quick-wrap{position:relative;flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
+.mf-quick-wrap[data-more="true"]::after{content:'';position:absolute;left:0;right:6px;bottom:0;height:18px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))))}
+.mf-quick-wrap[data-more="true"] .mf-quick-list{padding-bottom:18px}
+.mf-quick-list{flex:1 1 auto;min-height:0;max-height:min(272px,42dvh);display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l3)) transparent}
 .mf-quick-list::-webkit-scrollbar{width:5px}
 .mf-quick-list::-webkit-scrollbar-track{background:transparent}
 .mf-quick-list::-webkit-scrollbar-thumb{border-radius:999px;corner-shape:round;background:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l3))}
@@ -920,16 +921,23 @@ window.__ModuleLoader__.load({
           }
 
           React.useEffect(() => {
-            syncMore()
-            const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(syncMore) : null
             const el = quickListRef.current
+            const revealActive = () => {
+              const active = el?.querySelector?.('[aria-checked="true"]')
+              if (active && typeof active.scrollIntoView === 'function') {
+                active.scrollIntoView({ block: 'nearest' })
+              }
+              syncMore()
+            }
+            revealActive()
+            const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(revealActive) : null
             const ro = el && typeof ResizeObserver === 'function' ? new ResizeObserver(syncMore) : null
             ro?.observe(el)
             return () => {
               if (raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
               ro?.disconnect()
             }
-          }, [available.length])
+          }, [available.length, dir.current?.provider, dir.current?.model])
           const nameCounts = new Map()
           for (const item of available) nameCounts.set(item.model.name, (nameCounts.get(item.model.name) ?? 0) + 1)
           const busy = locked || switchingKey !== null || dir.pending !== null
