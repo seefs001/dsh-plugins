@@ -19,6 +19,8 @@ export const ALLOWED_RPC_METHODS = new Set([
   'terminal.keys',
   'terminal.interrupt',
   'terminal.wait',
+  'terminal.resize',
+  'pty.direct_attach',
   'templates.list',
   'machine.list',
   'machine.add',
@@ -66,33 +68,45 @@ function normalizeRpcResult(method, result) {
 
 export class HerdrWsBridge {
   #core
+  #daemonPty
   #clients = new Set()
   #seenAttention = new Map()
   #disposed = false
   #heartbeatTimer
   #onCoreState
   #onCoreEvent
+  #onDaemonChange
   #onAttentionSeen
 
   constructor(coreClient, opts = {}) {
     this.#core = coreClient
+    this.#daemonPty = opts?.daemonPty ?? null
     this.#onAttentionSeen = typeof opts?.onAttentionSeen === 'function' ? opts.onAttentionSeen : null
-    this.#onCoreState = (state, meta) => {
+    this.#onCoreState = (_state, meta) => {
       if (meta?.fromEvent) return
-      this.#broadcastJson({ type: 'snapshot', state })
+      this.#broadcastJson({ type: 'snapshot', state: this.#mergedSnapshot() })
     }
-    this.#onCoreEvent = (event, state) => {
+    this.#onCoreEvent = (event, _state) => {
       if (event?.type === 'removed' && typeof event.terminal === 'string' && event.terminal) {
         this.#seenAttention.delete(event.terminal)
       }
-      this.#broadcastJson({ type: 'event', event, state })
+      this.#broadcastJson({ type: 'event', event, state: this.#mergedSnapshot() })
+    }
+    this.#onDaemonChange = () => {
+      this.#broadcastJson({ type: 'snapshot', state: this.#mergedSnapshot() })
     }
     this.#core.on('state', this.#onCoreState)
     this.#core.on('event', this.#onCoreEvent)
+    this.#daemonPty?.on?.('change', this.#onDaemonChange)
 
     const timer = setInterval(() => this.#heartbeat(), HEARTBEAT_INTERVAL_MS)
     timer.unref?.()
     this.#heartbeatTimer = timer
+  }
+
+  #mergedSnapshot() {
+    const base = this.#core.getSnapshot()
+    return this.#daemonPty ? this.#daemonPty.mergeSnapshot(base) : base
   }
 
   handleUpgrade(req, socket, head) {
@@ -136,7 +150,7 @@ export class HerdrWsBridge {
     try {
       const sent = ws.sendJson({
         type: 'snapshot',
-        state: this.#core.getSnapshot(),
+        state: this.#mergedSnapshot(),
         seenAttention: Object.fromEntries(this.#seenAttention),
       })
       if (!sent) {
@@ -154,6 +168,7 @@ export class HerdrWsBridge {
     clearInterval(this.#heartbeatTimer)
     this.#core.off('state', this.#onCoreState)
     this.#core.off('event', this.#onCoreEvent)
+    this.#daemonPty?.off?.('change', this.#onDaemonChange)
 
     const snapshot = Array.from(this.#clients)
     this.#clients.clear()
@@ -270,12 +285,57 @@ export class HerdrWsBridge {
 
     try {
       let result
-      if (method === 'core.start') {
+      const safeParams = params && typeof params === 'object' ? { ...params } : {}
+      const daemonPty = this.#daemonPty?.available ? this.#daemonPty : null
+      if (method === 'pty.direct_attach') {
+        result = daemonPty
+          ? await daemonPty.issueDirectAttachTicket(safeParams)
+          : { ok: true, mode: 'hub_proxy', ticket: null, endpoints: [], fallback: { mode: 'hub_proxy', wsPath: '/api/herdr/ws', terminal: safeParams.terminal || '' }, reason: 'daemon_registry_unavailable' }
+      } else if (method === 'core.start') {
         result = await this.#core.startServer()
       } else if (method === 'core.reconnect') {
         result = await this.#core.reconnectNow()
+      } else if (daemonPty && method === 'machine.list') {
+        await daemonPty.refresh().catch(() => {})
+        let localMachines = []
+        try {
+          const localRes = await this.#core.rpc(method, safeParams)
+          localMachines = Array.isArray(localRes?.machines) ? localRes.machines : (Array.isArray(localRes) ? localRes : [])
+        } catch {}
+        const merged = daemonPty.mergeSnapshot({ machines: localMachines, terminals: [] })
+        result = { machines: merged.machines }
+      } else if (daemonPty && method === 'terminal.list') {
+        await daemonPty.refresh().catch(() => {})
+        let localTerms = []
+        try {
+          const localRes = await this.#core.rpc(method, safeParams)
+          localTerms = Array.isArray(localRes?.terminals) ? localRes.terminals.map(item => normalizeTerminalRecord(item) ?? item) : []
+        } catch {}
+        const merged = daemonPty.mergeSnapshot({ machines: [], terminals: localTerms })
+        result = { terminals: merged.terminals }
+      } else if (daemonPty && method === 'terminal.run' && daemonPty.isDaemonMachine(safeParams.on ?? safeParams.machineId)) {
+        result = await daemonPty.createTerminal(safeParams)
+      } else if (daemonPty && safeParams.terminal && daemonPty.resolveTerminalTarget(safeParams.terminal)) {
+        if (method === 'terminal.send') {
+          result = await daemonPty.writeTerminal(safeParams.terminal, `${safeParams.text ?? ''}\n`)
+        } else if (method === 'terminal.keys') {
+          const keys = Array.isArray(safeParams.keys) ? safeParams.keys.join('') : String(safeParams.keys ?? '')
+          result = await daemonPty.writeTerminal(safeParams.terminal, keys)
+        } else if (method === 'terminal.interrupt') {
+          result = await daemonPty.writeTerminal(safeParams.terminal, '\x03')
+        } else if (method === 'terminal.resize') {
+          result = await daemonPty.resizeTerminal(safeParams.terminal, safeParams.cols, safeParams.rows)
+        } else if (method === 'terminal.kill' || method === 'terminal.rm') {
+          result = await daemonPty.killTerminal(safeParams.terminal, safeParams.signal || 'SIGTERM')
+        } else if (method === 'terminal.read') {
+          result = await daemonPty.readTerminalScreen(safeParams.terminal, safeParams.lines ?? 80)
+        } else if (method === 'terminal.get') {
+          result = this.#mergedSnapshot().terminals.find(t => t.address === safeParams.terminal) ?? null
+        } else {
+          const rawResult = await this.#core.rpc(method, safeParams)
+          result = normalizeRpcResult(method, rawResult)
+        }
       } else {
-        const safeParams = params && typeof params === 'object' ? { ...params } : {}
         if (method === 'terminal.run') {
           const isRemote = typeof safeParams.on === 'string' && safeParams.on.trim().length > 0
           const hasCwd = typeof safeParams.cwd === 'string' && safeParams.cwd.trim().length > 0
@@ -338,8 +398,16 @@ export class HerdrWsBridge {
 
     let streamRef = null
     let closedDuringAttach = false
+    const isDaemonTarget = Boolean(this.#daemonPty?.available && this.#daemonPty.resolveTerminalTarget(msg.terminal))
+    let directAttach = null
+    if (isDaemonTarget) {
+      directAttach = await this.#daemonPty.issueDirectAttachTicket({ terminal: msg.terminal }).catch(() => null)
+    }
     try {
-      const stream = await this.#core.attachStream(attachParams, {
+      const attachFn = isDaemonTarget
+        ? (p, h) => this.#daemonPty.attachStream(p, h)
+        : (p, h) => this.#core.attachStream(p, h)
+      const stream = await attachFn(attachParams, {
         onAttach: info => {
           streamRef = info
           if (token.cancelled || !client.ws.isOpen || this.#disposed) return
@@ -353,6 +421,7 @@ export class HerdrWsBridge {
             automaticInput: info.automaticInput,
             cols: info.cols,
             rows: info.rows,
+            ...(directAttach ? { directAttach } : {}),
           })
         },
         onData: buf => {

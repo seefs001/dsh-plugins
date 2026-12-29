@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, extname, join } from 'node:path'
-
+import { mergeProjectMachineTargeting, mergeTaskMachineTargeting, pickProjectMachineTargeting, pickTaskMachineTargeting } from './remote-daemon.js'
 export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
 export const TURN_END_MOVES = ['off', 'waiting', 'review']
 export const WAITING_STAGE_NAME_RE = /needs?\s*me|needs?\s*input|waiting|blocked|需要我|等待|阻塞|待回复|待确认/i
@@ -1023,6 +1023,7 @@ export function normalizeState(raw) {
       color: normalizeColor(item.color, '#8b5cf6'),
       staleGate: normalizeStaleGate(item.staleGate),
       requiredEvidences: normalizeRequiredEvidences(item.requiredEvidences),
+      ...pickProjectMachineTargeting(item),
       version,
     })
     if (projects.length >= MAX_PROJECTS) break
@@ -1193,10 +1194,7 @@ export function normalizeState(raw) {
       publishedSpecRev,
       ...(typeof item.publishedTitle === 'string' ? { publishedTitle: item.publishedTitle } : {}),
       ...(typeof item.publishedDescription === 'string' ? { publishedDescription: clampBytes(item.publishedDescription, MAX_DESC_BYTES) } : {}),
-      version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
-      createdAt,
-      updatedAt,
-      completedAt,
+      ...pickTaskMachineTargeting(item), version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1, createdAt, updatedAt, completedAt,
     })
   }
   const tasksById = new Map(tasks.map(t => [t.id, t]))
@@ -2006,10 +2004,7 @@ function createSingleTask(state, op, ctx = {}) {
     publishedSpecRev: 1,
     publishedTitle: title,
     publishedDescription: description,
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-    completedAt: isClosedCategory(stage.category) ? now : null,
+    ...pickTaskMachineTargeting(op), version: 1, createdAt: now, updatedAt: now, completedAt: isClosedCategory(stage.category) ? now : null,
   }
   const projects = working.projects.map(p => (p.id === project.id ? { ...p, nextNumber: number + 1 } : p))
   let sessionLinks = working.sessionLinks
@@ -2205,9 +2200,7 @@ function updateSingleTask(state, op, ctx = {}) {
     publishedSpecRev,
     ...(nextPublishedTitle !== undefined ? { publishedTitle: nextPublishedTitle } : {}),
     ...(nextPublishedDescription !== undefined ? { publishedDescription: nextPublishedDescription } : {}),
-    version: existing.version + 1,
-    updatedAt: now,
-    completedAt,
+    ...mergeTaskMachineTargeting(existing, op), version: existing.version + 1, updatedAt: now, completedAt,
   }
 
   let tasks = working.tasks.map(t => {
@@ -2305,9 +2298,7 @@ export function applyOp(state, op, ctx = {}) {
         cwd,
         nextNumber: 1,
         color: normalizeColor(op.color, LABEL_COLORS[state.projects.length % LABEL_COLORS.length]),
-        staleGate,
-        requiredEvidences,
-        version: 1,
+        staleGate, requiredEvidences, ...pickProjectMachineTargeting(op), version: 1,
       }
       return finalize(state, { ...state, projects: [...state.projects, project] }, { project })
     }
@@ -2331,7 +2322,7 @@ export function applyOp(state, op, ctx = {}) {
       const requiredEvidences = op.requiredEvidences !== undefined
         ? normalizeRequiredEvidences(op.requiredEvidences, { strict: true })
         : (existing.requiredEvidences ?? [])
-      const updated = { ...existing, name, key, cwd, color, staleGate, requiredEvidences, version: existing.version + 1 }
+      const updated = { ...existing, name, key, cwd, color, staleGate, requiredEvidences, ...mergeProjectMachineTargeting(existing, op), version: existing.version + 1 }
       return finalize(state, { ...state, projects: state.projects.map(p => (p.id === existing.id ? updated : p)) }, { project: updated })
     }
     case 'delete_project': {

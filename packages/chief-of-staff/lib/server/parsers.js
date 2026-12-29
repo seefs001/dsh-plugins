@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { parsePrTargetInput } from '../pr-watch.js'
+import { probeRemoteGitFact, resolveDaemonRegistry } from './remote-daemon.js'
 import {
   ACP_FALLBACK_POLICIES,
   AUTO_DONE_POLICIES,
@@ -61,7 +62,22 @@ async function runGitProbe(cwd, args) {
   }
 }
 
-export async function probeWorkerGitFact(cwd, baseHeadSha = null, executionTarget = null) {
+export async function probeWorkerGitFact(cwd, baseHeadSha = null, executionTarget = null, opts = null) {
+  const registry = resolveDaemonRegistry(opts?.daemonRegistry ?? opts?.ctx)
+  const remoteMachineId = typeof opts?.machineId === 'string' && opts.machineId.trim()
+    ? opts.machineId.trim()
+    : (typeof opts?.targetHost === 'string' && opts.targetHost.trim() && (executionTarget === 'compute_cloud' || executionTarget === 'herdr_ssh')
+        ? opts.targetHost.trim()
+        : null)
+  if (registry && remoteMachineId) {
+    return probeRemoteGitFact(registry, {
+      machineId: remoteMachineId,
+      cwd,
+      baseHeadSha,
+      baseDirtyFingerprint: opts?.baseDirtyFingerprint ?? null,
+      policyEnvelope: opts?.policyEnvelope ?? null,
+    })
+  }
   if (executionTarget === 'compute_cloud' || executionTarget === 'herdr_ssh') {
     return { available: false, reason: 'remote_host' }
   }

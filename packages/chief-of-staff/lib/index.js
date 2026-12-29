@@ -10,6 +10,7 @@ import {
   CosHttpError,
 } from './server/parsers.js'
 import { CHIEF_OF_STAFF_BRIDGE_KEY } from './server/paths.js'
+import { gcDoneRemoteWorktree, listRemoteWorktrees, sweepDoneRemoteWorktrees } from './server/remote-daemon.js'
 import { DEFAULT_DESK_ID, findDeskById, normalizeDesk } from './state.js'
 import { createCosStore } from './store.js'
 import { initCosLifecycle, registerCosHooks } from './server/hooks.js'
@@ -280,6 +281,22 @@ export function apply(ctx) {
     managePrWatch: (opts = {}, callerSessionId = null, flags = {}) => cosRt.prWatchController.managePrWatch(opts, callerSessionId, flags),
     executeOwnerPrAction: (opts = {}, callerSessionId = null, flags = {}) => cosRt.executeOwnerPrAction(opts, callerSessionId, flags),
     getTaskEvidence: (opts = {}) => cosRt.getTaskEvidence(opts),
+    async gcRemoteWorktrees(opts = {}) {
+      await cosRt.ensureReady()
+      if (opts?.dispatch) {
+        return gcDoneRemoteWorktree(ctx, opts.dispatch, { prune: opts.prune !== false, force: opts.force === true, logger: ctx.logger })
+      }
+      const deskId = typeof opts?.deskId === 'string' && opts.deskId.trim() ? opts.deskId.trim() : null
+      const desks = deskId ? [cosRt.resolveTargetDesk({ deskId }, null)] : cosRt.registry.desks
+      const results = []
+      for (const desk of desks) {
+        const dispatches = await store.getDispatches(desk.id).catch(() => [])
+        const swept = await sweepDoneRemoteWorktrees(ctx, dispatches, { prune: opts?.prune !== false, force: opts?.force === true, logger: ctx.logger })
+        results.push(...swept.map(r => ({ deskId: desk.id, ...r })))
+      }
+      return { ok: true, results }
+    },
+    listRemoteWorktrees: (opts = {}) => listRemoteWorktrees(ctx, opts),
   }
 
   const registerCosBoardSubpath = bus => (typeof bus?.registerSubpath === 'function' ? bus.registerSubpath({

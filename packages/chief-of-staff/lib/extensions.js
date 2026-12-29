@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
+import { resolveRemoteExecutionPlan } from './server/remote-daemon.js'
 import {
   DEFAULT_DESK_ID,
   DESK_ID_RE,
@@ -1107,7 +1108,15 @@ export function createCosExtensions(deps) {
     }
   }
 
-  const resolveExecutionForDispatch = async ({ desk, requestedTarget, requestedHost, requestedUseWorktree }) => {
+  const resolveExecutionForDispatch = async ({
+    desk,
+    requestedTarget,
+    requestedHost,
+    requestedMachineId,
+    requestedMachineTags,
+    requestedUseWorktree,
+    offlinePolicy,
+  }) => {
     const defaults = normalizeDispatchDefaults(desk?.dispatchDefaults)
     const catalog = await getExecutionTargetsCatalog()
     const explicitTarget = normalizeExecutionTarget(requestedTarget)
@@ -1118,126 +1127,39 @@ export function createCosExtensions(deps) {
       || defaultTarget
       || (defaults.useWorktree ? 'local_worktree' : 'local_direct')
     const chosenHost = cleanStr(requestedHost, 120) || defaults.targetHost || null
-    const localFallbackTarget = (requestedUseWorktree ?? defaults.useWorktree === true)
-      ? 'local_worktree'
-      : 'local_direct'
-    const targetEntry = catalog.find(t => t.id === chosenTarget)
-    let warning = null
-    let effectiveTarget = chosenTarget
-    let effectiveHost = chosenHost
-    let execHostHandle = null
-    let bindingMode = 'local'
-    let degraded = false
-    let executionNote = ''
+    const remotePlan = resolveRemoteExecutionPlan({
+      ctx,
+      chosenTarget,
+      chosenHost,
+      requestedMachineId,
+      requestedMachineTags,
+      requestedUseWorktree,
+      defaults,
+      catalog,
+      offlinePolicy,
+    })
+    if (remotePlan) return remotePlan
 
-    if (chosenTarget === 'compute_cloud' || chosenTarget === 'herdr_ssh') {
-      const hosts = targetEntry?.hosts ?? []
-      if (hosts.length === 0) {
-        effectiveTarget = localFallbackTarget
-        effectiveHost = null
-        degraded = true
-        warning = {
-          code: 'execution_target_unavailable',
-          message: `Requested executionTarget "${chosenTarget}" has no active host; degraded to ${effectiveTarget}.`,
-          requestedTarget: chosenTarget,
-          ...(chosenHost ? { requestedHost: chosenHost } : null),
-          actualTarget: effectiveTarget,
-        }
-      } else {
-        const lowerChosen = chosenHost ? chosenHost.toLowerCase() : ''
-        const matchedHost = chosenHost
-          ? hosts.find(h =>
-              h.id === chosenHost
-              || h.label === chosenHost
-              || h.handle === chosenHost
-              || h.id?.toLowerCase() === lowerChosen
-              || h.label?.toLowerCase() === lowerChosen)
-          : (hosts.find(h => h.bindable && h.online !== false)
-            ?? hosts.find(h => h.online !== false)
-            ?? hosts[0])
-        const selected = matchedHost ?? hosts.find(h => h.bindable && h.online !== false) ?? hosts[0]
-        const substituted = Boolean(chosenHost && !matchedHost)
-
-        if (chosenTarget === 'herdr_ssh' && selected.online === false) {
-          effectiveTarget = localFallbackTarget
-          effectiveHost = null
-          degraded = true
-          warning = {
-            code: 'execution_host_offline',
-            message: `Requested SSH host "${selected.id}" is offline; degraded to ${effectiveTarget}.`,
-            requestedTarget: chosenTarget,
-            requestedHost: chosenHost || selected.id,
-            actualTarget: effectiveTarget,
-          }
-        } else if (selected.bindable && selected.execHostHandle) {
-          effectiveTarget = chosenTarget
-          effectiveHost = selected.id
-          execHostHandle = selected.execHostHandle
-          bindingMode = 'exec_host'
-          if (substituted) {
-            warning = {
-              code: 'execution_host_substituted',
-              message: `Requested host "${chosenHost}" was not found; routed to "${effectiveHost}".`,
-              requestedTarget: chosenTarget,
-              requestedHost: chosenHost,
-              actualTarget: effectiveTarget,
-              actualHost: effectiveHost,
-            }
-          }
-          executionNote = chosenTarget === 'compute_cloud'
-            ? `Cloud sandbox execution host bound (${effectiveHost}); workspace commands and file tools run on this remote host.`
-            : `Remote SSH execution host bound (${effectiveHost}); workspace commands and file tools run on this remote host.`
-        } else if (chosenTarget === 'herdr_ssh') {
-          effectiveTarget = localFallbackTarget
-          effectiveHost = null
-          bindingMode = 'herdr_terminal'
-          degraded = true
-          const hostRef = selected.id
-          warning = {
-            code: substituted ? 'execution_host_substituted_local' : 'execution_host_unmanaged_ssh',
-            message: substituted
-              ? `Requested SSH host "${chosenHost}" was not found and "${hostRef}" has no exec-host-ssh session binding; worker session runs locally (${effectiveTarget}) and must use the herdr tool for remote commands on "${hostRef}".`
-              : `Remote SSH machine "${hostRef}" is available only via herdr terminals (no exec-host-ssh session binding); worker session runs locally (${effectiveTarget}) and must use the herdr tool for remote commands on "${hostRef}".`,
-            requestedTarget: chosenTarget,
-            requestedHost: chosenHost || hostRef,
-            actualTarget: effectiveTarget,
-            herdrHost: hostRef,
-          }
-          executionNote = `Worker session runs locally (${effectiveTarget}); target SSH machine "${hostRef}" is not bound as a native execution host, so use the herdr tool targeting "${hostRef}" for remote commands.`
-        } else {
-          effectiveTarget = localFallbackTarget
-          effectiveHost = null
-          degraded = true
-          warning = {
-            code: 'execution_host_binding_unavailable',
-            message: `Requested executionTarget "${chosenTarget}" (${selected.id}) cannot bind session host (execHostPolicy or registered execHost unavailable); degraded to ${effectiveTarget}.`,
-            requestedTarget: chosenTarget,
-            requestedHost: chosenHost || selected.id,
-            actualTarget: effectiveTarget,
-          }
-        }
-      }
-    }
-
-    const effectiveUseWorktree = execHostHandle
-      ? false
-      : effectiveTarget === 'local_worktree'
-        ? true
-        : effectiveTarget === 'local_direct'
-          ? false
-          : (requestedUseWorktree ?? defaults.useWorktree === true)
+    const effectiveUseWorktree = chosenTarget === 'local_worktree'
+      ? true
+      : chosenTarget === 'local_direct'
+        ? false
+        : (requestedUseWorktree ?? defaults.useWorktree === true)
 
     return {
       requestedExecutionTarget: chosenTarget,
       requestedTargetHost: chosenHost,
-      executionTarget: effectiveTarget,
-      targetHost: effectiveHost,
-      execHostHandle,
-      bindingMode,
-      degraded,
+      executionTarget: chosenTarget,
+      targetHost: chosenHost,
+      machineId: null,
+      execHostHandle: null,
+      bindingMode: 'local',
+      degraded: false,
+      failClosed: false,
+      queuedOffline: false,
       useWorktree: effectiveUseWorktree,
-      executionNote,
-      warning,
+      executionNote: '',
+      warning: null,
     }
   }
 

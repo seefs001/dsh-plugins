@@ -527,7 +527,12 @@ export function registerCosWorkerControl(cosRt) {
     }
     const runtime = runtimeSnap?.sessions?.[targetSid] ?? null
     const gitFact = includeGitFact === true
-      ? await probeWorkerGitFact(match.cwd, match.baseHeadSha ?? null, match.executionTarget ?? null)
+      ? await probeWorkerGitFact(match.remoteWorktreePath || match.remoteCwd || match.cwd, match.baseHeadSha ?? null, match.executionTarget ?? null, {
+        ctx,
+        machineId: match.machineId ?? (match.bindingMode === 'dshd' ? match.targetHost : null),
+        targetHost: match.targetHost ?? null,
+        baseDirtyFingerprint: match.baseDirtyFingerprint ?? null,
+      })
       : undefined
     const parsedFinalReceipt = finalReply?.text ? parseWorkerReceipt(finalReply.text) : null
 

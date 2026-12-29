@@ -1,5 +1,6 @@
 import { mkdir, open, readdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { discoverDaemonExecutionHosts } from './server/remote-daemon.js'
 
 export const EXECUTION_TARGETS = ['local_worktree', 'local_direct', 'compute_cloud', 'herdr_ssh']
 export const MAX_WORKER_NOTES_IN_PROMPT = 5
@@ -282,12 +283,19 @@ export async function discoverExecutionTargets({ ctx, dshHome }) {
     }
   } catch {}
 
+  const daemonHosts = discoverDaemonExecutionHosts(ctx)
+  for (const dh of daemonHosts.cloudHosts) {
+    if (seenCloud.has(dh.id)) continue
+    seenCloud.add(dh.id)
+    cloudHosts.push(dh)
+  }
+
   targets.push({
     id: 'compute_cloud',
     kind: 'compute_cloud',
     label: 'Cloud Sandbox (dsh-compute)',
     available: cloudHosts.some(h => h.bindable),
-    bindable: canBindExecHost && cloudHosts.some(h => h.bindable),
+    bindable: cloudHosts.some(h => h.bindable),
     hosts: cloudHosts,
   })
 
@@ -341,6 +349,12 @@ export async function discoverExecutionTargets({ ctx, dshHome }) {
       execHostHandle: entry.execHostHandle,
       bindingMode: entry.bindingMode,
     })
+  }
+
+  for (const dh of daemonHosts.sshHosts) {
+    if (seenSsh.has(dh.id)) continue
+    seenSsh.add(dh.id)
+    sshHosts.push(dh)
   }
 
   targets.push({

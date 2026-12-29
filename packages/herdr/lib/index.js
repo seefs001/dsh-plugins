@@ -1,10 +1,27 @@
 import { HerdrCoreClient } from './core-client.js'
+import { createDaemonPtyBridge } from './daemon-pty.js'
 import { createHerdrFsProjection } from './fs-projection.js'
 import { registerHerdrAgentIntegration } from './tool-and-context.js'
 import { HerdrWsBridge } from './ws-bridge.js'
 
 export const name = 'herdr'
 export const inject = []
+
+const MAX_BODY_BYTES = 16 * 1024
+
+async function readJsonBody(req) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    total += chunk.byteLength
+    if (total > MAX_BODY_BYTES) throw new Error('Request body too large')
+    chunks.push(chunk)
+  }
+  if (chunks.length === 0) return {}
+  const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected JSON object')
+  return parsed
+}
 
 function sendJson(res, status, payload, headers = {}) {
   const body = JSON.stringify(payload)
@@ -27,6 +44,7 @@ function attentionLabel(term) {
 
 export function apply(ctx, config = {}) {
   const coreClient = new HerdrCoreClient(config)
+  const daemonPty = createDaemonPtyBridge(ctx, { logger: ctx.logger })
   const activeAttention = new Map()
 
   const emitClear = (address, reason) => {
@@ -37,12 +55,13 @@ export function apply(ctx, config = {}) {
   }
 
   const bridge = new HerdrWsBridge(coreClient, {
+    daemonPty,
     onAttentionSeen(addr) {
       emitClear(addr, 'seen')
     },
   })
   const fsProjection = createHerdrFsProjection(coreClient, ctx.logger)
-  const disposeAgent = registerHerdrAgentIntegration(ctx, coreClient, fsProjection)
+  const disposeAgent = registerHerdrAgentIntegration(ctx, coreClient, fsProjection, daemonPty)
 
   const onCoreEvent = (evt, snap) => {
     const addr = typeof evt?.terminal === 'string' ? evt.terminal : ''
@@ -77,6 +96,9 @@ export function apply(ctx, config = {}) {
 
   coreClient.on('event', onCoreEvent)
   coreClient.start()
+  if (daemonPty.available) {
+    void daemonPty.refresh().catch(() => {})
+  }
 
   ctx.inject(['webServer'], scope => {
     scope.effect(() => scope.webServer.registerUpgrade({
@@ -89,7 +111,7 @@ export function apply(ctx, config = {}) {
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
       path: '/api/herdr/status',
-      handler: (req, res, peer) => {
+      handler: async (req, res, peer) => {
         if (peer && peer.principal?.kind && peer.principal.kind !== 'owner') {
           sendJson(res, 403, { ok: false, error: 'Owner access required' })
           return
@@ -106,7 +128,41 @@ export function apply(ctx, config = {}) {
           res.end()
           return
         }
-        sendJson(res, 200, { ok: true, state: coreClient.getSnapshot() })
+        if (daemonPty.available) {
+          const url = new URL(req.url ?? '/api/herdr/status', 'http://127.0.0.1')
+          const force = url.searchParams.get('refresh') === '1'
+          await daemonPty.refresh({ force }).catch(() => {})
+        }
+        sendJson(res, 200, { ok: true, state: daemonPty.mergeSnapshot(coreClient.getSnapshot()) })
+      },
+    }))
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/api/herdr/direct-attach',
+      handler: async (req, res, peer) => {
+        if (peer && peer.principal?.kind && peer.principal.kind !== 'owner') {
+          sendJson(res, 403, { ok: false, error: 'Owner access required' })
+          return
+        }
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'Method not allowed' }, { allow: 'POST' })
+          return
+        }
+        try {
+          const body = await readJsonBody(req)
+          const ticketRes = await daemonPty.issueDirectAttachTicket({
+            terminal: body.terminal ?? '',
+            machineId: body.machineId ?? '',
+            ptyId: body.ptyId ?? '',
+            clientSessionId: body.clientSessionId ?? peer?.sessionId ?? '',
+            authEpoch: typeof body.authEpoch === 'number' ? body.authEpoch : (typeof peer?.authEpoch === 'number' ? peer.authEpoch : 1),
+            ttlMs: body.ttlMs,
+          })
+          sendJson(res, ticketRes.ok ? 200 : 503, ticketRes)
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err?.message ?? 'Invalid direct-attach request' })
+        }
       },
     }))
   })
@@ -117,6 +173,7 @@ export function apply(ctx, config = {}) {
     disposeAgent()
     fsProjection.dispose()
     bridge.dispose()
+    daemonPty.dispose()
     coreClient.dispose()
   })
 }

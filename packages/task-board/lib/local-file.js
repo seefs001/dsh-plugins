@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
+import { readRemoteFilePreview, resolveDaemonRegistry } from './remote-daemon.js'
 import { OpError, normalizeCwd } from './state.js'
 
 export function isWithinOrEqualDir(rootDir, targetPath) {
@@ -107,4 +108,36 @@ export async function resolveLocalFile(rawPath, rawCwd, fallbackRoots = []) {
   const fileName = basename(realTarget)
   const ext = extname(realTarget).toLowerCase()
   return { realTarget, info, fileName, ext }
+}
+
+export async function resolveRemoteOrLocalPreview({
+  rawPath,
+  rawCwd = '',
+  fallbackRoots = [],
+  machineId = null,
+  ctx = null,
+  daemonRegistry = null,
+  readLocalPreview = null,
+  maxPreviewBytes,
+  imageMimeByExt,
+  binaryExts,
+  fileRawPath,
+}) {
+  const registry = daemonRegistry ?? resolveDaemonRegistry(ctx)
+  const cleanMachine = typeof machineId === 'string' && machineId.trim() ? machineId.trim() : null
+  if (cleanMachine && registry) {
+    return readRemoteFilePreview(registry, {
+      machineId: cleanMachine,
+      filePath: rawPath,
+      cwd: rawCwd,
+      maxPreviewBytes,
+      imageMimeByExt,
+      binaryExts,
+      fileRawPath,
+    })
+  }
+  if (typeof readLocalPreview === 'function') {
+    return readLocalPreview(rawPath, rawCwd, fallbackRoots)
+  }
+  return resolveLocalFile(rawPath, rawCwd, fallbackRoots)
 }

@@ -46,6 +46,7 @@ import {
   ROLES_BRIDGE_KEY,
   WATCH_VALUES,
 } from './parsers.js'
+import { prepareDaemonDispatch, removeRemoteWorktree, signExecutionPolicyEnvelope } from './remote-daemon.js'
 
 export function registerCosDispatch(cosRt) {
   const {
@@ -510,14 +511,28 @@ export function registerCosDispatch(cosRt) {
           desk: targetDesk,
           requestedTarget: opts.executionTarget,
           requestedHost: opts.targetHost,
+          requestedMachineId: opts.targetMachineId ?? opts.machineId ?? opts.machineSelector?.machineId,
+          requestedMachineTags: opts.targetMachineTags ?? opts.machineSelector?.tags,
           requestedUseWorktree: typeof opts.useWorktree === 'boolean' ? opts.useWorktree : undefined,
+          offlinePolicy: opts.offlinePolicy ?? opts.machineSelector?.offlinePolicy ?? 'fail_fast',
         })
       : null
+    if (execPlan?.failClosed) {
+      throw new CosHttpError(execPlan.message, execPlan.status || 503, execPlan.code || 'MACHINE_OFFLINE', { deskId: targetDesk.id, executionTarget: execPlan.executionTarget, targetHost: execPlan.targetHost, machineId: execPlan.machineId })
+    }
+    if (execPlan?.queuedOffline) {
+      if (isExistingTask && typeof tb?.startTaskSession === 'function') {
+        const queued = await tb.startTaskSession({ taskId: canonicalTaskId, targetMachineId: execPlan.machineId, targetMachineTags: execPlan.targetMachineTags, offlinePolicy: 'queue_until_online', dispatchedBy: 'chief-of-staff', deskId: targetDesk.id, useWorktree: execPlan.useWorktree })
+        if (queued?.queued) return { ...queued, deskId: targetDesk.id, executionTarget: execPlan.executionTarget }
+      }
+      return { ok: true, queued: true, status: 'queued_machine_offline', code: 'MACHINE_OFFLINE', deskId: targetDesk.id, taskId: canonicalTaskId, machineId: execPlan.machineId, targetHost: execPlan.targetHost, executionTarget: execPlan.executionTarget, message: execPlan.message }
+    }
     const effectiveExecutionTarget = execPlan?.executionTarget ?? (defaults.useWorktree ? 'local_worktree' : 'local_direct')
     const effectiveTargetHost = execPlan?.targetHost ?? null
     const requestedExecutionTarget = execPlan?.requestedExecutionTarget ?? null
     const requestedTargetHost = execPlan?.requestedTargetHost ?? null
     const plannedExecHostHandle = execPlan?.execHostHandle ?? null
+    const plannedDaemonMachineId = execPlan?.bindingMode === 'dshd' ? execPlan.machineId : null
     const effectiveUseWorktree = plannedExecHostHandle
       ? false
       : ((activeGrant && activeGrant.requireWorktree !== false)
@@ -616,7 +631,7 @@ export function registerCosDispatch(cosRt) {
       }
       const requestedCwd = typeof opts.cwd === 'string' ? opts.cwd.trim() : ''
       if (effectiveUseWorktree && ((!projectCwd && !requestedCwd && !targetDesk.cwd)
-        || typeof ctx.get?.('worktrees')?.create !== 'function')) {
+        || (!plannedDaemonMachineId && typeof ctx.get?.('worktrees')?.create !== 'function'))) {
         throw new CosHttpError('An isolated workspace requires a working directory and worktree support', 409, 'dispatch_precondition_failed')
       }
       if (roleId && typeof globalThis[ROLES_BRIDGE_KEY]?.assignSessionRole !== 'function') {
@@ -972,6 +987,8 @@ export function registerCosDispatch(cosRt) {
         let inputs
         let prompting = false
         let acpPreparedRoute = null
+        let remoteWorktree = null
+        let signedPolicy = null
         const actualExecutionTarget = effectiveExecutionTarget
         let actualTargetHost = effectiveTargetHost
         let actualRemoteCwd = null
@@ -979,15 +996,25 @@ export function registerCosDispatch(cosRt) {
         const executionWarning = execPlan?.warning ?? acpDegradedWarning ?? null
         try {
           await getCurrentTask()
-          const canonicalExplicitCwd = await cosRt.canonicalizeNearestPath(explicitCwd)
+          const canonicalExplicitCwd = plannedDaemonMachineId ? explicitCwd : await cosRt.canonicalizeNearestPath(explicitCwd)
+          if (plannedDaemonMachineId) {
+            const wtBranch = effectiveBranchName || `${String(matchedIdent || dispatchId.slice(0, 8)).toLowerCase()}-wt`
+            const prep = await prepareDaemonDispatch({ ctx, machineId: plannedDaemonMachineId, sessionId: dispatchId, repoPath: explicitCwd, useWorktree: effectiveUseWorktree, branchName: wtBranch, baseRef: effectiveBaseRef, grantTier: effectiveGrantTier, writePaths, readOnlyPaths: [store.deskWikiRoot?.(targetDesk.id)], workerNotesDir: store.deskWorkerNotesDir?.(targetDesk.id) ?? null, nmemAgentId: opts.nmemAgentId ?? targetDesk.nmemAgentId ?? null, expiresAtMs: opts.policyExpiresAtMs ?? null })
+            signedPolicy = prep.signedPolicy
+            remoteWorktree = prep.remoteWorktree
+            actualRemoteCwd = prep.remoteCwd
+          }
+          const launchCwd = remoteWorktree?.path || explicitCwd
+          const localUseWorktree = plannedDaemonMachineId ? false : effectiveUseWorktree
           const startSessionPayload = {
             taskId: effectiveTaskId,
             mode: 'blank',
-            cwd: explicitCwd,
+            cwd: launchCwd,
             ...(modelSel ? { modelSelection: modelSel } : {}),
-            ...(effectiveUseWorktree ? { useWorktree: true } : {}),
-            ...(effectiveUseWorktree && effectiveBranchName ? { branchName: effectiveBranchName } : {}),
-            ...(effectiveUseWorktree && effectiveBaseRef ? { baseRef: effectiveBaseRef } : {}),
+            ...(localUseWorktree ? { useWorktree: true } : {}),
+            ...(localUseWorktree && effectiveBranchName ? { branchName: effectiveBranchName } : {}),
+            ...(localUseWorktree && effectiveBaseRef ? { baseRef: effectiveBaseRef } : {}),
+            ...(plannedDaemonMachineId ? { targetMachineId: plannedDaemonMachineId, policyEnvelope: signedPolicy?.envelope } : {}),
             dispatchedBy: 'chief-of-staff',
             deskId: targetDesk.id,
             dispatchDepth: nextDepth,
@@ -996,43 +1023,51 @@ export function registerCosDispatch(cosRt) {
             autoDonePolicy: effectiveAutoDonePolicy,
             lang: opts.lang === 'en' ? 'en' : 'zh',
           }
-          started = effectiveUseWorktree
+          started = localUseWorktree
             ? await cosRt.withWorktreeCreateLock(canonicalExplicitCwd || explicitCwd, () => tb.startTaskSession(startSessionPayload))
             : await tb.startTaskSession(startSessionPayload)
           if (!started?.sessionId || started.taskId !== effectiveTaskId) throw new Error('Worker binding not confirmed')
           const sid = started.sessionId
           await store.bindPreparedDispatch(targetDesk.id, dispatchId, sid)
+          if (plannedDaemonMachineId) {
+            signedPolicy = await signExecutionPolicyEnvelope(ctx, { machineId: plannedDaemonMachineId, sessionId: sid, grantTier: effectiveGrantTier, writePaths: writePaths ?? [], readOnlyPaths: [store.deskWikiRoot?.(targetDesk.id)].filter(Boolean), workspaceRoot: launchCwd, dshFsRoots: { fs: 'dshfs://fs', ro: 'dshfs://ro', run: 'dshfs://run', workerNotesDir: store.deskWorkerNotesDir?.(targetDesk.id) ?? null }, nmemAgentId: opts.nmemAgentId ?? targetDesk.nmemAgentId ?? null, expiresAtMs: opts.policyExpiresAtMs ?? null })
+          }
           const session = ctx.get?.('agents')?.get?.(sid)?.session ?? ctx.get?.('sessions')?.get?.(sid)
           const liveSessionCwd = cosRt.readLiveSessionCwd(session)
           const startedCwd = typeof started.cwd === 'string' && started.cwd.trim() ? started.cwd.trim() : ''
           const createdWorktree = cosRt.readSessionCreatedWorktree(session)
           const hasLiveWorkingDirService = Boolean(session && typeof ctx.get?.('workingDirectory')?.get === 'function')
-          const cwd = hasLiveWorkingDirService
-            ? (liveSessionCwd || startedCwd)
-            : (startedCwd || liveSessionCwd)
-          const canonicalCwd = await cosRt.canonicalizeNearestPath(cwd)
-          const canonicalWorktreePath = typeof started.worktree?.path === 'string' && started.worktree.path.trim()
-            ? await cosRt.canonicalizeNearestPath(started.worktree.path.trim())
-            : (typeof createdWorktree?.path === 'string' && createdWorktree.path.trim()
-                ? await cosRt.canonicalizeNearestPath(createdWorktree.path.trim())
-                : '')
-          const useWorktree = started.useWorktree === true
+          const cwd = plannedDaemonMachineId
+            ? launchCwd
+            : (hasLiveWorkingDirService ? (liveSessionCwd || startedCwd) : (startedCwd || liveSessionCwd))
+          const canonicalCwd = plannedDaemonMachineId ? launchCwd : await cosRt.canonicalizeNearestPath(cwd)
+          const canonicalWorktreePath = remoteWorktree?.path
+            ? remoteWorktree.path
+            : (typeof started.worktree?.path === 'string' && started.worktree.path.trim()
+                ? await cosRt.canonicalizeNearestPath(started.worktree.path.trim())
+                : (typeof createdWorktree?.path === 'string' && createdWorktree.path.trim()
+                    ? await cosRt.canonicalizeNearestPath(createdWorktree.path.trim())
+                    : ''))
+          const useWorktree = Boolean(remoteWorktree)
+            || started.useWorktree === true
             || started.worktreeCreated === true
             || started.worktree === true
             || (Boolean(canonicalWorktreePath) && canonicalWorktreePath === canonicalCwd)
           if (!canonicalCwd || effectiveUseWorktree !== useWorktree) throw new Error('Worker workspace not confirmed')
-          const sameDirectory = canonicalCwd === canonicalExplicitCwd
-          if (sameDirectory === useWorktree) throw new Error('Worker directory does not match requested isolation')
-          if (hasLiveWorkingDirService && startedCwd) {
-            const canonicalStartedCwd = await cosRt.canonicalizeNearestPath(startedCwd)
-            if (canonicalStartedCwd && canonicalStartedCwd !== canonicalCwd) {
-              throw new Error('Worker directory does not match requested isolation')
+          if (!plannedDaemonMachineId) {
+            const sameDirectory = canonicalCwd === canonicalExplicitCwd
+            if (sameDirectory === useWorktree) throw new Error('Worker directory does not match requested isolation')
+            if (hasLiveWorkingDirService && startedCwd) {
+              const canonicalStartedCwd = await cosRt.canonicalizeNearestPath(startedCwd)
+              if (canonicalStartedCwd && canonicalStartedCwd !== canonicalCwd) {
+                throw new Error('Worker directory does not match requested isolation')
+              }
             }
           }
           const reportedBranchName = useWorktree
-            ? cleanOptStr(started.branchName ?? started.worktree?.branch ?? createdWorktree?.branch, 128)
+            ? cleanOptStr(remoteWorktree?.branch ?? started.branchName ?? started.worktree?.branch ?? createdWorktree?.branch, 128)
             : null
-          const baseRef = useWorktree ? cleanOptStr(started.baseRef ?? started.worktree?.baseRef, 128) : null
+          const baseRef = useWorktree ? cleanOptStr(remoteWorktree?.baseRef ?? started.baseRef ?? started.worktree?.baseRef, 128) : null
           if ((reportedBranchName && effectiveBranchName && reportedBranchName !== effectiveBranchName)
             || (baseRef && effectiveBaseRef && baseRef !== effectiveBaseRef)) throw new Error('Worker branch or base changed')
           const branchName = useWorktree ? (reportedBranchName || effectiveBranchName || null) : null
@@ -1129,7 +1164,12 @@ export function registerCosDispatch(cosRt) {
               throw new Error('Task binding changed while reading the board projection')
             }
           }
-          const baselineGit = await probeWorkerGitFact(cwd, null, actualExecutionTarget).catch(() => null)
+          const baselineGit = await probeWorkerGitFact(cwd, null, actualExecutionTarget, {
+            ctx,
+            machineId: plannedDaemonMachineId,
+            targetHost: actualTargetHost,
+            policyEnvelope: signedPolicy?.envelope ?? null,
+          }).catch(() => null)
           const effectiveAllowedBranch = allowedBranch || (effectiveGrantTier === 'edit_commit_push' && useWorktree ? branchName : null)
           const grantMeta = {
             issuedBy: internalOpts?.ownerInitiated
@@ -1162,6 +1202,9 @@ export function registerCosDispatch(cosRt) {
             ...(baseRef ? { baseRef } : {}),
             ...(actualExecutionTarget ? { executionTarget: actualExecutionTarget } : {}),
             ...(actualTargetHost ? { targetHost: actualTargetHost } : {}),
+            ...(plannedDaemonMachineId ? { machineId: plannedDaemonMachineId, bindingMode: 'dshd', remoteRepoPath: explicitCwd } : {}),
+            ...(remoteWorktree?.path ? { remoteWorktreePath: remoteWorktree.path } : {}),
+            ...(signedPolicy?.spec?.policyId ? { policyId: signedPolicy.spec.policyId, policySigned: signedPolicy.signed === true } : {}),
             ...(requestedExecutionTarget ? { requestedExecutionTarget } : {}),
             ...(requestedTargetHost ? { requestedTargetHost } : {}),
             ...(executionDegraded ? { executionDegraded: true } : {}),
@@ -1231,7 +1274,20 @@ export function registerCosDispatch(cosRt) {
               cleanupErrors.push(`archive: ${error?.message ?? error}`)
               cosRt.logAsyncError('rollback-archive-session', error)
             }
-            if (started?.worktreeCreated === true || started?.useWorktree === true || effectiveUseWorktree) {
+            if (remoteWorktree && plannedDaemonMachineId) {
+              try {
+                await removeRemoteWorktree(ctx, {
+                  machineId: plannedDaemonMachineId,
+                  repoPath: explicitCwd,
+                  worktreePath: remoteWorktree.path,
+                  force: true,
+                  policyEnvelope: signedPolicy?.envelope ?? null,
+                })
+              } catch (error) {
+                cleanupErrors.push(`remote-worktree: ${error?.message ?? error}`)
+                cosRt.logAsyncError('rollback-remote-worktree-cleanup', error)
+              }
+            } else if (started?.worktreeCreated === true || started?.useWorktree === true || effectiveUseWorktree) {
               const worktreesSvc = ctx.get?.('worktrees')
               if (typeof worktreesSvc?.cleanupOf === 'function') {
                 let timer = null
@@ -1349,6 +1405,7 @@ export function registerCosDispatch(cosRt) {
           dispatchResult.warnings ??= []
           dispatchResult.warnings.push(acpReadonlyAdvisory)
         }
+        if (signedPolicy?.envelope) dispatchResult.policyEnvelope = signedPolicy.envelope
         delete dispatchResult.idempotencyKeyHash
         delete dispatchResult.fingerprint
         if (idemKey) {

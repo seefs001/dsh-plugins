@@ -116,8 +116,9 @@ function fenceFor(body) {
   return '`'.repeat(maxRun + 1)
 }
 
-function findTerminalInSnapshot(coreClient, addr) {
-  const snap = coreClient.getSnapshot()
+function findTerminalInSnapshot(coreClient, addr, daemonPty = null) {
+  const base = coreClient.getSnapshot()
+  const snap = daemonPty ? daemonPty.mergeSnapshot(base) : base
   const list = Array.isArray(snap.terminals) ? snap.terminals : []
   return list.find(t => t.address === addr) ?? list.find(t => t.name === addr) ?? null
 }
@@ -158,12 +159,14 @@ function formatTerminalSummary(term) {
   }
 }
 
-export async function readTerminalScreen(coreClient, fsProjection, addr, lines = DEFAULT_READ_LINES, maxChars = MAX_SCREEN_CHARS) {
+export async function readTerminalScreen(coreClient, fsProjection, addr, lines = DEFAULT_READ_LINES, maxChars = MAX_SCREEN_CHARS, daemonPty = null) {
   const clampedLines = clampInt(lines, DEFAULT_READ_LINES, 0, MAX_READ_LINES)
-  const rawRes = await coreClient.rpc('terminal.read', { terminal: addr, lines: clampedLines }, 10000)
+  const rawRes = daemonPty?.available && daemonPty.resolveTerminalTarget(addr)
+    ? await daemonPty.readTerminalScreen(addr, clampedLines)
+    : await coreClient.rpc('terminal.read', { terminal: addr, lines: clampedLines }, 10000)
   const clean = stripAnsi(extractScreenText(rawRes))
   const { text, truncated } = clipTail(clean, maxChars)
-  const term = findTerminalInSnapshot(coreClient, addr)
+  const term = findTerminalInSnapshot(coreClient, addr, daemonPty)
   const screenPath = fsProjection
     ? await fsProjection.materializeScreen(term?.address || addr, clean, {
       machine: term?.machine || '',
@@ -183,8 +186,9 @@ export async function readTerminalScreen(coreClient, fsProjection, addr, lines =
   }
 }
 
-function ensureReady(coreClient) {
-  const snap = coreClient.getSnapshot()
+function ensureReady(coreClient, daemonPty = null) {
+  const base = coreClient.getSnapshot()
+  const snap = daemonPty ? daemonPty.mergeSnapshot(base) : base
   if (snap.status !== 'ready') {
     throw new Error(`herdr-core is not connected (status: ${snap.status}). Start it with "hc server start" or from the Herdr panel.`)
   }
@@ -221,7 +225,7 @@ function buildMentionSnapshotMessage(entries) {
   })
 }
 
-export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
+export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection, daemonPty = null) {
   const disposers = []
 
   if (typeof ctx.on === 'function') {
@@ -249,14 +253,15 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
         if (addrs.length >= MAX_MENTIONS_PER_TURN) break
       }
       if (addrs.length === 0) return decision
-      if (coreClient.getSnapshot().status !== 'ready') return decision
+      const preSnap = daemonPty ? daemonPty.mergeSnapshot(coreClient.getSnapshot()) : coreClient.getSnapshot()
+      if (preSnap.status !== 'ready') return decision
 
       const results = await Promise.race([
         Promise.all(addrs.map(async addr => {
           try {
-            return await readTerminalScreen(coreClient, fsProjection, addr, DEFAULT_READ_LINES, MAX_MENTION_CHARS)
+            return await readTerminalScreen(coreClient, fsProjection, addr, DEFAULT_READ_LINES, MAX_MENTION_CHARS, daemonPty)
           } catch (err) {
-            const term = findTerminalInSnapshot(coreClient, addr)
+            const term = findTerminalInSnapshot(coreClient, addr, daemonPty)
             return {
               terminal: term?.address || addr,
               meta: term ? formatTerminalSummary(term) : null,
@@ -403,7 +408,10 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
         if (!HERDR_ACTIONS.includes(action)) {
           throw new Error(`Unsupported herdr action "${String(action)}". Expected one of: ${HERDR_ACTIONS.join(', ')}.`)
         }
-        ensureReady(coreClient)
+        if (daemonPty?.available && action === 'list') {
+          await daemonPty.refresh().catch(() => {})
+        }
+        ensureReady(coreClient, daemonPty)
 
         const session = exec?.agent?.session ?? null
         const sessionId = typeof session?.id === 'string' ? session.id : ''
@@ -411,7 +419,8 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
         const sessionCwd = session ? (wdSvc?.get?.(session) ?? session.header?.cwd ?? '') : ''
 
         if (action === 'list') {
-          const snap = coreClient.getSnapshot()
+          const baseSnap = coreClient.getSnapshot()
+          const snap = daemonPty ? daemonPty.mergeSnapshot(baseSnap) : baseSnap
           const includeFinished = args?.all === true
           const rows = (Array.isArray(snap.terminals) ? snap.terminals : [])
             .filter(t => includeFinished || t.state !== 'finished')
@@ -451,10 +460,12 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
           }
           if (Object.keys(mergedLabels).length > 0) params.labels = mergedLabels
 
-          const res = await coreClient.rpc('terminal.run', params)
+          const res = daemonPty?.available && machine && daemonPty.isDaemonMachine(machine)
+            ? await daemonPty.createTerminal({ ...params, command: args?.command })
+            : await coreClient.rpc('terminal.run', params)
           const id = res?.addr || res?.address || res?.terminal?.addr || res?.terminal?.address || res?.terminal?.id || (typeof res?.terminal === 'string' ? res.terminal : '') || res?.id || ''
           const addr = id && machine && !String(id).includes('/') ? `${machine}/${id}` : String(id)
-          const target = toolTarget(addr ? findTerminalInSnapshot(coreClient, addr) : null)
+          const target = toolTarget(addr ? findTerminalInSnapshot(coreClient, addr, daemonPty) : null)
           return {
             ok: true,
             action,
@@ -471,9 +482,10 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
         if (action !== 'wait' && !addr) {
           throw new Error(`Parameter "terminal" is required for action "${action}".`)
         }
+        const isDaemonTerm = Boolean(daemonPty?.available && addr && daemonPty.resolveTerminalTarget(addr))
 
         if (action === 'read') {
-          const readRes = await readTerminalScreen(coreClient, fsProjection, addr, args?.lines, MAX_SCREEN_CHARS)
+          const readRes = await readTerminalScreen(coreClient, fsProjection, addr, args?.lines, MAX_SCREEN_CHARS, daemonPty)
           return {
             ok: true,
             action,
@@ -489,17 +501,19 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
           }
         }
 
-        const existing = addr ? findTerminalInSnapshot(coreClient, addr) : null
+        const existing = addr ? findTerminalInSnapshot(coreClient, addr, daemonPty) : null
         const target = { terminal: existing?.address || addr, ...toolTarget(existing) }
         if (action === 'send') {
           if (typeof args?.text !== 'string') throw new Error('Parameter "text" is required for action "send".')
           const word = existing?.status?.state ?? existing?.status?.word ?? null
           const force = typeof args?.force === 'boolean' ? args.force : (word === 'blocked' || word === 'error')
-          const res = await coreClient.rpc('terminal.send', {
-            terminal: addr,
-            text: args.text,
-            ...(force ? { force: true } : {}),
-          })
+          const res = isDaemonTerm
+            ? await daemonPty.writeTerminal(addr, `${args.text}\n`)
+            : await coreClient.rpc('terminal.send', {
+                terminal: addr,
+                text: args.text,
+                ...(force ? { force: true } : {}),
+              })
           return { ok: true, action, ...target, result: res }
         }
 
@@ -507,12 +521,16 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
           if (!Array.isArray(args?.keys) || args.keys.length === 0) {
             throw new Error('Non-empty array "keys" is required for action "keys".')
           }
-          const res = await coreClient.rpc('terminal.keys', { terminal: addr, keys: args.keys.map(String) })
+          const res = isDaemonTerm
+            ? await daemonPty.writeTerminal(addr, args.keys.map(String).join(''))
+            : await coreClient.rpc('terminal.keys', { terminal: addr, keys: args.keys.map(String) })
           return { ok: true, action, ...target, result: res }
         }
 
         if (action === 'interrupt') {
-          const res = await coreClient.rpc('terminal.interrupt', { terminal: addr })
+          const res = isDaemonTerm
+            ? await daemonPty.writeTerminal(addr, '\x03')
+            : await coreClient.rpc('terminal.interrupt', { terminal: addr })
           return { ok: true, action, ...target, result: res }
         }
 
@@ -559,7 +577,9 @@ export function registerHerdrAgentIntegration(ctx, coreClient, fsProjection) {
           return { ok: true, action, ...target, result: res }
         }
 
-        const res = await coreClient.rpc('terminal.kill', { terminal: addr })
+        const res = isDaemonTerm
+          ? await daemonPty.killTerminal(addr)
+          : await coreClient.rpc('terminal.kill', { terminal: addr })
         return { ok: true, action, ...target, result: res }
       },
     }), 'herdr: tool')

@@ -1277,18 +1277,16 @@ export function normalizeDispatchRecord(raw = {}) {
     ...(raw.useWorktree === true ? { useWorktree: true } : {}),
     ...(branchName ? { branchName } : {}),
     ...(baseRef ? { baseRef } : {}),
-    ...(typeof raw.executionTarget === 'string' && EXECUTION_TARGET_VALUES.includes(raw.executionTarget.trim())
-      ? { executionTarget: raw.executionTarget.trim() }
-      : {}),
-    ...(typeof raw.targetHost === 'string' && raw.targetHost.trim()
-      ? { targetHost: raw.targetHost.trim().slice(0, 120) }
-      : {}),
-    ...(typeof raw.requestedExecutionTarget === 'string' && EXECUTION_TARGET_VALUES.includes(raw.requestedExecutionTarget.trim())
-      ? { requestedExecutionTarget: raw.requestedExecutionTarget.trim() }
-      : {}),
-    ...(typeof raw.requestedTargetHost === 'string' && raw.requestedTargetHost.trim()
-      ? { requestedTargetHost: raw.requestedTargetHost.trim().slice(0, 120) }
-      : {}),
+    ...(typeof raw.executionTarget === 'string' && EXECUTION_TARGET_VALUES.includes(raw.executionTarget.trim()) ? { executionTarget: raw.executionTarget.trim() } : {}),
+    ...(typeof raw.targetHost === 'string' && raw.targetHost.trim() ? { targetHost: raw.targetHost.trim().slice(0, 120) } : {}),
+    ...(typeof raw.requestedExecutionTarget === 'string' && EXECUTION_TARGET_VALUES.includes(raw.requestedExecutionTarget.trim()) ? { requestedExecutionTarget: raw.requestedExecutionTarget.trim() } : {}),
+    ...(typeof raw.requestedTargetHost === 'string' && raw.requestedTargetHost.trim() ? { requestedTargetHost: raw.requestedTargetHost.trim().slice(0, 120) } : {}),
+    ...(typeof raw.machineId === 'string' && raw.machineId.trim() ? { machineId: raw.machineId.trim().slice(0, 128) } : {}),
+    ...(typeof raw.remoteRepoPath === 'string' && raw.remoteRepoPath.trim() ? { remoteRepoPath: raw.remoteRepoPath.trim().slice(0, 512) } : {}),
+    ...(typeof raw.remoteWorktreePath === 'string' && raw.remoteWorktreePath.trim() ? { remoteWorktreePath: raw.remoteWorktreePath.trim().slice(0, 512) } : {}),
+    ...(typeof raw.bindingMode === 'string' && raw.bindingMode.trim() ? { bindingMode: raw.bindingMode.trim().slice(0, 32) } : {}),
+    ...(typeof raw.policyId === 'string' && raw.policyId.trim() ? { policyId: raw.policyId.trim().slice(0, 128) } : {}),
+    ...(raw.policySigned === true ? { policySigned: true } : {}),
     ...(raw.executionDegraded === true ? { executionDegraded: true } : {}),
     ...(execWarning ? { executionWarning: execWarning } : {}),
     ...(raw.adopted === true ? { adopted: true } : {}),

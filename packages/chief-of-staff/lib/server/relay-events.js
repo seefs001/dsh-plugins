@@ -34,6 +34,7 @@ import {
   probeWorkerGitFact,
   PROMPT_TIMEOUT_MS,
 } from './parsers.js'
+import { gcDoneRemoteWorktree } from './remote-daemon.js'
 
 export function registerCosRelayEvents(cosRt) {
   const {
@@ -270,7 +271,12 @@ export function registerCosRelayEvents(cosRt) {
     }
 
     const gitFact = dispatch
-      ? await probeWorkerGitFact(dispatch.cwd, dispatch.baseHeadSha ?? null, dispatch.executionTarget ?? null)
+      ? await probeWorkerGitFact(dispatch.remoteWorktreePath || dispatch.remoteCwd || dispatch.cwd, dispatch.baseHeadSha ?? null, dispatch.executionTarget ?? null, {
+        ctx,
+        machineId: dispatch.machineId ?? (dispatch.bindingMode === 'dshd' ? dispatch.targetHost : null),
+        targetHost: dispatch.targetHost ?? null,
+        baseDirtyFingerprint: dispatch.baseDirtyFingerprint ?? null,
+      })
       : null
 
     const effectiveGrantTier = dispatch
@@ -489,6 +495,7 @@ export function registerCosRelayEvents(cosRt) {
               }, { actor: 'chief-of-staff-auto-done' }).catch(() => {})
               tb.acknowledgeSession?.(sid)
               await store.markDispatchSettled(targetDesk.id, sid, turnKey).catch(() => {})
+              await gcDoneRemoteWorktree(ctx, deskDispatched, { prune: true, logger: ctx.logger }).catch(() => {})
             }
           } catch (err) {
             ctx.logger?.warn?.(`chief-of-staff: auto-stage skipped (${task.id}): ${err?.message ?? err}`)

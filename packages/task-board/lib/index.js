@@ -9,6 +9,7 @@ import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir, writeFileAt
 import { createBoardFsStore } from './fs-store.js'
 import { generateTaskTitle, generateTasksFromSession } from './generator.js'
 import { isWithinOrEqualDir, resolveLocalFile } from './local-file.js'
+import { collectRemoteGitSummary, createOfflineDispatchQueue, evaluateRemoteDispatchGate, handleOfflineQueueHttp, resolveDaemonRegistry, resolveRemoteTarget, tryRemoteFilePreview, tryRemoteTaskDiff } from './remote-daemon.js'
 import { ABNORMAL_ATTENTION_REASONS, createRuntimeTracker, hasPendingInbox } from './runtime.js'
 import { attachSessionLifecycleBus } from './session-lifecycle.js'
 import {
@@ -65,6 +66,7 @@ export const inject = ['storageDomain', 'webServer', 'connection', 'sessionContr
 export const STATE_PATH = '/task-board/state'
 export const OP_PATH = '/task-board/op'
 export const START_SESSION_PATH = '/task-board/start-session'
+export const OFFLINE_QUEUE_PATH = '/task-board/offline-queue'
 export const ACK_RUNTIME_PATH = '/task-board/ack'
 export const ACK_SPEC_PATH = '/task-board/ack-spec'
 export const AS_BUILT_PATH = '/task-board/as-built'
@@ -1272,6 +1274,7 @@ export function apply(ctx) {
     if (!sid || !meta) return
     const rawGrantTier = typeof meta.grantTier === 'string' && meta.grantTier.trim() ? meta.grantTier.trim() : null
     const rawAutoDonePolicy = typeof meta.autoDonePolicy === 'string' && meta.autoDonePolicy.trim() ? meta.autoDonePolicy.trim() : null
+    const rawMachineId = typeof meta.targetMachineId === 'string' && meta.targetMachineId.trim() ? meta.targetMachineId.trim() : null
     dispatchedMeta.delete(sid)
     dispatchedMeta.set(sid, {
       dispatchedBy: typeof meta.dispatchedBy === 'string' ? meta.dispatchedBy : null,
@@ -1281,6 +1284,9 @@ export function apply(ctx) {
       taskId: typeof meta.taskId === 'string' ? meta.taskId : null,
       ...(rawGrantTier ? { grantTier: rawGrantTier } : {}),
       ...(rawAutoDonePolicy ? { autoDonePolicy: rawAutoDonePolicy } : {}),
+      ...(rawMachineId ? { targetMachineId: rawMachineId } : {}),
+      ...(Array.isArray(meta.targetMachineTags) && meta.targetMachineTags.length ? { targetMachineTags: meta.targetMachineTags } : {}),
+      ...(meta.machineSelector ? { machineSelector: meta.machineSelector } : {}),
       createdAt: meta.createdAt != null && meta.createdAt !== '' && typeof meta.createdAt !== 'boolean' && Number.isFinite(Number(meta.createdAt)) && Number(meta.createdAt) > 0 ? Number(meta.createdAt) : Date.now(),
     })
     while (dispatchedMeta.size > MAX_INJECTED_ENTRIES) {
@@ -2488,6 +2494,8 @@ export function apply(ctx) {
     const explicitBase = normalizeGitRefArg(base)
     const identifier = taskIdentifier(state, task)
     const generatedAt = Date.now()
+    const remoteDiff = await tryRemoteTaskDiff({ ctx, state, task, identifier, mode: requestedMode, base: explicitBase, maxBytes: MAX_PATCH_PREVIEW_BYTES, summarizeUnifiedPatch })
+    if (remoteDiff) return remoteDiff
     const resolved = await resolveTaskGitCwd(state, task, sessionId)
     if (!resolved.cwd) {
       return {
@@ -2887,6 +2895,8 @@ export function apply(ctx) {
             throw readErr
           }
         }
+        const remotePreview = await tryRemoteFilePreview({ ctx, params, filePath, cwd, boardRoot: registeredRoot, readState, resolveTask, resolveProject, maxPreviewBytes: extname(filePath).toLowerCase() === '.patch' || extname(filePath).toLowerCase() === '.diff' ? MAX_PATCH_PREVIEW_BYTES : MAX_PREVIEW_BYTES, imageMimeByExt: IMAGE_FILE_MIME_BY_EXT, binaryExts: BINARY_PREVIEW_EXTS, fileRawPath: FILE_RAW_PATH })
+        if (remotePreview) return sendJson(res, 200, { ok: true, preview: remotePreview })
         const preview = await readFilePreview(filePath, cwd, [registeredRoot])
         return sendJson(res, 200, { ok: true, preview })
       } catch (error) {
@@ -3230,8 +3240,11 @@ export function apply(ctx) {
     const task = resolveTask(initialState, taskRef)
     if (!task) throw new OpError(`Task "${taskRef ?? ''}" not found`, 'not_found', 404)
     const projectId = task.projectId
-    const projectCwd = initialState.projects.find(p => p.id === projectId)?.cwd ?? null
+    const project = initialState.projects.find(p => p.id === projectId) ?? null
+    const projectCwd = project?.cwd ?? null
     const identifier = taskIdentifier(initialState, task)
+    const remoteGate = evaluateRemoteDispatchGate({ ctx, task, project, body, identifier, queue: offlineDispatchQueue, OpError })
+    if (remoteGate.queuedResponse) return remoteGate.queuedResponse
     if (body.useWorktree != null && typeof body.useWorktree !== 'boolean') throw new OpError('useWorktree must be a boolean')
     if (body.roleId != null && typeof body.roleId !== 'string') throw new OpError('roleId must be a string')
     const roleId = body.roleId?.trim() || null
@@ -3348,15 +3361,10 @@ export function apply(ctx) {
       })
       nextState = bound.state
       result = bound.result
-      if (dispatchedBy) {
+      if (dispatchedBy || remoteGate.remoteMeta.targetMachineId) {
         recordDispatchedMeta(sessionId, {
-          dispatchedBy,
-          deskId,
-          dispatchDepth,
-          watch,
-          taskId: task.id,
-          ...(grantTier ? { grantTier } : {}),
-          ...(autoDonePolicy ? { autoDonePolicy } : {}),
+          dispatchedBy, deskId, dispatchDepth, watch, taskId: task.id,
+          ...(grantTier ? { grantTier } : {}), ...(autoDonePolicy ? { autoDonePolicy } : {}), ...remoteGate.remoteMeta,
         })
       }
 
@@ -3448,6 +3456,7 @@ export function apply(ctx) {
       imagesFallback,
       worktreeCreated: Boolean(worktree),
       ...(worktree && baseRef ? { baseRef } : {}),
+      ...remoteGate.remoteMeta,
       dispatchedBy,
       deskId,
       dispatchDepth,
@@ -3481,6 +3490,8 @@ export function apply(ctx) {
     }
   }
 
+  const offlineDispatchQueue = createOfflineDispatchQueue({ ctx, persistPath: registeredRoot ? join(registeredRoot, 'offline-queue.json') : null, executeDispatch: opts => startTaskSession(opts), onEvent: ev => emitBoardEvent('task-board/offline-queue', ev), logger: ctx.logger })
+  void offlineDispatchQueue.hydrate()
   const taskBoardService = {
     async getState() {
       return readState()
@@ -3553,12 +3564,16 @@ export function apply(ctx) {
       eventListeners.add(fn)
       return () => { eventListeners.delete(fn) }
     },
+    getOfflineQueue(filter = {}) { return offlineDispatchQueue.list(filter) },
+    cancelOfflineDispatch(queueId) { return offlineDispatchQueue.cancel(queueId) },
+    wakeOfflineQueue(machine) { return offlineDispatchQueue.wakeForMachine(machine) },
   }
   if (typeof ctx.provide === 'function') {
     ctx.provide('taskBoard', taskBoardService)
   }
   globalThis[TASK_BOARD_BRIDGE_KEY] = taskBoardService
   ctx.effect(() => () => {
+    offlineDispatchQueue.dispose()
     if (globalThis[TASK_BOARD_BRIDGE_KEY] === taskBoardService) {
       delete globalThis[TASK_BOARD_BRIDGE_KEY]
     }
@@ -3577,6 +3592,7 @@ export function apply(ctx) {
       if (!body) return
       try {
         const started = await startTaskSession(body)
+        if (started.queued === true) return sendJson(res, 202, started, {}, req)
         sendJson(res, 200, {
           ok: true,
           sessionId: started.sessionId,
@@ -3591,12 +3607,21 @@ export function apply(ctx) {
           sentImages: started.sentImages,
           imagesFallback: started.imagesFallback,
           ...(started.baseRef ? { baseRef: started.baseRef } : {}),
+          ...(started.targetMachineId ? { targetMachineId: started.targetMachineId } : {}),
+          ...(started.targetMachineTags ? { targetMachineTags: started.targetMachineTags } : {}),
+          ...(started.machineSelector ? { machineSelector: started.machineSelector } : {}),
         }, {}, req)
       } catch (error) {
         sendOpError(res, error, 'start_session_failed')
       }
     },
   }), `task-board: POST ${START_SESSION_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: OFFLINE_QUEUE_PATH,
+    handler: (req, res, peer) => handleOfflineQueueHttp({ req, res, peer, requireOwner, sendJson, readJsonObject, parseQuery, queue: offlineDispatchQueue }),
+  }), `task-board: ${OFFLINE_QUEUE_PATH}`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -3674,9 +3699,13 @@ export function apply(ctx) {
         const project = state.projects.find(p => p.id === task.projectId) ?? null
         const stage = state.stages.find(s => s.id === task.statusId) ?? null
         const primarySid = task.primarySessionId ?? task.sessionIds[0] ?? ''
+        const asBuiltDaemon = resolveDaemonRegistry(ctx)
+        const asBuiltRemote = resolveRemoteTarget({ task, project, ctx })
         const [sessionInfo, initialGit] = await Promise.all([
           primarySid ? resolveSessionInfo(primarySid).catch(() => ({ cwd: '', session: null, events: null })) : Promise.resolve({ cwd: '', session: null, events: null }),
-          collectGitSummary(project?.cwd || ''),
+          asBuiltDaemon && asBuiltRemote.machineId
+            ? collectRemoteGitSummary(asBuiltDaemon, { machineId: asBuiltRemote.machineId, cwd: asBuiltRemote.remotePath || project?.cwd || '' })
+            : collectGitSummary(project?.cwd || ''),
         ])
         const git = initialGit ?? (!project?.cwd && sessionInfo?.cwd ? await collectGitSummary(sessionInfo.cwd) : null)
         const events = sessionInfo?.events ?? []
