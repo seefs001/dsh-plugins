@@ -611,7 +611,8 @@ export function apply(ctx, config) {
           const trigger = typeof run.title === 'string' && run.title.trim() ? run.title.trim() : (run.key || '')
           if (trigger) triggers.add(trigger)
           const live = liveOf(run)
-          const outcome = live.running ? 'running' : (run.outcome || 'finished')
+          const rawOutcome = live.running ? 'running' : (run.outcome || 'finished')
+          const outcome = rawOutcome === 'completed' ? 'finished' : (rawOutcome === 'cancelled' ? 'canceled' : rawOutcome)
           bySession[run.sessionId] = {
             isRun: true,
             trigger,

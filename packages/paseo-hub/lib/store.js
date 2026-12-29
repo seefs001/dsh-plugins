@@ -46,7 +46,7 @@ export const DOMAIN_SPEC = {
 export async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.storageDomain.open(DOMAIN_SPEC, { maxCachedRecords: 128 })
+      return await ctx.storageDomain.open(DOMAIN_SPEC, { maxCachedRecords: Math.max(640, RUNS_KEPT * 2, EVENTS_KEPT * 2) })
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(resolve => {
@@ -89,7 +89,9 @@ export class Journal {
     this.table = domain.table('events')
     this.log = log
     this.seq = 0
+    this.records = new Map()
     this.writeChain = Promise.resolve()
+    for (const [id, event] of this.table.entries()) this.records.set(id, event)
   }
 
   enqueue(task) {
@@ -105,23 +107,27 @@ export class Journal {
     if (sessionId) event.run = runIdentity(run ?? this.runs?.bySession(sessionId))
     void this.enqueue(async () => {
       await this.table.put(id, event)
+      this.records.set(id, event)
       await this.trimLocked()
     }).catch(error => this.log?.('warn', `journal write failed: ${formatError(error)}`))
     return event
   }
 
   list() {
-    return [...this.table.entries()].map(([, event]) => {
+    return [...this.records.values()].map(event => {
       if (!event.sessionId || event.run) return event
       return { ...event, run: runIdentity(this.runs?.bySession(event.sessionId)) }
     }).toSorted((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
   }
 
   async trimLocked() {
-    const size = typeof this.table.size === 'number' ? this.table.size : [...this.table.entries()].length
-    if (size <= EVENTS_KEPT) return
-    const stale = this.list().slice(EVENTS_KEPT).map(event => event.id)
+    if (this.records.size <= EVENTS_KEPT) return
+    const stale = [...this.records.values()]
+      .toSorted((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+      .slice(EVENTS_KEPT)
+      .map(event => event.id)
     if (!stale.length) return
+    for (const id of stale) this.records.delete(id)
     if (typeof this.table.deleteMany === 'function') {
       await this.table.deleteMany(stale)
       return
@@ -135,7 +141,16 @@ export class Journal {
 
   async clear() {
     await this.enqueue(async () => {
-      await this.table.deleteMany([...this.table.entries()].map(([key]) => key))
+      const keys = typeof this.table.keys === 'function'
+        ? [...this.table.keys()]
+        : [...this.records.keys()]
+      this.records.clear()
+      if (!keys.length) return
+      if (typeof this.table.deleteMany === 'function') {
+        await this.table.deleteMany(keys)
+        return
+      }
+      for (const id of keys) await this.table.delete(id)
     })
   }
 }

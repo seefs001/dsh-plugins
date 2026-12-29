@@ -542,6 +542,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
     if (!policy.webhookEnabled || !url || url !== item.url || getPaused()) return
     const version = revision
     const credentials = await readCredentials()
+    if (closed || updating || revision !== version || getPaused()) return
     if (credentials.unavailable || (credentials.source !== 'none' && credentials.origin !== webhookOrigin(url))) return
     const maxAttempts = 1 + retryDelays.length
     let lastResult = null
@@ -562,6 +563,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
       } catch (error) {
         lastResult = { ok: false, retryable: false, status: 0, latencyMs: 0, error: singleLine(error?.message || String(error)) }
       }
+      if (closed || updating || revision !== version || getPaused()) return
       if (lastResult.ok) {
         consecutiveFailures = 0
         lastError = ''
@@ -573,6 +575,7 @@ export function createWebhookDispatcher(ctx, options = {}) {
       await sleep(retryDelays[attempt - 1] ?? 2_000)
     }
 
+    if (closed || updating || revision !== version || getPaused()) return
     totalFailed += 1
     consecutiveFailures += 1
     lastError = lastResult?.error || 'webhook delivery failed'
@@ -718,9 +721,17 @@ export function createWebhookDispatcher(ctx, options = {}) {
     sendTest,
     getStatus,
     flushAudit,
+    drain() {
+      if (!closed && !updating && queue.length > 0 && !getPaused()) void drain()
+    },
     resetFailures() {
       consecutiveFailures = 0
       lastError = ''
+    },
+    resume() {
+      consecutiveFailures = 0
+      lastError = ''
+      if (!closed && !updating && queue.length > 0 && !getPaused()) void drain()
     },
     dispose,
   }

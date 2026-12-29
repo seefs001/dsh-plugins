@@ -389,19 +389,20 @@ export class Connector {
     this.socket?.close()
     this.dropBridge()
     const rel = this.relationship
-    const secret = rel === null ? undefined : await this.secret()
-    if (generation !== this.generation || this.stopped || this.disconnecting) return
-    if (rel === null || this.relationship === null) { this.state = 'not_connected'; return }
-    if (secret === undefined) {
-      this.state = 'revoked'
-      this.lastError = 'The daemon credential is missing from DSH credentials; disconnect and sign in again'
-      this.journal.add({ kind: 'connection.revoked', level: 'error', message: this.lastError })
-      return
-    }
-    this.state = this.connectedAt === null && this.state !== 'reconnecting' ? 'connecting' : 'reconnecting'
-    this.latencyMs = null
-    this.lastPongAt = null
-    this.socket = openDaemonSocket({ webSocketUrl: rel.webSocketUrl, daemonId: rel.daemonId, secret, WebSocketImpl: WebSocket }, {
+    try {
+      const secret = rel === null ? undefined : await this.secret()
+      if (generation !== this.generation || this.stopped || this.disconnecting) return
+      if (rel === null || this.relationship === null) { this.state = 'not_connected'; return }
+      if (secret === undefined) {
+        this.state = 'revoked'
+        this.lastError = 'The daemon credential is missing from DSH credentials; disconnect and sign in again'
+        this.journal.add({ kind: 'connection.revoked', level: 'error', message: this.lastError })
+        return
+      }
+      this.state = this.connectedAt === null && this.state !== 'reconnecting' ? 'connecting' : 'reconnecting'
+      this.latencyMs = null
+      this.lastPongAt = null
+      this.socket = openDaemonSocket({ webSocketUrl: rel.webSocketUrl, daemonId: rel.daemonId, secret, WebSocketImpl: WebSocket }, {
       connected: socket => {
         if (generation !== this.generation || this.stopped || this.disconnecting || this.relationship === null) {
           try { socket.close() } catch {}
@@ -511,6 +512,13 @@ export class Connector {
         this.scheduleReconnect(formatError(error))
       },
     })
+    } catch (error) {
+      if (generation !== this.generation || this.stopped || this.disconnecting || this.relationship === null) return
+      this.dropBridge()
+      const detail = formatError(error)
+      this.log('warn', `daemon connect failed: ${detail}`)
+      this.scheduleReconnect(detail)
+    }
   }
 
   dropBridge() {

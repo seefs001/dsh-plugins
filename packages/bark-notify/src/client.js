@@ -156,7 +156,10 @@ window.__ModuleLoader__.load({
       try { url = new URL(String(raw ?? '').trim()) } catch { return null }
       if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
       const segments = url.pathname.split('/').filter(Boolean)
-      const key = segments[0] ? decodeURIComponent(segments[0]) : ''
+      let key = ''
+      if (segments[0]) {
+        try { key = decodeURIComponent(segments[0]) } catch { return null }
+      }
       if (!key || /\{\{.*\}\}/.test(key)) return null
       const patch = { serverUrl: url.origin, deviceKey: key }
       const sound = url.searchParams.get('sound')

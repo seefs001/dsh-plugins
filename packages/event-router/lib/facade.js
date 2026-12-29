@@ -1468,9 +1468,48 @@ export function createFacade(ctx, router) {
     })
   }
 
+  const DSH_FACADE_TOOL_NAMES = ['dsh_pulse', 'dsh_inspect', 'dsh_act', 'dsh_propose', 'dsh_notify']
+
   const registerTools = toolCtx => {
     const tools = toolCtx?.tools
     if (!tools || typeof tools.register !== 'function') return
+
+    const subagentRestrictions = new Map()
+    const restrictSubagent = agent => {
+      if (!agent || agent.session?.header?.origin !== 'subagent') return
+      if (subagentRestrictions.has(agent)) return
+      if (typeof agent.ctx?.tools?.restrict !== 'function') return
+      try {
+        subagentRestrictions.set(agent, agent.ctx.tools.restrict({ deny: DSH_FACADE_TOOL_NAMES }))
+      } catch {}
+    }
+    const releaseSubagent = agent => {
+      const dispose = subagentRestrictions.get(agent)
+      if (!dispose) return
+      subagentRestrictions.delete(agent)
+      try { dispose() } catch {}
+    }
+
+    toolCtx.effect(() => {
+      const eventHost = typeof toolCtx?.on === 'function' ? toolCtx : ctx
+      const offCreated = typeof eventHost?.on === 'function'
+        ? eventHost.on('agent/created', ({ agent }) => restrictSubagent(agent))
+        : null
+      const offDisposed = typeof eventHost?.on === 'function'
+        ? eventHost.on('agent/disposed', ({ agent }) => releaseSubagent(agent))
+        : null
+      for (const agent of ctx.get?.('agents')?.list?.() ?? []) {
+        restrictSubagent(agent)
+      }
+      return () => {
+        try { offCreated?.() } catch {}
+        try { offDisposed?.() } catch {}
+        for (const dispose of subagentRestrictions.values()) {
+          try { dispose() } catch {}
+        }
+        subagentRestrictions.clear()
+      }
+    }, 'event-router: restrict dsh_* tools from subagents')
 
     toolCtx.effect(() => tools.register({
       name: 'dsh_pulse',

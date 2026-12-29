@@ -16,7 +16,7 @@ import {
   normalizeAttentionLevel,
   singleLine,
 } from './envelope.js'
-import { isValidRouterMode } from './loop-guard.js'
+import { MODE_RANK, isValidRouterMode } from './loop-guard.js'
 
 export const ROUTER_MOUNT_ID = 'router'
 export const MAX_SNOOZE_HOURS = 24
@@ -1037,6 +1037,15 @@ export function validateStateYamlContent(text, currentState) {
       hint: 'Unlocking freeze mode is only permitted via local owner UI or POST /event-router/mode.',
     }
   }
+  const currentMode = isValidRouterMode(currentState?.mode) ? currentState.mode : 'normal'
+  if (parsed.mode && MODE_RANK[parsed.mode] < MODE_RANK[currentMode]) {
+    return {
+      ok: false,
+      code: 'mode_loosen_owner_only',
+      field: 'mode',
+      hint: `Loosening router mode (${currentMode} -> ${parsed.mode}) is only permitted via local owner UI or POST /event-router/mode.`,
+    }
+  }
   return { ok: true, value: normalizeStateDoc(parsed) }
 }
 
@@ -1126,7 +1135,19 @@ export function createRouterStore(ctx, options = {}) {
               },
             }
           }
-          const content = typeof input?.content === 'string' ? input.content : ''
+          const content = typeof input?.afterText === 'string'
+            ? input.afterText
+            : (typeof input?.content === 'string' ? input.content : null)
+          if (content === null) {
+            return {
+              ok: false,
+              error: {
+                code: 'invalid_content',
+                path: target,
+                hint: 'Missing proposed file content.',
+              },
+            }
+          }
           const checked = base === 'rules.yaml'
             ? validateRulesYamlContent(content)
             : validateStateYamlContent(content, stateDoc)
@@ -1147,13 +1168,20 @@ export function createRouterStore(ctx, options = {}) {
           return queueWrite(async () => {
             const target = cleanStr(input?.canonicalPath || input?.path)
             const base = basename(target)
-            let content = typeof input?.content === 'string' ? input.content : null
+            let content = typeof input?.afterText === 'string'
+              ? input.afterText
+              : (typeof input?.content === 'string' ? input.content : null)
             if (content === null) {
               try { content = await readFile(target, 'utf8') } catch { return undefined }
             }
             if (base === 'rules.yaml') {
               const checked = validateRulesYamlContent(content)
-              if (!checked.ok) return { ok: false, error: checked }
+              if (!checked.ok) {
+                try {
+                  await writeFileAtomic(rulesPath, `${serializeYaml(rulesDoc)}\n`, { echoSuppressor, skipIfUnchanged: true })
+                } catch {}
+                return { ok: false, error: checked }
+              }
               rulesDoc = checked.value
               options.onRulesChange?.(rulesDoc)
               getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'rules.yaml' })
@@ -1161,7 +1189,12 @@ export function createRouterStore(ctx, options = {}) {
             }
             if (base === 'state.yaml') {
               const checked = validateStateYamlContent(content, stateDoc)
-              if (!checked.ok) return { ok: false, error: checked }
+              if (!checked.ok) {
+                try {
+                  await writeFileAtomic(statePath, `${serializeYaml(stateDoc)}\n`, { echoSuppressor, skipIfUnchanged: true })
+                } catch {}
+                return { ok: false, error: checked }
+              }
               stateDoc = checked.value
               options.onStateChange?.(stateDoc)
               getDshFsBus().emitChange({ mount: ROUTER_MOUNT_ID, path: 'state.yaml' })

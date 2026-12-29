@@ -425,9 +425,11 @@ export async function apply(ctx, config = {}) {
       return
     }
     const attention = barkAttention(ctx, envelope, source)
+    const attentionKey = attentionCancelKeyOf(envelope)
     const payload = {
       eventId: envelope.eventId,
       dedupeKey: envelope.dedupeKey,
+      ...(attentionKey ? { attentionKey } : {}),
       type: envelope.type,
       title: buildOwnerTitle(envelope),
       ...(attention ? { attention } : {}),
@@ -545,6 +547,7 @@ export async function apply(ctx, config = {}) {
       removeAlert(aKey)
       noticeManager.resolveByKey(aKey)
       if (cancelKey && cancelKey !== aKey) noticeManager.resolveByKey(cancelKey)
+      noticeManager.resolveDirectBarkForEnvelope(envelope)
       if (envelope.type === 'herdr.attention.clear' && envelope.entityRef?.id) {
         trackedHerdr.delete(envelope.entityRef.id)
       }
@@ -1252,8 +1255,8 @@ export async function apply(ctx, config = {}) {
         })
         if (!resMode.ok) return sendJson(res, 400, { message: resMode.message })
         if (body.resumeWebhook === true && store.getState().webhookPaused) {
-          webhook.resetFailures()
           await store.saveState({ ...store.getState(), webhookPaused: false, webhookPausedReason: '' })
+          webhook.resume()
         }
         sendJson(res, 200, await buildPublicState())
       },
@@ -1316,8 +1319,8 @@ export async function apply(ctx, config = {}) {
         try {
           await webhook.configure(body, policyPatch)
           if (body.resume === true && store.getState().webhookPaused) {
-            webhook.resetFailures()
             await store.saveState({ ...store.getState(), webhookPaused: false, webhookPausedReason: '' })
+            webhook.resume()
           }
           sendJson(res, 200, await buildPublicState())
         } catch (error) {

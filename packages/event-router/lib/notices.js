@@ -465,15 +465,19 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
     const noticeKey = `bark-direct:${rawKey}`
     const now = typeof payload.ts === 'number' && Number.isFinite(payload.ts) ? payload.ts : Date.now()
     const sid = cleanStr(payload.sessionId) || null
+    const addr = cleanStr(payload.address) || null
+    const attentionKey = cleanStr(payload.attentionKey) || null
     const eventName = cleanStr(payload.event) || 'notification'
     const severity = eventName === 'error' ? 'critical' : 'warning'
     const title = clipText(redactString(singleLine(payload.title || '[DSH] Bark'), extra), 96)
     const summary = clipText(redactString(singleLine(payload.content || ''), extra), 240)
+    const isHerdr = eventName === 'herdr-attention'
     const entityRef = {
-      kind: sid ? 'session' : 'system',
-      id: sid,
-      identifier: sid,
+      kind: isHerdr && addr ? 'terminal' : (sid ? 'session' : 'system'),
+      id: (isHerdr ? addr : null) || sid,
+      identifier: (isHerdr ? addr : null) || sid,
       sessionId: sid,
+      ...(isHerdr && addr ? { terminalAddress: addr } : {}),
     }
     const existing = notices.get(noticeKey)
     if (existing && existing.state === 'active') {
@@ -481,6 +485,7 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
       existing.lastSeenAt = now
       existing.title = title
       existing.summary = summary
+      if (attentionKey) existing.attentionKey = attentionKey
       existing.barkMirrored = true
       existing.barkStatus = 'accepted'
       existing.barkEtaAt = null
@@ -491,6 +496,7 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
       id: noticeIdOf(noticeKey),
       noticeKey,
       dedupeKey: rawKey,
+      ...(attentionKey ? { attentionKey } : {}),
       eventId: `bark_${now.toString(36)}`,
       type: `bark.direct.${eventName}`,
       source: 'bark-notify',
@@ -569,7 +575,54 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
         item.type.startsWith('session.')
         || item.type.startsWith('acp.interaction.')
         || item.type.startsWith('board.session.')
+        || item.type.startsWith('bark.direct.')
       ))
+  }
+
+  const resolveDirectBarkForEnvelope = envelope => {
+    if (!isRecord(envelope)) return []
+    if (envelope.type === 'session.attention.close') {
+      const sid = cleanStr(envelope.entityRef?.sessionId)
+      const key = cleanStr(envelope.payload?.key)
+      const attnKey = key ? `session:${sid}:${key}` : ''
+      const derivedDedupe = sid && key.startsWith('approval:')
+        ? `a:${sid}:${key.slice('approval:'.length)}`
+        : (sid && key.startsWith('question:') ? `q:${sid}:${key.slice('question:'.length)}` : '')
+      const clearAllSessionAttention = Boolean(sid && envelope.payload?.remaining === 0)
+      return resolveMatching(item => {
+        if (!item.type.startsWith('bark.direct.')) return false
+        if (attnKey && item.attentionKey === attnKey) return true
+        if (derivedDedupe && (item.dedupeKey === derivedDedupe || item.noticeKey === `bark-direct:${derivedDedupe}`)) return true
+        return clearAllSessionAttention
+          && item.entityRef?.sessionId === sid
+          && (item.type === 'bark.direct.question' || item.type === 'bark.direct.approval')
+      })
+    }
+    if (envelope.type === 'acp.interaction.close') {
+      const id = cleanStr(envelope.payload?.interactionId || envelope.entityRef?.id)
+      if (!id) return []
+      const acpKey = `acp:${id}`
+      return resolveMatching(item =>
+        item.type === 'bark.direct.acp-interaction'
+        && (item.attentionKey === acpKey || item.dedupeKey === acpKey || item.noticeKey === `bark-direct:${acpKey}`))
+    }
+    if (envelope.type === 'herdr.attention.clear') {
+      const addr = cleanStr(envelope.payload?.address || envelope.entityRef?.id)
+      const id = cleanStr(envelope.payload?.id)
+      if (!addr && !id) return []
+      return resolveMatching(item => {
+        if (item.type !== 'bark.direct.herdr-attention') return false
+        if (addr && (
+          item.attentionKey === `herdr:${addr}`
+          || item.entityRef?.terminalAddress === addr
+          || item.entityRef?.id === addr
+          || item.dedupeKey === `herdr:${addr}`
+          || item.noticeKey === `bark-direct:herdr:${addr}`
+        )) return true
+        return Boolean(id && (item.dedupeKey === `herdr:${id}` || item.noticeKey === `bark-direct:herdr:${id}`))
+      })
+    }
+    return []
   }
 
   const ackTarget = target => {
@@ -657,6 +710,7 @@ export function createNoticeManager({ rootDir, getExtraSecrets = () => [], onCha
     setBarkState,
     resolveByKey,
     resolveBySession,
+    resolveDirectBarkForEnvelope,
     ackTarget,
     ackAll,
     snoozeNotice,

@@ -42,6 +42,7 @@ const DEDUPE_TTL_MS = 30_000
 const DEDUPE_MAX = 200
 const AUDIT_LOG_MAX_LINES = 500
 const AUDIT_LOG_MAX_BYTES = 256 * 1024
+const EVENT_ROUTER_BRIDGE_KEY = Symbol.for('dsh-plugins.event-router.v1')
 
 export const DEFAULTS = {
   enabled: true,
@@ -474,6 +475,12 @@ async function readBody(req) {
 
 export async function apply(ctx, config) {
   const settings = settingsOf(config)
+  const explicitDelegation = isRecord(config) && typeof config.delegatedToEventRouter === 'boolean'
+  const isDelegated = () => {
+    if (settings.delegatedToEventRouter) return true
+    if (explicitDelegation) return false
+    return Boolean(ctx.get?.('eventRouter') ?? globalThis[EVENT_ROUTER_BRIDGE_KEY])
+  }
   const life = new AbortController()
   const activeTimers = new Set()
   const attentionPending = new Map()
@@ -516,6 +523,7 @@ export async function apply(ctx, config) {
     const resolved = await resolveKey(ctx)
     return {
       ...override,
+      delegatedToEventRouter: override === settings ? isDelegated() : override.delegatedToEventRouter,
       hasKey: resolved.key !== '',
       maskedKey: maskSecret(resolved.key),
       keySource: resolved.source,
@@ -578,6 +586,8 @@ export async function apply(ctx, config) {
       try {
         ctx.emit?.('bark-notify/direct-sent', {
           dedupeKey: str(meta.dedupeKey),
+          ...(str(meta.attentionKey) ? { attentionKey: str(meta.attentionKey) } : {}),
+          ...(str(meta.address) ? { address: str(meta.address) } : {}),
           event: clip(singleLine(meta.event || 'notification'), 64),
           sessionId: str(meta.sessionId),
           title: redactAll(clip(singleLine(payload?.title ?? ''), 200), secrets),
@@ -609,7 +619,8 @@ export async function apply(ctx, config) {
     if (signal?.aborted || shouldDedupe(dedupeKey)) return
 
     const fire = () => {
-      if (closed || signal?.aborted) return
+      if (closed || signal?.aborted || isDelegated()) return
+      if (meta.attentionKey && shouldDedupe(`attn:${meta.attentionKey}`)) return
       let payload
       try { payload = buildPayload() } catch { return }
       void pushBark(payload, settings, '', meta).catch(error => {
@@ -670,8 +681,9 @@ export async function apply(ctx, config) {
   }
 
   lifecycle.on('attention/open', ({ sessionId, key, kind, request, signal }) => {
-    if (settings.delegatedToEventRouter) return
+    if (isDelegated()) return
     const sid = sessionId || ''
+    const attentionKey = key ? `session:${sid}:${key}` : (sid ? `session:${sid}` : '')
     if (kind === 'question') {
       if (!settings.enabled || !settings.notifyQuestions) return
       const callId = request?.wait?.callId ?? ''
@@ -682,7 +694,7 @@ export async function apply(ctx, config) {
         dedupeKey,
         () => formatQuestionNotification(ctx, request, settings.includeContent),
         signal,
-        { event: 'question', sessionId: sid, direct: true, dedupeKey },
+        { event: 'question', sessionId: sid, direct: true, dedupeKey, attentionKey },
       )
       return
     }
@@ -696,7 +708,7 @@ export async function apply(ctx, config) {
         dedupeKey,
         () => formatApprovalNotification(ctx, request, settings.includeContent),
         signal,
-        { event: 'approval', sessionId: sid, direct: true, dedupeKey },
+        { event: 'approval', sessionId: sid, direct: true, dedupeKey, attentionKey },
       )
     }
   })
@@ -709,7 +721,7 @@ export async function apply(ctx, config) {
   })
 
   lifecycle.on('turn/error', ({ sessionId, turn, step, payload }) => {
-    if (settings.delegatedToEventRouter || !settings.enabled || !settings.notifyErrors) return
+    if (isDelegated() || !settings.enabled || !settings.notifyErrors) return
     const sid = sessionId || ''
     const dedupeKey = sid ? `e:${sid}:${turn ?? ''}:${step ?? ''}` : ''
     fireStandalone(
@@ -720,7 +732,7 @@ export async function apply(ctx, config) {
   })
 
   lifecycle.on('turn/ready', ({ sessionId, session, event }) => {
-    if (settings.delegatedToEventRouter || !settings.enabled || !settings.notifyFinished) return
+    if (isDelegated() || !settings.enabled || !settings.notifyFinished) return
     const sid = sessionId || ''
     const turn = event?.turn ?? event?.data?.turn
     const dedupeKey = sid ? `f:${sid}:${event?.seq ?? turn ?? ''}` : ''
@@ -740,17 +752,19 @@ export async function apply(ctx, config) {
   })
 
   ctx.on('acp-workbench/interaction-open', payload => {
-    if (closed || settings.delegatedToEventRouter || !settings.enabled || !settings.notifyAcp) return
+    if (closed || isDelegated() || !settings.enabled || !settings.notifyAcp) return
     const id = typeof payload?.id === 'string' ? payload.id : ''
     const dedupeKey = id ? `acp:${id}` : ''
+    const attentionKey = dedupeKey
     if (shouldDedupe(dedupeKey)) return
     const acpSession = payload?.session
     const sid = acpSession?.native?.rootSessionId ?? acpSession?.native?.sessionId ?? acpSession?.id ?? ''
     const sendNow = () => {
-      if (closed) return
+      if (closed || isDelegated()) return
+      if (attentionKey && shouldDedupe(`attn:${attentionKey}`)) return
       let body
       try { body = formatAcpInteractionNotification(ctx, payload, settings.includeContent) } catch { return }
-      void pushBark(body, settings, '', { event: 'acp-interaction', sessionId: sid, direct: true, dedupeKey }).catch(error => {
+      void pushBark(body, settings, '', { event: 'acp-interaction', sessionId: sid, direct: true, dedupeKey, attentionKey }).catch(error => {
         if (!closed && error?.name !== 'AbortError') {
           ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
         }
@@ -780,10 +794,11 @@ export async function apply(ctx, config) {
   })
 
   ctx.on('herdr/attention', payload => {
-    if (closed || settings.delegatedToEventRouter || !settings.enabled || !settings.notifyHerdr) return
+    if (closed || isDelegated() || !settings.enabled || !settings.notifyHerdr) return
     const addr = typeof payload?.address === 'string' ? payload.address : ''
     const id = typeof payload?.id === 'string' && payload.id ? payload.id : addr
     const dedupeKey = id ? `herdr:${id}` : ''
+    const attentionKey = addr ? `herdr:${addr}` : dedupeKey
     if (shouldDedupe(dedupeKey)) return
     const prevTimer = addr ? herdrPending.get(addr) : undefined
     if (prevTimer !== undefined) {
@@ -793,10 +808,11 @@ export async function apply(ctx, config) {
     }
     const sid = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
     const sendNow = () => {
-      if (closed) return
+      if (closed || isDelegated()) return
+      if (attentionKey && shouldDedupe(`attn:${attentionKey}`)) return
       let body
       try { body = formatHerdrAttentionNotification(payload, settings.includeContent, settings.openUrl) } catch { return }
-      void pushBark(body, settings, '', { event: 'herdr-attention', sessionId: sid, direct: true, dedupeKey }).catch(error => {
+      void pushBark(body, settings, '', { event: 'herdr-attention', sessionId: sid, direct: true, dedupeKey, attentionKey, address: addr }).catch(error => {
         if (!closed && error?.name !== 'AbortError') {
           ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
         }
@@ -835,6 +851,9 @@ export async function apply(ctx, config) {
     const rawDedupe = str(payload.dedupeKey || payload.eventId || '')
     const dedupeKey = rawDedupe ? `er:${rawDedupe}` : ''
     if (shouldDedupe(dedupeKey)) return report('skipped')
+    const attnKey = str(payload.attentionKey)
+      || (payload.type === 'acp.interaction.open' && str(payload.entityRef?.id) ? `acp:${str(payload.entityRef.id)}` : '')
+      || (payload.type === 'herdr.attention' && str(payload.entityRef?.id) ? `herdr:${str(payload.entityRef.id)}` : '')
     const sid = str(payload.sessionId || payload.entityRef?.sessionId || '')
     const eventName = str(payload.type || payload.event || 'event-router') || 'event-router'
     const overrideSound = str(payload.sound) ? clip(singleLine(payload.sound), 128) : settings.sound
@@ -846,6 +865,7 @@ export async function apply(ctx, config) {
       if (closed) return
       let body
       if (!settings.enabled) return report('skipped')
+      if (attnKey && shouldDedupe(`attn:${attnKey}`)) return report('skipped')
       try { body = formatRouterOwnerNotification(payload, settings.includeContent, settings.openUrl) } catch { return report('failed') }
       void pushBark(body, effectiveSettings, '', { event: eventName, sessionId: sid }).then(() => report('accepted'), error => {
         report('failed')

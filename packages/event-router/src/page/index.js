@@ -392,7 +392,7 @@ export function createRouterPage(pluginCtx, IconRouter, hostApi) {
     }
 
     const mode = st?.mode ?? 'normal'
-    const tone = mode === 'freeze' ? 'error' : mode === 'quiet' ? 'warning' : 'success'
+    const tone = mode === 'freeze' ? 'danger' : mode === 'quiet' ? 'warning' : 'success'
     const wh = st?.webhook
 
     return h('div', { className: 'er-set' },
