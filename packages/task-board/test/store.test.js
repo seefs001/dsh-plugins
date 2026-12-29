@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { BUS_KEY, attachDshFsHostRuntime, getDshFsBus } from '../lib/dsh-fs.js'
 import { createBoardFsStore, parseFrontmatterDoc, serializeTaskMd } from '../lib/fs-store.js'
 import {
   ACK_RUNTIME_PATH,
@@ -1001,5 +1003,239 @@ test('turn/start and turn/end track runtime and auto-move tasks across Needs Me,
     assert.equal(afterAutoMove.json.runtime['sess-turn'].state, 'ready')
   } finally {
     await host.dispose()
+  }
+})
+
+test('dsh-fs.bus.v1 registers subpath extensions, delegates validation/commit/guard, and fails over Cordis dshFs provider', async () => {
+  const prevHome = process.env.DSH_HOME
+  const prevBus = globalThis[BUS_KEY]
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-fs-subpath-'))
+  process.env.DSH_HOME = dshHome
+  delete globalThis[BUS_KEY]
+
+  const createMockHostCtx = name => {
+    const provided = new Map()
+    const effects = []
+    const toolPreExecHandlers = []
+    const ctx = {
+      name,
+      provided,
+      toolPreExecHandlers,
+      on() { return () => {} },
+      effect(fn) {
+        const dispose = fn()
+        if (typeof dispose === 'function') effects.push(dispose)
+        return dispose
+      },
+      provide(serviceName, value) {
+        provided.set(serviceName, value)
+        return () => {
+          if (provided.get(serviceName) === value) provided.delete(serviceName)
+        }
+      },
+      inject(deps, cb) {
+        if (Array.isArray(deps) && deps.includes('tools')) {
+          const scopeEffects = []
+          const scope = {
+            tools: {},
+            get() { return undefined },
+            on(eventName, handler) {
+              if (eventName === 'tools/pre-execute') toolPreExecHandlers.push(handler)
+            },
+            effect(fn) {
+              const dispose = fn()
+              if (typeof dispose === 'function') scopeEffects.push(dispose)
+              return dispose
+            },
+          }
+          cb(scope)
+          return {
+            dispose() {
+              while (scopeEffects.length) scopeEffects.pop()()
+            },
+          }
+        }
+        return { dispose() {} }
+      },
+      dispose() {
+        while (effects.length) effects.pop()()
+      },
+    }
+    return ctx
+  }
+
+  const ctx1 = createMockHostCtx('p1')
+  const ctx2 = createMockHostCtx('p2')
+  try {
+    const bus = attachDshFsHostRuntime(ctx1)
+    assert.equal(ctx1.provided.get('dshFs'), bus)
+    assert.equal(attachDshFsHostRuntime(ctx2), bus)
+    assert.equal(ctx2.provided.has('dshFs'), false)
+
+    const boardRoot = join(dshHome, 'fs', 'board')
+    await mkdir(boardRoot, { recursive: true })
+    let parentValidateCalls = 0
+    let parentCommitCalls = 0
+    const unregMount = bus.registerMount({
+      id: 'board',
+      plugin: 'dsh-task-board',
+      scope: 'global-rw',
+      root: boardRoot,
+      mode: 'rw',
+      summary: 'test board',
+      validateWrite: () => {
+        parentValidateCalls += 1
+        return { ok: true }
+      },
+      commitWrite: () => {
+        parentCommitCalls += 1
+        return { ok: true, from: 'parent' }
+      },
+    })
+
+    assert.throws(() => bus.registerSubpath({ id: 'x', prefix: 'a' }))
+    assert.throws(() => bus.registerSubpath({ mountId: 'board', prefix: 'a' }))
+    assert.throws(() => bus.registerSubpath({ mountId: 'board', id: 'x', prefix: '../escape' }))
+
+    let subpathCommits = 0
+    const unregExt = bus.registerSubpath({
+      mountId: 'board',
+      id: 'ext',
+      prefix: '/ext/',
+      mode: 'rw',
+      isReadOnly: rel => (rel.startsWith('ext/locked/') ? 'Locked via dynamic rule.' : null),
+      validateWrite: ({ relativePath, canonicalPath }) => {
+        if (relativePath === 'ext/ok.md') return { ok: true }
+        if (relativePath.startsWith('ext/locked/')) {
+          return { ok: false, error: { code: 'read_only_path', path: canonicalPath, hint: 'Locked via dynamic rule.' } }
+        }
+        return undefined
+      },
+      commitWrite: ({ relativePath }) => {
+        subpathCommits += 1
+        return { ok: true, relativePath }
+      },
+    })
+    const unregLeaf = bus.registerSubpath({
+      mountId: 'board',
+      id: 'ext-ro',
+      prefix: 'ext/ro-leaf',
+      mode: 'ro',
+      hint: 'Leaf is strictly read-only.',
+    })
+
+    assert.deepEqual(bus.listSubpaths('board').map(item => item.id), ['ext', 'ext-ro'])
+    assert.equal(bus.resolveSubpath('board', 'ext/ro-leaf/doc.md')?.id, 'ext-ro')
+    assert.equal(bus.resolveSubpath('board', 'ext/ok.md')?.id, 'ext')
+
+    const roRes = await bus.validateWrite({ path: join(boardRoot, 'ext', 'ro-leaf', 'doc.md'), afterText: 'x' })
+    assert.equal(roRes.ok, false)
+    assert.equal(roRes.error.code, 'read_only_path')
+    assert.equal(roRes.error.hint, 'Leaf is strictly read-only.')
+
+    const okVal = await bus.validateWrite({ path: join(boardRoot, 'ext', 'ok.md'), afterText: 'ok' })
+    assert.equal(okVal.ok, true)
+    assert.equal(parentValidateCalls, 0)
+
+    const okCommit = await bus.commitWrite({ path: join(boardRoot, 'ext', 'ok.md'), afterText: 'ok' })
+    assert.equal(okCommit.ok, true)
+    assert.equal(okCommit.relativePath, 'ext/ok.md')
+    assert.equal(subpathCommits, 1)
+    assert.equal(parentCommitCalls, 0)
+
+    assert.equal(ctx1.toolPreExecHandlers.length, 1)
+    const guard = ctx1.toolPreExecHandlers[0]
+    const guardRo = await guard({ name: 'write', arguments: { path: join(boardRoot, 'ext', 'ro-leaf', 'doc.md') } }, () => ({ kind: 'allow' }))
+    assert.equal(guardRo.kind, 'deny')
+    assert.match(guardRo.reason, /Leaf is strictly read-only\./)
+    const guardDynRo = await guard({ name: 'edit', arguments: { path: join(boardRoot, 'ext', 'locked', 'a.md') } }, () => ({ kind: 'allow' }))
+    assert.equal(guardDynRo.kind, 'deny')
+    assert.match(guardDynRo.reason, /Locked via dynamic rule\./)
+    const guardWritable = await guard({ name: 'write', arguments: { path: join(boardRoot, 'ext', 'ok.md') } }, () => ({ kind: 'allow' }))
+    assert.equal(guardWritable.kind, 'allow')
+
+    unregExt()
+    unregLeaf()
+    assert.deepEqual(bus.listSubpaths('board'), [])
+    assert.equal(bus.resolveSubpath('board', 'ext/ok.md'), undefined)
+    unregMount()
+
+    ctx1.dispose()
+    assert.equal(ctx1.provided.has('dshFs'), false)
+    assert.equal(ctx2.provided.get('dshFs'), bus)
+    ctx2.dispose()
+    assert.equal(ctx2.provided.has('dshFs'), false)
+  } finally {
+    ctx1.dispose()
+    ctx2.dispose()
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    if (prevBus === undefined) delete globalThis[BUS_KEY]
+    else globalThis[BUS_KEY] = prevBus
+    await rm(dshHome, { recursive: true, force: true })
+  }
+})
+
+test('createBoardFsStore rejects chief-of-staff paths by default and delegates registered board subpaths', async () => {
+  const prevBus = globalThis[BUS_KEY]
+  const dshHome = await mkdtemp(join(tmpdir(), 'board-subpath-store-'))
+  delete globalThis[BUS_KEY]
+  const bus = getDshFsBus()
+  let saved = structuredClone(DOMAIN_SPEC.global.initial)
+  const domain = { global: { get: () => saved, async set(next) { saved = next } } }
+  let store
+  const readState = () => store.withReservedNumbers(saved)
+  const mutateState = async (fn, opts) => {
+    const current = readState()
+    const result = await fn(current)
+    if (result.state !== current) await store.persistState(domain, saved, result.state, opts)
+    return result
+  }
+  try {
+    store = createBoardFsStore({ dshHome, bus, readState, mutateState })
+    await store.initialize(domain)
+
+    const cosNotePath = join(store.root, 'chief-of-staff', 'desks', 'dsh', 'worker-notes', 'note.md')
+    const cosWikiPath = join(store.root, 'chief-of-staff', 'desks', 'dsh', 'wiki', 'index.md')
+    const defaultNoteRes = await store.validateWrite({ path: cosNotePath, afterText: '# note\n' })
+    assert.equal(defaultNoteRes.ok, false)
+    assert.equal(defaultNoteRes.error.code, 'invalid_id')
+    const defaultWikiRes = await store.validateWrite({ path: cosWikiPath, afterText: '# wiki\n' })
+    assert.equal(defaultWikiRes.ok, false)
+    assert.equal(defaultWikiRes.error.code, 'invalid_id')
+
+    const unreg = bus.registerSubpath({
+      mountId: 'board',
+      id: 'ext-subpath',
+      prefix: 'ext-area',
+      mode: 'rw',
+      validateWrite: ({ relativePath, canonicalPath }) => {
+        if (relativePath === 'ext-area/writable.md') return { ok: true }
+        if (relativePath === 'ext-area/readonly.md') {
+          return { ok: false, error: { code: 'read_only_path', path: canonicalPath, hint: 'ext-ro-hint' } }
+        }
+        return undefined
+      },
+    })
+
+    const writableRes = await store.validateWrite({ path: join(store.root, 'ext-area', 'writable.md'), afterText: 'ok' })
+    assert.equal(writableRes.ok, true)
+    const roRes = await store.validateWrite({ path: join(store.root, 'ext-area', 'readonly.md'), afterText: 'no' })
+    assert.equal(roRes.ok, false)
+    assert.equal(roRes.error.code, 'read_only_path')
+    assert.equal(roRes.error.hint, 'ext-ro-hint')
+    const unhandledRes = await store.validateWrite({ path: join(store.root, 'ext-area', 'other.txt'), afterText: 'no' })
+    assert.equal(unhandledRes.ok, false)
+    assert.equal(unhandledRes.error.code, 'invalid_id')
+
+    unreg()
+    const afterUnreg = await store.validateWrite({ path: join(store.root, 'ext-area', 'writable.md'), afterText: 'ok' })
+    assert.equal(afterUnreg.ok, false)
+    assert.equal(afterUnreg.error.code, 'invalid_id')
+  } finally {
+    await store?.dispose()
+    if (prevBus === undefined) delete globalThis[BUS_KEY]
+    else globalThis[BUS_KEY] = prevBus
+    await rm(dshHome, { recursive: true, force: true })
   }
 })

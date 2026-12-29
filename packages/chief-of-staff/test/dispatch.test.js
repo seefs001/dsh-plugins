@@ -834,3 +834,106 @@ test('silentArchiveByJudge does not silence owner-approved push or restart and p
   const restartRelayBlock = formatRelayWorkerUpdateBlock(restartEntry)
   assert.ok(restartRelayBlock.includes(`terminalReceipt: ${restartEntry.terminalReceipt}`))
 })
+
+test('chief-of-staff registers board subpath handlers for worker-notes and wiki on dshFs and cleans up on dispose', async t => {
+  const { ctx } = await harness(t)
+  const injectCallbacks = []
+  ctx.inject = (deps, cb) => {
+    injectCallbacks.push({ deps, cb })
+  }
+
+  await apply(ctx)
+
+  const dshFsEntry = injectCallbacks.find(item => Array.isArray(item.deps) && item.deps.includes('dshFs'))
+  assert.ok(dshFsEntry)
+
+  const registered = []
+  let unregisteredCount = 0
+  const mockDshFsBus = {
+    registerSubpath(descriptor) {
+      registered.push(descriptor)
+      return () => {
+        unregisteredCount += 1
+      }
+    },
+  }
+  const scopeDisposers = []
+  dshFsEntry.cb({
+    dshFs: mockDshFsBus,
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') scopeDisposers.push(dispose)
+    },
+  })
+
+  assert.equal(registered.length, 1)
+  const desc = registered[0]
+  assert.equal(desc.mountId, 'board')
+  assert.equal(desc.id, 'chief-of-staff')
+  assert.equal(desc.prefix, 'chief-of-staff')
+  assert.equal(desc.mode, 'rw')
+
+  const validNote = await desc.validateWrite({
+    canonicalPath: '/tmp/board/chief-of-staff/desks/dsh/worker-notes/2026-12-29-note.md',
+    relativePath: 'chief-of-staff/desks/dsh/worker-notes/2026-12-29-note.md',
+  })
+  assert.equal(validNote.ok, true)
+  assert.equal(desc.isReadOnly('chief-of-staff/desks/dsh/worker-notes/2026-12-29-note.md'), null)
+
+  const wikiFile = await desc.validateWrite({
+    canonicalPath: '/tmp/board/chief-of-staff/desks/dsh/wiki/index.md',
+    relativePath: 'chief-of-staff/desks/dsh/wiki/index.md',
+  })
+  assert.equal(wikiFile.ok, false)
+  assert.equal(wikiFile.error.code, 'read_only_path')
+  assert.match(wikiFile.error.hint, /cos_wiki/)
+  assert.match(desc.isReadOnly('chief-of-staff/desks/dsh/wiki/decisions/dsh.md'), /cos_wiki/)
+
+  const wikiDir = await desc.validateWrite({
+    canonicalPath: '/tmp/board/chief-of-staff/desks/dsh/wiki',
+    relativePath: 'chief-of-staff/desks/dsh/wiki',
+  })
+  assert.equal(wikiDir.ok, false)
+  assert.equal(wikiDir.error.code, 'read_only_path')
+
+  const badNoteTraversal = await desc.validateWrite({
+    canonicalPath: '/tmp/board/chief-of-staff/desks/dsh/worker-notes/a..b.md',
+    relativePath: 'chief-of-staff/desks/dsh/worker-notes/a..b.md',
+  })
+  assert.equal(badNoteTraversal.ok, false)
+  assert.equal(badNoteTraversal.error.code, 'invalid_id')
+
+  const badConflict = await desc.validateWrite({
+    canonicalPath: '/tmp/board/chief-of-staff/desks/dsh/worker-notes/a.conflict.md',
+    relativePath: 'chief-of-staff/desks/dsh/worker-notes/a.conflict.md',
+  })
+  assert.equal(badConflict.ok, false)
+  assert.equal(badConflict.error.code, 'invalid_id')
+
+  const otherCosFile = await desc.validateWrite({
+    canonicalPath: '/tmp/board/chief-of-staff/desks.yaml',
+    relativePath: 'chief-of-staff/desks.yaml',
+  })
+  assert.equal(otherCosFile.ok, false)
+  assert.equal(otherCosFile.error.code, 'invalid_id')
+
+  for (const dispose of scopeDisposers) dispose()
+  assert.equal(unregisteredCount, 1)
+
+  const syncHarness = await harness(t)
+  let syncRegistered = 0
+  let syncUnregistered = 0
+  syncHarness.ctx.dshFs = {
+    registerSubpath(descriptor) {
+      assert.equal(descriptor.mountId, 'board')
+      assert.equal(descriptor.prefix, 'chief-of-staff')
+      syncRegistered += 1
+      return () => {
+        syncUnregistered += 1
+      }
+    },
+  }
+  await apply(syncHarness.ctx)
+  assert.equal(syncRegistered, 1)
+  assert.equal(syncUnregistered, 0)
+})

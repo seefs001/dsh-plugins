@@ -295,10 +295,60 @@ export function formatCommitReceipt(receipt) {
 
 function createBus() {
   const mounts = new Map()
+  const subpaths = new Map()
   const changeListeners = new Set()
   const mountListeners = new Set()
   let writeTimer = null
   let writeChain = Promise.resolve()
+
+  const normalizeSubpathPrefix = raw => {
+    if (typeof raw !== 'string' || hasNulByte(raw)) return ''
+    const cleaned = raw.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')
+    if (!cleaned) return ''
+    const parts = cleaned.split('/')
+    if (parts.some(seg => !seg || seg === '.' || seg === '..')) return ''
+    return parts.join('/')
+  }
+
+  const resolveSubpath = (mountId, relativePath) => {
+    if (typeof mountId !== 'string' || !mountId || typeof relativePath !== 'string' || !relativePath || hasNulByte(relativePath)) {
+      return undefined
+    }
+    const table = subpaths.get(mountId)
+    if (!table || table.size === 0) return undefined
+    const rel = relativePath.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')
+    if (!rel) return undefined
+    const parts = rel.split('/')
+    if (parts.some(seg => !seg || seg === '.' || seg === '..')) return undefined
+    let best
+    let bestLen = -1
+    for (const entry of table.values()) {
+      if (rel === entry.prefix || rel.startsWith(`${entry.prefix}/`)) {
+        if (entry.prefix.length > bestLen || (entry.prefix.length === bestLen && best && entry.id.localeCompare(best.id) < 0)) {
+          best = entry
+          bestLen = entry.prefix.length
+        }
+      }
+    }
+    return best ? { ...best, relativePath: rel } : undefined
+  }
+
+  const resolveSubpathForMount = (handler, canonicalPath, rawTarget) => {
+    if (!handler || typeof handler.id !== 'string' || !handler.id) return undefined
+    const pairs = [
+      [handler.canonicalRoot, canonicalPath],
+      [handler.root, canonicalPath],
+      [handler.root, rawTarget],
+    ]
+    for (const [baseRoot, targetPath] of pairs) {
+      if (typeof baseRoot !== 'string' || !baseRoot || typeof targetPath !== 'string' || !targetPath) continue
+      if (!isWithinDir(baseRoot, targetPath)) continue
+      const rel = relative(baseRoot, targetPath).split(sep).join('/')
+      if (!rel) return undefined
+      return resolveSubpath(handler.id, rel)
+    }
+    return undefined
+  }
 
   const snapshotMounts = () => [...mounts.values()]
     .map(({ id, plugin, scope, root, mode, schemaFile, summary }) => ({
@@ -353,16 +403,73 @@ function createBus() {
     return best
   }
 
+  const resolveSubpathForPath = (canonicalPath, rawTarget) => {
+    const handler = resolveHandler(canonicalPath) ?? (rawTarget ? resolveHandler(rawTarget) : undefined)
+    if (!handler) return undefined
+    const subpath = resolveSubpathForMount(handler, canonicalPath, rawTarget)
+    return subpath ? { handler, subpath } : undefined
+  }
+
   return {
     version: BUS_VERSION,
     mounts,
+    subpaths,
     hostRuntime: {
       sandboxOwner: null,
       guardOwner: null,
       sseOwner: null,
       archiveOwner: null,
       skillsOwner: null,
+      serviceOwner: null,
     },
+    registerSubpath(descriptor) {
+      if (!descriptor || typeof descriptor.mountId !== 'string' || !descriptor.mountId) {
+        throw new Error('DSH-FS subpath extension requires a non-empty mountId')
+      }
+      if (typeof descriptor.id !== 'string' || !descriptor.id) {
+        throw new Error('DSH-FS subpath extension requires a non-empty id')
+      }
+      const prefix = normalizeSubpathPrefix(descriptor.prefix)
+      if (!prefix) {
+        throw new Error('DSH-FS subpath extension requires a valid relative prefix')
+      }
+      const normalized = {
+        ...descriptor,
+        mountId: descriptor.mountId,
+        id: descriptor.id,
+        prefix,
+        mode: descriptor.mode === 'ro' ? 'ro' : 'rw',
+      }
+      let table = subpaths.get(normalized.mountId)
+      if (!table) {
+        table = new Map()
+        subpaths.set(normalized.mountId, table)
+      }
+      table.set(normalized.id, normalized)
+      return () => {
+        const current = subpaths.get(normalized.mountId)
+        if (current && current.get(normalized.id) === normalized) {
+          current.delete(normalized.id)
+          if (current.size === 0) subpaths.delete(normalized.mountId)
+        }
+      }
+    },
+    listSubpaths(mountId) {
+      const entries = typeof mountId === 'string' && mountId
+        ? [...(subpaths.get(mountId)?.values() ?? [])]
+        : [...subpaths.values()].flatMap(table => [...table.values()])
+      return entries
+        .map(({ mountId: mid, id, prefix, mode, hint }) => ({
+          mountId: mid,
+          id,
+          prefix,
+          mode,
+          ...(typeof hint === 'string' && hint ? { hint } : {}),
+        }))
+        .toSorted((a, b) => a.mountId.localeCompare(b.mountId) || a.prefix.localeCompare(b.prefix) || a.id.localeCompare(b.id))
+    },
+    resolveSubpath,
+    resolveSubpathForPath,
     registerMount(descriptor) {
       if (!descriptor || typeof descriptor.id !== 'string' || !descriptor.id) {
         throw new Error('DSH-FS mount requires a non-empty id')
@@ -433,8 +540,36 @@ function createBus() {
           },
         }
       }
+      const subpath = resolveSubpathForMount(handler, canonicalTarget, target)
+      if (subpath) {
+        if (subpath.mode === 'ro') {
+          return {
+            ok: false,
+            error: {
+              code: 'read_only_path',
+              path: canonicalTarget,
+              hint: subpath.hint || `Subpath "${subpath.prefix}" under mount "${handler.id}" is read-only.`,
+            },
+          }
+        }
+        if (typeof subpath.validateWrite === 'function') {
+          const res = await subpath.validateWrite({
+            ...input,
+            canonicalPath: canonicalTarget,
+            mountId: handler.id,
+            relativePath: subpath.relativePath,
+          })
+          if (res !== undefined && res !== null) return res
+        } else {
+          return { ok: true }
+        }
+      }
       if (typeof handler.validateWrite === 'function') {
-        return await handler.validateWrite({ ...input, canonicalPath: canonicalTarget })
+        return await handler.validateWrite({
+          ...input,
+          canonicalPath: canonicalTarget,
+          ...(subpath ? { subpathHandled: true } : {}),
+        })
       }
       return { ok: true }
     },
@@ -444,7 +579,20 @@ function createBus() {
       const target = expandTildePath(rawTarget)
       const canonicalTarget = await canonicalizeNearest(target).catch(() => resolve(target))
       const handler = resolveHandler(canonicalTarget) ?? resolveHandler(target)
-      if (!handler || typeof handler.commitWrite !== 'function') return undefined
+      if (!handler) return undefined
+      const subpath = resolveSubpathForMount(handler, canonicalTarget, target)
+      if (subpath) {
+        if (typeof subpath.commitWrite === 'function') {
+          return await subpath.commitWrite({
+            ...input,
+            canonicalPath: canonicalTarget,
+            mountId: handler.id,
+            relativePath: subpath.relativePath,
+          })
+        }
+        return undefined
+      }
+      if (typeof handler.commitWrite !== 'function') return undefined
       return await handler.commitWrite({ ...input, canonicalPath: canonicalTarget })
     },
     async restoreMount(mountId, files) {
@@ -536,8 +684,9 @@ export function attachDshFsHostRuntime(ctx) {
     skills: 'skillsOwner',
     guard: 'guardOwner',
     sse: 'sseOwner',
+    service: 'serviceOwner',
   }
-  const roleNames = ['sandbox', 'archive', 'skills', 'guard', 'sse']
+  const roleNames = ['sandbox', 'archive', 'skills', 'guard', 'sse', 'service']
   const reg = {
     token: Symbol('dsh-fs-owner'),
     ctx,
@@ -555,6 +704,7 @@ export function attachDshFsHostRuntime(ctx) {
   const isEligible = (role, candidate) => {
     if (!candidate || candidate.disposed || candidate.failedRoles.has(role)) return false
     if (role === 'archive') return typeof candidate.ctx?.on === 'function'
+    if (role === 'service') return typeof candidate.ctx?.provide === 'function'
     return typeof candidate.ctx?.inject === 'function'
   }
 
@@ -980,6 +1130,26 @@ export function attachDshFsHostRuntime(ctx) {
               }),
             }
           }
+          const matchedSubpath = handler && typeof bus.resolveSubpathForPath === 'function'
+            ? bus.resolveSubpathForPath(resolved, expanded)?.subpath
+            : undefined
+          if (matchedSubpath) {
+            const roResult = matchedSubpath.mode === 'ro'
+              ? (matchedSubpath.hint || `Subpath "${matchedSubpath.prefix}" under mount "${handler.id}" is read-only.`)
+              : (typeof matchedSubpath.isReadOnly === 'function' ? matchedSubpath.isReadOnly(matchedSubpath.relativePath, resolved) : null)
+            if (roResult) {
+              return {
+                kind: 'deny',
+                reason: formatValidationError({
+                  code: 'read_only_path',
+                  path: resolved,
+                  hint: typeof roResult === 'string'
+                    ? roResult
+                    : (typeof roResult?.hint === 'string' && roResult.hint) || matchedSubpath.hint || `Subpath "${matchedSubpath.prefix}" under mount "${handler.id}" is read-only.`,
+                }),
+              }
+            }
+          }
         }
         return next()
       })
@@ -1112,12 +1282,34 @@ export function attachDshFsHostRuntime(ctx) {
     }
   }
 
+  const bindServiceRole = targetReg => {
+    const ownerField = ownerFieldByRole.service
+    const targetCtx = targetReg.ctx
+    const token = targetReg.token
+    runtime[ownerField] = token
+    let withdraw = null
+    try {
+      withdraw = targetCtx.provide('dshFs', bus)
+    } catch {
+      releaseRole('service', targetReg, { markFailed: true, disposeCleanup: false })
+      return
+    }
+    if (runtime[ownerField] === token) {
+      targetReg.roleCleanups.set('service', () => {
+        try { withdraw?.() } catch {}
+      })
+    } else {
+      try { withdraw?.() } catch {}
+    }
+  }
+
   const bindByRole = {
     sandbox: bindSandboxRole,
     archive: bindArchiveRole,
     skills: bindSkillsRole,
     guard: bindGuardRole,
     sse: bindSseRole,
+    service: bindServiceRole,
   }
 
   function electRole(role, excludeReg = null) {

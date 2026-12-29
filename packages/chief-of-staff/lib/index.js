@@ -281,6 +281,9 @@ const ARTIFACTS_BRIDGE_KEY = Symbol.for('dsh-plugins.artifacts.v1')
 const EVENT_ROUTER_BRIDGE_KEY = Symbol.for('dsh-plugins.event-router.v1')
 const ACP_WORKBENCH_BRIDGE_KEY = Symbol.for('dsh-plugins.acp-workbench.v1')
 const MAX_DISPATCHED_SESSION_MAP = 400
+const COS_BOARD_WORKER_NOTE_REL_RE = /^chief-of-staff\/desks\/([a-z0-9][a-z0-9_-]{0,47})\/worker-notes\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md)$/
+const COS_BOARD_WIKI_REL_RE = /^chief-of-staff\/desks\/[a-z0-9][a-z0-9_-]{0,47}\/wiki(?:\/|$)/
+const COS_BOARD_WIKI_RO_HINT = 'Desk wiki files are managed by chief-of-staff and read-only via direct file writes. Use the cos_wiki tool to update the desk wiki, or write worker notes under worker-notes/*.md.'
 const COS_TOOLS = new Set([
   'cos_overview',
   'cos_dispatch',
@@ -12595,64 +12598,57 @@ export function apply(ctx) {
       if (!desk) throw new CosHttpError('No desk available', 404, 'desk_not_found')
       return buildOverviewForDesk(desk.id, { includeWiki })
     },
-    dispatchTask(opts = {}, callerSessionId = null) {
-      return dispatchTask(opts, callerSessionId)
-    },
-    steerWorker(opts = {}, callerSessionId = null) {
-      return steerWorker(opts, callerSessionId)
-    },
-    createArtifact(opts = {}, callerSessionId = null, exec) {
-      return createLinkedArtifact(opts, callerSessionId, exec)
-    },
+    dispatchTask: (opts = {}, callerSessionId = null) => dispatchTask(opts, callerSessionId),
+    steerWorker: (opts = {}, callerSessionId = null) => steerWorker(opts, callerSessionId),
+    createArtifact: (opts = {}, callerSessionId = null, exec) => createLinkedArtifact(opts, callerSessionId, exec),
     async listDesks() {
       await ensureReady()
-      return registry.desks.map(d => ({
-        ...structuredClone(d),
-        isDefault: d.id === registry.defaultDeskId,
-      }))
+      return registry.desks.map(d => ({ ...structuredClone(d), isDefault: d.id === registry.defaultDeskId }))
     },
-    proposeActionCard(opts = {}, callerSessionId = null) {
-      return proposeActionCard(opts, callerSessionId)
+    proposeActionCard: (opts = {}, callerSessionId = null) => proposeActionCard(opts, callerSessionId),
+    enqueueEvent: (deskId, envelope = {}, opts = {}) => enqueueDeskEvent(deskId, envelope, opts),
+    listLoops: (opts = {}, callerSessionId = null) => listDeskLoops(opts, callerSessionId),
+    upsertLoop: (opts = {}, callerSessionId = null) => upsertDeskLoop(opts, callerSessionId),
+    toggleLoop: (opts = {}, callerSessionId = null) => toggleDeskLoop(opts, callerSessionId),
+    deleteLoop: (opts = {}, callerSessionId = null) => deleteDeskLoop(opts, callerSessionId),
+    actOnNeedsYou: (opts = {}) => extensions.actOnNeedsYou(opts),
+    manageSubscription: (opts = {}, callerSessionId = null, flags = {}) => extensions.manageSubscription(opts, callerSessionId, flags),
+    adoptSession: (opts = {}, callerSessionId = null) => extensions.adoptSessionIntoDesk(opts, callerSessionId),
+    listTemplates: () => extensions.listAllTemplates(),
+    proposeDesk: (opts = {}, callerSessionId = null) => extensions.proposeDesk(opts, callerSessionId),
+    managePrWatch: (opts = {}, callerSessionId = null, flags = {}) => prWatchController.managePrWatch(opts, callerSessionId, flags),
+    executeOwnerPrAction: (opts = {}, callerSessionId = null, flags = {}) => executeOwnerPrAction(opts, callerSessionId, flags),
+    getTaskEvidence: (opts = {}) => getTaskEvidence(opts),
+  }
+  const registerCosBoardSubpath = bus => (typeof bus?.registerSubpath === 'function' ? bus.registerSubpath({
+    mountId: 'board',
+    id: 'chief-of-staff',
+    prefix: 'chief-of-staff',
+    mode: 'rw',
+    isReadOnly: rel => (COS_BOARD_WIKI_REL_RE.test(rel) ? COS_BOARD_WIKI_RO_HINT : null),
+    validateWrite: ({ canonicalPath, path, relativePath }) => {
+      const rel = typeof relativePath === 'string' ? relativePath : ''
+      const noteMatch = COS_BOARD_WORKER_NOTE_REL_RE.exec(rel)
+      if (noteMatch && !noteMatch[2].includes('..') && !noteMatch[2].endsWith('.conflict.md')) return { ok: true }
+      const target = canonicalPath || path || rel
+      if (COS_BOARD_WIKI_REL_RE.test(rel)) return { ok: false, error: { code: 'read_only_path', path: target, hint: COS_BOARD_WIKI_RO_HINT } }
+      return { ok: false, error: { code: 'invalid_id', path: target, hint: 'Unsupported path inside chief-of-staff board subpath. Write worker notes under worker-notes/*.md, or use cos_wiki to update the desk wiki.' } }
     },
-    enqueueEvent(deskId, envelope = {}, opts = {}) {
-      return enqueueDeskEvent(deskId, envelope, opts)
-    },
-    listLoops(opts = {}, callerSessionId = null) {
-      return listDeskLoops(opts, callerSessionId)
-    },
-    upsertLoop(opts = {}, callerSessionId = null) {
-      return upsertDeskLoop(opts, callerSessionId)
-    },
-    toggleLoop(opts = {}, callerSessionId = null) {
-      return toggleDeskLoop(opts, callerSessionId)
-    },
-    deleteLoop(opts = {}, callerSessionId = null) {
-      return deleteDeskLoop(opts, callerSessionId)
-    },
-    actOnNeedsYou(opts = {}) {
-      return extensions.actOnNeedsYou(opts)
-    },
-    manageSubscription(opts = {}, callerSessionId = null, flags = {}) {
-      return extensions.manageSubscription(opts, callerSessionId, flags)
-    },
-    adoptSession(opts = {}, callerSessionId = null) {
-      return extensions.adoptSessionIntoDesk(opts, callerSessionId)
-    },
-    listTemplates() {
-      return extensions.listAllTemplates()
-    },
-    proposeDesk(opts = {}, callerSessionId = null) {
-      return extensions.proposeDesk(opts, callerSessionId)
-    },
-    managePrWatch(opts = {}, callerSessionId = null, flags = {}) {
-      return prWatchController.managePrWatch(opts, callerSessionId, flags)
-    },
-    executeOwnerPrAction(opts = {}, callerSessionId = null, flags = {}) {
-      return executeOwnerPrAction(opts, callerSessionId, flags)
-    },
-    getTaskEvidence(opts = {}) {
-      return getTaskEvidence(opts)
-    },
+  }) : null)
+  let dshFsInjectFired = false
+  let fallbackSubpathUnreg = null
+  ctx.inject(['dshFs'], scope => {
+    dshFsInjectFired = true
+    fallbackSubpathUnreg?.()
+    fallbackSubpathUnreg = null
+    const unregister = registerCosBoardSubpath(scope.dshFs)
+    if (typeof unregister === 'function') scope.effect(() => unregister, 'chief-of-staff: dsh-fs board subpath')
+  })
+  if (!dshFsInjectFired) {
+    fallbackSubpathUnreg = registerCosBoardSubpath(ctx.get?.('dshFs'))
+    if (typeof fallbackSubpathUnreg === 'function') {
+      ctx.effect(() => () => { fallbackSubpathUnreg?.(); fallbackSubpathUnreg = null }, 'chief-of-staff: dsh-fs board subpath fallback')
+    }
   }
   if (typeof ctx.provide === 'function') {
     ctx.provide('chiefOfStaff', chiefOfStaffService)

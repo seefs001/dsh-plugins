@@ -90,8 +90,6 @@ const TASK_NOTES_RE = /^([A-Z][A-Z0-9_]{1,11})-([1-9][0-9]{0,14})\.notes\.jsonl$
 const DRAFT_TASK_RE = /^new-([a-zA-Z0-9][a-zA-Z0-9._-]{0,80})\.md$/
 const SESSION_JSON_RE = /^([a-zA-Z0-9._-]{1,120})\.json$/
 const ROUTINE_MD_RE = /^([a-zA-Z0-9][a-zA-Z0-9._-]{0,119})\.md$/
-const COS_WORKER_NOTE_REL_RE = /^chief-of-staff\/desks\/([a-z0-9][a-z0-9_-]{0,47})\/worker-notes\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md)$/
-const COS_WIKI_REL_RE = /^chief-of-staff\/desks\/[a-z0-9][a-z0-9_-]{0,47}\/wiki(?:\/|$)/
 
 export const BOARD_SCHEMA_MD = [
   '# board/_SCHEMA.md (read-only)',
@@ -1523,27 +1521,8 @@ export function createBoardFsStore({
       }
       return { kind: 'invalid_path', canonicalTarget, rel }
     }
-    if (rel.startsWith('chief-of-staff/')) {
-      const cosNoteMatch = COS_WORKER_NOTE_REL_RE.exec(rel)
-      if (cosNoteMatch && !cosNoteMatch[2].includes('..') && !cosNoteMatch[2].endsWith('.conflict.md')) {
-        return {
-          kind: 'cos_worker_note',
-          canonicalTarget,
-          rel,
-          deskId: cosNoteMatch[1],
-          noteName: cosNoteMatch[2],
-        }
-      }
-      if (COS_WIKI_REL_RE.test(rel)) {
-        return {
-          kind: 'read_only',
-          canonicalTarget,
-          rel,
-          hint: 'Desk wiki files are managed by chief-of-staff and read-only via direct file writes. Use the cos_wiki tool to update the desk wiki, or write worker notes under worker-notes/*.md.',
-        }
-      }
-      return { kind: 'invalid_path', canonicalTarget, rel }
-    }
+    const subpath = bus?.resolveSubpath?.('board', rel)
+    if (subpath) return { kind: 'subpath_extension', canonicalTarget, rel, subpath }
     return { kind: 'invalid_path', canonicalTarget, rel }
   }
 
@@ -3611,7 +3590,20 @@ export function createBoardFsStore({
       })
     }
     const info = await classifyPath(input?.canonicalPath || input?.path)
-    if (info.kind === 'outside' || info.kind === 'cos_worker_note') return { ok: true }
+    if (info.kind === 'outside') return { ok: true }
+    if (info.kind === 'subpath_extension') {
+      if (!input?.subpathHandled) {
+        if (info.subpath.mode === 'ro') {
+          return makeErr(info.canonicalTarget, 'read_only_path', { hint: info.subpath.hint || `Subpath "${info.subpath.prefix}" is read-only.` })
+        }
+        if (typeof info.subpath.validateWrite !== 'function') return { ok: true }
+        const res = await info.subpath.validateWrite({ ...input, canonicalPath: info.canonicalTarget, mountId: 'board', relativePath: info.rel })
+        if (res !== undefined && res !== null) return res
+      }
+      return makeErr(info.canonicalTarget, 'invalid_id', {
+        hint: 'Unsupported path inside board mount. Read _SCHEMA.md for allowed paths (schema/*.yaml, tasks/<KEY>-<N>.md, tasks/new-<slug>.md, tasks/<KEY>-<N>.notes.jsonl, routines/<id>.md, sessions/<sessionId>.json).',
+      })
+    }
     if (info.kind === 'read_only') {
       return makeErr(info.canonicalTarget, 'read_only_path', {
         hint: info.hint || 'This path is host-authoritative read-only and cannot be modified by an agent.',
@@ -4147,7 +4139,7 @@ export function createBoardFsStore({
   const processExternalChange = async absPath => {
     if (disposed) return
     const info = await classifyPath(absPath)
-    if (info.kind === 'outside' || info.kind === 'read_only' || info.kind === 'invalid_path' || info.kind === 'cos_worker_note') return
+    if (info.kind === 'outside' || info.kind === 'read_only' || info.kind === 'invalid_path' || info.kind === 'subpath_extension') return
 
     const notesBase = info.kind === 'update_notes' ? await readState() : null
     let diskText = null
