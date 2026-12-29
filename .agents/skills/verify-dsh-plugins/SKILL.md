@@ -25,16 +25,51 @@ node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs start \
   --proof "$PROOF_DIR"
 ```
 
-Pass `--plugins task-board,roles,...` to mount a custom subset of packages under `packages/<name>` (default: `task-board,roles,artifacts,prompt-shortcut,acp-workbench`). If you edited `packages/<name>/src/client*.js`, rebuild client bundles first with `node scripts/verify-changed.mjs --pkg <name>` (or `pnpm run build:clients`).
+Pass `--preset <default|tier1|all>`, `--plugins all`, or `--plugins task-board,roles,...` to choose which packages under `packages/<name>` to mount (`--preset` and `--plugins` are mutually exclusive; default: `task-board,roles,artifacts,prompt-shortcut,acp-workbench`). Add `--vanilla-sim` to simulate an official vanilla DSH host in the isolated profile. If you edited `packages/<name>/src/client*.js`, rebuild client bundles first with `node scripts/verify-changed.mjs --pkg <name>` (or `pnpm run build:clients`).
+
+### Presets and Tier 1 Coverage
+
+- **`default` (5 packages):** `task-board`, `roles`, `artifacts`, `prompt-shortcut`, `acp-workbench`.
+- **`--preset tier1` (14 packages):** Core and host-coupled packages requiring live dual-host smoke verification on major upgrades (`task-board`, `chief-of-staff`, `acp-workbench`, `pi-tools`, `artifacts`, `roles`, `session-groups`, `github-panel`, `herdr`, `paseo-hub`, `event-router`, `workspace-manager`, `cheat-sheet`, `model-favorites`). Every Tier 1 package has an active HTTP health/state probe (and DSH-FS schema/file check where mounted).
+- **`--plugins all` (or `--preset all`):** Mounts every package under `packages/` that contains a `package.json`, probing all registered state routes and verifying every client-bearing package appears in `__DSH_BOOT__.entries`.
+
+### Dual-Host Smoke Flow (Vanilla Sim + Fork)
+
+Run both isolated modes sequentially (or in distinct `$RUN_DIR`s) when verifying compatibility with official vanilla DSH and fork enhancements:
+
+```bash
+# 1. Vanilla DSH simulation (fork-only services & slots disabled)
+RUN_VANILLA="/tmp/dsh-plugins-verify-vanilla-$(date +%s)"
+PROOF_VANILLA="/tmp/dsh-plugins-proof-vanilla-$(date +%s)"
+node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs start \
+  --preset tier1 --vanilla-sim --run "$RUN_VANILLA" --proof "$PROOF_VANILLA"
+node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs doctor --run "$RUN_VANILLA"
+node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs stop --run "$RUN_VANILLA"
+
+# 2. Standard fork host (full fork services & slots enabled)
+RUN_FORK="/tmp/dsh-plugins-verify-fork-$(date +%s)"
+PROOF_FORK="/tmp/dsh-plugins-proof-fork-$(date +%s)"
+node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs start \
+  --preset tier1 --run "$RUN_FORK" --proof "$PROOF_FORK"
+node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs doctor --run "$RUN_FORK"
+node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs stop --run "$RUN_FORK"
+```
+
+What `--vanilla-sim` isolates inside `$RUN_DIR` (without touching the repo or `~/.dsh`):
+- Writes `$RUN_DIR/vanilla-sim.patch.yml` (passed via `dsh --patch`) disabling fork-only host plugins (`client-preferences`, so `/api/client-prefs` returns HTTP `404` and `__DSH_CLIENT_PREFS__` is absent from `/`).
+- Generates and links a disposable overlay package (`dsh-verify-vanilla-sim`) under `$RUN_DIR/vanilla-sim-overlay/` that:
+  - Exposes owner-only `GET /__vanilla-sim/status` and injects `__DSH_VANILLA_SIM__` into `/` while stripping any `__DSH_CLIENT_PREFS__` index injection.
+  - Suppresses fork-only client globals (`__DSH_CLIENT_PREFS__`, `__DSH_CLIENT_PREFS_API__`), fork-only client service (`chatToolHighlights`), and fork-only client slots/factories (`sidebar.sections`, `sidebar.session.search.meta`, `sidebar.workspace.extra.rows`, `conversation.chat.event-notice`, `conversation.chat.event-notice.host`, `conversation.chat.event-notice.shell`, `conversation.chat.markdown.inline`).
+- Note: Host-side route startup, DSH-FS mounts, `__DSH_BOOT__` composition, and disabled host services are verified live by `start`/`doctor`; browser-side client slot degradation requires an authorized browser check (or report browser rendering as unverified).
 
 What `start` does from an empty `DSH_HOME`:
 1. Seeds a fresh `verify` profile from the shipped `web` template (`dsh --profile verify --from-default-profile web --dump-config`) with isolated `DSH_HOME` and `DSH_AUTH_DIR` (`$DSH_HOME/auth`).
 2. When session authentication (`@deepseek-ai/dsh-host-authentication-session`, DSH 0.4.0-rc.1+) is active, provisions a disposable local user (`verify`) with an ephemeral per-run password via `dsh auth set-user --password-stdin --data-dir "$DSH_HOME/auth"`.
-3. Links the requested local packages (`dsh plugin --profile verify add link:...`).
-4. Boots `dsh --profile verify --host 127.0.0.1 --port 0 --no-open` in a detached process group and waits for the `dsh web: http://127.0.0.1:<port>` (or legacy `/?token=<token>`) ready line.
+3. Links the requested local packages (`dsh plugin --profile verify add link:...`) — plus `$RUN_DIR/vanilla-sim-overlay` when `--vanilla-sim` is set.
+4. Boots `dsh --profile verify [--patch $RUN_DIR/vanilla-sim.patch.yml] --host 127.0.0.1 --port 0 --no-open` in a detached process group and waits for the `dsh web: http://127.0.0.1:<port>` (or legacy `/?token=<token>`) ready line.
 5. Authenticates to obtain the `HttpOnly` owner session cookie: `POST /auth/login` (`Origin: <baseUrl>`, JSON `{ username, password }`) on session-auth hosts, or `GET /?token=...` (`303 See Other` + `Set-Cookie`) on legacy token-auth hosts.
-6. Polls every mounted plugin's state route until HTTP `200` and waits for its DSH-FS schema/projection files to appear.
-7. Writes instance metadata to `$RUN_DIR/instance.json` (`0600`, without persisting the plaintext password) and prints a JSON summary (`pid`, `gitHead`, `baseUrl`, `authMode`, `runDir`, `dshHome`, `proofDir`, `plugins`).
+6. Polls every mounted plugin's state/probe route until HTTP `200` (and `/__vanilla-sim/status` `200` + `/api/client-prefs` `404` under `--vanilla-sim`) and waits for its DSH-FS schema/projection files to appear.
+7. Writes instance metadata to `$RUN_DIR/instance.json` (`0600`, without persisting the plaintext password) and prints a JSON summary (`pid`, `gitHead`, `preset`, `vanillaSim`, `baseUrl`, `authMode`, `runDir`, `dshHome`, `proofDir`, `pluginCount`, `plugins`).
 
 ## Doctor
 
@@ -45,10 +80,11 @@ node .agents/skills/verify-dsh-plugins/scripts/control-dsh-plugins.mjs doctor --
 ```
 
 Doctor exits `0` only when:
-- The recorded PID is alive.
-- `GET /` with the stored owner cookie returns HTTP `200` and the Web UI shell HTML (`> 1000` bytes).
-- Every mounted plugin's `GET /*/state` route returns HTTP `200`.
-- Every mounted plugin's DSH-FS schema or read-only projection file exists under `$RUN_DIR/dsh-home`.
+- The recorded PID is alive and `$RUN_DIR/server.log` contains no fatal uncaught errors (`Uncaught Error`, `UnhandledPromiseRejection`, `ClientPackageCompositionError`).
+- `GET /` with the stored owner cookie returns HTTP `200`, the Web UI shell HTML (`> 1000` bytes), and a valid `__DSH_BOOT__.entries` containing every mounted package with a `dsh.client` bundle.
+- Every mounted plugin's registered state/probe route returns HTTP `200` (e.g., `/task-board/state`, `/chief-of-staff/state`, `/acp-workbench/state`, `/pi-tools/codemode-models`, `POST /artifacts/op`, `/roles/state`, `/session-groups/state`, `/github-panel/config`, `/api/herdr/status`, `/paseo-hub/state`, `/event-router/state`, `/workspace-manager/check`, `/cheat-sheet/state`, `/model-favorites/state`, and Tier 2 state routes).
+- Every mounted plugin's DSH-FS schema or projection file exists under `$RUN_DIR/dsh-home`.
+- When started with `--vanilla-sim`: `GET /__vanilla-sim/status` returns `200`, `GET /api/client-prefs` returns `404`, `/` omits `__DSH_CLIENT_PREFS__`, injects `__DSH_VANILLA_SIM__`, and includes `dsh-verify-vanilla-sim` in `__DSH_BOOT__.entries`.
 
 ## Drive
 
@@ -115,7 +151,7 @@ Executable script: [control-dsh-plugins.mjs](./scripts/control-dsh-plugins.mjs)
 
 | Command | Purpose | Key flags |
 | --- | --- | --- |
-| `start` | Create disposable `DSH_HOME`, link repo plugins, boot `dsh web`, authenticate, wait for readiness | `--run <dir>` `--proof <dir>` `--plugins <csv>` |
+| `start` | Create disposable `DSH_HOME`, link repo plugins, boot `dsh web`, authenticate, wait for readiness | `--run <dir>` `--proof <dir>` `--preset <default\|tier1\|all>` `--plugins <csv\|all>` `--vanilla-sim` `--timeout <ms>` |
 | `doctor` | Read-only check of PID, Web UI auth, plugin state routes, and DSH-FS mounts | `--run <dir>` |
 | `api` | Authenticated HTTP request with `Origin` fence header and optional proof capture | `--run <dir>` `--method <verb>` `--path <route>` `--body <json>` `--expect-status <code>` `--out <rel-proof-file>` |
 | `fs-list` | List projected files under disposable `DSH_HOME` | `--run <dir>` `--path <fs\|ro>` |
