@@ -43,6 +43,7 @@ const SYNTHETIC_COMMANDS = [
 ]
 
 const SHELL_TOOLS = new Set(['bash', 'powershell'])
+const MAX_KNOWN_SESSION_FILES = 500
 
 function safeEnd(stream) {
   if (!stream || stream.destroyed || stream.writableEnded) return
@@ -1410,7 +1411,7 @@ export class PiRpcConnection {
     ])
     this.state = stateRes
     if (stateRes?.sessionId && stateRes?.sessionFile) {
-      this.knownSessionFiles.set(stateRes.sessionId, stateRes.sessionFile)
+      this.rememberSessionFile(stateRes.sessionId, stateRes.sessionFile)
     }
     if (Array.isArray(modelsRes?.models)) this.models = modelsRes.models
     if (Array.isArray(levelsRes?.levels)) this.thinkingLevels = levelsRes.levels
@@ -1497,6 +1498,17 @@ export class PiRpcConnection {
     }
   }
 
+  rememberSessionFile(sessionId, filePath) {
+    if (!sessionId || !filePath) return
+    this.knownSessionFiles.delete(sessionId)
+    this.knownSessionFiles.set(sessionId, filePath)
+    while (this.knownSessionFiles.size > MAX_KNOWN_SESSION_FILES) {
+      const oldest = this.knownSessionFiles.keys().next().value
+      if (oldest === undefined) break
+      this.knownSessionFiles.delete(oldest)
+    }
+  }
+
   async findSessionFile(sessionId, cwd) {
     if (typeof sessionId !== 'string' || !sessionId.trim()) return null
     const target = sessionId.trim()
@@ -1504,8 +1516,14 @@ export class PiRpcConnection {
       const cached = this.knownSessionFiles.get(target)
       try {
         const st = await stat(cached)
-        if (st.isFile()) return cached
-      } catch {}
+        if (st.isFile()) {
+          this.rememberSessionFile(target, cached)
+          return cached
+        }
+        this.knownSessionFiles.delete(target)
+      } catch {
+        this.knownSessionFiles.delete(target)
+      }
     }
     if (target.endsWith('.jsonl')) {
       try {
@@ -1526,7 +1544,7 @@ export class PiRpcConnection {
     }
     const primaryMatch = await searchDir(primaryDir)
     if (primaryMatch) {
-      this.knownSessionFiles.set(target, primaryMatch)
+      this.rememberSessionFile(target, primaryMatch)
       return primaryMatch
     }
     let dirs
@@ -1541,7 +1559,7 @@ export class PiRpcConnection {
       if (fullDir === primaryDir) continue
       const match = await searchDir(fullDir)
       if (match) {
-        this.knownSessionFiles.set(target, match)
+        this.rememberSessionFile(target, match)
         return match
       }
     }
@@ -1559,7 +1577,7 @@ export class PiRpcConnection {
     filtered.sort((a, b) => b.mtimeMs - a.mtimeMs)
     const offset = Number.isInteger(Number(cursor)) && Number(cursor) > 0 ? Number(cursor) : 0
     const slice = filtered.slice(offset, offset + SESSION_PAGE_SIZE)
-    for (const item of slice) this.knownSessionFiles.set(item.sessionId, item.filePath)
+    for (const item of slice) this.rememberSessionFile(item.sessionId, item.filePath)
     const nextOffset = offset + slice.length
     return {
       sessions: slice.map(item => ({
@@ -2026,6 +2044,7 @@ export class PiRpcConnection {
           resolveTurn = res
           rejectTurn = rej
         })
+        turnPromise.catch(() => {})
         const turn = {
           resolve: resolveTurn,
           reject: rejectTurn,
@@ -2092,6 +2111,7 @@ export class PiRpcConnection {
     }
     this.activeBash = null
     this.toolTrack.clear()
+    this.knownSessionFiles.clear()
     if (!this.stopping) {
       safeEnd(this.child.stdin)
       safeTerminate(this.child)
@@ -2102,6 +2122,7 @@ export class PiRpcConnection {
   async stop() {
     if (this.stopPromise) return this.stopPromise
     this.stopping = true
+    this.knownSessionFiles.clear()
     this.stopPromise = (async () => {
       safeEnd(this.child.stdin)
       this.fail(new Error('Pi RPC connection disconnected'))

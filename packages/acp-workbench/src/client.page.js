@@ -940,7 +940,7 @@ window.__ModuleLoader__.load({
           ]
 
           return h('div', { className: 'aw-hub' },
-            h('nav', { className: 'aw-rail', 'aria-label': tt('providerList') },
+            h('nav', { className: 'aw-rail', 'data-compact': providers.length <= 6 ? 'wrap' : undefined, 'aria-label': tt('providerList') },
               providers.map(provider => {
                 const total = providerVisibleModels({ ...provider, hiddenModels: [] }).length
                 const shown = providerVisibleModels(provider).length
@@ -1121,6 +1121,7 @@ window.__ModuleLoader__.load({
 .aw-rail{display:flex;flex-direction:column;gap:4px;min-width:0;position:sticky;top:16px;background:var(--dsw-alias-bg-base);border-radius:var(--dsw-radius-lg,12px)}
 @container (max-width:768px){
 .aw-rail{position:static;flex-direction:row;gap:6px;overflow-x:auto;padding:2px 20px 2px 2px;overscroll-behavior-x:contain;scrollbar-width:none;mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent)}
+.aw-rail[data-compact=wrap]{flex-wrap:wrap;overflow-x:visible;padding:2px;mask-image:none;-webkit-mask-image:none}
 .aw-rail::-webkit-scrollbar{display:none}
 .aw-rail .aw-prov{flex:0 0 auto;justify-content:center;width:auto;max-width:100%;border-color:var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-card-fill);padding:5px 12px}
 .aw-rail .aw-prov[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}

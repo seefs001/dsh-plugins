@@ -121,7 +121,6 @@ async function maybeInjectDshFsSnapshot(native, agent, decision, signal) {
   if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
   if (!decision.messages.some(message => !isPassiveContext(message))) return decision
   if (decision.messages.some(message => message?.source?.kind === 'dsh-fs')) {
-    if (agent?.id) native.markDshFsInjected?.(agent.id)
     return decision
   }
   if (typeof native.buildDshFsSnapshotMessage !== 'function') return decision
@@ -233,6 +232,58 @@ export function installContinuations(native, isRoute) {
     for (const msg of toPrepend) agent.followup(msg)
   }
 
+  const prependNextStep = (agent, list) => {
+    const nextStep = agent.inbox?.nextStep ?? []
+    const toPrepend = list.filter(msg => !nextStep.some(item => item.id === msg.id))
+    if (!toPrepend.length) return
+    if (typeof agent.inbox?.splice === 'function') {
+      for (const msg of toPrepend) internalInboxIds.add(msg.id)
+      try {
+        agent.inbox.splice('next-step', 0, 0, toPrepend)
+      } finally {
+        for (const msg of toPrepend) internalInboxIds.delete(msg.id)
+      }
+      return
+    }
+    if (typeof agent.inbox?.prepend === 'function') {
+      for (let i = toPrepend.length - 1; i >= 0; i -= 1) {
+        const msg = toPrepend[i]
+        internalInboxIds.add(msg.id)
+        try { agent.inbox.prepend('next-step', msg) } finally { internalInboxIds.delete(msg.id) }
+      }
+      return
+    }
+    prependNextTurn(agent, toPrepend)
+  }
+
+  const wakeIdleAgent = agent => {
+    if (native.closing || ctx.agents.get(agent.id) !== agent) return
+    if (agent.status !== 'idle') return
+    const nextTurn = agent.inbox?.nextTurn ?? []
+    const nextStep = agent.inbox?.nextStep ?? []
+    if (!nextTurn.length && !nextStep.length) return
+    if (typeof agent.wake === 'function') {
+      agent.wake()
+      return
+    }
+    if (typeof agent.followup !== 'function') return
+    const queued = nextTurn.length ? nextTurn.slice() : nextStep.slice()
+    const checkQueue = nextTurn.length ? () => agent.inbox.nextTurn : () => agent.inbox.nextStep
+    for (const item of queued) internalInboxIds.add(item.id)
+    try {
+      for (const item of queued) {
+        if (checkQueue().some(existing => existing.id === item.id)) agent.inbox.remove(item.id)
+      }
+      for (const item of queued) agent.followup(item)
+    } finally {
+      for (const item of queued) internalInboxIds.delete(item.id)
+    }
+  }
+
+  disposers.push(ctx.on('session/event', (_session, event) => {
+    if (event?.type === 'user/message' && event.data?.id) coalescedIds.delete(event.data.id)
+  }))
+
   const interruptForSteer = (agent, active, rawMessages, { alreadyClaimed = false } = {}) => {
     const list = (Array.isArray(rawMessages) ? rawMessages : [rawMessages]).filter(Boolean)
     if (!list.length || !agent || typeof agent.cancel !== 'function' || !agent.inbox || typeof agent.inbox.remove !== 'function') {
@@ -286,15 +337,7 @@ export function installContinuations(native, isRoute) {
         if (agent.status !== 'idle' || !agent.inbox?.nextTurn?.length) return
         const first = agent.inbox.nextTurn[0]
         if (!first || !seen.has(first.id)) return
-        if (agent.inbox.nextTurn.length === 1 && typeof agent.followup === 'function') {
-          internalInboxIds.add(first.id)
-          try {
-            agent.inbox.remove(first.id)
-            agent.followup(first)
-          } finally {
-            internalInboxIds.delete(first.id)
-          }
-        }
+        wakeIdleAgent(agent)
       })
     })
     pendingInterrupts.set(agent.id, entry)
@@ -349,6 +392,10 @@ export function installContinuations(native, isRoute) {
       if (native.isDeferredWaiting?.(agent.id)) {
         const detached = await native.detachDeferredForAgent?.(agent.id).catch(() => false)
         if (detached) return
+        if (native.closing || ctx.agents.get(agent.id) !== agent) return
+        if (native.active.get(agent.id) !== active) return
+        if (active.cleaned || active.finalized || active.settled || active.controller.signal.aborted) return
+        if (!agent.inbox?.nextStep?.some(item => item.id === message.id)) return
       }
       interruptForSteer(agent, active, [message])
       return
@@ -413,8 +460,8 @@ export function installContinuations(native, isRoute) {
   })
 
   disposers.push(ctx.on('subagent/end', info => {
-    const childId = info?.childId
-    const parentId = info?.parentId
+    const childId = info?.id ?? info?.childId
+    const parentId = info?.parentSessionId ?? info?.parentId
     if (!childId || !parentId) return
     native.scheduleAgentViewForSessionId?.(parentId)
     stopFollowing(childId)
@@ -585,7 +632,9 @@ export function installContinuations(native, isRoute) {
       const sawMore = await waitQuietBatch(ctx, native, agent, signal)
       signal.throwIfAborted()
       if (sawMore) {
-        const claimedIds = new Set(messages.map(msg => msg.id))
+        const held = messages.slice()
+        const claimedIds = new Set(held.map(msg => msg.id))
+        prependNextStep(agent, held)
         if (typeof agent.inbox?.prepend === 'function') {
           for (const msg of decision.messages) {
             if (msg?.source?.kind !== 'agent-instructions' || claimedIds.has(msg.id)) continue
@@ -594,30 +643,27 @@ export function installContinuations(native, isRoute) {
             try { agent.inbox.prepend('next-step', msg) } finally { internalInboxIds.delete(msg.id) }
           }
         }
-        const held = messages.slice()
         for (const msg of held) coalescedIds.add(msg.id)
         let stopStatus = () => {}
         let stopDisposed = () => {}
-        const releaseHeld = () => {
+        const stopListeners = () => {
           pendingCleanups.delete(releaseHeld)
           stopStatus()
           stopDisposed()
+        }
+        const releaseHeld = () => {
+          stopListeners()
           for (const msg of held) coalescedIds.delete(msg.id)
         }
         stopStatus = ctx.on('agent/status', ({ agent: target, status }) => {
           if (target !== agent || status !== 'idle') return
-          pendingCleanups.delete(releaseHeld)
-          stopStatus()
-          stopDisposed()
+          stopListeners()
           queueMicrotask(() => {
             if (native.closing || ctx.agents.get(agent.id) !== agent) {
               for (const msg of held) coalescedIds.delete(msg.id)
               return
             }
-            for (const msg of held) agent.followup(msg)
-            setTimeout(() => {
-              for (const msg of held) coalescedIds.delete(msg.id)
-            }, 10_000).unref?.()
+            wakeIdleAgent(agent)
           })
         })
         stopDisposed = ctx.on('agent/disposed', ({ agent: target }) => {

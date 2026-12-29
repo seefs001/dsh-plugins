@@ -200,10 +200,22 @@ function reconcileFinalStepUsage(turnUsage, emitted) {
   if (!turnUsage) return null
   if (!emitted || !tokenCount(emitted.totalTokens) || emitted.totalTokens <= 0) return turnUsage
   const remTotal = Math.max(0, turnUsage.totalTokens - emitted.totalTokens)
-  if (remTotal <= 0) return null
   const rawRemOut = Math.max(0, turnUsage.outputTokens - (emitted.outputTokens ?? 0))
-  const outputTokens = rawRemOut <= remTotal ? rawRemOut : (remTotal > 1 ? Math.floor(remTotal / 2) : remTotal)
-  const remPrompt = remTotal - outputTokens
+  const totalTokens = Math.max(remTotal, rawRemOut)
+  const hasCacheRead = turnUsage.cacheReadTokens !== undefined || (emitted.cacheReadTokens ?? 0) > 0
+  const hasCacheWrite = turnUsage.cacheWriteTokens !== undefined || (emitted.cacheWriteTokens ?? 0) > 0
+  if (totalTokens <= 0) {
+    return {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      ...(hasCacheRead ? { cacheReadTokens: 0 } : {}),
+      ...(hasCacheWrite ? { cacheWriteTokens: 0 } : {}),
+      ...(turnUsage.reasoningTokens !== undefined ? { reasoningTokens: 0 } : {}),
+    }
+  }
+  const outputTokens = rawRemOut
+  const remPrompt = totalTokens - outputTokens
   const wantIn = Math.max(0, turnUsage.inputTokens - (emitted.inputTokens ?? 0))
   const wantCR = Math.max(0, (turnUsage.cacheReadTokens ?? 0) - (emitted.cacheReadTokens ?? 0))
   const wantCW = Math.max(0, (turnUsage.cacheWriteTokens ?? 0) - (emitted.cacheWriteTokens ?? 0))
@@ -224,12 +236,10 @@ function reconcileFinalStepUsage(turnUsage, emitted) {
     cacheReadTokens = 0
     cacheWriteTokens = 0
   }
-  const hasCacheRead = turnUsage.cacheReadTokens !== undefined || (emitted.cacheReadTokens ?? 0) > 0
-  const hasCacheWrite = turnUsage.cacheWriteTokens !== undefined || (emitted.cacheWriteTokens ?? 0) > 0
   return {
     inputTokens,
     outputTokens,
-    totalTokens: remTotal,
+    totalTokens,
     ...(hasCacheRead ? { cacheReadTokens } : {}),
     ...(hasCacheWrite ? { cacheWriteTokens } : {}),
     ...(turnUsage.reasoningTokens !== undefined ? { reasoningTokens: Math.min(turnUsage.reasoningTokens, outputTokens) } : {}),

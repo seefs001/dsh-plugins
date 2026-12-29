@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { DOMAIN_SPEC } from './store.js'
+import { DOMAIN_SPEC, createChunkIndexLoader } from './store.js'
 import { Workbench } from './manager.js'
 import { NativeAcp } from './native.js'
 import { formatErrorMessage } from './activity.js'
@@ -30,8 +30,13 @@ async function body(req) {
 
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
+    const loader = createChunkIndexLoader()
     try {
-      return await ctx.storageDomain.open(DOMAIN_SPEC, { maxCachedRecords: 128 })
+      const domain = await ctx.storageDomain.open(DOMAIN_SPEC, {
+        maxCachedRecords: 128,
+        onRecordLoaded: loader.onRecordLoaded,
+      })
+      return { domain, chunkIndex: { index: loader.index, sessions: loader.sessions, providers: loader.providers } }
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(resolve => setTimeout(resolve, 250))
@@ -125,9 +130,9 @@ export async function apply(ctx, config = {}) {
     }
     if (!changeTimer && !immediateScheduled) changeTimer = setTimeout(flushChange, SSE_COALESCE_MS)
   }
-  const domain = await openDomain(ctx)
+  const { domain, chunkIndex } = await openDomain(ctx)
   const bridge = { native: null }
-  const manager = new Workbench({ domain, subprocess: ctx.subprocess, changed,
+  const manager = new Workbench({ domain, chunkIndex, subprocess: ctx.subprocess, changed,
     modelsChanged: providerId => bridge.native && ctx.emit('llm/models-updated', bridge.native.route(providerId)),
     log: message => ctx.logger.warn(message),
     autoApprove: (session, params) => bridge.native?.autoApprove(session, params) ?? null,

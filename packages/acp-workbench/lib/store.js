@@ -415,47 +415,89 @@ export const DOMAIN_SPEC = {
   },
 }
 
+function chunkSessionIdFromKey(key) {
+  if (typeof key !== 'string') return ''
+  const idx = key.lastIndexOf('_')
+  return idx > 0 ? key.slice(0, idx) : ''
+}
+
+export function createChunkIndexLoader() {
+  const index = new Map()
+  const sessions = new Map()
+  const providers = new Map()
+  return {
+    index,
+    sessions,
+    providers,
+    onRecordLoaded(table, key, value) {
+      if (!value) return
+      if (table === 'sessions') {
+        sessions.set(key, structuredClone(value))
+        return
+      }
+      if (table === 'providers') {
+        providers.set(key, structuredClone(value))
+        return
+      }
+      if (table !== 'chunks') return
+      const sessionId = typeof value.sessionId === 'string' && value.sessionId
+        ? value.sessionId
+        : chunkSessionIdFromKey(key)
+      index.set(key, {
+        sessionId,
+        bytes: chunkStoredBytes(value),
+        lastSeq: chunkLastSeq(value),
+        updatedAt: Date.now(),
+      })
+    },
+  }
+}
+
 export class WorkbenchStore {
-  constructor(domain, onError, onProviderChange = null) {
+  constructor(domain, onError, onProviderChange = null, initialChunkIndex = null) {
     this.domain = domain
     this.onError = onError
     this.onProviderChange = typeof onProviderChange === 'function' ? onProviderChange : null
-    this.sessions = new Map([...domain.table('sessions').entries()].map(([key, value]) => [key, structuredClone(value)]))
-    this.providers = new Map([...domain.table('providers').entries()].map(([key, value]) => [key, structuredClone(value)]))
+    const preloaded = initialChunkIndex instanceof Map
+      ? { index: initialChunkIndex, sessions: null, providers: null }
+      : (initialChunkIndex && typeof initialChunkIndex === 'object' ? initialChunkIndex : null)
+    const sessionsTable = domain.table('sessions')
+    const providersTable = domain.table('providers')
+    const chunksTable = domain.table('chunks')
+    const canUsePreloaded = (map, table) => map instanceof Map && (typeof table.size !== 'number' || map.size === table.size)
+    this.sessions = canUsePreloaded(preloaded?.sessions, sessionsTable)
+      ? preloaded.sessions
+      : new Map([...sessionsTable.entries()].map(([key, value]) => [key, structuredClone(value)]))
+    this.providers = canUsePreloaded(preloaded?.providers, providersTable)
+      ? preloaded.providers
+      : new Map([...providersTable.entries()].map(([key, value]) => [key, structuredClone(value)]))
     this.nativeBySession = new Map()
     this.nativeByRoot = new Map()
     this.dirty = new Map()
     this.dirtySessions = new Set()
     this.chunks = new Map()
-    this.chunkBytes = new Map()
+    const hasPreloadedChunks = canUsePreloaded(preloaded?.index, chunksTable)
+    this.chunkIndex = hasPreloadedChunks ? preloaded.index : new Map()
     this.tail = Promise.resolve()
     this.failure = null
     for (const session of this.sessions.values()) this.indexNativeSession(session)
-    let needsFullScan = false
-    for (const session of this.sessions.values()) {
-      if (!Number.isInteger(session.eventSeq) || session.eventSeq < 0) {
-        needsFullScan = true
-        break
+    if (!hasPreloadedChunks) {
+      for (const [key, chunk] of chunksTable.entries()) {
+        if (!chunk) continue
+        const sessionId = typeof chunk.sessionId === 'string' && chunk.sessionId
+          ? chunk.sessionId
+          : chunkSessionIdFromKey(key)
+        this.chunkIndex.set(key, {
+          sessionId,
+          bytes: chunkStoredBytes(chunk),
+          lastSeq: chunkLastSeq(chunk),
+          updatedAt: Date.now(),
+        })
       }
     }
-    const chunksTable = domain.table('chunks')
-    if (needsFullScan) {
-      for (const [, chunk] of chunksTable.entries()) {
-        const session = this.sessions.get(chunk.sessionId)
-        if (session) session.eventSeq = Math.max(session.eventSeq ?? 0, chunkLastSeq(chunk))
-      }
-    } else {
-      for (const session of this.sessions.values()) {
-        let index = Math.floor(Math.max(0, (session.eventSeq ?? 0) - 1) / CHUNK_SIZE)
-        for (let probe = 0; probe < 8; probe++) {
-          const chunk = chunksTable.get(`${session.id}_${index}`)
-          if (!chunk) break
-          const lastSeq = chunkLastSeq(chunk)
-          if (lastSeq > (session.eventSeq ?? 0)) session.eventSeq = lastSeq
-          if (lastSeq < (index + 1) * CHUNK_SIZE && !chunksTable.get(`${session.id}_${index + 1}`)) break
-          index += 1
-        }
-      }
+    for (const meta of this.chunkIndex.values()) {
+      const session = this.sessions.get(meta.sessionId)
+      if (session) session.eventSeq = Math.max(session.eventSeq ?? 0, meta.lastSeq ?? 0)
     }
   }
 
@@ -627,7 +669,12 @@ export class WorkbenchStore {
       try {
         for (const [key, chunk, bytes] of chunks) {
           await this.domain.table('chunks').put(key, chunk)
-          this.chunkBytes.set(key, bytes)
+          this.chunkIndex.set(key, {
+            sessionId: chunk.sessionId,
+            bytes,
+            lastSeq: chunk.lastSeq ?? 0,
+            updatedAt: Date.now(),
+          })
         }
         for (const session of sessions) {
           await this.domain.table('sessions').put(session.id, session)
@@ -677,7 +724,7 @@ export class WorkbenchStore {
     for (const key of keys) {
       this.dirty.delete(key)
       this.chunks.delete(key)
-      this.chunkBytes.delete(key)
+      this.chunkIndex.delete(key)
     }
     const table = this.domain.table('chunks')
     await this.enqueue(async () => {
@@ -691,12 +738,26 @@ export class WorkbenchStore {
   }
 
   async deleteSessionChunks(sessionId) {
+    const prefix = `${sessionId}_`
     const table = this.domain.table('chunks')
-    const keys = []
-    for (const [key, chunk] of table.entries()) {
-      if (chunk?.sessionId === sessionId) keys.push(key)
+    const keySet = new Set()
+    if (typeof table.keys === 'function') {
+      for (const key of table.keys()) {
+        if (typeof key === 'string' && key.startsWith(prefix) && chunkSessionIdFromKey(key) === sessionId) {
+          keySet.add(key)
+        }
+      }
     }
-    return this.deleteChunkKeys(keys)
+    for (const [key, meta] of this.chunkIndex.entries()) {
+      if (meta?.sessionId === sessionId) keySet.add(key)
+    }
+    for (const [key, chunk] of this.chunks.entries()) {
+      if (chunk?.sessionId === sessionId) keySet.add(key)
+    }
+    for (const [key, chunk] of this.dirty.entries()) {
+      if (chunk?.sessionId === sessionId) keySet.add(key)
+    }
+    return this.deleteChunkKeys([...keySet])
   }
 
   async pruneChunks({
@@ -709,22 +770,16 @@ export class WorkbenchStore {
     if (maxAgeDays <= 0 && archivedMaxAgeDays <= 0 && maxTotalBytes <= 0) {
       return { deletedChunks: 0, deletedSessions: 0, freedBytes: 0 }
     }
-    const table = this.domain.table('chunks')
     const groups = new Map()
-    for (const [key, chunk] of table.entries()) {
-      const sessionId = chunk?.sessionId ?? ''
+    for (const [key, meta] of this.chunkIndex.entries()) {
+      const sessionId = meta?.sessionId ?? ''
       let group = groups.get(sessionId)
       if (!group) {
         group = { sessionId, keys: [], bytes: 0 }
         groups.set(sessionId, group)
       }
       group.keys.push(key)
-      let bytes = this.chunkBytes.get(key)
-      if (bytes === undefined) {
-        bytes = chunkStoredBytes(chunk)
-        this.chunkBytes.set(key, bytes)
-      }
-      group.bytes += bytes
+      group.bytes += meta?.bytes ?? 0
     }
     const keysToDelete = []
     let deletedSessions = 0
@@ -775,10 +830,19 @@ export class WorkbenchStore {
     if (!ids.length) return { deletedSessions: 0, deletedChunks: 0 }
     const idSet = new Set(ids)
     const chunkKeySet = new Set()
-    for (const [key, chunk] of this.domain.table('chunks').entries()) {
-      if (idSet.has(chunk?.sessionId)) chunkKeySet.add(key)
+    const chunksTable = this.domain.table('chunks')
+    if (typeof chunksTable.keys === 'function') {
+      for (const key of chunksTable.keys()) {
+        if (typeof key === 'string' && idSet.has(chunkSessionIdFromKey(key))) chunkKeySet.add(key)
+      }
+    }
+    for (const [key, meta] of this.chunkIndex.entries()) {
+      if (idSet.has(meta?.sessionId)) chunkKeySet.add(key)
     }
     for (const [key, chunk] of this.chunks.entries()) {
+      if (idSet.has(chunk?.sessionId)) chunkKeySet.add(key)
+    }
+    for (const [key, chunk] of this.dirty.entries()) {
       if (idSet.has(chunk?.sessionId)) chunkKeySet.add(key)
     }
     const deletedChunks = await this.deleteChunkKeys([...chunkKeySet])

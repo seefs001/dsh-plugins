@@ -248,7 +248,8 @@ window.__ModuleLoader__.load({
         React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
         const onCopy = React.useCallback(() => {
           if (!text || typeof writeClipboard !== 'function') return
-          void Promise.resolve(writeClipboard(text)).then(() => {
+          void Promise.resolve(writeClipboard(text)).then(ok => {
+            if (!ok) return
             setCopied(true)
             if (timerRef.current) clearTimeout(timerRef.current)
             timerRef.current = setTimeout(() => setCopied(false), 1800)

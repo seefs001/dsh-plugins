@@ -406,9 +406,42 @@ const STALE_TOOL_GRACE_MS = 200
 const EXECUTOR_BRIDGE = Symbol.for('dsh-acp-workbench:executor-bridge')
 const EXECUTE_HOOK = Symbol.for('dsh-acp-workbench:execute-hook')
 const ACTIVE_RUN = new Set(['preparing', 'running', 'waiting', 'canceling'])
+const ACP_FORWARDED_RUNTIME_CONTEXT_SECTIONS = new Set([
+  'subagent:identity',
+  'subagent:delegation',
+  'workspace-manager:attached-projects',
+  'session-environment:other-directories',
+  'github-panel:repo',
+  'timeline:state',
+  'timeline:maintenance',
+])
+const RUNTIME_CONTEXT_STATE_PREFIX = 'dsh/context:'
+const ZERO_STEP_USAGE = Object.freeze({
+  inputTokens: 0,
+  outputTokens: 0,
+  totalTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+})
 const timestamp = () => new Date().toISOString()
 const isRoute = value => typeof value === 'string' && value.startsWith(ACP_ROUTE_PREFIX)
 const checkpointOf = message => message.source?.replayState?.response?.acp
+
+async function awaitWithAbort(promise, signal) {
+  if (!promise || signal?.aborted) return
+  let onAbort
+  try {
+    await Promise.race([
+      Promise.resolve(promise).catch(() => {}),
+      new Promise(resolve => {
+        onAbort = () => resolve()
+        signal?.addEventListener?.('abort', onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (onAbort) signal?.removeEventListener?.('abort', onAbort)
+  }
+}
 
 function preparingToolName(tool, terminal, options) {
   if (mcpIdentity(tool ?? {}, options)) return mapToolCall(tool, terminal, options).name
@@ -445,7 +478,7 @@ function tally(run, update, tools) {
 }
 
 const NOWLEDGE_BUNDLE_PREFIX = 'Nowledge Mem Context Bundle for this DSH session.'
-const SKILL_CATALOG_REMINDER_RE = /<system-reminder>[\s\S]*?<available_skills>[\s\S]*?call the `skill` tool[\s\S]*?<\/system-reminder>/gu
+const SYSTEM_REMINDER_FRAME_RE = /<system-reminder>(?:(?!<\/system-reminder>)[\s\S])*?<\/system-reminder>/gu
 const AGENT_INSTRUCTION_HEADER_RE = /^(?:Instructions from|Additional instructions from|Updated instructions from|Instructions removed):\s*(.+)$/gmu
 const MAX_CONTEXT_ITEMS = 32
 const MAX_EMBEDDED_RESOURCE_BYTES = 256 * 1024
@@ -840,7 +873,9 @@ function sanitizeAcpTextDetailed(text, policy) {
   const events = []
   let current = text
   if (current.includes('<available_skills>')) {
-    const stripped = current.replace(SKILL_CATALOG_REMINDER_RE, '').trim()
+    const stripped = current.replace(SYSTEM_REMINDER_FRAME_RE, frame => (
+      frame.includes('<available_skills>') && frame.includes('call the `skill` tool') ? '' : frame
+    )).trim()
     if (stripped.length !== current.length) {
       events.push({
         kind: 'skill-catalog',
@@ -927,20 +962,38 @@ function sanitizeAcpText(text, policy) {
   return sanitizeAcpTextDetailed(text, policy).text
 }
 
+function sliceHeadSafe(text, maxChars) {
+  if (maxChars <= 0) return ''
+  if (maxChars >= text.length) return text
+  let end = maxChars
+  const last = text.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1
+  return end > 0 ? text.slice(0, end) : ''
+}
+
+function sliceTailSafe(text, maxChars) {
+  if (maxChars <= 0) return ''
+  if (maxChars >= text.length) return text
+  let start = text.length - maxChars
+  const first = text.charCodeAt(start)
+  if (first >= 0xdc00 && first <= 0xdfff) start += 1
+  return start < text.length ? text.slice(start) : ''
+}
+
 function truncateHeadTail(text, maxChars, headRatio = 0.5, reason = 'omitted') {
   if (typeof text !== 'string' || maxChars <= 0) return ''
   if (text.length <= maxChars) return text
   const makeMarker = count => `\n[… ${count} chars ${reason} …]\n`
   let marker = makeMarker(Math.max(1, text.length - maxChars))
-  if (marker.length >= maxChars) return text.slice(0, maxChars)
+  if (marker.length >= maxChars) return sliceHeadSafe(text, maxChars)
   let keep = maxChars - marker.length
   marker = makeMarker(Math.max(1, text.length - keep))
-  if (marker.length >= maxChars) return text.slice(0, maxChars)
+  if (marker.length >= maxChars) return sliceHeadSafe(text, maxChars)
   keep = maxChars - marker.length
   const headChars = Math.floor(keep * headRatio)
   const tailChars = keep - headChars
-  const head = headChars > 0 ? text.slice(0, headChars) : ''
-  const tail = tailChars > 0 ? text.slice(text.length - tailChars) : ''
+  const head = sliceHeadSafe(text, headChars)
+  const tail = sliceTailSafe(text, tailChars)
   return `${head}${marker}${tail}`
 }
 
@@ -1102,7 +1155,8 @@ function messageText(message, policy, adapter) {
       if (message.role === 'user' && message.source?.kind === 'agent-instructions') {
         rawText = compactAgentInstructionsDetailed(rawText, adapter).text
       }
-      const text = message.role === 'user' ? sanitizeAcpText(rawText, policy) : rawText
+      const userKind = message.source?.kind ?? 'user'
+      const text = message.role === 'user' && userKind !== 'user' ? sanitizeAcpText(rawText, policy) : rawText
       return text ? [text] : []
     }
     if (block.type === 'file') return [`[File: ${block.attachment.name}]`]
@@ -1818,8 +1872,7 @@ class AcpTurn {
         signal.removeEventListener('abort', cancel)
         options.signal?.removeEventListener('abort', abort)
       }
-      const pendingShutdown = this.native.manager.runtimes.get(this.session.id)?.shutdown
-      if (pendingShutdown) await pendingShutdown
+      await this.native.settleRuntimeBeforeUse(this.session, signal, { allowDisconnect: true })
       signal.throwIfAborted()
       const policy = this.native.contextPolicyFor(this.provider)
       if (!this.native.manager.runtimes.has(this.session.id)) {
@@ -1860,12 +1913,9 @@ class AcpTurn {
         connectSystemSections: this.session.connectSystemSections,
         hostBridgePromptApplied: Boolean(this.session.hostBridgePromptApplied),
         hostBridgePromptChars: this.session.hostBridgePromptChars ?? 0,
-        hostToolsState: this.native.hostToolsStateFor(this.session, this.runtime?.adapter),
+        hostToolsState: this.native.hostToolsStateFor(this.session, this.adapterForSession()),
       })
       signal.throwIfAborted()
-      this.session.native.lastMessageId = input.lastMessageId
-      if (input.deliveredSystemSections) this.session.deliveredSystemSections = input.deliveredSystemSections
-      if (input.deliveredHostStates) this.session.deliveredHostStates = input.deliveredHostStates
       this.run.handoff = input.handoff
       this.run.context = input.context
       this.run.state = 'running'
@@ -1880,7 +1930,11 @@ class AcpTurn {
       const runtime = this.native.manager.runtimes.get(this.session.id)
       const completion = runtime?.completion
       if (!completion) throw new Error('External prompt did not establish a completion handle')
+      this.session.native.lastMessageId = input.lastMessageId
+      if (input.deliveredSystemSections) this.session.deliveredSystemSections = input.deliveredSystemSections
+      if (input.deliveredHostStates) this.session.deliveredHostStates = input.deliveredHostStates
       this.started = true
+      await this.native.manager.store.saveSession(this.session).catch(() => {})
       this.readyDeferred.resolve(true)
       void completion.then(
         completed => { this.result = completed; this.settled = true; this.wake() },
@@ -2411,7 +2465,7 @@ class AcpTurn {
 
       if (pendingCalls.length > 0) {
         const stepUsage = this.consumePendingStepUsage()
-        if (stepUsage) yield { type: 'usage', usage: stepUsage }
+        yield { type: 'usage', usage: stepUsage ?? { ...ZERO_STEP_USAGE } }
         yield { type: 'finish', reason: { kind: 'stop' }, replayState: { response: { acp: this.acpCheckpoint() } } }
         return
       }
@@ -2427,7 +2481,7 @@ class AcpTurn {
         const turnUsage = this.recordTurnUsage()
         const emittedUsage = turnUsage
           ? reconcileFinalStepUsage(turnUsage, this.emittedUsage)
-          : this.consumePendingStepUsage()
+          : (this.consumePendingStepUsage() ?? (this.hasEmittedStepUsage ? { ...ZERO_STEP_USAGE } : null))
         await this.failTurn(inlineFailure)
         if (emittedUsage) yield { type: 'usage', usage: turnUsage ? { ...emittedUsage, outputTokensScope: 'turn' } : emittedUsage }
         yield {
@@ -2446,7 +2500,7 @@ class AcpTurn {
       const turnUsage = this.recordTurnUsage()
       const emittedUsage = turnUsage
         ? reconcileFinalStepUsage(turnUsage, this.emittedUsage)
-        : this.consumePendingStepUsage()
+        : (this.consumePendingStepUsage() ?? (this.hasEmittedStepUsage ? { ...ZERO_STEP_USAGE } : null))
       await this.finalizeTurn()
       if (emittedUsage) yield { type: 'usage', usage: turnUsage ? { ...emittedUsage, outputTokensScope: 'turn' } : emittedUsage }
       const reason = this.result.stopReason === 'cancelled'
@@ -2506,11 +2560,30 @@ export class NativeAcp {
   }
 
   hasPriorDshFsSnapshot(session) {
-    if (!session || typeof session.snapshotEvents !== 'function') return false
+    if (!session) return false
     try {
+      if (Array.isArray(session.surface?.nodes) && typeof session.eventAt === 'function') {
+        for (const seq of session.surface.nodes) {
+          const event = session.eventAt(seq)
+          if (event?.type === 'user/message' && event.data?.source?.kind === 'dsh-fs') return true
+        }
+        return false
+      }
+      if (typeof session.snapshotEvents !== 'function') return false
       const events = session.snapshotEvents(0)
       if (!Array.isArray(events)) return false
-      return events.some(event => event?.type === 'user/message' && event.data?.source?.kind === 'dsh-fs')
+      let start = 0
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        if (events[i]?.type === 'compaction/summary') {
+          start = i + 1
+          break
+        }
+      }
+      for (let i = start; i < events.length; i += 1) {
+        const event = events[i]
+        if (event?.type === 'user/message' && event.data?.source?.kind === 'dsh-fs') return true
+      }
+      return false
     } catch {
       return false
     }
@@ -2534,7 +2607,6 @@ export class NativeAcp {
       mainRepoRoot,
       includeCodemodeNote: false,
     })
-    this.markDshFsInjected(agent.id)
     return {
       id: randomUUID(),
       role: 'user',
@@ -2818,10 +2890,13 @@ export class NativeAcp {
     if (!runtime || runtime.closing || !runtime.turnId || runtime.canceling) return false
     const policy = this.contextPolicyFor(active.provider)
     const prompt = []
+    const steerKind = message?.source?.kind ?? 'user'
     for (const block of message?.content ?? []) {
       signal?.throwIfAborted()
       if (block.type === 'text') {
-        const sanitized = block.text ? sanitizeAcpTextDetailed(block.text, policy) : { text: '' }
+        const sanitized = block.text
+          ? (steerKind === 'user' ? { text: block.text } : sanitizeAcpTextDetailed(block.text, policy))
+          : { text: '' }
         if (sanitized.text) prompt.push({ type: 'text', text: sanitized.text })
       } else if (block.type === 'image') {
         if (!session.capabilities?.promptCapabilities?.image) throw new Error('This ACP provider does not advertise image input')
@@ -3292,7 +3367,14 @@ export class NativeAcp {
         this.scheduleAgentViewForSessionId(dshSession.id)
         return
       }
+      if (event.type === 'compaction/summary') {
+        this.dshFsInjectedSessions.delete(dshSession.id)
+        return
+      }
       if (event.type === 'user/message') {
+        if (event.data?.source?.kind === 'dsh-fs') {
+          this.markDshFsInjected(dshSession.id)
+        }
         const current = this.active.get(dshSession.id)
         if (current && current.steeredMessageIds?.has(event.data.id)) {
           this.noteSteeredMessageLogged(current.session, event.data.id)
@@ -3997,6 +4079,32 @@ export class NativeAcp {
     return this.snapshot(dshSessionId)
   }
 
+  async settleRuntimeBeforeUse(session, signal, { allowDisconnect = false } = {}) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      signal?.throwIfAborted()
+      const runtime = this.manager.runtimes.get(session.id)
+      if (!runtime) return
+      if (runtime.shutdown) {
+        await awaitWithAbort(runtime.shutdown, signal)
+        continue
+      }
+      if (session.state === 'starting' && runtime.connectReady) {
+        await awaitWithAbort(runtime.connectReady, signal)
+        continue
+      }
+      if ((session.state === 'canceling' || runtime.canceling) && runtime.completion) {
+        await awaitWithAbort(runtime.completion, signal)
+        continue
+      }
+      if (session.state === 'idle' && !runtime.closing && !runtime.turnId) return
+      if (allowDisconnect && (session.state === 'canceling' || runtime.canceling || runtime.closing || session.state === 'error' || session.state === 'disconnected')) {
+        await this.manager.disconnect(session, 'stale-runtime-reconcile').catch(error => this.manager.log?.(error.message))
+        continue
+      }
+      return
+    }
+  }
+
   async maintainConnection(sessionId, { configuration, externalId, adoption, fork, route: expectedRoute } = {}) {
     const bindingId = configuration?.sessionId ?? externalId
     const releaseLease = configuration && bindingId && this.manager.runtimes?.has(bindingId)
@@ -4025,8 +4133,7 @@ export class NativeAcp {
           const cancel = () => { void this.manager.disconnect(session, 'native-maintenance-canceled').catch(error => this.manager.log?.(error.message)) }
           signal.addEventListener('abort', cancel, { once: true })
           try {
-            const pendingShutdown = this.manager.runtimes.get(session.id)?.shutdown
-            if (pendingShutdown) await pendingShutdown
+            await this.settleRuntimeBeforeUse(session, signal)
             signal.throwIfAborted()
             if (configuration) {
               const configured = !configuration.action && typeof this.manager.configure === 'function'
@@ -4048,7 +4155,7 @@ export class NativeAcp {
             signal.throwIfAborted()
           } finally {
             signal.removeEventListener('abort', cancel)
-            if (signal.aborted) await this.manager.disconnect(session, 'native-maintenance-canceled')
+            if (signal.aborted) await this.manager.disconnect(session, 'native-maintenance-canceled').catch(() => {})
           }
         })
         return configuration ? result : this.snapshot(sessionId)
@@ -4432,6 +4539,22 @@ export class NativeAcp {
     }
     for (const entry of meta.suppressed ?? []) pushItem(entry)
 
+    let latestRuntimeSections = null
+    for (const message of messages) {
+      if (message.role === 'user' && message.source?.kind === 'runtime-context' && Array.isArray(message.source.sections)) {
+        latestRuntimeSections = message.source.sections
+      }
+    }
+    const activeRuntimeStates = new Map()
+    if (Array.isArray(latestRuntimeSections)) {
+      for (const section of latestRuntimeSections) {
+        if (!section || typeof section.name !== 'string' || !ACP_FORWARDED_RUNTIME_CONTEXT_SECTIONS.has(section.name)) continue
+        const text = typeof section.text === 'string' ? section.text.trim() : ''
+        if (!text) continue
+        activeRuntimeStates.set(`${RUNTIME_CONTEXT_STATE_PREFIX}${section.name}`, { name: section.name, text })
+      }
+    }
+
     const pending = []
     for (const message of slice) {
       if (message.role === 'developer') {
@@ -4442,7 +4565,24 @@ export class NativeAcp {
       if (message.role === 'user') {
         const kind = message.source?.kind
         const form = message.source?.form
-        if (kind === 'runtime-context' || kind === 'skill-catalog' || form === 'catalog') {
+        if (kind === 'runtime-context') {
+          if (Array.isArray(message.source?.sections)) {
+            let droppedChars = 0
+            for (const section of message.source.sections) {
+              if (!section || typeof section.name !== 'string') continue
+              if (ACP_FORWARDED_RUNTIME_CONTEXT_SECTIONS.has(section.name)) continue
+              if (typeof section.text === 'string') droppedChars += section.text.length
+            }
+            if (droppedChars > 0) {
+              pushItem({ kind: 'runtime-context', action: 'dropped', reason: 'host-only', chars: droppedChars })
+            }
+          } else {
+            const label = contextLabelOf(message)
+            pushItem({ kind: 'runtime-context', ...(label ? { label } : {}), action: 'dropped', reason: 'host-only', chars: messageTextChars(message) })
+          }
+          continue
+        }
+        if (kind === 'skill-catalog' || form === 'catalog') {
           const label = contextLabelOf(message)
           pushItem({ kind: kind || 'catalog', ...(label ? { label } : {}), action: 'dropped', reason: 'host-only', chars: messageTextChars(message) })
           continue
@@ -4499,7 +4639,9 @@ export class NativeAcp {
             if (dedup.event) inlineEvents.push(dedup.event)
             rawText = dedup.text
           }
-          const sanitized = rawText ? sanitizeAcpTextDetailed(rawText, policy) : { text: '', events: [] }
+          const sanitized = rawText
+            ? (kind === 'user' ? { text: rawText, events: [] } : sanitizeAcpTextDetailed(rawText, policy))
+            : { text: '', events: [] }
           if (sanitized.events.length) inlineEvents.push(...sanitized.events)
           if (sanitized.text) {
             sentChars += sanitized.text.length
@@ -4588,7 +4730,9 @@ export class NativeAcp {
             if (prevKind === 'agent-instructions') {
               rawText = compactAgentInstructionsDetailed(rawText, adapter).text
             }
-            const sanitized = rawText ? sanitizeAcpTextDetailed(rawText, policy) : { text: '', events: [] }
+            const sanitized = rawText
+              ? (prevKind === 'user' ? { text: rawText, events: [] } : sanitizeAcpTextDetailed(rawText, policy))
+              : { text: '', events: [] }
             if (sanitized.text) {
               const outBlock = { type: 'text', text: sanitized.text }
               const entry = { block: outBlock, isInjected: false, kind: 'retry', itemRef: null, trimmed: false }
@@ -4710,7 +4854,6 @@ export class NativeAcp {
         if (trimmedRule.text) {
           chosenChunks.push(trimmedRule.text)
           remaining -= chunkSep + trimmedRule.text.length
-          applyDeliveredEntry(nextDelivered, entry)
           pushItem({
             kind: 'system-prompt',
             ...(entry.label ? { label: entry.label } : {}),
@@ -4740,15 +4883,17 @@ export class NativeAcp {
       ? { ...session.deliveredHostStates }
       : {}
     const nextHostStates = { ...prevHostStates }
-    let hostStateBlock = ''
+    const hostStateBlocks = []
+    const hostStateSep = (currentTextChars > 0 || systemBlock) ? 2 : 0
+    let remainingHostBudget = Math.max(0, MAX_HANDOFF - currentTextChars - systemOverhead - hostStateSep)
     const rawHostTools = typeof meta.hostToolsState === 'string' ? meta.hostToolsState.trim() : ''
     const hostToolsHash = rawHostTools ? sha256(rawHostTools) : ''
     const prevHostToolsHash = typeof prevHostStates['dsh/host-tools'] === 'string' ? prevHostStates['dsh/host-tools'] : ''
-    const hostStateSep = (currentTextChars > 0 || systemBlock) ? 2 : 0
-    const hostStateBudget = Math.max(0, MAX_HANDOFF - currentTextChars - systemOverhead - hostStateSep)
     if (hostToolsHash && hostToolsHash !== prevHostToolsHash) {
-      if (rawHostTools.length <= hostStateBudget) {
-        hostStateBlock = rawHostTools
+      const blockSep = hostStateBlocks.length > 0 ? 2 : 0
+      if (blockSep + rawHostTools.length <= remainingHostBudget) {
+        hostStateBlocks.push(rawHostTools)
+        remainingHostBudget -= blockSep + rawHostTools.length
         nextHostStates['dsh/host-tools'] = hostToolsHash
         pushItem({
           kind: 'host-bridge',
@@ -4769,8 +4914,10 @@ export class NativeAcp {
       }
     } else if (!hostToolsHash && prevHostToolsHash) {
       const clearedText = '<dsh-state source="dsh/host-tools" cleared="true"></dsh-state>'
-      if (clearedText.length <= hostStateBudget) {
-        hostStateBlock = clearedText
+      const blockSep = hostStateBlocks.length > 0 ? 2 : 0
+      if (blockSep + clearedText.length <= remainingHostBudget) {
+        hostStateBlocks.push(clearedText)
+        remainingHostBudget -= blockSep + clearedText.length
         delete nextHostStates['dsh/host-tools']
         pushItem({
           kind: 'host-bridge',
@@ -4781,6 +4928,54 @@ export class NativeAcp {
         })
       }
     }
+    if (latestRuntimeSections !== null) {
+      for (const [stateKey, { name, text }] of activeRuntimeStates) {
+        const stateText = `<dsh-state source="${escapeXmlAttr(stateKey)}">\n${escapeXmlText(text)}\n</dsh-state>`
+        const stateHash = sha256(stateText)
+        const prevHash = typeof prevHostStates[stateKey] === 'string' ? prevHostStates[stateKey] : ''
+        if (stateHash === prevHash) continue
+        const blockSep = hostStateBlocks.length > 0 ? 2 : 0
+        if (blockSep + stateText.length <= remainingHostBudget) {
+          hostStateBlocks.push(stateText)
+          remainingHostBudget -= blockSep + stateText.length
+          nextHostStates[stateKey] = stateHash
+          pushItem({
+            kind: 'runtime-context',
+            label: name,
+            action: 'sent',
+            reason: prevHash ? 'delta' : 'handoff',
+            chars: stateText.length,
+          })
+        } else {
+          pushItem({
+            kind: 'runtime-context',
+            label: name,
+            action: 'dropped',
+            reason: 'budget-trim',
+            beforeChars: stateText.length,
+            chars: 0,
+          })
+        }
+      }
+      for (const prevKey of Object.keys(prevHostStates)) {
+        if (!prevKey.startsWith(RUNTIME_CONTEXT_STATE_PREFIX) || activeRuntimeStates.has(prevKey)) continue
+        const clearedText = `<dsh-state source="${escapeXmlAttr(prevKey)}" cleared="true"></dsh-state>`
+        const blockSep = hostStateBlocks.length > 0 ? 2 : 0
+        if (blockSep + clearedText.length <= remainingHostBudget) {
+          hostStateBlocks.push(clearedText)
+          remainingHostBudget -= blockSep + clearedText.length
+          delete nextHostStates[prevKey]
+          pushItem({
+            kind: 'runtime-context',
+            label: prevKey.slice(RUNTIME_CONTEXT_STATE_PREFIX.length),
+            action: 'sent',
+            reason: 'delta',
+            chars: clearedText.length,
+          })
+        }
+      }
+    }
+    const hostStateBlock = hostStateBlocks.join('\n\n')
     const hasHostStateTracking = Boolean(session.deliveredHostStates) || Object.keys(nextHostStates).length > 0
     const hostStateOverhead = hostStateBlock ? hostStateBlock.length + hostStateSep : 0
     const historySep = (currentTextChars > 0 || systemBlock || hostStateBlock) ? 2 : 0

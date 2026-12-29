@@ -482,6 +482,7 @@ function notificationNotifyMode(method, params, replaying) {
 export class Workbench {
   constructor({
     domain,
+    chunkIndex,
     subprocess,
     changed,
     modelsChanged,
@@ -547,7 +548,7 @@ export class Workbench {
       this.changed()
     }, (id, provider) => {
       void this.scheduleProviderProjection(id, provider)
-    })
+    }, chunkIndex)
   }
 
   shouldProjectDshFs() {
@@ -1795,6 +1796,7 @@ export class Workbench {
     const preAdapter = resolveAdapter({ providerId: provider.id, command: provider.command })
     const runtime = { generation: randomUUID(), connection: null, interactions: new Map(), closing: false, closeReason: null, replaying: !!session.remoteId, turnId: null, adapter: null, retryStatus: null, retryPollTimer: null, retryPollBusy: false, agyLogPath: null, agyLogOffset: 0, agyLogRemainder: '', agySubagentLaunches: [], agySubagentParents: new Map(), detachedWakeup: null }
     runtime.spawnReady = new Promise(resolve => { runtime.releaseSpawn = resolve })
+    runtime.connectReady = new Promise(resolve => { runtime.releaseConnect = resolve })
     this.runtimes.set(session.id, runtime)
     session.lastError = null
     const probeStartedAt = performance.now()
@@ -2049,6 +2051,8 @@ export class Workbench {
       runtime.releaseSpawn()
       await this.failed(session, runtime, error)
       throw error
+    } finally {
+      runtime.releaseConnect()
     }
   }
 
@@ -2223,8 +2227,12 @@ export class Workbench {
     const urlInfo = kind === 'url' ? urlElicitation(params) : null
     runtime.interactions.set(id, { public: interaction, fields, urlInfo, wireId, resolve })
     interaction.requestSeq = this.record(session, 'interaction', interaction).seq
-    try { this.onInteractionOpen?.({ id, session, interaction }) } catch {}
-    await this.transition(session, 'waiting')
+    if (this.isCurrent(session, runtime) && !runtime.canceling && runtime.interactions.has(id)) {
+      await this.transition(session, 'waiting')
+    }
+    if (this.isCurrent(session, runtime) && !runtime.canceling && runtime.interactions.has(id)) {
+      try { this.onInteractionOpen?.({ id, session, interaction }) } catch {}
+    }
     return answer
   }
 
@@ -2318,7 +2326,7 @@ export class Workbench {
     if (!map || map.size <= MAX_BACKGROUND_TASKS) return
     for (const [key, entry] of map) {
       if (map.size <= MAX_BACKGROUND_TASKS) break
-      if (entry.status !== 'running') map.delete(key)
+      if (entry.status !== 'running' && entry.status !== 'stopping') map.delete(key)
     }
   }
 
@@ -2567,7 +2575,7 @@ export class Workbench {
         this.trimBackgroundTasks(runtime)
         this.changed(session.id, undefined, { immediate: true })
         if (session.state === 'idle') this.scheduleIdleReap(session)
-      } else if (next === 'running') {
+      } else if (next === 'running' && entry.status !== 'completed' && entry.status !== 'failed' && entry.status !== 'cancelled' && entry.status !== 'stopping') {
         entry.status = 'running'
         this.notifyStream(session.id, 1_000)
       }
@@ -2830,14 +2838,33 @@ export class Workbench {
       return { stopped: true, method: 'reconnect' }
     }
     if (entry.asyncTaskId && entry.canStop && (mode === 'auto' || mode === 'rpc')) {
+      const prevStatus = entry.status
       entry.status = 'stopping'
       entry.lastActivityAt = Date.now()
       this.changed(session.id, undefined, { immediate: true })
-      const res = await runtime.connection.request('_session/async_task/stop', {
-        sessionId: session.remoteId,
-        asyncTaskId: entry.asyncTaskId,
-      }, 15_000)
+      let res
+      try {
+        res = await runtime.connection.request('_session/async_task/stop', {
+          sessionId: session.remoteId,
+          asyncTaskId: entry.asyncTaskId,
+        }, 15_000)
+      } catch (error) {
+        if (this.isCurrent(session, runtime)) {
+          if (entry.status === 'stopping') {
+            entry.status = prevStatus === 'running' || prevStatus === 'stopping' ? 'running' : prevStatus
+            entry.lastActivityAt = Date.now()
+            this.changed(session.id, undefined, { immediate: true })
+          } else if (session.state === 'idle') {
+            this.scheduleIdleReap(session)
+          }
+        }
+        throw error
+      }
       if (!this.isCurrent(session, runtime)) return { stopped: true, method: 'rpc' }
+      if (entry.status !== 'stopping') {
+        if (session.state === 'idle') this.scheduleIdleReap(session)
+        return { stopped: true, method: 'already-settled' }
+      }
       if (res?.stopped !== false) {
         entry.status = 'cancelled'
         entry.finishedAt = Date.now()
