@@ -1,7 +1,9 @@
 -------------------------- MODULE TaskBoardRuntime --------------------------
 (*
- * Code-grounded model of the fixed createRuntimeTracker in
- * packages/task-board/lib/runtime.js (and packages/memorial/lib/runtime.js).
+ * Sync commit: eb046fa
+ * Code-grounded model of createRuntimeTracker in
+ * packages/task-board/lib/runtime.js and shared session-lifecycle bus in
+ * packages/task-board/lib/session-lifecycle.js (dsh-plugins.session-lifecycle.v1).
  *
  * Models one session during a single agent turn under concurrent:
  * - approval/request (overlay attention + microtask / abort / sync-throw cleanup)

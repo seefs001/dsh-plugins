@@ -18,6 +18,7 @@ export const state = v => {
   if (v.shutdownPc === 'failing') return 'Failing shutdown'
   if (v.configPc === 'rpc') return 'Configuring (RPC in flight)'
   if (v.configPc === 'note_advertised') return 'Configuring (saving catalog)'
+  if (v.configPc === 'yolo_resume') return 'Configuring (yolo session/resume)'
   return 'Idle'
 }
 
@@ -33,10 +34,11 @@ export const group = v => {
 export const step = action => {
   switch (action) {
     case 'ConfigureStart': return 'switch mode or model'
-    case 'ConfigureRpcDone': return 'RPC succeeds, save catalog'
+    case 'ConfigureRpcDone': return 'RPC succeeds, save catalog / yolo sync'
     case 'ConfigureRpcAborted': return 'RPC aborts on stale runtime'
+    case 'ConfigureNoteAdvertisedNext': return 'catalog saved, start yolo session/resume'
     case 'ConfigureFinish': return 'finish configure -> idle'
-    case 'ConfigureNoteAdvertisedAborted': return 'abort configure after catalog save'
+    case 'ConfigurePostAwaitAborted': return 'abort configure after post-await check'
     case 'CancelOrDisconnect': return 'cancel or disconnect'
     case 'ProcessCrash': return 'CLI crashes'
     case 'FinishDisconnect': return 'shutdown completes (disconnected)'

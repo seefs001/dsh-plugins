@@ -2,7 +2,8 @@
 EXTENDS FiniteSets, Integers
 
 (*
- * Code-grounded TLA+ model of FIXED packages/paseo-hub/lib/{connector,bridge,store,http}.js:
+ * Sync commit: eb046fa
+ * Code-grounded TLA+ model of packages/paseo-hub/lib/{connector,bridge,store,http}.js:
  *   1. Connector daemon WS lifecycle (connector.js):
  *      - disconnect() sets this.disconnecting = TRUE in try/finally, bumps generation,
  *        closes old socket/bridge synchronously, awaits revokeDaemon(), clears credentials &
@@ -10,6 +11,9 @@ EXTENDS FiniteSets, Integers
  *        calls dropBridge(), and sets state = "not_connected".
  *      - reconnectNow() rejects while this.disconnecting or this.relationship === null.
  *      - scheduleReconnect() no-ops while this.disconnecting or this.relationship === null.
+ *      - openDaemonSocket try/catch guards secret() rejection / synchronous socket throw
+ *        with generation / stopped / disconnecting / relationship checks before dropBridge
+ *        and scheduleReconnect (8ce3dd7).
  *      - openDaemonSocket connected callback verifies
  *        generation = this.generation /\ ~stopped /\ ~disconnecting /\ relationship # null
  *        (closing stale sockets immediately).
@@ -20,8 +24,9 @@ EXTENDS FiniteSets, Integers
  *        (c2 = "awaiting") instead of spawning s2 or prematurely acknowledging s1.
  *      - When c1 finishes configuring, c1 resolves and both bridges can acknowledge s1 (only the
  *        open bridge emits). If c1 fails during creating/configuring, c1 archives s1 (if live),
- *        calls store.remove(K, { expectedSessionId: s1 }), and rejects; c2 receives create_failed
- *        and never acknowledges s1.
+ *        calls store.remove(K, { expectedSessionId: s1, restore: existing }), and rejects;
+ *        RunStore restores any prior dead record s0 atomically under keyLocks without leaving
+ *        stale index entries (d8090e6/8ce3dd7); c2 receives create_failed and never acknowledges s1.
  *      - A subsequent retry after c1 rolled back (c1 = "failed") cleanly spawns s2.
  *      - RunStore serializes put/update/remove per key (keyLocks), deletes any displaced
  *        old.sessionId from index in writeLocked, and enforces expectedSessionId on remove().
@@ -39,17 +44,18 @@ VARIABLES
   reconnected,   \* bound: TRUE once epoch 2 connect has been initiated
   c1,            \* Bridge #1 createSession(K) pc: "idle" | "creating" | "configuring" | "done" | "failed"
   c2,            \* Bridge #2 retry create(K) pc: "idle" | "awaiting" | "creating" | "done" | "failed"
-  tableKey,      \* RunStore.table.get(K): "none" | "s1" | "s2"
+  priorRecord,   \* BOOLEAN: whether a dead prior record s0 existed in RunStore for key K
+  tableKey,      \* RunStore.table.get(K): "none" | "s0" | "s1" | "s2"
   indexSet,      \* domain of RunStore.index
   liveAgents,    \* unarchived live DSH sessions in ctx.agents
   acked          \* session IDs acknowledged via agent_created
 
 vars == <<
   relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch,
-  disconnectPc, reconnected, c1, c2, tableKey, indexSet, liveAgents, acked
+  disconnectPc, reconnected, c1, c2, priorRecord, tableKey, indexSet, liveAgents, acked
 >>
 
-Sessions == {"s1", "s2"}
+Sessions == {"s0", "s1", "s2"}
 
 Init ==
   /\ relPresent = TRUE
@@ -63,8 +69,9 @@ Init ==
   /\ reconnected = FALSE
   /\ c1 = "idle"
   /\ c2 = "idle"
-  /\ tableKey = "none"
-  /\ indexSet = {}
+  /\ priorRecord \in BOOLEAN
+  /\ tableKey = IF priorRecord THEN "s0" ELSE "none"
+  /\ indexSet = IF priorRecord THEN {"s0"} ELSE {}
   /\ liveAgents = {}
   /\ acked = {}
 
@@ -89,7 +96,7 @@ DisconnectStart ==
        UNCHANGED <<sockGen, sockState>>
   /\ bridgeEpoch' = 0
   /\ disconnectPc' = "revoking"
-  /\ UNCHANGED <<relPresent, connState, reconnected, c1, c2, tableKey, indexSet, liveAgents, acked>>
+  /\ UNCHANGED <<relPresent, connState, reconnected, c1, c2, priorRecord, tableKey, indexSet, liveAgents, acked>>
 
 \* Operator attempts reconnectNow() while disconnect() is in flight -> throws Error, state unchanged!
 ReconnectNowBlocked ==
@@ -109,7 +116,7 @@ DisconnectFinish ==
   /\ bridgeEpoch' = 0
   /\ connState' = "not_connected"
   /\ disconnectPc' = "done"
-  /\ UNCHANGED <<reconnected, c1, c2, tableKey, indexSet, liveAgents, acked>>
+  /\ UNCHANGED <<reconnected, c1, c2, priorRecord, tableKey, indexSet, liveAgents, acked>>
 
 -----------------------------------------------------------------------------
 (* Connector WS drop + reconnect *)
@@ -127,7 +134,7 @@ WsDropAndRetry ==
   /\ bridgeEpoch' = 0
   /\ connState' = "reconnecting"
   /\ reconnected' = TRUE
-  /\ UNCHANGED <<relPresent, disconnecting, disconnectPc, c1, c2, tableKey, indexSet, liveAgents, acked>>
+  /\ UNCHANGED <<relPresent, disconnecting, disconnectPc, c1, c2, priorRecord, tableKey, indexSet, liveAgents, acked>>
 
 \* Socket #2 emits 'open' -> connected callback checks:
 \*   generation = this.generation /\ ~stopped /\ ~disconnecting /\ relPresent
@@ -143,7 +150,20 @@ Socket2Open ==
        /\ sockState' = "none"
        /\ sockGen' = 0
        /\ UNCHANGED <<bridgeEpoch, connState>>
-  /\ UNCHANGED <<relPresent, disconnecting, gen, disconnectPc, reconnected, c1, c2, tableKey, indexSet, liveAgents, acked>>
+  /\ UNCHANGED <<relPresent, disconnecting, gen, disconnectPc, reconnected, c1, c2, priorRecord, tableKey, indexSet, liveAgents, acked>>
+
+\* connector.js try/catch around await this.secret() / openDaemonSocket():
+\* guards generation / stopped / disconnecting / relationship before dropping bridge & scheduling reconnect.
+ConnectTryCatchFail ==
+  /\ sockState = "opening"
+  /\ sockState' = "none"
+  /\ sockGen' = 0
+  /\ IF sockGen = gen /\ relPresent /\ ~disconnecting THEN
+       /\ bridgeEpoch' = 0
+       /\ connState' = "reconnecting"
+     ELSE
+       UNCHANGED <<bridgeEpoch, connState>>
+  /\ UNCHANGED <<relPresent, disconnecting, gen, disconnectPc, reconnected, c1, c2, priorRecord, tableKey, indexSet, liveAgents, acked>>
 
 -----------------------------------------------------------------------------
 (* HubBridge #1 create_agent_request(K) -> s1 with shared Connector.pendingCreates *)
@@ -155,13 +175,13 @@ Create1Put ==
   /\ tableKey' = "s1"
   /\ indexSet' = (indexSet \ (IF tableKey # "none" /\ tableKey # "s1" THEN {tableKey} ELSE {})) \cup {"s1"}
   /\ c1' = "creating"
-  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c2, liveAgents, acked>>
+  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c2, priorRecord, liveAgents, acked>>
 
 Create1SessionLive ==
   /\ c1 = "creating"
   /\ liveAgents' = liveAgents \cup {"s1"}
   /\ c1' = "configuring"
-  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c2, tableKey, indexSet, acked>>
+  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c2, priorRecord, tableKey, indexSet, acked>>
 
 \* Bridge #1 finishes createSession(s1): resolves pendingCreates[K] -> s1.
 \* Bridge #1 emits ack iff bridgeEpoch = 1. If Bridge #2 was awaiting pendingCreates[K],
@@ -174,11 +194,12 @@ Create1Finish ==
        IF bridgeEpoch = 1 \/ (c2 = "awaiting" /\ bridgeEpoch = 2)
        THEN acked \cup {"s1"}
        ELSE acked
-  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, tableKey, indexSet, liveAgents>>
+  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, priorRecord, tableKey, indexSet, liveAgents>>
 
 \* Bridge #1 fails during creating or configuring and rolls back:
 \*   - archives s1 if ownsSession (configuring)
-\*   - calls store.remove(K, { expectedSessionId: s1 })
+\*   - calls store.remove(K, { expectedSessionId: s1, restore: existing })
+\*   - if priorRecord existed, atomically restores s0 into tableKey & indexSet while removing s1
 \*   - rejects pendingCreates[K], so any awaiting Bridge #2 receives agent_create_failed (NOT ack!).
 Create1Fail ==
   /\ c1 \in {"creating", "configuring"}
@@ -186,11 +207,15 @@ Create1Fail ==
   /\ c2' = IF c2 = "awaiting" THEN "failed" ELSE c2
   /\ liveAgents' = IF c1 = "configuring" THEN liveAgents \ {"s1"} ELSE liveAgents
   /\ IF tableKey = "s1" THEN
-       /\ indexSet' = indexSet \ {"s1"}
-       /\ tableKey' = "none"
+       IF priorRecord THEN
+         /\ tableKey' = "s0"
+         /\ indexSet' = (indexSet \ {"s1"}) \cup {"s0"}
+       ELSE
+         /\ indexSet' = indexSet \ {"s1"}
+         /\ tableKey' = "none"
      ELSE
        /\ UNCHANGED <<tableKey, indexSet>>
-  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, acked>>
+  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, priorRecord, acked>>
 
 -----------------------------------------------------------------------------
 (* HubBridge #2 retry create_agent_request(K) with shared Connector.pendingCreates *)
@@ -198,7 +223,7 @@ Create1Fail ==
 \* Bridge #2 checks shared Connector.pendingCreates.get(K):
 \*   - If c1 \in {"creating", "configuring"}, pendingCreates[K] is in flight -> await it (c2' = "awaiting")!
 \*   - Else if tableKey # "none" /\ tableKey \in liveAgents (c1 = "done"), dedup ack immediately.
-\*   - Else (c1 = "failed", rolled back), cleanly create fresh s2 (RunStore removes any displaced old key).
+\*   - Else (c1 = "failed", rolled back to "none" or dead "s0"), cleanly create fresh s2.
 Create2Receive ==
   /\ bridgeEpoch = 2
   /\ c2 = "idle"
@@ -216,14 +241,14 @@ Create2Receive ==
        /\ indexSet' = (indexSet \ (IF tableKey # "none" /\ tableKey # "s2" THEN {tableKey} ELSE {})) \cup {"s2"}
        /\ tableKey' = "s2"
        /\ UNCHANGED acked
-  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c1, liveAgents>>
+  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c1, priorRecord, liveAgents>>
 
 Create2Finish ==
   /\ c2 = "creating"
   /\ liveAgents' = liveAgents \cup {"s2"}
   /\ acked' = IF bridgeEpoch = 2 THEN acked \cup {"s2"} ELSE acked
   /\ c2' = "done"
-  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c1, tableKey, indexSet>>
+  /\ UNCHANGED <<relPresent, disconnecting, connState, gen, sockGen, sockState, bridgeEpoch, disconnectPc, reconnected, c1, priorRecord, tableKey, indexSet>>
 
 -----------------------------------------------------------------------------
 Terminal ==
@@ -239,6 +264,7 @@ Next ==
   \/ DisconnectFinish
   \/ WsDropAndRetry
   \/ Socket2Open
+  \/ ConnectTryCatchFail
   \/ Create1Put
   \/ Create1SessionLive
   \/ Create1Finish
@@ -264,7 +290,8 @@ TypeOK ==
   /\ reconnected \in BOOLEAN
   /\ c1 \in {"idle", "creating", "configuring", "done", "failed"}
   /\ c2 \in {"idle", "awaiting", "creating", "done", "failed"}
-  /\ tableKey \in {"none", "s1", "s2"}
+  /\ priorRecord \in BOOLEAN
+  /\ tableKey \in {"none", "s0", "s1", "s2"}
   /\ indexSet \subseteq Sessions
   /\ liveAgents \subseteq Sessions
   /\ acked \subseteq Sessions

@@ -1,7 +1,8 @@
 ---------------------------- MODULE GithubTtlCache ----------------------------
 EXTENDS Integers
 (*
- * Code-grounded model of FIXED TtlCache in packages/github-panel/lib/index.js:220-335.
+ * Sync commit: eb046fa (TtlCache verified unchanged since 0df6a71)
+ * Code-grounded model of TtlCache in packages/github-panel/lib/index.js.
  *
  * Models:
  * - generation counter incremented on clear()

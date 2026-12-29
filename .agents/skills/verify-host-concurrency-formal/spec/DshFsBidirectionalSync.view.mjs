@@ -63,6 +63,10 @@ export const step = (action, from, to) => {
       return 'watcher writes and commits edit'
     case 'WatchConflictRestore':
       return 'watcher restores snapshotted host file'
+    case 'SidecarFsEventIgnored':
+      return 'watcher ignores .error.json/.conflict.md sidecar event'
+    case 'SubpathExtensionWrite':
+      return 'dsh-fs.bus.v1 subpath extension write isolated from board record'
     case 'Done':
       return null
     default:

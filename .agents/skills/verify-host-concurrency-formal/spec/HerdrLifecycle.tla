@@ -1,10 +1,11 @@
 ------------------------ MODULE HerdrLifecycle ------------------------
 EXTENDS Naturals
 
-\* Bounded formal model of FIXED HerdrCoreClient + HerdrWsBridge concurrent lifecycle
+\* Sync commit: eb046fa
+\* Bounded formal model of HerdrCoreClient + HerdrWsBridge concurrent lifecycle
 \* with faithful Node.js macrotask vs microtask scheduling semantics.
 \* Source files modeled:
-\*   - packages/herdr/lib/core-client.js
+\*   - packages/herdr/lib/core-client.js (including #bootstrapRefreshes flush/clear)
 \*   - packages/herdr/lib/ws-bridge.js
 \*   - packages/herdr/lib/index.js
 
@@ -19,12 +20,15 @@ VARIABLES
   eventChanToken,  \* 0 if #eventChannels empty; else oldest connToken whose channel is still in Map
   bootPc,          \* #bootstrapAfterHello async continuation PC
   bootToken,       \* token captured by #bootstrapAfterHello(token)
-  startProc,       \* #spawnStartServer subprocess / #waitForReady state
-  coreAttach,      \* this.#attachChannels.size > 0
-  bridgeStream     \* ws-bridge.js client.pendingAttaches / client.streams for localId=1
+  startProc,           \* #spawnStartServer subprocess / #waitForReady state
+  coreAttach,          \* this.#attachChannels.size > 0
+  bridgeStream,        \* ws-bridge.js client.pendingAttaches / client.streams for localId=1
+  bootRefreshBuffered, \* this.#bootstrapRefreshes.size > 0 (queued during bootstrapping)
+  refreshScheduled     \* this.#refreshTimers.size > 0 (active refresh timer while ready)
 
 vars == <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken,
-          bootPc, bootToken, startProc, coreAttach, bridgeStream>>
+          bootPc, bootToken, startProc, coreAttach, bridgeStream,
+          bootRefreshBuffered, refreshScheduled>>
 
 Statuses == {"disconnected", "connecting", "handshaking", "bootstrapping", "ready", "reconnecting", "disposed"}
 Phases == {"idle", "connecting", "handshaking", "framed"}
@@ -45,6 +49,8 @@ TypeOK ==
   /\ startProc \in StartProcs
   /\ coreAttach \in BOOLEAN
   /\ bridgeStream \in BridgeStreams
+  /\ bootRefreshBuffered \in BOOLEAN
+  /\ refreshScheduled \in BOOLEAN
 
 Init ==
   /\ status = "disconnected"
@@ -58,6 +64,8 @@ Init ==
   /\ startProc = "idle"
   /\ coreAttach = FALSE
   /\ bridgeStream = "none"
+  /\ bootRefreshBuffered = FALSE
+  /\ refreshScheduled = FALSE
 
 \* Matches #isLiveFramedConnection(token)
 IsLiveFramed(t) ==
@@ -103,7 +111,7 @@ Start ==
   /\ status' = "connecting"
   /\ reconnectTimer' = FALSE
   /\ eventChanToken' = 0
-  /\ UNCHANGED <<bootPc, bootToken, startProc, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<bootPc, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
 \* #scheduleReconnect timer callback -> guards status # disposed /\ ~hasSocket -> #connect().
 ReconnectTimerFire ==
@@ -118,7 +126,7 @@ ReconnectTimerFire ==
   /\ status' = "connecting"
   /\ reconnectTimer' = FALSE
   /\ eventChanToken' = 0
-  /\ UNCHANGED <<bootPc, bootToken, startProc, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<bootPc, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
 \* reconnectNow(): #teardownSocket(false) (+1) + #connect() (+1).
 ReconnectNow ==
@@ -134,6 +142,8 @@ ReconnectNow ==
   /\ bootPc' = BootPcOnTeardown
   /\ coreAttach' = FALSE
   /\ bridgeStream' = BridgeOnTeardown
+  /\ bootRefreshBuffered' = FALSE
+  /\ refreshScheduled' = FALSE
   /\ UNCHANGED <<bootToken, startProc>>
 
 \* socket.on('connect')
@@ -144,7 +154,7 @@ SocketConnect ==
   /\ status # "disposed"
   /\ phase' = "handshaking"
   /\ status' = "handshaking"
-  /\ UNCHANGED <<hasSocket, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<hasSocket, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
 \* #onHandshakeData (valid hello reply, no bad remainder) -> #bootstrapAfterHello(token)
 HelloOk ==
@@ -156,11 +166,9 @@ HelloOk ==
   /\ status' = "bootstrapping"
   /\ bootPc' = "await_term"
   /\ bootToken' = connToken
-  /\ UNCHANGED <<hasSocket, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<hasSocket, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
-\* #onHandshakeData (FIXED): hello reply + oversized/malformed frame in remainder.
-\* decoder.push(remainder) invokes #handleSocketFailure -> #teardownSocket(true) (bumps connToken!),
-\* then #isLiveFramedConnection(token) returns FALSE so #bootstrapAfterHello(token) is NOT called!
+\* #onHandshakeData: hello reply + oversized/malformed frame in remainder -> #teardownSocket(true).
 HelloBadRemainder ==
   /\ NoPendingMicrotask
   /\ hasSocket
@@ -173,12 +181,13 @@ HelloBadRemainder ==
   /\ eventChanToken' = 0
   /\ coreAttach' = FALSE
   /\ bridgeStream' = BridgeOnTeardown
+  /\ bootRefreshBuffered' = FALSE
+  /\ refreshScheduled' = FALSE
   /\ status' = "reconnecting"
   /\ bootPc' = BootPcOnTeardown
   /\ UNCHANGED <<bootToken, startProc>>
 
-\* socket error/close/handshake timeout -> #teardownSocket(true) (FIXED: bumps connToken!).
-\* Also reachable synchronously during term_resolved when a second frame in the same chunk fails decode.
+\* socket error/close/handshake timeout -> #teardownSocket(true) (bumps connToken, clears refresh buffers/timers).
 SocketDrop ==
   /\ (NoPendingMicrotask \/ bootPc = "term_resolved")
   /\ hasSocket
@@ -189,36 +198,55 @@ SocketDrop ==
   /\ eventChanToken' = 0
   /\ coreAttach' = FALSE
   /\ bridgeStream' = BridgeOnTeardown
+  /\ bootRefreshBuffered' = FALSE
+  /\ refreshScheduled' = FALSE
   /\ bootPc' = BootPcOnTeardown
   /\ status' = "reconnecting"
   /\ reconnectTimer' = TRUE
   /\ UNCHANGED <<bootToken, startProc>>
 
+\* #scheduleRefresh(key, fn): buffers during bootstrapping, schedules timer when ready (core-client.js:1102).
+ScheduleRefresh ==
+  /\ NoPendingMicrotask
+  /\ IF status = "bootstrapping" /\ ~bootRefreshBuffered THEN
+       /\ bootRefreshBuffered' = TRUE
+       /\ UNCHANGED refreshScheduled
+     ELSE IF status = "ready" /\ ~refreshScheduled THEN
+       /\ refreshScheduled' = TRUE
+       /\ UNCHANGED bootRefreshBuffered
+     ELSE FALSE
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, coreAttach, bridgeStream>>
+
+\* Scheduled refresh timer fires cleanly while ready.
+RefreshTimerFire ==
+  /\ NoPendingMicrotask
+  /\ status = "ready"
+  /\ refreshScheduled
+  /\ refreshScheduled' = FALSE
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered>>
+
 \* ---------------------------------------------------------------------------
-\* #bootstrapAfterHello async continuation steps (FIXED)
+\* #bootstrapAfterHello(token) continuations
 \* ---------------------------------------------------------------------------
 
-\* channel-0 RPC response for events.subscribe({}) resolves promise (queues microtask)
 TermSubRpcResolves ==
   /\ NoPendingMicrotask
   /\ bootPc = "await_term"
   /\ IsLiveFramed(bootToken)
   /\ bootPc' = "term_resolved"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootToken, startProc, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
-\* FIXED: #subscribeChannel checks #isLiveFramedConnection(token) before registering #eventChannels!
 TermSubResume ==
   /\ bootPc = "term_resolved"
   /\ IF ~IsLiveFramed(bootToken) THEN
        /\ bootPc' = "idle"
        /\ bootToken' = 0
-       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream>>
+       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
      ELSE
        /\ eventChanToken' = IF eventChanToken = 0 THEN bootToken ELSE eventChanToken
        /\ bootPc' = "await_docs"
-       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, bootToken, startProc, coreAttach, bridgeStream>>
+       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
-\* FIXED: catch (err) checks #isLiveFramedConnection(token) before calling #handleSocketFailure.
 TermSubCatch ==
   /\ bootPc = "term_rejected"
   /\ bootPc' = "idle"
@@ -230,45 +258,48 @@ TermSubCatch ==
        /\ eventChanToken' = 0
        /\ coreAttach' = FALSE
        /\ bridgeStream' = BridgeOnTeardown
+       /\ bootRefreshBuffered' = FALSE
+       /\ refreshScheduled' = FALSE
        /\ status' = "reconnecting"
        /\ reconnectTimer' = TRUE
        /\ UNCHANGED <<startProc>>
      ELSE
-       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream>>
+       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
-\* events.subscribe({ docs }) succeeds -> calls #fetchAllSecondary(token)
 DocsSubOk ==
   /\ NoPendingMicrotask
   /\ bootPc = "await_docs"
   /\ IsLiveFramed(bootToken)
   /\ bootPc' = "await_sec"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootToken, startProc, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
-\* FIXED: after catch {} swallows docs subscribe error, checks #isLiveFramedConnection(token)!
 DocsSubSwallowed ==
   /\ bootPc = "docs_rejected"
   /\ IF ~IsLiveFramed(bootToken) THEN
        /\ bootPc' = "idle"
        /\ bootToken' = 0
-       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream>>
+       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
      ELSE
        /\ bootPc' = "await_sec"
-       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootToken, startProc, coreAttach, bridgeStream>>
+       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootToken, startProc, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
-\* FIXED: after #fetchAllSecondary settles, checks #isLiveFramedConnection(token) before setting ready!
+\* After #fetchAllSecondary settles, checks #isLiveFramedConnection(token) before setting ready,
+\* re-checks #isLiveFramedConnection(token), flushes #bootstrapRefreshes into #scheduleRefresh, and clears it.
 SecondaryFetchDone ==
   /\ ( (NoPendingMicrotask /\ bootPc = "await_sec" /\ IsLiveFramed(bootToken))
        \/ bootPc = "sec_settled" )
   /\ bootPc' = "idle"
   /\ bootToken' = 0
   /\ IF IsLiveFramed(bootToken) THEN
-       status' = "ready"
+       /\ status' = "ready"
+       /\ refreshScheduled' = (refreshScheduled \/ bootRefreshBuffered)
+       /\ bootRefreshBuffered' = FALSE
      ELSE
-       status' = status
+       /\ UNCHANGED <<status, bootRefreshBuffered, refreshScheduled>>
   /\ UNCHANGED <<hasSocket, phase, connToken, reconnectTimer, eventChanToken, startProc, coreAttach, bridgeStream>>
 
 \* ---------------------------------------------------------------------------
-\* startServer() auto-start subprocess lifecycle (FIXED)
+\* startServer() auto-start subprocess lifecycle
 \* ---------------------------------------------------------------------------
 
 StartServerBegin ==
@@ -277,14 +308,14 @@ StartServerBegin ==
   /\ startProc = "idle"
   /\ connToken + 4 <= MaxConn
   /\ startProc' = "spawning"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
 StartServerExitOk ==
   /\ NoPendingMicrotask
   /\ startProc = "spawning"
   /\ IF status = "disposed" THEN
        /\ startProc' = "idle"
-       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream>>
+       /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
      ELSE
        /\ connToken + 4 <= MaxConn
        /\ connToken' = connToken + 2
@@ -296,6 +327,8 @@ StartServerExitOk ==
        /\ bootPc' = BootPcOnTeardown
        /\ coreAttach' = FALSE
        /\ bridgeStream' = BridgeOnTeardown
+       /\ bootRefreshBuffered' = FALSE
+       /\ refreshScheduled' = FALSE
        /\ startProc' = "waiting_ready"
        /\ UNCHANGED <<bootToken>>
 
@@ -303,14 +336,14 @@ StartServerExitFail ==
   /\ NoPendingMicrotask
   /\ startProc = "spawning"
   /\ startProc' = "idle"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
 StartServerWaitDone ==
   /\ NoPendingMicrotask
   /\ startProc = "waiting_ready"
   /\ status \in {"ready", "disposed"}
   /\ startProc' = "idle"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, coreAttach, bridgeStream, bootRefreshBuffered, refreshScheduled>>
 
 \* ---------------------------------------------------------------------------
 \* HerdrWsBridge stream lifecycle
@@ -323,7 +356,7 @@ BridgeAttachBegin ==
   /\ hasSocket
   /\ phase = "framed"
   /\ bridgeStream' = "pending"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, coreAttach>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, coreAttach, bootRefreshBuffered, refreshScheduled>>
 
 BridgeAttachResolves ==
   /\ NoPendingMicrotask
@@ -333,13 +366,13 @@ BridgeAttachResolves ==
   /\ phase = "framed"
   /\ coreAttach' = TRUE
   /\ bridgeStream' = IF bridgeStream = "pending" THEN "open" ELSE "cancelling_detach"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, bootRefreshBuffered, refreshScheduled>>
 
 BridgeFinishCancelledAttach ==
   /\ bridgeStream = "cancelling_detach"
   /\ coreAttach' = FALSE
   /\ bridgeStream' = "none"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, bootRefreshBuffered, refreshScheduled>>
 
 BridgeDetachOrClose ==
   /\ NoPendingMicrotask
@@ -350,7 +383,7 @@ BridgeDetachOrClose ==
      ELSE
        /\ bridgeStream' = "none"
        /\ coreAttach' = FALSE
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, bootRefreshBuffered, refreshScheduled>>
 
 CoreStreamClose ==
   /\ NoPendingMicrotask
@@ -358,11 +391,11 @@ CoreStreamClose ==
   /\ bridgeStream = "open"
   /\ coreAttach' = FALSE
   /\ bridgeStream' = "none"
-  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc>>
+  /\ UNCHANGED <<status, hasSocket, phase, connToken, reconnectTimer, eventChanToken, bootPc, bootToken, startProc, bootRefreshBuffered, refreshScheduled>>
 
 \* ---------------------------------------------------------------------------
-\* Shutdown (FIXED): dispose() stops #startChild/#startTimer/#startAbort
-\* and calls #teardownSocket('disposed', false) which bumps connToken!
+\* Shutdown: dispose() stops #startChild/#startTimer/#startAbort
+\* and calls #teardownSocket('disposed', false) which bumps connToken and clears refresh buffers/timers.
 \* ---------------------------------------------------------------------------
 Dispose ==
   /\ NoPendingMicrotask
@@ -375,6 +408,8 @@ Dispose ==
   /\ eventChanToken' = 0
   /\ coreAttach' = FALSE
   /\ bridgeStream' = "none"
+  /\ bootRefreshBuffered' = FALSE
+  /\ refreshScheduled' = FALSE
   /\ bootPc' = BootPcOnTeardown
   /\ startProc' = IF startProc = "spawning" THEN "idle" ELSE startProc
   /\ UNCHANGED <<bootToken>>
@@ -383,7 +418,6 @@ Done ==
   /\ status = "disposed"
   /\ bootPc = "idle"
   /\ startProc = "idle"
-  /\ bridgeStream = "none"
   /\ UNCHANGED vars
 
 Next ==
@@ -394,6 +428,8 @@ Next ==
   \/ HelloOk
   \/ HelloBadRemainder
   \/ SocketDrop
+  \/ ScheduleRefresh
+  \/ RefreshTimerFire
   \/ TermSubRpcResolves
   \/ TermSubResume
   \/ TermSubCatch
@@ -415,7 +451,7 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 \* ---------------------------------------------------------------------------
-\* Invariants (IDENTICAL to audit model; never weakened)
+\* Invariants (never weakened; strengthened for #bootstrapRefreshes)
 \* ---------------------------------------------------------------------------
 
 ReadyImpliesLiveSocket ==
@@ -430,10 +466,16 @@ EventChannelMatchesConnection ==
 
 DisposedNoLeakedResources ==
   status = "disposed" =>
-    (~hasSocket /\ ~reconnectTimer /\ eventChanToken = 0 /\ ~coreAttach /\ startProc # "spawning" /\ bridgeStream = "none")
+    (~hasSocket /\ ~reconnectTimer /\ eventChanToken = 0 /\ ~coreAttach /\ startProc # "spawning" /\ bridgeStream = "none" /\ ~bootRefreshBuffered /\ ~refreshScheduled)
 
 BridgeStreamConsistent ==
   /\ (bridgeStream = "open" => (coreAttach /\ hasSocket /\ phase = "framed" /\ status = "ready"))
   /\ (coreAttach => (hasSocket /\ phase = "framed" /\ bridgeStream \in {"open", "cancelling_detach"}))
+
+ReadyNoStrandedBootstrapRefresh ==
+  status = "ready" => ~bootRefreshBuffered
+
+RefreshTimerRequiresReady ==
+  refreshScheduled => (status = "ready" /\ hasSocket /\ phase = "framed")
 
 =============================================================================

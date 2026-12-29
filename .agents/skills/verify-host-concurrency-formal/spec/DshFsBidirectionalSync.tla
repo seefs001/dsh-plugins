@@ -1,20 +1,28 @@
 ---- MODULE DshFsBidirectionalSync ----
 (*
-  Models FIXED bidirectional disk <-> host state sync in
-  packages/task-board/lib/fs-store.js (and memorial/roles/prompt-shortcut):
-  - NoPhantomRevBump fix:
+  Sync commit: eb046fa
+  Models bidirectional disk <-> host state sync in
+  packages/task-board/lib/fs-store.js (and shared pattern in
+  packages/roles/lib/fs-store.js, packages/prompt-shortcut/lib/store.js,
+  and packages/*/lib/dsh-fs.js createEchoSuppressor + dsh-fs.bus.v1):
+  - NoPhantomRevBump:
       processExternalChange compares disk text against currently serialized host
-      text before validating/committing; identical content re-records echo and
-      exits with zero rev bump.
-  - NoSilentLostHostUpdate & NoRevRegression fix:
+      text before validating/committing; identical content re-records echo,
+      clears error sidecar, and exits with zero rev bump.
+  - NoSilentLostHostUpdate & NoRevRegression:
       processExternalChange calls commitWrite before writing disk; commitWrite
       re-checks meta.baseRev against live task.version INSIDE serialized
       mutateState, aborting with rev_conflict and restoring authoritative disk
       while holding the tail lock if hostRev moved concurrently.
-  - QuiescentDiskMatchesHost fix:
+  - QuiescentDiskMatchesHost:
       rev_conflict recovery restores authoritative host text INSIDE serialized
       mutateState holding the tail lock, reading the live host state atomically
       with the disk write.
+  - NoErrorSidecarLoop (1c31885) & subpath delegation (bf3773e):
+      scheduleWatchedFile and session hydration ignore *.error.json and
+      *.conflict.md sidecars so sidecar writes never trigger recursive watch
+      loops; dsh-fs.bus.v1 subpath extensions validate/commit without mutating
+      board record revs or sidecars.
 *)
 
 EXTENDS Integers
@@ -39,7 +47,8 @@ VARIABLES
   extEdits,        \* 0..1: bounded number of real external edits
   echoExpires,     \* 0..1: bounded number of echo TTL expiries / evictions
   lostHostUpdate,  \* BOOLEAN: latch set if WatchCommitValidated overwrites a newer hostRev
-  revRegressed     \* BOOLEAN: latch set if WatchCommitValidated reduces hostRev
+  revRegressed,    \* BOOLEAN: latch set if WatchCommitValidated reduces hostRev
+  sidecarLoop      \* BOOLEAN: latch set if writing .error.json/.conflict.md re-enqueues watcher
 
 vars == <<
   hostRev, hostVal, diskRev, diskVal,
@@ -47,7 +56,7 @@ vars == <<
   watchPending, proc, baseRev, stagedRev, stagedVal,
   conflictSidecar, errorSidecar, conflictSeen,
   hostEdits, extEdits, echoExpires,
-  lostHostUpdate, revRegressed
+  lostHostUpdate, revRegressed, sidecarLoop
 >>
 
 Vals == {"init", "host", "ext"}
@@ -76,6 +85,7 @@ TypeOK ==
   /\ echoExpires \in 0..1
   /\ lostHostUpdate \in BOOLEAN
   /\ revRegressed \in BOOLEAN
+  /\ sidecarLoop \in BOOLEAN
 
 Init ==
   /\ hostRev = 1
@@ -98,6 +108,7 @@ Init ==
   /\ echoExpires = 0
   /\ lostHostUpdate = FALSE
   /\ revRegressed = FALSE
+  /\ sidecarLoop = FALSE
 
 \* Host UI / board_write mutates task atomically inside tail (mutate -> syncDiffToDisk).
 HostUpdate ==
@@ -113,7 +124,7 @@ HostUpdate ==
   /\ watchPending' = TRUE
   /\ hostEdits' = hostEdits + 1
   /\ UNCHANGED <<proc, baseRev, stagedRev, stagedVal, conflictSidecar, errorSidecar,
-                 conflictSeen, extEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 conflictSeen, extEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* External editor saves an edit using the current disk rev.
 ExternalEditCurrent ==
@@ -126,7 +137,7 @@ ExternalEditCurrent ==
   /\ extEdits' = extEdits + 1
   /\ UNCHANGED <<hostRev, hostVal, echoValid, echoRev, echoVal,
                  proc, baseRev, stagedRev, stagedVal, conflictSidecar, errorSidecar,
-                 conflictSeen, hostEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 conflictSeen, hostEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* External editor saves an edit based on stale rev 1 after host has already advanced.
 ExternalEditStale ==
@@ -140,7 +151,7 @@ ExternalEditStale ==
   /\ extEdits' = extEdits + 1
   /\ UNCHANGED <<hostRev, hostVal, echoValid, echoRev, echoVal,
                  proc, baseRev, stagedRev, stagedVal, conflictSidecar, errorSidecar,
-                 conflictSeen, hostEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 conflictSeen, hostEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* Echo entry expires (5s TTL) or is evicted (>512 files) before watcher processes pending event.
 EchoExpire ==
@@ -154,7 +165,7 @@ EchoExpire ==
   /\ echoExpires' = echoExpires + 1
   /\ UNCHANGED <<hostRev, hostVal, diskRev, diskVal, watchPending,
                  proc, baseRev, stagedRev, stagedVal, conflictSidecar, errorSidecar,
-                 conflictSeen, hostEdits, extEdits, lostHostUpdate, revRegressed>>
+                 conflictSeen, hostEdits, extEdits, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* processExternalChange reads disk and drops event because echoSuppressor matches.
 WatchEchoDrop ==
@@ -164,10 +175,10 @@ WatchEchoDrop ==
   /\ watchPending' = FALSE
   /\ UNCHANGED <<hostRev, hostVal, diskRev, diskVal, echoValid, echoRev, echoVal,
                  proc, baseRev, stagedRev, stagedVal, conflictSidecar, errorSidecar,
-                 conflictSeen, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 conflictSeen, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* processExternalChange misses echo, reads currentState, sees normalized disk text equals
-\* serializeHostText(currentState) -> re-records echo and returns without rev bump.
+\* serializeHostText(currentState) -> re-records echo, clears errorSidecar, returns without rev bump.
 WatchContentUnchangedDrop ==
   /\ proc = "idle"
   /\ watchPending
@@ -181,7 +192,7 @@ WatchContentUnchangedDrop ==
   /\ errorSidecar' = FALSE
   /\ UNCHANGED <<hostRev, hostVal, diskRev, diskVal,
                  proc, baseRev, stagedRev, stagedVal, conflictSidecar,
-                 conflictSeen, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 conflictSeen, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* processExternalChange validates modified disk file at current hostRev (does NOT write disk yet).
 WatchValidateOk ==
@@ -200,9 +211,10 @@ WatchValidateOk ==
   /\ echoRev' = hostRev + 1
   /\ echoVal' = diskVal
   /\ UNCHANGED <<hostRev, hostVal, diskRev, diskVal, conflictSidecar, errorSidecar,
-                 conflictSeen, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 conflictSeen, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* processExternalChange detects rev_conflict during validateWrite; writes sidecars and queues serialized restore.
+\* Sidecars (*.conflict.md, *.error.json) are excluded from scheduleWatchedFile, so sidecarLoop stays FALSE.
 WatchValidateConflict ==
   /\ proc = "idle"
   /\ watchPending
@@ -217,7 +229,7 @@ WatchValidateConflict ==
   /\ stagedRev' = 1
   /\ stagedVal' = "init"
   /\ UNCHANGED <<hostRev, hostVal, diskRev, diskVal, echoValid, echoRev, echoVal,
-                 hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* commitWrite runs inside serialized mutateState: re-checks hostRev = baseRev!
 \* If baseRev matches -> atomic host + disk commit via syncDiffToDisk.
@@ -241,7 +253,7 @@ WatchCommitValidated ==
           /\ baseRev' = 0
           /\ stagedRev' = 1
           /\ stagedVal' = "init"
-          /\ UNCHANGED <<conflictSidecar, conflictSeen, hostEdits, extEdits, echoExpires>>
+          /\ UNCHANGED <<conflictSidecar, conflictSeen, hostEdits, extEdits, echoExpires, sidecarLoop>>
      ELSE /\ diskRev' = hostRev
           /\ diskVal' = hostVal
           /\ echoValid' = TRUE
@@ -255,7 +267,7 @@ WatchCommitValidated ==
           /\ baseRev' = 0
           /\ stagedRev' = 1
           /\ stagedVal' = "init"
-          /\ UNCHANGED <<hostRev, hostVal, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed>>
+          /\ UNCHANGED <<hostRev, hostVal, hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
 
 \* Serialized conflict recovery runs INSIDE mutateState holding tail: reads live (hostRev, hostVal)
 \* and atomically restores disk to match live host state.
@@ -272,7 +284,17 @@ WatchConflictRestore ==
   /\ stagedRev' = 1
   /\ stagedVal' = "init"
   /\ UNCHANGED <<hostRev, hostVal, conflictSidecar, errorSidecar, conflictSeen,
-                 hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed>>
+                 hostEdits, extEdits, echoExpires, lostHostUpdate, revRegressed, sidecarLoop>>
+
+\* scheduleWatchedFile ignores *.error.json / *.conflict.md FS events (1c31885).
+SidecarFsEventIgnored ==
+  /\ (errorSidecar \/ conflictSidecar)
+  /\ UNCHANGED vars
+
+\* dsh-fs.bus.v1 subpath extension write (e.g. chief-of-staff/desks/*/worker-notes/*.md)
+\* delegates via registerSubpathExtension without mutating board task revs or sidecars (bf3773e).
+SubpathExtensionWrite ==
+  /\ UNCHANGED vars
 
 Done ==
   /\ proc = "idle"
@@ -292,6 +314,8 @@ Next ==
   \/ WatchValidateConflict
   \/ WatchCommitValidated
   \/ WatchConflictRestore
+  \/ SidecarFsEventIgnored
+  \/ SubpathExtensionWrite
   \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -312,5 +336,8 @@ QuiescentDiskMatchesHost ==
 
 NoPhantomRevBump ==
   hostRev <= 1 + hostEdits + extEdits
+
+NoErrorSidecarLoop ==
+  ~sidecarLoop
 
 ====

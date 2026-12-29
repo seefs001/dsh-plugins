@@ -12,22 +12,23 @@ Model-check every interleaving of async lifecycle operations in `packages/acp-wo
 Run this check whenever a change touches any covered function below, or check whether `manager.js` changed since the last sync commit:
 
 ```bash
-git diff 0df6a71 -- packages/acp-workbench/lib/manager.js
+git diff eb046fa -- packages/acp-workbench/lib/manager.js
 ```
 
 ### Coverage record
 
-- **Sync commit:** `0df6a71`
+- **Sync commit:** `eb046fa`
 - **Covered file:** `packages/acp-workbench/lib/manager.js`
 - **Covered functions:**
-  - `canAutoReap(session, runtime)` & `scheduleIdleReap(session)`
+  - `acquireIdleLease(session)`, `canAutoReap(session, runtime)` & `scheduleIdleReap(session)`
   - `transition(session, state, detail)`
   - `noteAdvertised(...)`
   - `isCurrent(session, runtime)` & `connect(session, ...)`
   - `request(session, runtime, ...)` & `respond(session, op)`
-  - `requireIdle(session)` & `prompt(session, rawText, options)`
-  - `configure(session, op)`
-  - `cancel(session)`
+  - `settleTurnBackgroundTasks(...)`, `detachDeferred(session)` & `stopBackgroundTask(session, itemId, ...)`
+  - `requireIdle(session)` & `prompt(session, rawText, options)` (including `asyncToolWakeup` `deferredEnd`)
+  - `configure(session, op)` (including `clearIdleTimer` and `needsYoloSync` `session/resume`)
+  - `cancel(session)` (including immediate `deferredEnd` completion)
   - `failed(session, runtime, error)`
   - `disconnect(session, reason)`
 - **Model files:**
@@ -40,31 +41,54 @@ git diff 0df6a71 -- packages/acp-workbench/lib/manager.js
     - Config: `.agents/skills/verify-acp-lifecycle-formal/spec/AcpConfigure.cfg`
     - View: `.agents/skills/verify-acp-lifecycle-formal/spec/AcpConfigure.view.mjs`
 
-Move the sync commit forward only after confirming line-by-line that every action and `await` boundary in both `.tla` files matches `packages/acp-workbench/lib/manager.js` at the new commit.
+Move the sync commit forward only after confirming line-by-line that every action and `await` boundary in both `.tla` files matches `packages/acp-workbench/lib/manager.js` at the new commit, then confirm `node scripts/check-formal-drift.mjs --strict` exits `0`.
 
 ## Properties checked
 
 | Model | Invariant | Promise (plain English) | User harm if broken |
 | --- | --- | --- | --- |
 | Both | `StateRuntimeAlignment` | A session with no live runtime in `this.runtimes` must be `disconnected` or `error`, never `starting`, `idle`, `running`, `waiting`, or `canceling`. | UI shows a dead session as `idle`; follow-up prompts fail with "Session must be connected and idle". |
-| `AcpLifecycle` | `NoOrphanedTurn` | A live runtime with `turnId !== null` must have an in-flight `prompt()` flush or an active `session/prompt` RPC. | Session is wedged with a dangling turn that blocks new prompts. |
-| `AcpLifecycle` | `CancelTimerNeedsRpc` | The 5-second `cancelTimer` is only armed when a `session/prompt` RPC is flushing or in flight. | A canceled pre-send prompt leaves a 5-second timer that forcibly disconnects a healthy CLI process. |
+| `AcpConfigure` | `NoIdleTimerDuringConfigure` | Entering `configure()` clears `idleTimer` so idle auto-reap cannot fire mid-reconfiguration. | Idle reaper disconnects a session while switching models or YOLO mode. |
+| `AcpLifecycle` | `NoOrphanedTurn` | A live runtime with `turnId !== null` must have an in-flight `prompt()` flush, an active `session/prompt` RPC, or an active `deferredEnd` awaiting background tasks. | Session is wedged with a dangling turn that blocks new prompts. |
+| `AcpLifecycle` | `CancelTimerNeedsRpc` | The 5-second `cancelTimer` is only armed when a `session/prompt` RPC is flushing or in flight (never during `deferredEnd` cancel or idle). | A canceled pre-send or deferred turn leaves a 5-second timer that forcibly disconnects a healthy CLI process. |
 | `AcpLifecycle` | `WaitingRequiresInteraction` | A live runtime in `waiting` always has at least one pending interaction and an active turn. | UI stays stuck on "Waiting for approval" with no card the user can answer. |
 | `AcpLifecycle` | `NoUnresumableAutoReap` | Idle auto-reap never disconnects a session lacking `remoteId` or `resume`/`loadSession` capability. | Destroys conversation context for non-resumable CLI providers. |
 | `AcpLifecycle` | `NoBusyAutoReap` | Idle auto-reap never disconnects a session while a turn or pending interaction is active. | Kills an in-flight AI turn or drops an open user approval/question dialog. |
+| `AcpLifecycle` | `NoLeasedAutoReap` | Idle auto-reap never disconnects a session while an `idleLeases` startup/delegation lease is held (`acquireIdleLease`). | Reaps a freshly connected delegated ACP runtime before the caller submits its first prompt. |
+| `AcpLifecycle` | `NoBgTaskAutoReap` | Idle auto-reap never disconnects a session while a detached or active background task is `running` or `stopping`. | Kills detached background commands/subagents once the turn returns to `idle`. |
+| `AcpLifecycle` | `DeferredRequiresTurn` | A live runtime with `deferredEnd` always has `turnActive` and `!rpcInFlight`. | Background-task detach/cancel logic fires without an active deferred turn. |
+| `AcpLifecycle` | `StopRpcNeverResurrectsSettled` | A failing or declined `_session/async_task/stop` RPC never flips an already-settled background task back to `running`. | Finished background task stays stuck as `running` forever and blocks idle reap. |
 
 ## How to run
 
-Run `/statechart` against both pairs (`AcpLifecycle` and `AcpConfigure`), writing `--out` to a fresh scratch directory outside the repo (for example `/tmp/acp-lifecycle-out` and `/tmp/acp-configure-out`).
+### Direct TLC CLI via `mise` Java 25 (recommended in non-login subshells)
 
-Read the resulting `report.md` and `chart.mmd` produced by `/statechart`.
+Non-login subshells on macOS do not load `mise` shims on `PATH`, so bare `java` hits the macOS Java stub error. Resolve the `mise`-managed Java 25 runtime and `tla2tools` jar directly via `mise where` (falling back to `~/.local/share/mise/installs/...`):
 
-## Baseline status at sync commit `0df6a71`
+```bash
+JAVA="$(mise where java 2>/dev/null || echo ~/.local/share/mise/installs/java/temurin-25.0.5.1+2.0.LTS)/bin/java"
+TLA_JAR="$(mise where http:tla2tools 2>/dev/null || echo ~/.local/share/mise/installs/http-tla2tools/1.7.4)/tla2tools.jar"
 
-All invariants in both `AcpLifecycle` (124 states, 258 steps) and `AcpConfigure` (17 states, 27 steps) **hold**:
-- `connect()` re-checks `isCurrent(session, runtime)` after `await this.noteAdvertised(...)` before `transition(session, 'idle')`.
-- `configure()` re-checks `isCurrent(session, runtime)` after `await this.noteAdvertised(...)` before `transition(session, 'idle')`.
+for model in AcpLifecycle AcpConfigure; do
+  "$JAVA" -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC \
+    -workers auto -cleanup -metadir "/tmp/tlc-${model}" \
+    -config ".agents/skills/verify-acp-lifecycle-formal/spec/${model}.cfg" \
+    ".agents/skills/verify-acp-lifecycle-formal/spec/${model}.tla"
+done
+```
+
+### Visual statechart summary
+
+You can also run `/statechart` against both pairs (`AcpLifecycle` and `AcpConfigure`), writing `--out` to a fresh scratch directory outside the repo (for example `/tmp/acp-lifecycle-out` and `/tmp/acp-configure-out`), and read `report.md` and `chart.mmd`.
+
+## Baseline status at sync commit `eb046fa`
+
+All invariants in both `AcpLifecycle` (6,863 states generated, 1,396 distinct states, depth 25) and `AcpConfigure` (43 states generated, 23 distinct states, depth 5) **hold** with zero violations on `TLC Version 2.19` (`temurin-25.0.5.1+2.0.LTS`):
+- `connect()` re-checks `isCurrent(session, runtime)` after `await noteAdvertised(...)` before `transition(session, 'idle')`.
+- `configure()` clears `idleTimer` on entry and re-checks `isCurrent(session, runtime)` after primary RPC, `await noteAdvertised(...)`, and `needsYoloSync` `session/resume` before `transition(session, 'idle')`.
 - `prompt()` clears `cancelTimer`, `turnId`, `canceling`, and turn metadata and transitions back to `idle` before throwing when canceled during the pre-send flush.
+- `acquireIdleLease()` (`idleLeases`) and `hasRunningBackgroundTasks(runtime)` block `canAutoReap()` during startup leases and detached/active background tasks.
+- `detachDeferred()`, `cancel()` during `deferredEnd`, and `stopBackgroundTask()` (`rpc` / `agent` / `reconnect` modes) preserve `StateRuntimeAlignment`, `CancelTimerNeedsRpc`, and `StopRpcNeverResurrectsSettled`.
 
 ## Real bug vs modeling error
 
@@ -76,7 +100,7 @@ Whenever `/statechart` reports a violation:
 
 ## Updating the model after intentional code changes
 
-1. Inspect `git diff 0df6a71 -- packages/acp-workbench/lib/manager.js`.
+1. Inspect `git diff eb046fa -- packages/acp-workbench/lib/manager.js`, or run `node scripts/check-formal-drift.mjs --strict`.
 2. Update matching actions, guards, or `await` split points in `AcpLifecycle.tla` / `AcpConfigure.tla` (and labels in `.view.mjs`).
 3. Re-run `/statechart` into fresh scratch folders outside the repo.
 4. Confirm a deliberate scratch break (removing an `isCurrent` check or pre-send cleanup) causes the matching invariant to fail, then drop the break and confirm all invariants hold.
@@ -84,5 +108,5 @@ Whenever `/statechart` reports a violation:
 
 ## Scope, bounds, and assumptions
 
-- **Verified:** Single ACP session across repeated connect/configure/disconnect/crash cycles, both `resumable = TRUE` and `resumable = FALSE` providers, and all interleavings of modeled `await` boundaries (`connect` spawn vs `noteAdvertised`, `configure` RPC vs `noteAdvertised`, `prompt` flush vs RPC send, `cancel`, interaction open/respond, `disconnect`, `failed`, and `canAutoReap`).
-- **Left out:** Multi-session `maxIdleRuntimes` LRU eviction ordering across distinct sessions; Grok `needsYoloSync` `session/resume` branch inside `configure()`; Antigravity `deferredEnd` background-tool wakeup timers; storage write failures inside `store.flush()` / `saveSession()`.
+- **Verified:** Single ACP session across repeated connect/configure/disconnect/crash cycles, both `resumable = TRUE` and `resumable = FALSE` providers, startup/delegation `idleLeases`, Antigravity `deferredEnd` background-task deferral/detach/cancel, `stopBackgroundTask` (`rpc` / `agent` / `reconnect` + natural settlement race), and `configure()` (`clearIdleTimer`, `noteAdvertised`, `needsYoloSync` `session/resume`).
+- **Left out:** Multi-session `maxIdleRuntimes` LRU eviction ordering across distinct sessions; storage write failures inside `store.flush()` / `saveSession()`; detached wakeup message buffering text compaction.
