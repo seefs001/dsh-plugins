@@ -2,6 +2,7 @@ import { build, transform } from 'esbuild'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BOARD_CSS } from '../src/board/client.styles.js'
 import { EDITOR_CSS } from '../src/editor-styles.js'
 import { DETAIL_CSS } from '../src/detail/styles.js'
 
@@ -9,6 +10,12 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const PKG_ID = 'dsh-task-board'
 const CHECK_ONLY = process.argv.includes('--check')
 const ALLOWED_EXTERNALS = new Set(['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'])
+const BOARD_EXTERNALS = new Set([
+  ...ALLOWED_EXTERNALS,
+  'react-dom',
+  '@tanstack/react-virtual',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+])
 const CLIENT_BUDGET_BYTES = 64 * 1024
 
 const sharedBundleOpts = {
@@ -52,9 +59,9 @@ function validateChunkOutput(fileName, code) {
   }
 }
 
-const [clientJs, boardJs, inlineJs, routinesJs, manageJs, editorResult, detailResult] = await Promise.all([
+const [clientJs, boardResult, inlineJs, routinesJs, manageJs, editorResult, detailResult] = await Promise.all([
   minifyClientSource('src/client.js'),
-  minifyClientSource('src/client.board.js'),
+  build({ ...sharedBundleOpts, external: [...BOARD_EXTERNALS], legalComments: 'none', entryPoints: ['src/client.board.js'] }),
   minifyClientSource('src/client.inline.js'),
   minifyClientSource('src/client.routines.js'),
   minifyClientSource('src/client.manage.js'),
@@ -62,15 +69,32 @@ const [clientJs, boardJs, inlineJs, routinesJs, manageJs, editorResult, detailRe
   build({ ...sharedBundleOpts, legalComments: 'none', entryPoints: ['src/detail/index.js'] }),
 ])
 
-for (const res of [editorResult, detailResult]) {
+for (const [res, allowed] of [[boardResult, BOARD_EXTERNALS], [editorResult, ALLOWED_EXTERNALS], [detailResult, ALLOWED_EXTERNALS]]) {
   for (const output of Object.values(res.metafile.outputs)) {
     for (const entry of output.imports) {
-      if (entry.external && !ALLOWED_EXTERNALS.has(entry.path)) {
+      if (entry.external && !allowed.has(entry.path)) {
         throw new Error(`Unexpected client runtime import: ${entry.path}`)
       }
     }
   }
 }
+
+const boardJs = `window.__ModuleLoader__.load({
+  id: 'dsh-task-board',
+  chunk: 'client.board.js',
+  factory(require) {
+    const module = { exports: {} }
+    const exports = module.exports
+${boardResult.outputFiles[0].text}
+    return module.exports
+  },
+  meta: () => ({
+    stylesheets: {
+      'client.board.css': { text: () => ${JSON.stringify(BOARD_CSS)} },
+    },
+  }),
+})
+`
 
 const editorChunk = `window.__ModuleLoader__.load({
   id: 'dsh-task-board',
