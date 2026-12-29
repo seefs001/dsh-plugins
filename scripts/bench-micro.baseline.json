@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-29T06:39:57.945Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "nodeVersion": "v26.15.1",
+  "defaultReps": 11,
+  "metrics": {
+    "tb_frontmatter_500_ms": {
+      "medianMs": 22.72,
+      "digest": "5de2a5a21a58fe57",
+      "workSummary": "6x (500 parseFrontmatterDoc + 500 serializeTaskMd)"
+    },
+    "tb_query_and_deps_500_ms": {
+      "medianMs": 21.32,
+      "digest": "fb406c4e2850a627",
+      "workSummary": "16x (normalizeState + 8 queries + dep indexes + findTaskIds on 500 tasks)"
+    },
+    "cos_overview_and_needs_you_ms": {
+      "medianMs": 20.33,
+      "digest": "b82a607c56e8c799",
+      "workSummary": "20x (5 desk overviews + display indexes + 80 action resolutions + needs-you queue + turn delta)"
+    },
+    "cos_retired_fact_and_receipt_ms": {
+      "medianMs": 23.26,
+      "digest": "e39318a4b1a93313",
+      "workSummary": "9x (100x250 retired fact match + 200 worker receipts + 40 redact payloads)"
+    },
+    "pi_edit_matcher_batch_ms": {
+      "medianMs": 19.09,
+      "digest": "e6d3e027972d2fd0",
+      "workSummary": "12x (exact + ellipsis + fuzzy edit batches on 2,000-line JS module)"
+    },
+    "er_redact_and_rules_ms": {
+      "medianMs": 18.68,
+      "digest": "6fcbb08ac2534131",
+      "workSummary": "50x (200 event envelopes redacted + evaluated against 30 rules)"
+    },
+    "sg_smart_groups_500_ms": {
+      "medianMs": 17.22,
+      "digest": "aa73aa0ce589dad4",
+      "workSummary": "60x (12 smart groups x 500 sessions = 360,000 rule evaluations)"
+    },
+    "client_bundles_compile_ms": {
+      "medianMs": 44.31,
+      "digest": null,
+      "workSummary": "V8 cold syntax compile across 80 first-party client bundles"
+    }
+  }
+}

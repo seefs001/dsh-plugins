@@ -23,6 +23,8 @@
     "validate": "node scripts/validate.mjs",
     "audit:ui-collab": "node scripts/audit-ui-collab.mjs --strict",
     "test": "node --test \"packages/*/test/*.test.js\"",
+    "bench:micro": "node scripts/bench-micro.mjs",
+    "verify:geometry": "node scripts/verify-viewport-geometry.mjs",
     "pack:dry": "pnpm --filter './packages/*' -r exec npm pack --dry-run",
     "docs:dev": "pnpm --filter @dsh-plugins/docs dev",
     "docs:build": "pnpm --filter @dsh-plugins/docs build",
