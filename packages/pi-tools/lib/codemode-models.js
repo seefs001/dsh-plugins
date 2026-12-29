@@ -274,10 +274,16 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
   let loadedFromDisk = false
   let catalogCache = []
   let lastCatalogAt = 0
+  let lastCatalogProvidersKey = ''
   let catalogAttempted = false
   let settingsEpoch = 0
   let catalogEpoch = 0
   let warmPromise = null
+
+  const currentProvidersKey = () => {
+    const live = activeProviderIds()
+    return live ? [...live].toSorted().join(',') : ''
+  }
 
   const loadSettingsFromDisk = async () => {
     const epoch = settingsEpoch
@@ -294,7 +300,7 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
 
   const refreshCatalog = async ({ force = false } = {}) => {
     const now = Date.now()
-    if (!force && catalogAttempted && now - lastCatalogAt < 10_000) return catalogCache
+    if (!force && catalogAttempted && catalogCache.length > 0 && now - lastCatalogAt < 10_000) return catalogCache
     const epoch = catalogEpoch
     const mc = ctx?.get?.('modelController')
     if (typeof mc?.catalog === 'function') {
@@ -304,7 +310,8 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
       }
       if (epoch === catalogEpoch) {
         lastCatalogAt = Date.now()
-        catalogAttempted = true
+        lastCatalogProvidersKey = currentProvidersKey()
+        catalogAttempted = catalogCache.length > 0
       }
       return catalogCache
     }
@@ -328,7 +335,8 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
     }
     if (epoch === catalogEpoch) {
       lastCatalogAt = Date.now()
-      catalogAttempted = true
+      lastCatalogProvidersKey = currentProvidersKey()
+      catalogAttempted = catalogCache.length > 0
     }
     return catalogCache
   }
@@ -449,9 +457,56 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
           { provider: route.provider, model: route.model, reasoningEffort: 'off' },
           { provider: route.provider, model: route.model },
         ]
+    const imageBlocks = []
+    if (images.length > 0) {
+      const attachments = ctx?.get?.('attachments')
+      for (const img of images) {
+        if (!img || typeof img !== 'object') continue
+        if (img.attachment && typeof img.attachment === 'object' && typeof img.attachment.attachmentId === 'string') {
+          imageBlocks.push({ type: 'image', attachment: img.attachment })
+          continue
+        }
+        if (typeof attachments?.saveImage !== 'function') {
+          return {
+            provider: resolved.provider,
+            model: resolved.id,
+            answers: {},
+            stopReason: 'error',
+            errorMessage: 'DSH attachments service is unavailable for classifier image input.',
+          }
+        }
+        const mediaType = typeof img.mimeType === 'string' && img.mimeType
+          ? img.mimeType
+          : (typeof img.mediaType === 'string' && img.mediaType ? img.mediaType : '')
+        let data
+        if (img.data instanceof Uint8Array) data = img.data
+        else if (typeof img.data === 'string' && img.data) data = Buffer.from(img.data, 'base64')
+        if (!data || data.byteLength === 0 || !mediaType) {
+          return {
+            provider: resolved.provider,
+            model: resolved.id,
+            answers: {},
+            stopReason: 'error',
+            errorMessage: 'Invalid classifier image input: expected base64 or binary data and mimeType.',
+          }
+        }
+        try {
+          const attachment = await attachments.saveImage({ data, mediaType })
+          imageBlocks.push({ type: 'image', attachment })
+        } catch (err) {
+          return {
+            provider: resolved.provider,
+            model: resolved.id,
+            answers: {},
+            stopReason: 'error',
+            errorMessage: err?.message ?? 'Failed to store classifier image attachment.',
+          }
+        }
+      }
+    }
     const userBlocks = [
       { type: 'text', text: JSON.stringify({ state: context.state, questions: context.questions }) },
-      ...images.map(img => ({ type: 'image', data: img.data, mimeType: img.mimeType })),
+      ...imageBlocks,
     ]
 
     let stream = null
@@ -597,7 +652,8 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
       catalogEpoch += 1
       catalogCache = syncedCatalog.map(entry => ({ ...entry }))
       lastCatalogAt = Date.now()
-      catalogAttempted = true
+      lastCatalogProvidersKey = currentProvidersKey()
+      catalogAttempted = catalogCache.length > 0
     } else if (settings.mode !== 'off' && !catalogAttempted) {
       void refreshCatalog({ force: true }).catch(() => {})
     }
@@ -607,8 +663,18 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
     if (path === settingsPath) applySyncedSettings(next, catalog)
   }
   syncListeners.add(onSync)
+  const offModelsUpdated = typeof ctx?.on === 'function'
+    ? ctx.on('llm/models-updated', () => {
+        catalogAttempted = false
+        lastCatalogAt = 0
+        lastCatalogProvidersKey = ''
+      })
+    : null
   ctx?.effect?.(() => () => {
     syncListeners.delete(onSync)
+    if (typeof offModelsUpdated === 'function') {
+      try { offModelsUpdated() } catch {}
+    }
   }, 'pi-tools: codemode model sync')
 
   const saveSettings = async patch => {
@@ -644,7 +710,14 @@ export function createCodemodeModelRuntime(ctx, config = {}) {
     return warmPromise
   }
 
-  const isWarmed = () => loadedFromDisk && (settings.mode === 'off' || catalogAttempted)
+  const isWarmed = () => {
+    if (!loadedFromDisk) return false
+    if (settings.mode === 'off') return true
+    if (catalogAttempted && catalogCache.length > 0) return true
+    if (lastCatalogAt === 0) return false
+    if (currentProvidersKey() !== lastCatalogProvidersKey) return false
+    return Date.now() - lastCatalogAt < 10_000
+  }
 
   return {
     get enabled() {

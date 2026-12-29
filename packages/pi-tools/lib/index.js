@@ -1,4 +1,4 @@
-import { lstat, readdir, rm } from 'node:fs/promises'
+import { lstat, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import {
@@ -35,7 +35,7 @@ import { PathRuleTracker } from './path-rules.js'
 import { observePiAiRequest, registerContextRoute } from './context-report.js'
 import { formatDirectRepeatNote, ReadTracker } from './read-tracker.js'
 import { Config, normalizeConfig } from './harness.js'
-import { STATE_META, stateDefinition } from './state.js'
+import { registerPiState, STATE_META } from './state.js'
 import { PiLoadout } from './loadout.js'
 import { registerOptionsRoute, selectionDefinition } from './selection.js'
 import { addPiAiRequestTransform } from './pi-ai-hook.js'
@@ -362,9 +362,9 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         const origEditRead = definition.name === 'edit' ? operations.edit.readFile : null
         const origEditWrite = definition.name === 'edit' ? operations.edit.writeFile : null
         if (definition.name === 'read') {
-          const readFile = operations.read.readFile
+          const origReadFile = operations.read.readFile
           operations.read.readFile = async path => {
-            readBuffer = await readFile(path)
+            readBuffer = await origReadFile(path)
             return readBuffer
           }
         } else if (definition.name === 'edit') {
@@ -785,7 +785,30 @@ async function installRequestTransforms(ctx) {
 const RUN_DIR_TTL_MS = 48 * 60 * 60 * 1000
 const RUN_DIR_PRUNE_DELAY_MS = 30_000
 const RUN_DIR_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000
-const RUN_DIR_LOCK_RE = /(?:^|\.)(?:lock|pid)$/iu
+const SESSION_RUN_DIR_RE = /^(?:session-.+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/iu
+const RUN_DIR_LOCK_FILE_RE = /(?:^|\.)lock$/iu
+const RUN_DIR_PID_FILE_RE = /(?:^|\.)pid$/iu
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === 'EPERM'
+  }
+}
+
+async function isLivePidFile(filePath) {
+  try {
+    const raw = await readFile(filePath, 'utf8')
+    const match = /^\s*(\d+)\b/u.exec(raw)
+    if (!match) return false
+    return isPidAlive(Number.parseInt(match[1], 10))
+  } catch {
+    return false
+  }
+}
 
 function isSessionActive(ctx, sessionId) {
   const sessions = ctx.get?.('sessions')
@@ -811,8 +834,13 @@ async function inspectRunDir(dirPath, depth = 0) {
     return { locked: false, newestMtimeMs }
   }
   for (const entry of entries) {
-    if (RUN_DIR_LOCK_RE.test(entry.name)) return { locked: true, newestMtimeMs }
     const childPath = join(dirPath, entry.name)
+    if (depth === 0 && !entry.isDirectory() && RUN_DIR_LOCK_FILE_RE.test(entry.name)) {
+      return { locked: true, newestMtimeMs }
+    }
+    if (!entry.isDirectory() && RUN_DIR_PID_FILE_RE.test(entry.name) && await isLivePidFile(childPath)) {
+      return { locked: true, newestMtimeMs }
+    }
     let childStat
     try {
       childStat = await lstat(childPath)
@@ -842,7 +870,7 @@ async function pruneStaleSessionRunDirs(ctx, isDisposed) {
   for (const entry of entries) {
     if (isDisposed()) return
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue
-    if (!entry.name.startsWith('session-')) continue
+    if (!SESSION_RUN_DIR_RE.test(entry.name)) continue
     const sessionId = entry.name
     if (isSessionActive(ctx, sessionId)) continue
     const targetPath = join(runRoot, entry.name)
@@ -891,7 +919,7 @@ function isAcpContext(session, scope, loadout, toolStep) {
 export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig)
   const createDirectTools = (toolConfig, directHelper) => createTools(ctx, toolConfig, directHelper, { rawContent: true })
-  const state = await ctx.sessionProjections.register(stateDefinition)
+  const state = await registerPiState(ctx)
   const modelRuntime = createCodemodeModelRuntime(ctx, config)
   void modelRuntime.warm().catch(() => {})
   registerAcpCodemodeBridge(ctx, config, createDirectTools, state, modelRuntime)

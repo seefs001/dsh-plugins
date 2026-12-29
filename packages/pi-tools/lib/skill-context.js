@@ -77,16 +77,61 @@ const indexDefinition = {
   },
 }
 
+const CLOSING_REMINDER_RE = /<\/system-reminder\s*>/gi
+
+function escapeClosingReminder(text) {
+  return text.replace(CLOSING_REMINDER_RE, tag => `<\\${tag.slice(1)}`)
+}
+
 function rebuildRuntimeContextText(originalSections, remainingSections, currentText) {
-  const body = remainingSections.map(item => item?.text).filter(Boolean).join('\n\n')
-  if (!body) return ''
-  const firstOriginal = originalSections.find(item => typeof item?.text === 'string' && item.text)?.text ?? ''
-  const headerEnd = firstOriginal ? currentText.indexOf(firstOriginal) : -1
-  if (headerEnd > 0) {
-    const header = currentText.slice(0, headerEnd).trimEnd()
-    return header ? `${header}\n\n${body}` : body
+  const rawCurrent = typeof currentText === 'string' ? currentText : ''
+  const isReminder = rawCurrent.startsWith('<system-reminder>')
+  const inner = isReminder
+    ? rawCurrent.replace(/^<system-reminder>\r?\n?/, '').replace(/\r?\n?<\/system-reminder>\s*$/, '')
+    : rawCurrent
+  let headerEnd = -1
+  for (const item of originalSections) {
+    if (typeof item?.text !== 'string' || !item.text) continue
+    const escaped = escapeClosingReminder(item.text)
+    const escapedIdx = rawCurrent.indexOf(escaped)
+    const idx = escapedIdx >= 0 ? escapedIdx : rawCurrent.indexOf(item.text)
+    if (idx >= 0 && (headerEnd < 0 || idx < headerEnd)) headerEnd = idx
   }
-  return body
+  let header = ''
+  if (headerEnd > 0) {
+    header = rawCurrent.slice(0, headerEnd).trimEnd()
+  } else if (isReminder) {
+    const blankIdx = inner.indexOf('\n\n')
+    const intro = blankIdx > 0 ? inner.slice(0, blankIdx).trim() : ''
+    header = intro ? `<system-reminder>\n${intro}` : '<system-reminder>'
+  }
+  const isDelta = header.includes('The following session context sections changed.')
+  const keptSections = isDelta
+    ? remainingSections.filter(item => {
+        if (typeof item?.text !== 'string' || !item.text) return false
+        const escaped = escapeClosingReminder(item.text)
+        return inner.includes(escaped) || inner.includes(item.text)
+      })
+    : remainingSections
+  const removedNotices = isDelta
+    ? inner.split('\n\n').filter(part => {
+        const trimmed = part.trim()
+        return /^Section ".*" no longer applies\.$/.test(trimmed) && trimmed !== `Section "${section}" no longer applies.`
+      })
+    : []
+  const rawBody = [
+    ...keptSections.map(item => item?.text).filter(Boolean),
+    ...removedNotices,
+  ].join('\n\n')
+  const body = escapeClosingReminder(rawBody)
+  if (!body) return ''
+  if (header) {
+    const opensReminder = /<system-reminder\b/i.test(header)
+    return opensReminder
+      ? `${header}\n\n${body}\n</system-reminder>`
+      : `${header}\n\n${body}`
+  }
+  return isReminder ? `<system-reminder>\n${body}\n</system-reminder>` : body
 }
 
 export async function apply(ctx) {

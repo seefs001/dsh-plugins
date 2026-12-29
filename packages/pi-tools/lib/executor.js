@@ -217,6 +217,7 @@ export class PiExecutor {
       for (const call of calls) call.controller.abort(new Error('Pi executor disposed'))
       await Promise.allSettled(calls.map(call => call.done))
       await this.runnerPool?.close()
+      this.runnerPool = null
     })
   }
 
@@ -359,41 +360,49 @@ export class PiExecutor {
 
   async codemode(args, exec) {
     if (this.disposed) throw new Error('Pi executor disposed')
+    if (exec.signal?.aborted) throw exec.signal.reason ?? new Error('Aborted')
     const controller = new AbortController()
     const done = Promise.withResolvers()
     const call = {
       controller, done: done.promise, session: exec.agent?.session,
       mode: this.ctx.sandboxPolicy.resolve({ session: exec.agent?.session }).mode,
     }
+    let nested = null
+    let batchId = null
+    let batchStarted = false
     this.active.add(call)
-    const batchId = exec.rootCallId ?? exec.callId
-    const current = { ...exec, rootCallId: batchId, signal: AbortSignal.any([exec.signal, controller.signal]) }
-    const nested = new NestedCalls(this, current)
-    this.readTracker.beginBatch(batchId)
-    const sessionManager = codemodeSession(exec.agent?.session, this.loadout.stateOf(exec.agent).store)
-    if (this.modelRuntime?.enabled) {
-      await this.modelRuntime.warm().catch(() => {})
-    }
-    const useModels = Boolean(this.modelRuntime?.enabled)
-    const definition = createCodemodeToolDefinition({
-      runnerPool: (this.runnerPool ??= borrowRunnerPool()),
-      getToolNamespace: name => this.loadout.namespace(name, exec.agent),
-      getToolGuidelines: () => this.loadout.guidelines,
-      models: useModels,
-      appendEntry: sessionManager.appendEntry,
-    })
-    const context = {
-      tools: this.scriptTools(exec),
-      executeTool: (name, input, options) => nested.call(name, input, options),
-      sessionManager,
-      ...(useModels ? { modelRegistry: this.modelRuntime } : {}),
-    }
     try {
+      batchId = exec.rootCallId ?? exec.callId
+      const current = { ...exec, rootCallId: batchId, signal: AbortSignal.any([exec.signal, controller.signal]) }
+      nested = new NestedCalls(this, current)
+      this.readTracker.beginBatch(batchId)
+      batchStarted = true
+      const sessionManager = codemodeSession(exec.agent?.session, this.loadout.stateOf(exec.agent).store)
+      if (this.modelRuntime?.enabled) {
+        await this.modelRuntime.warm().catch(() => {})
+      }
+      if (this.disposed) throw new Error('Pi executor disposed')
+      if (current.signal.aborted) throw current.signal.reason ?? new Error('Aborted')
+      const useModels = Boolean(this.modelRuntime?.enabled)
+      const definition = createCodemodeToolDefinition({
+        runnerPool: (this.runnerPool ??= borrowRunnerPool()),
+        getToolNamespace: name => this.loadout.namespace(name, exec.agent),
+        getToolGuidelines: () => this.loadout.guidelines,
+        models: useModels,
+        appendEntry: sessionManager.appendEntry,
+      })
+      const context = {
+        tools: this.scriptTools(exec),
+        executeTool: (name, input, options) => nested.call(name, input, options),
+        sessionManager,
+        ...(useModels ? { modelRegistry: this.modelRuntime } : {}),
+      }
       const native = await invoke(definition, args, current, context)
       const sourceCode = typeof args === 'string' ? args : args?.code
       let result = withCodemodeSyntaxGuidance(native, nested.nextId, current.signal, sourceCode)
       result = withToolNameGuidance(result, context.tools)
       const repeatedReads = this.readTracker.takeBatch(batchId)
+      batchStarted = false
       if (!result.isError && repeatedReads.length > 0) {
         const note = formatBatchRepeatNote(repeatedReads)
         result = { ...result, content: appendTextNote(result.content, note) }
@@ -401,9 +410,9 @@ export class PiExecutor {
       const proofs = !result.isError && nested.skills.size ? nestedSkillProofs(nested.skills, result.content) : []
       return proofs.length ? { ...result, details: { ...result.details, visibleSkillProofs: proofs } } : result
     } finally {
-      this.readTracker.takeBatch(batchId)
+      if (batchStarted && batchId !== null) this.readTracker.takeBatch(batchId)
       controller.abort(new Error('Script completed'))
-      await nested.drain()
+      if (nested) await nested.drain()
       this.active.delete(call)
       done.resolve()
     }

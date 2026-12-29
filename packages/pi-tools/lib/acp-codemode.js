@@ -480,6 +480,7 @@ function buildRuntime(ctx, config, createDirectTools, state, modelRuntime = null
 
   const run = async ({ code, caller, externalTools = [], executeExternalTool, signal, trace }) => {
     if (disposed) throw new Error('DSH codemode bridge is no longer active.')
+    if (signal?.aborted) throw signal.reason ?? new Error('Aborted')
     const callId = `acp_cm_${randomBytes(8).toString('hex')}`
     const controller = new AbortController()
     const done = Promise.withResolvers()
@@ -493,56 +494,63 @@ function buildRuntime(ctx, config, createDirectTools, state, modelRuntime = null
     const combinedSignal = signal
       ? AbortSignal.any([signal, controller.signal])
       : controller.signal
-    const parentExec = {
-      callId,
-      rootCallId: callId,
-      name: 'codemode',
-      arguments: { code },
-      ...(caller ? { agent: caller } : {}),
-      signal: combinedSignal,
-      token: Symbol('acp-codemode'),
-      deferContext() {},
-    }
-    const { callable, externalMap, namespaces } = buildCallable(externalTools)
-    const nested = new AcpNestedCalls({
-      ctx,
-      parentExec,
-      piTools,
-      externalTools: externalMap,
-      executeExternalTool,
-      maxParallel: config.maxParallel ?? 10,
-      structuredErrors,
-      trace,
-    })
-    const output = acpOutput(ctx, parentExec, piTools)
-    const sessionManager = codemodeSession(session, session ? state.stateOf(session).store : {})
-    if (modelRuntime?.enabled) {
-      await modelRuntime.warm().catch(() => {})
-    }
-    const useModels = Boolean(modelRuntime?.enabled)
-    const definition = createCodemodeToolDefinition({
-      output,
-      runnerPool: (runnerPool ??= borrowRunnerPool()),
-      getToolNamespace: name => namespaces.get(name),
-      getToolGuidelines: () => new Map(),
-      models: useModels,
-      appendEntry: sessionManager.appendEntry,
-    })
-    const context = {
-      tools: callable,
-      executeTool: (name, input, options) => nested.call(name, input, options),
-      sessionManager,
-      ...(useModels ? { modelRegistry: modelRuntime } : {}),
-    }
+    let nested = null
+    let output = null
     let result
-    let aborted
-    readTracker.beginBatch(callId)
+    let aborted = false
+    let batchStarted = false
     active.add(callRecord)
     try {
+      const parentExec = {
+        callId,
+        rootCallId: callId,
+        name: 'codemode',
+        arguments: { code },
+        ...(caller ? { agent: caller } : {}),
+        signal: combinedSignal,
+        token: Symbol('acp-codemode'),
+        deferContext() {},
+      }
+      const { callable, externalMap, namespaces } = buildCallable(externalTools)
+      nested = new AcpNestedCalls({
+        ctx,
+        parentExec,
+        piTools,
+        externalTools: externalMap,
+        executeExternalTool,
+        maxParallel: config.maxParallel ?? 10,
+        structuredErrors,
+        trace,
+      })
+      output = acpOutput(ctx, parentExec, piTools)
+      const sessionManager = codemodeSession(session, session ? state.stateOf(session).store : {})
+      if (modelRuntime?.enabled) {
+        await modelRuntime.warm().catch(() => {})
+      }
+      if (disposed) throw new Error('DSH codemode bridge is no longer active.')
+      if (combinedSignal.aborted) throw combinedSignal.reason ?? new Error('Aborted')
+      const useModels = Boolean(modelRuntime?.enabled)
+      const definition = createCodemodeToolDefinition({
+        output,
+        runnerPool: (runnerPool ??= borrowRunnerPool()),
+        getToolNamespace: name => namespaces.get(name),
+        getToolGuidelines: () => new Map(),
+        models: useModels,
+        appendEntry: sessionManager.appendEntry,
+      })
+      const context = {
+        tools: callable,
+        executeTool: (name, input, options) => nested.call(name, input, options),
+        sessionManager,
+        ...(useModels ? { modelRegistry: modelRuntime } : {}),
+      }
+      readTracker.beginBatch(callId)
+      batchStarted = true
       const native = await invoke(definition, { code }, parentExec, context)
       result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal, code)
       result = withToolNameGuidance(result, callable)
       const repeatedReads = readTracker.takeBatch(callId)
+      batchStarted = false
       if (!result.isError && repeatedReads.length > 0) {
         const note = formatBatchRepeatNote(repeatedReads)
         result = { ...result, content: appendTextNote(result.content, note) }
@@ -552,13 +560,13 @@ function buildRuntime(ctx, config, createDirectTools, state, modelRuntime = null
       result = { isError: true, content: [{ type: 'text', text }] }
     } finally {
       aborted = combinedSignal.aborted
-      readTracker.takeBatch(callId)
+      if (batchStarted) readTracker.takeBatch(callId)
       controller.abort(new Error('Script completed'))
-      await nested.drain()
+      if (nested) await nested.drain()
       active.delete(callRecord)
       done.resolve()
     }
-    return acpResult(result, nested.calls, output, aborted)
+    return acpResult(result, nested?.calls ?? [], output, aborted)
   }
 
   ctx.on('session/event', (session, event) => {
