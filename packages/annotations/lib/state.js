@@ -399,13 +399,23 @@ function escapeAttr(value) {
 }
 
 function escapeTagBody(value) {
-  return String(value ?? '').replaceAll('</excerpt>', '&lt;/excerpt&gt;').replaceAll('</note>', '&lt;/note&gt;')
+  return String(value ?? '').replace(/<\/(excerpt|note|item|user-annotations|system-reminder)(\s*)>/gi, '&lt;/$1$2&gt;')
+}
+
+function sliceSafe(text, max) {
+  if (text.length <= max) return text
+  let end = max
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1)
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1
+  }
+  return text.slice(0, end)
 }
 
 function boundSummary(summary) {
   return summary.length <= CONTEXT_SUMMARY_MAX_CHARS
     ? summary
-    : `${summary.slice(0, CONTEXT_SUMMARY_MAX_CHARS - 1)}…`
+    : `${sliceSafe(summary, CONTEXT_SUMMARY_MAX_CHARS - 1)}…`
 }
 
 function shortAnchorLabel(item) {
@@ -466,7 +476,7 @@ export function formatAnnotationsContext(items, turn) {
     let block = buildBlock(excerptRaw)
     let blockBytes = Buffer.byteLength(`${block}\n`, 'utf8') + staleReserve
     if (usedBytes + blockBytes > MAX_INJECT_BYTES && excerptRaw.length > 240) {
-      block = buildBlock(`${excerptRaw.slice(0, 240)}…`)
+      block = buildBlock(`${sliceSafe(excerptRaw, 240)}…`)
       blockBytes = Buffer.byteLength(`${block}\n`, 'utf8') + staleReserve
     }
     if (usedBytes + blockBytes > MAX_INJECT_BYTES) break

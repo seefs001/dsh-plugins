@@ -296,8 +296,8 @@ window.__ModuleLoader__.load({
               const column = Number.isInteger(intent.column) ? intent.column : (Number.isInteger(intent.opts?.column) ? intent.opts.column : undefined)
               if (openSessionFile(sessionId, cwd, pathStr, { line, column })) return
               const fallbackText = line != null ? `${pathStr}:${line}` : pathStr
-              void safeCopy(fallbackText).then(() => {
-                showToast(tr('openFileFallback'), 'success')
+              void safeCopy(fallbackText).then(ok => {
+                showToast(ok ? tr('openFileFallback') : tr('copyFailed'), ok ? 'success' : 'warning')
               })
               return
             }

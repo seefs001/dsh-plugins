@@ -641,7 +641,7 @@ export function parseSettings(body) {
   return { value: out }
 }
 
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
   const settings = settingsOf(config)
   const configured = []
   const definitions = new Map()
@@ -753,25 +753,39 @@ export function apply(ctx, config) {
   }
   const syncAll = () => {
     readyDirty = true
-    void ensureReady().then(result => {
+    return ensureReady().then(result => {
       if (disposed) return
       for (const agent of ctx.get('agents')?.list?.() ?? []) {
         if (!disposedAgents.has(agent)) applyReadyToAgent(agent, result)
       }
     }, () => {})
   }
-  syncAll()
+  const handlePresetSelected = sessionIdOrPayload => {
+    const agent = typeof sessionIdOrPayload === 'string'
+      ? ctx.get?.('agents')?.get?.(sessionIdOrPayload)
+      : sessionIdOrPayload?.agent
+    if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
+    added.delete(agent)
+    restore(agent)
+    return syncAgent({ agent })
+  }
   ctx.on('credentials/reference-updated', syncAll)
   ctx.on('credentials/record-updated', syncAll)
   ctx.on('llm/models-updated', syncAll)
   ctx.on('agent/created', syncAgent)
-  ctx.on('agent-preset/selected', syncAgent)
+  ctx.on('agent-preset/selected', handlePresetSelected)
   ctx.on('agent/pre-step', async (payload, next) => {
     const provider = payload?.modelSelection?.provider
     if (!(typeof provider === 'string' && provider.startsWith('acp-')) && (readyInFlight || readyDirty || !added.has(payload?.agent))) {
       await syncAgent(payload)
     }
     return next()
+  })
+  ctx.inject?.(['credentials'], credScope => {
+    credScope.effect(() => {
+      void syncAll()
+      return () => {}
+    }, 'web-access: sync on credentials ready')
   })
 
   const rejected = (res, peer) => {
@@ -829,4 +843,6 @@ export function apply(ctx, config) {
       },
     }), `web-access: POST ${SET_PATH}`)
   })
+
+  await syncAll()
 }

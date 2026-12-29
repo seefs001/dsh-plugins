@@ -576,8 +576,32 @@ window.__ModuleLoader__.load({
           )
         }
 
+        let nativePanelAvailable = Boolean(ctx.get?.('sessionPanelActivities'))
+        const nativePanelListeners = new Set()
+        const setNativePanelAvailable = value => {
+          const next = Boolean(value)
+          if (nativePanelAvailable === next) return
+          nativePanelAvailable = next
+          for (const fn of nativePanelListeners) fn()
+        }
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['sessionPanelActivities'], scope => {
+            setNativePanelAvailable(true)
+            scope?.effect?.(() => () => setNativePanelAvailable(Boolean(ctx.get?.('sessionPanelActivities'))))
+          })
+        }
+        const subscribeNativePanel = fn => {
+          nativePanelListeners.add(fn)
+          return () => nativePanelListeners.delete(fn)
+        }
+        const getNativePanelSnapshot = () => nativePanelAvailable
+
         function SubagentPeekControl({ sessionId, useWorkspaces }) {
           React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
+          const hasNativePanelService = React.useSyncExternalStore(subscribeNativePanel, getNativePanelSnapshot)
+          const [hasNativePanelDom, setHasNativePanelDom] = React.useState(() => (
+            typeof document !== 'undefined' && Boolean(document.querySelector?.('[data-session-panel-toggle]'))
+          ))
           const [seenVersion, markSeen] = React.useReducer(n => n + 1, 0)
           const archivedSessionIds = useWorkspaces?.(state => state.archivedSessionIds)
           const archivedIds = React.useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])
@@ -589,6 +613,19 @@ window.__ModuleLoader__.load({
           const [, bump] = React.useReducer(n => n + 1, 0)
           const btnRef = React.useRef(null)
           const narrow = useCompact(btnRef, rows.length > 0, sessionId)
+
+          React.useEffect(() => {
+            if (hasNativePanelService || typeof document === 'undefined') return undefined
+            const check = () => {
+              const header = btnRef.current?.closest?.('[data-conversation-header], header')
+              setHasNativePanelDom(Boolean((header || document).querySelector?.('[data-session-panel-toggle]')))
+            }
+            check()
+            const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(check) : null
+            return () => {
+              if (raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
+            }
+          }, [hasNativePanelService, sessionId, rows.length])
 
           let runningCount = 0
           let attentionCount = 0
@@ -655,7 +692,7 @@ window.__ModuleLoader__.load({
             return () => document.removeEventListener('focusin', checkOtherModal, true)
           }, [menuOpen, useSheet])
 
-          if (rows.length === 0) return null
+          if (rows.length === 0 || hasNativePanelService || hasNativePanelDom) return null
 
           const filterTabs = [{ id: 'all', label: t('filterAll'), count: rows.length }]
           if (attentionCount > 0 || filter === 'attention') filterTabs.push({ id: 'attention', label: t('filterAttention'), count: attentionCount, tone: 'warn' })
@@ -1151,28 +1188,29 @@ window.__ModuleLoader__.load({
           totalElapsed ? h('span', { className: 'sp-wait-time sp-wait-head-time', 'data-tone': waitState.attention.length > 0 ? 'warn' : 'run' }, totalElapsed) : null,
           h('span', { className: 'sp-wait-chev', 'aria-hidden': true }, renderChevron(expanded))),
           navigation.error,
-          !expanded ? h('div', { className: 'sp-wait-chips' },
-            inlineRows.map(row => {
-              const label = rowDisplayName(row)
-              const meta = row.attention ? t(row.attention) : rowElapsedText(row, now)
-              const chipTone = row.attention ? 'warn' : 'run'
-              const chipBtn = h('button', {
-                key: row.id,
-                type: 'button',
-                className: 'sp-wait-chip',
-                'data-tone': chipTone,
-                title: !Tooltip || narrow ? label : undefined,
-                'aria-label': tf('waitOpenAria', { name: label }),
-                onClick: () => navigation.open(row),
-              },
-              h('span', { className: row.attention ? 'sp-dot-warn' : 'sp-dot-run', 'aria-hidden': true }),
-              h('span', { className: 'sp-wait-chip-name', title: !Tooltip || narrow ? row.name : undefined }, row.name),
-              meta ? h('span', { className: 'sp-wait-chip-meta' }, meta) : null)
-              const tip = [label, row.model, meta].filter(Boolean).join(' · ')
-              return Tooltip && !narrow
-                ? h(Tooltip, { key: row.id, label: tip, side: 'top', delayMs: 450, portal: true }, chipBtn)
-                : chipBtn
-            }),
+          !expanded ? h('div', { className: 'sp-wait-chips-bar' },
+            h('div', { className: 'sp-wait-chips' },
+              inlineRows.map(row => {
+                const label = rowDisplayName(row)
+                const meta = row.attention ? t(row.attention) : rowElapsedText(row, now)
+                const chipTone = row.attention ? 'warn' : 'run'
+                const chipBtn = h('button', {
+                  key: row.id,
+                  type: 'button',
+                  className: 'sp-wait-chip',
+                  'data-tone': chipTone,
+                  title: !Tooltip || narrow ? label : undefined,
+                  'aria-label': tf('waitOpenAria', { name: label }),
+                  onClick: () => navigation.open(row),
+                },
+                h('span', { className: row.attention ? 'sp-dot-warn' : 'sp-dot-run', 'aria-hidden': true }),
+                h('span', { className: 'sp-wait-chip-name', title: !Tooltip || narrow ? row.name : undefined }, row.name),
+                meta ? h('span', { className: 'sp-wait-chip-meta' }, meta) : null)
+                const tip = [label, row.model, meta].filter(Boolean).join(' · ')
+                return Tooltip && !narrow
+                  ? h(Tooltip, { key: row.id, label: tip, side: 'top', delayMs: 450, portal: true }, chipBtn)
+                  : chipBtn
+              })),
             overflowCount > 0 ? h('button', {
               type: 'button',
               className: 'sp-wait-chip is-more',
@@ -1327,11 +1365,12 @@ window.__ModuleLoader__.load({
 .sp-wait-chev{display:grid;flex:none;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
 .sp-wait-head-time + .sp-wait-chev{margin-left:0}
 .sp-wait-head:not(:has(.sp-wait-head-time)) .sp-wait-chev{margin-left:auto}
-.sp-wait-chips{display:flex;align-items:center;gap:6px;padding:0 12px 8px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.sp-wait-chips-bar{display:flex;align-items:center;gap:6px;padding:0 12px 8px;min-width:0}
+.sp-wait-chips{display:flex;flex:1 1 auto;min-width:0;align-items:center;gap:6px;padding-right:16px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 18px),transparent 100%);-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 18px),transparent 100%)}
 .sp-wait-chips::-webkit-scrollbar{display:none}
 .sp-wait-chip{display:inline-flex;flex:none;align-items:center;gap:5px;max-width:210px;height:24px;padding:0 8px;border:0;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--dsw-alias-bg-base) 72%,transparent);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:16px;cursor:pointer;transition:background-color 120ms ease}
 .sp-wait-chip[data-tone=warn]{box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,transparent);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
-.sp-wait-chip.is-more{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+.sp-wait-chip.is-more{flex:none;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 @media (hover:hover){.sp-wait-chip:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .sp-wait-chip-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp-wait-chip-meta{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}

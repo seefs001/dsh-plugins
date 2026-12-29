@@ -383,10 +383,13 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-async function openLogDomain(ctx) {
+async function openLogDomain(ctx, onRecordLoaded) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.storageDomain.open(LOG_DOMAIN_SPEC, { maxCachedRecords: 64 })
+      return await ctx.storageDomain.open(LOG_DOMAIN_SPEC, {
+        maxCachedRecords: 64,
+        ...(typeof onRecordLoaded === 'function' ? { onRecordLoaded } : {}),
+      })
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(resolve => setTimeout(resolve, 250))
@@ -439,7 +442,13 @@ export function apply(ctx, config) {
 
   let closed = false
   let tail = Promise.resolve()
-  const ready = openLogDomain(ctx)
+  const updatedAtBySession = new Map()
+  let metaLoaded = false
+  const ready = openLogDomain(ctx, (tableName, key, value) => {
+    if (tableName !== 'sessions') return
+    metaLoaded = true
+    updatedAtBySession.set(key, value?.updatedAt ?? 0)
+  })
   ready.catch(error => ctx.logger?.warn?.(`auto-review-model: cannot open review log storage: ${error?.message ?? error}`))
   ctx.effect(() => async () => {
     closed = true
@@ -477,15 +486,27 @@ export function apply(ctx, config) {
     const current = table.get(sessionId) ?? { updatedAt: 0, entries: [] }
     const next = { updatedAt: entry.at, entries: [...current.entries, entry].slice(-MAX_ENTRIES) }
     await table.put(sessionId, next)
+    updatedAtBySession.set(sessionId, next.updatedAt)
     notify(sessionId, next)
-    if (table.size > MAX_SESSIONS) {
-      const stale = [...table.entries()].filter(([key]) => key !== sessionId)
-        .toSorted((a, b) => a[1].updatedAt - b[1].updatedAt)
-        .slice(0, table.size - MAX_SESSIONS).map(([key]) => key)
-      await table.deleteMany(stale)
-      for (const key of stale) {
-        notify(key, { updatedAt: Date.now(), entries: [] })
-        await removeSessionLogMirror(key).catch(error => ctx.logger?.warn?.(`auto-review-model: cannot remove review log mirror: ${error.message}`))
+    if (table.size > MAX_SESSIONS || updatedAtBySession.size > MAX_SESSIONS) {
+      if (!metaLoaded) {
+        metaLoaded = true
+        for (const [key, rec] of table.entries()) {
+          updatedAtBySession.set(key, rec?.updatedAt ?? 0)
+        }
+      }
+      const stale = [...updatedAtBySession.entries()]
+        .filter(([key]) => key !== sessionId)
+        .toSorted((a, b) => a[1] - b[1])
+        .slice(0, Math.max(0, updatedAtBySession.size - MAX_SESSIONS))
+        .map(([key]) => key)
+      if (stale.length > 0) {
+        await table.deleteMany(stale)
+        for (const key of stale) {
+          updatedAtBySession.delete(key)
+          notify(key, { updatedAt: Date.now(), entries: [] })
+          await removeSessionLogMirror(key).catch(error => ctx.logger?.warn?.(`auto-review-model: cannot remove review log mirror: ${error.message}`))
+        }
       }
     }
     await exportSessionLogMirror(sessionId, next.entries)
@@ -494,6 +515,7 @@ export function apply(ctx, config) {
   const clear = sessionId => serial(async () => {
     const table = (await ready).table('sessions')
     await table.delete(sessionId)
+    updatedAtBySession.delete(sessionId)
     notify(sessionId, { updatedAt: Date.now(), entries: [] })
     await removeSessionLogMirror(sessionId)
   })

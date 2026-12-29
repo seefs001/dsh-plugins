@@ -165,12 +165,14 @@ async function exportExplanationView(result) {
 }
 
 export class MessageActions {
-  constructor(ctx, domain, config) {
+  constructor(ctx, domain, config, createdAtByKey = new Map(), metaLoaded = false) {
     this.settings = settingsOf(config)
     this.ctx = ctx
     this.domain = domain
     this.pending = new Set()
     this.tail = Promise.resolve()
+    this.createdAtByKey = createdAtByKey
+    this.metaLoaded = metaLoaded
   }
 
   mutate(fn) {
@@ -265,8 +267,26 @@ export class MessageActions {
           await this.mutate(async () => {
             signal?.throwIfAborted()
             await table.put(key, result)
-            const oldest = [...table.entries()].toSorted((a, b) => a[1].createdAt - b[1].createdAt)
-            await table.deleteMany(oldest.slice(0, Math.max(0, oldest.length - MAX_RESULTS)).map(([id]) => id))
+            this.createdAtByKey.set(key, result.createdAt)
+            if (table.size > MAX_RESULTS || this.createdAtByKey.size > MAX_RESULTS) {
+              if (!this.metaLoaded) {
+                this.metaLoaded = true
+                for (const [id, rec] of table.entries()) {
+                  this.createdAtByKey.set(id, rec.createdAt)
+                }
+              }
+              if (this.createdAtByKey.size > MAX_RESULTS) {
+                const stale = [...this.createdAtByKey.entries()]
+                  .filter(([id]) => id !== key)
+                  .toSorted((a, b) => a[1] - b[1])
+                  .slice(0, Math.max(0, this.createdAtByKey.size - MAX_RESULTS))
+                  .map(([id]) => id)
+                if (stale.length > 0) {
+                  await table.deleteMany(stale)
+                  for (const id of stale) this.createdAtByKey.delete(id)
+                }
+              }
+            }
           })
           const cachePath = await exportExplanationView(result)
           return { sourcePreview: sourcePreview(source.message), result, cached: false, ...(cachePath ? { cachePath } : {}) }
@@ -288,10 +308,13 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-async function openDomain(ctx) {
+async function openDomain(ctx, onRecordLoaded) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ctx.storageDomain.open(DOMAIN_SPEC, { maxCachedRecords: 128 })
+      return await ctx.storageDomain.open(DOMAIN_SPEC, {
+        maxCachedRecords: Math.max(256, MAX_RESULTS + 32),
+        ...(typeof onRecordLoaded === 'function' ? { onRecordLoaded } : {}),
+      })
     } catch (error) {
       if (error?.code !== 'already-open' || attempt >= 20) throw error
       await new Promise(resolve => setTimeout(resolve, 250))
@@ -301,7 +324,13 @@ async function openDomain(ctx) {
 
 export function apply(ctx, config) {
   const lifetime = new AbortController()
-  const ready = openDomain(ctx).then(domain => new MessageActions(ctx, domain, config))
+  const createdAtByKey = new Map()
+  let metaLoaded = false
+  const ready = openDomain(ctx, (tableName, key, value) => {
+    if (tableName !== 'results') return
+    metaLoaded = true
+    createdAtByKey.set(key, value?.createdAt ?? 0)
+  }).then(domain => new MessageActions(ctx, domain, config, createdAtByKey, metaLoaded))
   ready.catch(error => ctx.logger.warn(`message-actions storage: ${error.message}`))
   const tasks = new Set()
   const run = (op, sessionId, signal, onText) => {

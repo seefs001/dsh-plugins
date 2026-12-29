@@ -152,7 +152,7 @@ export function balancedPrefix(messages) {
 export function buildBtwUserText(question, quote, isFirstTurn) {
   const parts = []
   if (isFirstTurn) parts.push(BTW_REMINDER)
-  const cleanQuote = typeof quote === 'string' ? quote.trim() : ''
+  const cleanQuote = typeof quote === 'string' ? sanitizeReminder(quote.trim()) : ''
   if (cleanQuote) {
     parts.push(cleanQuote.split('\n').map(line => `> ${line}`).join('\n'))
   }
@@ -236,7 +236,28 @@ export class BtwRuntime {
   constructor(ctx) {
     this.ctx = ctx
     this.threads = new Map()
-    this.inflight = new Set()
+    this.inflight = new Map()
+    this.generations = new Map()
+  }
+
+  bumpGeneration(sessionId) {
+    const next = (this.generations.get(sessionId) ?? 0) + 1
+    this.generations.delete(sessionId)
+    this.generations.set(sessionId, next)
+    if (this.generations.size > MAX_THREADS * 8) {
+      for (const key of this.generations.keys()) {
+        if (this.generations.size <= MAX_THREADS * 8) break
+        if (!this.inflight.has(key) && !this.threads.has(key)) this.generations.delete(key)
+      }
+    }
+    return next
+  }
+
+  abortInflight(sessionId) {
+    const controller = this.inflight.get(sessionId)
+    if (!controller) return
+    this.inflight.delete(sessionId)
+    controller.abort(new Error('Request was cancelled'))
   }
 
   touch(sessionId, thread) {
@@ -250,10 +271,21 @@ export class BtwRuntime {
   }
 
   disposeSession(sessionId) {
-    if (typeof sessionId === 'string') this.threads.delete(sessionId)
+    if (typeof sessionId !== 'string' || !sessionId) return
+    this.bumpGeneration(sessionId)
+    this.abortInflight(sessionId)
+    this.threads.delete(sessionId)
   }
 
   clearAll() {
+    for (const id of new Set([...this.threads.keys(), ...this.inflight.keys()])) {
+      this.bumpGeneration(id)
+    }
+    const controllers = [...this.inflight.values()]
+    this.inflight.clear()
+    for (const controller of controllers) {
+      controller.abort(new Error('Request was cancelled'))
+    }
     this.threads.clear()
   }
 
@@ -324,6 +356,8 @@ export class BtwRuntime {
 
   reset(sessionId) {
     const id = validateText(sessionId, 'sessionId', 200)
+    this.bumpGeneration(id)
+    this.abortInflight(id)
     this.threads.delete(id)
     this.exportThreadArchive(id, null)
     return { ok: true }
@@ -336,10 +370,14 @@ export class BtwRuntime {
     if (this.inflight.has(id)) {
       throw new Error('A /btw question is already streaming for this conversation')
     }
-    this.inflight.add(id)
+    const controller = new AbortController()
+    const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    const gen = this.generations.get(id) ?? 0
+    this.inflight.set(id, controller)
     try {
       const { session } = await this.resolveLiveSession(id)
-      signal?.throwIfAborted()
+      combinedSignal.throwIfAborted()
+      if ((this.generations.get(id) ?? 0) !== gen) throw new Error('Request was cancelled')
       let thread = syncLatest ? null : this.threads.get(id)
       if (!thread) {
         thread = this.captureSnapshot(session)
@@ -364,7 +402,7 @@ export class BtwRuntime {
         toolHistory: thread.toolHistory,
         ...(thread.header.tools !== undefined ? { tools: thread.header.tools } : {}),
         sessionId: session.id,
-        signal,
+        signal: combinedSignal,
       }
 
       emit({
@@ -383,7 +421,7 @@ export class BtwRuntime {
       let toolBlocked = false
 
       for await (const chunk of this.ctx.llm.stream(request)) {
-        signal?.throwIfAborted()
+        combinedSignal.throwIfAborted()
         switch (chunk.type) {
           case 'text-delta':
             textByIndex.set(chunk.index, (textByIndex.get(chunk.index) ?? '') + chunk.text)
@@ -417,7 +455,8 @@ export class BtwRuntime {
         }
       }
 
-      signal?.throwIfAborted()
+      combinedSignal.throwIfAborted()
+      if ((this.generations.get(id) ?? 0) !== gen) throw new Error('Request was cancelled')
       const reason = finish?.reason
       if (reason?.kind === 'error') {
         throw new Error(reason.failure?.message ?? 'Model request failed')
@@ -475,6 +514,8 @@ export class BtwRuntime {
         createdAt: Date.now(),
       }
 
+      combinedSignal.throwIfAborted()
+      if ((this.generations.get(id) ?? 0) !== gen) throw new Error('Request was cancelled')
       const result = publicTurn(turn)
       thread.turns.push(orderedText.trim() ? turn : result)
       thread.updatedAt = Date.now()
@@ -487,7 +528,7 @@ export class BtwRuntime {
         thread: this.summarize(thread, session),
       })
     } finally {
-      this.inflight.delete(id)
+      if (this.inflight.get(id) === controller) this.inflight.delete(id)
     }
   }
 }

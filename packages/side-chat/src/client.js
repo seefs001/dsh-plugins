@@ -564,6 +564,7 @@ window.__ModuleLoader__.load({
           }, [eligible, compact])
           if (!eligible) return null
           const btwCount = btwState.turns.length
+          const triggerTip = `${t('btwTitle')} · ${t('btwDesc')}`
           return h('span', {
             ref: anchorRef,
             className: 'sc-anchor',
@@ -571,12 +572,12 @@ window.__ModuleLoader__.load({
             'data-composer-auxiliary': '',
             'data-dock-narrow': (compact ?? dockNarrow) ? '' : undefined,
           },
-          withTip(t('btwTitle'), h('button', {
+          withTip(triggerTip, h('button', {
             type: 'button',
             className: 'sc-trigger',
             'data-active': btwState.open ? '' : undefined,
-            'data-compact': btwCount > 0 || btwState.open ? undefined : '',
-            title: prim.Tooltip ? undefined : t('btwTitle'),
+            'data-compact': (compact ?? dockNarrow) ? '' : undefined,
+            title: prim.Tooltip ? undefined : triggerTip,
             'aria-label': t('btwTitle'),
             'aria-expanded': btwState.open,
             onClick: () => btw.toggle(sessionId),
@@ -961,15 +962,14 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .sc-anchor{flex:none;display:inline-flex;align-items:center;gap:2px;max-width:100%;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
-.sc-trigger{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
+.sc-trigger{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;min-height:22px;overflow:hidden;margin:0;padding:1px 7px;border:0;border-radius:var(--dsw-radius-sm,8px);
   background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .sc-trigger svg{flex:none;width:14px;height:14px}
-.sc-trigger[data-compact]{padding:1px 4px}
+.sc-trigger[data-compact]{padding:1px 5px}
 .sc-trigger[data-compact] .sc-label,.sc-anchor[data-dock-narrow] .sc-label{display:none}
 .sc-anchor[data-dock-narrow] .sc-trigger{gap:4px;padding:1px 5px}
-.sc-anchor[data-dock-narrow] .sc-trigger[data-compact]{padding:1px 4px}
+.sc-anchor[data-dock-narrow] .sc-trigger[data-compact]{padding:1px 5px}
 .sc-trigger[data-active]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.sc-anchor[data-dock-narrow] .sc-trigger{min-height:22px}
 @media (hover:hover){.sc-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
 .sc-trigger:focus-visible,.sc-btw :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .sc-selbtn{padding:5px 10px;border:0;border-inline-start:.5px solid var(--dsw-alias-border-l3);border-radius:0;background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer}
@@ -1000,7 +1000,7 @@ window.__ModuleLoader__.load({
 .sc-quote::before{content:'';position:absolute;left:4px;top:7px;bottom:7px;width:2.5px;border-radius:2px;background:var(--dsw-alias-brand-primary);opacity:.75}
 .sc-quote-text{flex:1;min-width:0;max-height:7.5em;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere}
 
-.sc-btw{container-type:inline-size;box-sizing:border-box;flex:none;overflow:hidden;margin:0 auto;
+.sc-btw{container-type:inline-size;box-sizing:border-box;flex:none;overflow:hidden;margin:0 auto 8px;
   width:calc(100% - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-dock-inset,6px) * 4);
   max-width:calc(var(--dsh-composer-card-max-width,760px) - var(--dsh-composer-dock-inset,6px) * 4);
   border:0;border-radius:var(--dsw-radius-lg,16px);

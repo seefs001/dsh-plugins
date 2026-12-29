@@ -1022,13 +1022,17 @@ window.__ModuleLoader__.load({
       const localeSnapshot = () => ctx.locale.getSnapshot()
 
       const openUrl = (url, event) => {
-        if (event?.metaKey || event?.ctrlKey) { window.open(url, '_blank', 'noopener'); return }
-        try {
-          ctx.sidebarRight.openTab('browser', { params: { url } })
-        } catch (error) {
-          console.warn('[dsh-tool-lens] side-panel browser unavailable, opening a tab:', error)
-          window.open(url, '_blank', 'noopener')
+        if (!isWebUrl(url)) return
+        if (event?.metaKey || event?.ctrlKey) { window.open(url, '_blank', 'noopener,noreferrer'); return }
+        if (ctx.get?.('sidebarRightTabs')?.get?.('browser') !== undefined && typeof ctx.sidebarRight?.openTab === 'function') {
+          try {
+            ctx.sidebarRight.openTab('browser', { params: { url } })
+            return
+          } catch (error) {
+            console.warn('[dsh-tool-lens] side-panel browser unavailable, opening a tab:', error)
+          }
         }
+        window.open(url, '_blank', 'noopener,noreferrer')
       }
 
       const subscribeCatalog = notify => ctx.sessions.list.subscribe(notify)

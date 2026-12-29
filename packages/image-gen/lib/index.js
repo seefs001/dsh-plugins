@@ -508,7 +508,7 @@ export function parseSettings(body) {
   return { value: out }
 }
 
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
   const settings = settingsOf(config)
   const configured = []
   const definitions = new Map()
@@ -557,27 +557,33 @@ export function apply(ctx, config) {
     return readyNames
   }
   const ensureReady = () => {
-    if (!readyDirty && readyState !== null) return Promise.resolve(readyState)
     if (readyInFlight) return readyInFlight
-    readyDirty = false
-    const task = computeReady().then(readyNames => {
-      if (!disposed) {
-        readyState = readyNames
-        cachedReady = readyNames
+    if (!readyDirty && readyState !== null) return Promise.resolve(readyState)
+    readyInFlight = (async () => {
+      try {
+        let readyNames
+        do {
+          readyDirty = false
+          readyNames = await computeReady()
+          if (disposed) break
+        } while (readyDirty)
+        if (!disposed) {
+          readyState = readyNames
+          cachedReady = readyNames
+        }
+        return readyNames
+      } catch (error) {
+        readyDirty = true
+        throw error
+      } finally {
+        readyInFlight = null
       }
-      return readyNames
-    }, error => {
-      readyDirty = true
-      throw error
-    }).finally(() => {
-      if (readyInFlight === task) readyInFlight = null
-    })
-    readyInFlight = task
-    return task
+    })()
+    return readyInFlight
   }
   const syncAgent = ({ agent, signal }) => {
     if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
-    if (!readyDirty && readyState !== null) {
+    if (!readyInFlight && !readyDirty && readyState !== null) {
       added.set(agent, new Set(readyState))
       return Promise.resolve()
     }
@@ -596,30 +602,38 @@ export function apply(ctx, config) {
   }
   const syncAll = () => {
     readyDirty = true
-    const list = ctx.get('agents')?.list?.() ?? []
-    if (list.length === 0) {
-      void ensureReady().catch(() => {})
-      return
-    }
-    void ensureReady().then(readyNames => {
+    return ensureReady().then(readyNames => {
       if (disposed) return
       for (const agent of ctx.get('agents')?.list?.() ?? []) {
         if (!disposedAgents.has(agent)) added.set(agent, new Set(readyNames))
       }
     }, () => {})
   }
-  syncAll()
+  const handlePresetSelected = sessionIdOrPayload => {
+    const agent = typeof sessionIdOrPayload === 'string'
+      ? ctx.get?.('agents')?.get?.(sessionIdOrPayload)
+      : sessionIdOrPayload?.agent
+    if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
+    added.delete(agent)
+    return syncAgent({ agent })
+  }
   ctx.on('credentials/reference-updated', syncAll)
   ctx.on('credentials/record-updated', syncAll)
   ctx.on('llm/models-updated', syncAll)
   ctx.on('agent/created', syncAgent)
-  ctx.on('agent-preset/selected', syncAgent)
+  ctx.on('agent-preset/selected', handlePresetSelected)
   ctx.on('agent/pre-step', async (payload, next) => {
     const provider = payload?.modelSelection?.provider
-    if (!(typeof provider === 'string' && provider.startsWith('acp-')) && (readyDirty || !added.has(payload?.agent))) {
+    if (!(typeof provider === 'string' && provider.startsWith('acp-')) && (readyInFlight || readyDirty || !added.has(payload?.agent))) {
       await syncAgent(payload)
     }
     return next()
+  })
+  ctx.inject?.(['credentials'], credScope => {
+    credScope.effect(() => {
+      void syncAll()
+      return () => {}
+    }, 'image-gen: sync on credentials ready')
   })
 
   const rejected = (res, peer) => {
@@ -676,4 +690,6 @@ export function apply(ctx, config) {
       },
     }), `image-gen: POST ${SET_PATH}`)
   })
+
+  await syncAll()
 }
