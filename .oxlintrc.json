@@ -63,7 +63,8 @@
     "dsh/safe-sidebar-row-icon": "error",
     "dsh/valid-client-host-contracts": "error",
     "dsh/no-inline-store-snapshot": "error",
-    "dsh/no-nullable-number-coercion": "error"
+    "dsh/no-nullable-number-coercion": "error",
+    "dsh/no-raw-localstorage": "error"
   },
   "overrides": [
     {

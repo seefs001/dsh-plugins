@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       oxlint:
         specifier: ^1.93.0
         version: 1.93.0
@@ -127,6 +130,8 @@ importers:
 
   packages/keep-awake: {}
 
+  packages/live-ui: {}
+
   packages/message-actions:
     devDependencies:
       esbuild:
@@ -172,6 +177,8 @@ importers:
       minimatch:
         specifier: 11.0.3
         version: 11.0.3
+
+  packages/prompt-optimizer: {}
 
   packages/prompt-shortcut: {}
 
@@ -222,7 +229,6 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
-
 
   packages/tool-lens: {}
 

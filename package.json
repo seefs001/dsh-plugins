@@ -16,6 +16,7 @@
   "scripts": {
     "check": "node scripts/check.mjs",
     "check:changed": "node scripts/check-changed.mjs",
+    "check:formal-drift": "node scripts/check-formal-drift.mjs",
     "build:clients": "node scripts/build-clients.mjs",
     "build:clients:check": "node scripts/build-clients.mjs --check",
     "lint": "oxlint --deny-warnings packages scripts test-utils apps/docs/app apps/docs/components apps/docs/lib",
@@ -28,6 +29,7 @@
     "docs:typecheck": "pnpm --filter @dsh-plugins/docs typecheck"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "oxlint": "^1.93.0"
   },
   "packageManager": "pnpm@10.34.9"

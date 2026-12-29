@@ -26,7 +26,7 @@ pnpm run build:clients:check  # verify every committed bundle matches src/client
 
 GitHub Actions CI (`.github/workflows/ci.yml`) and `pnpm run check` run `pnpm run build:clients:check` on every push and pull request so committed bundles always match their readable source.
 
-The shared build uses the `esbuild` dependency from `packages/task-board`.
+The shared build uses the root `esbuild` devDependency.
 
 Additional package-specific builds:
 

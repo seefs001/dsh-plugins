@@ -4,10 +4,15 @@ import { dirname, join } from 'node:path'
 import {
   CLIENT_SIZE_BUDGETS,
   CLIENT_SRC_RE,
+  CLIENT_TOTAL_SIZE_BUDGETS,
+  CROSS_PLUGIN_BUSES,
   CUSTOM_CLIENT_BUILDS,
   DEFAULT_CLIENT_MAX_BYTES,
+  DEFAULT_CLIENT_TOTAL_MAX_BYTES,
+  DEFAULT_SOURCE_MAX_LINES,
   PACKAGES,
   ROOT,
+  SOURCE_LINE_BUDGETS,
   formatClientBudgetOverage,
   smokeCheckClientAsyncChunks,
   smokeCheckClientBundle,
@@ -186,10 +191,21 @@ function extractNamedConstObject(src, name) {
   return extractBalancedBlock(src, start, '{', '}')
 }
 
+function countSourceLines(src) {
+  if (!src) return 0
+  let count = 0
+  for (let i = 0; i < src.length; i += 1) {
+    if (src.charCodeAt(i) === 10) count += 1
+  }
+  return src.endsWith('\n') ? count : count + 1
+}
+
 const packageDirs = readdirSync(PACKAGES).toSorted().filter(dir => existsSync(join(PACKAGES, dir, 'package.json')))
 const siblingNames = new Set(packageDirs.map(dir => `dsh-${dir}`))
 const slugs = []
 const runtimeSlots = []
+const seenSourceFiles = new Set()
+const discoveredBusRefs = new Map()
 
 for (const dir of packageDirs) {
   const base = join(PACKAGES, dir)
@@ -214,13 +230,62 @@ for (const dir of packageDirs) {
     }
   }
 
+  const builtClientFiles = new Set()
+  if (pkg.exports?.['./client']) {
+    const outDir = dirname(join(base, pkg.exports['./client']))
+    if (existsSync(outDir)) {
+      for (const name of readdirSync(outDir)) {
+        if (CLIENT_SRC_RE.test(name)) builtClientFiles.add(join(outDir, name))
+      }
+    }
+  }
+
   for (const file of collectSourceFiles(base)) {
     const src = readFileSync(file, 'utf8')
+    const rel = file.slice(ROOT.length)
     const importMatches = src.matchAll(/(?:\bfrom\s+|require\s*\(\s*|import\s*\(\s*)['"](dsh-[a-z0-9-]+)(?:\/[^'"]*)?['"]/g)
     for (const match of importMatches) {
       const target = match[1]
       if (target !== pkg.name && siblingNames.has(target)) {
-        fail(file.slice(ROOT.length), `must not import sibling plugin "${target}" (use window.__DSH_*__ or loose coupling)`)
+        fail(rel, `must not import sibling plugin "${target}" (use window.__DSH_*__ or loose coupling)`)
+      }
+    }
+
+    if (builtClientFiles.has(file) || /\.test\.m?[jt]s$/.test(rel)) continue
+    seenSourceFiles.add(rel)
+
+    const lineCount = countSourceLines(src)
+    const lineBudget = SOURCE_LINE_BUDGETS[rel] ?? DEFAULT_SOURCE_MAX_LINES
+    if (lineCount > lineBudget) {
+      fail(
+        rel,
+        rel in SOURCE_LINE_BUDGETS
+          ? `has ${lineCount} lines, exceeding locked allowlist ceiling of ${lineBudget} lines (split into focused modules instead of growing oversized files)`
+          : `has ${lineCount} lines, exceeding ${DEFAULT_SOURCE_MAX_LINES}-line ceiling for source files (split into focused modules)`,
+      )
+    }
+    if (rel in SOURCE_LINE_BUDGETS && lineCount <= DEFAULT_SOURCE_MAX_LINES) {
+      fail(rel, `is now ${lineCount} lines (<= ${DEFAULT_SOURCE_MAX_LINES}); remove "${rel}" from SOURCE_LINE_BUDGETS in scripts/dsh-contract.mjs`)
+    }
+
+    for (const match of src.matchAll(/\bSymbol\.for\s*\(\s*([^)]+)\s*\)/g)) {
+      const arg = match[1].trim()
+      const lit = /^(['"`])([^'"`]+)\1$/.exec(arg)
+      if (!lit) {
+        fail(rel, `Symbol.for(${arg}) must use a string literal key registered in CROSS_PLUGIN_BUSES in scripts/dsh-contract.mjs`)
+        continue
+      }
+      const key = lit[2]
+      if (!discoveredBusRefs.has(key)) discoveredBusRefs.set(key, new Set())
+      discoveredBusRefs.get(key).add(dir)
+      const spec = CROSS_PLUGIN_BUSES[key]
+      if (!spec) {
+        fail(rel, `unregistered Symbol.for("${key}"); register producers, consumers, and fallback in CROSS_PLUGIN_BUSES in scripts/dsh-contract.mjs`)
+        continue
+      }
+      const participants = new Set([...(spec.producers ?? []), ...(spec.consumers ?? [])])
+      if (!participants.has(dir)) {
+        fail(rel, `package "${dir}" references Symbol.for("${key}") without being declared in CROSS_PLUGIN_BUSES["${key}"].producers/consumers`)
       }
     }
   }
@@ -275,6 +340,19 @@ for (const dir of packageDirs) {
       }
 
       const outDir = dirname(clientPath)
+      let totalClientBytes = 0
+      for (const name of readdirSync(outDir)) {
+        if (!CLIENT_SRC_RE.test(name)) continue
+        totalClientBytes += statSync(join(outDir, name)).size
+      }
+      const totalBudget = CLIENT_TOTAL_SIZE_BUDGETS[dir] ?? DEFAULT_CLIENT_TOTAL_MAX_BYTES
+      if (totalClientBytes > totalBudget) {
+        fail(id, `${formatClientBudgetOverage(`${clientRel} (total client bundle)`, totalClientBytes, totalBudget)} (keep lazy chunks bounded or consciously update CLIENT_TOTAL_SIZE_BUDGETS in scripts/dsh-contract.mjs)`)
+      }
+      if (dir in CLIENT_TOTAL_SIZE_BUDGETS && totalClientBytes <= DEFAULT_CLIENT_TOTAL_MAX_BYTES) {
+        fail(id, `total client bundle is now ${(totalClientBytes / 1024).toFixed(1)} KiB (<= ${DEFAULT_CLIENT_TOTAL_MAX_BYTES / 1024} KiB); remove "${dir}" from CLIENT_TOTAL_SIZE_BUDGETS in scripts/dsh-contract.mjs`)
+      }
+
       const srcDir = join(base, 'src')
       const lazyChunks = []
       if (CUSTOM_CLIENT_BUILDS.has(dir)) {
@@ -611,6 +689,38 @@ const slugSet = new Set(slugs)
 for (const budgeted of Object.keys(CLIENT_SIZE_BUDGETS)) {
   if (!slugSet.has(budgeted)) fail('scripts/dsh-contract.mjs', `unknown package "${budgeted}" in CLIENT_SIZE_BUDGETS`)
 }
+for (const budgeted of Object.keys(CLIENT_TOTAL_SIZE_BUDGETS)) {
+  if (!slugSet.has(budgeted)) fail('scripts/dsh-contract.mjs', `unknown package "${budgeted}" in CLIENT_TOTAL_SIZE_BUDGETS`)
+}
+for (const [rel, budget] of Object.entries(SOURCE_LINE_BUDGETS)) {
+  if (!seenSourceFiles.has(rel)) {
+    fail('scripts/dsh-contract.mjs', `stale entry "${rel}" in SOURCE_LINE_BUDGETS (file does not exist or is not a package source file)`)
+  } else if (!Number.isInteger(budget) || budget <= DEFAULT_SOURCE_MAX_LINES) {
+    fail('scripts/dsh-contract.mjs', `SOURCE_LINE_BUDGETS["${rel}"] must be an integer > ${DEFAULT_SOURCE_MAX_LINES}`)
+  }
+}
+for (const [key, spec] of Object.entries(CROSS_PLUGIN_BUSES)) {
+  const producers = Array.isArray(spec?.producers) ? spec.producers : null
+  const consumers = Array.isArray(spec?.consumers) ? spec.consumers : null
+  if (!producers || !consumers || typeof spec?.fallback !== 'string' || !spec.fallback.trim()) {
+    fail('scripts/dsh-contract.mjs', `CROSS_PLUGIN_BUSES["${key}"] must declare producers[], consumers[], and non-empty fallback`)
+    continue
+  }
+  const declared = new Set([...producers, ...consumers])
+  for (const pkgDir of declared) {
+    if (!slugSet.has(pkgDir)) fail('scripts/dsh-contract.mjs', `unknown package "${pkgDir}" in CROSS_PLUGIN_BUSES["${key}"]`)
+  }
+  const refs = discoveredBusRefs.get(key)
+  if (!refs || refs.size === 0) {
+    fail('scripts/dsh-contract.mjs', `stale entry "${key}" in CROSS_PLUGIN_BUSES (no package source references Symbol.for("${key}"))`)
+  } else {
+    for (const pkgDir of declared) {
+      if (!refs.has(pkgDir)) {
+        fail('scripts/dsh-contract.mjs', `CROSS_PLUGIN_BUSES["${key}"] lists "${pkgDir}" which no longer references Symbol.for("${key}")`)
+      }
+    }
+  }
+}
 for (const customDir of CUSTOM_CLIENT_BUILDS.keys()) {
   if (!slugSet.has(customDir)) fail('scripts/dsh-contract.mjs', `unknown package "${customDir}" in CUSTOM_CLIENT_BUILDS`)
 }
@@ -624,6 +734,7 @@ const ALLOWLIST_CHECKS = [
   ['ALLOWED_FULL_SESSION_LIST_FILES', LINT_ALLOWLISTS.fullSessionList, /\bsessions(?:\?\.|\.)list\b/],
   ['ALLOWED_IMPERATIVE_STYLE_FILES', LINT_ALLOWLISTS.imperativeStyle, /\.createElement\s*\(\s*['"]style['"]/i],
   ['ALLOWED_NATIVE_DIALOG_FILES', LINT_ALLOWLISTS.nativeDialog, /\b(?:showModal\s*\(|createElement\s*\(\s*['"]dialog['"]|\bh\s*\(\s*['"]dialog['"])/i],
+  ['ALLOWED_RAW_LOCALSTORAGE_FILES', LINT_ALLOWLISTS.rawLocalStorage, /\blocalStorage\s*(?:\?\.|\.)\s*(?:getItem|setItem|removeItem|clear)\s*\(/],
 ]
 for (const [listName, set, pattern] of ALLOWLIST_CHECKS) {
   for (const rel of set) {

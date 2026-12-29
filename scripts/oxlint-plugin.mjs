@@ -46,6 +46,11 @@ const ALLOWED_IMPERATIVE_STYLE_FILES = new Set([
   'packages/session-groups/src/client.js',
 ])
 const ALLOWED_NATIVE_DIALOG_FILES = new Set([])
+const ALLOWED_RAW_LOCALSTORAGE_FILES = new Set([
+  'packages/git-changes/src/client.js',
+  'packages/github-panel/src/client.js',
+  'packages/prompt-shortcut/src/client.js',
+])
 
 export const LINT_ALLOWLISTS = {
   eventSource: ALLOWED_EVENTSOURCE_FILES,
@@ -53,6 +58,7 @@ export const LINT_ALLOWLISTS = {
   fullSessionList: ALLOWED_FULL_SESSION_LIST_FILES,
   imperativeStyle: ALLOWED_IMPERATIVE_STYLE_FILES,
   nativeDialog: ALLOWED_NATIVE_DIALOG_FILES,
+  rawLocalStorage: ALLOWED_RAW_LOCALSTORAGE_FILES,
 }
 
 function getRelPath(context) {
@@ -3498,6 +3504,64 @@ const noNullableNumberCoercion = {
   },
 }
 
+const noRawLocalStorage = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Disallow direct raw localStorage access outside __DSH_CLIENT_PREFS_API__ fallbacks and explicit allowlist.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isPackageFile(rel) || isTestFile(rel) || ALLOWED_RAW_LOCALSTORAGE_FILES.has(rel)) return {}
+    const source = context.sourceCode
+
+    function containsClientPrefsApi(node) {
+      return Boolean(node && /\b__DSH_CLIENT_PREFS_API__\b/.test(source.getText(node)))
+    }
+
+    function isClientPrefsFallback(node) {
+      let cur = node
+      while (cur?.parent && !SKIP_NESTED_FUNCTIONS.has(cur.parent.type)) {
+        const parent = cur.parent
+        if (
+          parent.type === 'LogicalExpression'
+          && (parent.operator === '??' || parent.operator === '||')
+          && parent.right === cur
+          && containsClientPrefsApi(parent.left)
+        ) {
+          return true
+        }
+        cur = parent
+      }
+      return false
+    }
+
+    function report(node) {
+      if (isClientPrefsFallback(node)) return
+      context.report({
+        node,
+        message: 'Do not access raw localStorage directly. Use DSH-FS/storageDomain for synced data, globalThis.__DSH_CLIENT_PREFS_API__ ?? localStorage for cross-device UI prefs, or sessionStorage for per-tab transient state.',
+      })
+    }
+
+    return {
+      Identifier(node) {
+        if (node.name !== 'localStorage') return
+        const parent = node.parent
+        if (!parent) return
+        if (parent.type === 'Property' && parent.key === node && !parent.computed) return
+        if (parent.type === 'MethodDefinition' && parent.key === node && !parent.computed) return
+        if (parent.type === 'MemberExpression' && parent.property === node && !parent.computed) return
+        if (parent.type === 'UnaryExpression' && parent.operator === 'typeof') return
+        report(node)
+      },
+      MemberExpression(node) {
+        if (propName(node.property) !== 'localStorage') return
+        report(node)
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'dsh' },
   rules: {
@@ -3537,5 +3601,6 @@ export default {
     'valid-client-host-contracts': validClientHostContracts,
     'no-inline-store-snapshot': noInlineStoreSnapshot,
     'no-nullable-number-coercion': noNullableNumberCoercion,
+    'no-raw-localstorage': noRawLocalStorage,
   },
 }
