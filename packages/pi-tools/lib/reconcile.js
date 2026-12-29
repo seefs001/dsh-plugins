@@ -116,6 +116,68 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+const dynamicOwnToolStates = new WeakMap()
+
+export function createDynamicToolRegistry(initialTools = []) {
+  let entries = new Map()
+  for (const tool of initialTools) {
+    if (tool && typeof tool.name === 'string' && tool.name) {
+      entries.set(tool.name, tool)
+    }
+  }
+  return {
+    get(name) {
+      return entries.get(name)
+    },
+    getAll() {
+      return [...entries.values()]
+    },
+    replace(nextTools) {
+      const next = new Map()
+      if (nextTools instanceof Map) {
+        for (const [name, tool] of nextTools) {
+          if (typeof name === 'string' && name && tool) next.set(name, tool)
+        }
+      } else if (nextTools) {
+        for (const tool of nextTools) {
+          if (tool && typeof tool.name === 'string' && tool.name) next.set(tool.name, tool)
+        }
+      }
+      entries = next
+    },
+    clear() {
+      entries = new Map()
+    },
+    get size() {
+      return entries.size
+    },
+  }
+}
+
+export function disposeOwnTools(active, logger) {
+  const state = dynamicOwnToolStates.get(active)
+  if (state) {
+    dynamicOwnToolStates.delete(active)
+    if (!state.fallback) {
+      try {
+        state.dispose?.()
+      } catch (error) {
+        logger?.warn?.(`pi-tools: cannot dispose dynamic tool registry: ${errorMessage(error)}`)
+      }
+      active.clear()
+      return
+    }
+  }
+  for (const [name, record] of active) {
+    try {
+      record.dispose?.()
+    } catch (error) {
+      logger?.warn?.(`pi-tools: cannot dispose tool "${name}": ${errorMessage(error)}`)
+    }
+  }
+  active.clear()
+}
+
 export function reconcileBridges(bridges, internal, available, {
   registerDirect,
   registerInternal,
@@ -214,13 +276,7 @@ export function reconcileBridges(bridges, internal, available, {
   }
 }
 
-export function reconcileOwnTools(active, tools, { register, optionsOf, logger }) {
-  const desired = new Map()
-  const nextSignatures = new Map()
-  for (const tool of tools) {
-    desired.set(tool.name, tool)
-    nextSignatures.set(tool.name, toolSignature(tool))
-  }
+function reconcileOwnToolsViaRegister(active, desired, nextSignatures, { register, optionsOf, logger }) {
   const removed = []
   const updated = []
   const added = []
@@ -247,7 +303,7 @@ export function reconcileOwnTools(active, tools, { register, optionsOf, logger }
     const signature = nextSignatures.get(name)
     try {
       const dispose = register(tool, optionsOf?.(tool))
-      active.set(name, { signature, dispose })
+      active.set(name, { signature, tool, dispose })
       if (replacedSet.has(name)) updated.push(name)
       else added.push(name)
     } catch (error) {
@@ -256,11 +312,136 @@ export function reconcileOwnTools(active, tools, { register, optionsOf, logger }
     }
   }
   return {
+    mode: 'register',
     mutated: removed.length > 0 || updated.length > 0 || added.length > 0,
     kept,
     added,
     updated,
     removed,
     failed,
+  }
+}
+
+export function reconcileOwnTools(active, tools, { include, register, optionsOf, onMutate, logger } = {}) {
+  const desired = new Map()
+  const nextSignatures = new Map()
+  for (const tool of tools) {
+    desired.set(tool.name, tool)
+    nextSignatures.set(tool.name, toolSignature(tool))
+  }
+  const existingState = dynamicOwnToolStates.get(active)
+  const canUseInclude = typeof include === 'function'
+    && !optionsOf
+    && !existingState?.fallback
+    && (existingState !== undefined || active.size === 0)
+
+  if (!canUseInclude) {
+    return reconcileOwnToolsViaRegister(active, desired, nextSignatures, { register, optionsOf, logger })
+  }
+
+  const removed = []
+  const updated = []
+  const added = []
+  const kept = []
+  const nextEntries = new Map()
+  const nextRecords = new Map()
+  for (const [name, tool] of desired) {
+    const prev = active.get(name)
+    const signature = nextSignatures.get(name)
+    if (prev && prev.signature === signature && prev.tool) {
+      kept.push(name)
+      nextEntries.set(name, prev.tool)
+      nextRecords.set(name, { signature, tool: prev.tool })
+    } else {
+      if (prev) updated.push(name)
+      else added.push(name)
+      nextEntries.set(name, tool)
+      nextRecords.set(name, { signature, tool })
+    }
+  }
+  for (const name of active.keys()) {
+    if (!desired.has(name)) removed.push(name)
+  }
+  const mutated = removed.length > 0 || updated.length > 0 || added.length > 0
+
+  if (!existingState) {
+    const registry = createDynamicToolRegistry()
+    registry.replace(nextEntries)
+    let releaseInclude
+    try {
+      releaseInclude = include(registry)
+    } catch (error) {
+      registry.clear()
+      const message = errorMessage(error)
+      if (typeof register === 'function') {
+        logger?.warn?.(`pi-tools: cannot include dynamic tool registry (${message}); falling back to register`)
+        dynamicOwnToolStates.set(active, { fallback: true })
+        return reconcileOwnToolsViaRegister(active, desired, nextSignatures, { register, optionsOf, logger })
+      }
+      logger?.warn?.(`pi-tools: cannot include dynamic tool registry: ${message}`)
+      return {
+        mode: 'include',
+        mutated: false,
+        kept: [],
+        added: [],
+        updated: [],
+        removed: [],
+        failed: [...desired.keys()].map(name => ({ name, error: message })),
+      }
+    }
+    let disposed = false
+    const disposeOnce = () => {
+      if (disposed) return
+      disposed = true
+      registry.clear()
+      dynamicOwnToolStates.delete(active)
+      releaseInclude?.()
+    }
+    dynamicOwnToolStates.set(active, { fallback: false, registry, dispose: disposeOnce })
+    active.clear()
+    for (const [name, record] of nextRecords) {
+      active.set(name, { ...record, dispose: disposeOnce })
+    }
+    return {
+      mode: 'include',
+      mutated,
+      kept,
+      added,
+      updated,
+      removed,
+      failed: [],
+    }
+  }
+
+  if (!mutated) {
+    return {
+      mode: 'include',
+      mutated: false,
+      kept,
+      added,
+      updated,
+      removed,
+      failed: [],
+    }
+  }
+
+  existingState.registry.replace(nextEntries)
+  active.clear()
+  for (const [name, record] of nextRecords) {
+    active.set(name, { ...record, dispose: existingState.dispose })
+  }
+  try {
+    onMutate?.()
+  } catch (error) {
+    logger?.warn?.(`pi-tools: cannot notify tool update: ${errorMessage(error)}`)
+  }
+  return {
+    mode: 'include',
+    mutated: true,
+    kept,
+    added,
+    updated,
+    removed,
+    failed: [],
   }
 }

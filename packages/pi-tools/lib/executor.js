@@ -162,6 +162,7 @@ export class PiExecutor {
     this.active = new Set()
     this.structuredErrors = new WeakMap()
     this.describedCache = new WeakMap()
+    this.activeSteps = new WeakMap()
     this.nestedWrapped = new WeakMap()
     this.readTracker = new ReadTracker()
     this.pathRules = new PathRuleTracker()
@@ -267,10 +268,47 @@ export class PiExecutor {
     let wrapped = variants.get(description)
     if (!wrapped) {
       wrapped = { ...tool, description }
-      if (variants.size > 16) variants.clear()
+      if (variants.size >= 16) variants.delete(variants.keys().next().value)
       variants.set(description, wrapped)
     }
     return wrapped
+  }
+
+  beginStepExecution(scope, toolStep) {
+    if (!scope || !toolStep) return () => {}
+    let stack = this.activeSteps.get(scope)
+    if (!stack) {
+      stack = []
+      this.activeSteps.set(scope, stack)
+    }
+    stack.push(toolStep)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const current = this.activeSteps.get(scope)
+      if (!current) return
+      const index = current.lastIndexOf(toolStep)
+      if (index !== -1) current.splice(index, 1)
+      if (current.length === 0) this.activeSteps.delete(scope)
+    }
+  }
+
+  activeStepOf(scope) {
+    if (!scope) return undefined
+    const stack = this.activeSteps.get(scope)
+    return stack?.length ? stack.at(-1) : undefined
+  }
+
+  declaredVariantFor(tool, toolStep) {
+    if (!tool || !toolStep || typeof toolStep.declares !== 'function') return undefined
+    if (toolStep.declares(tool)) return tool
+    const variants = this.describedCache.get(tool)
+    if (!variants) return undefined
+    for (const candidate of variants.values()) {
+      if (toolStep.declares(candidate)) return candidate
+    }
+    return undefined
   }
 
   getAll(scope, toolStep) {
@@ -300,7 +338,13 @@ export class PiExecutor {
   get(name, scope, toolStep) {
     const tool = this.loadout.liveDefinition(name, scope, toolStep)
     if (!tool || !this.loadout.isDirect(tool, scope, toolStep)) return undefined
-    return this.describe([tool], scope, toolStep)[0]
+    const described = this.describe([tool], scope, toolStep)[0]
+    const activeStep = toolStep ?? this.activeStepOf(scope)
+    if (activeStep && typeof activeStep.declares === 'function' && !activeStep.declares(described)) {
+      const declared = this.declaredVariantFor(tool, activeStep)
+      if (declared) return declared
+    }
+    return described
   }
 
   wrapNestedTool(tool) {

@@ -46,7 +46,7 @@ import { registerAcpCodemodeBridge } from './acp-codemode.js'
 import { aliasToolCall } from './claude-aliases.js'
 import { runGrep } from './search.js'
 import { apply as registerSkillContext } from './skill-context.js'
-import { reconcileOwnTools } from './reconcile.js'
+import { disposeOwnTools, reconcileOwnTools } from './reconcile.js'
 import {
   attachDshFsHostRuntime,
   canonicalizeNearest,
@@ -916,6 +916,15 @@ function isAcpContext(session, scope, loadout, toolStep) {
   return typeof headerProvider === 'string' && headerProvider.startsWith('acp-')
 }
 
+export function registerOwnTools(ctx, ownTools, tools, options = {}) {
+  return reconcileOwnTools(ownTools, tools, {
+    include: typeof ctx?.tools?.include === 'function' ? registry => ctx.tools.include(registry) : undefined,
+    register: typeof ctx?.tools?.register === 'function' ? tool => ctx.tools.register(tool) : undefined,
+    onMutate: options.onMutate,
+    logger: options.logger ?? ctx?.logger,
+  })
+}
+
 export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig)
   const createDirectTools = (toolConfig, directHelper) => createTools(ctx, toolConfig, directHelper, { rawContent: true })
@@ -939,15 +948,14 @@ export async function apply(ctx, rawConfig = {}) {
   const loadout = new PiLoadout(ctx, config, state, definitions, selection)
   const executor = new PiExecutor(ctx, config, loadout, modelRuntime)
   const ownTools = new Map()
-  reconcileOwnTools(ownTools, createTools(ctx, config, executor), {
-    register: tool => ctx.tools.register(tool),
+  registerOwnTools(ctx, ownTools, createTools(ctx, config, executor), {
+    onMutate: () => {
+      loadout.sync()
+    },
     logger: ctx.logger,
   })
   ctx.effect(() => () => {
-    for (const record of ownTools.values()) {
-      try { record.dispose?.() } catch {}
-    }
-    ownTools.clear()
+    disposeOwnTools(ownTools, ctx.logger)
   }, 'pi-tools: own tool registrations')
   ctx.tools.setRoot(executor)
   ctx.provide('piMcpCalls', {
@@ -978,14 +986,22 @@ export async function apply(ctx, rawConfig = {}) {
     let hooked = true
     const wrapped = function piExecute(input) {
       if (hooked && input?.agent && loadout.contains(input.agent) && Array.isArray(input.calls)) {
-        const available = (aliasName, target) => !executor.get(aliasName, input.agent, input.toolStep)
-          && loadout.enabled(target, input.agent, input.toolStep) && executor.get(target, input.agent, input.toolStep) !== undefined
-        const calls = input.calls.map(block => aliasToolCall(block, available, loadout.ownNames))
-        const changed = calls.some((block, index) => block !== input.calls[index])
-        const nextInput = changed || input.maxParallelToolCalls === undefined
-          ? { ...input, ...(changed ? { calls } : {}), maxParallelToolCalls: input.maxParallelToolCalls ?? config.maxParallel }
-          : input
-        return original.call(this, nextInput)
+        const releaseStep = input.toolStep ? executor.beginStepExecution(input.agent, input.toolStep) : null
+        try {
+          const available = (aliasName, target) => !executor.get(aliasName, input.agent, input.toolStep)
+            && loadout.enabled(target, input.agent, input.toolStep) && executor.get(target, input.agent, input.toolStep) !== undefined
+          const calls = input.calls.map(block => aliasToolCall(block, available, loadout.ownNames))
+          const changed = calls.some((block, index) => block !== input.calls[index])
+          const nextInput = changed || input.maxParallelToolCalls === undefined
+            ? { ...input, ...(changed ? { calls } : {}), maxParallelToolCalls: input.maxParallelToolCalls ?? config.maxParallel }
+            : input
+          const result = original.call(this, nextInput)
+          if (!releaseStep) return result
+          return Promise.resolve(result).finally(releaseStep)
+        } catch (error) {
+          releaseStep?.()
+          throw error
+        }
       }
       return original.call(this, input)
     }
