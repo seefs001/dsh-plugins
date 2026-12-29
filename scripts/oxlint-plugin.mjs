@@ -12,7 +12,7 @@ import { DSH_THEME_TOKENS } from './dsh-theme-tokens.mjs'
 const SUPPRESSION = /\b(?:oxlint-disable|eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck)\b/i
 const LICENSE = /\b(?:SPDX-License-Identifier:|Copyright\b|Licensed under\b|MIT License\b)/i
 const ALLOWED_LINE = /^ (?:external: \S|https?:\/\/\S)/
-const LEGACY_COMPAT = /\b(?:dsh[-_]inbox|llm-pi-ai\/model-defaults|legacyHost|legacyReview)\b/
+const LEGACY_COMPAT = /\b(?:dsh[-_]inbox|llm-pi-ai\/model-defaults|legacyHost|legacyReview|uiSession\.sessionStatus)\b/
 
 const FORBIDDEN_DIALOG_METHODS = new Set(['prompt', 'confirm', 'alert'])
 const REMOVED_TOOLS_METHODS = new Set(['setExecutor', 'selectExecutor', 'definitions', 'executable', 'schemas'])
@@ -1466,24 +1466,18 @@ const requireSwitchLabel = {
 
 const serverPackageInjectCache = new Map()
 
-function addInjectKey(out, key) {
-  out.add(key)
-  if (key.includes(':')) out.add(key.replaceAll(':', '.'))
-  else if (key.includes('.')) out.add(key.replaceAll('.', ':'))
-}
-
 function parseInjectNode(node) {
   const out = new Set()
   if (!node) return out
   if (node.type === 'ArrayExpression') {
     for (const el of node.elements) {
-      if (el?.type === 'Literal' && typeof el.value === 'string') addInjectKey(out, el.value)
+      if (el?.type === 'Literal' && typeof el.value === 'string') out.add(el.value)
     }
   } else if (node.type === 'ObjectExpression') {
     for (const prop of node.properties) {
       if (prop.type === 'Property' && !prop.computed) {
         const key = propName(prop.key)
-        if (key) addInjectKey(out, key)
+        if (key) out.add(key)
       }
     }
   }
@@ -1519,7 +1513,7 @@ function readPackageServerInject(filename) {
 }
 
 function findChildInject(allowed, parent) {
-  const prefix = `${parent}.`
+  const prefix = `${parent}:`
   for (const name of allowed) {
     if (name.startsWith(prefix)) return name
   }
@@ -1613,10 +1607,10 @@ const requireDeclaredInject = {
       const parent = node.parent?.type === 'ChainExpression' ? node.parent.parent : node.parent
       if (parent?.type === 'MemberExpression' && !parent.computed && unwrapChain(parent.object) === node) {
         const subProp = propName(parent.property)
-        if (subProp && nestedKnown.has(subProp) && !allowed.has(`${prop}.${subProp}`) && !allowed.has(`${prop}:${subProp}`)) {
+        if (subProp && nestedKnown.has(subProp) && !allowed.has(`${prop}:${subProp}`)) {
           context.report({
             node: parent,
-            message: `Nested service "${prop}:${subProp}" is accessed without declaring "${prop}:${subProp}" (or "${prop}.${subProp}") in inject.`,
+            message: `Nested service "${prop}:${subProp}" is accessed without declaring "${prop}:${subProp}" in inject.`,
           })
         }
       }
@@ -1729,7 +1723,6 @@ const requireDeclaredInject = {
           && callee.name === 'useSessionStatus'
           && clientPluginInject !== null
           && !clientPluginInject.has('uiSession:sessionStatus')
-          && !clientPluginInject.has('uiSession.sessionStatus')
           && !isGuardedSessionStatusCall(node, context.sourceCode)
         ) {
           context.report({

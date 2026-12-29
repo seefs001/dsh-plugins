@@ -19,7 +19,6 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const roWriteQueues = new Map()
 
 export function workspaceMainPath(ctx, ws) {
-  if (typeof ws?.path === 'string' && ws.path) return ws.path
   const envId = ws?.defaultEnvironmentId
   if (envId && typeof ctx?.workspaceRegistry?.environments?.mainDirectory === 'function') {
     try {

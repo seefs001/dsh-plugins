@@ -155,7 +155,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      name: 'acp-workbench', inject: ['slots', 'locale', 'uiWorkspace', 'uiConversation', 'workspaces', 'sessions', 'inputTriggers', 'uiSession', 'uiSession.sessionStatus'],
+      name: 'acp-workbench', inject: ['slots', 'locale', 'uiWorkspace', 'uiConversation', 'workspaces', 'sessions', 'inputTriggers', 'uiSession', 'uiSession:sessionStatus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'acp-workbench: locale')
         const tBase = ctx.locale.bind(NS)

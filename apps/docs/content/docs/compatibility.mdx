@@ -47,12 +47,12 @@ description: 原版 DSH 的可用入口、扩展版的附加功能，以及各�
 - **Pi 工具**：搜索与文件查找调用运行环境中的 `rg` 与 `fd`（可通过 `rgCommand` / `fdCommand` 覆写）。
 - **AI 吉祥物**：首次渲染会向 `selinlee.github.io` 请求静态角色图片，素材适用独立的非商业条款。
 
-## DSH 0.3 / 0.4 过渡垫片清退清单
+## DSH 0.3 / 0.4 过渡垫片清退状态
 
-下列兼容垫片仅用于同时承接原版 DSH 0.3 与 0.4 预发布版。待官方 DSH 0.4.0 正式版发布并停止支持 0.3.x 后统一清零，并将已移除的旧键纳入 `scripts/oxlint-plugin.mjs` 的 `dsh/no-legacy-compat` 硬门禁防止回流。
+0.3 / 0.4 过渡垫片已完成清零（保留的 0.4 现行宿主契约已与源码逐项核对）：
 
-| 过渡垫片 | 当前落点 | 0.4 替代方案 | 退场动作 |
-| --- | --- | --- | --- |
-| `--dsh-chat-content-width` 回退 | `packages/acp-workbench/src/client.qa.js:1092`（气泡宽度回退）、`packages/acp-workbench/src/client.js:6000`（输入接管问答卡片宽度） | 正文气泡统一读取 `--dsh-chat-bubble-max-width`（0.4 `ChatView` 在消息列表内重置 `--dsh-chat-content-width: initial`） | 移除气泡回退中的 `--dsh-chat-content-width`，核对输入接管卡片在 0.4 布局下的显式宽度 |
-| `uiSession.sessionStatus` 点号旧键 | `packages/acp-workbench/src/client.js:1350`（`inject` 声明）；`scripts/oxlint-plugin.mjs:1738-1739`、`packages/AGENTS.md:15`（点号旧键过渡放行）；`packages/subagent-peek/src/client.js:468`（运行时属性读取，声明已切为冒号键） | Cordis 0.4 关联服务 `inject` 统一使用冒号键 `uiSession:sessionStatus`（与 `remote:*`） | 将 `acp-workbench` `inject` 切换为 `uiSession:sessionStatus`，收紧 `oxlint-plugin.mjs` 仅放行冒号键并移除 `packages/AGENTS.md` 过渡说明 |
-| `Workspace.path`（`ws.path`）回退 | `packages/prompt-optimizer/lib/index.js:225`、`packages/workspace-manager/lib/projects.js:22`、`packages/herdr/src/client.stage.js:1890`、`packages/workspace-manager/src/client.js:1142-1318` | DSH 0.4 服务端移除 `Workspace.path`，统一经 `workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId)` 读取主目录 | 移除服务端 `ws.path` 回退分支，核对客户端工作区目录列表与 `environments` 投影字段完全对齐后删除旧字段读取 |
+| 清退项 | 已完成的清退动作 | 保留的 0.4 现行契约说明 |
+| --- | --- | --- |
+| 正文气泡 `--dsh-chat-content-width` 回退 | 已从 `packages/acp-workbench/src/client.qa.js` 的 `.aw-qr-width` 移除 0.3 回退，与 DSH 0.4 `MessageItem` 一致直接读取 `--dsh-chat-bubble-max-width`（缺省 `calc(748px * 0.702)`） | `packages/acp-workbench/src/client.shared.js` 的 `.aw-composer-takeover` 卡片位于 `conversation.composer` 插槽，继续使用 `--dsh-chat-content-width` 与 0.4 宿主 `ApprovalPanel` / `QuestionComposer` 对齐 |
+| `uiSession.sessionStatus` 点号旧键 | `packages/acp-workbench/src/client.js` 已切换为 `uiSession:sessionStatus`；`scripts/oxlint-plugin.mjs`（含 `dsh/no-legacy-compat`）与 `scripts/dsh-contract.mjs` 已收紧仅放行冒号键，`packages/AGENTS.md` 已移除过渡放行说明 | 运行时经 `ctx.uiSession.sessionStatus` 读取属性（如 `acp-workbench`、`subagent-peek`）属于 Cordis 0.4 正式契约 |
+| 服务端 `Workspace.path` 回退 | 已移除 `packages/prompt-optimizer/lib/index.js` 与 `packages/workspace-manager/lib/projects.js` 的服务端 `ws.path` 回退，统一经 `workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId)` 解析主目录 | 浏览器侧 `WorkspaceView` 在 DSH 0.4 仍正式投影 `path` 字段，客户端插件（`herdr`、`workspace-manager`、`roles` 等）继续读取该现行字段 |

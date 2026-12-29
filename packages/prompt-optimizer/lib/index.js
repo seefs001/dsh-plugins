@@ -222,7 +222,7 @@ function readWorkspaceMainDir(wsReg, ws) {
       if (typeof dir === 'string' && dir) return dir
     } catch {}
   }
-  return typeof ws.path === 'string' && ws.path ? ws.path : ''
+  return ''
 }
 
 function resolveWorkspaceCwd(ctx, sessionId, liveSession = null, parentHint = '') {
