@@ -705,16 +705,25 @@ export const TASK_RAW_IMAGE_URL_RE = /\/task-board\/file-raw\?[^\s)"'<>]+/g
 
 export const PATCH_EXT_RE = /\.(?:patch|diff)$/i
 
+export function isAbsoluteResourcePath(path) {
+  return typeof path === 'string' && (path.startsWith('/') || path.startsWith('\\\\') || /^[A-Za-z]:[\\/]/.test(path))
+}
+
 export function resolveResourceAbsPath(ref, cwd, homeDir = '') {
   if (!ref) return ''
+  const trimmed = String(ref).trim()
+  if (!trimmed) return ''
   const cleanHome = typeof homeDir === 'string' ? homeDir.trim().replace(/\/+$/, '') : ''
-  if (cleanHome && (ref === '~' || ref.startsWith('~/'))) {
-    return ref === '~' ? cleanHome : `${cleanHome}/${ref.slice(2)}`
+  if (cleanHome && (trimmed === '~' || trimmed.startsWith('~/'))) {
+    return trimmed === '~' ? cleanHome : `${cleanHome}/${trimmed.slice(2)}`
   }
-  if (ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref)) return ref
-  const base = typeof cwd === 'string' ? cwd.trim().replace(/\/+$/, '') : ''
-  if (!base) return ref
-  return `${base}/${ref.replace(/^\.?\//, '')}`
+  if (trimmed.startsWith('~') || isAbsoluteResourcePath(trimmed)) return trimmed
+  let base = typeof cwd === 'string' ? cwd.trim().replace(/[\\/]+$/, '') : ''
+  if (cleanHome && (base === '~' || base.startsWith('~/'))) {
+    base = base === '~' ? cleanHome : `${cleanHome}/${base.slice(2)}`
+  }
+  if (!base) return trimmed
+  return `${base}/${trimmed.replace(/^(?:\.?[\\/])+/, '')}`
 }
 
 export function encodeResourceUri({ kind, ref, title, cwd }) {

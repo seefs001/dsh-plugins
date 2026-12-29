@@ -392,24 +392,26 @@ export function renderDetailsSecondarySections(detailState, detailActions, detai
             const key = `${att.kind}:${att.ref}`
             if (seenKeys.has(key)) continue
             seenKeys.add(key)
+            const defaultFileCwd = project?.cwd || capabilities?.boardRoot || ''
             if (att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))) {
-              const src = resolveImageSrc(att.ref, att.cwd || project?.cwd || '')
+              const src = resolveImageSrc(att.ref, att.cwd || defaultFileCwd)
               if (src) imgAtts.push({ ...att, src })
             } else {
               resAtts.push(att)
             }
           }
           if (ev.uri) {
+            const defaultFileCwd = project?.cwd || capabilities?.boardRoot || ''
             const uri = String(ev.uri).trim()
             const alreadyIn = [...seenKeys].some(k => k.endsWith(`:${uri}`))
             if (uri && !alreadyIn) {
               if (uri.startsWith('/task-board/asset?id=') || uri.startsWith('/task-board/file-raw?') || IMAGE_EXT_RE.test(uri)) {
-                const src = resolveImageSrc(uri, project?.cwd || '')
+                const src = resolveImageSrc(uri, defaultFileCwd)
                 if (src) imgAtts.push({ kind: 'image', ref: uri, title: ev.kind, src })
               } else if (isHttpUrl(uri)) {
                 resAtts.push({ kind: 'url', ref: uri, title: uri })
               } else {
-                resAtts.push({ kind: 'file', ref: uri, title: uri, cwd: project?.cwd || '' })
+                resAtts.push({ kind: 'file', ref: uri, title: uri, cwd: defaultFileCwd })
               }
             }
           }
@@ -680,15 +682,16 @@ export function renderDetailsSecondarySections(detailState, detailActions, detai
               })
               : null,
             onOpenNative: canOpenNative ? item => {
+              const baseCwd = item.cwd || project?.cwd || capabilities?.boardRoot || ''
               const targetPath = prDiff
                 ? prDiff.diffPath
-                : resolveResourceAbsPath(item.ref, item.cwd || project?.cwd || '', capabilities?.homeDir || '')
+                : resolveResourceAbsPath(item.ref, baseCwd, capabilities?.homeDir || '')
               const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
-              if (tb.openNativeDocumentPreview(targetPath, { sessionId: sid })) showToast(t('previewNativeOpened'))
+              if (tb.openNativeDocumentPreview(targetPath, { sessionId: sid, cwd: baseCwd })) showToast(t('previewNativeOpened'))
               else showToast(t('previewNativeUnavailable'), 'error')
             } : null,
             onPreview: canPreview ? item => {
-              const target = { path: item.ref, cwd: item.cwd || project?.cwd || '', title: item.title }
+              const target = { path: item.ref, cwd: item.cwd || project?.cwd || capabilities?.boardRoot || '', title: item.title }
               if (isPatchLink && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
               else setPreviewTarget(target)
             } : null,
@@ -738,18 +741,19 @@ export function renderDetailsSecondarySections(detailState, detailActions, detai
               ? wrapTip(t('previewOpenNative'), h('button', {
                 type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('previewOpenNative'),
                 onClick: () => {
+                  const baseCwd = link.cwd || project?.cwd || capabilities?.boardRoot || ''
                   const targetPath = prDiffFallback
                     ? prDiffFallback.diffPath
-                    : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '', capabilities?.homeDir || '')
+                    : resolveResourceAbsPath(link.ref, baseCwd, capabilities?.homeDir || '')
                   const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
-                  if (tb.openNativeDocumentPreview(targetPath, { sessionId: sid })) showToast(t('previewNativeOpened'))
+                  if (tb.openNativeDocumentPreview(targetPath, { sessionId: sid, cwd: baseCwd })) showToast(t('previewNativeOpened'))
                   else showToast(t('previewNativeUnavailable'), 'error')
                 },
               }, h(IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
             link.kind === 'file' ? wrapTip(t('linkPreview'), h('button', {
               type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
               onClick: () => {
-                const target = { path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }
+                const target = { path: link.ref, cwd: link.cwd || project?.cwd || capabilities?.boardRoot || '', title: link.title }
                 if (isPatchLinkFallback && typeof onOpenPatch === 'function') onOpenPatch({ kind: 'file', ...target })
                 else setPreviewTarget(target)
               },

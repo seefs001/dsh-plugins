@@ -859,9 +859,9 @@ window.__ModuleLoader__.load({
         if (path && sid) {
           try {
             const sr = ctx.get('sidebarRight')
-            if (sr && typeof sr.openResource === 'function') {
-              const encoded = path.replace(/^\/+/u, '').split('/').map(encodeURIComponent).join('/')
-              sr.openResource(`dsh-resource://file/session/${encodeURIComponent(sid)}/${encoded}`)
+            const norm = String(path).trim().replace(/\\/gu, '/')
+            if (sr && typeof sr.openResource === 'function' && (norm.startsWith('/') || /^[A-Za-z]:\//u.test(norm))) {
+              sr.openResource(`dsh-resource://file/session/${encodeURIComponent(sid)}/${norm.split('/').map(s => encodeURIComponent(s).replace(/%3A/gi, ':')).join('/')}`)
               return true
             }
           } catch {}

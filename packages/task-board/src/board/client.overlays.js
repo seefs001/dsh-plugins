@@ -68,7 +68,9 @@ export function registerBoardOverlays(tb) {
       return () => { active = false }
     }, [target.path, target.cwd, reloadSeq])
 
-    const displayPath = preview?.path || resolveResourceAbsPath(target.path, target.cwd) || target.path
+    const previewCaps = store?.getSnapshot?.()?.capabilities || {}
+    const fallbackCwd = target.cwd || previewCaps.boardRoot || ''
+    const displayPath = preview?.path || resolveResourceAbsPath(target.path, fallbackCwd, previewCaps.homeDir || '') || target.path
     const isJsonFile = Boolean(preview && !preview.binary && /\.json$/i.test(displayPath))
     const parsedJson = React.useMemo(() => {
       if (!isJsonFile || !preview?.content) return null
@@ -120,7 +122,7 @@ export function registerBoardOverlays(tb) {
     const isSvgWithSource = Boolean(isImage && preview.ext === '.svg' && preview.content)
     const nativeAvailable = Boolean(typeof tb.openNativeDocumentPreview === 'function' && tb.canNativeDocumentPreview?.())
     const openInNativeSidebar = () => {
-      const ok = tb.openNativeDocumentPreview?.(displayPath, { sessionId })
+      const ok = tb.openNativeDocumentPreview?.(displayPath, { sessionId, cwd: fallbackCwd })
       if (ok) {
         showToast(t('previewNativeOpened'))
         onClose()

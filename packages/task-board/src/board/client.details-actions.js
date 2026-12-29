@@ -41,7 +41,7 @@ export function useTaskDetailsActions(detailState, tb) {
   const { t, tf, displayStageName, displayProjectName } = tb
 
   const {
-    activeSessionId, activeSpecMd, availLabels, availSkills, busy, canUploadImage,
+    activeSessionId, activeSpecMd, availLabels, availSkills, busy, canUploadImage, capabilities,
     currentStage, draftDescRef, drawerEditingSpecRef, editNoteInputRef, editNoteText,
     editingSubTitle, editorApiRef, effLabelIds, effPriority, effStatusId, evAttachments,
     evCustomKind, evEditId, evKind, evSummary, evSummaryInputRef, evUploading, evUri,
@@ -568,7 +568,9 @@ export function useTaskDetailsActions(detailState, tb) {
   }
 
   const handleCopyLinkRef = async link => {
-    const val = (link.kind === 'artifact' || link.kind === 'github') ? link.ref : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
+    const val = (link.kind === 'artifact' || link.kind === 'github')
+      ? link.ref
+      : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || capabilities?.boardRoot || '', capabilities?.homeDir || '')
     if (await copyToClipboard(val || link.ref)) showToast(t('linkCopiedPath'))
     else showToast(t('opFailed'), 'error')
   }
@@ -579,7 +581,7 @@ export function useTaskDetailsActions(detailState, tb) {
       onSelectTask?.(item.ref)
       return
     }
-    const baseCwd = item.cwd || project?.cwd || ''
+    const baseCwd = item.cwd || project?.cwd || capabilities?.boardRoot || ''
     if (item.kind === 'url' || item.kind === 'github') {
       if (isHttpUrl(item.ref)) {
         if (typeof window !== 'undefined' && typeof window.open === 'function') {
@@ -617,7 +619,7 @@ export function useTaskDetailsActions(detailState, tb) {
       return
     }
     setPreviewTarget({ path: item.ref, cwd: baseCwd, title: item.title || item.ref })
-  }, [activeSessionId, task.primarySessionId, task.sessionIds, onSelectTask, project?.cwd, onPreviewImage, onOpenPatch, showToast])
+  }, [activeSessionId, task.primarySessionId, task.sessionIds, onSelectTask, project?.cwd, capabilities?.boardRoot, onPreviewImage, onOpenPatch, showToast])
 
   const handleOpenResourceUri = React.useCallback(href => {
     const parsed = parseResourceUri(href)

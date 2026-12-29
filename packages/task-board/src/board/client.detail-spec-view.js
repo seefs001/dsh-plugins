@@ -166,11 +166,11 @@ export function registerDetailSpecView(tb) {
 
     const handleOpenPatchSidebarInSpec = React.useCallback((absPath, opts = {}) => {
       const sid = opts.sessionId || activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
-      const ok = tb.openNativeDocumentPreview(absPath, { ...opts, sessionId: sid })
+      const ok = tb.openNativeDocumentPreview(absPath, { ...opts, sessionId: sid, cwd: opts.cwd || project?.cwd || capabilities?.boardRoot || '' })
       if (ok) showToast(t('previewNativeOpened'))
       else showToast(t('previewNativeUnavailable'), 'error')
       return ok
-    }, [activeSessionId, task.primarySessionId, task.sessionIds, showToast])
+    }, [activeSessionId, task.primarySessionId, task.sessionIds, project?.cwd, capabilities?.boardRoot, showToast])
 
     const { snapBusy, snapshotTaskPatch, retrySnapshotLink } = tb.usePatchSnapshots({
       task, activeSessionId, reviewStage, openPatch: openPatchInSpec, showToast,
@@ -841,7 +841,7 @@ export function registerDetailSpecView(tb) {
                 showToast,
                 t,
                 tf,
-                resolveAbsPath: (p, c) => resolveResourceAbsPath(p, c, capabilities?.homeDir || ''),
+                resolveAbsPath: (p, c) => resolveResourceAbsPath(p, c || capabilities?.boardRoot || '', capabilities?.homeDir || ''),
                 Button,
                 CodeBlock,
                 Tag,

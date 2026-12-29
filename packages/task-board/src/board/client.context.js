@@ -42,6 +42,7 @@ import {
   getRoutineFreshness,
   getTaskRuntime,
   guessImageMediaType,
+  isAbsoluteResourcePath,
   isComposingEvent,
   labelsForProject,
   projectHasCustomStages,
@@ -143,15 +144,31 @@ export function registerBoardContext(tb) {
     }, { slots: { views } })
   }
 
+  const sessionCwdOf = sessionId => {
+    if (!sessionId) return ''
+    try {
+      const snap = ctx.get?.('sessions')?.list?.getSnapshot?.()
+      const item = snap?.byId?.[sessionId]
+      const projDir = snap?.projectionsBySession?.[sessionId]?.values?.workingDirectory
+        ?? item?.projectionValues?.workingDirectory
+      if (typeof projDir === 'string' && projDir.trim()) return projDir.trim()
+      if (typeof item?.cwd === 'string' && item.cwd.trim()) return item.cwd.trim()
+    } catch {}
+    return ''
+  }
+
   const openNativeDocumentPreview = (absPath, opts = {}) => {
     const sr = ctx.get?.('sidebarRight')
     if (!sr || !absPath) return false
-    const homeDir = store?.getSnapshot?.()?.capabilities?.homeDir || ''
-    const resolved = resolveResourceAbsPath(String(absPath), '', homeDir)
-    const norm = String(resolved).replace(/\\/g, '/')
+    const caps = store?.getSnapshot?.()?.capabilities || {}
+    const homeDir = caps.homeDir || ''
     const mountedSid = sr.mounted?.getSnapshot?.() || ''
     const sid = opts.sessionId || mountedSid || ctx.get?.('sessions')?.activeSessionId?.getSnapshot?.() || listRecentSessions()[0]?.id || ''
     if (!sid) return false
+    const baseCwd = opts.cwd || caps.boardRoot || sessionCwdOf(sid) || ''
+    const resolved = resolveResourceAbsPath(String(absPath).trim(), baseCwd, homeDir)
+    const norm = String(resolved).replace(/\\/g, '/')
+    if (!isAbsoluteResourcePath(norm)) return false
     const encSeg = seg => encodeURIComponent(seg).replace(/%3A/gi, ':')
     const addr = `dsh-resource://file/session/${encSeg(sid)}/${norm.split('/').map(encSeg).join('/')}`
     const openOpts = {}

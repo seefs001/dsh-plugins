@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib'
 import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir, writeFileAtomic } from './dsh-fs.js'
 import { createBoardFsStore } from './fs-store.js'
 import { generateTaskTitle, generateTasksFromSession } from './generator.js'
+import { isWithinOrEqualDir, resolveLocalFile } from './local-file.js'
 import { ABNORMAL_ATTENTION_REASONS, createRuntimeTracker, hasPendingInbox } from './runtime.js'
 import { attachSessionLifecycleBus } from './session-lifecycle.js'
 import {
@@ -543,11 +544,6 @@ function toPosixRelative(rootDir, fullPath) {
   return relative(rootDir, fullPath).split(sep).join('/')
 }
 
-function isWithinOrEqualDir(rootDir, targetPath) {
-  const rel = relative(rootDir, targetPath)
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-}
-
 const TASK_DOC_DIR_RE = /^(?:docs?|plans?|specs?|rfcs?|adrs?|notes?)\//i
 
 function docPriorityRank(relPath) {
@@ -641,64 +637,8 @@ async function discoverWorkspaceResources(cwd, query = '') {
   return { cwd, files, images }
 }
 
-async function resolveLocalFile(rawPath, rawCwd) {
-  if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.length > 1024 || rawPath.includes('\0')) {
-    throw new OpError('Valid file path is required', 'invalid_path', 400)
-  }
-  let expanded = rawPath.trim()
-  if (expanded === '~') expanded = homedir()
-  else if (expanded.startsWith('~/')) expanded = `${homedir()}${expanded.slice(1)}`
-
-  let realTarget
-  if (isAbsolute(expanded)) {
-    const resolvedAbs = resolvePath(expanded)
-    if (resolvedAbs === '/dev' || resolvedAbs.startsWith('/dev/') || resolvedAbs === '/proc' || resolvedAbs.startsWith('/proc/')) {
-      throw new OpError('Path is not previewable', 'forbidden_path', 403)
-    }
-    try {
-      realTarget = await realpath(resolvedAbs)
-    } catch (error) {
-      if (error?.code === 'ENOENT') throw new OpError('File not found', 'not_found', 404)
-      throw new OpError(`Cannot access file: ${error?.message ?? error}`, 'invalid_path', 400)
-    }
-    if (realTarget === '/dev' || realTarget.startsWith('/dev/') || realTarget === '/proc' || realTarget.startsWith('/proc/')) {
-      throw new OpError('Path is not previewable', 'forbidden_path', 403)
-    }
-  } else {
-    const cwd = normalizeCwd(rawCwd)
-    if (!cwd) throw new OpError('Workspace directory (cwd) is required for relative file paths', 'invalid_path', 400)
-    let realRoot
-    try {
-      realRoot = await realpath(resolvePath(cwd))
-    } catch {
-      throw new OpError('Workspace directory not found', 'not_found', 404)
-    }
-    const candidate = resolvePath(realRoot, expanded)
-    if (!isWithinOrEqualDir(realRoot, candidate)) {
-      throw new OpError('File path escapes workspace directory', 'forbidden_path', 403)
-    }
-    try {
-      realTarget = await realpath(candidate)
-    } catch (error) {
-      if (error?.code === 'ENOENT') throw new OpError('File not found', 'not_found', 404)
-      throw new OpError(`Cannot access file: ${error?.message ?? error}`, 'invalid_path', 400)
-    }
-    if (!isWithinOrEqualDir(realRoot, realTarget)) {
-      throw new OpError('File path escapes workspace directory', 'forbidden_path', 403)
-    }
-  }
-
-  const info = await stat(realTarget)
-  if (!info.isFile()) {
-    throw new OpError('Target path is not a regular file', 'invalid_path', 400)
-  }
-  const fileName = basename(realTarget)
-  const ext = extname(realTarget).toLowerCase()
-  return { realTarget, info, fileName, ext }
-}
-
-async function readFilePreview(rawPath, rawCwd) {
-  const { realTarget, info, fileName, ext } = await resolveLocalFile(rawPath, rawCwd)
+async function readFilePreview(rawPath, rawCwd, fallbackRoots = []) {
+  const { realTarget, info, fileName, ext } = await resolveLocalFile(rawPath, rawCwd, fallbackRoots)
   const imageMediaType = IMAGE_FILE_MIME_BY_EXT[ext] ?? null
   const rawUrl = imageMediaType ? `${FILE_RAW_PATH}?path=${encodeURIComponent(realTarget)}` : null
   if (imageMediaType && ext !== '.svg') {
@@ -2313,6 +2253,7 @@ export function apply(ctx) {
         worktrees: typeof ctx.get?.('worktrees')?.create === 'function',
         attachments: Boolean(ctx.get?.('attachments')),
         homeDir: homedir(),
+        boardRoot: registeredRoot,
         patchesDir: fsStore.patchesDir,
         generateTitle: hasLlm,
         generate: Boolean(
@@ -2399,7 +2340,7 @@ export function apply(ctx) {
     if (!attachments || typeof attachments.saveImage !== 'function') {
       throw new OpError('Image attachment service is not available', 'attachments_unavailable', 503)
     }
-    const { realTarget, info, fileName, ext } = await resolveLocalFile(filePath, rawCwd)
+    const { realTarget, info, fileName, ext } = await resolveLocalFile(filePath, rawCwd, [registeredRoot])
     const mediaType = IMAGE_FILE_MIME_BY_EXT[ext]
     const allowed = Array.isArray(attachments.imageLimits?.mediaTypes) && attachments.imageLimits.mediaTypes.length > 0
       ? attachments.imageLimits.mediaTypes
@@ -2946,7 +2887,7 @@ export function apply(ctx) {
             throw readErr
           }
         }
-        const preview = await readFilePreview(filePath, cwd)
+        const preview = await readFilePreview(filePath, cwd, [registeredRoot])
         return sendJson(res, 200, { ok: true, preview })
       } catch (error) {
         return sendOpError(res, error, 'file_preview_failed')
@@ -2966,7 +2907,7 @@ export function apply(ctx) {
         const params = parseQuery(req)
         const filePath = (params.get('path') ?? '').trim()
         const cwd = (params.get('cwd') ?? '').trim()
-        const { realTarget, info, ext } = await resolveLocalFile(filePath, cwd)
+        const { realTarget, info, ext } = await resolveLocalFile(filePath, cwd, [registeredRoot])
         const mediaType = IMAGE_FILE_MIME_BY_EXT[ext]
         if (!mediaType) {
           throw new OpError(`Unsupported file type: ${ext || 'unknown'}`, 'unsupported_media_type', 415)
