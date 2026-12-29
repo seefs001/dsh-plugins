@@ -366,7 +366,9 @@ window.__ModuleLoader__.load({
 
         const copyRef = () => {
           if (!active.ref || typeof writeClipboard !== 'function') return
-          void Promise.resolve(writeClipboard(active.ref)).then(() => toastOk(et('copied')), () => {})
+          void Promise.resolve(writeClipboard(active.ref)).then(ok => {
+            if (ok) toastOk(et('copied'))
+          }, () => {})
         }
 
         return h('div', { className: 'cos-ev-patch' },
@@ -873,12 +875,17 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'cos-ev-ls' }, evidences.map(ev => h('div', { key: ev.id, className: 'cos-ev-rec' },
                   h('div', { className: 'cos-ev-rec-hd' },
                     h('div', { className: 'cos-ev-rec-hl' },
-                      isComp(Tag) ? h(Tag, { tone: 'accent', size: 'sm' }, ev.kind) : h('span', { className: 'cos-ev-code-pill' }, ev.kind),
+                      isComp(Tag) ? h(Tag, { tone: 'info' }, ev.kind) : h('span', { className: 'cos-ev-code-pill' }, ev.kind),
                       ev.author ? h('span', { className: 'cos-ev-row-sub' }, tf(et, 'evBy', { author: ev.author })) : null),
-                    ev.verifiedAt ? h('span', {
-                      className: 'cos-ev-row-sub',
-                      title: new Date(ev.verifiedAt).toISOString(),
-                    }, formatRelTime ? formatRelTime(ev.verifiedAt) : new Date(ev.verifiedAt).toLocaleString()) : null),
+                    (() => {
+                      if (!ev.verifiedAt) return null
+                      const d = new Date(ev.verifiedAt)
+                      if (!Number.isFinite(d.getTime())) return null
+                      return h('span', {
+                        className: 'cos-ev-row-sub',
+                        title: d.toISOString(),
+                      }, formatRelTime ? formatRelTime(ev.verifiedAt) : d.toLocaleString())
+                    })()),
                   h('div', { className: 'cos-ev-rec-sum' }, ev.summary || et('evNoSummary')),
                   ev.uri && isSafeHttpUrl(ev.uri)
                     ? h('a', {

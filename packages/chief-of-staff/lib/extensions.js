@@ -92,6 +92,7 @@ export function createCosExtensions(deps) {
     enqueueDeskEvent,
     handleDesksOp,
     invalidateStateCache,
+    readSessionModelSelection,
     registerPendingConsultTurn,
     cancelPendingConsultTurn,
     isConsultSettled,
@@ -107,8 +108,20 @@ export function createCosExtensions(deps) {
   const webhookReplaySeen = new Map()
   const webhookRateBuckets = new Map()
   const githubSnapshotsByRepo = new Map()
+  const MAX_GITHUB_SNAPSHOTS = 64
   let execTargetCache = { at: 0, items: null }
   let githubOverviewsCache = { at: 0, items: [] }
+
+  const setGithubSnapshot = (repoKey, snapshot) => {
+    if (!repoKey) return
+    githubSnapshotsByRepo.delete(repoKey)
+    githubSnapshotsByRepo.set(repoKey, snapshot)
+    while (githubSnapshotsByRepo.size > MAX_GITHUB_SNAPSHOTS) {
+      const oldest = githubSnapshotsByRepo.keys().next().value
+      if (oldest === undefined) break
+      githubSnapshotsByRepo.delete(oldest)
+    }
+  }
 
   const rememberSubDedupe = (key, windowMs = 5 * 60_000) => {
     const now = Date.now()
@@ -1047,16 +1060,24 @@ export function createCosExtensions(deps) {
         hasGhSubs = true
       }
     }
-    if (!hasGhSubs) return 0
+    if (!hasGhSubs) {
+      githubSnapshotsByRepo.clear()
+      return 0
+    }
     const overviews = await getCachedGithubOverviews(true)
+    const activeRepoKeys = new Set()
     let dispatched = 0
     for (const ov of overviews) {
+      activeRepoKeys.add(ov.repoKey)
       const prev = githubSnapshotsByRepo.get(ov.repoKey) ?? null
       const { nextSnapshot, events } = diffGithubOverviewForSubscriptions(prev, ov.overview, ov.repoKey)
-      githubSnapshotsByRepo.set(ov.repoKey, nextSnapshot)
+      setGithubSnapshot(ov.repoKey, nextSnapshot)
       for (const ev of events) {
         dispatched += await dispatchEventToMatchingSubscriptions(ev, subsByDesk)
       }
+    }
+    for (const key of githubSnapshotsByRepo.keys()) {
+      if (!activeRepoKeys.has(key)) githubSnapshotsByRepo.delete(key)
     }
     return dispatched
   }
@@ -1275,26 +1296,106 @@ export function createCosExtensions(deps) {
     let identifier = cleanStr(body.identifier, 40) || null
     let projectId = cleanStr(body.projectId, 80) || targetDesk.defaultProjectId || targetDesk.projectIds?.[0] || null
     let title = cleanStr(body.title, 180)
-    let cwd = cleanStr(body.cwd, 260) || targetDesk.cwd || null
+    let cwd = cleanStr(body.cwd, 260) || null
+    let modelSelection = null
 
     try {
       const wsReg = ctx.get?.('workspaceRegistry')
-      const liveSess = ctx.get?.('sessions')?.get?.(sessionId)
-      if (!title && typeof liveSess?.title === 'string' && liveSess.title.trim()) {
-        title = liveSess.title.trim().slice(0, 180)
-      }
-      if (!cwd && typeof liveSess?.cwd === 'string' && liveSess.cwd.trim()) {
-        cwd = liveSess.cwd.trim()
-      }
-      if (!cwd && wsReg && typeof liveSess?.workspaceId === 'string') {
-        const ws = wsReg.get?.(liveSess.workspaceId)
-        if (ws?.defaultEnvironmentId && wsReg.environments?.mainDirectory) {
-          cwd = wsReg.environments.mainDirectory(ws.defaultEnvironmentId) || cwd
+      const liveAgent = ctx.get?.('agents')?.get?.(sessionId) ?? null
+      const liveSess = ctx.get?.('sessions')?.get?.(sessionId) ?? liveAgent?.session ?? null
+      const summaryEntry = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sessionId] ?? null
+      const resolveWorkspaceCwd = wsId => {
+        if (!wsReg || typeof wsId !== 'string' || !wsId) return null
+        const ws = wsReg.get?.(wsId)
+        if (ws?.defaultEnvironmentId && typeof wsReg.environments?.mainDirectory === 'function') {
+          return cleanStr(wsReg.environments.mainDirectory(ws.defaultEnvironmentId), 260) || null
         }
+        return null
+      }
+      if (!title) {
+        const directTitle = cleanStr(summaryEntry?.title, 180)
+          || cleanStr(ctx.get?.('sessionTitle')?.get?.(liveSess), 180)
+          || cleanStr(liveSess?.title, 180)
+        if (directTitle) title = directTitle
+      }
+      if (!cwd && liveSess) {
+        cwd = cleanStr(ctx.get?.('workingDirectory')?.get?.(liveSess), 260)
+          || cleanStr(liveSess?.header?.cwd, 260)
+          || cleanStr(liveSess?.cwd, 260)
+          || resolveWorkspaceCwd(liveSess?.header?.workspaceId ?? liveSess?.workspaceId)
+      }
+      let events = null
+      let snapHeader = null
+      if ((!title || !cwd) && typeof liveSess?.snapshotEvents === 'function') {
+        try {
+          events = liveSess.snapshotEvents()
+        } catch {}
+      }
+      if (!title || !cwd) {
+        const sq = ctx.get?.('sessionQuery')
+        if (typeof sq?.readSession === 'function') {
+          const snap = await sq.readSession(sessionId).catch(() => null)
+          if (snap) {
+            snapHeader = snap.header ?? null
+            if (!events && Array.isArray(snap.events)) events = snap.events
+          }
+        }
+      }
+      if (!cwd && Array.isArray(events)) {
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          const ev = events[i]
+          if (ev?.type === 'workspace-root/change') {
+            const changed = cleanStr(ev?.data?.cwd ?? ev?.data?.path, 260)
+            if (changed) {
+              cwd = changed
+              break
+            }
+          }
+        }
+      }
+      if (!cwd && snapHeader) {
+        cwd = cleanStr(snapHeader.cwd, 260) || resolveWorkspaceCwd(snapHeader.workspaceId)
+      }
+      if (!title && Array.isArray(events)) {
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          const ev = events[i]
+          if (ev?.type === 'session/title') {
+            const t = cleanStr(ev?.data?.title ?? ev?.data?.value, 180)
+            if (t) {
+              title = t
+              break
+            }
+          }
+        }
+      }
+      if (!title && Array.isArray(events)) {
+        for (const ev of events) {
+          if (ev?.type !== 'user/message') continue
+          const srcKind = ev?.data?.source?.kind ?? ev?.data?.message?.source?.kind ?? ''
+          if (srcKind && srcKind !== 'user') continue
+          const content = ev?.data?.content ?? ev?.data?.message?.content
+          const rawText = typeof content === 'string'
+            ? content
+            : (Array.isArray(content)
+                ? content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n')
+                : '')
+          const firstLine = rawText.split(/\r?\n/u).map(l => l.trim()).find(l => l && !l.startsWith('<'))
+          if (firstLine) {
+            title = firstLine.slice(0, 80)
+            break
+          }
+        }
+      }
+      if (typeof readSessionModelSelection === 'function') {
+        modelSelection = await readSessionModelSelection(sessionId).catch(() => null)
       }
     } catch {}
 
-    if (!title) title = `Adopted session ${sessionId.slice(0, 12)}`
+    if (!cwd) cwd = targetDesk.cwd || null
+    if (!title) {
+      const shortId = sessionId.replace(/^session-/iu, '').slice(0, 8) || sessionId.slice(0, 8)
+      title = `收编会话 · ${shortId}`
+    }
 
     let linkedOnBoard = false
     if (tb) {
@@ -1412,6 +1513,7 @@ export function createCosExtensions(deps) {
       projectId,
       title,
       cwd,
+      ...(modelSelection ? { modelSelection } : {}),
       adopted: true,
       adoptedAt: now,
       executionTarget: 'local_direct',
@@ -1959,6 +2061,14 @@ export function createCosExtensions(deps) {
     isValidGrantKind,
     isValidDeskId,
     getGithubOverviewsCacheAt: () => githubOverviewsCache.at,
+    dispose() {
+      githubSnapshotsByRepo.clear()
+      seenSubKeys.clear()
+      webhookReplaySeen.clear()
+      webhookRateBuckets.clear()
+      execTargetCache = { at: 0, items: null }
+      githubOverviewsCache = { at: 0, items: [] }
+    },
     DEFAULT_DESK_ID,
   }
 }

@@ -344,10 +344,19 @@ window.__ModuleLoader__.load({
       const name = COS_RECEIPT_TOOLS.has(raw) ? raw : (raw.split(/[.:/]|__/).pop() || '')
       return COS_RECEIPT_TOOLS.has(name) && (includeBoard || name !== 'board_write')
     }
-    const turnHasCosTool = (snapshot, turnNum, includeBoard) => {
+    const turnHasCosToolCache = new WeakMap()
+    const turnHasCosTool = (snapshot, turnNum, includeBoard, isClosed = false) => {
       if (!snapshot || typeof turnNum !== 'number') return false
       const keys = snapshot.locations?.getTurn?.(turnNum)
       if (!Array.isArray(keys) || keys.length === 0) return false
+      const flagKey = includeBoard ? 'withBoard' : 'withoutBoard'
+      const cached = turnHasCosToolCache.get(keys)
+      if (cached) {
+        if (cached[flagKey] === true) return true
+        if ((isClosed || cached.nodes === snapshot.nodes) && cached[flagKey] !== undefined) {
+          return cached[flagKey]
+        }
+      }
       const seen = new Set()
       const scan = (block, depth) => {
         if (!block || typeof block !== 'object' || depth > 16) return false
@@ -363,11 +372,19 @@ window.__ModuleLoader__.load({
         }
         return false
       }
+      let found = false
       for (const k of keys) {
         const node = snapshot.nodes?.get?.(k)
-        if (node?.kind === 'tool-call' && node.data?.root && scan(node.data.root, 0)) return true
+        if (node?.kind === 'tool-call' && node.data?.root && scan(node.data.root, 0)) {
+          found = true
+          break
+        }
       }
-      return false
+      const nextCache = cached ?? {}
+      nextCache.nodes = snapshot.nodes
+      nextCache[flagKey] = found
+      turnHasCosToolCache.set(keys, nextCache)
+      return found
     }
 
     const extractToolText = block => {
@@ -1655,8 +1672,19 @@ window.__ModuleLoader__.load({
         function TurnReceiptSlot(props) {
           const isCos = useSlice(s => s.sessionMap.has(props.sessionId))
           const turnNum = typeof props.turn === 'number' ? props.turn : props.turn?.turn
+          const turnClosed = typeof props.turn === 'object' && props.turn?.status === 'closed'
+          const frozenRef = React.useRef({ key: '', value: undefined })
+          const freezeKey = `${props.sessionId ?? ''}:${turnNum ?? ''}:${isCos ? 1 : 0}`
+          if (frozenRef.current.key !== freezeKey) {
+            frozenRef.current = { key: freezeKey, value: undefined }
+          }
           const hasReceipt = isFn(props.useChat)
-            ? props.useChat(snapshot => turnHasCosTool(snapshot, turnNum, isCos))
+            ? props.useChat(snapshot => {
+                if (turnClosed && frozenRef.current.value !== undefined) return frozenRef.current.value
+                const result = turnHasCosTool(snapshot, turnNum, isCos, turnClosed)
+                if (turnClosed) frozenRef.current.value = result
+                return result
+              })
             : false
           const views = useChatViews(hasReceipt)
           if (!hasReceipt || !views?.TurnReceiptCard) return null
@@ -2088,34 +2116,37 @@ window.__ModuleLoader__.load({
             icon: IconCompass,
             description: () => t('takeD'),
             available: () => true,
-            async options(session) {
-              const sid = session?.sessionId ?? ''
-              await refresh()
-              const active = findViewBySession(snap, sid)
-              const opts = []
-              if (active) {
-                opts.push({ id: `shift:${active.desk.id}`, label: tf(t, 'shCmd', { name: active.desk.name }), detail: t('shCmdD') })
-                if (active.unconsumedInbox.length > 0) opts.push({ id: `sync:${active.desk.id}`, label: tf(t, 'syCmd', { name: active.desk.name }), detail: t('syCmdD') })
-              }
-              for (const v of snap.desks) {
-                if (active && v.desk.id === active.desk.id) continue
-                if (v.desk.activeSessionId) opts.push({ id: `open:${v.desk.id}`, label: tf(t, 'opCmd', { name: v.desk.name }), detail: t('opCmdD') })
-                if (sid) opts.push({ id: `takeover:${v.desk.id}`, label: tf(t, 'take', { name: v.desk.name }), detail: t('takeD') })
-              }
-              opts.push({ id: 'desk', label: t('desk'), detail: t('sub') })
-              return opts
-            },
-            async onSelect(opt, session) {
-              const sid = session?.sessionId ?? ''
-              const id = String(opt?.id ?? '')
-              if (id.startsWith('takeover:') && sid) {
-                const deskId = id.slice(9)
-                const res = await activateSession({ deskId, sessionId: sid, open: false })
-                if (res?.ok) toastOk(tf(t, 'okTak', { name: res.desk?.name || deskId }))
-              } else if (id.startsWith('open:')) await openDeskChat(id.slice(5))
-              else if (id.startsWith('shift:')) await triggerShift(id.slice(6))
-              else if (id.startsWith('sync:')) await syncInbox(id.slice(5), { dismiss: false })
-              else if (id === 'desk') openDeskPanel()
+            ui: {
+              kind: 'popupSelect',
+              async options(session) {
+                const sid = session?.sessionId ?? ''
+                await refresh()
+                const active = findViewBySession(snap, sid)
+                const opts = []
+                if (active) {
+                  opts.push({ id: `shift:${active.desk.id}`, label: tf(t, 'shCmd', { name: active.desk.name }), detail: t('shCmdD') })
+                  if (active.unconsumedInbox.length > 0) opts.push({ id: `sync:${active.desk.id}`, label: tf(t, 'syCmd', { name: active.desk.name }), detail: t('syCmdD') })
+                }
+                for (const v of snap.desks) {
+                  if (active && v.desk.id === active.desk.id) continue
+                  if (v.desk.activeSessionId) opts.push({ id: `open:${v.desk.id}`, label: tf(t, 'opCmd', { name: v.desk.name }), detail: t('opCmdD') })
+                  if (sid) opts.push({ id: `takeover:${v.desk.id}`, label: tf(t, 'take', { name: v.desk.name }), detail: t('takeD') })
+                }
+                opts.push({ id: 'desk', label: t('desk'), detail: t('sub') })
+                return opts
+              },
+              async onSelect(opt, session) {
+                const sid = session?.sessionId ?? ''
+                const id = String(opt?.id ?? '')
+                if (id.startsWith('takeover:') && sid) {
+                  const deskId = id.slice(9)
+                  const res = await activateSession({ deskId, sessionId: sid, open: false })
+                  if (res?.ok) toastOk(tf(t, 'okTak', { name: res.desk?.name || deskId }))
+                } else if (id.startsWith('open:')) await openDeskChat(id.slice(5))
+                else if (id.startsWith('shift:')) await triggerShift(id.slice(6))
+                else if (id.startsWith('sync:')) await syncInbox(id.slice(5), { dismiss: false })
+                else if (id === 'desk') openDeskPanel()
+              },
             },
           }
           const off1 = scope.commandUi.register({ name: 'chief-of-staff', ...spec })

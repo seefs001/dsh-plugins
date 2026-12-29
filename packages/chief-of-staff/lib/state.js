@@ -1303,9 +1303,37 @@ export function normalizeDispatchRecord(raw = {}) {
   }
 }
 
+const CLOSING_CONTEXT_TAG_RE = /<\/(chief-of-staff-context|chief-of-staff-loop|system-reminder)\s*>/gi
+
+function escapeClosingContextTags(text) {
+  return String(text ?? '').replace(CLOSING_CONTEXT_TAG_RE, '&lt;/$1&gt;')
+}
+
+function escapeXmlAttr(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+function buildBudgetedFence(rawBody, label, maxTotalChars) {
+  const safeLabel = String(label || 'data').replace(/[^a-zA-Z0-9_.-]/g, '_')
+  const cleaned = escapeClosingContextTags(String(rawBody ?? '').replaceAll('~~~', '~ ~ ~')).trim()
+  if (!cleaned) return ''
+  const prefix = `~~~text ${safeLabel}\n`
+  const suffix = '\n~~~'
+  const maxBody = maxTotalChars - prefix.length - suffix.length
+  if (maxBody <= 8) return ''
+  const fitted = cleaned.length <= maxBody
+    ? cleaned
+    : `${sliceSafeChars(cleaned, maxBody - 1).trimEnd()}…`
+  return fitted ? `${prefix}${fitted}${suffix}` : ''
+}
+
 export function fenceQuotedText(text, label = 'data') {
   const safeLabel = String(label || 'data').replace(/[^a-zA-Z0-9_.-]/g, '_')
-  const body = String(text ?? '').replaceAll('~~~', '~ ~ ~').trim()
+  const body = escapeClosingContextTags(String(text ?? '').replaceAll('~~~', '~ ~ ~')).trim()
   if (!body) return ''
   return `~~~text ${safeLabel}\n${body}\n~~~`
 }
@@ -1475,18 +1503,18 @@ export function formatLoopPlaybookContext({
   const primary = list[0]
   const loopIdsAttr = list.map(l => l.id).join(',')
   const lines = [
-    `<chief-of-staff-loop desk="${deskId}" loop="${loopIdsAttr}" mode="${effectiveMode}">`,
-    `[Chief of Staff Loop Execution: ${list.map(l => `${l.name} (${l.id})`).join(', ')}]`,
+    `<chief-of-staff-loop desk="${escapeXmlAttr(deskId)}" loop="${escapeXmlAttr(loopIdsAttr)}" mode="${escapeXmlAttr(effectiveMode)}">`,
+    `[Chief of Staff Loop Execution: ${escapeClosingContextTags(list.map(l => `${l.name} (${l.id})`).join(', '))}]`,
   ]
   if (effectiveMode === 'autonomy_l2' && effectiveGrant) {
     const wtRule = effectiveGrant.requireWorktree !== false
       ? 'useWorktree: true is enforced (cannot be overridden to false)'
       : 'useWorktree follows desk defaults'
     lines.push(
-      `[Loop Guardrail: autonomy_l2] Scoped L2 dispatch unlocked ONLY for allowedProjects=[${effectiveGrant.allowedProjects.join(', ')}] (up to ${Math.max(1, effectiveTurnCap)} dispatch(es) this turn; ${wtRule}; force: true is blocked). Dispatched workers MUST stop at uncommitted local edits. All other mutating tools and worker-control tools remain host-blocked.`,
+      `[Loop Guardrail: autonomy_l2] Scoped L2 dispatch unlocked ONLY for allowedProjects=[${escapeClosingContextTags(effectiveGrant.allowedProjects.join(', '))}] (up to ${Math.max(1, effectiveTurnCap)} dispatch(es) this turn; ${wtRule}; force: true is blocked). Dispatched workers MUST stop at uncommitted local edits. All other mutating tools and worker-control tools remain host-blocked.`,
     )
   } else {
-    const reasonSuffix = downgradeReason ? ` (downgraded: ${downgradeReason})` : ''
+    const reasonSuffix = downgradeReason ? ` (downgraded: ${escapeClosingContextTags(downgradeReason)})` : ''
     lines.push(
       `[Loop Guardrail: report_only]${reasonSuffix} Read-only triage, Wiki notes, decision briefs, and L3 Action Cards only. cos_dispatch, cos_steer, cos_shift, and all mutating workspace/board tools are host-blocked in this turn.`,
     )
@@ -1501,16 +1529,16 @@ export function formatLoopPlaybookContext({
     if (desk.autoShift.maxSessionEvents !== null) shiftHints.push(`desk events ${sessionEventsCount}/${desk.autoShift.maxSessionEvents}`)
   }
   if (shiftHints.length > 0) {
-    lines.push(`Auto-shift thresholds: ${shiftHints.join('; ')}`)
+    lines.push(`Auto-shift thresholds: ${escapeClosingContextTags(shiftHints.join('; '))}`)
   }
   lines.push(`If nothing requires owner attention, reply exact \`${BOT_QUIET_MARKER}\`.`)
   for (const loop of list) {
     const pb = playbooksByLoopId instanceof Map ? playbooksByLoopId.get(loop.id) : null
     const relPath = loop.playbookPath || loopPlaybookRelPath(loop.id)
     const body = typeof pb?.content === 'string' && pb.content.trim()
-      ? pb.content.trim().slice(0, MAX_LOOP_PLAYBOOK_CHARS)
+      ? sliceSafeChars(pb.content.trim(), MAX_LOOP_PLAYBOOK_CHARS)
       : `(Playbook file wiki/${relPath} is empty or missing; use cos_overview and reply ${BOT_QUIET_MARKER} if nothing requires owner action.)`
-    lines.push(`Playbook (${loop.id}): wiki/${relPath}`)
+    lines.push(`Playbook (${escapeClosingContextTags(loop.id)}): wiki/${escapeClosingContextTags(relPath)}`)
     lines.push(fenceQuotedText(`loopId=${loop.id} path=wiki/${relPath} mode=${loop.mode}\n\n${body}`, 'cos-loop-playbook'))
   }
   lines.push('</chief-of-staff-loop>')
@@ -2954,7 +2982,7 @@ export function computeWorkFingerprint(buckets) {
 export function computeIdleFingerprint(idleTasks, awaitingReview = []) {
   const parts = []
   for (const t of Array.isArray(awaitingReview) ? awaitingReview : []) {
-    parts.push(`W:${t.identifier}:${t.stage}:${t.sessionId}:${t.updatedAt}`)
+    parts.push(`W:${t.identifier}:${t.stage}:${t.sessionId}`)
   }
   for (const t of Array.isArray(idleTasks) ? idleTasks : []) {
     parts.push(`N:${t.identifier}:${t.stage}`)
@@ -3118,43 +3146,61 @@ export function buildCoSSystemPrompt({ desk, wikiRoot, sharedRules = '', actionC
 }
 
 export function buildShiftHandoffPrompt({ desk, buckets, wikiIndexPreview, wikiRoot, unconsumedInbox, retroCandidates }) {
+  const MAX_HANDOFF_CHARS = 1500
   const d = desk ?? normalizeDesk({})
-  const sections = [`[Chief of Staff Shift Handoff: ${d.name} (${d.id})]`]
+  const headerSections = [`[Chief of Staff Shift Handoff: ${escapeClosingContextTags(d.name)} (${d.id})]`]
   if (buckets.projects?.length) {
     const projLine = buckets.projects
       .slice(0, 8)
       .map(p => `${p.key}=${p.name}${p.cwd ? `(${p.cwd})` : ''}`)
       .join(', ')
-    sections.push(`Scoped projects: ${projLine}`)
+    headerSections.push(`Scoped projects: ${escapeClosingContextTags(projLine)}`)
   } else if (d.scope === 'standalone') {
-    sections.push(`Standalone domain workspace: ${d.cwd || wikiRoot}`)
+    headerSections.push(`Standalone domain workspace: ${escapeClosingContextTags(d.cwd || wikiRoot)}`)
   }
+  const wikiPointer = `Wiki index: ${wikiRoot}/index.md`
+  const headerText = headerSections.join('\n')
+  const maxHeaderChars = Math.max(40, MAX_HANDOFF_CHARS - wikiPointer.length - 1)
+  const boundedHeader = headerText.length <= maxHeaderChars
+    ? headerText
+    : `${sliceSafeChars(headerText, maxHeaderChars - 1)}…`
+  let remaining = MAX_HANDOFF_CHARS - boundedHeader.length - (1 + wikiPointer.length)
+
+  const candidates = []
   const activeText = formatActiveWorkDigest(buckets, { rows: 8, chars: 680, titleChars: 48 })
-  if (activeText) sections.push(fenceQuotedText(activeText, 'active-work'))
+  if (activeText) candidates.push([activeText, 'active-work'])
   const idleText = formatIdleTasksDigest(buckets.idleTasks, { rows: 4, chars: 300, titleChars: 48 }, buckets.awaitingReview)
-  if (idleText) sections.push(fenceQuotedText(idleText, 'idle-started-tasks'))
+  if (idleText) candidates.push([idleText, 'idle-started-tasks'])
   if (unconsumedInbox?.length) {
     const mailEntries = unconsumedInbox.filter(e => e.kind === 'desk_mail')
     const otherEntries = unconsumedInbox.filter(e => e.kind !== 'desk_mail')
     if (otherEntries.length > 0) {
       const inboxLines = otherEntries.slice(-6).map(e => `- [${e.kind}/${e.audience}] ${e.identifier ?? e.taskId ?? d.id}: ${cleanSingleLine(e.summary, 80)}`).join('\n')
-      sections.push(fenceQuotedText(inboxLines, 'pending-inbox'))
+      candidates.push([inboxLines, 'pending-inbox'])
     }
     if (mailEntries.length > 0) {
-      const mailFence = formatDeskMailFence(mailEntries.slice(-4))
-      if (mailFence) sections.push(mailFence)
+      const mailBlocks = mailEntries.slice(-4).map(formatDeskMailEntryBlock).filter(Boolean)
+      if (mailBlocks.length > 0) candidates.push([mailBlocks.join('\n\n---\n\n'), 'cos-desk-mail'])
     }
   }
   if (retroCandidates?.length) {
     const retroLines = retroCandidates.slice(-4).map(e => `- ${e.identifier ?? e.taskId} (${e.attentionReason ?? 'sample'}) session=${e.sessionId}`).join('\n')
-    sections.push(fenceQuotedText(retroLines, 'retro-candidates'))
+    candidates.push([retroLines, 'retro-candidates'])
   }
-  sections.push(`Wiki index: ${wikiRoot}/index.md`)
   if (wikiIndexPreview) {
-    sections.push(fenceQuotedText(wikiIndexPreview.slice(0, 320), 'wiki-index-preview'))
+    candidates.push([sliceSafeChars(wikiIndexPreview, 320), 'wiki-index-preview'])
   }
-  const full = sections.join('\n')
-  return full.length > 1500 ? `${full.slice(0, 1499)}…` : full
+
+  const bodySections = []
+  for (const [rawBody, label] of candidates) {
+    if (remaining <= 1) break
+    const fenced = buildBudgetedFence(rawBody, label, remaining - 1)
+    if (!fenced) continue
+    bodySections.push(fenced)
+    remaining -= fenced.length + 1
+  }
+
+  return [boundedHeader, ...bodySections, wikiPointer].join('\n')
 }
 
 export function buildTurnContextDelta({ desk, buckets, inbox, prevWorkKey, prevIdleKey }) {
@@ -3197,7 +3243,7 @@ export function buildTurnContextDelta({ desk, buckets, inbox, prevWorkKey, prevI
   }
 
   return {
-    text: parts.length ? `<chief-of-staff-context desk="${desk?.id ?? DEFAULT_DESK_ID}">\n${parts.join('\n')}\n</chief-of-staff-context>` : '',
+    text: parts.length ? `<chief-of-staff-context desk="${escapeXmlAttr(desk?.id ?? DEFAULT_DESK_ID)}">\n${escapeClosingContextTags(parts.join('\n'))}\n</chief-of-staff-context>` : '',
     nextWorkKey: workKey,
     nextIdleKey: idleKey,
     inboxIds: [...otherEntries, ...mailEntries].map(e => e.id),
@@ -3289,13 +3335,15 @@ export function redactWikiAuditText(text) {
 }
 
 function sliceSafeChars(text, maxChars) {
-  if (text.length <= maxChars) return text
+  const str = String(text ?? '')
+  if (maxChars <= 0) return ''
+  if (str.length <= maxChars) return str
   let end = maxChars
   if (end > 0) {
-    const code = text.charCodeAt(end - 1)
+    const code = str.charCodeAt(end - 1)
     if (code >= 0xD800 && code <= 0xDBFF) end -= 1
   }
-  return text.slice(0, end)
+  return end > 0 ? str.slice(0, end) : ''
 }
 
 function isSafeInspectKvValue(val) {

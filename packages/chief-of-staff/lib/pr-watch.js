@@ -490,6 +490,16 @@ export function evaluatePrWatchSnapshot(watchInput, snapshot, opts = {}) {
         })
         return { nextWatch: next, effects }
       }
+      if (latest?.trigger === 'merge_conflict') {
+        next.lastHandledConflictSha = null
+      } else if (latest?.trigger === 'ci_failed') {
+        next.lastHandledCiHeadSha = null
+        next.lastHandledCiOutcome = null
+      } else {
+        next.lastHandledCiHeadSha = null
+        next.lastHandledCiOutcome = null
+        next.lastHandledConflictSha = null
+      }
       next.state = 'watching'
     }
   }
@@ -919,7 +929,8 @@ export function createPrWatchController({
             updatedWatch = {
               ...updatedWatch,
               state: 'watching',
-              autoFixRoundsUsed: Math.max(0, (updatedWatch.autoFixRoundsUsed || 1) - 1),
+              consecutiveAutoFixes: Math.max(0, (updatedWatch.consecutiveAutoFixes || 1) - 1),
+              activeFixBaseSha: null,
             }
             await appendWatchInbox(desk, updatedWatch, {
               audience: 'coordinator_only',
@@ -979,9 +990,13 @@ export function createPrWatchController({
           updatedWatch = {
             ...updatedWatch,
             state: 'watching',
+            consecutiveAutoFixes: Math.max(0, (updatedWatch.consecutiveAutoFixes || 1) - 1),
             activeFixDispatchId: null,
             activeFixSessionId: null,
             activeFixBaseSha: null,
+            ...(eff.trigger === 'merge_conflict'
+              ? { lastHandledConflictSha: null }
+              : { lastHandledCiHeadSha: null, lastHandledCiOutcome: null }),
             lastError: cleanStr(err?.message ?? String(err), 240),
           }
           await appendWatchInbox(desk, updatedWatch, {
@@ -997,83 +1012,132 @@ export function createPrWatchController({
     return updatedWatch
   }
 
+  const repoKeyOf = target => `${target.host}/${target.repo}`.toLowerCase()
+
+  const persistWatchChecked = async (deskId, watchId, nextWatch, guard) => {
+    if (typeof store.updatePrWatchIfPresent === 'function') {
+      return await store.updatePrWatchIfPresent(deskId, watchId, nextWatch, guard)
+    }
+    const latest = (await store.getPrWatches(deskId)).find(w => w.id === watchId)
+    if (!latest) return { ok: false, reason: 'not_found', watch: null }
+    if (typeof guard === 'function' && !guard(latest)) {
+      return { ok: false, reason: 'changed', watch: latest }
+    }
+    const saved = await store.upsertPrWatch(deskId, nextWatch)
+    return { ok: true, watch: saved }
+  }
+
+  const pollOneWatchLocked = async (desk, watch, { force = false } = {}) => {
+    const bridge = getGithubBridge()
+    if (!bridge || typeof bridge.fetchPrWatchSnapshot !== 'function') {
+      return { ok: false, code: 'github_panel_unavailable', watch }
+    }
+    const latestList = await store.getPrWatches(desk.id)
+    const current = latestList.find(w => w.id === watch.id)
+    if (!current) return { ok: false, code: 'watch_not_found', watch: null }
+    if (!force && current.state !== 'watching' && current.state !== 'healing') {
+      return { ok: true, skipped: true, watch: current }
+    }
+    const expectedState = current.state
+    const expectedHealMode = current.autoHealMode
+    const watchUnchanged = latest => Boolean(
+      latest && latest.state === expectedState && latest.autoHealMode === expectedHealMode,
+    )
+    const caps = bridge.capabilities?.()
+    if (caps?.authState === 'cooldown') {
+      return { ok: false, code: 'cooldown', watch: current }
+    }
+    const [owner, repo] = current.repo.split('/')
+    const res = await bridge.fetchPrWatchSnapshot({
+      host: current.host,
+      owner,
+      repo,
+      number: current.number,
+    })
+    const now = Date.now()
+    if (!res?.ok || !res.snapshot) {
+      const nextErrCount = current.consecutivePollErrors + 1
+      const backoffIdx = Math.min(nextErrCount - 1, PR_WATCH_BACKOFF_MS.length - 1)
+      const retryMs = typeof res?.retryAfterMs === 'number' && res.retryAfterMs > 0
+        ? res.retryAfterMs
+        : PR_WATCH_BACKOFF_MS[backoffIdx]
+      const updated = await persistWatchChecked(desk.id, current.id, {
+        ...current,
+        consecutivePollErrors: nextErrCount,
+        lastError: cleanStr(res?.message || res?.code || 'poll failed', 240),
+        lastPolledAt: now,
+        nextPollAt: now + retryMs + computeStaggerOffsetMs(current.id),
+      }, watchUnchanged)
+      if (res?.code === 'cooldown' || res?.code === 'rate_limited') {
+        globalBackoffUntil = Math.max(globalBackoffUntil, now + retryMs)
+      }
+      if (!updated.ok) {
+        return {
+          ok: false,
+          code: updated.reason === 'not_found' ? 'watch_not_found' : 'watch_changed',
+          watch: updated.watch,
+        }
+      }
+      return { ok: false, code: res?.code || 'failed', watch: updated.watch }
+    }
+
+    let activeWorkerHeadSha = ''
+    let workerSettled = false
+    if (current.state === 'healing' && current.activeFixSessionId) {
+      const workerCwd = await resolveWorkerSessionCwd?.(current.activeFixSessionId).catch(() => '')
+      if (workerCwd) activeWorkerHeadSha = await readGitHeadSha(workerCwd)
+      workerSettled = Boolean(await isWorkerSettled?.(desk.id, current.activeFixSessionId).catch(() => false))
+    }
+
+    const tb = getTaskBoard?.()
+    const boardState = tb ? await tb.getState().catch(() => null) : null
+    const matchedProject = resolveProjectForRepo?.(desk, boardState, current) ?? null
+    const routerMode = await getEventRouterMode?.().catch(() => 'normal')
+
+    const refreshed = (await store.getPrWatches(desk.id)).find(w => w.id === current.id)
+    if (!refreshed) return { ok: false, code: 'watch_not_found', watch: null }
+    if (!watchUnchanged(refreshed)) return { ok: true, skipped: true, watch: refreshed }
+
+    const { nextWatch, effects } = evaluatePrWatchSnapshot(refreshed, res.snapshot, {
+      now,
+      activeWorkerHeadSha,
+      workerSettled,
+      deskPaused: desk.paused === true,
+      routerFrozen: routerMode === 'freeze',
+      authCooldown: caps?.authState === 'cooldown',
+      projectAllowed: Boolean(matchedProject),
+    })
+
+    const savedRes = await persistWatchChecked(desk.id, current.id, nextWatch, watchUnchanged)
+    if (!savedRes.ok) {
+      if (savedRes.reason === 'changed') return { ok: true, skipped: true, watch: savedRes.watch }
+      return { ok: false, code: 'watch_not_found', watch: null }
+    }
+    let persisted = savedRes.watch
+    if (effects.length > 0) {
+      const afterEffects = await applyWatchEffects(desk, persisted, effects, matchedProject)
+      if (afterEffects !== persisted) {
+        const expectedAfterState = persisted.state
+        const expectedAfterMode = persisted.autoHealMode
+        const afterSave = await persistWatchChecked(
+          desk.id,
+          current.id,
+          afterEffects,
+          latest => Boolean(latest && latest.state === expectedAfterState && latest.autoHealMode === expectedAfterMode),
+        )
+        if (afterSave.ok) persisted = afterSave.watch
+      }
+      invalidateStateCache?.()
+    }
+    return { ok: true, watch: persisted, snapshot: res.snapshot, effects }
+  }
+
   const pollOneWatch = async (desk, watch, { force = false } = {}) => {
     const bridge = getGithubBridge()
     if (!bridge || typeof bridge.fetchPrWatchSnapshot !== 'function') {
       return { ok: false, code: 'github_panel_unavailable', watch }
     }
-    const repoKey = `${watch.host}/${watch.repo}`.toLowerCase()
-    return await runForRepoSerial(repoKey, async () => {
-      const latestList = await store.getPrWatches(desk.id)
-      const current = latestList.find(w => w.id === watch.id)
-      if (!current) return { ok: false, code: 'watch_not_found', watch: null }
-      if (!force && current.state !== 'watching' && current.state !== 'healing') {
-        return { ok: true, skipped: true, watch: current }
-      }
-      const caps = bridge.capabilities?.()
-      if (caps?.authState === 'cooldown') {
-        return { ok: false, code: 'cooldown', watch: current }
-      }
-      const [owner, repo] = current.repo.split('/')
-      const res = await bridge.fetchPrWatchSnapshot({
-        host: current.host,
-        owner,
-        repo,
-        number: current.number,
-      })
-      const now = Date.now()
-      if (!res?.ok || !res.snapshot) {
-        const nextErrCount = current.consecutivePollErrors + 1
-        const backoffIdx = Math.min(nextErrCount - 1, PR_WATCH_BACKOFF_MS.length - 1)
-        const retryMs = typeof res?.retryAfterMs === 'number' && res.retryAfterMs > 0
-          ? res.retryAfterMs
-          : PR_WATCH_BACKOFF_MS[backoffIdx]
-        const errored = await store.upsertPrWatch(desk.id, {
-          ...current,
-          consecutivePollErrors: nextErrCount,
-          lastError: cleanStr(res?.message || res?.code || 'poll failed', 240),
-          lastPolledAt: now,
-          nextPollAt: now + retryMs + computeStaggerOffsetMs(current.id),
-        })
-        if (res?.code === 'cooldown' || res?.code === 'rate_limited') {
-          globalBackoffUntil = Math.max(globalBackoffUntil, now + retryMs)
-        }
-        return { ok: false, code: res?.code || 'failed', watch: errored }
-      }
-
-      let activeWorkerHeadSha = ''
-      let workerSettled = false
-      if (current.state === 'healing' && current.activeFixSessionId) {
-        const workerCwd = await resolveWorkerSessionCwd?.(current.activeFixSessionId).catch(() => '')
-        if (workerCwd) activeWorkerHeadSha = await readGitHeadSha(workerCwd)
-        workerSettled = Boolean(await isWorkerSettled?.(desk.id, current.activeFixSessionId).catch(() => false))
-      }
-
-      const tb = getTaskBoard?.()
-      const boardState = tb ? await tb.getState().catch(() => null) : null
-      const matchedProject = resolveProjectForRepo?.(desk, boardState, current) ?? null
-      const routerMode = await getEventRouterMode?.().catch(() => 'normal')
-
-      const { nextWatch, effects } = evaluatePrWatchSnapshot(current, res.snapshot, {
-        now,
-        activeWorkerHeadSha,
-        workerSettled,
-        deskPaused: desk.paused === true,
-        routerFrozen: routerMode === 'freeze',
-        authCooldown: caps?.authState === 'cooldown',
-        projectAllowed: Boolean(matchedProject),
-      })
-
-      let persisted = await store.upsertPrWatch(desk.id, nextWatch)
-      if (effects.length > 0) {
-        const afterEffects = await applyWatchEffects(desk, persisted, effects, matchedProject)
-        if (afterEffects !== persisted) {
-          persisted = await store.upsertPrWatch(desk.id, afterEffects)
-        }
-        invalidateStateCache?.()
-      }
-      return { ok: true, watch: persisted, snapshot: res.snapshot, effects }
-    })
+    return await runForRepoSerial(repoKeyOf(watch), () => pollOneWatchLocked(desk, watch, { force }))
   }
 
   const pollDueWatches = async () => {
@@ -1139,73 +1203,75 @@ export function createPrWatchController({
       if (!parsed) {
         throw new CosHttpError('Valid PR target is required (repo "owner/repo" + positive number, or GitHub PR url).', 400, 'invalid_pr_target')
       }
-      const existingList = await store.getPrWatches(desk.id)
-      const watchId = makePrWatchId(parsed.host, parsed.repo, parsed.number)
-      const existing = existingList.find(w => w.id === watchId) ?? null
-      if (!existing && existingList.length >= MAX_PR_WATCHES_PER_DESK) {
-        throw new CosHttpError(`Desk "${desk.id}" reached maximum ${MAX_PR_WATCHES_PER_DESK} PR watches.`, 409, 'pr_watch_limit_reached')
-      }
-      const requestedMode = PR_AUTO_HEAL_MODES.includes(args.autoHealMode) ? args.autoHealMode : 'report_only'
-      const healEngine = args.healEngine !== undefined ? normalizeEngineRef(args.healEngine) : (existing?.healEngine ?? null)
-      const ignoredBotLogins = Array.isArray(args.ignoredBotLogins)
-        ? args.ignoredBotLogins
-        : (existing?.ignoredBotLogins ?? [])
-      const effectiveMode = ownerInitiated ? requestedMode : 'report_only'
-      const now = Date.now()
-      const baseRecord = normalizePrWatchRecord({
-        ...existing,
-        id: watchId,
-        deskId: desk.id,
-        host: parsed.host,
-        repo: parsed.repo,
-        number: parsed.number,
-        url: parsed.url,
-        ...(args.taskId !== undefined ? { taskId: cleanStr(args.taskId, 128) || null } : {}),
-        ...(args.identifier !== undefined ? { identifier: cleanStr(args.identifier, 48) || null } : {}),
-        ...(args.projectId !== undefined ? { projectId: cleanStr(args.projectId, 128) || null } : {}),
-        state: 'watching',
-        pauseReason: null,
-        autoHealMode: effectiveMode,
-        healEngine,
-        ignoredBotLogins,
-        createdAt: existing?.createdAt ?? now,
-        lastActivityAt: now,
-        expiresAt: computePrWatchExpiresAt(existing?.createdAt ?? now, now),
-        nextPollAt: now,
-      }, desk.id)
-      let saved = await store.upsertPrWatch(desk.id, baseRecord)
-      const initialPoll = await pollOneWatch(desk, saved, { force: true }).catch(() => null)
-      if (initialPoll?.watch) saved = initialPoll.watch
-      let grantItem = null
-      if (!ownerInitiated && requestedMode !== 'report_only') {
-        grantItem = await createNeedsYouItem(desk.id, {
-          kind: 'grant_request',
-          title: `Allow PR #${parsed.number} auto-heal (${requestedMode})`,
-          summary: `Desk "${desk.name}" requested upgrading PR Watch for ${parsed.repo}#${parsed.number} from report_only to ${requestedMode} (max 3 rounds in isolated worktree).`,
-          grant: {
-            grantKind: 'pr_auto_heal',
-            payload: {
-              watchId: saved.id,
-              host: parsed.host,
-              repo: parsed.repo,
-              number: parsed.number,
-              autoHealMode: requestedMode,
-              ...(healEngine ? { healEngine } : {}),
+      return await runForRepoSerial(repoKeyOf(parsed), async () => {
+        const existingList = await store.getPrWatches(desk.id)
+        const watchId = makePrWatchId(parsed.host, parsed.repo, parsed.number)
+        const existing = existingList.find(w => w.id === watchId) ?? null
+        if (!existing && existingList.length >= MAX_PR_WATCHES_PER_DESK) {
+          throw new CosHttpError(`Desk "${desk.id}" reached maximum ${MAX_PR_WATCHES_PER_DESK} PR watches.`, 409, 'pr_watch_limit_reached')
+        }
+        const requestedMode = PR_AUTO_HEAL_MODES.includes(args.autoHealMode) ? args.autoHealMode : 'report_only'
+        const healEngine = args.healEngine !== undefined ? normalizeEngineRef(args.healEngine) : (existing?.healEngine ?? null)
+        const ignoredBotLogins = Array.isArray(args.ignoredBotLogins)
+          ? args.ignoredBotLogins
+          : (existing?.ignoredBotLogins ?? [])
+        const effectiveMode = ownerInitiated ? requestedMode : 'report_only'
+        const now = Date.now()
+        const baseRecord = normalizePrWatchRecord({
+          ...existing,
+          id: watchId,
+          deskId: desk.id,
+          host: parsed.host,
+          repo: parsed.repo,
+          number: parsed.number,
+          url: parsed.url,
+          ...(args.taskId !== undefined ? { taskId: cleanStr(args.taskId, 128) || null } : {}),
+          ...(args.identifier !== undefined ? { identifier: cleanStr(args.identifier, 48) || null } : {}),
+          ...(args.projectId !== undefined ? { projectId: cleanStr(args.projectId, 128) || null } : {}),
+          state: 'watching',
+          pauseReason: null,
+          autoHealMode: effectiveMode,
+          healEngine,
+          ignoredBotLogins,
+          createdAt: existing?.createdAt ?? now,
+          lastActivityAt: now,
+          expiresAt: computePrWatchExpiresAt(existing?.createdAt ?? now, now),
+          nextPollAt: now,
+        }, desk.id)
+        let saved = await store.upsertPrWatch(desk.id, baseRecord)
+        const initialPoll = await pollOneWatchLocked(desk, saved, { force: true }).catch(() => null)
+        if (initialPoll?.watch) saved = initialPoll.watch
+        let grantItem = null
+        if (!ownerInitiated && requestedMode !== 'report_only') {
+          grantItem = await createNeedsYouItem(desk.id, {
+            kind: 'grant_request',
+            title: `Allow PR #${parsed.number} auto-heal (${requestedMode})`,
+            summary: `Desk "${desk.name}" requested upgrading PR Watch for ${parsed.repo}#${parsed.number} from report_only to ${requestedMode} (max 3 rounds in isolated worktree).`,
+            grant: {
+              grantKind: 'pr_auto_heal',
+              payload: {
+                watchId: saved.id,
+                host: parsed.host,
+                repo: parsed.repo,
+                number: parsed.number,
+                autoHealMode: requestedMode,
+                ...(healEngine ? { healEngine } : {}),
+              },
             },
-          },
-          refs: {
-            ...(saved.taskId ? { taskId: saved.taskId } : {}),
-            ...(saved.identifier ? { identifier: saved.identifier } : {}),
-          },
-          sourceKey: `grant:pr_auto_heal:${saved.id}:${requestedMode}`,
-        })
-      }
-      invalidateStateCache?.()
-      return {
-        ok: true,
-        watch: saved,
-        ...(grantItem ? { grantRequested: true, grantItem } : {}),
-      }
+            refs: {
+              ...(saved.taskId ? { taskId: saved.taskId } : {}),
+              ...(saved.identifier ? { identifier: saved.identifier } : {}),
+            },
+            sourceKey: `grant:pr_auto_heal:${saved.id}:${requestedMode}`,
+          })
+        }
+        invalidateStateCache?.()
+        return {
+          ok: true,
+          watch: saved,
+          ...(grantItem ? { grantRequested: true, grantItem } : {}),
+        }
+      })
     }
 
     const findTargetWatch = async () => {
@@ -1224,101 +1290,123 @@ export function createPrWatchController({
     }
 
     if (action === 'pause') {
-      const target = await findTargetWatch()
-      if (target.activeFixSessionId) {
-        await steerWorker?.({
-          deskId: desk.id,
-          sessionId: target.activeFixSessionId,
-          behavior: 'interrupt',
-          message: 'PR Watch paused.',
-        }, null, { ownerInitiated: true }).catch(() => {})
-      }
-      const saved = await store.upsertPrWatch(desk.id, {
-        ...target,
-        state: 'paused_manual',
-        pauseReason: 'manual',
-        activeFixDispatchId: null,
-        activeFixSessionId: null,
-        activeFixBaseSha: null,
+      const initial = await findTargetWatch()
+      return await runForRepoSerial(repoKeyOf(initial), async () => {
+        const target = (await store.getPrWatches(desk.id)).find(w => w.id === initial.id)
+        if (!target) throw new CosHttpError('PR watch not found for this desk.', 404, 'pr_watch_not_found')
+        if (target.activeFixSessionId) {
+          await steerWorker?.({
+            deskId: desk.id,
+            sessionId: target.activeFixSessionId,
+            behavior: 'interrupt',
+            message: 'PR Watch paused.',
+          }, null, { ownerInitiated: true }).catch(() => {})
+        }
+        const savedRes = await persistWatchChecked(desk.id, target.id, {
+          ...target,
+          state: 'paused_manual',
+          pauseReason: 'manual',
+          activeFixDispatchId: null,
+          activeFixSessionId: null,
+          activeFixBaseSha: null,
+        })
+        if (!savedRes.ok) throw new CosHttpError('PR watch not found for this desk.', 404, 'pr_watch_not_found')
+        invalidateStateCache?.()
+        return { ok: true, watch: savedRes.watch }
       })
-      invalidateStateCache?.()
-      return { ok: true, watch: saved }
     }
 
     if (action === 'resume') {
       if (!bridge) {
         throw new CosHttpError('dsh-github-panel is not available.', 503, 'github_panel_unavailable')
       }
-      const target = await findTargetWatch()
-      if (!ownerInitiated && (target.state === 'paused_human_takeover' || target.state === 'paused_circuit_open')) {
-        throw new CosHttpError(
-          `PR watch "${target.id}" is in ${target.state}; only the owner can resume it.`,
-          403,
-          'owner_resume_required',
-        )
-      }
-      const now = Date.now()
-      const [owner, repo] = target.repo.split('/')
-      const fresh = await bridge.fetchPrWatchSnapshot({
-        host: target.host,
-        owner,
-        repo,
-        number: target.number,
-      }).catch(() => null)
-      const nextHeadSha = fresh?.ok && fresh.snapshot?.headSha ? fresh.snapshot.headSha : target.lastKnownHeadSha
-      const saved = await store.upsertPrWatch(desk.id, {
-        ...target,
-        state: 'watching',
-        pauseReason: null,
-        consecutiveAutoFixes: 0,
-        consecutiveCommentWakes: 0,
-        consecutivePollErrors: 0,
-        lastError: null,
-        lastKnownHeadSha: nextHeadSha,
-        lastHandledCiHeadSha: null,
-        lastHandledConflictSha: null,
-        lastActivityAt: now,
-        expiresAt: computePrWatchExpiresAt(target.createdAt, now),
-        nextPollAt: now + computeStaggerOffsetMs(target.id),
+      const initial = await findTargetWatch()
+      return await runForRepoSerial(repoKeyOf(initial), async () => {
+        const target = (await store.getPrWatches(desk.id)).find(w => w.id === initial.id)
+        if (!target) throw new CosHttpError('PR watch not found for this desk.', 404, 'pr_watch_not_found')
+        if (!ownerInitiated && (target.state === 'paused_human_takeover' || target.state === 'paused_circuit_open')) {
+          throw new CosHttpError(
+            `PR watch "${target.id}" is in ${target.state}; only the owner can resume it.`,
+            403,
+            'owner_resume_required',
+          )
+        }
+        const now = Date.now()
+        const [owner, repo] = target.repo.split('/')
+        const fresh = await bridge.fetchPrWatchSnapshot({
+          host: target.host,
+          owner,
+          repo,
+          number: target.number,
+        }).catch(() => null)
+        const nextHeadSha = fresh?.ok && fresh.snapshot?.headSha ? fresh.snapshot.headSha : target.lastKnownHeadSha
+        const savedRes = await persistWatchChecked(desk.id, target.id, {
+          ...target,
+          state: 'watching',
+          pauseReason: null,
+          consecutiveAutoFixes: 0,
+          consecutiveCommentWakes: 0,
+          consecutivePollErrors: 0,
+          lastError: null,
+          lastKnownHeadSha: nextHeadSha,
+          lastHandledCiHeadSha: null,
+          lastHandledConflictSha: null,
+          lastActivityAt: now,
+          expiresAt: computePrWatchExpiresAt(target.createdAt, now),
+          nextPollAt: now + computeStaggerOffsetMs(target.id),
+        })
+        if (!savedRes.ok) throw new CosHttpError('PR watch not found for this desk.', 404, 'pr_watch_not_found')
+        invalidateStateCache?.()
+        return { ok: true, watch: savedRes.watch }
       })
-      invalidateStateCache?.()
-      return { ok: true, watch: saved }
     }
 
     if (action === 'unwatch') {
-      const target = await findTargetWatch()
-      if (target.activeFixSessionId) {
-        await steerWorker?.({
-          deskId: desk.id,
-          sessionId: target.activeFixSessionId,
-          behavior: 'interrupt',
-          message: 'PR Watch removed.',
-        }, null, { ownerInitiated: true }).catch(() => {})
-      }
-      const removed = await store.removePrWatch(desk.id, target.id)
-      invalidateStateCache?.()
-      return { ok: true, removed, watchId: target.id }
+      const initial = await findTargetWatch()
+      return await runForRepoSerial(repoKeyOf(initial), async () => {
+        const target = (await store.getPrWatches(desk.id)).find(w => w.id === initial.id)
+        if (!target) {
+          invalidateStateCache?.()
+          return { ok: true, removed: false, watchId: initial.id }
+        }
+        if (target.activeFixSessionId) {
+          await steerWorker?.({
+            deskId: desk.id,
+            sessionId: target.activeFixSessionId,
+            behavior: 'interrupt',
+            message: 'PR Watch removed.',
+          }, null, { ownerInitiated: true }).catch(() => {})
+        }
+        const removed = await store.removePrWatch(desk.id, target.id)
+        invalidateStateCache?.()
+        return { ok: true, removed, watchId: target.id }
+      })
     }
 
     if (action === 'set_heal_mode') {
       if (!ownerInitiated) {
         throw new CosHttpError('Only the owner may change PR Watch autoHealMode directly.', 403, 'owner_approval_required')
       }
-      const target = await findTargetWatch()
       const nextMode = cleanStr(args.autoHealMode, 32)
       if (!PR_AUTO_HEAL_MODES.includes(nextMode)) {
         throw new CosHttpError(`autoHealMode must be one of ${PR_AUTO_HEAL_MODES.join(', ')}`, 400, 'invalid_heal_mode')
       }
-      const nextEngine = args.healEngine !== undefined
-        ? (args.healEngine === null || args.healEngine === '' ? null : normalizeEngineRef(args.healEngine))
-        : target.healEngine
-      const saved = await store.upsertPrWatch(desk.id, {
-        ...target,
-        autoHealMode: nextMode,
-        healEngine: nextEngine,
+      const initial = await findTargetWatch()
+      return await runForRepoSerial(repoKeyOf(initial), async () => {
+        const target = (await store.getPrWatches(desk.id)).find(w => w.id === initial.id)
+        if (!target) throw new CosHttpError('PR watch not found for this desk.', 404, 'pr_watch_not_found')
+        const nextEngine = args.healEngine !== undefined
+          ? (args.healEngine === null || args.healEngine === '' ? null : normalizeEngineRef(args.healEngine))
+          : target.healEngine
+        const savedRes = await persistWatchChecked(desk.id, target.id, {
+          ...target,
+          autoHealMode: nextMode,
+          healEngine: nextEngine,
+        })
+        if (!savedRes.ok) throw new CosHttpError('PR watch not found for this desk.', 404, 'pr_watch_not_found')
+        invalidateStateCache?.()
+        return { ok: true, watch: savedRes.watch }
       })
-      invalidateStateCache?.()
-      return { ok: true, watch: saved }
     }
 
     if (action === 'poll_now') {

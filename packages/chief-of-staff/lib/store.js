@@ -728,6 +728,10 @@ export function createCosStore({ dshHome } = {}) {
         wikiRetiredCache.delete(id)
         wikiIndexDriftCache.delete(id)
         workerNotesCache.delete(id)
+        subscriptionsCache.delete(id)
+        needsYouCache.delete(id)
+        prWatchesCache.delete(id)
+        consultChatsCache.delete(id)
         const src = deskDirOf(id)
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const dest = join(archivedRoot, `${id}-${stamp}`)
@@ -2084,6 +2088,27 @@ export function createCosStore({ dshHome } = {}) {
         prWatchesCache.set(id, structuredClone(cur))
         bumpRev('extra')
         return structuredClone(cur.find(w => w.id === norm.id))
+      })
+    },
+
+    updatePrWatchIfPresent(deskId, watchId, rawWatch, guard = null) {
+      return serialize(async () => {
+        const id = safeDeskId(deskId)
+        await ensureDeskDirs(id)
+        const cur = await this.getPrWatches(id)
+        const idx = cur.findIndex(w => w.id === watchId)
+        if (idx < 0) return { ok: false, reason: 'not_found', watch: null }
+        const existing = cur[idx]
+        if (typeof guard === 'function' && !guard(existing)) {
+          return { ok: false, reason: 'changed', watch: structuredClone(existing) }
+        }
+        const norm = normalizePrWatchRecord({ ...rawWatch, deskId: id }, id)
+        if (!norm) throw new Error('Invalid PR watch payload')
+        cur[idx] = { ...existing, ...norm, id: existing.id, createdAt: existing.createdAt }
+        await writeFileAtomic(deskPrWatchesPathOf(id), `${JSON.stringify(cur, null, 2)}\n`)
+        prWatchesCache.set(id, structuredClone(cur))
+        bumpRev('extra')
+        return { ok: true, watch: structuredClone(cur[idx]) }
       })
     },
 
